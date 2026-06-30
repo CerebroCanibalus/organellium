@@ -1,0 +1,15 @@
+pluginManagement {
+    repositories {
+        maven("https://maven.neoforged.net")
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+plugins {
+    id("org.gradle.toolchains.foojay-resolver-convention") version "0.9.0"
+}
+
+rootProject.name = "organellium"
+include("organellium-api")
+include("organellium-neoforge")

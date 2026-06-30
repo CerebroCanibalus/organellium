@@ -1,0 +1,99 @@
+plugins {
+    id("java")
+    id("net.neoforged.moddev") version "2.0.141"
+    id("maven-publish")
+}
+
+operator fun String.invoke(): String {
+    return (rootProject.properties[this] as String?)!!
+}
+
+base {
+    archivesName = "archives_base_name"()
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+
+tasks.withType<JavaCompile> {
+    options.encoding = "UTF-8"
+    options.release = 21
+}
+
+sourceSets {
+    main {
+        java {
+            srcDirs("src/gametest/java")
+        }
+    }
+}
+
+dependencies {
+    implementation(project(":organellium-api"))
+}
+
+neoForge {
+    version = "forge_version"()
+
+    validateAccessTransformers = true
+
+    accessTransformers {
+        from("src/main/resources/META-INF/accesstransformer.cfg")
+    }
+
+    if (rootProject.hasProperty("parchment_version")) {
+        val parchment_info = rootProject.properties["parchment_version"].toString().split("-")
+        parchment {
+            minecraftVersion = parchment_info[1]
+            mappingsVersion = parchment_info[0]
+        }
+    }
+
+    mods {
+        create("organellium") {
+            sourceSet(sourceSets["main"])
+        }
+    }
+
+    runs {
+        create("client") {
+            client()
+        }
+        create("gameTestClient") {
+            type = "client"
+            systemProperty("organellium.enableGameTest", "true")
+            programArgument("--gametest")
+            ideName = "Run Game Tests (Client)"
+        }
+        create("gameTestCiClient") {
+            type = "client"
+            systemProperty("organellium.enableGameTest", "true")
+            systemProperty("organellium.runAutomatedTests", "true")
+            programArgument("--gametest")
+            ideName = "Run Automated Game Tests (Client)"
+        }
+    }
+}
+
+tasks.processResources {
+    val modVersion: String = project.version.toString()
+
+    inputs.property("version", modVersion)
+
+    filesMatching(listOf("META-INF/neoforge.mods.toml")) {
+        expand("version" to modVersion)
+    }
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("mavenJava") {
+            from(components["java"])
+        }
+    }
+    repositories {
+        maven("file://${System.getenv("local_maven")}")
+    }
+}

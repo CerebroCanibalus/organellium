@@ -1,0 +1,7 @@
+{
+    "pack": {
+        "description": "Organellium resources",
+        "pack_format": 15,
+        "_comment": "Language files & shaders for Organellium"
+    }
+}

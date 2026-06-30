@@ -1,0 +1,249 @@
+package team.visceral.organellium.impl.cauce.budget;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.impl.cauce.CauceConfig;
+import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
+import team.visceral.organellium.impl.cauce.scheduler.CauceLane;
+import team.visceral.organellium.impl.cauce.scheduler.CauceScheduler;
+
+import java.lang.management.ManagementFactory;
+import java.lang.management.MemoryMXBean;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Adjusts Cauce runtime parameters based on live performance signals:
+ * chunk build/upload latency, frame time trend, heap pressure, and lane saturation.
+ *
+ * <p>The controller runs on the render thread every tick. It is intentionally
+ * conservative: it only <em>reduces</em> resources when under pressure, and
+ * slowly <em>recovers</em> them when conditions improve. This avoids oscillation.</p>
+ */
+public final class CauceAdaptiveBudgetController {
+    private static final Logger LOGGER = LogManager.getLogger("CauceAdaptiveBudget");
+
+    private static final long UPDATE_INTERVAL_MS = 1000L;
+    private static final long LOG_INTERVAL_MS = 5000L;
+
+    // Percentage thresholds for pressure classification
+    private static final double LATENCY_HIGH_MS = 50.0;  // p95 scheduled->built above this = pressure
+    private static final double LATENCY_CRITICAL_MS = 100.0;
+    private static final int HEAP_HIGH_PERCENT = 85;
+    private static final int HEAP_CRITICAL_PERCENT = 95;
+
+    // Smoothing constants
+    private static final double FRAME_TIME_ALPHA = 0.1;
+    private static final double LATENCY_ALPHA = 0.2;
+
+    private final CauceScheduler scheduler;
+
+    private final AtomicReference<Pressure> currentPressure = new AtomicReference<>(Pressure.NORMAL);
+
+    private final AtomicInteger buildWorkers = new AtomicInteger(CauceConfig.workersFor(CauceLane.BUILD));
+    private final AtomicInteger uploadWorkers = new AtomicInteger(CauceConfig.workersFor(CauceLane.UPLOAD));
+    private final AtomicInteger prepareWorkers = new AtomicInteger(CauceConfig.workersFor(CauceLane.PREPARE));
+
+    private final AtomicInteger maxPrefetchDistance = new AtomicInteger(CauceConfig.maxPrefetchDistance());
+
+    private final AtomicLong smoothedFrameTimeNanos = new AtomicLong();
+    private final AtomicLong smoothedBuildLatencyNanos = new AtomicLong();
+
+    private final AtomicLong lastUpdate = new AtomicLong(System.currentTimeMillis());
+    private final AtomicLong lastLog = new AtomicLong(System.currentTimeMillis());
+
+    private final MemoryMXBean memoryMXBean = ManagementFactory.getMemoryMXBean();
+
+    public CauceAdaptiveBudgetController(CauceScheduler scheduler) {
+        this.scheduler = scheduler;
+    }
+
+    /**
+     * Called once per client tick. Feeds the latest frame time and lets the
+     * controller rebalance resources.
+     */
+    public void tick(long frameTimeNanos) {
+        if (!CauceConfig.enabled()) {
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+
+        updateSmoothedFrameTime(frameTimeNanos);
+
+        if (now - this.lastUpdate.get() < UPDATE_INTERVAL_MS) {
+            return;
+        }
+
+        this.lastUpdate.set(now);
+
+        Pressure pressure = evaluatePressure();
+        this.currentPressure.set(pressure);
+        applyPressureResponse(pressure);
+
+        if (now - this.lastLog.get() >= LOG_INTERVAL_MS) {
+            this.lastLog.set(now);
+            logState(pressure);
+        }
+    }
+
+    public Pressure currentPressure() {
+        return this.currentPressure.get();
+    }
+
+    public int buildWorkers() {
+        return this.buildWorkers.get();
+    }
+
+    public int uploadWorkers() {
+        return this.uploadWorkers.get();
+    }
+
+    public int prepareWorkers() {
+        return this.prepareWorkers.get();
+    }
+
+    public int maxPrefetchDistance() {
+        return this.maxPrefetchDistance.get();
+    }
+
+    private Pressure evaluatePressure() {
+        int heapUsedPercent = heapUsedPercent();
+        double buildLatencyMs = getSmoothedBuildLatencyMs();
+
+        boolean latencyCritical = buildLatencyMs > LATENCY_CRITICAL_MS;
+        boolean latencyHigh = buildLatencyMs > LATENCY_HIGH_MS;
+        boolean heapCritical = heapUsedPercent >= HEAP_CRITICAL_PERCENT;
+        boolean heapHigh = heapUsedPercent >= HEAP_HIGH_PERCENT;
+
+        if (latencyCritical || heapCritical) {
+            return Pressure.CRITICAL;
+        }
+
+        if (latencyHigh || heapHigh) {
+            return Pressure.HIGH;
+        }
+
+        // Frame time relative to 60 FPS baseline
+        double frameTimeMs = TimeUnit.NANOSECONDS.toMillis(this.smoothedFrameTimeNanos.get());
+        if (frameTimeMs > 20.0) {
+            return Pressure.HIGH;
+        }
+
+        return Pressure.NORMAL;
+    }
+
+    private void applyPressureResponse(Pressure pressure) {
+        int build = this.buildWorkers.get();
+        int upload = this.uploadWorkers.get();
+        int prepare = this.prepareWorkers.get();
+        int prefetch = this.maxPrefetchDistance.get();
+
+        switch (pressure) {
+            case CRITICAL -> {
+                build = Math.max(1, build - 2);
+                upload = 1;
+                prepare = Math.max(1, prepare - 1);
+                prefetch = Math.max(0, prefetch - 2);
+            }
+            case HIGH -> {
+                build = Math.max(1, build - 1);
+                upload = Math.max(1, upload);
+                prepare = Math.max(1, prepare);
+                prefetch = Math.max(0, prefetch - 1);
+            }
+            case NORMAL -> {
+                // Slowly recover toward configured defaults
+                int targetBuild = CauceConfig.workersFor(CauceLane.BUILD);
+                int targetUpload = CauceConfig.workersFor(CauceLane.UPLOAD);
+                int targetPrepare = CauceConfig.workersFor(CauceLane.PREPARE);
+                int targetPrefetch = CauceConfig.maxPrefetchDistance();
+
+                build = approach(build, targetBuild, 1);
+                upload = approach(upload, targetUpload, 1);
+                prepare = approach(prepare, targetPrepare, 1);
+                prefetch = approach(prefetch, targetPrefetch, 1);
+            }
+        }
+
+        this.buildWorkers.set(build);
+        this.uploadWorkers.set(upload);
+        this.prepareWorkers.set(prepare);
+        this.maxPrefetchDistance.set(prefetch);
+    }
+
+    private static int approach(int current, int target, int step) {
+        if (current < target) {
+            return Math.min(target, current + step);
+        } else if (current > target) {
+            return Math.max(target, current - step);
+        }
+        return current;
+    }
+
+    private int heapUsedPercent() {
+        var heap = this.memoryMXBean.getHeapMemoryUsage();
+        long used = heap.getUsed();
+        long max = heap.getMax();
+
+        if (max <= 0) {
+            return 0;
+        }
+
+        return (int) ((used * 100L) / max);
+    }
+
+    private void updateSmoothedFrameTime(long frameTimeNanos) {
+        long current = this.smoothedFrameTimeNanos.get();
+
+        if (current == 0) {
+            this.smoothedFrameTimeNanos.set(frameTimeNanos);
+            return;
+        }
+
+        long smoothed = (long) (FRAME_TIME_ALPHA * frameTimeNanos + (1.0 - FRAME_TIME_ALPHA) * current);
+        this.smoothedFrameTimeNanos.set(smoothed);
+    }
+
+    private double getSmoothedBuildLatencyMs() {
+        // Derive from lifecycle metrics if available; otherwise keep previous estimate
+        // We ask the metrics system for the latest p95 scheduled->built latency.
+        double latest = ChunkLifecycleMetrics.getInstance().latestScheduledToBuiltP95Ms();
+
+        long current = this.smoothedBuildLatencyNanos.get();
+        long latestNanos = (long) (latest * 1_000_000.0);
+
+        if (current == 0) {
+            this.smoothedBuildLatencyNanos.set(latestNanos);
+            return latest;
+        }
+
+        if (latestNanos > 0) {
+            long smoothed = (long) (LATENCY_ALPHA * latestNanos + (1.0 - LATENCY_ALPHA) * current);
+            this.smoothedBuildLatencyNanos.set(smoothed);
+            return TimeUnit.NANOSECONDS.toMillis(smoothed);
+        }
+
+        return TimeUnit.NANOSECONDS.toMillis(current);
+    }
+
+    private void logState(Pressure pressure) {
+        LOGGER.info("Cauce budget state: pressure={} buildWorkers={} uploadWorkers={} prepareWorkers={} prefetchDistance={} heapUsed={}% frameTime={}ms",
+                pressure,
+                this.buildWorkers.get(),
+                this.uploadWorkers.get(),
+                this.prepareWorkers.get(),
+                this.maxPrefetchDistance.get(),
+                heapUsedPercent(),
+                TimeUnit.NANOSECONDS.toMillis(this.smoothedFrameTimeNanos.get()));
+    }
+
+    public enum Pressure {
+        NORMAL,
+        HIGH,
+        CRITICAL
+    }
+}

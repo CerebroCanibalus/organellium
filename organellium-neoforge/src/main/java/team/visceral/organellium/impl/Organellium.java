@@ -1,0 +1,141 @@
+package team.visceral.organellium.impl;
+
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModList;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import team.visceral.organellium.api.OrganelliumConstants;
+import team.visceral.organellium.impl.data.fingerprint.FingerprintMeasure;
+import team.visceral.organellium.impl.data.fingerprint.HashedFingerprint;
+import team.visceral.organellium.impl.gui.OrganelliumOptions;
+import team.visceral.organellium.impl.gui.OrganelliumVideoOptionsScreen;
+import team.visceral.organellium.impl.render.ShaderModBridge;
+import team.visceral.organellium.impl.sodium.FlawlessFrames;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
+
+import java.io.IOException;
+
+@Mod(value = Organellium.MODID, dist = Dist.CLIENT)
+public class Organellium {
+    public static final String MODID = OrganelliumConstants.MODID;
+    public static final String MODNAME = OrganelliumConstants.MODNAME;
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(MODNAME);
+    private static OrganelliumOptions CONFIG = loadConfig();
+
+    private static String MOD_VERSION;
+
+    public Organellium(IEventBus modEventBus) {
+        var modContainer = ModList.get().getModContainerById(MODID).orElseThrow();
+        MOD_VERSION = modContainer.getModInfo().getVersion().toString();
+        modContainer.registerExtensionPoint(IConfigScreenFactory.class, (mc, screen) -> new OrganelliumVideoOptionsScreen(screen, OrganelliumVideoOptionsScreen.makePages()));
+
+        if("true".equals(System.getProperty("organellium.enableGameTest"))) {
+            try {
+                modEventBus.register(Class.forName("team.visceral.organellium.impl.gametest.content.TestRegistry"));
+            } catch (ClassNotFoundException e) {
+                throw new RuntimeException(e);
+            }
+        }
+
+        try {
+            updateFingerprint();
+        } catch (Throwable t) {
+            LOGGER.error("Failed to update fingerprint", t);
+        }
+
+        modEventBus.addListener(this::onClientSetup);
+    }
+
+    public void onClientSetup(final FMLClientSetupEvent event) {
+        FlawlessFrames.onClientInitialization();
+    }
+
+    public static OrganelliumOptions options() {
+        if (CONFIG == null) {
+            throw new IllegalStateException("Config not yet available");
+        }
+
+        return CONFIG;
+    }
+
+    public static Logger logger() {
+        if (LOGGER == null) {
+            throw new IllegalStateException("Logger not yet available");
+        }
+
+        return LOGGER;
+    }
+
+    private static OrganelliumOptions loadConfig() {
+        try {
+            return OrganelliumOptions.load();
+        } catch (Exception e) {
+            LOGGER.error("Failed to load configuration file", e);
+            LOGGER.error("Using default configuration file in read-only mode");
+
+            var config = new OrganelliumOptions();
+            config.setReadOnly();
+
+            return config;
+        }
+    }
+
+    public static void restoreDefaultOptions() {
+        CONFIG = OrganelliumOptions.defaults();
+
+        try {
+            OrganelliumOptions.writeToDisk(CONFIG);
+        } catch (IOException e) {
+            throw new RuntimeException("Failed to write config file", e);
+        }
+    }
+
+    public static String getVersion() {
+        if (MOD_VERSION == null) {
+            throw new NullPointerException("Mod version hasn't been populated yet");
+        }
+
+        return MOD_VERSION;
+    }
+
+    private static void updateFingerprint() {
+        var current = FingerprintMeasure.create();
+
+        if (current == null) {
+            return;
+        }
+
+        HashedFingerprint saved = null;
+
+        try {
+            saved = HashedFingerprint.loadFromDisk();
+        } catch (Throwable t) {
+            LOGGER.error("Failed to load existing fingerprint",  t);
+        }
+
+        if (saved == null || !current.looselyMatches(saved)) {
+            HashedFingerprint.writeToDisk(current.hashed());
+
+            CONFIG.notifications.hasSeenDonationPrompt = false;
+            CONFIG.notifications.hasClearedDonationButton = false;
+
+            try {
+                OrganelliumOptions.writeToDisk(CONFIG);
+            } catch (IOException e) {
+                LOGGER.error("Failed to update config file", e);
+            }
+        }
+    }
+
+    public static boolean canUseVanillaVertices() {
+        return !Organellium.options().performance.useCompactVertexFormat && !ShaderModBridge.areShadersEnabled();
+    }
+
+    public static boolean canApplyTranslucencySorting() {
+        return Organellium.options().performance.useTranslucentFaceSorting && !ShaderModBridge.isNvidiumEnabled();
+    }
+}

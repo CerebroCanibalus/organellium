@@ -1,0 +1,92 @@
+package team.visceral.organellium.impl.cauce.scheduler;
+
+import team.visceral.organellium.impl.cauce.metrics.CauceLaneMetrics;
+
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Future;
+
+public final class CauceScheduler {
+    private final Map<CauceLane, CauceLaneExecutor> executors;
+    private volatile boolean started = false;
+
+    public CauceScheduler() {
+        Map<CauceLane, CauceLaneExecutor> map = new EnumMap<>(CauceLane.class);
+
+        for (CauceLane lane : CauceLane.values()) {
+            map.put(lane, new CauceLaneExecutor(lane));
+        }
+
+        this.executors = Collections.unmodifiableMap(map);
+    }
+
+    public synchronized void start() {
+        if (this.started) {
+            return;
+        }
+
+        this.started = true;
+    }
+
+    public void submit(CauceLane lane, Runnable task) {
+        CauceLaneExecutor executor = this.executors.get(lane);
+
+        if (executor == null) {
+            throw new IllegalArgumentException("Unknown lane: " + lane);
+        }
+
+        executor.submit(task);
+    }
+
+    public <T> Future<T> submit(CauceLane lane, Callable<T> task) {
+        CauceLaneExecutor executor = this.executors.get(lane);
+
+        if (executor == null) {
+            throw new IllegalArgumentException("Unknown lane: " + lane);
+        }
+
+        return executor.submit(task);
+    }
+
+    public CauceLaneMetrics metrics(CauceLane lane) {
+        CauceLaneExecutor executor = this.executors.get(lane);
+
+        if (executor == null) {
+            throw new IllegalArgumentException("Unknown lane: " + lane);
+        }
+
+        return executor.snapshot();
+    }
+
+    public Map<CauceLane, CauceLaneMetrics> snapshotMetrics() {
+        Map<CauceLane, CauceLaneMetrics> snapshot = new EnumMap<>(CauceLane.class);
+
+        for (var entry : this.executors.entrySet()) {
+            snapshot.put(entry.getKey(), entry.getValue().snapshot());
+        }
+
+        return Collections.unmodifiableMap(snapshot);
+    }
+
+    public synchronized void shutdown() {
+        if (!this.started) {
+            return;
+        }
+
+        this.started = false;
+
+        for (CauceLaneExecutor executor : this.executors.values()) {
+            executor.shutdown();
+        }
+    }
+
+    public boolean isStarted() {
+        return this.started;
+    }
+
+    public boolean isShutdown() {
+        return !this.started;
+    }
+}

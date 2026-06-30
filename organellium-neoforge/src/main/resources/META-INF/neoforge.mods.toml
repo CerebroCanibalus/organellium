@@ -1,0 +1,41 @@
+modLoader="javafml"
+loaderVersion="[1,)"
+license="LGPL-3.0-only"
+
+[[mixins]]
+config="organellium.mixins.json"
+
+[[mods]]
+modId="organellium"
+version="${version}"
+displayName="Organellium"
+logoFile="icon.png"
+description='''
+Organellium is a modernized NeoForge performance mod based on Embeddium and the last open-source version of Sodium.
+'''
+credits="Team Visceral, embeddedt, JellySquid / CaffeineMC, Sodium contributors"
+authors="Team Visceral"
+
+[[dependencies.organellium]] #optional
+modId = "neoforge" #mandatory
+type = "required" #mandatory
+mandatory = true
+versionRange = "[21.1.15,)" #mandatory
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.organellium]] #optional
+modId = "sodium" #mandatory
+type = "incompatible" #mandatory
+reason="Organellium cannot be used if Sodium is present. If you want to use Organellium you will have to remove Sodium."
+versionRange = "[0,)" #mandatory
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.organellium]] #optional
+modId = "embeddium" #mandatory
+type = "incompatible" #mandatory
+reason="Organellium replaces Embeddium; they cannot be loaded together."
+versionRange = "[0,)" #mandatory
+ordering = "NONE"
+side = "CLIENT"

@@ -1,0 +1,5 @@
+{
+  "organellium.conflicting_mod": "Organellium ha detectado que tienes mods instalados que pueden causar problemas conocidos de renderizado. Es recomendable que los desinstales. Échale un ojo a la lista debajo.",
+  "organellium.conflicting_mod_list": "[{2}]",
+  "organellium.search_bar_empty": "Buscar ajustes..."
+}

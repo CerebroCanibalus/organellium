@@ -1,0 +1,5 @@
+{
+  "organellium.conflicting_mod": "Organellium виявив наявність модів, які, як відомо, спричиняють проблеми з візуалізацією/збої у роботі. Рекомендується видалити їх. Дивіться список нижче.",
+  "organellium.conflicting_mod_list": "[{2}]",
+  "organellium.search_bar_empty": "Пошук параметрів..."
+}
