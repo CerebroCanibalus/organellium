@@ -34,6 +34,9 @@ allprojects {
 subprojects {
     apply(plugin = "java")
 
+    version = rootProject.version
+    group = rootProject.group
+
     configure<JavaPluginExtension> {
         toolchain.languageVersion = JavaLanguageVersion.of(21)
     }

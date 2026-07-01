@@ -32,7 +32,7 @@ public class BlockRendererRegistry {
     }
 
     /**
-     * Get a list of custom renderers for the given block & context.
+     * Get a list of custom renderers for the given block &amp; context.
      */
     public void fillCustomRenderers(List<Renderer> resultList, BlockRenderContext context) {
         if(renderPopulators.isEmpty())

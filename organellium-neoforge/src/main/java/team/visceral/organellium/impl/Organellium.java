@@ -5,12 +5,17 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
+import net.neoforged.neoforge.common.NeoForge;
 import team.visceral.organellium.api.OrganelliumConstants;
 import team.visceral.organellium.impl.data.fingerprint.FingerprintMeasure;
 import team.visceral.organellium.impl.data.fingerprint.HashedFingerprint;
 import team.visceral.organellium.impl.gui.OrganelliumOptions;
 import team.visceral.organellium.impl.gui.OrganelliumVideoOptionsScreen;
 import team.visceral.organellium.impl.render.ShaderModBridge;
+import team.visceral.organellium.impl.cauce.CauceOrchestrator;
+import team.visceral.organellium.impl.cauce.CauceConfig;
+import team.visceral.organellium.impl.cauce.metrics.CauceClientCommands;
 import team.visceral.organellium.impl.sodium.FlawlessFrames;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,11 +52,21 @@ public class Organellium {
             LOGGER.error("Failed to update fingerprint", t);
         }
 
+        if (CauceConfig.enabled()) {
+            CauceOrchestrator.initialize();
+        }
+
         modEventBus.addListener(this::onClientSetup);
+
+        NeoForge.EVENT_BUS.addListener(this::registerClientCommands);
     }
 
     public void onClientSetup(final FMLClientSetupEvent event) {
         FlawlessFrames.onClientInitialization();
+    }
+
+    private void registerClientCommands(final RegisterClientCommandsEvent event) {
+        CauceClientCommands.register(event.getDispatcher());
     }
 
     public static OrganelliumOptions options() {

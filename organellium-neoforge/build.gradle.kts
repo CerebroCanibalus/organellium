@@ -54,12 +54,18 @@ neoForge {
     mods {
         create("organellium") {
             sourceSet(sourceSets["main"])
+            sourceSet(project(":organellium-api").sourceSets["main"])
         }
     }
 
     runs {
         create("client") {
             client()
+            gameDirectory = project.file("run")
+            // Default Cauce flags for development testing
+            systemProperty("organellium.cauce.enabled", "true")
+            systemProperty("organellium.cauce.use_snapshots", "true")
+            systemProperty("organellium.cauce.gametest", "true")
         }
         create("gameTestClient") {
             type = "client"

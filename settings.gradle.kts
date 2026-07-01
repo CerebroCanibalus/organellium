@@ -13,3 +13,4 @@ plugins {
 rootProject.name = "organellium"
 include("organellium-api")
 include("organellium-neoforge")
+include("vanilla-baseline")

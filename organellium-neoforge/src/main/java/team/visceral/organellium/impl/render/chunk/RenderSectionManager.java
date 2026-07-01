@@ -6,6 +6,14 @@ import it.unimi.dsi.fastutil.longs.Long2ReferenceMaps;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.*;
 import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.impl.cauce.CauceConfig;
+import team.visceral.organellium.impl.cauce.CauceOrchestrator;
+import team.visceral.organellium.impl.cauce.budget.CauceAdaptiveBudgetController;
+import team.visceral.organellium.impl.cauce.jobs.CauceChunkJobRouter;
+import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
+import team.visceral.organellium.impl.cauce.scheduler.CauceLane;
+import team.visceral.organellium.impl.cauce.snapshot.CauceChunkRenderContext;
+import team.visceral.organellium.impl.cauce.snapshot.SectionSnapshotCache;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import team.visceral.organellium.impl.gl.device.CommandList;
@@ -57,6 +65,8 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 
 public class RenderSectionManager {
     private final ChunkBuilder builder;
@@ -65,6 +75,9 @@ public class RenderSectionManager {
 
     private final RenderRegionManager regions;
     private final ClonedChunkSectionCache sectionCache;
+    private final SectionSnapshotCache snapshotCache;
+    private final CauceAdaptiveBudgetController budgetController;
+    private final @Nullable CauceChunkJobRouter cauceRouter;
 
     private final Long2ReferenceMap<RenderSection> sectionByPosition = new Long2ReferenceOpenHashMap<>();
 
@@ -96,6 +109,9 @@ public class RenderSectionManager {
     private @Nullable BlockPos lastCameraPosition;
     private Vec3 cameraPosition = Vec3.ZERO;
 
+    private long lastFrameTimeUpdate;
+    private int lastRecordedFrame;
+
     private final boolean translucencySorting;
 
     public RenderSectionManager(ClientLevel world, int renderDistance, CommandList commandList) {
@@ -113,6 +129,16 @@ public class RenderSectionManager {
 
         this.regions = new RenderRegionManager(commandList);
         this.sectionCache = new ClonedChunkSectionCache(this.world);
+        this.snapshotCache = new SectionSnapshotCache(this.world);
+
+        var orchestrator = CauceOrchestrator.getInstance();
+        if (orchestrator != null) {
+            this.budgetController = new CauceAdaptiveBudgetController(orchestrator.scheduler());
+            this.cauceRouter = new CauceChunkJobRouter(orchestrator, this.buildResults::add);
+        } else {
+            this.budgetController = null;
+            this.cauceRouter = null;
+        }
 
         this.renderLists = SortedRenderLists.empty();
         this.occlusionCuller = new OcclusionCuller(Long2ReferenceMaps.unmodifiable(this.sectionByPosition), this.world);
@@ -137,6 +163,15 @@ public class RenderSectionManager {
     public void update(Camera camera, Viewport viewport, int frame, boolean spectator) {
         this.lastCameraPosition = camera.getBlockPosition();
         this.cameraPosition = camera.getPosition();
+
+        this.snapshotCache.updateCamera(this.cameraPosition.x, this.cameraPosition.y, this.cameraPosition.z,
+                camera.getYRot(), camera.getXRot());
+
+        if (this.budgetController != null) {
+            this.budgetController.tick(estimateFrameTimeNanos(frame));
+        }
+
+        this.triggerPrefetch();
 
         this.createTerrainRenderList(camera, viewport, frame, spectator);
 
@@ -370,21 +405,92 @@ public class RenderSectionManager {
 
     public void updateChunks(boolean updateImmediately) {
         this.sectionCache.cleanup();
+        this.snapshotCache.cleanup();
         this.regions.update();
 
-        var blockingRebuilds = new ChunkJobCollector(Integer.MAX_VALUE, this.buildResults::add);
-        var deferredRebuilds = new ChunkJobCollector(this.builder.getSchedulingBudget(), this.buildResults::add);
+        if (this.cauceRouter != null) {
+            // With Cauce, tasks are already submitted asynchronously to the BUILD lane.
+            // We still run a small collector for sort tasks and fallback jobs.
+            var sortCollector = new ChunkJobCollector(this.builder.getSchedulingBudget() * 4, this.buildResults::add);
+            this.submitRebuildTasks(sortCollector, ChunkUpdateType.IMPORTANT_SORT);
+            this.submitRebuildTasks(sortCollector, ChunkUpdateType.SORT);
+            sortCollector.awaitCompletion(this.builder);
 
-        this.submitRebuildTasks(blockingRebuilds, ChunkUpdateType.IMPORTANT_REBUILD);
-        this.submitRebuildTasks(blockingRebuilds, ChunkUpdateType.IMPORTANT_SORT);
-        this.submitRebuildTasks(updateImmediately ? blockingRebuilds : deferredRebuilds, ChunkUpdateType.REBUILD);
-        this.submitRebuildTasks(updateImmediately ? blockingRebuilds : deferredRebuilds, ChunkUpdateType.INITIAL_BUILD);
+            // Trigger upload of any results that finished since last frame
+            this.uploadChunks();
+        } else {
+            var blockingRebuilds = new ChunkJobCollector(Integer.MAX_VALUE, this.buildResults::add);
+            var deferredRebuilds = new ChunkJobCollector(this.builder.getSchedulingBudget(), this.buildResults::add);
 
-        // Count sort tasks as requiring a quarter of the resources of a mesh task
-        var deferredSorts = new ChunkJobCollector(Math.max(4, this.builder.getSchedulingBudget() * 4), this.buildResults::add);
-        this.submitRebuildTasks(updateImmediately ? blockingRebuilds : deferredSorts, ChunkUpdateType.SORT);
+            this.submitRebuildTasks(blockingRebuilds, ChunkUpdateType.IMPORTANT_REBUILD);
+            this.submitRebuildTasks(blockingRebuilds, ChunkUpdateType.IMPORTANT_SORT);
+            this.submitRebuildTasks(updateImmediately ? blockingRebuilds : deferredRebuilds, ChunkUpdateType.REBUILD);
+            this.submitRebuildTasks(updateImmediately ? blockingRebuilds : deferredRebuilds, ChunkUpdateType.INITIAL_BUILD);
 
-        blockingRebuilds.awaitCompletion(this.builder);
+            // Count sort tasks as requiring a quarter of the resources of a mesh task
+            var deferredSorts = new ChunkJobCollector(Math.max(4, this.builder.getSchedulingBudget() * 4), this.buildResults::add);
+            this.submitRebuildTasks(updateImmediately ? blockingRebuilds : deferredSorts, ChunkUpdateType.SORT);
+
+            blockingRebuilds.awaitCompletion(this.builder);
+        }
+
+        if (this.budgetController != null) {
+            this.budgetController.tick(estimateFrameTimeNanos(this.lastUpdatedFrame));
+        }
+    }
+
+    /**
+     * Predictively prefetches section snapshots for chunks the camera is moving toward.
+     * Submitted to the PREPARE lane without blocking the render thread.
+     */
+    private void triggerPrefetch() {
+        if (!CauceConfig.enabled() || !CauceConfig.useSnapshots()) {
+            return;
+        }
+
+        int maxDistance = this.budgetController != null ? this.budgetController.maxPrefetchDistance() : CauceConfig.maxPrefetchDistance();
+        if (maxDistance <= 0) {
+            return;
+        }
+
+        var orchestrator = CauceOrchestrator.getInstance();
+        if (orchestrator == null) {
+            return;
+        }
+
+        var targets = this.snapshotCache.predictPrefetchTargets(maxDistance);
+        var scheduler = orchestrator.scheduler();
+
+        for (var pos : targets) {
+            final int cx = pos.x;
+            final int cz = pos.z;
+
+            try {
+                scheduler.submit(CauceLane.PREPARE, () -> this.snapshotCache.acquire(cx, cz));
+            } catch (RejectedExecutionException e) {
+                // Backpressure: stop submitting once the lane is saturated
+                break;
+            }
+        }
+    }
+
+    private long estimateFrameTimeNanos(int frame) {
+        // Best-effort frame time estimate based on frame number delta and wall clock.
+        // A proper implementation would integrate with the in-game frame timer.
+        long now = System.nanoTime();
+        long previous = this.lastFrameTimeUpdate;
+        this.lastFrameTimeUpdate = now;
+
+        if (previous == 0 || frame == this.lastRecordedFrame) {
+            this.lastRecordedFrame = frame;
+            return TimeUnit.MILLISECONDS.toNanos(16);
+        }
+
+        int deltaFrames = Math.max(1, frame - this.lastRecordedFrame);
+        this.lastRecordedFrame = frame;
+
+        long elapsedNanos = now - previous;
+        return elapsedNanos / deltaFrames;
     }
 
     public void uploadChunks() {
@@ -409,6 +515,8 @@ public class RenderSectionManager {
         this.regions.uploadMeshes(RenderDevice.INSTANCE.createCommandList(), filtered);
 
         for (var result : filtered) {
+            ChunkLifecycleMetrics.getInstance().recordUploaded(result.render.getPosition().asLong());
+
             if(result.info != null) {
                 this.updateSectionInfo(result.render, result.info);
                 if (this.translucencySorting) {
@@ -503,10 +611,20 @@ public class RenderSectionManager {
             }
 
             if (task != null) {
-                var job = this.builder.scheduleTask(task, type.isImportant(), collector::onJobFinished);
-                collector.addSubmittedJob(job);
+                if (!type.isSort()) {
+                    ChunkLifecycleMetrics.getInstance().recordBuildScheduled(section.getPosition().asLong());
+                }
 
-                section.setBuildCancellationToken(job);
+                if (this.cauceRouter != null && !type.isSort()) {
+                    // Use Cauce async build lane for meshing tasks
+                    this.cauceRouter.submitBuild(task, section.getPosition().asLong(), type.isImportant());
+                    section.setBuildCancellationToken(null);
+                } else {
+                    // Legacy synchronous chunk builder
+                    var job = this.builder.scheduleTask(task, type.isImportant(), collector::onJobFinished);
+                    collector.addSubmittedJob(job);
+                    section.setBuildCancellationToken(job);
+                }
 
                 if (!type.isSort()) {
                     // Prevent further sorts from being performed on this section
@@ -525,7 +643,13 @@ public class RenderSectionManager {
     }
 
     public @Nullable ChunkBuilderMeshingTask createRebuildTask(RenderSection render, int frame) {
-        ChunkRenderContext context = WorldSlice.prepare(this.world, render.getPosition(), this.sectionCache);
+        ChunkRenderContext context;
+
+        if (CauceConfig.enabled() && CauceConfig.useSnapshots()) {
+            context = CauceChunkRenderContext.prepare(this.world, render.getPosition(), this.snapshotCache);
+        } else {
+            context = WorldSlice.prepare(this.world, render.getPosition(), this.sectionCache);
+        }
 
         if (context == null) {
             return null;
@@ -562,6 +686,7 @@ public class RenderSectionManager {
 
         this.sectionsWithGlobalEntities.clear();
         this.resetRenderLists();
+        this.snapshotCache.clear();
 
         try (CommandList commandList = RenderDevice.INSTANCE.createCommandList()) {
             this.regions.delete(commandList);
@@ -596,6 +721,7 @@ public class RenderSectionManager {
         }
 
         this.sectionCache.invalidate(x, y, z);
+        this.snapshotCache.invalidate(x, z);
 
         RenderSection section = this.sectionByPosition.get(SectionPos.asLong(x, y, z));
 

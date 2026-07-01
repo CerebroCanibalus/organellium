@@ -10,7 +10,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import team.visceral.organellium.impl.asm.AnnotationProcessingEngine;
 import team.visceral.organellium.impl.config.ConfigMigrator;
-import team.visceral.organellium.integrity.MixinTaintDetector;
+import team.visceral.organellium.impl.integrity.MixinTaintDetector;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -165,7 +165,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
-        if(targetClassName.startsWith("team.visceral.organellium.") || targetClassName.startsWith("team.visceral.organellium.compat.sodium.")) {
+        if(targetClassName.startsWith("team.visceral.organellium.")) {
             AnnotationProcessingEngine.processClass(targetClass);
         }
     }

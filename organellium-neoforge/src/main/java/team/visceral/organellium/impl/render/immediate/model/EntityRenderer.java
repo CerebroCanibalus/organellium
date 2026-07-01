@@ -2,7 +2,7 @@ package team.visceral.organellium.impl.render.immediate.model;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import team.visceral.organellium.impl.render.matrix_stack.CachingPoseStack;
-import team.visceral.organellium.api.math.MatrixHelper;
+import team.visceral.organellium.impl.math.MatrixHelperInternal;
 import team.visceral.organellium.api.vertex.buffer.VertexBufferWriter;
 import team.visceral.organellium.api.vertex.format.common.ModelVertex;
 import net.minecraft.client.model.geom.ModelPart;
@@ -201,12 +201,12 @@ public class EntityRenderer {
     }
 
     public static void prepareNormals(PoseStack.Pose matrices) {
-        CUBE_NORMALS[FACE_NEG_Y] = MatrixHelper.transformNormal(matrices.normal(), matrices.trustedNormals, Direction.DOWN);
-        CUBE_NORMALS[FACE_POS_Y] = MatrixHelper.transformNormal(matrices.normal(), matrices.trustedNormals, Direction.UP);
-        CUBE_NORMALS[FACE_NEG_Z] = MatrixHelper.transformNormal(matrices.normal(), matrices.trustedNormals, Direction.NORTH);
-        CUBE_NORMALS[FACE_POS_Z] = MatrixHelper.transformNormal(matrices.normal(), matrices.trustedNormals, Direction.SOUTH);
-        CUBE_NORMALS[FACE_POS_X] = MatrixHelper.transformNormal(matrices.normal(), matrices.trustedNormals, Direction.WEST);
-        CUBE_NORMALS[FACE_NEG_X] = MatrixHelper.transformNormal(matrices.normal(), matrices.trustedNormals, Direction.EAST);
+        CUBE_NORMALS[FACE_NEG_Y] = MatrixHelperInternal.transformNormal(matrices.normal(), matrices.trustedNormals, Direction.DOWN);
+        CUBE_NORMALS[FACE_POS_Y] = MatrixHelperInternal.transformNormal(matrices.normal(), matrices.trustedNormals, Direction.UP);
+        CUBE_NORMALS[FACE_NEG_Z] = MatrixHelperInternal.transformNormal(matrices.normal(), matrices.trustedNormals, Direction.NORTH);
+        CUBE_NORMALS[FACE_POS_Z] = MatrixHelperInternal.transformNormal(matrices.normal(), matrices.trustedNormals, Direction.SOUTH);
+        CUBE_NORMALS[FACE_POS_X] = MatrixHelperInternal.transformNormal(matrices.normal(), matrices.trustedNormals, Direction.WEST);
+        CUBE_NORMALS[FACE_NEG_X] = MatrixHelperInternal.transformNormal(matrices.normal(), matrices.trustedNormals, Direction.EAST);
 
         // When mirroring is used, the normals for EAST and WEST are swapped.
         CUBE_NORMALS_MIRRORED[FACE_NEG_Y] = CUBE_NORMALS[FACE_NEG_Y];
@@ -218,9 +218,9 @@ public class EntityRenderer {
     }
 
     private static void buildVertexPosition(Vector3f vector, float x, float y, float z, Matrix4f matrix) {
-        vector.x = MatrixHelper.transformPositionX(matrix, x, y, z);
-        vector.y = MatrixHelper.transformPositionY(matrix, x, y, z);
-        vector.z = MatrixHelper.transformPositionZ(matrix, x, y, z);
+        vector.x = MatrixHelperInternal.transformPositionX(matrix, x, y, z);
+        vector.y = MatrixHelperInternal.transformPositionY(matrix, x, y, z);
+        vector.z = MatrixHelperInternal.transformPositionZ(matrix, x, y, z);
     }
 
     private static void buildVertexTexCoord(Vector2f[] uvs, float u1, float v1, float u2, float v2) {

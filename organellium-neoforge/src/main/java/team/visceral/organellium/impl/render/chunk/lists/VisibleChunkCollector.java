@@ -1,6 +1,7 @@
 package team.visceral.organellium.impl.render.chunk.lists;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.impl.render.chunk.ChunkUpdateType;
 import team.visceral.organellium.impl.render.chunk.RenderSection;
 import java.util.ArrayDeque;
@@ -46,6 +47,8 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
 
         if (visible && section.getFlags() != 0) {
             renderList.add(section);
+
+            ChunkLifecycleMetrics.getInstance().recordVisible(section.getPosition().asLong());
         }
 
         this.addToRebuildLists(section);

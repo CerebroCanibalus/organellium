@@ -3,7 +3,7 @@ package team.visceral.organellium.impl.render.immediate.model;
 import com.mojang.blaze3d.vertex.PoseStack;
 import team.visceral.organellium.impl.model.quad.ModelQuadView;
 import team.visceral.organellium.impl.util.ModelQuadUtil;
-import team.visceral.organellium.api.math.MatrixHelper;
+import team.visceral.organellium.impl.math.MatrixHelperInternal;
 import team.visceral.organellium.api.util.ColorABGR;
 import team.visceral.organellium.api.util.ColorU8;
 import team.visceral.organellium.api.vertex.buffer.VertexBufferWriter;
@@ -19,7 +19,7 @@ public class BakedModelEncoder {
     private static int mergeNormalAndMult(int packed, int calc, Matrix3f matNormal) {
         if((packed & 0xFFFFFF) == 0)
             return calc;
-        return MatrixHelper.transformNormal(matNormal, packed);
+        return MatrixHelperInternal.transformNormal(matNormal, packed);
     }
 
     public static void writeQuadVertices(VertexBufferWriter writer, PoseStack.Pose matrices, ModelQuadView quad, int color, int light, int overlay, boolean colorize) {
@@ -31,7 +31,7 @@ public class BakedModelEncoder {
             long ptr = buffer;
 
             // The packed transformed normal vector
-            var normal = MatrixHelper.transformNormal(matNormal, matrices.trustedNormals, quad.getLightFace());
+            var normal = MatrixHelperInternal.transformNormal(matNormal, matrices.trustedNormals, quad.getLightFace());
 
             for (int i = 0; i < 4; i++) {
                 // The position vector
@@ -40,9 +40,9 @@ public class BakedModelEncoder {
                 float z = quad.getZ(i);
 
                 // The transformed position vector
-                float xt = MatrixHelper.transformPositionX(matPosition, x, y, z);
-                float yt = MatrixHelper.transformPositionY(matPosition, x, y, z);
-                float zt = MatrixHelper.transformPositionZ(matPosition, x, y, z);
+                float xt = MatrixHelperInternal.transformPositionX(matPosition, x, y, z);
+                float yt = MatrixHelperInternal.transformPositionY(matPosition, x, y, z);
+                float zt = MatrixHelperInternal.transformPositionZ(matPosition, x, y, z);
 
                 ModelVertex.write(ptr, xt, yt, zt, colorize ? multARGBInts(quad.getColor(i), color) : color, quad.getTexU(i), quad.getTexV(i), overlay, ModelQuadUtil.mergeBakedLight(quad.getLight(i), light), mergeNormalAndMult(quad.getForgeNormal(i), normal, matNormal));
                 ptr += ModelVertex.STRIDE;
@@ -65,7 +65,7 @@ public class BakedModelEncoder {
             long ptr = buffer;
 
             // The packed transformed normal vector
-            var normal = MatrixHelper.transformNormal(matNormal, matrices.trustedNormals, quad.getLightFace());
+            var normal = MatrixHelperInternal.transformNormal(matNormal, matrices.trustedNormals, quad.getLightFace());
 
             for (int i = 0; i < 4; i++) {
                 // The position vector
@@ -74,9 +74,9 @@ public class BakedModelEncoder {
                 float z = quad.getZ(i);
 
                 // The transformed position vector
-                float xt = MatrixHelper.transformPositionX(matPosition, x, y, z);
-                float yt = MatrixHelper.transformPositionY(matPosition, x, y, z);
-                float zt = MatrixHelper.transformPositionZ(matPosition, x, y, z);
+                float xt = MatrixHelperInternal.transformPositionX(matPosition, x, y, z);
+                float yt = MatrixHelperInternal.transformPositionY(matPosition, x, y, z);
+                float zt = MatrixHelperInternal.transformPositionZ(matPosition, x, y, z);
 
                 float fR;
                 float fG;

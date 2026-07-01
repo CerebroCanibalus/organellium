@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexMultiConsumer;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.impl.gl.device.CommandList;
 import team.visceral.organellium.impl.gl.device.RenderDevice;
 import team.visceral.organellium.impl.model.quad.blender.BlendedColorProvider;
@@ -234,11 +235,16 @@ public class OrganelliumWorldRenderer {
         profiler.pop();
 
         Entity.setViewScale(Mth.clamp((double) this.client.options.getEffectiveRenderDistance() / 8.0D, 1.0D, 2.5D) * this.client.options.entityDistanceScaling().get());
+
+        ChunkLifecycleMetrics.getInstance().tick();
     }
 
     private void processChunkEvents() {
         var tracker = ChunkTrackerHolder.get(this.world);
-        tracker.forEachEvent(this.renderSectionManager::onChunkAdded, this.renderSectionManager::onChunkRemoved);
+        tracker.forEachEvent((x, z) -> {
+            ChunkLifecycleMetrics.getInstance().recordChunkStatusReady(this.world, x, z);
+            this.renderSectionManager.onChunkAdded(x, z);
+        }, this.renderSectionManager::onChunkRemoved);
     }
 
     /**

@@ -17,7 +17,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import team.visceral.organellium.api.util.ColorABGR;
-import team.visceral.organellium.api.math.MatrixHelper;
+import team.visceral.organellium.impl.math.MatrixHelperInternal;
 import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryStack;
 import org.spongepowered.asm.mixin.Mixin;
@@ -100,7 +100,7 @@ public class EntityRenderDispatcherMixin {
         var matPosition = matrices.pose();
 
         var color = ColorABGR.withAlpha(SHADOW_COLOR, alpha);
-        var normal = MatrixHelper.transformNormal(matNormal, matrices.trustedNormals, Direction.UP);
+        var normal = MatrixHelperInternal.transformNormal(matNormal, matrices.trustedNormals, Direction.UP);
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             long buffer = stack.nmalloc(4 * ModelVertex.STRIDE);
@@ -125,9 +125,9 @@ public class EntityRenderDispatcherMixin {
     @Unique
     private static void writeShadowVertex(long ptr, Matrix4f matPosition, float x, float y, float z, float u, float v, int color, int normal) {
         // The transformed position vector
-        float xt = MatrixHelper.transformPositionX(matPosition, x, y, z);
-        float yt = MatrixHelper.transformPositionY(matPosition, x, y, z);
-        float zt = MatrixHelper.transformPositionZ(matPosition, x, y, z);
+        float xt = MatrixHelperInternal.transformPositionX(matPosition, x, y, z);
+        float yt = MatrixHelperInternal.transformPositionY(matPosition, x, y, z);
+        float zt = MatrixHelperInternal.transformPositionZ(matPosition, x, y, z);
 
         ModelVertex.write(ptr, xt, yt, zt, color, u, v, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, normal);
     }

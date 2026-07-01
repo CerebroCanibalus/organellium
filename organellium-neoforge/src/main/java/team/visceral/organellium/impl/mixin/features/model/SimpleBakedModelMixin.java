@@ -1,4 +1,4 @@
-package team.visceral.organellium.compat.sodium.mixin.features.model;
+package team.visceral.organellium.impl.mixin.features.model;
 
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.model.BakedQuad;

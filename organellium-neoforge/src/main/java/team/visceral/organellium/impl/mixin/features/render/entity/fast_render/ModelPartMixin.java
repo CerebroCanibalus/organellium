@@ -5,7 +5,7 @@ import team.visceral.organellium.impl.render.immediate.model.EntityRenderer;
 import team.visceral.organellium.impl.render.immediate.model.ModelCuboid;
 import team.visceral.organellium.impl.render.immediate.model.ModelPartData;
 import team.visceral.organellium.impl.render.matrix_stack.CachingPoseStack;
-import team.visceral.organellium.api.math.MatrixHelper;
+import team.visceral.organellium.impl.math.MatrixHelperInternal;
 import team.visceral.organellium.api.util.ColorARGB;
 import team.visceral.organellium.api.vertex.buffer.VertexBufferWriter;
 import net.minecraft.client.model.geom.ModelPart;
@@ -129,7 +129,7 @@ public class ModelPartMixin implements ModelPartData {
         }
 
         if (this.xRot != 0.0F || this.yRot != 0.0F || this.zRot != 0.0F) {
-            MatrixHelper.rotateZYX(matrixStack.last(), this.zRot, this.yRot, this.xRot);
+            MatrixHelperInternal.rotateZYX(matrixStack.last(), this.zRot, this.yRot, this.xRot);
         }
 
         if (this.xScale != 1.0F || this.yScale != 1.0F || this.zScale != 1.0F) {

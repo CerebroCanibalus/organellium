@@ -5,6 +5,7 @@ import it.unimi.dsi.fastutil.ints.Int2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectFunction;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import team.visceral.organellium.impl.cauce.snapshot.SectionSnapshot;
 import team.visceral.organellium.impl.world.ReadableContainerExtended;
 import team.visceral.organellium.impl.world.WorldSlice;
 import net.minecraft.core.BlockPos;
@@ -90,6 +91,23 @@ public class ClonedChunkSection {
         this.lightDataArrays = copyLightData(world, pos);
 
         this.auxLightManager = chunk.getAuxLightManager(chunk.getPos());
+    }
+
+    public ClonedChunkSection(Level world, SectionPos pos, SectionSnapshot snapshot) {
+        this.pos = pos;
+
+        this.blockData = snapshot.getBlockData();
+        this.biomeData = snapshot.getBiomeData();
+        this.lightDataArrays = new DataLayer[] {
+                snapshot.getLightArray(LightLayer.BLOCK),
+                snapshot.getLightArray(LightLayer.SKY)
+        };
+
+        this.blockEntityMap = snapshot.getBlockEntityMap();
+        this.modelDataMap = snapshot.getModelDataMap();
+        this.blockEntityRenderDataMap = null;
+
+        this.auxLightManager = snapshot.getAuxLightManager();
     }
 
     /**

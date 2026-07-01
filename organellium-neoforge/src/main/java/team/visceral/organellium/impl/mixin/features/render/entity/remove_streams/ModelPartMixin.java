@@ -3,7 +3,7 @@ package team.visceral.organellium.impl.mixin.features.render.entity.remove_strea
 import com.google.common.collect.ImmutableList;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.client.model.geom.ModelPart;
-import team.visceral.organellium.render.entity.ModelPartExtended;
+import team.visceral.organellium.impl.render.entity.ModelPartExtended;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;

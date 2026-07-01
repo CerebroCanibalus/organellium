@@ -1,10 +1,12 @@
 package team.visceral.organellium.impl.mixin.core.world.map;
 
+import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.impl.render.chunk.map.ChunkStatus;
 import team.visceral.organellium.impl.render.chunk.map.ChunkTrackerHolder;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLightUpdatePacketData;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -16,6 +18,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class ClientPlayNetworkHandlerMixin {
     @Shadow
     private ClientLevel level;
+
+    @Inject(method = "handleLevelChunkWithLight", at = @At("RETURN"))
+    private void onChunkDataReceived(ClientboundLevelChunkWithLightPacket packet, CallbackInfo ci) {
+        ChunkLifecycleMetrics.getInstance().recordChunkReceived(this.level, packet.getX(), packet.getZ());
+    }
 
     @Inject(
             method = "applyLightData",

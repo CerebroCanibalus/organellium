@@ -8,7 +8,7 @@ import team.visceral.organellium.impl.util.NativeBuffer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.DebugScreenOverlay;
-import team.visceral.organellium.integrity.MixinTaintDetector;
+import team.visceral.organellium.impl.integrity.MixinTaintDetector;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;

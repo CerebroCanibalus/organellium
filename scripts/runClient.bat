@@ -3,12 +3,13 @@ setlocal EnableDelayedExpansion
 
 :: Organellium Run Client Script
 :: Define ORGANELLIUM_PAUSE_ON_EXIT=1 para esperar una tecla antes de cerrar.
+:: Define ORGANELLIUM_VANILLA=1 para ejecutar sin Organellium (baseline vanilla puro).
 
 title Organellium Run Client
 cd /d "%~dp0\.."
 
 echo ============================================
-echo   Organellium — Run Client
+echo   Organellium Run Client
 echo ============================================
 echo.
 
@@ -33,18 +34,23 @@ if not defined JAVA_HOME (
 :java_found
 if defined JAVA_HOME set "PATH=%JAVA_HOME%\bin;%PATH%"
 
-echo [RUN] Iniciando cliente de Minecraft...
-call gradlew :runClient
+if defined ORGANELLIUM_VANILLA (
+    echo [RUN] Iniciando cliente MODO VANILLA (sin Organellium)
+    call gradlew :vanilla-baseline:runClient
+    goto :done
+)
 
+echo [RUN] Iniciando cliente con Cauce Chunk Renderer activo
+echo.
+call gradlew :organellium-neoforge:runClient
+:done
 set "EXIT_CODE=%ERRORLEVEL%"
 if %EXIT_CODE% neq 0 (
     echo.
     echo [ERROR] El cliente termino con codigo %EXIT_CODE%
 )
-
 if defined ORGANELLIUM_PAUSE_ON_EXIT (
     echo.
-    echo Presiona cualquier tecla para salir...
-    pause >nul
+    pause
 )
 endlocal & exit /b %EXIT_CODE%

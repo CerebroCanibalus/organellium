@@ -1,11 +1,13 @@
 package team.visceral.organellium.api.vertex.format;
 
 import com.mojang.blaze3d.vertex.VertexFormat;
-import team.visceral.organellium.api.internal.DependencyInjection;
+
+import java.util.ServiceLoader;
 
 public interface VertexFormatRegistry {
-    VertexFormatRegistry INSTANCE = DependencyInjection.load(VertexFormatRegistry.class,
-            "team.visceral.organellium.impl.render.vertex.VertexFormatRegistryImpl");
+    VertexFormatRegistry INSTANCE = ServiceLoader.load(VertexFormatRegistry.class)
+            .findFirst()
+            .orElseThrow(() -> new RuntimeException("Could not find VertexFormatRegistry implementation"));
 
     static VertexFormatRegistry instance() {
         return INSTANCE;

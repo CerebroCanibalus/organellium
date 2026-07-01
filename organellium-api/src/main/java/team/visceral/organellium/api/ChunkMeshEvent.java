@@ -15,7 +15,7 @@ import java.util.Objects;
 /**
  * This event is fired by Organellium to allow mods to add their own custom geometry to chunks as they are being meshed.
  *
- * <p>In vanilla, mods often accomplish this by using a <a href="https://github.com/BluSunrize/ImmersiveEngineering/blob/1.18.2/src/main/java/blusunrize/immersiveengineering/mixin/coremods/client/RebuildTaskMixin.java">mixin</a></a>
+ * <p>In vanilla, mods often accomplish this by using a <a href="https://github.com/BluSunrize/ImmersiveEngineering/blob/1.18.2/src/main/java/blusunrize/immersiveengineering/mixin/coremods/client/RebuildTaskMixin.java">mixin</a>
  * into {@link net.minecraft.client.renderer.chunk.SectionRenderDispatcher.RenderSection.RebuildTask}, but that is hacky and does not
  * work with Organellium as it doesn't use vanilla's chunk task classes.
  *

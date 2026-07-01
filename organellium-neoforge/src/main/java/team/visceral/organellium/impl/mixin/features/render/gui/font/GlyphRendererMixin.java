@@ -5,7 +5,7 @@ import team.visceral.organellium.api.vertex.format.common.GlyphVertex;
 import net.minecraft.client.gui.font.glyphs.BakedGlyph;
 import team.visceral.organellium.api.vertex.buffer.VertexBufferWriter;
 import team.visceral.organellium.api.util.ColorABGR;
-import team.visceral.organellium.api.math.MatrixHelper;
+import team.visceral.organellium.impl.math.MatrixHelperInternal;
 import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryStack;
 import org.spongepowered.asm.mixin.*;
@@ -98,9 +98,9 @@ public class GlyphRendererMixin {
     @Unique
     private static void write(long buffer,
                               Matrix4f matrix, float x, float y, float z, int color, float u, float v, int light) {
-        float x2 = MatrixHelper.transformPositionX(matrix, x, y, z);
-        float y2 = MatrixHelper.transformPositionY(matrix, x, y, z);
-        float z2 = MatrixHelper.transformPositionZ(matrix, x, y, z);
+        float x2 = MatrixHelperInternal.transformPositionX(matrix, x, y, z);
+        float y2 = MatrixHelperInternal.transformPositionY(matrix, x, y, z);
+        float z2 = MatrixHelperInternal.transformPositionZ(matrix, x, y, z);
 
         GlyphVertex.put(buffer, x2, y2, z2, color, u, v, light);
     }

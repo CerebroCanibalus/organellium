@@ -2,7 +2,7 @@ package team.visceral.organellium.impl.mixin.core;
 
 import net.minecraft.CrashReport;
 import net.neoforged.neoforge.logging.CrashReportExtender;
-import team.visceral.organellium.integrity.MixinTaintDetector;
+import team.visceral.organellium.impl.integrity.MixinTaintDetector;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
