@@ -65,11 +65,19 @@ public final class CauceAdaptiveBudgetController {
 
     private final AtomicInteger maxPrefetchDistance = new AtomicInteger(CauceConfig.maxPrefetchDistance());
 
+    // Force-recovery: if we have been in CRITICAL for longer than this without
+    // frame-time or heap pressure, the latency EMA is slow to decay and keeps us
+    // throttled unnecessarily. Force a step toward NORMAL.
+    private static final long FORCED_RECOVERY_CRITICAL_MS = 10_000L;
+    private static final double FORCED_RECOVERY_FRAME_TIME_MAX_MS = 25.0;  // 40+ FPS
+    private static final int FORCED_RECOVERY_HEAP_MAX_PERCENT = 80;
+
     private final AtomicLong smoothedFrameTimeNanos = new AtomicLong();
     private final AtomicLong smoothedBuildLatencyNanos = new AtomicLong();
 
     private final AtomicLong lastUpdate = new AtomicLong(System.currentTimeMillis());
     private final AtomicLong lastLog = new AtomicLong(System.currentTimeMillis());
+    private final AtomicLong enteredCriticalAt = new AtomicLong(Long.MAX_VALUE);
 
     private final MemoryMXBean memoryMXBean = ManagementFactory.getMemoryMXBean();
 
@@ -97,6 +105,23 @@ public final class CauceAdaptiveBudgetController {
         this.lastUpdate.set(now);
 
         Pressure pressure = evaluatePressure();
+
+        // Track when we enter CRITICAL
+        if (pressure == Pressure.CRITICAL) {
+            this.enteredCriticalAt.compareAndSet(Long.MAX_VALUE, now);
+        } else {
+            this.enteredCriticalAt.set(Long.MAX_VALUE);
+        }
+
+        // Force recovery if stuck in CRITICAL too long despite healthy frame time & heap
+        if (pressure == Pressure.CRITICAL && isStuckInCritical(now)) {
+            pressure = Pressure.HIGH;
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug("Forced recovery from CRITICAL after {}ms — frame time and heap are healthy, latency EMA is stale.",
+                        now - this.enteredCriticalAt.get());
+            }
+        }
+
         this.currentPressure.set(pressure);
         applyPressureResponse(pressure);
 
@@ -124,6 +149,31 @@ public final class CauceAdaptiveBudgetController {
 
     public int maxPrefetchDistance() {
         return this.maxPrefetchDistance.get();
+    }
+
+    /**
+     * Returns {@code true} if we have been stuck in CRITICAL pressure for longer than
+     * {@link #FORCED_RECOVERY_CRITICAL_MS} while frame time and heap are both healthy.
+     * This prevents the smoothed latency EMA from keeping the system throttled after the
+     * chunk storm that caused the spike has passed.
+     */
+    private boolean isStuckInCritical(long now) {
+        long entered = this.enteredCriticalAt.get();
+        if (entered == Long.MAX_VALUE || now - entered < FORCED_RECOVERY_CRITICAL_MS) {
+            return false;
+        }
+
+        double frameTimeMs = TimeUnit.NANOSECONDS.toMillis(this.smoothedFrameTimeNanos.get());
+        if (frameTimeMs > FORCED_RECOVERY_FRAME_TIME_MAX_MS) {
+            return false;  // genuinely struggling
+        }
+
+        int heapPct = heapUsedPercent();
+        if (heapPct > FORCED_RECOVERY_HEAP_MAX_PERCENT) {
+            return false;  // genuinely under memory pressure
+        }
+
+        return true;
     }
 
     private Pressure evaluatePressure() {

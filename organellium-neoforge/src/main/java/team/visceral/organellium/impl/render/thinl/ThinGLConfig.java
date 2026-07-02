@@ -8,7 +8,10 @@ package team.visceral.organellium.impl.render.thinl;
  */
 public final class ThinGLConfig {
     private static final boolean ENABLED = Boolean.getBoolean("organellium.render.thigl");
-    private static final boolean METRICS = Boolean.getBoolean("organellium.render.thigl.metrics");
+    // Metrics are ON by default when ThinGL is enabled — tracking overhead is negligible.
+    // Can be explicitly disabled with -Dorganellium.render.thigl.metrics=false.
+    private static final boolean METRICS = Boolean.parseBoolean(
+            System.getProperty("organellium.render.thigl.metrics", "true"));
     private static final int MAX_TEXTURE_UNITS = Integer.parseInt(
             System.getProperty("organellium.render.thigl.maxTextureUnits", "16"));
 
@@ -19,8 +22,9 @@ public final class ThinGLConfig {
         return ENABLED;
     }
 
+    /** Metrics recording is enabled by default when ThinGL is on. Explicitly set false to disable. */
     public static boolean metrics() {
-        return METRICS;
+        return ENABLED && METRICS;
     }
 
     public static int maxTextureUnits() {

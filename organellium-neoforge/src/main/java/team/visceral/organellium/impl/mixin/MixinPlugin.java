@@ -134,7 +134,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
         ModFile modFile = modFileInfo.getFile();
         Set<Path> rootPaths = new HashSet<>();
         // This allows us to see it from multiple sourcesets if need be
-        for(String basePackage : new String[] { "core", "modcompat" }) {
+        for(String basePackage : new String[] { "core", "features", "modcompat" }) {
             Path mixinPackagePath = modFile.findResource("team", "visceral", "organellium", "impl", "mixin", basePackage);
             if(Files.exists(mixinPackagePath)) {
                 rootPaths.add(mixinPackagePath.getParent().toAbsolutePath());
