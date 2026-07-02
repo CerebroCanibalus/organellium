@@ -71,6 +71,7 @@ public class Organellium {
     public void onClientSetup(final FMLClientSetupEvent event) {
         FlawlessFrames.onClientInitialization();
         new ThinGLMetricsTicker();
+        new team.visceral.organellium.impl.render.profiling.LightDebugOverlay();
     }
 
     private static void initializeRenderPipeline() {
