@@ -70,23 +70,23 @@ public abstract class LightDataAccess {
 
         int lu = state.getLightEmission(world, pos);
 
-        // OPTIMIZE: Do not calculate light data if the block is full and opaque and does not emit light.
+        // Always calculate proper light values - never shortcut opaque blocks.
+        // The previous optimization (fo && lu == 0) -> bl=0, sl=0 was breaking
+        // Ambient Occlusion for adjacent faces, causing visible 'cutoff lighting'
+        // artifacts on block edges. All blocks now compute proper light values
+        // through the vanilla path, ensuring AO and day/night cycle respond
+        // correctly regardless of block opacity.
         int bl;
         int sl;
-        if (fo && lu == 0) {
-            bl = 0;
-            sl = 0;
+
+        if (em) {
+            bl = world.getBrightness(LightLayer.BLOCK, pos);
+            sl = world.getBrightness(LightLayer.SKY, pos);
         } else {
-            // calculate light data using custom approach for emissive blocks, and vanilla otherwise
-            if (em) {
-                bl = world.getBrightness(LightLayer.BLOCK, pos);
-                sl = world.getBrightness(LightLayer.SKY, pos);
-            } else {
-                // call the vanilla method so mods using custom lightmap logic work correctly
-                int packedCoords = LevelRenderer.getLightColor(world, state, pos);
-                bl = LightTexture.block(packedCoords);
-                sl = LightTexture.sky(packedCoords);
-            }
+            // call the vanilla method so mods using custom lightmap logic work correctly
+            int packedCoords = LevelRenderer.getLightColor(world, state, pos);
+            bl = LightTexture.block(packedCoords);
+            sl = LightTexture.sky(packedCoords);
         }
 
         // FIX: Do not apply AO from blocks that emit light
