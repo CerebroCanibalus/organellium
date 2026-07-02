@@ -32,10 +32,10 @@ public final class LightDebugOverlay {
         this.mc = Minecraft.getInstance();
         this.profiler = RenderPipelineProfiler.getInstance();
 
-        NeoForge.EVENT_BUS.addListener(this::onRenderGui);
+        NeoForge.EVENT_BUS.addListener(this::onRenderGuiPost);
     }
 
-    private void onRenderGui(RenderGuiEvent event) {
+    private void onRenderGuiPost(RenderGuiEvent.Post event) {
         if (!this.profiler.isLightDebug()) {
             return; // overlay hidden when lightdebug is OFF
         }
