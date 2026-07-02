@@ -228,6 +228,10 @@ public abstract class WorldRendererMixin implements WorldRendererExtended {
 
     @Inject(method = "renderLevel", at = @At(value = "FIELD", target = "Lnet/minecraft/client/renderer/LevelRenderer;globalBlockEntities:Ljava/util/Set;", shift = At.Shift.BEFORE, ordinal = 0))
     private void onRenderBlockEntities(DeltaTracker deltaTracker, boolean renderBlockOutline, Camera camera, GameRenderer gameRenderer, LightTexture lightmapTextureManager, Matrix4f pose, Matrix4f positionMatrix, CallbackInfo ci) {
+        // Chunk rendering binds the lightmap via GlStateManager._bindTexture() which does
+        // NOT update RenderSystem's shader-texture tracking.  Entities and block-entities
+        // rely on RenderSystem.getShaderTexture(2) → we must re-sync here.
+        this.renderer.rebindLightTextureForEntities();
         this.renderer.renderBlockEntities(pose, this.renderBuffers, this.destructionProgress, camera, deltaTracker.getGameTimeDeltaPartialTick(false));
     }
 

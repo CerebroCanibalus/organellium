@@ -288,6 +288,24 @@ public class OrganelliumWorldRenderer {
         }
     }
 
+    /**
+     * Ensures the lightmap texture is correctly bound to texture unit 2 for entity and
+     * block-entity rendering.
+     *
+     * <p>The chunk renderer binds the lightmap via {@code GlStateManager._bindTexture()},
+     * which does NOT update {@link com.mojang.blaze3d.systems.RenderSystem RenderSystem's}
+     * internal shader-texture tracking.  Since entity shaders rely on
+     * {@link com.mojang.blaze3d.systems.RenderSystem#getShaderTexture(int)} to find the
+     * lightmap, we must explicitly synchronise {@code RenderSystem} <em>after</em> all
+     * chunk layers have been drawn and <em>before</em> entities and block entities render.</p>
+     */
+    public void rebindLightTextureForEntities() {
+        LightTexture lightTexture = this.client.gameRenderer.lightTexture();
+        if (lightTexture != null) {
+            lightTexture.turnOnLightLayer();
+        }
+    }
+
     public void reload() {
         if (this.world == null) {
             return;
