@@ -7,5 +7,9 @@ public abstract class GlUniform<T> {
         this.index = index;
     }
 
+    public int getLocation() {
+        return this.index;
+    }
+
     public abstract void set(T value);
 }

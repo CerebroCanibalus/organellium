@@ -8,6 +8,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import team.visceral.organellium.impl.cauce.snapshot.SectionSnapshot;
 import team.visceral.organellium.impl.world.ReadableContainerExtended;
 import team.visceral.organellium.impl.world.WorldSlice;
+import team.visceral.organellium.impl.Organellium;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
@@ -32,11 +33,13 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class ClonedChunkSection {
     private static final DataLayer DEFAULT_SKY_LIGHT_ARRAY = new DataLayer(15);
     private static final DataLayer DEFAULT_BLOCK_LIGHT_ARRAY = new DataLayer(0);
     private static final PalettedContainer<BlockState> DEFAULT_STATE_CONTAINER = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
+    private static final AtomicBoolean LOGGED_CLONED_SKY_DIAGNOSTIC = new AtomicBoolean(false);
 
     private final SectionPos pos;
 
@@ -98,10 +101,18 @@ public class ClonedChunkSection {
 
         this.blockData = snapshot.getBlockData();
         this.biomeData = snapshot.getBiomeData();
-        this.lightDataArrays = new DataLayer[] {
-                snapshot.getLightArray(LightLayer.BLOCK),
-                snapshot.getLightArray(LightLayer.SKY)
-        };
+
+        DataLayer blockLight = snapshot.getLightArray(LightLayer.BLOCK);
+        DataLayer skyLight = snapshot.getLightArray(LightLayer.SKY);
+
+        if (skyLight == null && world.dimensionType().hasSkyLight()) {
+            skyLight = DEFAULT_SKY_LIGHT_ARRAY;
+            if (LOGGED_CLONED_SKY_DIAGNOSTIC.compareAndSet(false, true)) {
+                Organellium.logger().warn("[LightDebug] ClonedChunkSection from snapshot had null sky light at {}, falling back to default 15.", pos);
+            }
+        }
+
+        this.lightDataArrays = new DataLayer[] { blockLight, skyLight };
 
         this.blockEntityMap = snapshot.getBlockEntityMap();
         this.modelDataMap = snapshot.getModelDataMap();

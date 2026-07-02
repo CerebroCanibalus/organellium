@@ -15,7 +15,11 @@ import team.visceral.organellium.impl.render.chunk.compile.ChunkBuildOutput;
 import team.visceral.organellium.impl.render.chunk.data.BuiltSectionMeshParts;
 import team.visceral.organellium.impl.render.chunk.terrain.DefaultTerrainRenderPasses;
 import team.visceral.organellium.impl.render.chunk.terrain.TerrainRenderPass;
+import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkVertexType;
+import team.visceral.organellium.impl.render.indirect.GlobalChunkGeometryBuffer;
+import team.visceral.organellium.impl.render.indirect.IndirectDrawConfig;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 
@@ -23,9 +27,31 @@ public class RenderRegionManager {
     private final Long2ReferenceOpenHashMap<RenderRegion> regions = new Long2ReferenceOpenHashMap<>();
 
     private final StagingBuffer stagingBuffer;
+    private final @Nullable GlobalChunkGeometryBuffer globalGeometryBuffer;
 
-    public RenderRegionManager(CommandList commandList) {
+    public RenderRegionManager(CommandList commandList, ChunkVertexType vertexType) {
         this.stagingBuffer = createStagingBuffer(commandList);
+        this.globalGeometryBuffer = IndirectDrawConfig.enabled()
+                ? new GlobalChunkGeometryBuffer(commandList, this.stagingBuffer, vertexType)
+                : null;
+
+        if (this.globalGeometryBuffer != null) {
+            this.globalGeometryBuffer.addResizeListener(this::onGlobalBufferResized);
+        }
+    }
+
+    private void onGlobalBufferResized() {
+        try (CommandList commandList = RenderDevice.INSTANCE.createCommandList()) {
+            for (RenderRegion region : this.regions.values()) {
+                region.refresh(commandList);
+            }
+        }
+    }
+
+    private void notifyGlobalResizeIfNeeded() {
+        if (this.globalGeometryBuffer != null) {
+            this.globalGeometryBuffer.notifyResize();
+        }
     }
 
     public void update() {
@@ -93,6 +119,7 @@ public class RenderRegionManager {
         // Once invalidated the tessellation will be re-created on the next attempted use
         if (bufferChanged) {
             region.refresh(commandList);
+            notifyGlobalResizeIfNeeded();
         }
 
         // Collect the upload results
@@ -140,6 +167,7 @@ public class RenderRegionManager {
         // Once invalidated the tessellation will be re-created on the next attempted use
         if (bufferChanged) {
             region.refresh(commandList);
+            notifyGlobalResizeIfNeeded();
         }
 
         // Collect the upload results
@@ -166,6 +194,11 @@ public class RenderRegionManager {
         }
 
         this.regions.clear();
+
+        if (this.globalGeometryBuffer != null) {
+            this.globalGeometryBuffer.delete(commandList);
+        }
+
         this.stagingBuffer.delete(commandList);
     }
 
@@ -175,6 +208,10 @@ public class RenderRegionManager {
 
     public StagingBuffer getStagingBuffer() {
         return this.stagingBuffer;
+    }
+
+    public @Nullable GlobalChunkGeometryBuffer getGlobalGeometryBuffer() {
+        return this.globalGeometryBuffer;
     }
 
     public RenderRegion createForChunk(int chunkX, int chunkY, int chunkZ) {
@@ -189,7 +226,7 @@ public class RenderRegionManager {
         var instance = this.regions.get(key);
 
         if (instance == null) {
-            this.regions.put(key, instance = new RenderRegion(x, y, z, this.stagingBuffer));
+            this.regions.put(key, instance = new RenderRegion(x, y, z, this.stagingBuffer, this.globalGeometryBuffer));
         }
 
         return instance;

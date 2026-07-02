@@ -1,6 +1,7 @@
 package team.visceral.organellium.impl.render.chunk.shader;
 
 import com.mojang.blaze3d.platform.GlStateManager;
+import team.visceral.organellium.impl.gl.shader.uniform.GlUniform;
 import team.visceral.organellium.impl.gl.shader.uniform.GlUniformFloat3v;
 import team.visceral.organellium.impl.gl.shader.uniform.GlUniformInt;
 import team.visceral.organellium.impl.gl.shader.uniform.GlUniformMatrix4f;
@@ -10,6 +11,7 @@ import org.lwjgl.opengl.GL32C;
 
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.function.IntFunction;
 
 /**
  * A forward-rendering shader program for chunks.
@@ -25,13 +27,13 @@ public class ChunkShaderInterface {
     private final ChunkShaderFogComponent fogShader;
 
     public ChunkShaderInterface(ShaderBindingContext context, ChunkShaderOptions options) {
-        this.uniformModelViewMatrix = context.bindUniform("u_ModelViewMatrix", GlUniformMatrix4f::new);
-        this.uniformProjectionMatrix = context.bindUniform("u_ProjectionMatrix", GlUniformMatrix4f::new);
-        this.uniformRegionOffset = context.bindUniform("u_RegionOffset", GlUniformFloat3v::new);
+        this.uniformModelViewMatrix = bindUniformOptional(context, "u_ModelViewMatrix", GlUniformMatrix4f::new);
+        this.uniformProjectionMatrix = bindUniformOptional(context, "u_ProjectionMatrix", GlUniformMatrix4f::new);
+        this.uniformRegionOffset = bindUniformOptional(context, "u_RegionOffset", GlUniformFloat3v::new);
 
         this.uniformTextures = new EnumMap<>(ChunkShaderTextureSlot.class);
-        this.uniformTextures.put(ChunkShaderTextureSlot.BLOCK, context.bindUniform("u_BlockTex", GlUniformInt::new));
-        this.uniformTextures.put(ChunkShaderTextureSlot.LIGHT, context.bindUniform("u_LightTex", GlUniformInt::new));
+        this.uniformTextures.put(ChunkShaderTextureSlot.BLOCK, bindUniformOptional(context, "u_BlockTex", GlUniformInt::new));
+        this.uniformTextures.put(ChunkShaderTextureSlot.LIGHT, bindUniformOptional(context, "u_LightTex", GlUniformInt::new));
 
         this.fogShader = options.fog().getFactory().apply(context);
     }
@@ -44,22 +46,38 @@ public class ChunkShaderInterface {
     }
 
     private void bindTexture(ChunkShaderTextureSlot slot, int textureId) {
-        GlStateManager._activeTexture(GL32C.GL_TEXTURE0 + slot.ordinal());
+        int unit = slot.getTextureUnit();
+        GlStateManager._activeTexture(GL32C.GL_TEXTURE0 + unit);
         GlStateManager._bindTexture(textureId);
 
         var uniform = this.uniformTextures.get(slot);
-        uniform.setInt(slot.ordinal());
+        uniform.setInt(unit);
+    }
+
+    static <U extends GlUniform<?>> U bindUniformOptional(ShaderBindingContext context, String name, IntFunction<U> factory) {
+        int index = org.lwjgl.opengl.GL20C.glGetUniformLocation(context.getProgramHandle(), name);
+        if (index < 0) {
+            // Uniform was optimized out by the shader compiler; return a no-op uniform.
+            return factory.apply(-1);
+        }
+        return factory.apply(index);
     }
 
     public void setProjectionMatrix(Matrix4fc matrix) {
-        this.uniformProjectionMatrix.set(matrix);
+        if (this.uniformProjectionMatrix != null && this.uniformProjectionMatrix.getLocation() >= 0) {
+            this.uniformProjectionMatrix.set(matrix);
+        }
     }
 
     public void setModelViewMatrix(Matrix4fc matrix) {
-        this.uniformModelViewMatrix.set(matrix);
+        if (this.uniformModelViewMatrix != null && this.uniformModelViewMatrix.getLocation() >= 0) {
+            this.uniformModelViewMatrix.set(matrix);
+        }
     }
 
     public void setRegionOffset(float x, float y, float z) {
-        this.uniformRegionOffset.set(x, y, z);
+        if (this.uniformRegionOffset != null && this.uniformRegionOffset.getLocation() >= 0) {
+            this.uniformRegionOffset.set(x, y, z);
+        }
     }
 }

@@ -29,11 +29,21 @@ public final class CauceAdaptiveBudgetController {
     private static final long UPDATE_INTERVAL_MS = 1000L;
     private static final long LOG_INTERVAL_MS = 5000L;
 
-    // Percentage thresholds for pressure classification
-    private static final double LATENCY_HIGH_MS = 50.0;  // p95 scheduled->built above this = pressure
-    private static final double LATENCY_CRITICAL_MS = 100.0;
+    // Latency thresholds for pressure classification. These intentionally use the p95
+    // scheduled->built latency, which reflects how long Cauce itself takes to mesh a
+    // chunk once it has been submitted. Large values are needed because chunk storms
+    // at high render distances can temporarily spike the queue without the system being
+    // genuinely overloaded.
+    private static final double LATENCY_HIGH_MS = 250.0;
+    private static final double LATENCY_CRITICAL_MS = 750.0;
+
     private static final int HEAP_HIGH_PERCENT = 85;
     private static final int HEAP_CRITICAL_PERCENT = 95;
+
+    // Frame time relative to a 60 FPS baseline. A sustained frame time above this
+    // indicates the renderer is struggling, so we throttle build work to let the
+    // frame catch up.
+    private static final double FRAME_TIME_HIGH_MS = 25.0;
 
     // Smoothing constants
     private static final double FRAME_TIME_ALPHA = 0.1;
@@ -127,9 +137,9 @@ public final class CauceAdaptiveBudgetController {
             return Pressure.HIGH;
         }
 
-        // Frame time relative to 60 FPS baseline
+        // Frame time relative to a configurable FPS baseline
         double frameTimeMs = TimeUnit.NANOSECONDS.toMillis(this.smoothedFrameTimeNanos.get());
-        if (frameTimeMs > 20.0) {
+        if (frameTimeMs > FRAME_TIME_HIGH_MS) {
             return Pressure.HIGH;
         }
 
@@ -144,16 +154,16 @@ public final class CauceAdaptiveBudgetController {
 
         switch (pressure) {
             case CRITICAL -> {
-                build = Math.max(1, build - 2);
+                build = Math.max(1, build - 1);
                 upload = 1;
                 prepare = Math.max(1, prepare - 1);
-                prefetch = Math.max(0, prefetch - 2);
+                prefetch = Math.max(0, prefetch - 1);
             }
             case HIGH -> {
-                build = Math.max(1, build - 1);
+                build = Math.max(2, build - 1);
                 upload = Math.max(1, upload);
                 prepare = Math.max(1, prepare);
-                prefetch = Math.max(0, prefetch - 1);
+                prefetch = Math.max(1, prefetch - 1);
             }
             case NORMAL -> {
                 // Slowly recover toward configured defaults
@@ -173,6 +183,10 @@ public final class CauceAdaptiveBudgetController {
         this.uploadWorkers.set(upload);
         this.prepareWorkers.set(prepare);
         this.maxPrefetchDistance.set(prefetch);
+
+        this.scheduler.setWorkers(CauceLane.BUILD, build);
+        this.scheduler.setWorkers(CauceLane.UPLOAD, upload);
+        this.scheduler.setWorkers(CauceLane.PREPARE, prepare);
     }
 
     private static int approach(int current, int target, int step) {
@@ -231,11 +245,14 @@ public final class CauceAdaptiveBudgetController {
     }
 
     private void logState(Pressure pressure) {
-        LOGGER.info("Cauce budget state: pressure={} buildWorkers={} uploadWorkers={} prepareWorkers={} prefetchDistance={} heapUsed={}% frameTime={}ms",
+        LOGGER.info("Cauce budget state: pressure={} buildWorkers={} (pool={}) uploadWorkers={} (pool={}) prepareWorkers={} (pool={}) prefetchDistance={} heapUsed={}% frameTime={}ms",
                 pressure,
                 this.buildWorkers.get(),
+                this.scheduler.workers(CauceLane.BUILD),
                 this.uploadWorkers.get(),
+                this.scheduler.workers(CauceLane.UPLOAD),
                 this.prepareWorkers.get(),
+                this.scheduler.workers(CauceLane.PREPARE),
                 this.maxPrefetchDistance.get(),
                 heapUsedPercent(),
                 TimeUnit.NANOSECONDS.toMillis(this.smoothedFrameTimeNanos.get()));

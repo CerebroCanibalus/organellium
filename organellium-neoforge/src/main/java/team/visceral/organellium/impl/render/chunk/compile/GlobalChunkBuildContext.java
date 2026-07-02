@@ -8,6 +8,13 @@ public final class GlobalChunkBuildContext {
     private static ChunkBuildContext mainThreadContext;
     private static final Thread mainThread = ((MinecraftAccessor) Minecraft.getInstance()).organellium$getGameThread();
 
+    /**
+     * Fallback context for threads that are neither the main thread nor implement {@link Holder}.
+     * Used by Cauce async build workers to make their per-task {@link ChunkBuildContext} visible
+     * to code (such as fluid rendering) that relies on this global accessor.
+     */
+    private static final ThreadLocal<ChunkBuildContext> threadLocalContext = new ThreadLocal<>();
+
     private GlobalChunkBuildContext() {}
 
     public static void setMainThread() {
@@ -25,12 +32,28 @@ public final class GlobalChunkBuildContext {
         } else if(thread instanceof Holder holder) {
             return holder.organellium$getGlobalContext();
         } else {
-            return null;
+            return threadLocalContext.get();
         }
     }
 
     public static void bindMainThread(ChunkBuildContext context) {
         mainThreadContext = context;
+    }
+
+    /**
+     * Binds a {@link ChunkBuildContext} to the current thread via a {@link ThreadLocal}.
+     * This is the preferred way for non-{@link Holder} worker threads (e.g. Cauce lanes)
+     * to expose their build context to {@link #get()}.
+     */
+    public static void bindThread(ChunkBuildContext context) {
+        threadLocalContext.set(context);
+    }
+
+    /**
+     * Removes the {@link ThreadLocal} build context for the current thread.
+     */
+    public static void unbindThread() {
+        threadLocalContext.remove();
     }
 
     public interface Holder {

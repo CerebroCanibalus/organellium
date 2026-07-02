@@ -57,16 +57,27 @@ public final class CauceChunkRenderContext {
         for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
             for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
                 ChunkSnapshot chunkSnapshot = snapshotCache.acquire(chunkX, chunkZ);
-
-                if (chunkSnapshot == null) {
-                    return null;
-                }
+                boolean isNeighbor = chunkX != origin.getX() || chunkZ != origin.getZ();
 
                 for (int chunkY = minChunkY; chunkY <= maxChunkY; chunkY++) {
                     int sectionIndex = world.getSectionIndexFromSectionY(chunkY);
-                    SectionSnapshot sectionSnapshot = chunkSnapshot.getSection(sectionIndex);
-                    SectionPos pos = SectionPos.of(chunkX, chunkY, chunkZ);
+                    SectionSnapshot sectionSnapshot;
 
+                    if (sectionIndex < 0 || sectionIndex >= chunkSnapshot.getSections().length) {
+                        // Section Y is outside the world's vertical bounds; use an empty snapshot.
+                        sectionSnapshot = SectionSnapshot.empty(world, SectionPos.of(chunkX, chunkY, chunkZ));
+                    } else if (chunkSnapshot != null) {
+                        sectionSnapshot = chunkSnapshot.getSection(sectionIndex);
+                    } else if (isNeighbor) {
+                        // Missing neighbor: use an empty snapshot so the origin section can still be meshed.
+                        // It will be rebuilt once the neighbor arrives and triggers a rebuild.
+                        sectionSnapshot = SectionSnapshot.empty(world, SectionPos.of(chunkX, chunkY, chunkZ));
+                    } else {
+                        // Origin chunk missing: can't build anything meaningful.
+                        return null;
+                    }
+
+                    SectionPos pos = SectionPos.of(chunkX, chunkY, chunkZ);
                     sections[getLocalSectionIndex(chunkX - minChunkX, chunkY - minChunkY, chunkZ - minChunkZ)] =
                             new ClonedChunkSection(world, pos, sectionSnapshot);
                 }

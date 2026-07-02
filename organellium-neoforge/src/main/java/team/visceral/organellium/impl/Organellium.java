@@ -16,6 +16,11 @@ import team.visceral.organellium.impl.render.ShaderModBridge;
 import team.visceral.organellium.impl.cauce.CauceOrchestrator;
 import team.visceral.organellium.impl.cauce.CauceConfig;
 import team.visceral.organellium.impl.cauce.metrics.CauceClientCommands;
+import team.visceral.organellium.impl.render.indirect.IndirectDrawConfig;
+import team.visceral.organellium.impl.render.indirect.RenderCompatibilityManager;
+import team.visceral.organellium.impl.render.profiling.RenderProfileClientCommands;
+import team.visceral.organellium.impl.render.thinl.ThinGLClientCommands;
+import team.visceral.organellium.impl.render.thinl.ThinGLMetricsTicker;
 import team.visceral.organellium.impl.sodium.FlawlessFrames;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,6 +61,8 @@ public class Organellium {
             CauceOrchestrator.initialize();
         }
 
+        initializeRenderPipeline();
+
         modEventBus.addListener(this::onClientSetup);
 
         NeoForge.EVENT_BUS.addListener(this::registerClientCommands);
@@ -63,10 +70,28 @@ public class Organellium {
 
     public void onClientSetup(final FMLClientSetupEvent event) {
         FlawlessFrames.onClientInitialization();
+        new ThinGLMetricsTicker();
+    }
+
+    private static void initializeRenderPipeline() {
+        LOGGER.info("Indirect draw property: {} (isAvailable={})", System.getProperty("organellium.render.indirect_draw"), IndirectDrawConfig.isAvailable());
+
+        if (!IndirectDrawConfig.isAvailable()) {
+            return;
+        }
+
+        var compatibility = new RenderCompatibilityManager();
+        compatibility.logIssues();
+
+        if (!compatibility.isCompatible()) {
+            IndirectDrawConfig.setFallbackReason(IndirectDrawConfig.IndirectDrawFallbackReason.DRIVER_ERROR);
+        }
     }
 
     private void registerClientCommands(final RegisterClientCommandsEvent event) {
         CauceClientCommands.register(event.getDispatcher());
+        ThinGLClientCommands.register(event.getDispatcher());
+        RenderProfileClientCommands.register(event.getDispatcher());
     }
 
     public static OrganelliumOptions options() {

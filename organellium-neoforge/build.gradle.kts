@@ -62,10 +62,18 @@ neoForge {
         create("client") {
             client()
             gameDirectory = project.file("run")
-            // Default Cauce flags for development testing
-            systemProperty("organellium.cauce.enabled", "true")
-            systemProperty("organellium.cauce.use_snapshots", "true")
-            systemProperty("organellium.cauce.gametest", "true")
+            // Development flags: all experimental features are opt-in via -D to avoid
+            // regressions in the default dev run.
+            systemProperty("organellium.cauce.enabled", System.getProperty("organellium.cauce.enabled", "false"))
+            systemProperty("organellium.cauce.use_snapshots", System.getProperty("organellium.cauce.use_snapshots", "false"))
+            systemProperty("organellium.cauce.gametest", System.getProperty("organellium.cauce.gametest", "false"))
+            systemProperty("organellium.render.thigl", System.getProperty("organellium.render.thigl", "false"))
+            systemProperty("organellium.render.thigl.metrics", System.getProperty("organellium.render.thigl.metrics", "false"))
+            systemProperty("organellium.render.indirect_draw", System.getProperty("organellium.render.indirect_draw", "false"))
+            systemProperty("organellium.render.indirect_draw.metrics", System.getProperty("organellium.render.indirect_draw.metrics", "false"))
+            systemProperty("organellium.render.indirect_draw.debug", System.getProperty("organellium.render.indirect_draw.debug", "false"))
+            systemProperty("organellium.render.profiling", System.getProperty("organellium.render.profiling", "false"))
+            systemProperty("organellium.render.profiling.intervalMs", System.getProperty("organellium.render.profiling.intervalMs", "5000"))
         }
         create("gameTestClient") {
             type = "client"

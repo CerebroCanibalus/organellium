@@ -1,4 +1,4 @@
-#version 330 core
+#version 430 core
 
 #import <organellium:include/fog.glsl>
 #import <organellium:include/chunk_vertex.glsl>
@@ -7,6 +7,10 @@
 
 out vec4 v_Color;
 out vec2 v_TexCoord;
+
+#ifdef USE_LIGHTMAP_DEBUG
+out vec4 v_LightDebugColor;
+#endif
 
 out float v_MaterialMipBias;
 #ifdef USE_FRAGMENT_DISCARD
@@ -23,6 +27,9 @@ uniform vec3 u_RegionOffset;
 uniform sampler2D u_LightTex; // The light map texture sampler
 
 vec4 _sample_lightmap(sampler2D lightMap, ivec2 uv) {
+    // Embeddium stores light coords scaled by 16 (0-240, where 0-15 is the actual light level).
+    // Divide by 256.0 to normalize to 0-0.9375, then clamp to valid texel centers within [0.5/16, 15.5/16].
+    // WARNING: (uv + 0.5) / 16.0 is WRONG here because uv is in 0-240 range, not 0-15!
     return texture(lightMap, clamp(uv / 256.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
 }
 
@@ -52,6 +59,11 @@ void main() {
     // Add the light color to the vertex color, and pass the texture coordinates to the fragment shader
     v_Color = _vert_color * _sample_lightmap(u_LightTex, _vert_tex_light_coord);
     v_TexCoord = _vert_tex_diffuse_coord;
+
+#ifdef USE_LIGHTMAP_DEBUG
+    // Diagnostic: red = block light, green = sky light. No block texture influence.
+    v_LightDebugColor = vec4(_vert_tex_light_coord.x / 15.0, _vert_tex_light_coord.y / 15.0, 0.0, 1.0);
+#endif
 
     v_MaterialMipBias = _material_mip_bias(_material_params);
 #ifdef USE_FRAGMENT_DISCARD

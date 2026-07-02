@@ -14,8 +14,6 @@ import org.apache.logging.log4j.Logger;
 import team.visceral.organellium.impl.cauce.gametest.CauceGameTestSession;
 import team.visceral.organellium.impl.cauce.scheduler.CauceLane;
 
-import team.visceral.organellium.impl.cauce.gametest.CauceGameTestSession;
-
 import java.util.Locale;
 
 public class ChunkLifecycleMetrics {
@@ -81,6 +79,14 @@ public class ChunkLifecycleMetrics {
     public synchronized void recordBuildScheduled(long sectionKey) {
         long now = System.nanoTime();
         Snapshot snapshot = pending.computeIfAbsent(sectionKey, k -> new Snapshot());
+
+        // Avoid counting the same scheduling attempt multiple times if the section is
+        // re-queued due to backpressure or promotion. Only record the first schedule
+        // after the section became ready.
+        if (snapshot.buildScheduled != 0) {
+            return;
+        }
+
         snapshot.buildScheduled = now;
 
         if (snapshot.statusReady != 0) {

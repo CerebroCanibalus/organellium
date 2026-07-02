@@ -13,6 +13,9 @@ public class GlUniformInt extends GlUniform<Integer> {
     }
 
     public void setInt(int value) {
+        if (this.index < 0) {
+            return;
+        }
         GL30C.glUniform1i(this.index, value);
     }
 }

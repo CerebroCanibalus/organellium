@@ -7,14 +7,24 @@ import team.visceral.organellium.impl.gl.state.GlStateTracker;
 import team.visceral.organellium.impl.gl.sync.GlFence;
 import team.visceral.organellium.impl.gl.tessellation.*;
 import team.visceral.organellium.impl.gl.util.EnumBitField;
+import team.visceral.organellium.impl.render.thinl.ThinGL;
+import team.visceral.organellium.impl.render.thinl.ThinGLStateTracker;
 import org.lwjgl.opengl.*;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import java.nio.ByteBuffer;
 
 public class GLRenderDevice implements RenderDevice {
-    private final GlStateTracker stateTracker = new GlStateTracker();
+    private final GlStateTracker stateTracker = createStateTracker();
     private final CommandList commandList = new ImmediateCommandList(this.stateTracker);
     private final DrawCommandList drawCommandList = new ImmediateDrawCommandList();
+
+    private static GlStateTracker createStateTracker() {
+        if (ThinGL.enabled()) {
+            return ThinGL.getInstance().tracker();
+        }
+
+        return new GlStateTracker();
+    }
 
     private final DeviceFunctions functions = new DeviceFunctions(this);
 
@@ -37,6 +47,7 @@ public class GLRenderDevice implements RenderDevice {
         BufferUploader.reset();
 
         this.stateTracker.clear();
+        ThinGL.resetState();
         this.isActive = true;
     }
 
@@ -47,6 +58,7 @@ public class GLRenderDevice implements RenderDevice {
         }
 
         this.stateTracker.clear();
+        ThinGL.resetState();
         this.isActive = false;
     }
 
@@ -276,6 +288,15 @@ public class GLRenderDevice implements RenderDevice {
                     batch.pElementPointer,
                     batch.size(),
                     batch.pBaseVertex);
+        }
+
+        @Override
+        public void multiDrawElementsIndirect(team.visceral.organellium.impl.render.indirect.GlobalChunkGeometryBuffer buffer, GlIndexType indexType) {
+            GlPrimitiveType primitiveType = GLRenderDevice.this.activeTessellation.getPrimitiveType();
+
+            GL43C.glBindBuffer(GL43C.GL_DRAW_INDIRECT_BUFFER, buffer.getIndirectBuffer().handle());
+            GL43C.nglMultiDrawElementsIndirect(primitiveType.getId(), indexType.getFormatId(), 0L, buffer.getCommandCount(), 0);
+            GL43C.glBindBuffer(GL43C.GL_DRAW_INDIRECT_BUFFER, 0);
         }
 
         @Override

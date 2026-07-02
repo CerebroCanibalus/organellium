@@ -1,5 +1,6 @@
 package team.visceral.organellium.impl.cauce.jobs;
 
+import net.minecraft.client.multiplayer.ClientLevel;
 import team.visceral.organellium.impl.Organellium;
 import team.visceral.organellium.impl.cauce.CauceOrchestrator;
 import team.visceral.organellium.impl.cauce.scheduler.CauceLane;
@@ -8,9 +9,10 @@ import team.visceral.organellium.impl.render.chunk.compile.ChunkBuildOutput;
 import team.visceral.organellium.impl.render.chunk.compile.GlobalChunkBuildContext;
 import team.visceral.organellium.impl.render.chunk.compile.executor.ChunkJobResult;
 import team.visceral.organellium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
+import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkVertexType;
 import team.visceral.organellium.impl.util.task.CancellationToken;
 
-import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 
 /**
@@ -23,32 +25,46 @@ import java.util.function.Consumer;
  * but post-upload book-keeping can be offloaded to lane {@code COMMIT}.</p>
  */
 public final class CauceChunkJobRouter {
+    private final ClientLevel world;
+    private final ChunkVertexType vertexType;
     private final CauceOrchestrator orchestrator;
     private final Consumer<ChunkJobResult<ChunkBuildOutput>> resultCollector;
 
     private final ThreadLocal<ChunkBuildContext> buildContextCache = new ThreadLocal<>();
-    private final ConcurrentLinkedDeque<ChunkBuildContext> contextPool = new ConcurrentLinkedDeque<>();
 
-    public CauceChunkJobRouter(CauceOrchestrator orchestrator, Consumer<ChunkJobResult<ChunkBuildOutput>> resultCollector) {
+    public CauceChunkJobRouter(ClientLevel world, ChunkVertexType vertexType, CauceOrchestrator orchestrator,
+                               Consumer<ChunkJobResult<ChunkBuildOutput>> resultCollector) {
+        this.world = world;
+        this.vertexType = vertexType;
         this.orchestrator = orchestrator;
         this.resultCollector = resultCollector;
     }
 
     /**
-     * Submits a meshing or sort task to the {@code BUILD} lane.
+     * Submits a meshing task to the {@code BUILD} lane.
      * The result is delivered asynchronously to {@code resultCollector}.
+     *
+     * @param cancellationToken token shared with the owning {@link team.visceral.organellium.impl.render.chunk.RenderSection};
+     *                          the worker checks it before starting and during execution to abort early
+     * @return {@code true} if the task was accepted, {@code false} if the lane is saturated
      */
-    public <TASK extends ChunkBuilderTask<ChunkBuildOutput>> void submitBuild(TASK task, long sectionKey, boolean important) {
+    public <TASK extends ChunkBuilderTask<ChunkBuildOutput>> boolean submitBuild(TASK task, long sectionKey, boolean important,
+                                                                                 CancellationToken cancellationToken) {
         var scheduler = this.orchestrator.scheduler();
 
         try {
             scheduler.submit(CauceLane.BUILD, () -> {
+                // If the section was invalidated before this worker picked the task up, abort immediately.
+                if (cancellationToken.isCancelled()) {
+                    return;
+                }
+
                 ChunkBuildContext context = acquireBuildContext();
 
                 try {
-                    GlobalChunkBuildContext.bindMainThread(context);
+                    GlobalChunkBuildContext.bindThread(context);
 
-                    var output = task.execute(context, CANCELLATION_NEVER);
+                    var output = task.execute(context, cancellationToken);
 
                     if (output != null) {
                         this.resultCollector.accept(ChunkJobResult.successfully(output));
@@ -57,14 +73,16 @@ public final class CauceChunkJobRouter {
                     Organellium.logger().error("Cauce build task failed for section {}", sectionKey, t);
                     this.resultCollector.accept(ChunkJobResult.exceptionally(t));
                 } finally {
-                    GlobalChunkBuildContext.bindMainThread(null);
+                    GlobalChunkBuildContext.unbindThread();
                     context.cleanup();
-                    releaseBuildContext(context);
                 }
             });
-        } catch (Exception e) {
+
+            return true;
+        } catch (RejectedExecutionException e) {
             // Backpressure: lane saturated. The render thread will retry next frame.
-            Organellium.logger().debug("Cauce BUILD lane saturated, dropping task for section {}", sectionKey);
+            Organellium.logger().debug("Cauce BUILD lane saturated, deferring task for section {}", sectionKey);
+            return false;
         }
     }
 
@@ -83,43 +101,20 @@ public final class CauceChunkJobRouter {
                     Organellium.logger().error("Cauce commit task failed", t);
                 }
             });
-        } catch (Exception e) {
+        } catch (RejectedExecutionException e) {
             // Saturated: run synchronously as fallback
             commitTask.run();
         }
     }
 
     private ChunkBuildContext acquireBuildContext() {
-        var pooled = this.contextPool.poll();
-        if (pooled != null) {
-            return pooled;
-        }
-
         var cached = this.buildContextCache.get();
         if (cached != null) {
             return cached;
         }
 
-        var context = new ChunkBuildContext(null, null);
+        var context = new ChunkBuildContext(this.world, this.vertexType);
         this.buildContextCache.set(context);
         return context;
     }
-
-    private void releaseBuildContext(ChunkBuildContext context) {
-        if (this.contextPool.size() < 8) {
-            this.contextPool.offer(context);
-        }
-    }
-
-    private static final CancellationToken CANCELLATION_NEVER = new CancellationToken() {
-        @Override
-        public boolean isCancelled() {
-            return false;
-        }
-
-        @Override
-        public void setCancelled() {
-            // No-op: tasks routed through Cauce are not individually cancellable yet.
-        }
-    };
 }

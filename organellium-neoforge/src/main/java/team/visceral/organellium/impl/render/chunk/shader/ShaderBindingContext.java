@@ -9,4 +9,8 @@ public interface ShaderBindingContext {
     <U extends GlUniform<?>> U bindUniform(String name, IntFunction<U> factory);
 
     GlUniformBlock bindUniformBlock(String name, int bindingPoint);
+
+    default int getProgramHandle() {
+        throw new UnsupportedOperationException("This binding context does not expose a program handle");
+    }
 }

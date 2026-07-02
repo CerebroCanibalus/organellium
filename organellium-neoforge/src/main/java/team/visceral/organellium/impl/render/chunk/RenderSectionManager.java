@@ -9,6 +9,7 @@ import team.visceral.organellium.impl.Organellium;
 import team.visceral.organellium.impl.cauce.CauceConfig;
 import team.visceral.organellium.impl.cauce.CauceOrchestrator;
 import team.visceral.organellium.impl.cauce.budget.CauceAdaptiveBudgetController;
+import team.visceral.organellium.impl.cauce.jobs.CauceCancellationToken;
 import team.visceral.organellium.impl.cauce.jobs.CauceChunkJobRouter;
 import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.impl.cauce.scheduler.CauceLane;
@@ -38,6 +39,7 @@ import team.visceral.organellium.impl.render.chunk.terrain.DefaultTerrainRenderP
 import team.visceral.organellium.impl.render.chunk.terrain.TerrainRenderPass;
 import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkMeshFormats;
 import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkVertexType;
+import team.visceral.organellium.impl.render.profiling.RenderPipelineProfiler;
 import team.visceral.organellium.impl.render.texture.SpriteUtil;
 import team.visceral.organellium.impl.render.viewport.CameraTransform;
 import team.visceral.organellium.impl.render.viewport.Viewport;
@@ -117,8 +119,6 @@ public class RenderSectionManager {
     public RenderSectionManager(ClientLevel world, int renderDistance, CommandList commandList) {
         ChunkVertexType vertexType = Organellium.canUseVanillaVertices() ? ChunkMeshFormats.VANILLA_LIKE : ChunkMeshFormats.COMPACT;
 
-        this.chunkRenderer = new DefaultChunkRenderer(RenderDevice.INSTANCE, vertexType);
-
         this.vertexType = vertexType;
 
         this.world = world;
@@ -127,14 +127,16 @@ public class RenderSectionManager {
         this.needsUpdate = true;
         this.renderDistance = renderDistance;
 
-        this.regions = new RenderRegionManager(commandList);
+        this.regions = new RenderRegionManager(commandList, vertexType);
         this.sectionCache = new ClonedChunkSectionCache(this.world);
         this.snapshotCache = new SectionSnapshotCache(this.world);
+
+        this.chunkRenderer = new DefaultChunkRenderer(RenderDevice.INSTANCE, vertexType, this.regions.getGlobalGeometryBuffer());
 
         var orchestrator = CauceOrchestrator.getInstance();
         if (orchestrator != null) {
             this.budgetController = new CauceAdaptiveBudgetController(orchestrator.scheduler());
-            this.cauceRouter = new CauceChunkJobRouter(orchestrator, this.buildResults::add);
+            this.cauceRouter = new CauceChunkJobRouter(this.world, this.vertexType, orchestrator, this.buildResults::add);
         } else {
             this.budgetController = null;
             this.cauceRouter = null;
@@ -352,12 +354,20 @@ public class RenderSectionManager {
     }
 
     public void renderLayer(ChunkRenderMatrices matrices, TerrainRenderPass pass, double x, double y, double z) {
+        RenderPipelineProfiler profiler = RenderPipelineProfiler.getInstance();
+        boolean profiling = profiler.isEnabled();
+        long start = profiling ? profiler.start("render_layer_total") : 0L;
+
         RenderDevice device = RenderDevice.INSTANCE;
         CommandList commandList = device.createCommandList();
 
+        // GPU work is submitted between render() and flush(); measure that submission window.
+        if (profiling) profiler.startGpu("gpu_render_layer_total");
         this.chunkRenderer.render(matrices, commandList, this.renderLists, pass, new CameraTransform(x, y, z));
-
         commandList.flush();
+        if (profiling) profiler.endGpu();
+
+        if (profiling) profiler.end(start, "render_layer_total");
     }
 
     public void tickVisibleRenders() {
@@ -404,14 +414,23 @@ public class RenderSectionManager {
     }
 
     public void updateChunks(boolean updateImmediately) {
+        RenderPipelineProfiler profiler = RenderPipelineProfiler.getInstance();
+        long start = profiler.start("chunk_update");
+
         this.sectionCache.cleanup();
         this.snapshotCache.cleanup();
         this.regions.update();
 
         if (this.cauceRouter != null) {
-            // With Cauce, tasks are already submitted asynchronously to the BUILD lane.
-            // We still run a small collector for sort tasks and fallback jobs.
+            // With Cauce, mesh rebuilds are submitted asynchronously to the BUILD lane.
+            // Sorts still run through a local collector because they need the latest camera position
+            // and operate on already-uploaded geometry.
             var sortCollector = new ChunkJobCollector(this.builder.getSchedulingBudget() * 4, this.buildResults::add);
+
+            this.submitRebuildTasks(sortCollector, ChunkUpdateType.IMPORTANT_REBUILD);
+            this.submitRebuildTasks(sortCollector, ChunkUpdateType.REBUILD);
+            this.submitRebuildTasks(sortCollector, ChunkUpdateType.INITIAL_BUILD);
+
             this.submitRebuildTasks(sortCollector, ChunkUpdateType.IMPORTANT_SORT);
             this.submitRebuildTasks(sortCollector, ChunkUpdateType.SORT);
             sortCollector.awaitCompletion(this.builder);
@@ -437,6 +456,8 @@ public class RenderSectionManager {
         if (this.budgetController != null) {
             this.budgetController.tick(estimateFrameTimeNanos(this.lastUpdatedFrame));
         }
+
+        profiler.end(start, "chunk_update");
     }
 
     /**
@@ -494,19 +515,28 @@ public class RenderSectionManager {
     }
 
     public void uploadChunks() {
+        RenderPipelineProfiler profiler = RenderPipelineProfiler.getInstance();
+        boolean profiling = profiler.isEnabled();
+        long start = profiling ? profiler.start("chunk_upload") : 0L;
+
         var results = this.collectChunkBuildResults();
 
         if (results.isEmpty()) {
+            if (profiling) profiler.end(start, "chunk_upload");
             return;
         }
 
+        if (profiling) profiler.startGpu("gpu_chunk_upload");
         this.processChunkBuildResults(results);
+        if (profiling) profiler.endGpu();
 
         for (var result : results) {
             result.delete();
         }
 
         this.needsUpdate = true;
+
+        if (profiling) profiler.end(start, "chunk_upload");
     }
 
     private void processChunkBuildResults(ArrayList<ChunkBuildOutput> results) {
@@ -617,8 +647,25 @@ public class RenderSectionManager {
 
                 if (this.cauceRouter != null && !type.isSort()) {
                     // Use Cauce async build lane for meshing tasks
-                    this.cauceRouter.submitBuild(task, section.getPosition().asLong(), type.isImportant());
-                    section.setBuildCancellationToken(null);
+                    // Cancel any build that is still in flight for this section before submitting a new one.
+                    var previousToken = section.getBuildCancellationToken();
+                    if (previousToken != null) {
+                        previousToken.setCancelled();
+                    }
+
+                    var token = new CauceCancellationToken();
+                    section.setBuildCancellationToken(token);
+
+                    boolean accepted = this.cauceRouter.submitBuild(task, section.getPosition().asLong(), type.isImportant(), token);
+
+                    if (!accepted) {
+                        // Backpressure: the task was never submitted. Cancel the unused token and clear it
+                        // so the section will be re-submitted on the next frame.
+                        token.setCancelled();
+                        section.setBuildCancellationToken(null);
+                        this.rebuildLists.get(type).add(section);
+                        continue;
+                    }
                 } else {
                     // Legacy synchronous chunk builder
                     var job = this.builder.scheduleTask(task, type.isImportant(), collector::onJobFinished);
@@ -736,6 +783,14 @@ public class RenderSectionManager {
 
             pendingUpdate = ChunkUpdateType.getPromotionUpdateType(section.getPendingUpdate(), pendingUpdate);
             if (pendingUpdate != null) {
+                // Any build currently in flight for this section is now stale; cancel it so the worker
+                // stops early and the new update takes precedence.
+                var previousToken = section.getBuildCancellationToken();
+                if (previousToken != null) {
+                    previousToken.setCancelled();
+                    section.setBuildCancellationToken(null);
+                }
+
                 section.setPendingUpdate(pendingUpdate);
 
                 this.needsUpdate = true;

@@ -14,6 +14,9 @@ public class GlUniformMatrix4f extends GlUniform<Matrix4fc>  {
 
     @Override
     public void set(Matrix4fc value) {
+        if (this.index < 0) {
+            return;
+        }
         try (MemoryStack stack = MemoryStack.stackPush()) {
             FloatBuffer buf = stack.callocFloat(16);
             value.get(buf);

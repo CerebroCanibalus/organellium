@@ -20,6 +20,7 @@ import team.visceral.organellium.impl.render.chunk.map.ChunkTracker;
 import team.visceral.organellium.impl.render.chunk.map.ChunkTrackerHolder;
 import team.visceral.organellium.impl.render.chunk.terrain.DefaultTerrainRenderPasses;
 import team.visceral.organellium.impl.render.chunk.terrain.TerrainRenderPass;
+import team.visceral.organellium.impl.render.profiling.RenderPipelineProfiler;
 import team.visceral.organellium.impl.render.viewport.Viewport;
 import team.visceral.organellium.impl.util.NativeBuffer;
 import team.visceral.organellium.impl.world.WorldRendererExtended;
@@ -28,6 +29,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.RenderType;
@@ -166,6 +168,11 @@ public class OrganelliumWorldRenderer {
                              int frame,
                              boolean spectator,
                              boolean updateChunksImmediately) {
+        RenderPipelineProfiler profiler = RenderPipelineProfiler.getInstance();
+        profiler.beginFrame();
+
+        long setupStart = profiler.start("terrain_setup_total");
+
         NativeBuffer.reclaim(false);
 
         this.processChunkEvents();
@@ -176,8 +183,17 @@ public class OrganelliumWorldRenderer {
             this.reload();
         }
 
-        ProfilerFiller profiler = this.client.getProfiler();
-        profiler.push("camera_setup");
+        ProfilerFiller profilerFiller = this.client.getProfiler();
+        profilerFiller.push("camera_setup");
+
+        // Ensure the lightmap texture is up to date and bound to the slot our chunk shaders expect.
+        // Vanilla normally does this inside LevelRenderer#renderLevel, but our custom path needs to
+        // guarantee it before any chunk layer is drawn.
+        LightTexture lightTexture = this.client.gameRenderer.lightTexture();
+        if (lightTexture != null) {
+            lightTexture.updateLightTexture(this.client.getTimer().getGameTimeDeltaPartialTick(true));
+            lightTexture.turnOnLightLayer();
+        }
 
         LocalPlayer player = this.client.player;
 
@@ -208,31 +224,37 @@ public class OrganelliumWorldRenderer {
 
         this.renderSectionManager.runAsyncTasks();
 
-        profiler.popPush("chunk_update");
+        profilerFiller.popPush("chunk_update");
 
         this.renderSectionManager.updateChunks(updateChunksImmediately);
 
-        profiler.popPush("chunk_upload");
+        profilerFiller.popPush("chunk_upload");
 
         this.renderSectionManager.uploadChunks();
 
         if (this.renderSectionManager.needsUpdate()) {
-            profiler.popPush("chunk_render_lists");
+            profilerFiller.popPush("chunk_render_lists");
 
+            long listsStart = profiler.start("chunk_render_lists");
             this.renderSectionManager.update(camera, viewport, frame, spectator);
+            profiler.end(listsStart, "chunk_render_lists");
         }
 
         if (updateChunksImmediately) {
-            profiler.popPush("chunk_upload_immediately");
+            profilerFiller.popPush("chunk_upload_immediately");
 
             this.renderSectionManager.uploadChunks();
         }
 
-        profiler.popPush("chunk_render_tick");
+        profilerFiller.popPush("chunk_render_tick");
 
+        long tickStart = profiler.start("chunk_render_tick");
         this.renderSectionManager.tickVisibleRenders();
+        profiler.end(tickStart, "chunk_render_tick");
 
-        profiler.pop();
+        profilerFiller.pop();
+
+        profiler.end(setupStart, "terrain_setup_total");
 
         Entity.setViewScale(Mth.clamp((double) this.client.options.getEffectiveRenderDistance() / 8.0D, 1.0D, 2.5D) * this.client.options.entityDistanceScaling().get());
 

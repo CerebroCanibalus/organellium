@@ -6,6 +6,10 @@ in vec4 v_Color; // The interpolated vertex color
 in vec2 v_TexCoord; // The interpolated block texture coordinates
 in float v_FragDistance; // The fragment's distance from the camera
 
+#ifdef USE_LIGHTMAP_DEBUG
+in vec4 v_LightDebugColor;
+#endif
+
 in float v_MaterialMipBias;
 in float v_MaterialAlphaCutoff;
 
@@ -24,6 +28,11 @@ void main() {
     if (diffuseColor.a < v_MaterialAlphaCutoff) {
         discard;
     }
+#endif
+
+#ifdef USE_LIGHTMAP_DEBUG
+    fragColor = v_LightDebugColor;
+    return;
 #endif
 
 #ifdef USE_VANILLA_COLOR_FORMAT

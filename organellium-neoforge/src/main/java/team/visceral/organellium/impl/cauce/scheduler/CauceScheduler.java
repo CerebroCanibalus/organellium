@@ -60,6 +60,56 @@ public final class CauceScheduler {
         return executor.snapshot();
     }
 
+    public void setWorkers(CauceLane lane, int workers) {
+        CauceLaneExecutor executor = this.executors.get(lane);
+
+        if (executor == null) {
+            throw new IllegalArgumentException("Unknown lane: " + lane);
+        }
+
+        executor.setWorkers(workers);
+    }
+
+    public void setCapacity(CauceLane lane, int capacity) {
+        CauceLaneExecutor executor = this.executors.get(lane);
+
+        if (executor == null) {
+            throw new IllegalArgumentException("Unknown lane: " + lane);
+        }
+
+        executor.setCapacity(capacity);
+    }
+
+    public void resize(CauceLane lane, int workers, int capacity) {
+        CauceLaneExecutor executor = this.executors.get(lane);
+
+        if (executor == null) {
+            throw new IllegalArgumentException("Unknown lane: " + lane);
+        }
+
+        executor.resize(workers, capacity);
+    }
+
+    public int workers(CauceLane lane) {
+        CauceLaneExecutor executor = this.executors.get(lane);
+
+        if (executor == null) {
+            throw new IllegalArgumentException("Unknown lane: " + lane);
+        }
+
+        return executor.workers();
+    }
+
+    public int capacity(CauceLane lane) {
+        CauceLaneExecutor executor = this.executors.get(lane);
+
+        if (executor == null) {
+            throw new IllegalArgumentException("Unknown lane: " + lane);
+        }
+
+        return executor.capacity();
+    }
+
     public Map<CauceLane, CauceLaneMetrics> snapshotMetrics() {
         Map<CauceLane, CauceLaneMetrics> snapshot = new EnumMap<>(CauceLane.class);
 

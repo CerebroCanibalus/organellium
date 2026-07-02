@@ -12,9 +12,11 @@ import team.visceral.organellium.impl.render.chunk.data.SectionRenderDataStorage
 import team.visceral.organellium.impl.render.chunk.lists.ChunkRenderList;
 import team.visceral.organellium.impl.render.chunk.terrain.TerrainRenderPass;
 import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkMeshFormats;
+import team.visceral.organellium.impl.render.indirect.GlobalChunkGeometryBuffer;
 import team.visceral.organellium.impl.util.MathUtil;
 import net.minecraft.core.SectionPos;
 import org.apache.commons.lang3.Validate;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.Map;
@@ -41,6 +43,7 @@ public class RenderRegion {
     }
 
     private final StagingBuffer stagingBuffer;
+    private final @Nullable GlobalChunkGeometryBuffer globalGeometryBuffer;
     private final int x, y, z;
 
     private final ChunkRenderList renderList;
@@ -51,12 +54,13 @@ public class RenderRegion {
     private final Map<TerrainRenderPass, SectionRenderDataStorage> sectionRenderData = new Reference2ReferenceOpenHashMap<>();
     private DeviceResources resources;
 
-    public RenderRegion(int x, int y, int z, StagingBuffer stagingBuffer) {
+    public RenderRegion(int x, int y, int z, StagingBuffer stagingBuffer, @Nullable GlobalChunkGeometryBuffer globalGeometryBuffer) {
         this.x = x;
         this.y = y;
         this.z = z;
 
         this.stagingBuffer = stagingBuffer;
+        this.globalGeometryBuffer = globalGeometryBuffer;
         this.renderList = new ChunkRenderList(this);
     }
 
@@ -183,7 +187,7 @@ public class RenderRegion {
 
     public DeviceResources createResources(CommandList commandList) {
         if (this.resources == null) {
-            this.resources = new DeviceResources(commandList, this.stagingBuffer);
+            this.resources = new DeviceResources(commandList, this.stagingBuffer, this.globalGeometryBuffer);
         }
 
         return this.resources;
@@ -203,19 +207,27 @@ public class RenderRegion {
     public static class DeviceResources {
         private final GlBufferArena geometryArena;
         private final GlBufferArena indexArena;
+        private final boolean ownsArenas;
         private GlTessellation tessellation;
         private GlTessellation indexedTessellation;
 
-        public DeviceResources(CommandList commandList, StagingBuffer stagingBuffer) {
-            int stride;
-            if(!Organellium.canUseVanillaVertices()) {
-                // this line must be left unchanged for the Oculus mixin to apply
-                stride = ChunkMeshFormats.COMPACT.getVertexFormat().getStride();
+        public DeviceResources(CommandList commandList, StagingBuffer stagingBuffer, @Nullable GlobalChunkGeometryBuffer global) {
+            if (global != null) {
+                this.geometryArena = global.getVertexArena();
+                this.indexArena = global.getIndexArena();
+                this.ownsArenas = false;
             } else {
-                stride = ChunkMeshFormats.VANILLA_LIKE.getVertexFormat().getStride();
+                int stride;
+                if(!Organellium.canUseVanillaVertices()) {
+                    // this line must be left unchanged for the Oculus mixin to apply
+                    stride = ChunkMeshFormats.COMPACT.getVertexFormat().getStride();
+                } else {
+                    stride = ChunkMeshFormats.VANILLA_LIKE.getVertexFormat().getStride();
+                }
+                this.geometryArena = new GlBufferArena(commandList, REGION_SIZE * 756, stride, stagingBuffer);
+                this.indexArena = new GlBufferArena(commandList, (REGION_SIZE * 378) / 4 * 6, 4, stagingBuffer);
+                this.ownsArenas = true;
             }
-            this.geometryArena = new GlBufferArena(commandList, REGION_SIZE * 756, stride, stagingBuffer);
-            this.indexArena = new GlBufferArena(commandList, (REGION_SIZE * 378) / 4 * 6, 4, stagingBuffer);
         }
 
         public void updateTessellation(CommandList commandList, GlTessellation tessellation) {
@@ -264,8 +276,10 @@ public class RenderRegion {
 
         public void delete(CommandList commandList) {
             this.deleteTessellations(commandList);
-            this.geometryArena.delete(commandList);
-            this.indexArena.delete(commandList);
+            if (this.ownsArenas) {
+                this.geometryArena.delete(commandList);
+                this.indexArena.delete(commandList);
+            }
         }
 
         public GlBufferArena getGeometryArena() {

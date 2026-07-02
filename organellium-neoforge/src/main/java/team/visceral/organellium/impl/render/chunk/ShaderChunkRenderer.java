@@ -6,14 +6,20 @@ import team.visceral.organellium.impl.gl.attribute.GlVertexFormat;
 import team.visceral.organellium.impl.gl.device.CommandList;
 import team.visceral.organellium.impl.gl.device.RenderDevice;
 import team.visceral.organellium.impl.gl.shader.*;
+import team.visceral.organellium.impl.render.profiling.RenderPipelineProfiler;
 import team.visceral.organellium.impl.render.chunk.terrain.TerrainRenderPass;
 import team.visceral.organellium.impl.render.chunk.shader.*;
 import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkMeshAttribute;
 import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkVertexType;
 import net.minecraft.resources.ResourceLocation;
+import java.util.Collections;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public abstract class ShaderChunkRenderer implements ChunkRenderer {
+    private static final Set<String> LOGGED_SHADER_VARIANTS = Collections.newSetFromMap(new ConcurrentHashMap<>());
+
     private final Map<ChunkShaderOptions, GlProgram<ChunkShaderInterface>> programs = new Object2ObjectOpenHashMap<>();
 
     protected final ChunkVertexType vertexType;
@@ -42,9 +48,17 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
     private GlProgram<ChunkShaderInterface> createShader(String path, ChunkShaderOptions options) {
         ShaderConstants constants = options.constants();
 
+        if (RenderPipelineProfiler.getInstance().isLightDebug()) {
+            String variantKey = options.toString() + " -> " + constants.getDefineStrings();
+            if (LOGGED_SHADER_VARIANTS.add(variantKey)) {
+                Organellium.logger().info("[LightDebug] Compiling chunk shader variant: {} with constants: {}",
+                        options, constants.getDefineStrings());
+            }
+        }
+
         GlShader vertShader = ShaderLoader.loadShader(ShaderType.VERTEX,
                 ResourceLocation.fromNamespaceAndPath(Organellium.MODID, path + ".vsh"), constants);
-        
+
         GlShader fragShader = ShaderLoader.loadShader(ShaderType.FRAGMENT,
                 ResourceLocation.fromNamespaceAndPath(Organellium.MODID, path + ".fsh"), constants);
 
@@ -64,15 +78,23 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
         }
     }
 
-    protected void begin(TerrainRenderPass pass) {
+    protected void begin(TerrainRenderPass pass, boolean indirectDraw) {
         pass.startDrawing();
 
-        ChunkShaderOptions options = new ChunkShaderOptions(ChunkFogMode.SMOOTH, pass, this.vertexType);
+        ChunkShaderOptions options = new ChunkShaderOptions(ChunkFogMode.SMOOTH, pass, this.vertexType, indirectDraw,
+                RenderPipelineProfiler.getInstance().isLightDebug());
 
         this.activeProgram = this.compileProgram(options);
         this.activeProgram.bind();
         this.activeProgram.getInterface()
                 .setupState();
+    }
+
+    /**
+     * Legacy entry point that compiles the shader without indirect-draw constants.
+     */
+    protected void begin(TerrainRenderPass pass) {
+        this.begin(pass, false);
     }
 
     protected void end(TerrainRenderPass pass) {

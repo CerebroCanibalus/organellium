@@ -9,6 +9,9 @@ public class GlUniformFloat4v extends GlUniform<float[]> {
 
     @Override
     public void set(float[] value) {
+        if (this.index < 0) {
+            return;
+        }
         if (value.length != 4) {
             throw new IllegalArgumentException("value.length != 4");
         }

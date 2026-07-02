@@ -6,7 +6,15 @@ import team.visceral.organellium.impl.render.chunk.terrain.TerrainRenderPass;
 import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkMeshFormats;
 import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkVertexType;
 
-public record ChunkShaderOptions(ChunkFogMode fog, TerrainRenderPass pass, ChunkVertexType vertexType) {
+public record ChunkShaderOptions(ChunkFogMode fog, TerrainRenderPass pass, ChunkVertexType vertexType, boolean indirectDraw, boolean lightDebug) {
+    public ChunkShaderOptions(ChunkFogMode fog, TerrainRenderPass pass, ChunkVertexType vertexType) {
+        this(fog, pass, vertexType, false, false);
+    }
+
+    public ChunkShaderOptions(ChunkFogMode fog, TerrainRenderPass pass, ChunkVertexType vertexType, boolean indirectDraw) {
+        this(fog, pass, vertexType, indirectDraw, false);
+    }
+
     public ShaderConstants constants() {
         ShaderConstants.Builder constants = ShaderConstants.builder();
         constants.addAll(this.fog.getDefines());
@@ -18,6 +26,14 @@ public record ChunkShaderOptions(ChunkFogMode fog, TerrainRenderPass pass, Chunk
         // Embeddium: indicate whether compact vertex format is disabled to shaders
         if(this.vertexType != ChunkMeshFormats.VANILLA_LIKE) {
             constants.add("USE_VERTEX_COMPRESSION");
+        }
+
+        if (this.indirectDraw) {
+            constants.add("USE_INDIRECT_DRAW");
+        }
+
+        if (this.lightDebug) {
+            constants.add("USE_LIGHTMAP_DEBUG");
         }
 
         constants.add("VERT_POS_SCALE", String.valueOf(this.vertexType.getPositionScale()));

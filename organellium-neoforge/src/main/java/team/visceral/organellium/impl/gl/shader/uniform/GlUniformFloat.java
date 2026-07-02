@@ -13,6 +13,9 @@ public class GlUniformFloat extends GlUniform<Float> {
     }
 
     public void setFloat(float value) {
+        if (this.index < 0) {
+            return;
+        }
         GL30C.glUniform1f(this.index, value);
     }
 }

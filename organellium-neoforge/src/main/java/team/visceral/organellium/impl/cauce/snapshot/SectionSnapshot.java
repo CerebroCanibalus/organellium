@@ -24,13 +24,16 @@ import net.neoforged.neoforge.client.model.data.ModelDataManager;
 import net.neoforged.neoforge.common.world.AuxiliaryLightManager;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import team.visceral.organellium.impl.Organellium;
 import team.visceral.organellium.impl.world.ReadableContainerExtended;
 
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class SectionSnapshot {
     private static final DataLayer DEFAULT_SKY_LIGHT_ARRAY = new DataLayer(15);
     private static final DataLayer DEFAULT_BLOCK_LIGHT_ARRAY = new DataLayer(0);
+    private static final AtomicBoolean LOGGED_SKY_LIGHT_DIAGNOSTIC = new AtomicBoolean(false);
 
     private final SectionPos pos;
 
@@ -76,6 +79,33 @@ public final class SectionSnapshot {
 
         this.lightDataArrays = copyLightData(world, pos);
         this.auxLightManager = chunk.getAuxLightManager(chunk.getPos());
+    }
+
+    /**
+     * Creates an empty section snapshot for chunks that have not been received yet.
+     * Used by Cauce as a fallback for missing neighbor chunks during initial load.
+     */
+    public static SectionSnapshot empty(Level world, SectionPos pos) {
+        return new SectionSnapshot(world, pos);
+    }
+
+    private SectionSnapshot(Level world, SectionPos pos) {
+        this.pos = pos;
+        this.hasOnlyAir = true;
+
+        this.blockData = null;
+        this.biomeData = null;
+        this.blockEntityMap = null;
+        this.modelDataMap = null;
+
+        this.lightDataArrays = new DataLayer[LightLayer.values().length];
+        this.lightDataArrays[LightLayer.BLOCK.ordinal()] = DEFAULT_BLOCK_LIGHT_ARRAY;
+
+        if (world.dimensionType().hasSkyLight()) {
+            this.lightDataArrays[LightLayer.SKY.ordinal()] = DEFAULT_SKY_LIGHT_ARRAY;
+        }
+
+        this.auxLightManager = null;
     }
 
     @NotNull
@@ -127,7 +157,25 @@ public final class SectionSnapshot {
             };
         }
 
-        return array;
+        // Clone to avoid race conditions with the main light engine updating the array in-place.
+        DataLayer cloned = array.copy();
+
+        if (type == LightLayer.SKY && world.dimensionType().hasSkyLight() && !LOGGED_SKY_LIGHT_DIAGNOSTIC.getAndSet(true)) {
+            int center = cloned.get(8, 8, 8);
+            int min = 15, max = 0;
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        int v = cloned.get(x, y, z);
+                        if (v < min) min = v;
+                        if (v > max) max = v;
+                    }
+                }
+            }
+            Organellium.logger().info("[LightDebug] SectionSnapshot sky light at {}: center={}, min={}, max={}", pos, center, min, max);
+        }
+
+        return cloned;
     }
 
     @Nullable

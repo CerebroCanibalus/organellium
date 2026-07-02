@@ -5,4 +5,11 @@ public enum ChunkShaderTextureSlot {
     LIGHT;
 
     public static final ChunkShaderTextureSlot[] VALUES = ChunkShaderTextureSlot.values();
+
+    public int getTextureUnit() {
+        return switch (this) {
+            case BLOCK -> 0;
+            case LIGHT -> 2;
+        };
+    }
 }

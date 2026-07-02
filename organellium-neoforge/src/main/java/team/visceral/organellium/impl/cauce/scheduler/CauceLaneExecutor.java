@@ -5,12 +5,13 @@ import team.visceral.organellium.impl.cauce.CauceConfig;
 import team.visceral.organellium.impl.cauce.metrics.CauceLaneMetrics;
 
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class CauceLaneExecutor {
     private final CauceLane lane;
-    private final ExecutorService executor;
-    private final Semaphore admissionSlots;
+    private final ThreadPoolExecutor executor;
+    private final ResizableSemaphore admissionSlots;
 
     private final AtomicLong submitted = new AtomicLong();
     private final AtomicLong completed = new AtomicLong();
@@ -18,19 +19,77 @@ public final class CauceLaneExecutor {
     private final AtomicLong active = new AtomicLong();
     private final AtomicLong queued = new AtomicLong();
 
+    private final AtomicInteger currentWorkers;
+    private final AtomicInteger currentCapacity;
+
     private volatile boolean shutdown = false;
 
     public CauceLaneExecutor(CauceLane lane) {
         this.lane = lane;
-        this.admissionSlots = new Semaphore(CauceConfig.capacityFor(lane));
+        int initialCapacity = CauceConfig.capacityFor(lane);
+        this.admissionSlots = new ResizableSemaphore(initialCapacity);
+        this.currentCapacity = new AtomicInteger(initialCapacity);
 
         int workers = CauceConfig.workersFor(lane);
+        this.currentWorkers = new AtomicInteger(workers);
         ThreadFactory threadFactory = new CauceThreadFactory(lane);
         this.executor = new ThreadPoolExecutor(workers, workers, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), threadFactory, new ThreadPoolExecutor.AbortPolicy());
     }
 
     public CauceLane lane() {
         return this.lane;
+    }
+
+    public int workers() {
+        return this.currentWorkers.get();
+    }
+
+    public int capacity() {
+        return this.currentCapacity.get();
+    }
+
+    public void setWorkers(int workers) {
+        if (this.shutdown) {
+            return;
+        }
+
+        workers = Math.max(1, workers);
+
+        // Keep admission capacity at least as large as the worker count so the
+        // lane can always admit enough work to keep every worker busy.
+        if (workers > this.currentCapacity.get()) {
+            setCapacity(workers);
+        }
+
+        // ThreadPoolExecutor requires corePoolSize <= maximumPoolSize at all times.
+        // Adjust the pair in the order that preserves the invariant.
+        int currentCore = this.executor.getCorePoolSize();
+        if (workers >= currentCore) {
+            this.executor.setMaximumPoolSize(workers);
+            this.executor.setCorePoolSize(workers);
+        } else {
+            this.executor.setCorePoolSize(workers);
+            this.executor.setMaximumPoolSize(workers);
+        }
+        this.currentWorkers.set(workers);
+    }
+
+    public void setCapacity(int capacity) {
+        if (this.shutdown) {
+            return;
+        }
+
+        capacity = Math.max(1, capacity);
+        this.admissionSlots.setMaxPermits(capacity);
+        this.currentCapacity.set(capacity);
+    }
+
+    public void resize(int workers, int capacity) {
+        if (capacity < workers) {
+            capacity = workers;
+        }
+        setCapacity(capacity);
+        setWorkers(workers);
     }
 
     public void submit(Runnable task) {
@@ -165,6 +224,53 @@ public final class CauceLaneExecutor {
             Thread thread = new Thread(r, "cauce-" + this.lane.name().toLowerCase() + "-" + this.counter.incrementAndGet());
             thread.setDaemon(true);
             return thread;
+        }
+    }
+
+    /**
+     * Semaphore that supports changing the maximum number of permits at runtime.
+     * Already-acquired permits are never revoked; the new limit only affects future
+     * {@link #tryAcquire()} calls. This is intentional best-effort backpressure.
+     */
+    private static final class ResizableSemaphore {
+        private final Semaphore semaphore;
+        private final AtomicInteger maxPermits;
+
+        ResizableSemaphore(int initialPermits) {
+            this.maxPermits = new AtomicInteger(initialPermits);
+            this.semaphore = new Semaphore(initialPermits);
+        }
+
+        int maxPermits() {
+            return this.maxPermits.get();
+        }
+
+        synchronized void setMaxPermits(int newMax) {
+            newMax = Math.max(1, newMax);
+            int currentMax = this.maxPermits.get();
+            int delta = newMax - currentMax;
+
+            if (delta == 0) {
+                return;
+            }
+
+            this.maxPermits.set(newMax);
+
+            if (delta > 0) {
+                this.semaphore.release(delta);
+            } else {
+                int available = this.semaphore.drainPermits();
+                int newAvailable = Math.max(0, available + delta);
+                this.semaphore.release(newAvailable);
+            }
+        }
+
+        boolean tryAcquire() {
+            return this.semaphore.tryAcquire();
+        }
+
+        void release() {
+            this.semaphore.release();
         }
     }
 }
