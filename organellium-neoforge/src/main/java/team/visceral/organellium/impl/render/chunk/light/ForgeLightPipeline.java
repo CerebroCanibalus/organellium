@@ -1,5 +1,7 @@
 package team.visceral.organellium.impl.render.chunk.light;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.LevelRenderer;
 import team.visceral.organellium.impl.model.light.LightPipeline;
 import team.visceral.organellium.impl.model.light.data.LightDataAccess;
 import team.visceral.organellium.impl.model.light.data.QuadLightData;
@@ -28,12 +30,14 @@ public class ForgeLightPipeline implements LightPipeline {
         this.level = cache.getWorld();
     }
 
-    public static ForgeLightPipeline smooth(LightDataAccess cache) {
-        return new ForgeLightPipeline(cache, new SmoothQuadLighter(new BlockColors()));
+    public static ForgeLightPipeline smooth(LightDataAccess cache, LevelRenderer levelRenderer) {
+        BlockColors blockColors = Minecraft.getInstance().getBlockColors();
+        return new ForgeLightPipeline(cache, new SmoothQuadLighter(blockColors));
     }
 
-    public static ForgeLightPipeline flat(LightDataAccess cache) {
-        return new ForgeLightPipeline(cache, new FlatQuadLighter(new BlockColors()));
+    public static ForgeLightPipeline flat(LightDataAccess cache, LevelRenderer levelRenderer) {
+        BlockColors blockColors = Minecraft.getInstance().getBlockColors();
+        return new ForgeLightPipeline(cache, new FlatQuadLighter(blockColors));
     }
 
     private void computeLightData(BlockPos pos) {
