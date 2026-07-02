@@ -298,11 +298,16 @@ public class OrganelliumWorldRenderer {
      * {@link com.mojang.blaze3d.systems.RenderSystem#getShaderTexture(int)} to find the
      * lightmap, we must explicitly synchronise {@code RenderSystem} <em>after</em> all
      * chunk layers have been drawn and <em>before</em> entities and block entities render.</p>
+     *
+     * <p>We use the direct GL texture id via the access-transformed {@code LightTexture.lightTexture}
+     * field rather than calling {@code turnOnLightLayer()}, whose {@code texParameter} calls
+     * may interfere with subsequent GUI/overlay rendering state.</p>
      */
     public void rebindLightTextureForEntities() {
         LightTexture lightTexture = this.client.gameRenderer.lightTexture();
         if (lightTexture != null) {
-            lightTexture.turnOnLightLayer();
+            int texId = lightTexture.lightTexture.getId();
+            RenderSystem.setShaderTexture(2, texId);
         }
     }
 
