@@ -62,7 +62,8 @@ void main() {
 
 #ifdef USE_LIGHTMAP_DEBUG
     // Diagnostic: red = block light, green = sky light. No block texture influence.
-    v_LightDebugColor = vec4(_vert_tex_light_coord.x / 15.0, _vert_tex_light_coord.y / 15.0, 0.0, 1.0);
+    // Light coords are stored scaled by 16 (0-240), so divide by 240 for 0-1 range.
+    v_LightDebugColor = vec4(_vert_tex_light_coord.x / 240.0, _vert_tex_light_coord.y / 240.0, 0.0, 1.0);
 #endif
 
     v_MaterialMipBias = _material_mip_bias(_material_params);
