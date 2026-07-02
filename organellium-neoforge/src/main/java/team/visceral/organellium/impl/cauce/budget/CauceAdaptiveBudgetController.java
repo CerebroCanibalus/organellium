@@ -29,21 +29,27 @@ public final class CauceAdaptiveBudgetController {
     private static final long UPDATE_INTERVAL_MS = 1000L;
     private static final long LOG_INTERVAL_MS = 5000L;
 
-    // Latency thresholds for pressure classification. These intentionally use the p95
-    // scheduled->built latency, which reflects how long Cauce itself takes to mesh a
-    // chunk once it has been submitted. Large values are needed because chunk storms
-    // at high render distances can temporarily spike the queue without the system being
-    // genuinely overloaded.
-    private static final double LATENCY_HIGH_MS = 250.0;
-    private static final double LATENCY_CRITICAL_MS = 750.0;
+    // Latency thresholds for pressure classification. These use the p95 scheduled→built
+    // latency, which reflects how long Cauce itself takes to mesh a chunk once submitted.
+    // Values are deliberately aggressive so the system reacts before users notice stalls.
+    // Chunk storms at high render distances can briefly spike these values — the EMA
+    // smoothing prevents false positives from single outliers.
+    private static final double LATENCY_HIGH_MS = 150.0;         // ≥150ms p95 = high pressure
+    private static final double LATENCY_CRITICAL_MS = 500.0;     // ≥500ms = critical
 
     private static final int HEAP_HIGH_PERCENT = 85;
     private static final int HEAP_CRITICAL_PERCENT = 95;
 
-    // Frame time relative to a 60 FPS baseline. A sustained frame time above this
-    // indicates the renderer is struggling, so we throttle build work to let the
-    // frame catch up.
-    private static final double FRAME_TIME_HIGH_MS = 25.0;
+    // Frame time relative to a 60 FPS baseline. Sustained frame time above the
+    // 30 FPS floor indicates the renderer is struggling — throttle build work so the
+    // frame can catch up.
+    private static final double FRAME_TIME_HIGH_MS = 33.33;       // 30 FPS floor
+    private static final double FRAME_TIME_CRITICAL_MS = 50.0;    // 20 FPS — deep trouble
+
+    // Rejection rate: if >5% of recent submissions were rejected by backpressure,
+    // the lane capacity is genuinely saturated and we should reduce the admission rate.
+    private static final double REJECTION_RATE_HIGH = 0.05;
+    private static final double REJECTION_RATE_CRITICAL = 0.15;
 
     // Smoothing constants
     private static final double FRAME_TIME_ALPHA = 0.1;
@@ -137,9 +143,24 @@ public final class CauceAdaptiveBudgetController {
             return Pressure.HIGH;
         }
 
-        // Frame time relative to a configurable FPS baseline
+        // Frame time signals
         double frameTimeMs = TimeUnit.NANOSECONDS.toMillis(this.smoothedFrameTimeNanos.get());
+        if (frameTimeMs > FRAME_TIME_CRITICAL_MS) {
+            return Pressure.CRITICAL;
+        }
         if (frameTimeMs > FRAME_TIME_HIGH_MS) {
+            return Pressure.HIGH;
+        }
+
+        // Rejection rate: if the BUILD lane is rejecting work, it's saturated
+        var buildMetrics = this.scheduler.metrics(CauceLane.BUILD);
+        double rejectionRatio = buildMetrics.submitted() > 0
+                ? (double) buildMetrics.rejected() / buildMetrics.submitted()
+                : 0.0;
+        if (rejectionRatio > REJECTION_RATE_CRITICAL) {
+            return Pressure.CRITICAL;
+        }
+        if (rejectionRatio > REJECTION_RATE_HIGH) {
             return Pressure.HIGH;
         }
 

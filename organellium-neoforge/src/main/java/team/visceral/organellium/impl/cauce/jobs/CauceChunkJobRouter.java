@@ -4,6 +4,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import team.visceral.organellium.impl.Organellium;
 import team.visceral.organellium.impl.cauce.CauceOrchestrator;
 import team.visceral.organellium.impl.cauce.scheduler.CauceLane;
+import team.visceral.organellium.impl.cauce.scheduler.CauceLaneExecutor;
 import team.visceral.organellium.impl.render.chunk.compile.ChunkBuildContext;
 import team.visceral.organellium.impl.render.chunk.compile.ChunkBuildOutput;
 import team.visceral.organellium.impl.render.chunk.compile.GlobalChunkBuildContext;
@@ -51,6 +52,7 @@ public final class CauceChunkJobRouter {
     public <TASK extends ChunkBuilderTask<ChunkBuildOutput>> boolean submitBuild(TASK task, long sectionKey, boolean important,
                                                                                  CancellationToken cancellationToken) {
         var scheduler = this.orchestrator.scheduler();
+        var priority = important ? CauceLaneExecutor.Priority.IMPORTANT : CauceLaneExecutor.Priority.NORMAL;
 
         try {
             scheduler.submit(CauceLane.BUILD, () -> {
@@ -76,7 +78,7 @@ public final class CauceChunkJobRouter {
                     GlobalChunkBuildContext.unbindThread();
                     context.cleanup();
                 }
-            });
+            }, priority);
 
             return true;
         } catch (RejectedExecutionException e) {

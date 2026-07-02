@@ -31,23 +31,31 @@ public final class CauceScheduler {
     }
 
     public void submit(CauceLane lane, Runnable task) {
+        submit(lane, task, CauceLaneExecutor.Priority.NORMAL);
+    }
+
+    public void submit(CauceLane lane, Runnable task, CauceLaneExecutor.Priority priority) {
         CauceLaneExecutor executor = this.executors.get(lane);
 
         if (executor == null) {
             throw new IllegalArgumentException("Unknown lane: " + lane);
         }
 
-        executor.submit(task);
+        executor.submit(task, priority);
     }
 
     public <T> Future<T> submit(CauceLane lane, Callable<T> task) {
+        return submit(lane, task, CauceLaneExecutor.Priority.NORMAL);
+    }
+
+    public <T> Future<T> submit(CauceLane lane, Callable<T> task, CauceLaneExecutor.Priority priority) {
         CauceLaneExecutor executor = this.executors.get(lane);
 
         if (executor == null) {
             throw new IllegalArgumentException("Unknown lane: " + lane);
         }
 
-        return executor.submit(task);
+        return executor.submit(task, priority);
     }
 
     public CauceLaneMetrics metrics(CauceLane lane) {

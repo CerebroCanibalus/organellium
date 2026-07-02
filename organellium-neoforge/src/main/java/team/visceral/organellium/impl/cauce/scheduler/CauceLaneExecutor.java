@@ -9,6 +9,22 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class CauceLaneExecutor {
+    /**
+     * Task priority within a lane. {@link #IMPORTANT} tasks (high-priority rebuilds,
+     * player-facing chunks) are dequeued before {@link #NORMAL} tasks (background prefetch,
+     * distant sorts).
+     */
+    public enum Priority {
+        IMPORTANT(0),
+        NORMAL(1);
+
+        final int order;
+
+        Priority(int order) {
+            this.order = order;
+        }
+    }
+
     private final CauceLane lane;
     private final ThreadPoolExecutor executor;
     private final ResizableSemaphore admissionSlots;
@@ -16,8 +32,10 @@ public final class CauceLaneExecutor {
     private final AtomicLong submitted = new AtomicLong();
     private final AtomicLong completed = new AtomicLong();
     private final AtomicLong failed = new AtomicLong();
+    private final AtomicLong rejected = new AtomicLong();
     private final AtomicLong active = new AtomicLong();
     private final AtomicLong queued = new AtomicLong();
+    private final AtomicLong importantQueued = new AtomicLong();
 
     private final AtomicInteger currentWorkers;
     private final AtomicInteger currentCapacity;
@@ -33,7 +51,9 @@ public final class CauceLaneExecutor {
         int workers = CauceConfig.workersFor(lane);
         this.currentWorkers = new AtomicInteger(workers);
         ThreadFactory threadFactory = new CauceThreadFactory(lane);
-        this.executor = new ThreadPoolExecutor(workers, workers, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), threadFactory, new ThreadPoolExecutor.AbortPolicy());
+        // PriorityBlockingQueue so IMPORTANT tasks are dispatched before NORMAL ones.
+        this.executor = new ThreadPoolExecutor(workers, workers, 0L, TimeUnit.MILLISECONDS,
+                new PriorityBlockingQueue<>(), threadFactory, new ThreadPoolExecutor.AbortPolicy());
     }
 
     public CauceLane lane() {
@@ -93,6 +113,10 @@ public final class CauceLaneExecutor {
     }
 
     public void submit(Runnable task) {
+        submit(task, Priority.NORMAL);
+    }
+
+    public void submit(Runnable task, Priority priority) {
         if (this.shutdown) {
             throw new RejectedExecutionException("Lane " + this.lane + " is shut down");
         }
@@ -103,18 +127,26 @@ public final class CauceLaneExecutor {
 
         this.submitted.incrementAndGet();
         this.queued.incrementAndGet();
+        if (priority == Priority.IMPORTANT) {
+            this.importantQueued.incrementAndGet();
+        }
 
         try {
-            this.executor.execute(new MetricTask(task));
+            this.executor.execute(new PriorityTask(new MetricTask(task), priority));
         } catch (RejectedExecutionException e) {
             this.queued.decrementAndGet();
             this.submitted.decrementAndGet();
+            this.rejected.incrementAndGet();
             this.admissionSlots.release();
             throw e;
         }
     }
 
     public <T> Future<T> submit(Callable<T> task) {
+        return submit(task, Priority.NORMAL);
+    }
+
+    public <T> Future<T> submit(Callable<T> task, Priority priority) {
         if (this.shutdown) {
             throw new RejectedExecutionException("Lane " + this.lane + " is shut down");
         }
@@ -126,12 +158,16 @@ public final class CauceLaneExecutor {
         FutureTask<T> future = new FutureTask<>(new MetricCallable<>(task));
         this.submitted.incrementAndGet();
         this.queued.incrementAndGet();
+        if (priority == Priority.IMPORTANT) {
+            this.importantQueued.incrementAndGet();
+        }
 
         try {
-            this.executor.execute(future);
+            this.executor.execute(new PriorityTask(future, priority));
         } catch (RejectedExecutionException e) {
             this.queued.decrementAndGet();
             this.submitted.decrementAndGet();
+            this.rejected.incrementAndGet();
             this.admissionSlots.release();
             throw e;
         }
@@ -144,9 +180,42 @@ public final class CauceLaneExecutor {
                 this.submitted.get(),
                 this.completed.get(),
                 this.failed.get(),
+                this.rejected.get(),
                 this.active.get(),
-                this.queued.get()
+                this.queued.get(),
+                this.importantQueued.get()
         );
+    }
+
+    /**
+     * Wraps a task with a priority so that {@link PriorityBlockingQueue} orders
+     * {@link Priority#IMPORTANT} tasks ahead of {@link Priority#NORMAL} ones.
+     * Among tasks of equal priority, FIFO order is preserved via a submission counter.
+     */
+    private static final class PriorityTask implements Runnable, Comparable<PriorityTask> {
+        private static final AtomicLong SEQUENCE = new AtomicLong();
+
+        private final Runnable delegate;
+        private final int priorityOrder;
+        private final long sequence;
+
+        PriorityTask(Runnable delegate, Priority priority) {
+            this.delegate = delegate;
+            this.priorityOrder = priority.order;
+            this.sequence = SEQUENCE.incrementAndGet();
+        }
+
+        @Override
+        public void run() {
+            this.delegate.run();
+        }
+
+        @Override
+        public int compareTo(PriorityTask other) {
+            int cmp = Integer.compare(this.priorityOrder, other.priorityOrder);
+            if (cmp != 0) return cmp;
+            return Long.compare(this.sequence, other.sequence);
+        }
     }
 
     public void shutdown() {

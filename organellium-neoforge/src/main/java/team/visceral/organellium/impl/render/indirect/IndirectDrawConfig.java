@@ -1,6 +1,10 @@
 package team.visceral.organellium.impl.render.indirect;
 
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GLCapabilities;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Feature flags for the experimental indirect-draw renderer.
@@ -21,12 +25,57 @@ public final class IndirectDrawConfig {
             System.getProperty("organellium.render.indirect_draw.indexBufferMb", "64"));
 
     private static volatile @Nullable IndirectDrawFallbackReason fallbackReason;
+    private static final AtomicBoolean hardwareChecked = new AtomicBoolean(false);
 
     private IndirectDrawConfig() {
     }
 
+    /**
+     * Returns {@code true} if the indirect-draw renderer should be used this frame.
+     * Checks hardware support the first time it is called (once GL is available).
+     */
     public static boolean enabled() {
-        return ENABLED && fallbackReason == null;
+        if (!ENABLED) {
+            return false;
+        }
+        if (fallbackReason != null) {
+            return false;
+        }
+        checkHardwareSupport();
+        return fallbackReason == null;
+    }
+
+    /**
+     * Performs a one-shot hardware capability check for GL 4.3 / ARB_multi_draw_indirect.
+     * Called lazily from {@link #enabled()} so it works even when module init runs before
+     * the GL context is created.
+     */
+    private static void checkHardwareSupport() {
+        if (hardwareChecked.getAndSet(true)) {
+            return;
+        }
+
+        try {
+            GLCapabilities caps = GL.getCapabilities();
+
+            if (caps == null) {
+                // GL not available yet — reset the flag so we retry next frame
+                hardwareChecked.set(false);
+                return;
+            }
+
+            boolean hasIndirect = caps.GL_ARB_multi_draw_indirect || caps.OpenGL43;
+
+            if (!hasIndirect) {
+                fallbackReason = IndirectDrawFallbackReason.DRIVER_ERROR;
+                var logger = org.apache.logging.log4j.LogManager.getLogger("IndirectDraw");
+                logger.warn("Indirect draw is not supported by this GPU/driver (requires OpenGL 4.3 or ARB_multi_draw_indirect). " +
+                        "Falling back to legacy multi-draw path.");
+            }
+        } catch (Exception e) {
+            // GL not initialized yet — retry next frame
+            hardwareChecked.set(false);
+        }
     }
 
     public static boolean metricsEnabled() {
@@ -69,6 +118,7 @@ public final class IndirectDrawConfig {
         DISABLED_BY_PROPERTY,
         GEOMETRY_INJECTION,
         SHADER_INJECTION,
-        DRIVER_ERROR
+        DRIVER_ERROR,
+        HARDWARE_UNSUPPORTED
     }
 }
