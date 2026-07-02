@@ -1,12 +1,21 @@
 package team.visceral.organellium.impl.render.thinl;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.BoolArgumentType;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 
 /**
  * Client commands for inspecting and controlling the ThinGL state tracker.
+ *
+ * <p>Usage:
+ * <ul>
+ *   <li>{@code /organellium thigl status} — show ThinGL state</li>
+ *   <li>{@code /organellium thigl metrics} — show metrics report</li>
+ *   <li>{@code /organellium thigl metrics on|off} — toggle metrics at runtime</li>
+ *   <li>{@code /organellium thigl reset} — reset metrics counters</li>
+ * </ul>
  */
 public final class ThinGLClientCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
@@ -16,7 +25,20 @@ public final class ThinGLClientCommands {
                                 .executes(context -> {
                                     context.getSource().sendSuccess(() -> Component.literal(buildMetricsReport()), false);
                                     return 1;
-                                }))
+                                })
+                                .then(Commands.argument("enabled", BoolArgumentType.bool())
+                                        .executes(context -> {
+                                            boolean enabled = BoolArgumentType.getBool(context, "enabled");
+                                            ThinGLConfig.setMetricsEnabled(enabled);
+                                            // Reset counters so the next report shows fresh data
+                                            if (enabled) {
+                                                ThinGL.getInstance().metrics().reset();
+                                            }
+                                            context.getSource().sendSuccess(
+                                                    () -> Component.literal("ThinGL metrics " + (enabled ? "enabled" : "disabled") + "."),
+                                                    false);
+                                            return 1;
+                                        })))
                         .then(Commands.literal("status")
                                 .executes(context -> {
                                     context.getSource().sendSuccess(() -> Component.literal(buildStatusReport()), false);

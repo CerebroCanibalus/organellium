@@ -1,5 +1,6 @@
 package team.visceral.organellium.impl.mixin.features.render.thigl;
 
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -37,16 +38,16 @@ public class RenderSystemThinGLMixin {
     }
 
     @Inject(method = "blendFunc", at = @At("HEAD"))
-    private static void onBlendFunc(int srcFactor, int dstFactor, CallbackInfo ci) {
+    private static void onBlendFunc(GlStateManager.SourceFactor srcFactor, GlStateManager.DestFactor dstFactor, CallbackInfo ci) {
         if (ThinGL.enabled()) {
-            ThinGL.getInstance().tracker().setBlendFunc(srcFactor, dstFactor, srcFactor, dstFactor);
+            ThinGL.getInstance().tracker().setBlendFunc(srcFactor.value, dstFactor.value, srcFactor.value, dstFactor.value);
         }
     }
 
     @Inject(method = "blendFuncSeparate", at = @At("HEAD"))
-    private static void onBlendFuncSeparate(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha, CallbackInfo ci) {
+    private static void onBlendFuncSeparate(GlStateManager.SourceFactor srcRgb, GlStateManager.DestFactor dstRgb, GlStateManager.SourceFactor srcAlpha, GlStateManager.DestFactor dstAlpha, CallbackInfo ci) {
         if (ThinGL.enabled()) {
-            ThinGL.getInstance().tracker().setBlendFunc(srcRgb, dstRgb, srcAlpha, dstAlpha);
+            ThinGL.getInstance().tracker().setBlendFunc(srcRgb.value, dstRgb.value, srcAlpha.value, dstAlpha.value);
         }
     }
 
@@ -93,9 +94,10 @@ public class RenderSystemThinGLMixin {
     }
 
     @Inject(method = "enableScissor", at = @At("HEAD"))
-    private static void onEnableScissor(CallbackInfo ci) {
+    private static void onEnableScissor(int x, int y, int width, int height, CallbackInfo ci) {
         if (ThinGL.enabled()) {
             ThinGL.getInstance().tracker().setScissor(true);
+            ThinGL.getInstance().tracker().setScissorBox(x, y, width, height);
         }
     }
 
