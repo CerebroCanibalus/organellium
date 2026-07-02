@@ -8,7 +8,6 @@ import it.unimi.dsi.fastutil.objects.*;
 import team.visceral.organellium.impl.Organellium;
 import team.visceral.organellium.impl.cauce.CauceConfig;
 import team.visceral.organellium.impl.cauce.CauceOrchestrator;
-import team.visceral.organellium.impl.cauce.budget.CauceAdaptiveBudgetController;
 import team.visceral.organellium.impl.cauce.jobs.CauceCancellationToken;
 import team.visceral.organellium.impl.cauce.jobs.CauceChunkJobRouter;
 import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
@@ -78,7 +77,6 @@ public class RenderSectionManager {
     private final RenderRegionManager regions;
     private final ClonedChunkSectionCache sectionCache;
     private final SectionSnapshotCache snapshotCache;
-    private final CauceAdaptiveBudgetController budgetController;
     private final @Nullable CauceChunkJobRouter cauceRouter;
 
     private final Long2ReferenceMap<RenderSection> sectionByPosition = new Long2ReferenceOpenHashMap<>();
@@ -135,10 +133,8 @@ public class RenderSectionManager {
 
         var orchestrator = CauceOrchestrator.getInstance();
         if (orchestrator != null) {
-            this.budgetController = new CauceAdaptiveBudgetController(orchestrator.scheduler());
             this.cauceRouter = new CauceChunkJobRouter(this.world, this.vertexType, orchestrator, this.buildResults::add);
         } else {
-            this.budgetController = null;
             this.cauceRouter = null;
         }
 
@@ -168,10 +164,6 @@ public class RenderSectionManager {
 
         this.snapshotCache.updateCamera(this.cameraPosition.x, this.cameraPosition.y, this.cameraPosition.z,
                 camera.getYRot(), camera.getXRot());
-
-        if (this.budgetController != null) {
-            this.budgetController.tick(estimateFrameTimeNanos(frame));
-        }
 
         this.triggerPrefetch();
 
@@ -453,10 +445,6 @@ public class RenderSectionManager {
             blockingRebuilds.awaitCompletion(this.builder);
         }
 
-        if (this.budgetController != null) {
-            this.budgetController.tick(estimateFrameTimeNanos(this.lastUpdatedFrame));
-        }
-
         profiler.end(start, "chunk_update");
     }
 
@@ -469,7 +457,7 @@ public class RenderSectionManager {
             return;
         }
 
-        int maxDistance = this.budgetController != null ? this.budgetController.maxPrefetchDistance() : CauceConfig.maxPrefetchDistance();
+        int maxDistance = CauceConfig.maxPrefetchDistance();
         if (maxDistance <= 0) {
             return;
         }
