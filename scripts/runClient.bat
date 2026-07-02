@@ -11,7 +11,7 @@ echo.
 echo [RUN] Iniciando cliente Organellium
 echo [RUN] Modulo: :organellium-neoforge:runClient
 echo [RUN] Cauce: activo (snapshots activos)
-echo [RUN] ThinGL: desactivado
+echo [RUN] ThinGL: activado
 echo.
 
 if not defined JAVA_HOME (
@@ -35,7 +35,7 @@ if not defined JAVA_HOME (
 :java_found
 if defined JAVA_HOME set "PATH=%JAVA_HOME%\bin;%PATH%"
 
-call gradlew :organellium-neoforge:runClient -Dorganellium.cauce.enabled=true -Dorganellium.cauce.use_snapshots=true -Dorganellium.render.thigl=false
+call gradlew :organellium-neoforge:runClient -Dorganellium.cauce.enabled=true -Dorganellium.cauce.use_snapshots=true -Dorganellium.render.thigl=true
 
 set "EXIT_CODE=%ERRORLEVEL%"
 if %EXIT_CODE% neq 0 (

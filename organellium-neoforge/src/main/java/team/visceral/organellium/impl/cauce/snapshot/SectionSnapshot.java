@@ -31,7 +31,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class SectionSnapshot {
-    private static final DataLayer DEFAULT_SKY_LIGHT_ARRAY = new DataLayer(15);
+    private static final DataLayer DEFAULT_SKY_LIGHT_ARRAY = new DataLayer(0);
     private static final DataLayer DEFAULT_BLOCK_LIGHT_ARRAY = new DataLayer(0);
     private static final AtomicBoolean LOGGED_SKY_LIGHT_DIAGNOSTIC = new AtomicBoolean(false);
 

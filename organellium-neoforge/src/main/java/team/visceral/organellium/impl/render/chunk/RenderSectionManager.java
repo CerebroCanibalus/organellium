@@ -653,6 +653,12 @@ public class RenderSectionManager {
                         previousToken.setCancelled();
                     }
 
+                    // Invalidate the cached snapshot so the BUILD worker always reads fresh
+                    // light data from the world's light engine (which may have finished processing
+                    // after the PREPARE lane took the initial snapshot with default sky=0 values).
+                    SectionPos secPos = section.getPosition();
+                    this.snapshotCache.invalidate(secPos.getX(), secPos.getZ());
+
                     var token = new CauceCancellationToken();
                     section.setBuildCancellationToken(token);
 
