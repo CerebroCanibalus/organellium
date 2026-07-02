@@ -102,17 +102,11 @@ public class ClonedChunkSection {
         this.blockData = snapshot.getBlockData();
         this.biomeData = snapshot.getBiomeData();
 
-        DataLayer blockLight = snapshot.getLightArray(LightLayer.BLOCK);
-        DataLayer skyLight = snapshot.getLightArray(LightLayer.SKY);
-
-        if (skyLight == null && world.dimensionType().hasSkyLight()) {
-            skyLight = DEFAULT_SKY_LIGHT_ARRAY;
-            if (LOGGED_CLONED_SKY_DIAGNOSTIC.compareAndSet(false, true)) {
-                Organellium.logger().warn("[LightDebug] ClonedChunkSection from snapshot had null sky light at {}, falling back to default 15.", pos);
-            }
-        }
-
-        this.lightDataArrays = new DataLayer[] { blockLight, skyLight };
+        // NEVER use stale light data from the snapshot.  Read fresh light data directly
+        // from the world's light engine so that day/night cycle and dynamic lighting
+        // (torches placed/removed, etc.) take effect immediately on rebuild, rather than
+        // being frozen at whatever value the PREPARE lane captured seconds ago.
+        this.lightDataArrays = copyLightData(world, pos);
 
         this.blockEntityMap = snapshot.getBlockEntityMap();
         this.modelDataMap = snapshot.getModelDataMap();
