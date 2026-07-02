@@ -1,5 +1,7 @@
 package team.visceral.organellium.impl.render;
 
+import java.util.ArrayList;
+
 import com.google.common.collect.Iterators;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -23,6 +25,7 @@ import team.visceral.organellium.impl.render.chunk.terrain.TerrainRenderPass;
 import team.visceral.organellium.impl.render.profiling.RenderPipelineProfiler;
 import team.visceral.organellium.impl.render.viewport.Viewport;
 import team.visceral.organellium.impl.util.NativeBuffer;
+import team.visceral.organellium.impl.util.TextureUtil;
 import team.visceral.organellium.impl.world.WorldRendererExtended;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -675,7 +678,26 @@ public class OrganelliumWorldRenderer {
     }
 
     public Collection<String> getDebugStrings() {
-        return this.renderSectionManager.getDebugStrings();
+        var strings = new ArrayList<>(this.renderSectionManager.getDebugStrings());
+
+        if (RenderPipelineProfiler.getInstance().isLightDebug()) {
+            int lightTexId = TextureUtil.getLightTextureId();
+            int blockTexId = TextureUtil.getBlockTextureId();
+            strings.add("§e[LightDebug] §rLight tex: " + lightTexId + " | Block tex: " + blockTexId);
+
+            if (this.client.level != null && this.client.player != null) {
+                var pos = this.client.player.blockPosition();
+                float skyDarken = this.client.level.getSkyDarken(1.0F);
+                float blockRaw = this.client.level.getLightEngine().getRawBrightness(pos, 0);
+                long time = this.client.level.getDayTime() % 24000;
+                strings.add("§e[LightDebug] §rAt " + pos.getX() + " " + pos.getY() + " " + pos.getZ()
+                        + " | skyD=" + (int)(skyDarken * 100)
+                        + " blk=" + (int)blockRaw
+                        + " time=" + time);
+            }
+        }
+
+        return strings;
     }
 
     public boolean isSectionReady(int x, int y, int z) {
