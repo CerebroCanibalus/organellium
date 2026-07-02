@@ -158,15 +158,14 @@ public class ModelQuadUtil {
 
     public static int mergeBakedLight(int packedLight, int calcLight) {
         // bail early in most cases
+        // calcLight from the smooth light pipeline is already in ×16 format
+        // (0-240 for each channel, stored as 8-bit values in a 16-bit slot by
+        // getLightMapCoord), same as the packed-light branch output below.
+        // DO NOT scale by 16 here — that would produce 3840 for a 240 input,
+        // which uv/256.0 would normalize to 15+, overflowing the clamp to max
+        // and destroying all mid-range brightness transitions.
         if (packedLight == 0) {
-            // calcLight from getLightMapCoord() has raw 0-15 values, but the shader's
-            // _sample_lightmap expects coordinates scaled by 16 (0-240 range), the same
-            // format that the packed-light branch below produces.  Without this scaling,
-            // uv / 256.0 gives ~0.0586 for light=15 instead of the correct ~0.9375,
-            // causing the lightmap to be sampled at the darkest texels.
-            int bl = (calcLight & 0xFF) * 16;
-            int sl = ((calcLight >> 16) & 0xFF) * 16;
-            return (sl << 16) | bl;
+            return calcLight;
         }
 
         int psl = (packedLight >> 16) & 0xFF;
