@@ -12,6 +12,7 @@ import team.visceral.organellium.impl.cauce.gametest.CauceGameTestSession;
 import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.impl.render.indirect.IndirectDrawConfig;
 import team.visceral.organellium.impl.render.profiling.RenderPipelineProfiler;
+import team.visceral.organellium.impl.render.texture.pipeline.TexturePipelineConfig;
 import team.visceral.organellium.impl.render.thinl.ThinGL;
 import team.visceral.organellium.impl.render.thinl.ThinGLConfig;
 import team.visceral.organellium.impl.render.thinl.ThinGLMetrics;
@@ -212,6 +213,27 @@ public final class OrganelliumClientCommands {
                                 .executes(ctx -> {
                                     ctx.getSource().sendSuccess(() -> Component.literal(
                                             "ThinGL: enabled=" + ThinGLConfig.enabled() + " metrics=" + ThinGLConfig.metrics()), false);
+                                    return 1;
+                                })))
+                .then(Commands.literal("texture_pipeline")
+                        .then(Commands.literal("enable")
+                                .executes(ctx -> {
+                                    TexturePipelineConfig.setRuntimeDisabled(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Texture pipeline ENABLED (GPU mipmaps + anisotropic)."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("disable")
+                                .executes(ctx -> {
+                                    TexturePipelineConfig.setRuntimeDisabled(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Texture pipeline DISABLED (falling back to CPU mipmaps)."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("status")
+                                .executes(ctx -> {
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "Texture pipeline: available=" + TexturePipelineConfig.isAvailable()
+                                                    + " enabled=" + TexturePipelineConfig.enabled()
+                                                    + " anisotropic=" + TexturePipelineConfig.anisotropicLevel() + "x"), false);
                                     return 1;
                                 }))));
 

@@ -1,5 +1,6 @@
 package team.visceral.organellium.impl.mixin.features.textures.mipmaps;
 
+import team.visceral.organellium.impl.render.texture.pipeline.TexturePipelineConfig;
 import team.visceral.organellium.impl.util.color.ColorSRGB;
 import net.minecraft.client.renderer.texture.MipmapGenerator;
 import net.minecraft.util.FastColor;
@@ -8,26 +9,69 @@ import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Unique;
 
 /**
- * Implements a significantly enhanced mipmap downsampling filter.
+ * Implements a significantly enhanced mipmap downsampling filter, with optional
+ * GPU-accelerated mipmap generation.
  *
- * <p>This algorithm combines ideas from vanilla Minecraft -- using linear color spaces instead of sRGB for blending) --
- * with ideas from OptiFine -- using the alpha values for weighting in downsampling -- to produce a novel downsampling
- * algorithm for mipmapping that produces minimal visual artifacts.</p>
+ * <p>When the {@link TexturePipelineConfig texture pipeline} is <b>enabled</b>,
+ * CPU-side mipmap computation is skipped entirely — only the base level is passed
+ * through. The GPU generates mipmaps via {@code glGenerateMipmap} and applies
+ * anisotropic filtering.</p>
  *
- * <p>This implementation fixes a number of issues with other implementations:</p>
+ * <p>When the texture pipeline is <b>disabled</b>, the existing improved bilinear
+ * filter is used (alpha-weighted blending in linear space, ported from Iris).</p>
  *
- * <li>
- *     <ul>OptiFine blends in sRGB space, resulting in brightness losses.</ul>
- *     <ul>Vanilla applies gamma correction to alpha values, which has weird results when alpha values aren't the same.</ul>
- *     <ul>Vanilla computes a simple average of the 4 pixels, disregarding the relative alpha values of pixels. In
- *         cutout textures, this results in a lot of pixels with high alpha values and dark colors, causing visual
- *         artifacts.</ul>
- * </li>
- *
- * This Mixin is ported from Iris at <a href="https://github.com/IrisShaders/Iris/blob/41095ac23ea0add664afd1b85c414d1f1ed94066/src/main/java/net/coderbot/iris/mixin/bettermipmaps/MixinMipmapGenerator.java">MixinMipmapGenerator</a>.
+ * <p>The improved algorithm combines ideas from vanilla Minecraft (linear color
+ * spaces instead of sRGB for blending) with ideas from OptiFine (alpha weighting
+ * in downsampling) to produce minimal visual artifacts.</p>
  */
 @Mixin(MipmapGenerator.class)
 public class MipmapHelperMixin {
+
+    /**
+     * @author Organellium
+     * @reason When the texture pipeline is enabled, skip CPU mipmap generation
+     *         entirely — the GPU handles it via glGenerateMipmap.
+     *         When disabled, fall through to the improved alphaBlend below.
+     */
+    @Overwrite
+    public static int[][] generateMipmaps(int[][] mipmapData, int width, int height, int levels) {
+        if (TexturePipelineConfig.gpuMipmaps()) {
+            // Return only the base level — GPU will generate the rest
+            return new int[][] { mipmapData[0] };
+        }
+        // Vanilla path: populate remaining levels via the improved alphaBlend below
+        // (Minecraft's generateMipmaps calls alphaBlend internally)
+        return vanillaGenerateMipmaps(mipmapData, width, height, levels);
+    }
+
+    /**
+     * Replica of vanilla {@link MipmapGenerator#generateMipmaps} logic,
+     * which calls our overridden {@link #alphaBlend} for improved quality.
+     */
+    @Unique
+    private static int[][] vanillaGenerateMipmaps(int[][] mipmapData, int width, int height, int levels) {
+        for (int i = 1; i <= levels; ++i) {
+            int w = width >> i;
+            int h = height >> i;
+            int[] prev = mipmapData[i - 1];
+            int[] cur = new int[w * h];
+            mipmapData[i] = cur;
+
+            int idx = 0;
+            boolean checkAlpha = false;
+            for (int y = 0; y < h; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    int one = prev[(y * 2) * (w * 2) + (x * 2)];
+                    int two = prev[(y * 2) * (w * 2) + (x * 2 + 1)];
+                    int three = prev[(y * 2 + 1) * (w * 2) + (x * 2)];
+                    int four = prev[(y * 2 + 1) * (w * 2) + (x * 2 + 1)];
+                    cur[idx++] = alphaBlend(one, two, three, four, checkAlpha);
+                }
+            }
+        }
+        return mipmapData;
+    }
+
     /**
      * @author coderbot
      * @reason replace the vanilla blending function with our improved function
