@@ -37,6 +37,7 @@ import java.util.Iterator;
 
 public class DefaultChunkRenderer extends ShaderChunkRenderer {
     private static final long DEBUG_LOG_INTERVAL_MS = 8000L;
+    private static final int MAX_INDIRECT_COMMANDS_PER_DRAW = 2048;
 
     private final MultiDrawBatch batch;
 
@@ -148,6 +149,10 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
         shader.setProjectionMatrix(matrices.projection());
         shader.setModelViewMatrix(matrices.modelView());
 
+        // Camera fractional offset for smooth translation; used by indirect-draw path.
+        // No-op when u_CameraFrac doesn't exist in the shader variant.
+        shader.setCameraFrac(-camera.fracX, -camera.fracY, -camera.fracZ);
+
         this.isIndexedPass = renderPass.isSorted();
 
         boolean profiling = profiler.isEnabled();
@@ -223,6 +228,31 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
         profiler.recordCounter("legacy_" + passName + "_commands", totalCommands);
     }
 
+    private static final int BASE_INSTANCE_X_BITS = 11;
+    private static final int BASE_INSTANCE_Y_BITS = 10;
+    private static final int BASE_INSTANCE_Z_BITS = 11;
+    private static final int BASE_INSTANCE_X_BIAS = 1 << (BASE_INSTANCE_X_BITS - 1);
+    private static final int BASE_INSTANCE_Y_BIAS = 1 << (BASE_INSTANCE_Y_BITS - 1);
+    private static final int BASE_INSTANCE_Z_BIAS = 1 << (BASE_INSTANCE_Z_BITS - 1);
+    private static final int BASE_INSTANCE_X_MASK = (1 << BASE_INSTANCE_X_BITS) - 1;
+    private static final int BASE_INSTANCE_Y_MASK = (1 << BASE_INSTANCE_Y_BITS) - 1;
+    private static final int BASE_INSTANCE_Z_MASK = (1 << BASE_INSTANCE_Z_BITS) - 1;
+    private static final int BASE_INSTANCE_X_MAX = BASE_INSTANCE_X_BIAS - 1;
+    private static final int BASE_INSTANCE_X_MIN = -BASE_INSTANCE_X_BIAS;
+    private static final int BASE_INSTANCE_Y_MAX = BASE_INSTANCE_Y_BIAS - 1;
+    private static final int BASE_INSTANCE_Y_MIN = -BASE_INSTANCE_Y_BIAS;
+    private static final int BASE_INSTANCE_Z_MAX = BASE_INSTANCE_Z_BIAS - 1;
+    private static final int BASE_INSTANCE_Z_MIN = -BASE_INSTANCE_Z_BIAS;
+
+    private static int encodeBaseInstance(int dx, int dy, int dz) {
+        int bx = Math.clamp(dx, BASE_INSTANCE_X_MIN, BASE_INSTANCE_X_MAX) + BASE_INSTANCE_X_BIAS;
+        int by = Math.clamp(dy, BASE_INSTANCE_Y_MIN, BASE_INSTANCE_Y_MAX) + BASE_INSTANCE_Y_BIAS;
+        int bz = Math.clamp(dz, BASE_INSTANCE_Z_MIN, BASE_INSTANCE_Z_MAX) + BASE_INSTANCE_Z_BIAS;
+        return (bx & BASE_INSTANCE_X_MASK)
+             | ((by & BASE_INSTANCE_Y_MASK) << BASE_INSTANCE_X_BITS)
+             | ((bz & BASE_INSTANCE_Z_MASK) << (BASE_INSTANCE_X_BITS + BASE_INSTANCE_Y_BITS));
+    }
+
     private void renderIndirect(CommandList commandList,
                                 ChunkRenderListIterable renderLists,
                                 TerrainRenderPass renderPass,
@@ -230,20 +260,22 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
                                 boolean useBlockFaceCulling) {
         RenderPipelineProfiler profiler = RenderPipelineProfiler.getInstance();
         String passName = getPassName(renderPass);
+        assert this.globalGeometryBuffer != null;
 
         long passStart = profiler.start("indirect_" + passName + "_total");
 
-        ChunkShaderInterface shader = this.activeProgram.getInterface();
         Iterator<ChunkRenderList> iterator = renderLists.iterator(renderPass.isReverseOrder());
 
+        // Phase 1: collect all draw commands + encode camera-relative region offset into baseInstance.
+        // The vertex shader decodes gl_BaseInstanceARB (= baseInstance) directly.
+        // gl_InstanceID does NOT include baseInstance per OpenGL spec!
+        // Camera fractional part is set once per frame via u_CameraFrac uniform.
+        this.globalGeometryBuffer.resetCommands();
         int totalCommands = 0;
         int visibleRegions = 0;
+        int maxElementCount = 0;
 
         long fillTotalStart = profiler.start("indirect_" + passName + "_fill");
-        long ensureTotalStart = profiler.start("indirect_" + passName + "_ensure_idx");
-        long tessTotalStart = profiler.start("indirect_" + passName + "_tessellation");
-        long uniformTotalStart = profiler.start("indirect_" + passName + "_uniform");
-        long drawTotalStart = profiler.start("indirect_" + passName + "_draw");
 
         while (iterator.hasNext()) {
             ChunkRenderList renderList = iterator.next();
@@ -254,41 +286,111 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
                 continue;
             }
 
-            fillCommandBuffer(this.batch, region, storage, renderList, camera, renderPass, useBlockFaceCulling);
-
-            if (this.batch.isEmpty()) {
+            var sectionIterator = renderList.sectionsWithGeometryIterator(renderPass.isReverseOrder());
+            if (sectionIterator == null) {
                 continue;
             }
 
+            int originX = region.getChunkX();
+            int originY = region.getChunkY();
+            int originZ = region.getChunkZ();
+
+            // Encode camera-relative integer offset for this region (same for all sections in region).
+            int dx = region.getOriginX() - camera.intX;
+            int dy = region.getOriginY() - camera.intY;
+            int dz = region.getOriginZ() - camera.intZ;
+            int baseInstance = encodeBaseInstance(dx, dy, dz);
+
             visibleRegions++;
 
-            if (!this.isIndexedPass) {
-                long ensureStart = profiler.start("indirect_" + passName + "_ensure_idx");
-                this.sharedIndexBuffer.ensureCapacity(commandList, this.batch.getIndexBufferSize());
-                profiler.end(ensureStart, "indirect_" + passName + "_ensure_idx");
+            while (sectionIterator.hasNext()) {
+                int sectionIndex = sectionIterator.nextByteAsInt();
+
+                int chunkX = originX + LocalSectionIndex.unpackX(sectionIndex);
+                int chunkY = originY + LocalSectionIndex.unpackY(sectionIndex);
+                int chunkZ = originZ + LocalSectionIndex.unpackZ(sectionIndex);
+
+                var pMeshData = storage.getDataPointer(sectionIndex);
+
+                int slices;
+                if (useBlockFaceCulling && !renderPass.isSorted()) {
+                    slices = getVisibleFaces(camera.intX, camera.intY, camera.intZ, chunkX, chunkY, chunkZ);
+                } else {
+                    slices = ModelQuadFacing.ALL;
+                }
+
+                slices &= SectionRenderDataUnsafe.getSliceMask(pMeshData);
+                if (slices == 0) {
+                    continue;
+                }
+
+                for (int facing = 0; facing < ModelQuadFacing.COUNT; facing++) {
+                    if ((slices & (1 << facing)) == 0) continue;
+
+                    int elementCount = SectionRenderDataUnsafe.getElementCount(pMeshData, facing);
+                    if (elementCount == 0) continue;
+
+                    int baseVertex = SectionRenderDataUnsafe.getVertexOffset(pMeshData, facing);
+                    int rawIndexOffset = SectionRenderDataUnsafe.getIndexOffset(pMeshData, facing);
+
+                    // Indirect draw firstIndex is an INDEX COUNT, not a byte offset.
+                    // Legacy multiDrawElementsBaseVertex uses void* = byte offset.
+                    // Sorted passes store byte offsets in SectionRenderDataUnsafe; convert here.
+                    int firstIndex;
+                    if (renderPass.isSorted()) {
+                        firstIndex = rawIndexOffset / 4;  // byte offset → index count (4 bytes per GL_UNSIGNED_INT)
+                    } else {
+                        firstIndex = 0;  // shared quad index buffer starts at 0
+                    }
+
+                    this.globalGeometryBuffer.addCommand(elementCount, firstIndex, baseVertex, baseInstance);
+                    totalCommands++;
+                    if (elementCount > maxElementCount) {
+                        maxElementCount = elementCount;
+                    }
+                }
             }
-
-            long tessStart = profiler.start("indirect_" + passName + "_tessellation");
-            var tessellation = this.prepareGlobalTessellation(commandList, renderPass);
-            profiler.end(tessStart, "indirect_" + passName + "_tessellation");
-
-            long uniformStart = profiler.start("indirect_" + passName + "_uniform");
-            setModelMatrixUniforms(shader, region, camera);
-            profiler.end(uniformStart, "indirect_" + passName + "_uniform");
-
-            long drawStart = profiler.start("indirect_" + passName + "_draw");
-            executeDrawBatch(commandList, tessellation, this.batch);
-            profiler.end(drawStart, "indirect_" + passName + "_draw");
-
-            totalCommands += this.batch.size();
         }
 
-        // Stop the parent aggregate tokens (they measured nothing directly, but provide grouping)
         profiler.end(fillTotalStart, "indirect_" + passName + "_fill");
-        profiler.end(ensureTotalStart, "indirect_" + passName + "_ensure_idx");
-        profiler.end(tessTotalStart, "indirect_" + passName + "_tessellation");
-        profiler.end(uniformTotalStart, "indirect_" + passName + "_uniform");
-        profiler.end(drawTotalStart, "indirect_" + passName + "_draw");
+
+        if (totalCommands == 0) {
+            profiler.end(passStart, "indirect_" + passName + "_total");
+            return;
+        }
+
+        // Phase 2: ensure shared quad index buffer can cover the largest draw.
+        // Non-sorted passes draw indexed quads from a shared pattern buffer; without
+        // this, the element array buffer is empty and the GPU page-faults/TDRs.
+        if (!this.isIndexedPass) {
+            long ensureStart = profiler.start("indirect_" + passName + "_ensure_idx");
+            this.sharedIndexBuffer.ensureCapacity(commandList, maxElementCount);
+            profiler.end(ensureStart, "indirect_" + passName + "_ensure_idx");
+        }
+
+        // Phase 3: upload indirect command buffer (all commands at once)
+        long uploadStart = profiler.start("indirect_" + passName + "_upload");
+        this.globalGeometryBuffer.uploadCommands(commandList);
+        profiler.end(uploadStart, "indirect_" + passName + "_upload");
+
+        // Phase 4: draw in batches to stay within GL limits. Each batch draws
+        // up to MAX_INDIRECT_COMMANDS_PER_DRAW sections in a single indirect call.
+        long tessStart = profiler.start("indirect_" + passName + "_tessellation");
+        var tessellation = this.prepareGlobalTessellation(commandList, renderPass);
+        profiler.end(tessStart, "indirect_" + passName + "_tessellation");
+
+        long drawStart = profiler.start("indirect_" + passName + "_draw");
+        int commandsRemaining = totalCommands;
+        int commandOffset = 0;
+        try (var drawCommandList = commandList.beginTessellating(tessellation)) {
+            while (commandsRemaining > 0) {
+                int batchCount = Math.min(commandsRemaining, MAX_INDIRECT_COMMANDS_PER_DRAW);
+                drawCommandList.multiDrawElementsIndirect(this.globalGeometryBuffer, GlIndexType.UNSIGNED_INT, commandOffset, batchCount);
+                commandOffset += batchCount;
+                commandsRemaining -= batchCount;
+            }
+        }
+        profiler.end(drawStart, "indirect_" + passName + "_draw");
 
         profiler.recordCounter("indirect_" + passName + "_regions", visibleRegions);
         profiler.recordCounter("indirect_" + passName + "_commands", totalCommands);
@@ -363,12 +465,18 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
 
         int size = batch.size;
 
+        // Iterate all 7 facings (including UNASSIGNED for translucent geometry).
+        // The mask filters which facings to include; elementCount==0 skips empty slots.
         for (int facing = 0; facing < ModelQuadFacing.COUNT; facing++) {
+            if ((mask & (1 << facing)) == 0) continue;
+            int elementCount = SectionRenderDataUnsafe.getElementCount(pMeshData, facing);
+            if (elementCount == 0) continue;
+
             MemoryUtil.memPutInt(pBaseVertex + (size << 2), SectionRenderDataUnsafe.getVertexOffset(pMeshData, facing));
-            MemoryUtil.memPutInt(pElementCount + (size << 2), SectionRenderDataUnsafe.getElementCount(pMeshData, facing));
+            MemoryUtil.memPutInt(pElementCount + (size << 2), elementCount);
             MemoryUtil.memPutAddress(pElementPointer + (size << 3), SectionRenderDataUnsafe.getIndexOffset(pMeshData, facing) & indexPointerMask);
 
-            size += (mask >> facing) & 1;
+            size++;
         }
 
         batch.size = size;

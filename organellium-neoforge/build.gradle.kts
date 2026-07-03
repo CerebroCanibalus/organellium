@@ -69,7 +69,7 @@ neoForge {
             systemProperty("organellium.cauce.gametest", System.getProperty("organellium.cauce.gametest", "false"))
             systemProperty("organellium.render.thigl", System.getProperty("organellium.render.thigl", "false"))
             systemProperty("organellium.render.thigl.metrics", System.getProperty("organellium.render.thigl.metrics", "false"))
-            systemProperty("organellium.render.indirect_draw", System.getProperty("organellium.render.indirect_draw", "false"))
+            systemProperty("organellium.render.indirect_draw", System.getProperty("organellium.render.indirect_draw", "true"))
             systemProperty("organellium.render.indirect_draw.metrics", System.getProperty("organellium.render.indirect_draw.metrics", "false"))
             systemProperty("organellium.render.indirect_draw.debug", System.getProperty("organellium.render.indirect_draw.debug", "false"))
             systemProperty("organellium.render.profiling", System.getProperty("organellium.render.profiling", "false"))

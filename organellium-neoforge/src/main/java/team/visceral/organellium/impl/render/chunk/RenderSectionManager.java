@@ -22,6 +22,7 @@ import team.visceral.organellium.impl.render.chunk.compile.ChunkBuildOutput;
 import team.visceral.organellium.impl.render.chunk.compile.executor.ChunkBuilder;
 import team.visceral.organellium.impl.render.chunk.compile.executor.ChunkJobResult;
 import team.visceral.organellium.impl.render.chunk.compile.executor.ChunkJobCollector;
+import team.visceral.organellium.impl.render.chunk.compile.executor.MemBudgetCollector;
 import team.visceral.organellium.impl.render.chunk.compile.tasks.ChunkBuilderMeshingTask;
 import team.visceral.organellium.impl.render.chunk.compile.tasks.ChunkBuilderSortTask;
 import team.visceral.organellium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
@@ -415,34 +416,42 @@ public class RenderSectionManager {
 
         if (this.cauceRouter != null) {
             // With Cauce, mesh rebuilds are submitted asynchronously to the BUILD lane.
-            // Sorts still run through a local collector because they need the latest camera position
-            // and operate on already-uploaded geometry.
-            var sortCollector = new ChunkJobCollector(this.builder.getSchedulingBudget() * 4, this.buildResults::add);
+            // Cauce has its own backpressure (submitBuild returns false), so the collector
+            // budget is irrelevant for Cauce builds. We still separate IMPORTANT from normal
+            // to ensure camera-movement chunks are always submitted first.
+            var urgentCollector = new ChunkJobCollector(Integer.MAX_VALUE, this.buildResults::add);
+            var normalCollector = new ChunkJobCollector(Integer.MAX_VALUE, this.buildResults::add);
 
-            this.submitRebuildTasks(sortCollector, ChunkUpdateType.IMPORTANT_REBUILD);
-            this.submitRebuildTasks(sortCollector, ChunkUpdateType.REBUILD);
-            this.submitRebuildTasks(sortCollector, ChunkUpdateType.INITIAL_BUILD);
+            // IMPORTANT tasks: always submit first (camera-movement chunks)
+            this.submitRebuildTasks(urgentCollector, ChunkUpdateType.IMPORTANT_REBUILD);
+            this.submitRebuildTasks(urgentCollector, ChunkUpdateType.IMPORTANT_SORT);
 
-            this.submitRebuildTasks(sortCollector, ChunkUpdateType.IMPORTANT_SORT);
-            this.submitRebuildTasks(sortCollector, ChunkUpdateType.SORT);
-            sortCollector.awaitCompletion(this.builder);
+            // Normal tasks: submit after important (Cauce handles backpressure internally)
+            this.submitRebuildTasks(normalCollector, ChunkUpdateType.REBUILD);
+            this.submitRebuildTasks(normalCollector, ChunkUpdateType.INITIAL_BUILD);
+            this.submitRebuildTasks(normalCollector, ChunkUpdateType.SORT);
+
+            urgentCollector.awaitCompletion(this.builder);
+            normalCollector.awaitCompletion(this.builder);
 
             // Trigger upload of any results that finished since last frame
             this.uploadChunks();
         } else {
-            var blockingRebuilds = new ChunkJobCollector(Integer.MAX_VALUE, this.buildResults::add);
-            var deferredRebuilds = new ChunkJobCollector(this.builder.getSchedulingBudget(), this.buildResults::add);
+            // Legacy path: budget matters because addSubmittedJob IS called.
+            // IMPORTANT tasks bypass the budget entirely.
+            // Normal tasks are limited by memory budget.
+            var urgentCollector = new ChunkJobCollector(Integer.MAX_VALUE, this.buildResults::add);
+            var normalCollector = new MemBudgetCollector(this.buildResults::add);
 
-            this.submitRebuildTasks(blockingRebuilds, ChunkUpdateType.IMPORTANT_REBUILD);
-            this.submitRebuildTasks(blockingRebuilds, ChunkUpdateType.IMPORTANT_SORT);
-            this.submitRebuildTasks(updateImmediately ? blockingRebuilds : deferredRebuilds, ChunkUpdateType.REBUILD);
-            this.submitRebuildTasks(updateImmediately ? blockingRebuilds : deferredRebuilds, ChunkUpdateType.INITIAL_BUILD);
+            this.submitRebuildTasks(urgentCollector, ChunkUpdateType.IMPORTANT_REBUILD);
+            this.submitRebuildTasks(urgentCollector, ChunkUpdateType.IMPORTANT_SORT);
 
-            // Count sort tasks as requiring a quarter of the resources of a mesh task
-            var deferredSorts = new ChunkJobCollector(Math.max(4, this.builder.getSchedulingBudget() * 4), this.buildResults::add);
-            this.submitRebuildTasks(updateImmediately ? blockingRebuilds : deferredSorts, ChunkUpdateType.SORT);
+            this.submitRebuildTasks(updateImmediately ? urgentCollector : normalCollector, ChunkUpdateType.REBUILD);
+            this.submitRebuildTasks(updateImmediately ? urgentCollector : normalCollector, ChunkUpdateType.INITIAL_BUILD);
+            this.submitRebuildTasks(updateImmediately ? urgentCollector : normalCollector, ChunkUpdateType.SORT);
 
-            blockingRebuilds.awaitCompletion(this.builder);
+            urgentCollector.awaitCompletion(this.builder);
+            normalCollector.awaitCompletion(this.builder);
         }
 
         profiler.end(start, "chunk_update");

@@ -22,6 +22,7 @@ public class ChunkShaderInterface {
     private final GlUniformMatrix4f uniformModelViewMatrix;
     private final GlUniformMatrix4f uniformProjectionMatrix;
     private final GlUniformFloat3v uniformRegionOffset;
+    private final GlUniformFloat3v uniformCameraFrac;
 
     // The fog shader component used by this program in order to setup the appropriate GL state
     private final ChunkShaderFogComponent fogShader;
@@ -30,6 +31,7 @@ public class ChunkShaderInterface {
         this.uniformModelViewMatrix = bindUniformOptional(context, "u_ModelViewMatrix", GlUniformMatrix4f::new);
         this.uniformProjectionMatrix = bindUniformOptional(context, "u_ProjectionMatrix", GlUniformMatrix4f::new);
         this.uniformRegionOffset = bindUniformOptional(context, "u_RegionOffset", GlUniformFloat3v::new);
+        this.uniformCameraFrac = bindUniformOptional(context, "u_CameraFrac", GlUniformFloat3v::new);
 
         this.uniformTextures = new EnumMap<>(ChunkShaderTextureSlot.class);
         this.uniformTextures.put(ChunkShaderTextureSlot.BLOCK, bindUniformOptional(context, "u_BlockTex", GlUniformInt::new));
@@ -78,6 +80,12 @@ public class ChunkShaderInterface {
     public void setRegionOffset(float x, float y, float z) {
         if (this.uniformRegionOffset != null && this.uniformRegionOffset.getLocation() >= 0) {
             this.uniformRegionOffset.set(x, y, z);
+        }
+    }
+
+    public void setCameraFrac(float x, float y, float z) {
+        if (this.uniformCameraFrac != null && this.uniformCameraFrac.getLocation() >= 0) {
+            this.uniformCameraFrac.set(x, y, z);
         }
     }
 }

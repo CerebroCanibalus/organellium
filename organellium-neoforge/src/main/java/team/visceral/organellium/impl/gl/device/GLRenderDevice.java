@@ -292,10 +292,18 @@ public class GLRenderDevice implements RenderDevice {
 
         @Override
         public void multiDrawElementsIndirect(team.visceral.organellium.impl.render.indirect.GlobalChunkGeometryBuffer buffer, GlIndexType indexType) {
+            this.multiDrawElementsIndirect(buffer, indexType, 0, buffer.getCommandCount());
+        }
+
+        @Override
+        public void multiDrawElementsIndirect(team.visceral.organellium.impl.render.indirect.GlobalChunkGeometryBuffer buffer, GlIndexType indexType, int firstCommand, int commandCount) {
+            if (commandCount <= 0) return;
+
             GlPrimitiveType primitiveType = GLRenderDevice.this.activeTessellation.getPrimitiveType();
 
             GL43C.glBindBuffer(GL43C.GL_DRAW_INDIRECT_BUFFER, buffer.getIndirectBuffer().handle());
-            GL43C.nglMultiDrawElementsIndirect(primitiveType.getId(), indexType.getFormatId(), 0L, buffer.getCommandCount(), 0);
+            GL43C.nglMultiDrawElementsIndirect(primitiveType.getId(), indexType.getFormatId(),
+                    (long) firstCommand * 20L, commandCount, 20);
             GL43C.glBindBuffer(GL43C.GL_DRAW_INDIRECT_BUFFER, 0);
         }
 

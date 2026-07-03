@@ -6,6 +6,7 @@ set "ROOT_DIR=%~dp0\.."
 
 cd /d "%ROOT_DIR%"
 
-call .\gradlew :organellium-neoforge:runClient -Dorganellium.cauce.enabled=false -Dorganellium.cauce.use_snapshots=false -Dorganellium.render.indirect_draw=true -Dorganellium.render.thigl=false %*
+REM Vanilla chunk builder + indirect draw para aislar el bug
+call .\gradlew :organellium-neoforge:runClient -Dorganellium.cauce.enabled=false -Dorganellium.cauce.use_snapshots=false -Dorganellium.render.indirect_draw=true -Dorganellium.render.indirect_draw.debug=true -Dorganellium.render.thigl=false %*
 
 endlocal

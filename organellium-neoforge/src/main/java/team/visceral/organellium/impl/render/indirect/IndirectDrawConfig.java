@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * it falls back to the legacy multi-draw path.</p>
  */
 public final class IndirectDrawConfig {
-    private static final boolean ENABLED = Boolean.getBoolean("organellium.render.indirect_draw");
+    private static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("organellium.render.indirect_draw", "true"));
     private static final boolean METRICS = Boolean.getBoolean("organellium.render.indirect_draw.metrics");
     private static final boolean DEBUG = Boolean.getBoolean("organellium.render.indirect_draw.debug");
     private static final int INITIAL_COMMAND_BUFFER_CAPACITY = Integer.parseInt(
@@ -26,6 +26,8 @@ public final class IndirectDrawConfig {
 
     private static volatile @Nullable IndirectDrawFallbackReason fallbackReason;
     private static final AtomicBoolean hardwareChecked = new AtomicBoolean(false);
+    /** Runtime override set via /organellium module indirect_draw enable|disable */
+    private static volatile @Nullable Boolean runtimeOverride;
 
     private IndirectDrawConfig() {
     }
@@ -33,8 +35,16 @@ public final class IndirectDrawConfig {
     /**
      * Returns {@code true} if the indirect-draw renderer should be used this frame.
      * Checks hardware support the first time it is called (once GL is available).
+     *
+     * <p>Runtime override (via {@code /organellium module indirect_draw enable|disable})
+     * takes the highest priority — even over the system property — so the command works
+     * at runtime regardless of the initial property.</p>
      */
     public static boolean enabled() {
+        // Runtime override takes highest priority (allows command toggling)
+        if (runtimeOverride != null) {
+            return runtimeOverride;
+        }
         if (!ENABLED) {
             return false;
         }
@@ -46,7 +56,20 @@ public final class IndirectDrawConfig {
     }
 
     /**
-     * Performs a one-shot hardware capability check for GL 4.3 / ARB_multi_draw_indirect.
+     * Override at runtime via command. Pass {@code null} to clear the override
+     * (revert to hardware-based detection).
+     */
+    public static void setRuntimeEnabled(@Nullable Boolean enabled) {
+        runtimeOverride = enabled;
+        if (enabled != null) {
+            clearFallbackReason();
+        }
+    }
+
+    /**
+     * Performs a one-shot hardware capability check for:
+     * - GL 4.3 / ARB_multi_draw_indirect (always required)
+     * - ARB_shader_draw_parameters (required for gl_BaseInstanceARB in shader decode)
      * Called lazily from {@link #enabled()} so it works even when module init runs before
      * the GL context is created.
      */
@@ -65,12 +88,18 @@ public final class IndirectDrawConfig {
             }
 
             boolean hasIndirect = caps.GL_ARB_multi_draw_indirect || caps.OpenGL43;
+            boolean hasDrawParams = caps.GL_ARB_shader_draw_parameters;
 
             if (!hasIndirect) {
                 fallbackReason = IndirectDrawFallbackReason.DRIVER_ERROR;
                 var logger = org.apache.logging.log4j.LogManager.getLogger("IndirectDraw");
                 logger.warn("Indirect draw is not supported by this GPU/driver (requires OpenGL 4.3 or ARB_multi_draw_indirect). " +
                         "Falling back to legacy multi-draw path.");
+            } else if (!hasDrawParams) {
+                fallbackReason = IndirectDrawFallbackReason.DRIVER_ERROR;
+                var logger = org.apache.logging.log4j.LogManager.getLogger("IndirectDraw");
+                logger.warn("Indirect draw requires ARB_shader_draw_parameters for gl_BaseInstanceARB support. " +
+                        "This GPU/driver does not support it. Falling back to legacy multi-draw path.");
             }
         } catch (Exception e) {
             // GL not initialized yet — retry next frame

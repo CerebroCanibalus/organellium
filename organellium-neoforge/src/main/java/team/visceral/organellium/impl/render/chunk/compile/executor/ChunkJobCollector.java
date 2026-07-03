@@ -8,11 +8,11 @@ import java.util.concurrent.Semaphore;
 import java.util.function.Consumer;
 
 public class ChunkJobCollector {
-    private final Semaphore semaphore = new Semaphore(0);
-    private final Consumer<ChunkJobResult<ChunkBuildOutput>> collector;
-    private final List<ChunkJob> submitted = new ArrayList<>();
+    protected final Semaphore semaphore = new Semaphore(0);
+    protected final Consumer<ChunkJobResult<ChunkBuildOutput>> collector;
+    protected final List<ChunkJob> submitted = new ArrayList<>();
 
-    private final int budget;
+    protected final int budget;
 
     public ChunkJobCollector(int budget, Consumer<ChunkJobResult<ChunkBuildOutput>> collector) {
         this.budget = budget;

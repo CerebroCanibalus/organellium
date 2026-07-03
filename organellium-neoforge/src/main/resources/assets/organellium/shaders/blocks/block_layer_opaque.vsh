@@ -1,5 +1,7 @@
 #version 430 core
 
+#extension GL_ARB_shader_draw_parameters : require
+
 #import <organellium:include/fog.glsl>
 #import <organellium:include/chunk_vertex.glsl>
 #import <organellium:include/chunk_matrices.glsl>
@@ -22,7 +24,20 @@ out float v_FragDistance;
 #endif
 
 uniform int u_FogShape;
+
+#ifdef USE_INDIRECT_DRAW
+// Indirect draw: region offset is encoded in baseInstance of the DrawElementsIndirectCommand.
+// gl_BaseInstanceARB (from GL_ARB_shader_draw_parameters) carries the correct value;
+// gl_InstanceID does NOT include baseInstance per the OpenGL spec.
+// Camera fractional part is sent via u_CameraFrac uniform.
+// u_CameraFrac carries the sub-block camera position for smooth translation.
+// No SSBO, no gl_DrawID needed — pure GL 4.3+ multiDrawElementsIndirect.
+// Encoding per-axis: X=11 bits (±1024), Y=10 bits (±512), Z=11 bits (±1024).
+uniform vec3 u_CameraFrac;
+#else
+// Legacy path: camera-relative region offset per draw call, set via uniform.
 uniform vec3 u_RegionOffset;
+#endif
 
 uniform sampler2D u_LightTex; // The light map texture sampler
 
@@ -45,8 +60,18 @@ vec3 _get_draw_translation(uint pos) {
 void main() {
     _vert_init();
 
-    // Transform the chunk-local vertex position into world model space
+    // Transform the chunk-local vertex position into world model space.
+    // Indirect path: decode integer region offset from gl_BaseInstanceARB, add fractional via uniform.
+    // Legacy path: u_RegionOffset carries the full camera-relative offset.
+#ifdef USE_INDIRECT_DRAW
+    int _enc = gl_BaseInstanceARB;
+    int _dx = (_enc & 0x7FF) - 1024;
+    int _dy = ((_enc >> 11) & 0x3FF) - 512;
+    int _dz = ((_enc >> 21) & 0x7FF) - 1024;
+    vec3 translation = vec3(_dx, _dy, _dz) + u_CameraFrac + _get_draw_translation(_draw_id);
+#else
     vec3 translation = u_RegionOffset + _get_draw_translation(_draw_id);
+#endif
     vec3 position = _vert_position + translation;
 
 #ifdef USE_FOG

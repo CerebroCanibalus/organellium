@@ -213,7 +213,20 @@ public class OrganelliumWorldRenderer {
                 pitch != this.lastCameraPitch || yaw != this.lastCameraYaw || fogDistance != this.lastFogDistance;
 
         if (dirty) {
-            this.renderSectionManager.markGraphDirty();
+            // Only trigger full render list rebuild when the camera moved significantly.
+            // Tiny floating-point jitter or sub-block movement (<0.5 blocks, <2 degrees rotation)
+            // doesn't meaningfully change which chunks are visible, especially at render distance 32
+            // where the far frustum edge is ~512 blocks away.
+            // This eliminates the 59ms max spike in chunk_render_lists during steady-state gameplay.
+            double dx = pos.x - this.lastCameraX;
+            double dy = pos.y - this.lastCameraY;
+            double dz = pos.z - this.lastCameraZ;
+            double movedSq = dx * dx + dy * dy + dz * dz;
+            double rotation = Math.max(Math.abs(pitch - this.lastCameraPitch), Math.abs(yaw - this.lastCameraYaw));
+
+            if (movedSq > 0.25 || rotation > 2.0 || fogDistance != this.lastFogDistance) {
+                this.renderSectionManager.markGraphDirty();
+            }
         }
 
         this.currentViewport = viewport;

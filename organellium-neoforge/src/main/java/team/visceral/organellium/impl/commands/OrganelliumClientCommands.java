@@ -1,0 +1,289 @@
+package team.visceral.organellium.impl.commands;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.BoolArgumentType;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import team.visceral.organellium.impl.cauce.CauceConfig;
+import team.visceral.organellium.impl.cauce.CauceOrchestrator;
+import team.visceral.organellium.impl.cauce.compat.CauceCompatibilityManager;
+import team.visceral.organellium.impl.cauce.gametest.CauceGameTestSession;
+import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
+import team.visceral.organellium.impl.render.indirect.IndirectDrawConfig;
+import team.visceral.organellium.impl.render.profiling.RenderPipelineProfiler;
+import team.visceral.organellium.impl.render.thinl.ThinGL;
+import team.visceral.organellium.impl.render.thinl.ThinGLConfig;
+import team.visceral.organellium.impl.render.thinl.ThinGLMetrics;
+
+/**
+ * Unified client command dispatcher for Organellium.
+ *
+ * <p>Consolidates /cauce, /organellium thigl, /organellium profile
+ * and new /organellium module runtime toggles.</p>
+ *
+ * <p>Usage:
+ * <ul>
+ *   <li>{@code /organellium cauce [status|metrics]}</li>
+ *   <li>{@code /organellium cauce gametest [start|stop|report]}</li>
+ *   <li>{@code /organellium thigl [status|metrics|reset]}</li>
+ *   <li>{@code /organellium thigl metrics [true|false]}</li>
+ *   <li>{@code /organellium profile [start|stop|status]}</li>
+ *   <li>{@code /organellium profile lightdebug [status]}</li>
+ *   <li>{@code /organellium module &lt;name&gt; [enable|disable|status]}</li>
+ * </ul>
+ *
+ * <p>The old {@code /cauce} root command is deprecated but kept for backwards compatibility.
+ */
+public final class OrganelliumClientCommands {
+    private OrganelliumClientCommands() {
+    }
+
+    public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+        var root = Commands.literal("organellium");
+
+        // -- Cauce subcommands --
+        root.then(Commands.literal("cauce")
+                .then(Commands.literal("status")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> buildCauceStatus(), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("metrics")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> ChunkLifecycleMetrics.getInstance().currentReport(), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("gametest")
+                        .then(Commands.literal("start")
+                                .executes(ctx -> {
+                                    CauceGameTestSession.getInstance().start();
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Cauce GameTest session started. Check latest.log for per-section latencies."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("stop")
+                                .executes(ctx -> {
+                                    CauceGameTestSession.getInstance().stop();
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Cauce GameTest session stopped. Use /organellium cauce gametest report."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("report")
+                                .executes(ctx -> {
+                                    String report = CauceGameTestSession.getInstance().buildReport();
+                                    ctx.getSource().sendSuccess(() -> Component.literal(report), false);
+                                    return 1;
+                                }))));
+
+        // -- ThinGL subcommands --
+        root.then(Commands.literal("thigl")
+                .then(Commands.literal("status")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> Component.literal(buildThinGLStatus()), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("metrics")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> Component.literal(buildThinGLMetrics()), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("enabled", BoolArgumentType.bool())
+                                .executes(ctx -> {
+                                    boolean enabled = BoolArgumentType.getBool(ctx, "enabled");
+                                    ThinGLConfig.setMetricsEnabled(enabled);
+                                    if (enabled) ThinGL.getInstance().metrics().reset();
+                                    ctx.getSource().sendSuccess(() -> Component.literal("ThinGL metrics " + (enabled ? "enabled" : "disabled") + "."), false);
+                                    return 1;
+                                })))
+                .then(Commands.literal("reset")
+                        .executes(ctx -> {
+                            ThinGL.getInstance().metrics().reset();
+                            ctx.getSource().sendSuccess(() -> Component.literal("ThinGL metrics reset."), false);
+                            return 1;
+                        })));
+
+        // -- Profile subcommands --
+        root.then(Commands.literal("profile")
+                .then(Commands.literal("start")
+                        .executes(ctx -> {
+                            RenderPipelineProfiler profiler = RenderPipelineProfiler.getInstance();
+                            if (profiler.isManualMode()) {
+                                ctx.getSource().sendFailure(Component.literal("Profiling is already running. Use /organellium profile stop first."));
+                                return 0;
+                            }
+                            profiler.startProfiling();
+                            ctx.getSource().sendSuccess(() -> Component.literal("Render profiling started. Move around, then run /organellium profile stop."), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("stop")
+                        .executes(ctx -> {
+                            RenderPipelineProfiler profiler = RenderPipelineProfiler.getInstance();
+                            if (!profiler.isManualMode()) {
+                                ctx.getSource().sendFailure(Component.literal("Profiling is not running. Use /organellium profile start first."));
+                                return 0;
+                            }
+                            String report = profiler.stopProfiling();
+                            if (report == null) {
+                                ctx.getSource().sendFailure(Component.literal("Failed to stop profiling."));
+                                return 0;
+                            }
+                            sendReportToChat(ctx.getSource(), report);
+                            return 1;
+                        }))
+                .then(Commands.literal("status")
+                        .executes(ctx -> {
+                            RenderPipelineProfiler profiler = RenderPipelineProfiler.getInstance();
+                            if (profiler.isManualMode()) {
+                                ctx.getSource().sendSuccess(() -> Component.literal("Profiling running: " + profiler.getFrameCount() + " frames captured so far."), false);
+                            } else {
+                                ctx.getSource().sendSuccess(() -> Component.literal("Profiling idle. Use /organellium profile start to capture."), false);
+                            }
+                            return 1;
+                        }))
+                .then(Commands.literal("lightdebug")
+                        .executes(ctx -> {
+                            boolean enabled = RenderPipelineProfiler.getInstance().toggleLightDebug();
+                            ctx.getSource().sendSuccess(() -> Component.literal("Lightmap debug " + (enabled ? "ON" : "OFF") + "."), false);
+                            return 1;
+                        })
+                        .then(Commands.literal("status")
+                                .executes(ctx -> {
+                                    boolean enabled = RenderPipelineProfiler.getInstance().isLightDebug();
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Lightmap debug is currently " + (enabled ? "ON" : "OFF") + "."), false);
+                                    return 1;
+                                }))));
+
+        // -- Module runtime toggles --
+        root.then(Commands.literal("module")
+                .then(Commands.literal("indirect_draw")
+                        .then(Commands.literal("enable")
+                                .executes(ctx -> {
+                                    IndirectDrawConfig.setRuntimeEnabled(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Indirect draw ENABLED (next render pass)."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("disable")
+                                .executes(ctx -> {
+                                    IndirectDrawConfig.setRuntimeEnabled(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Indirect draw DISABLED (falling back to legacy)."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("status")
+                                .executes(ctx -> {
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Indirect draw: available=" + IndirectDrawConfig.isAvailable() + " enabled=" + IndirectDrawConfig.enabled()), false);
+                                    return 1;
+                                })))
+                .then(Commands.literal("cauce")
+                        .then(Commands.literal("enable")
+                                .executes(ctx -> {
+                                    CauceConfig.setRuntimeDisabled(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Cauce ENABLED."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("disable")
+                                .executes(ctx -> {
+                                    CauceConfig.setRuntimeDisabled(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Cauce DISABLED."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("status")
+                                .executes(ctx -> {
+                                    var compat = new CauceCompatibilityManager();
+                                    boolean prop = Boolean.getBoolean("organellium.cauce.enabled");
+                                    boolean rt = CauceConfig.isRuntimeDisabled();
+                                    boolean active = CauceOrchestrator.getInstance() != null;
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "Cauce: property=" + prop + " disabled=" + rt + " active=" + active + " compat=" + (compat.getDetectedIssues().isEmpty() ? "ok" : "issues")), false);
+                                    return 1;
+                                })))
+                .then(Commands.literal("thigl")
+                        .then(Commands.literal("enable")
+                                .executes(ctx -> {
+                                    ThinGLConfig.setEnabled(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("ThinGL ENABLED."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("disable")
+                                .executes(ctx -> {
+                                    ThinGLConfig.setEnabled(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("ThinGL DISABLED."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("status")
+                                .executes(ctx -> {
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "ThinGL: enabled=" + ThinGLConfig.enabled() + " metrics=" + ThinGLConfig.metrics()), false);
+                                    return 1;
+                                }))));
+
+        dispatcher.register(root);
+    }
+
+    // ---- helpers ----
+
+    private static Component buildCauceStatus() {
+        var compatibility = new CauceCompatibilityManager();
+        boolean propertyEnabled = Boolean.getBoolean("organellium.cauce.enabled");
+        boolean runtimeDisabled = CauceConfig.isRuntimeDisabled();
+        boolean forced = compatibility.isForced();
+        boolean active = CauceOrchestrator.getInstance() != null;
+
+        var b = new StringBuilder();
+        b.append("Cauce Chunk Renderer status:\n");
+        b.append("  Enabled by property: ").append(propertyEnabled).append('\n');
+        b.append("  Runtime disabled: ").append(runtimeDisabled).append('\n');
+        b.append("  Force override: ").append(forced).append('\n');
+        b.append("  Active: ").append(active).append('\n');
+
+        var issues = compatibility.getDetectedIssues();
+        if (issues.isEmpty()) {
+            b.append("  Compatibility: no known conflicts");
+        } else {
+            b.append("  Compatibility issues (").append(issues.size()).append("):\n");
+            for (var issue : issues) {
+                b.append("    [").append(issue.level().displayName()).append("] ")
+                        .append(issue.modId()).append(": ").append(issue.message()).append('\n');
+            }
+        }
+
+        return Component.literal(b.toString().trim());
+    }
+
+    private static String buildThinGLStatus() {
+        var b = new StringBuilder();
+        b.append("ThinGL status:\n");
+        b.append("  Enabled: ").append(ThinGLConfig.enabled()).append('\n');
+        b.append("  Metrics: ").append(ThinGLConfig.metrics()).append('\n');
+        b.append("  Max texture units: ").append(ThinGLConfig.maxTextureUnits()).append('\n');
+        b.append("  Tracker class: ").append(ThinGL.getInstance().tracker().getClass().getSimpleName());
+        return b.toString().trim();
+    }
+
+    private static String buildThinGLMetrics() {
+        ThinGLMetrics metrics = ThinGL.getInstance().metrics();
+        var b = new StringBuilder();
+        b.append("ThinGL metrics (last reset → now)\n");
+        b.append("  Enabled: ").append(ThinGLConfig.enabled()).append('\n');
+        b.append("  Metrics collection: ").append(ThinGLConfig.metrics()).append('\n');
+        b.append("  Total state calls: ").append(metrics.issuedCalls() + metrics.redundantCalls()).append('\n');
+        b.append("  Issued: ").append(metrics.issuedCalls()).append('\n');
+        b.append("  Redundant: ").append(metrics.redundantCalls()).append('\n');
+        b.append(String.format("  Saved ratio: %.2f%%\n", metrics.savedRatio() * 100.0));
+        b.append("  By category:\n");
+        for (ThinGLMetrics.Category cat : ThinGLMetrics.Category.values()) {
+            long issued = metrics.issuedCalls(cat);
+            long redundant = metrics.redundantCalls(cat);
+            long total = issued + redundant;
+            double ratio = total == 0 ? 0.0 : (double) redundant / total;
+            b.append(String.format("    %-12s total=%6d issued=%6d redundant=%6d saved=%5.1f%%\n",
+                    cat.name().toLowerCase(), total, issued, redundant, ratio * 100.0));
+        }
+        return b.toString().trim();
+    }
+
+    private static void sendReportToChat(CommandSourceStack source, String report) {
+        for (String line : report.split("\n")) {
+            if (line.isEmpty()) continue;
+            source.sendSuccess(() -> Component.literal(line), false);
+        }
+    }
+}

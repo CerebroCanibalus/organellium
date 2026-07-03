@@ -6,6 +6,7 @@ set "ROOT_DIR=%~dp0\.."
 
 cd /d "%ROOT_DIR%"
 
-call .\gradlew :organellium-neoforge:runClient -Dorganellium.cauce.enabled=false -Dorganellium.cauce.use_snapshots=false -Dorganellium.render.indirect_draw=true -Dorganellium.render.indirect_draw.debug=true -Dorganellium.render.thigl=false %*
+REM Sizes reducidos para debug del GL_OUT_OF_MEMORY
+call .\gradlew :organellium-neoforge:runClient -Dorganellium.cauce.enabled=true -Dorganellium.cauce.use_snapshots=true -Dorganellium.render.indirect_draw=true -Dorganellium.render.indirect_draw.debug=true -Dorganellium.render.indirect_draw.vertexBufferMb=4 -Dorganellium.render.indirect_draw.indexBufferMb=1 -Dorganellium.render.thigl=false %*
 
 endlocal

@@ -90,6 +90,10 @@ public class Organellium {
     }
 
     private void registerClientCommands(final RegisterClientCommandsEvent event) {
+        // New unified dispatcher (preferred)
+        team.visceral.organellium.impl.commands.OrganelliumClientCommands.register(event.getDispatcher());
+
+        // Legacy dispatchers — deprecated but kept for muscle-memory
         CauceClientCommands.register(event.getDispatcher());
         ThinGLClientCommands.register(event.getDispatcher());
         RenderProfileClientCommands.register(event.getDispatcher());

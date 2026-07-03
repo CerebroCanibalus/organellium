@@ -18,11 +18,24 @@ public final class ThinGLConfig {
     /** Runtime override: allows toggling metrics in-game without JVM restart. */
     private static final AtomicBoolean metricsEnabled = new AtomicBoolean(METRICS_DEFAULT);
 
+    /** Runtime override: allows toggling ThinGL on/off via /organellium module. */
+    private static final AtomicBoolean runtimeEnabled = new AtomicBoolean(true);
+
     private ThinGLConfig() {
     }
 
+    /**
+     * Returns {@code true} if ThinGL state tracking is active (property enabled AND runtime not disabled).
+     */
     public static boolean enabled() {
-        return ENABLED;
+        return ENABLED && runtimeEnabled.get();
+    }
+
+    /**
+     * Runtime toggle for ThinGL. Use with {@code /organellium module thigl enable|disable}.
+     */
+    public static void setEnabled(boolean enabled) {
+        runtimeEnabled.set(enabled);
     }
 
     /** Metrics are ON by default when ThinGL is enabled, and can be toggled at runtime. */

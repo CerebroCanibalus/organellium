@@ -13,10 +13,20 @@ public enum ModelQuadFacing {
 
     public static final ModelQuadFacing[] VALUES = ModelQuadFacing.values();
 
+    /** Total enum values including UNASSIGNED — for storage arrays, not rendering. */
     public static final int COUNT = VALUES.length;
 
+    /** Number of real faces (excludes UNASSIGNED) — use this for render iteration. */
+    public static final int FACE_COUNT = COUNT - 1;
+
     public static final int NONE = 0;
+    /** Bitmask of all renderable faces INCLUDING UNASSIGNED (used for slice-mask filtering).
+     *  UNASSIGNED stores translucent & non-axis-aligned faces. Render loops use {@link #FACE_COUNT}
+     *  to skip iteration over UNASSIGNED where needed (indirect draw, face-culling). */
     public static final int ALL = (1 << COUNT) - 1;
+
+    /** Bitmask of real faces only — for face-culling iteration where UNASSIGNED must be excluded. */
+    public static final int REAL_FACES = (1 << FACE_COUNT) - 1;
 
     public static ModelQuadFacing fromDirection(Direction dir) {
         return switch (dir) {

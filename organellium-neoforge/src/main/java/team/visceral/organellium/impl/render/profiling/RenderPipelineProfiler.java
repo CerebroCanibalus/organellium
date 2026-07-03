@@ -262,6 +262,11 @@ public class RenderPipelineProfiler {
 
     /**
      * Builds a formatted report of the captured data without resetting it.
+     * The report is organized for quick bottleneck identification:
+     * 1. Summary header (avg FPS, wall time, frames)
+     * 2. Phases sorted by avg ms/frame (most expensive first) with % of frame time
+     * 3. Counters (avg/min/max per frame)
+     * 4. GPU phases if available
      */
     public String buildReport() {
         if (this.frameCount == 0) {
@@ -277,23 +282,80 @@ public class RenderPipelineProfiler {
             elapsedNanos = 0L;
         }
 
+        // Compute total per-frame time from all CPU phases
+        double totalFrameTimeMs = 0.0;
+        for (int i = 0; i < this.phaseCount; i++) {
+            totalFrameTimeMs += (this.phases[i].totalNanos / (double) this.phases[i].count) / NANOS_TO_MILLIS;
+        }
+
+        double avgFps = totalFrameTimeMs > 0.0 ? 1000.0 / totalFrameTimeMs : 0.0;
+
         StringBuilder sb = new StringBuilder();
         sb.append("=== Organellium Render Profile ===\n");
-        sb.append("Frames: ").append(this.frameCount);
+        sb.append(String.format("Frames: %d  |  Avg frame: %.2fms (%.0f FPS)  |  GPU: %s",
+                this.frameCount, totalFrameTimeMs, avgFps,
+                this.gpuQueries != null && this.gpuQueries.isAvailable() ? "yes" : "no"));
         if (elapsedNanos > 0L) {
-            sb.append(" | Wall time: ")
-              .append(String.format("%.2f", elapsedNanos / 1_000_000_000.0))
-              .append("s");
+            sb.append(String.format("  |  Wall: %.1fs", elapsedNanos / 1_000_000_000.0));
         }
-        sb.append(" | GPU queries: ").append(this.gpuQueries != null && this.gpuQueries.isAvailable() ? "yes" : "no");
         sb.append('\n');
 
-        appendPhaseSection(sb, "CPU Phases", this.phases, this.phaseCount);
+        // Sort phases by avg ms/frame descending (most expensive first)
+        Integer[] order = new Integer[this.phaseCount];
+        for (int i = 0; i < this.phaseCount; i++) {
+            order[i] = i;
+        }
+        Arrays.sort(order, (a, b) -> {
+            double avgA = (this.phases[a].totalNanos / (double) this.phases[a].count);
+            double avgB = (this.phases[b].totalNanos / (double) this.phases[b].count);
+            return Double.compare(avgB, avgA);
+        });
 
-        if (this.gpuPhaseCount > 0) {
-            appendPhaseSection(sb, "GPU Phases", this.gpuPhases, this.gpuPhaseCount);
+        sb.append("\n-- CPU Phases (by cost) --\n");
+        boolean foundBottleneck = false;
+        for (int i = 0; i < this.phaseCount; i++) {
+            PhaseStats s = this.phases[order[i]];
+            double avgNs = s.totalNanos / (double) s.count;
+            double avgMs = avgNs / NANOS_TO_MILLIS;
+            double pct = totalFrameTimeMs > 0.0 ? (avgMs / totalFrameTimeMs) * 100.0 : 0.0;
+            long minUs = s.minNanos / NANOS_TO_MICROS;
+            long maxUs = s.maxNanos / NANOS_TO_MICROS;
+
+            // Mark bottlenecks (>20% of frame time)
+            String marker = "";
+            if (pct > 20.0 && !foundBottleneck) {
+                marker = "  ← BOTTLENECK";
+                foundBottleneck = true;
+            } else if (pct > 20.0) {
+                marker = "  ← BOTTLENECK #2";
+            }
+
+            sb.append(String.format("  %-40s %7.2fms %5.1f%%  [min=%5dus max=%5dus calls=%d]%s\n",
+                    s.name, avgMs, pct, minUs, maxUs, s.count, marker));
         }
 
+        // GPU phases
+        if (this.gpuPhaseCount > 0) {
+            Integer[] gpuOrder = new Integer[this.gpuPhaseCount];
+            for (int i = 0; i < this.gpuPhaseCount; i++) {
+                gpuOrder[i] = i;
+            }
+            Arrays.sort(gpuOrder, (a, b) -> Long.compare(this.gpuPhases[b].totalNanos, this.gpuPhases[a].totalNanos));
+
+            sb.append("\n-- GPU Phases (by total time) --\n");
+            for (int i = 0; i < this.gpuPhaseCount; i++) {
+                PhaseStats s = this.gpuPhases[gpuOrder[i]];
+                long totalMs = s.totalNanos / NANOS_TO_MILLIS;
+                double avgMs = (s.totalNanos / (double) s.count) / NANOS_TO_MILLIS;
+                long minUs = s.minNanos / NANOS_TO_MICROS;
+                long maxUs = s.maxNanos / NANOS_TO_MICROS;
+
+                sb.append(String.format("  %-40s %7.2fms  total=%dms min=%5dus max=%5dus calls=%d\n",
+                        s.name, avgMs, totalMs, minUs, maxUs, s.count));
+            }
+        }
+
+        // Counters
         if (this.counterCount > 0) {
             Integer[] counterOrder = new Integer[this.counterCount];
             for (int i = 0; i < this.counterCount; i++) {
@@ -301,41 +363,24 @@ public class RenderPipelineProfiler {
             }
             Arrays.sort(counterOrder, (a, b) -> Long.compare(this.counters[b].total, this.counters[a].total));
 
-            sb.append("\n-- Counters (sorted by total) --\n");
+            sb.append("\n-- Counters (avg/frame) --\n");
             for (int i = 0; i < this.counterCount; i++) {
                 CounterStats s = this.counters[counterOrder[i]];
                 long avg = s.count == 0 ? 0L : s.total / s.count;
                 long min = s.min == Long.MAX_VALUE ? 0L : s.min;
+                long max = s.max;
 
-                sb.append(String.format("%s: total=%d, avg=%d, min=%d, max=%d, samples=%d",
-                        s.name, s.total, avg, min, s.max, s.count));
-                sb.append('\n');
+                sb.append(String.format("  %-40s avg=%6d  min=%6d  max=%6d  samples=%d\n",
+                        s.name, avg, min, max, s.count));
             }
         }
 
         return sb.toString();
     }
 
+    @Deprecated
     private static void appendPhaseSection(StringBuilder sb, String title, PhaseStats[] statsArray, int count) {
-        Integer[] order = new Integer[count];
-        for (int i = 0; i < count; i++) {
-            order[i] = i;
-        }
-        Arrays.sort(order, (a, b) -> Long.compare(statsArray[b].totalNanos, statsArray[a].totalNanos));
-
-        sb.append("\n-- ").append(title).append(" (sorted by total) --\n");
-        for (int i = 0; i < count; i++) {
-            PhaseStats s = statsArray[order[i]];
-            long totalMs = s.totalNanos / NANOS_TO_MILLIS;
-            long avgUs = s.totalNanos / (s.count * NANOS_TO_MICROS);
-            long minUs = s.minNanos / NANOS_TO_MICROS;
-            long maxUs = s.maxNanos / NANOS_TO_MICROS;
-            double perFrameMs = (s.totalNanos / (double) s.count) / NANOS_TO_MILLIS;
-
-            sb.append(String.format("%s: %.2fms/frame, total=%dms, avg=%dus, min=%dus, max=%dus, calls=%d",
-                    s.name, perFrameMs, totalMs, avgUs, minUs, maxUs, s.count));
-            sb.append('\n');
-        }
+        // Replaced by inline computation in buildReport()
     }
 
     public long getFrameCount() {
