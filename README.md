@@ -25,3 +25,10 @@ The goal of Organellium is to push the rendering pipeline further: cleaner archi
 Organellium is licensed under the Lesser GNU General Public License version 3 (LGPL-3.0-only), inheriting the license of Embeddium and Sodium.
 
 Portions of the option screen code are based on Reese's Sodium Options by FlashyReese, and are used under the terms of the [MIT license](https://opensource.org/license/mit), located in `src/main/resources/licenses/rso.txt`.
+
+---
+
+多謝垂注
+⠀⣏⡱ ⣏⡉ ⣏⡱ ⡇ ⣎⣱   ⡷⢾ ⢇⡸
+⠀⠧⠜ ⠧⠤ ⠇⠱ ⠇ ⠇⠸   ⠇⠸ ⠇⠸
+https://ko-fi.com/general_beria
