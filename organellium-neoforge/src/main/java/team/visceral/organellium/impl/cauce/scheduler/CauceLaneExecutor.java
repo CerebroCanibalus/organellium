@@ -8,6 +8,9 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
+// [DELTA] — Módulo Cauce: ejecutor de una lane (hilo + cola de tareas).
+// Encapsula un worker thread con su cola bloqueante, ejecuta CauceChunkJobRouter
+// para cada tarea y reporta métricas al CauceLaneMetrics.
 public final class CauceLaneExecutor {
     /**
      * Task priority within a lane. {@link #IMPORTANT} tasks (high-priority rebuilds,

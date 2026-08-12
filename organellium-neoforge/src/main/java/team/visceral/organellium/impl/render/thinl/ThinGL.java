@@ -5,6 +5,7 @@ import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL20C;
 
+// [DELTA] — Módulo ThinGL: capa de state-tracking GL con dirty-flags.
 /**
  * Public entry point for the ThinGL state-tracking layer.
  *

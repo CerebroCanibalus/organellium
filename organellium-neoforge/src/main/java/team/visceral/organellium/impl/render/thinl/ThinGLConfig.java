@@ -9,6 +9,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * the state tracker can eliminate redundant GL state changes. Metrics collection can be
  * toggled at runtime with {@code /organellium thigl metrics on|off}.</p>
  */
+// [DELTA] — Módulo ThinGL: flags de configuración del state tracker GL.
+// Lee system properties (-Dorganellium.render.thigl.*) y soporta toggle en caliente.
 public final class ThinGLConfig {
     private static final boolean ENABLED = Boolean.getBoolean("organellium.render.thigl");
     private static final boolean METRICS_DEFAULT = true;

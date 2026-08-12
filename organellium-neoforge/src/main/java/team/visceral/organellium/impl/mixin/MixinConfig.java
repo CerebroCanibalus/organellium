@@ -81,6 +81,7 @@ public class MixinConfig {
         this.addMixinRule("features.textures", true);
         this.addMixinRule("features.textures.animations", true);
         this.addMixinRule("features.textures.mipmaps", true);
+        this.addMixinRule("features.textures.pipeline", true);
 
         this.addMixinRule("features.world", true);
         this.addMixinRule("features.world.biome", true);

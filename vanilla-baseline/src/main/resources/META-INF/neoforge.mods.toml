@@ -1,0 +1,20 @@
+modLoader="javafml"
+loaderVersion="[1,)"
+license="LGPL-3.0-only"
+
+[[mods]]
+modId="vanillabaseline"
+version="${version}"
+displayName="Embeddium Baseline"
+description='''
+NeoForge + Embeddium 1.0.15 baseline with a minimal benchmark agent (autopilot + FPS sampler) used by the Organellium A/B harness. Compares Organellium renderer vs Embeddium (upstream) renderer in equal configs.
+'''
+credits="Team Visceral"
+authors="Team Visceral"
+
+[[dependencies.vanillabaseline]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.15,)"
+ordering = "NONE"
+side = "CLIENT"

@@ -14,6 +14,7 @@ import org.apache.logging.log4j.Logger;
  * eliminating redundant state changes. The log interval is intentionally conservative (5s)
  * to avoid spamming the console.</p>
  */
+// [DELTA] — Módulo ThinGL: ticker periódico que publica métricas del tracker.
 public final class ThinGLMetricsTicker {
     private static final Logger LOGGER = LogManager.getLogger("ThinGLMetrics");
     private static final int LOG_INTERVAL_TICKS = 100; // 5 seconds at 20 TPS

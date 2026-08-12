@@ -16,6 +16,9 @@ import team.visceral.organellium.impl.cauce.scheduler.CauceLane;
 
 import java.util.Locale;
 
+// [DELTA] — Módulo Cauce: métricas de ciclo de vida de chunks (tiempos, latencias).
+// Registra scheduled→built→rendered y expone las latencias que /organellium cauce
+// status muestra al jugador.
 public class ChunkLifecycleMetrics {
     private static final Logger LOGGER = LogManager.getLogger("ChunkLifecycleMetrics");
     private static final long LOG_INTERVAL_MS = 5000L;

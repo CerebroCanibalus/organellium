@@ -1,5 +1,6 @@
 package team.visceral.organellium.impl.compatibility.workarounds;
 
+import team.visceral.cytoplasm.compat.workarounds.Workarounds;
 import team.visceral.organellium.impl.compatibility.environment.OSInfo;
 import team.visceral.organellium.impl.compatibility.environment.probe.GraphicsAdapterInfo;
 import team.visceral.organellium.impl.compatibility.environment.probe.GraphicsAdapterProbe;
@@ -7,40 +8,47 @@ import team.visceral.organellium.impl.compatibility.environment.probe.GraphicsAd
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.*;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.Collection;
+import java.util.EnumSet;
+import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static team.visceral.organellium.impl.Organellium.MODNAME;
 
-public class Workarounds {
+/**
+ * NeoForge-side workaround detector. The registry itself lives in Cytoplasm
+ * ({@link team.visceral.cytoplasm.compat.workarounds.Workarounds}); this class supplies
+ * the platform-specific {@link WorkaroundDetector} (oshi GPU probe, OS session type).
+ */
+// [DELTA] — F7: detector de plataforma → núcleo unificado en Cytoplasm.
+public final class OrganelliumWorkarounds {
     private static final Logger LOGGER = LoggerFactory.getLogger(MODNAME + "-Workarounds");
 
-    private static final AtomicReference<Set<Reference>> ACTIVE_WORKAROUNDS = new AtomicReference<>(EnumSet.noneOf(Reference.class));
+    private OrganelliumWorkarounds() {
+    }
 
+    /**
+     * Scans the system and applies any necessary workarounds in the shared registry.
+     */
     public static void init() {
-        var workarounds = findNecessaryWorkarounds();
+        Workarounds.init(OrganelliumWorkarounds::detect);
 
-        if (!workarounds.isEmpty()) {
+        var active = Workarounds.activeWorkarounds();
+        if (!active.isEmpty()) {
             LOGGER.warn("Organellium has attempted to apply one or more workarounds to prevent crashes or other issues on your system: [{}]",
-                    workarounds.stream()
-                            .map(Enum::name)
-                            .collect(Collectors.joining(", ")));
+                    active.stream().map(Enum::name).collect(Collectors.joining(", ")));
             LOGGER.warn("This is not necessarily an issue, but it may result in certain features or optimizations being " +
                     "disabled. You can sometimes fix these issues by upgrading your graphics driver.");
         }
-
-        ACTIVE_WORKAROUNDS.set(workarounds);
     }
 
-    private static Set<Reference> findNecessaryWorkarounds() {
-        var workarounds = EnumSet.noneOf(Reference.class);
+    private static Set<Workarounds.Reference> detect() {
+        var workarounds = EnumSet.noneOf(Workarounds.Reference.class);
         var operatingSystem = OSInfo.getOS();
 
-        var graphicsAdapters = GraphicsAdapterProbe.getAdapters();
-
-        if (isUsingNvidiaGraphicsCard(operatingSystem, graphicsAdapters)) {
-            workarounds.add(Reference.NVIDIA_THREADED_OPTIMIZATIONS);
+        if (isUsingNvidiaGraphicsCard(operatingSystem, GraphicsAdapterProbe.getAdapters())) {
+            workarounds.add(Workarounds.Reference.NVIDIA_THREADED_OPTIMIZATIONS);
         }
 
         if (operatingSystem == OSInfo.OS.LINUX) {
@@ -53,35 +61,15 @@ public class Workarounds {
 
             if (Objects.equals(session, "wayland")) {
                 // This will also apply under Xwayland, even though the problem does not happen there
-                workarounds.add(Reference.NO_ERROR_CONTEXT_UNSUPPORTED);
+                workarounds.add(Workarounds.Reference.NO_ERROR_CONTEXT_UNSUPPORTED);
             }
         }
 
-        return Collections.unmodifiableSet(workarounds);
+        return workarounds;
     }
 
     private static boolean isUsingNvidiaGraphicsCard(OSInfo.OS operatingSystem, Collection<GraphicsAdapterInfo> adapters) {
         return (operatingSystem == OSInfo.OS.WINDOWS || operatingSystem == OSInfo.OS.LINUX) &&
                 adapters.stream().anyMatch(adapter -> adapter.vendor() == GraphicsAdapterVendor.NVIDIA);
-    }
-
-    public static boolean isWorkaroundEnabled(Reference id) {
-        return ACTIVE_WORKAROUNDS.get()
-                .contains(id);
-    }
-
-    public enum Reference {
-        /**
-         * The NVIDIA driver applies "Threaded Optimizations" when Minecraft is detected, causing severe
-         * performance issues and crashes.
-         * <a href="https://github.com/CaffeineMC/sodium-fabric/issues/1816">GitHub Issue</a>
-         */
-        NVIDIA_THREADED_OPTIMIZATIONS,
-
-        /**
-         * Requesting a No Error Context causes a crash at startup when using a Wayland session.
-         * <a href="https://github.com/CaffeineMC/sodium-fabric/issues/1624">GitHub Issue</a>
-         */
-        NO_ERROR_CONTEXT_UNSUPPORTED,
     }
 }

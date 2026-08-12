@@ -17,6 +17,8 @@ import net.minecraft.network.chat.Component;
  *   <li>{@code /organellium thigl reset} — reset metrics counters</li>
  * </ul>
  */
+// [DELTA] — Módulo ThinGL: comandos legacy /thigl para inspección del tracker.
+// Expuestos también bajo /organellium thigl status|metrics|reset.
 public final class ThinGLClientCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("organellium")

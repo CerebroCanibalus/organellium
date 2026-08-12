@@ -7,6 +7,9 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.jetbrains.annotations.Nullable;
 
+// [DELTA] — Módulo Cauce: fábrica de snapshots de chunk.
+// Lee el mundo en vivo en el hilo de render y produce un ChunkSnapshot inmutable
+// listo para consumir por un worker de Cauce.
 public final class ChunkSnapshotProvider {
     private final ClientLevel level;
 

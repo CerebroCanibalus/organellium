@@ -32,6 +32,7 @@ sourceSets {
 
 dependencies {
     implementation(project(":organellium-api"))
+    implementation(project(":cytoplasm"))
 }
 
 neoForge {
@@ -62,6 +63,12 @@ neoForge {
         create("client") {
             client()
             gameDirectory = project.file("run")
+            // Memoria baja: dos instancias en paralelo (harness A/B). 1G heap por cliente.
+            jvmArguments.add("-Xmx1G")
+            // Benchmark harness: forzar ventana completa para renderizar píxeles reales.
+            // Propiedades propagables por -D (benchmark.bat las pasa si se desea override).
+            programArgument("--width=" + System.getProperty("organellium.window.width", "1920"))
+            programArgument("--height=" + System.getProperty("organellium.window.height", "1080"))
             // Development flags: all experimental features are opt-in via -D to avoid
             // regressions in the default dev run.
             systemProperty("organellium.cauce.enabled", System.getProperty("organellium.cauce.enabled", "false"))
@@ -74,6 +81,11 @@ neoForge {
             systemProperty("organellium.render.indirect_draw.debug", System.getProperty("organellium.render.indirect_draw.debug", "false"))
             systemProperty("organellium.render.profiling", System.getProperty("organellium.render.profiling", "false"))
             systemProperty("organellium.render.profiling.intervalMs", System.getProperty("organellium.render.profiling.intervalMs", "5000"))
+            // Benchmark harness (Fase 1): autopilot + FPS sampler, auto-armed when present.
+            // providers.systemProperty() (NO System.getProperty): Gradle invalida el
+            // configuration cache cuando la propiedad cambia entre invocaciones.
+            systemProperty("organellium.benchmark", providers.systemProperty("organellium.benchmark").getOrElse(""))
+            systemProperty("organellium.benchmark.seed", providers.systemProperty("organellium.benchmark.seed").getOrElse("1024"))
         }
         create("gameTestClient") {
             type = "client"

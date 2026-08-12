@@ -30,6 +30,9 @@ import team.visceral.organellium.impl.world.ReadableContainerExtended;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+// [DELTA] — Módulo Cauce: snapshot de una sección (16x16x16) para build async.
+// Contiene los datos de paleta/bloques/luz de la sección que un worker de Cauce
+// necesita para meshear sin tocar el mundo.
 public final class SectionSnapshot {
     private static final DataLayer DEFAULT_SKY_LIGHT_ARRAY = new DataLayer(0);
     private static final DataLayer DEFAULT_BLOCK_LIGHT_ARRAY = new DataLayer(0);

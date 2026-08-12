@@ -19,6 +19,10 @@ fabric/test_run
 # Changelog
 CHANGELOG.md
 
+# Benchmark logs (harness A/B — temporales, no se commitean)
+build-bench-*.log
+benchmark-request.txt
+
 # Created by https://www.gitignore.io/api/gradle,intellij,eclipse,windows,osx,linux
 
 ### Gradle ###

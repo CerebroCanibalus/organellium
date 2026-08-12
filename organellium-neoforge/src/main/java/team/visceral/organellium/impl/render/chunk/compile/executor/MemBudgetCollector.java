@@ -15,6 +15,9 @@ import java.util.function.Consumer;
  *
  * Extends ChunkJobCollector so it can be used wherever ChunkJobCollector is expected.
  */
+// [DELTA] — Módulo Executor: collector de jobs con presupuesto de memoria real.
+// Sustituye el conteo de tareas por estimación de memoria (512MB, ~128KB/chunk).
+// Collectors: urgent sin límite (IMPORTANT_*), normal con budget (REBUILD/SORT).
 public class MemBudgetCollector extends ChunkJobCollector {
     private static final long DEFAULT_BUDGET_BYTES = 512L * 1024 * 1024;  // 512MB
     private static final long DEFAULT_ESTIMATE_BYTES = 128L * 1024;       // 128KB per chunk

@@ -20,6 +20,9 @@ import java.util.Arrays;
  * <p>Supports both CPU timing ({@link System#nanoTime()}) and GPU timing ({@code GL_TIMESTAMP}
  * queries). GPU timing requires OpenGL 3.3+ and is disabled automatically if queries are unavailable.</p>
  */
+// [DELTA] — Módulo Profiling: profiler del pipeline de render por fase.
+// Mide tiempos de cada fase del frame (chunk, entidades, partículas, post),
+// calcula % del frame y expone el resumen ejecutivo vía /organellium profile.
 public class RenderPipelineProfiler {
     private static final boolean PROFILING_PROPERTY = Boolean.getBoolean("organellium.render.profiling");
     private static final long AUTO_LOG_INTERVAL_MS = Long.parseLong(

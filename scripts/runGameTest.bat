@@ -34,7 +34,7 @@ if not defined JAVA_HOME (
 if defined JAVA_HOME set "PATH=%JAVA_HOME%\bin;%PATH%"
 
 echo [RUN] Iniciando game tests...
-call gradlew :runGameTestCiClient
+call gradlew :organellium-neoforge:runGameTestCiClient
 
 set "EXIT_CODE=%ERRORLEVEL%"
 if %EXIT_CODE% neq 0 (

@@ -16,6 +16,7 @@ import java.util.Arrays;
  * query; when both results are available, the difference is reported as the
  * phase duration.
  */
+// [DELTA] — Módulo Profiling: anillo de GL timer queries para medir tiempo GPU.
 public class GpuQueryRing {
     private static final int SLOT_COUNT = 64;
 

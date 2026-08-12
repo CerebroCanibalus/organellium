@@ -23,6 +23,13 @@ import java.util.List;
  * pass, using one global VAO that binds the global vertex buffer and either the shared quad index buffer (opaque/cutout)
  * or the global translucent index buffer.</p>
  */
+// [DELTA] — Módulo IndirectDraw: buffer global de geometría de chunks.
+// Almacena vértices/índices de todos los chunks en arenas GL compartidas para
+// permitir un único glMultiDrawElementsIndirect por pass. Las arenas crecen
+// solas (realloc); notifyResize() avisa a las secciones para que re-lean offsets.
+// Los comandos indirectos se acumulan en CPU y se suben en bloque; la lógica de
+// comandos (layout 20B, addCommand, reset, overflow) vive en IndirectCommandBuffer
+// (helper puro, decisión B2) para poder testearse sin dispositivo GL.
 public class GlobalChunkGeometryBuffer {
     private final GlBufferArena vertexArena;
     private final GlBufferArena indexArena;
@@ -31,9 +38,7 @@ public class GlobalChunkGeometryBuffer {
 
     private final List<Runnable> resizeListeners = new ArrayList<>();
 
-    private final long pCommandBuffer;
-    private final int commandCapacity;
-    private int commandCount;
+    private final IndirectCommandBuffer commandBuffer;
 
     public GlobalChunkGeometryBuffer(CommandList commandList, StagingBuffer stagingBuffer, ChunkVertexType vertexType) {
         int stride = vertexType.getVertexFormat().getStride();
@@ -45,11 +50,9 @@ public class GlobalChunkGeometryBuffer {
         this.indexArena = new GlBufferArena(commandList, indexElements, 4, stagingBuffer);
         this.sharedIndexBuffer = new SharedQuadIndexBuffer(commandList, SharedQuadIndexBuffer.IndexType.INTEGER);
 
-        this.commandCapacity = IndirectDrawConfig.initialCommandBufferCapacity();
-        this.pCommandBuffer = MemoryUtil.nmemAlignedAlloc(32, (long) this.commandCapacity * 20L);
-        MemoryUtil.memSet(this.pCommandBuffer, 0x0, (long) this.commandCapacity * 20L);
+        this.commandBuffer = new IndirectCommandBuffer(IndirectDrawConfig.initialCommandBufferCapacity());
         this.indirectBuffer = commandList.createMutableBuffer();
-        commandList.allocateStorage(this.indirectBuffer, (long) this.commandCapacity * 20L, GlBufferUsage.DYNAMIC_DRAW);
+        commandList.allocateStorage(this.indirectBuffer, (long) this.commandBuffer.capacity() * IndirectCommandBuffer.COMMAND_STRIDE, GlBufferUsage.DYNAMIC_DRAW);
     }
 
     public GlBufferArena getVertexArena() {
@@ -91,34 +94,32 @@ public class GlobalChunkGeometryBuffer {
     }
 
     public long getCommandBufferPointer() {
-        return this.pCommandBuffer;
+        return this.commandBuffer.pointer();
     }
 
     public int getCommandCount() {
-        return this.commandCount;
+        return this.commandBuffer.count();
     }
 
     public int getCommandCapacity() {
-        return this.commandCapacity;
+        return this.commandBuffer.capacity();
     }
 
     public void resetCommands() {
-        this.commandCount = 0;
+        this.commandBuffer.reset();
     }
 
+    /**
+     * Appends one {@code DrawElementsIndirectCommand} record to the CPU-side command buffer.
+     *
+     * <p>Semantics (see {@link IndirectCommandBuffer}): {@code firstIndex} is an INDEX COUNT,
+     * not a byte offset (B12: callers must pass the byte offset divided by 4), and
+     * {@code baseInstance} is decoded in the shader via {@code gl_BaseInstanceARB} (B11).</p>
+     *
+     * @throws IllegalStateException if the command buffer is full
+     */
     public void addCommand(int count, int firstIndex, int baseVertex, int baseInstance) {
-        if (this.commandCount >= this.commandCapacity) {
-            throw new IllegalStateException("Indirect command buffer overflow (capacity=" + this.commandCapacity + ")");
-        }
-
-        long p = this.pCommandBuffer + (this.commandCount * 20L);
-        MemoryUtil.memPutInt(p + 0, count);
-        MemoryUtil.memPutInt(p + 4, 1);
-        MemoryUtil.memPutInt(p + 8, firstIndex);
-        MemoryUtil.memPutInt(p + 12, baseVertex);
-        MemoryUtil.memPutInt(p + 16, baseInstance);
-
-        this.commandCount++;
+        this.commandBuffer.addCommand(count, firstIndex, baseVertex, baseInstance);
     }
 
     public GlBuffer getIndexBufferForPass(TerrainRenderPass pass) {
@@ -126,11 +127,11 @@ public class GlobalChunkGeometryBuffer {
     }
 
     public void uploadCommands(CommandList commandList) {
-        if (this.commandCount == 0) {
+        if (this.commandBuffer.isEmpty()) {
             return;
         }
 
-        commandList.uploadData(this.indirectBuffer, MemoryUtil.memByteBuffer(this.pCommandBuffer, this.commandCount * 20), GlBufferUsage.DYNAMIC_DRAW);
+        commandList.uploadData(this.indirectBuffer, MemoryUtil.memByteBuffer(this.commandBuffer.pointer(), this.commandBuffer.count() * IndirectCommandBuffer.COMMAND_STRIDE), GlBufferUsage.DYNAMIC_DRAW);
     }
 
     public GlMutableBuffer getIndirectBuffer() {
@@ -142,6 +143,6 @@ public class GlobalChunkGeometryBuffer {
         this.indexArena.delete(commandList);
         this.sharedIndexBuffer.delete(commandList);
         commandList.deleteBuffer(this.indirectBuffer);
-        MemoryUtil.nmemAlignedFree(this.pCommandBuffer);
+        this.commandBuffer.free();
     }
 }

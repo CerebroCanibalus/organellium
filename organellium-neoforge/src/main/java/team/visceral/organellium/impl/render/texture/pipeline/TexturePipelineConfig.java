@@ -10,6 +10,9 @@ package team.visceral.organellium.impl.render.texture.pipeline;
  *
  * <p>Toggle at runtime with {@code /organellium module texture_pipeline enable|disable}.</p>
  */
+// [DELTA] — Módulo TexturePipeline: configuración del pipeline de texturas.
+// AF16 real; GPU mipmaps (glGenerateMipmap) cuestionables — decisión pendiente
+// Fase 0: probable revert a CPU vanilla para cutout (ver AGENTS.md).
 public final class TexturePipelineConfig {
     private static final boolean ENABLED = Boolean.parseBoolean(
             System.getProperty("organellium.render.texture_pipeline", "true"));

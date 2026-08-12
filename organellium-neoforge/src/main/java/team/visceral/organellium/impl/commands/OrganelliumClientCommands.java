@@ -2,12 +2,15 @@ package team.visceral.organellium.impl.commands;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.BoolArgumentType;
+import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import team.visceral.organellium.impl.benchmark.BenchmarkAutoPilot;
 import team.visceral.organellium.impl.cauce.CauceConfig;
 import team.visceral.organellium.impl.cauce.CauceOrchestrator;
-import team.visceral.organellium.impl.cauce.compat.CauceCompatibilityManager;
+import team.visceral.organellium.impl.compat.OrganelliumCompat;
 import team.visceral.organellium.impl.cauce.gametest.CauceGameTestSession;
 import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.impl.render.indirect.IndirectDrawConfig;
@@ -36,6 +39,9 @@ import team.visceral.organellium.impl.render.thinl.ThinGLMetrics;
  *
  * <p>The old {@code /cauce} root command is deprecated but kept for backwards compatibility.
  */
+// [DELTA] — Comandos unificados /organellium (cauce|thigl|profile|module).
+// Comando raíz que agrupa todos los subcomandos legacy en una sola interfaz;
+// los comandos /cauce, /thigl, /profile se mantienen por retrocompatibilidad.
 public final class OrganelliumClientCommands {
     private OrganelliumClientCommands() {
     }
@@ -72,6 +78,31 @@ public final class OrganelliumClientCommands {
                                 .executes(ctx -> {
                                     String report = CauceGameTestSession.getInstance().buildReport();
                                     ctx.getSource().sendSuccess(() -> Component.literal(report), false);
+                                    return 1;
+                                }))));
+
+        // -- Compatibility subcommands (F7, unificado Cytoplasm) --
+        root.then(Commands.literal("compat")
+                .executes(ctx -> {
+                    ctx.getSource().sendSuccess(() -> Component.literal(OrganelliumCompat.manager().report()), false);
+                    return 1;
+                })
+                .then(Commands.literal("force")
+                        .then(Commands.literal("on")
+                                .executes(ctx -> {
+                                    OrganelliumCompat.setForceOverride(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Compatibility force mode ON (risk accepted). Modules will not auto-disable."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("off")
+                                .executes(ctx -> {
+                                    OrganelliumCompat.setForceOverride(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Compatibility force mode OFF."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("status")
+                                .executes(ctx -> {
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Compatibility force mode: " + (OrganelliumCompat.isForceOverride() ? "ON" : "off")), false);
                                     return 1;
                                 }))));
 
@@ -188,12 +219,12 @@ public final class OrganelliumClientCommands {
                                 }))
                         .then(Commands.literal("status")
                                 .executes(ctx -> {
-                                    var compat = new CauceCompatibilityManager();
+                                    var compat = OrganelliumCompat.manager();
                                     boolean prop = Boolean.getBoolean("organellium.cauce.enabled");
                                     boolean rt = CauceConfig.isRuntimeDisabled();
                                     boolean active = CauceOrchestrator.getInstance() != null;
                                     ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "Cauce: property=" + prop + " disabled=" + rt + " active=" + active + " compat=" + (compat.getDetectedIssues().isEmpty() ? "ok" : "issues")), false);
+                                            "Cauce: property=" + prop + " disabled=" + rt + " active=" + active + " compat=" + (compat.scan().isEmpty() ? "ok" : "issues")), false);
                                     return 1;
                                 })))
                 .then(Commands.literal("thigl")
@@ -237,13 +268,53 @@ public final class OrganelliumClientCommands {
                                     return 1;
                                 }))));
 
+        // -- Benchmark subcommands (harness A/B, Fase 1) --
+        root.then(Commands.literal("bench")
+                .then(Commands.literal("start")
+                        .then(Commands.argument("dir", StringArgumentType.word())
+                                .then(Commands.argument("dur", DoubleArgumentType.doubleArg())
+                                        .executes(ctx -> {
+                                            String dir = StringArgumentType.getString(ctx, "dir");
+                                            double dur = DoubleArgumentType.getDouble(ctx, "dur");
+                                            BenchmarkAutoPilot b = BenchmarkAutoPilot.getInstance();
+                                            if (b.isRunning()) {
+                                                ctx.getSource().sendFailure(Component.literal("Benchmark already running. Use /organellium bench stop first."));
+                                                return 0;
+                                            }
+                                            try {
+                                                b.start(dir, dur);
+                                                ctx.getSource().sendSuccess(() -> Component.literal("Benchmark started: dir=" + dir + " dur=" + dur + "s. Log: run/benchmarks/bench_*.csv"), false);
+                                                return 1;
+                                            } catch (IllegalArgumentException e) {
+                                                ctx.getSource().sendFailure(Component.literal(e.getMessage()));
+                                                return 0;
+                                            }
+                                        }))))
+                .then(Commands.literal("stop")
+                        .executes(ctx -> {
+                            BenchmarkAutoPilot b = BenchmarkAutoPilot.getInstance();
+                            if (!b.isRunning()) {
+                                ctx.getSource().sendFailure(Component.literal("Benchmark is not running."));
+                                return 0;
+                            }
+                            b.stop();
+                            ctx.getSource().sendSuccess(() -> Component.literal("Benchmark stopped. Log: " + b.getOutputFile()), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("status")
+                        .executes(ctx -> {
+                            BenchmarkAutoPilot b = BenchmarkAutoPilot.getInstance();
+                            ctx.getSource().sendSuccess(() -> Component.literal("Benchmark " + (b.isRunning() ? "RUNNING" : "idle")), false);
+                            return 1;
+                        })));
+
         dispatcher.register(root);
     }
 
     // ---- helpers ----
 
     private static Component buildCauceStatus() {
-        var compatibility = new CauceCompatibilityManager();
+        var compatibility = OrganelliumCompat.manager();
         boolean propertyEnabled = Boolean.getBoolean("organellium.cauce.enabled");
         boolean runtimeDisabled = CauceConfig.isRuntimeDisabled();
         boolean forced = compatibility.isForced();
@@ -256,7 +327,7 @@ public final class OrganelliumClientCommands {
         b.append("  Force override: ").append(forced).append('\n');
         b.append("  Active: ").append(active).append('\n');
 
-        var issues = compatibility.getDetectedIssues();
+        var issues = compatibility.scan();
         if (issues.isEmpty()) {
             b.append("  Compatibility: no known conflicts");
         } else {

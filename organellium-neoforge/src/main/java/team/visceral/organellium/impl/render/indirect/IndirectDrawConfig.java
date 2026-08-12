@@ -6,6 +6,7 @@ import org.lwjgl.opengl.GLCapabilities;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
+// [DELTA] — Módulo IndirectDraw: feature flags del renderer indirecto.
 /**
  * Feature flags for the experimental indirect-draw renderer.
  *

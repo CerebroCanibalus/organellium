@@ -3,6 +3,12 @@ package team.visceral.organellium.impl.render.chunk.data;
 import team.visceral.organellium.impl.model.quad.properties.ModelQuadFacing;
 import org.lwjgl.system.MemoryUtil;
 
+// [DELTA] — Módulo SectionRenderData: acceso Unsafe a la geometría de sección.
+// Expone offsets brutos de vértices/índices y conteos para construir los
+// DrawElementsIndirectCommand. Cuidado: getIndexOffset() devuelve un BYTE offset
+// (allocation.getOffset()*4) mientras glMultiDrawElementsIndirect espera un INDEX
+// COUNT (dividir /4 — ver B12 en CHANGELOG.md).
+//
 // This code is a terrible hack to get around the fact that we are so incredibly memory bound, and that we
 // have no control over memory layout. The chunk rendering code spends an astronomical amount of time chasing
 // object pointers that are scattered across the heap. Worse yet, because render state is initialized over a long
@@ -26,6 +32,8 @@ public class SectionRenderDataUnsafe {
     private static final long OFFSET_SLICE_RANGES = 8;
 
     private static final long DATA_PER_FACING_SIZE = 12;
+    // IMPORTANTE (B9/B10): 7 facings — 6 direcciones + UNASSIGNED. ModelQuadFacing.COUNT=7
+    // incluye UNASSIGNED, donde Sodium guarda geometría translúcida/sorted. NO usar 6.
     private static final long NUM_FACINGS = 7; // 6 directions + UNASSIGNED
 
     private static final long STRIDE = 8 + (DATA_PER_FACING_SIZE * NUM_FACINGS);
@@ -75,6 +83,8 @@ public class SectionRenderDataUnsafe {
     }
 
     public static int getIndexOffset(long ptr, int facing) {
+        // OJO (B12): este valor es un BYTE offset (allocation.getOffset()*4).
+        // Para glMultiDrawElementsIndirect hay que dividirlo /4 (espera INDEX COUNT).
         return MemoryUtil.memGetInt(ptr + OFFSET_SLICE_RANGES + (facing * DATA_PER_FACING_SIZE) + 8L);
     }
 }

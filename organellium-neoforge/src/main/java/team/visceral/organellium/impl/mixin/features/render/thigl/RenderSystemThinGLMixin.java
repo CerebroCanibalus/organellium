@@ -21,6 +21,9 @@ import team.visceral.organellium.impl.render.thinl.ThinGL;
  * modify the actual GL call, so there is zero risk of breaking vanilla rendering.</p>
  */
 @Mixin(RenderSystem.class)
+// [DELTA] — Módulo ThinGL: engancha RenderSystem al state tracker.
+// NOTA: el paquete es 'thigl' pero el módulo es 'thinl' — renombrar a
+// render/thinl/ cuando se toque ThinGL en F2 (ver MODULES.md).
 public class RenderSystemThinGLMixin {
 
     @Inject(method = "enableBlend", at = @At("HEAD"))

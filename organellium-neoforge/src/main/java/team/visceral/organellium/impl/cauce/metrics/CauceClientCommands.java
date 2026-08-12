@@ -6,9 +6,10 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import team.visceral.organellium.impl.cauce.CauceConfig;
 import team.visceral.organellium.impl.cauce.CauceOrchestrator;
-import team.visceral.organellium.impl.cauce.compat.CauceCompatibilityManager;
 import team.visceral.organellium.impl.cauce.gametest.CauceGameTestSession;
 
+// [DELTA] — Módulo Cauce: comandos legacy /cauce para inspección del scheduler.
+// Expuestos también bajo /organellium cauce status|metrics|gametest.
 public class CauceClientCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("cauce")
@@ -46,7 +47,7 @@ public class CauceClientCommands {
     }
 
     private static Component buildStatusReport() {
-        var compatibility = new CauceCompatibilityManager();
+        var compatibility = team.visceral.organellium.impl.compat.OrganelliumCompat.manager();
         boolean propertyEnabled = Boolean.getBoolean("organellium.cauce.enabled");
         boolean runtimeDisabled = CauceConfig.isRuntimeDisabled();
         boolean forced = compatibility.isForced();
@@ -59,7 +60,7 @@ public class CauceClientCommands {
         builder.append("  Force override: ").append(forced).append('\n');
         builder.append("  Active: ").append(active).append('\n');
 
-        var issues = compatibility.getDetectedIssues();
+        var issues = compatibility.scan();
         if (issues.isEmpty()) {
             builder.append("  Compatibility: no known conflicts");
         } else {

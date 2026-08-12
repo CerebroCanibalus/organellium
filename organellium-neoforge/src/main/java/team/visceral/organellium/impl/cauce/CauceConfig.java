@@ -1,6 +1,8 @@
 package team.visceral.organellium.impl.cauce;
 
 import team.visceral.organellium.impl.cauce.scheduler.CauceLane;
+// [DELTA] — Módulo Cauce: flags de configuración del scheduler asíncrono.
+// Lee system properties (-Dorganellium.cauce.*) y soporta override en caliente.
 public final class CauceConfig {
     private static final boolean ENABLED = Boolean.getBoolean("organellium.cauce.enabled");
     private static final boolean FORCE = Boolean.getBoolean("organellium.cauce.force");

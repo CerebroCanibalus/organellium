@@ -8,6 +8,10 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 
+// [DELTA] — Módulo SectionRenderData: almacén de datos de render por sección.
+// Guarda la geometría compilada de cada sección con sus offsets de buffer y
+// metadatos de pass; la variante Unsafe ofrece acceso de bajo nivel para
+// los draws indirectos.
 public class SectionRenderDataStorage {
     private final GlBufferSegment[] allocations = new GlBufferSegment[RenderRegion.REGION_SIZE];
     private final GlBufferSegment[] indexAllocations = new GlBufferSegment[RenderRegion.REGION_SIZE];

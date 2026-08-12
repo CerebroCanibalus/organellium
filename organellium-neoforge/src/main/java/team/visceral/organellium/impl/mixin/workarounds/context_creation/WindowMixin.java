@@ -3,7 +3,7 @@ package team.visceral.organellium.impl.mixin.workarounds.context_creation;
 import team.visceral.organellium.impl.Organellium;
 import team.visceral.organellium.impl.compatibility.checks.ModuleScanner;
 import team.visceral.organellium.impl.compatibility.checks.LateDriverScanner;
-import team.visceral.organellium.impl.compatibility.workarounds.Workarounds;
+import team.visceral.cytoplasm.compat.workarounds.Workarounds;
 import team.visceral.organellium.impl.compatibility.workarounds.nvidia.NvidiaWorkarounds;
 import net.minecraft.Util;
 import net.neoforged.fml.loading.FMLConfig;

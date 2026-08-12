@@ -8,6 +8,9 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Future;
 
+// [DELTA] — Módulo Cauce: scheduler multi-lane para jobs de compilación de chunks.
+// Enruta tareas a lanes por tipo (rebuild/sort), gestiona ciclo de vida de workers
+// y cancela tareas obsoletas mediante CauceCancellationToken.
 public final class CauceScheduler {
     private final Map<CauceLane, CauceLaneExecutor> executors;
     private volatile boolean started = false;

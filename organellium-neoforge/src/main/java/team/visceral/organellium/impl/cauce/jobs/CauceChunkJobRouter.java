@@ -25,6 +25,9 @@ import java.util.function.Consumer;
  * Upload itself remains on the render thread because OpenGL contexts are thread-bound,
  * but post-upload book-keeping can be offloaded to lane {@code COMMIT}.</p>
  */
+// [DELTA] — Módulo Cauce: enrutador de jobs de chunk hacia la lane correcta.
+// Decide qué lane procesa cada job según su tipo/urgencia y lo encola
+// en el CauceScheduler.
 public final class CauceChunkJobRouter {
     private final ClientLevel world;
     private final ChunkVertexType vertexType;

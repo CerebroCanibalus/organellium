@@ -1,9 +1,11 @@
 package team.visceral.organellium.impl.cauce;
 
 import team.visceral.organellium.impl.Organellium;
-import team.visceral.organellium.impl.cauce.compat.CauceCompatibilityManager;
 import team.visceral.organellium.impl.cauce.scheduler.CauceScheduler;
 
+// [DELTA] — Módulo Cauce: orquestador singleton del scheduler asíncrono de chunks.
+// Punto de entrada único de Cauce: inicializa el scheduler, aplica compat checks y
+// expone los toggles de runtime (/organellium module cauce).
 public final class CauceOrchestrator {
     private static volatile CauceOrchestrator INSTANCE;
     private static final Object LOCK = new Object();
@@ -20,6 +22,9 @@ public final class CauceOrchestrator {
     }
 
     public static CauceOrchestrator initialize() {
+        // Punto de entrada: NO inicializa si el módulo está desactivado o si los
+        // compat checks fallan (CauceCompatibilityManager). Double-checked locking
+        // con volatile INSTANCE + LOCK para arrancar el scheduler una sola vez.
         if (!CauceConfig.enabled()) {
             return null;
         }
@@ -28,12 +33,11 @@ public final class CauceOrchestrator {
             return INSTANCE;
         }
 
-        var compatibility = new CauceCompatibilityManager();
-        compatibility.logIssues();
-
-        if (!compatibility.isCompatible()) {
+        var compatibility = team.visceral.organellium.impl.compat.OrganelliumCompat.manager();
+        if (!compatibility.isModuleCompatible("cauce")) {
             CauceConfig.setRuntimeDisabled(true);
-            Organellium.logger().warn("Cauce Chunk Renderer will remain disabled due to incompatible mods.");
+            Organellium.logger().warn("Cauce Chunk Renderer will remain disabled due to incompatible mods. " +
+                    "Run /organellium compat for details. Override with -Dorganellium.compat.force=true.");
             return null;
         }
 

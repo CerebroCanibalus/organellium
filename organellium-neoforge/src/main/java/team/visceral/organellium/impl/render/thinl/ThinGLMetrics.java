@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>Metrics are only collected when {@link ThinGLConfig#metrics()} is enabled, to avoid
  * adding overhead to the hot render loop in production builds.</p>
  */
+// [DELTA] — Módulo ThinGL: contadores de llamadas GL evitadas/redundantes.
 public final class ThinGLMetrics {
     public enum Category {
         PROGRAM,

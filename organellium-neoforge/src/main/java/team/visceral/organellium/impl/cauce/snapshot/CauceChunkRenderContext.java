@@ -11,6 +11,9 @@ import team.visceral.organellium.impl.world.cloned.ClonedChunkSection;
 
 import java.util.List;
 
+// [DELTA] — Módulo Cauce: contexto de render de un chunk que viaja con el job.
+// Agrupa la sección destino, el origen y los datos de snapshot necesarios para
+// compilar fuera del hilo de render.
 public final class CauceChunkRenderContext {
     private static final int NEIGHBOR_BLOCK_RADIUS = 2;
     private static final int NEIGHBOR_CHUNK_RADIUS = 1;
