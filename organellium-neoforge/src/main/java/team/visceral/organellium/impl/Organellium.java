@@ -63,6 +63,11 @@ public class Organellium {
 
         initializeRenderPipeline();
 
+        // Server harness (F7): TPS/mSPT + per-phase worldgen telemetry.
+        // Registered on the GAME bus so ServerTickEvent.Pre/Post fire on the integrated server.
+        NeoForge.EVENT_BUS.register(team.visceral.organellium.impl.server.OrganelliumServerHarness.getInstance());
+        team.visceral.organellium.impl.server.OrganelliumServerHarness.getInstance().enable();
+
         modEventBus.addListener(this::onClientSetup);
 
         NeoForge.EVENT_BUS.addListener(this::registerClientCommands);

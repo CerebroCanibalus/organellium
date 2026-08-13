@@ -1,0 +1,55 @@
+package team.visceral.organellium.impl.mixin.features.server;
+
+import net.minecraft.server.level.GenerationChunkHolder;
+import net.minecraft.util.StaticCache2D;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.chunk.status.ChunkStep;
+import net.minecraft.world.level.chunk.status.WorldGenContext;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import team.visceral.organellium.impl.server.OrganelliumServerHarness;
+
+import java.util.concurrent.CompletableFuture;
+
+/**
+ * Feeds per-phase worldgen telemetry into the server harness (F7).
+ *
+ * <p>Hooks {@link ChunkStep#apply} — the concrete, per-chunk entry point of every
+ * worldgen phase. (The alternative, {@code ChunkStatusTask.doWork}, is implemented
+ * by lambdas via {@code invokedynamic} and cannot be targeted by Mixin.) Measures
+ * the synchronous dispatch cost of each phase and records it into
+ * {@code ServerChunkMetrics} by phase name ({@code targetStatus().getName()}).</p>
+ *
+ * <p>Deliberately a no-op when the harness is disabled — zero overhead outside the
+ * harness run.</p>
+ */
+// [DELTA] — F7: telemetría por-fase worldgen (harness server).
+@Mixin(ChunkStep.class)
+public abstract class ChunkStepMixin {
+    @Shadow
+    public abstract ChunkStatus targetStatus();
+
+    @Inject(method = "apply", at = @At("HEAD"))
+    private void organellium$onPhaseStart(WorldGenContext context, StaticCache2D<GenerationChunkHolder> region,
+                                          ChunkAccess chunk, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
+        OrganelliumServerHarness harness = OrganelliumServerHarness.getInstance();
+        if (!harness.isEnabled()) {
+            return;
+        }
+        harness.chunkMetrics().beginPhase(this.targetStatus().getName());
+    }
+
+    @Inject(method = "apply", at = @At("RETURN"))
+    private void organellium$onPhaseEnd(WorldGenContext context, StaticCache2D<GenerationChunkHolder> region,
+                                        ChunkAccess chunk, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
+        OrganelliumServerHarness harness = OrganelliumServerHarness.getInstance();
+        if (!harness.isEnabled()) {
+            return;
+        }
+        harness.chunkMetrics().endPhase();
+    }
+}

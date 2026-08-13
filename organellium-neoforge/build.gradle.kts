@@ -56,6 +56,7 @@ neoForge {
         create("organellium") {
             sourceSet(sourceSets["main"])
             sourceSet(project(":organellium-api").sourceSets["main"])
+            sourceSet(project(":cytoplasm").sourceSets["main"])
         }
     }
 

@@ -75,6 +75,8 @@ public class MixinConfig {
         this.addMixinRule("features.render.world.clouds", true);
         this.addMixinRule("features.render.world.sky", true);
 
+        this.addMixinRule("features.server", true);
+
         this.addMixinRule("features.shader", true);
         this.addMixinRule("features.shader.uniform", true);
 

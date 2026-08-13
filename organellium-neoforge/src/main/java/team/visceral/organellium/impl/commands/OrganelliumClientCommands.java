@@ -81,6 +81,23 @@ public final class OrganelliumClientCommands {
                                     return 1;
                                 }))));
 
+        // -- Server harness subcommands (F7) --
+        root.then(Commands.literal("server")
+                .then(Commands.literal("status")
+                        .executes(ctx -> {
+                            String report = team.visceral.organellium.impl.server.OrganelliumServerHarness.getInstance().report();
+                            ctx.getSource().sendSuccess(() -> Component.literal(report), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("reset")
+                        .executes(ctx -> {
+                            var harness = team.visceral.organellium.impl.server.OrganelliumServerHarness.getInstance();
+                            harness.tickProfiler().reset();
+                            harness.chunkMetrics().clear();
+                            ctx.getSource().sendSuccess(() -> Component.literal("Server harness metrics reset."), false);
+                            return 1;
+                        })));
+
         // -- Compatibility subcommands (F7, unificado Cytoplasm) --
         root.then(Commands.literal("compat")
                 .executes(ctx -> {
@@ -182,7 +199,32 @@ public final class OrganelliumClientCommands {
                                     boolean enabled = RenderPipelineProfiler.getInstance().isLightDebug();
                                     ctx.getSource().sendSuccess(() -> Component.literal("Lightmap debug is currently " + (enabled ? "ON" : "OFF") + "."), false);
                                     return 1;
-                                }))));
+                                }))))
+                .then(Commands.literal("mixins")
+                        .then(Commands.literal("start")
+                                .executes(ctx -> {
+                                    team.visceral.organellium.impl.render.profiling.OrganelliumMixinProfiler profiler =
+                                            team.visceral.organellium.impl.render.profiling.OrganelliumMixinProfiler.getInstance();
+                                    profiler.reset();
+                                    profiler.start();
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "Mixin runtime attribution started (sampling render thread every 50ms). Run /organellium profile mixins stop to see the report."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("stop")
+                                .executes(ctx -> {
+                                    team.visceral.organellium.impl.render.profiling.OrganelliumMixinProfiler profiler =
+                                            team.visceral.organellium.impl.render.profiling.OrganelliumMixinProfiler.getInstance();
+                                    String report = profiler.stop();
+                                    sendReportToChat(ctx.getSource(), report);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("status")
+                                .executes(ctx -> {
+                                    String status = team.visceral.organellium.impl.render.profiling.OrganelliumMixinProfiler.getInstance().status();
+                                    ctx.getSource().sendSuccess(() -> Component.literal(status), false);
+                                    return 1;
+                                })));
 
         // -- Module runtime toggles --
         root.then(Commands.literal("module")
