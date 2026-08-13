@@ -33,6 +33,9 @@ sourceSets {
 dependencies {
     implementation(project(":organellium-api"))
     implementation(project(":cytoplasm"))
+    // Organellium Engine (F8): worldgen server-side. Lógica pura en subproyecto,
+    // puente fino en impl/server/ (patrón Cytoplasm — el engine no importa NeoForge).
+    implementation(project(":organellium-engine"))
 }
 
 neoForge {
@@ -57,6 +60,7 @@ neoForge {
             sourceSet(sourceSets["main"])
             sourceSet(project(":organellium-api").sourceSets["main"])
             sourceSet(project(":cytoplasm").sourceSets["main"])
+            sourceSet(project(":organellium-engine").sourceSets["main"])
         }
     }
 

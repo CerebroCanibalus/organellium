@@ -164,6 +164,21 @@ class ChunkSchedulerTest {
     }
 
     @Test
+    void clearRemovesAllChunks() {
+        ChunkScheduler scheduler = new ChunkScheduler();
+        scheduler.registerChunk(new ChunkPosition(0, 0), 0);
+        scheduler.registerChunk(new ChunkPosition(1, 0), 0);
+        scheduler.registerChunk(new ChunkPosition(2, 2), 0);
+        assertEquals(36, scheduler.taskCount());
+        assertEquals(3, scheduler.chunkCount());
+
+        scheduler.clear();
+        assertEquals(0, scheduler.taskCount());
+        assertEquals(0, scheduler.chunkCount());
+        assertTrue(scheduler.readyTasks().isEmpty());
+    }
+
+    @Test
     void lightPhaseDependsOnNeighbourFull() {
         // ENGINE.md 3.3: INITIALIZE_LIGHT queries neighbours at FULL — the stencil pattern.
         ChunkScheduler scheduler = new ChunkScheduler();

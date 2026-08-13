@@ -113,6 +113,12 @@ public class ChunkScheduler {
         }
     }
 
+    /** Removes all chunks and phases (world reset / bridge disable). */
+    public void clear() {
+        graph.clear();
+        priorityByKey.clear();
+    }
+
     /** Number of chunk-phase tasks currently in the graph. */
     public int taskCount() {
         return graph.size();

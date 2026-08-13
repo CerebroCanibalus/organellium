@@ -68,6 +68,10 @@ public class Organellium {
         NeoForge.EVENT_BUS.register(team.visceral.organellium.impl.server.OrganelliumServerHarness.getInstance());
         team.visceral.organellium.impl.server.OrganelliumServerHarness.getInstance().enable();
 
+        // Engine bridge (F8): observa el worldgen vanilla y alimenta el ChunkScheduler
+        // del Engine. Fase 1 (observación) = cero riesgo, habilitado por defecto.
+        team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance().enable();
+
         modEventBus.addListener(this::onClientSetup);
 
         NeoForge.EVENT_BUS.addListener(this::registerClientCommands);

@@ -98,6 +98,27 @@ public final class OrganelliumClientCommands {
                             return 1;
                         })));
 
+        // -- Engine bridge subcommands (F8) --
+        root.then(Commands.literal("engine")
+                .then(Commands.literal("status")
+                        .executes(ctx -> {
+                            String report = team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance().report();
+                            ctx.getSource().sendSuccess(() -> Component.literal(report), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("enable")
+                        .executes(ctx -> {
+                            team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance().enable();
+                            ctx.getSource().sendSuccess(() -> Component.literal("Engine bridge enabled (observación)."), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("disable")
+                        .executes(ctx -> {
+                            team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance().disable();
+                            ctx.getSource().sendSuccess(() -> Component.literal("Engine bridge disabled."), false);
+                            return 1;
+                        })));
+
         // -- Compatibility subcommands (F7, unificado Cytoplasm) --
         root.then(Commands.literal("compat")
                 .executes(ctx -> {
