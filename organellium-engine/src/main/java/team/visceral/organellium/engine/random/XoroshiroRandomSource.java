@@ -104,4 +104,13 @@ public final class XoroshiroRandomSource {
     public PositionalRandomFactory forkPositional() {
         return new PositionalRandomFactory(engine.nextLong(), engine.nextLong());
     }
+
+    /** MC {@code consumeCount(int)} — consume {@code count} 32-bit values
+     *  (each = one engine step), used to keep RNG parity when octaves are
+     *  skipped (amplitudes == 0). */
+    public void consumeCount(int count) {
+        for (int i = 0; i < count; i++) {
+            engine.nextLong();
+        }
+    }
 }
