@@ -108,8 +108,10 @@ public final class OrganelliumClientCommands {
                         }))
                 .then(Commands.literal("enable")
                         .executes(ctx -> {
-                            team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance().enable();
-                            ctx.getSource().sendSuccess(() -> Component.literal("Engine bridge enabled (observación)."), false);
+                            var bridge = team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance();
+                            bridge.enable();
+                            bridge.startWorkers();
+                            ctx.getSource().sendSuccess(() -> Component.literal("Engine bridge enabled (observación + workers paralelos fase 2)."), false);
                             return 1;
                         }))
                 .then(Commands.literal("disable")
@@ -117,7 +119,22 @@ public final class OrganelliumClientCommands {
                             team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance().disable();
                             ctx.getSource().sendSuccess(() -> Component.literal("Engine bridge disabled."), false);
                             return 1;
-                        })));
+                        }))
+                .then(Commands.literal("parallel")
+                        .then(Commands.literal("on")
+                                .executes(ctx -> {
+                                    var bridge = team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance();
+                                    bridge.setParallelEnabled(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Engine parallel diversion ON (fases worker-safe al pool). RIESGO: no validado A/B."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("off")
+                                .executes(ctx -> {
+                                    var bridge = team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance();
+                                    bridge.setParallelEnabled(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Engine parallel diversion OFF (observación)."), false);
+                                    return 1;
+                                }))));
 
         // -- Compatibility subcommands (F7, unificado Cytoplasm) --
         root.then(Commands.literal("compat")

@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -81,6 +82,16 @@ public class WorldgenWorkerPool {
     /** Number of currently executing phases (for telemetry/status). */
     public int activeWorkers() {
         return activeWorkers.get();
+    }
+
+    /**
+     * Exposes the underlying pool as a plain {@link Executor} — used by the
+     * NeoForge bridge (F8, fase 2) to run vanilla worldgen phases off the server
+     * thread WITHOUT engaging the drain loop ({@link #start()}). The drain loop
+     * remains reserved for fase 3 (scheduler-driven worldgen).
+     */
+    public Executor executor() {
+        return pool;
     }
 
     private void workerLoop() {

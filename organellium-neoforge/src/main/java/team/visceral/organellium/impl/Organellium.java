@@ -70,7 +70,11 @@ public class Organellium {
 
         // Engine bridge (F8): observa el worldgen vanilla y alimenta el ChunkScheduler
         // del Engine. Fase 1 (observación) = cero riesgo, habilitado por defecto.
-        team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance().enable();
+        // Fase 2 (workers paralelos): el pool queda listo para desviar fases
+        // worker-safe (engine.parallelPhases) fuera del server thread.
+        var engineBridge = team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance();
+        engineBridge.enable();
+        engineBridge.startWorkers();
 
         modEventBus.addListener(this::onClientSetup);
 
