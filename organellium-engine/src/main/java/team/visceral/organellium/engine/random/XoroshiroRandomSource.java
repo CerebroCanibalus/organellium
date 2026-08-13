@@ -1,7 +1,7 @@
 package team.visceral.organellium.engine.random;
 
 /**
- * Port of Minecraft's {@code XoroshiroRandomSource} (1.21.1) — the
+ * Port of Minecraft's {@code XoroshiroRandomSource} (1.21.1) â€” the
  * {@code RandomSource} used for worldgen.
  *
  * <p>Bit-exact port verified against bytecode (2026-08-12):</p>
@@ -10,21 +10,21 @@ package team.visceral.organellium.engine.random;
  *       on both halves (MC {@code RandomSupport.c(seed)})</li>
  *   <li>{@code (long lo, long hi)}: direct state (used by positional factories)</li>
  *   <li>{@code nextBits(bits)} = {@code engine.nextLong() & (1L<<bits)-1}</li>
- *   <li>{@code nextInt(bound)} — Java {@code Random} rejection sampling</li>
+ *   <li>{@code nextInt(bound)} â€” Java {@code Random} rejection sampling</li>
  *   <li>{@code nextFloat()} = {@code (float)nextBits(24) * 5.9604645E-8f}</li>
  *   <li>{@code nextDouble()} = {@code (double)nextBits(53) * 1.1102230246251565E-16}</li>
- *   <li>{@code nextGaussian()} — Box-Muller with a one-value cache</li>
+ *   <li>{@code nextGaussian()} â€” Box-Muller with a one-value cache</li>
  *   <li>{@code fork()} = new source from one {@code nextLong()}</li>
  *   <li>{@code forkPositional()} = positional factory from two {@code nextLong()}s</li>
  * </ul>
  */
-// [DELTA] — F8.1: RandomSource de MC portado (worker-local determinista).
-public final class XoroshiroRandomSource {
+// [DELTA] â€” F8.1: RandomSource de MC portado (worker-local determinista).
+public final class XoroshiroRandomSource implements RandomSource {
 
     private final Xoroshiro128PlusPlus engine;
     private final GaussianGenerator gaussian;
 
-    /** MC {@code XoroshiroRandomSource(long)} — world seed with upgrade + mix. */
+    /** MC {@code XoroshiroRandomSource(long)} â€” world seed with upgrade + mix. */
     public XoroshiroRandomSource(long seed) {
         long[] s = RandomSupport.upgradeSeedTo128bit(seed);
         long lo = RandomSupport.mixSeed(s[0]);
@@ -33,7 +33,7 @@ public final class XoroshiroRandomSource {
         this.gaussian = new GaussianGenerator(this);
     }
 
-    /** MC {@code XoroshiroRandomSource(long, long)} — direct state (positional). */
+    /** MC {@code XoroshiroRandomSource(long, long)} â€” direct state (positional). */
     public XoroshiroRandomSource(long lo, long hi) {
         this.engine = new Xoroshiro128PlusPlus(lo, hi);
         this.gaussian = new GaussianGenerator(this);
@@ -44,17 +44,17 @@ public final class XoroshiroRandomSource {
         return engine.nextLong() & (bits == 64 ? -1L : (1L << bits) - 1L);
     }
 
-    /** MC {@code nextLong()}. */
+    @Override
     public long nextLong() {
         return engine.nextLong();
     }
 
-    /** MC {@code nextInt()} — 32 bits as int. */
+    /** MC {@code nextInt()} â€” 32 bits as int. */
     public int nextInt() {
         return (int) engine.nextLong();
     }
 
-    /** MC {@code nextInt(bound)} — rejection sampling, bound must be positive. */
+    /** MC {@code nextInt(bound)} â€” rejection sampling, bound must be positive. */
     public int nextInt(int bound) {
         if (bound <= 0) {
             throw new IllegalArgumentException("Bound must be positive");
@@ -80,12 +80,12 @@ public final class XoroshiroRandomSource {
         return (engine.nextLong() & 1L) != 0L;
     }
 
-    /** MC {@code nextFloat()}. */
+    @Override
     public float nextFloat() {
         return (float) nextBits(24) * 5.9604645E-8f;
     }
 
-    /** MC {@code nextDouble()}. */
+    @Override
     public double nextDouble() {
         return (double) nextBits(53) * 1.1102230246251565E-16;
     }
@@ -100,14 +100,15 @@ public final class XoroshiroRandomSource {
         return new XoroshiroRandomSource(engine.nextLong());
     }
 
-    /** MC {@code forkPositional()}: the positional factory for noise. */
+    @Override
     public PositionalRandomFactory forkPositional() {
         return new PositionalRandomFactory(engine.nextLong(), engine.nextLong());
     }
 
-    /** MC {@code consumeCount(int)} — consume {@code count} 32-bit values
+    /** MC {@code consumeCount(int)} â€” consume {@code count} 32-bit values
      *  (each = one engine step), used to keep RNG parity when octaves are
      *  skipped (amplitudes == 0). */
+    @Override
     public void consumeCount(int count) {
         for (int i = 0; i < count; i++) {
             engine.nextLong();

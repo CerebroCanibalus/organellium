@@ -1,6 +1,6 @@
 package team.visceral.organellium.engine.synth;
 
-import team.visceral.organellium.engine.random.XoroshiroRandomSource;
+import team.visceral.organellium.engine.random.RandomSource;
 
 /**
  * Port of Minecraft's {@code ImprovedNoise} (1.21.1) — 3D Perlin noise with
@@ -10,11 +10,12 @@ import team.visceral.organellium.engine.random.XoroshiroRandomSource;
  * <ul>
  *   <li>constructor: 3 offsets {@code nextDouble()*256.0} + Fisher-Yates
  *       shuffle of the 256-byte permutation with {@code nextInt(256-i)}</li>
- *   <li>{@code sample(x,y,z)} = {@code sample(x,y,z,0,0)}</li>
- *   <li>{@code sample(x,y,z,fx,fy)} — frequency blending: the Y fade uses the
- *       ORIGINAL y-fraction while gradients use the adjusted one (the 7th
- *       parameter of the inner sample).</li>
- *   <li>gradient via {@link SimplexNoise#GRADIENT} table ({@code hash & 15})</li>
+ *   <li>{@code noise(x,y,z)} = {@code noise(x,y,z,0,0)}</li>
+ *   <li>{@code noise(x,y,z,fx,fy)} — ADDS the offsets (xo/yo/zo), then the
+ *       frequency blending: the Y fade uses the ORIGINAL y-fraction while
+ *       gradients use the adjusted one (the 7th parameter of sampleAndLerp).</li>
+ *   <li>gradient via {@link SimplexNoise#GRADIENT} table ({@code hash & 15},
+ *       the 3D dot on the int triples)</li>
  *   <li>fade = {@code t*t*t*(t*(t*6-15)+10)}, final = triple lerp</li>
  * </ul>
  */
@@ -26,7 +27,7 @@ public final class ImprovedNoise {
     public final double offsetY;
     public final double offsetZ;
 
-    public ImprovedNoise(XoroshiroRandomSource random) {
+    public ImprovedNoise(RandomSource random) {
         this.offsetX = random.nextDouble() * 256.0;
         this.offsetY = random.nextDouble() * 256.0;
         this.offsetZ = random.nextDouble() * 256.0;
@@ -48,13 +49,14 @@ public final class ImprovedNoise {
         return this.permutations[i & 255] & 255;
     }
 
-    /** MC {@code sample(double,double,double)}. */
-    public double sample(double x, double y, double z) {
-        return sample(x, y, z, 0.0, 0.0);
+    /** MC {@code noise(double,double,double)} — delegates to the 5-arg with no blending. */
+    public double noise(double x, double y, double z) {
+        return noise(x, y, z, 0.0, 0.0);
     }
 
-    /** MC {@code sample(double,double,double,double,double)} — with Y frequency blending. */
-    public double sample(double x, double y, double z, double freqX, double freqY) {
+    /** MC {@code noise(double,double,double,double,double)} — adds offsets, then
+     *  applies Y frequency blending (the Y fade uses the original y-fraction). */
+    public double noise(double x, double y, double z, double freqX, double freqY) {
         double d0 = x + offsetX;
         double d1 = y + offsetY;
         double d2 = z + offsetZ;
@@ -71,11 +73,11 @@ public final class ImprovedNoise {
         } else {
             d6 = 0.0;
         }
-        return sample(i, j, k, fx, fy - d6, fz, fy);
+        return sampleAndLerp(i, j, k, fx, fy - d6, fz, fy);
     }
 
-    /** MC inner sample — Perlin 3D; {@code freq} is the Y fade source (blending). */
-    private double sample(int ix, int iy, int iz, double fx, double fy, double fz, double freq) {
+    /** MC inner sampleAndLerp — Perlin 3D; {@code freq} is the Y fade source (blending). */
+    private double sampleAndLerp(int ix, int iy, int iz, double fx, double fy, double fz, double freq) {
         int i = permMod(ix);
         int j = permMod(ix + 1);
         int k = permMod(i + iy);
@@ -104,7 +106,7 @@ public final class ImprovedNoise {
     }
 
     private static double grad(int hash, double x, double y, double z) {
-        return SimplexNoise.grad(SimplexNoise.gradient(hash), x, y, z);
+        return SimplexNoise.grad(hash, x, y, z);
     }
 
     private static double fade(double t) {

@@ -1,6 +1,6 @@
 package team.visceral.organellium.engine.synth;
 
-import team.visceral.organellium.engine.random.XoroshiroRandomSource;
+import team.visceral.organellium.engine.random.RandomSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -15,10 +15,10 @@ import java.util.TreeSet;
  * <ul>
  *   <li>constructor: one {@link SimplexNoise} per octave (skipping absent
  *       octaves leaves null slots), from a sorted octave set</li>
- *   <li>{@code sample(x,z,useHeightMap)}: frequency starts at 1.0, amplitude
- *       at 1.0; per octave {@code sum += noise.sample(x*freq + (useHeightMap ?
- *       noise.offsetX : 0), z*freq + (useHeightMap ? noise.offsetZ : 0)) * amp;
- *       freq /= 2; amp *= 2}</li>
+ *   <li>{@code getValue(x,z,useHeightMap)}: frequency starts at 1.0, amplitude
+ *       at 1.0; per octave
+ *       {@code sum += noise.getValue(x*freq + (useHeightMap ? noise.offsetX : 0),
+ *       z*freq + (useHeightMap ? noise.offsetZ : 0)) * amp; freq /= 2; amp *= 2}</li>
  * </ul>
  */
 // [DELTA] — F8.1: PerlinSimplexNoise de MC portado (octavas).
@@ -26,7 +26,7 @@ public final class PerlinSimplexNoise {
 
     private final SimplexNoise[] noiseLevels;
 
-    public PerlinSimplexNoise(XoroshiroRandomSource random, SortedSet<Integer> octaves) {
+    public PerlinSimplexNoise(RandomSource random, SortedSet<Integer> octaves) {
         this.noiseLevels = new SimplexNoise[Math.max(octaves.size(), 1)];
         if (octaves.isEmpty()) {
             // MC creates a single level even for empty octave sets.
@@ -40,7 +40,7 @@ public final class PerlinSimplexNoise {
     }
 
     /** Convenience: create from a first octave + count (like MC's list constructor). */
-    public static PerlinSimplexNoise create(XoroshiroRandomSource random, int firstOctave, int count) {
+    public static PerlinSimplexNoise create(RandomSource random, int firstOctave, int count) {
         SortedSet<Integer> octaves = new TreeSet<>();
         for (int i = firstOctave; i < firstOctave + count; i++) {
             octaves.add(i);
@@ -48,16 +48,16 @@ public final class PerlinSimplexNoise {
         return new PerlinSimplexNoise(random, octaves);
     }
 
-    /** MC {@code sample(double,double,boolean)}. */
-    public double sample(double x, double z, boolean useHeightMap) {
+    /** MC {@code getValue(double,double,boolean)}. */
+    public double getValue(double x, double z, boolean useHeightMap) {
         double sum = 0.0;
         double freq = 1.0;
         double amp = 1.0;
         for (SimplexNoise noise : noiseLevels) {
             if (noise != null) {
-                double ox = useHeightMap ? noise.offsetX() : 0.0;
-                double oz = useHeightMap ? noise.offsetZ() : 0.0;
-                sum += noise.sample(x * freq + ox, z * freq + oz) * amp;
+                double ox = useHeightMap ? noise.offsetX : 0.0;
+                double oz = useHeightMap ? noise.offsetZ : 0.0;
+                sum += noise.getValue(x * freq + ox, z * freq + oz) * amp;
             }
             freq /= 2.0;
             amp *= 2.0;

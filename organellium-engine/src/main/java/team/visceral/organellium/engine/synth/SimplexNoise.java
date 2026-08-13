@@ -1,116 +1,100 @@
 package team.visceral.organellium.engine.synth;
 
-import team.visceral.organellium.engine.random.XoroshiroRandomSource;
+import team.visceral.organellium.engine.random.RandomSource;
 
 /**
- * Port of Minecraft's {@code SimplexNoise} (1.21.1) — 2D simplex noise with
- * MC's exact constants (verified against bytecode 2026-08-12):
- * skew {@code 0.5*(sqrt(3)-1)}, unskew {@code 0.16666666666666666} (1/6 —
- * MC's variant, NOT the theoretical {@code (3-sqrt(3))/6}), 16-gradient
- * table, permutation via an internal {@link ImprovedNoise}, output scaled
- * by 70.0.
+ * Port of Minecraft's {@code SimplexNoise} (1.21.1) â€” 2D simplex noise with
+ * MC's exact constants (used by the End island density function and as the
+ * gradient source for {@link ImprovedNoise}).
+ *
+ * <p>Verified against bytecode (2026-08-12):</p>
+ * <ul>
+ *   <li>constructor: 2 offsets {@code nextDouble()*256.0} + Fisher-Yates
+ *       shuffle with {@code nextInt(256-i)} on the 256-byte permutation
+ *       (built via an inner {@link ImprovedNoise})</li>
+ *   <li>skew = {@code 0.5 * (sqrt(3) - 1)}, unskew = {@code 0.16666666666666666}
+ *       (the 1/6 MC variant, NOT the theoretical (3-sqrt(3))/6)</li>
+ *   <li>{@code GRADIENT} = 16 int triples (3D gradients â€” the 2D sample uses
+ *       components 0 and 1; the 3D dot uses all three)</li>
+ *   <li>factor = 70.0, smoothStep = {@code t*t*(3-2t)}</li>
+ * </ul>
  */
-// [DELTA] — F8.1: SimplexNoise 2D de MC portado.
+// [DELTA] â€” F8.1: SimplexNoise de MC portado (2D, para EndIsland).
 public final class SimplexNoise {
 
-    private static final double SQRT_3 = Math.sqrt(3.0);
-    private static final double F2 = 0.5 * (SQRT_3 - 1.0);
-    private static final double G2 = 0.16666666666666666;
-    private static final double NORM = 70.0;
+    private static final double SKEW = 0.5 * (Math.sqrt(3.0) - 1.0);
+    private static final double UNSKEW = 0.16666666666666666;
+    private static final double FACTOR = 70.0;
 
-    private static final int[][] GRADIENT = new int[][]{
+    private static final int[][] GRADIENT = {
             {1, 1, 0}, {-1, 1, 0}, {1, -1, 0}, {-1, -1, 0},
             {1, 0, 1}, {-1, 0, 1}, {1, 0, -1}, {-1, 0, -1},
             {0, 1, 1}, {0, -1, 1}, {0, 1, -1}, {0, -1, -1},
             {1, 1, 0}, {0, -1, 1}, {-1, 1, 0}, {0, -1, -1}
     };
 
-    private final ImprovedNoise noise;
-    private final double offsetX;
-    private final double offsetZ;
+    private final ImprovedNoise improvedNoise;
+    public final double offsetX;
+    public final double offsetZ;
 
-    public SimplexNoise(XoroshiroRandomSource random) {
+    public SimplexNoise(RandomSource random) {
+        this.improvedNoise = new ImprovedNoise(random);
         this.offsetX = random.nextDouble() * 256.0;
         this.offsetZ = random.nextDouble() * 256.0;
-        this.noise = new ImprovedNoise(random);
     }
 
-    public double offsetX() {
-        return offsetX;
-    }
-
-    public double offsetZ() {
-        return offsetZ;
-    }
-
-    /** MC {@code sample(double,double)} — 2D simplex. */
-    public double sample(double x, double y) {
-        double d = (x + y) * F2;
+    /** MC {@code getValue(double,double)} â€” 2D simplex sample. */
+    public double getValue(double x, double y) {
+        double d = (x + y) * SKEW;
         int i = floor(x + d);
         int j = floor(y + d);
-        double d1 = (double) (i + j) * G2;
-        double d2 = i - d1;
-        double d3 = j - d1;
-        double d4 = x - d2;
-        double d5 = y - d3;
+        double d2 = (double) (i + j) * UNSKEW;
+        double d3 = (double) i - d2;
+        double d4 = (double) j - d2;
+        double d5 = x - d3;
+        double d6 = y - d4;
         int k;
         int l;
-        if (d4 > d5) {
+        if (d5 > d6) {
             k = 1;
             l = 0;
         } else {
             k = 0;
             l = 1;
         }
-        double d8 = d4 - k + G2;
-        double d9 = d5 - l + G2;
-        double d10 = d4 - 1.0 + 2.0 * G2;
-        double d11 = d5 - 1.0 + 2.0 * G2;
+        double d7 = d5 - (double) k + UNSKEW;
+        double d8 = d6 - (double) l + UNSKEW;
+        double d9 = d5 - 1.0 + 2.0 * UNSKEW;
+        double d10 = d6 - 1.0 + 2.0 * UNSKEW;
         int i1 = i & 255;
         int j1 = j & 255;
-        int k1 = noise.permMod(i1 + noise.permMod(j1));
-        int l1 = noise.permMod(i1 + k + noise.permMod(j1 + l));
-        int i2 = noise.permMod(i1 + 1 + noise.permMod(j1 + 1));
-        double d12 = 0.5 - d4 * d4 - d5 * d5;
-        double d13;
-        if (d12 < 0.0) {
-            d13 = 0.0;
-        } else {
-            d13 = d12 * d12;
-            d13 = d13 * d13 * grad(GRADIENT[k1], d4, d5);
-        }
-        double d14 = 0.5 - d8 * d8 - d9 * d9;
-        double d15;
-        if (d14 < 0.0) {
-            d15 = 0.0;
-        } else {
-            d15 = d14 * d14;
-            d15 = d15 * d15 * grad(GRADIENT[l1], d8, d9);
-        }
-        double d16 = 0.5 - d10 * d10 - d11 * d11;
-        double d17;
-        if (d16 < 0.0) {
-            d17 = 0.0;
-        } else {
-            d17 = d16 * d16;
-            d17 = d17 * d17 * grad(GRADIENT[i2], d10, d11);
-        }
-        return NORM * (d13 + d15 + d17);
+        int k1 = this.improvedNoise.permMod(i1 + this.improvedNoise.permMod(j1));
+        int l1 = this.improvedNoise.permMod(i1 + k + this.improvedNoise.permMod(j1 + l));
+        int i2 = this.improvedNoise.permMod(i1 + 1 + this.improvedNoise.permMod(j1 + 1));
+        double d11 = this.grad(this.improvedNoise.permMod(k1), d5, d6);
+        double d12 = this.grad(this.improvedNoise.permMod(l1), d7, d8);
+        double d13 = this.grad(this.improvedNoise.permMod(i2), d9, d10);
+        return FACTOR * (d11 * this.smoothStep(d5) + d12 * this.smoothStep(d7) + d13 * this.smoothStep(d9));
     }
 
-    /** MC {@code grad(int[],double,double)} — 2D gradient dot. */
-    static double grad(int[] gradient, double x, double y) {
-        return gradient[0] * x + gradient[1] * y;
+    private double grad(int hash, double x, double y) {
+        return GRADIENT[hash & 15][0] * x + GRADIENT[hash & 15][1] * y;
     }
 
-    /** MC {@code grad(int[],double,double,double)} — 3D gradient dot (used by ImprovedNoise). */
-    static double grad(int[] gradient, double x, double y, double z) {
-        return gradient[0] * x + gradient[1] * y + gradient[2] * z;
+    /** MC {@code smoothStep(float)} â€” cubic Hermite {@code x*x*(3-2x)}. */
+    private double smoothStep(double t) {
+        return t * t * (3.0 - 2.0 * t);
     }
 
-    /** Gradient table row {@code hash & 15} (package-private for ImprovedNoise). */
+    /** MC {@code gradient(int)} â€” the 3D gradient triple (shared with ImprovedNoise). */
     static int[] gradient(int hash) {
         return GRADIENT[hash & 15];
+    }
+
+    /** MC {@code gradDot(int,double,double,double)} â€” 3D dot (shared with ImprovedNoise). */
+    static double grad(int hash, double x, double y, double z) {
+        int[] g = GRADIENT[hash & 15];
+        return g[0] * x + g[1] * y + g[2] * z;
     }
 
     private static int floor(double value) {
