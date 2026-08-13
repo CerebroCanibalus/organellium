@@ -2,9 +2,12 @@ package team.visceral.organellium.engine.workers;
 
 import team.visceral.organellium.engine.scheduler.ChunkScheduler;
 import team.visceral.organellium.engine.scheduler.ChunkTask;
+import team.visceral.organellium.engine.scheduler.ChunkTaskKey;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -41,6 +44,8 @@ public class WorldgenWorkerPool {
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicInteger activeWorkers = new AtomicInteger(0);
     private final int workerCount;
+    /** Tasks claimed by a worker but not yet completed — prevents double-execution. */
+    private final Set<ChunkTaskKey> inFlight = new HashSet<>();
 
     public WorldgenWorkerPool(ChunkScheduler scheduler, PhaseExecutor executor, int workerCount) {
         this.scheduler = scheduler;
@@ -82,10 +87,15 @@ public class WorldgenWorkerPool {
         while (running.get()) {
             List<ChunkTask> ready = scheduler.readyTasks();
             ChunkTask task = null;
+            // Claim a task atomically: readyTasks + inFlight check + claim must be
+            // under the same lock, or two workers double-execute the same phase.
             synchronized (scheduler) {
                 for (ChunkTask candidate : ready) {
-                    if (!scheduler.isPhaseDone(candidate.position(), candidate.phase())) {
+                    ChunkTaskKey key = ChunkTaskKey.of(candidate.position(), candidate.phase());
+                    if (!scheduler.isPhaseDone(candidate.position(), candidate.phase())
+                            && !inFlight.contains(key)) {
                         task = candidate;
+                        inFlight.add(key);
                         break;
                     }
                 }
@@ -95,12 +105,19 @@ public class WorldgenWorkerPool {
                 sleepQuietly(2);
                 continue;
             }
+            ChunkTaskKey claimedKey = ChunkTaskKey.of(task.position(), task.phase());
             activeWorkers.incrementAndGet();
             try {
                 executor.execute(task);
-                scheduler.markPhaseDone(task.position(), task.phase());
+                synchronized (scheduler) {
+                    scheduler.markPhaseDone(task.position(), task.phase());
+                    inFlight.remove(claimedKey);
+                }
             } catch (Exception e) {
                 // Failed phase stays pending; the engine records telemetry elsewhere.
+                synchronized (scheduler) {
+                    inFlight.remove(claimedKey);
+                }
             } finally {
                 activeWorkers.decrementAndGet();
             }
