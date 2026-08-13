@@ -24,6 +24,10 @@ import java.util.concurrent.CompletableFuture;
  * the synchronous dispatch cost of each phase and records it into
  * {@code ServerChunkMetrics} by phase name ({@code targetStatus().getName()}).</p>
  *
+ * <p>Note: {@code ChunkStep.apply} measures the synchronous dispatch (future creation),
+ * not the async worker work — so the breakdown is a lower bound per phase, but the
+ * relative signal (e.g. INITIALIZE_LIGHT dominating) is valid.</p>
+ *
  * <p>Deliberately a no-op when the harness is disabled — zero overhead outside the
  * harness run.</p>
  */
@@ -40,7 +44,12 @@ public abstract class ChunkStepMixin {
         if (!harness.isEnabled()) {
             return;
         }
-        harness.chunkMetrics().beginPhase(this.targetStatus().getName());
+        // getName() devuelve "minecraft:structure_starts" (con namespace, minúsculas);
+        // normalizamos a "STRUCTURE_STARTS" para coincidir con ServerChunkMetrics.vanillaChunkStatusPhases().
+        String raw = this.targetStatus().getName();
+        int colon = raw.indexOf(':');
+        String phase = (colon >= 0 ? raw.substring(colon + 1) : raw).toUpperCase(java.util.Locale.ROOT);
+        harness.chunkMetrics().beginPhase(phase);
     }
 
     @Inject(method = "apply", at = @At("RETURN"))

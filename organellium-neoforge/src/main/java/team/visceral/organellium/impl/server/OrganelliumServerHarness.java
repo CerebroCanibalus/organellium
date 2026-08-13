@@ -2,6 +2,8 @@ package team.visceral.organellium.impl.server;
 
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import team.visceral.cytoplasm.telemetry.ServerChunkMetrics;
 import team.visceral.cytoplasm.telemetry.TickProfiler;
 
@@ -9,21 +11,29 @@ import team.visceral.cytoplasm.telemetry.TickProfiler;
  * Server-side harness (F7): connects Cytoplasm telemetry to the integrated server.
  *
  * <p>Measures TPS/MSPT via {@link ServerTickEvent} and per-phase worldgen cost via
- * {@link ServerChunkMetrics} (fed by {@code ChunkStatusTaskMixin}). This is the
+ * {@link ServerChunkMetrics} (fed by {@code ChunkStepMixin}). This is the
  * measurement base that decides the Engine (F8) — without it, every claim about
  * worldgen speed is rumor.</p>
+ *
+ * <p>Logs a summary every {@link #LOG_INTERVAL_TICKS} ticks so the numbers are
+ * visible in latest.log without interaction (validación en mundo real 2026-08-12).</p>
  *
  * <p>Registered on the GAME bus (NeoForge.EVENT_BUS) by {@code Organellium}.</p>
  */
 // [DELTA] — F7: harness server (TPS/mSPT + telemetría por-fase worldgen).
 public class OrganelliumServerHarness {
+    private static final Logger LOGGER = LoggerFactory.getLogger("OrganelliumServerHarness");
     private static final OrganelliumServerHarness INSTANCE = new OrganelliumServerHarness();
+
+    /** Log every 100 ticks = 5s @ 20 TPS. */
+    private static final int LOG_INTERVAL_TICKS = 100;
 
     private final TickProfiler tickProfiler = new TickProfiler();
     private final ServerChunkMetrics chunkMetrics =
             new ServerChunkMetrics(ServerChunkMetrics.vanillaChunkStatusPhases());
 
     private boolean enabled;
+    private int ticksSinceLog;
 
     private OrganelliumServerHarness() {
     }
@@ -63,6 +73,12 @@ public class OrganelliumServerHarness {
             return;
         }
         tickProfiler.endTick();
+
+        ticksSinceLog++;
+        if (ticksSinceLog >= LOG_INTERVAL_TICKS) {
+            ticksSinceLog = 0;
+            LOGGER.info("[Harness] {}", report());
+        }
     }
 
     /** Human-readable server health report for {@code /organellium server status}. */

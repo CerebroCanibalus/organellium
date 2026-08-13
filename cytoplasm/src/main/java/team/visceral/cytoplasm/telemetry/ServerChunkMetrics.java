@@ -22,6 +22,15 @@ public class ServerChunkMetrics {
     private long phaseStartNanos;
     private String currentPhase;
 
+    /** Per-thread phase state — worldgen workers run in parallel (see beginPhase). */
+    private static final class PhaseState {
+        String currentPhase;
+        long phaseStartNanos;
+    }
+
+    private final ThreadLocal<PhaseState> currentPhaseState =
+            ThreadLocal.withInitial(PhaseState::new);
+
     public ServerChunkMetrics(String... phaseNames) {
         this.phaseNames = phaseNames.clone();
         this.phaseTrackers = new LatencyTracker[phaseNames.length];
@@ -32,25 +41,30 @@ public class ServerChunkMetrics {
 
     /** Marks the start of a phase for the currently-tracked chunk. */
     public void beginPhase(String phaseName) {
-        if (currentPhase != null) {
+        // Worldgen runs on multiple worker threads in parallel; each thread tracks
+        // its own current phase via ThreadLocal so parallel chunks do not corrupt
+        // each other's measurements.
+        PhaseState state = currentPhaseState.get();
+        if (state.currentPhase != null) {
             // Defensive: a chunk should not jump phases without an end.
             endPhase();
         }
-        this.currentPhase = phaseName;
-        this.phaseStartNanos = System.nanoTime();
+        state.currentPhase = phaseName;
+        state.phaseStartNanos = System.nanoTime();
     }
 
     /** Marks the end of the current phase, recording the duration in its tracker. */
     public void endPhase() {
-        if (currentPhase == null) {
+        PhaseState state = currentPhaseState.get();
+        if (state.currentPhase == null) {
             return;
         }
         long now = System.nanoTime();
-        int idx = indexOf(currentPhase);
+        int idx = indexOf(state.currentPhase);
         if (idx >= 0) {
-            phaseTrackers[idx].addNanos(phaseStartNanos, now);
+            phaseTrackers[idx].addNanos(state.phaseStartNanos, now);
         }
-        this.currentPhase = null;
+        state.currentPhase = null;
     }
 
     /** Records an externally-measured phase duration (nanoseconds). */
@@ -78,8 +92,12 @@ public class ServerChunkMetrics {
         for (LatencyTracker tracker : phaseTrackers) {
             totalAvg += tracker.p50Ms();
         }
+        // Si no hay chunkTotal explícito (recordChunkTotal), usamos la suma de fases
+        // como proxy del total — evita reportar "chunk total p50=0.00ms" cuando sí
+        // hay datos de fases (caso del harness server).
+        double displayedTotal = chunkTotal.isEmpty() ? totalAvg : chunkTotal.p50Ms();
         StringBuilder sb = new StringBuilder();
-        sb.append(String.format(Locale.ROOT, "chunk total p50=%.2fms | phases:", chunkTotal.p50Ms()));
+        sb.append(String.format(Locale.ROOT, "chunk total p50=%.2fms | phases:", displayedTotal));
         if (totalAvg <= 0.0) {
             sb.append(" no samples");
             return sb.toString();
@@ -100,7 +118,7 @@ public class ServerChunkMetrics {
             tracker.clear();
         }
         chunkTotal.clear();
-        currentPhase = null;
+        currentPhaseState.remove();
     }
 
     private int indexOf(String phaseName) {
