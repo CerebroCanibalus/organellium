@@ -20,7 +20,15 @@ import java.lang.reflect.Method;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 
-public class TestUtils {
+/**
+ * Shared helpers for the game-test bootstrap. All tests run on the Server thread
+ * but interact with the client (player movement, screenshots), so helpers must
+ * tolerate client/server timing (see {@link #movePlayerToPosition}).
+ */
+public final class TestUtils {
+    /** How long to wait for the integrated server to be linked by the client. */
+    private static final int PLAYER_READY_TIMEOUT_SECONDS = 20;
+
     private static final Logger LOGGER = LogUtils.getLogger();
 
     private static final ExecutorService WAITING_EXECUTOR = Executors.newCachedThreadPool();
@@ -86,10 +94,29 @@ public class TestUtils {
 
     /**
      * Move the player to a fixed position and ensure they remain there.
+     *
+     * <p>Robustness fix (2026-08-12): the game-test runner starts on the Server
+     * thread potentially before the client has assigned {@code mc.singleplayerServer}
+     * (the client links it when the integrated-server join completes). Previously
+     * this NPE'd with {@code getSingleplayerServer() == null} — flaky under load or
+     * with an extra test in the batch. Now it waits up to {@link #PLAYER_READY_TIMEOUT_SECONDS}
+     * for the server to be available before proceeding.</p>
      */
     public static void movePlayerToPosition(GameTestHelper helper, BlockPos pos) {
         BlockPos realPos = helper.absolutePos(pos);
-        var playerList = Minecraft.getInstance().getSingleplayerServer().getPlayerList().getPlayers();
+        var mc = Minecraft.getInstance();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(PLAYER_READY_TIMEOUT_SECONDS);
+        var server = mc.getSingleplayerServer();
+        while (server == null && System.nanoTime() < deadline) {
+            Thread.yield();
+            server = mc.getSingleplayerServer();
+        }
+        if (server == null) {
+            throw new IllegalStateException(
+                    "Integrated server not ready after " + PLAYER_READY_TIMEOUT_SECONDS
+                            + "s — client never linked singleplayerServer");
+        }
+        var playerList = server.getPlayerList().getPlayers();
         if(playerList.size() != 1) {
             throw new IllegalStateException("Unexpected number of players: " + playerList.size());
         }

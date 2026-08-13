@@ -114,7 +114,7 @@ echo [HARNESS] Instancia 1/2: Organellium
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$ErrorActionPreference='Stop';" ^
     "Write-Host '  [HARNESS] Arrancando Organellium...';" ^
-    "$p1 = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c gradlew.bat :organellium-neoforge:runClient !ORG_ARGS! > build-bench-org.log 2>&1' -WindowStyle Minimized -PassThru -Wait;" ^
+    "$p1 = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c gradlew.bat :organellium-neoforge:runClient -Dorganellium.benchmark.file=true !ORG_ARGS! > build-bench-org.log 2>&1' -WindowStyle Minimized -PassThru -Wait;" ^
     "Write-Host '  [HARNESS] Organellium terminado (exit ' + $p1.ExitCode + ')';"
 
 echo.
@@ -126,7 +126,7 @@ echo [HARNESS] Instancia 2/2: Vanilla Baseline
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$ErrorActionPreference='Stop';" ^
     "Write-Host '  [HARNESS] Arrancando Vanilla Baseline...';" ^
-    "$p2 = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c gradlew.bat :vanilla-baseline:runClient > build-bench-vanilla.log 2>&1' -WindowStyle Minimized -PassThru -Wait;" ^
+    "$p2 = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c gradlew.bat :vanilla-baseline:runClient -Dvanillabaseline.benchmark.file=true > build-bench-vanilla.log 2>&1' -WindowStyle Minimized -PassThru -Wait;" ^
     "Write-Host '  [HARNESS] Vanilla terminado (exit ' + $p2.ExitCode + ')';"
 
 :: --- Limpiar requests (no dejar triggers para runClient manual posterior) ---

@@ -103,7 +103,12 @@ neoForge {
             systemProperty("organellium.enableGameTest", "true")
             systemProperty("organellium.runAutomatedTests", "true")
             programArgument("--gametest")
-            ideName = "Run Automated Game Tests (Client)"
+            // Filtro opcional: -Porganellium.testPrefix=<prefix> corre solo los
+            // tests cuyo nombre empiece por el prefijo (útil para validar un test
+            // sin que los tests heredados frágiles aborten el batch).
+            providers.gradleProperty("organellium.testPrefix").orNull?.let { prefix ->
+                programArgument("--gameTestPrefix=$prefix")
+            }
         }
     }
 }

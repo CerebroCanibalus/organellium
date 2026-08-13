@@ -299,4 +299,54 @@ public class OrganelliumGameTests {
             buffer.free();
         }
     }
+
+    /**
+     * Engine bridge (F8) — fase 1 (observación): el puente debe poder habilitarse,
+     * registrar chunks reales del ServerChunkCache en el ChunkScheduler y reflejar
+     * la cadena de 12 fases en el DAG. NO reemplaza ejecución vanilla — solo observa.
+     * Invariantes: (a) enable() funciona; (b) onChunkScheduled registra 12 tareas
+     * por chunk; (c) el scheduler refleja los chunks observados (>= 1 en un mundo
+     * real — el mixin alimenta todos los chunks generados); (d) clear() resetea;
+     * (e) disable() deja consistente.
+     */
+    @GameTest
+    public static void testEngineBridgePhase1Observation(GameTestHelper helper) {
+        var bridge = team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance();
+
+        // (a) enable es idempotente y no lanza.
+        bridge.enable();
+        bridge.enable();
+        helper.assertTrue(bridge.isEnabled(), "bridge must be enabled after enable()");
+
+        // (b) Registrar un chunk NUEVO (no observado por el mixin — lejano del mundo
+        // real) alimenta el DAG con 12 fases. Un chunk ya observado (0,0) es
+        // idempotente por diseño (registerChunk no duplica).
+        int before = bridge.scheduler().taskCount();
+        bridge.onChunkScheduled(5000, 5000);
+        helper.assertTrue(bridge.scheduler().taskCount() == before + 12,
+                "one new chunk = 12 phases, got +" + (bridge.scheduler().taskCount() - before));
+        helper.assertTrue(bridge.scheduledChunks() >= 1,
+                "scheduledChunks must be >= 1, got " + bridge.scheduledChunks());
+
+        // (c) En un mundo real el mixin ya observó chunks (el scheduler NO está vacío).
+        helper.assertTrue(bridge.scheduler().chunkCount() >= 1,
+                "scheduler must hold >= 1 chunk from the real world, got "
+                        + bridge.scheduler().chunkCount());
+
+        // La fase EMPTY debe estar lista para el primer chunk observado.
+        var ready = bridge.scheduler().readyTasks();
+        helper.assertTrue(!ready.isEmpty() && "EMPTY".equals(ready.get(0).phase()),
+                "first ready phase must be EMPTY, got " + (ready.isEmpty() ? "none" : ready.get(0).phase()));
+
+        // (d) clear() resetea el DAG.
+        bridge.scheduler().clear();
+        helper.assertTrue(bridge.scheduler().taskCount() == 0,
+                "clear must empty the DAG, got " + bridge.scheduler().taskCount());
+
+        // (e) disable() deja el bridge consistente.
+        bridge.disable();
+        helper.assertTrue(!bridge.isEnabled(), "bridge must be disabled after disable()");
+
+        helper.succeed();
+    }
 }

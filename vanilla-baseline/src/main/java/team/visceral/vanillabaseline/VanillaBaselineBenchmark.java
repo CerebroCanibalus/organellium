@@ -213,8 +213,10 @@ public final class VanillaBaselineBenchmark {
         if (!(event.getScreen() instanceof TitleScreen || event.getScreen() instanceof AccessibilityOnboardingScreen)) {
             return;
         }
-        // Auto-arm: prefer the system property; fall back to the harness request file.
-        if (pendingDir == null) {
+        // Auto-arm: prefer the system property; the harness request file is read ONLY
+        // when explicitly enabled via -Dvanillabaseline.benchmark.file=true (benchmark.bat
+        // passes it). A stale benchmark-request.txt must never hijack a normal run.
+        if (pendingDir == null && Boolean.getBoolean("vanillabaseline.benchmark.file")) {
             loadRequestFile();
         }
         if (pendingDir == null || pendingDuration == null) {

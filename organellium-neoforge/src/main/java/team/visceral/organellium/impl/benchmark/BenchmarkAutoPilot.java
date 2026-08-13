@@ -234,8 +234,12 @@ public final class BenchmarkAutoPilot {
         if (!(event.getScreen() instanceof TitleScreen || event.getScreen() instanceof AccessibilityOnboardingScreen)) {
             return;
         }
-        // Auto-arm: prefer the system property; fall back to the harness request file.
-        if (pendingDir == null) {
+        // Auto-arm: prefer the system property; the harness request file is read ONLY
+        // when explicitly enabled via -Dorganellium.benchmark.file=true (benchmark.bat
+        // passes it). A stale benchmark-request.txt must never hijack a normal run
+        // (or a game-test run) — root cause of the black-screen gametest issue
+        // (2026-08-12).
+        if (pendingDir == null && Boolean.getBoolean("organellium.benchmark.file")) {
             loadRequestFile();
         }
         if (pendingDir == null || pendingDuration == null) {
