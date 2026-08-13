@@ -79,4 +79,39 @@ class TaskGraphTest {
         graph.clear();
         assertEquals(0, graph.size());
     }
+
+    @Test
+    void removeKeyDeletesNode() {
+        var graph = new TaskGraph<String>();
+        graph.node("a", null);
+        assertTrue(graph.removeKey("a"));
+        assertEquals(0, graph.size());
+        assertFalse(graph.removeKey("a")); // idempotent
+    }
+
+    @Test
+    void dependentsStayBlockedAfterDependencyRemoved() {
+        // Unloading a neighbour chunk removes its nodes; a dependent that referenced
+        // it must NOT become ready (the dep edge remains unsatisfied).
+        var graph = new TaskGraph<String>();
+        graph.dependsOn("chunkX.FEATURES", "chunkX.SURFACE");
+        graph.dependsOn("chunkX.FEATURES", "neighbour.NOISE");
+        graph.markDone("chunkX.SURFACE");
+        assertFalse(graph.readyTasks().contains("chunkX.FEATURES"));
+        graph.removeKey("neighbour.NOISE");
+        // still blocked: edge to removed key stays
+        assertFalse(graph.readyTasks().contains("chunkX.FEATURES"));
+    }
+
+    @Test
+    void removeOneChainNodeLeavesSiblings() {
+        var graph = new TaskGraph<String>();
+        graph.dependsOn("chunk.BIOMES", "chunk.NOISE");
+        graph.dependsOn("chunk.SURFACE", "chunk.NOISE");
+        graph.markDone("chunk.NOISE");
+        assertEquals(2, graph.readyTasks().size());
+        graph.removeKey("chunk.BIOMES");
+        assertEquals(1, graph.readyTasks().size());
+        assertTrue(graph.readyTasks().contains("chunk.SURFACE"));
+    }
 }

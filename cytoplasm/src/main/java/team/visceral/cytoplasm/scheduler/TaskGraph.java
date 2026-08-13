@@ -2,8 +2,9 @@ package team.visceral.cytoplasm.scheduler;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.IdentityHashMap;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -55,7 +56,10 @@ public class TaskGraph<T> {
         }
     }
 
-    private final IdentityHashMap<Object, Node<T>> nodes = new IdentityHashMap<>();
+    // Value-based map (record keys are equal by value): a ChunkTaskKey rebuilt with
+    // equal fields finds the same node. NOT IdentityHashMap — value equality is the
+    // contract callers rely on (chunk-phase keys are recreated per call).
+    private final Map<Object, Node<T>> nodes = new HashMap<>();
 
     /**
      * Adds or returns the node for a key with the given payload.
@@ -121,6 +125,17 @@ public class TaskGraph<T> {
     /** All nodes (unmodifiable view of values). */
     public Set<Node<T>> nodes() {
         return Collections.unmodifiableSet(java.util.Set.copyOf(nodes.values()));
+    }
+
+    /**
+     * Removes a task node by key. Dependents that referenced this key keep their
+     * dependency edge (they stay blocked until the dependency is re-registered and
+     * marked done) — used when unloading chunks from the engine scheduler.
+     *
+     * @return true if a node was removed
+     */
+    public boolean removeKey(Object key) {
+        return nodes.remove(key) != null;
     }
 
     public void clear() {
