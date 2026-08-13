@@ -72,12 +72,21 @@ public final class WlpBenchmark {
         System.out.printf("[WlpBenchmark] speedup: %.2fx%n", scalarNs / (double) wlpNs);
 
         // Full propagator benchmark: real BFS on a 16x16x16 section with random
-        // opacity, a few sources. This is the actual integration cost. Keep the
-        // iteration count modest — each op rebuilds a 4096-entry opacity map.
-        benchPropagator("full", 2_000);
+        // opacity, a few sources. Two storages: SimpleLightLevels (hash map) and
+        // FlatLightLevels (contiguous arrays, like MC sections). Answer: does WLP
+        // win when memory access is contiguous instead of map-based?
+        int[][] opacities = buildOpacities();
+        LightSource[] sources = {
+                new LightSource(8, 8, 8, 15),
+                new LightSource(2, 3, 4, 10),
+                new LightSource(13, 12, 5, 12)
+        };
+
+        benchPropagator("map ", opacities, sources, false, 2_000);
+        benchPropagator("flat", opacities, sources, true, 2_000);
     }
 
-    private static long benchPropagator(String name, int iterations) {
+    private static int[][] buildOpacities() {
         int[][] opacities = new int[16 * 16 * 16][];
         long seed = 0xCAFEBABEL;
         for (int i = 0; i < opacities.length; i++) {
@@ -86,16 +95,15 @@ public final class WlpBenchmark {
             seed ^= seed << 17;
             opacities[i] = new int[] { (int) (seed & 0xF) };
         }
-        LightSource[] sources = {
-                new LightSource(8, 8, 8, 15),
-                new LightSource(2, 3, 4, 10),
-                new LightSource(13, 12, 5, 12)
-        };
+        return opacities;
+    }
 
+    private static long benchPropagator(String name, int[][] opacities,
+                                        LightSource[] sources, boolean flat, int iterations) {
         // Warmup.
         long w = 0;
         for (int it = 0; it < iterations / 10; it++) {
-            w += propagateSection((it & 1) == 1, opacities, sources);
+            w += propagateSection((it & 1) == 1, opacities, sources, flat);
         }
         if (w == 0xDEADBEEFL) {
             System.out.println(name + " " + w);
@@ -104,13 +112,13 @@ public final class WlpBenchmark {
         long scalarNs = System.nanoTime();
         long sink = 0;
         for (int it = 0; it < iterations; it++) {
-            sink += propagateSection(false, opacities, sources);
+            sink += propagateSection(false, opacities, sources, flat);
         }
         long scalarEnd = System.nanoTime();
 
         long wlpNs = System.nanoTime();
         for (int it = 0; it < iterations; it++) {
-            sink += propagateSection(true, opacities, sources);
+            sink += propagateSection(true, opacities, sources, flat);
         }
         long wlpEnd = System.nanoTime();
         if (sink == 0xDEADBEEFL) {
@@ -119,27 +127,42 @@ public final class WlpBenchmark {
 
         long scalarTotal = scalarEnd - scalarNs;
         long wlpTotal = wlpEnd - wlpNs;
-        System.out.printf("[WlpBenchmark] full propagator scalar: %.2f us/op%n",
-                scalarTotal / 1000.0 / iterations);
-        System.out.printf("[WlpBenchmark] full propagator wlp:    %.2f us/op%n",
-                wlpTotal / 1000.0 / iterations);
-        System.out.printf("[WlpBenchmark] full propagator speedup: %.2fx%n",
-                scalarTotal / (double) wlpTotal);
+        System.out.printf("[WlpBenchmark] %s propagator scalar: %.2f us/op%n",
+                name, scalarTotal / 1000.0 / iterations);
+        System.out.printf("[WlpBenchmark] %s propagator wlp:    %.2f us/op%n",
+                name, wlpTotal / 1000.0 / iterations);
+        System.out.printf("[WlpBenchmark] %s propagator speedup: %.2fx%n",
+                name, scalarTotal / (double) wlpTotal);
         return wlpTotal;
     }
 
     /** Runs the full BFS on a 16^3 section and returns the sum of all light (sink). */
-    private static long propagateSection(boolean useWlp, int[][] opacities, LightSource[] sources) {
-        Long2IntOpenHashMap map = new Long2IntOpenHashMap();
-        SimpleLightLevels levels = new SimpleLightLevels(map);
-        // Rebuild opacity map deterministically.
-        for (int x = 0; x < 16; x++) {
-            for (int y = 0; y < 16; y++) {
-                for (int z = 0; z < 16; z++) {
-                    int idx = (x * 16 + y) * 16 + z;
-                    map.put(SimpleLightLevels.key(x, y, z), opacities[idx][0]);
+    private static long propagateSection(boolean useWlp, int[][] opacities,
+                                         LightSource[] sources, boolean flat) {
+        LightLevels levels;
+        if (flat) {
+            FlatLightLevels flatLevels = new FlatLightLevels();
+            for (int x = 0; x < 16; x++) {
+                for (int y = 0; y < 16; y++) {
+                    for (int z = 0; z < 16; z++) {
+                        int idx = (x * 16 + y) * 16 + z;
+                        flatLevels.setOpacity(x, y, z, opacities[idx][0]);
+                    }
                 }
             }
+            levels = flatLevels;
+        } else {
+            Long2IntOpenHashMap map = new Long2IntOpenHashMap();
+            SimpleLightLevels simpleLevels = new SimpleLightLevels(map);
+            for (int x = 0; x < 16; x++) {
+                for (int y = 0; y < 16; y++) {
+                    for (int z = 0; z < 16; z++) {
+                        int idx = (x * 16 + y) * 16 + z;
+                        map.put(SimpleLightLevels.key(x, y, z), opacities[idx][0]);
+                    }
+                }
+            }
+            levels = simpleLevels;
         }
         if (useWlp) {
             WlpBlockLightPropagator.propagateRegion(levels, 0, 0, 0, 15, 15, 15, sources);
