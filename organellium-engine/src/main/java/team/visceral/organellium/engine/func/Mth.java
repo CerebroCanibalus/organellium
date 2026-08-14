@@ -32,6 +32,31 @@ public final class Mth {
         return Math.abs(value);
     }
 
+    /** MC {@code square(int)}. */
+    public static int square(int value) {
+        return value * value;
+    }
+
+    /** MC {@code square(double)}. */
+    public static double square(double value) {
+        return value * value;
+    }
+
+    /** MC {@code floor(double)} - int floor, NaN-safe like Mth.floor. */
+    public static int floor(double value) {
+        return (int) Math.floor(value);
+    }
+
+    /** MC {@code quantize(value, step)} = floor(value / step) * step. */
+    public static int quantize(double value, int step) {
+        return floor(value / step) * step;
+    }
+
+    /** MC {@code map(v, min, max, start, end)} = lerp(inverseLerp(v, min, max), start, end) — NOT clamped. */
+    public static double map(double value, double min, double max, double start, double end) {
+        return lerp(inverseLerp(value, min, max), start, end);
+    }
+
     /** MC {@code inverseLerp(v, min, max)} — normalized position, NaN-safe. */
     public static double inverseLerp(double value, double min, double max) {
         return (value - min) / (max - min);

@@ -66,6 +66,10 @@ public class NoiseChunk implements DensityFunction.ContextProvider, DensityFunct
     final List<CacheAllInCell> cellCaches;
     private final Map<DensityFunction, DensityFunction> wrapped = new HashMap<>();
     private final DensityFunctions.BeardifierOrMarker beardifier;
+    /** MC {@code initialDensityNoJaggedness} — used by {@link #preliminarySurfaceLevel}. */
+    private DensityFunction initialDensityNoJaggedness;
+    /** MC {@code preliminarySurfaceLevel} cache (ColumnPos → level), fastutil Long2Int. */
+    private final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap preliminarySurfaceLevelCache = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
     final int noiseSizeXZ;
     final int cellWidth;
     final int cellHeight;
@@ -156,6 +160,38 @@ public class NoiseChunk implements DensityFunction.ContextProvider, DensityFunct
     public Blender getBlender() {
         // The engine is always a new world: blending is the AST identity.
         return Blender.empty();
+    }
+
+    /** Sets the router's {@code initialDensityWithoutJaggedness} DF, needed by
+     *  {@link #preliminarySurfaceLevel} and the aquifer. Port of the assignment
+     *  MC does in the NoiseChunk constructor ({@code noiserouter1.initialDensityWithoutJaggedness()}). */
+    public void setInitialDensityNoJaggedness(DensityFunction df) {
+        this.initialDensityNoJaggedness = df;
+    }
+
+    /** MC {@code preliminarySurfaceLevel(x, z)} — cached per ColumnPos (the
+     *  first Y at or above minY where initialDensityWithoutJaggedness > 0.390625).
+     *  ColumnPos packing is identical to ChunkPosUtil.asLong (verified 1.21.1). */
+    public int preliminarySurfaceLevel(int x, int z) {
+        int i = QuartPos.toBlock(QuartPos.fromBlock(x));
+        int j = QuartPos.toBlock(QuartPos.fromBlock(z));
+        return this.preliminarySurfaceLevelCache.computeIfAbsent(
+            ChunkPosUtil.asLong(i, j), this::computePreliminarySurfaceLevel
+        );
+    }
+
+    private int computePreliminarySurfaceLevel(long columnPos) {
+        int x = (int) (columnPos & 0xFFFFFFFFL);
+        int z = (int) ((columnPos >>> 32) & 0xFFFFFFFFL);
+        int minY = this.noiseSettings.minY();
+
+        for (int y = minY + this.noiseSettings.height(); y >= minY; y -= this.cellHeight) {
+            if (this.initialDensityNoJaggedness.compute(new DensityFunction.SinglePointContext(x, y, z)) > 0.390625) {
+                return y;
+            }
+        }
+
+        return Integer.MAX_VALUE;
     }
 
     /** MC {@code fillSlice} - fill one X slice (all Z columns) of every interpolator. */
