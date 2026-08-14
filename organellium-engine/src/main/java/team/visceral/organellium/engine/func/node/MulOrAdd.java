@@ -53,4 +53,12 @@ public final class MulOrAdd implements PureTransformer {
     public double maxValue() {
         return maxValue;
     }
+
+    public Type specificType() {
+        return specificType;
+    }
+
+    public double argument() {
+        return argument;
+    }
 }
