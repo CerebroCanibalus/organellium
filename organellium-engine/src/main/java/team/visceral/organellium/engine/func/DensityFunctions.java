@@ -207,4 +207,38 @@ public final class DensityFunctions {
         double half = (max - min) * 0.5;
         return add(constant(mid), mul(constant(half), df));
     }
+
+    /**
+     * MC {@code DensityFunctions.BeardifierMarker} (1.21.1) - the marker that
+     * {@link NoiseChunk} replaces with the real beardifier. Its own value is
+     * always 0.0 (a chunk without structures contributes nothing).
+     */
+    public enum BeardifierMarker implements BeardifierOrMarker {
+        INSTANCE;
+
+        @Override
+        public double compute(DensityFunction.FunctionContext context) {
+            return 0.0;
+        }
+
+        @Override
+        public void fillArray(double[] array, DensityFunction.ContextProvider provider) {
+            java.util.Arrays.fill(array, 0.0);
+        }
+
+        @Override
+        public double minValue() {
+            return 0.0;
+        }
+
+        @Override
+        public double maxValue() {
+            return 0.0;
+        }
+    }
+
+    /** MC {@code DensityFunctions.BeardifierOrMarker} - the chunk's beardifier
+     *  or the {@link BeardifierMarker} placeholder. */
+    public interface BeardifierOrMarker extends DensityFunction.SimpleFunction {
+    }
 }
