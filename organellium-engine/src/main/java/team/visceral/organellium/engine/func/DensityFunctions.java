@@ -15,9 +15,11 @@ import team.visceral.organellium.engine.func.node.Shift;
 import team.visceral.organellium.engine.func.node.ShiftA;
 import team.visceral.organellium.engine.func.node.ShiftB;
 import team.visceral.organellium.engine.func.node.ShiftedNoise;
+import team.visceral.organellium.engine.func.node.Spline;
 import team.visceral.organellium.engine.func.node.TwoArgumentSimpleFunction;
 import team.visceral.organellium.engine.func.node.WeirdScaledSampler;
 import team.visceral.organellium.engine.func.node.YClampedGradient;
+import team.visceral.organellium.engine.func.spline.CubicSpline;
 import team.visceral.organellium.engine.synth.NormalNoise;
 
 /**
@@ -143,6 +145,11 @@ public final class DensityFunctions {
 
     public static DensityFunction yClampedGradient(int fromY, int toY, double fromValue, double toValue) {
         return new YClampedGradient(fromY, toY, fromValue, toValue);
+    }
+
+    /** MC {@code spline(CubicSpline<Point, Coordinate>)}. */
+    public static DensityFunction spline(CubicSpline<Spline.Point, Spline.Coordinate> spline) {
+        return new Spline(spline);
     }
 
     /* ---------- arithmetic ---------- */

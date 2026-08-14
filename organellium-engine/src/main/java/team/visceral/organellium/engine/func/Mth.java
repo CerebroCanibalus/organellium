@@ -42,6 +42,26 @@ public final class Mth {
         return start + delta * (end - start);
     }
 
+    /** MC {@code lerp(float,float,float)} — float lerp (used by CubicSpline). */
+    public static float lerp(float delta, float start, float end) {
+        return start + delta * (end - start);
+    }
+
+    /** MC {@code binarySearch(int, int, IntPredicate)} — first index where the
+     *  predicate is true (or {@code max} if none). */
+    public static int binarySearch(int min, int max, java.util.function.IntPredicate predicate) {
+        int i = min - 1;
+        while (max - i > 1) {
+            int mid = (i + max) >> 1;
+            if (predicate.test(mid)) {
+                max = mid;
+            } else {
+                i = mid;
+            }
+        }
+        return max;
+    }
+
     /** MC {@code clampedLerp(v, min, max, start, end)} = lerp(clamped inverseLerp). */
     public static double clampedLerp(double value, double min, double max, double start, double end) {
         return lerp(clamp(inverseLerp(value, min, max), 0.0, 1.0), start, end);
