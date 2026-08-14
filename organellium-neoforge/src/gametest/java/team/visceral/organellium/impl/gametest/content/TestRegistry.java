@@ -46,6 +46,7 @@ import team.visceral.organellium.impl.gametest.content.client.InstrumentingModel
 import team.visceral.organellium.impl.gametest.content.client.TestModel;
 import team.visceral.organellium.impl.gametest.network.SyncS2CPacket;
 import team.visceral.organellium.impl.gametest.tests.OrganelliumGameTests;
+import team.visceral.organellium.impl.gametest.tests.EngineParityGameTest;
 import team.visceral.organellium.impl.gametest.util.TestUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -241,10 +242,15 @@ public class TestRegistry {
     public static void createGameTests(RegisterGameTestsEvent event) {
         Collection<TestFunction> functions = ObfuscationReflectionHelper.getPrivateValue(GameTestRegistry.class, null, "TEST_FUNCTIONS");
         Set<String> classNames = ObfuscationReflectionHelper.getPrivateValue(GameTestRegistry.class, null, "TEST_CLASS_NAMES");
-        classNames.add(OrganelliumGameTests.class.getSimpleName());
-        for(Method m : OrganelliumGameTests.class.getDeclaredMethods()) {
+        registerClass(OrganelliumGameTests.class, functions, classNames);
+        registerClass(EngineParityGameTest.class, functions, classNames);
+    }
+
+    private static void registerClass(Class<?> testClass, Collection<TestFunction> functions, Set<String> classNames) {
+        classNames.add(testClass.getSimpleName());
+        for (Method m : testClass.getDeclaredMethods()) {
             GameTest gametest = m.getAnnotation(GameTest.class);
-            if(gametest != null) {
+            if (gametest != null) {
                 functions.add(new TestFunction(
                     gametest.batch(),
                     m.getName(),
