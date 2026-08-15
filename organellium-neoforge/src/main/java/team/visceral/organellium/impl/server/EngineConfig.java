@@ -31,6 +31,9 @@ public final class EngineConfig {
     private static final Set<String> PARALLEL_PHASES = parsePhases(
             System.getProperty("organellium.engine.parallelPhases", PARALLEL_DEFAULT));
     private static final boolean PARALLEL = Boolean.getBoolean("organellium.engine.parallel");
+    /** OPT-IN: fill chunks with the engine's doFill instead of vanilla's
+     *  (F8.3b). Default FALSE — the parity gametest validates before enabling. */
+    private static final boolean FILL = Boolean.getBoolean("organellium.engine.fill");
     private static final boolean FORCE = Boolean.getBoolean("organellium.engine.force");
 
     private static volatile boolean runtimeDisabled = false;
@@ -67,6 +70,12 @@ public final class EngineConfig {
     /** Whether phase diversion is allowed at all (property; opt-in by default). */
     public static boolean parallelEnabled() {
         return PARALLEL;
+    }
+
+    /** Whether the engine should fill chunks (doFill) instead of vanilla
+     *  (property; opt-in by default — parity must be validated first). */
+    public static boolean fillEnabled() {
+        return FILL;
     }
 
     public static void setRuntimeDisabled(boolean disabled) {

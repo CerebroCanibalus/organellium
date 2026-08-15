@@ -18,11 +18,23 @@ import net.minecraft.world.level.levelgen.RandomState;
 public final class NoiseChunkCapture {
 
     private static volatile Captured current;
+    private static volatile long worldSeed = -1L;
 
     private NoiseChunkCapture() {
     }
 
     public record Captured(NoiseChunk noiseChunk, RandomState randomState, ChunkAccess chunk) {
+    }
+
+    /** Called from the {@code RandomState} constructor: remember the world seed
+     *  (F8.3b — the engine fill builds its aquifer RNG from the same seed). */
+    public static void setWorldSeed(long seed) {
+        worldSeed = seed;
+    }
+
+    /** The world seed captured from the last {@code RandomState} created. */
+    public static long worldSeed() {
+        return worldSeed;
     }
 
     /** Called from doFill HEAD: remember the RandomState + chunk before the

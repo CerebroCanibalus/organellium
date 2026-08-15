@@ -141,6 +141,42 @@ public class NoiseChunk implements DensityFunction.ContextProvider, DensityFunct
         this.beardifier = beardifier;
     }
 
+
+    /** Cell width in blocks ({@code noiseSizeHorizontal * 4}); 4 for the overworld. */
+    public int cellWidth() {
+        return this.cellWidth;
+    }
+
+    /** Cell height in blocks ({@code noiseSizeVertical * 4}); 8 for the overworld. */
+    public int cellHeight() {
+        return this.cellHeight;
+    }
+
+    /** Cells per chunk on X/Z ({@code 16 / cellWidth}). */
+    public int cellCountXZ() {
+        return this.cellCountXZ;
+    }
+
+    /** Cells on Y ({@code height / cellHeight}). */
+    public int cellCountY() {
+        return this.cellCountY;
+    }
+
+    /** First cell Y in cell coordinates ({@code floorDiv(minY, cellHeight)}). */
+    public int cellNoiseMinY() {
+        return this.cellNoiseMinY;
+    }
+
+    /** First cell X in cell coordinates. */
+    public int firstCellX() {
+        return this.firstCellX;
+    }
+
+    /** First cell Z in cell coordinates. */
+    public int firstCellZ() {
+        return this.firstCellZ;
+    }
+
     @Override
     public int blockX() {
         return this.cellStartBlockX + this.inCellX;

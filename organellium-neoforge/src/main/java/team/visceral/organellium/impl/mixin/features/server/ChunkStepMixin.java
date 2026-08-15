@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import team.visceral.organellium.impl.server.OrganelliumServerHarness;
+import team.visceral.organellium.impl.server.bridge.NoiseChunkCapture;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -40,6 +41,12 @@ public abstract class ChunkStepMixin {
     @Inject(method = "apply", at = @At("HEAD"))
     private void organellium$onPhaseStart(WorldGenContext context, StaticCache2D<GenerationChunkHolder> region,
                                           ChunkAccess chunk, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
+        // F8.3b: capture the world seed for the engine fill (same practice as
+        // C2ME — derive from the vanilla context, never reconstruct the chain).
+        // The seed is global per world, so capturing here (before doFill runs
+        // on the background executor) is safe.
+        NoiseChunkCapture.setWorldSeed(context.level().getSeed());
+
         OrganelliumServerHarness harness = OrganelliumServerHarness.getInstance();
         if (!harness.isEnabled()) {
             return;

@@ -1,5 +1,9 @@
 package team.visceral.organellium.engine.random;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+
 /**
  * Port of Minecraft's {@code PositionalRandomFactory} (1.21.1) — derives
  * deterministic per-position random sources for noise.
@@ -8,6 +12,7 @@ package team.visceral.organellium.engine.random;
  * <ul>
  *   <li>{@code at(x,y,z)} = {@code new XoroshiroRandomSource(Mth.getSeed(x,y,z) ^ seedLo, seedHi)}</li>
  *   <li>{@code withSeed(seed)} = {@code new XoroshiroRandomSource(seed ^ seedLo, seed ^ seedHi)}</li>
+ *   <li>{@code fromHashOf(name)} = {@code new XoroshiroRandomSource(seedFromHashOf(name).xor(seedLo, seedHi))}</li>
  *   <li>created by {@code XoroshiroRandomSource.forkPositional()} from two
  *       {@code nextLong()}s of the parent state (deterministic chain).</li>
  * </ul>
@@ -39,13 +44,41 @@ public final class PositionalRandomFactory {
         return new XoroshiroRandomSource(seed ^ seedLo, seed ^ seedHi);
     }
 
-    /** MC {@code withSeed(String)} — hashed name source (Guava MD5 equivalent is
-     *  not needed for noise; kept for API parity, deterministic). */
+    /**
+     * MC {@code fromHashOf(String)} — MD5-hashed name source
+     * ({@code RandomSupport.seedFromHashOf} + {@code Seed128bit.xor}).
+     * Uses the JDK {@code MessageDigest} (Guava's {@code Hashing.md5()} is the
+     * same MD5); big-endian {@code Longs.fromBytes} byte order.
+     */
+    public XoroshiroRandomSource fromHashOf(String name) {
+        byte[] digest = md5(name.getBytes(StandardCharsets.UTF_8));
+        long lo = fromBytes(digest, 0);
+        long hi = fromBytes(digest, 8);
+        return new XoroshiroRandomSource(lo ^ seedLo, hi ^ seedHi);
+    }
+
+    /** MC {@code withSeed(String)} — kept for API parity (uses the real MD5
+     *  hash now, matching {@code fromHashOf}). */
     public XoroshiroRandomSource withSeed(String name) {
-        long h = 0x9E3779B97F4A7C15L;
-        for (int i = 0; i < name.length(); i++) {
-            h = (h * 31L) + name.charAt(i);
+        return fromHashOf(name);
+    }
+
+    private static byte[] md5(byte[] input) {
+        try {
+            MessageDigest md5 = MessageDigest.getInstance("MD5");
+            return md5.digest(input);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("MD5 not available", e);
         }
-        return withSeed(h);
+    }
+
+    /** MC {@code Longs.fromBytes} — big-endian long from 8 bytes. */
+    private static long fromBytes(byte[] bytes, int offset) {
+        long value = 0L;
+        for (int i = 0; i < 8; i++) {
+            value = (value << 8) | (bytes[offset + i] & 0xFFL);
+        }
+        return value;
     }
 }
+

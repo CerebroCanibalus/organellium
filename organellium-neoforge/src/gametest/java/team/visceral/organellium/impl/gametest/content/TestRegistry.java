@@ -46,6 +46,7 @@ import team.visceral.organellium.impl.gametest.content.client.InstrumentingModel
 import team.visceral.organellium.impl.gametest.content.client.TestModel;
 import team.visceral.organellium.impl.gametest.network.SyncS2CPacket;
 import team.visceral.organellium.impl.gametest.tests.OrganelliumGameTests;
+import team.visceral.organellium.impl.gametest.tests.EngineChunkFillGameTest;
 import team.visceral.organellium.impl.gametest.tests.EngineParityGameTest;
 import team.visceral.organellium.impl.gametest.util.TestUtils;
 import org.slf4j.Logger;
@@ -181,9 +182,20 @@ public class TestRegistry {
                 if(LATCH.tryAcquire()) {
                     // Liftoff
                     var level = event.getServer().overworld();
+                    var allTests = GameTestRegistry.getAllTestFunctions();
+                    // Optional filter: -Dorganellium.testPrefix=EngineChunkFill
+                    // runs only matching tests (avoids the inherited TestModel
+                    // render crash when validating a single server-side test).
+                    String prefix = System.getProperty("organellium.testPrefix");
+                    if (prefix != null && !prefix.isBlank()) {
+                        allTests = allTests.stream()
+                            .filter(t -> t.testName().contains(prefix))
+                            .collect(java.util.stream.Collectors.toList());
+                        LOGGER.info("Test filter aplicado: prefix={} -> {} tests", prefix, allTests.size());
+                    }
                     var runner = GameTestRunner.Builder
                             .fromBatches(
-                                    GameTestBatchFactory.fromTestFunction(GameTestRegistry.getAllTestFunctions(), level),
+                                    GameTestBatchFactory.fromTestFunction(allTests, level),
                                     level
                             )
                             .newStructureSpawner(new StructureGridSpawner(new BlockPos(0, -60, 0), 8, false))
@@ -244,6 +256,7 @@ public class TestRegistry {
         Set<String> classNames = ObfuscationReflectionHelper.getPrivateValue(GameTestRegistry.class, null, "TEST_CLASS_NAMES");
         registerClass(OrganelliumGameTests.class, functions, classNames);
         registerClass(EngineParityGameTest.class, functions, classNames);
+        registerClass(EngineChunkFillGameTest.class, functions, classNames);
     }
 
     private static void registerClass(Class<?> testClass, Collection<TestFunction> functions, Set<String> classNames) {
