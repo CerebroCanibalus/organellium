@@ -348,20 +348,26 @@ public final class BytecodeGenerator {
             }
 
             case SplineNode s -> {
-                // Delegate to vanilla Spline.compute() — the CubicSpline is complex
-                // (recursive Multipoint with Hermite interpolation). For Phase A, we
-                // delegate to vanilla. Phase A optimization: inline binary search + Hermite.
-                Integer idx = refMap.get(s.splineDf());
-                if (idx != null) {
+                // Inline Hermite: evaluate coordinate sub-DF → call SplineSupport.evaluateSpline
+                // This inlines binary search + Hermite, avoiding vanilla's dispatch overhead.
+                // Stack order: (splineDf, coord) for the static method call.
+                Integer splineIdx = refMap.get(s.splineDf());
+                if (splineIdx != null) {
                     mv.visitVarInsn(ALOAD, 0);
-                    mv.visitFieldInsn(GETFIELD, classInternal, "ref_" + idx, "Ljava/lang/Object;");
-                    mv.visitTypeInsn(CHECKCAST, VANILLA_DF);
-                    mv.visitVarInsn(ALOAD, 2);
-                    mv.visitMethodInsn(INVOKEINTERFACE, VANILLA_DF,
-                        "compute", "(L" + VANILLA_CTX + ";)D", true);
+                    mv.visitFieldInsn(GETFIELD, classInternal, "ref_" + splineIdx, "Ljava/lang/Object;");
+                } else {
+                    mv.visitInsn(ACONST_NULL);
+                }
+                // Now evaluate coordinate sub-DF → double
+                if (s.coordinateAst() != null) {
+                    emitNode(mv, s.coordinateAst(), classInternal, refMap);
                 } else {
                     mv.visitInsn(DCONST_0);
                 }
+                // Stack: ..., Object splineDf, double coord
+                mv.visitMethodInsn(INVOKESTATIC,
+                    "team/visceral/organellium/impl/bridge/dfc/SplineSupport",
+                    "evaluateSpline", "(Ljava/lang/Object;D)D", false);
             }
 
             default -> mv.visitInsn(DCONST_0);
