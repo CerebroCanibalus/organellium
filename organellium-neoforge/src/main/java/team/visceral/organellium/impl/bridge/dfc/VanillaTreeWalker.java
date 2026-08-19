@@ -3,6 +3,8 @@ package team.visceral.organellium.impl.bridge.dfc;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import team.visceral.organellium.impl.bridge.dfc.VanillaDfAst.*;
 
+import net.minecraft.core.Holder;
+
 import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
@@ -72,8 +74,8 @@ public final class VanillaTreeWalker {
     private static AstNode walkMarker(DensityFunction df) {
         Object type = invokeObject(df, "type");
         DensityFunction wrapped = invokeDF(df, "wrapped");
-        AstNode inner = walk(wrapped);
-        if (inner == null) return null;
+        if (wrapped == null) return new OpaqueNode(df);
+        AstNode inner = walkOrOpaque(wrapped);
         return switch (type.toString()) {
             case "Interpolated" -> new InterpolatedNode(df, inner);
             case "FlatCache" -> new FlatCacheNode(df, inner);
@@ -85,9 +87,8 @@ public final class VanillaTreeWalker {
     }
 
     private static AstNode walkMapped(DensityFunction df) {
-        DensityFunction child = invokeDF(df, "argument");
-        AstNode childAst = walk(child);
-        if (childAst == null) return null;
+        DensityFunction childDf = invokeDF(df, "input");
+        if (childDf == null) return new OpaqueNode(df);
         UnaryOp op = switch (invokeObject(df, "type").toString()) {
             case "ABS" -> UnaryOp.ABS;
             case "SQUARE" -> UnaryOp.SQUARE;
@@ -97,19 +98,21 @@ public final class VanillaTreeWalker {
             case "SQUEEZE" -> UnaryOp.SQUEEZE;
             default -> null;
         };
-        return op != null ? new UnaryOpNode(op, childAst) : new OpaqueNode(df);
+        if (op == null) return new OpaqueNode(df);
+        AstNode childAst = walkOrOpaque(childDf);
+        return new UnaryOpNode(op, childAst);
     }
 
     private static AstNode walkClamp(DensityFunction df) {
-        AstNode childAst = walk(invokeDF(df, "argument"));
-        if (childAst == null) return null;
+        DensityFunction childDf = invokeDF(df, "input");
+        if (childDf == null) return new OpaqueNode(df);
+        AstNode childAst = walkOrOpaque(childDf);
         return new ClampNode(invokeDouble(df, "minValue"), invokeDouble(df, "maxValue"), childAst);
     }
 
     private static AstNode walkAp2(DensityFunction df) {
-        AstNode left = walk(invokeDF(df, "argument1"));
-        AstNode right = walk(invokeDF(df, "argument2"));
-        if (left == null || right == null) return null;
+        DensityFunction leftDf = invokeDF(df, "argument1");
+        DensityFunction rightDf = invokeDF(df, "argument2");
         BinaryOp op = switch (invokeObject(df, "type").toString()) {
             case "ADD" -> BinaryOp.ADD;
             case "MUL" -> BinaryOp.MUL;
@@ -117,12 +120,16 @@ public final class VanillaTreeWalker {
             case "MAX" -> BinaryOp.MAX;
             default -> null;
         };
-        return op != null ? new BinaryOpNode(op, left, right) : new OpaqueNode(df);
+        if (op == null) return new OpaqueNode(df);
+        AstNode left = leftDf != null ? walkOrOpaque(leftDf) : new OpaqueNode(df);
+        AstNode right = rightDf != null ? walkOrOpaque(rightDf) : new OpaqueNode(df);
+        return new BinaryOpNode(op, left, right);
     }
 
     private static AstNode walkMulOrAdd(DensityFunction df) {
-        AstNode inputAst = walk(invokeDF(df, "input"));
-        if (inputAst == null) return null;
+        DensityFunction inputDf = invokeDF(df, "input");
+        if (inputDf == null) return new OpaqueNode(df);
+        AstNode inputAst = walkOrOpaque(inputDf);
         AstNode constNode = new ConstantNode(invokeDouble(df, "argument"));
         return switch (invokeObject(df, "type").toString()) {
             case "MUL" -> new BinaryOpNode(BinaryOp.MUL, inputAst, constNode);
@@ -140,10 +147,13 @@ public final class VanillaTreeWalker {
     }
 
     private static AstNode walkShiftedNoise(DensityFunction df) {
-        AstNode sx = walk(invokeDF(df, "shiftX"));
-        AstNode sy = walk(invokeDF(df, "shiftY"));
-        AstNode sz = walk(invokeDF(df, "shiftZ"));
-        if (sx == null || sy == null || sz == null) return null;
+        DensityFunction sxDf = invokeDF(df, "shiftX");
+        DensityFunction syDf = invokeDF(df, "shiftY");
+        DensityFunction szDf = invokeDF(df, "shiftZ");
+        if (sxDf == null || syDf == null || szDf == null) return new OpaqueNode(df);
+        AstNode sx = walkOrOpaque(sxDf);
+        AstNode sy = walkOrOpaque(syDf);
+        AstNode sz = walkOrOpaque(szDf);
         Object noiseHolder = invokeObject(df, "noise");
         Object noise = invokeObject(noiseHolder, "noise");
         return new ShiftedNoiseNode(sx, sy, sz,
@@ -157,10 +167,13 @@ public final class VanillaTreeWalker {
     }
 
     private static AstNode walkRangeChoice(DensityFunction df) {
-        AstNode inputAst = walk(invokeDF(df, "input"));
-        AstNode inRange = walk(invokeDF(df, "whenInRange"));
-        AstNode outRange = walk(invokeDF(df, "whenOutOfRange"));
-        if (inputAst == null || inRange == null || outRange == null) return null;
+        DensityFunction inputDf = invokeDF(df, "input");
+        DensityFunction inRangeDf = invokeDF(df, "whenInRange");
+        DensityFunction outRangeDf = invokeDF(df, "whenOutOfRange");
+        if (inputDf == null || inRangeDf == null || outRangeDf == null) return new OpaqueNode(df);
+        AstNode inputAst = walkOrOpaque(inputDf);
+        AstNode inRange = walkOrOpaque(inRangeDf);
+        AstNode outRange = walkOrOpaque(outRangeDf);
         return new RangeChoiceNode(inputAst, invokeDouble(df, "minInclusive"),
             invokeDouble(df, "maxExclusive"), inRange, outRange);
     }
@@ -173,8 +186,27 @@ public final class VanillaTreeWalker {
     // === Reflection utilities ===
 
     private static DensityFunction invokeDF(DensityFunction df, String name) {
-        try { return (DensityFunction) getMethod(df.getClass(), name).invoke(df); }
-        catch (Exception e) { return null; }
+        try {
+            Object result = getMethod(df.getClass(), name).invoke(df);
+            // Unwrap Holder<DensityFunction> if present (MC 1.21.1 uses Holders in some trees)
+            if (result instanceof Holder<?> holder) {
+                Object value = holder.value();
+                if (value instanceof DensityFunction dfn) return dfn;
+                return null;
+            }
+            if (result instanceof DensityFunction dfn) return dfn;
+            return null;
+        } catch (Exception e) { return null; }
+    }
+
+    /**
+     * Walks a child DF, returning OpaqueNode if walk returns null.
+     * Prevents null propagation from collapsing the entire tree.
+     */
+    private static AstNode walkOrOpaque(DensityFunction df) {
+        if (df == null) return null;
+        AstNode node = walk(df);
+        return node != null ? node : new OpaqueNode(df);
     }
 
     private static Object invokeObject(Object obj, String name) {
