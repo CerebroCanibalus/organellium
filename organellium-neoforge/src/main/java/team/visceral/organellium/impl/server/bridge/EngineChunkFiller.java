@@ -45,7 +45,26 @@ public final class EngineChunkFiller {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("EngineChunkFiller");
 
+    /** Timing accumulators (reset every N fills, logged by the mixin). */
+    static long totalRouterNs, totalAquiferInitNs, totalLoopNs,
+                totalDensityNs, totalAquiferNs, totalFills;
+    private static final int TIMING_LOG_INTERVAL = 200;
+
     private EngineChunkFiller() {
+    }
+
+    /** Called by the mixin every TIMING_LOG_INTERVAL fills to dump accumulated timing. */
+    public static void logTimingAndReset() {
+        if (totalFills == 0) return;
+        double router = totalRouterNs / 1e6 / totalFills;
+        double aquiferInit = totalAquiferInitNs / 1e6 / totalFills;
+        double loop = totalLoopNs / 1e6 / totalFills;
+        double density = totalDensityNs / 1e6 / totalFills;
+        double aquifer = totalAquiferNs / 1e6 / totalFills;
+        LOGGER.info(String.format("[EngineFill] %d fills | avg per chunk: router=%.1fms aquiferInit=%.1fms loop=%.1fms (density=%.1fms aquifer=%.1fms other=%.1fms) adapterComputes=%d",
+            totalFills, router, aquiferInit, loop, density, aquifer, loop - density - aquifer, MinecraftDensityFunctionAdapter.computeCount / Math.max(totalFills, 1)));
+        totalRouterNs = totalAquiferInitNs = totalLoopNs = totalDensityNs = totalAquiferNs = totalFills = 0;
+        MinecraftDensityFunctionAdapter.computeCount = 0;
     }
 
     /**
@@ -60,6 +79,8 @@ public final class EngineChunkFiller {
     public static ChunkAccess fill(ChunkAccess chunk, RandomState randomState,
                                    NoiseGeneratorSettings settings,
                                    PositionalRandomFactory aquiferRandom) {
+        long t0 = System.nanoTime();
+
         NoiseSettings engineSettings = NoiseSettings.create(
             settings.noiseSettings().minY(), settings.noiseSettings().height(), 1, 2);
         ChunkPos chunkPos = chunk.getPos();
@@ -67,6 +88,9 @@ public final class EngineChunkFiller {
         int minBlockZ = chunkPos.getMinBlockZ();
 
         NoiseRouter engineRouter = EngineRouterAdapter.fromVanilla(randomState.router());
+
+        long t1 = System.nanoTime();
+
         FluidPicker enginePicker = FluidPicker.vanilla(settings.seaLevel(),
             FluidKindMapper.fromBlockState(settings.defaultFluid()));
         PositionalRandomFactory engineRandom = aquiferRandom;
@@ -75,17 +99,10 @@ public final class EngineChunkFiller {
             engineSettings, minBlockX, minBlockZ,
             DensityFunctions.BeardifierMarker.INSTANCE);
 
-        // The engine chunk needs the router's initial density before wrapping
-        // (preliminarySurfaceLevel / some caches call it).
         engineChunk.setInitialDensityNoJaggedness(engineRouter.initialDensityWithoutJaggedness());
 
-        // Wrap the router's density functions with the chunk's interpolators
-        // (MC: noiserouter.mapAll(this::wrap)) — the engine marker system
-        // produces the NoiseInterpolator/caches per function.
         NoiseRouter wrappedRouter = engineRouter.mapAll(engineChunk::wrap);
 
-        // The density fed to the aquifer: cacheAllInCell(add(finalDensity, beardifier))
-        // wrapped by the chunk (MC: getInterpolatedState's blockStateRule).
         DensityFunction density = engineChunk.wrap(DensityFunctions.cacheAllInCell(
             DensityFunctions.add(wrappedRouter.finalDensity(),
                 DensityFunctions.BeardifierMarker.INSTANCE)));
@@ -93,6 +110,8 @@ public final class EngineChunkFiller {
         Aquifer engineAquifer = Aquifer.create(
             engineChunk, minBlockX, minBlockZ, wrappedRouter, engineRandom,
             engineSettings.minY(), engineSettings.height(), enginePicker);
+
+        long t2 = System.nanoTime();
 
         Heightmap oceanFloor = chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.OCEAN_FLOOR_WG);
         Heightmap worldSurface = chunk.getOrCreateHeightmapUnprimed(Heightmap.Types.WORLD_SURFACE_WG);
@@ -106,6 +125,9 @@ public final class EngineChunkFiller {
         BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
 
         engineChunk.initializeForFirstCellX();
+
+        long loopStart = System.nanoTime();
+        long densityNs = 0, aquiferNs = 0;
 
         for (int cellX = 0; cellX < cellCountXZ; cellX++) {
             engineChunk.advanceCellX(cellX);
@@ -142,8 +164,13 @@ public final class EngineChunkFiller {
                                 engineChunk.updateForZ(blockZ, deltaZ);
 
                                 // getInterpolatedState(): the chunk IS the context.
+                                long da = System.nanoTime();
                                 double densityValue = density.compute(engineChunk);
+                                long db = System.nanoTime();
                                 FluidKind kind = engineAquifer.computeSubstance(engineChunk, densityValue);
+                                long dc = System.nanoTime();
+                                densityNs += (db - da);
+                                aquiferNs += (dc - db);
                                 BlockState state = FluidKindMapper.toBlockState(kind);
                                 if (state == null) {
                                     state = settings.defaultBlock();
@@ -168,6 +195,16 @@ public final class EngineChunkFiller {
         }
 
         engineChunk.stopInterpolation();
+
+        long t3 = System.nanoTime();
+        // Accumulate timing for the mixin log (every TIMING_LOG_INTERVAL fills).
+        totalRouterNs += (t1 - t0);
+        totalAquiferInitNs += (t2 - t1);
+        totalLoopNs += (t3 - loopStart);
+        totalDensityNs += densityNs;
+        totalAquiferNs += aquiferNs;
+        totalFills++;
+
         return chunk;
     }
 }

@@ -91,6 +91,18 @@ neoForge {
             // configuration cache cuando la propiedad cambia entre invocaciones.
             systemProperty("organellium.benchmark", providers.systemProperty("organellium.benchmark").getOrElse(""))
             systemProperty("organellium.benchmark.seed", providers.systemProperty("organellium.benchmark.seed").getOrElse("1024"))
+            // F8.3b: activación del autopilot vía request file (-Dorganellium.benchmark.file=true,
+            // benchmark.bat la pasa). Sin esta línea el -D quedaba en el daemon de Gradle y
+            // el Boolean.getBoolean() del BenchmarkAutoPilot era siempre false -> el cliente
+            // se quedaba en el menú (bug encontrado en la validación 2026-08-14).
+            systemProperty("organellium.benchmark.file", providers.systemProperty("organellium.benchmark.file").getOrElse("false"))
+            // F8.3b: desvío del doFill al engine (-Dorganellium.engine.fill=true, OPT-IN).
+            // Sin esta línea el flag no llegaba al JVM del juego -> el fill nunca se activaba.
+            systemProperty("organellium.engine.fill", providers.systemProperty("organellium.engine.fill").getOrElse("false"))
+            systemProperty("organellium.engine.parallel", providers.systemProperty("organellium.engine.parallel").getOrElse("false"))
+            systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))
+            systemProperty("organellium.engine.force", providers.systemProperty("organellium.engine.force").getOrElse("false"))
+            systemProperty("organellium.engine.parity.dimensions", providers.systemProperty("organellium.engine.parity.dimensions").getOrElse(""))
         }
         create("gameTestClient") {
             type = "client"

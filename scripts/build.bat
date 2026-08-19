@@ -60,7 +60,7 @@ echo.
 :: Si el build supera el timeout, se fuerza la terminacion del proceso.
 set "GRADLE_ARGS=build %*"
 
-powershell -ExecutionPolicy Bypass -NoProfile -Command "try { $timeout = %BUILD_TIMEOUT_MS%; $psi = New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName = 'cmd'; $psi.Arguments = '/c gradlew %GRADLE_ARGS%'; $psi.WorkingDirectory = '%CD%'; $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $false; $psi.RedirectStandardError = $false; $proc = [System.Diagnostics.Process]::Start($psi); if (-not $proc.WaitForExit($timeout)) { Write-Host '[WARN] Build truncado por timeout de seguridad despues de %ORGANELLIUM_BUILD_TIMEOUT_MIN% min.' -ForegroundColor Yellow; $proc.Kill(); exit 124; } else { exit $proc.ExitCode; } } catch { Write-Host '[ERROR] ' $_ -ForegroundColor Red; exit 1 }"
+powershell -ExecutionPolicy Bypass -NoProfile -Command "try { $timeout = %BUILD_TIMEOUT_MS%; $psi = New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName = 'cmd'; $psi.Arguments = '/c gradlew %GRADLE_ARGS%'; $psi.WorkingDirectory = '%CD%'; $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $false; $psi.RedirectStandardError = $false; $proc = [System.Diagnostics.Process]::Start($psi); if (-not $proc.WaitForExit($timeout)) { Write-Host '[WARN] Build truncado por timeout de seguridad despues de %ORGANELLIUM_BUILD_TIMEOUT_MIN% min.' -ForegroundColor Yellow; taskkill /F /T /PID $proc.Id | Out-Null; exit 124; } else { exit $proc.ExitCode; } } catch { Write-Host '[ERROR] ' $_ -ForegroundColor Red; exit 1 }"
 
 set "EXIT_CODE=%ERRORLEVEL%"
 set "END_TIME=%time%"

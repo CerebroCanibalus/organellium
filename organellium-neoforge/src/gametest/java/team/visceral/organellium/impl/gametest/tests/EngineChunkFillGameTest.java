@@ -87,7 +87,11 @@ public class EngineChunkFillGameTest {
 
         // Engine side: the pure motor fill on a fresh twin chunk.
         ChunkAccess engineChunk = createProtoChunk(level, chunkPos);
+        long fillStart = System.nanoTime();
         EngineChunkFiller.fill(engineChunk, randomState, settings, engineAquiferRandom);
+        long fillEnd = System.nanoTime();
+        LOGGER.info("[EngineFill] single chunk fill took {}ms", (fillEnd - fillStart) / 1_000_000);
+        EngineChunkFiller.logTimingAndReset();
 
         // Compare every 4th block in every column (dense enough to catch
         // interpolation/aquifer divergence, cheap enough for a gametest).
@@ -123,7 +127,7 @@ public class EngineChunkFillGameTest {
         helper.succeed();
     }
 
-    private static NoiseBasedChunkGenerator resolveOverworldGenerator(ServerLevel level) {
+    static NoiseBasedChunkGenerator resolveOverworldGenerator(ServerLevel level) {
         ResourceKey<LevelStem> stemKey = ResourceKey.create(Registries.LEVEL_STEM,
             ResourceLocation.withDefaultNamespace("overworld"));
         Holder.Reference<LevelStem> stem = level.registryAccess()

@@ -7,6 +7,8 @@ import net.minecraft.world.level.levelgen.NoiseChunk;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.blending.Blender;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -35,6 +37,9 @@ import team.visceral.organellium.impl.server.bridge.NoiseChunkCapture;
 @Mixin(NoiseBasedChunkGenerator.class)
 public abstract class NoiseBasedChunkGeneratorMixin {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger("NoiseBasedChunkGeneratorMixin");
+    private static int fillCount;
+
     @Inject(method = "doFill",
             at = @At("HEAD"),
             cancellable = true)
@@ -60,6 +65,12 @@ public abstract class NoiseBasedChunkGeneratorMixin {
                     .fromHashOf("aquifer")
                     .forkPositional();
             EngineChunkFiller.fill(chunk, randomState, settings, aquiferRandom);
+            // Confirmación del desvío: log cada 200 fills (no spamear).
+            if ((++fillCount % 200) == 1) {
+                LOGGER.info("[EngineFill] doFill desviado al engine (chunk {}, fills totales {})",
+                    chunk.getPos(), fillCount);
+                EngineChunkFiller.logTimingAndReset();
+            }
             cir.setReturnValue(chunk);
         }
     }

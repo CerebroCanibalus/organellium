@@ -1,0 +1,166 @@
+package team.visceral.organellium.impl.bridge.dfc;
+
+import net.minecraft.world.level.levelgen.DensityFunction;
+import team.visceral.organellium.impl.bridge.dfc.VanillaDfAst.*;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Compiles a vanilla DF tree into a {@link CompiledDensityFunction}.
+ *
+ * <p>Flow:
+ * <pre>
+ *   vanilla DF root
+ *     -> VanillaTreeWalker -> AstNode tree
+ *     -> TreeHasher -> cache key (from raw AST)
+ *     -> check CompilationCache
+ *     -> if miss: AstOptimizer -> BytecodeGenerator -> CompiledDensityFunction
+ * </pre>
+ *
+ * <p>F8.4.1 DFC — Density Function Compiler (2026-08-18).</p>
+ */
+// [DELTA] — F8.4.1: compilador principal del DFC.
+public final class VanillaTreeCompiler {
+
+    private final CompilationCache cache;
+
+    public VanillaTreeCompiler() {
+        this.cache = new CompilationCache();
+    }
+
+    public CompiledDensityFunction compile(DensityFunction vanillaRoot) {
+        if (!DfcConfig.enabled) return null;
+
+        long totalStart = System.nanoTime();
+
+        // 1. Walk vanilla tree -> AST
+        long walkStart = System.nanoTime();
+        AstNode ast = VanillaTreeWalker.walk(vanillaRoot);
+        long walkTime = System.nanoTime() - walkStart;
+        if (ast == null) {
+            if (DfcConfig.logCompilation) {
+                System.out.println("[DFC] Walk returned null for: " + vanillaRoot.getClass().getSimpleName());
+            }
+            return null;
+        }
+
+        // 2. Check complexity bounds
+        int nodeCount = VanillaTreeWalker.countNodes(ast);
+        System.err.println("[DFC] compile: " + vanillaRoot.getClass().getSimpleName()
+            + " -> " + ast.getClass().getSimpleName() + " (" + nodeCount + " nodes)");
+        if (nodeCount < DfcConfig.MIN_NODES_TO_COMPILE) {
+            if (DfcConfig.logCompilation) {
+                System.out.println("[DFC] Tree too small (" + nodeCount + " nodes), skipping");
+            }
+            return null;
+        }
+        if (nodeCount > DfcConfig.MAX_NODES_TO_COMPILE) {
+            if (DfcConfig.logCompilation) {
+                System.out.println("[DFC] Tree too large (" + nodeCount + " nodes), skipping");
+            }
+            return null;
+        }
+
+        // 3. Hash raw AST -> cache key
+        long hash = TreeHasher.hash(ast);
+        CompiledDensityFunction cached = cache.get(hash);
+        if (cached != null) {
+            if (DfcConfig.logCompilation) {
+                System.out.println("[DFC] Cache hit hash=" + Long.toHexString(hash)
+                    + " (walk=" + (walkTime / 1000) + "us)");
+            }
+            return cached;
+        }
+
+        // 4. Optimize AST
+        long optStart = System.nanoTime();
+        AstNode optimized = AstOptimizer.optimize(ast);
+        long optTime = System.nanoTime() - optStart;
+
+        // 5. Collect all referenced objects (caches + noise holders) as fields
+        List<Object> referencedObjects = new ArrayList<>();
+        collectReferencedObjects(optimized, referencedObjects);
+        Object[] refObjects = referencedObjects.toArray();
+
+        if (DfcConfig.logCompilation) {
+            System.err.println("[DFC] Compiling " + nodeCount + " nodes, "
+                + refObjects.length + " refs, hash=" + Long.toHexString(hash));
+            if (DfcConfig.logAst) {
+                System.err.println("[DFC] AST: " + optimized);
+            }
+        }
+
+        // 6. Generate bytecode
+        long genStart = System.nanoTime();
+        String className = "CompiledDF_" + Long.toHexString(hash);
+        byte[] bytecode = BytecodeGenerator.generate(optimized, vanillaRoot, hash, refObjects, className);
+        long genTime = System.nanoTime() - genStart;
+        if (bytecode == null) {
+            if (DfcConfig.logCompilation) {
+                System.out.println("[DFC] Bytecode generation failed");
+            }
+            return null;
+        }
+
+        // 7. Load and instantiate
+        long loadStart = System.nanoTime();
+        Class<?> clazz = ClassLoaderHelper.defineClass(className, bytecode);
+        long loadTime = System.nanoTime() - loadStart;
+        if (clazz == null) {
+            if (DfcConfig.logCompilation) {
+                System.out.println("[DFC] Class loading failed for " + className
+                    + " (" + bytecode.length + " bytes)");
+            }
+            return null;
+        }
+
+        try {
+            CompiledDensityFunction compiled = (CompiledDensityFunction)
+                clazz.getConstructor(DensityFunction.class, long.class, Object[].class)
+                    .newInstance(vanillaRoot, hash, refObjects);
+
+            cache.put(hash, compiled);
+
+            long totalTime = System.nanoTime() - totalStart;
+            if (DfcConfig.logCompilation) {
+                System.out.println("[DFC] OK " + className
+                    + " (" + bytecode.length + "B)"
+                    + " walk=" + (walkTime / 1000) + "us"
+                    + " opt=" + (optTime / 1000) + "us"
+                    + " gen=" + (genTime / 1000) + "us"
+                    + " load=" + (loadTime / 1000) + "us"
+                    + " total=" + (totalTime / 1000) + "us");
+            }
+
+            return compiled;
+        } catch (Exception e) {
+            System.err.println("[DFC] Instantiation failed: " + e.getMessage());
+            e.printStackTrace();
+            return null;
+        }
+    }
+
+    /** Collect all referenced objects (caches + noise holders) from the AST. */
+    private static void collectReferencedObjects(AstNode node, List<Object> result) {
+        if (node == null) return;
+        if (node instanceof CacheMarkerNode cm) {
+            result.add(cm.vanillaCache());
+        } else if (node instanceof NoiseNode n) {
+            if (n.noise() != null && !result.contains(n.noise())) {
+                result.add(n.noise());
+            }
+        } else if (node instanceof ShiftedNoiseNode sn) {
+            if (sn.noise() != null && !result.contains(sn.noise())) {
+                result.add(sn.noise());
+            }
+        }
+        for (AstNode child : node.children()) {
+            collectReferencedObjects(child, result);
+        }
+    }
+
+    public CompilationCache cache() {
+        return cache;
+    }
+}
