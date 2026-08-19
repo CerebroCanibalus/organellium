@@ -46,6 +46,7 @@ public final class VanillaTreeWalker {
         if (className.startsWith(DF_PREFIX + "BlendDensity")) return walk(invokeDF(df, "input"));
         if (className.startsWith(DF_PREFIX + "BlendAlpha")) return new ConstantNode(1.0);
         if (className.startsWith(DF_PREFIX + "BlendOffset")) return new ConstantNode(0.0);
+        if (className.startsWith(DF_PREFIX + "Spline")) return walkSpline(df);
 
         // HolderHolder — wraps a Holder<DensityFunction>, unwrap it
         if (className.startsWith(DF_PREFIX + "HolderHolder")) {
@@ -181,6 +182,35 @@ public final class VanillaTreeWalker {
     private static AstNode walkYClampedGradient(DensityFunction df) {
         return new YClampedGradientNode(invokeInt(df, "fromY"), invokeInt(df, "toY"),
             invokeDouble(df, "fromValue"), invokeDouble(df, "toValue"));
+    }
+
+    private static AstNode walkSpline(DensityFunction df) {
+        // DensityFunctions$Spline has field: CubicSpline<Point, Coordinate> spline()
+        // CubicSpline.Multipoint has: Coordinate coordinate (wraps Holder<DensityFunction>)
+        // We walk the coordinate's inner DF as the child; the CubicSpline structure
+        // is inspected by the bytecode generator at codegen time.
+        Object splineObj = invokeObject(df, "spline");
+        if (splineObj == null) return new OpaqueNode(df);
+
+        String splineClassName = splineObj.getClass().getName();
+        AstNode coordinateAst = null;
+
+        if (splineClassName.contains("Multipoint")) {
+            // CubicSpline.Multipoint -> get coordinate -> get function -> unwrap Holder -> walk DF
+            Object coordinate = invokeObject(splineObj, "coordinate");
+            if (coordinate != null) {
+                Object holder = invokeObject(coordinate, "function");
+                if (holder != null) {
+                    Object innerDf = invokeObject(holder, "value");
+                    if (innerDf instanceof DensityFunction inner) {
+                        coordinateAst = walkOrOpaque(inner);
+                    }
+                }
+            }
+        }
+        // Constant spline: coordinateAst stays null → bytecode inlines the constant value
+
+        return new SplineNode(coordinateAst, df);
     }
 
     // === Reflection utilities ===

@@ -22,7 +22,7 @@ public final class VanillaDfAst {
     public sealed interface AstNode permits
         ConstantNode, YClampedGradientNode, NoiseNode, ShiftedNoiseNode,
         UnaryOpNode, ClampNode, BinaryOpNode,
-        RangeChoiceNode, EndIslandNode,
+        RangeChoiceNode, EndIslandNode, SplineNode,
         CacheMarkerNode, OpaqueNode {
 
         default List<AstNode> children() { return List.of(); }
@@ -160,6 +160,20 @@ public final class VanillaDfAst {
         @Override public double minValue() { return -Double.MAX_VALUE; }
         @Override public double maxValue() { return Double.MAX_VALUE; }
         @Override public String toString() { return "EndIsland(" + seed + ")"; }
+    }
+
+    /**
+     * Spline node — wraps a CubicSpline with its walked coordinate sub-DF.
+     * The bytecode generator inspects the CubicSpline structure at generation time
+     * to inline binary search + Hermite interpolation.
+     */
+    public record SplineNode(AstNode coordinateAst, Object splineDf) implements AstNode {
+        @Override public List<AstNode> children() {
+            return coordinateAst != null ? List.of(coordinateAst) : List.of();
+        }
+        @Override public double minValue() { return -Double.MAX_VALUE; }
+        @Override public double maxValue() { return Double.MAX_VALUE; }
+        @Override public String toString() { return "Spline(coordinate=" + coordinateAst + ")"; }
     }
 
     // === Cache marker nodes (CRITICAL — preserve vanilla caches) ===

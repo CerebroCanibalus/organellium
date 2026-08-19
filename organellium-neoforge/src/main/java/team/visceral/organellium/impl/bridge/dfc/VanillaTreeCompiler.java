@@ -141,7 +141,7 @@ public final class VanillaTreeCompiler {
         }
     }
 
-    /** Collect all referenced objects (caches + noise holders) from the AST. */
+    /** Collect all referenced objects (caches + noise holders + spline DFs) from the AST. */
     private static void collectReferencedObjects(AstNode node, List<Object> result) {
         if (node == null) return;
         if (node instanceof CacheMarkerNode cm) {
@@ -153,6 +153,10 @@ public final class VanillaTreeCompiler {
         } else if (node instanceof ShiftedNoiseNode sn) {
             if (sn.noise() != null && !result.contains(sn.noise())) {
                 result.add(sn.noise());
+            }
+        } else if (node instanceof SplineNode s) {
+            if (s.splineDf() != null && !result.contains(s.splineDf())) {
+                result.add(s.splineDf());
             }
         }
         for (AstNode child : node.children()) {

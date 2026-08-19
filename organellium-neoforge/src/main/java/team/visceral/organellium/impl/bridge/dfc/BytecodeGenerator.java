@@ -347,6 +347,23 @@ public final class BytecodeGenerator {
                     "compute", "(L" + VANILLA_CTX + ";)D", true);
             }
 
+            case SplineNode s -> {
+                // Delegate to vanilla Spline.compute() — the CubicSpline is complex
+                // (recursive Multipoint with Hermite interpolation). For Phase A, we
+                // delegate to vanilla. Phase A optimization: inline binary search + Hermite.
+                Integer idx = refMap.get(s.splineDf());
+                if (idx != null) {
+                    mv.visitVarInsn(ALOAD, 0);
+                    mv.visitFieldInsn(GETFIELD, classInternal, "ref_" + idx, "Ljava/lang/Object;");
+                    mv.visitTypeInsn(CHECKCAST, VANILLA_DF);
+                    mv.visitVarInsn(ALOAD, 2);
+                    mv.visitMethodInsn(INVOKEINTERFACE, VANILLA_DF,
+                        "compute", "(L" + VANILLA_CTX + ";)D", true);
+                } else {
+                    mv.visitInsn(DCONST_0);
+                }
+            }
+
             default -> mv.visitInsn(DCONST_0);
         }
     }

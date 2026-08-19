@@ -58,6 +58,10 @@ public final class TreeHasher {
         } else if (node instanceof ShiftedNoiseNode sn) {
             h = mixDouble(h, sn.xzScale());
             h = mixDouble(h, sn.yScale());
+        } else if (node instanceof SplineNode s) {
+            if (s.splineDf() != null) {
+                h = mix(h, System.identityHashCode(s.splineDf()));
+            }
         }
 
         for (AstNode child : node.children()) {
