@@ -333,22 +333,13 @@ public final class BytecodeGenerator {
                 mv.visitLabel(end);
             }
 
-            // F8.4.D: All cache markers fall back to vanilla cache
-            // Cache markers are applied externally by the engine's NoiseChunk.wrapNew()
-            // The compiled bytecode evaluates the inner AST directly, but cache state
-            // is managed by the vanilla cache objects (Cache2D, CacheOnce, etc.)
+            // F8.4.D: BYPASS DIRECTO — emitir el inner AST directamente
+            // Los cache markers se aplican externamente por el engine, pero el bytecode
+            // compilado evalúa el inner AST sin llamar al cache/adapter.
+            // Esto elimina el overhead del adapter (95% del loop).
             case CacheMarkerNode cm -> {
-                Integer idx = refMap.get(cm.vanillaCache());
-                if (idx != null) {
-                    mv.visitVarInsn(ALOAD, 0);
-                    mv.visitFieldInsn(GETFIELD, classInternal, "ref_" + idx, "Ljava/lang/Object;");
-                    mv.visitTypeInsn(CHECKCAST, VANILLA_DF);
-                    mv.visitVarInsn(ALOAD, 2);
-                    mv.visitMethodInsn(INVOKEINTERFACE, VANILLA_DF,
-                        "compute", "(L" + VANILLA_CTX + ";)D", true);
-                } else {
-                    mv.visitInsn(DCONST_0);
-                }
+                // Emitir el inner AST directamente — bypass del cache/adapter
+                emitNode(mv, cm.inner(), classInternal, refMap);
             }
 
             case OpaqueNode o -> {

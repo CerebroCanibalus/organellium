@@ -293,6 +293,10 @@ public final class VanillaBaselineBenchmark {
         this.fpsSamples.clear();
         this.running = true;
 
+        // Enable server telemetry harness for TPS/MSPT/chunk metrics
+        VanillaServerHarness.getInstance().setEnabled(true);
+        VanillaServerHarness.getInstance().reset();
+
         // Parámetros del movimiento orgánico (2026-08-12): derivados de la seed del mundo
         // para que AMBOS lados del A/B generen la MISMA trayectoria.
         // DIMENSIONADO (fix 2): sway ±2-3 bloques y bob ±1-2 bloques con frecuencias MUY
