@@ -77,7 +77,21 @@ public final class BytecodeGenerator {
             generateConstructor(cw, classInternal, referencedObjects.length);
 
             // compute(ENGINE_CTX ctx) -> double
-            generateCompute(cw, classInternal, ast, refMap);
+            try {
+                generateCompute(cw, classInternal, ast, refMap);
+            } catch (Exception e) {
+                System.err.println("[DFC] generateCompute failed for " + className + ": " + e.getMessage());
+                System.err.println("[DFC] AST structure: " + ast.getClass().getSimpleName());
+                if (ast instanceof CacheMarkerNode cm) {
+                    System.err.println("[DFC] CacheMarkerNode inner: " + cm.inner().getClass().getSimpleName());
+                }
+                if (ast instanceof BinaryOpNode bin) {
+                    System.err.println("[DFC] BinaryOpNode left: " + bin.left().getClass().getSimpleName());
+                    System.err.println("[DFC] BinaryOpNode right: " + bin.right().getClass().getSimpleName());
+                    System.err.println("[DFC] BinaryOpNode op: " + bin.op());
+                }
+                throw e;
+            }
 
             // fillArray(double[], ContextProvider) -> void
             generateFillArray(cw, classInternal);
@@ -141,7 +155,10 @@ public final class BytecodeGenerator {
 
         emitNode(mv, ast, classInternal, refMap);
         mv.visitInsn(DRETURN);
-        mv.visitMaxs(0, 0);
+        // F8.4.D: Specify maxLocals explicitly to avoid ASM frame calculation issues.
+        // RangeChoiceNode uses DSTORE 3 (double occupies slots 3-4), so we need at least 5 locals.
+        // Using 10 to give ASM enough space for complex ASTs with nested temporaries.
+        mv.visitMaxs(0, 10);
         mv.visitEnd();
     }
 
@@ -252,8 +269,9 @@ public final class BytecodeGenerator {
             case UnaryOpNode u -> {
                 emitNode(mv, u.child(), classInternal, refMap);
                 switch (u.op()) {
-                    case SQUARE -> { mv.visitInsn(DUP); mv.visitInsn(DMUL); }
-                    case CUBE -> { mv.visitInsn(DUP); mv.visitInsn(DUP); mv.visitInsn(DMUL); mv.visitInsn(DMUL); }
+                    // F8.4.D: Use DUP2 for doubles (category2 types), not DUP (category1)
+                    case SQUARE -> { mv.visitInsn(DUP2); mv.visitInsn(DMUL); }
+                    case CUBE -> { mv.visitInsn(DUP2); mv.visitInsn(DUP2); mv.visitInsn(DMUL); mv.visitInsn(DMUL); }
                     case ABS -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", "abs", "(D)D", false);
                     case HALF_NEGATIVE -> {
                         Label skip = new Label();
@@ -314,32 +332,87 @@ public final class BytecodeGenerator {
             }
 
             case RangeChoiceNode r -> {
+                // F8.4.D: Use inline bytecode with jumps for lazy evaluation (matches vanilla behavior).
+                // IMPORTANT: Use DUP2 for doubles (category2), not DUP (category1).
                 Label outRange = new Label();
                 Label end = new Label();
+                
+                // Evaluate input and store in local variable 3 (double occupies slots 3-4)
                 emitNode(mv, r.input(), classInternal, refMap);
                 mv.visitVarInsn(DSTORE, 3);
+                
+                // Check if input < minInclusive
                 mv.visitVarInsn(DLOAD, 3);
                 mv.visitLdcInsn(r.minInclusive());
                 mv.visitInsn(DCMPG);
                 mv.visitJumpInsn(IFLT, outRange);
+                
+                // Check if input >= maxExclusive
                 mv.visitVarInsn(DLOAD, 3);
                 mv.visitLdcInsn(r.maxExclusive());
                 mv.visitInsn(DCMPG);
                 mv.visitJumpInsn(IFGE, outRange);
+                
+                // In range: emit whenInRange
                 emitNode(mv, r.whenInRange(), classInternal, refMap);
                 mv.visitJumpInsn(GOTO, end);
+                
+                // Out of range: emit whenOutOfRange
                 mv.visitLabel(outRange);
                 emitNode(mv, r.whenOutOfRange(), classInternal, refMap);
+                
                 mv.visitLabel(end);
+                // Stack has exactly one double value at this point
             }
 
-            // F8.4.D: BYPASS DIRECTO — emitir el inner AST directamente
-            // Los cache markers se aplican externamente por el engine, pero el bytecode
-            // compilado evalúa el inner AST sin llamar al cache/adapter.
-            // Esto elimina el overhead del adapter (95% del loop).
+            // F8.4.D: Implement cache logic directly in bytecode to avoid adapter overhead.
+            // Cache2D: HashMap<Long, Double> keyed by (x,z) packed into a long.
+            case Cache2DNode c2d -> {
+                // For now, fall back to calling vanilla cache to maintain parity.
+                // TODO: Implement inline Cache2D logic with HashMap field.
+                Integer idx = refMap.get(c2d.vanillaCache());
+                if (idx != null) {
+                    mv.visitVarInsn(ALOAD, 0);
+                    mv.visitFieldInsn(GETFIELD, classInternal, "ref_" + idx, "Ljava/lang/Object;");
+                    mv.visitTypeInsn(CHECKCAST, VANILLA_DF);
+                    mv.visitVarInsn(ALOAD, 2);
+                    mv.visitMethodInsn(INVOKEINTERFACE, VANILLA_DF,
+                        "compute", "(L" + VANILLA_CTX + ";)D", true);
+                } else {
+                    mv.visitInsn(DCONST_0);
+                }
+            }
+            
+            // CacheOnce: counter + cached value. Recompute only when counter changes.
+            case CacheOnceNode c1 -> {
+                // For now, fall back to calling vanilla cache to maintain parity.
+                // TODO: Implement inline CacheOnce logic with counter/value fields.
+                Integer idx = refMap.get(c1.vanillaCache());
+                if (idx != null) {
+                    mv.visitVarInsn(ALOAD, 0);
+                    mv.visitFieldInsn(GETFIELD, classInternal, "ref_" + idx, "Ljava/lang/Object;");
+                    mv.visitTypeInsn(CHECKCAST, VANILLA_DF);
+                    mv.visitVarInsn(ALOAD, 2);
+                    mv.visitMethodInsn(INVOKEINTERFACE, VANILLA_DF,
+                        "compute", "(L" + VANILLA_CTX + ";)D", true);
+                } else {
+                    mv.visitInsn(DCONST_0);
+                }
+            }
+            
+            // CacheAllInCell and Interpolated: complex interpolation logic, fall back to vanilla.
             case CacheMarkerNode cm -> {
-                // Emitir el inner AST directamente — bypass del cache/adapter
-                emitNode(mv, cm.inner(), classInternal, refMap);
+                Integer idx = refMap.get(cm.vanillaCache());
+                if (idx != null) {
+                    mv.visitVarInsn(ALOAD, 0);
+                    mv.visitFieldInsn(GETFIELD, classInternal, "ref_" + idx, "Ljava/lang/Object;");
+                    mv.visitTypeInsn(CHECKCAST, VANILLA_DF);
+                    mv.visitVarInsn(ALOAD, 2);
+                    mv.visitMethodInsn(INVOKEINTERFACE, VANILLA_DF,
+                        "compute", "(L" + VANILLA_CTX + ";)D", true);
+                } else {
+                    mv.visitInsn(DCONST_0);
+                }
             }
 
             case OpaqueNode o -> {

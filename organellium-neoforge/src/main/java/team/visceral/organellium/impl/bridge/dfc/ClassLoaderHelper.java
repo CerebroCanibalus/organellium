@@ -42,10 +42,12 @@ public final class ClassLoaderHelper {
                 return clazz;
             } catch (ClassNotFoundException ex) {
                 System.err.println("[DFC] Failed to define/load class " + name + ": " + e.getMessage());
+                e.printStackTrace();
                 return null;
             }
         } catch (Exception e) {
             System.err.println("[DFC] Failed to define class " + name + ": " + e.getMessage());
+            e.printStackTrace();
             return null;
         }
     }
