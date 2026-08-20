@@ -49,9 +49,6 @@ public class NoiseBasedAquifer implements Aquifer {
     /** F8.4.C: reusable barrier cache (was double[] allocated per computeSubstance call — 98K allocs/chunk). */
     private double barrierCacheValue;
     private boolean barrierCacheValid;
-    /** F8.4.C: reusable SinglePointContext for aquifer DF evaluations (avoids alloc per block). */
-    private final DensityFunction.MutableFunctionContext tempContext =
-        new DensityFunction.MutableFunctionContext(0, 0, 0);
     private final int minGridX;
     private final int minGridY;
     private final int minGridZ;
@@ -349,17 +346,16 @@ public class NoiseBasedAquifer implements Aquifer {
     }
 
     private int computeSurfaceLevel(int x, int y, int z, FluidStatus global, int minSurfaceLevel, boolean flag) {
-        // F8.4.C: reuse tempContext instead of allocating SinglePointContext per call
-        tempContext.setX(x); tempContext.setY(y); tempContext.setZ(z);
+        DensityFunction.SinglePointContext singlePoint = new DensityFunction.SinglePointContext(x, y, z);
         double d0;
         double d1;
-        if (Aquifer.isDeepDarkRegion(this.erosion, this.depth, tempContext)) {
+        if (Aquifer.isDeepDarkRegion(this.erosion, this.depth, singlePoint)) {
             d0 = -1.0;
             d1 = -1.0;
         } else {
             int i = minSurfaceLevel + 8 - y;
             double d2 = flag ? Mth.clampedMap(i, 0.0, 64.0, 1.0, 0.0) : 0.0;
-            double d3 = Mth.clamp(this.fluidLevelFloodednessNoise.compute(tempContext), -1.0, 1.0);
+            double d3 = Mth.clamp(this.fluidLevelFloodednessNoise.compute(singlePoint), -1.0, 1.0);
             double d4 = Mth.map(d2, 1.0, 0.0, -0.3, 0.8);
             double d5 = Mth.map(d2, 1.0, 0.0, -0.8, 0.4);
             d0 = d3 - d5;
@@ -383,8 +379,7 @@ public class NoiseBasedAquifer implements Aquifer {
         int l = Math.floorDiv(y, 40);
         int i1 = Math.floorDiv(z, 16);
         int j1 = l * 40 + 20;
-        tempContext.setXYZ(k, l, i1);
-        double d0 = this.fluidLevelSpreadNoise.compute(tempContext) * 10.0;
+        double d0 = this.fluidLevelSpreadNoise.compute(new DensityFunction.SinglePointContext(k, l, i1)) * 10.0;
         int l1 = Mth.quantize(d0, 3);
         int i2 = j1 + l1;
         return Math.min(minSurfaceLevel, i2);
@@ -398,8 +393,7 @@ public class NoiseBasedAquifer implements Aquifer {
             int k = Math.floorDiv(x, 64);
             int l = Math.floorDiv(y, 40);
             int i1 = Math.floorDiv(z, 64);
-            tempContext.setXYZ(k, l, i1);
-            double d0 = this.lavaNoise.compute(tempContext);
+            double d0 = this.lavaNoise.compute(new DensityFunction.SinglePointContext(k, l, i1));
             if (Math.abs(d0) > 0.3) {
                 fluidType = FluidKind.LAVA;
             }

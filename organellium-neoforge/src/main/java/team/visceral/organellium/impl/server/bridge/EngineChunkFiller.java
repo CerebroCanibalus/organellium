@@ -48,6 +48,8 @@ public final class EngineChunkFiller {
     /** Timing accumulators (reset every N fills, logged by the mixin). */
     static long totalRouterNs, totalAquiferInitNs, totalLoopNs,
                 totalDensityNs, totalAquiferNs, totalFills;
+    /** F8.4 DEBUG: granular inner-loop timing breakdown. */
+    static long totalInterpNs, totalHeightmapNs, totalBlockSetNs, totalSectionNs;
     private static final int TIMING_LOG_INTERVAL = 200;
 
     private EngineChunkFiller() {
@@ -61,9 +63,21 @@ public final class EngineChunkFiller {
         double loop = totalLoopNs / 1e6 / totalFills;
         double density = totalDensityNs / 1e6 / totalFills;
         double aquifer = totalAquiferNs / 1e6 / totalFills;
-        LOGGER.info(String.format("[EngineFill] %d fills | avg per chunk: router=%.1fms aquiferInit=%.1fms loop=%.1fms (density=%.1fms aquifer=%.1fms other=%.1fms) adapterComputes=%d",
-            totalFills, router, aquiferInit, loop, density, aquifer, loop - density - aquifer, MinecraftDensityFunctionAdapter.computeCount / Math.max(totalFills, 1)));
-        totalRouterNs = totalAquiferInitNs = totalLoopNs = totalDensityNs = totalAquiferNs = totalFills = 0;
+        double interp = totalInterpNs / 1e6 / totalFills;
+        double heightmap = totalHeightmapNs / 1e6 / totalFills;
+        double blockSet = totalBlockSetNs / 1e6 / totalFills;
+        double sectionLookup = totalSectionNs / 1e6 / totalFills;
+        double other = loop - density - aquifer - interp - heightmap - blockSet - sectionLookup;
+        LOGGER.info(String.format(
+            "[EngineFill] %d fills | router=%.1fms aquiferInit=%.1fms loop=%.1fms | " +
+            "density=%.1fms aquifer=%.1fms interp=%.1fms heightmap=%.1fms blockSet=%.1fms section=%.1fms other=%.1fms | " +
+            "adapterComputes=%d",
+            totalFills, router, aquiferInit, loop,
+            density, aquifer, interp, heightmap, blockSet, sectionLookup, other,
+            MinecraftDensityFunctionAdapter.computeCount / Math.max(totalFills, 1)));
+        totalRouterNs = totalAquiferInitNs = totalLoopNs = totalDensityNs = totalAquiferNs = 0;
+        totalInterpNs = totalHeightmapNs = totalBlockSetNs = totalSectionNs = 0;
+        totalFills = 0;
         MinecraftDensityFunctionAdapter.computeCount = 0;
     }
 
@@ -124,10 +138,15 @@ public final class EngineChunkFiller {
 
         BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
 
+        // F8.4.X: FastBlockSetter — bypass setBlockState with direct palette writes
+        FastBlockSetter fastSetter = new FastBlockSetter();
+        int lastFastSectionIndex = -1;
+        boolean[] modifiedSections = new boolean[chunk.getSectionsCount()];
+
         engineChunk.initializeForFirstCellX();
 
         long loopStart = System.nanoTime();
-        long densityNs = 0, aquiferNs = 0;
+        long densityNs = 0, aquiferNs = 0, interpNs = 0, heightmapNs = 0, blockSetNs = 0, sectionNs = 0;
 
         for (int cellX = 0; cellX < cellCountXZ; cellX++) {
             engineChunk.advanceCellX(cellX);
@@ -142,14 +161,24 @@ public final class EngineChunkFiller {
                     for (int inCellY = cellHeight - 1; inCellY >= 0; inCellY--) {
                         int blockY = (cellNoiseMinY + cellY) * cellHeight + inCellY;
                         int sectionY = blockY & 15;
+
+                        long tSec0 = System.nanoTime();
                         int newSectionIndex = chunk.getSectionIndex(blockY);
                         if (sectionIndex != newSectionIndex) {
                             sectionIndex = newSectionIndex;
                             section = chunk.getSection(newSectionIndex);
+                            // F8.4.X: reinitialize fast setter for new section
+                            if (lastFastSectionIndex != sectionIndex) {
+                                fastSetter.init(section, settings.defaultBlock());
+                                lastFastSectionIndex = sectionIndex;
+                            }
                         }
+                        sectionNs += System.nanoTime() - tSec0;
 
                         double deltaY = (double) inCellY / cellHeight;
+                        long tInterp0 = System.nanoTime();
                         engineChunk.updateForY(blockY, deltaY);
+                        interpNs += System.nanoTime() - tInterp0;
 
                         for (int inCellX = 0; inCellX < cellWidth; inCellX++) {
                             int blockX = minBlockX + cellX * cellWidth + inCellX;
@@ -163,7 +192,6 @@ public final class EngineChunkFiller {
                                 double deltaZ = (double) inCellZ / cellWidth;
                                 engineChunk.updateForZ(blockZ, deltaZ);
 
-                                // getInterpolatedState(): the chunk IS the context.
                                 long da = System.nanoTime();
                                 double densityValue = density.compute(engineChunk);
                                 long db = System.nanoTime();
@@ -177,9 +205,25 @@ public final class EngineChunkFiller {
                                 }
 
                                 if (state != net.minecraft.world.level.block.Blocks.AIR.defaultBlockState()) {
-                                    section.setBlockState(sectionX, sectionY, sectionZ, state, false);
+                                    // F8.4.X: fast path — write palette ID directly to storage
+                                    long tBs0 = System.nanoTime();
+                                    if (fastSetter.isReady()) {
+                                        if (kind != null) {
+                                            fastSetter.setByFluidKind(sectionX, sectionY, sectionZ, kind);
+                                        } else {
+                                            fastSetter.setSolid(sectionX, sectionY, sectionZ);
+                                        }
+                                        modifiedSections[sectionIndex] = true;
+                                    } else {
+                                        section.setBlockState(sectionX, sectionY, sectionZ, state, false);
+                                    }
+                                    blockSetNs += System.nanoTime() - tBs0;
+
+                                    long tHm0 = System.nanoTime();
                                     oceanFloor.update(sectionX, blockY, sectionZ, state);
                                     worldSurface.update(sectionX, blockY, sectionZ, state);
+                                    heightmapNs += System.nanoTime() - tHm0;
+
                                     if (engineAquifer.shouldScheduleFluidUpdate() && !state.getFluidState().isEmpty()) {
                                         mutable.set(blockX, blockY, blockZ);
                                         chunk.markPosForPostprocessing(mutable);
@@ -196,6 +240,15 @@ public final class EngineChunkFiller {
 
         engineChunk.stopInterpolation();
 
+        // F8.4.X: recalculate block counts for sections modified via fast path
+        if (fastSetter.isReady()) {
+            for (int i = 0; i < modifiedSections.length; i++) {
+                if (modifiedSections[i]) {
+                    chunk.getSection(i).recalcBlockCounts();
+                }
+            }
+        }
+
         long t3 = System.nanoTime();
         // Accumulate timing for the mixin log (every TIMING_LOG_INTERVAL fills).
         totalRouterNs += (t1 - t0);
@@ -203,6 +256,10 @@ public final class EngineChunkFiller {
         totalLoopNs += (t3 - loopStart);
         totalDensityNs += densityNs;
         totalAquiferNs += aquiferNs;
+        totalInterpNs += interpNs;
+        totalHeightmapNs += heightmapNs;
+        totalBlockSetNs += blockSetNs;
+        totalSectionNs += sectionNs;
         totalFills++;
 
         return chunk;
