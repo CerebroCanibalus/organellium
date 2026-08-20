@@ -70,6 +70,11 @@ if /i "%~1"=="--profile" (
     shift
     goto :parse
 )
+if /i "%~1"=="--parallel" (
+    set "ORG_ARGS=!ORG_ARGS! -Dorganellium.engine.fill=true -Dorganellium.engine.noiseParallel=true"
+    shift
+    goto :parse
+)
 if /i "%~1"=="--help" (
     echo Uso: benchmark.bat [--dur 30] [--dir +X] [--seed 1024] [--profile]
     exit /b 0

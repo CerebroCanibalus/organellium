@@ -75,7 +75,7 @@ public final class VanillaTreeWalker {
     private static AstNode walkMarker(DensityFunction df) {
         Object type = invokeObject(df, "type");
         DensityFunction wrapped = invokeDF(df, "wrapped");
-        if (wrapped == null) return new OpaqueNode(df);
+        if (wrapped == null || type == null) return new OpaqueNode(df);
         AstNode inner = walkOrOpaque(wrapped);
         return switch (type.toString()) {
             case "Interpolated" -> new InterpolatedNode(df, inner);
@@ -90,7 +90,9 @@ public final class VanillaTreeWalker {
     private static AstNode walkMapped(DensityFunction df) {
         DensityFunction childDf = invokeDF(df, "input");
         if (childDf == null) return new OpaqueNode(df);
-        UnaryOp op = switch (invokeObject(df, "type").toString()) {
+        Object typeObj = invokeObject(df, "type");
+        if (typeObj == null) return new OpaqueNode(df);
+        UnaryOp op = switch (typeObj.toString()) {
             case "ABS" -> UnaryOp.ABS;
             case "SQUARE" -> UnaryOp.SQUARE;
             case "CUBE" -> UnaryOp.CUBE;
@@ -114,7 +116,9 @@ public final class VanillaTreeWalker {
     private static AstNode walkAp2(DensityFunction df) {
         DensityFunction leftDf = invokeDF(df, "argument1");
         DensityFunction rightDf = invokeDF(df, "argument2");
-        BinaryOp op = switch (invokeObject(df, "type").toString()) {
+        Object typeObj = invokeObject(df, "type");
+        if (typeObj == null) return new OpaqueNode(df);
+        BinaryOp op = switch (typeObj.toString()) {
             case "ADD" -> BinaryOp.ADD;
             case "MUL" -> BinaryOp.MUL;
             case "MIN" -> BinaryOp.MIN;
@@ -132,7 +136,9 @@ public final class VanillaTreeWalker {
         if (inputDf == null) return new OpaqueNode(df);
         AstNode inputAst = walkOrOpaque(inputDf);
         AstNode constNode = new ConstantNode(invokeDouble(df, "argument"));
-        return switch (invokeObject(df, "type").toString()) {
+        Object typeObj = invokeObject(df, "type");
+        if (typeObj == null) return new OpaqueNode(df);
+        return switch (typeObj.toString()) {
             case "MUL" -> new BinaryOpNode(BinaryOp.MUL, inputAst, constNode);
             case "ADD" -> new BinaryOpNode(BinaryOp.ADD, inputAst, constNode);
             default -> new OpaqueNode(df);
