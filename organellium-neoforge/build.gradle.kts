@@ -102,6 +102,8 @@ neoForge {
             systemProperty("organellium.engine.parallel", providers.systemProperty("organellium.engine.parallel").getOrElse("false"))
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))
             systemProperty("organellium.engine.force", providers.systemProperty("organellium.engine.force").getOrElse("false"))
+            // F8.4.C: parallel NOISE phase — submit EngineChunkFiller.fill() to worker pool.
+            systemProperty("organellium.engine.noiseParallel", providers.systemProperty("organellium.engine.noiseParallel").getOrElse("false"))
             systemProperty("organellium.engine.parity.dimensions", providers.systemProperty("organellium.engine.parity.dimensions").getOrElse(""))
         }
         create("gameTestClient") {

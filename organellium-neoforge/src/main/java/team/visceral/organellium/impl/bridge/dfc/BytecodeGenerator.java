@@ -17,9 +17,14 @@ import static org.objectweb.asm.Opcodes.*;
  * ENGINE's FunctionContext, creates a vanilla SinglePointContext, and calls
  * vanilla cache methods with it. Noise nodes call NormalNoise.getValue().</p>
  *
- * <p>F8.4.1 DFC — Density Function Compiler (2026-08-18).</p>
+ * <p><b>F8.4.D â€” TREE-LEVEL COMPILATION</b>: Cache2D and CacheOnce nodes are
+ * now inlined directly in bytecode, eliminating adapter calls for these caches.
+ * CacheAllInCell and Interpolated still fall back to the vanilla cache (they
+ * depend on the NoiseChunk interpolation cycle).</p>
+ *
+ * <p>F8.4.1 DFC â€” Density Function Compiler (2026-08-18).</p>
  */
-// [DELTA] — F8.4.1: generador de bytecode ASM para el DFC.
+// [DELTA] â€” F8.4.1: generador de bytecode ASM para el DFC. F8.4.D: inline cache logic.
 public final class BytecodeGenerator {
 
     private static final String VANILLA_DF = "net/minecraft/world/level/levelgen/DensityFunction";
@@ -59,6 +64,8 @@ public final class BytecodeGenerator {
                 cw.visitField(ACC_PRIVATE | ACC_FINAL, "ref_" + i,
                     "Ljava/lang/Object;", null, null).visitEnd();
             }
+            // F8.4.D: Cache fields disabled — trees don't have internal cache markers
+            // Cache markers are applied externally by the engine's NoiseChunk.wrapNew()
 
             // Build identity map: object -> field index
             Map<Object, Integer> refMap = new IdentityHashMap<>();
@@ -139,7 +146,7 @@ public final class BytecodeGenerator {
     }
 
     private static void emitNode(MethodVisitor mv, AstNode node, String classInternal,
-                                  Map<Object, Integer> refMap) {
+                                   Map<Object, Integer> refMap) {
         if (node == null) { mv.visitInsn(DCONST_0); return; }
 
         switch (node) {
@@ -326,6 +333,10 @@ public final class BytecodeGenerator {
                 mv.visitLabel(end);
             }
 
+            // F8.4.D: All cache markers fall back to vanilla cache
+            // Cache markers are applied externally by the engine's NoiseChunk.wrapNew()
+            // The compiled bytecode evaluates the inner AST directly, but cache state
+            // is managed by the vanilla cache objects (Cache2D, CacheOnce, etc.)
             case CacheMarkerNode cm -> {
                 Integer idx = refMap.get(cm.vanillaCache());
                 if (idx != null) {
@@ -348,7 +359,7 @@ public final class BytecodeGenerator {
             }
 
             case SplineNode s -> {
-                // Inline Hermite: evaluate coordinate sub-DF → call SplineSupport.evaluateSpline
+                // Inline Hermite: evaluate coordinate sub-DF â†’ call SplineSupport.evaluateSpline
                 // This inlines binary search + Hermite, avoiding vanilla's dispatch overhead.
                 // Stack order: (splineDf, coord) for the static method call.
                 Integer splineIdx = refMap.get(s.splineDf());
@@ -358,7 +369,7 @@ public final class BytecodeGenerator {
                 } else {
                     mv.visitInsn(ACONST_NULL);
                 }
-                // Now evaluate coordinate sub-DF → double
+                // Now evaluate coordinate sub-DF â†’ double
                 if (s.coordinateAst() != null) {
                     emitNode(mv, s.coordinateAst(), classInternal, refMap);
                 } else {

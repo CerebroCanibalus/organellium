@@ -58,6 +58,7 @@ neoForge {
             // configuration cache cuando la propiedad cambia entre invocaciones.
             systemProperty("vanillabaseline.benchmark", providers.systemProperty("vanillabaseline.benchmark").getOrElse(""))
             systemProperty("vanillabaseline.benchmark.seed", providers.systemProperty("vanillabaseline.benchmark.seed").getOrElse("1024"))
+            systemProperty("vanillabaseline.benchmark.file", providers.systemProperty("vanillabaseline.benchmark.file").getOrElse("false"))
         }
     }
 }
