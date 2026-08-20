@@ -571,20 +571,10 @@ public final class BytecodeGenerator {
                 // Stack has exactly one double value at this point
             }
 
-            // F8.4.D.1: Cache2D inline — infrastructure ready, using vanilla fallback for parity.
-            // TODO F8.4.D.1-final: Replace with primitive double[][] array cache (C2ME-style).
+            // F8.4.D.1: Cache2D — NOT present in AST (caches applied externally by NoiseChunk).
+            // If encountered, compute inner directly (should never happen in practice).
             case Cache2DNode c2d -> {
-                Integer vanillaIdx = refMap.get(c2d.vanillaCache());
-                if (vanillaIdx != null) {
-                    mv.visitVarInsn(ALOAD, 0);
-                    mv.visitFieldInsn(GETFIELD, classInternal, "ref_" + vanillaIdx, "Ljava/lang/Object;");
-                    mv.visitTypeInsn(CHECKCAST, VANILLA_DF);
-                    mv.visitVarInsn(ALOAD, 5);
-                    mv.visitMethodInsn(INVOKEINTERFACE, VANILLA_DF,
-                        "compute", "(L" + VANILLA_CTX + ";)D", true);
-                } else {
-                    mv.visitInsn(DCONST_0);
-                }
+                emitNode(mv, c2d.inner(), classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
             }
             
             case CacheOnceNode c1 -> {
