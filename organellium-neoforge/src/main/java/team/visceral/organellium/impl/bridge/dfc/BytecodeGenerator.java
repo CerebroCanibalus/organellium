@@ -343,7 +343,18 @@ public final class BytecodeGenerator {
             }
 
             case OpaqueNode o -> {
-                mv.visitFieldInsn(GETFIELD, classInternal, "vanillaRoot", "L" + VANILLA_DF + ";");
+                // F8.4.D: Use the OpaqueNode's own vanilla DF reference, not vanillaRoot.
+                // This is critical for bypass: when an OpaqueNode is inside a CacheMarkerNode's
+                // inner AST, it must call its own DF, not the tree root.
+                Integer opaqueIdx = refMap.get(o.vanillaDf());
+                if (opaqueIdx != null) {
+                    mv.visitVarInsn(ALOAD, 0);
+                    mv.visitFieldInsn(GETFIELD, classInternal, "ref_" + opaqueIdx, "Ljava/lang/Object;");
+                    mv.visitTypeInsn(CHECKCAST, VANILLA_DF);
+                } else {
+                    // Fallback to vanillaRoot if not in refMap (shouldn't happen after collectReferencedObjects fix)
+                    mv.visitFieldInsn(GETFIELD, classInternal, "vanillaRoot", "L" + VANILLA_DF + ";");
+                }
                 mv.visitVarInsn(ALOAD, 2);
                 mv.visitMethodInsn(INVOKEINTERFACE, VANILLA_DF,
                     "compute", "(L" + VANILLA_CTX + ";)D", true);

@@ -141,7 +141,7 @@ public final class VanillaTreeCompiler {
         }
     }
 
-    /** Collect all referenced objects (caches + noise holders + spline DFs) from the AST. */
+    /** Collect all referenced objects (caches + noise holders + spline DFs + opaque DFs) from the AST. */
     private static void collectReferencedObjects(AstNode node, List<Object> result) {
         if (node == null) return;
         if (node instanceof CacheMarkerNode cm) {
@@ -157,6 +157,11 @@ public final class VanillaTreeCompiler {
         } else if (node instanceof SplineNode s) {
             if (s.splineDf() != null && !result.contains(s.splineDf())) {
                 result.add(s.splineDf());
+            }
+        } else if (node instanceof OpaqueNode o) {
+            // F8.4.D: OpaqueNodes need their own vanilla DF reference for bypass
+            if (o.vanillaDf() != null && !result.contains(o.vanillaDf())) {
+                result.add(o.vanillaDf());
             }
         }
         for (AstNode child : node.children()) {
