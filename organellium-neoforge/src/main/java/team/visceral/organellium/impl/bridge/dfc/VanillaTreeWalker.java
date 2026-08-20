@@ -22,12 +22,44 @@ public final class VanillaTreeWalker {
 
     private static final Map<String, Method> METHOD_CACHE = new HashMap<>();
     private static final String DF_PREFIX = "net.minecraft.world.level.levelgen.DensityFunctions$";
+    
+    // F8.4.D.1: Diagnostic counters for OpaqueNode types
+    private static final Map<String, Integer> OPAQUE_COUNTERS = new HashMap<>();
+    private static int totalOpaque = 0;
+    private static int totalWalked = 0;
 
     private VanillaTreeWalker() {
+    }
+    
+    /**
+     * Get diagnostic report of OpaqueNode types encountered during walking.
+     */
+    public static String getOpaqueReport() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("[DFC Walker Diagnostics]\n");
+        sb.append("  Total nodes walked: ").append(totalWalked).append("\n");
+        sb.append("  Total OpaqueNodes: ").append(totalOpaque).append("\n");
+        if (!OPAQUE_COUNTERS.isEmpty()) {
+            sb.append("  OpaqueNode types:\n");
+            OPAQUE_COUNTERS.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .forEach(e -> sb.append("    ").append(e.getKey()).append(": ").append(e.getValue()).append("\n"));
+        }
+        return sb.toString();
+    }
+    
+    /**
+     * Reset diagnostic counters.
+     */
+    public static void resetDiagnostics() {
+        OPAQUE_COUNTERS.clear();
+        totalOpaque = 0;
+        totalWalked = 0;
     }
 
     public static AstNode walk(DensityFunction df) {
         if (df == null) return null;
+        totalWalked++;
 
         String className = df.getClass().getName();
 
@@ -54,21 +86,14 @@ public final class VanillaTreeWalker {
             if (holder != null) {
                 Object innerDf = invokeObject(holder, "value");
                 if (innerDf instanceof DensityFunction inner) {
-                    AstNode result = walk(inner);
-                    System.err.println("[DFC] HolderHolder -> " +
-                        (result != null ? result.getClass().getSimpleName() : "null") +
-                        " inner=" + inner.getClass().getSimpleName());
-                    return result;
+                    return walk(inner);
                 }
-                System.err.println("[DFC] HolderHolder: value() returned " +
-                    (innerDf == null ? "null" : innerDf.getClass().getName()));
-            } else {
-                System.err.println("[DFC] HolderHolder: function() returned null");
             }
         }
 
-        // Unknown type
-        System.err.println("[DFC Walker] Opaque: " + className);
+        // Unknown type — track for diagnostics
+        totalOpaque++;
+        OPAQUE_COUNTERS.merge(className, 1, Integer::sum);
         return new OpaqueNode(df);
     }
 

@@ -11,6 +11,7 @@ import net.minecraft.world.level.levelgen.RandomState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import team.visceral.organellium.impl.bridge.dfc.DfcBenchmark;
+import team.visceral.organellium.impl.bridge.dfc.VanillaTreeWalker;
 import team.visceral.organellium.impl.server.bridge.EngineRouterAdapter;
 import team.visceral.organellium.impl.server.bridge.MinecraftDensityFunctionAdapter;
 
@@ -47,8 +48,13 @@ public class DfcBenchmarkGameTest {
                 level.registryAccess().lookupOrThrow(Registries.NOISE), seed);
 
         // Production path: wraps + compiles all 15 DFs via DFC.
+        VanillaTreeWalker.resetDiagnostics(); // F8.4.D.1: Clear diagnostic counters
         var router = EngineRouterAdapter.fromRandomState(randomState);
         LinkedHashMap<String, MinecraftDensityFunctionAdapter> adapters = EngineRouterAdapter.allAdapters(router);
+        
+        // F8.4.D.1: Log walker diagnostics (OpaqueNode types)
+        String opaqueReport = VanillaTreeWalker.getOpaqueReport();
+        LOGGER.info("[DFC Walker Diagnostics]\n{}", opaqueReport);
 
         int samples = 50_000;
         int baseY = settings.noiseSettings().minY();
