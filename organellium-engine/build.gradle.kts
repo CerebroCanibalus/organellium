@@ -25,6 +25,7 @@ java {
 tasks.withType<JavaCompile> {
     options.encoding = "UTF-8"
     options.release = 21
+    options.compilerArgs.addAll(listOf("--add-modules", "jdk.incubator.vector"))
 }
 
 dependencies {
@@ -42,6 +43,7 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    jvmArgs("--add-modules", "jdk.incubator.vector")
 }
 
 publishing {
