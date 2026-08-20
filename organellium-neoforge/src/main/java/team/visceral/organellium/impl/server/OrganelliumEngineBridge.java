@@ -5,12 +5,19 @@ import net.minecraft.util.StaticCache2D;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkStep;
 import net.minecraft.world.level.chunk.status.WorldGenContext;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.RandomState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import team.visceral.organellium.engine.random.PositionalRandomFactory;
+import team.visceral.organellium.engine.random.XoroshiroRandomSource;
 import team.visceral.organellium.engine.scheduler.ChunkPosition;
 import team.visceral.organellium.engine.scheduler.ChunkScheduler;
 import team.visceral.organellium.engine.workers.WorldgenWorkerPool;
 import team.visceral.organellium.impl.mixin.features.server.ChunkStepEngineInvoker;
+import team.visceral.organellium.impl.server.bridge.EngineChunkFiller;
+import team.visceral.organellium.impl.server.bridge.NoiseChunkCapture;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -45,6 +52,8 @@ public final class OrganelliumEngineBridge {
     private boolean workersStarted;
     private volatile boolean parallelEnabled;
     private int scheduledChunks;
+    private volatile int activeWorkers;
+    private long fillCount;
     private final int workerCount = Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
 
     private OrganelliumEngineBridge() {
@@ -171,6 +180,55 @@ public final class OrganelliumEngineBridge {
         String phase = (colon >= 0 ? raw.substring(colon + 1) : raw).toUpperCase(java.util.Locale.ROOT);
         CompletableFuture<ChunkAccess> future = new CompletableFuture<>();
         workerPool.executor().execute(() -> runPhase(step, context, region, chunk, pos, phase, future));
+        return future;
+    }
+
+    /**
+     * F8.4.C — Parallel NOISE phase. Instead of calling {@code step.apply()}
+     * (which deadlocks because vanilla's {@code fillFromNoise} uses the main
+     * dispatcher), this calls {@link EngineChunkFiller#fill()} directly on the
+     * worker pool. The engine fill is pure code — no MC dispatcher needed.
+     *
+     * <p>Called from {@link team.visceral.organellium.impl.mixin.features.server
+     * .NoiseBasedChunkGeneratorMixin} when {@code engine.fill + engine.noiseParallel}
+     * are both enabled.</p>
+     */
+    public CompletableFuture<ChunkAccess> executeNoisePhaseAsync(
+            ChunkStep step, WorldGenContext context,
+            StaticCache2D<GenerationChunkHolder> region,
+            ChunkAccess chunk,
+            RandomState randomState, NoiseGeneratorSettings settings,
+            PositionalRandomFactory aquiferRandom) {
+        if (workerPool == null) {
+            if (step != null) {
+                return step.apply(context, region, chunk);
+            }
+            // Should not happen — guard above ensures workerPool != null
+            return CompletableFuture.failedFuture(new IllegalStateException("No worker pool"));
+        }
+        ChunkPosition pos = new ChunkPosition(chunk.getPos().x, chunk.getPos().z);
+
+        CompletableFuture<ChunkAccess> future = new CompletableFuture<>();
+        workerPool.executor().execute(() -> {
+            activeWorkers++;
+            try {
+                long t0 = System.nanoTime();
+                EngineChunkFiller.fill(chunk, randomState, settings, aquiferRandom);
+                long elapsed = System.nanoTime() - t0;
+
+                future.complete(chunk);
+
+                if ((fillCount++ % 200) == 0) {
+                    LOGGER.info(String.format("[EngineFill] NOISE parallel: chunk %s done in %.1fms (fill #%d)",
+                            chunk.getPos(), elapsed / 1e6, fillCount));
+                    EngineChunkFiller.logTimingAndReset();
+                }
+            } catch (Throwable t) {
+                future.completeExceptionally(t);
+            } finally {
+                activeWorkers--;
+            }
+        });
         return future;
     }
 

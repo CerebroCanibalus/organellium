@@ -360,42 +360,29 @@ public class OrganelliumGameTests {
      */
     @GameTest
     public static void testEnginePhase2DecisionLayer(GameTestHelper helper) {
-        var config = team.visceral.organellium.impl.server.EngineConfig.class;
         var bridge = team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance();
 
-        // (a) Config default: biomes + structure_references worker-safe; surface/light no.
-        helper.assertTrue(team.visceral.organellium.impl.server.EngineConfig.isParallelPhase("BIOMES"),
-                "BIOMES must be parallel by default, got "
-                        + team.visceral.organellium.impl.server.EngineConfig.parallelPhases());
-        helper.assertTrue(team.visceral.organellium.impl.server.EngineConfig.isParallelPhase("STRUCTURE_REFERENCES"),
-                "STRUCTURE_REFERENCES must be parallel by default");
-        helper.assertFalse(team.visceral.organellium.impl.server.EngineConfig.isParallelPhase("SURFACE"),
-                "SURFACE must NOT be parallel by default");
-        helper.assertFalse(team.visceral.organellium.impl.server.EngineConfig.isParallelPhase("LIGHT"),
-                "LIGHT must NOT be parallel by default");
+        // F8.4.C: The old Fase 2 parallel (biomes/structure_references) is retired
+        // due to deadlock risk. The new approach is noiseParallel: submit
+        // EngineChunkFiller.fill() to the worker pool via fillFromNoise intercept.
+        // Both fill and noiseParallel default to FALSE (OPT-IN).
 
-        // (b) shouldParallelize con el bridge habilitado + pool activo.
+        // (a) Config defaults: fill=false, noiseParallel=false
+        helper.assertFalse(team.visceral.organellium.impl.server.EngineConfig.fillEnabled(),
+                "fill must be disabled by default");
+        helper.assertFalse(team.visceral.organellium.impl.server.EngineConfig.noiseParallelEnabled(),
+                "noiseParallel must be disabled by default");
+
+        // (b) Bridge lifecycle: enable → startWorkers → verify
         bridge.enable();
         bridge.startWorkers();
         helper.assertTrue(bridge.areWorkersStarted(), "workers must be started after startWorkers()");
-        // El desvío es OPT-IN: sin parallel on, no desvía nada (modo observación).
-        bridge.setParallelEnabled(false);
-        helper.assertFalse(bridge.shouldParallelize("BIOMES"),
-                "BIOMES must NOT divert when parallel diversion is off (default)");
-        bridge.setParallelEnabled(true);
-        helper.assertTrue(bridge.shouldParallelize("BIOMES"),
-                "BIOMES must be parallelizable when parallel diversion is on");
-        helper.assertFalse(bridge.shouldParallelize("SURFACE"),
-                "SURFACE must not be parallelizable");
 
-        // Sin pool activo: no desvía (aunque parallel esté on).
-        bridge.stopWorkers();
-        bridge.setParallelEnabled(true);
+        // Without fill+noiseParallel, bridge should not divert anything
         helper.assertFalse(bridge.shouldParallelize("BIOMES"),
-                "BIOMES must not divert when pool is stopped");
-        bridge.startWorkers();
+                "shouldParallelize returns false when parallelPhases is empty");
 
-        // (c) El pool expone un Executor que ejecuta (base de executePhaseAsync).
+        // (c) Pool exposes an Executor that executes tasks
         var scheduler = new team.visceral.organellium.engine.scheduler.ChunkScheduler();
         scheduler.registerChunk(new team.visceral.organellium.engine.scheduler.ChunkPosition(1, 2), 0);
         var pool = new team.visceral.organellium.engine.workers.WorldgenWorkerPool(
@@ -406,7 +393,7 @@ public class OrganelliumGameTests {
         while (!done.get() && System.currentTimeMillis() < deadline) {
             Thread.yield();
         }
-        helper.assertTrue(done.get(), "pool.executor() must run submitted tasks");
+        helper.assertTrue(done.get(), "pool executor must execute submitted tasks");
         pool.stop();
 
         bridge.setParallelEnabled(false);

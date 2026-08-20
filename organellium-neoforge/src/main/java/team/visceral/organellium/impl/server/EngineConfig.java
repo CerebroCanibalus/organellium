@@ -27,13 +27,16 @@ import java.util.Set;
 // [DELTA] — F8: configuración del puente NeoForge al Engine (fase 2).
 public final class EngineConfig {
 
-    private static final String PARALLEL_DEFAULT = "biomes,structure_references";
+    private static final String PARALLEL_DEFAULT = "";
     private static final Set<String> PARALLEL_PHASES = parsePhases(
             System.getProperty("organellium.engine.parallelPhases", PARALLEL_DEFAULT));
     private static final boolean PARALLEL = Boolean.getBoolean("organellium.engine.parallel");
     /** OPT-IN: fill chunks with the engine's doFill instead of vanilla's
      *  (F8.3b). Default FALSE — the parity gametest validates before enabling. */
     private static final boolean FILL = Boolean.getBoolean("organellium.engine.fill");
+    /** F8.4.C: parallel NOISE phase — submit EngineChunkFiller.fill() to worker pool.
+     *  Default FALSE — activate with -Dorganellium.engine.noiseParallel=true. */
+    private static final boolean NOISE_PARALLEL = Boolean.getBoolean("organellium.engine.noiseParallel");
     private static final boolean FORCE = Boolean.getBoolean("organellium.engine.force");
 
     private static volatile boolean runtimeDisabled = false;
@@ -78,6 +81,13 @@ public final class EngineConfig {
         return FILL;
     }
 
+    /** F8.4.C: Whether the NOISE phase should be parallelized via the worker pool.
+     *  When true, EngineChunkFiller.fill() runs on a worker thread instead of
+     *  the server thread, avoiding the deadlock from step.apply(). */
+    public static boolean noiseParallelEnabled() {
+        return NOISE_PARALLEL;
+    }
+
     public static void setRuntimeDisabled(boolean disabled) {
         EngineConfig.runtimeDisabled = disabled;
     }
@@ -90,6 +100,8 @@ public final class EngineConfig {
     public static String report() {
         return "parallel=" + PARALLEL
                 + " | parallelPhases=" + String.join(",", PARALLEL_PHASES)
+                + " | fill=" + FILL
+                + " | noiseParallel=" + NOISE_PARALLEL
                 + " | force=" + FORCE
                 + " | runtimeDisabled=" + runtimeDisabled;
     }
