@@ -133,6 +133,10 @@ public final class VanillaBaselineBenchmark {
      * propagation (which is unreliable across daemon reuse — see AGENTS.md Fase 1).
      * <p>Format (key=value, one per line): {@code dir=+X}, {@code dur=30}, {@code seed=1024}.
      * Returns true when a complete request was loaded.</p>
+     * 
+     * <p>ROBUSTNESS (2026-08-20): Always attempts to load the file, regardless of system
+     * properties. The file presence is the authoritative signal — if it exists, we're in
+     * benchmark mode. This eliminates configuration cache issues.</p>
      */
     private boolean loadRequestFile() {
         if (pendingDir != null) {
@@ -140,6 +144,7 @@ public final class VanillaBaselineBenchmark {
         }
         File req = new File(Minecraft.getInstance().gameDirectory, "benchmark-request.txt");
         if (!req.isFile()) {
+            LOGGER.debug("No benchmark request file found at {}", req);
             return false;
         }
         try {
@@ -204,6 +209,10 @@ public final class VanillaBaselineBenchmark {
      * [BENCHMARK-AGENT] — Opens (reuses) a world with the SAME fixed seed as the Organellium
      * side ({@code 1024} unless overridden via request file or {@code vanillabaseline.benchmark.seed}).
      * Both sides must render identical terrain for a fair A/B.
+     * 
+     * <p>ROBUSTNESS (2026-08-20): Always attempts to load the request file if present.
+     * The file presence is the authoritative signal — eliminates configuration cache issues
+     * and system property propagation problems.</p>
      */
     @SubscribeEvent
     public void onScreenInit(ScreenEvent.Init.Post event) {
@@ -213,12 +222,13 @@ public final class VanillaBaselineBenchmark {
         if (!(event.getScreen() instanceof TitleScreen || event.getScreen() instanceof AccessibilityOnboardingScreen)) {
             return;
         }
-        // Auto-arm: prefer the system property; the harness request file is read ONLY
-        // when explicitly enabled via -Dvanillabaseline.benchmark.file=true (benchmark.bat
-        // passes it). A stale benchmark-request.txt must never hijack a normal run.
-        if (pendingDir == null && Boolean.getBoolean("vanillabaseline.benchmark.file")) {
+        
+        // ROBUSTNESS: Always try to load the request file if it exists.
+        // The file presence is the authoritative signal for benchmark mode.
+        if (pendingDir == null) {
             loadRequestFile();
         }
+        
         if (pendingDir == null || pendingDuration == null) {
             return;
         }
