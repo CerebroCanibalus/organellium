@@ -284,7 +284,13 @@ public class NoiseChunk implements DensityFunction.ContextProvider, DensityFunct
     @Override
     public void fillAllDirectly(double[] array, DensityFunction df) {
         this.arrayIndex = 0;
+        
+        // F8.4.D.1 DEEP DEBUG: measure fillAllDirectly breakdown
+        long computeNs = 0;
+        long loopNs = 0;
+        int count = 0;
 
+        long t0 = System.nanoTime();
         for (int i = this.cellHeight - 1; i >= 0; i--) {
             this.inCellY = i;
 
@@ -293,27 +299,66 @@ public class NoiseChunk implements DensityFunction.ContextProvider, DensityFunct
 
                 for (int k = 0; k < this.cellWidth; k++) {
                     this.inCellZ = k;
+                    long tc0 = System.nanoTime();
                     array[this.arrayIndex++] = df.compute(this);
+                    long tc1 = System.nanoTime();
+                    computeNs += (tc1 - tc0);
+                    count++;
                 }
             }
         }
+        long t1 = System.nanoTime();
+        loopNs = (t1 - t0) - computeNs;
+        
+        // Log first few calls
+        if (fillAllDirectlyLogged < 3) {
+            System.out.println("[NoiseChunk] fillAllDirectly: count=" + count + 
+                " compute=" + (computeNs / 1e6) + "ms loopOverhead=" + (loopNs / 1e6) + 
+                "ms total=" + ((t1 - t0) / 1e6) + "ms df=" + df.getClass().getSimpleName());
+            fillAllDirectlyLogged++;
+        }
     }
+    
+    private static int fillAllDirectlyLogged = 0;
 
     /** MC {@code selectCellYZ} - pull the 8 cell corners and fill cell caches. */
     public void selectCellYZ(int cellY, int cellZ) {
+        long t0 = System.nanoTime();
         this.interpolators.forEach(interpolator -> interpolator.selectCellYZ(cellY, cellZ));
+        long t1 = System.nanoTime();
         this.fillingCell = true;
         this.cellStartBlockY = (cellY + this.cellNoiseMinY) * this.cellHeight;
         this.cellStartBlockZ = (this.firstCellZ + cellZ) * this.cellWidth;
         this.arrayInterpolationCounter++;
 
+        // F8.4.D.1 DEEP DEBUG: count CacheAllInCell fills
+        if (cellY == 0 && cellZ == 0 && cellCachesLogged == 0) {
+            System.out.println("[NoiseChunk] cellCaches count: " + cellCaches.size());
+            for (int i = 0; i < cellCaches.size(); i++) {
+                CacheAllInCell cache = cellCaches.get(i);
+                System.out.println("[NoiseChunk]   cache[" + i + "]: noiseFiller=" + 
+                    cache.noiseFiller.getClass().getSimpleName());
+            }
+            cellCachesLogged++;
+        }
+        
         for (NoiseChunk.CacheAllInCell cache : this.cellCaches) {
             cache.noiseFiller.fillArray(cache.values, this);
         }
+        long t2 = System.nanoTime();
 
         this.arrayInterpolationCounter++;
         this.fillingCell = false;
+        
+        // F8.4.D.1 DEEP DEBUG: accumulate timing
+        selectCellInterpolatorNs += (t1 - t0);
+        selectCellFillArrayNs += (t2 - t1);
     }
+    
+    // F8.4.D.1 DEEP DEBUG: timing accumulators for selectCellYZ breakdown
+    public static long selectCellInterpolatorNs = 0;
+    public static long selectCellFillArrayNs = 0;
+    private static int cellCachesLogged = 0;
 
     /** MC {@code updateForY} - first interpolation pass (the 4 Y-edge lerps). */
     public void updateForY(int blockY, double delta) {

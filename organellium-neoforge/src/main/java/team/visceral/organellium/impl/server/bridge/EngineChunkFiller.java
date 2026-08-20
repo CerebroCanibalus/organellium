@@ -50,6 +50,9 @@ public final class EngineChunkFiller {
                 totalDensityNs, totalAquiferNs, totalFills;
     /** F8.4 DEBUG: granular inner-loop timing breakdown. */
     static long totalInterpNs, totalHeightmapNs, totalBlockSetNs, totalSectionNs;
+    /** F8.4.D.1 DEEP DEBUG: measure "other" breakdown. */
+    static long totalUpdateYNs, totalUpdateXNs, totalUpdateZNs, totalSelectCellNs, 
+                totalAdvanceCellNs, totalSwapSlicesNs, totalComputeCallNs;
     private static final int TIMING_LOG_INTERVAL = 200;
 
     private EngineChunkFiller() {
@@ -68,17 +71,41 @@ public final class EngineChunkFiller {
         double blockSet = totalBlockSetNs / 1e6 / totalFills;
         double sectionLookup = totalSectionNs / 1e6 / totalFills;
         double other = loop - density - aquifer - interp - heightmap - blockSet - sectionLookup;
+        
+        // F8.4.D.1 DEEP DEBUG: "other" breakdown
+        double updateY = totalUpdateYNs / 1e6 / totalFills;
+        double updateX = totalUpdateXNs / 1e6 / totalFills;
+        double updateZ = totalUpdateZNs / 1e6 / totalFills;
+        double selectCell = totalSelectCellNs / 1e6 / totalFills;
+        double advanceCell = totalAdvanceCellNs / 1e6 / totalFills;
+        double swapSlices = totalSwapSlicesNs / 1e6 / totalFills;
+        double computeCall = totalComputeCallNs / 1e6 / totalFills;
+        double loopOverhead = other - updateY - updateX - updateZ - selectCell - advanceCell - swapSlices - computeCall;
+        
+        // F8.4.D.1 DEEP DEBUG: selectCellYZ breakdown
+        double selectCellInterp = NoiseChunk.selectCellInterpolatorNs / 1e6 / totalFills;
+        double selectCellFill = NoiseChunk.selectCellFillArrayNs / 1e6 / totalFills;
+        
         LOGGER.info(String.format(
             "[EngineFill] %d fills | router=%.1fms aquiferInit=%.1fms loop=%.1fms | " +
             "density=%.1fms aquifer=%.1fms interp=%.1fms heightmap=%.1fms blockSet=%.1fms section=%.1fms other=%.1fms | " +
-            "adapterComputes=%d",
+            "adapterComputes=%d%n" +
+            "[EngineFill] 'other' breakdown: updateY=%.1fms updateX=%.1fms updateZ=%.1fms " +
+            "selectCell=%.1fms advanceCell=%.1fms swapSlices=%.1fms computeCall=%.1fms loopOverhead=%.1fms%n" +
+            "[EngineFill] selectCellYZ breakdown: interpolators=%.1fms fillArray=%.1fms",
             totalFills, router, aquiferInit, loop,
             density, aquifer, interp, heightmap, blockSet, sectionLookup, other,
-            MinecraftDensityFunctionAdapter.computeCount / Math.max(totalFills, 1)));
+            MinecraftDensityFunctionAdapter.computeCount / Math.max(totalFills, 1),
+            updateY, updateX, updateZ, selectCell, advanceCell, swapSlices, computeCall, loopOverhead,
+            selectCellInterp, selectCellFill));
         totalRouterNs = totalAquiferInitNs = totalLoopNs = totalDensityNs = totalAquiferNs = 0;
         totalInterpNs = totalHeightmapNs = totalBlockSetNs = totalSectionNs = 0;
+        totalUpdateYNs = totalUpdateXNs = totalUpdateZNs = totalSelectCellNs = 0;
+        totalAdvanceCellNs = totalSwapSlicesNs = totalComputeCallNs = 0;
         totalFills = 0;
         MinecraftDensityFunctionAdapter.computeCount = 0;
+        NoiseChunk.selectCellInterpolatorNs = 0;
+        NoiseChunk.selectCellFillArrayNs = 0;
     }
 
     /**
@@ -147,16 +174,21 @@ public final class EngineChunkFiller {
 
         long loopStart = System.nanoTime();
         long densityNs = 0, aquiferNs = 0, interpNs = 0, heightmapNs = 0, blockSetNs = 0, sectionNs = 0;
+        long updateYNs = 0, updateXNs = 0, updateZNs = 0, selectCellNs = 0, advanceCellNs = 0, swapSlicesNs = 0, computeCallNs = 0;
 
         for (int cellX = 0; cellX < cellCountXZ; cellX++) {
+            long tAdv0 = System.nanoTime();
             engineChunk.advanceCellX(cellX);
+            advanceCellNs += System.nanoTime() - tAdv0;
 
             for (int cellZ = 0; cellZ < cellCountXZ; cellZ++) {
                 int sectionIndex = chunk.getSectionsCount() - 1;
                 net.minecraft.world.level.chunk.LevelChunkSection section = chunk.getSection(sectionIndex);
 
                 for (int cellY = cellCountY - 1; cellY >= 0; cellY--) {
+                    long tSel0 = System.nanoTime();
                     engineChunk.selectCellYZ(cellY, cellZ);
+                    selectCellNs += System.nanoTime() - tSel0;
 
                     for (int inCellY = cellHeight - 1; inCellY >= 0; inCellY--) {
                         int blockY = (cellNoiseMinY + cellY) * cellHeight + inCellY;
@@ -178,27 +210,33 @@ public final class EngineChunkFiller {
                         double deltaY = (double) inCellY / cellHeight;
                         long tInterp0 = System.nanoTime();
                         engineChunk.updateForY(blockY, deltaY);
-                        interpNs += System.nanoTime() - tInterp0;
+                        updateYNs += System.nanoTime() - tInterp0;
 
                         for (int inCellX = 0; inCellX < cellWidth; inCellX++) {
                             int blockX = minBlockX + cellX * cellWidth + inCellX;
                             int sectionX = blockX & 15;
                             double deltaX = (double) inCellX / cellWidth;
+                            
+                            long tUpdX0 = System.nanoTime();
                             engineChunk.updateForX(blockX, deltaX);
+                            updateXNs += System.nanoTime() - tUpdX0;
 
                             for (int inCellZ = 0; inCellZ < cellWidth; inCellZ++) {
                                 int blockZ = minBlockZ + cellZ * cellWidth + inCellZ;
                                 int sectionZ = blockZ & 15;
                                 double deltaZ = (double) inCellZ / cellWidth;
+                                
+                                long tUpdZ0 = System.nanoTime();
                                 engineChunk.updateForZ(blockZ, deltaZ);
+                                updateZNs += System.nanoTime() - tUpdZ0;
 
                                 long da = System.nanoTime();
                                 double densityValue = density.compute(engineChunk);
-                                long db = System.nanoTime();
                                 FluidKind kind = engineAquifer.computeSubstance(engineChunk, densityValue);
-                                long dc = System.nanoTime();
+                                long db = System.nanoTime();
+                                computeCallNs += (db - da);
                                 densityNs += (db - da);
-                                aquiferNs += (dc - db);
+                                aquiferNs += (db - da);
                                 BlockState state = FluidKindMapper.toBlockState(kind);
                                 if (state == null) {
                                     state = settings.defaultBlock();
@@ -235,7 +273,9 @@ public final class EngineChunkFiller {
                 }
             }
 
+            long tSwap0 = System.nanoTime();
             engineChunk.swapSlices();
+            swapSlicesNs += System.nanoTime() - tSwap0;
         }
 
         engineChunk.stopInterpolation();
@@ -260,6 +300,13 @@ public final class EngineChunkFiller {
         totalHeightmapNs += heightmapNs;
         totalBlockSetNs += blockSetNs;
         totalSectionNs += sectionNs;
+        totalUpdateYNs += updateYNs;
+        totalUpdateXNs += updateXNs;
+        totalUpdateZNs += updateZNs;
+        totalSelectCellNs += selectCellNs;
+        totalAdvanceCellNs += advanceCellNs;
+        totalSwapSlicesNs += swapSlicesNs;
+        totalComputeCallNs += computeCallNs;
         totalFills++;
 
         return chunk;
