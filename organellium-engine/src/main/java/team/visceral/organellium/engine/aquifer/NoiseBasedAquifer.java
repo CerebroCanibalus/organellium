@@ -46,6 +46,12 @@ public class NoiseBasedAquifer implements Aquifer {
     private final DensityFunction erosion;
     private final DensityFunction depth;
     private boolean shouldScheduleFluidUpdate;
+    /** F8.4.C: reusable barrier cache (was double[] allocated per computeSubstance call — 98K allocs/chunk). */
+    private double barrierCacheValue;
+    private boolean barrierCacheValid;
+    /** F8.4.C: reusable SinglePointContext for aquifer DF evaluations (avoids alloc per block). */
+    private final DensityFunction.MutableFunctionContext tempContext =
+        new DensityFunction.MutableFunctionContext(0, 0, 0);
     private final int minGridX;
     private final int minGridY;
     private final int minGridZ;
@@ -178,9 +184,10 @@ public class NoiseBasedAquifer implements Aquifer {
                     this.shouldScheduleFluidUpdate = true;
                     return fluid;
                 } else {
-                    double[] barrierCache = {Double.NaN};
+                    // F8.4.C: reset barrier cache per block (reuses field instead of double[] alloc)
+                    barrierCacheValid = false;
                     FluidStatus status2 = this.getAquiferStatus(k2);
-                    double d2 = d1 * this.calculatePressure(context, barrierCache, status1, status2);
+                    double d2 = d1 * this.calculatePressure(context, status2, status1);
                     if (density + d2 > 0.0) {
                         this.shouldScheduleFluidUpdate = false;
                         return null;
@@ -188,7 +195,7 @@ public class NoiseBasedAquifer implements Aquifer {
                         FluidStatus status3 = this.getAquiferStatus(l2);
                         double d0 = similarity(k1, i2);
                         if (d0 > 0.0) {
-                            double d3 = d1 * d0 * this.calculatePressure(context, barrierCache, status1, status3);
+                            double d3 = d1 * d0 * this.calculatePressure(context, status3, status1);
                             if (density + d3 > 0.0) {
                                 this.shouldScheduleFluidUpdate = false;
                                 return null;
@@ -197,7 +204,7 @@ public class NoiseBasedAquifer implements Aquifer {
 
                         double d4 = similarity(l1, i2);
                         if (d4 > 0.0) {
-                            double d5 = d1 * d4 * this.calculatePressure(context, barrierCache, status2, status3);
+                            double d5 = d1 * d4 * this.calculatePressure(context, status3, status2);
                             if (density + d5 > 0.0) {
                                 this.shouldScheduleFluidUpdate = false;
                                 return null;
@@ -222,7 +229,7 @@ public class NoiseBasedAquifer implements Aquifer {
     }
 
     private double calculatePressure(
-        DensityFunction.FunctionContext context, double[] barrierCache, FluidStatus statusA, FluidStatus statusB
+        DensityFunction.FunctionContext context, FluidStatus statusA, FluidStatus statusB
     ) {
         int y = context.blockY();
         FluidKind fluidA = statusA.at(y);
@@ -253,13 +260,14 @@ public class NoiseBasedAquifer implements Aquifer {
 
                 double d12;
                 if (d10 >= -2.0 && d10 <= 2.0) {
-                    double d13 = barrierCache[0];
-                    if (Double.isNaN(d13)) {
+                    // F8.4.C: use field barrier cache instead of double[] alloc
+                    if (!barrierCacheValid) {
                         double d14 = this.barrierNoise.compute(context);
-                        barrierCache[0] = d14;
+                        barrierCacheValue = d14;
+                        barrierCacheValid = true;
                         d12 = d14;
                     } else {
-                        d12 = d13;
+                        d12 = barrierCacheValue;
                     }
                 } else {
                     d12 = 0.0;
@@ -341,16 +349,17 @@ public class NoiseBasedAquifer implements Aquifer {
     }
 
     private int computeSurfaceLevel(int x, int y, int z, FluidStatus global, int minSurfaceLevel, boolean flag) {
-        DensityFunction.SinglePointContext singlePoint = new DensityFunction.SinglePointContext(x, y, z);
+        // F8.4.C: reuse tempContext instead of allocating SinglePointContext per call
+        tempContext.setX(x); tempContext.setY(y); tempContext.setZ(z);
         double d0;
         double d1;
-        if (Aquifer.isDeepDarkRegion(this.erosion, this.depth, singlePoint)) {
+        if (Aquifer.isDeepDarkRegion(this.erosion, this.depth, tempContext)) {
             d0 = -1.0;
             d1 = -1.0;
         } else {
             int i = minSurfaceLevel + 8 - y;
             double d2 = flag ? Mth.clampedMap(i, 0.0, 64.0, 1.0, 0.0) : 0.0;
-            double d3 = Mth.clamp(this.fluidLevelFloodednessNoise.compute(singlePoint), -1.0, 1.0);
+            double d3 = Mth.clamp(this.fluidLevelFloodednessNoise.compute(tempContext), -1.0, 1.0);
             double d4 = Mth.map(d2, 1.0, 0.0, -0.3, 0.8);
             double d5 = Mth.map(d2, 1.0, 0.0, -0.8, 0.4);
             d0 = d3 - d5;
@@ -374,7 +383,8 @@ public class NoiseBasedAquifer implements Aquifer {
         int l = Math.floorDiv(y, 40);
         int i1 = Math.floorDiv(z, 16);
         int j1 = l * 40 + 20;
-        double d0 = this.fluidLevelSpreadNoise.compute(new DensityFunction.SinglePointContext(k, l, i1)) * 10.0;
+        tempContext.setXYZ(k, l, i1);
+        double d0 = this.fluidLevelSpreadNoise.compute(tempContext) * 10.0;
         int l1 = Mth.quantize(d0, 3);
         int i2 = j1 + l1;
         return Math.min(minSurfaceLevel, i2);
@@ -388,7 +398,8 @@ public class NoiseBasedAquifer implements Aquifer {
             int k = Math.floorDiv(x, 64);
             int l = Math.floorDiv(y, 40);
             int i1 = Math.floorDiv(z, 64);
-            double d0 = this.lavaNoise.compute(new DensityFunction.SinglePointContext(k, l, i1));
+            tempContext.setXYZ(k, l, i1);
+            double d0 = this.lavaNoise.compute(tempContext);
             if (Math.abs(d0) > 0.3) {
                 fluidType = FluidKind.LAVA;
             }

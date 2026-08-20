@@ -91,6 +91,22 @@ public interface DensityFunction {
     record SinglePointContext(int blockX, int blockY, int blockZ) implements FunctionContext {
     }
 
+    /**
+     * F8.4.A — mutable variant of SinglePointContext to avoid allocation per adapter call.
+     * Thread-UNSAFE: use only in single-threaded fill paths (EngineChunkFiller).
+     */
+    final class MutableFunctionContext implements FunctionContext {
+        private int blockX, blockY, blockZ;
+        public MutableFunctionContext(int x, int y, int z) { this.blockX = x; this.blockY = y; this.blockZ = z; }
+        public void setX(int x) { this.blockX = x; }
+        public void setY(int y) { this.blockY = y; }
+        public void setZ(int z) { this.blockZ = z; }
+        public MutableFunctionContext setXYZ(int x, int y, int z) { this.blockX = x; this.blockY = y; this.blockZ = z; return this; }
+        @Override public int blockX() { return blockX; }
+        @Override public int blockY() { return blockY; }
+        @Override public int blockZ() { return blockZ; }
+    }
+
     /** MC {@code NoiseHolder} — the lazily-built NormalNoise of a noise node. */
     final class NoiseHolder {
         private final NormalNoise.NoiseParameters noiseData;
