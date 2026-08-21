@@ -40,8 +40,13 @@ public final class CompiledClassName {
      *   v1: initial DFC bytecode (pre-Sprint 2.2)
      *   v2: F8.4.D.8 Sprint 2.2 — added version-aware class name; class shape unchanged
      *        from v1, but bumping to invalidate any stale v1 classes from previous runs
+     *   v3: F8.4.D.9 Sprint 2 — 4x unrolled fillArray loop; class shape unchanged
+     *        from v2 (added an unrolled loop + residue loop), bumping to invalidate
+     *        any stale v2 classes
+     *   v4: F8.4.D.9 Sprint 2.1 — 4x unrolling REVERTED (made things 5x larger bytecode,
+     *        exceeded JIT inlining budget); class shape reverted to v2 simple loop
      */
-    public static final int GENERATOR_VERSION = 2;
+    public static final int GENERATOR_VERSION = 4;
 
     private CompiledClassName() {}
 

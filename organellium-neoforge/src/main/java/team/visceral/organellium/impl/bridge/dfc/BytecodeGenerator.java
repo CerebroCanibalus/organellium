@@ -697,7 +697,11 @@ public final class BytecodeGenerator {
         mv.visitInsn(LCONST_0);
         mv.visitVarInsn(LSTORE, 8); // computeTimeNs
 
-        // Loop: for (int i = 0; i < array.length; i++)
+// Loop: for (int i = 0; i < array.length; i++)
+        // F8.4.D.9 Sprint 2: 4x unrolled loop REVERTED — it made bytecode ~5x larger and
+        // exceeded the JIT inlining budget (~8KB per method in Tier 3/4). The
+        // compilation unit became too large and JIT fell back to interpreter for
+        // the bigger methods, regressing 3.51s -> 5.78s in the second test.
         mv.visitInsn(ICONST_0);
         mv.visitVarInsn(ISTORE, 4); // i = 0 in local 4
         Label loop = new Label();
