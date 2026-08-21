@@ -86,18 +86,37 @@ public final class EngineChunkFiller {
         double selectCellInterp = NoiseChunk.selectCellInterpolatorNs / 1e6 / totalFills;
         double selectCellFill = NoiseChunk.selectCellFillArrayNs / 1e6 / totalFills;
         
+        // F8.4.D.1 DEEP DEBUG: fillAllDirectly breakdown
+        double fillTotal = NoiseChunk.fillAllDirectlyTotalNs / 1e6 / totalFills;
+        double fillCompute = NoiseChunk.fillAllDirectlyComputeNs / 1e6 / totalFills;
+        double fillOverhead = NoiseChunk.fillAllDirectlyOverheadNs / 1e6 / totalFills;
+        long fillCalls = NoiseChunk.fillAllDirectlyCalls / totalFills;
+        long fillCount = NoiseChunk.fillAllDirectlyCount / totalFills;
+        
+        // F8.4.D.1 DEEP DEBUG: Ap2.fillArray breakdown
+        double ap2Total = team.visceral.organellium.engine.func.node.Ap2.ap2FillArrayTotalNs / 1e6 / totalFills;
+        double ap2Alloc = team.visceral.organellium.engine.func.node.Ap2.ap2FillArrayAllocNs / 1e6 / totalFills;
+        double ap2Arg1 = team.visceral.organellium.engine.func.node.Ap2.ap2FillArrayArg1Ns / 1e6 / totalFills;
+        double ap2Arg2 = team.visceral.organellium.engine.func.node.Ap2.ap2FillArrayArg2Ns / 1e6 / totalFills;
+        double ap2Combine = team.visceral.organellium.engine.func.node.Ap2.ap2FillArrayCombineNs / 1e6 / totalFills;
+        long ap2Calls = team.visceral.organellium.engine.func.node.Ap2.ap2FillArrayCalls / totalFills;
+        
         LOGGER.info(String.format(
             "[EngineFill] %d fills | router=%.1fms aquiferInit=%.1fms loop=%.1fms | " +
             "density=%.1fms aquifer=%.1fms interp=%.1fms heightmap=%.1fms blockSet=%.1fms section=%.1fms other=%.1fms | " +
             "adapterComputes=%d%n" +
             "[EngineFill] 'other' breakdown: updateY=%.1fms updateX=%.1fms updateZ=%.1fms " +
             "selectCell=%.1fms advanceCell=%.1fms swapSlices=%.1fms computeCall=%.1fms loopOverhead=%.1fms%n" +
-            "[EngineFill] selectCellYZ breakdown: interpolators=%.1fms fillArray=%.1fms",
+            "[EngineFill] selectCellYZ breakdown: interpolators=%.1fms fillArray=%.1fms%n" +
+            "[EngineFill] fillAllDirectly: calls=%d count=%d total=%.1fms compute=%.1fms overhead=%.1fms%n" +
+            "[EngineFill] Ap2.fillArray: calls=%d total=%.1fms alloc=%.1fms arg1=%.1fms arg2=%.1fms combine=%.1fms",
             totalFills, router, aquiferInit, loop,
             density, aquifer, interp, heightmap, blockSet, sectionLookup, other,
             MinecraftDensityFunctionAdapter.computeCount / Math.max(totalFills, 1),
             updateY, updateX, updateZ, selectCell, advanceCell, swapSlices, computeCall, loopOverhead,
-            selectCellInterp, selectCellFill));
+            selectCellInterp, selectCellFill,
+            fillCalls, fillCount, fillTotal, fillCompute, fillOverhead,
+            ap2Calls, ap2Total, ap2Alloc, ap2Arg1, ap2Arg2, ap2Combine));
         totalRouterNs = totalAquiferInitNs = totalLoopNs = totalDensityNs = totalAquiferNs = 0;
         totalInterpNs = totalHeightmapNs = totalBlockSetNs = totalSectionNs = 0;
         totalUpdateYNs = totalUpdateXNs = totalUpdateZNs = totalSelectCellNs = 0;
@@ -106,6 +125,17 @@ public final class EngineChunkFiller {
         MinecraftDensityFunctionAdapter.computeCount = 0;
         NoiseChunk.selectCellInterpolatorNs = 0;
         NoiseChunk.selectCellFillArrayNs = 0;
+        NoiseChunk.fillAllDirectlyTotalNs = 0;
+        NoiseChunk.fillAllDirectlyComputeNs = 0;
+        NoiseChunk.fillAllDirectlyOverheadNs = 0;
+        NoiseChunk.fillAllDirectlyCount = 0;
+        NoiseChunk.fillAllDirectlyCalls = 0;
+        team.visceral.organellium.engine.func.node.Ap2.ap2FillArrayTotalNs = 0;
+        team.visceral.organellium.engine.func.node.Ap2.ap2FillArrayAllocNs = 0;
+        team.visceral.organellium.engine.func.node.Ap2.ap2FillArrayArg1Ns = 0;
+        team.visceral.organellium.engine.func.node.Ap2.ap2FillArrayArg2Ns = 0;
+        team.visceral.organellium.engine.func.node.Ap2.ap2FillArrayCombineNs = 0;
+        team.visceral.organellium.engine.func.node.Ap2.ap2FillArrayCalls = 0;
     }
 
     /**

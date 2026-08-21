@@ -38,10 +38,21 @@ public final class Ap2 implements TwoArgumentSimpleFunction {
 
     @Override
     public void fillArray(double[] array, ContextProvider provider) {
+        long t0 = System.nanoTime();
         double[] a = new double[array.length];
         double[] b = new double[array.length];
+        long t1 = System.nanoTime();
+        
+        // Log the exact class of argument1 for debugging
+        if (ap2FillArrayLogged < 5) {
+            System.out.println("[Ap2] arg1 class: " + argument1.getClass().getName());
+            System.out.println("[Ap2] arg2 class: " + argument2.getClass().getName());
+        }
+        
         argument1.fillArray(a, provider);
+        long t2 = System.nanoTime();
         argument2.fillArray(b, provider);
+        long t3 = System.nanoTime();
         for (int i = 0; i < array.length; i++) {
             array[i] = switch (type) {
                 case ADD -> a[i] + b[i];
@@ -50,7 +61,37 @@ public final class Ap2 implements TwoArgumentSimpleFunction {
                 case MAX -> Math.max(a[i], b[i]);
             };
         }
+        long t4 = System.nanoTime();
+        
+        // Accumulate for aggregate reporting
+        ap2FillArrayTotalNs += (t4 - t0);
+        ap2FillArrayAllocNs += (t1 - t0);
+        ap2FillArrayArg1Ns += (t2 - t1);
+        ap2FillArrayArg2Ns += (t3 - t2);
+        ap2FillArrayCombineNs += (t4 - t3);
+        ap2FillArrayCalls++;
+        
+        // Log first 3 calls
+        if (ap2FillArrayLogged < 3) {
+            System.out.println("[Ap2] fillArray call#" + ap2FillArrayLogged + 
+                ": total=" + ((t4 - t0) / 1e6) + "ms" +
+                " alloc=" + ((t1 - t0) / 1e6) + "ms" +
+                " arg1(" + argument1.getClass().getSimpleName() + ")=" + ((t2 - t1) / 1e6) + "ms" +
+                " arg2(" + argument2.getClass().getSimpleName() + ")=" + ((t3 - t2) / 1e6) + "ms" +
+                " combine=" + ((t4 - t3) / 1e6) + "ms" +
+                " len=" + array.length);
+            ap2FillArrayLogged++;
+        }
     }
+    
+    // F8.4.D.1 DEEP DEBUG: aggregate counters for Ap2.fillArray
+    public static long ap2FillArrayTotalNs = 0;
+    public static long ap2FillArrayAllocNs = 0;
+    public static long ap2FillArrayArg1Ns = 0;
+    public static long ap2FillArrayArg2Ns = 0;
+    public static long ap2FillArrayCombineNs = 0;
+    public static long ap2FillArrayCalls = 0;
+    private static int ap2FillArrayLogged = 0;
 
     @Override
     public DensityFunction mapAll(Visitor visitor) {

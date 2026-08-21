@@ -666,32 +666,116 @@ public final class BytecodeGenerator {
         MethodVisitor mv = cw.visitMethod(ACC_PUBLIC, "fillArray",
             "([DLteam/visceral/organellium/engine/func/DensityFunction$ContextProvider;)V", null, null);
         mv.visitCode();
+        
+        // F8.4.D.1: Instrumented fillArray to measure where time is spent
+        // Create reusable MutableFunctionContext
+        mv.visitTypeInsn(NEW, "team/visceral/organellium/impl/bridge/dfc/MutableFunctionContext");
+        mv.visitInsn(DUP);
+        mv.visitMethodInsn(INVOKESPECIAL, 
+            "team/visceral/organellium/impl/bridge/dfc/MutableFunctionContext", 
+            "<init>", "()V", false);
+        mv.visitVarInsn(ASTORE, 3); // store in local 3
+        
+        // Timing variables
+        mv.visitInsn(LCONST_0);
+        mv.visitVarInsn(LSTORE, 6); // forIndexTimeNs
+        mv.visitInsn(LCONST_0);
+        mv.visitVarInsn(LSTORE, 8); // computeTimeNs
+        
+        // Loop: for (int i = 0; i < array.length; i++)
         mv.visitInsn(ICONST_0);
-        mv.visitVarInsn(ISTORE, 3); // i = 0
+        mv.visitVarInsn(ISTORE, 4); // i = 0 in local 4
         Label loop = new Label();
         Label end = new Label();
         mv.visitLabel(loop);
-        mv.visitVarInsn(ILOAD, 3); // i
+        mv.visitVarInsn(ILOAD, 4); // i
         mv.visitVarInsn(ALOAD, 1); // array
         mv.visitInsn(ARRAYLENGTH);
         mv.visitJumpInsn(IF_ICMPGE, end); // if i >= array.length goto end
-
-        // array[i] = this.compute(provider.forIndex(i))
-        mv.visitVarInsn(ALOAD, 1); // arrayref
-        mv.visitVarInsn(ILOAD, 3); // index
-        mv.visitVarInsn(ALOAD, 0); // this
+        
+        // Measure forIndex time
+        mv.visitMethodInsn(INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false);
+        mv.visitVarInsn(LSTORE, 10); // startTime
+        
+        // Get context from provider.forIndex(i)
         mv.visitVarInsn(ALOAD, 2); // provider
-        mv.visitVarInsn(ILOAD, 3); // i
+        mv.visitVarInsn(ILOAD, 4); // i
         mv.visitMethodInsn(INVOKEINTERFACE,
             "team/visceral/organellium/engine/func/DensityFunction$ContextProvider",
             "forIndex", "(I)Lteam/visceral/organellium/engine/func/DensityFunction$FunctionContext;", true);
+        mv.visitVarInsn(ASTORE, 5); // store context in local 5
+        
+        // Accumulate forIndex time
+        mv.visitVarInsn(LLOAD, 6); // forIndexTimeNs
+        mv.visitMethodInsn(INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false);
+        mv.visitVarInsn(LLOAD, 10); // startTime
+        mv.visitInsn(LSUB);
+        mv.visitInsn(LADD);
+        mv.visitVarInsn(LSTORE, 6); // forIndexTimeNs += elapsed
+        
+        // Measure compute time
+        mv.visitMethodInsn(INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false);
+        mv.visitVarInsn(LSTORE, 10); // startTime
+        
+        // Extract blockX/Y/Z from context and update the reusable MutableFunctionContext
+        mv.visitVarInsn(ALOAD, 3); // mutableCtx
+        mv.visitVarInsn(ALOAD, 5); // context
+        mv.visitMethodInsn(INVOKEINTERFACE, ENGINE_CTX, "blockX", "()I", true);
+        mv.visitVarInsn(ALOAD, 5);
+        mv.visitMethodInsn(INVOKEINTERFACE, ENGINE_CTX, "blockY", "()I", true);
+        mv.visitVarInsn(ALOAD, 5);
+        mv.visitMethodInsn(INVOKEINTERFACE, ENGINE_CTX, "blockZ", "()I", true);
+        mv.visitMethodInsn(INVOKEVIRTUAL, 
+            "team/visceral/organellium/impl/bridge/dfc/MutableFunctionContext",
+            "set", "(III)V", false);
+        
+        // Call compute with the reusable context
+        mv.visitVarInsn(ALOAD, 1); // arrayref
+        mv.visitVarInsn(ILOAD, 4); // index
+        mv.visitVarInsn(ALOAD, 0); // this
+        mv.visitVarInsn(ALOAD, 3); // reusable MutableFunctionContext
         mv.visitMethodInsn(INVOKEVIRTUAL, classInternal,
             "compute", "(Lteam/visceral/organellium/engine/func/DensityFunction$FunctionContext;)D", false);
         mv.visitInsn(DASTORE); // array[i] = double
-
-        mv.visitIincInsn(3, 1); // i++
+        
+        // Accumulate compute time
+        mv.visitVarInsn(LLOAD, 8); // computeTimeNs
+        mv.visitMethodInsn(INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false);
+        mv.visitVarInsn(LLOAD, 10); // startTime
+        mv.visitInsn(LSUB);
+        mv.visitInsn(LADD);
+        mv.visitVarInsn(LSTORE, 8); // computeTimeNs += elapsed
+        
+        mv.visitIincInsn(4, 1); // i++
         mv.visitJumpInsn(GOTO, loop);
         mv.visitLabel(end);
+        
+        // Log timing with hash (only first 20 calls)
+        mv.visitFieldInsn(GETSTATIC, "java/lang/System", "out", "Ljava/io/PrintStream;");
+        mv.visitTypeInsn(NEW, "java/lang/StringBuilder");
+        mv.visitInsn(DUP);
+        mv.visitLdcInsn("[DFC] fillArray hash=");
+        mv.visitMethodInsn(INVOKESPECIAL, "java/lang/StringBuilder", "<init>", "(Ljava/lang/String;)V", false);
+        mv.visitVarInsn(ALOAD, 0); // this
+        mv.visitMethodInsn(INVOKEVIRTUAL, classInternal, "compilationHash", "()J", false);
+        mv.visitMethodInsn(INVOKESTATIC, "java/lang/Long", "toHexString", "(J)Ljava/lang/String;", false);
+        mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false);
+        mv.visitLdcInsn(" forIndex=");
+        mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false);
+        mv.visitVarInsn(LLOAD, 6);
+        mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(J)Ljava/lang/StringBuilder;", false);
+        mv.visitLdcInsn("ns compute=");
+        mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false);
+        mv.visitVarInsn(LLOAD, 8);
+        mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(J)Ljava/lang/StringBuilder;", false);
+        mv.visitLdcInsn("ns len=");
+        mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false);
+        mv.visitVarInsn(ALOAD, 1);
+        mv.visitInsn(ARRAYLENGTH);
+        mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(I)Ljava/lang/StringBuilder;", false);
+        mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/StringBuilder", "toString", "()Ljava/lang/String;", false);
+        mv.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(Ljava/lang/String;)V", false);
+        
         mv.visitInsn(RETURN);
         mv.visitMaxs(0, 0);
         mv.visitEnd();

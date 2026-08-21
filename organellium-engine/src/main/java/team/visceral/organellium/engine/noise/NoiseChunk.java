@@ -287,7 +287,7 @@ public class NoiseChunk implements DensityFunction.ContextProvider, DensityFunct
         
         // F8.4.D.1 DEEP DEBUG: measure fillAllDirectly breakdown
         long computeNs = 0;
-        long loopNs = 0;
+        long loopOverheadNs = 0;
         int count = 0;
 
         long t0 = System.nanoTime();
@@ -308,17 +308,33 @@ public class NoiseChunk implements DensityFunction.ContextProvider, DensityFunct
             }
         }
         long t1 = System.nanoTime();
-        loopNs = (t1 - t0) - computeNs;
+        loopOverheadNs = (t1 - t0) - computeNs;
         
-        // Log first few calls
+        // Accumulate for aggregate reporting
+        fillAllDirectlyTotalNs += (t1 - t0);
+        fillAllDirectlyComputeNs += computeNs;
+        fillAllDirectlyOverheadNs += loopOverheadNs;
+        fillAllDirectlyCount += count;
+        fillAllDirectlyCalls++;
+        
+        // Log first 3 calls individually
         if (fillAllDirectlyLogged < 3) {
-            System.out.println("[NoiseChunk] fillAllDirectly: count=" + count + 
-                " compute=" + (computeNs / 1e6) + "ms loopOverhead=" + (loopNs / 1e6) + 
-                "ms total=" + ((t1 - t0) / 1e6) + "ms df=" + df.getClass().getSimpleName());
+            System.out.println("[NoiseChunk] fillAllDirectly call#" + fillAllDirectlyLogged + 
+                ": count=" + count + 
+                " total=" + ((t1 - t0) / 1e6) + "ms" +
+                " compute=" + (computeNs / 1e6) + "ms" +
+                " overhead=" + (loopOverheadNs / 1e6) + "ms" +
+                " df=" + df.getClass().getSimpleName());
             fillAllDirectlyLogged++;
         }
     }
     
+    // F8.4.D.1 DEEP DEBUG: aggregate counters for fillAllDirectly
+    public static long fillAllDirectlyTotalNs = 0;
+    public static long fillAllDirectlyComputeNs = 0;
+    public static long fillAllDirectlyOverheadNs = 0;
+    public static long fillAllDirectlyCount = 0;
+    public static long fillAllDirectlyCalls = 0;
     private static int fillAllDirectlyLogged = 0;
 
     /** MC {@code selectCellYZ} - pull the 8 cell corners and fill cell caches. */

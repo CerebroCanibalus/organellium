@@ -44,8 +44,28 @@ public final class Marker implements MarkerOrMarked {
 
     @Override
     public void fillArray(double[] array, ContextProvider provider) {
+        long t0 = System.nanoTime();
         wrapped.fillArray(array, provider);
+        long t1 = System.nanoTime();
+        
+        // Log first 5 calls with type and wrapped class
+        if (markerFillArrayLogged < 5) {
+            System.out.println("[Marker] fillArray type=" + type + 
+                " wrapped=" + wrapped.getClass().getName() +
+                " time=" + ((t1 - t0) / 1e6) + "ms" +
+                " len=" + array.length);
+            markerFillArrayLogged++;
+        }
+        
+        // Accumulate
+        markerFillArrayTotalNs += (t1 - t0);
+        markerFillArrayCalls++;
     }
+    
+    // F8.4.D.1 DEEP DEBUG
+    public static long markerFillArrayTotalNs = 0;
+    public static long markerFillArrayCalls = 0;
+    private static int markerFillArrayLogged = 0;
 
     @Override
     public double minValue() {

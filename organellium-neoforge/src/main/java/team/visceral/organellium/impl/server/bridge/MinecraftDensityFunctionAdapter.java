@@ -42,14 +42,36 @@ public final class MinecraftDensityFunctionAdapter implements team.visceral.orga
 
     @Override
     public void fillArray(double[] array, team.visceral.organellium.engine.func.DensityFunction.ContextProvider provider) {
+        long t0 = System.nanoTime();
         if (compiled != null) {
             compiled.fillArray(array, provider);
+            long t1 = System.nanoTime();
+            adapterFillArrayCompiledNs += (t1 - t0);
+            adapterFillArrayCompiledCalls++;
+            if (adapterFillArrayLogged < 3) {
+                System.out.println("[Adapter] fillArray COMPILED: time=" + ((t1 - t0) / 1e6) + "ms len=" + array.length);
+                adapterFillArrayLogged++;
+            }
             return;
         }
         for (int i = 0; i < array.length; i++) {
             array[i] = compute(provider.forIndex(i));
         }
+        long t1 = System.nanoTime();
+        adapterFillArrayUncompiledNs += (t1 - t0);
+        adapterFillArrayUncompiledCalls++;
+        if (adapterFillArrayLogged < 3) {
+            System.out.println("[Adapter] fillArray UNCOMPILED: time=" + ((t1 - t0) / 1e6) + "ms len=" + array.length + " df=" + delegate.getClass().getSimpleName());
+            adapterFillArrayLogged++;
+        }
     }
+    
+    // F8.4.D.1 DEEP DEBUG
+    public static long adapterFillArrayCompiledNs = 0;
+    public static long adapterFillArrayCompiledCalls = 0;
+    public static long adapterFillArrayUncompiledNs = 0;
+    public static long adapterFillArrayUncompiledCalls = 0;
+    private static int adapterFillArrayLogged = 0;
 
     @Override
     public team.visceral.organellium.engine.func.DensityFunction mapAll(
