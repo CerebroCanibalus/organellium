@@ -126,6 +126,8 @@ public final class EngineChunkFiller {
         // F8.4.D.1: dump the per-DF profiler table (if enabled) right after the
         // timing breakdown so the bottleneck is named, not just a number.
         team.visceral.organellium.impl.bridge.dfc.DfProfiler.dumpAndReset();
+        // F8.4.D.6: dump timeline of outlier events (calls > 2ms) so we can see WHEN they happened.
+        team.visceral.organellium.impl.bridge.dfc.TimelineLogger.dumpAndReset();
         NoiseChunk.selectCellInterpolatorNs = 0;
         NoiseChunk.selectCellFillArrayNs = 0;
         NoiseChunk.fillAllDirectlyTotalNs = 0;
@@ -154,6 +156,9 @@ public final class EngineChunkFiller {
                                    NoiseGeneratorSettings settings,
                                    PositionalRandomFactory aquiferRandom) {
         long t0 = System.nanoTime();
+
+        // F8.4.D.6: start the timeline clock so outliers can be timestamped.
+        team.visceral.organellium.impl.bridge.dfc.TimelineLogger.startFill();
 
         NoiseSettings engineSettings = NoiseSettings.create(
             settings.noiseSettings().minY(), settings.noiseSettings().height(), 1, 2);

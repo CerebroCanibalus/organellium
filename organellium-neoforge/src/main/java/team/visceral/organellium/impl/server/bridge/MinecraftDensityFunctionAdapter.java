@@ -3,6 +3,7 @@ package team.visceral.organellium.impl.server.bridge;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import team.visceral.organellium.impl.bridge.dfc.CompiledDensityFunction;
 import team.visceral.organellium.impl.bridge.dfc.DfProfiler;
+import team.visceral.organellium.impl.bridge.dfc.TimelineLogger;
 import team.visceral.organellium.impl.bridge.dfc.VanillaTreeCompiler;
 
 /**
@@ -53,7 +54,11 @@ public final class MinecraftDensityFunctionAdapter implements team.visceral.orga
             return delegate.compute(new DensityFunction.SinglePointContext(
                 context.blockX(), context.blockY(), context.blockZ()));
         } finally {
-            DfProfiler.record(name, System.nanoTime() - t0);
+            long elapsed = System.nanoTime() - t0;
+            DfProfiler.record(name, elapsed);
+            // F8.4.D.6: any single call > 2ms is an outlier worth recording in
+            // the timeline so we can see WHEN it happened (JIT warmup? GC?).
+            TimelineLogger.recordOutlier(name, elapsed, 2_000_000L);
         }
     }
 
@@ -79,7 +84,9 @@ public final class MinecraftDensityFunctionAdapter implements team.visceral.orga
                 array[i] = compute(provider.forIndex(i));
             }
         } finally {
-            DfProfiler.record(name, System.nanoTime() - t0);
+            long elapsed = System.nanoTime() - t0;
+            DfProfiler.record(name, elapsed);
+            TimelineLogger.recordOutlier(name, elapsed, 2_000_000L);
         }
     }
 

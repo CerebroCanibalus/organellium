@@ -3,6 +3,11 @@ package team.visceral.organellium.impl.bridge.dfc;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -73,41 +78,54 @@ public final class DfProfiler {
     public static void dumpAndReset() {
         if (!isEnabled() || STATS.isEmpty()) return;
 
-        // Snapshot and sort by total time descending.
-        var rows = new LinkedHashMap<String, Stats>();
-        STATS.entrySet().stream()
-            .sorted(Map.Entry.<String, Stats>comparingByValue(
-                Comparator.comparingLong((Stats s) -> s.totalNanos.sumThenReset()).reversed()))
+        // F8.4.D.6 FIX: read all values BEFORE sorting, because sumThenReset()
+        // zeroes the counters and we need them for the loop that builds the table.
+        // (Bug found 2026-08-21: avg and total always showed 0 because the sort
+        //  lambda called sumThenReset before the loop could read the totals.)
+        var snapshot = new LinkedHashMap<String, long[]>();
+        for (var e : STATS.entrySet()) {
+            Stats s = e.getValue();
+            long total = s.totalNanos.sumThenReset();
+            long calls = s.callCount.sumThenReset();
+            long max = s.maxNanos;
+            if (calls > 0) snapshot.put(e.getKey(), new long[]{total, calls, max});
+        }
+        // Sort by total time descending.
+        var rows = new LinkedHashMap<String, long[]>();
+        snapshot.entrySet().stream()
+            .sorted(Map.Entry.<String, long[]>comparingByValue(
+                Comparator.comparingLong((long[] v) -> v[0]).reversed()))
             .forEach(e -> rows.put(e.getKey(), e.getValue()));
 
         long grandTotal = 0L;
         long grandCalls = 0L;
         var sb = new StringBuilder(4096);
         sb.append("\n========== DFC PER-DF TIME (top to bottom: slowest first) ==========\n");
-        sb.append(String.format("%-40s %10s %8s %10s %10s%n",
-            "DensityFunction", "calls", "avg_us", "max_us", "total_ms"));
-        sb.append("-".repeat(86)).append('\n');
+        sb.append(String.format("%-40s %10s %12s %12s %12s%n",
+            "DensityFunction", "calls", "avg", "max", "total"));
+        sb.append("-".repeat(90)).append('\n');
         for (var e : rows.entrySet()) {
-            Stats s = e.getValue();
-            long total = s.totalNanos.sumThenReset();
-            long calls = s.callCount.sumThenReset();
-            if (calls == 0) continue;
-            long avgUs = (total / calls) / 1_000;
-            long maxUs = s.maxNanos / 1_000;
-            long totalMs = total / 1_000_000;
-            sb.append(String.format("%-40s %10d %8d %10d %10d%n",
-                truncate(e.getKey(), 40), calls, avgUs, maxUs, totalMs));
+            long[] v = e.getValue();
+            long total = v[0];
+            long calls = v[1];
+            long max = v[2];
+            double avgNs = total / (double) Math.max(calls, 1);
+            sb.append(String.format("%-40s %10d %12s %12s %12s%n",
+                truncate(e.getKey(), 40), calls,
+                formatMicros((long) avgNs), formatMicros(max), formatMicros(total)));
             grandTotal += total;
             grandCalls += calls;
         }
-        sb.append("-".repeat(86)).append('\n');
-        sb.append(String.format("%-40s %10d %8d %10s %10d%n",
+        sb.append("-".repeat(90)).append('\n');
+        sb.append(String.format("%-40s %10d %12s %12s %12s%n",
             "TOTAL", grandCalls,
-            grandCalls > 0 ? (grandTotal / grandCalls) / 1_000 : 0,
+            grandCalls > 0 ? formatMicros(grandTotal / grandCalls) : "—",
             "—",
-            grandTotal / 1_000_000));
+            formatMicros(grandTotal)));
         sb.append("====================================================================\n");
-        LOGGER.info(sb.toString());
+        String report = sb.toString();
+        LOGGER.info(report);
+        writeToFile("per-df-time.txt", report);
 
         STATS.clear();
         GLOBAL_NANOS.reset();
@@ -117,6 +135,35 @@ public final class DfProfiler {
     private static String truncate(String s, int max) {
         if (s == null) return "?";
         return s.length() <= max ? s : "…" + s.substring(s.length() - (max - 1));
+    }
+
+    /** Format nanoseconds with auto-scaling so sub-ms values don't round to 0. */
+    private static String formatMicros(long nanos) {
+        if (nanos >= 1_000_000_000L) return String.format("%.2fs", nanos / 1_000_000_000.0);
+        if (nanos >= 1_000_000L)     return String.format("%.1fms", nanos / 1_000_000.0);
+        if (nanos >= 1_000L)         return String.format("%.1fµs", nanos / 1_000.0);
+        // Sub-microsecond: show in nanoseconds with enough precision
+        return String.format("%.0fns", (double) nanos);
+    }
+
+    /** Write a report to a log file under build/ so console truncation doesn't lose it. */
+    private static void writeToFile(String filename, String content) {
+        try {
+            Path dir = Path.of("build");
+            Files.createDirectories(dir);
+            Path file = dir.resolve(filename);
+            // Append so multiple fills accumulate; prefix with a separator each time.
+            try (BufferedWriter w = Files.newBufferedWriter(file,
+                    StandardCharsets.UTF_8,
+                    java.nio.file.StandardOpenOption.CREATE,
+                    java.nio.file.StandardOpenOption.APPEND)) {
+                w.write("\n===== DFC profile dump at " + java.time.Instant.now() + " =====\n");
+                w.write(content);
+            }
+            LOGGER.info("[DfProfiler] Full report written to: {}", file.toAbsolutePath());
+        } catch (IOException e) {
+            LOGGER.warn("[DfProfiler] Could not write log file: {}", e.getMessage());
+        }
     }
 
     /** Mutable per-DF counters (LongAdder is lock-free under contention). */
