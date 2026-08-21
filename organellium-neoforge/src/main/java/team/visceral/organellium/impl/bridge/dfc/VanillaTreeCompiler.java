@@ -34,6 +34,16 @@ public final class VanillaTreeCompiler {
 
         long totalStart = System.nanoTime();
 
+        // F8.4.D.11: Invalidate cache if GENERATOR_VERSION has changed since the
+        // last compile. This protects against stale CompilationCache entries that
+        // point to old bytecode classes (which the ClassLoaderHelper.DEFINED cache
+        // may still hold). Without this, a cache hit returns the OLD instance and
+        // we never exercise the new cache inline code.
+        if (cache.currentVersion() != CompiledClassName.GENERATOR_VERSION) {
+            cache.clear();
+            cache.setCurrentVersion(CompiledClassName.GENERATOR_VERSION);
+        }
+
         // F8.4.D.7: Unwrap HolderHolder wrapper BEFORE walk/compile.
         // MC 1.21.1 wraps every router DF in HolderHolder (a trivial Holder<DensityFunction>
         // wrapper). The walker unwraps it during AST construction, so the AST itself

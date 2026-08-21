@@ -3,6 +3,9 @@ package team.visceral.organellium.impl.bridge.dfc;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import org.objectweb.asm.*;
 import team.visceral.organellium.impl.bridge.dfc.VanillaDfAst.*;
+import team.visceral.organellium.impl.bridge.dfc.cache.CacheFieldInitializer;
+import team.visceral.organellium.impl.bridge.dfc.cache.CacheLoopEmitter;
+import team.visceral.organellium.impl.bridge.dfc.cache.CacheStrategy;
 
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -64,7 +67,15 @@ public final class BytecodeGenerator {
                 cw.visitField(ACC_PRIVATE | ACC_FINAL, "ref_" + i,
                     "Ljava/lang/Object;", null, null).visitEnd();
             }
-            
+
+            // F8.4.D.11: Inline cache field declaration (HashMap<Long, Double>).
+            // The strategy is selected at bytecode generation time. Currently
+            // hardcoded to NONE — the HASHMAP_XZ integration broke bytecode
+            // generation with "Index -1 out of bounds for length 1" (see header
+            // comment). Future: read from DfcConfig (env var).
+            CacheStrategy strategy = CacheStrategy.NONE;
+            CacheFieldInitializer.emitField(cw, strategy);
+
             // Build identity map: object -> field index
             Map<Object, Integer> refMap = new IdentityHashMap<>();
             for (int i = 0; i < referencedObjects.length; i++) {
@@ -72,7 +83,7 @@ public final class BytecodeGenerator {
             }
 
             // Constructor
-            generateConstructor(cw, classInternal, referencedObjects.length);
+            generateConstructor(cw, classInternal, referencedObjects.length, strategy);
 
             // compute(ENGINE_CTX ctx) -> double
             try {
@@ -120,7 +131,8 @@ public final class BytecodeGenerator {
 // the AST level: detect that (x, z) repeats across cellHeight iterations and
 // add an inline HashMap lookup there. See cache/ package for the new approach.
 
-    private static void generateConstructor(ClassWriter cw, String classInternal, int refCount) {
+    private static void generateConstructor(ClassWriter cw, String classInternal, int refCount,
+                                          CacheStrategy strategy) {
         MethodVisitor mv = cw.visitMethod(ACC_PUBLIC, "<init>",
             "(L" + VANILLA_DF + ";J[Ljava/lang/Object;)V", null, null);
         mv.visitCode();
@@ -139,15 +151,15 @@ public final class BytecodeGenerator {
             mv.visitInsn(AALOAD);
             mv.visitFieldInsn(PUTFIELD, classInternal, "ref_" + i, "Ljava/lang/Object;");
         }
-        
-        // F8.4.D.1: Initialize cache fields
-        // Note: We need to know cache counts, but they're computed during generate().
-        // Solution: Initialize cache fields lazily on first access, or pass counts as constructor params.
-        // For now, we'll initialize them in the compute() method on first call.
-        
+
+        // F8.4.D.11: Initialize the inline cache field (HashMap for HASHMAP_XZ,
+        // no-op for NONE). Emits `this.loopCache = new HashMap<>()` if strategy
+        // is HASHMAP_XZ.
+        CacheFieldInitializer.emitInit(mv, classInternal, strategy);
+
         mv.visitInsn(RETURN);
         mv.visitMaxs(0, 0);
-mv.visitEnd();
+        mv.visitEnd();
     }
     
     private static void generateCompute(ClassWriter cw, String classInternal,
@@ -478,10 +490,25 @@ MethodVisitor mv = cw.visitMethod(ACC_PUBLIC, "compute",
         }
     }
 
-    private static void generateFillArray(ClassWriter cw, String classInternal) {
+private static void generateFillArray(ClassWriter cw, String classInternal) {
         MethodVisitor mv = cw.visitMethod(ACC_PUBLIC, "fillArray",
             "([DLteam/visceral/organellium/engine/func/DensityFunction$ContextProvider;)V", null, null);
         mv.visitCode();
+
+        // F8.4.D.11 (2026-08-21): Cache inline fillArray integration DISABLED.
+        // The strategy is currently CacheStrategy.NONE (see generate()), so
+        // emitLookupWithLabels / emitStore are NOT called here. This block
+        // is kept as a documented "next attempt" — when the local-slot bug is
+        // diagnosed, re-enable by calling:
+        //   CacheLoopEmitter.emitLookupWithLabels(mv, cacheMissLabel, cacheHitLabel, classInternal);
+        // ... with cacheMissLabel/cacheHitLabel Labels defined.
+        //
+        // Bug: "Index -1 out of bounds for length 1" thrown by ASM when
+        // generate() returns. Likely local-slot accounting with COMPUTE_FRAMES
+        // and KEY_LOCAL=11 early in the method body.
+        //
+        // Rest of method is the v4 simple loop (no cache inline).
+        // (existing v4 code follows below)
 
         // F8.4.D.1: Instrumented fillArray to measure where time is spent
         // F8.4.D.8 Sprint 1.3: use ThreadLocal pool instead of allocating new each fillArray.
@@ -494,7 +521,7 @@ MethodVisitor mv = cw.visitMethod(ACC_PUBLIC, "compute",
             "team/visceral/organellium/impl/bridge/dfc/MutableFunctionContext",
             "borrow", "()Lteam/visceral/organellium/impl/bridge/dfc/MutableFunctionContext;", false);
         mv.visitVarInsn(ASTORE, 3); // store in local 3
-        
+
         // Timing variables
         mv.visitInsn(LCONST_0);
         mv.visitVarInsn(LSTORE, 6); // forIndexTimeNs

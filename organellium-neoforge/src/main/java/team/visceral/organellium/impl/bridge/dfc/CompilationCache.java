@@ -15,6 +15,11 @@ public final class CompilationCache {
 
     private final ConcurrentHashMap<Long, CompiledDensityFunction> cache = new ConcurrentHashMap<>();
 
+    // F8.4.D.11: track the GENERATOR_VERSION at the time the cache was created
+    // / last invalidated. When VanillaTreeCompiler sees a version mismatch, it
+    // calls clear() and setCurrentVersion() — see VanillaTreeCompiler.compile().
+    private volatile int currentVersion = -1;
+
     public CompiledDensityFunction get(long hash) {
         return cache.get(hash);
     }
@@ -25,4 +30,7 @@ public final class CompilationCache {
 
     public void clear() { cache.clear(); }
     public int size() { return cache.size(); }
+
+    public int currentVersion() { return currentVersion; }
+    public void setCurrentVersion(int v) { this.currentVersion = v; }
 }

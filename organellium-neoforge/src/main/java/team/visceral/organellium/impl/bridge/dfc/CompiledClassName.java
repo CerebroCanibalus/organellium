@@ -50,8 +50,18 @@ public final class CompiledClassName {
      *        (the CacheMarkerNode never appears in the AST because vanilla applies
      *        caches externally via NoiseChunk.wrapNew()). Also removed per-iteration
      *        println timing (Sprint 2.1 reverted). Class shape: simpler.
+     *   v6: F8.4.D.11 — FAILED INTEGRATION. Added loopCache field + constructor
+     *        init, fillArray() with cache lookup/store. BROKE bytecode generation
+     *        with "Index -1 out of bounds for length 1" (ASM local-slot accounting
+     *        with COMPUTE_FRAMES when KEY_LOCAL=11 is used early in the method body).
+     *        REVERTED to v5 with CacheStrategy.NONE; field is still declared
+     *        but no-op (so bytecode shape matches v5 minus one field declaration).
+     *   v7: F8.4.D.11 — RECOVERY. Restored v5 behavior (no cache field, no cache
+     *        init) plus invalidated stale v6/v7 classes from ClassLoaderHelper
+     *        cache. Generator now also invalidates CompilationCache on version
+     *        mismatch (see VanillaTreeCompiler.compile()).
      */
-    public static final int GENERATOR_VERSION = 5;
+    public static final int GENERATOR_VERSION = 7;
 
     private CompiledClassName() {}
 
