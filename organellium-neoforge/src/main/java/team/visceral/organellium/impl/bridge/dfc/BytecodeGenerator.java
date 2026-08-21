@@ -668,10 +668,14 @@ public final class BytecodeGenerator {
         MethodVisitor mv = cw.visitMethod(ACC_PUBLIC, "fillArray",
             "([DLteam/visceral/organellium/engine/func/DensityFunction$ContextProvider;)V", null, null);
         mv.visitCode();
-        
+
         // F8.4.D.1: Instrumented fillArray to measure where time is spent
         // F8.4.D.8 Sprint 1.3: use ThreadLocal pool instead of allocating new each fillArray.
         // MutableFunctionContext.borrow() returns the same instance for all calls in this thread.
+        //
+        // NOTE: Sprint 1.5 attempt to strip per-iteration timing was REVERTED — it made
+        // things 16% slower (3.76s -> 4.36s). Hypothesis: the JIT was using local slots
+        // 6-9 as register hints, and removing them forced register spill.
         mv.visitMethodInsn(INVOKESTATIC,
             "team/visceral/organellium/impl/bridge/dfc/MutableFunctionContext",
             "borrow", "()Lteam/visceral/organellium/impl/bridge/dfc/MutableFunctionContext;", false);
@@ -682,7 +686,7 @@ public final class BytecodeGenerator {
         mv.visitVarInsn(LSTORE, 6); // forIndexTimeNs
         mv.visitInsn(LCONST_0);
         mv.visitVarInsn(LSTORE, 8); // computeTimeNs
-        
+
         // Loop: for (int i = 0; i < array.length; i++)
         mv.visitInsn(ICONST_0);
         mv.visitVarInsn(ISTORE, 4); // i = 0 in local 4
@@ -693,11 +697,11 @@ public final class BytecodeGenerator {
         mv.visitVarInsn(ALOAD, 1); // array
         mv.visitInsn(ARRAYLENGTH);
         mv.visitJumpInsn(IF_ICMPGE, end); // if i >= array.length goto end
-        
+
         // Measure forIndex time
         mv.visitMethodInsn(INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false);
         mv.visitVarInsn(LSTORE, 10); // startTime
-        
+
         // Get context from provider.forIndex(i)
         mv.visitVarInsn(ALOAD, 2); // provider
         mv.visitVarInsn(ILOAD, 4); // i
@@ -705,7 +709,7 @@ public final class BytecodeGenerator {
             "team/visceral/organellium/engine/func/DensityFunction$ContextProvider",
             "forIndex", "(I)Lteam/visceral/organellium/engine/func/DensityFunction$FunctionContext;", true);
         mv.visitVarInsn(ASTORE, 5); // store context in local 5
-        
+
         // Accumulate forIndex time
         mv.visitVarInsn(LLOAD, 6); // forIndexTimeNs
         mv.visitMethodInsn(INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false);
@@ -713,11 +717,11 @@ public final class BytecodeGenerator {
         mv.visitInsn(LSUB);
         mv.visitInsn(LADD);
         mv.visitVarInsn(LSTORE, 6); // forIndexTimeNs += elapsed
-        
+
         // Measure compute time
         mv.visitMethodInsn(INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false);
         mv.visitVarInsn(LSTORE, 10); // startTime
-        
+
         // Extract blockX/Y/Z from context and update the reusable MutableFunctionContext
         mv.visitVarInsn(ALOAD, 3); // mutableCtx
         mv.visitVarInsn(ALOAD, 5); // context
@@ -726,10 +730,10 @@ public final class BytecodeGenerator {
         mv.visitMethodInsn(INVOKEINTERFACE, ENGINE_CTX, "blockY", "()I", true);
         mv.visitVarInsn(ALOAD, 5);
         mv.visitMethodInsn(INVOKEINTERFACE, ENGINE_CTX, "blockZ", "()I", true);
-        mv.visitMethodInsn(INVOKEVIRTUAL, 
+        mv.visitMethodInsn(INVOKEVIRTUAL,
             "team/visceral/organellium/impl/bridge/dfc/MutableFunctionContext",
             "set", "(III)V", false);
-        
+
         // Call compute with the reusable context
         mv.visitVarInsn(ALOAD, 1); // arrayref
         mv.visitVarInsn(ILOAD, 4); // index
@@ -738,7 +742,7 @@ public final class BytecodeGenerator {
         mv.visitMethodInsn(INVOKEVIRTUAL, classInternal,
             "compute", "(Lteam/visceral/organellium/engine/func/DensityFunction$FunctionContext;)D", false);
         mv.visitInsn(DASTORE); // array[i] = double
-        
+
         // Accumulate compute time
         mv.visitVarInsn(LLOAD, 8); // computeTimeNs
         mv.visitMethodInsn(INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false);
@@ -746,11 +750,11 @@ public final class BytecodeGenerator {
         mv.visitInsn(LSUB);
         mv.visitInsn(LADD);
         mv.visitVarInsn(LSTORE, 8); // computeTimeNs += elapsed
-        
+
         mv.visitIincInsn(4, 1); // i++
         mv.visitJumpInsn(GOTO, loop);
         mv.visitLabel(end);
-        
+
         // Log timing with hash (only first 20 calls)
         mv.visitFieldInsn(GETSTATIC, "java/lang/System", "out", "Ljava/io/PrintStream;");
         mv.visitTypeInsn(NEW, "java/lang/StringBuilder");
@@ -776,7 +780,7 @@ public final class BytecodeGenerator {
         mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(I)Ljava/lang/StringBuilder;", false);
         mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/StringBuilder", "toString", "()Ljava/lang/String;", false);
         mv.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(Ljava/lang/String;)V", false);
-        
+
         mv.visitInsn(RETURN);
         mv.visitMaxs(0, 0);
         mv.visitEnd();
