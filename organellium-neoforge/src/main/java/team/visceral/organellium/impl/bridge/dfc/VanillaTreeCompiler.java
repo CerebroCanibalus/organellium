@@ -34,20 +34,32 @@ public final class VanillaTreeCompiler {
 
         long totalStart = System.nanoTime();
 
+        // F8.4.D.7: Unwrap HolderHolder wrapper BEFORE walk/compile.
+        // MC 1.21.1 wraps every router DF in HolderHolder (a trivial Holder<DensityFunction>
+        // wrapper). The walker unwraps it during AST construction, so the AST itself
+        // doesn't contain HolderHolder -- BUT the bytecode generated stores `vanillaRoot`
+        // as ref_0 and uses it for OpaqueNode fallbacks. Without unwrapping, the holder
+        // delegation overhead costs us 825k+ wrapper calls per fill (~3.82s on seed 1024).
+        DensityFunction compileRoot = HolderHolderUnwrap.unwrap(vanillaRoot);
+        if (compileRoot != vanillaRoot && DfcConfig.logCompilation) {
+            System.out.println("[DFC] HolderHolder unwrapped: " + vanillaRoot.getClass().getSimpleName()
+                + " -> " + compileRoot.getClass().getSimpleName());
+        }
+
         // 1. Walk vanilla tree -> AST
         long walkStart = System.nanoTime();
-        AstNode ast = VanillaTreeWalker.walk(vanillaRoot);
+        AstNode ast = VanillaTreeWalker.walk(compileRoot);
         long walkTime = System.nanoTime() - walkStart;
         if (ast == null) {
             if (DfcConfig.logCompilation) {
-                System.out.println("[DFC] Walk returned null for: " + vanillaRoot.getClass().getSimpleName());
+                System.out.println("[DFC] Walk returned null for: " + compileRoot.getClass().getSimpleName());
             }
             return null;
         }
 
         // 2. Check complexity bounds
         int nodeCount = VanillaTreeWalker.countNodes(ast);
-        System.err.println("[DFC] compile: " + vanillaRoot.getClass().getSimpleName()
+        System.err.println("[DFC] compile: " + compileRoot.getClass().getSimpleName()
             + " -> " + ast.getClass().getSimpleName() + " (" + nodeCount + " nodes)");
         if (nodeCount < DfcConfig.MIN_NODES_TO_COMPILE) {
             if (DfcConfig.logCompilation) {
@@ -94,7 +106,7 @@ public final class VanillaTreeCompiler {
         // 6. Generate bytecode
         long genStart = System.nanoTime();
         String className = "CompiledDF_" + Long.toHexString(hash);
-        byte[] bytecode = BytecodeGenerator.generate(optimized, vanillaRoot, hash, refObjects, className);
+        byte[] bytecode = BytecodeGenerator.generate(optimized, compileRoot, hash, refObjects, className);
         long genTime = System.nanoTime() - genStart;
         if (bytecode == null) {
             if (DfcConfig.logCompilation) {
@@ -118,7 +130,7 @@ public final class VanillaTreeCompiler {
         try {
             CompiledDensityFunction compiled = (CompiledDensityFunction)
                 clazz.getConstructor(DensityFunction.class, long.class, Object[].class)
-                    .newInstance(vanillaRoot, hash, refObjects);
+                    .newInstance(compileRoot, hash, refObjects);
 
             cache.put(hash, compiled);
 
