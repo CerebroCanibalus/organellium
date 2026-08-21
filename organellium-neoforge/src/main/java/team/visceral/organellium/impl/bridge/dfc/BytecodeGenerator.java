@@ -65,53 +65,18 @@ public final class BytecodeGenerator {
                     "Ljava/lang/Object;", null, null).visitEnd();
             }
             
-            // F8.4.D.1: Inline cache fields
-            // Count cache nodes in AST to allocate fields
-            int[] cacheCounts = countCacheNodes(ast);
-            int cache2DCount = cacheCounts[0];
-            int cacheOnceCount = cacheCounts[1];
-            int cacheAllInCellCount = cacheCounts[2];
-            
-            // Cache2D: HashMap<Long, Double> fields
-            for (int i = 0; i < cache2DCount; i++) {
-                cw.visitField(ACC_PRIVATE, "cache2d_" + i,
-                    "Ljava/util/HashMap;", null, null).visitEnd();
-            }
-            // CacheOnce: double[2] fields (counter + value)
-            for (int i = 0; i < cacheOnceCount; i++) {
-                cw.visitField(ACC_PRIVATE, "cacheOnce_" + i,
-                    "[D", null, null).visitEnd();
-            }
-            // CacheAllInCell: double[] fields
-            for (int i = 0; i < cacheAllInCellCount; i++) {
-                cw.visitField(ACC_PRIVATE, "cacheAllInCell_" + i,
-                    "[D", null, null).visitEnd();
-            }
-            
-            // Initialized flag for lazy cache initialization
-            cw.visitField(ACC_PRIVATE, "cachesInitialized", "Z", null, null).visitEnd();
-            
             // Build identity map: object -> field index
             Map<Object, Integer> refMap = new IdentityHashMap<>();
             for (int i = 0; i < referencedObjects.length; i++) {
                 refMap.put(referencedObjects[i], i);
             }
-            
-            // Build cache index maps: AstNode -> cache field index
-            int[] cacheIndices = new int[3]; // [nextCache2DIdx, nextCacheOnceIdx, nextCacheAllInCellIdx]
-            Map<AstNode, Integer> cache2DIndices = new IdentityHashMap<>();
-            Map<AstNode, Integer> cacheOnceIndices = new IdentityHashMap<>();
-            Map<AstNode, Integer> cacheAllInCellIndices = new IdentityHashMap<>();
-            assignCacheIndices(ast, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, cacheIndices);
 
             // Constructor
             generateConstructor(cw, classInternal, referencedObjects.length);
 
             // compute(ENGINE_CTX ctx) -> double
             try {
-                generateCompute(cw, classInternal, ast, refMap, 
-                    cache2DIndices, cacheOnceIndices, cacheAllInCellIndices,
-                    cache2DCount, cacheOnceCount, cacheAllInCellCount);
+                generateCompute(cw, classInternal, ast, refMap);
             } catch (Exception e) {
                 System.err.println("[DFC] generateCompute failed for " + className + ": " + e.getMessage());
                 System.err.println("[DFC] AST structure: " + ast.getClass().getSimpleName());
@@ -144,60 +109,16 @@ public final class BytecodeGenerator {
         }
     }
     
-    /**
-     * Assign indices to cache nodes in pre-order traversal.
-     */
-    private static void assignCacheIndices(AstNode node, 
-                                            Map<AstNode, Integer> cache2DIndices,
-                                            Map<AstNode, Integer> cacheOnceIndices,
-                                            Map<AstNode, Integer> cacheAllInCellIndices,
-                                            int[] nextIndices) {
-        if (node == null) return;
-        switch (node) {
-            case Cache2DNode c -> {
-                cache2DIndices.put(c, nextIndices[0]++);
-                assignCacheIndices(c.inner(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-            }
-            case CacheOnceNode c -> {
-                cacheOnceIndices.put(c, nextIndices[1]++);
-                assignCacheIndices(c.inner(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-            }
-            case CacheAllInCellNode c -> {
-                cacheAllInCellIndices.put(c, nextIndices[2]++);
-                assignCacheIndices(c.inner(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-            }
-            case CacheMarkerNode c -> {
-                if (c instanceof Cache2DNode c2d) {
-                    cache2DIndices.put(c2d, nextIndices[0]++);
-                    assignCacheIndices(c2d.inner(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-                } else if (c instanceof CacheOnceNode c1) {
-                    cacheOnceIndices.put(c1, nextIndices[1]++);
-                    assignCacheIndices(c1.inner(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-                } else if (c instanceof CacheAllInCellNode cac) {
-                    cacheAllInCellIndices.put(cac, nextIndices[2]++);
-                    assignCacheIndices(cac.inner(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-                }
-            }
-            case BinaryOpNode b -> {
-                assignCacheIndices(b.left(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-                assignCacheIndices(b.right(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-            }
-            case UnaryOpNode u -> assignCacheIndices(u.child(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-            case ClampNode c -> assignCacheIndices(c.child(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-            case RangeChoiceNode r -> {
-                assignCacheIndices(r.input(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-                assignCacheIndices(r.whenInRange(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-                assignCacheIndices(r.whenOutOfRange(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-            }
-            case ShiftedNoiseNode s -> {
-                assignCacheIndices(s.shiftX(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-                assignCacheIndices(s.shiftY(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-                assignCacheIndices(s.shiftZ(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-            }
-            case SplineNode s -> assignCacheIndices(s.coordinateAst(), cache2DIndices, cacheOnceIndices, cacheAllInCellIndices, nextIndices);
-            default -> {} // Leaf nodes
-        }
-    }
+    // F8.4.D.11: countCacheNodes and assignCacheIndices were removed.
+// They were used to allocate inline cache fields in the generated bytecode
+// (cache2d_/cacheOnce_/cacheAllInCell_), but those fields were never actually
+// used because vanilla applies caches externally via NoiseChunk.wrapNew()
+// AFTER the AST is walked. The walker never sees CacheMarkerNode on a typical
+// DF tree, so the per-AST-node cache fields would always be empty.
+//
+// Future cache inline work will operate at the FILLARRAY loop level instead of
+// the AST level: detect that (x, z) repeats across cellHeight iterations and
+// add an inline HashMap lookup there. See cache/ package for the new approach.
 
     private static void generateConstructor(ClassWriter cw, String classInternal, int refCount) {
         MethodVisitor mv = cw.visitMethod(ACC_PUBLIC, "<init>",
@@ -226,136 +147,23 @@ public final class BytecodeGenerator {
         
         mv.visitInsn(RETURN);
         mv.visitMaxs(0, 0);
-        mv.visitEnd();
+mv.visitEnd();
     }
     
-    /**
-     * Count cache nodes in AST to allocate fields.
-     * Returns [cache2DCount, cacheOnceCount, cacheAllInCellCount].
-     */
-    private static int[] countCacheNodes(AstNode ast) {
-        int[] counts = new int[3];
-        countCacheNodesRecursive(ast, counts);
-        return counts;
-    }
-    
-    private static void countCacheNodesRecursive(AstNode node, int[] counts) {
-        if (node == null) return;
-        switch (node) {
-            case Cache2DNode c -> {
-                counts[0]++;
-                countCacheNodesRecursive(c.inner(), counts);
-            }
-            case CacheOnceNode c -> {
-                counts[1]++;
-                countCacheNodesRecursive(c.inner(), counts);
-            }
-            case CacheAllInCellNode c -> {
-                counts[2]++;
-                countCacheNodesRecursive(c.inner(), counts);
-            }
-            case CacheMarkerNode c -> {
-                // Count based on type
-                if (c instanceof Cache2DNode) counts[0]++;
-                else if (c instanceof CacheOnceNode) counts[1]++;
-                else if (c instanceof CacheAllInCellNode) counts[2]++;
-                countCacheNodesRecursive(c.inner(), counts);
-            }
-            case BinaryOpNode b -> {
-                countCacheNodesRecursive(b.left(), counts);
-                countCacheNodesRecursive(b.right(), counts);
-            }
-            case UnaryOpNode u -> countCacheNodesRecursive(u.child(), counts);
-            case ClampNode c -> countCacheNodesRecursive(c.child(), counts);
-            case RangeChoiceNode r -> {
-                countCacheNodesRecursive(r.input(), counts);
-                countCacheNodesRecursive(r.whenInRange(), counts);
-                countCacheNodesRecursive(r.whenOutOfRange(), counts);
-            }
-            case ShiftedNoiseNode s -> {
-                countCacheNodesRecursive(s.shiftX(), counts);
-                countCacheNodesRecursive(s.shiftY(), counts);
-                countCacheNodesRecursive(s.shiftZ(), counts);
-            }
-            case SplineNode s -> countCacheNodesRecursive(s.coordinateAst(), counts);
-            default -> {} // Leaf nodes
-        }
-    }
-
     private static void generateCompute(ClassWriter cw, String classInternal,
-                                         AstNode ast, Map<Object, Integer> refMap,
-                                         Map<AstNode, Integer> cache2DIndices,
-                                         Map<AstNode, Integer> cacheOnceIndices,
-                                         Map<AstNode, Integer> cacheAllInCellIndices,
-                                         int cache2DCount, int cacheOnceCount, int cacheAllInCellCount) {
-        MethodVisitor mv = cw.visitMethod(ACC_PUBLIC, "compute",
+                                         AstNode ast, Map<Object, Integer> refMap) {
+MethodVisitor mv = cw.visitMethod(ACC_PUBLIC, "compute",
             "(L" + ENGINE_CTX + ";)D", null, null);
         mv.visitCode();
 
-        // F8.4.D.1: Lazy initialization of cache fields on first call
-        Label cachesInitialized = new Label();
-        mv.visitVarInsn(ALOAD, 0);
-        mv.visitFieldInsn(GETFIELD, classInternal, "cachesInitialized", "Z");
-        mv.visitJumpInsn(IFNE, cachesInitialized);
-        
-        // Initialize Cache2D HashMaps
-        for (int i = 0; i < cache2DCount; i++) {
-            mv.visitVarInsn(ALOAD, 0);
-            mv.visitTypeInsn(NEW, "java/util/HashMap");
-            mv.visitInsn(DUP);
-            mv.visitMethodInsn(INVOKESPECIAL, "java/util/HashMap", "<init>", "()V", false);
-            mv.visitFieldInsn(PUTFIELD, classInternal, "cache2d_" + i, "Ljava/util/HashMap;");
-        }
-        // Initialize CacheOnce double[2] arrays
-        for (int i = 0; i < cacheOnceCount; i++) {
-            mv.visitVarInsn(ALOAD, 0);
-            mv.visitInsn(ICONST_2);
-            mv.visitIntInsn(NEWARRAY, T_DOUBLE);
-            mv.visitFieldInsn(PUTFIELD, classInternal, "cacheOnce_" + i, "[D");
-        }
-        // Initialize CacheAllInCell double[] arrays (size depends on cell dimensions)
-        // For now, use a default size of 64 (4x4x4 cell). Will be overridden if needed.
-        for (int i = 0; i < cacheAllInCellCount; i++) {
-            mv.visitVarInsn(ALOAD, 0);
-            mv.visitLdcInsn(64);
-            mv.visitIntInsn(NEWARRAY, T_DOUBLE);
-            // Fill with NaN to indicate uninitialized
-            mv.visitInsn(DUP);
-            mv.visitVarInsn(ASTORE, 3); // temp store
-            mv.visitInsn(ICONST_0);
-            Label loop = new Label();
-            Label end = new Label();
-            mv.visitLabel(loop);
-            mv.visitVarInsn(ILOAD, 4); // i (loop counter)
-            mv.visitLdcInsn(64);
-            mv.visitJumpInsn(IF_ICMPGE, end);
-            mv.visitVarInsn(ALOAD, 3);
-            mv.visitVarInsn(ILOAD, 4);
-            mv.visitLdcInsn(Double.NaN);
-            mv.visitInsn(DASTORE);
-            mv.visitIincInsn(4, 1);
-            mv.visitJumpInsn(GOTO, loop);
-            mv.visitLabel(end);
-            mv.visitFieldInsn(PUTFIELD, classInternal, "cacheAllInCell_" + i, "[D");
-        }
-        // Set cachesInitialized = true
-        mv.visitVarInsn(ALOAD, 0);
-        mv.visitInsn(ICONST_1);
-        mv.visitFieldInsn(PUTFIELD, classInternal, "cachesInitialized", "Z");
-        
-        mv.visitLabel(cachesInitialized);
+        // F8.4.D.11: Lazy cache init REMOVED — the cache2d_/cacheOnce_/cacheAllInCell_
+        // fields were unused because vanilla applies caches externally. The compute()
+        // method now goes directly to: allocate SinglePointContext → emit AST.
 
-        // F8.4.D.8 Sprint 2.1: Reuse a single SinglePointContext per CompiledDF instance.
-        // Previously each compute() call allocated a new SinglePointContext with 3 INVOKEINTERFACE
-        // calls to extract blockX/Y/Z. With 128 compute() per fillArray x 768 fillArrays = ~98,304
-        // allocations per chunk fill. Now: ONE SinglePointContext per CompiledDF, mutated
-        // via sharedSpc.set() using the engine FunctionContext from the caller (mutableCtx
-        // in fillArray path).
-        //
-        // F8.4.D.8 Sprint 2.1.1: NOTE the `set` method does NOT exist on MC vanilla's
-        // SinglePointContext (it's a record with final fields). We restore the original
-        // allocation pattern; the sharedSpc optimization requires a future vanilla-side
-        // patch or a different approach.
+        // Allocate SinglePointContext (1 per compute call) wrapping the engine ctx.
+        // F8.4.D.8 Sprint 2.1 attempted to share a SinglePointContext via set(), but
+        // vanilla SinglePointContext is a record with final fields — no setter exists.
+        // The shared-context optimization is deferred to a future vanilla patch.
         mv.visitTypeInsn(NEW, SINGLE_POINT);
         mv.visitInsn(DUP);
         mv.visitVarInsn(ALOAD, 1);
@@ -365,21 +173,17 @@ public final class BytecodeGenerator {
         mv.visitVarInsn(ALOAD, 1);
         mv.visitMethodInsn(INVOKEINTERFACE, ENGINE_CTX, "blockZ", "()I", true);
         mv.visitMethodInsn(INVOKESPECIAL, SINGLE_POINT, "<init>", "(III)V", false);
-        mv.visitVarInsn(ASTORE, 5); // Store in local 5 (after cache init locals)
+        mv.visitVarInsn(ASTORE, 5); // SinglePointContext in local 5
 
-        emitNode(mv, ast, classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
+        emitNode(mv, ast, classInternal, refMap);
         mv.visitInsn(DRETURN);
-        // F8.4.D.1: Specify maxLocals explicitly. We use locals 0-5:
-        // 0=this, 1=ctx, 2=SinglePointContext, 3-4=temp doubles, 5=loop counter
-        mv.visitMaxs(0, 10);
+        // Locals: 0=this, 1=ctx, 2=ref_i (for some nodes), 3-4=temps, 5=SinglePointContext
+        mv.visitMaxs(0, 6);
         mv.visitEnd();
     }
 
     private static void emitNode(MethodVisitor mv, AstNode node, String classInternal,
-                                    Map<Object, Integer> refMap,
-                                    Map<AstNode, Integer> cache2DIndices,
-                                    Map<AstNode, Integer> cacheOnceIndices,
-                                    Map<AstNode, Integer> cacheAllInCellIndices) {
+                                    Map<Object, Integer> refMap) {
         if (node == null) { mv.visitInsn(DCONST_0); return; }
 
         switch (node) {
@@ -448,7 +252,7 @@ public final class BytecodeGenerator {
                     mv.visitInsn(ACONST_NULL);
                 }
                 // Evaluate shift X: (shiftX + blockX) * xzScale
-                emitNode(mv, sn.shiftX(), classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
+                emitNode(mv, sn.shiftX(), classInternal, refMap);
                 mv.visitVarInsn(ALOAD, 5);
                 mv.visitMethodInsn(INVOKEINTERFACE, VANILLA_CTX, "blockX", "()I", true);
                 mv.visitInsn(I2D);
@@ -456,7 +260,7 @@ public final class BytecodeGenerator {
                 mv.visitLdcInsn(sn.xzScale());
                 mv.visitInsn(DMUL);
                 // Evaluate shift Y: (shiftY + blockY) * yScale
-                emitNode(mv, sn.shiftY(), classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
+                emitNode(mv, sn.shiftY(), classInternal, refMap);
                 mv.visitVarInsn(ALOAD, 5);
                 mv.visitMethodInsn(INVOKEINTERFACE, VANILLA_CTX, "blockY", "()I", true);
                 mv.visitInsn(I2D);
@@ -464,7 +268,7 @@ public final class BytecodeGenerator {
                 mv.visitLdcInsn(sn.yScale());
                 mv.visitInsn(DMUL);
                 // Evaluate shift Z: (shiftZ + blockZ) * xzScale
-                emitNode(mv, sn.shiftZ(), classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
+                emitNode(mv, sn.shiftZ(), classInternal, refMap);
                 mv.visitVarInsn(ALOAD, 5);
                 mv.visitMethodInsn(INVOKEINTERFACE, VANILLA_CTX, "blockZ", "()I", true);
                 mv.visitInsn(I2D);
@@ -485,7 +289,7 @@ public final class BytecodeGenerator {
             }
 
             case UnaryOpNode u -> {
-                emitNode(mv, u.child(), classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
+                emitNode(mv, u.child(), classInternal, refMap);
                 switch (u.op()) {
                     // F8.4.D: Use DUP2 for doubles (category2 types), not DUP (category1)
                     case SQUARE -> { mv.visitInsn(DUP2); mv.visitInsn(DMUL); }
@@ -531,7 +335,7 @@ public final class BytecodeGenerator {
             }
 
             case ClampNode cl -> {
-                emitNode(mv, cl.child(), classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
+                emitNode(mv, cl.child(), classInternal, refMap);
                 mv.visitLdcInsn(cl.min());
                 mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", "max", "(DD)D", false);
                 mv.visitLdcInsn(cl.max());
@@ -539,8 +343,8 @@ public final class BytecodeGenerator {
             }
 
             case BinaryOpNode b -> {
-                emitNode(mv, b.left(), classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
-                emitNode(mv, b.right(), classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
+                emitNode(mv, b.left(), classInternal, refMap);
+                emitNode(mv, b.right(), classInternal, refMap);
                 switch (b.op()) {
                     case ADD -> mv.visitInsn(DADD);
                     case MUL -> mv.visitInsn(DMUL);
@@ -556,7 +360,7 @@ public final class BytecodeGenerator {
                 Label end = new Label();
                 
                 // Evaluate input and store in local variable 6 (double occupies slots 6-7)
-                emitNode(mv, r.input(), classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
+                emitNode(mv, r.input(), classInternal, refMap);
                 mv.visitVarInsn(DSTORE, 6);
                 
                 // Check if input < minInclusive
@@ -572,12 +376,12 @@ public final class BytecodeGenerator {
                 mv.visitJumpInsn(IFGE, outRange);
                 
                 // In range: emit whenInRange
-                emitNode(mv, r.whenInRange(), classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
+                emitNode(mv, r.whenInRange(), classInternal, refMap);
                 mv.visitJumpInsn(GOTO, end);
                 
                 // Out of range: emit whenOutOfRange
                 mv.visitLabel(outRange);
-                emitNode(mv, r.whenOutOfRange(), classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
+                emitNode(mv, r.whenOutOfRange(), classInternal, refMap);
                 
                 mv.visitLabel(end);
                 // Stack has exactly one double value at this point
@@ -586,7 +390,7 @@ public final class BytecodeGenerator {
             // F8.4.D.1: Cache2D — NOT present in AST (caches applied externally by NoiseChunk).
             // If encountered, compute inner directly (should never happen in practice).
             case Cache2DNode c2d -> {
-                emitNode(mv, c2d.inner(), classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
+                emitNode(mv, c2d.inner(), classInternal, refMap);
             }
             
             case CacheOnceNode c1 -> {
@@ -660,7 +464,7 @@ public final class BytecodeGenerator {
                 }
                 // Now evaluate coordinate sub-DF → double
                 if (s.coordinateAst() != null) {
-                    emitNode(mv, s.coordinateAst(), classInternal, refMap, cache2DIndices, cacheOnceIndices, cacheAllInCellIndices);
+                    emitNode(mv, s.coordinateAst(), classInternal, refMap);
                 } else {
                     mv.visitInsn(DCONST_0);
                 }

@@ -45,8 +45,13 @@ public final class CompiledClassName {
      *        any stale v2 classes
      *   v4: F8.4.D.9 Sprint 2.1 — 4x unrolling REVERTED (made things 5x larger bytecode,
      *        exceeded JIT inlining budget); class shape reverted to v2 simple loop
+     *   v5: F8.4.D.11 — CLEANUP. Removed unused cache2d_/cacheOnce_/cacheAllInCell_
+     *        fields + lazy cachesInitialized init from bytecode. These were dead code
+     *        (the CacheMarkerNode never appears in the AST because vanilla applies
+     *        caches externally via NoiseChunk.wrapNew()). Also removed per-iteration
+     *        println timing (Sprint 2.1 reverted). Class shape: simpler.
      */
-    public static final int GENERATOR_VERSION = 4;
+    public static final int GENERATOR_VERSION = 5;
 
     private CompiledClassName() {}
 
