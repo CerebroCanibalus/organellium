@@ -376,6 +376,9 @@ public final class BytecodeGenerator {
             case ConstantNode c -> mv.visitLdcInsn(c.value());
 
             case YClampedGradientNode y -> {
+                // F8.4.D.8 Sprint 1.1: FMA inline.
+                // Pattern: result = fromValue + clamp(t, 0, 1) * (toValue - fromValue)
+                // Equivalent: Math.fma(clamp(t), toValue - fromValue, fromValue) — 1 fused instruction.
                 mv.visitVarInsn(ALOAD, 5); // SinglePointContext
                 mv.visitMethodInsn(INVOKEINTERFACE, VANILLA_CTX, "blockY", "()I", true);
                 mv.visitInsn(I2D);
@@ -388,9 +391,8 @@ public final class BytecodeGenerator {
                 mv.visitInsn(DCONST_1);
                 mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", "min", "(DD)D", false);
                 mv.visitLdcInsn(y.toValue() - y.fromValue());
-                mv.visitInsn(DMUL);
                 mv.visitLdcInsn(y.fromValue());
-                mv.visitInsn(DADD);
+                mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", "fma", "(DDD)D", false);
             }
 
             case NoiseNode n -> {
@@ -668,12 +670,11 @@ public final class BytecodeGenerator {
         mv.visitCode();
         
         // F8.4.D.1: Instrumented fillArray to measure where time is spent
-        // Create reusable MutableFunctionContext
-        mv.visitTypeInsn(NEW, "team/visceral/organellium/impl/bridge/dfc/MutableFunctionContext");
-        mv.visitInsn(DUP);
-        mv.visitMethodInsn(INVOKESPECIAL, 
-            "team/visceral/organellium/impl/bridge/dfc/MutableFunctionContext", 
-            "<init>", "()V", false);
+        // F8.4.D.8 Sprint 1.3: use ThreadLocal pool instead of allocating new each fillArray.
+        // MutableFunctionContext.borrow() returns the same instance for all calls in this thread.
+        mv.visitMethodInsn(INVOKESTATIC,
+            "team/visceral/organellium/impl/bridge/dfc/MutableFunctionContext",
+            "borrow", "()Lteam/visceral/organellium/impl/bridge/dfc/MutableFunctionContext;", false);
         mv.visitVarInsn(ASTORE, 3); // store in local 3
         
         // Timing variables

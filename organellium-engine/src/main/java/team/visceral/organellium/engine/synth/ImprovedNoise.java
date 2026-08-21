@@ -116,6 +116,9 @@ public final class ImprovedNoise {
     private static double lerp3(double fx, double fy, double fz,
                                 double d0, double d1, double d2, double d3,
                                 double d4, double d5, double d6, double d7) {
+        // NOTE: F8.4.D.8 Sprint 1.4 tried Math.fma here but it was 80% SLOWER (3.76s -> 6.93s).
+        // Reason: Math.fma in this context introduces an extra intermediate (d1-d0, etc.) that
+        // prevents the JIT from fusing and increases register pressure. Reverted to lerp().
         double d11 = lerp(d0, d1, fx);
         double d12 = lerp(d2, d3, fx);
         double d13 = lerp(d4, d5, fx);
