@@ -2,7 +2,7 @@ package team.visceral.organellium.impl.server.bridge;
 
 import net.minecraft.world.level.levelgen.DensityFunction;
 import team.visceral.organellium.impl.bridge.dfc.CompiledDensityFunction;
-import team.visceral.organellium.impl.bridge.dfc.DfcConfig;
+import team.visceral.organellium.impl.bridge.dfc.DfProfiler;
 import team.visceral.organellium.impl.bridge.dfc.VanillaTreeCompiler;
 
 /**
@@ -14,16 +14,17 @@ import team.visceral.organellium.impl.bridge.dfc.VanillaTreeCompiler;
  * delegates to the compiled function (inlined bytecode with cache calls)
  * instead of the adapter dispatch.</p>
  *
- * <p><b>F8.4.A</b>: computeCount only incremented when logging is enabled (was
- * unconditional thread-safe overhead in hot path).</p>
+ * <p><b>F8.4.D.1 profiling</b>: when {@code -Dorganellium.dfc.profile=true},
+ * every {@code compute()} and {@code fillArray()} records its wall time
+ * under the DF's simple class name into {@link DfProfiler}.</p>
  */
-// [DELTA] — F8.3a: adaptador DF de MC → DF del engine. F8.4.1: DFC integration. F8.4.A: perf fixes.
+// [DELTA] — F8.3a: adaptador DF de MC → DF del engine. F8.4.1: DFC integration. F8.4.A: perf fixes. F8.4.D.1: legible profiling.
 public final class MinecraftDensityFunctionAdapter implements team.visceral.organellium.engine.func.DensityFunction {
 
     private final DensityFunction delegate;
     /** The compiled function (null if compilation failed or not attempted). */
     private CompiledDensityFunction compiled;
-    /** Counts total compute() calls — only incremented when DfcConfig.logCompilation is true. */
+    /** Counts total compute() calls — only incremented when logging is enabled. */
     public static long computeCount;
 
     public MinecraftDensityFunctionAdapter(DensityFunction delegate) {
@@ -32,46 +33,55 @@ public final class MinecraftDensityFunctionAdapter implements team.visceral.orga
 
     @Override
     public double compute(team.visceral.organellium.engine.func.DensityFunction.FunctionContext context) {
-        if (compiled != null) {
-            return compiled.compute(context);
+        // F8.4.D.1 DIAG: one-shot diagnostic for the first call to confirm flag wiring.
+        if (!diagPrinted) {
+            diagPrinted = true;
+            System.out.println("[MDFA.diag] isEnabled()=" + DfProfiler.isEnabled()
+                + " property=" + System.getProperty("organellium.dfc.profile")
+                + " compiled=" + (compiled != null)
+                + " delegate=" + delegate.getClass().getSimpleName());
         }
-        if (DfcConfig.logCompilation) computeCount++;
-        return delegate.compute(new DensityFunction.SinglePointContext(
-            context.blockX(), context.blockY(), context.blockZ()));
+        if (!DfProfiler.isEnabled()) {
+            if (compiled != null) return compiled.compute(context);
+            return delegate.compute(new DensityFunction.SinglePointContext(
+                context.blockX(), context.blockY(), context.blockZ()));
+        }
+        String name = dfName();
+        long t0 = System.nanoTime();
+        try {
+            if (compiled != null) return compiled.compute(context);
+            return delegate.compute(new DensityFunction.SinglePointContext(
+                context.blockX(), context.blockY(), context.blockZ()));
+        } finally {
+            DfProfiler.record(name, System.nanoTime() - t0);
+        }
     }
+
+    private static boolean diagPrinted = false;
 
     @Override
     public void fillArray(double[] array, team.visceral.organellium.engine.func.DensityFunction.ContextProvider provider) {
-        long t0 = System.nanoTime();
-        if (compiled != null) {
-            compiled.fillArray(array, provider);
-            long t1 = System.nanoTime();
-            adapterFillArrayCompiledNs += (t1 - t0);
-            adapterFillArrayCompiledCalls++;
-            if (adapterFillArrayLogged < 3) {
-                System.out.println("[Adapter] fillArray COMPILED: time=" + ((t1 - t0) / 1e6) + "ms len=" + array.length);
-                adapterFillArrayLogged++;
+        if (!DfProfiler.isEnabled()) {
+            if (compiled != null) {
+                compiled.fillArray(array, provider);
+                return;
+            }
+            for (int i = 0; i < array.length; i++) {
+                array[i] = compute(provider.forIndex(i));
             }
             return;
         }
-        for (int i = 0; i < array.length; i++) {
-            array[i] = compute(provider.forIndex(i));
-        }
-        long t1 = System.nanoTime();
-        adapterFillArrayUncompiledNs += (t1 - t0);
-        adapterFillArrayUncompiledCalls++;
-        if (adapterFillArrayLogged < 3) {
-            System.out.println("[Adapter] fillArray UNCOMPILED: time=" + ((t1 - t0) / 1e6) + "ms len=" + array.length + " df=" + delegate.getClass().getSimpleName());
-            adapterFillArrayLogged++;
+        String name = dfName() + ".fillArray";
+        long t0 = System.nanoTime();
+        try {
+            if (compiled != null) { compiled.fillArray(array, provider); return; }
+            for (int i = 0; i < array.length; i++) {
+                array[i] = compute(provider.forIndex(i));
+            }
+        } finally {
+            DfProfiler.record(name, System.nanoTime() - t0);
         }
     }
-    
-    // F8.4.D.1 DEEP DEBUG
-    public static long adapterFillArrayCompiledNs = 0;
-    public static long adapterFillArrayCompiledCalls = 0;
-    public static long adapterFillArrayUncompiledNs = 0;
-    public static long adapterFillArrayUncompiledCalls = 0;
-    private static int adapterFillArrayLogged = 0;
 
     @Override
     public team.visceral.organellium.engine.func.DensityFunction mapAll(
@@ -107,5 +117,20 @@ public final class MinecraftDensityFunctionAdapter implements team.visceral.orga
         if (compiled != null) return true;
         compiled = compiler.compile(delegate);
         return compiled != null;
+    }
+
+    /** Short human-readable label for this DF, used in the profiler summary. */
+    private String dfName() {
+        if (compiled != null) {
+            String cn = compiled.getClass().getSimpleName();
+            // Strip "CompiledDF_" prefix for readability.
+            int u = cn.indexOf('_');
+            return u >= 0 ? cn.substring(u + 1) : cn;
+        }
+        String cn = delegate.getClass().getName();
+        int dot = cn.lastIndexOf('.');
+        int dollar = cn.lastIndexOf('$');
+        int cut = Math.max(dot, dollar);
+        return cut >= 0 ? cn.substring(cut + 1) : cn;
     }
 }

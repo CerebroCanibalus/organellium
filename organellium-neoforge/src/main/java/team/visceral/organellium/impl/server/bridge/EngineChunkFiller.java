@@ -123,6 +123,9 @@ public final class EngineChunkFiller {
         totalAdvanceCellNs = totalSwapSlicesNs = totalComputeCallNs = 0;
         totalFills = 0;
         MinecraftDensityFunctionAdapter.computeCount = 0;
+        // F8.4.D.1: dump the per-DF profiler table (if enabled) right after the
+        // timing breakdown so the bottleneck is named, not just a number.
+        team.visceral.organellium.impl.bridge.dfc.DfProfiler.dumpAndReset();
         NoiseChunk.selectCellInterpolatorNs = 0;
         NoiseChunk.selectCellFillArrayNs = 0;
         NoiseChunk.fillAllDirectlyTotalNs = 0;

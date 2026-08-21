@@ -116,12 +116,33 @@ neoForge {
             type = "client"
             systemProperty("organellium.enableGameTest", "true")
             systemProperty("organellium.runAutomatedTests", "true")
+            // F8.4.D.1: pass through the DFC profile flag via JVM -D so we don't depend
+            // on Gradle property propagation (which doesn't reach the child JVM).
+            systemProperty("organellium.dfc.profile",
+                System.getProperty("organellium.dfc.profile")
+                ?: providers.systemProperty("organellium.dfc.profile").getOrElse("false"))
             programArgument("--gametest")
             // Filtro opcional: -Porganellium.testPrefix=<prefix> corre solo los
             // tests cuyo nombre empiece por el prefijo (útil para validar un test
             // sin que los tests heredados frágiles aborten el batch).
             providers.gradleProperty("organellium.testPrefix").orNull?.let { prefix ->
                 programArgument("--gameTestPrefix=$prefix")
+            }
+            // F8.4.D.1: JFR profiling — activado con -Porganellium.jfr.enabled=true.
+            // Los flags se pasan via systemProperty porque el DSL de gameTest no expone jvmArgs.
+            providers.gradleProperty("organellium.jfr.enabled").orNull?.let { _ ->
+                val jfrFile = project.findProperty("organellium.jfr.file")?.toString() ?: "build/gametest-profile.jfr"
+                val jfrDuration = project.findProperty("organellium.jfr.duration")?.toString() ?: "60s"
+                val jfrFileAbs = file(jfrFile).absolutePath
+                // Activar JFR via system properties (los flags -XX: funcionan como properties en NeoForge)
+                systemProperty("jdk.jfr.filename", jfrFileAbs)
+                systemProperty("jdk.jfr.duration", jfrDuration)
+                // Pasamos los flags JVM via GRADLE_OPTS al daemon — los -XX: se heredan
+                environment("GRADLE_OPTS",
+                    "-XX:+UnlockCommercialFeatures -XX:+FlightRecorder " +
+                    "-XX:StartFlightRecording=duration=$jfrDuration,filename=$jfrFileAbs,settings=profile " +
+                    "-XX:FlightRecorderOptions=stackdepth=256"
+                )
             }
         }
     }

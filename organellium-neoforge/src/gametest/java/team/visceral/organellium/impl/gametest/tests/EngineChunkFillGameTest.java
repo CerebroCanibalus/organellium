@@ -52,6 +52,34 @@ public class EngineChunkFillGameTest {
         ServerLevel level = helper.getLevel();
         long seed = 1024L;
 
+        // F8.4.D.1: JFR profiling around the engine fill — activated via systemProperty
+        // or default to disabled. Captures exactly the fill period, not startup.
+        jdk.jfr.Recording jfrRecording = null;
+        String jfrPath = null;
+        boolean jfrEnabled = Boolean.getBoolean("organellium.jfr.enabled");
+        if (jfrEnabled) {
+            try {
+                jfrRecording = new jdk.jfr.Recording(jdk.jfr.Configuration.getConfiguration("profile"));
+                jfrRecording.setName("EngineFill");
+                jfrRecording.setMaxSize(100_000_000L); // 100MB cap
+                jfrRecording.setMaxAge(java.time.Duration.ofSeconds(60));
+                // Enable execution sampling
+                jfrRecording.enable("jdk.ExecutionSample");
+                jfrRecording.enable("jdk.CPULoad");
+                jfrRecording.enable("jdk.GCPhasePause");
+                jfrRecording.enable("jdk.ObjectAllocationInNewTLAB");
+                // Save to working directory
+                String workingDir = System.getProperty("user.dir");
+                jfrPath = workingDir + "/build/engine-fill-profile.jfr";
+                jfrRecording.setDestination(java.nio.file.Path.of(jfrPath));
+                jfrRecording.start();
+                LOGGER.info("[JFR] Recording started: {}", jfrPath);
+            } catch (Exception e) {
+                LOGGER.warn("[JFR] Failed to start recording: {}", e.getMessage());
+                jfrRecording = null;
+            }
+        }
+
         // Resolve the REAL overworld noise generator (the test world is
         // superflat, so we build from the LevelStem/NOISE_SETTINGS registry).
         NoiseBasedChunkGenerator generator = resolveOverworldGenerator(level);
@@ -92,6 +120,20 @@ public class EngineChunkFillGameTest {
         long fillEnd = System.nanoTime();
         LOGGER.info("[EngineFill] single chunk fill took {}ms", (fillEnd - fillStart) / 1_000_000);
         EngineChunkFiller.logTimingAndReset();
+
+        // Stop JFR and dump
+        if (jfrRecording != null) {
+            try {
+                jfrRecording.stop();
+                jfrRecording.close();
+                java.nio.file.Path dest = jfrRecording.getDestination();
+                if (dest != null) {
+                    LOGGER.info("[JFR] Recording saved to: {}", dest.toString());
+                }
+            } catch (Exception e) {
+                LOGGER.warn("[JFR] Failed to stop recording: {}", e.getMessage());
+            }
+        }
 
         // Compare every 4th block in every column (dense enough to catch
         // interpolation/aquifer divergence, cheap enough for a gametest).
