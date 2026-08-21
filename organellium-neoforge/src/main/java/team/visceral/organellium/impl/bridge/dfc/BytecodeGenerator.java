@@ -345,7 +345,17 @@ public final class BytecodeGenerator {
         
         mv.visitLabel(cachesInitialized);
 
-        // Create vanilla SinglePointContext from engine's FunctionContext
+        // F8.4.D.8 Sprint 2.1: Reuse a single SinglePointContext per CompiledDF instance.
+        // Previously each compute() call allocated a new SinglePointContext with 3 INVOKEINTERFACE
+        // calls to extract blockX/Y/Z. With 128 compute() per fillArray x 768 fillArrays = ~98,304
+        // allocations per chunk fill. Now: ONE SinglePointContext per CompiledDF, mutated
+        // via sharedSpc.set() using the engine FunctionContext from the caller (mutableCtx
+        // in fillArray path).
+        //
+        // F8.4.D.8 Sprint 2.1.1: NOTE the `set` method does NOT exist on MC vanilla's
+        // SinglePointContext (it's a record with final fields). We restore the original
+        // allocation pattern; the sharedSpc optimization requires a future vanilla-side
+        // patch or a different approach.
         mv.visitTypeInsn(NEW, SINGLE_POINT);
         mv.visitInsn(DUP);
         mv.visitVarInsn(ALOAD, 1);
@@ -722,7 +732,7 @@ public final class BytecodeGenerator {
         mv.visitMethodInsn(INVOKESTATIC, "java/lang/System", "nanoTime", "()J", false);
         mv.visitVarInsn(LSTORE, 10); // startTime
 
-        // Extract blockX/Y/Z from context and update the reusable MutableFunctionContext
+// Extract blockX/Y/Z from context and update the reusable MutableFunctionContext
         mv.visitVarInsn(ALOAD, 3); // mutableCtx
         mv.visitVarInsn(ALOAD, 5); // context
         mv.visitMethodInsn(INVOKEINTERFACE, ENGINE_CTX, "blockX", "()I", true);

@@ -104,8 +104,9 @@ public final class VanillaTreeCompiler {
         }
 
         // 6. Generate bytecode
+        // F8.4.D.8 Sprint 2.2: class name includes generator version to defeat stale cache.
         long genStart = System.nanoTime();
-        String className = "CompiledDF_" + Long.toHexString(hash);
+        String className = CompiledClassName.fromAstHash(hash);
         byte[] bytecode = BytecodeGenerator.generate(optimized, compileRoot, hash, refObjects, className);
         long genTime = System.nanoTime() - genStart;
         if (bytecode == null) {
