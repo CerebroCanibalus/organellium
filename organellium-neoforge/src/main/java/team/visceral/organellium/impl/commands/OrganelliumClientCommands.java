@@ -13,6 +13,7 @@ import team.visceral.organellium.impl.cauce.CauceOrchestrator;
 import team.visceral.organellium.impl.compat.OrganelliumCompat;
 import team.visceral.organellium.impl.cauce.gametest.CauceGameTestSession;
 import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
+import team.visceral.organellium.impl.cauce.metrics.VertigoMetrics;
 import team.visceral.organellium.impl.cauce.scheduler.VertigoConfig;
 import team.visceral.organellium.impl.render.indirect.IndirectDrawConfig;
 import team.visceral.organellium.impl.render.profiling.RenderPipelineProfiler;
@@ -87,6 +88,19 @@ public final class OrganelliumClientCommands {
                                 .executes(ctx -> {
                                     ctx.getSource().sendSuccess(() -> Component.literal(
                                             "VERTIGO (prioridad vertical): " + VertigoConfig.report()), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("report")
+                                .executes(ctx -> {
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            VertigoMetrics.getInstance().report()), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("reset")
+                                .executes(ctx -> {
+                                    VertigoMetrics.getInstance().reset();
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "VERTIGO metrics reset. Protocolo A/B: off→reset→escenario→report, on→reset→mismo escenario→report."), false);
                                     return 1;
                                 }))
                         .then(Commands.literal("on")

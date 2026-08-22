@@ -11,6 +11,7 @@ import team.visceral.organellium.impl.cauce.CauceOrchestrator;
 import team.visceral.organellium.impl.cauce.jobs.CauceCancellationToken;
 import team.visceral.organellium.impl.cauce.jobs.CauceChunkJobRouter;
 import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
+import team.visceral.organellium.impl.cauce.metrics.VertigoMetrics;
 import team.visceral.organellium.impl.cauce.scheduler.CauceLane;
 import team.visceral.organellium.impl.cauce.scheduler.VertigoPriority;
 import team.visceral.organellium.impl.cauce.snapshot.CauceChunkRenderContext;
@@ -551,6 +552,10 @@ public class RenderSectionManager {
         for (var result : filtered) {
             ChunkLifecycleMetrics.getInstance().recordUploaded(result.render.getPosition().asLong());
 
+            // [DELTA] W1 VERTIGO: telemetría de completion — permite comparar el
+            // orden de ENTREGA contra el de SUBMISSION (saturación de workers visible).
+            VertigoMetrics.getInstance().recordCompleted(result.render.getCenterY(), this.cameraPosition.y);
+
             if(result.info != null) {
                 this.updateSectionInfo(result.render, result.info);
                 if (this.translucencySorting) {
@@ -676,11 +681,18 @@ public class RenderSectionManager {
                         this.rebuildLists.get(type).add(section);
                         continue;
                     }
+
+                    // [DELTA] W1 VERTIGO: telemetría del orden de submission
+                    // (solo tareas ACEPTADAS — las rechazadas por backpressure se re-encolan).
+                    VertigoMetrics.getInstance().recordSubmitted(section.getCenterY(), this.cameraPosition.y);
                 } else {
                     // Legacy synchronous chunk builder
                     var job = this.builder.scheduleTask(task, type.isImportant(), collector::onJobFinished);
                     collector.addSubmittedJob(job);
                     section.setBuildCancellationToken(job);
+
+                    // [DELTA] W1 VERTIGO: misma telemetría en la ruta legacy.
+                    VertigoMetrics.getInstance().recordSubmitted(section.getCenterY(), this.cameraPosition.y);
                 }
 
                 if (!type.isSort()) {

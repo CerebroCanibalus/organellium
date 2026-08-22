@@ -1,5 +1,6 @@
 package team.visceral.organellium.impl.cauce.scheduler;
 
+import team.visceral.organellium.impl.cauce.metrics.VertigoMetrics;
 import team.visceral.organellium.impl.render.chunk.ChunkUpdateType;
 import team.visceral.organellium.impl.render.chunk.RenderSection;
 
@@ -62,6 +63,8 @@ public final class VertigoPriority {
         for (RenderSection section : sections) {
             queue.add(section);
         }
+        // Telemetría anti-autoengaño: probar que el reordenado SE EJECUTÓ.
+        VertigoMetrics.getInstance().recordSortApplied(sections.length);
     }
 
     private static double score(RenderSection section, double camX, double camY, double camZ,
