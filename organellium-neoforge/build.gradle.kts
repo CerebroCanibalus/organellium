@@ -102,6 +102,10 @@ neoForge {
             systemProperty("organellium.engine.parallel", providers.systemProperty("organellium.engine.parallel").getOrElse("false"))
             // W2-SURFACE: micro-profiler de buildSurface (sampling del server thread).
             systemProperty("organellium.profile.surface", providers.systemProperty("organellium.profile.surface").getOrElse("false"))
+systemProperty("organellium.profile.timeline", providers.systemProperty("organellium.profile.timeline").getOrElse("false"))
+systemProperty("organellium.profile.timeline.out",
+    providers.systemProperty("organellium.profile.timeline.out")
+        .getOrElse(rootProject.layout.buildDirectory.file("cpu-gpu-timeline.csv").get().asFile.absolutePath))
             // W2 threading: fases desviadas del hilo worldgen a pool propio (default ON).
             systemProperty("organellium.threading.phases", providers.systemProperty("organellium.threading.phases").getOrElse("surface,carvers"))
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))

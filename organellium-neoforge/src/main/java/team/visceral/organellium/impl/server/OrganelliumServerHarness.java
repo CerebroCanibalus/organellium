@@ -66,6 +66,8 @@ public class OrganelliumServerHarness {
         // W2-SURFACE: micro-profiler de buildSurface (sampling del server thread).
         // Idempotente; no-op sin -Dorganellium.profile.surface=true.
         SurfaceProfiler.getInstance().ensureStarted(Thread.currentThread());
+        // W2.5: timeline de estrés CPU/GPU (no-op sin -Dorganellium.profile.timeline=true).
+        CpuGpuTimelineProfiler.getInstance().ensureStarted();
         tickProfiler.beginTick();
     }
 
@@ -79,7 +81,8 @@ public class OrganelliumServerHarness {
         ticksSinceLog++;
         if (ticksSinceLog >= LOG_INTERVAL_TICKS) {
             ticksSinceLog = 0;
-            LOGGER.info("[Harness] {} | {}", WorldgenPhaseOffloader.getInstance().telemetry(), report());
+            LOGGER.info("[Harness] {} {} | {}", WorldgenPhaseOffloader.getInstance().telemetry(),
+                    CpuGpuTimelineProfiler.getInstance().summaryLine(), report());
             // W2-SURFACE: ventana del micro-profiler (dump interno cada ~6 ventanas).
             SurfaceProfiler.getInstance().tickReportWindow();
         }
