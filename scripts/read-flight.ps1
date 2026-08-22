@@ -63,8 +63,8 @@ if ($tpsSamples) {
     Write-Output ("TPS: mediana={0:N1} max={1:N1} (muestras={2})" -f $med, $max, $tpsSamples.Count)
 }
 
-# 5. Bloque [Vertigo] (multi-línea: cabecera + distribución)
-$vertIdx = @($lines | Select-String -Pattern "\[Vertigo\]").LineNumber
+# 5. Bloque VERTIGO (multi-línea: cabecera + distribución)
+$vertIdx = @($lines | Select-String -Pattern "VERTIGO metrics").LineNumber
 if ($vertIdx.Count -gt 0) {
     $i = $vertIdx[-1] - 1
     Write-Output "--- VERTIGO (último reporte) ---"
