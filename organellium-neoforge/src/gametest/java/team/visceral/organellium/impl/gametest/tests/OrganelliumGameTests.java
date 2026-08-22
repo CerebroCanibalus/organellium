@@ -351,42 +351,34 @@ public class OrganelliumGameTests {
     }
 
     /**
-     * Engine (F8) — fase 2 (workers paralelos): capa de decisión. El mixin
-     * {@code ChunkStepEngineMixin} desvía SOLO fases worker-safe configuradas.
-     * Invariantes: (a) default config incluye BIOMES pero NO SURFACE/LIGHT;
-     * (b) shouldParallelize es true para fases configuradas cuando el pool está
-     * activo y false en caso contrario; (c) el pool expone un Executor que
-     * ejecuta tareas (base de executePhaseAsync).
+     * Engine (plan v3): modo observación del puente. Invariantes: (a) el ciclo
+     * enable → startWorkers funciona; (b) onChunkScheduled registra chunks en
+     * el DAG de observación; (c) el pool expone un Executor funcional
+     * (base del threading W2).
      */
     @GameTest
-    public static void testEnginePhase2DecisionLayer(GameTestHelper helper) {
+    public static void testEngineObservationMode(GameTestHelper helper) {
         var bridge = team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance();
 
-        // F8.4.C: The old Fase 2 parallel (biomes/structure_references) is retired
-        // due to deadlock risk. The new approach is noiseParallel: submit
-        // EngineChunkFiller.fill() to the worker pool via fillFromNoise intercept.
-        // Both fill and noiseParallel default to FALSE (OPT-IN).
+        // Plan v3 (W0): the bridge is OBSERVATION-ONLY. The F8 functional fill
+        // (EngineChunkFiller + adapters) was removed; threading (W2) will rebuild
+        // execution on this scheduler with the validated async pattern.
 
-        // (a) Config defaults: fill=false, noiseParallel=false
-        helper.assertFalse(team.visceral.organellium.impl.server.EngineConfig.fillEnabled(),
-                "fill must be disabled by default");
-        helper.assertFalse(team.visceral.organellium.impl.server.EngineConfig.noiseParallelEnabled(),
-                "noiseParallel must be disabled by default");
-
-        // (b) Bridge lifecycle: enable → startWorkers → verify
+        // (a) Bridge lifecycle: enable → startWorkers → verify
         bridge.enable();
         bridge.startWorkers();
         helper.assertTrue(bridge.areWorkersStarted(), "workers must be started after startWorkers()");
 
-        // Without fill+noiseParallel, bridge should not divert anything
-        helper.assertFalse(bridge.shouldParallelize("BIOMES"),
-                "shouldParallelize returns false when parallelPhases is empty");
+        // (b) Scheduler registration via onChunkScheduled (observation path)
+        bridge.onChunkScheduled(3, 4);
+        helper.assertTrue(bridge.scheduledChunks() >= 1,
+                "onChunkScheduled must register chunks in observation mode");
 
         // (c) Pool exposes an Executor that executes tasks
         var scheduler = new team.visceral.organellium.engine.scheduler.ChunkScheduler();
         scheduler.registerChunk(new team.visceral.organellium.engine.scheduler.ChunkPosition(1, 2), 0);
         var pool = new team.visceral.organellium.engine.workers.WorldgenWorkerPool(
-                scheduler, task -> { /* fase 3 — drain loop no usado en fase 2 */ }, 2);
+                scheduler, task -> { /* drain loop reservado para threading (W2) */ }, 2);
         var done = new java.util.concurrent.atomic.AtomicBoolean(false);
         pool.executor().execute(() -> done.set(true));
         long deadline = System.currentTimeMillis() + 2000;
@@ -396,7 +388,6 @@ public class OrganelliumGameTests {
         helper.assertTrue(done.get(), "pool executor must execute submitted tasks");
         pool.stop();
 
-        bridge.setParallelEnabled(false);
         bridge.disable();
         helper.assertTrue(!bridge.isEnabled(), "bridge must be disabled after test");
         helper.succeed();

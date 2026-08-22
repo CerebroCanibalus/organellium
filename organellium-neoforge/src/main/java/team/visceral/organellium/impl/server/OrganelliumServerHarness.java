@@ -11,9 +11,8 @@ import team.visceral.cytoplasm.telemetry.TickProfiler;
  * Server-side harness (F7): connects Cytoplasm telemetry to the integrated server.
  *
  * <p>Measures TPS/MSPT via {@link ServerTickEvent} and per-phase worldgen cost via
- * {@link ServerChunkMetrics} (fed by {@code ChunkStepMixin}). This is the
- * measurement base that decides the Engine (F8) — without it, every claim about
- * worldgen speed is rumor.</p>
+ * {@link ServerChunkMetrics}. This is the measurement base of the worldgen core
+ * (plan v3) — without it, every claim about worldgen speed is rumor.</p>
  *
  * <p>Logs a summary every {@link #LOG_INTERVAL_TICKS} ticks so the numbers are
  * visible in latest.log without interaction (validación en mundo real 2026-08-12).</p>

@@ -1,46 +1,27 @@
 package team.visceral.organellium.impl.server;
 
-import net.minecraft.server.level.GenerationChunkHolder;
-import net.minecraft.util.StaticCache2D;
-import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.status.ChunkStep;
-import net.minecraft.world.level.chunk.status.WorldGenContext;
-import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
-import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
-import net.minecraft.world.level.levelgen.RandomState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import team.visceral.organellium.engine.random.PositionalRandomFactory;
-import team.visceral.organellium.engine.random.XoroshiroRandomSource;
 import team.visceral.organellium.engine.scheduler.ChunkPosition;
 import team.visceral.organellium.engine.scheduler.ChunkScheduler;
 import team.visceral.organellium.engine.workers.WorldgenWorkerPool;
-import team.visceral.organellium.impl.mixin.features.server.ChunkStepEngineInvoker;
-import team.visceral.organellium.impl.server.bridge.EngineChunkFiller;
-import team.visceral.organellium.impl.server.bridge.NoiseChunkCapture;
-
-import java.util.concurrent.CompletableFuture;
 
 /**
- * NeoForge bridge for the Organellium Engine (F8) — connects the pure engine
- * (scheduler + workers, no Minecraft) to the real server worldgen.
+ * NeoForge bridge for the Organellium worldgen core (plan v3 "Organellium Core")
+ * — connects the pure engine (scheduler + workers, no Minecraft) to the real
+ * server worldgen in <b>observation mode</b>.
  *
- * <p><b>Fase 1 (observación, sin riesgo)</b>: the bridge feeds the engine's
- * {@link ChunkScheduler} with the chunks that vanilla already schedules (via the
- * {@code ChunkMap.scheduleGenerationTask} mixin) and exposes telemetry — TPS,
- * queued chunks, ready tasks, phase progress. NO replaces vanilla execution; it
- * observes and measures first (patrón de F7: medir antes de tocar).</p>
+ * <p>The bridge feeds the engine's {@link ChunkScheduler} with the chunks that
+ * vanilla already schedules (via {@code ChunkMapSchedulingMixin}) and exposes
+ * telemetry — queued chunks, ready tasks, phase progress. It does NOT replace
+ * vanilla execution (patrón F7: medir antes de tocar).</p>
  *
- * <p><b>Fase 2 (workers paralelos, 2026-08-12)</b>: vanilla 1.21.1 runs ALL
- * worldgen on the server thread (verified against bytecode: the ChunkMap's
- * main/worker "dispatchers" are two named queues of the SAME TaskExecutor).
- * The bridge diverts worker-safe phases ({@code engine.parallelPhases}, default
- * {@code biomes,structure_references}) to the engine worker pool via the
- * {@code ChunkStep.apply} mixin. The future vanilla waits on is completed on
- * the worker; vanilla's {@code .handle(...)} then updates the holder through
- * its thread-safe atomics — transparent to vanilla.</p>
+ * <p>W0 (2026-08-21): reduced to observation-only after the strategic pivot —
+ * the F8 functional fill ({@code EngineChunkFiller} + adapters) was removed.
+ * The threading module (W2) will rebuild execution ON this scheduler using the
+ * validated async pattern (intercept fillFromNoise, never step.apply).</p>
  */
-// [DELTA] — F8: puente NeoForge al Engine.
+// [DELTA] — plan v3: puente NeoForge en modo observación.
 public final class OrganelliumEngineBridge {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("OrganelliumEngineBridge");
@@ -50,14 +31,10 @@ public final class OrganelliumEngineBridge {
     private WorldgenWorkerPool workerPool;
     private boolean enabled;
     private boolean workersStarted;
-    private volatile boolean parallelEnabled;
     private int scheduledChunks;
-    private volatile int activeWorkers;
-    private long fillCount;
     private final int workerCount = Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
 
     private OrganelliumEngineBridge() {
-        this.parallelEnabled = EngineConfig.parallelEnabled();
     }
 
     public static OrganelliumEngineBridge getInstance() {
@@ -94,9 +71,9 @@ public final class OrganelliumEngineBridge {
     }
 
     /**
-     * Called by the {@code ChunkMap.scheduleGenerationTask} mixin when vanilla
-     * schedules a chunk for generation. Registers it in the engine DAG and, when
-     * the worker pool is active, hands the pure phases to the workers.
+     * Called by the {@code ChunkMapSchedulingMixin} when vanilla schedules a
+     * chunk for generation. Registers it in the engine DAG for telemetry and
+     * future priority decisions (VERTIGO).
      */
     public void onChunkScheduled(int chunkX, int chunkZ) {
         if (!enabled) {
@@ -110,20 +87,19 @@ public final class OrganelliumEngineBridge {
     }
 
     /**
-     * Creates the engine worker pool. Fase 2 uses the pool ONLY as an
-     * {@link java.util.concurrent.Executor} for diverted phases — the drain loop
-     * ({@code WorldgenWorkerPool.start()}) stays reserved for Fase 3
-     * (scheduler-driven worldgen).
+     * Creates the engine worker pool (idle). The drain loop stays reserved for
+     * the threading module (W2) — today the pool exists so telemetry can report
+     * capacity and W2 has a warm path.
      */
     public void startWorkers() {
         if (!enabled || workersStarted) {
             return;
         }
         workerPool = new WorldgenWorkerPool(scheduler, task -> {
-            throw new UnsupportedOperationException("drain loop reserved for fase 3");
+            throw new UnsupportedOperationException("drain loop reserved for threading (W2)");
         }, workerCount);
         workersStarted = true;
-        LOGGER.info("[Engine] pool de workers listo ({} workers, fase 2: solo Executor)", workerCount);
+        LOGGER.info("[Engine] pool de workers listo ({} workers, idle hasta W2)", workerCount);
     }
 
     public void stopWorkers() {
@@ -138,125 +114,6 @@ public final class OrganelliumEngineBridge {
         return workersStarted;
     }
 
-    /**
-     * True if the given phase (normalized uppercase, e.g. "BIOMES") should be
-     * executed on the engine worker pool instead of the server thread.
-     *
-     * <p>Phase diversion is OPT-IN ({@code -Dorganellium.engine.parallel=true} or
-     * {@code /organellium engine parallel on}): executing vanilla worldgen phases
-     * off the server thread is not yet validated (deadlock risk with the main
-     * dispatcher — see CHANGELOG). Default: observation only.</p>
-     */
-    public boolean shouldParallelize(String phase) {
-        return enabled && workersStarted && parallelEnabled
-                && EngineConfig.enabled() && EngineConfig.isParallelPhase(phase);
-    }
-
-    /** Enables/disables phase diversion at runtime (command /organellium engine parallel). */
-    public void setParallelEnabled(boolean value) {
-        this.parallelEnabled = value;
-        LOGGER.info("[Engine] desvío de fases worker-safe {}", value ? "ACTIVADO" : "desactivado");
-    }
-
-    public boolean isParallelEnabled() {
-        return parallelEnabled;
-    }
-
-    /**
-     * Diverts one worker-safe phase to the engine pool. Called by
-     * {@code ChunkStepEngineMixin} with the exact objects vanilla was about to
-     * use. Returns the future vanilla waits on; it completes on the worker.
-     */
-    public CompletableFuture<ChunkAccess> executePhaseAsync(ChunkStep step, WorldGenContext context,
-                                                            StaticCache2D<GenerationChunkHolder> region,
-                                                            ChunkAccess chunk) {
-        if (workerPool == null) {
-            // Should not happen (shouldParallelize guards), but never deadlock.
-            return step.apply(context, region, chunk);
-        }
-        ChunkPosition pos = new ChunkPosition(chunk.getPos().x, chunk.getPos().z);
-        String raw = step.targetStatus().getName();
-        int colon = raw.indexOf(':');
-        String phase = (colon >= 0 ? raw.substring(colon + 1) : raw).toUpperCase(java.util.Locale.ROOT);
-        CompletableFuture<ChunkAccess> future = new CompletableFuture<>();
-        workerPool.executor().execute(() -> runPhase(step, context, region, chunk, pos, phase, future));
-        return future;
-    }
-
-    /**
-     * F8.4.C — Parallel NOISE phase. Instead of calling {@code step.apply()}
-     * (which deadlocks because vanilla's {@code fillFromNoise} uses the main
-     * dispatcher), this calls {@link EngineChunkFiller#fill()} directly on the
-     * worker pool. The engine fill is pure code — no MC dispatcher needed.
-     *
-     * <p>Called from {@link team.visceral.organellium.impl.mixin.features.server
-     * .NoiseBasedChunkGeneratorMixin} when {@code engine.fill + engine.noiseParallel}
-     * are both enabled.</p>
-     */
-    public CompletableFuture<ChunkAccess> executeNoisePhaseAsync(
-            ChunkStep step, WorldGenContext context,
-            StaticCache2D<GenerationChunkHolder> region,
-            ChunkAccess chunk,
-            RandomState randomState, NoiseGeneratorSettings settings,
-            PositionalRandomFactory aquiferRandom) {
-        if (workerPool == null) {
-            if (step != null) {
-                return step.apply(context, region, chunk);
-            }
-            // Should not happen — guard above ensures workerPool != null
-            return CompletableFuture.failedFuture(new IllegalStateException("No worker pool"));
-        }
-        ChunkPosition pos = new ChunkPosition(chunk.getPos().x, chunk.getPos().z);
-
-        CompletableFuture<ChunkAccess> future = new CompletableFuture<>();
-        workerPool.executor().execute(() -> {
-            activeWorkers++;
-            try {
-                long t0 = System.nanoTime();
-                EngineChunkFiller.fill(chunk, randomState, settings, aquiferRandom);
-                long elapsed = System.nanoTime() - t0;
-
-                future.complete(chunk);
-
-                if ((fillCount++ % 200) == 0) {
-                    LOGGER.info(String.format("[EngineFill] NOISE parallel: chunk %s done in %.1fms (fill #%d)",
-                            chunk.getPos(), elapsed / 1e6, fillCount));
-                    EngineChunkFiller.logTimingAndReset();
-                }
-            } catch (Throwable t) {
-                future.completeExceptionally(t);
-            } finally {
-                activeWorkers--;
-            }
-        });
-        return future;
-    }
-
-    private void runPhase(ChunkStep step, WorldGenContext context,
-                          StaticCache2D<GenerationChunkHolder> region, ChunkAccess chunk,
-                          ChunkPosition pos, String phase,
-                          CompletableFuture<ChunkAccess> future) {
-        try {
-            ((ChunkStepEngineInvoker) (Object) step).organellium$invokeApply(context, region, chunk)
-                    .whenComplete((c, ex) -> {
-                        if (ex != null) {
-                            future.completeExceptionally(ex);
-                        } else {
-                            future.complete(c);
-                        }
-                        // Telemetría: reflejar el progreso en el DAG (observador).
-                        // markDone lanza si el chunk no está registrado — ignorar.
-                        try {
-                            scheduler.markPhaseDone(pos, phase);
-                        } catch (IllegalArgumentException ignored) {
-                            // chunk no registrado en el DAG (telemetría opcional)
-                        }
-                    });
-        } catch (Throwable t) {
-            future.completeExceptionally(t);
-        }
-    }
-
     public int scheduledChunks() {
         return scheduledChunks;
     }
@@ -269,7 +126,7 @@ public final class OrganelliumEngineBridge {
     public String report() {
         StringBuilder sb = new StringBuilder();
         sb.append("enabled=").append(enabled)
-                .append(" | parallel=").append(parallelEnabled)
+                .append(" | mode=observacion (plan v3)")
                 .append(" | workers=").append(workersStarted ? workerCount : 0)
                 .append(" | chunks_scheduled=").append(scheduledChunks)
                 .append(" | engine_tasks=").append(scheduler.taskCount())

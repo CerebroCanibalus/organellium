@@ -1,4 +1,4 @@
-package team.visceral.organellium.impl.server.bridge;
+package team.visceral.organellium.impl.server;
 
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -7,7 +7,6 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.util.BitStorage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import team.visceral.organellium.engine.aquifer.FluidKind;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -25,9 +24,11 @@ import java.lang.reflect.Method;
  * abstractions/built-in functions is bypassed. Instead, the block states
  * are set directly in the palette storage."</p>
  *
- * <p>Thread-UNSAFE: use only in single-threaded fill paths (EngineChunkFiller).</p>
+ * <p>Thread-UNSAFE: use only in single-threaded fill paths.
+ * RESCATADO del plan v3 (W0) para el módulo threading — ganancia medida
+ * -9.7% en el loop de fill (orden explícita del General, 2026-08-21).</p>
  */
-// [DELTA] — F8.4.X: setBlockState bypass for worldgen fill.
+// [DELTA] — F8.4.X: setBlockState bypass for worldgen fill (rescatado W0).
 public final class FastBlockSetter {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("FastBlockSetter");
@@ -110,19 +111,19 @@ public final class FastBlockSetter {
     }
 
     /**
-     * Set a block state by FluidKind. Returns true if set, false if air/skip.
+     * Set water at the given position.
      */
-    public boolean setByFluidKind(int x, int y, int z, FluidKind kind) {
-        if (kind == null) return false;
-        int id = switch (kind) {
-            case WATER -> waterId;
-            case LAVA -> lavaId;
-            default -> -1;
-        };
-        if (id < 0) return false;
+    public void setWater(int x, int y, int z) {
         int index = (y & 15) << 8 | (z & 15) << 4 | (x & 15);
-        setStorageValue(index, id);
-        return true;
+        setStorageValue(index, waterId);
+    }
+
+    /**
+     * Set lava at the given position.
+     */
+    public void setLava(int x, int y, int z) {
+        int index = (y & 15) << 8 | (z & 15) << 4 | (x & 15);
+        setStorageValue(index, lavaId);
     }
 
     /**

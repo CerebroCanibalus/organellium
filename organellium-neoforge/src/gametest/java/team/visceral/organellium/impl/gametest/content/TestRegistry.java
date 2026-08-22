@@ -46,10 +46,6 @@ import team.visceral.organellium.impl.gametest.content.client.InstrumentingModel
 import team.visceral.organellium.impl.gametest.content.client.TestModel;
 import team.visceral.organellium.impl.gametest.network.SyncS2CPacket;
 import team.visceral.organellium.impl.gametest.tests.OrganelliumGameTests;
-import team.visceral.organellium.impl.gametest.tests.EngineChunkFillGameTest;
-import team.visceral.organellium.impl.gametest.tests.EngineParityGameTest;
-import team.visceral.organellium.impl.gametest.tests.DfcGameTest;
-import team.visceral.organellium.impl.gametest.tests.DfcBenchmarkGameTest;
 import team.visceral.organellium.impl.gametest.util.TestUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -257,10 +253,6 @@ public class TestRegistry {
         Collection<TestFunction> functions = ObfuscationReflectionHelper.getPrivateValue(GameTestRegistry.class, null, "TEST_FUNCTIONS");
         Set<String> classNames = ObfuscationReflectionHelper.getPrivateValue(GameTestRegistry.class, null, "TEST_CLASS_NAMES");
         registerClass(OrganelliumGameTests.class, functions, classNames);
-        registerClass(EngineParityGameTest.class, functions, classNames);
-        registerClass(EngineChunkFillGameTest.class, functions, classNames);
-        registerClass(DfcGameTest.class, functions, classNames);
-        registerClass(DfcBenchmarkGameTest.class, functions, classNames);
     }
 
     private static void registerClass(Class<?> testClass, Collection<TestFunction> functions, Set<String> classNames) {
