@@ -13,6 +13,7 @@ import team.visceral.organellium.impl.cauce.CauceOrchestrator;
 import team.visceral.organellium.impl.compat.OrganelliumCompat;
 import team.visceral.organellium.impl.cauce.gametest.CauceGameTestSession;
 import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
+import team.visceral.organellium.impl.cauce.scheduler.VertigoConfig;
 import team.visceral.organellium.impl.render.indirect.IndirectDrawConfig;
 import team.visceral.organellium.impl.render.profiling.RenderPipelineProfiler;
 import team.visceral.organellium.impl.render.texture.pipeline.TexturePipelineConfig;
@@ -78,6 +79,26 @@ public final class OrganelliumClientCommands {
                                 .executes(ctx -> {
                                     String report = CauceGameTestSession.getInstance().buildReport();
                                     ctx.getSource().sendSuccess(() -> Component.literal(report), false);
+                                    return 1;
+                                })))
+                // -- W1 VERTIGO fase 1 (política de Cauce) --
+                .then(Commands.literal("vertigo")
+                        .then(Commands.literal("status")
+                                .executes(ctx -> {
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "VERTIGO (prioridad vertical): " + VertigoConfig.report()), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("on")
+                                .executes(ctx -> {
+                                    VertigoConfig.setRuntimeDisabled(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("VERTIGO ACTIVADO — colas de rebuild ordenadas por proximidad vertical."), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("off")
+                                .executes(ctx -> {
+                                    VertigoConfig.setRuntimeDisabled(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("VERTIGO desactivado — orden FIFO de traversal."), false);
                                     return 1;
                                 }))));
 

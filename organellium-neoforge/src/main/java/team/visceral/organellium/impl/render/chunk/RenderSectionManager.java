@@ -12,6 +12,7 @@ import team.visceral.organellium.impl.cauce.jobs.CauceCancellationToken;
 import team.visceral.organellium.impl.cauce.jobs.CauceChunkJobRouter;
 import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.impl.cauce.scheduler.CauceLane;
+import team.visceral.organellium.impl.cauce.scheduler.VertigoPriority;
 import team.visceral.organellium.impl.cauce.snapshot.CauceChunkRenderContext;
 import team.visceral.organellium.impl.cauce.snapshot.SectionSnapshotCache;
 import net.minecraft.world.phys.BlockHitResult;
@@ -257,6 +258,12 @@ public class RenderSectionManager {
 
         this.renderLists = visitor.createRenderLists();
         this.rebuildLists = visitor.getRebuildLists();
+
+        // [DELTA] W1 VERTIGO fase 1: reordenar las colas por proximidad vertical
+        // a la cámara ANTES de que submitRebuildTasks las drene hacia Cauce.
+        // Pure ordering — el estado final es idéntico (ver impl/cauce/scheduler/VertigoPriority).
+        VertigoPriority.sortRebuildLists(this.rebuildLists,
+                this.cameraPosition.x, this.cameraPosition.y, this.cameraPosition.z);
 
         this.checkTranslucencyChange();
     }
