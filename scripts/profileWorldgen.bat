@@ -28,6 +28,7 @@ echo.
 :: --- Configurables ---
 set "DUR=60"
 set "DIR=+X"
+set "FASTPATH_ARGS="
 
 :parse
 if "%~1"=="" goto :parse_done
@@ -42,10 +43,18 @@ if /i "%~1"=="--dir" (
     shift
     goto :parse
 )
+if /i "%~1"=="--fastpath" (
+    :: A/B de paridad W2-SURFACE: off pasa -Dorganellium.surface.fastpath=false
+    if /i "%~2"=="off" set "FASTPATH_ARGS=-Dorganellium.surface.fastpath=false"
+    shift
+    shift
+    goto :parse
+)
 if /i "%~1"=="--help" (
-    echo Uso: profileWorldgen.bat [--dur 60] [--dir +X]
-    echo   --dur N   segundos de vuelo generador (default 60)
-    echo   --dir D   direccion del vuelo (default +X)
+    echo Uso: profileWorldgen.bat [--dur 60] [--dir +X] [--fastpath on^|off]
+    echo   --dur N          segundos de vuelo generador (default 60)
+    echo   --dir D          direccion del vuelo (default +X)
+    echo   --fastpath off   desactiva los section fast paths de SURFACE (A/B paridad)
     exit /b 0
 )
 shift
@@ -78,9 +87,10 @@ echo.
 
 :: --- Ejecutar el cliente (el autopilot crea el mundo y vuela) ---
 echo [PROFILE] Arrancando cliente Organellium (cierra solo al terminar)...
+if not "%FASTPATH_ARGS%"=="" echo [PROFILE] Modo A/B: %FASTPATH_ARGS%
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$ErrorActionPreference='Stop';" ^
-    "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c gradlew.bat :organellium-neoforge:runClient -Dorganellium.benchmark.file=true > build-profile.log 2>&1' -WindowStyle Minimized -PassThru -Wait;" ^
+    "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c gradlew.bat :organellium-neoforge:runClient -Dorganellium.benchmark.file=true %FASTPATH_ARGS% > build-profile.log 2>&1' -WindowStyle Minimized -PassThru -Wait;" ^
     "Write-Host ('[PROFILE] Cliente terminado (exit ' + $p.ExitCode + ')');"
 
 :: --- Limpiar request ---

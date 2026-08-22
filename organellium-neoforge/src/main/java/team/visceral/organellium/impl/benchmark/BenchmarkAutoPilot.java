@@ -209,6 +209,17 @@ public final class BenchmarkAutoPilot {
                     this.pendingSeed = seed;
                 }
                 LOGGER.info("Benchmark request loaded from file: {} (dir={}, dur={}s, seed={})", req, dir, dur, pendingSeed);
+                // [DELTA] Consumir el archivo tras leerlo. Sin esto, el request
+                // queda huérfano en run/ y CONTAMINA la siguiente sesión que
+                // comparta el directorio (gametests/manual): el autopiloto abre
+                // el mundo del bench en medio del join → "client never linked
+                // singleplayerServer" / pantalla negra (bug 2026-08-22).
+                try {
+                    java.nio.file.Files.deleteIfExists(req.toPath());
+                    LOGGER.info("Benchmark request file consumed (deleted): {}", req);
+                } catch (IOException e) {
+                    LOGGER.warn("Could not delete consumed benchmark request file {}", req, e);
+                }
                 return true;
             }
             LOGGER.warn("Benchmark request file {} incomplete: dir={} dur={}", req, dir, dur);

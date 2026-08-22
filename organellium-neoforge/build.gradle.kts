@@ -100,6 +100,10 @@ neoForge {
             // Sin esta línea el flag no llegaba al JVM del juego -> el fill nunca se activaba.
             systemProperty("organellium.engine.fill", providers.systemProperty("organellium.engine.fill").getOrElse("false"))
             systemProperty("organellium.engine.parallel", providers.systemProperty("organellium.engine.parallel").getOrElse("false"))
+            // W2-SURFACE: micro-profiler de buildSurface (sampling del server thread).
+            systemProperty("organellium.profile.surface", providers.systemProperty("organellium.profile.surface").getOrElse("false"))
+            // W2 threading: fases desviadas del hilo worldgen a pool propio (default ON).
+            systemProperty("organellium.threading.phases", providers.systemProperty("organellium.threading.phases").getOrElse("surface,carvers"))
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))
             systemProperty("organellium.engine.force", providers.systemProperty("organellium.engine.force").getOrElse("false"))
             // F8.4.C: parallel NOISE phase — submit EngineChunkFiller.fill() to worker pool.
