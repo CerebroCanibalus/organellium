@@ -168,6 +168,11 @@ public class ChunkLifecycleMetrics {
         }
 
         LOGGER.info(buildReport());
+        // W2.5: telemetría VERTIGO en la misma ventana (auto-log para A/B automatizados).
+        String vertigo = team.visceral.organellium.impl.cauce.scheduler.VertigoConfig.enabled()
+                ? team.visceral.organellium.impl.cauce.metrics.VertigoMetrics.getInstance().report()
+                : "[Vertigo] OFF";
+        LOGGER.info(vertigo);
 
         clearLatencies();
     }
