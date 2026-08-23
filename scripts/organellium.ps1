@@ -107,16 +107,41 @@ function Do-Profile {
             '--dur'   { if (($i + 1) -lt $Rest.Count) { $dur = [int]$Rest[$i + 1]; $i++ } }
             '--seed'  { if (($i + 1) -lt $Rest.Count) { $seed = [int]$Rest[$i + 1]; $i++ } }
             '--regen' { $regen = $true }
-            '--extra' { if (($i + 1) -lt $Rest.Count) { $extra += $Rest[($i + 1)..($Rest.Count - 1)]; break } }
+            '--extra' {
+                if (($i + 1) -lt $Rest.Count) {
+                    # --extra puede pasarse multiples veces. Cada llamada agrega
+                    # un item (un argumento, ya sea "-Dk=v" o varios si se splitearon).
+                    # Si el siguiente token empieza con - o tiene espacios, va como uno.
+                    $next = $Rest[$i + 1]
+                    if ($next -match '^-' -or $next -match '\s') {
+                        $extra += $next
+                    } else {
+                        # Toker simple: split por espacios (soporta "-Da=1 -Db=2")
+                        $extra += $next -split '\s+'
+                    }
+                    $i++
+                }
+            }
             default { $extra += $Rest[$i] }
         }
     }
+
+    # Filtrar vacios.
+    $extra = @($extra | Where-Object { $_ -ne '' -and $_ -ne $null })
 
     Write-Host "[INFO] profile dur=$dur seed=$seed regen=$regen"
     if ($extra.Count -gt 0) { Write-Host "[INFO] extra: $($extra -join ' ')" }
 
     & "$LibDir\write_request.ps1" -Dir '+X' -Dur $dur -Seed $seed -Regen:$regen
-    & "$LibDir\run_gradle_task.ps1" -Task 'runClient' @extra
+
+    # Si el seed/regen es distinto al default, hay que pasarlos a gradle para
+    # que el cliente los lea. BenchmarkAutoPilot lee el request file; los
+    # extras solo son flags JVM adicionales.
+    if ($extra.Count -gt 0) {
+        & "$LibDir\run_gradle_task.ps1" -Task 'runClient' -ExtraArgs $extra
+    } else {
+        & "$LibDir\run_gradle_task.ps1" -Task 'runClient'
+    }
     exit $LASTEXITCODE
 }
 
