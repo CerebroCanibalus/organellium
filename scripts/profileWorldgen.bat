@@ -29,6 +29,7 @@ echo.
 set "DUR=60"
 set "DIR=+X"
 set "FASTPATH_ARGS="
+set "REGEN=false"
 
 :parse
 if "%~1"=="" goto :parse_done
@@ -50,10 +51,25 @@ if /i "%~1"=="--fastpath" (
     shift
     goto :parse
 )
+if /i "%~1"=="--seed" (
+    :: W2.5: seed FIJA por convencion (default 1024 = benchmark.bat).
+    set "SEED=%~2"
+    shift
+    shift
+    goto :parse
+)
+if /i "%~1"=="--regen" (
+    :: W2.5: borra el mundo bench antes de abrir -> worldgen fresco pre-entrada.
+    set "REGEN=true"
+    shift
+    goto :parse
+)
 if /i "%~1"=="--help" (
-    echo Uso: profileWorldgen.bat [--dur 60] [--dir +X] [--fastpath on^|off]
+    echo Uso: profileWorldgen.bat [--dur 60] [--dir +X] [--seed 1024] [--regen] [--fastpath on^|off]
     echo   --dur N          segundos de vuelo generador (default 60)
     echo   --dir D          direccion del vuelo (default +X)
+    echo   --seed N         seed fija del mundo bench (default 1024 - convencion A/B)
+    echo   --regen          borra el mundo bench antes de abrir (worldgen fresco)
     echo   --fastpath off   desactiva los section fast paths de SURFACE (A/B paridad)
     exit /b 0
 )
@@ -61,15 +77,16 @@ shift
 goto :parse
 :parse_done
 
-:: --- Seed UNICA por run: mundo SIEMPRE fresco (profiling de worldgen real) ---
-:: benchmark.bat usa seed fija para REUTILIZAR mundos; aqui es al reves:
-:: cada run debe generar terreno nuevo o no hay nada que perfilar.
-for /f %%a in ('powershell -NoProfile -Command "Get-Random -Minimum 100000 -Maximum 999999"') do set "SEED=%%a"
+:: --- Seed FIJA por convencion (decision General 2026-08-22) ---
+:: Un solo seed para TODOS los A/B: mismo terreno entre runs y commits.
+:: --regen repuebla el mundo desde cero (worldgen pre-entrada real).
+if not defined SEED set "SEED=1024"
 
 echo Config:
 echo   Duracion : %DUR%s de vuelo generador
 echo   Direccion: %DIR%
-echo   Seed     : %SEED% (UNICA - mundo fresco garantizado)
+echo   Seed     : %SEED% (FIJA - convencion A/B)
+echo   Regen    : %REGEN%
 echo.
 
 :: --- Limpiar request anterior ---
@@ -82,7 +99,8 @@ copy /y "scripts\benchmark-options.txt" "organellium-neoforge\run\options.txt" >
 > "organellium-neoforge\run\benchmark-request.txt" echo dir=%DIR%
 >> "organellium-neoforge\run\benchmark-request.txt" echo dur=%DUR%
 >> "organellium-neoforge\run\benchmark-request.txt" echo seed=%SEED%
-echo [PROFILE] Request escrito: dir=%DIR% dur=%DUR% seed=%SEED%
+if /i "%REGEN%"=="true" >> "organellium-neoforge\run\benchmark-request.txt" echo regen=true
+echo [PROFILE] Request escrito: dir=%DIR% dur=%DUR% seed=%SEED% regen=%REGEN%
 echo.
 
 :: --- Ejecutar el cliente (el autopilot crea el mundo y vuela) ---
