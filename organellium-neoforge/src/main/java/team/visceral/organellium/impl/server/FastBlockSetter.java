@@ -10,6 +10,8 @@ import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.IdentityHashMap;
+import java.util.Map;
 
 /**
  * F8.4.X — Bypasses {@code LevelChunkSection.setBlockState()} during worldgen fill.
@@ -27,8 +29,15 @@ import java.lang.reflect.Method;
  * <p>Thread-UNSAFE: use only in single-threaded fill paths.
  * RESCATADO del plan v3 (W0) para el módulo threading — ganancia medida
  * -9.7% en el loop de fill (orden explícita del General, 2026-08-21).</p>
+ *
+ * <p><b>P1 SUPERFICIE (2026-08-23)</b>: extended with a generic path
+ * ({@link #resolveId}, {@link #set}) that supports arbitrary block states,
+ * not just the 3 hard-coded ones. Reused by {@link SurfaceFastSetter} for the
+ * SURFACE phase — same reflection handles, same direct-write logic, generic
+ * state→id cache.</p>
  */
 // [DELTA] — F8.4.X: setBlockState bypass for worldgen fill (rescatado W0).
+//              + P1-I4a+b: generic state→id cache for SURFACE phase (2026-08-23).
 public final class FastBlockSetter {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("FastBlockSetter");
@@ -56,7 +65,13 @@ public final class FastBlockSetter {
     private int lavaId = -1;
     private int bitsPerEntry;
     private long[] storageData;
+    private LevelChunkSection boundSection;
+    private Object paletteRef;
+    private Method idForMethod;
     private boolean ready = false;
+
+    // P1-I4a+b: generic state→id cache
+    private final Map<BlockState, Integer> idCache = new IdentityHashMap<>();
 
     /**
      * Initialize for a given chunk section. Resolves palette IDs and
@@ -66,6 +81,7 @@ public final class FastBlockSetter {
     public boolean init(LevelChunkSection section, BlockState defaultBlock) {
         if (!available) return false;
         try {
+            boundSection = section;
             PalettedContainer<BlockState> states = (PalettedContainer<BlockState>) sectionStatesField.get(section);
 
             // Prime the palette: set once for each state to force palette expansion
@@ -76,7 +92,7 @@ public final class FastBlockSetter {
             Object rawData = dataField.get(states);
 
             // PalettedContainer.Data is a record — use accessor methods
-            Object palette = rawData.getClass().getMethod("palette").invoke(rawData);
+            paletteRef = rawData.getClass().getMethod("palette").invoke(rawData);
             BitStorage storage = (BitStorage) rawData.getClass().getMethod("storage").invoke(rawData);
 
             bitsPerEntry = storage.getBits();
@@ -88,10 +104,16 @@ public final class FastBlockSetter {
             storageData = storage.getRaw();
 
             // Resolve palette IDs — these are now stable after priming
-            Method idForMethod = palette.getClass().getMethod("idFor", Object.class);
-            solidId = (int) idForMethod.invoke(palette, defaultBlock);
-            waterId = (int) idForMethod.invoke(palette, Blocks.WATER.defaultBlockState());
-            lavaId = (int) idForMethod.invoke(palette, Blocks.LAVA.defaultBlockState());
+            idForMethod = paletteRef.getClass().getMethod("idFor", Object.class);
+            solidId = (int) idForMethod.invoke(paletteRef, defaultBlock);
+            waterId = (int) idForMethod.invoke(paletteRef, Blocks.WATER.defaultBlockState());
+            lavaId = (int) idForMethod.invoke(paletteRef, Blocks.LAVA.defaultBlockState());
+
+            // P1-I4a+b: pre-populate generic cache with the 3 primed states.
+            idCache.clear();
+            idCache.put(defaultBlock, solidId);
+            idCache.put(Blocks.WATER.defaultBlockState(), waterId);
+            idCache.put(Blocks.LAVA.defaultBlockState(), lavaId);
 
             ready = true;
             return true;
@@ -124,6 +146,68 @@ public final class FastBlockSetter {
     public void setLava(int x, int y, int z) {
         int index = (y & 15) << 8 | (z & 15) << 4 | (x & 15);
         setStorageValue(index, lavaId);
+    }
+
+    /**
+     * P1-I4a: resolve a BlockState to its palette id, caching the result.
+     * Si el state no está en la paleta, se invoca palette.idFor() que PUEDE
+     * causar resize (entonces hay que invalidar y recapturar el storage).
+     */
+    public int resolveId(BlockState state) {
+        Integer cached = idCache.get(state);
+        if (cached != null) {
+            return cached;
+        }
+        // Cache miss: invocar idFor (puede resize).
+        try {
+            int id = (int) idForMethod.invoke(paletteRef, state);
+            idCache.put(state, id);
+            return id;
+        } catch (Exception e) {
+            LOGGER.warn("[FastBlockSetter] resolveId failed for {}: {}", state, e.getMessage());
+            return -1;
+        }
+    }
+
+    /**
+     * P1-I4a: escritura genérica (cualquier BlockState). Asume init() previo.
+     * Combina cache de ids + escritura directa al BitStorage.
+     */
+    public boolean set(int x, int y, int z, BlockState state) {
+        if (!ready) return false;
+        int id = resolveId(state);
+        if (id < 0) return false;
+        int index = (y & 15) << 8 | (z & 15) << 4 | (x & 15);
+        setStorageValue(index, id);
+        return true;
+    }
+
+    /**
+     * P1-I4a: invalidar la cache genérica (útil tras reinit o resize confirmado).
+     */
+    public void clearIdCache() {
+        idCache.clear();
+    }
+
+    /**
+     * P1-I4a: si el BitStorage fue reasignado por un resize, recapturar el long[].
+     */
+    public void refreshStorageFromPalette() {
+        if (boundSection == null) return;
+        try {
+            Object rawData = dataField.get(sectionStatesField.get(boundSection));
+            BitStorage storage = (BitStorage) rawData.getClass().getMethod("storage").invoke(rawData);
+            storageData = storage.getRaw();
+            bitsPerEntry = storage.getBits();
+            // Tras resize las ids previas pueden haber cambiado — invalidar cache.
+            idCache.clear();
+            // Re-resolver los 3 estados priming con la nueva paleta.
+            if (solidId >= 0) idCache.put(net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), solidId);
+            if (waterId >= 0) idCache.put(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(), waterId);
+            if (lavaId >= 0) idCache.put(net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState(), lavaId);
+        } catch (Exception e) {
+            LOGGER.warn("[FastBlockSetter] refreshStorageFromPalette failed: {}", e.getMessage());
+        }
     }
 
     /**
