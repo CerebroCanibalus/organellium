@@ -116,6 +116,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             systemProperty("organellium.parity.out",
                 providers.systemProperty("organellium.parity.out")
                     .getOrElse(rootProject.layout.buildDirectory.file("parity-$parityLabel.txt").get().asFile.absolutePath))
+            // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO
+            // (fiddle de biomas = paridad imposible por celda; ganancia cero).
             // W2 threading: fases desviadas del hilo worldgen a pool propio (default ON).
             systemProperty("organellium.threading.phases", providers.systemProperty("organellium.threading.phases").getOrElse("surface,carvers"))
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))

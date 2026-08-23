@@ -35,7 +35,13 @@ public final class SurfaceProfiler {
     /** Ventana de dump: igual al ritmo del harness (100 ticks ≈ 5s @ 20 TPS). */
     private static final int DUMP_EVERY_REPORTS = 6;
 
-    /** Marcadores por substring dentro del árbol de buildSurface. */
+    /**
+     * Marcadores por substring dentro del árbol de buildSurface.
+     * P1 post-I1 (2026-08-22): desglose INTERNO de tryApply por tipo de
+     * condición — I1 asumió que el bioma dominaba y era falso (ganancia cero).
+     * Los frames son className.methodName con clases internas
+     * (ej. SurfaceRules$VerticalGradientConditionSource$...compute).
+     */
     private static final String[] MARKERS = {
             "SurfaceSystem.buildSurface",
             "tryApply",
@@ -47,6 +53,19 @@ public final class SurfaceProfiler {
             "PerlinSimplexNoise.getValue",
             "getBlockState",
             "Heightmap",
+            // --- internos de tryApply (P1) ---
+            "LazyCondition.test",          // total evaluaciones de condiciones
+            "BiomeCondition",              // muestreo de bioma (fiddle)
+            "TemperatureHelper",           // coldEnoughToSnow
+            "VerticalGradient",            // RandomSource por bloque
+            "StoneDepth",                  // profundidad de piedra
+            "WaterCondition",              // nivel de agua
+            "NoiseThreshold",              // condiciones de ruido
+            "HoleCondition",
+            "SteepMaterial",
+            "AbovePreliminarySurface",
+            "StateRule.tryApply",          // reglas terminales (match)
+            "setBlockState",               // escritura efectiva
     };
 
     private final Object lock = new Object();
