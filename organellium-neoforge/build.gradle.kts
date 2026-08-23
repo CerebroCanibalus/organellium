@@ -109,6 +109,13 @@ systemProperty("organellium.profile.timeline.out",
 systemProperty("organellium.vertigo", providers.systemProperty("organellium.vertigo").getOrElse("true"))
 systemProperty("organellium.vertigo.yWeight", providers.systemProperty("organellium.vertigo.yWeight").getOrElse("4.0"))
 systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organellium.vertigo.minQueue").getOrElse("8"))
+            // P1 SUPERFICIE: comparador de paridad de chunks (dump post-SURFACE).
+            val parityLabel = providers.systemProperty("organellium.parity.label").getOrElse("run")
+            systemProperty("organellium.parity.dump", providers.systemProperty("organellium.parity.dump").getOrElse("false"))
+            systemProperty("organellium.parity.label", parityLabel)
+            systemProperty("organellium.parity.out",
+                providers.systemProperty("organellium.parity.out")
+                    .getOrElse(rootProject.layout.buildDirectory.file("parity-$parityLabel.txt").get().asFile.absolutePath))
             // W2 threading: fases desviadas del hilo worldgen a pool propio (default ON).
             systemProperty("organellium.threading.phases", providers.systemProperty("organellium.threading.phases").getOrElse("surface,carvers"))
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))

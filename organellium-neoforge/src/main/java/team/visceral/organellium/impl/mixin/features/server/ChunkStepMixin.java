@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import team.visceral.organellium.impl.server.OrganelliumServerHarness;
+import team.visceral.organellium.impl.server.SurfaceParityDumper;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -58,6 +59,16 @@ public abstract class ChunkStepMixin {
     @Inject(method = "apply", at = @At("RETURN"))
     private void organellium$onPhaseEnd(WorldGenContext context, StaticCache2D<GenerationChunkHolder> region,
                                         ChunkAccess chunk, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
+        // P1 SUPERFICIE: comparador de paridad — INDEPENDIENTE del harness (flag
+        // propio, fast path boolean estático). Bajo threading ON este RETURN corre
+        // en el worker tras la re-invocación real: exactamente un retorno por chunk.
+        if (SurfaceParityDumper.ENABLED) {
+            String rawP = this.targetStatus().getName();
+            int colonP = rawP.indexOf(':');
+            String phaseP = (colonP >= 0 ? rawP.substring(colonP + 1) : rawP)
+                    .toUpperCase(java.util.Locale.ROOT);
+            SurfaceParityDumper.getInstance().onPhaseReturn(phaseP, cir.getReturnValue());
+        }
         OrganelliumServerHarness harness = OrganelliumServerHarness.getInstance();
         if (!harness.isEnabled()) {
             return;

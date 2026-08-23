@@ -29,6 +29,7 @@ echo.
 set "DUR=60"
 set "DIR=+X"
 set "FASTPATH_ARGS="
+set "EXTRA_ARGS="
 set "REGEN=false"
 
 :parse
@@ -64,13 +65,22 @@ if /i "%~1"=="--regen" (
     shift
     goto :parse
 )
+if /i "%~1"=="--extra" (
+    :: P1: flags -D arbitrarios para el JVM hijo (ej. paridad dump).
+    :: Uso: --extra "-Dorganellium.parity.dump=true -Dorganellium.parity.label=A"
+    set "EXTRA_ARGS=%~2"
+    shift
+    shift
+    goto :parse
+)
 if /i "%~1"=="--help" (
-    echo Uso: profileWorldgen.bat [--dur 60] [--dir +X] [--seed 1024] [--regen] [--fastpath on^|off]
+    echo Uso: profileWorldgen.bat [--dur 60] [--dir +X] [--seed 1024] [--regen] [--fastpath on^|off] [--extra "flags"]
     echo   --dur N          segundos de vuelo generador (default 60)
     echo   --dir D          direccion del vuelo (default +X)
     echo   --seed N         seed fija del mundo bench (default 1024 - convencion A/B)
     echo   --regen          borra el mundo bench antes de abrir (worldgen fresco)
     echo   --fastpath off   desactiva los section fast paths de SURFACE (A/B paridad)
+    echo   --extra "..."    flags -D adicionales para el JVM hijo (paridad, etc.)
     exit /b 0
 )
 shift
@@ -107,8 +117,9 @@ echo.
 echo [PROFILE] Arrancando cliente Organellium (cierra solo al terminar)...
 if not "%FASTPATH_ARGS%"=="" echo [PROFILE] Modo A/B: %FASTPATH_ARGS%
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$ErrorActionPreference='Stop';" ^
-    "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c gradlew.bat :organellium-neoforge:runClient -Dorganellium.benchmark.file=true %FASTPATH_ARGS% > build-profile.log 2>&1' -WindowStyle Minimized -PassThru -Wait;" ^
+    "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c gradlew.bat :organellium-neoforge:runClient -Dorganellium.benchmark.file=true %FASTPATH_ARGS% %EXTRA_ARGS% > build-profile.log 2>&1' -WindowStyle Minimized -PassThru -Wait;" ^
     "Write-Host ('[PROFILE] Cliente terminado (exit ' + $p.ExitCode + ')');"
 
 :: --- Limpiar request ---
