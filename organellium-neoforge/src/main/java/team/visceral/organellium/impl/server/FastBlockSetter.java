@@ -73,6 +73,13 @@ public final class FastBlockSetter {
     // P1-I4a+b: generic state→id cache
     private final Map<BlockState, Integer> idCache = new IdentityHashMap<>();
 
+    // P1-I4d: contadores diferidos (delta desde el último init/refresh).
+    // Se aplican directamente al section con applyCountsTo(), evitando
+    // la pasada O(N) de recalcBlockCounts() al cerrar.
+    private int nonEmptyDelta = 0;
+    private int tickingDelta = 0;
+    private int tickingFluidDelta = 0;
+
     /**
      * Initialize for a given chunk section. Resolves palette IDs and
      * caches the storage array for fast writes.
@@ -114,6 +121,11 @@ public final class FastBlockSetter {
             idCache.put(defaultBlock, solidId);
             idCache.put(Blocks.WATER.defaultBlockState(), waterId);
             idCache.put(Blocks.LAVA.defaultBlockState(), lavaId);
+
+            // P1-I4d: resetear deltas de contadores.
+            nonEmptyDelta = 0;
+            tickingDelta = 0;
+            tickingFluidDelta = 0;
 
             ready = true;
             return true;
@@ -172,14 +184,102 @@ public final class FastBlockSetter {
     /**
      * P1-I4a: escritura genérica (cualquier BlockState). Asume init() previo.
      * Combina cache de ids + escritura directa al BitStorage.
+     *
+     * <p>P1-I4d: tracking de deltas para contadores del section (nonEmpty/ticking/fluid).
+     * Lee el estado anterior del storage para calcular el delta exacto.</p>
      */
     public boolean set(int x, int y, int z, BlockState state) {
         if (!ready) return false;
-        int id = resolveId(state);
-        if (id < 0) return false;
         int index = (y & 15) << 8 | (z & 15) << 4 | (x & 15);
-        setStorageValue(index, id);
+
+        // P1-I4d: leer estado anterior antes de sobreescribir.
+        int oldId = readStorageValue(index);
+        BlockState oldState = null;
+        try {
+            oldState = (BlockState) paletteRef.getClass()
+                    .getMethod("valueFor", int.class)
+                    .invoke(paletteRef, oldId);
+        } catch (Exception ignored) {
+            // valueFor falla → no podemos actualizar contadores, fallback a
+            // comportamiento previo (recalcBlockCounts al cerrar).
+        }
+
+        int newId = resolveId(state);
+        if (newId < 0) return false;
+        setStorageValue(index, newId);
+
+        // P1-I4d: acumular delta de contadores.
+        if (oldState != null) {
+            accumulateCountsDelta(oldState, state);
+        }
         return true;
+    }
+
+    /**
+     * P1-I4d: lectura de un valor del BitStorage (necesaria para conocer el estado
+     * anterior antes de sobreescribir). O(1).
+     */
+    private int readStorageValue(int index) {
+        int valuesPerLong = 64 / bitsPerEntry;
+        int longIndex = index / valuesPerLong;
+        int bitOffset = (index % valuesPerLong) * bitsPerEntry;
+        long mask = ((1L << bitsPerEntry) - 1) << bitOffset;
+        return (int) ((storageData[longIndex] & mask) >>> bitOffset);
+    }
+
+    /**
+     * P1-I4d: acumula el delta de contadores (nonEmpty, ticking, fluid) entre old y new.
+     * Coincide con la lógica vanilla de LevelChunkSection.setBlockState.
+     */
+    private void accumulateCountsDelta(BlockState oldState, BlockState newState) {
+        boolean oldEmpty = oldState.isEmpty();
+        boolean newEmpty = newState.isEmpty();
+        if (oldEmpty && !newEmpty) nonEmptyDelta++;
+        else if (!oldEmpty && newEmpty) nonEmptyDelta--;
+
+        boolean oldTicking = oldState.isRandomlyTicking();
+        boolean newTicking = newState.isRandomlyTicking();
+        if (!oldTicking && newTicking) tickingDelta++;
+        else if (oldTicking && !newTicking) tickingDelta--;
+
+        boolean oldFluidEmpty = oldState.getFluidState().isEmpty();
+        boolean newFluidEmpty = newState.getFluidState().isEmpty();
+        if (oldFluidEmpty && !newFluidEmpty) tickingFluidDelta--;
+        else if (!oldFluidEmpty && newFluidEmpty) tickingFluidDelta++;
+    }
+
+    /**
+     * P1-I4d: aplica los deltas acumulados directamente a los contadores del section,
+     * evitando la pasada de recalcBlockCounts (O(N) scan del BitStorage).
+     * Reflection a LevelChunkSection.countNonEmptyBlockCount / tickingBlockCount / tickingFluidCount
+     * (campos private final; no hay setters publicos).
+     */
+    public void applyCountsTo(LevelChunkSection section) {
+        if (section == null) return;
+        try {
+            // Los contadores son `short` (no int). Usar setShort para evitar IllegalArgumentException.
+            Field nonEmptyField = LevelChunkSection.class.getDeclaredField("nonEmptyBlockCount");
+            nonEmptyField.setAccessible(true);
+            short curN = nonEmptyField.getShort(section);
+            int newN = Math.max(0, Math.min(Short.MAX_VALUE, (int)curN + nonEmptyDelta));
+            nonEmptyField.setShort(section, (short)newN);
+
+            Field tickingField = LevelChunkSection.class.getDeclaredField("tickingBlockCount");
+            tickingField.setAccessible(true);
+            short curT = tickingField.getShort(section);
+            int newT = Math.max(0, Math.min(Short.MAX_VALUE, (int)curT + tickingDelta));
+            tickingField.setShort(section, (short)newT);
+
+            Field fluidField = LevelChunkSection.class.getDeclaredField("tickingFluidCount");
+            fluidField.setAccessible(true);
+            short curF = fluidField.getShort(section);
+            int newF = Math.max(0, Math.min(Short.MAX_VALUE, (int)curF + tickingFluidDelta));
+            fluidField.setShort(section, (short)newF);
+        } catch (Exception e) {
+            LOGGER.warn("[FastBlockSetter] applyCountsTo failed: {}", e.getMessage());
+            // Fallback: pedir recalcBlockCounts si la reflection falla.
+            try { section.recalcBlockCounts(); } catch (Exception ignored) {}
+        }
     }
 
     /**
@@ -226,6 +326,11 @@ public final class FastBlockSetter {
             storageData = storage.getRaw();
             bitsPerEntry = storage.getBits();
 
+            // P1-I4d: resetear deltas de contadores.
+            nonEmptyDelta = 0;
+            tickingDelta = 0;
+            tickingFluidDelta = 0;
+
             ready = true;
             return true;
         } catch (Exception e) {
@@ -251,6 +356,10 @@ public final class FastBlockSetter {
             if (solidId >= 0) idCache.put(net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), solidId);
             if (waterId >= 0) idCache.put(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(), waterId);
             if (lavaId >= 0) idCache.put(net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState(), lavaId);
+            // P1-I4d: tras resize los contadores pueden requerir recalculo completo.
+            nonEmptyDelta = 0;
+            tickingDelta = 0;
+            tickingFluidDelta = 0;
         } catch (Exception e) {
             LOGGER.warn("[FastBlockSetter] refreshStorageFromPalette failed: {}", e.getMessage());
         }

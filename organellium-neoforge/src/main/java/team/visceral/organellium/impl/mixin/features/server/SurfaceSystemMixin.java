@@ -6,21 +6,25 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import team.visceral.organellium.impl.server.RulePruner;
 import team.visceral.organellium.impl.server.SurfaceFastSetter;
 
+import java.util.Set;
+
 /**
- * P1 SUPERFICIE I4-a+b — activa el SurfaceFastSetter durante buildSurface.
+ * P1 SUPERFICIE I4-a+b+c+d + #8 — activa el SurfaceFastSetter durante buildSurface.
  *
  * <p>El bypass del setBlockState SOLO es válido durante SURFACE (no CARVERS,
  * no FEATURES, no LIGHT). Activamos un ThreadLocal aquí; el mixin en
- * {@code BlockColumn.setBlock} lo consulta para enrutar a la escritura
- * directa a BitStorage. Al cerrar, recalcBlockCounts en las sections tocadas.
+ * {@code ProtoChunk.setBlockState} lo consulta para enrutar a la escritura
+ * directa a BitStorage. Al cerrar, I4d aplica los deltas de contadores
+ * (en lugar de recalcBlockCounts O(N)).</p>
  *
- * <p>Si SurfaceFastSetter.init() falla (reflection rota, paleta no apta),
- * el ThreadLocal queda con un setter no-ready → el mixin en BlockColumn
- * cae al fallback vanilla.</p>
+ * <p>P1-#8: el set de BlockStates para primar la paleta viene del
+ * {@link RulePruner}, que analiza estáticamente el RuleSource tree. Esto
+ * evita resizes durante el fill real.</p>
  */
-// [DELTA] — P1 SUPERFICIE I4-a+b: activar SurfaceFastSetter durante buildSurface.
+// [DELTA] — P1 SUPERFICIE I4-a+b+c+d + #8: activar SurfaceFastSetter durante buildSurface.
 @Mixin(SurfaceSystem.class)
 public abstract class SurfaceSystemMixin {
 
@@ -35,7 +39,10 @@ public abstract class SurfaceSystemMixin {
             net.minecraft.world.level.levelgen.NoiseChunk noiseChunk,
             net.minecraft.world.level.levelgen.SurfaceRules.RuleSource ruleSource,
             CallbackInfo ci) {
-        SurfaceFastSetter.activate(chunk);
+        // P1-#8: walk el RuleSource tree para colectar states posibles.
+        Set<net.minecraft.world.level.block.state.BlockState> primeStates =
+                RulePruner.collectPossibleStates(ruleSource);
+        SurfaceFastSetter.activate(chunk, primeStates);
     }
 
     @Inject(method = "buildSurface", at = @At("RETURN"))

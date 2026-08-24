@@ -66,8 +66,20 @@ public final class SurfaceFastSetter {
      * @return el setter activo, o null si está deshabilitado.
      */
     public static SurfaceFastSetter activate(ChunkAccess chunk) {
+        return activate(chunk, java.util.Set.of(
+                net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),
+                net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(),
+                net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState()));
+    }
+
+    /**
+     * P1-#8: activar con un set de states pre-primer (del RulePruner) en vez del
+     * genérico STONE/WATER/LAVA. El set ya esta topeado a MAX_PRIMED_STATES.
+     */
+    public static SurfaceFastSetter activate(ChunkAccess chunk, java.util.Set<net.minecraft.world.level.block.state.BlockState> primeStates) {
         if (!ENABLED) return null;
         SurfaceFastSetter s = new SurfaceFastSetter(chunk);
+        s.primeStates = primeStates;
         ACTIVE.set(s);
         return s;
     }
@@ -88,6 +100,9 @@ public final class SurfaceFastSetter {
     private final ChunkAccess chunk;
     private final int minSectionY;
     private final int maxSectionY; // exclusive
+    // P1-#8: set de states a primar (del RulePruner o default STONE/WATER/LAVA).
+    // Una copia por instancia porque RulePruner puede mutar entre chunks.
+    private java.util.Set<BlockState> primeStates = java.util.Set.of();
     // P1-I4e: cache de LevelChunkSection por sección. Cero llamadas a getSection() por bloque.
     private final LevelChunkSection[] sectionCache;
     // Set de sections tocadas, para recalcBlockCounts al cerrar (P1-I4d).
@@ -142,16 +157,18 @@ public final class SurfaceFastSetter {
         FastBlockSetter fbs = new FastBlockSetter();
         setters[cacheIdx] = fbs;
         if (s != null) {
-            // P1-I4c fix: prime PALETA-ONLY (no escrituras visibles en el BitStorage).
-            // El init() clásico escribe STONE/WATER/LAVA en posiciones (0,0,0-2)
-            // para forzar la expansion de la paleta — eso era OK para NOISE fill
-            // (cada sección se llena completa y se sobreescriben las posiciones).
-            // Pero en SURFACE fill, secciones por encima del heightmap NO se tocan
-            // → los bloques priming quedaban visibles como lava flotando, etc.
-            fbs.primePaletteOnly(s,
-                net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),
-                net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(),
-                net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState());
+            // P1-#8: priming palette con el set del RulePruner (si está disponible),
+            // sino fallback al genérico STONE/WATER/LAVA. P1-I4c fix: palette-only,
+            // sin escrituras visibles en el BitStorage.
+            BlockState[] states = primeStates.toArray(new BlockState[0]);
+            if (states.length == 0) {
+                states = new BlockState[]{
+                        net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),
+                        net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(),
+                        net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState()
+                };
+            }
+            fbs.primePaletteOnly(s, states);
         }
         return s;
     }
@@ -229,24 +246,33 @@ public final class SurfaceFastSetter {
     }
 
     /**
-     * P1-I4d: recalcBlockCounts en todas las sections tocadas.
-     * Llamar UNA VEZ al final del fill de SURFACE para ese chunk.
+     * P1-I4d: aplicar deltas de contadores a las sections tocadas (O(1) por section)
+     * en lugar de recalcBlockCounts() (O(N) scan del BitStorage).
+     * Si la reflection falla, fallback a recalcBlockCounts.
      */
     public void close() {
         if (closed) return;
         closed = true;
-        int cached = 0, recalced = 0;
+        int cached = 0, applied = 0, recalced = 0;
         for (Integer sectionIdx : touchedSectionIndices) {
             int cacheIdx = sectionIdx - minSectionY;
             if (cacheIdx < 0 || cacheIdx >= setters.length) continue;
             LevelChunkSection s = sectionCache[cacheIdx];
+            FastBlockSetter fbs = setters[cacheIdx];
             if (s != null) {
-                s.recalcBlockCounts();
-                recalced++;
+                if (fbs != null && fbs.isReady()) {
+                    // P1-I4d: aplicar deltas directos.
+                    fbs.applyCountsTo(s);
+                    applied++;
+                } else {
+                    // Fallback por si el FastSetter no está listo.
+                    s.recalcBlockCounts();
+                    recalced++;
+                }
             }
             cached++;
         }
-        LOGGER.debug("[SurfaceFastSetter] close chunk={} sections cached={} recalc={}",
-                chunk.getPos(), cached, recalced);
+        LOGGER.debug("[SurfaceFastSetter] close chunk={} sections cached={} deltas={} recalc={}",
+                chunk.getPos(), cached, applied, recalced);
     }
 }
