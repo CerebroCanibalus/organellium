@@ -190,6 +190,52 @@ public final class FastBlockSetter {
     }
 
     /**
+     * P1-I4c fix: priming PALETA-ONLY (sin escrituras visibles en el storage).
+     *
+     * <p>El init() clásico escribe STONE/WATER/LAVA en posiciones fijas (0,0,0-2)
+     * para forzar la expansion de la paleta. Eso era OK para NOISE fill (cada
+     * sección se llena completa → escrituras se sobreescriben). Pero en
+     * SURFACE fill, secciones por encima del heightmap NO se tocan → los
+     * bloques priming quedan visibles.</p>
+     *
+     * <p>Este metodo llama {@code palette.idFor(state)} por cada state (que puede
+     * trigger resize de paleta) pero NO escribe en el BitStorage. Las posiciones
+     * quedan en AIR hasta que el caller escriba el valor real.</p>
+     */
+    @SuppressWarnings("unchecked")
+    public boolean primePaletteOnly(LevelChunkSection section, BlockState... states) {
+        if (!available) return false;
+        try {
+            boundSection = section;
+            PalettedContainer<BlockState> paletted = (PalettedContainer<BlockState>) sectionStatesField.get(section);
+            Object rawData = dataField.get(paletted);
+            paletteRef = rawData.getClass().getMethod("palette").invoke(rawData);
+            BitStorage storage = (BitStorage) rawData.getClass().getMethod("storage").invoke(rawData);
+            idForMethod = paletteRef.getClass().getMethod("idFor", Object.class);
+
+            bitsPerEntry = storage.getBits();
+            storageData = storage.getRaw();
+
+            idCache.clear();
+            for (BlockState state : states) {
+                int id = (int) idForMethod.invoke(paletteRef, state);
+                idCache.put(state, id);
+            }
+
+            // Refrescar storage por si hubo resize.
+            storageData = storage.getRaw();
+            bitsPerEntry = storage.getBits();
+
+            ready = true;
+            return true;
+        } catch (Exception e) {
+            LOGGER.warn("[FastBlockSetter] primePaletteOnly failed: {}", e.getMessage());
+            ready = false;
+            return false;
+        }
+    }
+
+    /**
      * P1-I4a: si el BitStorage fue reasignado por un resize, recapturar el long[].
      */
     public void refreshStorageFromPalette() {

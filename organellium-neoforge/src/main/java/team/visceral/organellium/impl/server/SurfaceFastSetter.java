@@ -3,9 +3,12 @@ package team.visceral.organellium.impl.server;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.levelgen.Heightmap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.reflect.Field;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -91,6 +94,21 @@ public final class SurfaceFastSetter {
     private final Set<Integer> touchedSectionIndices = new HashSet<>();
     // FastBlockSetter reusado por sección (creado en getOrCreate).
     private final FastBlockSetter[] setters;
+    // P1-I4c: tracking de columna para heightmap diferido.
+    private int lastColumnX = Integer.MIN_VALUE;
+    private int lastColumnZ = Integer.MIN_VALUE;
+    private boolean firstNonAirInColumn = false;
+    // P1-I4c: reflection cacheada para acceder a heightmaps del chunk.
+    private static Field chunkHeightmapsField;
+    static {
+        try {
+            chunkHeightmapsField = Class.forName("net.minecraft.world.level.chunk.ChunkAccess")
+                    .getDeclaredField("heightmaps");
+            chunkHeightmapsField.setAccessible(true);
+        } catch (Exception e) {
+            LOGGER.warn("[SurfaceFastSetter] Reflection init failed for heightmaps: {}", e.getMessage());
+        }
+    }
     private boolean closed = false;
 
     private SurfaceFastSetter(ChunkAccess chunk) {
@@ -124,10 +142,16 @@ public final class SurfaceFastSetter {
         FastBlockSetter fbs = new FastBlockSetter();
         setters[cacheIdx] = fbs;
         if (s != null) {
-            // Inicializar con defaultBlock genérico (STONE) — el priming genérico se
-            // hace al primer set() de cualquier state; el cache state→id evita
-            // resizes después.
-            fbs.init(s, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            // P1-I4c fix: prime PALETA-ONLY (no escrituras visibles en el BitStorage).
+            // El init() clásico escribe STONE/WATER/LAVA en posiciones (0,0,0-2)
+            // para forzar la expansion de la paleta — eso era OK para NOISE fill
+            // (cada sección se llena completa y se sobreescriben las posiciones).
+            // Pero en SURFACE fill, secciones por encima del heightmap NO se tocan
+            // → los bloques priming quedaban visibles como lava flotando, etc.
+            fbs.primePaletteOnly(s,
+                net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),
+                net.minecraft.world.level.block.Blocks.WATER.defaultBlockState(),
+                net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState());
         }
         return s;
     }
@@ -152,7 +176,56 @@ public final class SurfaceFastSetter {
         if (fbs == null || !fbs.isReady()) {
             return false;
         }
-        return fbs.set(x, y, z, state);
+        boolean wrote = fbs.set(x, y, z, state);
+        if (!wrote) return false;
+
+        // P1-I4c: tracking de columna → heightmap diferido.
+        // Vanilla actualiza el heightmap en cada setBlockState (~6 tipos × 164 bloques
+        // por columna × 256 columnas = 251K updates por chunk). heightmap.update() solo
+        // SUBE el height si el state es no-aire → el PRIMER no-aire por columna (en orden
+        // descendente) define el nuevo top. Detectarlo y actualizar UNA vez por columna.
+        if (x != lastColumnX || z != lastColumnZ) {
+            lastColumnX = x;
+            lastColumnZ = z;
+            firstNonAirInColumn = false;
+        }
+        if (!firstNonAirInColumn && !state.isAir()) {
+            markHeightmapsAt(x, y, z, state);
+            firstNonAirInColumn = true;
+        }
+
+        return true;
+    }
+
+    /**
+     * P1-I4c: actualiza TODOS los heightmaps persistidos para esta posición una sola vez.
+     * Equivalente al loop vanilla (heightmapsAfter) pero ejecutado UNA vez por columna
+     * en lugar de por cada bloque.
+     */
+    @SuppressWarnings("unchecked")
+    private void markHeightmapsAt(int x, int y, int z, BlockState state) {
+        if (chunkHeightmapsField == null) return;
+        try {
+            Object heightmapsMap = chunkHeightmapsField.get(chunk);
+            if (!(heightmapsMap instanceof java.util.Map)) return;
+            java.util.Map<Heightmap.Types, Heightmap> heightmaps =
+                    (java.util.Map<Heightmap.Types, Heightmap>) heightmapsMap;
+
+            // Tipos a actualizar vienen del chunk status (mismo que vanilla).
+            EnumSet<Heightmap.Types> types = chunk.getPersistedStatus().heightmapsAfter();
+            for (Heightmap.Types type : types) {
+                Heightmap hm = heightmaps.get(type);
+                if (hm != null) {
+                    // Vanilla usa section-relative coords (i1, j, k1).
+                    int localX = x & 15;
+                    int localY = y & 15;
+                    int localZ = z & 15;
+                    hm.update(localX, y, localZ, state);
+                }
+            }
+        } catch (Exception e) {
+            LOGGER.warn("[SurfaceFastSetter] markHeightmapsAt failed: {}", e.getMessage());
+        }
     }
 
     /**
