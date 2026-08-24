@@ -8,7 +8,7 @@ import team.visceral.organellium.impl.server.accessors.LevelChunkSectionAccessor
 import team.visceral.organellium.impl.server.accessors.PalettedContainerDataAccessor;
 
 /**
- * W3.1: cache state->idx por seccion + two-path write directo a long[].
+ * W3.1+W3.3: cache state->idx por seccion + two-path write directo a long[].
  *
  * <p>Inspirado en FastNoise (ZenXArch) - su {@code FastPaletteIndexCache}.
  * La idea: en SURFACE phase, la misma paleta se reutiliza ~17K veces por chunk.
@@ -23,12 +23,12 @@ import team.visceral.organellium.impl.server.accessors.PalettedContainerDataAcce
  *       Si no, delega a {@link BitStorage#set} (que internamente maneja el resize).</li>
  * </ul>
  *
- * <p>Prediccion: {@link #willGrow} se calcula UNA vez al inicio del chunk y
- * determina el path a usar.
- *
- * <p>Counts incrementales: si se setea un bloque no-air/no-fluid, incrementamos
- * los contadores de la seccion directamente (via accessor). Al final NO llamamos
- * recalcBlockCounts() — los contadores ya estan bien.
+ * <p><b>W3.3 fix: NO leemos oldState, NO usamos counts incrementales</b>.
+ * Vanilla lo hace, pero ese codigo (seccion.setBlockState) cuesta un lookup
+ * extra en BitStorage + 3 comparaciones por write (~17K por chunk).
+ * En su lugar, al cerrar el fill (ver OrganelliumSurfaceFastPath.finish()),
+ * llamamos {@code recalcBlockCounts} UNA VEZ por cada section tocada.
+ * Esto es O(secciones_tocadas * 4096) vs O(writes * 4) = ~28K vs ~68K.
  */
 public final class OrganelliumFastPaletteIndexCache {
 
@@ -64,7 +64,6 @@ public final class OrganelliumFastPaletteIndexCache {
         this.stillLinear = new boolean[size];
         for (int i = 0; i < size; i++) {
             this.sectionIndices[i] = i;
-            // Se asume LinearPalette inicialmente; updateBlock puede invalidarlo.
             this.stillLinear[i] = true;
         }
     }
@@ -78,10 +77,6 @@ public final class OrganelliumFastPaletteIndexCache {
      * Prediccion: si el numero maximo de states actuales en cualquier seccion
      * + los nuevos states del rule supera 16, la paleta crecera y necesitaremos
      * el slow path (updateBlock).
-     *
-     * @param maxCurrentSize tamano maximo de cualquier paleta actual
-     * @param newStatesCount numero de states distintos que el rule puede emitir
-     * @return true si creemos que crecera (slow path), false si cabe en 4 bits (fast path)
      */
     public static boolean willGrow(int maxCurrentSize, int newStatesCount) {
         return (maxCurrentSize + newStatesCount) > 16;
@@ -92,16 +87,12 @@ public final class OrganelliumFastPaletteIndexCache {
      * cabe en 4 bits. Si la paleta crece (palette.size > 16) en medio del fill,
      * caemos al slow path automaticamente (next call uses updateBlock).
      *
-     * <p>Tambien actualiza los counts incrementales via accessor.
-     *
      * @return true si se escribio, false si el fast path fallo y hay que usar updateBlock
      */
     public boolean updateBlockFast(int sy, LevelChunkSection section,
                                     int x, int y, int z, BlockState newState,
-                                    LevelChunkSectionAccessor sectionAcc,
-                                    BlockState oldState) {
+                                    LevelChunkSectionAccessor sectionAcc) {
         int idx = getIdxFast(sy, section, newState);
-        // Si idx >= 16, la paleta excedio LinearPalette (4 bits). Invalidar fast path.
         if (idx >= 16) {
             this.stillLinear[sy] = false;
             return false;
@@ -112,14 +103,9 @@ public final class OrganelliumFastPaletteIndexCache {
                 .organellium$getData().storage();
         long[] data = storage.getRaw();
 
-        // Indice packed: (y << 4 | z) << 2 | x, donde el resultado se multiplica por bits
-        // Como solo manejamos 4 bits aca, el calculo es directo:
         int dataIdx = (y << 4) | z;
         int shift = x << 2;
         data[dataIdx] = (data[dataIdx] & ~(0xFL << shift)) | (((long) idx) << shift);
-
-        // Counts incrementales: solo si old != new y alguno es no-air/no-fluid
-        updateCounts(sectionAcc, oldState, newState);
         return true;
     }
 
@@ -129,11 +115,9 @@ public final class OrganelliumFastPaletteIndexCache {
      */
     public void updateBlock(int sy, LevelChunkSection section,
                             int x, int y, int z, BlockState newState,
-                            LevelChunkSectionAccessor sectionAcc,
-                            BlockState oldState) {
+                            LevelChunkSectionAccessor sectionAcc) {
         PalettedContainer<BlockState> container = sectionAcc.organellium$getStatesField();
         if (this.stillLinear[sy]) {
-            // Todavia cabe en 4 bits: intentar fast path
             int idx = getIdxFast(sy, section, newState);
             if (idx < 16) {
                 BitStorage storage = ((PalettedContainerDataAccessor<BlockState>) (Object) container)
@@ -142,19 +126,15 @@ public final class OrganelliumFastPaletteIndexCache {
                 int dataIdx = (y << 4) | z;
                 int shift = x << 2;
                 data[dataIdx] = (data[dataIdx] & ~(0xFL << shift)) | (((long) idx) << shift);
-                updateCounts(sectionAcc, oldState, newState);
                 return;
             }
-            // Excedio 4 bits: invalidar cache de esta seccion
             this.stillLinear[sy] = false;
         }
-        // Fallback: usar BitStorage.set() vanilla. Esto puede triggear resize.
         BitStorage storage = ((PalettedContainerDataAccessor<BlockState>) (Object) container)
                 .organellium$getData().storage();
         int idx = ((PalettedContainerDataAccessor<BlockState>) (Object) container)
                 .organellium$getData().palette().idFor(newState);
         storage.set((y << 4 | z) << 4 | x, idx);
-        updateCounts(sectionAcc, oldState, newState);
     }
 
     private int getIdxFast(int sy, LevelChunkSection section, BlockState state) {
@@ -169,41 +149,5 @@ public final class OrganelliumFastPaletteIndexCache {
         this.lastStatePerSection[sy] = state;
         this.lastIdxPerSection[sy] = idx;
         return idx;
-    }
-
-    /**
-     * W3.2: counts incrementales via accessor.
-     * No llamamos recalcBlockCounts() al final — estos contadores ya estan bien.
-     *
-     * <p>NOTA: oldState puede ser null en el primer write (la seccion era air-only).
-     */
-    private static void updateCounts(LevelChunkSectionAccessor acc,
-                                     BlockState oldState, BlockState newState) {
-        // Decrementar old
-        if (oldState != null && !oldState.isAir()) {
-            acc.organellium$setNonEmptyBlockCount(
-                    (short) (acc.organellium$getNonEmptyBlockCount() - 1));
-            if (oldState.isRandomlyTicking()) {
-                acc.organellium$setTickingBlockCount(
-                        (short) (acc.organellium$getTickingBlockCount() - 1));
-            }
-            if (!oldState.getFluidState().isEmpty()) {
-                acc.organellium$setTickingFluidCount(
-                        (short) (acc.organellium$getTickingFluidCount() - 1));
-            }
-        }
-        // Incrementar new
-        if (newState != null && !newState.isAir()) {
-            acc.organellium$setNonEmptyBlockCount(
-                    (short) (acc.organellium$getNonEmptyBlockCount() + 1));
-            if (newState.isRandomlyTicking()) {
-                acc.organellium$setTickingBlockCount(
-                        (short) (acc.organellium$getTickingBlockCount() + 1));
-            }
-            if (!newState.getFluidState().isEmpty()) {
-                acc.organellium$setTickingFluidCount(
-                        (short) (acc.organellium$getTickingFluidCount() + 1));
-            }
-        }
     }
 }

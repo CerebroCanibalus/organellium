@@ -67,6 +67,9 @@ public class OrganelliumServerHarness {
         // Si los accessors fallan, el constructor de AccessorSelfTest falla con AssertionError
         // y queda en el log para diagnóstico.
         runAccessorSelfTestOnce();
+        // W3.10: self-test del OrganelliumFastChunkSection (port FastNoise 1.21.1).
+        // Necesita MinecraftServer para el registry de biomes.
+        runFastPathSelfTestOnce(event.getServer());
         // W2-SURFACE: micro-profiler de buildSurface (sampling del server thread).
         // Idempotente; no-op sin -Dorganellium.profile.surface=true.
         SurfaceProfiler.getInstance().ensureStarted(Thread.currentThread());
@@ -88,22 +91,21 @@ public class OrganelliumServerHarness {
         } catch (Throwable t) {
             LOGGER.error("[W3.0 AccessorSelfTest] FAIL — {}", t.toString(), t);
         }
-        // W3.2: self-test del FastPaletteIndexCache tras verificar accessors.
-        runFastPathSelfTestOnce();
+        // W3.10 self-test se llama desde onServerTickPre (necesita MinecraftServer).
     }
 
     private static volatile boolean FAST_PATH_SELF_TEST_DONE = false;
-    private static void runFastPathSelfTestOnce() {
+    private static void runFastPathSelfTestOnce(net.minecraft.server.MinecraftServer server) {
         if (FAST_PATH_SELF_TEST_DONE) return;
         synchronized (OrganelliumServerHarness.class) {
             if (FAST_PATH_SELF_TEST_DONE) return;
             FAST_PATH_SELF_TEST_DONE = true;
         }
         try {
-            team.visceral.organellium.impl.server.fastnoise.OrganelliumFastPathSelfTest.runOnce();
-            LOGGER.info("[W3.2 FastPathSelfTest] PASS — OrganelliumFastPaletteIndexCache escribe + cuenta correctamente.");
+            team.visceral.organellium.impl.server.fastnoise.OrganelliumFastNoiseSelfTest_W3_10.runOnce(server);
+            LOGGER.info("[W3.10 FastNoiseSelfTest] PASS — bypass FastNoise funciona sobre MC 1.21.1.");
         } catch (Throwable t) {
-            LOGGER.error("[W3.2 FastPathSelfTest] FAIL — {}", t.toString(), t);
+            LOGGER.error("[W3.10 FastNoiseSelfTest] FAIL — {}", t.toString(), t);
         }
     }
 

@@ -82,6 +82,7 @@ public abstract class SurfaceSystemMixin {
         // P1-#8: walk el RuleSource tree para colectar states posibles.
         Set<net.minecraft.world.level.block.state.BlockState> primeStates =
                 RulePruner.collectPossibleStates(ruleSource);
+
         SurfaceFastSetter.activate(chunk, primeStates);
     }
 

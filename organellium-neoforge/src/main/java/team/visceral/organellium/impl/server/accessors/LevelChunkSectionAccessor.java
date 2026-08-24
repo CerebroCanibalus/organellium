@@ -1,15 +1,18 @@
 package team.visceral.organellium.impl.server.accessors;
 
+import net.minecraft.core.Holder;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.PalettedContainerRO;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
 /**
  * W3.0: Accessor para LevelChunkSection.
  *
- * <p>Expone los campos privados {@code states} y {@code nonEmptyBlockCount}
+ * <p>Expone los campos privados {@code states}, {@code biomes}, y los counts
  * para que la capa optimizada (basada en FastNoise) pueda:
  * <ul>
  *   <li>Acceder al PalettedContainer directamente (sin reflection).</li>
@@ -26,6 +29,9 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 public interface LevelChunkSectionAccessor {
     @Accessor("states")
     PalettedContainer<BlockState> organellium$getStatesField();
+
+    @Accessor("biomes")
+    PalettedContainerRO<Holder<Biome>> organellium$getBiomes();
 
     @Accessor("nonEmptyBlockCount")
     short organellium$getNonEmptyBlockCount();
@@ -45,3 +51,4 @@ public interface LevelChunkSectionAccessor {
     @Accessor("tickingFluidCount")
     void organellium$setTickingFluidCount(short count);
 }
+

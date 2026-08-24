@@ -20,6 +20,10 @@ import team.visceral.organellium.impl.server.SurfaceFastSetter;
  * (4) light checks (status.isOrAfter(INITIALIZE_LIGHT)) — DURANTE SURFACE=FALSE → OMITIR ES SEGURO.
  * (5) heightmapsAfter() loop — pendiente P1-I4c (cuenta por bloque separada).
  *
+ * <p>W3.3 (Opcion B): @Overwrite real en SurfaceSystemFastNoiseMixin — el bypass
+ * per-write via este mixin agrega +60% overhead (mixin dispatch + accessor casts).
+ * Por eso W3.3 lo dejo en kill switch y la verdadera optimizacion es el @Overwrite.
+ *
  * <p>Validación previa al bypass:
  * <ul>
  *   <li>flag == false (no notify) — el caller SurfaceSystem pasa false (verificado).
