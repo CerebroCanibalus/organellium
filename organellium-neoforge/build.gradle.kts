@@ -102,6 +102,11 @@ neoForge {
             systemProperty("organellium.engine.parallel", providers.systemProperty("organellium.engine.parallel").getOrElse("false"))
             // W2-SURFACE: micro-profiler de buildSurface (sampling del server thread).
             systemProperty("organellium.profile.surface", providers.systemProperty("organellium.profile.surface").getOrElse("false"))
+            // W2.6/W2.7: kill switches de telemetría y bypass (SÍ llega al JVM forked).
+            // Sin systemProperty el flag se perdía en el fork (lección B15).
+            systemProperty("organellium.fastsetter", providers.systemProperty("organellium.fastsetter").getOrElse("true"))
+            systemProperty("organellium.fastsetter.metrics", providers.systemProperty("organellium.fastsetter.metrics").getOrElse("true"))
+            systemProperty("organellium.surface.analysis", providers.systemProperty("organellium.surface.analysis").getOrElse("true"))
 systemProperty("organellium.profile.timeline", providers.systemProperty("organellium.profile.timeline").getOrElse("false"))
 systemProperty("organellium.profile.timeline.out",
     providers.systemProperty("organellium.profile.timeline.out")

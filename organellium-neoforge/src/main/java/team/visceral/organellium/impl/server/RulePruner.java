@@ -150,44 +150,50 @@ public final class RulePruner {
     public static final int TRIVIAL_THRESHOLD = 5;
 
     /**
-     * Walk recursivo del RuleSource. Tres campos posibles:
+     * Walk recursivo del RuleSource. Tres tipos principales en 1.21.1 (todos son records):
      * <ul>
-     *   <li>{@code state} (BlockState) — terminal StateRuleSource.
-     *   <li>{@code thenRun} (RuleSource) — TestRuleSource.
-     *   <li>{@code rules} (List<RuleSource>) — SequenceRuleSource.
+     *   <li>{@code BlockRuleSource} — record con campo {@code resultState} (BlockState).
+     *       Terminal: produce ese state.
+     *   <li>{@code TestRuleSource} — record con campos {@code ifTrue} (ConditionSource)
+     *       y {@code thenRun} (RuleSource). Solo nos importa thenRun para los states posibles.
+     *   <li>{@code SequenceRuleSource} — record con campo {@code sequence} (List&lt;RuleSource&gt;).
+     *       Iteramos todos los hijos.
      * </ul>
+     *
+     * <p>NOTA: los nombres anteriores (state, thenRun solo, rules) son de versiones
+     * antiguas. W2.8 corrige para 1.21.1 records.</p>
      */
     private static void walkRuleSource(Object rs, Set<BlockState> out, Set<Object> visited) {
         if (rs == null || !visited.add(rs)) return;
 
-        // StateRuleSource: campo "state" (BlockState).
-        BlockState direct = tryGetState(rs);
+        // 1.21.1 BlockRuleSource: record con campo "resultState" (BlockState).
+        BlockState direct = tryGetResultState(rs);
         if (direct != null) {
             out.add(direct);
             return;
         }
 
-        // TestRuleSource: campo "thenRun" (RuleSource).
+        // 1.21.1 TestRuleSource: record con campos "ifTrue" (condition) y "thenRun" (result).
+        // Solo seguimos thenRun — el condition no aporta states, solo decide cuál rama.
         Object thenRun = tryGetThenRun(rs);
         if (thenRun != null) {
             walkRuleSource(thenRun, out, visited);
-            // No seguimos recursión en "ifTrue" (condition): queremos
-            // AMBOS lados del branch para cubrir todos los outputs posibles.
+            return;
         }
 
-        // SequenceRuleSource: campo "rules" (List<RuleSource>).
-        List<?> rules = tryGetRules(rs);
-        if (rules != null) {
-            for (Object r : rules) {
+        // 1.21.1 SequenceRuleSource: record con campo "sequence" (List<RuleSource>).
+        List<?> sequence = tryGetSequence(rs);
+        if (sequence != null) {
+            for (Object r : sequence) {
                 walkRuleSource(r, out, visited);
             }
         }
     }
 
-    private static BlockState tryGetState(Object rs) {
-        // StateRuleSource.state (BlockState).
+    private static BlockState tryGetResultState(Object rs) {
+        // 1.21.1 BlockRuleSource: campo "resultState" (BlockState).
         try {
-            Field f = findField(rs.getClass(), "state");
+            Field f = findField(rs.getClass(), "resultState");
             if (f == null) return null;
             f.setAccessible(true);
             Object val = f.get(rs);
@@ -197,7 +203,7 @@ public final class RulePruner {
     }
 
     private static Object tryGetThenRun(Object rs) {
-        // TestRuleSource.thenRun (RuleSource).
+        // 1.21.1 TestRuleSource: campo "thenRun" (RuleSource).
         try {
             Field f = findField(rs.getClass(), "thenRun");
             if (f == null) return null;
@@ -208,10 +214,10 @@ public final class RulePruner {
     }
 
     @SuppressWarnings("unchecked")
-    private static List<?> tryGetRules(Object rs) {
-        // SequenceRuleSource.rules (List<RuleSource>).
+    private static List<?> tryGetSequence(Object rs) {
+        // 1.21.1 SequenceRuleSource: campo "sequence" (List<RuleSource>).
         try {
-            Field f = findField(rs.getClass(), "rules");
+            Field f = findField(rs.getClass(), "sequence");
             if (f == null) return null;
             f.setAccessible(true);
             Object val = f.get(rs);
