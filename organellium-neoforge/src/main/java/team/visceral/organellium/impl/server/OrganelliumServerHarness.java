@@ -63,12 +63,31 @@ public class OrganelliumServerHarness {
         if (!enabled) {
             return;
         }
+        // W3.0: self-test one-shot de los accessors (LevelChunkSection + PalettedContainer).
+        // Si los accessors fallan, el constructor de AccessorSelfTest falla con AssertionError
+        // y queda en el log para diagnóstico.
+        runAccessorSelfTestOnce();
         // W2-SURFACE: micro-profiler de buildSurface (sampling del server thread).
         // Idempotente; no-op sin -Dorganellium.profile.surface=true.
         SurfaceProfiler.getInstance().ensureStarted(Thread.currentThread());
         // W2.5: timeline de estrés CPU/GPU (no-op sin -Dorganellium.profile.timeline=true).
         CpuGpuTimelineProfiler.getInstance().ensureStarted();
         tickProfiler.beginTick();
+    }
+
+    private static volatile boolean ACCESSOR_SELF_TEST_DONE = false;
+    private static void runAccessorSelfTestOnce() {
+        if (ACCESSOR_SELF_TEST_DONE) return;
+        synchronized (OrganelliumServerHarness.class) {
+            if (ACCESSOR_SELF_TEST_DONE) return;
+            ACCESSOR_SELF_TEST_DONE = true;
+        }
+        try {
+            team.visceral.organellium.impl.server.accessors.AccessorSelfTest.runOnce();
+            LOGGER.info("[W3.0 AccessorSelfTest] PASS — LevelChunkSection + PalettedContainer accessors aplican correctamente.");
+        } catch (Throwable t) {
+            LOGGER.error("[W3.0 AccessorSelfTest] FAIL — {}", t.toString(), t);
+        }
     }
 
     @SubscribeEvent
