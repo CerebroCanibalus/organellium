@@ -41,6 +41,7 @@ public final class SurfaceAnalysisMetrics {
     // - palettedResizedChunks: chunks donde AL MENOS una sección creció.
     private static volatile long palettedResizes;
     private static volatile long palettedResizedChunks;
+    private static volatile long palettedResizedNonAirChunks; // chunks con ≥1 sección no-air redimensionada
     private static volatile long palettedObservedChunks;
     // Distribución de tamaños de paleta final (para saber qué tan grande crece).
     private static volatile long palettedFinalSizeSum;
@@ -56,9 +57,10 @@ public final class SurfaceAnalysisMetrics {
     public static final class ChunkPaletteSnapshot {
         public long chunkPos;
         public int[] initialPaletteSizes; // null hasta que captureSections se llame
+        public boolean[] initialAirOnly; // secciones que eran AIR-only al inicio
         public RulePruner.AnalysisResult analysis;
         public boolean recorded;
-        public ChunkPaletteSnapshot() { this.chunkPos = 0L; this.initialPaletteSizes = null; this.analysis = null; this.recorded = false; }
+        public ChunkPaletteSnapshot() { this.chunkPos = 0L; this.initialPaletteSizes = null; this.initialAirOnly = null; this.analysis = null; this.recorded = false; }
     }
 
     /**
@@ -73,14 +75,48 @@ public final class SurfaceAnalysisMetrics {
         // Reset para este chunk (puede haber quedado del anterior).
         snap.chunkPos = chunkPos;
         snap.initialPaletteSizes = new int[sections.length];
+        snap.initialAirOnly = new boolean[sections.length];
         snap.recorded = false;
         for (int i = 0; i < sections.length; i++) {
             LevelChunkSection s = sections[i];
-            if (s == null || s.hasOnlyAir()) {
-                snap.initialPaletteSizes[i] = -1; // sentinel: no observada
+            if (s == null) {
+                snap.initialPaletteSizes[i] = -1;
+                snap.initialAirOnly[i] = false;
+                continue;
+            }
+            if (s.hasOnlyAir()) {
+                snap.initialPaletteSizes[i] = -1; // sentinel: no observada (AIR-only)
+                snap.initialAirOnly[i] = true;
                 continue;
             }
             snap.initialPaletteSizes[i] = readPaletteSize(s);
+            snap.initialAirOnly[i] = false;
+        }
+    }
+
+    /**
+     * W2.9: recapturar tamaños de paleta DESPUÉS del pre-warm, para que la
+     * telemetría no cuente los resizes del propio pre-warm como si fueran
+     * del fill vanilla. Llamar desde SurfaceSystemMixin.buildSurface HEAD
+     * después de prewarmWithRollback().
+     */
+    public static void capturePostPrewarmPaletteSizes(LevelChunkSection[] sections) {
+        if (!ENABLED) return;
+        ChunkPaletteSnapshot snap = CURRENT_SNAPSHOT.get();
+        if (snap.initialPaletteSizes == null) return;
+        if (sections.length != snap.initialPaletteSizes.length) return;
+        for (int i = 0; i < sections.length; i++) {
+            LevelChunkSection s = sections[i];
+            if (s == null) continue;
+            if (s.hasOnlyAir()) continue; // sigue siendo AIR, sigue sentinel -1
+            // Solo actualizar si antes era AIR-only: ahora tiene contenido del pre-warm.
+            if (snap.initialAirOnly[i]) {
+                snap.initialPaletteSizes[i] = readPaletteSize(s);
+                snap.initialAirOnly[i] = false; // ya no es air-only
+            }
+            // Si NO era air-only originalmente, NO recapturar — querémos
+            // comparar el tamaño pre-prewarm contra el tamaño post-fill
+            // (para medir qué tanto crece el fill mismo).
         }
     }
 
@@ -125,22 +161,27 @@ public final class SurfaceAnalysisMetrics {
         }
         palettedObservedChunks++;
         boolean anyResize = false;
+        boolean anyNonAirResize = false;
         int finalSizeSum = 0;
         int finalSizeMax = 0;
         for (int i = 0; i < sections.length; i++) {
             int initial = snap.initialPaletteSizes[i];
-            if (initial < 0) continue; // air-only, no se observa
+            boolean wasAirOnly = snap.initialAirOnly != null && snap.initialAirOnly[i];
+            if (initial < 0 && !wasAirOnly) continue; // null section, no se observa
             LevelChunkSection s = sections[i];
-            if (s == null || s.hasOnlyAir()) continue;
+            if (s == null) continue;
             int finalSize = readPaletteSize(s);
+            if (s.hasOnlyAir()) continue; // sigue siendo AIR, no resize
             if (finalSize > initial) {
                 palettedResizes += (finalSize - initial);
                 anyResize = true;
+                if (!wasAirOnly) anyNonAirResize = true;
             }
             finalSizeSum += finalSize;
             if (finalSize > finalSizeMax) finalSizeMax = finalSize;
         }
         if (anyResize) palettedResizedChunks++;
+        if (anyNonAirResize) palettedResizedNonAirChunks++;
         palettedFinalSizeSum += finalSizeSum;
         if (finalSizeMax > palettedFinalSizeMax) palettedFinalSizeMax = finalSizeMax;
     }
@@ -177,6 +218,7 @@ public final class SurfaceAnalysisMetrics {
 
         long pr = palettedResizes;       palettedResizes = 0;
         long prc = palettedResizedChunks; palettedResizedChunks = 0;
+        long prnc = palettedResizedNonAirChunks; palettedResizedNonAirChunks = 0;
         long poc = palettedObservedChunks; palettedObservedChunks = 0;
         long pfss = palettedFinalSizeSum; palettedFinalSizeSum = 0;
         long pfsm = palettedFinalSizeMax; palettedFinalSizeMax = 0;
@@ -185,6 +227,7 @@ public final class SurfaceAnalysisMetrics {
         long pctDenom = totalRules > 0 ? totalRules : 1;
         double skipCandidatePct = (rc + rt) * 100.0 / pctDenom;
         double resizeChunkPct = poc > 0 ? prc * 100.0 / poc : 0.0;
+        double nonAirResizeChunkPct = poc > 0 ? prnc * 100.0 / poc : 0.0;
         double avgFinalSize = poc > 0 ? (double) pfss / poc : 0.0;
 
         if (totalRules == 0 && poc == 0) return ""; // sin actividad
@@ -192,10 +235,10 @@ public final class SurfaceAnalysisMetrics {
         return String.format(Locale.ROOT,
                 "[SurfaceAnalysis] rules: total=%d constant=%d(%.1f%%) trivial=%d(%.1f%%) complex=%d(%.1f%%) unknown=%d | "
                         + "skip-candidate=%.1f%% | "
-                        + "palette: observed=%d resizedChunks=%d(%.1f%%) resizeEvents=%d avgFinalSize=%.1f maxFinalSize=%d",
+                        + "palette: observed=%d resizedChunks=%d(%.1f%%) nonAirResized=%d(%.1f%%) resizeEvents=%d avgFinalSize=%.1f maxFinalSize=%d",
                 totalRules, rc, rc * 100.0 / pctDenom, rt, rt * 100.0 / pctDenom,
                 rx, rx * 100.0 / pctDenom, ru,
                 skipCandidatePct,
-                poc, prc, resizeChunkPct, pr, avgFinalSize, pfsm);
+                poc, prc, resizeChunkPct, prnc, nonAirResizeChunkPct, pr, avgFinalSize, pfsm);
     }
 }
