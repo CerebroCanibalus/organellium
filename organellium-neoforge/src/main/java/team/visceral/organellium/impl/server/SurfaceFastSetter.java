@@ -386,14 +386,17 @@ public final class SurfaceFastSetter {
             LevelChunkSection s = sectionCache[cacheIdx];
             FastBlockSetter fbs = setters[cacheIdx];
             if (s != null) {
-                if (fbs != null && fbs.isReady()) {
+                // FIX BUG PASTO->PIEDRA: si hubo resize de paleta a mitad de surface,
+                // los deltas quedaron zerados (refreshStorageFromPalette) -> los counts
+                // requieren recalc completo, no aplicar deltas parciales.
+                if (fbs != null && fbs.isReady() && !fbs.needsFullRecalc()) {
                     // P1-I4d: aplicar deltas directos. Si falla, applyCountsTo
                     // ya hace fallback interno a recalcBlockCounts.
                     fbs.applyCountsTo(s);
                     applied++;
                     recordApplyDeltas(true);
                 } else {
-                    // Fallback por si el FastSetter no está listo.
+                    // Fallback por si el FastSetter no estǭ listo.
                     s.recalcBlockCounts();
                     recalced++;
                     recordApplyDeltas(false);

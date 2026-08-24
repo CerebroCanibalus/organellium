@@ -168,17 +168,35 @@ public final class FastBlockSetter {
     public int resolveId(BlockState state) {
         Integer cached = idCache.get(state);
         if (cached != null) {
+            lastResolveMayHaveResized = false;
             return cached;
         }
         // Cache miss: invocar idFor (puede resize).
         try {
             int id = (int) idForMethod.invoke(paletteRef, state);
             idCache.put(state, id);
+            lastResolveMayHaveResized = true;
             return id;
         } catch (Exception e) {
             LOGGER.warn("[FastBlockSetter] resolveId failed for {}: {}", state, e.getMessage());
             return -1;
         }
+    }
+
+    /**
+     * FIX BUG PASTO->PIEDRA (2026-08-24): true si el ultimo resolveId fue cache-miss
+     * (idFor puede haber disparado un resize que REEMPLAZA el BitStorage completo).
+     * El llamador (set) debe verificar identidad del Data y refrescar el storage
+     * cacheado ANTES de escribir — si no, la escritura va a un long[] muerto y se
+     * pierde silenciosamente (superficie de piedra cruda en mundo final).
+     */
+    private volatile boolean lastResolveMayHaveResized;
+
+    /** True si alguna escritura detecto resize -> contadores requieren recalc completo. */
+    private volatile boolean fullRecalcNeeded;
+
+    public boolean needsFullRecalc() {
+        return fullRecalcNeeded;
     }
 
     /**
@@ -206,6 +224,23 @@ public final class FastBlockSetter {
 
         int newId = resolveId(state);
         if (newId < 0) return false;
+
+        // FIX BUG PASTO->PIEDRA: si resolveId fue cache-miss, idFor pudo haber
+        // disparado un resize que reemplazo el Data/BitStorage. Verificar identidad
+        // y refrescar el cache ANTES de escribir (si no, escribimos a un long[] muerto).
+        if (lastResolveMayHaveResized && boundSection != null) {
+            try {
+                Object dataNow = dataField.get(sectionStatesField.get(boundSection));
+                BitStorage storageNow = (BitStorage) dataNow.getClass().getMethod("storage").invoke(dataNow);
+                if (storageNow.getRaw() != storageData) {
+                    refreshStorageFromPalette();
+                    fullRecalcNeeded = true; // deltas zerados por refresh -> recalc completo al cerrar.
+                }
+            } catch (Exception e) {
+                LOGGER.warn("[FastBlockSetter] resize check failed: {}", e.getMessage());
+            }
+        }
+
         setStorageValue(index, newId);
 
         // P1-I4d: acumular delta de contadores.

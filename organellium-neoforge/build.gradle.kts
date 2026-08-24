@@ -104,7 +104,11 @@ neoForge {
             systemProperty("organellium.profile.surface", providers.systemProperty("organellium.profile.surface").getOrElse("false"))
             // W2.6/W2.7: kill switches de telemetría y bypass (SÍ llega al JVM forked).
             // Sin systemProperty el flag se perdía en el fork (lección B15).
-            systemProperty("organellium.fastsetter", providers.systemProperty("organellium.fastsetter").getOrElse("true"))
+            // W3.11+: fastsetter DEFAULT OFF — veredicto W2.9: DESCARTADO (+3% SURFACE,
+            // ganancia cero) y causó 2 bugs de producción (setUnsaved perdido -> pasto
+            // perdido en saves; stale storage tras resize de paleta -> piedra en superficie).
+            // Re-activable solo experimental: -Dorganellium.fastsetter=true.
+            systemProperty("organellium.fastsetter", providers.systemProperty("organellium.fastsetter").getOrElse("false"))
             systemProperty("organellium.fastsetter.metrics", providers.systemProperty("organellium.fastsetter.metrics").getOrElse("true"))
             systemProperty("organellium.surface.analysis", providers.systemProperty("organellium.surface.analysis").getOrElse("true"))
             // W3.10: kill switch FastNoise-style bypass (default ON).
