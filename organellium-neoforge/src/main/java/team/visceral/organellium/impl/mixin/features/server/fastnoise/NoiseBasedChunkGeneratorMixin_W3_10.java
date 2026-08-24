@@ -1,15 +1,11 @@
 package team.visceral.organellium.impl.mixin.features.server.fastnoise;
 
-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.core.Holder;
 import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseChunk;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
@@ -19,7 +15,10 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import team.visceral.organellium.impl.server.fastnoise.NoiseChunkAccessor;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import java.lang.reflect.Method;
 import team.visceral.organellium.impl.server.fastnoise.OrganelliumFastBiomeGen;
 import team.visceral.organellium.impl.server.fastnoise.OrganelliumFastChunkSection;
 import team.visceral.organellium.impl.server.fastnoise.OrganelliumNoiseFillDispatcher;
@@ -27,35 +26,29 @@ import team.visceral.organellium.impl.server.fastnoise.OrganelliumNoiseFillDispa
 /**
  * W3.10: Mixin FastNoise-style adapted to Mojang 1.21.1.
  *
- * <p>Reemplaza dos métodos críticos del ciclo worldgen de vanilla con versiones
- * optimizadas que escriben DIRECTO al {@code long[]} storage del
- * {@code PalettedContainer.Data}:
- * <ul>
- *   <li>{@link #zenxarch$populateNoise_W3_10} (vía {@code @WrapMethod doFill}) —
- *       reemplaza el ciclo triple-nested que escribe bloques via
- *       {@code LevelChunkSection.setBlockState(...)}. Vanilla hace HashMap lookup
- *       + counts update per write; nosotros hacemos linear scan + write directo
- *       + counts diferidos.
- *   <li>{@link #zenxarch$redirect_fillBiomesFromNoise} (vía {@code @WrapOperation}) —
- *       reemplaza {@code ChunkAccess.fillBiomesFromNoise(...)} por
- *       {@link OrganelliumFastBiomeGen#populateBiomes}. Vanilla hace
- *       {@code recreate() + 64 getAndSetUnchecked}; nosotros hacemos
- *       {@code byte[64] + linear scan + create Data} con paleta mínima.
- * </ul>
+ * <p>Implementa DOS optimizaciones de FastNoise en una sola clase:
  *
- * <p><b>Adaptación Mojang 1.21.1</b>:
+ * <p><b>1. doFill (populateNoise phase)</b> via {@code @Inject} HEAD+cancellable:
+ * Reescribe el ciclo triple-nested de
+ * {@code NoiseBasedChunkGenerator.doFill}, escribiendo DIRECTO al {@code long[]}
+ * storage del PalettedContainer.Data via {@link OrganelliumFastChunkSection}.
+ *
+ * <p><b>2. fillBiomesFromNoise (createBiomes phase)</b> via {@code @Inject} HEAD+cancellable:
+ * Delega a {@link OrganelliumFastBiomeGen#tryPopulateBiomes} que crea el container
+ * directamente con SingleValuePalette (caso single-biome) o cae a vanilla.
+ *
+ * <p><b>Lección módulo system (regla 14, quinta iteración)</b>: {@code @WrapMethod}
+ * sobre método {@code private} NO se invoca (MixExtras 0.4.1 no intercepta
+ * INVOKESPECIAL). {@code @Inject} HEAD + {@code cancellable=true} SÍ funciona
+ * y es la solución correcta para métodos private.
+ *
+ * <p><b>Lección adapt Yarn→Mojang (regla 14, sexta iteración)</b>:
  * <ul>
  *   <li>Yarn {@code NoiseChunkGenerator.populateNoise (method_38332)} = Mojang {@code NoiseBasedChunkGenerator.doFill (private)}.</li>
- *   <li>Yarn {@code Chunk.populateBiomes} = Mojang {@code ChunkAccess.fillBiomesFromNoise} (diferente signature, mismo package).</li>
+ *   <li>Yarn {@code Chunk.populateBiomes} = Mojang {@code ChunkAccess.fillBiomesFromNoise} (llamada desde doCreateBiomes).</li>
  * </ul>
  *
- * <p><b>Por qué NO @Overwrite</b>: causa module conflict en Java 9+ cuando se hace
- * en el mismo package que la clase target ({@code net.minecraft.world.level.levelgen}).
- * {@code @WrapMethod} + {@code @Redirect} evitan generar métodos synthetic en el
- * mismo package, eliminando el error {@code ResolutionException}.
- *
- * <p><b>Default ON</b>: kill switch via {@code -Dorganellium.fastnoise=false} (no
- * implementado aún; por ahora el mixin aplica siempre).
+ * <p><b>Default ON</b>: kill switch via {@code -Dorganellium.fastnoise=false} en gradle.properties.
  */
 @Mixin(NoiseBasedChunkGenerator.class)
 public abstract class NoiseBasedChunkGeneratorMixin_W3_10 {
@@ -64,40 +57,52 @@ public abstract class NoiseBasedChunkGeneratorMixin_W3_10 {
     private Holder<NoiseGeneratorSettings> settings;
 
     /**
-     * Fast path para {@code NoiseBasedChunkGenerator.doFill}.
+     * Fast path para {@code doFill} (populateNoise phase).
      *
-     * <p>{@code @WrapMethod} intercepta el método entero. Si somos exactamente
-     * {@code NoiseBasedChunkGenerator} (no subclase custom), ejecutamos el fast path.
-     * En cualquier otro caso delegamos al original via {@code op.call(...)}.
+     * <p>Substituímos el {@code @WrapMethod} original (que NO aplicaba por ser
+     * un método private) por {@code @Inject} HEAD + {@code cancellable=true}.
+     * Este es el patrón estándar de Mixin para "interceptar y opcionalmente cancelar"
+     * un método, incluyendo los privados.
      *
-     * <p>CRÍTICO: el cast a {@code NoiseBasedChunkGenerator} es porque
-     * {@code this} en un mixin es un Object del tipo target, no del mixin.
+     * <p>Si queremos aplicar el bypass, ejecutamos nuestra implementación y
+     * cancelamos el método original (ci.setReturnValue(chunk)).
      */
-    @WrapMethod(method = "doFill")
-    private ChunkAccess zenxarch$populateNoise_W3_10(
+    @Inject(
+            method = "doFill(Lnet/minecraft/world/level/levelgen/blending/Blender;Lnet/minecraft/world/level/StructureManager;Lnet/minecraft/world/level/levelgen/RandomState;Lnet/minecraft/world/level/chunk/ChunkAccess;II)Lnet/minecraft/world/level/chunk/ChunkAccess;",
+            at = @At("HEAD"),
+            cancellable = true)
+    private void organellium$populateNoise_W3_10(
             Blender blender,
             StructureManager structureAccessor,
             RandomState noiseConfig_randomState,
             ChunkAccess chunk,
             int minimumCellY,
             int cellHeight,
-            Operation<ChunkAccess> original) {
+            CallbackInfoReturnable<ChunkAccess> cir) {
 
+        // Si NO somos el chunk generator activo (e.g., otro mod inyectó distinto).
         if (((Object) this.getClass()) != NoiseBasedChunkGenerator.class) {
-            return original.call(blender, structureAccessor, noiseConfig_randomState, chunk, minimumCellY, cellHeight);
+            return; // No cancelamos — ejecuta vanilla.
         }
 
-        // Mismas validaciones que vanilla doFill.
-        if (noiseConfig_randomState == null || chunk.getHighestGeneratedStatus().isBefore(net.minecraft.world.level.chunk.status.ChunkStatus.NOISE)) {
-            return original.call(blender, structureAccessor, noiseConfig_randomState, chunk, minimumCellY, cellHeight);
+        // Kill switch (-Dorganellium.fastnoise=false via gradle.properties systemProp).
+        if (!OrganelliumNoiseFillDispatcher.ENABLED) {
+            OrganelliumNoiseFillDispatcher.recordFallbackKill();
+            return; // No cancelamos — ejecuta vanilla.
         }
 
-        // Si el chunk ya tiene contenido (regeneración), caemos a vanilla para no destruir datos.
+        // Vanilla hace acquire() en sections antes del doFill, también lo reproducimos.
+        // Pero como vamos a escribir directamente via OrganelliumFastChunkSection,
+        // el acquire no es estrictamente necesario (vanilla lo hace solo para
+        // asegurar exclusividad con read de chunks). Lo dejamos a vanilla.
+
+        // Si el chunk ya tiene contenido previo, caemos a vanilla para no destruirlo.
         if (!OrganelliumNoiseFillDispatcher.isEmpty(chunk)) {
-            return original.call(blender, structureAccessor, noiseConfig_randomState, chunk, minimumCellY, cellHeight);
+            OrganelliumNoiseFillDispatcher.recordFallbackNonEmpty();
+            return; // No cancelamos — ejecuta vanilla.
         }
 
-        // Fast path: extrae NoiseChunk (cached) y dispatcha.
+        // === FAST PATH: nuestro pipeline optimizado ===
         NoiseChunk noisechunk = chunk.getOrCreateNoiseChunk(
                 c -> this.createNoiseChunk(c, structureAccessor, blender, noiseConfig_randomState));
 
@@ -113,7 +118,8 @@ public abstract class NoiseBasedChunkGeneratorMixin_W3_10 {
                 fastSections,
                 minimumY);
 
-        return chunk;
+        // Cancelamos el método original de vanilla.
+        cir.setReturnValue(chunk);
     }
 
     /**
@@ -131,33 +137,55 @@ public abstract class NoiseBasedChunkGeneratorMixin_W3_10 {
      * Hook para la llamada {@code fillBiomesFromNoise(BiomeResolver, Climate.Sampler)}
      * dentro de {@code doCreateBiomes}.
      *
-     * <p>{@code doCreateBiomes} llama directamente a
-     * {@code ChunkAccess.fillBiomesFromNoise(...)} — usamos {@code @WrapOperation} para
-     * interceptar esa llamada y aplicar fast path si el chunk generator es
-     * {@code NoiseBasedChunkGenerator}.
+     * <p>Usa {@code @Inject} HEAD+cancellable. Si el fast path aplica, cancelamos
+     * la llamada original; si no, dejamos que vanilla corra.
      */
-    @WrapOperation(
+    @Inject(
             method = "doCreateBiomes",
             at = @At(value = "INVOKE",
-                    target = "Lnet/minecraft/world/level/chunk/ChunkAccess;fillBiomesFromNoise(Lnet/minecraft/world/level/biome/BiomeResolver;Lnet/minecraft/world/level/biome/Climate$Sampler;)V"))
-    private void zenxarch$redirect_fillBiomesFromNoise(
+                    target = "Lnet/minecraft/world/level/chunk/ChunkAccess;fillBiomesFromNoise(Lnet/minecraft/world/level/biome/BiomeResolver;Lnet/minecraft/world/level/biome/Climate$Sampler;)V"),
+            cancellable = true)
+    private void organellium$redirect_fillBiomesFromNoise(
+            Blender blender,
+            RandomState randomState,
+            net.minecraft.world.level.StructureManager structureManager,
             ChunkAccess chunk,
-            BiomeResolver biomeResolver,
-            Climate.Sampler climateSampler,
-            Operation<Void> original) {
+            CallbackInfo ci) {
 
-        // Si NO somos el chunk generator activo (e.g., otro mod inyectó distinto), usar vanilla.
-        if (((Object) this.getClass()) != NoiseBasedChunkGenerator.class) {
-            original.call(chunk, biomeResolver, climateSampler);
+        // Kill switch.
+        if (!OrganelliumNoiseFillDispatcher.ENABLED) {
             return;
         }
 
         // Fast path para biomas: iterar secciones manualmente.
+        // biomeSource es campo protected en ChunkGenerator (superclase); @Shadow no funciona
+        // cross-class loading, usamos reflection.
+        net.minecraft.world.level.biome.BiomeSource biomeSource = getBiomeSourceViaReflection();
+        BiomeResolver biomeResolver = blender.getBiomeResolver(biomeSource);
         LevelChunkSection[] sections = chunk.getSections();
         int chunkX = chunk.getPos().x * 4;
         int chunkZ = chunk.getPos().z * 4;
         int sectionMinY = chunk.getHeightAccessorForGeneration().getMinSection();
         int sectionMaxY = chunk.getHeightAccessorForGeneration().getMaxSection();
+
+        // Obtenemos el NoiseChunk (ya cacheado) y su Climate.Sampler cached.
+        // NoiseChunk.cachedClimateSampler es protected, NO usamos Accessor mixin (module barrier
+        // en runtime). Reflection via cachedClimateSamplerMethod.
+        NoiseChunk noisechunk = chunk.getOrCreateNoiseChunk(
+                c -> this.createNoiseChunk(c, structureManager, blender, randomState));
+        Climate.Sampler sampler;
+        try {
+            sampler = (Climate.Sampler) cachedClimateSamplerMethod.invoke(
+                    noisechunk,
+                    randomState.router(),
+                    this.settings.value().spawnTarget());
+        } catch (Throwable reflectEx) {
+            // Si falla reflection (module barrier runtime, NoSuchMethod, etc),
+            // caemos a vanilla fillBiomesFromNoise.
+            org.slf4j.LoggerFactory.getLogger("W3.10").warn(
+                    "[W3.10-Biomes] reflection failure: {}", reflectEx.toString());
+            return; // No cancelamos — vanilla corre.
+        }
 
         boolean anyOptimized = false;
         for (int sectionY = sectionMinY; sectionY < sectionMaxY; sectionY++) {
@@ -166,12 +194,57 @@ public abstract class NoiseBasedChunkGeneratorMixin_W3_10 {
             if (section == null) continue;
             int quartY = net.minecraft.core.QuartPos.fromSection(sectionY);
             anyOptimized |= OrganelliumFastBiomeGen.tryPopulateBiomes(
-                    section, biomeResolver, climateSampler, chunkX, quartY, chunkZ);
+                    section, biomeResolver, sampler, chunkX, quartY, chunkZ);
         }
 
-        // Si no pudimos aplicar el fast path para NINGUNA sección, usamos vanilla entero.
+        // Si no pudimos aplicar el fast path para NINGUNA sección, dejamos que vanilla corra.
         if (!anyOptimized) {
-            original.call(chunk, biomeResolver, climateSampler);
+            return; // No cancelamos — vanilla corre.
+        }
+
+        // Cancelamos la llamada original de vanilla fillBiomesFromNoise.
+        ci.cancel();
+    }
+
+    /**
+     * Reflection helpers: biomeSource es campo {@code protected final} en ChunkGenerator
+     * (clase padre de NoiseBasedChunkGenerator). {@code @Shadow} falla en clases
+     * heredadas via Mixin, así que usamos reflection.
+     *
+     * <p>NoiseChunk.cachedClimateSampler es PROTECTED (NO accesible via AT), así que
+     * también reflection. Estos dos usos son las trampas del module barrier Java 9+.
+     */
+    @Unique
+    private static final java.lang.reflect.Field BIOME_SOURCE_FIELD;
+    @Unique
+    private static final java.lang.reflect.Method cachedClimateSamplerMethod;
+
+    static {
+        java.lang.reflect.Field f;
+        java.lang.reflect.Method m;
+        try {
+            f = net.minecraft.world.level.chunk.ChunkGenerator.class.getDeclaredField("biomeSource");
+            f.setAccessible(true);
+            m = net.minecraft.world.level.levelgen.NoiseChunk.class.getDeclaredMethod(
+                    "cachedClimateSampler",
+                    net.minecraft.world.level.levelgen.NoiseRouter.class,
+                    java.util.List.class);
+            m.setAccessible(true);
+        } catch (NoSuchFieldException | NoSuchMethodException e) {
+            f = null;
+            m = null;
+        }
+        BIOME_SOURCE_FIELD = f;
+        cachedClimateSamplerMethod = m;
+    }
+
+    @Unique
+    private net.minecraft.world.level.biome.BiomeSource getBiomeSourceViaReflection() {
+        try {
+            if (BIOME_SOURCE_FIELD == null) return null;
+            return (net.minecraft.world.level.biome.BiomeSource) BIOME_SOURCE_FIELD.get(this);
+        } catch (IllegalAccessException e) {
+            throw new RuntimeException("Cannot read ChunkGenerator.biomeSource", e);
         }
     }
 }

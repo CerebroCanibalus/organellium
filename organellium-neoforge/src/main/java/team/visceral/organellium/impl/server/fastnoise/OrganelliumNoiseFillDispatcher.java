@@ -40,6 +40,81 @@ public final class OrganelliumNoiseFillDispatcher {
 
     public static final BlockState AIR = Blocks.AIR.defaultBlockState();
 
+    /** Kill switch para el bypass FastNoise-style. Default ON (Boolean.getBoolean). */
+    public static final boolean ENABLED = Boolean.getBoolean("organellium.fastnoise");
+
+    // === Telemetria ===
+    private static final java.util.concurrent.atomic.AtomicLong ATTEMPTS = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong APPLIED = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong FALLBACK_EMPTY = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong FALLBACK_KILL = new java.util.concurrent.atomic.AtomicLong();
+
+    /** Reportar estadisticas de uso del bypass (llamado desde el harness). */
+    public static String getTelemetry() {
+        long attempts = ATTEMPTS.get();
+        long applied = APPLIED.get();
+        long fbEmpty = FALLBACK_EMPTY.get();
+        long fbKill = FALLBACK_KILL.get();
+        return String.format("attempts=%d applied=%d(%.1f%%) fbEmpty=%d fbKill=%d",
+                attempts, applied, attempts > 0 ? 100.0 * applied / attempts : 0,
+                fbEmpty, fbKill);
+    }
+
+    /** Reset de contadores (para ventanas de medicion). */
+    public static void resetTelemetry() {
+        ATTEMPTS.set(0); APPLIED.set(0); FALLBACK_EMPTY.set(0); FALLBACK_KILL.set(0);
+    }
+
+    public static void recordFallbackNonEmpty() {
+        FALLBACK_EMPTY.incrementAndGet();
+    }
+
+    public static void recordFallbackKill() {
+        FALLBACK_KILL.incrementAndGet();
+    }
+
+    // === Reflection para métodos protected de NoiseChunk (module barrier workaround) ===
+    private static final java.lang.reflect.Method CELL_WIDTH_METHOD;
+    private static final java.lang.reflect.Method CELL_HEIGHT_METHOD;
+    private static final java.lang.reflect.Method GET_INTERPOLATED_STATE_METHOD;
+
+    static {
+        try {
+            CELL_WIDTH_METHOD = NoiseChunk.class.getDeclaredMethod("cellWidth");
+            CELL_WIDTH_METHOD.setAccessible(true);
+            CELL_HEIGHT_METHOD = NoiseChunk.class.getDeclaredMethod("cellHeight");
+            CELL_HEIGHT_METHOD.setAccessible(true);
+            GET_INTERPOLATED_STATE_METHOD = NoiseChunk.class.getDeclaredMethod("getInterpolatedState");
+            GET_INTERPOLATED_STATE_METHOD.setAccessible(true);
+        } catch (NoSuchMethodException e) {
+            throw new RuntimeException("OrganelliumNoiseFillDispatcher: cannot init method reflection", e);
+        }
+    }
+
+    private static int invokeCellWidth(NoiseChunk nc) {
+        try {
+            return (Integer) CELL_WIDTH_METHOD.invoke(nc);
+        } catch (Exception e) {
+            throw new RuntimeException("Cannot invoke NoiseChunk.cellWidth", e);
+        }
+    }
+
+    private static int invokeCellHeight(NoiseChunk nc) {
+        try {
+            return (Integer) CELL_HEIGHT_METHOD.invoke(nc);
+        } catch (Exception e) {
+            throw new RuntimeException("Cannot invoke NoiseChunk.cellHeight", e);
+        }
+    }
+
+    private static BlockState invokeGetInterpolatedState(NoiseChunk nc) {
+        try {
+            return (BlockState) GET_INTERPOLATED_STATE_METHOD.invoke(nc);
+        } catch (Exception e) {
+            throw new RuntimeException("Cannot invoke NoiseChunk.getInterpolatedState", e);
+        }
+    }
+
     // === Reflection cached fields (módulo system workaround) ===
     private static final Field LEVEL_CHUNK_SECTION_STATES_FIELD;
     private static final Field PALETTED_CONTAINER_DATA_FIELD;
@@ -119,16 +194,24 @@ public final class OrganelliumNoiseFillDispatcher {
             OrganelliumFastChunkSection[] fastSections,
             int minimumY) {
 
+        ATTEMPTS.incrementAndGet();
+
         ChunkPos chunkPos = chunk.getPos();
         int chunkStartX = chunkPos.getMinBlockX();
         int chunkStartZ = chunkPos.getMinBlockZ();
         Aquifer aquifer = noiseChunk.aquifer();
+
+        // CRÍTICO: vanilla llama initializeForFirstCellX() antes del loop (doFill línea 361).
+        // Sin esto: "Trying to sample interpolator outside the interpolation loop".
+        noiseChunk.initializeForFirstCellX();
+
         BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
 
         // cellWidth y cellHeight en 1.21.1 Mojang son protected en NoiseChunk.
-        // Accedemos via NoiseChunkAccessor (Mixin @Invoker).
-        int cellWidth = ((NoiseChunkAccessor) (Object) noiseChunk).organellium$cellWidth();
-        int verticalCellBlockCount = ((NoiseChunkAccessor) (Object) noiseChunk).organellium$cellHeight();
+        // Reflection (module barrier workaround — Accessor mixins NO usables desde
+        // código regular, ver lección regla 14 cuarta iteración).
+        int cellWidth = invokeCellWidth(noiseChunk);
+        int verticalCellBlockCount = invokeCellHeight(noiseChunk);
         int i1 = 16 / cellWidth;
         int j1 = 16 / cellWidth;
 
@@ -167,7 +250,7 @@ public final class OrganelliumNoiseFillDispatcher {
                                 double cellZProgress = (double) cellBlockZ / (double) cellWidth;
                                 noiseChunk.updateForZ(blockZ, cellZProgress);
 
-                                BlockState blockstate = ((NoiseChunkAccessor) (Object) noiseChunk).organellium$getInterpolatedState();
+                                BlockState blockstate = invokeGetInterpolatedState(noiseChunk);
                                 if (blockstate == null) {
                                     blockstate = defaultBlock;
                                 }
@@ -226,5 +309,6 @@ public final class OrganelliumNoiseFillDispatcher {
 
         // Marcar el chunk como dirty (vanilla lo hace per-write via setBlockState).
         chunk.setUnsaved(true);
+        APPLIED.incrementAndGet();
     }
 }

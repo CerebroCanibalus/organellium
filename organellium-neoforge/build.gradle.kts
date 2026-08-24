@@ -107,6 +107,8 @@ neoForge {
             systemProperty("organellium.fastsetter", providers.systemProperty("organellium.fastsetter").getOrElse("true"))
             systemProperty("organellium.fastsetter.metrics", providers.systemProperty("organellium.fastsetter.metrics").getOrElse("true"))
             systemProperty("organellium.surface.analysis", providers.systemProperty("organellium.surface.analysis").getOrElse("true"))
+            // W3.10: kill switch FastNoise-style bypass (default ON).
+            systemProperty("organellium.fastnoise", providers.systemProperty("organellium.fastnoise").getOrElse("true"))
 systemProperty("organellium.profile.timeline", providers.systemProperty("organellium.profile.timeline").getOrElse("false"))
 systemProperty("organellium.profile.timeline.out",
     providers.systemProperty("organellium.profile.timeline.out")

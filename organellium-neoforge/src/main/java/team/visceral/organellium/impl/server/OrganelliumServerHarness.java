@@ -131,6 +131,9 @@ public class OrganelliumServerHarness {
             if (!analysisLine.isEmpty()) {
                 LOGGER.info(analysisLine);
             }
+            // W3.10: telemetría FastNoise bypass — cuenta attempts/applied/fallbacks.
+            LOGGER.info("[W3.10 FastNoise] {}", team.visceral.organellium.impl.server.fastnoise
+                    .OrganelliumNoiseFillDispatcher.getTelemetry());
             // W2-SURFACE: ventana del micro-profiler (dump interno cada ~6 ventanas).
             SurfaceProfiler.getInstance().tickReportWindow();
         }
