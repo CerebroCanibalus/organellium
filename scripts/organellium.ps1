@@ -62,7 +62,7 @@ function Do-GameTest {
     }
     $args = @()
     if ($prefix) { $args += "-Porganellium.testPrefix=`"$prefix`"" }
-    & "$LibDir\run_gradle_task.ps1" -Task 'runGameTestCiClient' @args
+    & "$LibDir\run_gradle_task.ps1" -Task 'runGameTestCiClient' -TimeoutSec 300 @args
     exit $LASTEXITCODE
 }
 
@@ -84,13 +84,13 @@ function Do-Run {
     }
     switch ($mode) {
         'vanilla' {
-            & "$LibDir\run_gradle_task.ps1" -Task 'runVanillaClient' @extra
+            & "$LibDir\run_gradle_task.ps1" -Task 'runVanillaClient' -TimeoutSec 120 @extra
         }
         'bench' {
-            & "$LibDir\run_gradle_task.ps1" -Task 'runClient' @(@('-Dorganellium.benchmark=true') + $extra)
+            & "$LibDir\run_gradle_task.ps1" -Task 'runClient' -TimeoutSec 120 @(@('-Dorganellium.benchmark=true') + $extra)
         }
         default {
-            & "$LibDir\run_gradle_task.ps1" -Task 'runClient' @extra
+            & "$LibDir\run_gradle_task.ps1" -Task 'runClient' -TimeoutSec 120 @extra
         }
     }
     exit $LASTEXITCODE
@@ -134,13 +134,13 @@ function Do-Profile {
 
     & "$LibDir\write_request.ps1" -Dir '+X' -Dur $dur -Seed $seed -Regen:$regen
 
-    # Si el seed/regen es distinto al default, hay que pasarlos a gradle para
-    # que el cliente los lea. BenchmarkAutoPilot lee el request file; los
-    # extras solo son flags JVM adicionales.
+    # Timeout duro: profile normalmente dura <30s pero el juego crashea al exit.
+    # 60s (dur+30) es suficiente para vuelos cortos.
+    $timeoutSec = $dur + 30
     if ($extra.Count -gt 0) {
-        & "$LibDir\run_gradle_task.ps1" -Task 'runClient' -ExtraArgs $extra
+        & "$LibDir\run_gradle_task.ps1" -Task 'runClient' -TimeoutSec $timeoutSec -ExtraArgs $extra
     } else {
-        & "$LibDir\run_gradle_task.ps1" -Task 'runClient'
+        & "$LibDir\run_gradle_task.ps1" -Task 'runClient' -TimeoutSec $timeoutSec
     }
     exit $LASTEXITCODE
 }

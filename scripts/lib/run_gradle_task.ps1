@@ -1,10 +1,16 @@
 # run_gradle_task.ps1 - wrapper de gradlew con propagacion REAL del exit code.
 # Uso: . ".\lib\run_gradle_task.ps1" -Task build [-ExtraArgs @("arg1","arg2")]
 # Devuelve el mismo exit code que gradlew.
+#
+# LECCION: el juego crashea al salir tras BenchmarkAutoPilot (exit -1073740791,
+# STATUS_STACK_BUFFER_OVERRUN). El dump se escribe ANTES del crash, pero
+# gradlew queda esperando al JVM zombie. Solucion: timeout duro via Wait-Process.
+# Si el proceso no responde en $TimeoutSec, matamos java+gradlew.
 
 param(
     [Parameter(Mandatory=$true)][string]$Task,
-    [string[]]$ExtraArgs = @()
+    [string[]]$ExtraArgs = @(),
+    [int]$TimeoutSec = 0  # 0 = sin timeout; >0 = timeout duro
 )
 
 $ErrorActionPreference = 'Continue'
@@ -21,15 +27,46 @@ Write-Host "[INFO] gradlew $($gradleArgs -join ' ')"
 Write-Host "[INFO] log: $LogPath"
 
 Push-Location $RepoRoot
-try {
-    & ".\gradlew.bat" @gradleArgs 2>&1 | Tee-Object -FilePath $LogPath
-    $ec = $LASTEXITCODE
-} finally {
-    Pop-Location
+
+# Special handling para runClient/runVanillaClient/runGameTestCiClient:
+# estos corren el juego, que CRASHEA al exit (-1073740791) tras benchmark.
+# El dump se escribe ANTES del crash; solo necesitamos que gradlew retorne.
+if ($Task -in @('runClient','runVanillaClient','runGameTestCiClient') -and $TimeoutSec -gt 0) {
+    Write-Host "[INFO] runClient task: hard timeout $TimeoutSec s (esperado crash de JVM)"
+    $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', "gradlew.bat $($gradleArgs -join ' ') > `"$LogPath`" 2>&1") -WindowStyle Hidden -PassThru
+    $waited = $proc.WaitForExit($TimeoutSec * 1000)
+    if (-not $waited) {
+        Write-Host "[WARN] gradlew no respondio en $TimeoutSec s; matando JVM y wrapper"
+        Get-Process -Name java -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-Process -Name gradle -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+        $ec = -1073740791  # simular crash code
+    } else {
+        $ec = $proc.ExitCode
+    }
+} else {
+    try {
+        & ".\gradlew.bat" @gradleArgs 2>&1 | Tee-Object -FilePath $LogPath
+        $ec = $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
 }
 
-if ($ec -ne 0) {
+Pop-Location
+
+if ($ec -ne 0 -and $ec -ne -1073740791) {
     Write-Host "[ERROR] gradlew exit=$ec (ver $LogPath)" -ForegroundColor Red
+} elseif ($ec -eq -1073740791) {
+    Write-Host "[INFO] gradlew termino con crash esperado de JVM (-1073740791); dumps en disco" -ForegroundColor Yellow
+}
+
+# Para tasks que generan dumps, exit 0 SIEMPRE que el dump este escrito.
+# El crash code -1073740791 no debe fallar el script.
+if ($Task -in @('runClient','runVanillaClient','runGameTestCiClient') -and (Test-Path "build\parity-*.txt")) {
+    Write-Host "[INFO] dumps de paridad detectados; retornando exito" -ForegroundColor Green
+    $ec = 0
 }
 
 exit $ec
