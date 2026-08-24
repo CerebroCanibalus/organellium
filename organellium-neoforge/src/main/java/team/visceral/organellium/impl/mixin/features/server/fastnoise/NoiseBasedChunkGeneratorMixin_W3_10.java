@@ -129,17 +129,12 @@ public abstract class NoiseBasedChunkGeneratorMixin_W3_10 {
 
     /**
      * Hook para la llamada {@code fillBiomesFromNoise(BiomeResolver, Climate.Sampler)}
-     * dentro de {@code doCreateBiomes} (que es private en vanilla — esta es la llamada
-     * equivalente al {@code Chunk.populateBiomes(...)} que FastNoise intercepta).
+     * dentro de {@code doCreateBiomes}.
      *
-     * <p>Como {@code doCreateBiomes} no llama directamente a fillBiomesFromNoise a nivel
-     * que un mixin pueda hookear fácilmente (es una llamada interna), usamos
-     * {@code @WrapOperation} sobre el método público {@code ChunkAccess.fillBiomesFromNoise}
-     * que es el entry point real.
-     *
-     * <p><b>ADVERTENCIA</b>: este @WrapOperation afecta a TODA llamada de
-     * {@code fillBiomesFromNoise} en el juego. Por ahora lo aplicamos solo cuando
-     * el nivel generador es NoiseBasedChunkGenerator (vía instanceOf check).
+     * <p>{@code doCreateBiomes} llama directamente a
+     * {@code ChunkAccess.fillBiomesFromNoise(...)} — usamos {@code @WrapOperation} para
+     * interceptar esa llamada y aplicar fast path si el chunk generator es
+     * {@code NoiseBasedChunkGenerator}.
      */
     @WrapOperation(
             method = "doCreateBiomes",
@@ -163,15 +158,20 @@ public abstract class NoiseBasedChunkGeneratorMixin_W3_10 {
         int chunkZ = chunk.getPos().z * 4;
         int sectionMinY = chunk.getHeightAccessorForGeneration().getMinSection();
         int sectionMaxY = chunk.getHeightAccessorForGeneration().getMaxSection();
-        int y = (chunk.getHeightAccessorForGeneration().getMinBuildHeight() >> 2);
 
+        boolean anyOptimized = false;
         for (int sectionY = sectionMinY; sectionY < sectionMaxY; sectionY++) {
             int idx = chunk.getSectionIndexFromSectionY(sectionY);
             LevelChunkSection section = sections[idx];
             if (section == null) continue;
             int quartY = net.minecraft.core.QuartPos.fromSection(sectionY);
-            OrganelliumFastBiomeGen.populateBiomes(
+            anyOptimized |= OrganelliumFastBiomeGen.tryPopulateBiomes(
                     section, biomeResolver, climateSampler, chunkX, quartY, chunkZ);
+        }
+
+        // Si no pudimos aplicar el fast path para NINGUNA sección, usamos vanilla entero.
+        if (!anyOptimized) {
+            original.call(chunk, biomeResolver, climateSampler);
         }
     }
 }

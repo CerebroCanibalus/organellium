@@ -1,6 +1,7 @@
 package team.visceral.organellium.impl.server.fastnoise;
 
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
+import java.lang.reflect.Field;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
@@ -9,10 +10,10 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.SingleValuePalette;
 import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseChunk;
-import team.visceral.organellium.impl.server.accessors.LevelChunkSectionAccessor;
 
 /**
  * W3.10: Port FastWorldgen.populateNoise 1.21.1 a Mojang mappings.
@@ -39,6 +40,39 @@ public final class OrganelliumNoiseFillDispatcher {
 
     public static final BlockState AIR = Blocks.AIR.defaultBlockState();
 
+    // === Reflection cached fields (módulo system workaround) ===
+    private static final Field LEVEL_CHUNK_SECTION_STATES_FIELD;
+    private static final Field PALETTED_CONTAINER_DATA_FIELD;
+
+    static {
+        try {
+            LEVEL_CHUNK_SECTION_STATES_FIELD = LevelChunkSection.class.getDeclaredField("states");
+            LEVEL_CHUNK_SECTION_STATES_FIELD.setAccessible(true);
+            PALETTED_CONTAINER_DATA_FIELD = PalettedContainer.class.getDeclaredField("data");
+            PALETTED_CONTAINER_DATA_FIELD.setAccessible(true);
+        } catch (NoSuchFieldException e) {
+            throw new RuntimeException("OrganelliumNoiseFillDispatcher: cannot init reflection cache", e);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> PalettedContainer.Data<T> getData(PalettedContainer<T> container) {
+        try {
+            return (PalettedContainer.Data<T>) PALETTED_CONTAINER_DATA_FIELD.get(container);
+        } catch (IllegalAccessException e) {
+            throw new RuntimeException("Cannot read PalettedContainer.data", e);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static PalettedContainer<BlockState> getStatesContainer(LevelChunkSection section) {
+        try {
+            return (PalettedContainer<BlockState>) LEVEL_CHUNK_SECTION_STATES_FIELD.get(section);
+        } catch (IllegalAccessException e) {
+            throw new RuntimeException("Cannot read LevelChunkSection.states", e);
+        }
+    }
+
     /**
      * Indica si el chunk está completamente vacío (todas las secciones son
      * SingularPalette). Si lo está, el bypass es seguro (no hay state previo
@@ -50,8 +84,9 @@ public final class OrganelliumNoiseFillDispatcher {
         for (LevelChunkSection section : sections) {
             if (section == null) continue;
             // Si la palette NO es SingleValuePalette, hay contenido previo -> no vacío.
-            PalettedContainer<BlockState> states = ((LevelChunkSectionAccessor) (Object) section).organellium$getStatesField();
-            if (!(states.data.palette() instanceof net.minecraft.world.level.chunk.SingleValuePalette)) {
+            PalettedContainer<BlockState> states = getStatesContainer(section);
+            PalettedContainer.Data<BlockState> data = getData(states);
+            if (!(data.palette() instanceof SingleValuePalette)) {
                 return false;
             }
         }

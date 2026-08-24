@@ -1,16 +1,13 @@
 package team.visceral.organellium.impl.server.fastnoise;
 
+import java.lang.reflect.Field;
 import net.minecraft.core.Registry;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import team.visceral.organellium.impl.server.accessors.LevelChunkSectionAccessor;
-import team.visceral.organellium.impl.server.accessors.PalettedContainerDataAccessor;
 import net.minecraft.world.level.chunk.PalettedContainer;
-import net.minecraft.world.level.chunk.PalettedContainerRO;
 
 /**
  * W3.10: Self-test del bypass FastNoise-style en MC 1.21.1 Mojang.
@@ -23,6 +20,50 @@ import net.minecraft.world.level.chunk.PalettedContainerRO;
  */
 public final class OrganelliumFastNoiseSelfTest_W3_10 {
     private static final Logger LOGGER = LogUtilsCompat.getLogger();
+
+    // Reflection cached fields (módulo system workaround).
+    private static final Field LEVEL_CHUNK_SECTION_STATES_FIELD;
+    private static final Field LEVEL_CHUNK_SECTION_NON_EMPTY_FIELD;
+    private static final Field PALETTED_CONTAINER_DATA_FIELD;
+
+    static {
+        try {
+            LEVEL_CHUNK_SECTION_STATES_FIELD = LevelChunkSection.class.getDeclaredField("states");
+            LEVEL_CHUNK_SECTION_STATES_FIELD.setAccessible(true);
+            LEVEL_CHUNK_SECTION_NON_EMPTY_FIELD = LevelChunkSection.class.getDeclaredField("nonEmptyBlockCount");
+            LEVEL_CHUNK_SECTION_NON_EMPTY_FIELD.setAccessible(true);
+            PALETTED_CONTAINER_DATA_FIELD = PalettedContainer.class.getDeclaredField("data");
+            PALETTED_CONTAINER_DATA_FIELD.setAccessible(true);
+        } catch (NoSuchFieldException e) {
+            throw new RuntimeException("OrganelliumFastNoiseSelfTest: cannot init reflection cache", e);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static PalettedContainer<BlockState> getStatesContainer(LevelChunkSection section) {
+        try {
+            return (PalettedContainer<BlockState>) LEVEL_CHUNK_SECTION_STATES_FIELD.get(section);
+        } catch (IllegalAccessException e) {
+            throw new RuntimeException("Cannot read LevelChunkSection.states", e);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static PalettedContainer.Data<BlockState> getData(PalettedContainer<BlockState> container) {
+        try {
+            return (PalettedContainer.Data<BlockState>) PALETTED_CONTAINER_DATA_FIELD.get(container);
+        } catch (IllegalAccessException e) {
+            throw new RuntimeException("Cannot read PalettedContainer.data", e);
+        }
+    }
+
+    private static short getNonEmptyBlockCount(LevelChunkSection section) {
+        try {
+            return LEVEL_CHUNK_SECTION_NON_EMPTY_FIELD.getShort(section);
+        } catch (IllegalAccessException e) {
+            throw new RuntimeException("Cannot read LevelChunkSection.nonEmptyBlockCount", e);
+        }
+    }
 
     private OrganelliumFastNoiseSelfTest_W3_10() {}
 
@@ -67,17 +108,16 @@ public final class OrganelliumFastNoiseSelfTest_W3_10 {
         }
 
         // Verificar que la palette tiene exactamente 4 estados unicos: AIR + STONE + DIRT + GRASS_BLOCK.
-        PalettedContainer<BlockState> container =
-                ((LevelChunkSectionAccessor) (Object) section).organellium$getStatesField();
-        PalettedContainer.Data<BlockState> data = ((PalettedContainerDataAccessor<BlockState>) (Object) container).organellium$getData();
+        PalettedContainer<BlockState> container = getStatesContainer(section);
+        PalettedContainer.Data<BlockState> data = getData(container);
         int paletteSize = data.palette().getSize();
 
         if (paletteSize != 4) {
             throw new AssertionError("FastNoise self-test FAIL: paleta esperaba size=4 (AIR+STONE+DIRT+GRASS), leyo size=" + paletteSize);
         }
 
-        // Verificar que el counts noEmpty es >= 4 (puede ser >4 si initial palette ya tiene algo).
-        short nonEmpty = ((LevelChunkSectionAccessor) (Object) section).organellium$getNonEmptyBlockCount();
+        // Verificar counts via reflection (module system workaround).
+        short nonEmpty = getNonEmptyBlockCount(section);
         if (nonEmpty < 4) {
             throw new AssertionError("FastNoise self-test FAIL: nonEmptyBlockCount esperaba >=4, leyo " + nonEmpty);
         }
