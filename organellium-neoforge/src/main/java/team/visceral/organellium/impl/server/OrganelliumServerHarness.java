@@ -88,6 +88,23 @@ public class OrganelliumServerHarness {
         } catch (Throwable t) {
             LOGGER.error("[W3.0 AccessorSelfTest] FAIL — {}", t.toString(), t);
         }
+        // W3.2: self-test del FastPaletteIndexCache tras verificar accessors.
+        runFastPathSelfTestOnce();
+    }
+
+    private static volatile boolean FAST_PATH_SELF_TEST_DONE = false;
+    private static void runFastPathSelfTestOnce() {
+        if (FAST_PATH_SELF_TEST_DONE) return;
+        synchronized (OrganelliumServerHarness.class) {
+            if (FAST_PATH_SELF_TEST_DONE) return;
+            FAST_PATH_SELF_TEST_DONE = true;
+        }
+        try {
+            team.visceral.organellium.impl.server.fastnoise.OrganelliumFastPathSelfTest.runOnce();
+            LOGGER.info("[W3.2 FastPathSelfTest] PASS — OrganelliumFastPaletteIndexCache escribe + cuenta correctamente.");
+        } catch (Throwable t) {
+            LOGGER.error("[W3.2 FastPathSelfTest] FAIL — {}", t.toString(), t);
+        }
     }
 
     @SubscribeEvent
