@@ -102,6 +102,54 @@ public final class RulePruner {
     }
 
     /**
+     * W2.7: análisis estructural del RuleSource para telemetría.
+     *
+     * <p>Detecta:
+     * <ul>
+     *   <li><b>constant</b> (set size == 1): la regla emite siempre el mismo state.
+     *       Candidata a SKIP COMPLETO de buildSurface (Opción 3).</li>
+     *   <li><b>trivial</b> (set size 2..5): muy pocos states posibles. Bajo costo de fill.
+     *       Candidato a fill directo sin re-evaluar la regla.</li>
+     *   <li><b>complex</b> (set size &gt; 5): la regla tiene variabilidad real.
+     *       Necesita evaluación por bloque (vanilla sigue siendo necesario).</li>
+     * </ul>
+     *
+     * <p>W2.7 es SOLO telemetría — emite contadores para decidir si vale la pena
+     * implementar el SKIP. No modifica la lógica del bypass (eso es W2.8+).</p>
+     */
+    public static AnalysisResult analyze(Object ruleSource) {
+        Set<BlockState> states = collectPossibleStates(ruleSource);
+        int size = states.size();
+        if (size == 0) return AnalysisResult.UNKNOWN;
+        if (size == 1) return AnalysisResult.CONSTANT;
+        if (size <= TRIVIAL_THRESHOLD) return AnalysisResult.TRIVIAL;
+        return AnalysisResult.COMPLEX;
+    }
+
+    /** W2.7: clasificación de complejidad de la regla. */
+    public enum AnalysisResult {
+        /** Set vacío (reflection falló o ruleSource null) — desconocido. */
+        UNKNOWN,
+        /** Set de tamaño 1 — la regla emite siempre el mismo state. SKIP total posible. */
+        CONSTANT,
+        /** Set de tamaño 2..TRIVIAL_THRESHOLD — fill directo posible. */
+        TRIVIAL,
+        /** Set de tamaño > TRIVIAL_THRESHOLD — variabilidad real, vanilla necesario. */
+        COMPLEX;
+
+        public boolean skipCandidate() {
+            return this == CONSTANT || this == TRIVIAL;
+        }
+    }
+
+    /**
+     * Umbral "trivial": si la regla puede emitir ≤ N states distintos,
+     * el chunk entero es rellenable con N escrituras. Más de eso y la
+     * evaluación por bloque empieza a pagar.
+     */
+    public static final int TRIVIAL_THRESHOLD = 5;
+
+    /**
      * Walk recursivo del RuleSource. Tres campos posibles:
      * <ul>
      *   <li>{@code state} (BlockState) — terminal StateRuleSource.

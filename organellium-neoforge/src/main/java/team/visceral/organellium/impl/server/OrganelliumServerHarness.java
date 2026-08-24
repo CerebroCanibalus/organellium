@@ -88,6 +88,11 @@ public class OrganelliumServerHarness {
             if (!fastSetterLine.isEmpty()) {
                 LOGGER.info(fastSetterLine);
             }
+            // W2.7: emit SurfaceAnalysisMetrics (telemetría independiente del bypass).
+            String analysisLine = SurfaceAnalysisMetrics.emitAndReset();
+            if (!analysisLine.isEmpty()) {
+                LOGGER.info(analysisLine);
+            }
             // W2-SURFACE: ventana del micro-profiler (dump interno cada ~6 ventanas).
             SurfaceProfiler.getInstance().tickReportWindow();
         }
