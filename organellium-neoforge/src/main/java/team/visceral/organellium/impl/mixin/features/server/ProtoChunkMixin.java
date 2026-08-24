@@ -45,7 +45,12 @@ public abstract class ProtoChunkMixin {
         //    El caller SurfaceSystem.BlockColumn.setBlock pasa false (línea 90 decompilada).
         SurfaceFastSetter setter = SurfaceFastSetter.getActive();
         if (setter == null) return;
-        if (isNotifying) return; // No bypass en writes que necesitan notify
+        SurfaceFastSetter.recordMixinEntry(); // W2.6: el mixin entró (ThreadLocal activo)
+
+        if (isNotifying) {
+            SurfaceFastSetter.recordRejectNotifying();
+            return; // No bypass en writes que necesitan notify
+        }
 
         int x = pos.getX();
         int y = pos.getY();
@@ -54,14 +59,18 @@ public abstract class ProtoChunkMixin {
         // Bounds check (replicado del vanilla).
         ChunkAccess self = (ChunkAccess)(Object) this;
         if (y < self.getMinBuildHeight() || y >= self.getMaxBuildHeight()) {
+            SurfaceFastSetter.recordRejectOutOfRange();
             return; // fuera de rango, deja vanilla manejar
         }
 
         // Fast write.
         if (setter.set(x, y, z, state)) {
+            SurfaceFastSetter.recordBypassSuccess();
             // Devolvemos el state escrito como "old" (aproximación; vanilla devuelve el state anterior real).
             // El caller en SurfaceSystem NO usa el return value, así que es seguro.
             cir.setReturnValue(state);
+        } else {
+            SurfaceFastSetter.recordRejectSetterFailed();
         }
         // Si setter.set() falla, dejamos que vanilla ejecute el código original (no cancelamos).
     }

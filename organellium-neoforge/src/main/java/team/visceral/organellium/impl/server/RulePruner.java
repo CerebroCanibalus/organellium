@@ -68,7 +68,12 @@ public final class RulePruner {
         // WeakHashMap no soporta null keys pero soporta identity equality
         // por Object.equals/hashCode — usamos System.identityHashCode via wrapper.
         Set<BlockState> cached = CACHE.get(ruleSource);
-        if (cached != null) return cached;
+        if (cached != null) {
+            // W2.6: contar cache hits para diagnosticar si el walk es por-chunk (malo)
+            // o amortizado (bien).
+            SurfaceFastSetter.recordRulePrunerCacheHit();
+            return cached;
+        }
 
         Set<BlockState> result = new HashSet<>();
         Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());

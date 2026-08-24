@@ -83,6 +83,11 @@ public class OrganelliumServerHarness {
             ticksSinceLog = 0;
             LOGGER.info("[Harness] {} {} | {}", WorldgenPhaseOffloader.getInstance().telemetry(),
                     CpuGpuTimelineProfiler.getInstance().summaryLine(), report());
+            // W2.6: emit SurfaceFastSetterMetrics junto con el resto.
+            String fastSetterLine = SurfaceFastSetter.emitAndReset();
+            if (!fastSetterLine.isEmpty()) {
+                LOGGER.info(fastSetterLine);
+            }
             // W2-SURFACE: ventana del micro-profiler (dump interno cada ~6 ventanas).
             SurfaceProfiler.getInstance().tickReportWindow();
         }

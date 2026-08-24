@@ -51,8 +51,36 @@ public final class SurfaceFastSetter {
     private static final boolean ENABLED = Boolean.parseBoolean(
             System.getProperty("organellium.fastsetter", "true"));
 
+    // W2.6: telemetry agregada para diagnosticar overhead del bypass.
+    // Kill switch: -Dorganellium.fastsetter.metrics=false desactiva el log.
+    // Lo activa el harness via SurfaceFastSetterMetrics.emitAndReset() cada ventana.
+    private static final boolean METRICS_ENABLED = Boolean.parseBoolean(
+            System.getProperty("organellium.fastsetter.metrics", "true"));
+
     // ThreadLocal: solo activo en thread que ejecuta buildSurface en SURFACE phase.
     private static final ThreadLocal<SurfaceFastSetter> ACTIVE = new ThreadLocal<>();
+
+    // ========================================================================
+    // W2.6: contadores agregados del bypass (por ventana de harness).
+    // Diseño:
+    // - Incrementados desde ProtoChunkMixin (mixinEntries, bypassSuccess,
+    //   rejectNotifying) y desde SurfaceFastSetter (el resto).
+    // - Emitidos cada LOG_INTERVAL_TICKS del harness via emitAndReset().
+    // - Preguntas que responden: ¿el bypass se ejecuta? ¿cuántas veces?
+    //   ¿cuánto overhead tiene cada path?
+    // ========================================================================
+    private static volatile long mixinEntries;
+    private static volatile long bypassSuccess;
+    private static volatile long rejectNotifying;
+    private static volatile long rejectOutOfRange;
+    private static volatile long rejectSetterFailed;
+    private static volatile long markHeightmapsCalls;
+    private static volatile long markHeightmapsFailures;
+    private static volatile long sectionsCached;
+    private static volatile long applyDeltasApplied;
+    private static volatile long applyDeltasFallback;
+    private static volatile long rulePrunerCacheHits;
+    private static volatile long chunksProcessed;
 
     /**
      * @return el SurfaceFastSetter activo en este thread, o null si no estamos en SURFACE phase.
@@ -94,6 +122,95 @@ public final class SurfaceFastSetter {
             s.close();
             ACTIVE.remove();
         }
+    }
+
+    // ========================================================================
+    // W2.6: registro de eventos del bypass (thread-safe via volatile long).
+    // ========================================================================
+
+    public static void recordMixinEntry() {
+        if (METRICS_ENABLED) mixinEntries++;
+    }
+
+    public static void recordBypassSuccess() {
+        if (METRICS_ENABLED) bypassSuccess++;
+    }
+
+    public static void recordRejectNotifying() {
+        if (METRICS_ENABLED) rejectNotifying++;
+    }
+
+    public static void recordRejectOutOfRange() {
+        if (METRICS_ENABLED) rejectOutOfRange++;
+    }
+
+    public static void recordRejectSetterFailed() {
+        if (METRICS_ENABLED) rejectSetterFailed++;
+    }
+
+    private void recordMarkHeightmaps(boolean success) {
+        if (METRICS_ENABLED) {
+            markHeightmapsCalls++;
+            if (!success) markHeightmapsFailures++;
+        }
+    }
+
+    private void recordSectionCached() {
+        if (METRICS_ENABLED) sectionsCached++;
+    }
+
+    private void recordApplyDeltas(boolean success) {
+        if (METRICS_ENABLED) {
+            if (success) applyDeltasApplied++;
+            else applyDeltasFallback++;
+        }
+    }
+
+    private static void recordChunkProcessed() {
+        if (METRICS_ENABLED) chunksProcessed++;
+    }
+
+    public static void recordRulePrunerCacheHit() {
+        if (METRICS_ENABLED) rulePrunerCacheHits++;
+    }
+
+    /**
+     * W2.6: emite los contadores agregados y los resetea. Llamado desde
+     * {@link OrganelliumServerHarness#onServerTickPost} cada LOG_INTERVAL_TICKS.
+     */
+    public static synchronized String emitAndReset() {
+        if (!METRICS_ENABLED) return "";
+        // Snapshot atómico via volatile long + reset.
+        long me = mixinEntries;       mixinEntries = 0;
+        long bs = bypassSuccess;      bypassSuccess = 0;
+        long rn = rejectNotifying;    rejectNotifying = 0;
+        long ro = rejectOutOfRange;   rejectOutOfRange = 0;
+        long rf = rejectSetterFailed; rejectSetterFailed = 0;
+        long mhc = markHeightmapsCalls;   markHeightmapsCalls = 0;
+        long mhf = markHeightmapsFailures; markHeightmapsFailures = 0;
+        long sc = sectionsCached;     sectionsCached = 0;
+        long ada = applyDeltasApplied; applyDeltasApplied = 0;
+        long adf = applyDeltasFallback; applyDeltasFallback = 0;
+        long rph = rulePrunerCacheHits; rulePrunerCacheHits = 0;
+        long cp = chunksProcessed;    chunksProcessed = 0;
+
+        if (cp == 0 && me == 0) {
+            return ""; // sin actividad
+        }
+        double bypassPct = me > 0 ? (bs * 100.0 / me) : 0.0;
+        return String.format(java.util.Locale.ROOT,
+                "[FastSetterMetrics] chunks=%d mixinEntries=%d bypass=%d (%.1f%%) | "
+                        + "reject: notify=%d oor=%d setFail=%d | "
+                        + "heightmaps: calls=%d fails=%d | "
+                        + "sections: cached=%d | "
+                        + "counts: applied=%d fallback=%d | "
+                        + "rulePruner: cacheHits=%d",
+                cp, me, bs, bypassPct,
+                rn, ro, rf,
+                mhc, mhf,
+                sc,
+                ada, adf,
+                rph);
     }
 
     // Estado del setter (un chunk por thread)
@@ -152,6 +269,7 @@ public final class SurfaceFastSetter {
         s = chunk.getSection(sectionIdx);
         sectionCache[cacheIdx] = s;
         touchedSectionIndices.add(sectionIdx);
+        recordSectionCached();
         // Pre-inicializar FastBlockSetter con un estado placeholder (stone por defecto).
         // Cada section puede tener un default distinto — el mixin lo setea via initFor().
         FastBlockSetter fbs = new FastBlockSetter();
@@ -221,10 +339,16 @@ public final class SurfaceFastSetter {
      */
     @SuppressWarnings("unchecked")
     private void markHeightmapsAt(int x, int y, int z, BlockState state) {
-        if (chunkHeightmapsField == null) return;
+        if (chunkHeightmapsField == null) {
+            recordMarkHeightmaps(false);
+            return;
+        }
         try {
             Object heightmapsMap = chunkHeightmapsField.get(chunk);
-            if (!(heightmapsMap instanceof java.util.Map)) return;
+            if (!(heightmapsMap instanceof java.util.Map)) {
+                recordMarkHeightmaps(false);
+                return;
+            }
             java.util.Map<Heightmap.Types, Heightmap> heightmaps =
                     (java.util.Map<Heightmap.Types, Heightmap>) heightmapsMap;
 
@@ -240,8 +364,10 @@ public final class SurfaceFastSetter {
                     hm.update(localX, y, localZ, state);
                 }
             }
+            recordMarkHeightmaps(true);
         } catch (Exception e) {
             LOGGER.warn("[SurfaceFastSetter] markHeightmapsAt failed: {}", e.getMessage());
+            recordMarkHeightmaps(false);
         }
     }
 
@@ -261,18 +387,22 @@ public final class SurfaceFastSetter {
             FastBlockSetter fbs = setters[cacheIdx];
             if (s != null) {
                 if (fbs != null && fbs.isReady()) {
-                    // P1-I4d: aplicar deltas directos.
+                    // P1-I4d: aplicar deltas directos. Si falla, applyCountsTo
+                    // ya hace fallback interno a recalcBlockCounts.
                     fbs.applyCountsTo(s);
                     applied++;
+                    recordApplyDeltas(true);
                 } else {
                     // Fallback por si el FastSetter no está listo.
                     s.recalcBlockCounts();
                     recalced++;
+                    recordApplyDeltas(false);
                 }
             }
             cached++;
         }
         LOGGER.debug("[SurfaceFastSetter] close chunk={} sections cached={} deltas={} recalc={}",
                 chunk.getPos(), cached, applied, recalced);
+        recordChunkProcessed();
     }
 }
