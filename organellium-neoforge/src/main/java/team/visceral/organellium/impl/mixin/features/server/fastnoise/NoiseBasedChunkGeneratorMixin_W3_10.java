@@ -187,19 +187,27 @@ public abstract class NoiseBasedChunkGeneratorMixin_W3_10 {
             return; // No cancelamos — vanilla corre.
         }
 
-        boolean anyOptimized = false;
+        // ALL-OR-NOTHING (fix regresión de paridad W3.11): si CUALQUIER sección es
+        // multi-bioma (tryPopulateBiomes=false), NO cancelamos — vanilla corre y
+        // SOBREESCRIBE todas las secciones (fillBiomesFromNoise reemplaza el container
+        // completo por sección), descartando de forma segura las que el fast path ya tocó.
+        // El bug anterior usaba anyOptimized: cancelaba vanilla dejando secciones
+        // multi-bioma SIN llenar -> surface rules con biomas incorrectos -> 81.7% mismatch.
+        boolean allOptimized = true;
         for (int sectionY = sectionMinY; sectionY < sectionMaxY; sectionY++) {
             int idx = chunk.getSectionIndexFromSectionY(sectionY);
             LevelChunkSection section = sections[idx];
             if (section == null) continue;
             int quartY = net.minecraft.core.QuartPos.fromSection(sectionY);
-            anyOptimized |= OrganelliumFastBiomeGen.tryPopulateBiomes(
-                    section, biomeResolver, sampler, chunkX, quartY, chunkZ);
+            if (!OrganelliumFastBiomeGen.tryPopulateBiomes(
+                    section, biomeResolver, sampler, chunkX, quartY, chunkZ)) {
+                allOptimized = false;
+                break; // Vanilla sobreescribirá todo — no importa el estado parcial.
+            }
         }
 
-        // Si no pudimos aplicar el fast path para NINGUNA sección, dejamos que vanilla corra.
-        if (!anyOptimized) {
-            return; // No cancelamos — vanilla corre.
+        if (!allOptimized) {
+            return; // No cancelamos — vanilla corre y normaliza todo.
         }
 
         // Cancelamos la llamada original de vanilla fillBiomesFromNoise.
