@@ -403,6 +403,12 @@ public final class SurfaceFastSetter {
         }
         LOGGER.debug("[SurfaceFastSetter] close chunk={} sections cached={} deltas={} recalc={}",
                 chunk.getPos(), cached, applied, recalced);
+        // FIX BUG W2.6 (detectado 2026-08-24: pasto->piedra en mundos guardados):
+        // el bypass escribe SIN pasar por ProtoChunk.setBlockState, que es quien
+        // marca el chunk dirty en vanilla. Si el auto-save corria entre NOISE-complete
+        // y SURFACE-complete, el archivo quedaba con terreno de piedra puro y los
+        // cambios de superficie NUNCA se persistian (dirty ya limpiado por el save).
+        chunk.setUnsaved(true);
         recordChunkProcessed();
     }
 }

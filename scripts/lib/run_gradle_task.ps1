@@ -10,7 +10,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$Task,
     [string[]]$ExtraArgs = @(),
-    [int]$TimeoutSec = 0  # 0 = sin timeout; >0 = timeout duro
+    [int]$TimeoutSec = 0,  # 0 = sin timeout; >0 = timeout duro
+    [string]$Project = 'organellium-neoforge'  # subproyecto gradle (vanilla-baseline para A/B baseline)
 )
 
 $ErrorActionPreference = 'Continue'
@@ -21,7 +22,7 @@ $LogDir     = Split-Path -Parent $LogPath
 
 if (-not (Test-Path $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }
 
-$gradleArgs = @(":organellium-neoforge:$Task") + $ExtraArgs
+$gradleArgs = @(":$Project`:$Task") + $ExtraArgs
 
 Write-Host "[INFO] gradlew $($gradleArgs -join ' ')"
 Write-Host "[INFO] log: $LogPath"
