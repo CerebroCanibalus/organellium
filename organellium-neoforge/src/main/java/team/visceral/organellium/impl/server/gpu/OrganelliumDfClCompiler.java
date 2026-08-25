@@ -453,7 +453,7 @@ public final class OrganelliumDfClCompiler {
             functions.append(String.format(
                     "static float %s(int ix, int iy, int iz, __global const uchar* allPerms,"
                             + " __global const double* allOxys, __global const double* allAmps,"
-                            + " __global const double* leafParams) {\n    return %sf;\n}\n",
+                            + " __global const double* leafParams) {\n    return %s;\n}\n",
                     fname, flit(cp.value())));
             return fname;
         }
@@ -613,17 +613,13 @@ public final class OrganelliumDfClCompiler {
     }
 
     private static String lit(double d) {
-        if (!Double.isNaN(d) && !Double.isInfinite(d)) {
-            return Double.toHexString(d);
-        }
-        throw new IllegalArgumentException("literal no finito");
+        // Delegado a Cytoplasm (paridad centralizada): hex-float round-trip exacto.
+        return team.visceral.cytoplasm.parity.HexLiteral.smart(d);
     }
 
     private static String flit(float f) {
-        if (!Float.isNaN(f) && !Float.isInfinite(f)) {
-            return Float.toHexString(f);
-        }
-        throw new IllegalArgumentException("literal float no finito");
+        // Delegado a Cytoplasm: hex-float float con sufijo f.
+        return team.visceral.cytoplasm.parity.HexLiteral.c99(f);
     }
 
     private Compiled finish(String resultExpr) {

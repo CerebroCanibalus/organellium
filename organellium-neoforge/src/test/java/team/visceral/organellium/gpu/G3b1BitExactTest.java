@@ -140,19 +140,10 @@ class G3b1BitExactTest {
     }
 
     private static long countMismatches(String label, double[] ref, double[] gpu) {
-        long mismatches = 0;
-        int firstBad = -1;
-        for (int i = 0; i < ref.length; i++) {
-            if (Double.doubleToRawLongBits(ref[i]) != Double.doubleToRawLongBits(gpu[i])) {
-                if (firstBad < 0) firstBad = i;
-                mismatches++;
-            }
-        }
-        System.out.printf("%s: mismatches=%d/%d%n", label, mismatches, ref.length);
-        if (mismatches > 0 && firstBad >= 0) {
-            System.out.printf("  idx=%d java=%.20e gpu=%.20e%n", firstBad, ref[firstBad], gpu[firstBad]);
-        }
-        return mismatches;
+        // Paridad centralizada en Cytoplasm (categorias + primer mismatch).
+        var r = team.visceral.cytoplasm.parity.BitExact.compare(ref, gpu);
+        System.out.printf("%s: %s%n", label, r);
+        return r.mismatches;
     }
 
     private void checkTree(String label, DensityFunction tree, CellParams ignored,
