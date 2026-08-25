@@ -7,6 +7,10 @@ import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.IntBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.security.MessageDigest;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -157,16 +161,52 @@ public final class OrganelliumGpuDfKernels {
         if (buildFailed.get()) return 0;
         try {
             IntBuffer sErr = BufferUtils.createIntBuffer(1);
+            PointerBuffer devBuf = memCallocPointer(1);
+            devBuf.put(0, dev.device());
+
+            // === G5 adelantado: CACHE DE BINARIOS DE PROGRAMA (patron C2ME ShaderCacheManager) ===
+            // clBuildProgram del arbol overworld tarda ~4 MINUTOS en driver NVIDIA.
+            // Guardamos el binario compilado en disco; el arranque siguiente carga en ms.
+            // Clave: sha256(fuente) + identidad device/driver -> invalidacion automatica
+            // si cambia kernel, GPU o driver. Cualquier fallo => fallback transparente
+            // a compilacion desde fuente (nunca rompe el pipeline).
+            byte[] diskBin = loadCachedBinary(dev, source);
+            if (diskBin != null) {
+                ByteBuffer binBuf = BufferUtils.createByteBuffer(diskBin.length).put(diskBin).flip();
+                IntBuffer binStatus = BufferUtils.createIntBuffer(1);
+                long progBin = clCreateProgramWithBinary(dev.context(), devBuf,
+                        binBuf, binStatus, sErr);
+                if (progBin != 0 && sErr.get(0) == CL_SUCCESS && binStatus.get(0) == CL_BUILD_SUCCESS) {
+                    // Binarios NO requieren recompilar; build vacio registra el ejecutable.
+                    // OJO LWJGL: el overload CharSequence NO acepta null (value.length()).
+                    // "" == sin opciones en los tres vendors.
+                    int bErr = clBuildProgram(progBin, devBuf, "", null, 0);
+                    if (bErr == CL_SUCCESS) {
+                        memFree(devBuf);
+                        if (cachedProgram != 0) clReleaseProgram(cachedProgram);
+                        cachedProgram = progBin;
+                        cachedSourceKey = source;
+                        LOGGER.info("[W-GPU dfcl] programa arbol cargado desde CACHE DE BINARIOS ({} bytes)", diskBin.length);
+                        return progBin;
+                    }
+                }
+                if (progBin != 0) clReleaseProgram(progBin);
+                memFree(binStatus);
+                LOGGER.info("[W-GPU dfcl] binario en disco inutilizable; recompilando fuente");
+            }
+            // =====================================================================================
+
             long prog = clCreateProgramWithSource(dev.context(), new CharSequence[]{source}, sErr);
             if (prog == 0 || sErr.get(0) != CL_SUCCESS) {
                 LOGGER.error("[W-GPU dfcl] createProgramWithSource fallo (err={})", sErr.get(0));
                 buildFailed.set(true);
+                memFree(devBuf);
                 return 0;
             }
-            PointerBuffer devBuf = memCallocPointer(1);
-            devBuf.put(0, dev.device());
-            // FIX 1-ULP: la division float en OpenCL NO esta garantizada correctly-rounded
-            // sin este flag (spec permite ~2.5 ulp si no). La spline divide (f-l1)/(l2-l1).
+            // FIX 1-ULP: division float correctly-rounded (spec permite ~2.5 ulp sin el).
+            // -cl-opt-disable: el optimizador NVIDIA sobre el kernel overworld (366K chars)
+            // tarda >13 MINUTOS con optimizacion activa vs ~4 min sin ella. La paridad
+            // bit-exacta NO cambia (correctly-rounded sigue); perf del kernel se retoca en G5.
             int buildErr = clBuildProgram(prog, devBuf,
                     "-cl-fp32-correctly-rounded-divide-sqrt -cl-opt-disable", null, 0);
             memFree(devBuf);
@@ -176,6 +216,7 @@ public final class OrganelliumGpuDfKernels {
                 buildFailed.set(true);
                 return 0;
             }
+            saveCachedBinary(dev, source, prog);
             if (cachedProgram != 0) clReleaseProgram(cachedProgram);
             cachedProgram = prog;
             cachedSourceKey = source;
@@ -185,6 +226,104 @@ public final class OrganelliumGpuDfKernels {
             LOGGER.error("[W-GPU dfcl] carga/compilacion fallo: {}", t.toString());
             buildFailed.set(true);
             return 0;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Cache de binarios en disco. Directorio: -Dorganellium.gpu.cacheDir
+    // (default build/organellium-cl-cache relativo al CWD del proceso).
+    // ------------------------------------------------------------------
+
+    private static Path cacheDir() {
+        return Paths.get(System.getProperty("organellium.gpu.cacheDir",
+                "build/organellium-cl-cache"));
+    }
+
+    /** sha256 hex de un string (clave de cache). */
+    private static String sha256(String s) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] d = md.digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(d.length * 2);
+            for (byte b : d) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return Integer.toHexString(s.hashCode()); // nunca deberia pasar
+        }
+    }
+
+    /** Identidad device+driver para invalidar la cache al cambiar hardware/software. */
+    private static String deviceIdentity(OrganelliumGpuDevice dev) {
+        try {
+            ByteBuffer nameB = BufferUtils.createByteBuffer(256);
+            PointerBuffer ret = memCallocPointer(1);
+            clGetDeviceInfo(dev.device(), CL_DEVICE_NAME, nameB, ret);
+            byte[] nb = new byte[(int) ret.get(0)];
+            nameB.flip().get(nb);
+            memFree(ret);
+            String name = new String(nb, java.nio.charset.StandardCharsets.US_ASCII).trim();
+
+            ByteBuffer verB = BufferUtils.createByteBuffer(256);
+            ret = memCallocPointer(1);
+            clGetDeviceInfo(dev.device(), CL_DRIVER_VERSION, verB, ret);
+            byte[] vb = new byte[(int) ret.get(0)];
+            verB.flip().get(vb);
+            memFree(ret);
+            String ver = new String(vb, java.nio.charset.StandardCharsets.US_ASCII).trim();
+            return name + "|" + ver;
+        } catch (Throwable t) {
+            return "unknown-device";
+        }
+    }
+
+    private static byte[] loadCachedBinary(OrganelliumGpuDevice dev, String source) {
+        try {
+            Path f = cacheDir().resolve(
+                    sha256(source + "\n" + deviceIdentity(dev)) + ".clbin");
+            if (Files.isRegularFile(f)) {
+                byte[] data = Files.readAllBytes(f);
+                if (data.length > 0) return data;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static void saveCachedBinary(OrganelliumGpuDevice dev, String source, long program) {
+        long dst = 0;
+        PointerBuffer ptrArray = null;
+        try {
+            // CL_PROGRAM_BINARY_SIZES -> PointerBuffer de N devices.
+            PointerBuffer sizes = memCallocPointer(1);
+            int qErr = clGetProgramInfo(program, CL_PROGRAM_BINARY_SIZES, sizes, null);
+            if (qErr != CL_SUCCESS || sizes.get(0) <= 0) {
+                memFree(sizes);
+                return;
+            }
+            int size = (int) sizes.get(0);
+            memFree(sizes);
+
+            // CL_PROGRAM_BINARIES: el driver espera param_value = array de PUNTEROS
+            // destino ya asignados por nosotros (unsigned char**), NO bytes directos.
+            dst = nmemAllocChecked(size);
+            ptrArray = memCallocPointer(1);
+            ptrArray.put(0, dst);
+            int gErr = clGetProgramInfo(program, CL_PROGRAM_BINARIES, ptrArray, null);
+            if (gErr != CL_SUCCESS) return;
+
+            byte[] data = new byte[size];
+            memByteBuffer(dst, size).get(data);
+
+            Path dir = cacheDir();
+            Files.createDirectories(dir);
+            Path f = dir.resolve(sha256(source + "\n" + deviceIdentity(dev)) + ".clbin");
+            Files.write(f, data);
+            LOGGER.info("[W-GPU dfcl] binario guardado en cache ({} bytes): {}", data.length, f.getFileName());
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU dfcl] fallo guardando binario (no fatal): {}", t.toString());
+        } finally {
+            if (dst != 0) nmemFree(dst);
+            if (ptrArray != null) memFree(ptrArray);
         }
     }
 }

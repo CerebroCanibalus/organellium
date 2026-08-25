@@ -573,7 +573,11 @@ public final class OrganelliumDfClCompiler {
             append(packPerlin(max));
             leafOrder.add(null); // marcador no-normal
             blendedOrder.add(bn);
-            return blendedOrder.size() - 1; // indice de hoja compartido
+            // FIX colision leafParams: retornar el indice del SLOT EN leafOrder
+            // (donde finish() escribe), NO el indice dentro de blendedOrder.
+            // Con hojas de ruido antes del blended, ambos difieren -> el kernel
+            // leia la region de otra hoja -> NaN masivo (culpable G3c, 44% divergente).
+            return leafOrder.size() - 1;
         } catch (Throwable t) {
             throw new IllegalStateException("registro blended", t);
         }
