@@ -34,7 +34,7 @@ public final class OrganelliumDfClCompiler {
     private static final org.slf4j.Logger LOGGER =
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU");
 
-    public static final int LEAF_STRIDE = 8;
+    public static final int LEAF_STRIDE = 16;
 
     /** Parametros de celda para modo interpolador (G3b-1). null = sin modo. */
     public record CellParams(int firstX, int firstY, int firstZ, int cellWidth, int cellHeight) {
@@ -70,6 +70,14 @@ public final class OrganelliumDfClCompiler {
     private static Field fImpXo;
     private static Field fImpYo;
     private static Field fImpZo;
+    private static Field fBNMain;
+    private static Field fBNMin;
+    private static Field fBNMax;
+    private static Field fBNXzMult;
+    private static Field fBNYMult;
+    private static Field fBNXzFac;
+    private static Field fBNYFac;
+    private static Field fBNSmear;
     private static boolean fieldsInit;
 
     // Emisión actual (funciones separadas vs kernel body).
@@ -122,6 +130,17 @@ public final class OrganelliumDfClCompiler {
             fImpYo = ic.getDeclaredField("yo");
             fImpZo = ic.getDeclaredField("zo");
             for (Field f : new Field[]{fImpPerm, fImpXo, fImpYo, fImpZo}) f.setAccessible(true);
+            Class<?> bc = net.minecraft.world.level.levelgen.synth.BlendedNoise.class;
+            fBNMain = bc.getDeclaredField("mainNoise");
+            fBNMin = bc.getDeclaredField("minLimitNoise");
+            fBNMax = bc.getDeclaredField("maxLimitNoise");
+            fBNXzMult = bc.getDeclaredField("xzMultiplier");
+            fBNYMult = bc.getDeclaredField("yMultiplier");
+            fBNXzFac = bc.getDeclaredField("xzFactor");
+            fBNYFac = bc.getDeclaredField("yFactor");
+            fBNSmear = bc.getDeclaredField("smearScaleMultiplier");
+            for (Field f : new Field[]{fBNMain, fBNMin, fBNMax, fBNXzMult, fBNYMult,
+                    fBNXzFac, fBNYFac, fBNSmear}) f.setAccessible(true);
             fieldsInit = true;
         } catch (Throwable t) {
             throw new IllegalStateException(t);
@@ -256,6 +275,111 @@ public final class OrganelliumDfClCompiler {
                 return emitInterpolated(mk.wrapped(), ix, iy, iz, sb);
             }
             return emit(mk.wrapped(), ix, iy, iz, sb);
+        }
+        // HolderHolder: referencia de registro (continents/erosion/ridges/depth...) -> delegar
+        if (df instanceof DensityFunctions.HolderHolder hh) {
+            return emitCall(hh.function().value(), ix, iy, iz);
+        }
+        // BlendAlpha/BlendOffset standalone: constantes vanilla (1.0 / 0.0)
+        if (df == DensityFunctions.BlendAlpha.INSTANCE) {
+            return "1.0";
+        }
+        if (df == DensityFunctions.BlendOffset.INSTANCE) {
+            return "0.0";
+        }
+        // BlendDensity standalone: IDENTIDAD. Vanilla delega a ctx.getBlender()
+        // .blendDensity(ctx, input) — con Blender.EMPTY (contexto plano) es passthrough.
+        // (El 'return 0.0' que se ve en DensityFunctions.java es de BlendOffset.)
+        if (df instanceof DensityFunctions.BlendDensity bd) {
+            return emit(bd.input(), ix, iy, iz, sb);
+        }
+        // Clamp: Mth.clamp(input, min, max)
+        if (df instanceof DensityFunctions.Clamp cl) {
+            String a = emit(cl.input(), ix, iy, iz, sb);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = %s < %s ? %s : (%s > %s ? %s : %s);\n",
+                    v, a, lit(cl.minValue()), lit(cl.minValue()),
+                    a, lit(cl.maxValue()), lit(cl.maxValue()), a));
+            return v;
+        }
+        // ShiftedNoise: noise.getValue(x*xz+shiftX, y*yScale+shiftY, z*xz+shiftZ)
+        if (df instanceof DensityFunctions.ShiftedNoise sn) {
+            NormalNoise nn = sn.noise().noise();
+            if (nn == null) return "0.0";
+            int li = registerLeaf(nn);
+            String ex = emit(sn.shiftX(), ix, iy, iz, sb);
+            String ey = emit(sn.shiftY(), ix, iy, iz, sb);
+            String ez = emit(sn.shiftZ(), ix, iy, iz, sb);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = leaf_eval(%d, (double)%s * %s + %s, (double)%s * %s + %s, (double)%s * %s + %s, allPerms, allOxys, allAmps, leafParams);\n",
+                    v, li, ix, lit(sn.xzScale()), ex, iy, lit(sn.yScale()), ey, iz, lit(sn.xzScale()), ez));
+            return v;
+        }
+        // WeirdScaledSampler: d0=mapper(input); d0*abs(noise(x/d0,y/d0,z/d0))
+        if (df instanceof DensityFunctions.WeirdScaledSampler ws) {
+            NormalNoise nn = ws.noise().noise();
+            if (nn == null) return "0.0";
+            int li = registerLeaf(nn);
+            String vin = emit(ws.input(), ix, iy, iz, sb);
+            String d0 = nextVar();
+            if (ws.rarityValueMapper() == DensityFunctions.WeirdScaledSampler.RarityValueMapper.TYPE1) {
+                sb.append(String.format(
+                        "    double %s = %s < -0.5 ? 0.75 : (%s < 0.0 ? 1.0 : (%s < 0.5 ? 1.5 : 2.0));\n",
+                        d0, vin, vin, vin));
+            } else {
+                sb.append(String.format(
+                        "    double %s = %s < -0.75 ? 0.5 : (%s < -0.5 ? 0.75 : (%s < 0.5 ? 1.0 : (%s < 0.75 ? 2.0 : 3.0)));\n",
+                        d0, vin, vin, vin, vin));
+            }
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = %s * fabs(leaf_eval(%d, (double)%s / %s, (double)%s / %s, (double)%s / %s, allPerms, allOxys, allAmps, leafParams));\n",
+                    v, d0, li, ix, d0, iy, d0, iz, d0));
+            return v;
+        }
+        // ShiftA/ShiftB: offsetNoise.getValue(a*0.25,b*0.25,c*0.25)*4.0
+        // ShiftA = (x,0,z); ShiftB = (z,x,0)
+        if (df instanceof DensityFunctions.ShiftA sa) {
+            NormalNoise nn = sa.offsetNoise().noise();
+            if (nn == null) return "0.0";
+            int li = registerLeaf(nn);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = leaf_eval(%d, (double)%s * 0.25, 0.0, (double)%s * 0.25, allPerms, allOxys, allAmps, leafParams) * 4.0;\n",
+                    v, li, ix, iz));
+            return v;
+        }
+        if (df instanceof DensityFunctions.ShiftB sbn) {
+            NormalNoise nn = sbn.offsetNoise().noise();
+            if (nn == null) return "0.0";
+            int li = registerLeaf(nn);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = leaf_eval(%d, (double)%s * 0.25, (double)%s * 0.25, 0.0, allPerms, allOxys, allAmps, leafParams) * 4.0;\n",
+                    v, li, iz, ix));
+            return v;
+        }
+        // Shift generico: (x,y,z) directos
+        if (df instanceof DensityFunctions.Shift sh) {
+            NormalNoise nn = sh.offsetNoise().noise();
+            if (nn == null) return "0.0";
+            int li = registerLeaf(nn);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = leaf_eval(%d, (double)%s * 0.25, (double)%s * 0.25, (double)%s * 0.25, allPerms, allOxys, allAmps, leafParams) * 4.0;\n",
+                    v, li, ix, iy, iz));
+            return v;
+        }
+        // BlendedNoise: old_blended_noise - tres stacks (main/min/max)
+        if (df instanceof net.minecraft.world.level.levelgen.synth.BlendedNoise bn) {
+            int li = registerBlended(bn);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = blended_eval(%d, (double)%s, (double)%s, (double)%s, allPerms, allOxys, allAmps, leafParams);\n",
+                    v, li, ix, iy, iz));
+            return v;
         }
         // Spline
         if (df instanceof DensityFunctions.Spline s) {
@@ -421,12 +545,37 @@ public final class OrganelliumDfClCompiler {
         try {
             PerlinNoise first = (PerlinNoise) fNNFirst.get(nn);
             PerlinNoise second = (PerlinNoise) fNNSecond.get(nn);
-            append(packPerlin(first));
-            append(packPerlin(second));
+            double vf = (double) fNNValueFactor.get(nn);
+            Packed p1 = packPerlin(first);
+            Packed p2 = packPerlin(second);
+            LOGGER.info("[dfcl] hoja {}: nl1={} nl2={} lowIn={} lowVal={} vf={}",
+                    leafOrder.size(), p1.numLevels(), p2.numLevels(), p1.lowIn(), p1.lowVal(), vf);
+            append(p1);
+            append(p2);
             leafOrder.add(nn);
             return leafOrder.size() - 1;
         } catch (Throwable t) {
             throw new IllegalStateException("registro hoja", t);
+        }
+    }
+
+
+    // Hojas blended: indices por hoja guardados para finish()
+    private final List<net.minecraft.world.level.levelgen.synth.BlendedNoise> blendedOrder = new ArrayList<>();
+
+    private int registerBlended(net.minecraft.world.level.levelgen.synth.BlendedNoise bn) {
+        try {
+            PerlinNoise main = (PerlinNoise) fBNMain.get(bn);
+            PerlinNoise min = (PerlinNoise) fBNMin.get(bn);
+            PerlinNoise max = (PerlinNoise) fBNMax.get(bn);
+            append(packPerlin(main));
+            append(packPerlin(min));
+            append(packPerlin(max));
+            leafOrder.add(null); // marcador no-normal
+            blendedOrder.add(bn);
+            return blendedOrder.size() - 1; // indice de hoja compartido
+        } catch (Throwable t) {
+            throw new IllegalStateException("registro blended", t);
         }
     }
 
@@ -481,10 +630,41 @@ public final class OrganelliumDfClCompiler {
         double[] leafParams = new double[Math.max(1, leafOrder.size() * LEAF_STRIDE)];
         int cursor = 0;
         try {
+            int blendedIdx = 0;
             for (int i = 0; i < leafOrder.size(); i++) {
-                PerlinNoise first = (PerlinNoise) fNNFirst.get(leafOrder.get(i));
-                PerlinNoise second = (PerlinNoise) fNNSecond.get(leafOrder.get(i));
-                double vf = (double) fNNValueFactor.get(leafOrder.get(i));
+                NormalNoise nn = leafOrder.get(i);
+                if (nn == null) {
+                    // hoja BlendedNoise: [2, offMain, nlMain, nlMin, nlMax, lowIn, lowVal, xzMult, yMult, xzFac, yFac, smear]
+                    net.minecraft.world.level.levelgen.synth.BlendedNoise bn = blendedOrder.get(blendedIdx++);
+                    try {
+                        PerlinNoise main = (PerlinNoise) fBNMain.get(bn);
+                        PerlinNoise min = (PerlinNoise) fBNMin.get(bn);
+                        PerlinNoise max = (PerlinNoise) fBNMax.get(bn);
+                        int nlM = levelCount(main);
+                        int nlMin = levelCount(min);
+                        int nlX = levelCount(max);
+                        int b = i * LEAF_STRIDE;
+                        leafParams[b + 0] = 2;
+                        leafParams[b + 1] = cursor;
+                        leafParams[b + 2] = nlM;
+                        leafParams[b + 3] = nlMin;
+                        leafParams[b + 4] = nlX;
+                        leafParams[b + 5] = lowInOf(main);
+                        leafParams[b + 6] = lowValOf(main);
+                        leafParams[b + 7] = (double) fBNXzMult.get(bn);
+                        leafParams[b + 8] = (double) fBNYMult.get(bn);
+                        leafParams[b + 9] = (double) fBNXzFac.get(bn);
+                        leafParams[b + 10] = (double) fBNYFac.get(bn);
+                        leafParams[b + 11] = (double) fBNSmear.get(bn);
+                        cursor += nlM + nlMin + nlX;
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                    continue;
+                }
+                PerlinNoise first = (PerlinNoise) fNNFirst.get(nn);
+                PerlinNoise second = (PerlinNoise) fNNSecond.get(nn);
+                double vf = (double) fNNValueFactor.get(nn);
                 int nl = levelCount(first);
                 leafParams[i * LEAF_STRIDE + 0] = 1;
                 leafParams[i * LEAF_STRIDE + 1] = cursor;
@@ -512,8 +692,9 @@ public final class OrganelliumDfClCompiler {
                 .replace("__FUNCS__", functions.toString())
                 .replace("__BODY__", "")
                 .replace("__RESULT__", resultExpr);
-        LOGGER.info("[W-GPU dfcl] arbol compilado: hojas={} niveles={} funcs={}",
-                leafOrder.size(), levelOffset, funcIdx);
+        LOGGER.info("[W-GPU dfcl] arbol compilado: hojas={} niveles={} funcs={} leafEvalCalls={} ceros={}",
+                leafOrder.size(), levelOffset, funcIdx,
+                countOccurrences(src, "leaf_eval("), countOccurrences(src, "return 0.0"));
         return new Compiled(src, leafOrder, perms, oxys, amps, leafParams);
     }
 
@@ -550,6 +731,15 @@ public final class OrganelliumDfClCompiler {
             pos += d.length;
         }
         return out;
+    }
+
+    private static int countOccurrences(String hay, String needle) {
+        int n = 0, idx = 0;
+        while ((idx = hay.indexOf(needle, idx)) >= 0) {
+            n++;
+            idx += needle.length();
+        }
+        return n;
     }
 
     /** Contexto FunctionContext para tests/referencia Java. */
@@ -601,9 +791,10 @@ public final class OrganelliumDfClCompiler {
                 double f = floor(v / 33554432.0 + 0.5);
                 return v - f * 33554432.0;
             }
-            static double improved_sample(__global const uchar *perm,
-                                          double xo, double yo, double zo,
-                                          double px, double py, double pz) {
+            static double improved_full(__global const uchar *perm,
+                                        double xo, double yo, double zo,
+                                        double px, double py, double pz,
+                                        double yScale, double yMax) {
                 double d0 = px + xo;
                 double d1 = py + yo;
                 double d2 = pz + zo;
@@ -613,20 +804,25 @@ public final class OrganelliumDfClCompiler {
                 double dx = d0 - (double)xi;
                 double dy = d1 - (double)yi;
                 double dz = d2 - (double)zi;
+                double dsub = 0.0;
+                if (yScale != 0.0) {
+                    double d7 = (yMax >= 0.0 && yMax < dy) ? yMax : dy;
+                    dsub = (double)mth_floor(d7 / yScale + (double)1.0e-7f) * yScale;
+                }
                 int pi = perm[xi & 0xFF];
                 int pj = perm[(xi + 1) & 0xFF];
                 int pk = perm[(pi + yi) & 0xFF];
                 int pl = perm[(pi + yi + 1) & 0xFF];
                 int pi1 = perm[(pj + yi) & 0xFF];
                 int pj1 = perm[(pj + yi + 1) & 0xFF];
-                double g00 = grad_dot(perm[(pk + zi) & 0xFF], dx, dy, dz);
-                double g10 = grad_dot(perm[(pi1 + zi) & 0xFF], dx - 1.0, dy, dz);
-                double g01 = grad_dot(perm[(pl + zi) & 0xFF], dx, dy - 1.0, dz);
-                double g11 = grad_dot(perm[(pj1 + zi) & 0xFF], dx - 1.0, dy - 1.0, dz);
-                double g001 = grad_dot(perm[(pk + zi + 1) & 0xFF], dx, dy, dz - 1.0);
-                double g101 = grad_dot(perm[(pi1 + zi + 1) & 0xFF], dx - 1.0, dy, dz - 1.0);
-                double g011 = grad_dot(perm[(pl + zi + 1) & 0xFF], dx, dy - 1.0, dz - 1.0);
-                double g111 = grad_dot(perm[(pj1 + zi + 1) & 0xFF], dx - 1.0, dy - 1.0, dz - 1.0);
+                double g00 = grad_dot(perm[(pk + zi) & 0xFF], dx, dy - dsub, dz);
+                double g10 = grad_dot(perm[(pi1 + zi) & 0xFF], dx - 1.0, dy - dsub, dz);
+                double g01 = grad_dot(perm[(pl + zi) & 0xFF], dx, dy - dsub - 1.0, dz);
+                double g11 = grad_dot(perm[(pj1 + zi) & 0xFF], dx - 1.0, dy - dsub - 1.0, dz);
+                double g001 = grad_dot(perm[(pk + zi + 1) & 0xFF], dx, dy - dsub, dz - 1.0);
+                double g101 = grad_dot(perm[(pi1 + zi + 1) & 0xFF], dx - 1.0, dy - dsub, dz - 1.0);
+                double g011 = grad_dot(perm[(pl + zi + 1) & 0xFF], dx, dy - dsub - 1.0, dz - 1.0);
+                double g111 = grad_dot(perm[(pj1 + zi + 1) & 0xFF], dx - 1.0, dy - dsub - 1.0, dz - 1.0);
                 double sx = mth_smoothstep(dx);
                 double sy = mth_smoothstep(dy);
                 double sz = mth_smoothstep(dz);
@@ -634,7 +830,12 @@ public final class OrganelliumDfClCompiler {
                 double z1 = mth_lerp(sy, mth_lerp(sx, g001, g101), mth_lerp(sx, g011, g111));
                 return mth_lerp(sz, z0, z1);
             }
-            static double perlin_core(__global const uchar *permBase,
+            static double improved_sample(__global const uchar *perm,
+                                          double xo, double yo, double zo,
+                                          double px, double py, double pz) {
+                return improved_full(perm, xo, yo, zo, px, py, pz, 0.0, 0.0);
+            }
+static double perlin_core(__global const uchar *permBase,
                                       __global const double *oxyBase,
                                       __global const double *ampBase,
                                       int numLevels,
@@ -669,12 +870,75 @@ public final class OrganelliumDfClCompiler {
                                        x * 1.0181268882175227, y * 1.0181268882175227, z * 1.0181268882175227);
                 return (a + b) * vf;
             }
+            static double blended_stack(__global const uchar *allPerms,
+                                        __global const double *allOxys,
+                                        __global const double *allAmps,
+                                        int off, int nl, int jmax,
+                                        double sx, double sy, double sz,
+                                        double yScaleBase, double yMaxBase) {
+                double acc = 0.0;
+                double d11 = 1.0;
+                for (int j = 0; j < jmax; ++j) {
+                    int li = nl - 1 - j;
+                    if (li >= 0 && allAmps[off + li] != 0.0) {
+                        __global const uchar *perm = allPerms + (long)(off + li) * 256;
+                        double val = improved_full(perm,
+                                allOxys[(off + li) * 3], allOxys[(off + li) * 3 + 1], allOxys[(off + li) * 3 + 2],
+                                perlin_wrap(sx * d11), perlin_wrap(sy * d11), perlin_wrap(sz * d11),
+                                yScaleBase * d11, yMaxBase * d11);
+                        acc += val / d11;
+                    }
+                    d11 /= 2.0;
+                }
+                return acc;
+            }
+            static double blended_eval(int li, double X, double Y, double Z,
+                                       __global const uchar *allPerms,
+                                       __global const double *allOxys,
+                                       __global const double *allAmps,
+                                       __global const double *leafParams) {
+                int b = li * 16;
+                int offM = (int)leafParams[b + 1];
+                int nlM = (int)leafParams[b + 2];
+                int nlMin = (int)leafParams[b + 3];
+                int nlX = (int)leafParams[b + 4];
+                double xzM = leafParams[b + 7];
+                double yM = leafParams[b + 8];
+                double xzF = leafParams[b + 9];
+                double yF = leafParams[b + 10];
+                double smear = leafParams[b + 11];
+                double d0 = X * xzM;
+                double d1 = Y * yM;
+                double d2 = Z * xzM;
+                double d3 = d0 / xzF;
+                double d4 = d1 / yF;
+                double d5 = d2 / xzF;
+                double d6 = yM * smear;
+                double d7 = d6 / yF;
+                double d10 = blended_stack(allPerms, allOxys, allAmps,
+                        offM, nlM, 8, d3, d4, d5, d7, d4);
+                double d16 = (d10 / 10.0 + 1.0) / 2.0;
+                double d8 = 0.0;
+                double d9 = 0.0;
+                if (!(d16 >= 1.0)) {
+                    d8 = blended_stack(allPerms, allOxys, allAmps,
+                            offM + nlM, nlMin, 16, d0, d1, d2, d6, d1);
+                }
+                if (!(d16 <= 0.0)) {
+                    d9 = blended_stack(allPerms, allOxys, allAmps,
+                            offM + nlM + nlMin, nlX, 16, d0, d1, d2, d6, d1);
+                }
+                double dd = d16 < 0.0 ? 0.0 : (d16 > 1.0 ? 1.0 : d16);
+                double s0 = d8 / 512.0;
+                double s1 = d9 / 512.0;
+                return (s0 + dd * (s1 - s0)) / 128.0;
+            }
             static double leaf_eval(int li, double lx, double ly, double lz,
                                     __global const uchar *allPerms,
                                     __global const double *allOxys,
                                     __global const double *allAmps,
                                     __global const double *leafParams) {
-                int base = li * 8;
+                int base = li * 16;
                 int type = (int)leafParams[base + 0];
                 if (type == 0) {
                     return perlin_core(allPerms + (long)(int)leafParams[base + 1] * 256,
@@ -682,6 +946,9 @@ public final class OrganelliumDfClCompiler {
                                        allAmps + (int)leafParams[base + 1],
                                        (int)leafParams[base + 2],
                                        leafParams[base + 3], leafParams[base + 4], lx, ly, lz);
+                }
+                if (type == 2) {
+                    return blended_eval(li, lx, ly, lz, allPerms, allOxys, allAmps, leafParams);
                 }
                 return normal_core(allPerms, allOxys, allAmps,
                                    (int)leafParams[base + 1], (int)leafParams[base + 2],

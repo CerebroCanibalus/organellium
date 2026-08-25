@@ -114,6 +114,18 @@ public class OrganelliumServerHarness {
             LOGGER.info("[W-GPU] {}", gpu.describe());
             if (gpu.isAvailable()) {
                 gpu.runSelfTest();
+                // G3c-0: el kernel overworld (366K chars) tarda MINUTOS en compilar
+                // en el driver — NUNCA en el server thread. Hilo daemon dedicado.
+                final net.minecraft.server.MinecraftServer srv = server;
+                Thread t = new Thread(() -> {
+                    try {
+                        team.visceral.organellium.impl.server.gpu.OrganelliumGpuSelfTest_G3c.runOnce(srv);
+                    } catch (Throwable tt) {
+                        LOGGER.warn("[W-GPU G3c] async FAIL — {}", tt.toString());
+                    }
+                }, "organellium-gpu-g3c");
+                t.setDaemon(true);
+                t.start();
             }
         } catch (Throwable t) {
             LOGGER.warn("[W-GPU selftest] FAIL (Tier 2 activo) — {}", t.toString());
