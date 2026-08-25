@@ -5,7 +5,6 @@ import team.visceral.organellium.impl.gl.GlObject;
 import team.visceral.organellium.impl.gl.shader.uniform.GlUniform;
 import team.visceral.organellium.impl.gl.shader.uniform.GlUniformBlock;
 import team.visceral.organellium.impl.render.chunk.shader.ShaderBindingContext;
-import team.visceral.organellium.impl.render.thinl.ThinGL;
 import net.minecraft.resources.ResourceLocation;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -38,11 +37,11 @@ public class GlProgram<T> extends GlObject implements ShaderBindingContext {
     }
 
     public void bind() {
-        ThinGL.useProgram(this.handle());
+        GlStateManager._glUseProgram(this.handle());
     }
 
     public void unbind() {
-        ThinGL.unuseProgram();
+        GlStateManager._glUseProgram(0);
     }
 
     public void delete() {

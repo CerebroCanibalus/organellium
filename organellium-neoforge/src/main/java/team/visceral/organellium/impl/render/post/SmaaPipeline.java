@@ -214,10 +214,10 @@ public class SmaaPipeline extends GlObject {
 
         GL11C.glDrawArrays(GL20C.GL_TRIANGLES, 0, 3);
 
-        // Restore state
+        // Restore state — via GlStateManager para mantener coherente el ProgramBindCache
         GlStateManager._glBindFramebuffer(GL30C.GL_FRAMEBUFFER, oldFbo);
         GL30C.glBindVertexArray(oldVao);
-        GL20C.glUseProgram(oldProgram);
+        GlStateManager._glUseProgram(oldProgram);
     }
 
     // --- Internal ---

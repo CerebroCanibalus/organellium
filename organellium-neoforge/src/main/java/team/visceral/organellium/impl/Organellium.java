@@ -19,8 +19,6 @@ import team.visceral.organellium.impl.cauce.metrics.CauceClientCommands;
 import team.visceral.organellium.impl.render.indirect.IndirectDrawConfig;
 import team.visceral.organellium.impl.compat.OrganelliumCompat;
 import team.visceral.organellium.impl.render.profiling.RenderProfileClientCommands;
-import team.visceral.organellium.impl.render.thinl.ThinGLClientCommands;
-import team.visceral.organellium.impl.render.thinl.ThinGLMetricsTicker;
 import team.visceral.organellium.impl.sodium.FlawlessFrames;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -83,7 +81,6 @@ public class Organellium {
 
     public void onClientSetup(final FMLClientSetupEvent event) {
         FlawlessFrames.onClientInitialization();
-        new ThinGLMetricsTicker();
         new team.visceral.organellium.impl.render.profiling.LightDebugOverlay();
         // Benchmark autopilot + FPS sampler (harness A/B). Ticker lives on the GAME bus.
         NeoForge.EVENT_BUS.register(team.visceral.organellium.impl.benchmark.BenchmarkAutoPilot.getInstance());
@@ -109,7 +106,6 @@ public class Organellium {
 
         // Legacy dispatchers — deprecated but kept for muscle-memory
         CauceClientCommands.register(event.getDispatcher());
-        ThinGLClientCommands.register(event.getDispatcher());
         RenderProfileClientCommands.register(event.getDispatcher());
     }
 

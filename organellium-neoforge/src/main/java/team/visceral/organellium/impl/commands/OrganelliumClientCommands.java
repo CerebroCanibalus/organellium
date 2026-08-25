@@ -18,22 +18,17 @@ import team.visceral.organellium.impl.cauce.scheduler.VertigoConfig;
 import team.visceral.organellium.impl.render.indirect.IndirectDrawConfig;
 import team.visceral.organellium.impl.render.profiling.RenderPipelineProfiler;
 import team.visceral.organellium.impl.render.texture.pipeline.TexturePipelineConfig;
-import team.visceral.organellium.impl.render.thinl.ThinGL;
-import team.visceral.organellium.impl.render.thinl.ThinGLConfig;
-import team.visceral.organellium.impl.render.thinl.ThinGLMetrics;
 
 /**
  * Unified client command dispatcher for Organellium.
  *
- * <p>Consolidates /cauce, /organellium thigl, /organellium profile
+ * <p>Consolidates /cauce, /organellium profile
  * and new /organellium module runtime toggles.</p>
  *
  * <p>Usage:
  * <ul>
  *   <li>{@code /organellium cauce [status|metrics]}</li>
  *   <li>{@code /organellium cauce gametest [start|stop|report]}</li>
- *   <li>{@code /organellium thigl [status|metrics|reset]}</li>
- *   <li>{@code /organellium thigl metrics [true|false]}</li>
  *   <li>{@code /organellium profile [start|stop|status]}</li>
  *   <li>{@code /organellium profile lightdebug [status]}</li>
  *   <li>{@code /organellium module &lt;name&gt; [enable|disable|status]}</li>
@@ -41,9 +36,9 @@ import team.visceral.organellium.impl.render.thinl.ThinGLMetrics;
  *
  * <p>The old {@code /cauce} root command is deprecated but kept for backwards compatibility.
  */
-// [DELTA] — Comandos unificados /organellium (cauce|thigl|profile|module).
+// [DELTA] — Comandos unificados /organellium (cauce|profile|module).
 // Comando raíz que agrupa todos los subcomandos legacy en una sola interfaz;
-// los comandos /cauce, /thigl, /profile se mantienen por retrocompatibilidad.
+// los comandos /cauce, /profile se mantienen por retrocompatibilidad.
 public final class OrganelliumClientCommands {
     private OrganelliumClientCommands() {
     }
@@ -181,33 +176,6 @@ public final class OrganelliumClientCommands {
                                     return 1;
                                 }))));
 
-        // -- ThinGL subcommands --
-        root.then(Commands.literal("thigl")
-                .then(Commands.literal("status")
-                        .executes(ctx -> {
-                            ctx.getSource().sendSuccess(() -> Component.literal(buildThinGLStatus()), false);
-                            return 1;
-                        }))
-                .then(Commands.literal("metrics")
-                        .executes(ctx -> {
-                            ctx.getSource().sendSuccess(() -> Component.literal(buildThinGLMetrics()), false);
-                            return 1;
-                        })
-                        .then(Commands.argument("enabled", BoolArgumentType.bool())
-                                .executes(ctx -> {
-                                    boolean enabled = BoolArgumentType.getBool(ctx, "enabled");
-                                    ThinGLConfig.setMetricsEnabled(enabled);
-                                    if (enabled) ThinGL.getInstance().metrics().reset();
-                                    ctx.getSource().sendSuccess(() -> Component.literal("ThinGL metrics " + (enabled ? "enabled" : "disabled") + "."), false);
-                                    return 1;
-                                })))
-                .then(Commands.literal("reset")
-                        .executes(ctx -> {
-                            ThinGL.getInstance().metrics().reset();
-                            ctx.getSource().sendSuccess(() -> Component.literal("ThinGL metrics reset."), false);
-                            return 1;
-                        })));
-
         // -- Profile subcommands --
         root.then(Commands.literal("profile")
                 .then(Commands.literal("start")
@@ -327,25 +295,6 @@ public final class OrganelliumClientCommands {
                                             "Cauce: property=" + prop + " disabled=" + rt + " active=" + active + " compat=" + (compat.scan().isEmpty() ? "ok" : "issues")), false);
                                     return 1;
                                 })))
-                .then(Commands.literal("thigl")
-                        .then(Commands.literal("enable")
-                                .executes(ctx -> {
-                                    ThinGLConfig.setEnabled(true);
-                                    ctx.getSource().sendSuccess(() -> Component.literal("ThinGL ENABLED."), false);
-                                    return 1;
-                                }))
-                        .then(Commands.literal("disable")
-                                .executes(ctx -> {
-                                    ThinGLConfig.setEnabled(false);
-                                    ctx.getSource().sendSuccess(() -> Component.literal("ThinGL DISABLED."), false);
-                                    return 1;
-                                }))
-                        .then(Commands.literal("status")
-                                .executes(ctx -> {
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "ThinGL: enabled=" + ThinGLConfig.enabled() + " metrics=" + ThinGLConfig.metrics()), false);
-                                    return 1;
-                                })))
                 .then(Commands.literal("texture_pipeline")
                         .then(Commands.literal("enable")
                                 .executes(ctx -> {
@@ -439,38 +388,6 @@ public final class OrganelliumClientCommands {
         }
 
         return Component.literal(b.toString().trim());
-    }
-
-    private static String buildThinGLStatus() {
-        var b = new StringBuilder();
-        b.append("ThinGL status:\n");
-        b.append("  Enabled: ").append(ThinGLConfig.enabled()).append('\n');
-        b.append("  Metrics: ").append(ThinGLConfig.metrics()).append('\n');
-        b.append("  Max texture units: ").append(ThinGLConfig.maxTextureUnits()).append('\n');
-        b.append("  Tracker class: ").append(ThinGL.getInstance().tracker().getClass().getSimpleName());
-        return b.toString().trim();
-    }
-
-    private static String buildThinGLMetrics() {
-        ThinGLMetrics metrics = ThinGL.getInstance().metrics();
-        var b = new StringBuilder();
-        b.append("ThinGL metrics (last reset → now)\n");
-        b.append("  Enabled: ").append(ThinGLConfig.enabled()).append('\n');
-        b.append("  Metrics collection: ").append(ThinGLConfig.metrics()).append('\n');
-        b.append("  Total state calls: ").append(metrics.issuedCalls() + metrics.redundantCalls()).append('\n');
-        b.append("  Issued: ").append(metrics.issuedCalls()).append('\n');
-        b.append("  Redundant: ").append(metrics.redundantCalls()).append('\n');
-        b.append(String.format("  Saved ratio: %.2f%%\n", metrics.savedRatio() * 100.0));
-        b.append("  By category:\n");
-        for (ThinGLMetrics.Category cat : ThinGLMetrics.Category.values()) {
-            long issued = metrics.issuedCalls(cat);
-            long redundant = metrics.redundantCalls(cat);
-            long total = issued + redundant;
-            double ratio = total == 0 ? 0.0 : (double) redundant / total;
-            b.append(String.format("    %-12s total=%6d issued=%6d redundant=%6d saved=%5.1f%%\n",
-                    cat.name().toLowerCase(), total, issued, redundant, ratio * 100.0));
-        }
-        return b.toString().trim();
     }
 
     private static void sendReportToChat(CommandSourceStack source, String report) {
