@@ -109,6 +109,7 @@ class DfTreeBitExactTest {
     private void checkTree(String label, DensityFunction tree, int[] xs, int[] ys, int[] zs) {
         long t0 = System.nanoTime();
         var compiled = team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler.compile(tree);
+        team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels.prepare(compiled);
         long compileMs = (System.nanoTime() - t0) / 1_000_000;
         System.out.printf("%s: compilado en %d ms%n", label, compileMs);
 

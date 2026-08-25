@@ -20,6 +20,14 @@ public final class OrganelliumGpuConfig {
 
     private static final Mode MODE = parseMode(System.getProperty("organellium.gpu", "auto"));
 
+    /**
+     * G3c-wire: llenado de esquinas del interpolador via GPU.
+     * Default OFF (experimental) hasta validar paridad con compare-parity FULL.
+     * Activar con -Dorganellium.gpu.fill=true.
+     */
+    private static final boolean FILL =
+            Boolean.parseBoolean(System.getProperty("organellium.gpu.fill", "false"));
+
     private OrganelliumGpuConfig() {
     }
 
@@ -38,5 +46,9 @@ public final class OrganelliumGpuConfig {
 
     public static boolean enabled() {
         return MODE != Mode.OFF;
+    }
+
+    public static boolean fillEnabled() {
+        return enabled() && FILL;
     }
 }

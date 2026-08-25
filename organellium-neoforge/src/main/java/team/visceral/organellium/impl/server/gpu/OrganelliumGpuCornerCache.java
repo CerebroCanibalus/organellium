@@ -1,0 +1,476 @@
+package team.visceral.organellium.impl.server.gpu;
+
+import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.NoiseChunk;
+
+import java.lang.reflect.Field;
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * [DELTA] W-GPU G3c-wire: cache de esquinas del interpolador evaluadas en GPU.
+ *
+ * <p>Vanilla llena los slices del {@code NoiseChunk$NoiseInterpolator} llamando
+ * {@code wrapped().fillArray(...)} por columna Z — ahi se calculan TODAS las esquinas
+ * de celda del chunk (~5x5x49 puntos). Este driver pre-evalua ese lote con UN dispatch
+ * de kernel por chunk y sirve los valores al mixin {@code NoiseInterpolatorFillMixin}.
+ *
+ * <p>Todo lo demas queda vanilla intacto: trilerp exacto (Mth.lerp3), aquifer,
+ * ore veins, beardifier post-interpolacion, blend. La paridad de la esquina es
+ * bit-exacta (gate OverworldTreeBitExactTest); la unica desviacion conocida es
+ * BlendDensity con vecinos cargados (blending activo en fronteras) — se mide con
+ * compare-parity FULL.
+ *
+ * <p>Kill switch: {@code -Dorganellium.gpu.fill=false} (default OFF hasta validar).
+ */
+public final class OrganelliumGpuCornerCache {
+
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU");
+
+    /** Telemetria anti-autoengaño: si fills==0 el path NO esta corriendo. */
+    public static final AtomicLong chunkTablesBuilt = new AtomicLong();
+    public static final AtomicLong arraysServed = new AtomicLong();
+    public static final AtomicLong fallbacks = new AtomicLong();
+    public static final AtomicLong blendedChunksFallback = new AtomicLong();
+    public static final AtomicLong verifyCalls = new AtomicLong();
+    public static final AtomicLong verifyCorrections = new AtomicLong();
+    public static final AtomicLong verifyAttempts = new AtomicLong();
+    /** Verificacion in-game: esquinas muestreadas GPU-vs-vanilla-compute. */
+    public static final AtomicLong samplesChecked = new AtomicLong();
+    public static final AtomicLong samplesMismatched = new AtomicLong();
+
+    /**
+     * Compara UNA esquina de la tabla contra el calculo vanilla REAL del filler
+     * (que pasa por los wrappers NoiseChunk autenticos). Verdad empirica in-game
+     * para la emision FlatCache-pin/Cache2D-drop, que el gate JUnit (arbol raw)
+     * NO ejercita.
+     */
+    private static void sampleVerify(DensityFunction filler, Long2DoubleOpenHashMap vals,
+                                     int[] xs, int[] ys, int[] zs) {
+        // PRIMERA tabla del juego: comparacion EXHAUSTIVA de toda la tabla.
+        boolean exhaustive = samplesChecked.get() == 0;
+        int checked = 0, bad = 0;
+        double je = 0, ge = 0;
+        int bx = 0, by = 0, bz = 0;
+        try {
+            int limit = exhaustive ? xs.length : 1;
+            for (int i = 0; i < limit; i++) {
+                double gpu = vals.get(pack(xs[i], ys[i], zs[i]));
+                double java = filler.compute(
+                        OrganelliumDfClCompiler.contextAt(xs[i], ys[i], zs[i]));
+                checked++;
+                if (!team.visceral.cytoplasm.parity.BitExact.equalsBits(gpu, java)) {
+                    if (bad == 0) { je = java; ge = gpu; bx = xs[i]; by = ys[i]; bz = zs[i]; }
+                    bad++;
+                }
+            }
+        } catch (Throwable t) {
+            LOGGER.error("[W-GPU corners] verificacion LANZO ({}) - resultados parciales", t.toString());
+        }
+        samplesChecked.addAndGet(Math.max(checked, 1));
+        if (bad > 0) samplesMismatched.addAndGet(bad);
+        LOGGER.info("[W-GPU corners] verificacion {} -> chequeadas={} mismatches={}{}",
+                exhaustive ? "EXHAUSTIVA(primera tabla)" : "muestreo",
+                checked, bad,
+                bad > 0 ? String.format(" | primero@%d,%d,%d java=%.17g gpu=%.17g", bx, by, bz, je, ge) : "");
+    }
+
+    /** Tabla de esquinas de UN chunk para UN noiseFiller: clave = pack(x,y,z). */
+    private record CornerTable(Long2DoubleOpenHashMap values) {
+    }
+
+    /** Tablas por NoiseChunk (por filler identity dentro). */
+    private static final Map<NoiseChunk, Map<DensityFunction, CornerTable>> TABLES =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    /** Compilados listos para servir (escrito SOLO por el hilo builder). */
+    private static final Map<String, OrganelliumDfClCompiler.Compiled> COMPILED =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Ready-flag por FIRMA estructural: solo TRUE tras compilar+warm completos. */
+    private static final java.util.Set<String> READY =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Dedupe de compilaciones en vuelo por firma. */
+    private static final java.util.Set<String> PENDING_SIG = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Cache de firmas por instancia (los wrappers se recrean cada chunk). */
+    private static final Map<Object, String> SIGS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    /**
+     * Firma estructural del arbol: clases + identidades de hojas de ruido.
+     *
+     * <p>LECION G3c-wire (regla 14): los wrappers internos de NoiseChunk se
+     * RECONSTRUYEN en cada chunk (mapAll clona ancestros), asi que la identidad
+     * del nodo NUNCA acierta entre chunks -> re-compilacion por chunk (4811
+     * compilaciones para ~8 arboles unicos = backlog del builder + GC storm +
+     * GPU al 0%). Las HOJAS de ruido (NormalNoise/PerlinNoise) SI son objetos
+     * compartidos del router -> estables entre chunks. C2ME resuelve lo mismo
+     * compilando una vez por MUNDO desde el arbol canonico del router.
+     */
+    private static String structuralSignature(DensityFunction root) {
+        String cached = SIGS.get(root);
+        if (cached != null) return cached;
+        StringBuilder sb = new StringBuilder(512);
+        try {
+            buildSignature(root, sb, Collections.newSetFromMap(new java.util.IdentityHashMap<>()), 0);
+        } catch (Throwable t) {
+            return "sig-error-" + System.identityHashCode(root); // nunca colisionar por error
+        }
+        String sig = sb.toString();
+        synchronized (SIGS) {
+            if (SIGS.size() > 4096) SIGS.clear(); // techo defensivo
+            SIGS.put(root, sig);
+        }
+        return sig;
+    }
+
+    private static void buildSignature(DensityFunction f, StringBuilder sb,
+                                       java.util.Set<Object> seen, int depth) {
+        sb.append(f.getClass().getName());
+        if (depth > 64 || !seen.add(f)) {
+            sb.append("~");
+            return;
+        }
+        // Hojas con estado propio: su identidad ES estable (router compartido).
+        if (f instanceof net.minecraft.world.level.levelgen.synth.BlendedNoise bn) {
+            sb.append('#').append(System.identityHashCode(bn));
+            return;
+        }
+        Object noise = extractNoiseIdentity(f);
+        if (noise != null) {
+            sb.append('#').append(System.identityHashCode(noise));
+            return;
+        }
+        sb.append('(');
+        var kids = structuralChildren(f);
+        for (DensityFunction k : kids) {
+            buildSignature(k, sb, seen, depth + 1);
+            sb.append(',');
+        }
+        sb.append(')');
+    }
+
+    // CACHE de Method por clase: getMethod que FALLA lanza excepcion (~us c/u);
+    // sin este cache el walk lanzaba MILLONES por vuelo (colapso attempts 2271->190).
+    private static final Map<Class<?>, java.lang.reflect.Method[]> CHILD_METHODS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<Class<?>, Object> NOISE_METHODS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Object NO_METHOD = new Object();
+
+    private static java.lang.reflect.Method[] childMethods(Class<?> k) {
+        return CHILD_METHODS.computeIfAbsent(k, clazz -> {
+            java.util.List<java.lang.reflect.Method> ok = new java.util.ArrayList<>(4);
+            for (String m : new String[]{"function", "wrapped", "input", "argument",
+                    "original", "value", "left", "right", "first", "second"}) {
+                try {
+                    var meth = clazz.getMethod(m);
+                    meth.setAccessible(true);
+                    ok.add(meth);
+                } catch (NoSuchMethodException ignored) {
+                }
+            }
+            return ok.toArray(new java.lang.reflect.Method[0]);
+        });
+    }
+
+    /** Identidad de la hoja de ruido si el nodo es una hoja (Noise/Shift/etc). */
+    private static Object extractNoiseIdentity(DensityFunction f) {
+        Class<?> k = f.getClass();
+        if (NOISE_METHODS.containsKey(k)) {
+            Object m = NOISE_METHODS.get(k);
+            if (m == NO_METHOD) return null;
+            try {
+                return noiseHolderNoise(((java.lang.reflect.Method) m).invoke(f));
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        for (String name : new String[]{"noise", "offsetNoise"}) {
+            try {
+                var meth = k.getMethod(name);
+                meth.setAccessible(true);
+                NOISE_METHODS.put(k, meth);
+                return noiseHolderNoise(meth.invoke(f));
+            } catch (NoSuchMethodException ignored) {
+            } catch (Throwable ignored) {
+            }
+        }
+        NOISE_METHODS.put(k, NO_METHOD);
+        return null;
+    }
+
+    private static Object noiseHolderNoise(Object v) {
+        if (v instanceof net.minecraft.world.level.levelgen.DensityFunction.NoiseHolder nh) {
+            return nh.noise();
+        }
+        return v instanceof DensityFunction df ? df : null;
+    }
+
+    /** Hijos estructurales genericos (componentes record / getters conocidos). */
+    private static java.util.List<DensityFunction> structuralChildren(DensityFunction f) {
+        java.util.List<DensityFunction> out = new java.util.ArrayList<>(2);
+        for (var meth : childMethods(f.getClass())) {
+            try {
+                collectChild(out, meth.invoke(f));
+            } catch (Throwable ignored) {
+            }
+        }
+        return out;
+    }
+
+    private static void collectChild(java.util.List<DensityFunction> out, Object v) {
+        if (v instanceof DensityFunction df) {
+            out.add(df);
+        } else if (v instanceof net.minecraft.core.Holder<?> h && h.value() instanceof DensityFunction df) {
+            out.add(df);
+        }
+    }
+
+    /**
+     * Builder dedicado: la primera compilacion del arbol overworld tarda ~minutos en
+     * clBuildProgram. JAMAS bloquear workers de worldgen con eso (leccion G3c-0:
+     * el hang del server thread). Mientras compila, el path cae a vanilla gratis.
+     */
+    private static final java.util.concurrent.ExecutorService BUILDER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "organellium-gpu-corners");
+                t.setDaemon(true);
+                return t;
+            });
+
+    private static void scheduleBuild(DensityFunction filler) {
+        String sig = structuralSignature(filler);
+        if (!PENDING_SIG.add(sig)) return;
+        LOGGER.info("[W-GPU corners] compilacion ASINCRONA iniciada sig={} ({})",
+                sig.substring(0, Math.min(16, sig.length())), filler.getClass().getSimpleName());
+        BUILDER.submit(() -> {
+            try {
+                long t0 = System.nanoTime();
+                var compiled = OrganelliumDfClCompiler.compile(filler);
+                // Warm completo EN ESTE HILO: build del programa CL (minutos la primera
+                // vez) + kernel + buffers estaticos. Los workers NUNCA construyen.
+                OrganelliumGpuDfKernels.prepare(compiled);
+                COMPILED.put(sig, compiled);
+                READY.add(sig);
+                LOGGER.info("[W-GPU corners] listo en {} ms - activando servicio GPU",
+                        (System.nanoTime() - t0) / 1_000_000);
+            } catch (Throwable t) {
+                LOGGER.error("[W-GPU corners] compilacion fallo (sig cae a vanilla permanente): {}",
+                        t.toString());
+            } finally {
+                PENDING_SIG.remove(sig);
+            }
+        });
+    }
+
+    // Reflection cacheada (module barrier: accessors no usables desde codigo regular).
+    private static volatile boolean fieldsInit;
+    private static Field fThis0, fFillingCell, fBlender;
+    private static java.lang.reflect.Method mWrapped;
+    private static Object blenderEmpty;
+    private static Field fCellStartX, fCellStartZ, fCellNoiseMinY, fFirstCellX, fFirstCellZ,
+            fCellCountXZ, fCellCountY, fCellWidth, fCellHeight;
+
+    private OrganelliumGpuCornerCache() {
+    }
+
+    /**
+     * Intenta servir el array de esquinas desde la tabla GPU.
+     *
+     * @return true si el array fue llenado (el mixin cancela vanilla);
+     *         false para caer al camino vanilla sin costo adicional.
+     */
+    public static boolean tryFillCorners(Object interpolator, double[] array,
+                                         DensityFunction.ContextProvider provider) {
+        if (!OrganelliumGpuConfig.fillEnabled()) return false;
+        try {
+            NoiseChunk nc = outer(interpolator);
+            if (nc == null || fFillingCell.getBoolean(nc)) return vanilla();
+
+            // GATE DE PARIDAD: con blending posible (vecinos cargados), las esquinas
+            // vanilla pasan por Blender real que nuestro kernel no replica. Cualquier
+            // chunk con blender != EMPTY cae a vanilla COMPLETO (cero divergencia).
+            if (fBlender.get(nc) != blenderEmpty) {
+                blendedChunksFallback.incrementAndGet();
+                return vanilla();
+            }
+
+            DensityFunction filler = wrapped(interpolator);
+
+            CornerTable table = tableFor(nc, filler);
+            if (table == null) return vanilla();
+
+            int startX = fCellStartX.getInt(nc);
+            int startZ = fCellStartZ.getInt(nc);
+            int minYCell = fCellNoiseMinY.getInt(nc);
+            int cellH = fCellHeight.getInt(nc);
+
+            Long2DoubleOpenHashMap vals = table.values();
+            for (int i = 0; i < array.length; i++) {
+                long key = pack(startX, (i + minYCell) * cellH, startZ);
+                if (!vals.containsKey(key)) return vanilla(); // hueco: jamas inventar
+                array[i] = vals.get(key);
+            }
+
+            // INSTRUMENTACION AUTO-SANADA (primeras llamadas globales): compara contra
+            // el camino vanilla AUTENTICO (provider con contexto real del NoiseChunk).
+            // Si difiere, SOBREESCRIBE array con los valores vanilla -> paridad
+            // garantizada mientras se cuantifica la causa raiz.
+            long attempt = verifyAttempts.incrementAndGet(); // avanza SIEMPRE
+            if (provider != null && array.length > 1
+                    && (attempt <= 30 || attempt % 4096 == 0)) {
+                try {
+                    double[] truth = new double[array.length];
+                    provider.fillAllDirectly(truth, filler);
+                    int diffs = 0;
+                    double jv = 0, gv = 0;
+                    int yi = 0;
+                    for (int i = 0; i < array.length; i++) {
+                        if (!team.visceral.cytoplasm.parity.BitExact.equalsBits(array[i], truth[i])) {
+                            if (diffs == 0) { jv = truth[i]; gv = array[i]; yi = i; }
+                            diffs++;
+                        }
+                    }
+                    long c = verifyCalls.incrementAndGet();
+                    LOGGER.info("[W-GPU corners] VERIF-autentica #{} col@{},{}: entradas={} diffs={}{}",
+                            c, startX, startZ, array.length, diffs,
+                            diffs > 0 ? String.format(" | yIdx=%d vanilla=%.17g gpu=%.17g", yi, jv, gv) : "");
+                    if (diffs > 0) {
+                        System.arraycopy(truth, 0, array, 0, array.length);
+                        verifyCorrections.incrementAndGet();
+                    }
+                } catch (Throwable t) {
+                    LOGGER.warn("[W-GPU corners] verificacion autentica fallo: {}", t.toString());
+                }
+            }
+
+            arraysServed.incrementAndGet();
+            return true;
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU corners] fallo no fatal, fallback vanilla: {}", t.toString());
+            fallbacks.incrementAndGet();
+            return false;
+        }
+    }
+
+    private static boolean vanilla() {
+        fallbacks.incrementAndGet();
+        return false;
+    }
+
+    private static CornerTable tableFor(NoiseChunk nc, DensityFunction filler)
+            throws IllegalAccessException {
+        var perChunk = TABLES.computeIfAbsent(nc, k -> Collections.synchronizedMap(new WeakHashMap<>()));
+        CornerTable cached = perChunk.get(filler);
+        if (cached != null) return cached;
+
+        // GATE anti-bloqueo: sin compilacion+warm completos, caer a vanilla JAMAS
+        // bloquea el worker (la compilacion del arbol overworld tarda minutos).
+        String sig = structuralSignature(filler);
+        if (!READY.contains(sig)) {
+            scheduleBuild(filler);
+            return null;
+        }
+        OrganelliumDfClCompiler.Compiled compiled = COMPILED.get(sig);
+        if (compiled == null) return null;
+
+        int firstCellX = fFirstCellX.getInt(nc);
+        int firstCellZ = fFirstCellZ.getInt(nc);
+        int countXZ = fCellCountXZ.getInt(nc);
+        int countY = fCellCountY.getInt(nc);
+        int minYCell = fCellNoiseMinY.getInt(nc);
+        int cellW = fCellWidth.getInt(nc);
+        int cellH = fCellHeight.getInt(nc);
+
+        // Lote completo de esquinas del chunk: (countXZ+1)^2 x (countY+1).
+        int nxs = countXZ + 1, nzs = countXZ + 1, nys = countY + 1;
+        int n = nxs * nzs * nys;
+        int[] xs = new int[n], ys = new int[n], zs = new int[n];
+        int idx = 0;
+        for (int sx = 0; sx < nxs; sx++) {
+            for (int sz = 0; sz < nzs; sz++) {
+                for (int sy = 0; sy < nys; sy++) {
+                    xs[idx] = (firstCellX + sx) * cellW;
+                    zs[idx] = (firstCellZ + sz) * cellW;
+                    ys[idx] = (sy + minYCell) * cellH;
+                    idx++;
+                }
+            }
+        }
+
+        double[] out = OrganelliumGpuDfKernels.evalTree(compiled, xs, ys, zs);
+        if (out == null) {
+            LOGGER.warn("[W-GPU corners] evalTree null - GPU indisponible");
+            return null;
+        }
+
+        Long2DoubleOpenHashMap map = new Long2DoubleOpenHashMap(n * 2);
+        for (int i = 0; i < n; i++) {
+            map.put(pack(xs[i], ys[i], zs[i]), out[i]);
+        }
+        CornerTable table = new CornerTable(map);
+        perChunk.put(filler, table);
+        long total = chunkTablesBuilt.incrementAndGet();
+        if (total == 1 || total % 500 == 0) {
+            LOGGER.info("[W-GPU corners] tablas={} arraysServidos={} fallbacks={} ({} esquinas/tabla)",
+                    total, arraysServed.get(), fallbacks.get(), n);
+        }
+        // Verificacion muestreada contra el calculo vanilla REAL in-game.
+        sampleVerify(filler, map, xs, ys, zs);
+        return table;
+    }
+
+    private static long pack(int x, int y, int z) {
+        return ((long) (x & 0x3FFFFF) << 44) | ((long) (z & 0x3FFFFF) << 22) | (y & 0x3FFFFF);
+    }
+
+    private static NoiseChunk outer(Object interpolator) throws ReflectiveOperationException {
+        initFields();
+        return (NoiseChunk) fThis0.get(interpolator);
+    }
+
+    private static DensityFunction wrapped(Object interpolator) throws ReflectiveOperationException {
+        initFields();
+        return (DensityFunction) mWrapped.invoke(interpolator);
+    }
+
+    private static void initFields() throws ReflectiveOperationException {
+        if (fieldsInit) return;
+        try {
+            Class<?> interp = Class.forName(
+                    "net.minecraft.world.level.levelgen.NoiseChunk$NoiseInterpolator");
+            fThis0 = interp.getDeclaredField("this$0");
+            fThis0.setAccessible(true);
+            mWrapped = interp.getMethod("wrapped");
+
+            Class<?> nc = NoiseChunk.class;
+            fBlender = nc.getDeclaredField("blender");
+            fBlender.setAccessible(true);
+            blenderEmpty = net.minecraft.world.level.levelgen.blending.Blender.empty();
+            fCellStartX = nc.getDeclaredField("cellStartBlockX");
+            fCellStartZ = nc.getDeclaredField("cellStartBlockZ");
+            fCellNoiseMinY = nc.getDeclaredField("cellNoiseMinY");
+            fFirstCellX = nc.getDeclaredField("firstCellX");
+            fFirstCellZ = nc.getDeclaredField("firstCellZ");
+            fCellCountXZ = nc.getDeclaredField("cellCountXZ");
+            fCellCountY = nc.getDeclaredField("cellCountY");
+            fCellWidth = nc.getDeclaredField("cellWidth");
+            fCellHeight = nc.getDeclaredField("cellHeight");
+            fFillingCell = nc.getDeclaredField("fillingCell");
+            for (Field f : new Field[]{fCellStartX, fCellStartZ, fCellNoiseMinY, fFirstCellX,
+                    fFirstCellZ, fCellCountXZ, fCellCountY, fCellWidth, fCellHeight, fFillingCell}) {
+                f.setAccessible(true);
+            }
+            fieldsInit = true;
+        } catch (Exception e) {
+            throw new IllegalStateException("reflection NoiseChunk", e);
+        }
+    }
+}

@@ -250,6 +250,36 @@ public final class OrganelliumGpuDevice {
         return queue;
     }
 
+    /**
+     * Recrea la command queue tras err=-36 (CL_INVALID_COMMAND_QUEUE).
+     * Observado en driver NVIDIA: un clBuildProgram de programa gigante (53MB
+     * binario, ~17 min) puede dejar la queue en estado invalido. Recreacion
+     * in-place; el contexto y el dispositivo se conservan.
+     */
+    public synchronized boolean recreateQueueIfBroken() {
+        try {
+            if (queue != 0) {
+                IntBuffer probe = BufferUtils.createIntBuffer(1);
+                int err = clFinish(queue);
+                if (err != -36) return true; // viva (u otro error, no tocar aqui)
+                clReleaseCommandQueue(queue);
+                queue = 0;
+            }
+            IntBuffer qErr = BufferUtils.createIntBuffer(1);
+            long q = clCreateCommandQueue(context, device, 0, qErr);
+            if (q != 0 && qErr.get(0) == CL_SUCCESS) {
+                queue = q;
+                LOGGER.warn("[W-GPU] command queue RECREADA tras err=-36");
+                return true;
+            }
+            LOGGER.error("[W-GPU] recreacion de queue fallo (err={})", qErr.get(0));
+            return false;
+        } catch (Throwable t) {
+            LOGGER.error("[W-GPU] recreateQueueIfBroken fallo: {}", t.toString());
+            return false;
+        }
+    }
+
     public long device() {
         return device;
     }

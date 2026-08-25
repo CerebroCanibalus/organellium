@@ -390,8 +390,65 @@ public final class OrganelliumDfClCompiler {
                     v, fname, ix, iy, iz));
             return v;
         }
+        // Wrappers INTERNOS de NoiseChunk (aparecen solo in-game: mapAll(this::wrap)
+        // reemplaza los markers del arbol por estas clases). Son memoizacion pura:
+        // soltar el cache no cambia valores.
+        //  - FlatCache: wrapped evaluado en (quart(X), Y=0, quart(Z)) — pin vanilla.
+        //  - Cache2D / CacheOnce: wrapped directo (funciones ya independientes de Y).
+        if (isNoiseChunkWrapper(df)) {
+            DensityFunction inner = noiseChunkWrapped(df);
+            boolean isFlat = df.getClass().getSimpleName().equals("FlatCache");
+            String innerFn;
+            if (isFlat) {
+                innerFn = ensureFunction(inner);
+                String v = nextVar();
+                sb.append(String.format(
+                        "    double %s = %s(((int)%s >> 2) << 2, 0.0, ((int)%s >> 2) << 2, allPerms, allOxys, allAmps, leafParams);\n",
+                        v, innerFn, ix, iz));
+                return v;
+            }
+            innerFn = ensureFunction(inner);
+            return ensureFunctionCall(innerFn, ix, iy, iz);
+        }
         throw new UnsupportedOperationException(
                 "G3b: nodo no soportado: " + df.getClass().getName());
+    }
+
+    private static volatile boolean ncwInit;
+    private static Class<?> cFlatCache, cCache2D, cCacheOnce;
+
+    private static boolean isNoiseChunkWrapper(DensityFunction df) {
+        if (!ncwInit) {
+            try {
+                String base = "net.minecraft.world.level.levelgen.NoiseChunk$";
+                cFlatCache = Class.forName(base + "FlatCache");
+                cCache2D = Class.forName(base + "Cache2D");
+                cCacheOnce = Class.forName(base + "CacheOnce");
+                ncwInit = true;
+            } catch (ClassNotFoundException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return cFlatCache.isInstance(df) || cCache2D.isInstance(df) || cCacheOnce.isInstance(df);
+    }
+
+    private static DensityFunction noiseChunkWrapped(DensityFunction df) {
+        try {
+            var m = df.getClass().getMethod("wrapped");
+            // Module barrier: clase package-private => invoke exige setAccessible
+            // aunque el metodo sea public (leccion accessors, regla 14).
+            m.setAccessible(true);
+            return (DensityFunction) m.invoke(df);
+        } catch (Exception e) {
+            throw new IllegalStateException(
+                    "wrapped() de wrapper NoiseChunk: " + df.getClass().getName(), e);
+        }
+    }
+
+    /** Llamada estandar a una funcion ya registrada (helpers de emision). */
+    private String ensureFunctionCall(String fnName, String ix, String iy, String iz) {
+        return fnName + "(" + ix + "," + iy + "," + iz
+                + ",allPerms,allOxys,allAmps,leafParams)";
     }
 
     /**

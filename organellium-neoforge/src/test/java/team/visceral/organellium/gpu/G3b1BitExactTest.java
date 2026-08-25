@@ -95,6 +95,7 @@ class G3b1BitExactTest {
                 interpTree,
                 new team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler.CellParams(
                         cp.firstX(), cp.firstY(), cp.firstZ(), cp.cellWidth(), cp.cellHeight()));
+        team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels.prepare(compiled);
         System.out.printf("interpolated: compilado (%d chars)%n", compiled.kernelSource.length());
         try {
             java.nio.file.Files.writeString(java.nio.file.Path.of("build/dfcl-interp.cl"),
@@ -149,6 +150,7 @@ class G3b1BitExactTest {
     private void checkTree(String label, DensityFunction tree, CellParams ignored,
                            int[] xs, int[] ys, int[] zs) {
         var compiled = team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler.compile(tree);
+        team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels.prepare(compiled);
         System.out.printf("%s: compilado (%d chars)%n", label, compiled.kernelSource.length());
         try {
             java.nio.file.Files.writeString(java.nio.file.Path.of("build/dfcl-" + label + ".cl"),

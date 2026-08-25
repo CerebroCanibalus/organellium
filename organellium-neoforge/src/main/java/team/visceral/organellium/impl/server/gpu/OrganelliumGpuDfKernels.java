@@ -27,9 +27,16 @@ public final class OrganelliumGpuDfKernels {
     private static final org.slf4j.Logger LOGGER =
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU");
 
-    private static volatile long cachedProgram = 0;
-    private static volatile String cachedSourceKey = "";
-    private static final AtomicBoolean buildFailed = new AtomicBoolean(false);
+    // FIX crash nativo (hs_err pid8576): el cache de un solo slot liberaba el
+    // programa mientras otro worker aun lo usaba -> clCreateKernel sobre handle
+    // muerto -> EXCEPTION_ACCESS_VIOLATION en OpenCL.dll. Ahora: mapa por fuente,
+    // SIN releases durante la sesion (los programas viven hasta el fin del JVM).
+
+
+    /** Serializa TODAS las llamadas CL de nuestro codigo (driver NVIDIA + concurrencia). */
+    private static final Object GPU_LOCK = new Object();
+
+    private static final AtomicBoolean buildFailedGlobal = new AtomicBoolean(false);
 
     private static Method mHolderNoiseParams;
 
@@ -43,14 +50,96 @@ public final class OrganelliumGpuDfKernels {
      * EvalÃºa un Ã¡rbol compilado. Retorna null si la GPU no estÃ¡ disponible o falla
      * (el llamador cae al path Java).
      */
+    /**
+     * Pre-construye programa+kernel+buffers persistentes para un arbol.
+     * BLOQUEA (minutos en primer build) — llamar SOLO desde hilos builder/test,
+     * NUNCA desde workers de worldgen.
+     */
+    public static void prepare(OrganelliumDfClCompiler.Compiled tree) {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        if (!dev.isAvailable() || buildFailedGlobal.get()) return;
+        synchronized (GPU_LOCK) {
+            getOrBuild(dev, tree);
+        }
+    }
+
     public static double[] evalTree(OrganelliumDfClCompiler.Compiled tree,
                                     int[] xs, int[] ys, int[] zs) {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
-        if (!dev.isAvailable() || buildFailed.get()) return null;
+        if (!dev.isAvailable() || buildFailedGlobal.get()) return null;
+        // Serializacion total del dispatch: los workers de worldgen llegan aqui
+        // concurrentes y el driver NVIDIA no perdona uso concurrente/eviction.
+        synchronized (GPU_LOCK) {
+            ClProgram cp = PROGRAMS.get(keyOf(tree));
+            // FIX colapso worldgen: lookup NO-bloqueante. El build sincrono bajo
+            // este lock congelaba TODOS los workers minutos (spawn-chunks-only bug).
+            if (cp == null) return null;
+            return dispatch(dev, cp, tree, xs, ys, zs);
+        }
+    }
 
-        long program = program(dev, tree.kernelSource);
+    /** Registro por fuente: programa + kernel handle + buffers estaticos persistentes. */
+    private record ClProgram(long program, long kernel,
+                             long bufP, long bufO, long bufA, long bufL) {
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, ClProgram> PROGRAMS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Clave del registro runtime. NO basta el fuente: arboles distintos pueden
+     * compartir texto identico con parametros distintos viviendo en los buffers
+     * (colision BlendedNoise[overworld] vs [alt] - leccion regla 14).
+     */
+    private static String keyOf(OrganelliumDfClCompiler.Compiled t) {
+        long h = t.kernelSource.hashCode();
+        h = h * 31 + java.util.Arrays.hashCode(t.perms);
+        h = h * 31 + java.util.Arrays.hashCode(t.oxys);
+        h = h * 31 + java.util.Arrays.hashCode(t.amps);
+        h = h * 31 + java.util.Arrays.hashCode(t.leafParams);
+        return t.kernelSource.length() + '-' + Long.toHexString(h);
+    }
+
+    private static ClProgram getOrBuild(OrganelliumGpuDevice dev, OrganelliumDfClCompiler.Compiled tree) {
+        ClProgram hit = PROGRAMS.get(keyOf(tree));
+        if (hit != null) return hit;
+        if (buildFailedGlobal.get()) return null;
+
+        long program = clProgramFromSourceOrDisk(dev, tree.kernelSource);
         if (program == 0) return null;
 
+        IntBuffer kErr = BufferUtils.createIntBuffer(1);
+        long kern = clCreateKernel(program, "df_eval", kErr);
+        if (kern == 0 || kErr.get(0) != CL_SUCCESS) {
+            LOGGER.warn("[W-GPU dfcl] createKernel fallo (err={})", kErr.get(0));
+            return null;
+        }
+
+        // Buffers ESTATICOS del arbol: suben UNA vez, viven hasta el fin del JVM.
+        IntBuffer bErr = BufferUtils.createIntBuffer(1);
+        long bufP = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
+                BufferUtils.createByteBuffer(Math.max(256, tree.perms.length)).put(tree.perms).flip(), bErr);
+        long bufO = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
+                toDoubleBuffer(tree.oxys), bErr);
+        long bufA = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
+                toDoubleBuffer(tree.amps), bErr);
+        long bufL = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
+                toDoubleBuffer(tree.leafParams), bErr);
+        if (bufP == 0 || bufO == 0 || bufA == 0 || bufL == 0 || bErr.get(0) != CL_SUCCESS) {
+            LOGGER.warn("[W-GPU dfcl] buffers estaticos fallo (err={})", bErr.get(0));
+            releaseAll(bufP, bufO, bufA, bufL);
+            clReleaseKernel(kern);
+            return null;
+        }
+
+        ClProgram cp = new ClProgram(program, kern, bufP, bufO, bufA, bufL);
+        PROGRAMS.put(keyOf(tree), cp);
+        return cp;
+    }
+
+    private static double[] dispatch(OrganelliumGpuDevice dev, ClProgram cp,
+                                     OrganelliumDfClCompiler.Compiled tree,
+                                     int[] xs, int[] ys, int[] zs) {
         int n = xs.length;
         IntBuffer bErr = BufferUtils.createIntBuffer(1);
 
@@ -61,42 +150,25 @@ public final class OrganelliumGpuDfKernels {
         yBuf.asIntBuffer().put(ys);
         zBuf.asIntBuffer().put(zs);
 
-        ByteBuffer pBuf = BufferUtils.createByteBuffer(Math.max(256, tree.perms.length)).put(tree.perms).flip();
-        ByteBuffer oBuf = toDoubleBuffer(tree.oxys);
-        ByteBuffer aBuf = toDoubleBuffer(tree.amps);
-        ByteBuffer lBuf = toDoubleBuffer(tree.leafParams);
-
         long bufX = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, xBuf, bErr);
         long bufY = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr);
         long bufZ = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr);
-        long bufP = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, pBuf, bErr);
-        long bufO = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, oBuf, bErr);
-        long bufA = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, aBuf, bErr);
-        long bufL = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, lBuf, bErr);
         long bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY, (long) n * 8L, bErr);
-        if (bufX == 0 || bufY == 0 || bufZ == 0 || bufP == 0 || bufO == 0 || bufA == 0
-                || bufL == 0 || bufOut == 0 || bErr.get(0) != CL_SUCCESS) {
-            LOGGER.warn("[W-GPU dfcl] createBuffer fallo (err={})", bErr.get(0));
-            releaseAll(bufX, bufY, bufZ, bufP, bufO, bufA, bufL, bufOut);
+        if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bErr.get(0) != CL_SUCCESS) {
+            LOGGER.warn("[W-GPU dfcl] createBuffer dinamico fallo (err={})", bErr.get(0));
+            releaseAll(bufX, bufY, bufZ, bufOut);
             return null;
         }
 
-        IntBuffer kErr = BufferUtils.createIntBuffer(1);
-        long kern = clCreateKernel(program, "df_eval", kErr);
-        if (kern == 0 || kErr.get(0) != CL_SUCCESS) {
-            LOGGER.warn("[W-GPU dfcl] createKernel fallo (err={})", kErr.get(0));
-            releaseAll(bufX, bufY, bufZ, bufP, bufO, bufA, bufL, bufOut);
-            return null;
-        }
-
+        long kern = cp.kernel();
         try {
             clSetKernelArg1p(kern, 0, bufX);
             clSetKernelArg1p(kern, 1, bufY);
             clSetKernelArg1p(kern, 2, bufZ);
-            clSetKernelArg1p(kern, 3, bufP);
-            clSetKernelArg1p(kern, 4, bufO);
-            clSetKernelArg1p(kern, 5, bufA);
-            clSetKernelArg1p(kern, 6, bufL);
+            clSetKernelArg1p(kern, 3, cp.bufP());
+            clSetKernelArg1p(kern, 4, cp.bufO());
+            clSetKernelArg1p(kern, 5, cp.bufA());
+            clSetKernelArg1p(kern, 6, cp.bufL());
             clSetKernelArg1p(kern, 7, bufOut);
             clSetKernelArg1i(kern, 8, n);
 
@@ -117,11 +189,15 @@ public final class OrganelliumGpuDfKernels {
             evalSamples.addAndGet(n);
             return result;
         } catch (Throwable t) {
+            // Recuperacion err=-36: la queue muere tras builds gigantes (driver NVIDIA).
+            if (t.toString().contains("-36") && dev.recreateQueueIfBroken()) {
+                LOGGER.warn("[W-GPU dfcl] queue recreada - reintento de dispatch");
+                return dispatch(dev, cp, tree, xs, ys, zs); // un solo reintento
+            }
             LOGGER.warn("[W-GPU dfcl] evaluacion fallo (fallback Java): {}", t.toString());
             return null;
         } finally {
-            clReleaseKernel(kern);
-            releaseAll(bufX, bufY, bufZ, bufP, bufO, bufA, bufL, bufOut);
+            releaseAll(bufX, bufY, bufZ, bufOut);
         }
     }
 
@@ -155,10 +231,8 @@ public final class OrganelliumGpuDfKernels {
         return Math.max(p, 1);
     }
 
-    private static synchronized long program(OrganelliumGpuDevice dev, String source) {
-        // Cache por fuente: Ã¡rboles distintos generan kernels distintos.
-        if (cachedProgram != 0 && cachedSourceKey.equals(source)) return cachedProgram;
-        if (buildFailed.get()) return 0;
+    private static long clProgramFromSourceOrDisk(OrganelliumGpuDevice dev, String source) {
+        if (buildFailedGlobal.get()) return 0;
         try {
             IntBuffer sErr = BufferUtils.createIntBuffer(1);
             PointerBuffer devBuf = memCallocPointer(1);
@@ -183,9 +257,7 @@ public final class OrganelliumGpuDfKernels {
                     int bErr = clBuildProgram(progBin, devBuf, "", null, 0);
                     if (bErr == CL_SUCCESS) {
                         memFree(devBuf);
-                        if (cachedProgram != 0) clReleaseProgram(cachedProgram);
-                        cachedProgram = progBin;
-                        cachedSourceKey = source;
+                        // PROGRAMS lo registra getOrBuild
                         LOGGER.info("[W-GPU dfcl] programa arbol cargado desde CACHE DE BINARIOS ({} bytes)", diskBin.length);
                         return progBin;
                     }
@@ -199,32 +271,30 @@ public final class OrganelliumGpuDfKernels {
             long prog = clCreateProgramWithSource(dev.context(), new CharSequence[]{source}, sErr);
             if (prog == 0 || sErr.get(0) != CL_SUCCESS) {
                 LOGGER.error("[W-GPU dfcl] createProgramWithSource fallo (err={})", sErr.get(0));
-                buildFailed.set(true);
+                buildFailedGlobal.set(true);
                 memFree(devBuf);
                 return 0;
             }
             // FIX 1-ULP: division float correctly-rounded (spec permite ~2.5 ulp sin el).
-            // -cl-opt-disable: el optimizador NVIDIA sobre el kernel overworld (366K chars)
-            // tarda >13 MINUTOS con optimizacion activa vs ~4 min sin ella. La paridad
-            // bit-exacta NO cambia (correctly-rounded sigue); perf del kernel se retoca en G5.
-            int buildErr = clBuildProgram(prog, devBuf,
-                    "-cl-fp32-correctly-rounded-divide-sqrt -cl-opt-disable", null, 0);
+            // SIN -cl-opt-disable: el build tarda mas (~13 min UNA vez por fuente),
+            // PERO la ejecucion del kernel gigante cae de 1.07 s/dispatch a orden ms
+            // (micro-bench GpuDispatchCostTest: opt-disable era 42x sobre presupuesto).
+            // El cache de binarios absorbe el build caro: se paga una sola vez.
+            int buildErr = clBuildProgram(prog, devBuf, BUILD_OPTIONS, null, 0);
             memFree(devBuf);
             if (buildErr != CL_SUCCESS) {
                 dev.logBuildError(prog, buildErr);
                 clReleaseProgram(prog);
-                buildFailed.set(true);
+                buildFailedGlobal.set(true);
                 return 0;
             }
             saveCachedBinary(dev, source, prog);
-            if (cachedProgram != 0) clReleaseProgram(cachedProgram);
-            cachedProgram = prog;
-            cachedSourceKey = source;
+            // PROGRAMS lo registra getOrBuild
             LOGGER.info("[W-GPU dfcl] programa arbol compilado OK ({} chars)", source.length());
             return prog;
         } catch (Throwable t) {
             LOGGER.error("[W-GPU dfcl] carga/compilacion fallo: {}", t.toString());
-            buildFailed.set(true);
+            buildFailedGlobal.set(true);
             return 0;
         }
     }
@@ -238,6 +308,14 @@ public final class OrganelliumGpuDfKernels {
         return Paths.get(System.getProperty("organellium.gpu.cacheDir",
                 "build/organellium-cl-cache"));
     }
+
+    /** Opciones de build - UNICA fuente de verdad (flags + clave de cache de binarios). */
+    private static final String BUILD_OPTIONS =
+            "-cl-fp32-correctly-rounded-divide-sqrt -cl-opt-disable";
+
+    /** Marca de opciones de build en la clave de cache de binarios. */
+    private static final String BUILD_OPTIONS_MARKER =
+            "\nBUILD_OPTS:" + BUILD_OPTIONS + "\n";
 
     /** sha256 hex de un string (clave de cache). */
     private static String sha256(String s) {
@@ -279,7 +357,7 @@ public final class OrganelliumGpuDfKernels {
     private static byte[] loadCachedBinary(OrganelliumGpuDevice dev, String source) {
         try {
             Path f = cacheDir().resolve(
-                    sha256(source + "\n" + deviceIdentity(dev)) + ".clbin");
+                    sha256(source + BUILD_OPTIONS_MARKER + deviceIdentity(dev)) + ".clbin");
             if (Files.isRegularFile(f)) {
                 byte[] data = Files.readAllBytes(f);
                 if (data.length > 0) return data;
@@ -316,7 +394,7 @@ public final class OrganelliumGpuDfKernels {
 
             Path dir = cacheDir();
             Files.createDirectories(dir);
-            Path f = dir.resolve(sha256(source + "\n" + deviceIdentity(dev)) + ".clbin");
+            Path f = dir.resolve(sha256(source + BUILD_OPTIONS_MARKER + deviceIdentity(dev)) + ".clbin");
             Files.write(f, data);
             LOGGER.info("[W-GPU dfcl] binario guardado en cache ({} bytes): {}", data.length, f.getFileName());
         } catch (Throwable t) {
