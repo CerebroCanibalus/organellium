@@ -1,3 +1,26 @@
-[24ago2026 20:16:56.061] [Test worker/INFO] [Organellium-GPU/]: [W-GPU] Tier 1 ACTIVO: NVIDIA GeForce GTX 1060 6GB (NVIDIA Corporation) CUs=10 clock=1771MHz fp64=true [auto=AUTO]
-[24ago2026 20:16:56.076] [Test worker/INFO] [Organellium-GPU/]: [W-GPU selftest] PASS - roundtrip kernel OK sobre NVIDIA GeForce GTX 1060 6GB
-[24ago2026 20:16:57.928] [Test worker/INFO] [Organellium-GPU/]: [W-GPU perlin] programa octavas compilado OK
+[24ago2026 22:36:52.809] [Test worker/INFO] [Organellium-GPU/]: [W-GPU] Tier 1 ACTIVO: NVIDIA GeForce GTX 1060 6GB (NVIDIA Corporation) CUs=10 clock=1771MHz fp64=true [auto=AUTO]
+[24ago2026 22:36:52.818] [Test worker/DEBUG] [io.netty.util.internal.logging.InternalLoggerFactory/]: Using SLF4J as the default logging framework
+[24ago2026 22:36:52.821] [Test worker/DEBUG] [io.netty.util.ResourceLeakDetector/]: -Dio.netty.leakDetection.level: simple
+[24ago2026 22:36:52.821] [Test worker/DEBUG] [io.netty.util.ResourceLeakDetector/]: -Dio.netty.leakDetection.targetRecords: 4
+[24ago2026 22:36:54.652] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent0/]: -Dio.netty.noUnsafe: false
+[24ago2026 22:36:54.652] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent0/]: Java version: 21
+[24ago2026 22:36:54.653] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent0/]: sun.misc.Unsafe.theUnsafe: available
+[24ago2026 22:36:54.653] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent0/]: sun.misc.Unsafe.copyMemory: available
+[24ago2026 22:36:54.654] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent0/]: sun.misc.Unsafe.storeFence: available
+[24ago2026 22:36:54.654] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent0/]: java.nio.Buffer.address: available
+[24ago2026 22:36:54.655] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent0/]: java.nio.Bits.unaligned: available, true
+[24ago2026 22:36:54.656] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent0/]: java.nio.DirectByteBuffer.<init>(long, {int,long}): unavailable
+[24ago2026 22:36:54.656] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent/]: sun.misc.Unsafe: available
+[24ago2026 22:36:54.657] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent/]: maxDirectMemory: 536870912 bytes (maybe)
+[24ago2026 22:36:54.658] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent/]: -Dio.netty.tmpdir: C:\Users\LORDGA~1\AppData\Local\Temp (java.io.tmpdir)
+[24ago2026 22:36:54.658] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent/]: -Dio.netty.bitMode: 64 (sun.arch.data.model)
+[24ago2026 22:36:54.658] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent/]: Platform: Windows
+[24ago2026 22:36:54.658] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent/]: -Dio.netty.maxDirectMemory: -1 bytes
+[24ago2026 22:36:54.659] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent/]: -Dio.netty.uninitializedArrayAllocationThreshold: -1
+[24ago2026 22:36:54.660] [Test worker/DEBUG] [io.netty.util.internal.CleanerJava9/]: java.nio.ByteBuffer.cleaner(): available
+[24ago2026 22:36:54.660] [Test worker/DEBUG] [io.netty.util.internal.PlatformDependent/]: -Dio.netty.noPreferDirect: false
+[24ago2026 22:36:56.543] [Test worker/INFO] [Organellium-GPU/]: [W-GPU selftest] PASS - roundtrip kernel OK sobre NVIDIA GeForce GTX 1060 6GB
+[24ago2026 22:36:56.608] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] arbol compilado: hojas=4 niveles=32 vars=15
+[24ago2026 22:36:57.428] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] programa arbol compilado OK (6697 chars)
+[24ago2026 22:36:57.445] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] arbol compilado: hojas=5 niveles=42 vars=22
+[24ago2026 22:36:58.216] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] programa arbol compilado OK (7105 chars)

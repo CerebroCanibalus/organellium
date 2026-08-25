@@ -256,14 +256,17 @@ public final class OrganelliumGpuDevice {
 
     void logBuildError(long prog, int err) {
         ByteBuffer log = BufferUtils.createByteBuffer(65536);
+        PointerBuffer ret = memCallocPointer(1);
         try {
-            clGetProgramBuildInfo(prog, device, CL_PROGRAM_BUILD_LOG, log, (PointerBuffer) null);
-            byte[] lb = new byte[Math.min(log.position(), 65536)];
-            log.flip();
+            clGetProgramBuildInfo(prog, device, CL_PROGRAM_BUILD_LOG, log, ret);
+            int n = (int) Math.min(ret.get(0), 65536);
+            byte[] lb = new byte[n];
             log.get(lb);
             LOGGER.warn("[W-GPU] build fallo (err={}): {}", err, new String(lb).trim());
         } catch (Throwable t) {
             LOGGER.warn("[W-GPU] build fallo (err={}) y log ilegible: {}", err, t.toString());
+        } finally {
+            memFree(ret);
         }
     }
 

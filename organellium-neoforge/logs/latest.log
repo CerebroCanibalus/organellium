@@ -1,3 +1,6 @@
-[24ago2026 20:16:56.061] [Test worker/INFO] [Organellium-GPU/]: [W-GPU] Tier 1 ACTIVO: NVIDIA GeForce GTX 1060 6GB (NVIDIA Corporation) CUs=10 clock=1771MHz fp64=true [auto=AUTO]
-[24ago2026 20:16:56.076] [Test worker/INFO] [Organellium-GPU/]: [W-GPU selftest] PASS - roundtrip kernel OK sobre NVIDIA GeForce GTX 1060 6GB
-[24ago2026 20:16:57.928] [Test worker/INFO] [Organellium-GPU/]: [W-GPU perlin] programa octavas compilado OK
+[24ago2026 22:36:52.809] [Test worker/INFO] [Organellium-GPU/]: [W-GPU] Tier 1 ACTIVO: NVIDIA GeForce GTX 1060 6GB (NVIDIA Corporation) CUs=10 clock=1771MHz fp64=true [auto=AUTO]
+[24ago2026 22:36:56.543] [Test worker/INFO] [Organellium-GPU/]: [W-GPU selftest] PASS - roundtrip kernel OK sobre NVIDIA GeForce GTX 1060 6GB
+[24ago2026 22:36:56.608] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] arbol compilado: hojas=4 niveles=32 vars=15
+[24ago2026 22:36:57.428] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] programa arbol compilado OK (6697 chars)
+[24ago2026 22:36:57.445] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] arbol compilado: hojas=5 niveles=42 vars=22
+[24ago2026 22:36:58.216] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] programa arbol compilado OK (7105 chars)
