@@ -241,6 +241,32 @@ public final class OrganelliumGpuDevice {
         return available.get();
     }
 
+    // Accesores para drivers de kernels (G2+). Handles 0 = no disponible.
+    public long context() {
+        return context;
+    }
+
+    public long queue() {
+        return queue;
+    }
+
+    public long device() {
+        return device;
+    }
+
+    void logBuildError(long prog, int err) {
+        ByteBuffer log = BufferUtils.createByteBuffer(65536);
+        try {
+            clGetProgramBuildInfo(prog, device, CL_PROGRAM_BUILD_LOG, log, (PointerBuffer) null);
+            byte[] lb = new byte[Math.min(log.position(), 65536)];
+            log.flip();
+            log.get(lb);
+            LOGGER.warn("[W-GPU] build fallo (err={}): {}", err, new String(lb).trim());
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU] build fallo (err={}) y log ilegible: {}", err, t.toString());
+        }
+    }
+
     public String describe() {
         if (!available.get()) {
             return "GPU: INACTIVA (Tier 2 CPU FastNoise activo)";
@@ -279,19 +305,6 @@ public final class OrganelliumGpuDevice {
         int len = 0;
         while (len < arr.length && arr[len] != 0) len++;
         return new String(arr, 0, len);
-    }
-
-    private void logBuildError(long prog, int err) {
-        ByteBuffer log = BufferUtils.createByteBuffer(65536);
-        try {
-            clGetProgramBuildInfo(prog, device, CL_PROGRAM_BUILD_LOG, log, (PointerBuffer) null);
-            byte[] lb = new byte[Math.min(log.position(), 65536)];
-            log.flip();
-            log.get(lb);
-            LOGGER.warn("[W-GPU] build fallo (err={}): {}", err, new String(lb).trim());
-        } catch (Throwable t) {
-            LOGGER.warn("[W-GPU] build fallo (err={}) y log ilegible: {}", err, t.toString());
-        }
     }
 
     private void cleanupContext() {

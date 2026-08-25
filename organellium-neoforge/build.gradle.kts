@@ -44,6 +44,29 @@ dependencies {
     // Declarada DESPUÉS del bloque neoForge: la configuración la crea el plugin lazy.
 }
 
+// W-GPU G2: tests JUnit (gate bit-exacto ImprovedNoise GPU vs Java).
+dependencies {
+    testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+// ModDevGradle no conecta las librerias de MC al test sourceSet por defecto:
+// extender testCompileClasspath/testRuntimeClasspath desde main trae MC + NeoForge.
+configurations.named("testCompileClasspath") {
+    extendsFrom(configurations.compileClasspath.get())
+}
+configurations.named("testRuntimeClasspath") {
+    extendsFrom(configurations.runtimeClasspath.get())
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
+    testLogging {
+        events("passed", "skipped", "failed")
+        showStandardStreams = true
+    }
+}
+
 // W-GPU (G1): lwjgl-opencl en el classpath de los runs. La configuración
 // 'additionalRuntimeClasspath' es creada por ModDevGradle al configurar runs,
 // por eso se referencia aquí (lazy) y no en el bloque dependencies.
