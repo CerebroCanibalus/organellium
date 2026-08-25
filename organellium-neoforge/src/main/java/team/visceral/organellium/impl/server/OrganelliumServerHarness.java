@@ -107,6 +107,17 @@ public class OrganelliumServerHarness {
         } catch (Throwable t) {
             LOGGER.error("[W3.10 FastNoiseSelfTest] FAIL — {}", t.toString(), t);
         }
+        // W-GPU G1: self-test del dispositivo OpenCL (kernel trivial roundtrip).
+        // Nunca debe romper el arranque: cualquier fallo = Tier 2 CPU.
+        try {
+            var gpu = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get();
+            LOGGER.info("[W-GPU] {}", gpu.describe());
+            if (gpu.isAvailable()) {
+                gpu.runSelfTest();
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU selftest] FAIL (Tier 2 activo) — {}", t.toString());
+        }
     }
 
     @SubscribeEvent

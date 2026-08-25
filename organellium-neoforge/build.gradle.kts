@@ -36,6 +36,19 @@ dependencies {
     // Organellium Engine (F8): worldgen server-side. Lógica pura en subproyecto,
     // puente fino en impl/server/ (patrón Cytoplasm — el engine no importa NeoForge).
     implementation(project(":organellium-engine"))
+    // W-GPU (G1): bindings OpenCL para aceleración worldgen. MISMA versión que MC.
+    // NO necesita natives: bindea contra el OpenCL.dll del sistema (ICD loader del driver).
+    implementation("org.lwjgl:lwjgl-opencl:3.3.3")
+    // ModDevGradle: los runs usan legacyClasspath generado de additionalRuntimeClasspath
+    // (NO hereda de runtimeClasspath). Sin esta línea, NoClassDefFoundError en runtime.
+    // Declarada DESPUÉS del bloque neoForge: la configuración la crea el plugin lazy.
+}
+
+// W-GPU (G1): lwjgl-opencl en el classpath de los runs. La configuración
+// 'additionalRuntimeClasspath' es creada por ModDevGradle al configurar runs,
+// por eso se referencia aquí (lazy) y no en el bloque dependencies.
+configurations.matching { it.name == "additionalRuntimeClasspath" }.configureEach {
+    dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-opencl:3.3.3"))
 }
 
 neoForge {
