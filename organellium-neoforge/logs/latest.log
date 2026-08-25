@@ -1,6 +1,76 @@
-[24ago2026 22:36:52.809] [Test worker/INFO] [Organellium-GPU/]: [W-GPU] Tier 1 ACTIVO: NVIDIA GeForce GTX 1060 6GB (NVIDIA Corporation) CUs=10 clock=1771MHz fp64=true [auto=AUTO]
-[24ago2026 22:36:56.543] [Test worker/INFO] [Organellium-GPU/]: [W-GPU selftest] PASS - roundtrip kernel OK sobre NVIDIA GeForce GTX 1060 6GB
-[24ago2026 22:36:56.608] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] arbol compilado: hojas=4 niveles=32 vars=15
-[24ago2026 22:36:57.428] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] programa arbol compilado OK (6697 chars)
-[24ago2026 22:36:57.445] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] arbol compilado: hojas=5 niveles=42 vars=22
-[24ago2026 22:36:58.216] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] programa arbol compilado OK (7105 chars)
+[24ago2026 23:58:46.802] [Test worker/INFO] [Organellium-GPU/]: [W-GPU] Tier 1 ACTIVO: NVIDIA GeForce GTX 1060 6GB (NVIDIA Corporation) CUs=10 clock=1771MHz fp64=true [auto=AUTO]
+[24ago2026 23:58:51.758] [Test worker/INFO] [Organellium-GPU/]: [W-GPU selftest] PASS - roundtrip kernel OK sobre NVIDIA GeForce GTX 1060 6GB
+[24ago2026 23:58:51.781] [Test worker/INFO] [Organellium-GPU/]: [dfcl] fnfn0 <= Ap2
+[24ago2026 23:58:51.781] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Ap2 (31bca9c1)
+[24ago2026 23:58:51.782] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit MulOrAdd (2172104e)
+[24ago2026 23:58:51.782] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Noise (5d811dad)
+[24ago2026 23:58:51.786] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Ap2 (53142bd7)
+[24ago2026 23:58:51.787] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit YClampedGradient (277fb9b6)
+[24ago2026 23:58:51.787] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Ap2 (2ba37316)
+[24ago2026 23:58:51.787] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Noise (3c05f3b2)
+[24ago2026 23:58:51.788] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit RangeChoice (4e3d2d76)
+[24ago2026 23:58:51.788] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit YClampedGradient (14d59f0e)
+[24ago2026 23:58:51.788] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Mapped (24de6541)
+[24ago2026 23:58:51.789] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Noise (5d811dad)
+[24ago2026 23:58:51.790] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Mapped (10a4570a)
+[24ago2026 23:58:51.791] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Noise (3c05f3b2)
+[24ago2026 23:58:51.792] [Test worker/INFO] [Organellium-GPU/]: [dfcl] fnfn0 body=1137 chars, expr=v14
+[24ago2026 23:58:51.795] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] arbol compilado: hojas=4 niveles=32 funcs=1
+[24ago2026 23:58:51.941] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] programa arbol compilado OK (7005 chars)
+[24ago2026 23:58:51.999] [Test worker/INFO] [Organellium-GPU/]: [dfcl] fnfn0 <= Ap2
+[24ago2026 23:58:51.999] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Ap2 (42088c06)
+[24ago2026 23:58:51.999] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Mapped (258d6898)
+[24ago2026 23:58:51.999] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Mapped (68c440aa)
+[24ago2026 23:58:52.000] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Noise (3c05f3b2)
+[24ago2026 23:58:52.000] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Ap2 (14e486d7)
+[24ago2026 23:58:52.000] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Mapped (120a40f1)
+[24ago2026 23:58:52.000] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Ap2 (31bca9c1)
+[24ago2026 23:58:52.001] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit MulOrAdd (2172104e)
+[24ago2026 23:58:52.001] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Noise (5d811dad)
+[24ago2026 23:58:52.001] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Ap2 (53142bd7)
+[24ago2026 23:58:52.001] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit YClampedGradient (277fb9b6)
+[24ago2026 23:58:52.002] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Ap2 (2ba37316)
+[24ago2026 23:58:52.002] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Noise (3c05f3b2)
+[24ago2026 23:58:52.002] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit RangeChoice (4e3d2d76)
+[24ago2026 23:58:52.002] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit YClampedGradient (14d59f0e)
+[24ago2026 23:58:52.003] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Mapped (24de6541)
+[24ago2026 23:58:52.004] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Noise (5d811dad)
+[24ago2026 23:58:52.004] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Mapped (10a4570a)
+[24ago2026 23:58:52.005] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Noise (3c05f3b2)
+[24ago2026 23:58:52.005] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Mapped (5c8d2380)
+[24ago2026 23:58:52.005] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Constant (1686f9ab)
+[24ago2026 23:58:52.006] [Test worker/INFO] [Organellium-GPU/]: [dfcl] fnfn0 body=1573 chars, expr=v21
+[24ago2026 23:58:52.008] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] arbol compilado: hojas=5 niveles=42 funcs=1
+[24ago2026 23:58:52.165] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] programa arbol compilado OK (7441 chars)
+[24ago2026 23:58:52.248] [Test worker/INFO] [Organellium-GPU/]: [W-GPU selftest] PASS - roundtrip kernel OK sobre NVIDIA GeForce GTX 1060 6GB
+[24ago2026 23:58:52.267] [Test worker/INFO] [Organellium-GPU/]: [dfcl] fnfn0 <= Ap2
+[24ago2026 23:58:52.267] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Ap2 (1d3e0e96)
+[24ago2026 23:58:52.268] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Marker (43de35af)
+[24ago2026 23:58:52.268] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Ap2 (17353fbd)
+[24ago2026 23:58:52.268] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Noise (3342e5ce)
+[24ago2026 23:58:52.268] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Spline (5ee5178e)
+[24ago2026 23:58:52.268] [Test worker/INFO] [Organellium-GPU/]: [dfcl] fnfn1 <= YClampedGradient
+[24ago2026 23:58:52.269] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit YClampedGradient (52d2304e)
+[24ago2026 23:58:52.269] [Test worker/INFO] [Organellium-GPU/]: [dfcl] fnfn1 body=167 chars, expr=v2
+[24ago2026 23:58:52.271] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Marker (e5a79c6)
+[24ago2026 23:58:52.271] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Ap2 (2e7a53f9)
+[24ago2026 23:58:52.272] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Noise (1fba318)
+[24ago2026 23:58:52.272] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Mapped (73781be)
+[24ago2026 23:58:52.272] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Constant (5afe5cd7)
+[24ago2026 23:58:52.273] [Test worker/INFO] [Organellium-GPU/]: [dfcl] fnfn0 body=550 chars, expr=v8
+[24ago2026 23:58:52.274] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] arbol compilado: hojas=2 niveles=12 funcs=2
+[24ago2026 23:58:52.370] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] programa arbol compilado OK (9247 chars)
+[24ago2026 23:58:52.405] [Test worker/INFO] [Organellium-GPU/]: [dfcl] fnfn0 <= Marker
+[24ago2026 23:58:52.405] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Marker (66ec8dc3)
+[24ago2026 23:58:52.405] [Test worker/INFO] [Organellium-GPU/]: [dfcl] fnfn1 <= MulOrAdd
+[24ago2026 23:58:52.406] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit MulOrAdd (6639edc8)
+[24ago2026 23:58:52.406] [Test worker/INFO] [Organellium-GPU/]: [dfcl] emit Noise (3342e5ce)
+[24ago2026 23:58:52.406] [Test worker/INFO] [Organellium-GPU/]: [dfcl] fnfn1 body=168 chars, expr=v1
+[24ago2026 23:58:52.407] [Test worker/INFO] [Organellium-GPU/]: [dfcl] fnfn0 body=1189 chars, expr=v2
+[24ago2026 23:58:52.407] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] arbol compilado: hojas=1 niveles=6 funcs=2
+[24ago2026 23:58:52.628] [Test worker/INFO] [Organellium-GPU/]: [W-GPU dfcl] programa arbol compilado OK (7416 chars)
+[24ago2026 23:58:52.720] [Test worker/INFO] [Organellium-GPU/]: [W-GPU selftest] PASS - roundtrip kernel OK sobre NVIDIA GeForce GTX 1060 6GB
+[24ago2026 23:58:54.921] [Test worker/INFO] [Organellium-GPU/]: [W-GPU perlin] programa octavas compilado OK
+[24ago2026 23:58:56.036] [Test worker/INFO] [Organellium-GPU/]: [W-GPU selftest] PASS - roundtrip kernel OK sobre NVIDIA GeForce GTX 1060 6GB
+[24ago2026 23:58:56.070] [Test worker/INFO] [Organellium-GPU/]: [W-GPU noise] programa ImprovedNoise compilado OK
+[24ago2026 23:58:56.215] [Test worker/INFO] [Organellium-GPU/]: [W-GPU selftest] PASS - roundtrip kernel OK sobre NVIDIA GeForce GTX 1060 6GB

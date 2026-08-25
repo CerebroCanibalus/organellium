@@ -165,7 +165,9 @@ public final class OrganelliumGpuDfKernels {
             }
             PointerBuffer devBuf = memCallocPointer(1);
             devBuf.put(0, dev.device());
-            int buildErr = clBuildProgram(prog, devBuf, "", null, 0);
+            // FIX 1-ULP: la division float en OpenCL NO esta garantizada correctly-rounded
+            // sin este flag (spec permite ~2.5 ulp si no). La spline divide (f-l1)/(l2-l1).
+            int buildErr = clBuildProgram(prog, devBuf, "-cl-fp32-correctly-rounded-divide-sqrt", null, 0);
             memFree(devBuf);
             if (buildErr != CL_SUCCESS) {
                 dev.logBuildError(prog, buildErr);
