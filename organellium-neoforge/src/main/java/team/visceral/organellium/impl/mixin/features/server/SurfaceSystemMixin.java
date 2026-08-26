@@ -1,137 +1,233 @@
 package team.visceral.organellium.impl.mixin.features.server;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Registry;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.levelgen.NoiseChunk;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.SurfaceRules;
 import net.minecraft.world.level.levelgen.SurfaceSystem;
+import net.minecraft.world.level.levelgen.WorldGenerationContext;
+import net.minecraft.world.level.levelgen.Heightmap;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import team.visceral.organellium.impl.server.RulePruner;
-import team.visceral.organellium.impl.server.SurfaceAnalysisMetrics;
-import team.visceral.organellium.impl.server.SurfaceFastSetter;
+import team.visceral.organellium.impl.server.gpu.OrganelliumSurfaceRuleKernels;
 
-import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
- * P1 SUPERFICIE I4-a+b+c+d + #8 — activa el SurfaceFastSetter durante buildSurface.
- *
- * <p>El bypass del setBlockState SOLO es válido durante SURFACE (no CARVERS,
- * no FEATURES, no LIGHT). Activamos un ThreadLocal aquí; el mixin en
- * {@code ProtoChunk.setBlockState} lo consulta para enrutar a la escritura
- * directa a BitStorage. Al cerrar, I4d aplica los deltas de contadores
- * (en lugar de recalcBlockCounts O(N)).</p>
- *
- * <p>P1-#8: el set de BlockStates para primar la paleta viene del
- * {@link RulePruner}, que analiza estáticamente el RuleSource tree. Esto
- * evita resizes durante el fill real.</p>
- *
- * <p>W2.7: telemetría independiente del bypass (corre con fastsetter=false).
- * Captura tamaños iniciales de paleta + clasifica la regla en HEAD; compara
- * tamaños finales en RETURN. Responde: ¿Cuántos chunks caen en regla constante?
- * ¿Cuántas resizes hace vanilla durante fill?</p>
- *
- * <p>W2.9: prototipo de pre-warm — escribir cada state colectado por RulePruner
- * UNA VEZ en (0,0,0) de cada slot, luego revertir a AIR. Esto pre-resiza la
- * paleta para todos los states que vanilla va a usar, eliminando resizes durante
- * el fill real. Coste: 2N escrituras (N states) — despreciable vs 8.2ms fill.
- * Kill switch: -Dorganellium.prewarm=false.</p>
+ * [DELTA] W-GPU S3: Evalúa surface rules en GPU.
+ * Intercepta SurfaceSystem.buildSurface y reemplaza el loop CPU con dispatch GPU.
+ * Kill switch: -Dorganellium.gpu.surface=true (default false).
  */
-// [DELTA] — P1 SUPERFICIE I4-a+b+c+d + #8: activar SurfaceFastSetter durante buildSurface.
-// W2.7: telemetría adicional de paleta + análisis de regla (independiente del bypass).
-// W2.9: prototipo de pre-warm con rollback AIR (independiente del bypass).
 @Mixin(SurfaceSystem.class)
-public abstract class SurfaceSystemMixin {
+public class SurfaceSystemMixin {
 
-    // W2.9: kill switch del prototipo pre-warm. Default OFF hasta validar.
-    private static final boolean PREWARM_ENABLED = Boolean.parseBoolean(
-            System.getProperty("organellium.prewarm", "false"));
+    @Unique
+    private static final boolean ORGANELLIUM_GPU_SURFACE = Boolean.getBoolean("organellium.gpu.surface");
 
-    @Inject(method = "buildSurface", at = @At("HEAD"))
-    private void organellium$activateFastSetter(
-            net.minecraft.world.level.levelgen.RandomState randomState,
-            net.minecraft.world.level.biome.BiomeManager biomeManager,
-            net.minecraft.core.Registry<net.minecraft.world.level.biome.Biome> biomeRegistry,
-            boolean useLegacyRandom,
-            net.minecraft.world.level.levelgen.WorldGenerationContext context,
-            ChunkAccess chunk,
-            net.minecraft.world.level.levelgen.NoiseChunk noiseChunk,
-            net.minecraft.world.level.levelgen.SurfaceRules.RuleSource ruleSource,
-            CallbackInfo ci) {
-        // W2.7: telemetría independiente del bypass — capturar ANTES de pre-warm.
-        LevelChunkSection[] sections = chunk.getSections();
-        long chunkPos = chunk.getPos().toLong();
-        SurfaceAnalysisMetrics.captureInitialPaletteSizes(sections, chunkPos);
-        SurfaceAnalysisMetrics.classifyRule(ruleSource);
+    @Unique
+    private static final int ORGANELLIUM_PALETTE_SIZE = 64;
 
-        // W2.9: prototipo pre-warm — escribir cada state colectado por RulePruner
-        // UNA VEZ en una posición de cada sección, luego revertir a AIR.
-        // Esto pre-resiza la paleta para todos los states que vanilla va a usar,
-        // eliminando resizes durante el fill real (medidos: 6 resizes/chunk, 100% chunks).
-        if (PREWARM_ENABLED) {
-            Set<BlockState> primeStates = RulePruner.collectPossibleStates(ruleSource);
-            prewarmWithRollback(chunk, primeStates);
-            // W2.9 fix: capturar tamaños POST-pre-warm para que la telemetría
-            // no cuente el pre-warm mismo como un resize del fill.
-            SurfaceAnalysisMetrics.capturePostPrewarmPaletteSizes(sections);
+    @Unique
+    private static final Map<Integer, BlockState> ORGANELLIUM_ID_TO_STATE = new HashMap<>();
+
+    @Unique
+    private static final Map<BlockState, Integer> ORGANELLIUM_STATE_TO_ID = new HashMap<>();
+
+    static {
+        BlockState[] states = {
+            Blocks.AIR.defaultBlockState(),
+            Blocks.STONE.defaultBlockState(),
+            Blocks.DEEPSLATE.defaultBlockState(),
+            Blocks.GRASS_BLOCK.defaultBlockState(),
+            Blocks.DIRT.defaultBlockState(),
+            Blocks.COARSE_DIRT.defaultBlockState(),
+            Blocks.PODZOL.defaultBlockState(),
+            Blocks.MYCELIUM.defaultBlockState(),
+            Blocks.SAND.defaultBlockState(),
+            Blocks.RED_SAND.defaultBlockState(),
+            Blocks.GRAVEL.defaultBlockState(),
+            Blocks.SANDSTONE.defaultBlockState(),
+            Blocks.RED_SANDSTONE.defaultBlockState(),
+            Blocks.BEDROCK.defaultBlockState(),
+            Blocks.CLAY.defaultBlockState(),
+            Blocks.TERRACOTTA.defaultBlockState(),
+            Blocks.WHITE_TERRACOTTA.defaultBlockState(),
+            Blocks.ORANGE_TERRACOTTA.defaultBlockState(),
+            Blocks.MAGENTA_TERRACOTTA.defaultBlockState(),
+            Blocks.LIGHT_BLUE_TERRACOTTA.defaultBlockState(),
+            Blocks.YELLOW_TERRACOTTA.defaultBlockState(),
+            Blocks.LIME_TERRACOTTA.defaultBlockState(),
+            Blocks.PINK_TERRACOTTA.defaultBlockState(),
+            Blocks.GRAY_TERRACOTTA.defaultBlockState(),
+            Blocks.LIGHT_GRAY_TERRACOTTA.defaultBlockState(),
+            Blocks.CYAN_TERRACOTTA.defaultBlockState(),
+            Blocks.PURPLE_TERRACOTTA.defaultBlockState(),
+            Blocks.BLUE_TERRACOTTA.defaultBlockState(),
+            Blocks.BROWN_TERRACOTTA.defaultBlockState(),
+            Blocks.GREEN_TERRACOTTA.defaultBlockState(),
+            Blocks.RED_TERRACOTTA.defaultBlockState(),
+            Blocks.BLACK_TERRACOTTA.defaultBlockState(),
+            Blocks.PACKED_ICE.defaultBlockState(),
+            Blocks.SNOW_BLOCK.defaultBlockState(),
+            Blocks.POWDER_SNOW.defaultBlockState(),
+            Blocks.ICE.defaultBlockState(),
+            Blocks.WATER.defaultBlockState(),
+            Blocks.LAVA.defaultBlockState(),
+            Blocks.NETHERRACK.defaultBlockState(),
+            Blocks.SOUL_SAND.defaultBlockState(),
+            Blocks.SOUL_SOIL.defaultBlockState(),
+            Blocks.BASALT.defaultBlockState(),
+            Blocks.BLACKSTONE.defaultBlockState(),
+            Blocks.WARPED_WART_BLOCK.defaultBlockState(),
+            Blocks.WARPED_NYLIUM.defaultBlockState(),
+            Blocks.NETHER_WART_BLOCK.defaultBlockState(),
+            Blocks.CRIMSON_NYLIUM.defaultBlockState(),
+            Blocks.END_STONE.defaultBlockState(),
+            Blocks.MUD.defaultBlockState(),
+            Blocks.CALCITE.defaultBlockState(),
+            Blocks.TUFF.defaultBlockState(),
+            Blocks.DRIPSTONE_BLOCK.defaultBlockState(),
+            Blocks.AMETHYST_BLOCK.defaultBlockState(),
+            Blocks.GOLD_ORE.defaultBlockState(),
+            Blocks.IRON_ORE.defaultBlockState(),
+            Blocks.COAL_ORE.defaultBlockState(),
+            Blocks.COPPER_ORE.defaultBlockState(),
+            Blocks.DIAMOND_ORE.defaultBlockState(),
+            Blocks.EMERALD_ORE.defaultBlockState(),
+            Blocks.LAPIS_ORE.defaultBlockState(),
+            Blocks.REDSTONE_ORE.defaultBlockState(),
+            Blocks.DEEPSLATE_GOLD_ORE.defaultBlockState(),
+            Blocks.DEEPSLATE_IRON_ORE.defaultBlockState(),
+            Blocks.DEEPSLATE_COAL_ORE.defaultBlockState(),
+            Blocks.DEEPSLATE_COPPER_ORE.defaultBlockState(),
+        };
+
+        for (int i = 0; i < states.length && i < ORGANELLIUM_PALETTE_SIZE; i++) {
+            ORGANELLIUM_ID_TO_STATE.put(i, states[i]);
+            ORGANELLIUM_STATE_TO_ID.put(states[i], i);
         }
-
-        // P1-#8: walk el RuleSource tree para colectar states posibles.
-        Set<net.minecraft.world.level.block.state.BlockState> primeStates =
-                RulePruner.collectPossibleStates(ruleSource);
-
-        SurfaceFastSetter.activate(chunk, primeStates);
     }
 
-    @Inject(method = "buildSurface", at = @At("RETURN"))
-    private void organellium$deactivateFastSetter(
-            net.minecraft.world.level.levelgen.RandomState randomState,
-            net.minecraft.world.level.biome.BiomeManager biomeManager,
-            net.minecraft.core.Registry<net.minecraft.world.level.biome.Biome> biomeRegistry,
-            boolean useLegacyRandom,
-            net.minecraft.world.level.levelgen.WorldGenerationContext context,
+    @Inject(method = "buildSurface", at = @At("HEAD"), cancellable = true)
+    private void organellium$gpuSurfaceRules(
+            RandomState randomState,
+            BiomeManager biomeManager,
+            Registry<Biome> biomeRegistry,
+            boolean p_224652_,
+            WorldGenerationContext context,
             ChunkAccess chunk,
-            net.minecraft.world.level.levelgen.NoiseChunk noiseChunk,
-            net.minecraft.world.level.levelgen.SurfaceRules.RuleSource ruleSource,
+            NoiseChunk noiseChunk,
+            SurfaceRules.RuleSource ruleSource,
             CallbackInfo ci) {
-        // W2.7: comparar tamaños finales vs iniciales ANTES de desactivar fastsetter
-        // (queremos ver la paleta que vanilla o el fastsetter dejó).
-        SurfaceAnalysisMetrics.recordFinalAndCompare(chunk.getSections());
-        SurfaceFastSetter.deactivate();
+
+        if (!ORGANELLIUM_GPU_SURFACE) return;
+
+        try {
+            int chunkMinX = chunk.getPos().getMinBlockX();
+            int chunkMinZ = chunk.getPos().getMinBlockZ();
+            int minHeight = context.getMinGenY();
+            int height = context.getGenDepth();
+
+            int[] biomes = new int[256];
+            int[] stoneDepthArr = new int[256];
+            int[] waterHeightArr = new int[256];
+            float[] surfaceDepth = new float[256];
+            float[] noiseValues = new float[256];
+
+            for (int x = 0; x < 16; x++) {
+                for (int z = 0; z < 16; z++) {
+                    int colIdx = z * 16 + x;
+
+                    // Surface Y for biome lookup
+                    int surfaceY = chunk.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, x, z);
+
+                    // Biome lookup
+                    var biomeHolder = biomeManager.getBiome(new BlockPos(chunkMinX + x, surfaceY, chunkMinZ + z));
+                    biomes[colIdx] = biomeHolder != null ? biomeHolder.hashCode() & 0xFFFF : 0;
+
+                    // Stone depth
+                    stoneDepthArr[colIdx] = organellium$computeStoneDepth(chunk, x, z);
+
+                    // Water height
+                    waterHeightArr[colIdx] = organellium$computeWaterHeight(chunk, x, z);
+
+                    // Placeholder noise values — will be wired from NoiseChunk later
+                    surfaceDepth[colIdx] = 0.0f;
+                    noiseValues[colIdx] = 0.0f;
+                }
+            }
+
+            // Dispatch to GPU
+            Map<BlockState, Integer> palette = new HashMap<>(ORGANELLIUM_STATE_TO_ID);
+            int[] results = OrganelliumSurfaceRuleKernels.evaluate(
+                    ruleSource, palette, biomes, stoneDepthArr, waterHeightArr,
+                    surfaceDepth, noiseValues, height, minHeight
+            );
+
+            if (results != null) {
+                int applied = 0;
+                for (int x = 0; x < 16; x++) {
+                    for (int z = 0; z < 16; z++) {
+                        for (int y = 0; y < height; y++) {
+                            int idx = y * 256 + z * 16 + x;
+                            int stateId = results[idx];
+                            if (stateId >= 0 && stateId < ORGANELLIUM_PALETTE_SIZE) {
+                                BlockState state = ORGANELLIUM_ID_TO_STATE.get(stateId);
+                                if (state != null) {
+                                    int worldY = y + minHeight;
+                                    chunk.setBlockState(new BlockPos(chunkMinX + x, worldY, chunkMinZ + z), state, false);
+                                    applied++;
+                                }
+                            }
+                        }
+                    }
+                }
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU")
+                        .info("[GPU Surface] Applied {} blocks", applied);
+                ci.cancel();
+            }
+        } catch (Exception e) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU")
+                    .warn("[GPU Surface] Failed, falling back to vanilla: {}", e.getMessage());
+        }
     }
 
-    /**
-     * W2.9: pre-warm prototipo.
-     *
-     * <p>Por cada state del set, escribimos UNA VEZ en (x=0,y=minBuild+1,z=0)
-     * de cada sección. Esto fuerza a la paleta a resizear/agregar el state.
-     * Inmediatamente después escribimos AIR encima — la paleta QUEDA con el state
-     * registrado, pero el bloque visible es AIR.
-     *
-     * <p>Resultado: cuando vanilla ejecute buildSurface, todos los states del
-     * set ya están en la paleta → 0 resizes durante el fill.
-     */
-    private static void prewarmWithRollback(ChunkAccess chunk, Set<BlockState> primeStates) {
-        if (primeStates == null || primeStates.isEmpty()) return;
-        LevelChunkSection[] sections = chunk.getSections();
-        if (sections == null) return;
-        BlockState air = Blocks.AIR.defaultBlockState();
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        int yStart = chunk.getMinBuildHeight() + 1;
-        for (LevelChunkSection section : sections) {
-            if (section == null) continue;
-            // Pre-warm también sections air-only: si vanilla luego escribe la primera
-            // piedra/agua/etc en esa section, sin pre-warm sería un resize. Con
-            // pre-warm la paleta ya contiene los states primados.
-            pos.set(0, yStart, 0);
-            for (BlockState state : primeStates) {
-                if (state == null || state.isAir()) continue;
-                chunk.setBlockState(pos, state, false);
-                chunk.setBlockState(pos, air, false);
+    @Unique
+    private static int organellium$computeStoneDepth(ChunkAccess chunk, int x, int z) {
+        int depth = 0;
+        int chunkMinX = chunk.getPos().getMinBlockX();
+        int chunkMinZ = chunk.getPos().getMinBlockZ();
+        for (int y = chunk.getMaxBuildHeight() - 1; y >= chunk.getMinBuildHeight(); y--) {
+            BlockState state = chunk.getBlockState(new BlockPos(chunkMinX + x, y, chunkMinZ + z));
+            if (state.is(Blocks.STONE) || state.is(Blocks.DEEPSLATE) || state.is(Blocks.BEDROCK)) {
+                depth++;
+            } else {
+                break;
             }
         }
+        return depth;
+    }
+
+    @Unique
+    private static int organellium$computeWaterHeight(ChunkAccess chunk, int x, int z) {
+        int chunkMinX = chunk.getPos().getMinBlockX();
+        int chunkMinZ = chunk.getPos().getMinBlockZ();
+        for (int y = chunk.getMaxBuildHeight() - 1; y >= chunk.getMinBuildHeight(); y--) {
+            BlockState state = chunk.getBlockState(new BlockPos(chunkMinX + x, y, chunkMinZ + z));
+            if (!state.getFluidState().isEmpty()) {
+                return y - chunk.getMinBuildHeight();
+            }
+        }
+        return 0;
     }
 }
