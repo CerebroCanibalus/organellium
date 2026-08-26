@@ -9,20 +9,24 @@ import java.util.List;
 import java.util.concurrent.*;
 
 /**
- * [DELTA] W-GPU WG-G: batching real de worldgen estilo C2ME.
+ * [DELTA] W-GPU WG-G: batching REAL de worldgen estilo C2ME.
  *
- * <p>Acumula chunks que entran a la fase NOISE y los despacha en GRUPOS cuando
- * tiene suficientes chunks alineados (2×2 = 4 chunks). El GPU procesa los4
- * chunks en un solo dispatch, reduciendo overhead y contención GPU-render.
+ * <p>El paralelismo real funciona así:
+ * <ol>
+ *   <li>Chunk entra a NOISE → mixin intercepta → llama submitNoise()</li>
+ *   <li>submitNoise NO ejecuta apply — solo almacena el supplier en un batch</li>
+ *   <li>Cuando el batch tiene4 chunks (o timeout), dispatchBatch() ejecuta
+ *       los4 applies EN PARALELO en nuestro pool</li>
+ *   <li>Cada apply corre en su propio hilo del pool → fillArray corre en
+ *       paralelo → GPU BatchDispatcher recibe4 requests simultáneas → batching real</li>
+ * </ol>
  *
- * <p>Fixes:
- * <ul>
- *   <li>FIX DEADLOCK: NO .join() — encadenar futures vanilla sin bloquear</li>
- *   <li>FIX DOUBLE-APPLY: almacenar future vanilla en submitNoise, reutilizar en dispatch</li>
- *   <li>FIX TIMEOUT: usar scheduler dedicado, NO ForkJoinPool común</li>
- * </ul>
+ * <p>La diferencia con intentos anteriores: ANTES llamábamos apply.get() en
+ * submitNoise (ejecutaba vanilla en worldgen thread = serial). AHORA
+ * deferimos la llamada hasta dispatchBatch (ejecuta vanilla en pool = paralelo).</p>
  *
  * <p>Config: {@code -Dorganellium.gpu.batch4x4=true} (default false).
+ * Kill switch: {@code -Dorganellium.gpu.batch4x4=false}.</p>
  */
 public final class BatchingNoiseScheduler {
 
@@ -56,13 +60,20 @@ public final class BatchingNoiseScheduler {
     private record BatchBuffer(List<BatchEntry> entries, long createdNs) {}
 
     /**
-     * FIX DOUBLE-APPLY: almacenamos el future vanilla (creado UNA vez en submitNoise)
-     * en vez del apply supplier (que crearía un future NUEVO en dispatchBatch).
+     * FIX DEFINITIVO: almacenamos el APPLY SUPPLIER (no lo llamamos aún).
+     * La ejecución se DEFiere hasta dispatchBatch().
      */
     private record BatchEntry(ChunkAccess chunk,
-                               CompletableFuture<ChunkAccess> ourFuture,
-                               CompletableFuture<ChunkAccess> vanillaFuture,
-                               int chunkX, int chunkZ) {}
+                               CompletableFuture<ChunkAccess> future,
+                               int chunkX, int chunkZ,
+                               java.util.function.Supplier<CompletableFuture<ChunkAccess>> apply) {}
+
+    // ========== RECURSION GUARD ==========
+    private static final ThreadLocal<Boolean> RECURSION_GUARD = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    public static boolean isRecursing() {
+        return RECURSION_GUARD.get();
+    }
 
     // ========== ALIGNMENT ==========
 
@@ -74,30 +85,17 @@ public final class BatchingNoiseScheduler {
         return ((long) (chunkX >> 1) << 32) | ((chunkZ >> 1) & 0xFFFFFFFFL);
     }
 
-    // ========== RECURSION GUARD ==========
-    /**
-     * FIX STACK OVERFLOW: el apply llama self.apply() que re-intercepta el mixin.
-     * Necesitamos un guard ANTES de llamar apply.get().
-     */
-    private static final ThreadLocal<Boolean> RECURSION_GUARD = ThreadLocal.withInitial(() -> Boolean.FALSE);
-
-    public static boolean isRecursing() {
-        return RECURSION_GUARD.get();
-    }
-
     // ========== ENTRY POINT ==========
 
     /**
-     * Intercepta NOISE phase. Llama apply UNA VEZ para crear el future vanilla,
-     * y lo almacena para encadenarlo cuando el batch se despache.
+     * Intercepta NOISE phase. NO ejecuta apply — solo almacena en batch.
+     * Retorna future incompleto que se completa cuando el batch se despacha.
      */
     public static CompletableFuture<ChunkAccess> submitNoise(
             ChunkAccess chunk, int chunkX, int chunkZ,
             java.util.function.Supplier<CompletableFuture<ChunkAccess>> apply) {
 
         if (!enabled()) return apply.get();
-
-        // FIX STACK OVERFLOW: si ya estamos recursando, dejar pasar al vanilla.
         if (isRecursing()) return apply.get();
 
         // Chunks no alineados → vanilla inmediato.
@@ -106,22 +104,10 @@ public final class BatchingNoiseScheduler {
             return apply.get();
         }
 
-        CompletableFuture<ChunkAccess> ourFuture = new CompletableFuture<>();
-
-        // FIX DOUBLE-APPLY + STACK OVERFLOW: llamar apply con guard anti-recursión.
-        CompletableFuture<ChunkAccess> vanillaFuture;
-        try {
-            RECURSION_GUARD.set(true);
-            vanillaFuture = apply.get();
-        } catch (Throwable t) {
-            LOGGER.error("[GPU-Batch] apply fallo para ({},{}): {}", chunkX, chunkZ, t.toString());
-            ourFuture.complete(chunk);
-            return ourFuture;
-        } finally {
-            RECURSION_GUARD.set(false);
-        }
-
-        BatchEntry entry = new BatchEntry(chunk, ourFuture, vanillaFuture, chunkX, chunkZ);
+        // FIX DEFINITIVO: NO llamamos apply.get() aquí.
+        // Solo almacenamos el supplier para despachar después.
+        CompletableFuture<ChunkAccess> future = new CompletableFuture<>();
+        BatchEntry entry = new BatchEntry(chunk, future, chunkX, chunkZ, apply);
         long key = batchKey(chunkX, chunkZ);
 
         BatchBuffer buf = PENDING.computeIfAbsent(key,
@@ -141,8 +127,10 @@ public final class BatchingNoiseScheduler {
         }
 
         if (toDispatch != null) {
+            // Batch completo → despachar EN PARALELO en nuestro pool.
             dispatchBatch(toDispatch);
         } else {
+            // Timeout: despachar lo que haya tras BATCH_TIMEOUT_MS.
             TIMEOUT_SCHEDULER.schedule(() -> {
                 BatchBuffer b = PENDING.get(key);
                 if (b != null) {
@@ -160,23 +148,45 @@ public final class BatchingNoiseScheduler {
             }, BATCH_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         }
 
-        return ourFuture;
+        return future;
     }
 
     // ========== DISPATCH ==========
 
     /**
-     * Despacha un batch: encadena cada future vanilla al nuestro SIN BLOQUEAR.
-     * NO llama apply de nuevo — el future vanilla ya fue creado en submitNoise.
-     * Cuando el future vanilla completa, completamos el nuestro.
+     * PARALELISMO REAL: ejecuta los4 applies en paralelo en nuestro pool.
+     *
+     * <p>Cada apply llama self.apply() → vanilla ChunkStep.apply() → crea
+     * NoiseChunk → corre noise computation → fillArray → GPU BatchDispatcher.
+     * Como corren en HILOS DISTINTOS del pool, fillArray se ejecuta en
+     * paralelo → el BatchDispatcher recibe4 requests simultáneas → batching.</p>
+     *
+     * <p>FIX STACK OVERFLOW: usamos RECURSION_GUARD para que el mixin NO
+     * re-intercepte la re-invocación de self.apply() desde el pool.</p>
      */
     private static void dispatchBatch(List<BatchEntry> batch) {
+        var pool = WorldgenPhaseOffloader.getInstance().getPool();
+
         for (BatchEntry entry : batch) {
-            entry.vanillaFuture().whenComplete((result, error) -> {
-                if (error != null) {
-                    entry.ourFuture().completeExceptionally(error);
-                } else {
-                    entry.ourFuture().complete(result);
+            // Ejecutar apply en el pool (paralelo, no en worldgen thread).
+            pool.submit(() -> {
+                try {
+                    RECURSION_GUARD.set(true);
+                    CompletableFuture<ChunkAccess> vanillaFuture = entry.apply().get();
+                    // Encadenar: cuando vanilla completa, completar nuestro future.
+                    vanillaFuture.whenComplete((result, error) -> {
+                        if (error != null) {
+                            entry.future().completeExceptionally(error);
+                        } else {
+                            entry.future().complete(result);
+                        }
+                    });
+                } catch (Throwable t) {
+                    LOGGER.error("[GPU-Batch] dispatch fallo para ({},{}): {}",
+                            entry.chunkX(), entry.chunkZ(), t.toString());
+                    entry.future().complete(entry.chunk());
+                } finally {
+                    RECURSION_GUARD.set(false);
                 }
             });
         }
