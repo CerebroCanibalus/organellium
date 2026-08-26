@@ -119,7 +119,7 @@ public final class OrganelliumGpuDfKernels {
     }
 
     /** Registro por fuente: programa + kernel handle + buffers estaticos persistentes. */
-    private record ClProgram(long program, long kernel, long colKernel,
+    public record ClProgram(long program, long kernel, long colKernel,
                              long bufP, long bufO, long bufA, long bufL,
                              long bufScratch, int columnSlots) {
     }
@@ -196,6 +196,30 @@ public final class OrganelliumGpuDfKernels {
                 bufScratch, tree.columnSlots);
         PROGRAMS.put(keyOf(tree), cp);
         return cp;
+    }
+
+    /**
+     * Build an OpenCL program from source code.
+     * Returns a ClProgram with null buffers (for surface rules that manage their own buffers).
+     */
+    public static ClProgram buildProgramFromSource(String source) {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        if (!dev.isAvailable() || buildFailedGlobal.get()) return null;
+        
+        synchronized (GPU_LOCK) {
+            long program = clProgramFromSourceOrDisk(dev, source);
+            if (program == 0) return null;
+            
+            IntBuffer kErr = BufferUtils.createIntBuffer(1);
+            long kern = clCreateKernel(program, "evaluate_surface_rules", kErr);
+            if (kern == 0 || kErr.get(0) != CL_SUCCESS) {
+                LOGGER.warn("[W-GPU surface] createKernel fallo (err={})", kErr.get(0));
+                return null;
+            }
+            
+            // Return with null buffers - surface rules manage their own
+            return new ClProgram(program, kern, 0, 0, 0, 0, 0, 0, 0);
+        }
     }
 
     private static double[] dispatch(OrganelliumGpuDevice dev, ClProgram cp,
@@ -679,5 +703,110 @@ public final class OrganelliumGpuDfKernels {
             if (dst != 0) nmemFree(dst);
             if (ptrArray != null) memFree(ptrArray);
         }
+    }
+
+    /**
+     * Evaluate surface rules on the GPU.
+     * 
+     * @param cp The compiled kernel program
+     * @param biomes Biome IDs per column (16×16)
+     * @param stoneDepth Stone depth below per column
+     * @param waterHeight Water height per column
+     * @param surfaceDepth Surface depth noise per column
+     * @param noiseValues Surface noise secondary per column
+     * @param palette Block state ID palette
+     * @param blockStates Output: block state IDs per position
+     * @param height Number of Y sections to evaluate
+     * @param minHeight Minimum build height
+     * @param stoneId Block state ID for stone
+     * @param deepslateId Block state ID for deepslate
+     * @param waterId Block state ID for water
+     */
+    public static void evalSurfaceRules(ClProgram cp,
+                                        int[] biomes, int[] stoneDepth, int[] waterHeight,
+                                        float[] surfaceDepth, float[] noiseValues,
+                                        int[] palette, int[] blockStates,
+                                        int height, int minHeight,
+                                        int stoneId, int deepslateId, int waterId) {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        if (!dev.isAvailable() || buildFailedGlobal.get()) return;
+        
+        synchronized (GPU_LOCK) {
+            long kern = cp.kernel();
+            if (kern == 0) return;
+            
+            try {
+                // Allocate input buffers
+                long bufBiomes = allocInts(biomes);
+                long bufStoneDepth = allocInts(stoneDepth);
+                long bufWaterHeight = allocInts(waterHeight);
+                long bufSurfaceDepth = allocFloats(surfaceDepth);
+                long bufNoiseValues = allocFloats(noiseValues);
+                long bufPalette = allocInts(palette);
+                long bufBlockStates = allocInts(new int[blockStates.length]);
+                
+                try {
+                    // Set kernel arguments
+                    clSetKernelArg1p(kern, 0, bufBiomes);
+                    clSetKernelArg1p(kern, 1, bufStoneDepth);
+                    clSetKernelArg1p(kern, 2, bufWaterHeight);
+                    clSetKernelArg1p(kern, 3, bufSurfaceDepth);
+                    clSetKernelArg1p(kern, 4, bufNoiseValues);
+                    clSetKernelArg1p(kern, 5, bufPalette);
+                    clSetKernelArg1p(kern, 6, bufBlockStates);
+                    clSetKernelArg1i(kern, 7, height);
+                    clSetKernelArg1i(kern, 8, minHeight);
+                    clSetKernelArg1i(kern, 9, stoneId);
+                    clSetKernelArg1i(kern, 10, deepslateId);
+                    clSetKernelArg1i(kern, 11, waterId);
+                    
+                    // Dispatch: 256 work items (16×16 columns)
+                    PointerBuffer gws = memCallocPointer(1);
+                    gws.put(0, 256);
+                    check(clEnqueueNDRangeKernel(dev.queue(), kern, 1,
+                            (PointerBuffer) null, gws, (PointerBuffer) null,
+                            (PointerBuffer) null, (PointerBuffer) null), "surface rules NDRange");
+                    memFree(gws);
+                    
+                    check(clFinish(dev.queue()), "surface rules finish");
+                    
+                    // Read results
+                    ByteBuffer outBuf = BufferUtils.createByteBuffer(blockStates.length * 4);
+                    check(clEnqueueReadBuffer(dev.queue(), bufBlockStates, true, 0, outBuf,
+                            (PointerBuffer) null, (PointerBuffer) null), "surface rules read");
+                    IntBuffer ib = outBuf.asIntBuffer();
+                    ib.get(blockStates);
+                    
+                    evalCalls.incrementAndGet();
+                    evalSamples.addAndGet(256 * height);
+                    
+                } finally {
+                    releaseAll(bufBiomes, bufStoneDepth, bufWaterHeight, bufSurfaceDepth,
+                              bufNoiseValues, bufPalette, bufBlockStates);
+                }
+            } catch (Throwable t) {
+                LOGGER.warn("[W-GPU surface] dispatch fallo: {}", t.toString());
+            }
+        }
+    }
+    
+    private static long allocInts(int[] arr) {
+        ByteBuffer bb = BufferUtils.createByteBuffer(arr.length * 4);
+        bb.asIntBuffer().put(arr);
+        long buf = clCreateBuffer(dev().context(), CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                bb, (IntBuffer) null);
+        return buf;
+    }
+    
+    private static long allocFloats(float[] arr) {
+        ByteBuffer bb = BufferUtils.createByteBuffer(arr.length * 4);
+        bb.asFloatBuffer().put(arr);
+        long buf = clCreateBuffer(dev().context(), CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                bb, (IntBuffer) null);
+        return buf;
+    }
+    
+    private static OrganelliumGpuDevice dev() {
+        return OrganelliumGpuDevice.get();
     }
 }
