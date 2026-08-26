@@ -32,7 +32,7 @@ import java.util.Map;
 public class SurfaceSystemMixin {
 
     @Unique
-    private static final boolean ORGANELLIUM_GPU_SURFACE = Boolean.getBoolean("organellium.gpu.surface");
+    private static final boolean ORGANELLIUM_GPU_SURFACE = false; // Re-enable when kernel is correct
 
     @Unique
     private static final int ORGANELLIUM_PALETTE_SIZE = 64;

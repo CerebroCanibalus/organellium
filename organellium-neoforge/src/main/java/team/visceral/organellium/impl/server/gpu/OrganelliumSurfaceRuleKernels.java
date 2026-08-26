@@ -30,6 +30,17 @@ public class OrganelliumSurfaceRuleKernels {
             // Compile the rule tree to CL source
             String source = compiler.compile(ruleSource, palette);
             
+            // Dump kernel to file for debugging
+            try {
+                java.nio.file.Files.writeString(
+                    java.nio.file.Path.of("build/surface_rule_kernel.cl"),
+                    source
+                );
+                System.out.println("[SurfaceRuleKernel] Dumped to build/surface_rule_kernel.cl");
+            } catch (Exception e) {
+                System.out.println("[SurfaceRuleKernel] Dump failed: " + e.getMessage());
+            }
+            
             // Log the generated kernel
             System.out.println("[SurfaceRuleKernel] Generated " + source.length() + " chars of CL source");
             
