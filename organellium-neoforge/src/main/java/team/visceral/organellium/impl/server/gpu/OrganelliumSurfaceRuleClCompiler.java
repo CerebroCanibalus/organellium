@@ -31,10 +31,18 @@ public class OrganelliumSurfaceRuleClCompiler {
         // Phase 1: recursively compile all rule nodes
         String rootFunc = compileRule(ruleSource);
 
-        // Phase 2: build kernel
+        // Phase 2: build kernel with forward declarations
         StringBuilder kernel = new StringBuilder();
-        kernel.append("// Condition functions\n");
-        kernel.append("// Rule functions\n");
+        
+        // Forward declarations for all functions
+        kernel.append("// Forward declarations\n");
+        for (String f : allFunctions) {
+            // Extract just the signature line: "int funcname(...)"
+            String sigLine = f.substring(0, f.indexOf('{')).trim() + ";";
+            kernel.append(sigLine).append("\n");
+        }
+        kernel.append("\n// Function bodies\n");
+        
         for (String f : allFunctions) {
             kernel.append(f).append("\n\n");
         }
