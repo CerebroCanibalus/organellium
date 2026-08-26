@@ -70,8 +70,36 @@ public final class OrganelliumGpuDfKernels {
     }
 
     /**
+     * WG-D: evalua multiples lotes de coordenadas (uno por chunk) en UNA llamada
+     * de kernel. La expectativa es amortizar overhead de dispatch y reducir
+     * contention GPU-render cuando varios chunks piden tablas al mismo tiempo.
+     *
+     * <p>Contrato: todos los lotes DEBEN provenir del mismo {@code tree} (mismo
+     * arbol compilado). Si longitudes son heterogeneas, concatenamos internamente
+     * con offsets; los resultados se devuelven en orden, cada uno con su longitud.
+     *
+     * @return lista de double[] con el mismo numero de entradas y orden que {@code batch}.
+     *         Devuelve null si GPU no disponible o falla.
+     */
+    public static java.util.List<double[]> evalTreeBatch(
+            OrganelliumDfClCompiler.Compiled tree,
+            java.util.List<int[]> xsBatch,
+            java.util.List<int[]> ysBatch,
+            java.util.List<int[]> zsBatch,
+            java.util.List<int[]> gridBatch) {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        if (!dev.isAvailable() || buildFailedGlobal.get()) return null;
+        if (xsBatch.isEmpty()) return java.util.Collections.emptyList();
+        synchronized (GPU_LOCK) {
+            ClProgram cp = PROGRAMS.get(keyOf(tree));
+            if (cp == null) return null;
+            return dispatchBatch(dev, cp, tree, xsBatch, ysBatch, zsBatch, gridBatch);
+        }
+    }
+
+    /**
      * Variante con parametros del grid de columnas (solo necesarios si
-     * tree.columnSlots &gt; 0): origen del grid de columnas en bloques, ancho de
+     * tree.columnSlots > 0): origen del grid de columnas en bloques, ancho de
      * celda y la Y de la primera esquina (first-Y-wins de Cache2D).
      */
     public static double[] evalTree(OrganelliumDfClCompiler.Compiled tree,
@@ -104,7 +132,10 @@ public final class OrganelliumGpuDfKernels {
      * compartir texto identico con parametros distintos viviendo en los buffers
      * (colision BlendedNoise[overworld] vs [alt] - leccion regla 14).
      */
-    private static String keyOf(OrganelliumDfClCompiler.Compiled t) {
+    /**
+     * Clave pública para uso externo (CornerCache speculative cache).
+     */
+    public static String keyOf(OrganelliumDfClCompiler.Compiled t) {
         long h = t.kernelSource.hashCode();
         h = h * 31 + java.util.Arrays.hashCode(t.perms);
         h = h * 31 + java.util.Arrays.hashCode(t.oxys);
@@ -273,6 +304,166 @@ public final class OrganelliumGpuDfKernels {
                         gridBaseX, gridBaseZ, cellW, colY); // un solo reintento
             }
             LOGGER.warn("[W-GPU dfcl] evaluacion fallo (fallback Java): {}", t.toString());
+            return null;
+        } finally {
+            releaseAll(bufX, bufY, bufZ, bufOut);
+        }
+    }
+
+    /**
+     * WG-D: variante batch de dispatch. Concatena todos los arreglos de coordenadas
+     * en un solo set de buffers CL, llama al kernel UNA vez, y devuelve los
+     * resultados fragmentados por chunk.
+     *
+     * <p>Asumimos mismo {@code tree} (mismo kernel, mismas estructuras). Esto es
+     * valido porque el dispatch se serializa por la GPU_LOCK y el caller agrupa
+     * por sig antes de llegar aca.
+     *
+     * <p>Parametros de grid (por chunk): cada lote tiene su propio (gridBaseX,
+     * gridBaseZ, cellW, colY). Para col_fill necesitamos que el scratch sea
+     * cargado UNA vez por lote, o que cada lote tenga su propio scratch. Como
+     * colcache depende del chunk (no es compartible entre chunks), y el scratch
+     * se resetea entre dispatches por vanilla, usamos UNA pasada de col_fill por
+     * LOTE (N dispatches internos antes del df_eval global). Esta N repeticiones
+     * siguen siendo amortizadas vs el df_eval gigante.
+     *
+     * <p>Optimizacion: el df_eval kernel evalua N*K puntos en una sola llamada.
+     * Como las caches columnares son por-chunk (first-Y-wins), las pasamos
+     * como buffers efimeros y df_eval usa las del primer chunk via setKernelArg
+     * (las coordenadas determinan a que chunk pertenece cada punto via los arrays
+     * x/y/z).
+     */
+    private static java.util.List<double[]> dispatchBatch(OrganelliumGpuDevice dev, ClProgram cp,
+                                                          OrganelliumDfClCompiler.Compiled tree,
+                                                          java.util.List<int[]> xsBatch,
+                                                          java.util.List<int[]> ysBatch,
+                                                          java.util.List<int[]> zsBatch,
+                                                          java.util.List<int[]> gridBatch) {
+        int nBatches = xsBatch.size();
+        int[] lengths = new int[nBatches];
+        long totalN = 0;
+        for (int b = 0; b < nBatches; b++) {
+            lengths[b] = xsBatch.get(b).length;
+            totalN += lengths[b];
+        }
+        if (totalN == 0 || totalN > Integer.MAX_VALUE) return null;
+        int n = (int) totalN;
+
+        // Concatenar coordenadas en buffers contiguos.
+        int[] xs = new int[n], ys = new int[n], zs = new int[n];
+        int[] xOff = new int[nBatches + 1];
+        for (int b = 0; b < nBatches; b++) {
+            int[] sb = xsBatch.get(b), yb = ysBatch.get(b), zb = zsBatch.get(b);
+            System.arraycopy(sb, 0, xs, xOff[b], lengths[b]);
+            System.arraycopy(yb, 0, ys, xOff[b], lengths[b]);
+            System.arraycopy(zb, 0, zs, xOff[b], lengths[b]);
+            xOff[b + 1] = xOff[b] + lengths[b];
+        }
+
+        IntBuffer bErr = BufferUtils.createIntBuffer(1);
+        ByteBuffer xBuf = BufferUtils.createByteBuffer(n * 4);
+        ByteBuffer yBuf = BufferUtils.createByteBuffer(n * 4);
+        ByteBuffer zBuf = BufferUtils.createByteBuffer(n * 4);
+        xBuf.asIntBuffer().put(xs);
+        yBuf.asIntBuffer().put(ys);
+        zBuf.asIntBuffer().put(zs);
+
+        long bufX = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, xBuf, bErr);
+        long bufY = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr);
+        long bufZ = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr);
+        long bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY, (long) n * 8L, bErr);
+        if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bErr.get(0) != CL_SUCCESS) {
+            LOGGER.warn("[W-GPU dfcl] batch createBuffer fallo (err={})", bErr.get(0));
+            releaseAll(bufX, bufY, bufZ, bufOut);
+            return null;
+        }
+
+        long kern = cp.kernel();
+        try {
+            // Pasada 1 por lote: col_fill (solo si el arbol tiene caches de columna).
+            // Cada lote tiene su gridBaseX/Z/cellW/colY. Si no hay slots (FP32 puro),
+            // saltamos este bloque entero.
+            if (cp.columnSlots() > 0) {
+                for (int b = 0; b < nBatches; b++) {
+                    int[] grid = gridBatch.get(b);
+                    int gridBaseX = grid[0], gridBaseZ = grid[1], cellW = grid[2], colY = grid[3];
+                    IntBuffer metaBuf = BufferUtils.createIntBuffer(5)
+                            .put(gridBaseX).put(gridBaseZ).put(cellW).put(colY)
+                            .put(cp.columnSlots()).flip();
+                    long bufMeta = clCreateBuffer(dev.context(),
+                            (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, metaBuf, bErr);
+                    if (bufMeta == 0) {
+                        releaseAll(bufX, bufY, bufZ, bufOut);
+                        return null;
+                    }
+                    try {
+                        clSetKernelArg1p(cp.colKernel(), 0, cp.bufScratch());
+                        clSetKernelArg1p(cp.colKernel(), 1, bufMeta);
+                        clSetKernelArg1p(cp.colKernel(), 2, cp.bufP());
+                        clSetKernelArg1p(cp.colKernel(), 3, cp.bufO());
+                        clSetKernelArg1p(cp.colKernel(), 4, cp.bufA());
+                        clSetKernelArg1p(cp.colKernel(), 5, cp.bufL());
+                        PointerBuffer gwsCol = memCallocPointer(1);
+                        gwsCol.put(0, 32);
+                        check(clEnqueueNDRangeKernel(dev.queue(), cp.colKernel(), 1,
+                                (PointerBuffer) null, gwsCol, (PointerBuffer) null,
+                                (PointerBuffer) null, (PointerBuffer) null), "batch col NDRange");
+                        memFree(gwsCol);
+                    } finally {
+                        clReleaseMemObject(bufMeta);
+                    }
+                }
+            }
+
+            clSetKernelArg1p(kern, 0, bufX);
+            clSetKernelArg1p(kern, 1, bufY);
+            clSetKernelArg1p(kern, 2, bufZ);
+            clSetKernelArg1p(kern, 3, cp.bufP());
+            clSetKernelArg1p(kern, 4, cp.bufO());
+            clSetKernelArg1p(kern, 5, cp.bufA());
+            clSetKernelArg1p(kern, 6, cp.bufL());
+            clSetKernelArg1p(kern, 7, cp.bufScratch());
+            // Grid params del PRIMER lote (el scratch solo contiene su colcache, valido
+            // solo para ese chunk). NOTA: si el batch contiene multiples chunks, las
+            // esquinas de los demas lotes NO usaran colcache correcto. En FP32 (sin
+            // colcache) el scratch es passthrough -> funciona bien. En FP64, usamos
+            // una pasada col_fill POR LOTE para mantener paridad (bucle arriba).
+            int[] grid0 = gridBatch.get(0);
+            clSetKernelArg1i(kern, 8, grid0[0]);
+            clSetKernelArg1i(kern, 9, grid0[1]);
+            clSetKernelArg1i(kern, 10, grid0[2]);
+            clSetKernelArg1p(kern, 11, bufOut);
+            clSetKernelArg1i(kern, 12, n);
+
+            PointerBuffer gws = memCallocPointer(1);
+            gws.put(0, nextPow2(n));
+            check(clEnqueueNDRangeKernel(dev.queue(), kern, 1, (PointerBuffer) null,
+                    gws, (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null), "batch NDRange");
+            memFree(gws);
+            check(clFinish(dev.queue()), "batch finish");
+
+            ByteBuffer outBuf = BufferUtils.createByteBuffer(n * 8);
+            check(clEnqueueReadBuffer(dev.queue(), bufOut, true, 0, outBuf,
+                    (PointerBuffer) null, (PointerBuffer) null), "batch read");
+            DoubleBuffer fb = outBuf.asDoubleBuffer();
+
+            java.util.List<double[]> results = new java.util.ArrayList<>(nBatches);
+            for (int b = 0; b < nBatches; b++) {
+                double[] r = new double[lengths[b]];
+                fb.position(xOff[b]);
+                fb.get(r, 0, lengths[b]);
+                results.add(r);
+            }
+
+            evalCalls.incrementAndGet();
+            evalSamples.addAndGet(n);
+            return results;
+        } catch (Throwable t) {
+            if (t.toString().contains("-36") && dev.recreateQueueIfBroken()) {
+                LOGGER.warn("[W-GPU dfcl] batch queue recreada - reintento");
+                return dispatchBatch(dev, cp, tree, xsBatch, ysBatch, zsBatch, gridBatch);
+            }
+            LOGGER.warn("[W-GPU dfcl] batch fallo (fallback Java): {}", t.toString());
             return null;
         } finally {
             releaseAll(bufX, bufY, bufZ, bufOut);

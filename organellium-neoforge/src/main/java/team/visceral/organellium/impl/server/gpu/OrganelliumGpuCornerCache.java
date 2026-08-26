@@ -44,6 +44,64 @@ public final class OrganelliumGpuCornerCache {
     public static final AtomicLong samplesChecked = new AtomicLong();
     public static final AtomicLong samplesMismatched = new AtomicLong();
 
+    // ========== WG-F: PREFETCH PREDICTIVO ==========
+    /**
+     * Cache especulativa: resultados pre-calculados de chunks adyacentes.
+     * Clave: "chunkX:chunkZ:compiledKey". TTL: 5s (lazy eviction en acceso).
+     * Max entradas: 64 (evict oldest cuando llene).
+     */
+    private static final java.util.concurrent.ConcurrentHashMap<String, SpecEntry> SPECULATIVE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long SPEC_TTL_NS = java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+    private static final int SPEC_MAX = 64;
+    private static final AtomicLong specHits = new AtomicLong();
+    private static final AtomicLong specMisses = new AtomicLong();
+    private static final AtomicLong specPrefetches = new AtomicLong();
+    private static final AtomicLong specEvictions = new AtomicLong();
+
+    private record SpecEntry(double[] result, long timestampNs) {}
+
+    /**
+     * Almacena un resultado especulativo en la cache. Llamado por el BatchDispatcher
+     * cuando una request especulativa se completa.
+     */
+    public static void storeSpeculative(String key, double[] result) {
+        if (result == null) return;
+        // Lazy eviction: si la cache esta lenta, eliminar entradas stale.
+        if (SPECULATIVE.size() >= SPEC_MAX) {
+            evictStale();
+        }
+        SPECULATIVE.put(key, new SpecEntry(result, System.nanoTime()));
+    }
+
+    /**
+     * Intenta servir desde la cache especulativa. Retorna null si no existe o esta stale.
+     */
+    static double[] trySpeculative(String key) {
+        SpecEntry e = SPECULATIVE.get(key);
+        if (e == null) { specMisses.incrementAndGet(); return null; }
+        if (System.nanoTime() - e.timestampNs > SPEC_TTL_NS) {
+            SPECULATIVE.remove(key);
+            specMisses.incrementAndGet();
+            specEvictions.incrementAndGet();
+            return null;
+        }
+        specHits.incrementAndGet();
+        SPECULATIVE.remove(key); // consume-once
+        return e.result;
+    }
+
+    private static void evictStale() {
+        long now = System.nanoTime();
+        SPECULATIVE.entrySet().removeIf(e -> {
+            if (now - e.getValue().timestampNs > SPEC_TTL_NS) {
+                specEvictions.incrementAndGet();
+                return true;
+            }
+            return false;
+        });
+    }
+
     /**
      * Compara UNA esquina de la tabla contra el calculo vanilla REAL del filler
      * (que pasa por los wrappers NoiseChunk autenticos). Verdad empirica in-game
@@ -396,6 +454,39 @@ public final class OrganelliumGpuCornerCache {
         int cellW = fCellWidth.getInt(nc);
         int cellH = fCellHeight.getInt(nc);
 
+        // ===== WG-F: CHECK SPECULATIVE CACHE PRIMERO =====
+        String specKey = firstCellX + ":" + firstCellZ + ":" + OrganelliumGpuDfKernels.keyOf(compiled);
+        double[] specResult = trySpeculative(specKey);
+        if (specResult != null) {
+            // Cache hit especulativo: el chunk ya fue pre-calculado por prefetch.
+            int nxs = countXZ + 1, nzs = countXZ + 1, nys = countY + 1;
+            int n = nxs * nzs * nys;
+            Long2DoubleOpenHashMap map = new Long2DoubleOpenHashMap(n * 2);
+            int idx = 0;
+            for (int sx = 0; sx < nxs; sx++) {
+                for (int sz = 0; sz < nzs; sz++) {
+                    for (int sy = 0; sy < nys; sy++) {
+                        int bx = (firstCellX + sx) * cellW;
+                        int bz = (firstCellZ + sz) * cellW;
+                        int by = (sy + minYCell) * cellH;
+                        map.put(pack(bx, by, bz), specResult[idx]);
+                        idx++;
+                    }
+                }
+            }
+            CornerTable table = new CornerTable(map);
+            perChunk.put(filler, table);
+            arraysServed.incrementAndGet();
+            long total = chunkTablesBuilt.incrementAndGet();
+            if (total == 1 || total % 500 == 0) {
+                LOGGER.info("[W-GPU corners] SPEC-HIT tablas={} arraysServidos={} fallbacks={} specHits={}",
+                        total, arraysServed.get(), fallbacks.get(), specHits.get());
+            }
+            return table;
+        }
+        specMisses.incrementAndGet();
+
+        // ===== PATH NORMAL: COMPUTAR VIA GPU =====
         // Lote completo de esquinas del chunk: (countXZ+1)^2 x (countY+1).
         int nxs = countXZ + 1, nzs = countXZ + 1, nys = countY + 1;
         int n = nxs * nzs * nys;
@@ -413,16 +504,18 @@ public final class OrganelliumGpuCornerCache {
         }
 
         long tDispatch = System.nanoTime();
-        double[] out = OrganelliumGpuDfKernels.evalTree(compiled, xs, ys, zs,
+        // WG-D: usar el dispatcher por lotes para amortizar contención GPU-render.
+        double[] out = OrganelliumGpuBatchDispatcher.submitAndAwait(compiled, xs, ys, zs,
                 firstCellX * cellW, firstCellZ * cellW, cellW, minYCell * cellH);
         long dispatchUs = (System.nanoTime() - tDispatch) / 1000;
         int nTables = (int) chunkTablesBuilt.get() + 1;
         if (nTables <= 12 || nTables % 500 == 0) {
-            LOGGER.info("[W-GPU corners] dispatch {} pts = {} ms (tabla #{}, slots={})",
-                    xs.length, dispatchUs / 1000.0, nTables, compiled.columnSlots);
+            LOGGER.info("[W-GPU corners] dispatch {} pts = {} ms (tabla #{}, slots={}, batchQ={}, specH={})",
+                    xs.length, dispatchUs / 1000.0, nTables, compiled.columnSlots,
+                    OrganelliumGpuBatchDispatcher.queueSize(), specHits.get());
         }
         if (out == null) {
-            LOGGER.warn("[W-GPU corners] evalTree null - GPU indisponible");
+            LOGGER.warn("[W-GPU corners] dispatch null - GPU indisponible o batch fallo");
             return null;
         }
 
@@ -439,6 +532,13 @@ public final class OrganelliumGpuCornerCache {
         }
         // Verificacion muestreada contra el calculo vanilla REAL in-game.
         sampleVerify(filler, map, xs, ys, zs);
+
+        // ===== WG-F: PREFETCH PREDICTIVO - DESHABILITADO =====
+        // La infraestructura está lista pero el prefetch compite en GPU_LOCK
+        // con requests reales → fragmenatción GPU y framte drops.
+        // Revisitar cuando se resuelva la contención GPU-lock vs render-thread.
+        // enqueuePrefetch(firstCellX, firstCellZ, compiled, countXZ, countY, minYCell, cellW, cellH, specKey);
+
         // SONDEO POR-SLOT (primeras 2 tablas): Java-directo del inner de cada slot
         // vs valor del scratch para esta columna. Distingue coords-mal vs read-mal.
         if (slotProbe.get() < 2 && compiled.columnSlots > 0) {
@@ -515,5 +615,66 @@ public final class OrganelliumGpuCornerCache {
         } catch (Exception e) {
             throw new IllegalStateException("reflection NoiseChunk", e);
         }
+    }
+
+    // ========== WG-F: PREFETCH PREDICTIVO ==========
+    /**
+     * Encola requests especulativas para los 8 chunks adyacentes (X±1, Z±1).
+     * El BatchDispatcher las procesa en background y guarda en SpeculativeCache.
+     * Si otro worker pide uno de esos chunks antes de que expiren (5s), se sirve
+     * sin costo GPU adicional.
+     *
+     * <p>FIX WG-F: throttle por MAX_PREFLIGHT. Si ya hay demasiados requests en
+     * vuelo, NO enviamos más para no saturar el GPU y provocar framte drops.
+     * 3 prefetches en vuelo = 3 × 6ms = 18ms de GPU background ≈ razonable.
+     */
+    private static void enqueuePrefetch(int chunkX, int chunkZ,
+                                        OrganelliumDfClCompiler.Compiled compiled,
+                                        int countXZ, int countY, int minYCell,
+                                        int cellW, int cellH,
+                                        String currentSpecKey) {
+        if (!OrganelliumGpuConfig.fillEnabled()) return;
+        // THROTTLE: max 3 prefetches en vuelo para no ahogar el GPU.
+        int maxPreflight = Integer.getInteger("organellium.gpu.maxPreflight", 3);
+        if (SPECULATIVE.size() >= maxPreflight) return;
+        // THROTTLE 2: si el dispatcher tiene cola llena, no añadir más carga.
+        if (OrganelliumGpuBatchDispatcher.queueSize() > 2) return;
+        String compiledKey = OrganelliumGpuDfKernels.keyOf(compiled);
+        int nxs = countXZ + 1, nzs = countXZ + 1, nys = countY + 1;
+        int n = nxs * nzs * nys;
+
+        // Solo 4 vecinos en cruz (no8 diagonales) para reducir carga GPU 50%.
+        int[][] neighbors = {{-1,0},{1,0},{0,-1},{0,1}};
+        for (int[] nb : neighbors) {
+            int dx = nb[0], dz = nb[1];
+            int nx = chunkX + dx, nz = chunkZ + dz;
+            String nk = nx + ":" + nz + ":" + compiledKey;
+            if (nk.equals(currentSpecKey)) continue; // skip self
+            if (SPECULATIVE.containsKey(nk)) continue; // ya en vuelo o cacheado
+            // Generar coordenadas para el vecino.
+            int[] xs = new int[n], ys = new int[n], zs = new int[n];
+            int idx = 0;
+            for (int sx = 0; sx < nxs; sx++) {
+                for (int sz = 0; sz < nzs; sz++) {
+                    for (int sy = 0; sy < nys; sy++) {
+                        xs[idx] = (nx + sx) * cellW;
+                        zs[idx] = (nz + sz) * cellW;
+                        ys[idx] = (sy + minYCell) * cellH;
+                        idx++;
+                    }
+                }
+            }
+            OrganelliumGpuBatchDispatcher.submitSpeculative(
+                    compiled, xs, ys, zs,
+                    nx * cellW, nz * cellW, cellW, minYCell * cellH,
+                    nk);
+            specPrefetches.incrementAndGet();
+        }
+    }
+
+    /** Diagnóstico: stats del prefetch. */
+    public static String prefetchStats() {
+        return String.format("specHits=%d specMisses=%d prefetches=%d cache=%d",
+                specHits.get(), specMisses.get(), specPrefetches.get(), SPECULATIVE.size());
     }
 }
