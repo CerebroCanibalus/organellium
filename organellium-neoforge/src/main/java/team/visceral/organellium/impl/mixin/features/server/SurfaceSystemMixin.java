@@ -204,10 +204,12 @@ public class SurfaceSystemMixin {
 
     @Unique
     private static int organellium$computeStoneDepth(ChunkAccess chunk, int x, int z) {
-        int depth = 0;
         int chunkMinX = chunk.getPos().getMinBlockX();
         int chunkMinZ = chunk.getPos().getMinBlockZ();
-        for (int y = chunk.getMaxBuildHeight() - 1; y >= chunk.getMinBuildHeight(); y--) {
+        // Start from heightmap surface, not MAX_BUILD_HEIGHT
+        int startY = chunk.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, x, z);
+        int depth = 0;
+        for (int y = startY; y >= chunk.getMinBuildHeight(); y--) {
             BlockState state = chunk.getBlockState(new BlockPos(chunkMinX + x, y, chunkMinZ + z));
             if (state.is(Blocks.STONE) || state.is(Blocks.DEEPSLATE) || state.is(Blocks.BEDROCK)) {
                 depth++;
@@ -222,7 +224,9 @@ public class SurfaceSystemMixin {
     private static int organellium$computeWaterHeight(ChunkAccess chunk, int x, int z) {
         int chunkMinX = chunk.getPos().getMinBlockX();
         int chunkMinZ = chunk.getPos().getMinBlockZ();
-        for (int y = chunk.getMaxBuildHeight() - 1; y >= chunk.getMinBuildHeight(); y--) {
+        // Start from heightmap surface, not MAX_BUILD_HEIGHT
+        int startY = chunk.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, x, z);
+        for (int y = startY; y >= chunk.getMinBuildHeight(); y--) {
             BlockState state = chunk.getBlockState(new BlockPos(chunkMinX + x, y, chunkMinZ + z));
             if (!state.getFluidState().isEmpty()) {
                 return y - chunk.getMinBuildHeight();
