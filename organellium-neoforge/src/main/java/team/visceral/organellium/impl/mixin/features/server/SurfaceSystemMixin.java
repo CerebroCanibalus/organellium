@@ -136,7 +136,6 @@ public class SurfaceSystemMixin {
             int chunkMinX = chunk.getPos().getMinBlockX();
             int chunkMinZ = chunk.getPos().getMinBlockZ();
             int minHeight = context.getMinGenY();
-            int height = context.getGenDepth();
 
             int[] biomes = new int[256];
             int[] stoneDepthArr = new int[256];
@@ -144,47 +143,57 @@ public class SurfaceSystemMixin {
             float[] surfaceDepth = new float[256];
             float[] noiseValues = new float[256];
 
+            // Compute surface band: min/max Y across all columns + margin
+            int globalMaxY = Integer.MIN_VALUE;
+            int globalMinY = Integer.MAX_VALUE;
+
             for (int x = 0; x < 16; x++) {
                 for (int z = 0; z < 16; z++) {
                     int colIdx = z * 16 + x;
 
-                    // Surface Y for biome lookup
                     int surfaceY = chunk.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, x, z);
 
-                    // Biome lookup
+                    // Track band bounds (margin of 32 below, 24 above surface)
+                    int colMinY = Math.max(surfaceY - 32, minHeight);
+                    int colMaxY = Math.min(surfaceY + 24, minHeight + context.getGenDepth() - 1);
+                    globalMinY = Math.min(globalMinY, colMinY);
+                    globalMaxY = Math.max(globalMaxY, colMaxY);
+
                     var biomeHolder = biomeManager.getBiome(new BlockPos(chunkMinX + x, surfaceY, chunkMinZ + z));
                     biomes[colIdx] = biomeHolder != null ? biomeHolder.hashCode() & 0xFFFF : 0;
 
-                    // Stone depth
                     stoneDepthArr[colIdx] = organellium$computeStoneDepth(chunk, x, z);
-
-                    // Water height
                     waterHeightArr[colIdx] = organellium$computeWaterHeight(chunk, x, z);
 
-                    // Placeholder noise values — will be wired from NoiseChunk later
+                    // Placeholder noise values
                     surfaceDepth[colIdx] = 0.0f;
                     noiseValues[colIdx] = 0.0f;
                 }
             }
 
-            // Dispatch to GPU
+            if (globalMinY > globalMaxY) return; // empty chunk
+
+            int bandHeight = globalMaxY - globalMinY + 1;
+            int bandOffset = globalMinY - minHeight; // offset into the chunk's Y range
+
+            // Dispatch to GPU with band parameters
             Map<BlockState, Integer> palette = new HashMap<>(ORGANELLIUM_STATE_TO_ID);
             int[] results = OrganelliumSurfaceRuleKernels.evaluate(
                     ruleSource, palette, biomes, stoneDepthArr, waterHeightArr,
-                    surfaceDepth, noiseValues, height, minHeight
+                    surfaceDepth, noiseValues, bandHeight, globalMinY
             );
 
             if (results != null) {
                 int applied = 0;
                 for (int x = 0; x < 16; x++) {
                     for (int z = 0; z < 16; z++) {
-                        for (int y = 0; y < height; y++) {
+                        for (int y = 0; y < bandHeight; y++) {
                             int idx = y * 256 + z * 16 + x;
                             int stateId = results[idx];
                             if (stateId >= 0 && stateId < ORGANELLIUM_PALETTE_SIZE) {
                                 BlockState state = ORGANELLIUM_ID_TO_STATE.get(stateId);
                                 if (state != null) {
-                                    int worldY = y + minHeight;
+                                    int worldY = y + globalMinY;
                                     chunk.setBlockState(new BlockPos(chunkMinX + x, worldY, chunkMinZ + z), state, false);
                                     applied++;
                                 }
@@ -193,7 +202,7 @@ public class SurfaceSystemMixin {
                     }
                 }
                 org.slf4j.LoggerFactory.getLogger("Organellium-GPU")
-                        .info("[GPU Surface] Applied {} blocks", applied);
+                        .info("[GPU Surface] Applied {} blocks (band {}-{}, {} levels)", applied, globalMinY, globalMaxY, bandHeight);
                 ci.cancel();
             }
         } catch (Exception e) {
