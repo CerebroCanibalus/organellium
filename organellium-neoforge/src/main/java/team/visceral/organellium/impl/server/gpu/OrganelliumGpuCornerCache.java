@@ -39,6 +39,7 @@ public final class OrganelliumGpuCornerCache {
     public static final AtomicLong verifyCalls = new AtomicLong();
     public static final AtomicLong verifyCorrections = new AtomicLong();
     public static final AtomicLong verifyAttempts = new AtomicLong();
+    public static final AtomicLong slotProbe = new AtomicLong();
     /** Verificacion in-game: esquinas muestreadas GPU-vs-vanilla-compute. */
     public static final AtomicLong samplesChecked = new AtomicLong();
     public static final AtomicLong samplesMismatched = new AtomicLong();
@@ -324,7 +325,13 @@ public final class OrganelliumGpuCornerCache {
             // Si difiere, SOBREESCRIBE array con los valores vanilla -> paridad
             // garantizada mientras se cuantifica la causa raiz.
             long attempt = verifyAttempts.incrementAndGet(); // avanza SIEMPRE
-            if (provider != null && array.length > 1
+            // ADVERTENCIA: fillAllDirectly MUTA estado del NoiseChunk
+            // (interpolationCounter/cellStartBlockY/inCellY) -> su uso repetido
+            // CORROMPE el llenado vanilla posterior. Solo para sesiones de
+            // diagnostico dedicadas: -Dorganellium.gpu.verify=true.
+            boolean verifyOn = Boolean.parseBoolean(
+                    System.getProperty("organellium.gpu.verify", "false"));
+            if (verifyOn && provider != null && array.length > 1
                     && (attempt <= 30 || attempt % 4096 == 0)) {
                 try {
                     double[] truth = new double[array.length];
@@ -405,7 +412,15 @@ public final class OrganelliumGpuCornerCache {
             }
         }
 
-        double[] out = OrganelliumGpuDfKernels.evalTree(compiled, xs, ys, zs);
+        long tDispatch = System.nanoTime();
+        double[] out = OrganelliumGpuDfKernels.evalTree(compiled, xs, ys, zs,
+                firstCellX * cellW, firstCellZ * cellW, cellW, minYCell * cellH);
+        long dispatchUs = (System.nanoTime() - tDispatch) / 1000;
+        int nTables = (int) chunkTablesBuilt.get() + 1;
+        if (nTables <= 12 || nTables % 500 == 0) {
+            LOGGER.info("[W-GPU corners] dispatch {} pts = {} ms (tabla #{}, slots={})",
+                    xs.length, dispatchUs / 1000.0, nTables, compiled.columnSlots);
+        }
         if (out == null) {
             LOGGER.warn("[W-GPU corners] evalTree null - GPU indisponible");
             return null;
@@ -424,6 +439,34 @@ public final class OrganelliumGpuCornerCache {
         }
         // Verificacion muestreada contra el calculo vanilla REAL in-game.
         sampleVerify(filler, map, xs, ys, zs);
+        // SONDEO POR-SLOT (primeras 2 tablas): Java-directo del inner de cada slot
+        // vs valor del scratch para esta columna. Distingue coords-mal vs read-mal.
+        if (slotProbe.get() < 2 && compiled.columnSlots > 0) {
+            try {
+                // Dump del fuente con slots (una vez) para inspeccion local.
+                java.nio.file.Files.writeString(
+                        java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "dfcl-colslots.cl"),
+                        compiled.kernelSource);
+                long c = slotProbe.incrementAndGet();
+                StringBuilder sb2 = new StringBuilder(
+                        "[W-GPU corners] SLOT-PROBE #" + c + " col@" + xs[0] + "," + zs[0]
+                                + " (colY=" + ys[0] + "): ");
+                for (int s = 0; s < compiled.colInnerDfs.size(); s++) {
+                    DensityFunction inner = compiled.colInnerDfs.get(s);
+                    boolean flat = compiled.colFlatFlags.get(s);
+                    int px = flat ? ((xs[0] >> 2) << 2) : xs[0];
+                    int py = flat ? 0 : ys[0];
+                    int pz = flat ? ((zs[0] >> 2) << 2) : zs[0];
+                    double jv = inner.compute(OrganelliumDfClCompiler.contextAt(px, py, pz));
+                    double sv = map.get(pack(xs[0], ys[0], zs[0]));
+                    sb2.append(String.format("[s%d%s java=%.4f scr=%.4f] ",
+                            s, flat ? "F" : "C", jv, sv));
+                }
+                LOGGER.warn(sb2.toString());
+            } catch (Throwable t) {
+                LOGGER.warn("[W-GPU corners] slot-probe fallo: {}", t.toString());
+            }
+        }
         return table;
     }
 

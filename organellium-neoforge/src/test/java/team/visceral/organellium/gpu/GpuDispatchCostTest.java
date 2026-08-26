@@ -18,6 +18,12 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class GpuDispatchCostTest {
 
+    // Modo FP32 (W-GPU v2): fijar ANTES de que el compilador se cargue.
+    static {
+        System.setProperty("organellium.gpu.fp32", "true");
+    }
+
+
     private static RandomState overworldState() {
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();

@@ -47,15 +47,24 @@ public final class OrganelliumDfClCompiler {
         public final double[] oxys;
         public final double[] amps;
         public final double[] leafParams;
+        /** Caches de columna (FlatCache/Cache2D): 0 = arbol sin pasada col_fill. */
+        public final int columnSlots;
+        /** Referencias vivas de los inners de cada slot (diagnostico in-game). */
+        public final java.util.List<DensityFunction> colInnerDfs;
+        public final java.util.List<Boolean> colFlatFlags;
 
         Compiled(String src, List<NormalNoise> leaves, byte[] perms, double[] oxys,
-                 double[] amps, double[] leafParams) {
+                 double[] amps, double[] leafParams, int columnSlots,
+                 java.util.List<DensityFunction> colInnerDfs, java.util.List<Boolean> colFlatFlags) {
             this.kernelSource = src;
             this.leafOrder = leaves;
             this.perms = perms;
             this.oxys = oxys;
             this.amps = amps;
             this.leafParams = leafParams;
+            this.columnSlots = columnSlots;
+            this.colInnerDfs = colInnerDfs;
+            this.colFlatFlags = colFlatFlags;
         }
     }
 
@@ -92,6 +101,20 @@ public final class OrganelliumDfClCompiler {
     private int varIdx = 0;
     private int funcIdx = 0;
     private CellParams cellParams; // null = interpolated no permitido
+
+    // ---- Caches de columna (FlatCache/Cache2D in-game): dos pasadas ----
+    // Pasa 1 (col_fill): evalua el subarbol de cada slot UNA vez por columna
+    // (25 por chunk) -> colScratch[slot*25+col]. Pasa 2 (df_eval): lee scratch.
+    // AHORRO REAL: vanilla reutiliza estos valores entre las ~49 esquinas Y;
+    // sin esto re-evaluamos los ruidos 2D caros 49x (por eso perdiamos vs CPU).
+    private final java.util.List<String> colSlotInnerFns = new java.util.ArrayList<>();
+    private final java.util.List<Boolean> colSlotIsFlat = new java.util.ArrayList<>();
+    private final java.util.Map<String, Integer> colSlotByInnerFn = new java.util.HashMap<>();
+
+    // ---- W-GPU v2 (WG-A/B): modo FP32 terreno-propio ----
+    /** FP32: -Dorganellium.gpu.fp32=true. Suelta paridad 1:1 (producto documentado). */
+    public static final boolean FP32 =
+            Boolean.parseBoolean(System.getProperty("organellium.gpu.fp32", "false"));
 
     private OrganelliumDfClCompiler(CellParams cp) {
         this.cellParams = cp;
@@ -397,18 +420,40 @@ public final class OrganelliumDfClCompiler {
         //  - Cache2D / CacheOnce: wrapped directo (funciones ya independientes de Y).
         if (isNoiseChunkWrapper(df)) {
             DensityFunction inner = noiseChunkWrapped(df);
-            boolean isFlat = df.getClass().getSimpleName().equals("FlatCache");
-            String innerFn;
-            if (isFlat) {
-                innerFn = ensureFunction(inner);
+            String cls = df.getClass().getSimpleName();
+            boolean colCacheOn = !FP32 && Boolean.parseBoolean(
+                    System.getProperty("organellium.gpu.colcache", "true"));
+            if ((cFlatCache.isInstance(df) || cCache2D.isInstance(df)) && colCacheOn) {
+                // Slot de columna: inner se evalua UNA vez por columna en col_fill;
+                // aqui solo leemos scratch. Slot id ASIGNADO POST-recursion para que
+                // las dependencias (slots anidados) tengan indice menor y col_fill
+                // las llene antes dentro del mismo work-item.
+                String innerFn = ensureFunction(inner);
+                boolean isFlat = cFlatCache.isInstance(df);
+                int slot = colSlotByInnerFn.computeIfAbsent(innerFn,
+                        k -> {
+                            colSlotInnerFns.add(innerFn);
+                            colSlotIsFlat.add(isFlat);
+                            return colSlotInnerFns.size() - 1;
+                        });
                 String v = nextVar();
                 sb.append(String.format(
-                        "    double %s = %s(((int)%s >> 2) << 2, 0.0, ((int)%s >> 2) << 2, allPerms, allOxys, allAmps, leafParams);\n",
+                        "    double %s = col_read(colScratch, %d, cx, cz, gBaseX, gBaseZ, cellW);\n",
+                        v, slot));
+                return v;
+            }
+            // CacheOnce: memo por posicion exacta de funcion pura -> passthrough.
+            // Tambien cae aqui FlatCache/Cache2D con colcache=false (aislamiento).
+            String innerFn = ensureFunction(inner);
+            if (cFlatCache.isInstance(df)) {
+                String v = nextVar();
+                sb.append(String.format(
+                        "    double %s = %s(((int)%s >> 2) << 2, 0.0, ((int)%s >> 2) << 2, allPerms, allOxys, allAmps, leafParams);%n",
                         v, innerFn, ix, iz));
                 return v;
             }
-            innerFn = ensureFunction(inner);
-            return ensureFunctionCall(innerFn, ix, iy, iz);
+            return innerFn + "(" + ix + "," + iy + "," + iz
+                    + ",allPerms,allOxys,allAmps,leafParams)";
         }
         throw new UnsupportedOperationException(
                 "G3b: nodo no soportado: " + df.getClass().getName());
@@ -744,15 +789,78 @@ public final class OrganelliumDfClCompiler {
             amps = new double[]{0};
         }
 
-        // Orden del programa: constantes+funciones de spline/df ANTES del kernel.
-        String src = KERNEL_TEMPLATE
+        // Firma extendida sobre el fuente ENSAMBLADO COMPLETO (funciones generadas
+        // Y helpers del template): llamadas y definiciones deben crecer JUNTAS.
+        // Leccion: leaf_eval/blended_eval viven en el TEMPLATE; si solo extiendo
+        // functions.toString(), las defs quedan cortas -> undeclared identifier.
+        int nSlots = colSlotInnerFns.size();
+        StringBuilder colFillBody = new StringBuilder();
+        for (int s = 0; s < nSlots; s++) {
+            // FlatCache: vanilla evalua en (quart(bx), 0.0, quart(bz)) [pin Y=0].
+            // Cache2D: primera-Y-de-la-columna (cyCol) - first-Y-wins del llenado.
+            String coordsExpr = colSlotIsFlat.get(s)
+                    ? "(((int)bx >> 2) << 2), 0.0, (((int)bz >> 2) << 2)"
+                    : "bx, cyCol, bz";
+            colFillBody.append(String.format(
+                    "colScratch[%d * 25 + gid] = %s(%s, allPerms, allOxys, allAmps, leafParamsCol, colScratch, gBaseX, gBaseZ, cellW);%n            ",
+                    s, colSlotInnerFns.get(s), coordsExpr));
+        }
+
+        String srcOut = KERNEL_TEMPLATE
                 .replace("__FUNCS__", functions.toString())
                 .replace("__BODY__", "")
-                .replace("__RESULT__", resultExpr);
-        LOGGER.info("[W-GPU dfcl] arbol compilado: hojas={} niveles={} funcs={} leafEvalCalls={} ceros={}",
+                .replace("__RESULT__", resultExpr)
+                .replace("__COLFILL_BODY__", colFillBody.toString());
+
+        // Reemplazos globales POST-ensamblado (idempotentes: los nuevos tails ya
+        // no contienen el patron original). col_fill es inmune por su param
+        // renombrado (leafParamsCol).
+        // OJO: hay DOS variantes de llamada - con espacios (fn bodies formateados)
+        // y sin espacios (emitCall/raiz). Y las DEFS deben conservar su ')' final.
+        srcOut = srcOut.replace(
+                ", allPerms, allOxys, allAmps, leafParams)",
+                ", allPerms, allOxys, allAmps, leafParams, colScratch, gBaseX, gBaseZ, cellW)");
+        srcOut = srcOut.replace(
+                ",allPerms,allOxys,allAmps,leafParams)",
+                ",allPerms,allOxys,allAmps,leafParams,colScratch,gBaseX,gBaseZ,cellW)");
+        srcOut = srcOut.replace(
+                "__global const double *leafParams)",
+                "__global const double *leafParams, __global const double *colScratch,"
+                        + " const int gBaseX, const int gBaseZ, const int cellW)");
+        // Variante de funciones generadas (ensureFunction): estrella pegada al tipo.
+        srcOut = srcOut.replace(
+                "__global const double* leafParams)",
+                "__global const double* leafParams, __global const double* colScratch,"
+                        + " const int gBaseX, const int gBaseZ, const int cellW)");
+
+        // WG-A: modo FP32 — conversion global double->float. Los literales
+        // hex-float doubles se convierten implicitamente al asignar (redondeo a
+        // float = EXACTAMENTE la semantica del modo). Sin paridad por diseño.
+        if (FP32) {
+            srcOut = srcOut.replace("double", "float");
+            // Literales SIN sufijo son double en CL: pasarlos a builtins
+            // sobrecargados (clamp/fmin/mix) con args float = "ambiguous call".
+            // Sufijar TODO literal flotante con f.
+            srcOut = srcOut.replaceAll("(0x[0-9a-fA-F]+\\.[0-9a-fA-F]*p[+-]?[0-9]+)(?![fF\\w])", "$1f");
+            srcOut = srcOut.replaceAll("((?<![\\w.])-?\\d+\\.\\d+(?:[eE][+-]?\\d+)?)(?![fF\\w])", "$1f");
+        }
+
+        LOGGER.info("[W-GPU dfcl] arbol compilado: hojas={} niveles={} funcs={} leafEvalCalls={} ceros={} colSlots={}",
                 leafOrder.size(), levelOffset, funcIdx,
-                countOccurrences(src, "leaf_eval("), countOccurrences(src, "return 0.0"));
-        return new Compiled(src, leafOrder, perms, oxys, amps, leafParams);
+                countOccurrences(srcOut, "leaf_eval("), countOccurrences(srcOut, "return 0.0"), nSlots);
+        // Referencias vivas de inners para diagnostico (los DensityFunction son
+        // estables: pertenecen al router compartido).
+        java.util.List<DensityFunction> innerDfs = new java.util.ArrayList<>();
+        for (String fn : colSlotInnerFns) {
+            for (var e : funcCache.entrySet()) {
+                if (e.getValue().equals(fn)) {
+                    innerDfs.add(e.getKey());
+                    break;
+                }
+            }
+        }
+        return new Compiled(srcOut, leafOrder, perms, oxys, amps, leafParams, nSlots,
+                innerDfs, new java.util.ArrayList<>(colSlotIsFlat));
     }
 
     private int levelCount(PerlinNoise noise) throws Exception {
@@ -1013,7 +1121,31 @@ static double perlin_core(__global const uchar *permBase,
                                    leafParams[base + 5], lx, ly, lz);
             }
 
+            static double col_read(__global const double *colScratch, int slot,
+                                   int cx, int cz, int gBaseX, int gBaseZ, int cellW) {
+                int colX = (cx - gBaseX) / cellW;
+                int colZ = (cz - gBaseZ) / cellW;
+                return colScratch[slot * 25 + colZ * 5 + colX];
+            }
+
             __FUNCS__
+
+            __kernel void col_fill(__global double *colScratch,
+                                   __global const int *meta,
+                                   __global const uchar *allPerms,
+                                   __global const double *allOxys,
+                                   __global const double *allAmps,
+                                   __global const double *leafParamsCol) {
+                int gid = get_global_id(0);
+                if (gid >= 25) return;
+                int gBaseX = meta[0];
+                int gBaseZ = meta[1];
+                int cellW = meta[2];
+                int cyCol = meta[3];
+                int bx = gBaseX + (gid % 5) * cellW;
+                int bz = gBaseZ + (gid / 5) * cellW;
+                __COLFILL_BODY__
+            }
 
             __kernel void df_eval(__global const int *ixs,
                                   __global const int *iys,
@@ -1022,6 +1154,10 @@ static double perlin_core(__global const uchar *permBase,
                                   __global const double *allOxys,
                                   __global const double *allAmps,
                                   __global const double *leafParams,
+                                  __global const double *colScratch,
+                                  const int gBaseX,
+                                  const int gBaseZ,
+                                  const int cellW,
                                   __global double *out,
                                   const int n) {
                 int gid = get_global_id(0);

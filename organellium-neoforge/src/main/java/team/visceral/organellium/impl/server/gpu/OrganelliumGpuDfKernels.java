@@ -42,6 +42,7 @@ public final class OrganelliumGpuDfKernels {
 
     public static final AtomicLong evalCalls = new AtomicLong();
     public static final AtomicLong evalSamples = new AtomicLong();
+    private static final AtomicLong debugScratchDumps = new AtomicLong();
 
     private OrganelliumGpuDfKernels() {
     }
@@ -65,6 +66,17 @@ public final class OrganelliumGpuDfKernels {
 
     public static double[] evalTree(OrganelliumDfClCompiler.Compiled tree,
                                     int[] xs, int[] ys, int[] zs) {
+        return evalTree(tree, xs, ys, zs, 0, 0, 4, 0);
+    }
+
+    /**
+     * Variante con parametros del grid de columnas (solo necesarios si
+     * tree.columnSlots &gt; 0): origen del grid de columnas en bloques, ancho de
+     * celda y la Y de la primera esquina (first-Y-wins de Cache2D).
+     */
+    public static double[] evalTree(OrganelliumDfClCompiler.Compiled tree,
+                                    int[] xs, int[] ys, int[] zs,
+                                    int gridBaseX, int gridBaseZ, int cellW, int colY) {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (!dev.isAvailable() || buildFailedGlobal.get()) return null;
         // Serializacion total del dispatch: los workers de worldgen llegan aqui
@@ -74,13 +86,14 @@ public final class OrganelliumGpuDfKernels {
             // FIX colapso worldgen: lookup NO-bloqueante. El build sincrono bajo
             // este lock congelaba TODOS los workers minutos (spawn-chunks-only bug).
             if (cp == null) return null;
-            return dispatch(dev, cp, tree, xs, ys, zs);
+            return dispatch(dev, cp, tree, xs, ys, zs, gridBaseX, gridBaseZ, cellW, colY);
         }
     }
 
     /** Registro por fuente: programa + kernel handle + buffers estaticos persistentes. */
-    private record ClProgram(long program, long kernel,
-                             long bufP, long bufO, long bufA, long bufL) {
+    private record ClProgram(long program, long kernel, long colKernel,
+                             long bufP, long bufO, long bufA, long bufL,
+                             long bufScratch, int columnSlots) {
     }
 
     private static final java.util.concurrent.ConcurrentHashMap<String, ClProgram> PROGRAMS =
@@ -114,6 +127,12 @@ public final class OrganelliumGpuDfKernels {
             LOGGER.warn("[W-GPU dfcl] createKernel fallo (err={})", kErr.get(0));
             return null;
         }
+        long colKern = clCreateKernel(program, "col_fill", kErr);
+        if (colKern == 0 || kErr.get(0) != CL_SUCCESS) {
+            LOGGER.warn("[W-GPU dfcl] createKernel col_fill fallo (err={})", kErr.get(0));
+            clReleaseKernel(kern);
+            return null;
+        }
 
         // Buffers ESTATICOS del arbol: suben UNA vez, viven hasta el fin del JVM.
         IntBuffer bErr = BufferUtils.createIntBuffer(1);
@@ -125,21 +144,33 @@ public final class OrganelliumGpuDfKernels {
                 toDoubleBuffer(tree.amps), bErr);
         long bufL = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
                 toDoubleBuffer(tree.leafParams), bErr);
-        if (bufP == 0 || bufO == 0 || bufA == 0 || bufL == 0 || bErr.get(0) != CL_SUCCESS) {
+        // Scratch de caches de columna: nSlots*25 doubles (contenido reescrito
+        // por col_fill en cada dispatch; el buffer persiste). Centinela -7777:
+        // si una lectura lo devuelve, col_fill no escribio esa celda.
+        int slots = Math.max(1, tree.columnSlots);
+        double[] sentinel = new double[slots * 25];
+        java.util.Arrays.fill(sentinel, -7777.0);
+        long bufScratch = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE | (long) CL_MEM_COPY_HOST_PTR,
+                toDoubleBuffer(sentinel), bErr);
+        if (bufP == 0 || bufO == 0 || bufA == 0 || bufL == 0 || bufScratch == 0
+                || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] buffers estaticos fallo (err={})", bErr.get(0));
-            releaseAll(bufP, bufO, bufA, bufL);
+            releaseAll(bufP, bufO, bufA, bufL, bufScratch);
             clReleaseKernel(kern);
+            clReleaseKernel(colKern);
             return null;
         }
 
-        ClProgram cp = new ClProgram(program, kern, bufP, bufO, bufA, bufL);
+        ClProgram cp = new ClProgram(program, kern, colKern, bufP, bufO, bufA, bufL,
+                bufScratch, tree.columnSlots);
         PROGRAMS.put(keyOf(tree), cp);
         return cp;
     }
 
     private static double[] dispatch(OrganelliumGpuDevice dev, ClProgram cp,
                                      OrganelliumDfClCompiler.Compiled tree,
-                                     int[] xs, int[] ys, int[] zs) {
+                                     int[] xs, int[] ys, int[] zs,
+                                     int gridBaseX, int gridBaseZ, int cellW, int colY) {
         int n = xs.length;
         IntBuffer bErr = BufferUtils.createIntBuffer(1);
 
@@ -162,6 +193,36 @@ public final class OrganelliumGpuDfKernels {
 
         long kern = cp.kernel();
         try {
+            // PASADA 1: col_fill (solo si el arbol tiene caches de columna).
+            // La cola es in-order => df_eval ve el scratch lleno.
+            if (cp.columnSlots() > 0) {
+                IntBuffer metaBuf = BufferUtils.createIntBuffer(5)
+                        .put(gridBaseX).put(gridBaseZ).put(cellW).put(colY)
+                        .put(cp.columnSlots()).flip();
+                long bufMeta = clCreateBuffer(dev.context(),
+                        (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, metaBuf, bErr);
+                if (bufMeta == 0) {
+                    releaseAll(bufX, bufY, bufZ, bufOut);
+                    return null;
+                }
+                try {
+                    clSetKernelArg1p(cp.colKernel(), 0, cp.bufScratch());
+                    clSetKernelArg1p(cp.colKernel(), 1, bufMeta);
+                    clSetKernelArg1p(cp.colKernel(), 2, cp.bufP());
+                    clSetKernelArg1p(cp.colKernel(), 3, cp.bufO());
+                    clSetKernelArg1p(cp.colKernel(), 4, cp.bufA());
+                    clSetKernelArg1p(cp.colKernel(), 5, cp.bufL());
+                    PointerBuffer gwsCol = memCallocPointer(1);
+                    gwsCol.put(0, 32); // 25 columnas redondeadas
+                    check(clEnqueueNDRangeKernel(dev.queue(), cp.colKernel(), 1,
+                            (PointerBuffer) null, gwsCol, (PointerBuffer) null,
+                            (PointerBuffer) null, (PointerBuffer) null), "col NDRange");
+                    memFree(gwsCol);
+                } finally {
+                    clReleaseMemObject(bufMeta);
+                }
+            }
+
             clSetKernelArg1p(kern, 0, bufX);
             clSetKernelArg1p(kern, 1, bufY);
             clSetKernelArg1p(kern, 2, bufZ);
@@ -169,8 +230,12 @@ public final class OrganelliumGpuDfKernels {
             clSetKernelArg1p(kern, 4, cp.bufO());
             clSetKernelArg1p(kern, 5, cp.bufA());
             clSetKernelArg1p(kern, 6, cp.bufL());
-            clSetKernelArg1p(kern, 7, bufOut);
-            clSetKernelArg1i(kern, 8, n);
+            clSetKernelArg1p(kern, 7, cp.bufScratch());
+            clSetKernelArg1i(kern, 8, gridBaseX);
+            clSetKernelArg1i(kern, 9, gridBaseZ);
+            clSetKernelArg1i(kern, 10, cellW);
+            clSetKernelArg1p(kern, 11, bufOut);
+            clSetKernelArg1i(kern, 12, n);
 
             PointerBuffer gws = memCallocPointer(1);
             gws.put(0, nextPow2(n));
@@ -178,6 +243,18 @@ public final class OrganelliumGpuDfKernels {
                     gws, (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null), "NDRange");
             memFree(gws);
             check(clFinish(dev.queue()), "finish");
+            // DEBUG colcache: primeras 3 tablas con slots -> volcar scratch al host.
+            if (cp.columnSlots() > 0 && debugScratchDumps.getAndIncrement() < 3) {
+                ByteBuffer sBuf = BufferUtils.createByteBuffer(cp.columnSlots() * 25 * 8);
+                check(clEnqueueReadBuffer(dev.queue(), cp.bufScratch(), true, 0, sBuf,
+                        (PointerBuffer) null, (PointerBuffer) null), "scratch read");
+                DoubleBuffer sf = sBuf.asDoubleBuffer();
+                StringBuilder sb2 = new StringBuilder("[W-GPU dfcl] scratch dump: ");
+                for (int i = 0; i < Math.min(13, cp.columnSlots() * 25); i++) {
+                    sb2.append(String.format("%.3f ", sf.get(i)));
+                }
+                LOGGER.warn(sb2.toString());
+            }
             ByteBuffer outBuf = BufferUtils.createByteBuffer(n * 8);
             check(clEnqueueReadBuffer(dev.queue(), bufOut, true, 0, outBuf,
                     (PointerBuffer) null, (PointerBuffer) null), "read");
@@ -192,7 +269,8 @@ public final class OrganelliumGpuDfKernels {
             // Recuperacion err=-36: la queue muere tras builds gigantes (driver NVIDIA).
             if (t.toString().contains("-36") && dev.recreateQueueIfBroken()) {
                 LOGGER.warn("[W-GPU dfcl] queue recreada - reintento de dispatch");
-                return dispatch(dev, cp, tree, xs, ys, zs); // un solo reintento
+                return dispatch(dev, cp, tree, xs, ys, zs,
+                        gridBaseX, gridBaseZ, cellW, colY); // un solo reintento
             }
             LOGGER.warn("[W-GPU dfcl] evaluacion fallo (fallback Java): {}", t.toString());
             return null;
@@ -311,11 +389,18 @@ public final class OrganelliumGpuDfKernels {
 
     /** Opciones de build - UNICA fuente de verdad (flags + clave de cache de binarios). */
     private static final String BUILD_OPTIONS =
-            "-cl-fp32-correctly-rounded-divide-sqrt -cl-opt-disable";
+            OrganelliumDfClCompiler.FP32
+                    // Hallazgo WG-C: el optimizador de NVIDIA muere silencioso
+                    // (err=-11, log vacio) sobre el kernel gigante EN CUALQUIER modo.
+                    // opt-disable = camino estable conocido; FP32 baja el costo
+                    // por punto ~30x vs FP64 (870us -> teorico ~30us).
+                    ? "-cl-opt-disable"
+                    : "-cl-fp32-correctly-rounded-divide-sqrt -cl-opt-disable";
 
     /** Marca de opciones de build en la clave de cache de binarios. */
     private static final String BUILD_OPTIONS_MARKER =
-            "\nBUILD_OPTS:" + BUILD_OPTIONS + "\n";
+            "\nBUILD_OPTS:" + BUILD_OPTIONS
+                    + (OrganelliumDfClCompiler.FP32 ? "|fp32" : "|fp64") + "\n";
 
     /** sha256 hex de un string (clave de cache). */
     private static String sha256(String s) {
