@@ -504,15 +504,18 @@ public final class OrganelliumGpuCornerCache {
         }
 
         long tDispatch = System.nanoTime();
-        // WG-D: usar el dispatcher por lotes para amortizar contención GPU-render.
+        // WG-D/G: usar el dispatcher por lotes. Si el chunk está alineado (2×2),
+        // se acumula con otros chunks del mismo cuadrado para batch 4×4 estilo C2ME.
         double[] out = OrganelliumGpuBatchDispatcher.submitAndAwait(compiled, xs, ys, zs,
-                firstCellX * cellW, firstCellZ * cellW, cellW, minYCell * cellH);
+                firstCellX * cellW, firstCellZ * cellW, cellW, minYCell * cellH,
+                firstCellX, firstCellZ);
         long dispatchUs = (System.nanoTime() - tDispatch) / 1000;
         int nTables = (int) chunkTablesBuilt.get() + 1;
         if (nTables <= 12 || nTables % 500 == 0) {
-            LOGGER.info("[W-GPU corners] dispatch {} pts = {} ms (tabla #{}, slots={}, batchQ={}, specH={})",
+            LOGGER.info("[W-GPU corners] dispatch {} pts = {} ms (tabla #{}, slots={}, batchQ={}, specH={}, aligned={})",
                     xs.length, dispatchUs / 1000.0, nTables, compiled.columnSlots,
-                    OrganelliumGpuBatchDispatcher.queueSize(), specHits.get());
+                    OrganelliumGpuBatchDispatcher.queueSize(), specHits.get(),
+                    OrganelliumGpuBatchDispatcher.isAligned(firstCellX, firstCellZ));
         }
         if (out == null) {
             LOGGER.warn("[W-GPU corners] dispatch null - GPU indisponible o batch fallo");

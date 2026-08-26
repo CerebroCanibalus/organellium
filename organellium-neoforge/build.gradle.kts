@@ -151,6 +151,8 @@ neoForge {
             systemProperty("organellium.fastnoise", providers.systemProperty("organellium.fastnoise").getOrElse("true"))
             // W-GPU G3c-wire: llenado de esquinas del interpolador via GPU (default OFF).
             systemProperty("organellium.gpu.fill", providers.systemProperty("organellium.gpu.fill").getOrElse("false"))
+            systemProperty("organellium.gpu.fp32", providers.systemProperty("organellium.gpu.fp32").getOrElse("true"))
+            systemProperty("organellium.gpu.batch4x4", providers.systemProperty("organellium.gpu.batch4x4").getOrElse("true"))
             systemProperty("organellium.gpu", providers.systemProperty("organellium.gpu").getOrElse("auto"))
 systemProperty("organellium.profile.timeline", providers.systemProperty("organellium.profile.timeline").getOrElse("false"))
 systemProperty("organellium.profile.timeline.out",

@@ -95,6 +95,11 @@ public final class WorldgenPhaseOffloader {
         return phases.contains(phase);
     }
 
+    /** Pool de workers para uso externo (BatchingNoiseScheduler). */
+    public ExecutorService getPool() {
+        return pool;
+    }
+
     /**
      * ¿El hilo actual es worker nuestro? Guard anti-recursión: cuando el trabajo
      * desviado re-invoca {@code ChunkStep.apply} desde el pool, el mixin debe

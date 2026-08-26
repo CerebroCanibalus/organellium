@@ -39,26 +39,29 @@ public abstract class ChunkStepOffloadMixin {
     @Inject(method = "apply", at = @At("HEAD"), cancellable = true)
     private void organellium$offloadPhase(WorldGenContext context, StaticCache2D<GenerationChunkHolder> region,
                                           ChunkAccess chunk, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
-        // Defensa en profundidad (lección del bug 0% del 2026-08-22): si el
-        // offloader falla por CUALQUIER motivo (clase errónea, config rota...),
-        // caer al camino VANILLA — nunca romper la cadena de futures de worldgen.
         try {
             WorldgenPhaseOffloader offloader = WorldgenPhaseOffloader.getInstance();
-            if (!offloader.enabledFor(normalize(((ChunkStep) (Object) this).targetStatus()))) {
-                return;
-            }
-            // Guard anti-recursión: la re-invocación desde el worker pasa recto.
-            if (offloader.isOnPoolWorker()) {
+            String phase = normalize(((ChunkStep) (Object) this).targetStatus());
+
+            // WG-G: NOISE phase → BatchingNoiseScheduler (acumula chunks alineados 2×2).
+            if (phase.equals("noise") && team.visceral.organellium.impl.server.BatchingNoiseScheduler.enabled()) {
+                if (offloader.isOnPoolWorker()) return; // guard anti-recursión pool
+                if (team.visceral.organellium.impl.server.BatchingNoiseScheduler.isRecursing()) return; // guard anti-recursión batch
+                int chunkX = chunk.getPos().x;
+                int chunkZ = chunk.getPos().z;
+                final ChunkStep self = (ChunkStep) (Object) this;
+                cir.setReturnValue(team.visceral.organellium.impl.server.BatchingNoiseScheduler.submitNoise(
+                        chunk, chunkX, chunkZ,
+                        () -> self.apply(context, region, chunk)));
                 return;
             }
 
+            // Fases offloaded (surface, carvers) → pool propio.
+            if (!offloader.enabledFor(phase)) return;
+            if (offloader.isOnPoolWorker()) return;
+
             final ChunkStep self = (ChunkStep) (Object) this;
-            String phase = normalize(((ChunkStep) (Object) this).targetStatus());
-            cir.setReturnValue(offloader.offload(phase, () -> {
-                // En el worker: re-invocación directa del cuerpo original.
-                // El guard isOnPoolWorker() ya está activo en este hilo.
-                return self.apply(context, region, chunk);
-            }));
+            cir.setReturnValue(offloader.offload(phase, () -> self.apply(context, region, chunk)));
         } catch (Throwable t) {
             org.slf4j.LoggerFactory.getLogger("Organellium/Threading")
                     .error("[Threading] offload fallo — cayendo a vanilla para esta fase", t);
