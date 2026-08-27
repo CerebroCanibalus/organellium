@@ -41,6 +41,17 @@ public class SurfaceSystemMixin {
     private static final Map<Integer, BlockState> ORGANELLIUM_ID_TO_STATE = new HashMap<>();
 
     @Unique
+    private static final ThreadLocal<int[]> organellium$tlBiomes = ThreadLocal.withInitial(() -> new int[256]);
+    @Unique
+    private static final ThreadLocal<int[]> organellium$tlSurfaceY = ThreadLocal.withInitial(() -> new int[256]);
+    @Unique
+    private static final ThreadLocal<int[]> organellium$tlWaterHeight = ThreadLocal.withInitial(() -> new int[256]);
+    @Unique
+    private static final ThreadLocal<float[]> organellium$tlSurfaceDepth = ThreadLocal.withInitial(() -> new float[256]);
+    @Unique
+    private static final ThreadLocal<float[]> organellium$tlNoise = ThreadLocal.withInitial(() -> new float[256]);
+
+    @Unique
     private static final Map<BlockState, Integer> ORGANELLIUM_STATE_TO_ID = new HashMap<>();
 
     static {
@@ -136,18 +147,35 @@ public class SurfaceSystemMixin {
             int chunkMinX = chunk.getPos().getMinBlockX();
             int chunkMinZ = chunk.getPos().getMinBlockZ();
             int minHeight = context.getMinGenY();
+            int maxHeight = minHeight + context.getGenDepth() - 1;
 
-            int[] biomes = new int[256];
-            int[] surfaceYArr = new int[256];
-            int[] waterHeightArr = new int[256];
-            float[] surfaceDepth = new float[256];
-            float[] noiseValues = new float[256];
+            // Thread-local buffers (no per-chunk allocation)
+            int[] biomes = organellium$tlBiomes.get();
+            int[] surfaceYArr = organellium$tlSurfaceY.get();
+            int[] waterHeightArr = organellium$tlWaterHeight.get();
+            float[] surfaceDepth = organellium$tlSurfaceDepth.get();
+            float[] noiseValues = organellium$tlNoise.get();
 
-            // Use FULL chunk Y range to avoid fragmentation between chunks.
-            // Band optimization (per-column surface ± margin) caused visible seams
-            // because adjacent chunks processed different Y ranges.
-            int globalMaxY = minHeight + context.getGenDepth() - 1;
-            int globalMinY = minHeight;
+            // Vanilla loop bounds: process from maxSurfaceY+1 down to minSurfaceLevel.
+            // minSurfaceLevel ≈ surfaceY - 8 (preliminarySurfaceCache).
+            // Use uniform range across chunk to avoid fragmentation.
+            int maxSurfaceY = Integer.MIN_VALUE;
+            int minSurfaceLevel = Integer.MAX_VALUE;
+            for (int x = 0; x < 16; x++) {
+                for (int z = 0; z < 16; z++) {
+                    int sy = chunk.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, x, z);
+                    if (sy > maxSurfaceY) maxSurfaceY = sy;
+                    // vanilla minSurfaceLevel = SURFACE_CELL_HEIGHTMASK(=8) + surfaceDepth(=0) - 8 = 0
+                    // But we use the actual surface to be safe
+                    int msl = Math.max(sy - 8, minHeight);
+                    if (msl < minSurfaceLevel) minSurfaceLevel = msl;
+                }
+            }
+            if (maxSurfaceY == Integer.MIN_VALUE) return; // empty chunk
+
+            int globalMaxY = Math.min(maxSurfaceY + 16, maxHeight); // small margin above for water/snow
+            int globalMinY = Math.max(minSurfaceLevel, minHeight);
+            if (globalMinY > globalMaxY) return;
 
             for (int x = 0; x < 16; x++) {
                 for (int z = 0; z < 16; z++) {
@@ -163,7 +191,6 @@ public class SurfaceSystemMixin {
                         biomes[colIdx] = 0;
                     }
 
-                    // stoneDepthArr is unused now (kernel computes sd from iteration counter)
                     surfaceYArr[colIdx] = surfaceY;
                     waterHeightArr[colIdx] = organellium$computeWaterHeight(chunk, x, z);
 
@@ -173,10 +200,7 @@ public class SurfaceSystemMixin {
                 }
             }
 
-            if (globalMinY > globalMaxY) return; // empty chunk
-
             int bandHeight = globalMaxY - globalMinY + 1;
-            int bandOffset = globalMinY - minHeight; // offset into the chunk's Y range
 
             // Dispatch to GPU with band parameters
             Map<BlockState, Integer> palette = new HashMap<>(ORGANELLIUM_STATE_TO_ID);
@@ -186,6 +210,9 @@ public class SurfaceSystemMixin {
             );
 
             if (results != null) {
+                // Direct palette writes (Noisium pattern): bypass chunk.setBlockState abstraction
+                // Cache FastSections per Y section index to avoid re-wrapping.
+                java.util.Map<Integer, team.visceral.organellium.impl.server.fastnoise.OrganelliumFastChunkSection> sectionCache = new java.util.HashMap<>();
                 int applied = 0;
                 for (int x = 0; x < 16; x++) {
                     for (int z = 0; z < 16; z++) {
@@ -196,12 +223,26 @@ public class SurfaceSystemMixin {
                                 BlockState state = ORGANELLIUM_ID_TO_STATE.get(stateId);
                                 if (state != null) {
                                     int worldY = y + globalMinY;
-                                    chunk.setBlockState(new BlockPos(chunkMinX + x, worldY, chunkMinZ + z), state, false);
+                                    int sectionIdx = chunk.getSectionIndex(worldY);
+                                    var fastSection = sectionCache.computeIfAbsent(sectionIdx, si -> {
+                                        var sec = chunk.getSection(si);
+                                        return sec != null ? new team.visceral.organellium.impl.server.fastnoise.OrganelliumFastChunkSection(sec) : null;
+                                    });
+                                    if (fastSection != null) {
+                                        int localY = worldY & 15;
+                                        fastSection.setBlockState(x, localY, z, state);
+                                    } else {
+                                        chunk.setBlockState(new BlockPos(chunkMinX + x, worldY, chunkMinZ + z), state, false);
+                                    }
                                     applied++;
                                 }
                             }
                         }
                     }
+                }
+                // Recalc block counts per modified section (deferred).
+                for (var sec : sectionCache.values()) {
+                    sec.recalculateCounts();
                 }
                 org.slf4j.LoggerFactory.getLogger("Organellium-GPU")
                         .info("[GPU Surface] Applied {} blocks (band {}-{}, {} levels)", applied, globalMinY, globalMaxY, bandHeight);
