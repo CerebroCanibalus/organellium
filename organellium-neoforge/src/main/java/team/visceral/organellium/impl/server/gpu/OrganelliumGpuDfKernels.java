@@ -767,10 +767,9 @@ public final class OrganelliumGpuDfKernels {
                             (PointerBuffer) null, gws, (PointerBuffer) null,
                             (PointerBuffer) null, (PointerBuffer) null), "surface rules NDRange");
                     memFree(gws);
-                    
-                    // No clFinish: clEnqueueReadBuffer(blocking=true) below waits for kernel.
-                    // Allows concurrent GPU commands from other chunks to interleave.
-                    
+
+                    check(clFinish(dev.queue()), "surface rules finish");
+
                     // Read results
                     ByteBuffer outBuf = BufferUtils.createByteBuffer(blockStates.length * 4);
                     check(clEnqueueReadBuffer(dev.queue(), bufBlockStates, true, 0, outBuf,
