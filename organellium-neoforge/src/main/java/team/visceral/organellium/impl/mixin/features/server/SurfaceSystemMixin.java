@@ -41,6 +41,17 @@ public class SurfaceSystemMixin {
     private static final Map<Integer, BlockState> ORGANELLIUM_ID_TO_STATE = new HashMap<>();
 
     @Unique
+    private static final ThreadLocal<int[]> organellium$tlBiomes = ThreadLocal.withInitial(() -> new int[256]);
+    @Unique
+    private static final ThreadLocal<int[]> organellium$tlSurfaceY = ThreadLocal.withInitial(() -> new int[256]);
+    @Unique
+    private static final ThreadLocal<int[]> organellium$tlWaterHeight = ThreadLocal.withInitial(() -> new int[256]);
+    @Unique
+    private static final ThreadLocal<float[]> organellium$tlSurfaceDepth = ThreadLocal.withInitial(() -> new float[256]);
+    @Unique
+    private static final ThreadLocal<float[]> organellium$tlNoise = ThreadLocal.withInitial(() -> new float[256]);
+
+    @Unique
     private static final Map<BlockState, Integer> ORGANELLIUM_STATE_TO_ID = new HashMap<>();
 
     static {
@@ -137,11 +148,11 @@ public class SurfaceSystemMixin {
             int chunkMinZ = chunk.getPos().getMinBlockZ();
             int minHeight = context.getMinGenY();
 
-            int[] biomes = new int[256];
-            int[] surfaceYArr = new int[256];
-            int[] waterHeightArr = new int[256];
-            float[] surfaceDepth = new float[256];
-            float[] noiseValues = new float[256];
+            int[] biomes = organellium$tlBiomes.get();
+            int[] surfaceYArr = organellium$tlSurfaceY.get();
+            int[] waterHeightArr = organellium$tlWaterHeight.get();
+            float[] surfaceDepth = organellium$tlSurfaceDepth.get();
+            float[] noiseValues = organellium$tlNoise.get();
 
             // Use FULL chunk Y range to avoid fragmentation between chunks.
             // Band optimization (per-column surface ± margin) caused visible seams
