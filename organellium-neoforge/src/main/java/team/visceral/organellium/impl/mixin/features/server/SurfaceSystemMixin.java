@@ -215,10 +215,15 @@ public class SurfaceSystemMixin {
 
     @Unique
     private static int organellium$computeWaterHeight(ChunkAccess chunk, int x, int z) {
+        // Vanilla logic: scan from WORLD_SURFACE_WG+1 downward; track waterHeight when fluid found.
+        // Optimization: use OCEAN_FLOOR_WG heightmap as starting point (cheap, O(1)).
+        // OCEAN_FLOOR_WG already points to highest non-empty block, which is where water would surface.
         int chunkMinX = chunk.getPos().getMinBlockX();
         int chunkMinZ = chunk.getPos().getMinBlockZ();
         int startY = chunk.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, x, z);
-        for (int y = startY; y >= chunk.getMinBuildHeight(); y--) {
+        // Scan down from surface (typically 5-10 blocks max to find water in overworld)
+        int minScan = Math.max(startY - 16, chunk.getMinBuildHeight());
+        for (int y = startY; y >= minScan; y--) {
             BlockState state = chunk.getBlockState(new BlockPos(chunkMinX + x, y, chunkMinZ + z));
             if (!state.getFluidState().isEmpty()) {
                 return y; // absolute Y
