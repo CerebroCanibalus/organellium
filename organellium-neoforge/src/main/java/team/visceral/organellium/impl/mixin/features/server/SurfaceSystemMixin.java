@@ -190,7 +190,7 @@ public class SurfaceSystemMixin {
                         for (int y = 0; y < bandHeight; y++) {
                             int idx = y * 256 + z * 16 + x;
                             int stateId = results[idx];
-                            if (stateId >= 0 && stateId < ORGANELLIUM_PALETTE_SIZE) {
+                            if (stateId > 0 && stateId < ORGANELLIUM_PALETTE_SIZE) {
                                 BlockState state = ORGANELLIUM_ID_TO_STATE.get(stateId);
                                 if (state != null) {
                                     int worldY = y + globalMinY;

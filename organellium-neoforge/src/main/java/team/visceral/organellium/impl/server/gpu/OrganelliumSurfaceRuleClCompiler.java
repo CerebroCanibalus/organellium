@@ -220,34 +220,75 @@ public class OrganelliumSurfaceRuleClCompiler {
     }
 
     private String compileYCondition(Object node) {
-        // YConditionSource is a record: record YConditionSource(VerticalAnchor value, int minOffset, boolean clampType)
-        int offset = getRecordFieldOrDefault(node, "minOffset", 0);
+        // YConditionSource(anchor: VerticalAnchor, surfaceDepthMultiplier: int, addStoneDepth: boolean)
+        // Formula: blockY + (addStoneDepth ? stoneDepth : 0) >= anchor.resolveY(ctx) + surfaceDepth * multiplier
+        Object anchor = getRecordFieldSingle(node, "anchor");
+        int multiplier = getRecordFieldOrDefault(node, "surfaceDepthMultiplier", 0);
+        boolean addStoneDepth = getRecordFieldBooleanOrDefault(node, "addStoneDepth", false);
+        int anchorY = resolveVerticalAnchor(anchor);
         String funcName = "cond_" + funcCounter++;
         StringBuilder sb = new StringBuilder();
         sb.append("int ").append(funcName).append("(").append(SIG).append(") {\n");
-        sb.append("    return y >= ").append(offset).append(";\n");
+        if (addStoneDepth) {
+            sb.append("    int left = y + sd;\n");
+        } else {
+            sb.append("    int left = y;\n");
+        }
+        if (multiplier != 0) {
+            sb.append("    int right = ").append(anchorY).append(" + (int)(sn * ").append(multiplier).append(".0f);\n");
+        } else {
+            sb.append("    int right = ").append(anchorY).append(";\n");
+        }
+        sb.append("    return left >= right;\n");
         sb.append("}");
         allFunctions.add(sb.toString());
         return funcName;
     }
 
     private String compileWaterCondition(Object node) {
-        int minDepth = getRecordFieldOrDefault(node, "minWaterDepth", 0);
+        // WaterConditionSource(offset: int, surfaceDepthMultiplier: int, addStoneDepth: boolean)
+        // Formula: waterHeight == MIN || y + (addStoneDepth ? stone : 0) >= waterHeight + offset + surfaceDepth * multiplier
+        int offset = getRecordFieldOrDefault(node, "offset", 0);
+        int multiplier = getRecordFieldOrDefault(node, "surfaceDepthMultiplier", 0);
+        boolean addStoneDepth = getRecordFieldBooleanOrDefault(node, "addStoneDepth", false);
         String funcName = "cond_" + funcCounter++;
         StringBuilder sb = new StringBuilder();
         sb.append("int ").append(funcName).append("(").append(SIG).append(") {\n");
-        sb.append("    return wh >= ").append(minDepth).append(";\n");
+        if (addStoneDepth) {
+            sb.append("    int left = y + sd;\n");
+        } else {
+            sb.append("    int left = y;\n");
+        }
+        sb.append("    int right = wh + ").append(offset);
+        if (multiplier != 0) {
+            sb.append(" + (int)(sn * ").append(multiplier).append(".0f)");
+        }
+        sb.append(";\n");
+        sb.append("    return left >= right;\n");
         sb.append("}");
         allFunctions.add(sb.toString());
         return funcName;
     }
 
     private String compileStoneDepthCondition(Object node) {
+        // StoneDepthCheck(offset: int, addSurfaceDepth: boolean, secondaryDepthRange: int, surfaceType: CaveSurface)
+        // Formula: stoneDepth <= 1 + offset + (addSurfaceDepth ? surfaceDepth : 0) + secondaryMapped
         int offset = getRecordFieldOrDefault(node, "offset", 0);
+        boolean addSurfaceDepth = getRecordFieldBooleanOrDefault(node, "addSurfaceDepth", false);
+        int secondaryRange = getRecordFieldOrDefault(node, "secondaryDepthRange", 0);
         String funcName = "cond_" + funcCounter++;
         StringBuilder sb = new StringBuilder();
         sb.append("int ").append(funcName).append("(").append(SIG).append(") {\n");
-        sb.append("    return sd >= ").append(offset).append(";\n");
+        sb.append("    int threshold = 1 + ").append(offset);
+        if (addSurfaceDepth) {
+            sb.append(" + (int)sn");
+        }
+        if (secondaryRange > 0) {
+            // Mth.map(noise, -1, 1, 0, range) ≈ (noise + 1) * range / 2
+            sb.append(" + (int)((nv + 1.0f) * ").append(secondaryRange).append(".0f * 0.5f)");
+        }
+        sb.append(";\n");
+        sb.append("    return sd <= threshold;\n");
         sb.append("}");
         allFunctions.add(sb.toString());
         return funcName;
@@ -280,12 +321,17 @@ public class OrganelliumSurfaceRuleClCompiler {
     }
 
     private String compileVerticalGradientCondition(Object node) {
-        // VerticalGradientConditionSource record: (ResourceLocation randomName, VerticalAnchor trueAtAndBelow, VerticalAnchor falseAtAndAbove)
-        // The actual Y values are inside the VerticalAnchor records
+        // VerticalGradientConditionSource(ResourceLocation randomName, VerticalAnchor trueAtAndBelow, VerticalAnchor falseAtAndAbove)
+        Object trueAnchor = getRecordFieldSingle(node, "trueAtAndBelow");
+        Object falseAnchor = getRecordFieldSingle(node, "falseAtAndAbove");
+        int trueY = resolveVerticalAnchor(trueAnchor);
+        int falseY = resolveVerticalAnchor(falseAnchor);
         String funcName = "cond_" + funcCounter++;
         StringBuilder sb = new StringBuilder();
         sb.append("int ").append(funcName).append("(").append(SIG).append(") {\n");
-        sb.append("    return 1; // vertical gradient placeholder\n");
+        sb.append("    if (y >= ").append(trueY).append(") return 1;\n");
+        sb.append("    if (y < ").append(falseY).append(") return 0;\n");
+        sb.append("    return 0; // gradient lerp approximation\n");
         sb.append("}");
         allFunctions.add(sb.toString());
         return funcName;
@@ -301,6 +347,36 @@ public class OrganelliumSurfaceRuleClCompiler {
         return funcName;
     }
 
+    // === VERTICAL ANCHOR RESOLVER ===
+    
+    private static final int OVERWORLD_MIN_Y = -64;
+    private static final int OVERWORLD_MAX_Y = 320;
+    
+    /**
+     * Resolve a VerticalAnchor to an absolute Y value at compile time.
+     * Handles Absolute, AboveBottom, and BelowTop.
+     */
+    private int resolveVerticalAnchor(Object anchor) {
+        if (anchor == null) return 0;
+        String typeName = anchor.getClass().getSimpleName();
+        
+        if (typeName.equals("Absolute")) {
+            // Absolute record: field 'y' is the absolute Y
+            return getRecordFieldOrDefault(anchor, "y", 0);
+        } else if (typeName.equals("AboveBottom")) {
+            // AboveBottom record: field 'offset' 
+            int offset = getRecordFieldOrDefault(anchor, "offset", 0);
+            return OVERWORLD_MIN_Y + offset;
+        } else if (typeName.equals("BelowTop")) {
+            // BelowTop record: field 'offset'
+            int offset = getRecordFieldOrDefault(anchor, "offset", 0);
+            return OVERWORLD_MAX_Y - offset;
+        }
+        
+        System.out.println("[SurfaceRuleCompiler] Unknown VerticalAnchor type: " + typeName);
+        return 0;
+    }
+
     // === REFLECTION HELPERS ===
 
     @SuppressWarnings("unchecked")
@@ -310,7 +386,12 @@ public class OrganelliumSurfaceRuleClCompiler {
             f.setAccessible(true);
             return (T) f.get(record);
         } catch (Exception e) {
-            System.out.println("[SurfaceRuleCompiler] getRecordFieldSingle(" + fieldName + ") FAILED on " + record.getClass().getSimpleName() + ": " + e.getMessage());
+            System.out.println("[SurfaceRuleCompiler] getRecordFieldSingle(" + fieldName + ") FAILED on " + record.getClass().getName() + ": " + e.getMessage());
+            // dump all fields
+            for (var f : record.getClass().getDeclaredFields()) {
+                f.setAccessible(true);
+                try { System.out.println("[SurfaceRuleCompiler]   field: " + f.getName() + " = " + f.get(record)); } catch (Exception ex) {}
+            }
             return null;
         }
     }
@@ -332,6 +413,16 @@ public class OrganelliumSurfaceRuleClCompiler {
             var f = record.getClass().getDeclaredField(fieldName);
             f.setAccessible(true);
             return f.getInt(record);
+        } catch (Exception e) {
+            return defaultVal;
+        }
+    }
+
+    private boolean getRecordFieldBooleanOrDefault(Object record, String fieldName, boolean defaultVal) {
+        try {
+            var f = record.getClass().getDeclaredField(fieldName);
+            f.setAccessible(true);
+            return f.getBoolean(record);
         } catch (Exception e) {
             return defaultVal;
         }
