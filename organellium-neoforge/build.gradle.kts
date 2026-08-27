@@ -156,6 +156,8 @@ neoForge {
             systemProperty("organellium.gpu", providers.systemProperty("organellium.gpu").getOrElse("auto"))
             systemProperty("organellium.gpu.surface", providers.systemProperty("organellium.gpu.surface").getOrElse("false"))
 systemProperty("organellium.profile.timeline", providers.systemProperty("organellium.profile.timeline").getOrElse("false"))
+            // W-S4: kill switch FEATURES profiler (default OFF; -Dorganellium.profile.features=true).
+            systemProperty("organellium.profile.features", providers.systemProperty("organellium.profile.features").getOrElse("false"))
 systemProperty("organellium.profile.timeline.out",
     providers.systemProperty("organellium.profile.timeline.out")
         .getOrElse(rootProject.layout.buildDirectory.file("cpu-gpu-timeline.csv").get().asFile.absolutePath))
