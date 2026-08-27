@@ -18,7 +18,7 @@ public class OrganelliumSurfaceRuleClCompiler {
     private final Map<BlockState, Integer> stateToId = new HashMap<>();
     private int funcCounter = 0;
 
-    private static final String SIG = "int x, int y, int z, int b, int sd, int wh, float sn, float nv";
+    private static final String SIG = "int x, int y, int z, int b, int sd, int wh, int sy, float sn, float nv";
     private static final String CALL = "x,y,z,b,sd,wh,sn,nv";
 
     public String compile(Object ruleSource, Map<BlockState, Integer> palette) {
@@ -49,7 +49,7 @@ public class OrganelliumSurfaceRuleClCompiler {
 
         kernel.append("__kernel void evaluate_surface_rules(\n");
         kernel.append("    global const int* biomes,\n");
-        kernel.append("    global const int* stoneDepth,\n");
+        kernel.append("    global const int* surfaceYArr,\n");
         kernel.append("    global const int* waterHeight,\n");
         kernel.append("    global const float* surfaceDepth,\n");
         kernel.append("    global const float* noiseValues,\n");
@@ -66,14 +66,15 @@ public class OrganelliumSurfaceRuleClCompiler {
         kernel.append("    int x = gid % 16;\n");
         kernel.append("    int z = gid / 16;\n");
         kernel.append("    int b = biomes[colIdx];\n");
-        kernel.append("    int sd = stoneDepth[colIdx];\n");
+        kernel.append("    int sy = surfaceYArr[colIdx]; // OCEAN_FLOOR heightmap per column\n");
         kernel.append("    int wh = waterHeight[colIdx];\n");
         kernel.append("    float sn = surfaceDepth[colIdx];\n");
         kernel.append("    float nv = noiseValues[colIdx];\n");
         kernel.append("    for (int y = height - 1; y >= 0; y--) {\n");
         kernel.append("        int worldY = y + minHeight;\n");
+        kernel.append("        int sd = (height - 1) - y; // iteration counter from top (vanilla: stoneDepthAbove)\n");
         kernel.append("        int outIdx = y * 256 + colIdx;\n");
-        kernel.append("        int result = ").append(rootFunc).append("(x, worldY, z, b, sd, wh, sn, nv);\n");
+        kernel.append("        int result = ").append(rootFunc).append("(x, worldY, z, b, sd, wh, sy, sn, nv);\n");
         kernel.append("        blockStates[outIdx] = result;\n");
         kernel.append("    }\n");
         kernel.append("}\n");
@@ -187,7 +188,15 @@ public class OrganelliumSurfaceRuleClCompiler {
         } else if (typeName.equals("NoiseThresholdConditionSource")) {
             result = compileNoiseCondition(node);
         } else if (typeName.equals("AbovePreliminarySurface")) {
-            result = emitConstantCond(1); // placeholder
+            // Vanilla: blockY >= getMinSurfaceLevel() (= preliminarySurfaceCache + surfaceDepth - 8)
+            // Approximation: blockY >= surfaceY - 8 (where surfaceY = OCEAN_FLOOR heightmap)
+            String funcName = "cond_" + funcCounter++;
+            StringBuilder sb = new StringBuilder();
+            sb.append("int ").append(funcName).append("(").append(SIG).append(") {\n");
+            sb.append("    return y >= sy - 8;\n");
+            sb.append("}");
+            allFunctions.add(sb.toString());
+            result = funcName;
         } else if (typeName.equals("Hole")) {
             result = emitConstantCond(0);
         } else if (typeName.equals("Steep")) {
@@ -208,12 +217,45 @@ public class OrganelliumSurfaceRuleClCompiler {
     }
 
     private String compileBiomeCondition(Object node) {
-        // BiomeConditionSource is a record: record BiomeConditionSource(List<ResourceKey<Biome>> biomes)
-        // We check biome == 0 placeholder for now
+        // BiomeConditionSource has field 'biomes': List<ResourceKey<Biome>>
+        // We need to extract the ResourceLocation hashes and check against the biome parameter
+        @SuppressWarnings("unchecked")
+        List<Object> biomes = getRecordFieldSingle(node, "biomes");
+        if (biomes == null || biomes.isEmpty()) {
+            return emitConstantCond(1); // fallback: always match
+        }
+        
+        // Build a set of biome hashes from ResourceKey.location().hashCode()
+        Set<Integer> biomeHashes = new HashSet<>();
+        for (Object resourceKey : biomes) {
+            try {
+                // ResourceKey.location() returns ResourceLocation
+                var locMethod = resourceKey.getClass().getMethod("location");
+                Object location = locMethod.invoke(resourceKey);
+                // ResourceLocation.toString() returns "minecraft:plains" etc
+                int hash = location.toString().hashCode() & 0xFFFF;
+                biomeHashes.add(hash);
+            } catch (Exception e) {
+                System.out.println("[SurfaceRuleCompiler] biome hash FAILED: " + e.getMessage());
+            }
+        }
+        
         String funcName = "cond_" + funcCounter++;
         StringBuilder sb = new StringBuilder();
         sb.append("int ").append(funcName).append("(").append(SIG).append(") {\n");
-        sb.append("    return 1; // biome check placeholder\n");
+        sb.append("    // Check biome hashes: ").append(biomeHashes).append("\n");
+        if (biomeHashes.size() == 1) {
+            sb.append("    return b == ").append(biomeHashes.iterator().next()).append(";\n");
+        } else {
+            sb.append("    return ");
+            boolean first = true;
+            for (int h : biomeHashes) {
+                if (!first) sb.append(" || ");
+                sb.append("b == ").append(h);
+                first = false;
+            }
+            sb.append(";\n");
+        }
         sb.append("}");
         allFunctions.add(sb.toString());
         return funcName;
@@ -247,13 +289,15 @@ public class OrganelliumSurfaceRuleClCompiler {
 
     private String compileWaterCondition(Object node) {
         // WaterConditionSource(offset: int, surfaceDepthMultiplier: int, addStoneDepth: boolean)
-        // Formula: waterHeight == MIN || y + (addStoneDepth ? stone : 0) >= waterHeight + offset + surfaceDepth * multiplier
+        // Vanilla: waterHeight == Integer.MIN_VALUE || y + (addStone ? stone : 0) >= waterHeight + offset + sn * multiplier
         int offset = getRecordFieldOrDefault(node, "offset", 0);
         int multiplier = getRecordFieldOrDefault(node, "surfaceDepthMultiplier", 0);
         boolean addStoneDepth = getRecordFieldBooleanOrDefault(node, "addStoneDepth", false);
         String funcName = "cond_" + funcCounter++;
         StringBuilder sb = new StringBuilder();
         sb.append("int ").append(funcName).append("(").append(SIG).append(") {\n");
+        // Vanilla special case: MIN_VALUE means "no water found" → always true
+        sb.append("    if (wh == -2147483648) return 1;\n");
         if (addStoneDepth) {
             sb.append("    int left = y + sd;\n");
         } else {
@@ -322,6 +366,8 @@ public class OrganelliumSurfaceRuleClCompiler {
 
     private String compileVerticalGradientCondition(Object node) {
         // VerticalGradientConditionSource(ResourceLocation randomName, VerticalAnchor trueAtAndBelow, VerticalAnchor falseAtAndAbove)
+        // Wiki: "true_at_and_below: succeeds if y <= this value" → Y <= trueY → true (use that block)
+        // Wiki: "false_at_and_above: fails if y >= this value" → Y >= falseY → false
         Object trueAnchor = getRecordFieldSingle(node, "trueAtAndBelow");
         Object falseAnchor = getRecordFieldSingle(node, "falseAtAndAbove");
         int trueY = resolveVerticalAnchor(trueAnchor);
@@ -329,8 +375,8 @@ public class OrganelliumSurfaceRuleClCompiler {
         String funcName = "cond_" + funcCounter++;
         StringBuilder sb = new StringBuilder();
         sb.append("int ").append(funcName).append("(").append(SIG).append(") {\n");
-        sb.append("    if (y >= ").append(trueY).append(") return 1;\n");
-        sb.append("    if (y < ").append(falseY).append(") return 0;\n");
+        sb.append("    if (y <= ").append(trueY).append(") return 1;\n");
+        sb.append("    if (y >= ").append(falseY).append(") return 0;\n");
         sb.append("    return 0; // gradient lerp approximation\n");
         sb.append("}");
         allFunctions.add(sb.toString());
@@ -403,7 +449,17 @@ public class OrganelliumSurfaceRuleClCompiler {
             f.setAccessible(true);
             return (List<T>) f.get(record);
         } catch (Exception e) {
-            System.out.println("[SurfaceRuleCompiler] getRecordField(" + fieldName + ") FAILED on " + record.getClass().getSimpleName() + ": " + e.getMessage());
+            // Try all fields to find the list
+            for (var f : record.getClass().getDeclaredFields()) {
+                f.setAccessible(true);
+                try {
+                    Object val = f.get(record);
+                    if (val instanceof List<?> list) {
+                        System.out.println("[SurfaceRuleCompiler] getRecordField found list in field '" + f.getName() + "' size=" + list.size());
+                        return (List<T>) list;
+                    }
+                } catch (Exception ex) {}
+            }
             return List.of();
         }
     }

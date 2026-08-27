@@ -138,14 +138,16 @@ public class SurfaceSystemMixin {
             int minHeight = context.getMinGenY();
 
             int[] biomes = new int[256];
-            int[] stoneDepthArr = new int[256];
+            int[] surfaceYArr = new int[256];
             int[] waterHeightArr = new int[256];
             float[] surfaceDepth = new float[256];
             float[] noiseValues = new float[256];
 
-            // Compute surface band: min/max Y across all columns + margin
-            int globalMaxY = Integer.MIN_VALUE;
-            int globalMinY = Integer.MAX_VALUE;
+            // Use FULL chunk Y range to avoid fragmentation between chunks.
+            // Band optimization (per-column surface ± margin) caused visible seams
+            // because adjacent chunks processed different Y ranges.
+            int globalMaxY = minHeight + context.getGenDepth() - 1;
+            int globalMinY = minHeight;
 
             for (int x = 0; x < 16; x++) {
                 for (int z = 0; z < 16; z++) {
@@ -153,16 +155,16 @@ public class SurfaceSystemMixin {
 
                     int surfaceY = chunk.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, x, z);
 
-                    // Track band bounds (margin of 32 below, 24 above surface)
-                    int colMinY = Math.max(surfaceY - 32, minHeight);
-                    int colMaxY = Math.min(surfaceY + 24, minHeight + context.getGenDepth() - 1);
-                    globalMinY = Math.min(globalMinY, colMinY);
-                    globalMaxY = Math.max(globalMaxY, colMaxY);
-
                     var biomeHolder = biomeManager.getBiome(new BlockPos(chunkMinX + x, surfaceY, chunkMinZ + z));
-                    biomes[colIdx] = biomeHolder != null ? biomeHolder.hashCode() & 0xFFFF : 0;
+                    // Hash must match compiler: ResourceKey.location().toString().hashCode() & 0xFFFF
+                    if (biomeHolder != null && biomeHolder.unwrapKey().isPresent()) {
+                        biomes[colIdx] = biomeHolder.unwrapKey().get().location().toString().hashCode() & 0xFFFF;
+                    } else {
+                        biomes[colIdx] = 0;
+                    }
 
-                    stoneDepthArr[colIdx] = organellium$computeStoneDepth(chunk, x, z);
+                    // stoneDepthArr is unused now (kernel computes sd from iteration counter)
+                    surfaceYArr[colIdx] = surfaceY;
                     waterHeightArr[colIdx] = organellium$computeWaterHeight(chunk, x, z);
 
                     // Placeholder noise values
@@ -179,7 +181,7 @@ public class SurfaceSystemMixin {
             // Dispatch to GPU with band parameters
             Map<BlockState, Integer> palette = new HashMap<>(ORGANELLIUM_STATE_TO_ID);
             int[] results = OrganelliumSurfaceRuleKernels.evaluate(
-                    ruleSource, palette, biomes, stoneDepthArr, waterHeightArr,
+                    ruleSource, palette, biomes, surfaceYArr, waterHeightArr,
                     surfaceDepth, noiseValues, bandHeight, globalMinY
             );
 
@@ -212,35 +214,18 @@ public class SurfaceSystemMixin {
     }
 
     @Unique
-    private static int organellium$computeStoneDepth(ChunkAccess chunk, int x, int z) {
-        int chunkMinX = chunk.getPos().getMinBlockX();
-        int chunkMinZ = chunk.getPos().getMinBlockZ();
-        // Start from heightmap surface, not MAX_BUILD_HEIGHT
-        int startY = chunk.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, x, z);
-        int depth = 0;
-        for (int y = startY; y >= chunk.getMinBuildHeight(); y--) {
-            BlockState state = chunk.getBlockState(new BlockPos(chunkMinX + x, y, chunkMinZ + z));
-            if (state.is(Blocks.STONE) || state.is(Blocks.DEEPSLATE) || state.is(Blocks.BEDROCK)) {
-                depth++;
-            } else {
-                break;
-            }
-        }
-        return depth;
-    }
-
-    @Unique
     private static int organellium$computeWaterHeight(ChunkAccess chunk, int x, int z) {
         int chunkMinX = chunk.getPos().getMinBlockX();
         int chunkMinZ = chunk.getPos().getMinBlockZ();
-        // Start from heightmap surface, not MAX_BUILD_HEIGHT
         int startY = chunk.getHeight(Heightmap.Types.OCEAN_FLOOR_WG, x, z);
         for (int y = startY; y >= chunk.getMinBuildHeight(); y--) {
             BlockState state = chunk.getBlockState(new BlockPos(chunkMinX + x, y, chunkMinZ + z));
             if (!state.getFluidState().isEmpty()) {
-                return y - chunk.getMinBuildHeight();
+                return y; // absolute Y
             }
         }
-        return 0;
+        // Vanilla uses Integer.MIN_VALUE as sentinel for "no water found"
+        // WaterConditionSource has special case: if waterHeight == MIN_VALUE → always true
+        return Integer.MIN_VALUE;
     }
 }
