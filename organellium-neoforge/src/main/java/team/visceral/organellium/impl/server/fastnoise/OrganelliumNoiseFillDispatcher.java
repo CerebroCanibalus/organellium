@@ -49,20 +49,36 @@ public final class OrganelliumNoiseFillDispatcher {
     private static final java.util.concurrent.atomic.AtomicLong FALLBACK_EMPTY = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong FALLBACK_KILL = new java.util.concurrent.atomic.AtomicLong();
 
+    // === Telemetria de timing (para medir overhead del bypass W3.10) ===
+    private static final java.util.concurrent.atomic.AtomicLong TOTAL_NS = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong REFLECTION_NS = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong WRITE_NS = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong FINALIZE_NS = new java.util.concurrent.atomic.AtomicLong();
+
     /** Reportar estadisticas de uso del bypass (llamado desde el harness). */
     public static String getTelemetry() {
         long attempts = ATTEMPTS.get();
         long applied = APPLIED.get();
         long fbEmpty = FALLBACK_EMPTY.get();
         long fbKill = FALLBACK_KILL.get();
-        return String.format("attempts=%d applied=%d(%.1f%%) fbEmpty=%d fbKill=%d",
+        long n = applied > 0 ? applied : 1;
+        long totalMs = TOTAL_NS.get() / 1_000_000L;
+        long reflMs = REFLECTION_NS.get() / 1_000_000L;
+        long writeMs = WRITE_NS.get() / 1_000_000L;
+        long finMs = FINALIZE_NS.get() / 1_000_000L;
+        double avgMs = applied > 0 ? (double) TOTAL_NS.get() / 1_000_000.0 / n : 0;
+        double avgReflPct = totalMs > 0 ? 100.0 * reflMs / totalMs : 0;
+        double avgWritePct = totalMs > 0 ? 100.0 * writeMs / totalMs : 0;
+        double avgFinPct = totalMs > 0 ? 100.0 * finMs / totalMs : 0;
+        return String.format("attempts=%d applied=%d(%.1f%%) fbEmpty=%d fbKill=%d | avg=%.2fms/chunk [refl=%.1f%% write=%.1f%% fin=%.1f%%]",
                 attempts, applied, attempts > 0 ? 100.0 * applied / attempts : 0,
-                fbEmpty, fbKill);
+                fbEmpty, fbKill, avgMs, avgReflPct, avgWritePct, avgFinPct);
     }
 
     /** Reset de contadores (para ventanas de medicion). */
     public static void resetTelemetry() {
         ATTEMPTS.set(0); APPLIED.set(0); FALLBACK_EMPTY.set(0); FALLBACK_KILL.set(0);
+        TOTAL_NS.set(0); REFLECTION_NS.set(0); WRITE_NS.set(0); FINALIZE_NS.set(0);
     }
 
     public static void recordFallbackNonEmpty() {
@@ -195,6 +211,7 @@ public final class OrganelliumNoiseFillDispatcher {
             int minimumY) {
 
         ATTEMPTS.incrementAndGet();
+        long t0 = System.nanoTime();
 
         ChunkPos chunkPos = chunk.getPos();
         int chunkStartX = chunkPos.getMinBlockX();
@@ -210,10 +227,12 @@ public final class OrganelliumNoiseFillDispatcher {
         // cellWidth y cellHeight en 1.21.1 Mojang son protected en NoiseChunk.
         // Reflection (module barrier workaround — Accessor mixins NO usables desde
         // código regular, ver lección regla 14 cuarta iteración).
+        long tRefl = System.nanoTime();
         int cellWidth = invokeCellWidth(noiseChunk);
         int verticalCellBlockCount = invokeCellHeight(noiseChunk);
         int i1 = 16 / cellWidth;
         int j1 = 16 / cellWidth;
+        REFLECTION_NS.addAndGet(System.nanoTime() - tRefl);
 
         LevelChunkSection[] sections = chunk.getSections();
 
@@ -250,7 +269,9 @@ public final class OrganelliumNoiseFillDispatcher {
                                 double cellZProgress = (double) cellBlockZ / (double) cellWidth;
                                 noiseChunk.updateForZ(blockZ, cellZProgress);
 
+                                long tRefl2 = System.nanoTime();
                                 BlockState blockstate = invokeGetInterpolatedState(noiseChunk);
+                                REFLECTION_NS.addAndGet(System.nanoTime() - tRefl2);
                                 if (blockstate == null) {
                                     blockstate = defaultBlock;
                                 }
@@ -271,11 +292,13 @@ public final class OrganelliumNoiseFillDispatcher {
                                         fastSection = (fastSections[sectionIdx] = new OrganelliumFastChunkSection(levelChunkSection));
                                     }
 
+                                    long tWrite = System.nanoTime();
                                     if (blockstate == null) {
                                         fastSection.setDefaultBlockState(blockXInSection, blockYInSection, blockZInSection, defaultBlock);
                                     } else {
                                         fastSection.setBlockState(blockXInSection, blockYInSection, blockZInSection, blockstate);
                                     }
+                                    WRITE_NS.addAndGet(System.nanoTime() - tWrite);
 
                                     // Aquifer fluid tick handling (idéntico a vanilla).
                                     if (aquifer.shouldScheduleFluidUpdate() && !blockstate.getFluidState().isEmpty()) {
@@ -295,6 +318,7 @@ public final class OrganelliumNoiseFillDispatcher {
         noiseChunk.stopInterpolation();
 
         // Recalcular counts + heightmaps UNA VEZ por sección (no per-write).
+        long tFin = System.nanoTime();
         for (OrganelliumFastChunkSection fastSection : fastSections) {
             if (fastSection != null) {
                 fastSection.recalculateCounts();
@@ -309,6 +333,9 @@ public final class OrganelliumNoiseFillDispatcher {
 
         // Marcar el chunk como dirty (vanilla lo hace per-write via setBlockState).
         chunk.setUnsaved(true);
+        FINALIZE_NS.addAndGet(System.nanoTime() - tFin);
+
+        TOTAL_NS.addAndGet(System.nanoTime() - t0);
         APPLIED.incrementAndGet();
     }
 }

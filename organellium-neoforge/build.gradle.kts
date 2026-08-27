@@ -155,6 +155,8 @@ neoForge {
             systemProperty("organellium.gpu.batch4x4", providers.systemProperty("organellium.gpu.batch4x4").getOrElse("false"))
             systemProperty("organellium.gpu", providers.systemProperty("organellium.gpu").getOrElse("auto"))
             systemProperty("organellium.gpu.surface", providers.systemProperty("organellium.gpu.surface").getOrElse("false"))
+            // W-S5: kill switch GPU OreFeature MVP (default OFF; -Dorganellium.gpu.orefeature=true).
+            systemProperty("organellium.gpu.orefeature", providers.systemProperty("organellium.gpu.orefeature").getOrElse("false"))
 systemProperty("organellium.profile.timeline", providers.systemProperty("organellium.profile.timeline").getOrElse("false"))
             // W-S4: kill switch FEATURES profiler (default OFF; -Dorganellium.profile.features=true).
             systemProperty("organellium.profile.features", providers.systemProperty("organellium.profile.features").getOrElse("false"))
