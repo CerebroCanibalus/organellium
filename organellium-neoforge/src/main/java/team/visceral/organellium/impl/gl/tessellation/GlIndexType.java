@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/gl/tessellation/GlIndexType.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.gl.tessellation;
 
 import org.lwjgl.opengl.GL32C;

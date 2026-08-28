@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.scheduler;
 
 /**
@@ -7,6 +8,5 @@ package team.visceral.organellium.engine.scheduler;
  * first). The worker pool drains {@code readyTasks()} in priority order with
  * anti-starvation for far chunks (ENGINE.md 3.1).</p>
  */
-// [DELTA] — Organellium Engine (F8): tarea de worldgen.
 public record ChunkTask(ChunkPosition position, String phase, int priority) {
 }

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.texture;
 
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;

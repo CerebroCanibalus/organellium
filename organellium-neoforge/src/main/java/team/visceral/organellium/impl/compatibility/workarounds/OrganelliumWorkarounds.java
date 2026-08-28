@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.compatibility.workarounds;
 
 import team.visceral.cytoplasm.compat.workarounds.Workarounds;
@@ -21,7 +22,6 @@ import static team.visceral.organellium.impl.Organellium.MODNAME;
  * ({@link team.visceral.cytoplasm.compat.workarounds.Workarounds}); this class supplies
  * the platform-specific {@link WorkaroundDetector} (oshi GPU probe, OS session type).
  */
-// [DELTA] — F7: detector de plataforma → núcleo unificado en Cytoplasm.
 public final class OrganelliumWorkarounds {
     private static final Logger LOGGER = LoggerFactory.getLogger(MODNAME + "-Workarounds");
 

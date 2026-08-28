@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/gl/attribute/GlVertexFormat.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.gl.attribute;
 
 import java.util.EnumMap;

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce.metrics;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -16,7 +17,6 @@ import team.visceral.organellium.impl.cauce.scheduler.CauceLane;
 
 import java.util.Locale;
 
-// [DELTA] — Módulo Cauce: métricas de ciclo de vida de chunks (tiempos, latencias).
 // Registra scheduled→built→rendered y expone las latencias que /organellium cauce
 // status muestra al jugador.
 public class ChunkLifecycleMetrics {
@@ -35,6 +35,11 @@ public class ChunkLifecycleMetrics {
     private final LongArrayList builtToUploaded = new LongArrayList();
     private final LongArrayList uploadedToVisible = new LongArrayList();
     private final LongArrayList endToEnd = new LongArrayList();
+
+    // W8 ADMIT METRIC: contador de submits aceptados vs rechazados (backpressure)
+    // Para diagnosticar si el cuello es admission (semáforo lleno) o worker pool (lento).
+    private int submitAccepted = 0;
+    private int submitRejected = 0;
 
     private long lastLogTime = System.currentTimeMillis();
 
@@ -95,6 +100,22 @@ public class ChunkLifecycleMetrics {
         if (snapshot.statusReady != 0) {
             addLatency(readyToScheduled, snapshot.statusReady, now);
         }
+    }
+
+    /**
+     * W8 ADMIT METRIC: registra un submit exitoso al Cauce BUILD lane.
+     * Llamado desde RenderSectionManager cuando {@code cauceRouter.submitBuild} retorna true.
+     */
+    public synchronized void recordSubmitAccepted() {
+        this.submitAccepted++;
+    }
+
+    /**
+     * W8 ADMIT METRIC: registra un submit rechazado por backpressure.
+     * Llamado desde RenderSectionManager cuando {@code cauceRouter.submitBuild} retorna false.
+     */
+    public synchronized void recordSubmitRejected() {
+        this.submitRejected++;
     }
 
     public synchronized void recordBuilt(long sectionKey) {
@@ -200,13 +221,18 @@ public class ChunkLifecycleMetrics {
         return String.format(Locale.ROOT,
                 "[Cauce] chunk lifecycle latencies (ms) over last ~5s | " +
                         "received->ready: %s | ready->scheduled: %s | scheduled->built: %s | " +
-                        "built->uploaded: %s | uploaded->visible: %s | e2e: %s",
+                        "built->uploaded: %s | uploaded->visible: %s | e2e: %s | " +
+                        "ADMIT accepted=%d rejected=%d ratio=%.1f%%",
                 formatLatency(receivedToReady),
                 formatLatency(readyToScheduled),
                 formatLatency(scheduledToBuilt),
                 formatLatency(builtToUploaded),
                 formatLatency(uploadedToVisible),
-                formatLatency(endToEnd)
+                formatLatency(endToEnd),
+                this.submitAccepted,
+                this.submitRejected,
+                this.submitAccepted + this.submitRejected == 0 ? 0.0
+                        : 100.0 * this.submitRejected / (this.submitAccepted + this.submitRejected)
         );
     }
 
@@ -265,6 +291,9 @@ public class ChunkLifecycleMetrics {
         builtToUploaded.clear();
         uploadedToVisible.clear();
         endToEnd.clear();
+        // W8 ADMIT METRIC: también limpiar contadores al emitir report
+        this.submitAccepted = 0;
+        this.submitRejected = 0;
     }
 
     private static class Snapshot {

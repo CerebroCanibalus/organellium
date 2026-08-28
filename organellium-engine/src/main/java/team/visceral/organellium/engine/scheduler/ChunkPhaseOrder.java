@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.scheduler;
 
 import team.visceral.cytoplasm.telemetry.ServerChunkMetrics;
@@ -14,7 +15,6 @@ import java.util.List;
  * The Engine maps the MC {@code ChunkStatus} enum onto these opaque names via the
  * NeoForge bridge in {@code impl/server/}.</p>
  */
-// [DELTA] — Organellium Engine (F8): cadena de statuses 1.21.1.
 public final class ChunkPhaseOrder {
     private static final List<String> PHASES =
             Collections.unmodifiableList(Arrays.asList(ServerChunkMetrics.vanillaChunkStatusPhases()));

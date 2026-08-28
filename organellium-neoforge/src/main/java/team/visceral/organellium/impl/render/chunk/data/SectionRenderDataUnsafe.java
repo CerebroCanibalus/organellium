@@ -1,9 +1,9 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.chunk.data;
 
 import team.visceral.organellium.impl.model.quad.properties.ModelQuadFacing;
 import org.lwjgl.system.MemoryUtil;
 
-// [DELTA] — Módulo SectionRenderData: acceso Unsafe a la geometría de sección.
 // Expone offsets brutos de vértices/índices y conteos para construir los
 // DrawElementsIndirectCommand. Cuidado: getIndexOffset() devuelve un BYTE offset
 // (allocation.getOffset()*4) mientras glMultiDrawElementsIndirect espera un INDEX

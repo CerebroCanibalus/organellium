@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.vertex.serializers;
 
 import it.unimi.dsi.fastutil.longs.Long2ReferenceMap;

@@ -1,9 +1,9 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce;
 
 import team.visceral.organellium.impl.Organellium;
 import team.visceral.organellium.impl.cauce.scheduler.CauceScheduler;
 
-// [DELTA] — Módulo Cauce: orquestador singleton del scheduler asíncrono de chunks.
 // Punto de entrada único de Cauce: inicializa el scheduler, aplica compat checks y
 // expone los toggles de runtime (/organellium module cauce).
 public final class CauceOrchestrator {

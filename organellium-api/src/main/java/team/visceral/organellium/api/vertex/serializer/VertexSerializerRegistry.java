@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: api
 package team.visceral.organellium.api.vertex.serializer;
 
 import team.visceral.organellium.api.vertex.format.VertexFormatDescription;

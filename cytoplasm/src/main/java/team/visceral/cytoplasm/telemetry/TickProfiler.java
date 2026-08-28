@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: cytoplasm
 package team.visceral.cytoplasm.telemetry;
 
 import java.util.Locale;
@@ -16,7 +17,6 @@ import java.util.Locale;
  * tickProfiler.endTick();
  * }</pre>
  */
-// [DELTA] — Cytoplasm: harness server (TPS/mSPT).
 public class TickProfiler {
     /** Ideal tick interval in milliseconds (20 TPS). */
     public static final double TICK_INTERVAL_MS = 1000.0 / 20.0;

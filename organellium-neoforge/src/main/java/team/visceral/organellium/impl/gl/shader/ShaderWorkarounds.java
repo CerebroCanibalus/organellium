@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/gl/shader/ShaderWorkarounds.java
+// Organellium module: neoforge
 // Copyright 2020 Grondag
 //
 //   Licensed under the Apache License, Version 2.0 (the "License");

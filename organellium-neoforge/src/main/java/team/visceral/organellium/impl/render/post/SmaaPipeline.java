@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.post;
 
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -38,7 +39,6 @@ import team.visceral.organellium.impl.render.chunk.shader.ShaderBindingContext;
  * </ul>
  * </p>
  */
-// [DELTA] — Módulo SMAA: pipeline post-proceso SMAA 3-pass (edges→blend→weights).
 // Crea los FBO/VAO/programas GL del paso, ejecuta los shaders sobre la imagen
 // final y restaura el estado anterior. No hay cadena FBO formal todavía.
 public class SmaaPipeline extends GlObject {

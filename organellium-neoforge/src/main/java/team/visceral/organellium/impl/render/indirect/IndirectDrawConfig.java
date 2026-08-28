@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.indirect;
 
 import org.jetbrains.annotations.Nullable;
@@ -6,7 +7,6 @@ import org.lwjgl.opengl.GLCapabilities;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
-// [DELTA] — Módulo IndirectDraw: feature flags del renderer indirecto.
 /**
  * Feature flags for the experimental indirect-draw renderer.
  *

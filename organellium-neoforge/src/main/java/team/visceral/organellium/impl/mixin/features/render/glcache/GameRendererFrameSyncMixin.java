@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.render.glcache;
 
 import net.minecraft.client.DeltaTracker;
@@ -13,7 +14,6 @@ import team.visceral.organellium.impl.render.glcache.ProgramBindCache;
  * This bounds the damage of any external code calling raw {@code glUseProgram}
  * (bypassing {@code GlStateManager}) to a single frame.
  */
-// [DELTA] — Módulo ProgramBindCache: resync por frame.
 @Mixin(GameRenderer.class)
 public abstract class GameRendererFrameSyncMixin {
 

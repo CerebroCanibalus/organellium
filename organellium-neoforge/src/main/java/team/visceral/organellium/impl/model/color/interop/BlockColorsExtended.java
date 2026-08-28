@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/model/color/interop/BlockColorsExtended.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.model.color.interop;
 
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;

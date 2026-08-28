@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/mixin/features/render/gui/font/FontSetMixin.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.mixin.features.render.gui.font;
 
 import net.minecraft.client.gui.font.CodepointMap;

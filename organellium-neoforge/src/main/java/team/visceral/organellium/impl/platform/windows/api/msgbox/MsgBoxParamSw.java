@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/platform/windows/api/msgbox/MsgBoxParamSw.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.platform.windows.api.msgbox;
 
 import org.jetbrains.annotations.Nullable;

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce.metrics;
 
 import java.util.ArrayList;
@@ -29,7 +30,6 @@ import java.util.concurrent.atomic.LongAdder;
  * intercalarse. Si submission mejora pero completion no, es saturación de
  * workers, y el reporte lo dejará ver al comparar ambos.</p>
  */
-// [DELTA] — plan v3 W1: telemetría VERTIGO.
 public final class VertigoMetrics {
 
     /** Cap de muestras |dy| — los primeros samples capturan el flood inicial. */

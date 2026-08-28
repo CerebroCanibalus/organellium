@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server;
 
 import org.slf4j.Logger;
@@ -28,7 +29,6 @@ import java.util.HashSet;
  * el primer tick del server. Compatible con threading pool (Worker-Main-N
  * también muestreado).</p>
  */
-// [DELTA] — W-S4: micro-profiler de FEATURES (sampling puro, cero hooks).
 public final class FeaturesProfiler {
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/FeaturesProfiler");
     private static final FeaturesProfiler INSTANCE = new FeaturesProfiler();

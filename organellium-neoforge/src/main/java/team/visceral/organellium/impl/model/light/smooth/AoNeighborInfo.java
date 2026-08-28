@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/model/light/smooth/AoNeighborInfo.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.model.light.smooth;
 
 import net.minecraft.core.Direction;

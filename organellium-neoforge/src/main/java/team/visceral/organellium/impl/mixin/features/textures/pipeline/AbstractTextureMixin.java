@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.textures.pipeline;
 
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -25,7 +26,6 @@ import team.visceral.organellium.impl.render.texture.pipeline.TexturePipelineCon
  * per invocation.</p>
  */
 @Mixin(AbstractTexture.class)
-// [DELTA] — Módulo TexturePipeline: hook de upload de texturas.
 // Intercepta la carga de texturas para aplicar el pipeline de upload
 // (anisotropic filtering y gestión de mipmaps configurada).
 public abstract class AbstractTextureMixin {

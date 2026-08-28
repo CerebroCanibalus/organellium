@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server;
 
 import net.minecraft.world.level.block.state.BlockState;
@@ -40,7 +41,6 @@ import java.util.Set;
  * y {@code rules} (SequenceRuleSource). Mirror del árbol SurfaceRule
  * decompilado (mismos nombres de campos).</p>
  */
-// [DELTA] — P1-#8: RulePruner (innovación). Pre-prima states posibles sin resize.
 public final class RulePruner {
     private static final Logger LOGGER = LoggerFactory.getLogger("RulePruner");
 

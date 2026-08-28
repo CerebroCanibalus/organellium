@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server;
 
 import org.slf4j.Logger;
@@ -30,16 +31,30 @@ import java.util.concurrent.atomic.AtomicLong;
  * queda EXCLUIDO siempre (C2ME lo documenta inseguro: mods escriben a vecinos).</p>
  *
  * <p><b>Config</b>: {@code -Dorganellium.threading.phases=surface,carvers}
- * (DEFAULT ON). Valor {@code off} o vacío desactiva (kill switch).</p>
+ * (DEFAULT OFF desde 2026-08-27). Default OFF porque el A/B final mostró que
+ * el threading AUMENTA el tiempo por chunk individual en +36.7% (SURFACE +39.8%,
+ * CARVERS +53.8%, FEATURES +28.9%) por contención del pool, aunque sí aumenta
+ * el throughput agregado (más chunks procesados en paralelo). El trade-off
+ * favorece singleplayer (donde cada chunk individual importa) sobre multiplayer
+ * (donde el throughput agregado importa más).
+ *
+ * <p>Para habilitar (recomendado solo en servidores multiplayer con muchos
+ * jugadores explorando): {@code -Dorganellium.threading.phases=surface,carvers}.
+ * Para desactivar explícitamente: {@code off} o cadena vacía.</p>
  */
-// [DELTA] — plan v3 W2: threading core (offload de fases del hilo worldgen).
 public final class WorldgenPhaseOffloader {
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/Threading");
 
     private static final WorldgenPhaseOffloader INSTANCE = new WorldgenPhaseOffloader();
 
-    /** Fases desviadas por defecto (decisión General 2026-08-22: default ON). */
-    private static final String DEFAULT_PHASES = "surface,carvers";
+    /**
+     * Fases desviadas por defecto (decisión General 2026-08-27: default OFF).
+     * Razón: A/B final mostró +36.7% tiempo por chunk individual con threading ON,
+     * debido a contención del pool. Threading sigue siendo útil para throughput
+     * agregado (multijugador) pero empeora la experiencia singleplayer.
+     * Para activar: -Dorganellium.threading.phases=surface,carvers
+     */
+    private static final String DEFAULT_PHASES = "off";
 
     private final Set<String> phases;
     private final ExecutorService pool;
@@ -107,6 +122,14 @@ public final class WorldgenPhaseOffloader {
      */
     public boolean isOnPoolWorker() {
         return onPoolWorker.get();
+    }
+
+    /**
+     * Fijar el flag de pool worker. Usado por WorldgenBatcher para marcar
+     * workers que procesan batches (evita re-intercept del mixin).
+     */
+    public void setOnPoolWorker(boolean value) {
+        onPoolWorker.set(value);
     }
 
     /**

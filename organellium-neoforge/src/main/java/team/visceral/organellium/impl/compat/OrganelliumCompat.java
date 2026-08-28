@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.compat;
 
 import net.neoforged.fml.ModList;
@@ -9,7 +10,6 @@ import team.visceral.cytoplasm.compat.CompatibilityManager;
  * <p>Keeps the library loader-agnostic: the host mod supplies a {@link CompatibilityManager.ModLookup}
  * backed by NeoForge's {@link ModList}, and the manager stays pure/testable.</p>
  */
-// [DELTA] — F7: puente NeoForge → CompatibilityManager unificado de Cytoplasm.
 public final class OrganelliumCompat {
     private static volatile CompatibilityManager INSTANCE;
     private static volatile boolean forceOverride = Boolean.getBoolean("organellium.compat.force");

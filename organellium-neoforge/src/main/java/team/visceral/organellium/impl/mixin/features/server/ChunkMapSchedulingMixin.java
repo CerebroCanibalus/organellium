@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.server;
 
 import net.minecraft.server.level.ChunkGenerationTask;
@@ -19,7 +20,6 @@ import team.visceral.organellium.impl.server.OrganelliumEngineBridge;
  * is disabled; does NOT replace or alter vanilla execution (observa + mide, patrón
  * F7).</p>
  */
-// [DELTA] — F8: puente NeoForge — observación del scheduling de chunks.
 @Mixin(ChunkMap.class)
 public abstract class ChunkMapSchedulingMixin {
 

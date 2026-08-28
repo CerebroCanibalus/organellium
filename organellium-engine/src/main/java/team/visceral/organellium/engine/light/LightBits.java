@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.light;
 
 /**
@@ -17,7 +18,6 @@ package team.visceral.organellium.engine.light;
  * — https://0fps.net/2018/02/21/voxel-lighting/ (word-level parallelism).
  * Formulas verified in Java before coding (see ENGINE-BENCHMARK.md §3).</p>
  */
-// [DELTA] — Organellium Engine (F8): WLP para luz (0fps.net).
 public final class LightBits {
 
     /** 0x0F in every byte: extracts the low nibble (even channels) of each byte. */

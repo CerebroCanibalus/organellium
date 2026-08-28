@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/gui/widgets/AbstractWidget.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.gui.widgets;
 
 import net.minecraft.client.InputType;

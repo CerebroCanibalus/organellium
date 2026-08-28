@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.light;
 
 /**
@@ -6,7 +7,6 @@ package team.visceral.organellium.engine.light;
  * Minecraft entirely). The NeoForge bridge adapts MC's {@code LevelChunkSection}
  * light arrays onto this.
  */
-// [DELTA] — Organellium Engine (F8): capa 3, almacen de luz.
 public interface LightLevels {
 
     /** Sky light level (0-15) at a block position. */

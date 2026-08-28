@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/platform/unix/Libc.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.platform.unix;
 
 import java.nio.ByteBuffer;

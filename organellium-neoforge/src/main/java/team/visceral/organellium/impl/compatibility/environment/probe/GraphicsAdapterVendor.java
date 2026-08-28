@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/compatibility/environment/probe/GraphicsAdapterVendor.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.compatibility.environment.probe;
 
 import org.jetbrains.annotations.NotNull;

@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/api/vertex/attributes/common/TextureAttribute.java
+// Organellium module: api
 package team.visceral.organellium.api.vertex.attributes.common;
 
 import org.joml.Vector2f;

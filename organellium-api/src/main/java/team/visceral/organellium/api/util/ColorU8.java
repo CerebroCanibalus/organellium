@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/api/util/ColorU8.java
+// Organellium module: api
 package team.visceral.organellium.api.util;
 
 public interface ColorU8 {

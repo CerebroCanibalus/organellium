@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/model/light/data/HashLightDataCache.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.model.light.data;
 
 import it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap;

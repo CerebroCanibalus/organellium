@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce.scheduler;
 
 import team.visceral.organellium.impl.Organellium;
@@ -8,7 +9,6 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
-// [DELTA] — Módulo Cauce: ejecutor de una lane (hilo + cola de tareas).
 // Encapsula un worker thread con su cola bloqueante, ejecuta CauceChunkJobRouter
 // para cada tarea y reporta métricas al CauceLaneMetrics.
 public final class CauceLaneExecutor {
@@ -69,6 +69,15 @@ public final class CauceLaneExecutor {
 
     public int capacity() {
         return this.currentCapacity.get();
+    }
+
+    /**
+     * W8 BACKPRESSURE REAL: retorna cuántos chunks están realmente en vuelo
+     * (procesando ahora + esperando en la cola del ThreadPoolExecutor).
+     * Esto refleja la saturación real del worker pool, no la admission permisiva.
+     */
+    public int inFlight() {
+        return this.executor.getActiveCount() + this.executor.getQueue().size();
     }
 
     public void setWorkers(int workers) {

@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/gl/buffer/GlBufferUsage.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.gl.buffer;
 
 import org.lwjgl.opengl.GL20C;

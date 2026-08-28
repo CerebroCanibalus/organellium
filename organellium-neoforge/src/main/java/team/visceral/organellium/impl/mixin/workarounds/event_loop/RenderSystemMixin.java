@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/mixin/workarounds/event_loop/RenderSystemMixin.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.mixin.workarounds.event_loop;
 
 import com.mojang.blaze3d.systems.RenderSystem;

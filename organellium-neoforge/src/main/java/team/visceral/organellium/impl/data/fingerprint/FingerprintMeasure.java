@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/data/fingerprint/FingerprintMeasure.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.data.fingerprint;
 
 import net.minecraft.client.Minecraft;

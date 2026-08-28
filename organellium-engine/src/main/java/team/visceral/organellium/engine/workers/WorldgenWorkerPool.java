@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.workers;
 
 import team.visceral.organellium.engine.scheduler.ChunkScheduler;
@@ -30,7 +31,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * first. Backpressure is implicit — tasks are only completed via
  * {@link #complete(ChunkTask)} after the executor finishes.</p>
  */
-// [DELTA] — Organellium Engine (F8): pool de workers worldgen.
 public class WorldgenWorkerPool {
 
     /** Executes one phase of one chunk (bridge to MC worldgen). */

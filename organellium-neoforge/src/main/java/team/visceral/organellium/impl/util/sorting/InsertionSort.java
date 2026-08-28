@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/util/sorting/InsertionSort.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.util.sorting;
 
 public class InsertionSort extends AbstractSort {

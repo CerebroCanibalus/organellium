@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.light;
 
 /**
@@ -8,7 +9,6 @@ package team.visceral.organellium.engine.light;
  * contiguous instead of map-based? The NeoForge bridge will adapt MC's nibble
  * arrays onto this shape.</p>
  */
-// [DELTA] — Organellium Engine (F8): almacén plano para el puente.
 public class FlatLightLevels implements LightLevels {
 
     private final int[] block = new int[16 * 16 * 16];

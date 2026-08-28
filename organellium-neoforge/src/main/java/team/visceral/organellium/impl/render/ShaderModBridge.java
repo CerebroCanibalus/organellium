@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/render/ShaderModBridge.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.render;
 
 import net.minecraft.client.gui.screens.Screen;

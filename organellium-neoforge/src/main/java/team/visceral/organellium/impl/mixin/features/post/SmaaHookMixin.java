@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.post;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
@@ -22,7 +23,6 @@ import team.visceral.organellium.impl.render.post.SmaaPipeline;
  * </p>
  */
 //@Mixin(GameRenderer.class) // DISABLED — waiting for correct injection target in 1.21.1
-// [DELTA] — Módulo SMAA: hook del post-process para inyectar el paso SMAA.
 // Se engancha al final del frame (GameRenderer) y ejecuta SmaaPipeline
 // si el módulo está habilitado.
 public class SmaaHookMixin {

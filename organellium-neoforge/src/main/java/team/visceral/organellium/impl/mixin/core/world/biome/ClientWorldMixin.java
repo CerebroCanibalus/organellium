@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.core.world.biome;
 
 import team.visceral.organellium.impl.world.BiomeSeedProvider;

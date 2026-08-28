@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.light;
 
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
@@ -21,7 +22,6 @@ import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
  * ({@code LongArrayFIFOQueue} for packed yz + packed levels) instead of
  * allocating a record per entry.</p>
  */
-// [DELTA] â€” Organellium Engine (F8): propagador WLP por filas (0fps.net).
 public final class WlpBlockLightPropagator {
 
     private static final int ROW = 16;

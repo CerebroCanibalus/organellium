@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/platform/windows/api/msgbox/MsgBoxCallback.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.platform.windows.api.msgbox;
 
 import org.lwjgl.system.Callback;

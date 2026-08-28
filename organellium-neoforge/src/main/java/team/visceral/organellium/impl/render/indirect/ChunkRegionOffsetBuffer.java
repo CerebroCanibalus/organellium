@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.indirect;
 
 import org.lwjgl.opengl.GL43C;
@@ -18,7 +19,6 @@ import java.util.Map;
  * <p>The vertex shader indexes this buffer with {@code gl_BaseInstance} to replace the old per-region
  * {@code u_RegionOffset} uniform. This allows a single indirect draw call to cover geometry from many regions.</p>
  */
-// [DELTA] — Módulo IndirectDraw: buffer de offsets de región por chunk.
 // Traduce la región origen (baseInstance) de cada chunk para que el shader
 // decodifique la traslación correcta en gl_BaseInstanceARB (ver B11).
 public class ChunkRegionOffsetBuffer {

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.light;
 
 /**
@@ -8,7 +9,6 @@ package team.visceral.organellium.engine.light;
  * <p>This matches vanilla's per-column skylight behavior and is cheap enough to run
  * per column on workers — the stencil/region merging is the caller's concern.</p>
  */
-// [DELTA] — Organellium Engine (F8): capa 3, propagador skylight.
 public final class SkyLightPropagator {
 
     private SkyLightPropagator() {

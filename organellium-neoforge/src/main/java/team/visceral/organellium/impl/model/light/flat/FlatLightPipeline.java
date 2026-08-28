@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.model.light.flat;
 
 import team.visceral.organellium.api.util.NormI8;

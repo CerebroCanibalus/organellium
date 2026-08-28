@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server.accessors;
 
 import net.minecraft.world.level.chunk.PalettedContainer;

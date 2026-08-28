@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.core.render.world;
 
 import team.visceral.organellium.impl.render.chunk.NonStoringBuilderPool;

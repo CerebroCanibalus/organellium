@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/platform/windows/api/version/LanguageCodePage.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.platform.windows.api.version;
 
 import org.lwjgl.system.MemoryUtil;

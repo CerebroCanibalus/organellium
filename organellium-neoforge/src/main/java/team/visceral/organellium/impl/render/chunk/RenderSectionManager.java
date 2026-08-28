@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.chunk;
 
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -260,8 +261,7 @@ public class RenderSectionManager {
         this.renderLists = visitor.createRenderLists();
         this.rebuildLists = visitor.getRebuildLists();
 
-        // [DELTA] W1 VERTIGO fase 1: reordenar las colas por proximidad vertical
-        // a la cámara ANTES de que submitRebuildTasks las drene hacia Cauce.
+                // a la cámara ANTES de que submitRebuildTasks las drene hacia Cauce.
         // Pure ordering — el estado final es idéntico (ver impl/cauce/scheduler/VertigoPriority).
         VertigoPriority.sortRebuildLists(this.rebuildLists,
                 this.cameraPosition.x, this.cameraPosition.y, this.cameraPosition.z);
@@ -552,8 +552,7 @@ public class RenderSectionManager {
         for (var result : filtered) {
             ChunkLifecycleMetrics.getInstance().recordUploaded(result.render.getPosition().asLong());
 
-            // [DELTA] W1 VERTIGO: telemetría de completion — permite comparar el
-            // orden de ENTREGA contra el de SUBMISSION (saturación de workers visible).
+                        // orden de ENTREGA contra el de SUBMISSION (saturación de workers visible).
             VertigoMetrics.getInstance().recordCompleted(result.render.getCenterY(), this.cameraPosition.y);
 
             if(result.info != null) {
@@ -678,12 +677,16 @@ public class RenderSectionManager {
                         // so the section will be re-submitted on the next frame.
                         token.setCancelled();
                         section.setBuildCancellationToken(null);
+                        // W8 ADMIT METRIC: registrar rechazo para diagnóstico.
+                        ChunkLifecycleMetrics.getInstance().recordSubmitRejected();
                         this.rebuildLists.get(type).add(section);
                         continue;
                     }
 
-                    // [DELTA] W1 VERTIGO: telemetría del orden de submission
-                    // (solo tareas ACEPTADAS — las rechazadas por backpressure se re-encolan).
+                    // W8 ADMIT METRIC: registrar aceptación para diagnóstico.
+                    ChunkLifecycleMetrics.getInstance().recordSubmitAccepted();
+
+                                        // (solo tareas ACEPTADAS — las rechazadas por backpressure se re-encolan).
                     VertigoMetrics.getInstance().recordSubmitted(section.getCenterY(), this.cameraPosition.y);
                 } else {
                     // Legacy synchronous chunk builder
@@ -691,8 +694,7 @@ public class RenderSectionManager {
                     collector.addSubmittedJob(job);
                     section.setBuildCancellationToken(job);
 
-                    // [DELTA] W1 VERTIGO: misma telemetría en la ruta legacy.
-                    VertigoMetrics.getInstance().recordSubmitted(section.getCenterY(), this.cameraPosition.y);
+                                        VertigoMetrics.getInstance().recordSubmitted(section.getCenterY(), this.cameraPosition.y);
                 }
 
                 if (!type.isSort()) {

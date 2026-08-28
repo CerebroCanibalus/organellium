@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce.scheduler;
 
 import team.visceral.organellium.impl.cauce.metrics.VertigoMetrics;
@@ -25,7 +26,6 @@ import java.util.ArrayDeque;
  * {@link VertigoConfig#minQueueSize()} — costo cero en updates pequeños,
  * despreciable frente al coste del meshing mismo.</p>
  */
-// [DELTA] — plan v3 W1: VERTIGO fase 1 (política de Cauce).
 public final class VertigoPriority {
 
     private VertigoPriority() {

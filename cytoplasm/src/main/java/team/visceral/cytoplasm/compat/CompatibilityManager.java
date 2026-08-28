@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: cytoplasm
 package team.visceral.cytoplasm.compat;
 
 import java.util.ArrayList;
@@ -22,7 +23,6 @@ import java.util.Locale;
  * <p>Pure logic: mod presence is resolved by a {@link ModLookup} supplied by the
  * host platform (NeoForge), keeping this library loader-agnostic and unit-testable.</p>
  */
-// [DELTA] — Cytoplasm: CompatibilityManager unificado (F7).
 public class CompatibilityManager {
 
     /** How a platform reports whether a mod is loaded. Implemented by NeoForge in the host mod. */

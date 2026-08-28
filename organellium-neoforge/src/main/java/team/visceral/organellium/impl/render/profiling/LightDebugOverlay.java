@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.profiling;
 
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -18,7 +19,6 @@ import team.visceral.organellium.impl.util.TextureUtil;
  * (every 200 ticks). Does NOT require F3 — the overlay draws independently of the debug
  * screen.</p>
  */
-// [DELTA] — Módulo Profiling: overlay de depuración de luz en pantalla.
 // Visualiza datos de iluminación por chunk/quad para diagnosticar regresiones
 // de luz (B1) directamente en juego.
 public final class LightDebugOverlay {

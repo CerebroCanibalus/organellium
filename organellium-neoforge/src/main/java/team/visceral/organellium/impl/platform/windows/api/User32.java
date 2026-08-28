@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.platform.windows.api;
 
 import team.visceral.organellium.impl.platform.windows.api.msgbox.MsgBoxParamSw;

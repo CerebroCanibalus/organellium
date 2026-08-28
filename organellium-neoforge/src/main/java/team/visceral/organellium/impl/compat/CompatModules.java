@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.compat;
 
 import team.visceral.cytoplasm.compat.CompatibilityManager;
@@ -11,7 +12,6 @@ import java.util.List;
  * and {@code RenderCompatibilityManager} (2026-08-12: ~99% copy-paste between the two).
  * The Engine module is pre-registered so F8 can extend it with worldgen-specific conflicts.</p>
  */
-// [DELTA] — F7: registro de módulos del CompatibilityManager unificado.
 final class CompatModules {
     private CompatModules() {
     }

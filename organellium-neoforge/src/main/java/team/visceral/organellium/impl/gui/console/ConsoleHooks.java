@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/gui/console/ConsoleHooks.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.gui.console;
 
 import net.minecraft.client.gui.GuiGraphics;

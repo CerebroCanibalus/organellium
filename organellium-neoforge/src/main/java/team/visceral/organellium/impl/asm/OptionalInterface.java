@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/asm/OptionalInterface.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.asm;
 
 import java.lang.annotation.ElementType;

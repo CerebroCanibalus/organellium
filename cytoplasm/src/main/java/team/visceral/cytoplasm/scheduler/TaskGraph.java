@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: cytoplasm
 package team.visceral.cytoplasm.scheduler;
 
 import java.util.ArrayList;
@@ -19,7 +20,6 @@ import java.util.Set;
  * <p>Pure logic, no Minecraft dependency, no executor (execution strategy is the caller's
  * concern — the engine will plug this into its worker pool).</p>
  */
-// [DELTA] — Cytoplasm: task graph genérico (base Engine F8).
 public class TaskGraph<T> {
 
     /** A task node with a payload and zero or more dependencies (by task key). */

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.platform;
 
 import team.visceral.organellium.impl.compatibility.environment.OSInfo;

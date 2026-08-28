@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce.snapshot;
 
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -11,7 +12,6 @@ import team.visceral.organellium.impl.world.cloned.ClonedChunkSection;
 
 import java.util.List;
 
-// [DELTA] — Módulo Cauce: contexto de render de un chunk que viaja con el job.
 // Agrupa la sección destino, el origen y los datos de snapshot necesarios para
 // compilar fuera del hilo de render.
 public final class CauceChunkRenderContext {

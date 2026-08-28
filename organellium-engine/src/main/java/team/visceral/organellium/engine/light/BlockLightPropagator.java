@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.light;
 
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
@@ -10,7 +11,6 @@ import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
  * {@code propagateBorder} method then stitches light across region boundaries
  * (stencil of borders, ENGINE.md 3.3).</p>
  */
-// [DELTA] — Organellium Engine (F8): capa 3, propagador blocklight.
 public final class BlockLightPropagator {
 
     private BlockLightPropagator() {

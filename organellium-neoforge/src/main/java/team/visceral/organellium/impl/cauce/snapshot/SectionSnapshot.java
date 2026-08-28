@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce.snapshot;
 
 import it.unimi.dsi.fastutil.ints.Int2ReferenceMap;
@@ -30,7 +31,6 @@ import team.visceral.organellium.impl.world.ReadableContainerExtended;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-// [DELTA] — Módulo Cauce: snapshot de una sección (16x16x16) para build async.
 // Contiene los datos de paleta/bloques/luz de la sección que un worker de Cauce
 // necesita para meshear sin tocar el mundo.
 public final class SectionSnapshot {

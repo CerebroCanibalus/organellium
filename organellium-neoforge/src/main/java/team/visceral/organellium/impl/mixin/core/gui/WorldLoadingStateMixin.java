@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/mixin/core/gui/WorldLoadingStateMixin.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.mixin.core.gui;
 
 import net.minecraft.client.multiplayer.LevelLoadStatusManager;

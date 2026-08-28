@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server;
 
 /**
@@ -11,7 +12,6 @@ package team.visceral.organellium.impl.server;
  *
  * <p>El módulo threading (W2) añadirá aquí sus propios flags cuando llegue.</p>
  */
-// [DELTA] — plan v3: configuración mínima del núcleo worldgen.
 public final class EngineConfig {
 
     private static final boolean FORCE = Boolean.getBoolean("organellium.engine.force");

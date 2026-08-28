@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.profiling;
 
 import team.visceral.cytoplasm.profiling.MixinRuntimeSampler;
@@ -14,7 +15,6 @@ import team.visceral.cytoplasm.profiling.ThreadStackSampler;
  *
  * <p>Controlled via {@code /organellium profile mixins start|stop|status}.</p>
  */
-// [DELTA] — F7: mixin runtime attribution (sampler de hilos + reporte).
 public final class OrganelliumMixinProfiler {
     private static final OrganelliumMixinProfiler INSTANCE = new OrganelliumMixinProfiler();
     private static final long SAMPLE_INTERVAL_MS = 50;

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.model.quad;
 
 import static team.visceral.organellium.impl.util.ModelQuadUtil.*;

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server;
 
 import net.minecraft.world.level.block.Blocks;
@@ -36,7 +37,6 @@ import java.util.Map;
  * SURFACE phase — same reflection handles, same direct-write logic, generic
  * state→id cache.</p>
  */
-// [DELTA] — F8.4.X: setBlockState bypass for worldgen fill (rescatado W0).
 //              + P1-I4a+b: generic state→id cache for SURFACE phase (2026-08-23).
 public final class FastBlockSetter {
 
@@ -343,23 +343,34 @@ public final class FastBlockSetter {
         try {
             boundSection = section;
             PalettedContainer<BlockState> paletted = (PalettedContainer<BlockState>) sectionStatesField.get(section);
-            Object rawData = dataField.get(paletted);
-            paletteRef = rawData.getClass().getMethod("palette").invoke(rawData);
-            BitStorage storage = (BitStorage) rawData.getClass().getMethod("storage").invoke(rawData);
-            idForMethod = paletteRef.getClass().getMethod("idFor", Object.class);
-
-            bitsPerEntry = storage.getBits();
-            storageData = storage.getRaw();
 
             idCache.clear();
+            idForMethod = null;
+
             for (BlockState state : states) {
+                // Re-read rawData each time — idFor() can trigger resize which
+                // replaces the Data record entirely (new palette + new storage).
+                Object rawData = dataField.get(paletted);
+                if (idForMethod == null) {
+                    paletteRef = rawData.getClass().getMethod("palette").invoke(rawData);
+                    idForMethod = paletteRef.getClass().getMethod("idFor", Object.class);
+                }
                 int id = (int) idForMethod.invoke(paletteRef, state);
                 idCache.put(state, id);
             }
 
-            // Refrescar storage por si hubo resize.
-            storageData = storage.getRaw();
+            // ALWAYS re-read storage after all idFor() calls — resize replaces Data record.
+            Object rawData = dataField.get(paletted);
+            paletteRef = rawData.getClass().getMethod("palette").invoke(rawData);
+            BitStorage storage = (BitStorage) rawData.getClass().getMethod("storage").invoke(rawData);
+
             bitsPerEntry = storage.getBits();
+            if (bitsPerEntry <= 0) {
+                LOGGER.warn("[FastBlockSetter] primePaletteOnly: bitsPerEntry={}, cannot use fast path", bitsPerEntry);
+                ready = false;
+                return false;
+            }
+            storageData = storage.getRaw();
 
             // P1-I4d: resetear deltas de contadores.
             nonEmptyDelta = 0;

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server;
 
 import org.slf4j.Logger;
@@ -21,7 +22,6 @@ import team.visceral.organellium.engine.workers.WorldgenWorkerPool;
  * The threading module (W2) will rebuild execution ON this scheduler using the
  * validated async pattern (intercept fillFromNoise, never step.apply).</p>
  */
-// [DELTA] — plan v3: puente NeoForge en modo observación.
 public final class OrganelliumEngineBridge {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("OrganelliumEngineBridge");

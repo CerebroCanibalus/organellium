@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/compatibility/checks/SodiumResourcePackMetadata.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.compatibility.checks;
 
 import com.mojang.serialization.Codec;

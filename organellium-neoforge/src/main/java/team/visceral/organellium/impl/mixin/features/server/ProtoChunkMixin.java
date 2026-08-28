@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.server;
 
 import net.minecraft.world.level.block.state.BlockState;
@@ -36,7 +37,6 @@ import team.visceral.organellium.impl.server.SurfaceFastSetter;
  * En esta primera fase, sacrificamos esa marca para mantener el cambio mínimo — P1-I4d
  * reintroduce la lógica necesaria (recalcBlockCounts y postprocessing diferido).</p>
  */
-// [DELTA] — P1 SUPERFICIE I4-a+b: bypass setBlockState cuando hay SurfaceFastSetter activo.
 @Mixin(ProtoChunk.class)
 public abstract class ProtoChunkMixin {
 

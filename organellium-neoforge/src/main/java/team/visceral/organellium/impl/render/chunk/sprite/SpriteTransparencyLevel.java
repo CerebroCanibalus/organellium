@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/render/chunk/sprite/SpriteTransparencyLevel.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.render.chunk.sprite;
 
 public enum SpriteTransparencyLevel {

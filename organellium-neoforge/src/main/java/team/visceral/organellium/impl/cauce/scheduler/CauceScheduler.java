@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce.scheduler;
 
 import team.visceral.organellium.impl.cauce.metrics.CauceLaneMetrics;
@@ -8,7 +9,6 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Future;
 
-// [DELTA] — Módulo Cauce: scheduler multi-lane para jobs de compilación de chunks.
 // Enruta tareas a lanes por tipo (rebuild/sort), gestiona ciclo de vida de workers
 // y cancela tareas obsoletas mediante CauceCancellationToken.
 public final class CauceScheduler {
@@ -119,6 +119,21 @@ public final class CauceScheduler {
         }
 
         return executor.capacity();
+    }
+
+    /**
+     * W8 BACKPRESSURE REAL: retorna cuántos tasks están realmente en vuelo
+     * (procesando ahora + esperando en la PriorityBlockingQueue) para el lane.
+     * Refleja la saturación real del worker pool, no la admission permisiva del semáforo.
+     */
+    public int inFlight(CauceLane lane) {
+        CauceLaneExecutor executor = this.executors.get(lane);
+
+        if (executor == null) {
+            throw new IllegalArgumentException("Unknown lane: " + lane);
+        }
+
+        return executor.inFlight();
     }
 
     public Map<CauceLane, CauceLaneMetrics> snapshotMetrics() {

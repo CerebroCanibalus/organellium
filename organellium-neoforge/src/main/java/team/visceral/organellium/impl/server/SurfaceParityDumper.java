@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server;
 
 import net.minecraft.world.level.block.Block;
@@ -41,7 +42,6 @@ import java.util.concurrent.CompletableFuture;
  * Costo cuando está apagado: una lectura de boolean estático. Cuando está
  * encendido: ~98K lookups de paleta por chunk (~0.5ms) — SOLO diagnóstico.</p>
  */
-// [DELTA] — P1 SUPERFICIE: comparador de paridad de chunks (prerequisito I1-I4).
 public final class SurfaceParityDumper {
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/ParityDumper");
     private static final SurfaceParityDumper INSTANCE = new SurfaceParityDumper();

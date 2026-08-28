@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/platform/windows/api/version/VersionInfo.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.platform.windows.api.version;
 
 import org.jetbrains.annotations.Nullable;

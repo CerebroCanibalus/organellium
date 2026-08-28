@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/render/util/DeferredRenderTask.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.render.util;
 
 import java.util.concurrent.ConcurrentLinkedDeque;

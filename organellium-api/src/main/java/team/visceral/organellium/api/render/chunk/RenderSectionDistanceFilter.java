@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/api/render/chunk/RenderSectionDistanceFilter.java
+// Organellium module: api
 package team.visceral.organellium.api.render.chunk;
 
 @FunctionalInterface

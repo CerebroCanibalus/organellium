@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server;
 
 import org.slf4j.Logger;
@@ -22,7 +23,6 @@ import org.slf4j.LoggerFactory;
  * <p>I2 (piso de corte), I3 (RandomSource sin alloc) e I4 (FastBlockSetter)
  * pendientes de datos del micro-perfil interno de tryApply.</p>
  */
-// [DELTA] — P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4; I1 revertido).
 public final class SurfaceFastPath {
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/SurfaceFastPath");
 

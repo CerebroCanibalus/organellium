@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.vertex;
 
 import team.visceral.organellium.api.vertex.attributes.CommonVertexAttribute;

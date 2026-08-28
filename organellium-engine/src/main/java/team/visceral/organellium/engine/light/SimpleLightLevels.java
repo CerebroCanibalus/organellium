@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.light;
 
 import it.unimi.dsi.fastutil.longs.Long2IntMap;
@@ -10,7 +11,6 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
  * region pass before the bridge writes results into MC sections). Not thread-safe;
  * caller synchronizes when workers share it.</p>
  */
-// [DELTA] — Organellium Engine (F8): almacen de luz en memoria.
 public class SimpleLightLevels implements LightLevels {
 
     private final Long2IntMap sky = new Long2IntOpenHashMap();

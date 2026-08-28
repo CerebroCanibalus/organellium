@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.indirect;
 
 import org.lwjgl.system.MemoryUtil;
@@ -23,7 +24,6 @@ import java.util.List;
  * pass, using one global VAO that binds the global vertex buffer and either the shared quad index buffer (opaque/cutout)
  * or the global translucent index buffer.</p>
  */
-// [DELTA] — Módulo IndirectDraw: buffer global de geometría de chunks.
 // Almacena vértices/índices de todos los chunks en arenas GL compartidas para
 // permitir un único glMultiDrawElementsIndirect por pass. Las arenas crecen
 // solas (realloc); notifyResize() avisa a las secciones para que re-lean offsets.

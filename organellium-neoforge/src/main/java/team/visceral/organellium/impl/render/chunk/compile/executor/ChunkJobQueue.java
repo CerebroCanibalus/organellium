@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.chunk.compile.executor;
 
 import org.apache.commons.lang3.Validate;
@@ -8,7 +9,6 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-// [DELTA] — Módulo Executor: cola de jobs de compilación de chunks.
 // Cola bloqueante con prioridad por lane; respeta cancelaciones vía token.
 class ChunkJobQueue {
     private final ConcurrentLinkedDeque<ChunkJob> jobs = new ConcurrentLinkedDeque<>();

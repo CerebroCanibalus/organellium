@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.textures.mipmaps;
 
 import team.visceral.organellium.impl.util.color.ColorSRGB;
@@ -23,7 +24,6 @@ import org.spongepowered.asm.mixin.Unique;
  * {@link team.visceral.organellium.impl.mixin.features.textures.pipeline.AbstractTextureMixin}.</p>
  */
 @Mixin(MipmapGenerator.class)
-// [DELTA] — Módulo TexturePipeline: hook de generación de mipmaps.
 // Intercepta la generación de mipmaps de sprites para aplicar el pipeline
 // (AF16 / filtro configurado). Estado: parcial — GPU mipmaps en revisión (F0).
 public class MipmapHelperMixin {

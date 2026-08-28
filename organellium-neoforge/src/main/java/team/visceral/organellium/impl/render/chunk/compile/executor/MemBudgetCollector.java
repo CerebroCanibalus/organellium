@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.chunk.compile.executor;
 
 import team.visceral.organellium.impl.render.chunk.compile.ChunkBuildOutput;
@@ -15,7 +16,6 @@ import java.util.function.Consumer;
  *
  * Extends ChunkJobCollector so it can be used wherever ChunkJobCollector is expected.
  */
-// [DELTA] — Módulo Executor: collector de jobs con presupuesto de memoria real.
 // Sustituye el conteo de tareas por estimación de memoria (512MB, ~128KB/chunk).
 // Collectors: urgent sin límite (IMPORTANT_*), normal con budget (REBUILD/SORT).
 public class MemBudgetCollector extends ChunkJobCollector {

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.glcache;
 
 import team.visceral.organellium.impl.render.ShaderModBridge;
@@ -26,7 +27,6 @@ import team.visceral.organellium.impl.render.ShaderModBridge;
  *   <li><b>Kill switch</b>: {@code -Dorganellium.render.programcache=false}.</li>
  * </ul>
  */
-// [DELTA] — Módulo ProgramBindCache: sucesor quirúrgico de ThinGL (archivado 2026-08-24).
 // Cachear _glUseProgram era lo ÚNICO con valor real del tracker viejo: vanilla ya cachea
 // blend/depth/cull/textures. Un solo int + flag de frame, sin tracker paralelo.
 public final class ProgramBindCache {

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server;
 
 import org.slf4j.Logger;
@@ -25,7 +26,6 @@ import java.util.Locale;
  * <p>Activación: {@code -Dorganellium.profile.surface=true} (requiere passthrough
  * en build.gradle.kts — lección B15). Arranca en el primer tick del server.</p>
  */
-// [DELTA] — W2-SURFACE: micro-profiler de buildSurface (sampling puro, cero hooks).
 public final class SurfaceProfiler {
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/SurfaceProfiler");
     private static final SurfaceProfiler INSTANCE = new SurfaceProfiler();

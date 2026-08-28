@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server;
 
 import org.slf4j.Logger;
@@ -28,7 +29,6 @@ import java.util.Locale;
  * vanilla), Render thread, Worker-Main (noise/biomes ForkJoinPool) y
  * organellium-worldgen-N (nuestro pool W2).</p>
  */
-// [DELTA] — W2.5: timeline CPU/GPU para correlacionar estrés con fases worldgen.
 public final class CpuGpuTimelineProfiler {
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/Timeline");
     private static final CpuGpuTimelineProfiler INSTANCE = new CpuGpuTimelineProfiler();

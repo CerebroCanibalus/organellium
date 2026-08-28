@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/api/options/OptionIdentifier.java
+// Organellium module: api
 package team.visceral.organellium.api.options;
 
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.core.model.colors;
 
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;

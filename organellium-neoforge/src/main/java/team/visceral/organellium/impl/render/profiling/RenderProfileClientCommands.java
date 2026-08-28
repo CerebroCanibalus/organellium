@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.profiling;
 
 import com.mojang.brigadier.CommandDispatcher;
@@ -17,7 +18,6 @@ import net.minecraft.network.chat.Component;
  * </ul>
  * </p>
  */
-// [DELTA] — Módulo Profiling: comandos legacy /profile para el profiler.
 // Expuestos también bajo /organellium profile start|stop|status|lightdebug.
 public final class RenderProfileClientCommands {
     private RenderProfileClientCommands() {

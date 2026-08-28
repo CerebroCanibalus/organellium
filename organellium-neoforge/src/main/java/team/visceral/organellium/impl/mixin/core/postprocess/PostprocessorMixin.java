@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.core.postprocess;
 
 import team.visceral.organellium.impl.world.WorldSlice;

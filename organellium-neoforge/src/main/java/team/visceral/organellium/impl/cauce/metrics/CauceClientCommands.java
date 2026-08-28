@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce.metrics;
 
 import com.mojang.brigadier.CommandDispatcher;
@@ -8,7 +9,6 @@ import team.visceral.organellium.impl.cauce.CauceConfig;
 import team.visceral.organellium.impl.cauce.CauceOrchestrator;
 import team.visceral.organellium.impl.cauce.gametest.CauceGameTestSession;
 
-// [DELTA] — Módulo Cauce: comandos legacy /cauce para inspección del scheduler.
 // Expuestos también bajo /organellium cauce status|metrics|gametest.
 public class CauceClientCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {

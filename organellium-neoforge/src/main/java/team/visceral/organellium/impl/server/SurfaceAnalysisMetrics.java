@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server;
 
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -23,7 +24,6 @@ import java.util.Locale;
  * <p>Diseño: thread-safe via {@code volatile long} en los hot counters.
  * Kill switch: {@code -Dorganellium.surface.analysis=false}.</p>
  */
-// [DELTA] — W2.7: telemetría pre-optimización (constant-rule + palette resize rate).
 public final class SurfaceAnalysisMetrics {
     private static final Logger LOGGER = LoggerFactory.getLogger("SurfaceAnalysis");
 

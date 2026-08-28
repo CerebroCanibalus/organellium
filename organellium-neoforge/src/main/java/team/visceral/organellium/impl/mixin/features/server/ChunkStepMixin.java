@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.server;
 
 import net.minecraft.server.level.GenerationChunkHolder;
@@ -35,7 +36,6 @@ import java.util.concurrent.CompletableFuture;
  * because the threading module (W2) and the verdicts (W7) need this measurement
  * base intact.</p>
  */
-// [DELTA] — F7: telemetría por-fase worldgen (harness server). Rescatado en W0.
 @Mixin(ChunkStep.class)
 public abstract class ChunkStepMixin {
     @Shadow
@@ -44,15 +44,14 @@ public abstract class ChunkStepMixin {
     @Inject(method = "apply", at = @At("HEAD"))
     private void organellium$onPhaseStart(WorldGenContext context, StaticCache2D<GenerationChunkHolder> region,
                                           ChunkAccess chunk, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
+        String raw = this.targetStatus().getName();
+        int colon = raw.indexOf(':');
+        String phase = (colon >= 0 ? raw.substring(colon + 1) : raw).toUpperCase(java.util.Locale.ROOT);
+
         OrganelliumServerHarness harness = OrganelliumServerHarness.getInstance();
         if (!harness.isEnabled()) {
             return;
         }
-        // getName() devuelve "minecraft:structure_starts" (con namespace, minúsculas);
-        // normalizamos a "STRUCTURE_STARTS" para coincidir con ServerChunkMetrics.vanillaChunkStatusPhases().
-        String raw = this.targetStatus().getName();
-        int colon = raw.indexOf(':');
-        String phase = (colon >= 0 ? raw.substring(colon + 1) : raw).toUpperCase(java.util.Locale.ROOT);
         harness.chunkMetrics().beginPhase(phase);
     }
 

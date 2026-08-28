@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.render.glcache;
 
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -18,7 +19,6 @@ import team.visceral.organellium.impl.render.glcache.ProgramBindCache;
  * (see {@code GameRendererFrameSyncMixin}) and on device context switches, so any
  * third-party code binding programs via raw GL recovers within one frame.</p>
  */
-// [DELTA] — Módulo ProgramBindCache: supresión de glUseProgram redundantes.
 @Mixin(GlStateManager.class)
 public abstract class GlStateManagerProgramCacheMixin {
 

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.commands;
 
 import com.mojang.brigadier.CommandDispatcher;
@@ -36,7 +37,6 @@ import team.visceral.organellium.impl.render.texture.pipeline.TexturePipelineCon
  *
  * <p>The old {@code /cauce} root command is deprecated but kept for backwards compatibility.
  */
-// [DELTA] — Comandos unificados /organellium (cauce|profile|module).
 // Comando raíz que agrupa todos los subcomandos legacy en una sola interfaz;
 // los comandos /cauce, /profile se mantienen por retrocompatibilidad.
 public final class OrganelliumClientCommands {

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.benchmark;
 
 import net.minecraft.client.Minecraft;
@@ -54,7 +55,6 @@ import java.util.concurrent.atomic.AtomicInteger;
  * </ul>
  * </p>
  */
-// [DELTA] — Módulo Benchmark: autopilot espectador + sampler FPS para el harness A/B.
 // Salida = CSV parseable (no screenshots). El autopilot es la pieza que hace el movimiento
 // predecible posible: spectator + altura fija + velocidad constante + dirección fija.
 public final class BenchmarkAutoPilot {
@@ -214,8 +214,7 @@ public final class BenchmarkAutoPilot {
                 }
                 this.pendingRegen = regen;
                 LOGGER.info("Benchmark request loaded from file: {} (dir={}, dur={}s, seed={}, regen={})", req, dir, dur, pendingSeed, regen);
-                // [DELTA] Consumir el archivo tras leerlo. Sin esto, el request
-                // queda huérfano en run/ y CONTAMINA la siguiente sesión que
+                                // queda huérfano en run/ y CONTAMINA la siguiente sesión que
                 // comparta el directorio (gametests/manual): el autopiloto abre
                 // el mundo del bench en medio del join → "client never linked
                 // singleplayerServer" / pantalla negra (bug 2026-08-22).

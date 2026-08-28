@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/render/chunk/shader/ChunkFogMode.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.render.chunk.shader;
 
 import com.google.common.collect.ImmutableList;

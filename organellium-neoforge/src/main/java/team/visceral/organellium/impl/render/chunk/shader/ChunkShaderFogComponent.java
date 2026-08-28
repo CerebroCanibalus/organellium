@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.chunk.shader;
 
 import com.mojang.blaze3d.systems.RenderSystem;

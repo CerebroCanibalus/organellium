@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.server;
 
 import net.minecraft.core.BlockPos;
@@ -18,15 +19,17 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import team.visceral.organellium.impl.server.SurfaceFastSetter;
 import team.visceral.organellium.impl.server.gpu.OrganelliumSurfaceRuleKernels;
 
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * [DELTA] W-GPU S3: Evalúa surface rules en GPU.
- * Intercepta SurfaceSystem.buildSurface y reemplaza el loop CPU con dispatch GPU.
- * Kill switch: -Dorganellium.gpu.surface=true (default false).
+ * [DELTA] P1 SUPERFICIE + W-GPU S3:
+ * - CPU fast path: activa SurfaceFastSetter durante buildSurface para bypass
+ *   setBlockState vanilla (escritura directa a BitStorage).
+ * - GPU path: evalúa surface rules en GPU (kill switch organellium.gpu.surface).
  */
 @Mixin(SurfaceSystem.class)
 public class SurfaceSystemMixin {
@@ -141,6 +144,11 @@ public class SurfaceSystemMixin {
             SurfaceRules.RuleSource ruleSource,
             CallbackInfo ci) {
 
+        // P1 SUPERFICIE: DISABLED — per-call overhead (ThreadLocal + IdentityHashMap + reflection)
+        // EXCEEDS savings from avoiding vanilla palette resize. Vanilla setBlockState is already
+        // well-optimized for SURFACE. Measured: SURFACE +35% WORSE with bypass ON.
+        // SurfaceFastSetter.activate(chunk);
+
         if (!ORGANELLIUM_GPU_SURFACE) return;
 
         try {
@@ -222,6 +230,23 @@ public class SurfaceSystemMixin {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU")
                     .warn("[GPU Surface] Failed, falling back to vanilla: {}", e.getMessage());
         }
+    }
+
+    /**
+     * P1 SUPERFICIE: DISABLED — see HEAD comment.
+     */
+    @Inject(method = "buildSurface", at = @At("RETURN"))
+    private void organellium$deactivateFastSetter(
+            RandomState randomState,
+            BiomeManager biomeManager,
+            Registry<Biome> biomeRegistry,
+            boolean p_224652_,
+            WorldGenerationContext context,
+            ChunkAccess chunk,
+            NoiseChunk noiseChunk,
+            SurfaceRules.RuleSource ruleSource,
+            CallbackInfo ci) {
+        // SurfaceFastSetter.deactivate();
     }
 
     @Unique

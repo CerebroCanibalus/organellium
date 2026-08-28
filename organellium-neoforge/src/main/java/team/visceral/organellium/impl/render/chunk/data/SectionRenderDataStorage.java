@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.chunk.data;
 
 import team.visceral.organellium.impl.gl.arena.GlBufferSegment;
@@ -8,7 +9,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 
-// [DELTA] — Módulo SectionRenderData: almacén de datos de render por sección.
 // Guarda la geometría compilada de cada sección con sus offsets de buffer y
 // metadatos de pass; la variante Unsafe ofrece acceso de bajo nivel para
 // los draws indirectos.

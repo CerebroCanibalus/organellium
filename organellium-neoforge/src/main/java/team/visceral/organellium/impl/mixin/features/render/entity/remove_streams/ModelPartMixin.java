@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.render.entity.remove_streams;
 
 import com.google.common.collect.ImmutableList;

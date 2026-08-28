@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.post;
 
 /**
@@ -7,7 +8,6 @@ package team.visceral.organellium.impl.render.post;
  * OFF disables SMAA entirely — rendering passes through unmodified.
  * </p>
  */
-// [DELTA] — Módulo SMAA: configuración del anti-aliasing morfológico (SMAA 3-pass).
 public final class SmaaConfig {
 
     public enum Preset {

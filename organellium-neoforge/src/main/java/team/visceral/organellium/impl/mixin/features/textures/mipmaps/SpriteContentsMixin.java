@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.textures.mipmaps;
 
 import com.mojang.blaze3d.platform.NativeImage;
@@ -23,7 +24,6 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * This Mixin is partially ported from Iris at <a href="https://github.com/IrisShaders/Iris/blob/41095ac23ea0add664afd1b85c414d1f1ed94066/src/main/java/net/coderbot/iris/mixin/bettermipmaps/MixinTextureAtlasSprite.java">MixinTextureAtlasSprite</a>.
  */
 @Mixin(SpriteContents.class)
-// [DELTA] — Módulo TexturePipeline: extiende SpriteContents con nivel de transparencia.
 // Implementa SpriteTransparencyLevelHolder para que el pipeline de mipmaps
 // conozca el tipo de textura (opaca/cutout/translúcida) y filtre en consecuencia.
 public class SpriteContentsMixin implements SpriteTransparencyLevelHolder {

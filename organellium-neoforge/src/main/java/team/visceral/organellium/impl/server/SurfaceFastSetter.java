@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server;
 
 import net.minecraft.world.level.block.state.BlockState;
@@ -43,7 +44,6 @@ import java.util.Set;
  *   <li>I2:  piso de corte (si y ∉ banda, default-fill).
  * </ul>
  */
-// [DELTA] — P1 SUPERFICIE: bypass setBlockState (I4-a+b inicial).
 public final class SurfaceFastSetter {
     private static final Logger LOGGER = LoggerFactory.getLogger("SurfaceFastSetter");
 

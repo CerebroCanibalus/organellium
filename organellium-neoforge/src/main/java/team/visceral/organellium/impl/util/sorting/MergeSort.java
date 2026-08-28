@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/util/sorting/MergeSort.java
+// Organellium module: neoforge
 /*
  * Copyright (C) 2002-2017 Sebastiano Vigna
  *

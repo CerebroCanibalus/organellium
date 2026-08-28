@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: cytoplasm
 package team.visceral.cytoplasm.telemetry;
 
 import java.util.Locale;
@@ -14,7 +15,6 @@ import java.util.Locale;
  * <p>Pure logic — phase names are opaque strings, so the library is not coupled to
  * Minecraft's {@code ChunkStatus} enum.</p>
  */
-// [DELTA] — Cytoplasm: harness server (telemetría por-fase worldgen).
 public class ServerChunkMetrics {
     private final LatencyTracker[] phaseTrackers;
     private final String[] phaseNames;

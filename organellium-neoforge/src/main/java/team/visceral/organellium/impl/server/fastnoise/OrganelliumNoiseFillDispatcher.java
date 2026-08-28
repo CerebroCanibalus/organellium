@@ -1,7 +1,7 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server.fastnoise;
 
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
-import java.lang.reflect.Field;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
@@ -89,79 +89,18 @@ public final class OrganelliumNoiseFillDispatcher {
         FALLBACK_KILL.incrementAndGet();
     }
 
-    // === Reflection para métodos protected de NoiseChunk (module barrier workaround) ===
-    private static final java.lang.reflect.Method CELL_WIDTH_METHOD;
-    private static final java.lang.reflect.Method CELL_HEIGHT_METHOD;
-    private static final java.lang.reflect.Method GET_INTERPOLATED_STATE_METHOD;
-
-    static {
-        try {
-            CELL_WIDTH_METHOD = NoiseChunk.class.getDeclaredMethod("cellWidth");
-            CELL_WIDTH_METHOD.setAccessible(true);
-            CELL_HEIGHT_METHOD = NoiseChunk.class.getDeclaredMethod("cellHeight");
-            CELL_HEIGHT_METHOD.setAccessible(true);
-            GET_INTERPOLATED_STATE_METHOD = NoiseChunk.class.getDeclaredMethod("getInterpolatedState");
-            GET_INTERPOLATED_STATE_METHOD.setAccessible(true);
-        } catch (NoSuchMethodException e) {
-            throw new RuntimeException("OrganelliumNoiseFillDispatcher: cannot init method reflection", e);
-        }
-    }
-
-    private static int invokeCellWidth(NoiseChunk nc) {
-        try {
-            return (Integer) CELL_WIDTH_METHOD.invoke(nc);
-        } catch (Exception e) {
-            throw new RuntimeException("Cannot invoke NoiseChunk.cellWidth", e);
-        }
-    }
-
-    private static int invokeCellHeight(NoiseChunk nc) {
-        try {
-            return (Integer) CELL_HEIGHT_METHOD.invoke(nc);
-        } catch (Exception e) {
-            throw new RuntimeException("Cannot invoke NoiseChunk.cellHeight", e);
-        }
-    }
-
-    private static BlockState invokeGetInterpolatedState(NoiseChunk nc) {
-        try {
-            return (BlockState) GET_INTERPOLATED_STATE_METHOD.invoke(nc);
-        } catch (Exception e) {
-            throw new RuntimeException("Cannot invoke NoiseChunk.getInterpolatedState", e);
-        }
-    }
-
-    // === Reflection cached fields (módulo system workaround) ===
-    private static final Field LEVEL_CHUNK_SECTION_STATES_FIELD;
-    private static final Field PALETTED_CONTAINER_DATA_FIELD;
-
-    static {
-        try {
-            LEVEL_CHUNK_SECTION_STATES_FIELD = LevelChunkSection.class.getDeclaredField("states");
-            LEVEL_CHUNK_SECTION_STATES_FIELD.setAccessible(true);
-            PALETTED_CONTAINER_DATA_FIELD = PalettedContainer.class.getDeclaredField("data");
-            PALETTED_CONTAINER_DATA_FIELD.setAccessible(true);
-        } catch (NoSuchFieldException e) {
-            throw new RuntimeException("OrganelliumNoiseFillDispatcher: cannot init reflection cache", e);
-        }
-    }
+    // === W3.13 #1: AT hace getInterpolatedState/cellWidth/cellHeight públicos en NoiseChunk ===
+    // === y states público en LevelChunkSection (ver accesstransformer.cfg). Llamada directa, ===
+    // === sin reflection en el hot loop (elimina el 34.4% de overhead medido en W3.10 diagnosis). ===
 
     @SuppressWarnings("unchecked")
     private static <T> PalettedContainer.Data<T> getData(PalettedContainer<T> container) {
-        try {
-            return (PalettedContainer.Data<T>) PALETTED_CONTAINER_DATA_FIELD.get(container);
-        } catch (IllegalAccessException e) {
-            throw new RuntimeException("Cannot read PalettedContainer.data", e);
-        }
+        return container.data;
     }
 
     @SuppressWarnings("unchecked")
     private static PalettedContainer<BlockState> getStatesContainer(LevelChunkSection section) {
-        try {
-            return (PalettedContainer<BlockState>) LEVEL_CHUNK_SECTION_STATES_FIELD.get(section);
-        } catch (IllegalAccessException e) {
-            throw new RuntimeException("Cannot read LevelChunkSection.states", e);
-        }
+        return section.states;
     }
 
     /**
@@ -224,12 +163,10 @@ public final class OrganelliumNoiseFillDispatcher {
 
         BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
 
-        // cellWidth y cellHeight en 1.21.1 Mojang son protected en NoiseChunk.
-        // Reflection (module barrier workaround — Accessor mixins NO usables desde
-        // código regular, ver lección regla 14 cuarta iteración).
+        // W3.13 #1: cellWidth/cellHeight son públicos vía AT (accesstransformer.cfg). Llamada directa.
         long tRefl = System.nanoTime();
-        int cellWidth = invokeCellWidth(noiseChunk);
-        int verticalCellBlockCount = invokeCellHeight(noiseChunk);
+        int cellWidth = noiseChunk.cellWidth();
+        int verticalCellBlockCount = noiseChunk.cellHeight();
         int i1 = 16 / cellWidth;
         int j1 = 16 / cellWidth;
         REFLECTION_NS.addAndGet(System.nanoTime() - tRefl);
@@ -270,7 +207,7 @@ public final class OrganelliumNoiseFillDispatcher {
                                 noiseChunk.updateForZ(blockZ, cellZProgress);
 
                                 long tRefl2 = System.nanoTime();
-                                BlockState blockstate = invokeGetInterpolatedState(noiseChunk);
+                                BlockState blockstate = noiseChunk.getInterpolatedState();
                                 REFLECTION_NS.addAndGet(System.nanoTime() - tRefl2);
                                 if (blockstate == null) {
                                     blockstate = defaultBlock;

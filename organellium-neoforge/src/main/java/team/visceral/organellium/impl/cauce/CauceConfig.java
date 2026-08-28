@@ -1,7 +1,7 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce;
 
 import team.visceral.organellium.impl.cauce.scheduler.CauceLane;
-// [DELTA] — Módulo Cauce: flags de configuración del scheduler asíncrono.
 // Lee system properties (-Dorganellium.cauce.*) y soporta override en caliente.
 public final class CauceConfig {
     private static final boolean ENABLED = Boolean.getBoolean("organellium.cauce.enabled");
@@ -80,9 +80,13 @@ public final class CauceConfig {
             return Math.max(1, Integer.parseInt(property));
         }
 
+        // 2026-08-27 W7 VEREDICTO: BUILD 512→2048 para absorber ráfagas de chunks.
+        // Root cause: con threading OFF default, vanilla sigue generando chunks en
+        // ráfagas radiales (~1315 chunks/seg durante flight), BUILD lane saturaba y
+        // rechazaba trabajo → ready→sched p99=16s. 2048 da 4× margen.
         return switch (lane) {
             case PREPARE -> 128;
-            case BUILD -> 512;
+            case BUILD -> 2048;
             case SORT -> 256;
             case UPLOAD -> 128;
             case SERIAL -> 64;

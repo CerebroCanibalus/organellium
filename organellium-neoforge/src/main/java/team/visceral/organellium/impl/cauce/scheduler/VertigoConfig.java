@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce.scheduler;
 
 /**
@@ -22,7 +23,6 @@ package team.visceral.organellium.impl.cauce.scheduler;
  *       de N elementos (floods). Costo cero en updates pequeños. Default 8.</li>
  * </ul>
  */
-// [DELTA] — plan v3 W1: VERTIGO fase 1 (prioridad vertical, política de Cauce).
 public final class VertigoConfig {
 
     private static final boolean PROPERTY_ENABLED =

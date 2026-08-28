@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/taint/scanning/ClassConstantPoolParser.java
+// Organellium module: neoforge
 /***
  * This Class is derived from the ASM ClassReader
  * <p>

@@ -1,6 +1,6 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce.scheduler;
 
-// [DELTA] — Módulo Cauce: prioridad/colas del scheduler.
 public enum CauceLane {
     PREPARE,
     BUILD,

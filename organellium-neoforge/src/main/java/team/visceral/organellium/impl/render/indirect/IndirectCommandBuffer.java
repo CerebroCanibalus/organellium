@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.indirect;
 
 import org.lwjgl.system.MemoryUtil;
@@ -19,7 +20,6 @@ import org.lwjgl.system.MemoryUtil;
  *   +16 baseInstance  — source region id; decoded in shader via gl_BaseInstanceARB (B11)
  * </pre>
  */
-// [DELTA] — Módulo IndirectDraw: acumulador CPU puro de comandos indirectos.
 // Extraído de GlobalChunkGeometryBuffer (B2) para testeabilidad sin GL.
 // Invariantes blindados: overflow lanza IllegalStateException, reset() reutiliza
 // el buffer sin dejar estado sucio (mutabilidad), firstIndex es index count (B12).

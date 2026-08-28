@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/mixin/features/textures/animations/upload/SpriteContentsAccessor.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.mixin.features.textures.animations.upload;
 
 import com.mojang.blaze3d.platform.NativeImage;

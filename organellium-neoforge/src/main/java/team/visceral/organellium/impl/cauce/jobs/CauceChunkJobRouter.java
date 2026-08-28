@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce.jobs;
 
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -25,7 +26,6 @@ import java.util.function.Consumer;
  * Upload itself remains on the render thread because OpenGL contexts are thread-bound,
  * but post-upload book-keeping can be offloaded to lane {@code COMMIT}.</p>
  */
-// [DELTA] — Módulo Cauce: enrutador de jobs de chunk hacia la lane correcta.
 // Decide qué lane procesa cada job según su tipo/urgencia y lo encola
 // en el CauceScheduler.
 public final class CauceChunkJobRouter {
@@ -56,6 +56,21 @@ public final class CauceChunkJobRouter {
                                                                                  CancellationToken cancellationToken) {
         var scheduler = this.orchestrator.scheduler();
         var priority = important ? CauceLaneExecutor.Priority.IMPORTANT : CauceLaneExecutor.Priority.NORMAL;
+
+        // W8 BACKPRESSURE REAL: el semaphore de admission (capacity=2048) NUNCA se llena
+        // (medido: ADMIT rejected=0 en estado estable y bursts). El cuello real es el
+        // worker pool (12 hilos × ~60ms/chunk = ~700 chunks/sec). Chequear saturación
+        // ANTES de admitir previene que el PriorityBlockingQueue crezca sin control.
+        // Threshold = workers * 2 → permite algo de buffering pero limita buildup a ~24 items.
+        int workers = scheduler.workers(CauceLane.BUILD);
+        int inFlight = scheduler.inFlight(CauceLane.BUILD);
+        int saturationThreshold = Math.max(workers * 2, 32);  // al menos 32 para amortiguar
+
+        if (inFlight >= saturationThreshold) {
+            // Backpressure real: lane workers saturados. El render thread re-encolará
+            // la sección para retry en el siguiente frame.
+            return false;
+        }
 
         try {
             scheduler.submit(CauceLane.BUILD, () -> {

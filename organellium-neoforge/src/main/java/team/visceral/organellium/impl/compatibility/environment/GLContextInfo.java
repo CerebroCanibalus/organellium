@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/compatibility/environment/GLContextInfo.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.compatibility.environment;
 
 import org.jetbrains.annotations.Nullable;

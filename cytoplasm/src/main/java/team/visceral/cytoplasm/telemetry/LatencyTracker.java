@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: cytoplasm
 package team.visceral.cytoplasm.telemetry;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -16,7 +17,6 @@ import java.util.Locale;
  * on the SAME tracker. All public methods synchronize on {@code this}. The
  * overhead is negligible at telemetry volume (~12 samples per chunk).</p>
  */
-// [DELTA] — Cytoplasm: telemetría transversal de latencias (percentiles).
 public class LatencyTracker {
     private static final double MS_PER_NS = 1.0 / 1_000_000.0;
 

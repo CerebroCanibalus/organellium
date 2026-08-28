@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.chunk.vertex.format.impl;
 
 import team.visceral.organellium.impl.gl.attribute.GlVertexAttributeFormat;

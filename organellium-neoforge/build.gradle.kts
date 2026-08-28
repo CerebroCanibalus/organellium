@@ -138,6 +138,10 @@ neoForge {
             systemProperty("organellium.engine.parallel", providers.systemProperty("organellium.engine.parallel").getOrElse("false"))
             // W2-SURFACE: micro-profiler de buildSurface (sampling del server thread).
             systemProperty("organellium.profile.surface", providers.systemProperty("organellium.profile.surface").getOrElse("false"))
+            // LazyCondition profiler — mide constancia por columna Y.
+            systemProperty("organellium.profile.lazycondition", providers.systemProperty("organellium.profile.lazycondition").getOrElse("false"))
+            // LazyCondition memoizer — skip llamadas redundantes (threshold=3).
+            systemProperty("organellium.memoize.lazycondition", providers.systemProperty("organellium.memoize.lazycondition").getOrElse("false"))
             // W2.6/W2.7: kill switches de telemetría y bypass (SÍ llega al JVM forked).
             // Sin systemProperty el flag se perdía en el fork (lección B15).
             // W3.11+: fastsetter DEFAULT OFF — veredicto W2.9: DESCARTADO (+3% SURFACE,
@@ -157,6 +161,10 @@ neoForge {
             systemProperty("organellium.gpu.surface", providers.systemProperty("organellium.gpu.surface").getOrElse("false"))
             // W-S5: kill switch GPU OreFeature MVP (default OFF; -Dorganellium.gpu.orefeature=true).
             systemProperty("organellium.gpu.orefeature", providers.systemProperty("organellium.gpu.orefeature").getOrElse("false"))
+            // W-Batching: batching general para fases worldgen (default OFF; -Dorganellium.batch.enabled=true).
+            systemProperty("organellium.batch.enabled", providers.systemProperty("organellium.batch.enabled").getOrElse("false"))
+            systemProperty("organellium.batch.size", providers.systemProperty("organellium.batch.size").getOrElse("4"))
+            systemProperty("organellium.batch.timeoutMs", providers.systemProperty("organellium.batch.timeoutMs").getOrElse("5"))
 systemProperty("organellium.profile.timeline", providers.systemProperty("organellium.profile.timeline").getOrElse("false"))
             // W-S4: kill switch FEATURES profiler (default OFF; -Dorganellium.profile.features=true).
             systemProperty("organellium.profile.features", providers.systemProperty("organellium.profile.features").getOrElse("false"))
@@ -175,8 +183,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                     .getOrElse(rootProject.layout.buildDirectory.file("parity-$parityLabel.txt").get().asFile.absolutePath))
             // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO
             // (fiddle de biomas = paridad imposible por celda; ganancia cero).
-            // W2 threading: fases desviadas del hilo worldgen a pool propio (default ON).
-            systemProperty("organellium.threading.phases", providers.systemProperty("organellium.threading.phases").getOrElse("surface,carvers"))
+            // W2 threading: fases desviadas del hilo worldgen a pool propio (default OFF desde 2026-08-27).
+            // A/B final mostró +36.7% tiempo por chunk individual con threading ON — la contención del pool
+            // supera la ganancia de paralelismo para singleplayer. Para multiplayer, usar:
+            // -Dorganellium.threading.phases=surface,carvers
+            systemProperty("organellium.threading.phases", providers.systemProperty("organellium.threading.phases").getOrElse("off"))
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))
             systemProperty("organellium.engine.force", providers.systemProperty("organellium.engine.force").getOrElse("false"))
             // F8.4.C: parallel NOISE phase — submit EngineChunkFiller.fill() to worker pool.

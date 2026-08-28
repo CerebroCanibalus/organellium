@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.render.immediate.buffer_builder.sorting;
 
 import com.mojang.blaze3d.vertex.VertexSorting;

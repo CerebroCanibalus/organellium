@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: api
 package team.visceral.organellium.api.vertex.format.common;
 
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;

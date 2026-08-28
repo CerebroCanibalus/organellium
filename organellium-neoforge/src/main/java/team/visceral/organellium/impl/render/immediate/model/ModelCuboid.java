@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/render/immediate/model/ModelCuboid.java
+// Organellium module: neoforge
 package team.visceral.organellium.impl.render.immediate.model;
 
 import org.joml.*;

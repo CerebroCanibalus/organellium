@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.server;
 
 import net.neoforged.bus.api.SubscribeEvent;
@@ -19,7 +20,6 @@ import team.visceral.cytoplasm.telemetry.TickProfiler;
  *
  * <p>Registered on the GAME bus (NeoForge.EVENT_BUS) by {@code Organellium}.</p>
  */
-// [DELTA] — F7: harness server (TPS/mSPT + telemetría por-fase worldgen).
 public class OrganelliumServerHarness {
     private static final Logger LOGGER = LoggerFactory.getLogger("OrganelliumServerHarness");
     private static final OrganelliumServerHarness INSTANCE = new OrganelliumServerHarness();
@@ -147,6 +147,10 @@ public class OrganelliumServerHarness {
             ticksSinceLog = 0;
             LOGGER.info("[Harness] {} {} | {}", WorldgenPhaseOffloader.getInstance().telemetry(),
                     CpuGpuTimelineProfiler.getInstance().summaryLine(), report());
+            // W-Batching: telemetría del batcher general.
+            if (team.visceral.organellium.impl.server.WorldgenBatcher.ENABLED) {
+                LOGGER.info("[W-Batching] {}", team.visceral.organellium.impl.server.WorldgenBatcher.getInstance().telemetry());
+            }
             // W2.6: emit SurfaceFastSetterMetrics junto con el resto.
             String fastSetterLine = SurfaceFastSetter.emitAndReset();
             if (!fastSetterLine.isEmpty()) {
@@ -157,6 +161,8 @@ public class OrganelliumServerHarness {
             if (!analysisLine.isEmpty()) {
                 LOGGER.info(analysisLine);
             }
+            // LazyCondition profiler — mide constancia por columna.
+            LazyConditionProfiler.emitAndReset();
             // W3.10: telemetría FastNoise bypass — cuenta attempts/applied/fallbacks.
             LOGGER.info("[W3.10 FastNoise] {}", team.visceral.organellium.impl.server.fastnoise
                     .OrganelliumNoiseFillDispatcher.getTelemetry());

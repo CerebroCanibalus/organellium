@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce.gametest;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -20,7 +21,6 @@ import java.util.concurrent.TimeUnit;
  * lifecycle (received → visible) is logged individually, and a summary report can be
  * produced on demand.</p>
  */
-// [DELTA] — Módulo Cauce: sesión debug manual del scheduler (sin asserts).
 // Permite arrancar/parar Cauce in-game y observar métricas; NO es un test real
 // (los gametests de regresión están pendientes en Fase 1).
 public final class CauceGameTestSession {

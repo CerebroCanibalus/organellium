@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.render.chunk.compile.pipeline;
 
 import team.visceral.organellium.impl.model.color.ColorProviderRegistry;

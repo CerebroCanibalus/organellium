@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.scheduler;
 
 import team.visceral.cytoplasm.scheduler.TaskGraph;
@@ -20,7 +21,6 @@ import java.util.Map;
  * caller's (the NeoForge bridge in {@code impl/server/} plugs the worker pool in).
  * Backed by {@link TaskGraph} from Cytoplasm: reuse, do not reinvent.</p>
  */
-// [DELTA] — Organellium Engine (F8): scheduler de chunks por statuses reales.
 public class ChunkScheduler {
 
     private final TaskGraph<ChunkTask> graph = new TaskGraph<>();

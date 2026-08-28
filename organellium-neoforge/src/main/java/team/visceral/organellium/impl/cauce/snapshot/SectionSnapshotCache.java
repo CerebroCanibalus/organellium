@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.cauce.snapshot;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -15,7 +16,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-// [DELTA] — Módulo Cauce: caché de snapshots de sección por coordenadas.
 // Reutiliza SectionSnapshot para evitar re-copiar secciones sin cambios entre
 // rebuilds (clave: posición de sección long-packed).
 public final class SectionSnapshotCache {
