@@ -161,8 +161,7 @@ public class OrganelliumServerHarness {
             if (!analysisLine.isEmpty()) {
                 LOGGER.info(analysisLine);
             }
-            // LazyCondition profiler — mide constancia por columna.
-            LazyConditionProfiler.emitAndReset();
+            // LazyConditionProfiler (W2.5) eliminado en Fase C — instrumentación obsoleta.
             // W3.10: telemetría FastNoise bypass — cuenta attempts/applied/fallbacks.
             LOGGER.info("[W3.10 FastNoise] {}", team.visceral.organellium.impl.server.fastnoise
                     .OrganelliumNoiseFillDispatcher.getTelemetry());
