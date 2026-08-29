@@ -146,7 +146,28 @@ function Do-Profile {
 }
 
 function Do-Ab {
-    Write-Host "[WARN] 'ab' en construccion; ejecuta dos profile + diagnostics compare-parity" -ForegroundColor Yellow
+    # Parsear flags hasta encontrar --name (lo demas se pasa al script Python).
+    # Forma: organellium ab --name X --config-a "..." --config-b "..." --dur N --seed S [--regen] [--reuse-logs DIR] [--threshold PCT]
+    if ($Rest.Count -eq 0) {
+        Write-Host "Uso: organellium ab --name X --config-a 'flags' --config-b 'flags' [--dur N] [--seed S] [--regen] [--threshold PCT] [--reuse-logs DIR]" -ForegroundColor Yellow
+        Write-Host ""
+        Write-Host "Ejecuta 2 vuelos con configs distintas, parsea logs, y genera reporte CSV + legible." -ForegroundColor Gray
+        Write-Host ""
+        Write-Host "Ejemplos:" -ForegroundColor Gray
+        Write-Host '  organellium ab --name "Threading off vs on" \'
+        Write-Host '    --config-a "-Dorganellium.threading.phases=off" \'
+        Write-Host '    --config-b "-Dorganellium.threading.phases=surface,carvers"'
+        Write-Host ""
+        Write-Host "Output: build/ab/<timestamp>_<name>/ con logs + metrics.json + comparison.csv + report.txt" -ForegroundColor Gray
+        return
+    }
+    $py = Join-Path $ScriptRoot 'organellium_ab.py'
+    if (-not (Test-Path $py)) {
+        Write-Host "[ERROR] no existe: $py" -ForegroundColor Red
+        return
+    }
+    & python $py @Rest
+    exit $LASTEXITCODE
 }
 
 function Do-VerifyDocs {
