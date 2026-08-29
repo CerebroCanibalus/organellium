@@ -16,6 +16,11 @@ classes/
 fabric/fabricloader.log
 fabric/test_run
 
+# Game logs (run-time, no commitean)
+organellium-neoforge/logs/*.log
+organellium-neoforge/logs/*.log.gz
+organellium-neoforge/logs/*.log.lck
+
 # Changelog
 CHANGELOG.md
 
