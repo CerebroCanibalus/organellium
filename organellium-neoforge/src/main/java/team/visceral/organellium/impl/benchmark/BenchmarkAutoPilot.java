@@ -120,6 +120,17 @@ public final class BenchmarkAutoPilot {
     private volatile double bobAmp;
     private volatile double bobFreq;
     private volatile double bobPhase;
+    // Modo teleport (2026-08-28, decisión General): el autopilot teleporta al jugador
+    // a 3 ubicaciones fijas (determinadas por seed) y mide stay segundos en cada una.
+    // Mas estable que vuelo: chunks frescos en cada teleport, sin variabilidad de
+    // trayectoria organica que mete ruido en los samples.
+    private volatile String pendingMode; // "flight" (default) | "teleport"
+    private volatile String[] pendingTeleportLocs; // ["x1,y1,z1","x2,y2,z2","x3,y3,z3"]
+    private volatile double pendingStaySec;
+    private volatile net.minecraft.world.phys.Vec3[] teleportCoords;
+    private volatile int currentLocIdx;
+    private volatile int ticksAtLoc;
+    private volatile String activeMode; // modo del run actual (para tick dispatch)
     private final List<Integer> fpsSamples = new ArrayList<>();
     private volatile File outputFile;
     private volatile BufferedWriter writer;
@@ -160,8 +171,8 @@ public final class BenchmarkAutoPilot {
      * properties. The file presence is the authoritative signal — if it exists, we're in
      * benchmark mode. This eliminates configuration cache issues.</p>
      */
-    private boolean loadRequestFile() {
-        if (pendingDir != null) {
+private boolean loadRequestFile() {
+        if (pendingDir != null || pendingMode != null) {
             return true;
         }
         File req = new File(Minecraft.getInstance().gameDirectory, "benchmark-request.txt");
@@ -174,6 +185,11 @@ public final class BenchmarkAutoPilot {
             Double dur = null;
             Long seed = null;
             boolean regen = false;
+            String mode = "flight";
+            String loc1Str = null;
+            String loc2Str = null;
+            String loc3Str = null;
+            Double stay = null;
             for (String line : Files.readAllLines(req.toPath(), StandardCharsets.UTF_8)) {
                 String s = line.trim();
                 if (s.isEmpty() || s.startsWith("#")) {
@@ -202,11 +218,45 @@ public final class BenchmarkAutoPilot {
                     // W2.5 (decisión General 2026-08-22): regen=true borra el mundo
                     // bench antes de abrirlo → mide worldgen fresco pre-entrada.
                     case "regen" -> regen = val.equalsIgnoreCase("true");
+                    // Modo teleport (2026-08-28): 3 ubicaciones fijas, mas estable que vuelo.
+                    case "mode" -> mode = val;
+                    case "loc1" -> loc1Str = val;
+                    case "loc2" -> loc2Str = val;
+                    case "loc3" -> loc3Str = val;
+                    case "stay" -> {
+                        try {
+                            stay = Double.parseDouble(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
                     default -> {
                     }
                 }
             }
+            // MODO TELEPORT: requiere loc1+loc2+loc3 y stay. dur opcional (= stay*3 + settle)
+            if ("teleport".equalsIgnoreCase(mode) && loc1Str != null && loc2Str != null && loc3Str != null && stay != null) {
+                this.pendingMode = "teleport";
+                this.pendingTeleportLocs = new String[]{loc1Str, loc2Str, loc3Str};
+                this.pendingStaySec = stay;
+                // dur = stay * 3 + 6s settle, para que el harness sepa cuando termina.
+                double derivedDur = stay * 3.0 + 6.0;
+                if (dur != null && dur > derivedDur) {
+                    this.pendingDuration = dur;
+                } else {
+                    this.pendingDuration = derivedDur;
+                }
+                if (seed != null) {
+                    this.pendingSeed = seed;
+                }
+                this.pendingRegen = regen;
+                LOGGER.info(
+                        "Benchmark teleport request loaded: loc1={} loc2={} loc3={} stay={}s (derived dur={}s) seed={} regen={}",
+                        loc1Str, loc2Str, loc3Str, stay, this.pendingDuration, this.pendingSeed, regen);
+                consumeRequestFile(req);
+                return true;
+            }
             if (dir != null && dur != null) {
+                this.pendingMode = "flight";
                 this.pendingDir = dir;
                 this.pendingDuration = dur;
                 if (seed != null) {
@@ -215,22 +265,30 @@ public final class BenchmarkAutoPilot {
                 this.pendingRegen = regen;
                 LOGGER.info("Benchmark request loaded from file: {} (dir={}, dur={}s, seed={}, regen={})", req, dir, dur, pendingSeed, regen);
                                 // queda huérfano en run/ y CONTAMINA la siguiente sesión que
-                // comparta el directorio (gametests/manual): el autopiloto abre
-                // el mundo del bench en medio del join → "client never linked
-                // singleplayerServer" / pantalla negra (bug 2026-08-22).
-                try {
-                    java.nio.file.Files.deleteIfExists(req.toPath());
-                    LOGGER.info("Benchmark request file consumed (deleted): {}", req);
-                } catch (IOException e) {
-                    LOGGER.warn("Could not delete consumed benchmark request file {}", req, e);
-                }
+                                // comparta el directorio (gametests/manual): el autopiloto abre
+                                // el mundo del bench en medio del join → "client never linked
+                                // singleplayerServer" / pantalla negra (bug 2026-08-22).
+                consumeRequestFile(req);
                 return true;
             }
-            LOGGER.warn("Benchmark request file {} incomplete: dir={} dur={}", req, dir, dur);
+            LOGGER.warn("Benchmark request file {} incomplete: mode={} dir={} dur={}", req, mode, dir, dur);
         } catch (IOException e) {
             LOGGER.error("Could not read benchmark request file {}", req, e);
         }
         return false;
+    }
+
+    /**
+     * Consume-on-delete: borra el request file tras leerlo (leccion W2.5: request huérfano
+     * en run/ contamina sesiones siguientes).
+     */
+    private void consumeRequestFile(File req) {
+        try {
+            java.nio.file.Files.deleteIfExists(req.toPath());
+            LOGGER.info("Benchmark request file consumed (deleted): {}", req);
+        } catch (IOException e) {
+            LOGGER.warn("Could not delete consumed benchmark request file {}", req, e);
+        }
     }
 
     // Pending config for system-property auto-start
@@ -263,11 +321,14 @@ public final class BenchmarkAutoPilot {
         
         // ROBUSTNESS: Always try to load the request file if it exists.
         // The file presence is the authoritative signal for benchmark mode.
-        if (pendingDir == null) {
+        if (pendingDir == null && pendingMode == null) {
             loadRequestFile();
         }
-        
-        if (pendingDir == null || pendingDuration == null) {
+
+        // Accept flight (dir+dur) O teleport (mode+locs+stay). Si ninguno, salir.
+        boolean flightReady = pendingDir != null && pendingDuration != null;
+        boolean teleportReady = "teleport".equals(pendingMode) && pendingTeleportLocs != null && pendingStaySec > 0;
+        if (!flightReady && !teleportReady) {
             return;
         }
         worldBootstrapped = true;
@@ -341,6 +402,7 @@ public final class BenchmarkAutoPilot {
             default -> throw new IllegalArgumentException("Direction must be +X, -X, +Z or -Z, got " + dir);
         };
         this.dirZ = dir.startsWith("+Z") ? 1.0 : dir.startsWith("-Z") ? -1.0 : 0.0;
+        this.activeMode = "flight";
 
         this.speed = DEFAULT_SPEED;
         this.altitude = DEFAULT_ALTITUDE;
@@ -443,8 +505,8 @@ public final class BenchmarkAutoPilot {
     public void onClientTick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
 
-        // Auto-start once the world is ready (system-property mode)
-        if (!running && pendingDir != null && pendingDuration != null) {
+        // Auto-start flight una vez el mundo esta listo (modo default si pendingMode es null).
+        if (!running && pendingDir != null && pendingDuration != null && !"teleport".equals(pendingMode)) {
             if (mc.player != null && mc.level != null) {
                 if (worldLoadGate.incrementAndGet() >= 40) { // ~2s after join
                     try {
@@ -454,6 +516,15 @@ public final class BenchmarkAutoPilot {
                         pendingDir = null;
                         pendingDuration = null;
                     }
+                }
+            }
+        }
+
+        // Auto-start teleport una vez el mundo esta listo (2026-08-28).
+        if (!running && "teleport".equals(pendingMode) && pendingTeleportLocs != null) {
+            if (mc.player != null && mc.level != null) {
+                if (worldLoadGate.incrementAndGet() >= 40) { // ~2s after join
+                    startTeleport(pendingTeleportLocs, pendingStaySec);
                 }
             }
         }
@@ -479,8 +550,20 @@ public final class BenchmarkAutoPilot {
         if (settleTicksLeft > 0) {
             settleTicksLeft--;
             if (settleTicksLeft == 0) {
-                LOGGER.info("Benchmark settle done ({}ms). Starting pregen pass...", elapsed);
+                if ("teleport".equals(activeMode)) {
+                    LOGGER.info("Benchmark settle done ({}ms). Teleporting to loc1...", elapsed);
+                } else {
+                    LOGGER.info("Benchmark settle done ({}ms). Starting pregen pass...", elapsed);
+                }
             }
+            return;
+        }
+
+        // MODO TELEPORT (2026-08-28): saltar toda la logica de vuelo, ejecutar progresion
+        // entre las 3 ubicaciones. Misma mecanica de settle + muestreo, distinta fuente
+        // de carga (chunks frescos en cada teleport vs generacion continua de vuelo).
+        if ("teleport".equals(activeMode)) {
+            handleTeleportTick(mc, elapsed);
             return;
         }
 
@@ -555,6 +638,176 @@ public final class BenchmarkAutoPilot {
             running = false;
             LOGGER.info("Benchmark duration reached ({}ms), gathering {} samples...", elapsed, fpsSamples.size());
             finish(true);
+        }
+    }
+
+    /**
+     * Tick handler para modo teleport (2026-08-28). Progresa entre las 3 ubicaciones
+     * con stay segundos en cada una. NO hay pregen pass (cada teleport = chunks frescos).
+     *
+     * <p>Mecanica: cuando settleTicksLeft llega a 0 → teleport a loc1. Cada
+     * {@code staySec * 20} ticks → teleport a la siguiente. Al agotar las 3 → finish.
+     * Sampleo continuo entre teleports (incluyendo los primeros ~3s de carga stutter).
+     */
+    private void handleTeleportTick(Minecraft mc, long elapsed) {
+        int stayTicks = (int) Math.round(pendingStaySec * 20.0);
+        if (stayTicks <= 0) {
+            stayTicks = 200; // fallback 10s
+        }
+
+        // Primera entrada: teleport inmediato a loc1 al terminar settle.
+        if (currentLocIdx < 0) {
+            currentLocIdx = 0;
+            ticksAtLoc = 0;
+            teleportToCurrent(mc, "loc1");
+        }
+
+        ticksAtLoc++;
+
+        // Teleport a siguiente cuando se agota el stay.
+        if (ticksAtLoc >= stayTicks) {
+            currentLocIdx++;
+            if (currentLocIdx >= teleportCoords.length) {
+                // Terminado: stop + finish.
+                running = false;
+                LOGGER.info("Benchmark teleport done: visited {} locations, {} samples.",
+                        teleportCoords.length, fpsSamples.size());
+                finish(true);
+                return;
+            }
+            ticksAtLoc = 0;
+            String tag = "loc" + (currentLocIdx + 1);
+            teleportToCurrent(mc, tag);
+            // Reset lastSampleTick para que los primeros samples tras teleport reflejen
+            // la carga del nuevo chunk set.
+            lastSampleTick = tickCount;
+            return;
+        }
+
+        // Sample FPS (warm-up respected).
+        if (elapsed >= WARMUP_MS && tickCount - lastSampleTick >= SAMPLE_INTERVAL_TICKS) {
+            lastSampleTick = tickCount;
+            int fps = mc.getFps();
+            fpsSamples.add(fps);
+            if (writer != null) {
+                try {
+                    // CSV: t_ms,fps,loc_idx (loc_idx permite segregar samples por ubicacion).
+                    writer.write(elapsed + "," + fps + "," + currentLocIdx + "\n");
+                    writer.flush();
+                } catch (IOException e) {
+                    LOGGER.error("Failed to write benchmark sample", e);
+                }
+            }
+        }
+
+        // Duration safety net (en caso de desincronizacion con stayTicks).
+        if (elapsed >= durationMillis) {
+            running = false;
+            LOGGER.info("Benchmark teleport duration reached ({}ms).", elapsed);
+            finish(true);
+        }
+    }
+
+    /**
+     * Teleporta el jugador a la ubicacion currentLocIdx + log explicito.
+     * Mantiene yaw/pitch neutros para que la camara mire al frente (mismo campo visual
+     * en ambas configs A/B).
+     */
+    private void teleportToCurrent(Minecraft mc, String tag) {
+        if (teleportCoords == null || currentLocIdx < 0 || currentLocIdx >= teleportCoords.length) {
+            return;
+        }
+        net.minecraft.world.phys.Vec3 dest = teleportCoords[currentLocIdx];
+        mc.player.setPos(dest);
+        mc.player.setYRot(0.0f);
+        mc.player.setXRot((float) LOOK_DOWN_PITCH_DEG);
+        LOGGER.info("Benchmark teleport [{}]: player at ({}, {}, {})", tag, (int) dest.x, (int) dest.y, (int) dest.z);
+    }
+
+    /**
+     * Inicia el modo teleport: parsea coords, fija spectator, abre CSV.
+     */
+    public synchronized void startTeleport(String[] coordsStrArr, double staySec) {
+        if (running) {
+            return;
+        }
+        if (coordsStrArr == null || coordsStrArr.length == 0) {
+            throw new IllegalArgumentException("Teleport requires at least 1 location");
+        }
+        if (staySec < 1) {
+            throw new IllegalArgumentException("Teleport stay must be >= 1 second, got " + staySec);
+        }
+        // Reset pending flight (no re-trigger).
+        this.pendingDir = null;
+        this.pendingDuration = null;
+        this.activeMode = "teleport";
+
+        // Parse "x,y,z" tokens.
+        this.teleportCoords = new net.minecraft.world.phys.Vec3[coordsStrArr.length];
+        for (int i = 0; i < coordsStrArr.length; i++) {
+            String[] parts = coordsStrArr[i].split(",");
+            if (parts.length != 3) {
+                throw new IllegalArgumentException(
+                        "Teleport loc" + (i + 1) + " must be 'x,y,z', got '" + coordsStrArr[i] + "'");
+            }
+            try {
+                double x = Double.parseDouble(parts[0].trim());
+                double y = Double.parseDouble(parts[1].trim());
+                double z = Double.parseDouble(parts[2].trim());
+                this.teleportCoords[i] = new net.minecraft.world.phys.Vec3(x, y, z);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException(
+                        "Teleport loc" + (i + 1) + " invalid coords '" + coordsStrArr[i] + "': " + e.getMessage());
+            }
+        }
+
+        this.pendingStaySec = staySec;
+        this.currentLocIdx = -1; // -1 → handleTeleportTick hara el primer teleport
+        this.ticksAtLoc = 0;
+        this.tickCount = 0;
+        this.lastSampleTick = 0;
+        this.startTimeNanos = System.nanoTime();
+        this.durationMillis = (long) (staySec * coordsStrArr.length * 1000L) + 6000L; // stay*N + 6s settle
+        this.fpsSamples.clear();
+
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) {
+            // Spectator: no colision, atraviesa chunks al cargar.
+            mc.player.connection.sendCommand("gamemode spectator");
+        }
+
+        // Settle 6s para que el server genere el spawn antes del primer teleport.
+        this.settleTicksLeft = 120;
+
+        // CSV output.
+        File benchDir = new File(mc.gameDirectory, "benchmarks");
+        if (!benchDir.exists() && !benchDir.mkdirs()) {
+            LOGGER.error("Could not create benchmarks directory: {}", benchDir);
+            running = false;
+            return;
+        }
+        this.outputFile = new File(benchDir, "bench_" + System.currentTimeMillis() + ".csv");
+        try {
+            this.writer = Files.newBufferedWriter(this.outputFile.toPath(), StandardCharsets.UTF_8);
+            this.writer.write("# organellium-benchmark v2 teleport\n");
+            this.writer.write("# mode=teleport stay=" + staySec + "s locs=" + coordsStrArr.length + "\n");
+            for (int i = 0; i < coordsStrArr.length; i++) {
+                this.writer.write("# loc" + (i + 1) + "=" + coordsStrArr[i] + "\n");
+            }
+            this.writer.write("t_ms,fps,loc_idx\n");
+            this.writer.flush();
+        } catch (IOException e) {
+            LOGGER.error("Could not open benchmark output file", e);
+            running = false;
+        }
+
+        this.running = true;
+        LOGGER.info("Benchmark teleport started: {} locations, stay={}s, dur={}ms",
+                coordsStrArr.length, staySec, this.durationMillis);
+        if (mc.player != null) {
+            mc.player.displayClientMessage(
+                    Component.literal("Benchmark teleport started: " + coordsStrArr.length + " locs x " + staySec + "s"),
+                    false);
         }
     }
 

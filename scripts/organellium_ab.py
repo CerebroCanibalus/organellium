@@ -40,7 +40,9 @@ agrega via --extra al gradle task.
 
 import argparse
 import json
+import math
 import os
+import random
 import re
 import statistics
 import subprocess
@@ -212,23 +214,73 @@ def fmt_val(stats, key="mean", unit=""):
 # =============================================================================
 
 
-def run_flight(name, extra_args, dur, seed, regen, log_path, timeout_sec):
-    """Ejecuta un vuelo via gradlew runClient con los -D flags dados."""
-    # 1. Escribir request file (consume-on-delete)
+def gen_teleport_locs(seed, dist=10000, altitude=100):
+    """Genera 3 ubicaciones deterministicas basadas en seed.
+
+    Distribuye los puntos en triangulo equilatero alrededor del origen, rotado
+    por seed-derived angle. dist=10000 bloques (~30 chunks) entre cada punto
+    asegura que cada teleport carga chunks completamente nuevos.
+
+    Misma seed → mismas ubicaciones (A y B comparan mismos chunks).
+    """
+    rng = random.Random(seed)
+    angle = rng.uniform(0.0, 2.0 * math.pi)
+    locs = []
+    for i in range(3):
+        a = angle + i * 2.0 * math.pi / 3.0
+        x = int(dist * math.cos(a))
+        z = int(dist * math.sin(a))
+        locs.append(f"{x},{altitude},{z}")
+    return locs
+
+
+def write_request_file(lines_req):
+    """Escribe request file (consume-on-delete)."""
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     if REQUEST_FILE.exists():
         REQUEST_FILE.unlink()
-    # Opciones de render identicas al benchmark para comparabilidad
     if OPTIONS_FILE.exists():
-        # copiar options.txt al run dir
         import shutil
         shutil.copy2(OPTIONS_FILE, RUN_DIR / "options.txt")
-    lines_req = [f"dir=+X", f"dur={dur}", f"seed={seed}"]
-    if regen:
-        lines_req.append("regen=true")
     REQUEST_FILE.write_text("\n".join(lines_req) + "\n", encoding="ascii")
 
-    print(f"[INFO] vuelo '{name}' dur={dur}s seed={seed} regen={regen}", flush=True)
+
+def run_flight(name, extra_args, mode, dur, seed, regen, stay, log_path, timeout_sec):
+    """Ejecuta un vuelo (mode=flight) o teleport (mode=teleport) via gradlew runClient.
+
+    mode=flight: escribe dir=+X dur=N seed=N regen=true
+    mode=teleport: escribe mode=teleport loc1=... loc2=... loc3=... stay=N seed=N regen=true
+    """
+    if mode == "teleport":
+        locs = gen_teleport_locs(seed)
+        lines_req = [
+            "mode=teleport",
+            f"seed={seed}",
+            f"loc1={locs[0]}",
+            f"loc2={locs[1]}",
+            f"loc3={locs[2]}",
+            f"stay={stay}",
+            f"dur={stay * 3 + 6}",  # dur real = 3*stay + 6s settle
+        ]
+        if regen:
+            lines_req.append("regen=true")
+        total_dur = stay * 3 + 6
+    else:
+        lines_req = ["dir=+X", f"dur={dur}", f"seed={seed}"]
+        if regen:
+            lines_req.append("regen=true")
+        total_dur = dur
+        locs = None
+
+    write_request_file(lines_req)
+
+    if mode == "teleport":
+        print(
+            f"[INFO] vuelo '{name}' mode=teleport seed={seed} stay={stay}s locs=[{locs[0]}, {locs[1]}, {locs[2]}]",
+            flush=True,
+        )
+    else:
+        print(f"[INFO] vuelo '{name}' mode=flight dur={dur}s seed={seed} regen={regen}", flush=True)
     print(f"[INFO] extra: {' '.join(extra_args) if extra_args else '(none)'}", flush=True)
     print(f"[INFO] log: {log_path}", flush=True)
 
@@ -377,7 +429,7 @@ def write_csv(rows, path):
             )
 
 
-def write_report(name, config_a, config_b, rows, path):
+def write_report(name, config_a, config_b, rows, path, mode="teleport", stay=10, seed=1024, locs=None):
     """Escribe reporte humano-legible."""
     with open(path, "w", encoding="utf-8") as f:
         f.write(f"# A/B Report: {name}\n\n")
@@ -385,6 +437,14 @@ def write_report(name, config_a, config_b, rows, path):
         f.write(f"## Configurations\n\n")
         f.write(f"- **A (baseline)**: `{config_a or '(no flags)'}`\n")
         f.write(f"- **B (treatment)**: `{config_b or '(no flags)'}`\n\n")
+        f.write(f"## Benchmark\n\n")
+        f.write(f"- **Mode**: {mode}\n")
+        if mode == "teleport" and locs:
+            f.write(f"- **Stay**: {stay}s per location (total {stay*3 + 6}s incl. 6s settle)\n")
+            f.write(f"- **Locations**: {locs}\n")
+        else:
+            f.write(f"- **Duration**: {stay}s\n")
+        f.write(f"- **Seed**: {seed}\n\n")
         f.write(f"## Results\n\n")
         f.write(f"| Metric | A | B | dAbs | dPct | Verdict |\n")
         f.write(f"|---|---|---|---|---|---|\n")
@@ -428,7 +488,7 @@ def write_report(name, config_a, config_b, rows, path):
 
 def parse_extra_args(extra_str):
     """Parsea un string de -D flags separados por espacios."""
-    if not extra_str:
+    if not extra_str or not extra_str.strip():
         return []
     # Tokenizar respetando quotes (basico)
     import shlex
@@ -446,7 +506,10 @@ def main():
     p.add_argument("--name", required=True, help="Nombre del experimento (sin espacios)")
     p.add_argument("--config-a", default="", help="Flags -D para baseline (ej: '-Dorganellium.threading.phases=off')")
     p.add_argument("--config-b", default="", help="Flags -D para treatment")
-    p.add_argument("--dur", type=int, default=30, help="Duracion del vuelo en segundos (default: 30)")
+    p.add_argument("--dur", type=int, default=30, help="Duracion del vuelo en segundos (default: 30, solo mode=flight)")
+    p.add_argument("--mode", choices=["flight", "teleport"], default="teleport",
+                   help="Modo del benchmark: 'teleport' (3 ubicaciones fijas, default, mas estable) o 'flight' (vuelo recto como antes)")
+    p.add_argument("--stay", type=int, default=10, help="Segundos en cada ubicacion (default: 10, solo mode=teleport)")
     p.add_argument("--seed", type=int, default=1024, help="Seed del mundo (default: 1024)")
     p.add_argument("--regen", action="store_true", help="Borrar mundo bench antes de cargar")
     p.add_argument(
@@ -456,7 +519,7 @@ def main():
         help="Threshold (porcentaje) para declarar cambio real (default: 5)",
     )
     p.add_argument("--reuse-logs", help="Directorio con logs previos para re-analisis (no re-ejecuta)")
-    p.add_argument("--out", help="Directorio de salida custom (default: build/ab/<timestamp>_<name>)")
+    p.add_argument("--out-dir", dest="out", help="Directorio de salida custom (default: build/ab/<timestamp>_<name>)")
 
     args = p.parse_args()
     config_a = parse_extra_args(args.config_a)
@@ -486,14 +549,37 @@ def main():
             shutil.copy2(src, dst)
         print(f"[INFO] logs reutilizados desde {reuse}")
     else:
-        # Ejecutar vuelo A
-        timeout_sec = args.dur + 30  # 30s margen para startup + dump
+        # Ejecutar vuelo A (dur real depende del mode).
+        if args.mode == "teleport":
+            timeout_sec = args.stay * 3 + 30  # 3*stay + 6 settle + 30 margen para startup + dump
+            actual_dur = args.stay * 3 + 6
+        else:
+            timeout_sec = args.dur + 30
+            actual_dur = args.dur
         log_a = out_dir / "config_a.log"
         log_b = out_dir / "config_b.log"
-        if not run_flight(f"{args.name} A", config_a, args.dur, args.seed, args.regen, log_a, timeout_sec):
+        if not run_flight(
+            f"{args.name} A",
+            config_a,
+            args.mode,
+            actual_dur,
+            args.seed,
+            args.regen,
+            args.stay,
+            log_a,
+            timeout_sec,
+        ):
             print("[WARN] vuelo A termino con error; continuando con parseo parcial", flush=True)
         if not run_flight(
-            f"{args.name} B", config_b, args.dur, args.seed, args.regen, log_b, timeout_sec
+            f"{args.name} B",
+            config_b,
+            args.mode,
+            actual_dur,
+            args.seed,
+            args.regen,
+            args.stay,
+            log_b,
+            timeout_sec,
         ):
             print("[WARN] vuelo B termino con error; continuando con parseo parcial", flush=True)
 
@@ -510,7 +596,10 @@ def main():
     # Comparar y generar outputs
     rows = compare(a_metrics, b_metrics, threshold_pct=args.threshold)
     write_csv(rows, out_dir / "comparison.csv")
-    write_report(args.name, args.config_a, args.config_b, rows, out_dir / "report.txt")
+    # Compute locs para report (si modo teleport).
+    locs = gen_teleport_locs(args.seed) if args.mode == "teleport" else None
+    write_report(args.name, args.config_a, args.config_b, rows, out_dir / "report.txt",
+                 mode=args.mode, stay=args.stay, seed=args.seed, locs=locs)
 
     # Print resumen a stdout
     print(f"\n{'=' * 80}")

@@ -20,6 +20,8 @@ fabric/test_run
 organellium-neoforge/logs/*.log
 organellium-neoforge/logs/*.log.gz
 organellium-neoforge/logs/*.log.lck
+organellium-neoforge/logs/debug*.log
+organellium-neoforge/logs/latest.log
 
 # Changelog
 CHANGELOG.md

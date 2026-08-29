@@ -149,14 +149,21 @@ function Do-Ab {
     # Parsear flags hasta encontrar --name (lo demas se pasa al script Python).
     # Forma: organellium ab --name X --config-a "..." --config-b "..." --dur N --seed S [--regen] [--reuse-logs DIR] [--threshold PCT]
     if ($Rest.Count -eq 0) {
-        Write-Host "Uso: organellium ab --name X --config-a 'flags' --config-b 'flags' [--dur N] [--seed S] [--regen] [--threshold PCT] [--reuse-logs DIR]" -ForegroundColor Yellow
+        Write-Host "Uso: organellium ab --name X --config-a 'flags' --config-b 'flags' [--mode teleport|flight] [--dur N] [--stay N] [--seed S] [--regen] [--threshold PCT] [--reuse-logs DIR] [--out-dir DIR]" -ForegroundColor Yellow
         Write-Host ""
         Write-Host "Ejecuta 2 vuelos con configs distintas, parsea logs, y genera reporte CSV + legible." -ForegroundColor Gray
+        Write-Host ""
+        Write-Host "Modo teleport (default, +estable): teletransporta a 3 ubicaciones lejanas y mide stay segundos en cada una." -ForegroundColor Gray
+        Write-Host "Modo flight (legacy): vuelo recto continuo, comportamiento previo." -ForegroundColor Gray
         Write-Host ""
         Write-Host "Ejemplos:" -ForegroundColor Gray
         Write-Host '  organellium ab --name "Threading off vs on" \'
         Write-Host '    --config-a "-Dorganellium.threading.phases=off" \'
         Write-Host '    --config-b "-Dorganellium.threading.phases=surface,carvers"'
+        Write-Host ""
+        Write-Host '  organellium ab --name "Smooth ON vs OFF" --mode teleport --stay 10 --regen \'
+        Write-Host '    --config-a "-Dorganellium.smoothSending=false" \'
+        Write-Host '    --config-b "-Dorganellium.smoothSending=true"'
         Write-Host ""
         Write-Host "Output: build/ab/<timestamp>_<name>/ con logs + metrics.json + comparison.csv + report.txt" -ForegroundColor Gray
         return
