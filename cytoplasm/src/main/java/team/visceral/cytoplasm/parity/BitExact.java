@@ -19,7 +19,7 @@ public final class BitExact {
         public final int total;
         public final int matched;
         public final int mismatches;
-        /** actual == 0.0 && expected != 0.0 — típico de kernels que no escriben. */
+        /** actual == 0.0 AND expected != 0.0: tipico de kernels que no escriben. */
         public final int actualZeroExpectedNonZero;
         public final int bothZero;
         public final int bothNonZeroButDifferent;

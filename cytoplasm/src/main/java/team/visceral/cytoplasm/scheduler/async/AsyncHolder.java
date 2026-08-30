@@ -34,8 +34,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * State transitions are explicit method calls.</p>
  *
  * <p>Thread-safe: {@code currentStatus}, {@code value}, and {@code tickets}
- * use atomic/volatile fields. {@link #upgrade(AsyncStatus, Object)} is
- * safe to call from multiple threads; only the first call wins.</p>
+ * use atomic/volatile fields. The holder itself is immutable in shape (no
+ * external code calls {@code upgrade()}; the {@link AsyncScheduler} does).
+ * Concurrent {@link #compareAndSetStatus} calls are race-safe — only the
+ * first one wins.</p>
  */
 public class AsyncHolder<K, V, Ctx> {
 

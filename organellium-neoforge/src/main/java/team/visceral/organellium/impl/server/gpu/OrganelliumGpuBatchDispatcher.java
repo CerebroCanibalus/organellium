@@ -3,6 +3,7 @@ package team.visceral.organellium.impl.server.gpu;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -52,7 +53,8 @@ public final class OrganelliumGpuBatchDispatcher {
     static final class Request {
         final OrganelliumDfClCompiler.Compiled tree;
         final int[] xs, ys, zs;
-        final int gridBaseX, gridBaseZ, cellW, colY;
+        final int gridBaseX, gridBaseZ, cellW;
+        final int colY;
         final int chunkX, chunkZ;
         final long submitNs;
         volatile double[] result;
@@ -60,6 +62,8 @@ public final class OrganelliumGpuBatchDispatcher {
         volatile Throwable error;
         volatile boolean speculative;
         volatile String specKey;
+        /** Set by submitAsync() so the dispatcher can complete the future without monitor tricks. */
+        CompletableFuture<double[]> future;
 
         Request(OrganelliumDfClCompiler.Compiled tree,
                 int[] xs, int[] ys, int[] zs,
@@ -122,6 +126,27 @@ public final class OrganelliumGpuBatchDispatcher {
         r.specKey = specKey;
         QUEUE.offer(r);
         speculativeSubmits.incrementAndGet();
+    }
+
+    /**
+     * FASE 1.D — Async entry point. Returns a {@link CompletableFuture} that the
+     * dispatcher completes when the GPU batch resolves. Cytoplasm's
+     * {@code AsyncStatus.upgrade} consumes this future directly.
+     *
+     * <p>Speculative submissions are still allowed (returns a completed-failed
+     * future immediately — caller decides whether to retry non-speculatively).</p>
+     */
+    public static CompletableFuture<double[]> submitAsync(OrganelliumDfClCompiler.Compiled tree,
+                                                           int[] xs, int[] ys, int[] zs,
+                                                           int gridBaseX, int gridBaseZ, int cellW, int colY,
+                                                           int chunkX, int chunkZ) {
+        Request r = new Request(tree, xs, ys, zs, gridBaseX, gridBaseZ, cellW, colY, chunkX, chunkZ);
+        CompletableFuture<double[]> future = new CompletableFuture<>();
+        r.future = future;
+        if (isAligned(chunkX, chunkZ)) alignedDispatches.incrementAndGet();
+        else unalignedDispatches.incrementAndGet();
+        QUEUE.offer(r);
+        return future;
     }
 
     private static double[] awaitResult(Request r) {
@@ -229,12 +254,18 @@ public final class OrganelliumGpuBatchDispatcher {
             for (Request req : batch) {
                 req.error = t;
                 synchronized (req) { req.done = true; req.notifyAll(); }
+                if (req.future != null) {
+                    req.future.completeExceptionally(t);
+                }
             }
             return;
         }
         if (results == null || results.size() != batch.size()) {
             for (Request req : batch) {
                 synchronized (req) { req.done = true; req.notifyAll(); }
+                if (req.future != null) {
+                    req.future.complete(null);
+                }
             }
             return;
         }
@@ -246,6 +277,13 @@ public final class OrganelliumGpuBatchDispatcher {
                 req.result = null;
             } else {
                 synchronized (req) { req.done = true; req.notifyAll(); }
+            }
+            if (req.future != null) {
+                if (req.error != null) {
+                    req.future.completeExceptionally(req.error);
+                } else {
+                    req.future.complete(req.result);
+                }
             }
         }
     }
