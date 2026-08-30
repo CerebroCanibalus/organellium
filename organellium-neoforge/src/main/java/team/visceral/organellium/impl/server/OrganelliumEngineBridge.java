@@ -3,6 +3,8 @@ package team.visceral.organellium.impl.server;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import team.visceral.cytoplasm.scheduler.async.AsyncHolder;
+import team.visceral.cytoplasm.scheduler.async.AsyncScheduler;
 import team.visceral.organellium.engine.scheduler.ChunkPosition;
 import team.visceral.organellium.engine.scheduler.ChunkScheduler;
 import team.visceral.organellium.engine.workers.WorldgenWorkerPool;
@@ -21,6 +23,12 @@ import team.visceral.organellium.engine.workers.WorldgenWorkerPool;
  * the F8 functional fill ({@code EngineChunkFiller} + adapters) was removed.
  * The threading module (W2) will rebuild execution ON this scheduler using the
  * validated async pattern (intercept fillFromNoise, never step.apply).</p>
+ *
+ * <p>FASE 1.F.2 + 1.F.3: optionally plugs a Cytoplasm {@link AsyncScheduler} for
+ * async-aware telemetry. When set, {@link #onChunkScheduled} registers a
+ * {@link AsyncHolder} in the scheduler; the bridge can later upgrade it via
+ * {@link AsyncScheduler#scheduleUpgrade}. This is observation-only — the
+ * scheduler does NOT drive vanilla execution yet (that lands in FASE 1.F.5).</p>
  */
 public final class OrganelliumEngineBridge {
 
@@ -28,6 +36,8 @@ public final class OrganelliumEngineBridge {
     private static final OrganelliumEngineBridge INSTANCE = new OrganelliumEngineBridge();
 
     private final ChunkScheduler scheduler = new ChunkScheduler();
+    /** Optional Cytoplasm async scheduler for FASE 1.F.5 hooks. */
+    private AsyncScheduler<ChunkPosition, Integer, Object> asyncScheduler;
     private WorldgenWorkerPool workerPool;
     private boolean enabled;
     private boolean workersStarted;
@@ -71,6 +81,24 @@ public final class OrganelliumEngineBridge {
     }
 
     /**
+     * FASE 1.F.3 — installs the Cytoplasm {@link AsyncScheduler} for async-aware
+     * telemetry. The bridge registers a holder per chunk on
+     * {@link #onChunkScheduled}; callers can later upgrade those holders via
+     * {@link AsyncScheduler#scheduleUpgrade}. Pass {@code null} to uninstall.
+     */
+    public void setAsyncScheduler(AsyncScheduler<ChunkPosition, Integer, Object> asyncScheduler) {
+        this.asyncScheduler = asyncScheduler;
+        if (asyncScheduler != null) {
+            LOGGER.info("[Engine] Cytoplasm async scheduler plugged for telemetry");
+        }
+    }
+
+    /** Current async scheduler (may be null). */
+    public AsyncScheduler<ChunkPosition, Integer, Object> asyncScheduler() {
+        return asyncScheduler;
+    }
+
+    /**
      * Called by the {@code ChunkMapSchedulingMixin} when vanilla schedules a
      * chunk for generation. Registers it in the engine DAG for telemetry and
      * future priority decisions (VERTIGO).
@@ -83,6 +111,10 @@ public final class OrganelliumEngineBridge {
         // Priority: distance to (0,0) as a proxy until the player position is wired.
         int priority = Math.abs(chunkX) + Math.abs(chunkZ);
         scheduler.registerChunk(pos, priority);
+        // FASE 1.F.2: also register in Cytoplasm AsyncScheduler for async tracking.
+        if (asyncScheduler != null) {
+            asyncScheduler.getOrCreate(pos, null);
+        }
         scheduledChunks++;
     }
 
@@ -131,6 +163,7 @@ public final class OrganelliumEngineBridge {
                 .append(" | chunks_scheduled=").append(scheduledChunks)
                 .append(" | engine_tasks=").append(scheduler.taskCount())
                 .append(" | engine_chunks=").append(scheduler.chunkCount())
+                .append(" | async_scheduler=").append(asyncScheduler != null ? "plugged" : "none")
                 .append(" | ").append(EngineConfig.report());
         return sb.toString();
     }

@@ -150,6 +150,24 @@ public class AsyncScheduler<K, V, Ctx> {
         //   - Status change listener fan-out
         holder.incrementBusy();
         Cancellable cancellable = new Cancellable();
+        // FASE 1.F.4 — idempotency check: if the holder is ALREADY at the
+        // target status, do not run the upgrade again. This is what makes
+        // fan-out (multiple dependents waiting on the same depKey) cheap:
+        // only the first call actually executes the upgrade; subsequent
+        // calls short-circuit and still consume the dependent's ticket
+        // because the depHolder is already at the right status.
+        if (holder.currentStatus() == nextStatus) {
+            holder.decrementBusy();
+            cancellable.complete();
+            if (onSuccess != null) {
+                try {
+                    onSuccess.accept(holder);
+                } catch (Throwable t) {
+                    System.err.println("[AsyncScheduler] onSuccess (idempotent) threw: " + t);
+                }
+            }
+            return CompletableFuture.completedFuture(null);
+        }
         CompletableFuture<Void> upgradeFuture;
         try {
             upgradeFuture = nextStatus.upgrade(holder.context(), cancellable);
@@ -239,6 +257,56 @@ public class AsyncScheduler<K, V, Ctx> {
             Object source,
             Runnable onConsumed) {
         return attachExternalTicket(holder, source, onConsumed, 1);
+    }
+
+    /**
+     * FASE 1.F.4 — attach a cross-holder dependency. The caller wants
+     * {@code holder} to advance, but only after {@code depKey}'s holder reaches
+     * {@code depStatus}. The method:
+     * <ol>
+     *   <li>Lazily creates the dependency holder.</li>
+     *   <li>Adds a {@link TicketType#DEPENDENCY} ticket to {@code holder}
+     *       with a no-op callback (the ticket's only purpose is to block
+     *       {@code holder} until we remove it).</li>
+     *   <li>Schedules an upgrade on the dependency holder; when that upgrade
+     *       completes successfully, the ticket is consumed via
+     *       {@code removeTicket()} so {@code holder} becomes unblocked.</li>
+     * </ol>
+     *
+     * <p>The returned ticket is removed (not consumed via the consumption
+     * counter) on success. On failure, the ticket stays in place and the
+     * caller can react by checking {@link AsyncHolder#ticketCount()} after
+     * the returned {@code CompletableFuture} completes.</p>
+     *
+     * <p>Idempotency: calling this twice with the same {@code (holder, depKey)}
+     * pair adds two tickets (no deduplication here — callers manage that).
+     * Each call schedules its own upgrade on the dependency holder; the
+     * shared depHolder is upgraded only the first time (CAS protects
+     * subsequent calls — see the fan-out test).</p>
+     */
+    public CompletableFuture<Void> attachDependency(
+            AsyncHolder<K, V, Ctx> holder,
+            K depKey,
+            AsyncStatus<Ctx> depStatus) {
+        StatusAssertions.assertNotNull(holder, "holder");
+        StatusAssertions.assertNotNull(depKey, "depKey");
+        StatusAssertions.assertNotNull(depStatus, "depStatus");
+        if (holder.isBroken()) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                    "Holder " + holder.key() + " is broken; cannot attach dependency"));
+        }
+        AsyncHolder<K, V, Ctx> depHolder = getOrCreate(depKey, holder.context());
+        // No-op callback: we remove the ticket directly in onSuccess.
+        AsyncTicket ticket = new AsyncTicket(
+                TicketType.DEPENDENCY, depKey, () -> { /* no-op */ });
+        holder.addTicket(ticket);
+        // When depHolder's upgrade completes, remove the ticket from holder.
+        // The removeTicket is done OUTSIDE the ticket's own callback to avoid
+        // the ticket's consumption counter being decremented twice (once by
+        // its callback chain and once here). Use a one-element array to
+        // capture the ticket for the lambda.
+        final AsyncTicket[] ref = {ticket};
+        return scheduleUpgrade(depHolder, depStatus, h -> holder.removeTicket(ref[0]));
     }
 
     /** Test/diagnostic: returns the internal holder map size. */
