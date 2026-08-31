@@ -3,6 +3,7 @@ package team.visceral.organellium.impl.server;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import team.visceral.cytoplasm.engine.bridge.ChunkSystem;
 import team.visceral.cytoplasm.scheduler.async.AsyncHolder;
 import team.visceral.cytoplasm.scheduler.async.AsyncScheduler;
 import team.visceral.cytoplasm.scheduler.concurrent.CheckedThreadLocalRandom;
@@ -40,6 +41,8 @@ public final class OrganelliumEngineBridge {
     private final ChunkScheduler scheduler = new ChunkScheduler();
     /** Optional Cytoplasm async scheduler for FASE 1.F.5 hooks. */
     private AsyncScheduler<ChunkPosition, Integer, Object> asyncScheduler;
+    /** FASE 2.1 — Cytoplasm ChunkSystem orchestrator (observation-only by default). */
+    private ChunkSystem<ChunkPosition> chunkSystem;
     private WorldgenWorkerPool workerPool;
     private boolean enabled;
     private boolean workersStarted;
@@ -64,7 +67,14 @@ public final class OrganelliumEngineBridge {
         // The observer is observation-only — it never executes a phase, never
         // alters vanilla output. Vanilla remains the single source of truth.
         VanillaPhaseObserver.getInstance().enable();
-        LOGGER.info("[Engine] puente habilitado — observando worldgen vanilla (Cytoplasm observer ON)");
+        LOGGER.info("[Engine] puente habilitado - observando worldgen vanilla (Cytoplasm observer ON)");
+        // FASE 2.1 plug the Cytoplasm ChunkSystem (observation-only by default).
+        // Vanilla execution remains in charge; the system records what order
+        // Cytoplasm would choose for telemetry and FASE 2.2+ active scheduling.
+        if (chunkSystem == null) {
+            chunkSystem = new VanillaChunkSystemImpl();
+            LOGGER.info("[Engine] FASE 2.1 ChunkSystem auto-instantiated: VanillaChunkSystemImpl (observation-only)");
+        }
     }
 
     /** Disables the bridge: stops the worker pool and clears the scheduler. */
@@ -81,6 +91,10 @@ public final class OrganelliumEngineBridge {
         VanillaPhaseObserver.getInstance().reset();
         VanillaPhaseObserver.getInstance().disable();
         LOGGER.info("[Engine] puente deshabilitado");
+        // FASE 2.1 disconnect the ChunkSystem so future enable() rebuilds it.
+        if (chunkSystem != null) {
+            chunkSystem = null;
+        }
     }
 
     public boolean isEnabled() {
@@ -107,6 +121,33 @@ public final class OrganelliumEngineBridge {
     /** Current async scheduler (may be null). */
     public AsyncScheduler<ChunkPosition, Integer, Object> asyncScheduler() {
         return asyncScheduler;
+    }
+
+    /**
+     * FASE 2.1 — installs the Cytoplasm {@link ChunkSystem} orchestrator. The
+     * mixin {@code ChunkMapSchedulingMixin} calls
+     * {@link ChunkSystem#orderChunks} from its {@code HEAD} injection to record
+     * what order Cytoplasm would choose. Vanilla still executes chunks in its
+     * own order; the recorded order is used for telemetry. FASE 2.2+ will
+     * switch the system to active mode (where the returned order actually
+     * drives scheduling).
+     *
+     * <p>Idempotent: calling twice replaces the previous system. Pass {@code null}
+     * to disable the system (the mixin then short-circuits and does nothing).</p>
+     */
+    public void setChunkSystem(ChunkSystem<ChunkPosition> chunkSystem) {
+        this.chunkSystem = chunkSystem;
+        if (chunkSystem != null) {
+            LOGGER.info("[Engine] FASE 2.1 ChunkSystem plugged: {} (active={})",
+                    chunkSystem.getClass().getSimpleName(), chunkSystem.isActive());
+        } else {
+            LOGGER.info("[Engine] FASE 2.1 ChunkSystem unplugged");
+        }
+    }
+
+    /** Current ChunkSystem (may be null). */
+    public ChunkSystem<ChunkPosition> chunkSystem() {
+        return chunkSystem;
     }
 
     /**
@@ -178,6 +219,10 @@ public final class OrganelliumEngineBridge {
                 .append(" | cytoplasm_observer=")
                 .append(VanillaPhaseObserver.getInstance().isEnabled()
                         ? "on(" + VanillaPhaseObserver.getInstance().phaseCount() + " phases)"
+                        : "off")
+                .append(" | chunk_system=")
+                .append(chunkSystem != null
+                        ? (chunkSystem.isActive() ? "active" : "observation")
                         : "off")
                 .append(" | thread_check=")
                 .append(CheckedThreadLocalRandom.getInstance().isEnabled() ? "on" : "off")

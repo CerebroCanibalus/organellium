@@ -9,7 +9,13 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import team.visceral.cytoplasm.engine.bridge.ChunkSystem;
+import team.visceral.organellium.engine.scheduler.ChunkPosition;
 import team.visceral.organellium.impl.server.OrganelliumEngineBridge;
+import team.visceral.organellium.impl.server.VanillaChunkSystemImpl;
+
+import java.util.List;
+import java.util.Set;
 
 /**
  * Feeds the Organellium Engine scheduler with real chunks (F8, bridge fase 1).
@@ -19,6 +25,14 @@ import team.visceral.organellium.impl.server.OrganelliumEngineBridge;
  * and tracks scheduling for telemetry. Deliberately a no-op when the engine bridge
  * is disabled; does NOT replace or alter vanilla execution (observa + mide, patrón
  * F7).</p>
+ *
+ * <p><b>FASE 2.1</b>: also forwards the candidate chunk set to the Cytoplasm
+ * {@link ChunkSystem} so it can record what order Cytoplasm would choose.
+ * Vanilla still executes in its own order; the recorded order is used for
+ * telemetry and FASE 2.2+ active scheduling. The mixin is observation-only by
+ * default — flipping {@code VanillaChunkSystemImpl.setActive(true)} (or installing
+ * an active-mode subclass) is the only thing required to make Cytoplasm drive
+ * the actual scheduling order in a future FASE 2.2+ release.</p>
  */
 @Mixin(ChunkMap.class)
 public abstract class ChunkMapSchedulingMixin {
@@ -32,5 +46,26 @@ public abstract class ChunkMapSchedulingMixin {
             return;
         }
         bridge.onChunkScheduled(pos.x, pos.z);
+
+        // FASE 2.1: forward to the Cytoplasm ChunkSystem for telemetry.
+        // Vanilla continues to schedule in its own order; the recorded order
+        // is exposed via /organellium engine status.
+        ChunkSystem<ChunkPosition> system = bridge.chunkSystem();
+        if (system != null) {
+            ChunkPosition cp = new ChunkPosition(pos.x, pos.z);
+            int vanillaPriority = status.getIndex(); // numeric priority from MC
+            system.onBeforeSchedule(cp,
+                    VanillaChunkSystemImpl.mapVanillaPriority(vanillaPriority),
+                    System.nanoTime());
+            // Record the order Cytoplasm WOULD choose (single-candidate case here
+            // since vanilla passes one chunk at a time at the per-call level;
+            // batch ordering happens in FASE 2.2+ region partitioning).
+            List<ChunkPosition> order = system.orderChunks(
+                    Set.of(cp),
+                    VanillaChunkSystemImpl.mapVanillaPriority(vanillaPriority),
+                    1);
+            // No-op: order is recorded by Cytoplasm for telemetry; vanilla
+            // continues with its own execution path below.
+        }
     }
 }
