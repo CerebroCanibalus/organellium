@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import team.visceral.cytoplasm.scheduler.async.AsyncHolder;
 import team.visceral.cytoplasm.scheduler.async.AsyncScheduler;
+import team.visceral.cytoplasm.scheduler.concurrent.CheckedThreadLocalRandom;
 import team.visceral.cytoplasm.scheduler.observer.VanillaPhaseObserver;
 import team.visceral.organellium.engine.scheduler.ChunkPosition;
 import team.visceral.organellium.engine.scheduler.ChunkScheduler;
@@ -178,6 +179,10 @@ public final class OrganelliumEngineBridge {
                 .append(VanillaPhaseObserver.getInstance().isEnabled()
                         ? "on(" + VanillaPhaseObserver.getInstance().phaseCount() + " phases)"
                         : "off")
+                .append(" | thread_check=")
+                .append(CheckedThreadLocalRandom.getInstance().isEnabled() ? "on" : "off")
+                .append(" | thread_safe_threads=")
+                .append(CheckedThreadLocalRandom.getInstance().safeThreadCount())
                 .append(" | ").append(EngineConfig.report());
         return sb.toString();
     }

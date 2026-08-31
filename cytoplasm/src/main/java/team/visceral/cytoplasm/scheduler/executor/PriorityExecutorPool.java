@@ -44,11 +44,36 @@ public class PriorityExecutorPool {
     }
 
     private static AsyncWorker[] createWorkers(String prefix, int count) {
+        return createWorkers(prefix, count, false);
+    }
+
+    /**
+     * FASE 2.0 — creates workers that self-register as worldgen-safe with
+     * Cytoplasm's {@code CheckedThreadLocalRandom} when they start. Used by
+     * {@code WorldgenWorkerPool} to whitelist drain-loop workers.
+     */
+    private static AsyncWorker[] createWorkers(String prefix, int count, boolean worldgen) {
         AsyncWorker[] arr = new AsyncWorker[count];
         for (int i = 0; i < count; i++) {
-            arr[i] = new AsyncWorker(prefix + "-" + i);
+            arr[i] = new AsyncWorker(prefix + "-" + i, worldgen);
         }
         return arr;
+    }
+
+    /**
+     * Re-creates all workers in all lanes as worldgen-safe. Called by
+     * {@code WorldgenWorkerPool} to opt the entire pool into the FASE 2.0
+     * thread-safety whitelist. Existing workers are dropped (they had not
+     * been started yet because the pool is lazy). Idempotent within a single
+     * construction site.
+     */
+    public PriorityExecutorPool markWorldgen() {
+        for (AsyncTask.Lane lane : AsyncTask.Lane.values()) {
+            int n = workers.get(lane).length;
+            workers.put(lane, createWorkers(this.poolName + "-" + lane.name(), n, true));
+            rrCounters.put(lane, new int[] { 0 });
+        }
+        return this;
     }
 
     /** Starts all workers in all lanes. Idempotent. */

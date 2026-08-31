@@ -5,6 +5,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
+import team.visceral.cytoplasm.scheduler.concurrent.CheckedThreadLocalRandom;
 
 /**
  * A single-threaded worker that drains an {@link AsyncTask} queue.
@@ -33,16 +34,31 @@ public class AsyncWorker implements Runnable {
     private static final long PARK_TIMEOUT_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
 
     private final String name;
+    private final boolean worldgenThread;
     private final LinkedBlockingQueue<AsyncTask> queue;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
-    private Thread thread;
+    private volatile Thread thread;
 
     /** Number of tasks executed by this worker since startup. */
     private long tasksExecuted;
 
     public AsyncWorker(String name) {
+        this(name, false);
+    }
+
+    /**
+     * @param name           worker thread name
+     * @param worldgenThread if {@code true}, the worker self-registers as
+     *                        "worldgen-safe" with Cytoplasm's
+     *                        {@link CheckedThreadLocalRandom} on first run.
+     *                        Used by {@code WorldgenWorkerPool} to whitelist
+     *                        its drain-loop workers against vanilla random
+     *                        access detection (FASE 2.0).
+     */
+    public AsyncWorker(String name, boolean worldgenThread) {
         this.name = name;
+        this.worldgenThread = worldgenThread;
         this.queue = new LinkedBlockingQueue<>();
     }
 
@@ -87,6 +103,16 @@ public class AsyncWorker implements Runnable {
         return tasksExecuted;
     }
 
+    /** The underlying worker thread. May be {@code null} if {@link #start()} hasn't been called yet. */
+    public Thread getThread() {
+        return this.thread;
+    }
+
+    /** Whether this worker self-registers as worldgen-safe on first run. */
+    public boolean isWorldgenThread() {
+        return this.worldgenThread;
+    }
+
     /**
      * Signals the worker to exit at the next iteration. Drains the queue
      * first so in-flight tasks still run. Returns immediately; the thread
@@ -107,6 +133,14 @@ public class AsyncWorker implements Runnable {
 
     @Override
     public void run() {
+        // FASE 2.0: if this worker is flagged as a worldgen thread, self-register
+        // with Cytoplasm's CheckedThreadLocalRandom so vanilla worldgen code
+        // paths that touch ThreadLocalRandom from this thread are not flagged
+        // as thread-unsafe. Detection is OFF by default (-Dorganellium.cyt.threadcheck=true
+        // to enable), so this is a no-op in production unless explicitly opted in.
+        if (this.worldgenThread) {
+            CheckedThreadLocalRandom.getInstance().markThreadSafe();
+        }
         while (running.get()) {
             AsyncTask task = null;
             try {

@@ -58,8 +58,11 @@ public class WorldgenWorkerPool {
         this.executor = executor;
         this.workerCount = Math.max(1, workerCount);
         // FASE 1.F.1: lane-aware pool instead of plain ExecutorService.
+        // FASE 2.0: markWorldgen() opts all lanes into the Cytoplasm thread-safety
+        // whitelist so vanilla random access from drain-loop workers is not
+        // flagged when thread-check is enabled.
         // Naming convention matches the engine's other pools.
-        this.executorPool = new PriorityExecutorPool("organellium-worldgen");
+        this.executorPool = new PriorityExecutorPool("organellium-worldgen").markWorldgen();
     }
 
     /** Starts the workers. Idempotent. */

@@ -19,6 +19,7 @@ import team.visceral.organellium.impl.cauce.scheduler.VertigoConfig;
 import team.visceral.organellium.impl.render.indirect.IndirectDrawConfig;
 import team.visceral.organellium.impl.render.profiling.RenderPipelineProfiler;
 import team.visceral.organellium.impl.render.texture.pipeline.TexturePipelineConfig;
+import team.visceral.cytoplasm.scheduler.concurrent.CheckedThreadLocalRandom;
 
 /**
  * Unified client command dispatcher for Organellium.
@@ -33,6 +34,7 @@ import team.visceral.organellium.impl.render.texture.pipeline.TexturePipelineCon
  *   <li>{@code /organellium profile [start|stop|status]}</li>
  *   <li>{@code /organellium profile lightdebug [status]}</li>
  *   <li>{@code /organellium module &lt;name&gt; [enable|disable|status]}</li>
+ *   <li>{@code /organellium threadcheck [status|on|off]} - FASE 2.0</li>
  * </ul>
  *
  * <p>The old {@code /cauce} root command is deprecated but kept for backwards compatibility.
@@ -350,10 +352,39 @@ public final class OrganelliumClientCommands {
                             ctx.getSource().sendSuccess(() -> Component.literal("Benchmark stopped. Log: " + b.getOutputFile()), false);
                             return 1;
                         }))
+.then(Commands.literal("status")
+                                .executes(ctx -> {
+                                    BenchmarkAutoPilot b = BenchmarkAutoPilot.getInstance();
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Benchmark " + (b.isRunning() ? "RUNNING" : "idle")), false);
+                                    return 1;
+                                })));
+
+        // -- FASE 2.0: Thread-safety net toggles --
+        // CheckedThreadLocalRandom is the Cytoplasm FASE 2.0 primitive that
+        // detects thread-unsafe random access (e.g. vanilla ThreadLocalRandom
+        // being touched from a worker that doesn't own the per-chunk random
+        // state). Default OFF in production. Enable with /organellium
+        // threadcheck on to surface violations before they corrupt terrain.
+        root.then(Commands.literal("threadcheck")
                 .then(Commands.literal("status")
                         .executes(ctx -> {
-                            BenchmarkAutoPilot b = BenchmarkAutoPilot.getInstance();
-                            ctx.getSource().sendSuccess(() -> Component.literal("Benchmark " + (b.isRunning() ? "RUNNING" : "idle")), false);
+                            CheckedThreadLocalRandom c = CheckedThreadLocalRandom.getInstance();
+                            ctx.getSource().sendSuccess(() -> Component.literal(c.report()), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("on")
+                        .executes(ctx -> {
+                            CheckedThreadLocalRandom.getInstance().enable();
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "Cytoplasm thread-check enabled (FASE 2.0). " +
+                                    "Vanilla ThreadLocalRandom access from non-worldgen threads will AssertionError."), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("off")
+                        .executes(ctx -> {
+                            CheckedThreadLocalRandom.getInstance().disable();
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "Cytoplasm thread-check disabled. Vanilla output unaffected."), false);
                             return 1;
                         })));
 
