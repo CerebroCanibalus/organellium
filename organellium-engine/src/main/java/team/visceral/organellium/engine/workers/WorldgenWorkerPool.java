@@ -103,6 +103,14 @@ public class WorldgenWorkerPool {
      * stay unchanged.</p>
      */
     public Executor executor() {
+        // Auto-start the lane-aware pool on first use so callers don't have to
+        // explicitly invoke start() before submitting ad-hoc tasks via this
+        // executor. This preserves the F8-era API where newFixedThreadPool
+        // would auto-start on first submit. The drain loop (also started in
+        // start()) is independent — submitting here does NOT begin draining
+        // the scheduler; it only ensures lane workers are running so this
+        // one-shot task is picked up.
+        start();
         return command -> {
             AsyncTask oneShot = new AsyncTask() {
                 @Override public Object key() { return "worldgen-oneshot"; }

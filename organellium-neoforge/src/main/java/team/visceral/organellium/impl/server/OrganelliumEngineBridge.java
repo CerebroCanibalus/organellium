@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import team.visceral.cytoplasm.scheduler.async.AsyncHolder;
 import team.visceral.cytoplasm.scheduler.async.AsyncScheduler;
+import team.visceral.cytoplasm.scheduler.observer.VanillaPhaseObserver;
 import team.visceral.organellium.engine.scheduler.ChunkPosition;
 import team.visceral.organellium.engine.scheduler.ChunkScheduler;
 import team.visceral.organellium.engine.workers.WorldgenWorkerPool;
@@ -57,7 +58,12 @@ public final class OrganelliumEngineBridge {
             return;
         }
         enabled = true;
-        LOGGER.info("[Engine] puente habilitado — observando worldgen vanilla");
+        // FASE 1.F.5.x — observation-only: also enable the Cytoplasm
+        // VanillaPhaseObserver so ChunkStepMixin feeds per-phase nanoseconds.
+        // The observer is observation-only — it never executes a phase, never
+        // alters vanilla output. Vanilla remains the single source of truth.
+        VanillaPhaseObserver.getInstance().enable();
+        LOGGER.info("[Engine] puente habilitado — observando worldgen vanilla (Cytoplasm observer ON)");
     }
 
     /** Disables the bridge: stops the worker pool and clears the scheduler. */
@@ -69,6 +75,10 @@ public final class OrganelliumEngineBridge {
         scheduler.clear();
         scheduledChunks = 0;
         enabled = false;
+        // FASE 1.F.5.x — symmetric shutdown: also disable the observer and
+        // clear its per-phase samples so a fresh harness run starts clean.
+        VanillaPhaseObserver.getInstance().reset();
+        VanillaPhaseObserver.getInstance().disable();
         LOGGER.info("[Engine] puente deshabilitado");
     }
 
@@ -164,6 +174,10 @@ public final class OrganelliumEngineBridge {
                 .append(" | engine_tasks=").append(scheduler.taskCount())
                 .append(" | engine_chunks=").append(scheduler.chunkCount())
                 .append(" | async_scheduler=").append(asyncScheduler != null ? "plugged" : "none")
+                .append(" | cytoplasm_observer=")
+                .append(VanillaPhaseObserver.getInstance().isEnabled()
+                        ? "on(" + VanillaPhaseObserver.getInstance().phaseCount() + " phases)"
+                        : "off")
                 .append(" | ").append(EngineConfig.report());
         return sb.toString();
     }

@@ -12,13 +12,16 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import team.visceral.cytoplasm.scheduler.observer.VanillaPhaseObserver;
 import team.visceral.organellium.impl.server.OrganelliumServerHarness;
 import team.visceral.organellium.impl.server.SurfaceParityDumper;
 
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Feeds per-phase worldgen telemetry into the server harness (F7).
+ * Feeds per-phase worldgen telemetry into the server harness (F7) and the
+ * Cytoplasm {@link VanillaPhaseObserver} (FASE 1.F.5.x).
  *
  * <p>Hooks {@link ChunkStep#apply} — the concrete, per-chunk entry point of every
  * worldgen phase. (The alternative, {@code ChunkStatusTask.doWork}, is implemented
@@ -35,6 +38,15 @@ import java.util.concurrent.CompletableFuture;
  * diversion of F8 were removed with the functional fill; this mixin survives
  * because the threading module (W2) and the verdicts (W7) need this measurement
  * base intact.</p>
+ *
+ * <p><b>FASE 1.F.5.x (observation-only)</b>: when {@link VanillaPhaseObserver}
+ * is enabled (independent of the harness), this mixin also feeds the Cytoplasm
+ * observer with the per-phase elapsed nanoseconds via
+ * {@code CompletableFuture.whenComplete}. The Cytoplasm observer is itself
+ * observation-only — it never executes a phase itself, never drives vanilla
+ * execution, never alters vanilla output. Vanilla remains the single source of
+ * truth. This is the closure of FASE 1: Cytoplasm is observably plugged into
+ * the real worldgen pipeline without changing any vanilla output.</p>
  */
 @Mixin(ChunkStep.class)
 public abstract class ChunkStepMixin {
@@ -46,7 +58,7 @@ public abstract class ChunkStepMixin {
                                           ChunkAccess chunk, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
         String raw = this.targetStatus().getName();
         int colon = raw.indexOf(':');
-        String phase = (colon >= 0 ? raw.substring(colon + 1) : raw).toUpperCase(java.util.Locale.ROOT);
+        String phase = (colon >= 0 ? raw.substring(colon + 1) : raw).toUpperCase(Locale.ROOT);
 
         OrganelliumServerHarness harness = OrganelliumServerHarness.getInstance();
         if (!harness.isEnabled()) {
@@ -58,20 +70,42 @@ public abstract class ChunkStepMixin {
     @Inject(method = "apply", at = @At("RETURN"))
     private void organellium$onPhaseEnd(WorldGenContext context, StaticCache2D<GenerationChunkHolder> region,
                                         ChunkAccess chunk, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> cir) {
+        String raw = this.targetStatus().getName();
+        int colon = raw.indexOf(':');
+        String phase = (colon >= 0 ? raw.substring(colon + 1) : raw).toUpperCase(Locale.ROOT);
+
         // P1 SUPERFICIE: comparador de paridad — INDEPENDIENTE del harness (flag
         // propio, fast path boolean estático). Bajo threading ON este RETURN corre
         // en el worker tras la re-invocación real: exactamente un retorno por chunk.
         if (SurfaceParityDumper.ENABLED) {
-            String rawP = this.targetStatus().getName();
-            int colonP = rawP.indexOf(':');
-            String phaseP = (colonP >= 0 ? rawP.substring(colonP + 1) : rawP)
-                    .toUpperCase(java.util.Locale.ROOT);
-            SurfaceParityDumper.getInstance().onPhaseReturn(phaseP, cir.getReturnValue());
+            SurfaceParityDumper.getInstance().onPhaseReturn(phase, cir.getReturnValue());
         }
         OrganelliumServerHarness harness = OrganelliumServerHarness.getInstance();
-        if (!harness.isEnabled()) {
-            return;
+        if (harness.isEnabled()) {
+            harness.chunkMetrics().endPhase();
         }
-        harness.chunkMetrics().endPhase();
+
+        // FASE 1.F.5.x — feed Cytoplasm VanillaPhaseObserver INDEPENDENTLY of
+        // the harness. Single volatile-read when the observer is disabled
+        // (zero overhead outside observer runs). The observer is
+        // observation-only: it never executes a phase, never alters vanilla
+        // output. Vanilla continues to be the source of truth.
+        if (VanillaPhaseObserver.getInstance().isEnabled()) {
+            long startNanos = System.nanoTime();
+            CompletableFuture<ChunkAccess> result = cir.getReturnValue();
+            if (result == null) {
+                // synchronous failure path — record the dispatch cost only.
+                VanillaPhaseObserver.getInstance().recordNanos(phase, System.nanoTime() - startNanos);
+                return;
+            }
+            // whenComplete runs in the worker thread once the async phase
+            // completes (or fails). We capture the FULL phase elapsed time —
+            // dispatch + async execution — not just dispatch cost.
+            final String phaseFinal = phase;
+            result.whenComplete((chunkResult, throwable) -> {
+                long elapsed = System.nanoTime() - startNanos;
+                VanillaPhaseObserver.getInstance().recordNanos(phaseFinal, elapsed);
+            });
+        }
     }
 }
