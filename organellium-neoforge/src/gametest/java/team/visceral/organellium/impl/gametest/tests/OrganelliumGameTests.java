@@ -387,9 +387,60 @@ public class OrganelliumGameTests {
         }
         helper.assertTrue(done.get(), "pool executor must execute submitted tasks");
         pool.stop();
-
-        bridge.disable();
+bridge.disable();
         helper.assertTrue(!bridge.isEnabled(), "bridge must be disabled after test");
         helper.succeed();
     }
+
+    // ============================================================================
+    // FASE 2.5 — Compat layer gametest (multiplayer-first).
+    // Verifica que la API de sub-parts de OrganelliumCompat funciona correctamente
+    // cuando un server tiene varios mods cargados (Lithium, Starlight, C2ME).
+    // Sin cliente real: solo verifica la API in-game via /organellium compat.
+    // ============================================================================
+
+    /**
+     * FASE 2.5 — when no conflicting mod is loaded, the engine module is fully
+     * compatible and ALL its sub-parts are usable (threading, light, scheduler).
+     */
+    @GameTest
+    public static void testCompatEmptyStateAllowsAllSubParts(GameTestHelper helper) {
+        team.visceral.organellium.impl.compat.OrganelliumCompat.setForceOverride(false);
+        // In the gametest world, none of C2ME/Lithium/Starlight are loaded,
+        // so no sub-parts should be blocked by default.
+        boolean threadingBlocked = team.visceral.organellium.impl.compat.OrganelliumCompat.isThreadingSubPartBlocked();
+        boolean lightBlocked = team.visceral.organellium.impl.compat.OrganelliumCompat.isLightSubPartBlocked();
+        java.util.Set<String> blocked = team.visceral.organellium.impl.compat.OrganelliumCompat.blockedEngineSubParts();
+        helper.assertFalse(threadingBlocked,
+                "worldgen.threading sub-part must be enabled with no conflicting mod loaded");
+        helper.assertFalse(lightBlocked,
+                "worldgen.light sub-part must be enabled with no conflicting mod loaded");
+        helper.assertTrue(blocked.isEmpty(),
+                "blockedEngineSubParts() must be empty in a vanilla-compatible environment, was: " + blocked);
+        helper.succeed();
+    }
+
+    /**
+     * FASE 2.5 — force mode (system property or override) bypasses ALL conflicts.
+     * Used by test rigs to verify the engine works in incompatible environments.
+     */
+    @GameTest
+    public static void testCompatForceModeShortCircuitsAllSubParts(GameTestHelper helper) {
+        // Enable force override (this is a test-only API; production sets it via
+        // -Dorganellium.compat.force=true system property).
+        team.visceral.organellium.impl.compat.OrganelliumCompat.setForceOverride(true);
+        // After force: ALL sub-parts are available regardless of loaded mods.
+        boolean threadingBlocked = team.visceral.organellium.impl.compat.OrganelliumCompat.isThreadingSubPartBlocked();
+        boolean lightBlocked = team.visceral.organellium.impl.compat.OrganelliumCompat.isLightSubPartBlocked();
+        java.util.Set<String> blocked = team.visceral.organellium.impl.compat.OrganelliumCompat.blockedEngineSubParts();
+        helper.assertFalse(threadingBlocked, "force mode must unblock threading sub-part");
+        helper.assertFalse(lightBlocked, "force mode must unblock light sub-part");
+        helper.assertTrue(blocked.isEmpty(), "force mode must report no blocked sub-parts");
+        helper.assertTrue(team.visceral.organellium.impl.compat.OrganelliumCompat.isForceOverride(),
+                "forceOverride must report ON");
+        // Restore for other tests
+        team.visceral.organellium.impl.compat.OrganelliumCompat.setForceOverride(false);
+        helper.succeed();
+    }
+
 }

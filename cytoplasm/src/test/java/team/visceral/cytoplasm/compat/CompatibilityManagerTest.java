@@ -91,4 +91,98 @@ class CompatibilityManagerTest {
         assertTrue(manager2.report().contains("c2me"));
         assertTrue(manager2.report().contains("BLOCKING"));
     }
+
+    // ----------------------------------------------------------------------
+    // FASE 2.5 — per-sub-part blocking checks (multiplayer-first compat).
+    // ----------------------------------------------------------------------
+
+    /**
+     * FASE 2.5 — helper that registers two engine sub-modules with distinct
+     * affectedSubPart values: one for threading (Lithium), one for light (Starlight).
+     */
+    private static CompatibilityManager managerFase25(Set<String> loaded, boolean force) {
+        var manager = new CompatibilityManager(loaded::contains, force);
+        // engine.worldgen.threading sub-part
+        manager.registerModule(new CompatibilityManager.CompatModule("engine", List.of(
+                new CompatibilityManager.KnownMod("lithium", CompatibilityManager.CompatibilityLevel.BLOCKING,
+                        "Lithium modifies chunk access patterns.")
+        ), "worldgen.threading"));
+        // engine.worldgen.light sub-part
+        manager.registerModule(new CompatibilityManager.CompatModule("engine", List.of(
+                new CompatibilityManager.KnownMod("starlight", CompatibilityManager.CompatibilityLevel.BLOCKING,
+                        "Starlight replaces the light engine.")
+        ), "worldgen.light"));
+        return manager;
+    }
+
+    @Test
+    void fase25LithiumBlocksThreadingSubPart() {
+        var manager = managerFase25(Set.of("lithium"), false);
+        // The module is fine (only sub-part is blocked)
+        assertTrue(manager.isModuleCompatible("engine"));
+        // The threading sub-part is blocked
+        assertTrue(manager.isSubPartBlocked("engine", "worldgen.threading"));
+        // The light sub-part is NOT blocked (Starlight not present)
+        assertFalse(manager.isSubPartBlocked("engine", "worldgen.light"));
+    }
+
+    @Test
+    void fase25StarlightBlocksLightSubPart() {
+        var manager = managerFase25(Set.of("starlight"), false);
+        assertTrue(manager.isModuleCompatible("engine"));
+        assertFalse(manager.isSubPartBlocked("engine", "worldgen.threading"));
+        assertTrue(manager.isSubPartBlocked("engine", "worldgen.light"));
+    }
+
+    @Test
+    void fase25BothModsBlockBothSubParts() {
+        var manager = managerFase25(Set.of("lithium", "starlight"), false);
+        assertTrue(manager.isModuleCompatible("engine"));
+        assertTrue(manager.isSubPartBlocked("engine", "worldgen.threading"));
+        assertTrue(manager.isSubPartBlocked("engine", "worldgen.light"));
+        // allBlockedSubParts returns both
+        var all = manager.allBlockedSubParts("engine");
+        assertEquals(2, all.size());
+        assertTrue(all.contains("worldgen.threading"));
+        assertTrue(all.contains("worldgen.light"));
+    }
+
+    @Test
+    void fase25ForceModeShortCircuitsSubPartBlock() {
+        var manager = managerFase25(Set.of("lithium", "starlight"), true);
+        assertTrue(manager.isModuleCompatible("engine"));
+        // forceOverride=true -> NO sub-parts blocked
+        assertFalse(manager.isSubPartBlocked("engine", "worldgen.threading"));
+        assertFalse(manager.isSubPartBlocked("engine", "worldgen.light"));
+        assertTrue(manager.allBlockedSubParts("engine").isEmpty());
+    }
+
+    @Test
+    void fase25UnknownSubPartIsNotBlocked() {
+        var manager = managerFase25(Set.of("lithium"), false);
+        assertFalse(manager.isSubPartBlocked("engine", "worldgen.something_else"));
+        assertFalse(manager.isSubPartBlocked("engine", null));
+    }
+
+    @Test
+    void fase25AllBlockedSubPartsReturnsEmptyWhenNoConflicts() {
+        var manager = managerFase25(Set.of(), false);
+        assertTrue(manager.allBlockedSubParts("engine").isEmpty());
+    }
+
+    @Test
+    void fase25ReportIncludesAllSubPartIssues() {
+        var manager = managerFase25(Set.of("lithium", "starlight"), false);
+        String report = manager.report();
+        // Both mods' sub-parts must appear in the report
+        assertTrue(report.contains("lithium"));
+        assertTrue(report.contains("starlight"));
+        assertTrue(report.contains("worldgen.threading"));
+        assertTrue(report.contains("worldgen.light"));
+        // BLOCKING shown twice (one per mod)
+        long blockingCount = report.lines()
+                .filter(line -> line.contains("BLOCKING"))
+                .count();
+        assertEquals(2, blockingCount);
+    }
 }

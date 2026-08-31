@@ -180,6 +180,59 @@ public class CompatibilityManager {
         return null;
     }
 
+    /**
+     * FASE 2.5 — returns {@code true} when a specific sub-part of a module is blocked
+     * by a {@code BLOCKING}-level conflict. Distinct from {@link #blockedSubPart}
+     * which only returns the FIRST blocked sub-part: this method lets a caller check
+     * each sub-part independently (e.g. {@code "worldgen.threading"} disabled but
+     * {@code "worldgen.light"} enabled).
+     *
+     * <p>Multiplayer-first use case: when Lithium is loaded, the engine module's
+     * {@code "worldgen.threading"} sub-part is blocked (Lithium modifies chunk access
+     * patterns in ways that conflict with our Cytoplasm parallelization). The caller
+     * can then disable threading-specific features while keeping other sub-parts
+     * (light engine, structure generation) enabled.
+     *
+     * <p>{@code forceOverride=true} short-circuits to {@code false} — force mode
+     * overrides the block.
+     */
+    public boolean isSubPartBlocked(String moduleId, String subPart) {
+        if (forceOverride) {
+            return false;
+        }
+        if (subPart == null) {
+            return false;
+        }
+        for (var issue : scan()) {
+            if (issue.moduleId().equals(moduleId)
+                    && issue.level() == CompatibilityLevel.BLOCKING
+                    && subPart.equals(issue.subPart())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * FASE 2.5 — convenience: returns the set of all blocked sub-parts for a module.
+     * Used by callers that need to disable each sub-part independently. Returns an
+     * immutable set; empty set when no sub-parts are blocked.
+     */
+    public java.util.Set<String> allBlockedSubParts(String moduleId) {
+        if (forceOverride) {
+            return java.util.Set.of();
+        }
+        java.util.Set<String> blocked = new java.util.HashSet<>();
+        for (var issue : scan()) {
+            if (issue.moduleId().equals(moduleId)
+                    && issue.level() == CompatibilityLevel.BLOCKING
+                    && issue.subPart() != null) {
+                blocked.add(issue.subPart());
+            }
+        }
+        return java.util.Collections.unmodifiableSet(blocked);
+    }
+
     public boolean isForced() {
         return forceOverride;
     }

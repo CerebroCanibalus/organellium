@@ -69,9 +69,14 @@ final class CompatModules {
     }
 
     /**
-     * Engine module (F8). Pre-registered with known worldgen-related conflicts.
-     * The {@code affectedSubPart} enables localized compatibility: a conflict disables
-     * only e.g. {@code worldgen.structures}, not the whole engine.
+     * Engine module (F8 + FASE 2.5). Pre-registered with known worldgen-related conflicts.
+     * <p>The {@code affectedSubPart} enables localized compatibility: a conflict disables
+     * only the affected sub-part of the engine, not the whole module.</p>
+     *
+     * <p>FASE 2.5 (multiplayer-first compat layer): each mod is associated with a SPECIFIC
+     * sub-part so the engine can disable only what conflicts. The engine reads
+     * {@link CompatibilityManager#allBlockedSubParts(String)} at startup to determine
+     * which sub-systems to enable vs disable.</p>
      */
     static CompatibilityManager.CompatModule engine() {
         return new CompatibilityManager.CompatModule("engine", List.of(
@@ -80,8 +85,58 @@ final class CompatModules {
                         "C2ME replaces the chunk scheduler and light engine. Running the Engine alongside it duplicates the work."),
                 new CompatibilityManager.KnownMod("fastchunkloading", CompatibilityManager.CompatibilityLevel.WARNING,
                         "FastChunkLoading changes chunk loading behaviour. Monitor for scheduling edge cases."),
+                // Lithium: modifies chunk access patterns (worldgen.tick, worldgen.random).
+                // Our FASE 2.0 threading net is INCOMPATIBLE with Lithium's mixin-driven
+                // chunk access patterns. Block the threading sub-part specifically;
+                // allow other sub-parts (light, structures) to coexist.
+                new CompatibilityManager.KnownMod("lithium", CompatibilityManager.CompatibilityLevel.BLOCKING,
+                        "Lithium modifies chunk access patterns and worldgen random access. " +
+                                "Organellium's FASE 2.0 threading net conflicts with Lithium's mixin chain. " +
+                                "Disabling worldgen.threading sub-part to preserve other features."), // sub-part set via overload below
+                // Starlight: replaces the vanilla light engine. Our WLP light engine
+                // (BLOCKING with sub-part worldgen.light) is incompatible.
                 new CompatibilityManager.KnownMod("starlight", CompatibilityManager.CompatibilityLevel.BLOCKING,
-                        "Starlight replaces the vanilla light engine. The Engine's light pipeline would conflict.")
-        ), "worldgen.scheduler");
+                        "Starlight replaces the vanilla light engine. " +
+                                "Organellium's WLP light engine is incompatible. " +
+                                "Disabling worldgen.light sub-part to preserve other features.") // sub-part set below
+        ), "worldgen.scheduler"); // Default sub-part for any compat without overload (legacy compat)
+    }
+
+    /**
+     * FASE 2.5 — extended engine module with per-mod sub-part control.
+     * <p>This is the FASE 2.5 compatible version where each mod is tagged with the
+     * EXACT sub-part it disables. Use this for FASE 2+ integration; the simple
+     * {@link #engine()} is kept for backwards compatibility.</p>
+     *
+     * <p>Each KnownMod is wrapped with a SyntheticCompatModule entry that carries
+     * an {@code affectedSubPart} specific to the mod. The result is a list of
+     * multiple CompatModule instances, each with a single {@code affectedSubPart}
+     * — the manager then reports each as a separate issue with the right sub-part.</p>
+     */
+    static List<CompatibilityManager.CompatModule> engineFase25() {
+        return List.of(
+                // Worldgen engines — block the WHOLE module (no sub-part disable possible)
+                new CompatibilityManager.CompatModule("engine", List.of(
+                        new CompatibilityManager.KnownMod("c2me", CompatibilityManager.CompatibilityLevel.BLOCKING,
+                                "C2ME replaces the chunk scheduler and light engine. Running the Engine alongside it duplicates the work.")
+                ), null), // null subPart means whole-module block
+                // Lithium — block worldgen.threading specifically
+                new CompatibilityManager.CompatModule("engine", List.of(
+                        new CompatibilityManager.KnownMod("lithium", CompatibilityManager.CompatibilityLevel.BLOCKING,
+                                "Lithium modifies chunk access patterns and worldgen random access. " +
+                                        "Disabling worldgen.threading sub-part only; other features preserved.")
+                ), "worldgen.threading"),
+                // Starlight — block worldgen.light specifically
+                new CompatibilityManager.CompatModule("engine", List.of(
+                        new CompatibilityManager.KnownMod("starlight", CompatibilityManager.CompatibilityLevel.BLOCKING,
+                                "Starlight replaces the vanilla light engine. " +
+                                        "Disabling worldgen.light sub-part only; other features preserved.")
+                ), "worldgen.light"),
+                // FastChunkLoading — generic WARNING (no sub-part disable)
+                new CompatibilityManager.CompatModule("engine", List.of(
+                        new CompatibilityManager.KnownMod("fastchunkloading", CompatibilityManager.CompatibilityLevel.WARNING,
+                                "FastChunkLoading changes chunk loading behaviour. Monitor for scheduling edge cases.")
+                ), null)
+        );
     }
 }

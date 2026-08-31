@@ -4,6 +4,8 @@ package team.visceral.organellium.impl.compat;
 import net.neoforged.fml.ModList;
 import team.visceral.cytoplasm.compat.CompatibilityManager;
 
+import java.util.Set;
+
 /**
  * NeoForge bridge for the Cytoplasm compatibility manager.
  *
@@ -45,12 +47,43 @@ public final class OrganelliumCompat {
         return forceOverride;
     }
 
+    // ----------------------------------------------------------------------
+    // FASE 2.5 — sub-part shortcuts for engine integration. Multiplayer-first:
+    // callers (organellium-engine mixins) check these BEFORE engaging the
+    // corresponding FASE 2.x feature to avoid runtime conflicts with other mods.
+    // ----------------------------------------------------------------------
+
+    /** True when the engine's threading sub-part should be disabled (e.g. Lithium loaded). */
+    public static boolean isThreadingSubPartBlocked() {
+        return manager().isSubPartBlocked("engine", "worldgen.threading");
+    }
+
+    /** True when the engine's light sub-part should be disabled (e.g. Starlight loaded). */
+    public static boolean isLightSubPartBlocked() {
+        return manager().isSubPartBlocked("engine", "worldgen.light");
+    }
+
+    /** All blocked sub-parts for the engine module (immutable set). */
+    public static Set<String> blockedEngineSubParts() {
+        return manager().allBlockedSubParts("engine");
+    }
+
+    /** Shortcut for the C2ME whole-engine block (no sub-part, must fully disable). */
+    public static boolean isEngineModuleBlocked() {
+        return !manager().isModuleCompatible("engine");
+    }
+
     private static CompatibilityManager createManager() {
         CompatibilityManager.ModLookup lookup = modId -> ModList.get().isLoaded(modId);
         CompatibilityManager manager = new CompatibilityManager(lookup, forceOverride);
         manager.registerModule(CompatModules.cauce());
         manager.registerModule(CompatModules.indirectDraw());
-        manager.registerModule(CompatModules.engine());
+        // FASE 2.5: register the extended engine module (multiple modules, each
+        // tagged with a SPECIFIC affectedSubPart). The legacy engine() module is
+        // kept available for callers that still expect a single-module signature.
+        for (var engineMod : CompatModules.engineFase25()) {
+            manager.registerModule(engineMod);
+        }
         manager.scan();
         return manager;
     }
