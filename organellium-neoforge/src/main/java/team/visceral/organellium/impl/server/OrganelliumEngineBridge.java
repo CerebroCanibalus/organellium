@@ -3,6 +3,7 @@ package team.visceral.organellium.impl.server;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import team.visceral.cytoplasm.engine.bridge.ChunkPhaseRegistry;
 import team.visceral.cytoplasm.engine.bridge.ChunkSystem;
 import team.visceral.cytoplasm.scheduler.async.AsyncHolder;
 import team.visceral.cytoplasm.scheduler.async.AsyncScheduler;
@@ -11,6 +12,7 @@ import team.visceral.cytoplasm.scheduler.observer.VanillaPhaseObserver;
 import team.visceral.organellium.engine.scheduler.ChunkPosition;
 import team.visceral.organellium.engine.scheduler.ChunkScheduler;
 import team.visceral.organellium.engine.workers.WorldgenWorkerPool;
+import team.visceral.organellium.impl.server.phase.VanillaBiomesStatus;
 
 /**
  * NeoForge bridge for the Organellium worldgen core (plan v3 "Organellium Core")
@@ -74,6 +76,16 @@ public final class OrganelliumEngineBridge {
         if (chunkSystem == null) {
             chunkSystem = new VanillaChunkSystemImpl();
             LOGGER.info("[Engine] FASE 2.1 ChunkSystem auto-instantiated: VanillaChunkSystemImpl (observation-only)");
+        }
+        // FASE 2.2: register CytoplasmChunkStatus wrappers for vanilla phases.
+        // Each wrapper is observation-only at this point (ChunkPhaseRegistry just
+        // catalogs them for telemetry); FASE 2.3+ will drive the upgrade via
+        // AsyncScheduler.scheduleUpgrade().
+        ChunkPhaseRegistry registry = ChunkPhaseRegistry.getInstance();
+        if (registry.size() == 0) {
+            registry.register(VanillaBiomesStatus.INSTANCE);
+            LOGGER.info("[Engine] FASE 2.2 ChunkPhaseRegistry initialized: {} phases ({})",
+                    registry.size(), registry.report());
         }
     }
 
