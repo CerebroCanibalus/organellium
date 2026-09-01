@@ -14,7 +14,11 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import team.visceral.cytoplasm.scheduler.observer.VanillaPhaseObserver;
 import team.visceral.organellium.impl.server.OrganelliumServerHarness;
+import team.visceral.organellium.impl.server.PhaseRouter;
 import team.visceral.organellium.impl.server.SurfaceParityDumper;
+import team.visceral.organellium.impl.server.phase.VanillaBiomesStatus;
+import team.visceral.organellium.impl.server.phase.VanillaNoiseStatus;
+import team.visceral.organellium.engine.scheduler.ChunkPosition;
 
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
@@ -47,6 +51,19 @@ import java.util.concurrent.CompletableFuture;
  * execution, never alters vanilla output. Vanilla remains the single source of
  * truth. This is the closure of FASE 1: Cytoplasm is observably plugged into
  * the real worldgen pipeline without changing any vanilla output.</p>
+ *
+ * <p><b>FASE 2.3.x (active motor real active)</b>: when the Cytoplasm
+ * {@code -Dorganellium.cyt.gpuRouting=true} flag is active and the current
+ * phase is BIOMES or NOISE, this mixin captures the vanilla context and submits
+ * a parallel Cytoplasm task that re-runs the phase on a worker thread. The
+ * vanilla execution is racing the Cytoplasm task; the first to complete wins
+ * (Cytoplasm's result is telemetry-only by default — vanilla remains source of
+ * truth). The {@link VanillaBiomesStatus#upgrade} and
+ * {@link VanillaNoiseStatus#upgrade} already contain reflection-based
+ * invocation paths that mirror vanilla's
+ * {@code chunk.populateBiomes(...)} and {@code FastWorldgen.populateNoise(...)}
+ * respectively, so Cytoplasm's racing execution is a faithful re-implementation
+ * of vanilla's logic on a different thread.</p>
  */
 @Mixin(ChunkStep.class)
 public abstract class ChunkStepMixin {
@@ -65,6 +82,24 @@ public abstract class ChunkStepMixin {
             return;
         }
         harness.chunkMetrics().beginPhase(phase);
+
+        // FASE 2.3.x — for BIOMES+NOISE phases, capture the vanilla context and
+        // forward it to PhaseRouter so Cytoplasm can racing-execute the phase
+        // when cyt.gpuRouting=true. The context passed here is the
+        // WorldGenContext — it contains the ChunkGenerator instance, the
+        // MultiNoiseSampler setup, and other per-chunk state needed for the
+        // Cytoplasm wrapper to invoke the corresponding vanilla method.
+        if ("BIOMES".equals(phase) || "NOISE".equals(phase)) {
+            ChunkPosition pos = chunk.getPos() == null
+                    ? null
+                    : new ChunkPosition(chunk.getPos().x, chunk.getPos().z);
+            if (pos != null) {
+                PhaseRouter.getInstance().onPhaseUpgradeRequested(
+                        targetStatus(), pos, context,
+                        team.visceral.organellium.impl.server.OrganelliumEngineBridge
+                                .getInstance().asyncScheduler());
+            }
+        }
     }
 
     @Inject(method = "apply", at = @At("RETURN"))

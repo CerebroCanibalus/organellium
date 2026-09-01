@@ -123,6 +123,49 @@ public final class VanillaBiomesStatus implements CytoplasmChunkStatus<VanillaBi
     }
 
     /**
+     * FASE 2.3.x — convenience constructor that extracts the BiomeSupplier and
+     * MultiNoiseSampler from the vanilla {@code WorldGenContext} via reflection.
+     * WorldGenContext holds a reference to the chunk generator, the random
+     * state, and (for BIOMES phase) the BiomeSupplier / MultiNoiseSampler that
+     * vanilla is about to feed into {@code Chunk.populateBiomes}. Reflecting
+     * here avoids a hard compile-time dependency on the inner types — the
+     * upgrade is best-effort and degrades to no-op if any field is missing.
+     */
+    public static BiomesContext fromWorldGenContext(ChunkAccess chunk, Object worldGenContext) {
+        if (chunk == null || worldGenContext == null) {
+            return null;
+        }
+        Object biomeSupplier = null;
+        Object multiNoiseSampler = null;
+        try {
+            // WorldGenContext holds a 'generator' (ChunkGenerator) and a
+            // 'randomState' (RandomState). BiomeSupplier / MultiNoiseSampler
+            // are constructed on demand inside the lambda; the lambda has
+            // already captured them by the time ChunkStep.apply executes.
+            // We extract the BiomesResolver-equivalent getter by reflection.
+            Class<?> wgcClass = worldGenContext.getClass();
+            for (java.lang.reflect.Field f : wgcClass.getDeclaredFields()) {
+                f.setAccessible(true);
+                Object v = f.get(worldGenContext);
+                if (v == null) continue;
+                String name = f.getType().getSimpleName();
+                if (biomeSupplier == null && name.contains("BiomeSupplier")) {
+                    biomeSupplier = v;
+                } else if (multiNoiseSampler == null && name.contains("MultiNoise")) {
+                    multiNoiseSampler = v;
+                }
+            }
+        } catch (Throwable t) {
+            // Best-effort: reflection failures degrade to null context, which
+            // the upgrade() method handles gracefully (no-op).
+        }
+        if (biomeSupplier == null || multiNoiseSampler == null) {
+            return null;
+        }
+        return new BiomesContext(chunk, biomeSupplier, multiNoiseSampler);
+    }
+
+    /**
      * Reflection helper to invoke {@code Chunk.populateBiomes(BiomeSupplier, MultiNoiseSampler)}
      * without forcing a hard compile-time dependency on the BiomeSupplier /
      * MultiNoiseSampler MC types in this signature. The classes exist at

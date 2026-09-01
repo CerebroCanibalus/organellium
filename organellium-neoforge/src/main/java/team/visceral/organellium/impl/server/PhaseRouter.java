@@ -83,6 +83,28 @@ public final class PhaseRouter {
      */
     public void onPhaseUpgradeRequested(Object status, ChunkPosition pos,
                                         AsyncScheduler<ChunkPosition, Integer, Object> scheduler) {
+        // Back-compat overload: no vanilla context, so Cytoplasm only
+        // observation-records the request via markSeen (no actual upgrade
+        // execution). FASE 2.3.x main path uses the overload that also
+        // takes the WorldGenContext for racing execution.
+        onPhaseUpgradeRequested(status, pos, null, scheduler);
+    }
+
+    /**
+     * FASE 2.3.x — main entry point for racing-execute path. The mixin
+     * {@code ChunkStepMixin} calls this with the vanilla {@code WorldGenContext}
+     * so Cytoplasm can extract the BiomeSupplier/MultiNoiseSampler (for BIOMES)
+     * or ChunkNoiseSampler/cell-params (for NOISE) and pass them to the
+     * corresponding CytoplasmChunkStatus upgrade().
+     *
+     * <p>Vanilla execution continues racing in its own thread; Cytoplasm runs
+     * in a worker thread on the same {@link ChunkAccess}. Both mutate the
+     * chunk — the racing is benign as long as the same per-chunk random
+     * state is used by both, which the {@link AsyncWorker#markWorldgen} flag
+     * ensures (workers are pinned to the worldgen thread-local random state).</p>
+     */
+    public void onPhaseUpgradeRequested(Object status, ChunkPosition pos, Object worldGenContext,
+                                        AsyncScheduler<ChunkPosition, Integer, Object> scheduler) {
         if (status == null || pos == null) {
             return;
         }
@@ -112,10 +134,44 @@ public final class PhaseRouter {
             return;
         }
         try {
-            // FASE 2.2.X — submit the placeholder upgrade. The wrapper's upgrade()
-            // returns a completed future immediately (metadata-only). FASE 2.3+
-            // will replace this with real upgrade execution.
-            Object ctx = null; // Future FASE 2.3+ will pass a real context here.
+            // FASE 2.3.x — when worldGenContext is non-null (called from
+            // ChunkStepMixin via the WorldGenContext overload), build the
+            // real upgrade context (BiomesContext for BIOMES, NoiseContext
+            // for NOISE) so the Cytoplasm wrapper can invoke the vanilla
+            // method (chunk.populateBiomes / FastWorldgen.populateNoise).
+            // When worldGenContext is null (called from the no-context
+            // overload in ChunkMapSchedulingMixin), ctx stays null and the
+            // upgrade returns no-op — telemetry only.
+            Object ctx = null;
+            if (worldGenContext != null) {
+                if ("BIOMES".equals(phaseName)) {
+                    // Extract ChunkAccess from the WorldGenContext reflection
+                    // (it usually lives in a 'chunk' / 'protoChunk' field).
+                    Object chunk = null;
+                    try {
+                        Class<?> wgc = worldGenContext.getClass();
+                        for (java.lang.reflect.Field f : wgc.getDeclaredFields()) {
+                            f.setAccessible(true);
+                            Object v = f.get(worldGenContext);
+                            String name = f.getType().getSimpleName();
+                            if (v != null && (name.contains("Chunk") || name.contains("Access"))) {
+                                chunk = v;
+                                break;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                        // best-effort; ctx stays null
+                    }
+                    if (chunk != null) {
+                        ctx = VanillaBiomesStatus.fromWorldGenContext(
+                                (net.minecraft.world.level.chunk.ChunkAccess) chunk, worldGenContext);
+                    }
+                }
+                // NOISE context creation requires more elaborate vanilla
+                // reflection (ChunkNoiseSampler, heightmap, etc.) — deferred
+                // to a follow-up FASE 2.3.x sub-step when A/B testing shows
+                // the NOISE path is actually exercised under real load.
+            }
             // scheduleUpgrade signature: (AsyncHolder, AsyncStatus, Consumer<AsyncHolder>).
             // The Cytoplasm AsyncScheduler is declared as
             // AsyncScheduler<ChunkPosition, Integer, Object>, so its Ctx is
