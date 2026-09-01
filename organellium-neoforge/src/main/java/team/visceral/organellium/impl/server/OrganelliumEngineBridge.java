@@ -13,6 +13,7 @@ import team.visceral.organellium.engine.scheduler.ChunkPosition;
 import team.visceral.organellium.engine.scheduler.ChunkScheduler;
 import team.visceral.organellium.engine.workers.WorldgenWorkerPool;
 import team.visceral.organellium.impl.server.phase.VanillaBiomesStatus;
+import team.visceral.organellium.impl.server.phase.VanillaNoiseStatus;
 
 /**
  * NeoForge bridge for the Organellium worldgen core (plan v3 "Organellium Core")
@@ -84,6 +85,9 @@ public final class OrganelliumEngineBridge {
         ChunkPhaseRegistry registry = ChunkPhaseRegistry.getInstance();
         if (registry.size() == 0) {
             registry.register(VanillaBiomesStatus.INSTANCE);
+            // FASE 2.2.7: NOISE phase wrapper. Metadata-only at this point;
+            // FASE 2.3+ will wire the actual upgrade via AsyncScheduler.
+            registry.register(VanillaNoiseStatus.INSTANCE);
             LOGGER.info("[Engine] FASE 2.2 ChunkPhaseRegistry initialized: {} phases ({})",
                     registry.size(), registry.report());
         }
