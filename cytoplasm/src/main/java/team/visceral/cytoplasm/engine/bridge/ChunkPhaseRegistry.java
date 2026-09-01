@@ -4,6 +4,8 @@ package team.visceral.cytoplasm.engine.bridge;
 import team.visceral.cytoplasm.scheduler.executor.AsyncTask;
 import team.visceral.cytoplasm.scheduler.ticket.TicketType;
 
+import java.util.concurrent.atomic.LongAdder;
+
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -47,6 +49,15 @@ public final class ChunkPhaseRegistry {
 
     private final Map<String, CytoplasmChunkStatus<?>> byName = new ConcurrentHashMap<>();
     private final Map<Integer, CytoplasmChunkStatus<?>> byVanillaPriority = new ConcurrentHashMap<>();
+    // FASE 2.2.X — per-phase observation counters (longs because chunk counts
+    // can grow into millions during a long A/B flight). Concurrency-safe via
+    // ConcurrentHashMap.computeIfAbsent.
+    private final Map<String, java.util.concurrent.atomic.LongAdder> seenCounters =
+            new ConcurrentHashMap<>();
+    // Most-recent (key,hint) tuple per phase, surfaced in report() to make
+    // routing activity visible in /organellium engine status without expensive
+    // aggregation.
+    private final Map<String, String[]> lastSeen = new ConcurrentHashMap<>();
 
     private ChunkPhaseRegistry() {
     }
@@ -71,6 +82,10 @@ public final class ChunkPhaseRegistry {
         }
         CytoplasmChunkStatus<?> prev = byName.put(status.name(), status);
         byVanillaPriority.put(status.vanillaPriority(), status);
+        // FASE 2.2.X — pre-initialize the observation counter for the registered
+        // phase so markSeen can find it without a computeIfAbsent hot path. The
+        // counter starts at 0 and increments with each markSeen call.
+        seenCounters.put(status.name(), new java.util.concurrent.atomic.LongAdder());
         return prev == null;
     }
 
@@ -79,6 +94,10 @@ public final class ChunkPhaseRegistry {
         CytoplasmChunkStatus<?> removed = byName.remove(name);
         if (removed != null) {
             byVanillaPriority.remove(removed.vanillaPriority(), removed);
+            // FASE 2.2.X — clear observation state for the removed phase so
+            // a re-register starts fresh.
+            seenCounters.remove(name);
+            lastSeen.remove(name);
             return true;
         }
         return false;
@@ -108,6 +127,60 @@ public final class ChunkPhaseRegistry {
     public void clear() {
         byName.clear();
         byVanillaPriority.clear();
+        // FASE 2.2.X — also wipe observation state so a fresh test setup
+        // starts with all counters at zero.
+        seenCounters.clear();
+        lastSeen.clear();
+    }
+
+    /**
+     * FASE 2.2.X — records that vanilla wanted to upgrade a chunk to the
+     * given phase. Pure observation: the counter is incremented atomically
+     * and the last-seen hint is stored for {@link #report()}. This does NOT
+     * drive execution; it just records what vanilla was about to do, so the
+     * GPU-routing layer can prove it has intercepted the upgrade request
+     * without altering vanilla flow.
+     *
+     * <p>{@code chunkKey} is opaque to the registry — it can be any string
+     * (chunk pos, holder id, etc.). {@code hint} is a short free-form tag
+     * (e.g. {@code "gpu-submitted"}, {@code "gpu-skipped"}) recorded next to
+     * the counter for inspection.</p>
+     *
+     * @return the count after incrementing (0 if phase is unknown)
+     */
+    public long markSeen(String phaseName, String chunkKey, String hint) {
+        if (phaseName == null || phaseName.isEmpty()) {
+            return 0L;
+        }
+        // Only count for phases actually registered — unknown phase names are
+        // silently ignored (return 0). This keeps observation scope aligned
+        // with what Cytoplasm knows about (avoids creating counters for phases
+        // that have no Cytoplasm wrapper, which the PhaseRouter would have
+        // already skipped).
+        LongAdder adder = seenCounters.get(phaseName);
+        if (adder == null) {
+            return 0L;
+        }
+        adder.increment();
+        long count = adder.sum();
+        lastSeen.put(phaseName, new String[]{chunkKey, hint});
+        return count;
+    }
+
+    /** Returns the observation counter for a phase (0 if never seen). */
+    public long seenCount(String phaseName) {
+        LongAdder adder = seenCounters.get(phaseName);
+        return adder == null ? 0L : adder.sum();
+    }
+
+    /**
+     * Returns the most-recent (chunkKey, hint) tuple observed for
+     * {@code phaseName}, or {@code null} if the phase was never seen.
+     * Tuple is exposed as a length-2 array — index 0 is chunkKey, index 1
+     * is hint. Callers MUST NOT mutate the returned array.
+     */
+    public String[] lastSeen(String phaseName) {
+        return lastSeen.get(phaseName);
     }
 
     /**
@@ -135,6 +208,28 @@ public final class ChunkPhaseRegistry {
                 sb.append(s.name()).append("=").append(s.preferredLane().name());
                 first = false;
             }
+        }
+        // FASE 2.2.X — append observation tally if non-empty. Format:
+        //   ":[NOISE x 42 last=(5,3)|gpu-submitted, BIOMES x 17 ...]"
+        long total = 0L;
+        for (LongAdder a : seenCounters.values()) {
+            total += a.sum();
+        }
+        if (total > 0) {
+            sb.append(":[");
+            boolean firstObs = true;
+            for (Map.Entry<String, CytoplasmChunkStatus<?>> e : byName.entrySet()) {
+                long c = seenCount(e.getKey());
+                if (c == 0) continue;
+                if (!firstObs) sb.append(", ");
+                sb.append(e.getKey()).append(" x ").append(c);
+                String[] ls = lastSeen(e.getKey());
+                if (ls != null) {
+                    sb.append(" last=(").append(ls[0]).append("|").append(ls[1]).append(')');
+                }
+                firstObs = false;
+            }
+            sb.append(']');
         }
         sb.append("]");
         return sb.toString();

@@ -359,7 +359,7 @@ public final class OrganelliumClientCommands {
                                     return 1;
                                 })));
 
-        // -- FASE 2.0: Thread-safety net toggles --
+// -- FASE 2.0: Thread-safety net toggles --
         // CheckedThreadLocalRandom is the Cytoplasm FASE 2.0 primitive that
         // detects thread-unsafe random access (e.g. vanilla ThreadLocalRandom
         // being touched from a worker that doesn't own the per-chunk random
@@ -385,6 +385,38 @@ public final class OrganelliumClientCommands {
                             CheckedThreadLocalRandom.getInstance().disable();
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                     "Cytoplasm thread-check disabled. Vanilla output unaffected."), false);
+                            return 1;
+                        })));
+
+        // -- FASE 2.2.X: GPU routing toggle --
+        // PhaseRouter records every chunk phase upgrade request in
+        // ChunkPhaseRegistry.markSeen (telemetry). When cyt.gpuRouting is
+        // enabled, the router also submits the work to the Cytoplasm
+        // AsyncScheduler in parallel with vanilla so a future FASE 2.3+ can
+        // turn Cytoplasm into the upgrader of record without changing the
+        // mixin again. Vanilla execution is never altered.
+        root.then(Commands.literal("phase_router")
+                .then(Commands.literal("status")
+                        .executes(ctx -> {
+                            String r = team.visceral.organellium.impl.server.PhaseRouter.getInstance().report();
+                            String registry = team.visceral.cytoplasm.engine.bridge.ChunkPhaseRegistry.getInstance().report();
+                            ctx.getSource().sendSuccess(() -> Component.literal("PhaseRouter: " + r), false);
+                            ctx.getSource().sendSuccess(() -> Component.literal("Registry: " + registry), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("on")
+                        .executes(ctx -> {
+                            team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(true);
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "Cytoplasm GPU routing ENABLED (FASE 2.2.X). Vanilla execution still source-of-truth; " +
+                                    "BIOMES+NOISE tasks raced in parallel. Default OFF."), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("off")
+                        .executes(ctx -> {
+                            team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "Cytoplasm GPU routing DISABLED. Vanilla is sole worldgen driver (Cytoplasm observation only)."), false);
                             return 1;
                         })));
 

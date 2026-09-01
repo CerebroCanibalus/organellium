@@ -10,8 +10,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import team.visceral.cytoplasm.engine.bridge.ChunkSystem;
+import team.visceral.cytoplasm.scheduler.async.AsyncScheduler;
 import team.visceral.organellium.engine.scheduler.ChunkPosition;
 import team.visceral.organellium.impl.server.OrganelliumEngineBridge;
+import team.visceral.organellium.impl.server.PhaseRouter;
 import team.visceral.organellium.impl.server.VanillaChunkSystemImpl;
 
 import java.util.List;
@@ -29,10 +31,14 @@ import java.util.Set;
  * <p><b>FASE 2.1</b>: also forwards the candidate chunk set to the Cytoplasm
  * {@link ChunkSystem} so it can record what order Cytoplasm would choose.
  * Vanilla still executes in its own order; the recorded order is used for
- * telemetry and FASE 2.2+ active scheduling. The mixin is observation-only by
- * default — flipping {@code VanillaChunkSystemImpl.setActive(true)} (or installing
- * an active-mode subclass) is the only thing required to make Cytoplasm drive
- * the actual scheduling order in a future FASE 2.2+ release.</p>
+ * telemetry and FASE 2.2+ active scheduling.</p>
+ *
+ * <p><b>FASE 2.2.X</b>: also hands the upgrade request to {@link PhaseRouter},
+ * which records it in {@code ChunkPhaseRegistry.markSeen} and (when
+ * {@code -Dorganellium.cyt.gpuRouting=true} is set) submits it in parallel to
+ * the Cytoplasm {@link AsyncScheduler} for GPU-lane execution. Vanilla
+ * execution remains the source of truth — Cytoplasm's result is currently
+ * telemetry-only.</p>
  */
 @Mixin(ChunkMap.class)
 public abstract class ChunkMapSchedulingMixin {
@@ -51,8 +57,8 @@ public abstract class ChunkMapSchedulingMixin {
         // Vanilla continues to schedule in its own order; the recorded order
         // is exposed via /organellium engine status.
         ChunkSystem<ChunkPosition> system = bridge.chunkSystem();
+        ChunkPosition cp = new ChunkPosition(pos.x, pos.z);
         if (system != null) {
-            ChunkPosition cp = new ChunkPosition(pos.x, pos.z);
             int vanillaPriority = status.getIndex(); // numeric priority from MC
             system.onBeforeSchedule(cp,
                     VanillaChunkSystemImpl.mapVanillaPriority(vanillaPriority),
@@ -67,5 +73,11 @@ public abstract class ChunkMapSchedulingMixin {
             // No-op: order is recorded by Cytoplasm for telemetry; vanilla
             // continues with its own execution path below.
         }
+
+        // FASE 2.2.X: route the phase upgrade to Cytoplasm's AsyncScheduler
+        // (parallel with vanilla; telemetry-only by default, GPU-racing when
+        // the cyt.gpuRouting flag is on). Vanilla execution is never altered.
+        PhaseRouter.getInstance().onPhaseUpgradeRequested(
+                status, cp, bridge.asyncScheduler());
     }
 }

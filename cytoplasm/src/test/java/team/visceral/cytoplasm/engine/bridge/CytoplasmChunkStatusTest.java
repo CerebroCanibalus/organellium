@@ -292,4 +292,117 @@ class CytoplasmChunkStatusTest {
         assertEquals(0, registry.size());
         assertTrue(registry.names().isEmpty());
     }
+
+    // ----------------------------------------------------------------------
+    // FASE 2.2.X — ChunkPhaseRegistry.markSeen observation counters
+    // ----------------------------------------------------------------------
+
+    @Test
+    void markSeenIncrementsCounter() {
+        registry.registerDefaults();
+        long before = registry.seenCount("BIOMES");
+        long after = registry.markSeen("BIOMES", "5,3", "requested");
+        assertEquals(before + 1, after);
+        assertEquals(after, registry.seenCount("BIOMES"));
+    }
+
+    @Test
+    void markSeenUnknownPhaseReturnsZero() {
+        registry.registerDefaults();
+        long count = registry.markSeen("UNKNOWN_PHASE", "0,0", "hint");
+        assertEquals(0L, count);
+        assertEquals(0L, registry.seenCount("UNKNOWN_PHASE"));
+    }
+
+    @Test
+    void markSeenNullOrEmptyIgnored() {
+        registry.registerDefaults();
+        assertEquals(0L, registry.markSeen(null, "0,0", "hint"));
+        assertEquals(0L, registry.markSeen("", "0,0", "hint"));
+    }
+
+    @Test
+    void markSeenStoresLastSeenTuple() {
+        registry.registerDefaults();
+        registry.markSeen("BIOMES", "12,-7", "gpu-submitted");
+        String[] ls = registry.lastSeen("BIOMES");
+        assertNotNull(ls);
+        assertEquals("12,-7", ls[0]);
+        assertEquals("gpu-submitted", ls[1]);
+    }
+
+    @Test
+    void lastSeenOnNeverTouchedPhaseReturnsNull() {
+        registry.registerDefaults();
+        assertNull(registry.lastSeen("STRUCTURE_STARTS"));
+    }
+
+    @Test
+    void clearAlsoWipesObservationCounters() {
+        registry.registerDefaults();
+        registry.markSeen("BIOMES", "1,1", "x");
+        registry.markSeen("NOISE", "2,2", "y");
+        assertTrue(registry.seenCount("BIOMES") > 0);
+        registry.clear();
+        assertEquals(0L, registry.seenCount("BIOMES"));
+        assertEquals(0L, registry.seenCount("NOISE"));
+        assertNull(registry.lastSeen("BIOMES"));
+    }
+
+    @Test
+    void unregisterWipesObservationCounters() {
+        registry.registerDefaults();
+        registry.markSeen("BIOMES", "1,1", "x");
+        assertTrue(registry.seenCount("BIOMES") > 0);
+        registry.unregister("BIOMES");
+        assertEquals(0L, registry.seenCount("BIOMES"));
+        assertNull(registry.lastSeen("BIOMES"));
+    }
+
+    @Test
+    void markSeenConcurrentIncrementIsExact() throws Exception {
+        registry.registerDefaults();
+        int threads = 8;
+        int perThread = 1000;
+        var exec = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var done = new java.util.concurrent.CountDownLatch(threads);
+        for (int i = 0; i < threads; i++) {
+            exec.submit(() -> {
+                try {
+                    start.await();
+                    for (int j = 0; j < perThread; j++) {
+                        registry.markSeen("NOISE", "x", "y");
+                    }
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    done.countDown();
+                }
+            });
+        }
+        start.countDown();
+        assertTrue(done.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        exec.shutdown();
+        assertEquals((long) threads * perThread, registry.seenCount("NOISE"));
+    }
+
+    @Test
+    void reportIncludesObservationTallyWhenNonEmpty() {
+        registry.registerDefaults();
+        registry.markSeen("BIOMES", "5,3", "gpu-submitted");
+        registry.markSeen("NOISE", "5,3", "gpu-submitted");
+        String r = registry.report();
+        // Format: "ChunkPhaseRegistry[N phases: BIOMES=GPU, ...]:[BIOMES x 1 ...]"
+        assertTrue(r.contains(":["), "report must include observation tally block: " + r);
+        assertTrue(r.contains("BIOMES x 1"), "report must include BIOMES x 1: " + r);
+        assertTrue(r.contains("NOISE x 1"), "report must include NOISE x 1: " + r);
+    }
+
+    @Test
+    void reportOmitsObservationTallyWhenZero() {
+        registry.registerDefaults();
+        String r = registry.report();
+        assertFalse(r.contains(":["), "empty observation should not include tally block: " + r);
+    }
 }
