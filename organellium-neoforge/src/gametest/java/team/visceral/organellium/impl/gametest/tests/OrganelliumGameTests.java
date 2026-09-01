@@ -540,4 +540,112 @@ bridge.disable();
         helper.succeed();
     }
 
+    // ============================================================================
+    // FASE 2.3 — Real performance A/B (headless, no display required).
+    //
+    // These tests measure REAL chunk-generation timing inside the gametest
+    // world. The numbers represent actual server-side worldgen cost in
+    // milliseconds — the real metric a performance mod cares about.
+    //
+    // Two tests are paired:
+    // - testMotorRealActivo_perf_cytGpuRoutingOff (default state)
+    // - testMotorRealActivo_perf_cytGpuRoutingOn  (racing active)
+    //
+    // The gametest framework pre-generates chunks in spawn area, so we use a
+    // FAR position to force fresh generation. Timing is reported via the
+    // GametestHelper's chat channel; the A/B comparison is read from the
+    // gametest output stream (filter the two test results and compare).
+    // ============================================================================
+
+    /**
+     * FASE 2.3 — Performance baseline: generate a fresh 4x4 chunk area with
+     * cyt.gpuRouting=false (default). Measure total elapsed time and per-chunk
+     * mean. These are the numbers that A/B comparison will be measured against.
+     */
+    @GameTest
+    public static void testMotorRealActivo_perf_cytGpuRoutingOff(GameTestHelper helper) {
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+        helper.assertFalse(team.visceral.organellium.impl.server.EngineConfig.gpuRoutingEnabled(),
+                "cyt.gpuRouting must default to OFF in production");
+
+        // Use a far position so chunks are freshly generated (not pre-loaded).
+        // 16384 blocks = ~1024 chunks from spawn, well outside spawn area.
+        int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(16384, 64, 16384)).getX()) >> 4;
+        int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(16384, 64, 16384)).getZ()) >> 4;
+        int n = 4; // 4x4 = 16 chunks
+        int total = n * n;
+
+        long t0 = System.nanoTime();
+        for (int dx = 0; dx < n; dx++) {
+            for (int dz = 0; dz < n; dz++) {
+                helper.getLevel().getChunk(baseX + dx, baseZ + dz,
+                        net.minecraft.world.level.chunk.status.ChunkStatus.FULL,
+                        true);
+            }
+        }
+        long elapsedNs = System.nanoTime() - t0;
+        double elapsedMs = elapsedNs / 1_000_000.0;
+        double perChunkMs = elapsedNs / 1_000_000.0 / total;
+
+        // The chat message is picked up by the harness parser (filtered on
+        // "PERF_OFF:" prefix). Wall-clock cost is logged for A/B diff.
+        helper.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                net.minecraft.network.chat.Component.literal(
+                        String.format("PERF_OFF: chunks=%d totalMs=%.2f perChunkMs=%.3f",
+                                total, elapsedMs, perChunkMs)),
+                false);
+
+        // Sanity: must complete in reasonable time (not infinite).
+        helper.assertTrue(elapsedMs < 60_000,
+                "16-chunk generation must finish under 60s (took " + elapsedMs + "ms)");
+        helper.succeed();
+    }
+
+    /**
+     * FASE 2.3 — Performance treatment: same 4x4 area with cyt.gpuRouting=true.
+     * Cytoplasm races vanilla on BIOMES+NOISE phases; vanilla output is
+     * source of truth. We measure total elapsed time and per-chunk mean.
+     * This is the headless equivalent of the runClient A/B flight — REAL
+     * chunk generation timing.
+     */
+    @GameTest
+    public static void testMotorRealActivo_perf_cytGpuRoutingOn(GameTestHelper helper) {
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(true);
+        team.visceral.organellium.impl.server.PhaseRouter.getInstance().setWired(true);
+        helper.assertTrue(team.visceral.organellium.impl.server.EngineConfig.gpuRoutingEnabled(),
+                "cyt.gpuRouting must be ON for this test");
+
+        // Use a far position so chunks are freshly generated.
+        int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(16384, 64, -16384)).getX()) >> 4;
+        int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(16384, 64, -16384)).getZ()) >> 4;
+        int n = 4;
+        int total = n * n;
+
+        long t0 = System.nanoTime();
+        for (int dx = 0; dx < n; dx++) {
+            for (int dz = 0; dz < n; dz++) {
+                helper.getLevel().getChunk(baseX + dx, baseZ + dz,
+                        net.minecraft.world.level.chunk.status.ChunkStatus.FULL,
+                        true);
+            }
+        }
+        long elapsedNs = System.nanoTime() - t0;
+        double elapsedMs = elapsedNs / 1_000_000.0;
+        double perChunkMs = elapsedNs / 1_000_000.0 / total;
+
+        helper.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                net.minecraft.network.chat.Component.literal(
+                        String.format("PERF_ON: chunks=%d totalMs=%.2f perChunkMs=%.3f",
+                                total, elapsedMs, perChunkMs)),
+                false);
+
+        helper.assertTrue(elapsedMs < 60_000,
+                "16-chunk generation must finish under 60s with cyt.gpuRouting on (took " + elapsedMs + "ms)");
+
+        // Restore default for other tests.
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+        team.visceral.organellium.impl.server.PhaseRouter.getInstance().setWired(false);
+        helper.succeed();
+    }
+
 }
