@@ -120,10 +120,6 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public List<String> getMixins() {
-        if (FMLLoader.getDist() != Dist.CLIENT) {
-            return null;
-        }
-
         ModFileInfo modFileInfo = FMLLoader.getLoadingModList().getModFileById(MOD_ID);
 
         if (modFileInfo == null) {
@@ -133,30 +129,48 @@ public class MixinPlugin implements IMixinConfigPlugin {
         }
 
         ModFile modFile = modFileInfo.getFile();
+        // FASE 2.6: worldgen-threading mixins apply on dedicated server too.
+        // Render-only mixins (features/render/, core/render/) are skipped via isClient check.
+        boolean isClient = FMLLoader.getDist() == Dist.CLIENT;
         Set<Path> rootPaths = new HashSet<>();
-        // This allows us to see it from multiple sourcesets if need be
-        for(String basePackage : new String[] { "core", "features", "modcompat", "workarounds" }) {
+        // This allows us to see it from multiple sourcesets if need be.
+        for (String basePackage : new String[] { "core", "features", "modcompat", "workarounds" }) {
             Path mixinPackagePath = modFile.findResource("team", "visceral", "organellium", "impl", "mixin", basePackage);
-            if(Files.exists(mixinPackagePath)) {
+            if (Files.exists(mixinPackagePath)) {
                 rootPaths.add(mixinPackagePath.getParent().toAbsolutePath());
             }
         }
 
         Set<String> possibleMixinClasses = new HashSet<>();
-        for(Path rootPath : rootPaths) {
-            try(Stream<Path> mixinStream = Files.find(rootPath, Integer.MAX_VALUE, (path, attrs) -> attrs.isRegularFile() && path.getFileName().toString().endsWith(".class"))) {
+        for (Path rootPath : rootPaths) {
+            try (Stream<Path> mixinStream = Files.find(rootPath, Integer.MAX_VALUE, (path, attrs) -> attrs.isRegularFile() && path.getFileName().toString().endsWith(".class"))) {
                 mixinStream
                         .map(Path::toAbsolutePath)
                         .filter(MixinClassValidator::isMixinClass)
+                        // Skip render-only mixins on dedicated server.
+                        .filter(path -> isClient || !isRenderOnlyMixin(path, rootPath))
                         .map(path -> mixinClassify(rootPath, path))
                         .filter(this::isMixinEnabled)
                         .forEach(possibleMixinClasses::add);
-            } catch(IOException e) {
+            } catch (IOException e) {
                 e.printStackTrace();
             }
         }
 
         return new ArrayList<>(possibleMixinClasses);
+    }
+
+    /**
+     * Returns true if the mixin lives in a render-only package (core/render/* or features/render/*).
+     * These touch OpenGL / client-only classes and must NOT load on dedicated server.
+     */
+    private static boolean isRenderOnlyMixin(Path classPath, Path rootPath) {
+        Path relative = rootPath.relativize(classPath);
+        String relativeStr = relative.toString().replace('\\', '/');
+        return relativeStr.startsWith("core/render/")
+                || relativeStr.startsWith("features/render/")
+                || relativeStr.startsWith("core/gui/")
+                || relativeStr.startsWith("features/gui/");
     }
 
     @Override

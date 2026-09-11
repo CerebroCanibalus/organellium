@@ -30,6 +30,14 @@ public final class EngineConfig {
      * upgrader of record.
      */
     private static final boolean GPU_ROUTING = Boolean.getBoolean("organellium.cyt.gpuRouting");
+    /**
+     * FASE 2.6 — master motor kill-switch. Default OFF. When ON, the FASE 2.6
+     * threading fixes (Mixins in features/worldgen_threading) actively engage:
+     * drop prevention, far-tick forgiveness, structure-template thread-safety,
+     * generator volatile fields, etc. When OFF, vanilla is the source of truth
+     * and no mixin overrides MC behavior. Run /organellium motor on|off to flip.
+     */
+    private static final boolean MOTOR = Boolean.getBoolean("organellium.motor.enabled");
 
     private static volatile boolean runtimeDisabled = false;
     /**
@@ -77,6 +85,38 @@ public final class EngineConfig {
     public static void setRuntimeGpuRouting(boolean enabled) {
         gpuRoutingEnabled(); // force seed
         runtimeGpuRouting = enabled;
+    }
+
+    /**
+     * FASE 2.6 — returns {@code true} iff the motor (parallel worldgen driver)
+     * is enabled for the current process. When false, ALL FASE 2.6 mixins are
+     * no-ops (vanilla is preserved exactly). When true, the threading fixes
+     * engage to make Cytoplasm racing safe.
+     */
+    public static boolean motorEnabled() {
+        return enabled() && MOTOR;
+    }
+
+    /** FASE 2.6 — flips motor at runtime. Idempotent. */
+    public static void setRuntimeMotorEnabled(boolean enabled) {
+        runtimeMotor = enabled;
+        runtimeMotorSeeded = true;
+    }
+
+    private static volatile boolean runtimeMotor;
+    private static volatile boolean runtimeMotorSeeded = false;
+
+    /** FASE 2.6 — runtime motor status for /organellium motor status. */
+    public static boolean isRuntimeMotorEnabled() {
+        if (!runtimeMotorSeeded) {
+            synchronized (EngineConfig.class) {
+                if (!runtimeMotorSeeded) {
+                    runtimeMotor = MOTOR;
+                    runtimeMotorSeeded = true;
+                }
+            }
+        }
+        return runtimeMotor;
     }
 
     /** Human-readable status (for /organellium engine status). */
