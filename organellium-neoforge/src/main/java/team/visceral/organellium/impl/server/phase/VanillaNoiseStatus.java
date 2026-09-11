@@ -164,7 +164,6 @@ public final class VanillaNoiseStatus implements CytoplasmChunkStatus<VanillaNoi
             Class<?> blockState = Class.forName("net.minecraft.world.level.block.state.BlockState");
             Class<?> fastChunkSection = Class.forName(
                     "org.codeberg.zenxarch.fastnoise.noise.FastChunkSection");
-            // FastChunkSection[] requires an empty array; FastWorldgen handles nulls internally.
             Method populateNoise = fastWorldgen.getMethod("populateNoise",
                     chunkNoiseSampler, blockState, ctx.chunk.getClass(), int.class, int.class,
                     fastChunkSection, int.class);
@@ -175,5 +174,66 @@ public final class VanillaNoiseStatus implements CytoplasmChunkStatus<VanillaNoi
             // FastNoise not on classpath OR reflection signature drift.
             // Vanilla execution continues via ChunkStep.apply unchanged.
         }
+    }
+
+    /**
+     * FASE 2.3.x — factory method that extracts the noise context from the
+     * vanilla {@code WorldGenContext} via reflection. The WorldGenContext holds
+     * the ChunkGenerator and RandomState; we also extract cell-height params
+     * from the chunk or noise settings.
+     *
+     * <p>Returns {@code null} if any required field is missing (best-effort).</p>
+     */
+    public static NoiseContext fromWorldGenContext(ChunkAccess chunk, Object worldGenContext) {
+        if (chunk == null || worldGenContext == null) {
+            return null;
+        }
+        Object chunkGenerator = null;
+        Object noiseSettings = null;
+        Object randomState = null;
+        try {
+            Class<?> wgcClass = worldGenContext.getClass();
+            for (java.lang.reflect.Field f : wgcClass.getDeclaredFields()) {
+                f.setAccessible(true);
+                Object v = f.get(worldGenContext);
+                if (v == null) continue;
+                String name = f.getType().getSimpleName();
+                if (chunkGenerator == null && (name.contains("Generator") || name.contains("ChunkGen"))) {
+                    chunkGenerator = v;
+                } else if (randomState == null && name.contains("RandomState")) {
+                    randomState = v;
+                } else if (noiseSettings == null && name.contains("NoiseSettings")) {
+                    noiseSettings = v;
+                }
+            }
+            // Extract cell-height params from the noise settings via reflection.
+            // NoiseGeneratorSettings holds height-related fields (minCellY, cellHeight, minY).
+            if (noiseSettings != null) {
+                int minCellY = 0, cellHeight = 4, minY = -64;
+                try {
+                    Class<?> nsClass = noiseSettings.getClass();
+                    // Try common field names for height params.
+                    for (java.lang.reflect.Field f : nsClass.getDeclaredFields()) {
+                        f.setAccessible(true);
+                        String fname = f.getName().toLowerCase();
+                        if (fname.contains("min") && fname.contains("y") && f.getType() == int.class) {
+                            minCellY = f.getInt(noiseSettings);
+                        } else if (fname.contains("height") && f.getType() == int.class) {
+                            cellHeight = f.getInt(noiseSettings);
+                        } else if (fname.contains("min") && !fname.contains("cell") && f.getType() == int.class) {
+                            minY = f.getInt(noiseSettings);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // Use defaults
+                }
+                return new NoiseContext(chunk, chunkGenerator, noiseSettings, randomState,
+                        minCellY, cellHeight, minY);
+            }
+        } catch (Throwable t) {
+            // Best-effort: reflection failures degrade to null context, which
+            // the upgrade() method handles gracefully (no-op).
+        }
+        return null;
     }
 }

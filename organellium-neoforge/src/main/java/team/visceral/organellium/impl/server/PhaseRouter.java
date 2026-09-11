@@ -166,11 +166,28 @@ public final class PhaseRouter {
                         ctx = VanillaBiomesStatus.fromWorldGenContext(
                                 (net.minecraft.world.level.chunk.ChunkAccess) chunk, worldGenContext);
                     }
+                } else if ("NOISE".equals(phaseName)) {
+                    // Extract ChunkAccess from the WorldGenContext reflection.
+                    Object chunk = null;
+                    try {
+                        Class<?> wgc = worldGenContext.getClass();
+                        for (java.lang.reflect.Field f : wgc.getDeclaredFields()) {
+                            f.setAccessible(true);
+                            Object v = f.get(worldGenContext);
+                            String name = f.getType().getSimpleName();
+                            if (v != null && (name.contains("Chunk") || name.contains("Access"))) {
+                                chunk = v;
+                                break;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                        // best-effort; ctx stays null
+                    }
+                    if (chunk != null) {
+                        ctx = VanillaNoiseStatus.fromWorldGenContext(
+                                (net.minecraft.world.level.chunk.ChunkAccess) chunk, worldGenContext);
+                    }
                 }
-                // NOISE context creation requires more elaborate vanilla
-                // reflection (ChunkNoiseSampler, heightmap, etc.) — deferred
-                // to a follow-up FASE 2.3.x sub-step when A/B testing shows
-                // the NOISE path is actually exercised under real load.
             }
             // scheduleUpgrade signature: (AsyncHolder, AsyncStatus, Consumer<AsyncHolder>).
             // The Cytoplasm AsyncScheduler is declared as

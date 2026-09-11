@@ -23,9 +23,6 @@ organellium-neoforge/logs/*.log.lck
 organellium-neoforge/logs/debug*.log
 organellium-neoforge/logs/latest.log
 
-# Changelog
-CHANGELOG.md
-
 # Benchmark logs (harness A/B — temporales, no se commitean)
 build-bench-*.log
 benchmark-request.txt

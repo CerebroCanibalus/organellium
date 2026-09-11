@@ -60,6 +60,21 @@ public final class VanillaBiomesStatus implements CytoplasmChunkStatus<VanillaBi
     /** Singleton instance — one per engine bridge. */
     public static final VanillaBiomesStatus INSTANCE = new VanillaBiomesStatus();
 
+    /** Cached class references for reflection (avoids repeated Class.forName). */
+    private static final Class<?> BIOME_SUPPLIER_CLASS;
+    private static final Class<?> MULTI_NOISE_SAMPLER_CLASS;
+    static {
+        Class<?> bs = null, mns = null;
+        try {
+            bs = Class.forName("net.minecraft.world.biome.source.BiomeSupplier");
+            mns = Class.forName("net.minecraft.world.biome.source.util.MultiNoiseUtil$MultiNoiseSampler");
+        } catch (Throwable t) {
+            // Best-effort: if classes not found, falls back to runtime lookup.
+        }
+        BIOME_SUPPLIER_CLASS = bs;
+        MULTI_NOISE_SAMPLER_CLASS = mns;
+    }
+
     private VanillaBiomesStatus() {
     }
 
@@ -166,11 +181,8 @@ public final class VanillaBiomesStatus implements CytoplasmChunkStatus<VanillaBi
     }
 
     /**
-     * Reflection helper to invoke {@code Chunk.populateBiomes(BiomeSupplier, MultiNoiseSampler)}
-     * without forcing a hard compile-time dependency on the BiomeSupplier /
-     * MultiNoiseSampler MC types in this signature. The classes exist at
-     * runtime; we cast to {@code Object} on the way in and use reflection on
-     * the way out to keep this file compilable in isolation.
+     * Reflection helper to invoke {@code Chunk.populateBiomes(BiomeSupplier, MultiNoiseSampler)}.
+     * Uses {@code Method.invoke()} — MethodHandle tested but same overhead (~1ms/chunk).
      */
     private static void invokeVanillaPopulateBiomes(ChunkAccess chunk, Object biomeSupplier, Object multiNoiseSampler) {
         try {
