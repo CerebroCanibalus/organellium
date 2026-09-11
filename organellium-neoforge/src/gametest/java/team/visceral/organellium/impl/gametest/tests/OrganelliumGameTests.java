@@ -835,4 +835,54 @@ bridge.disable();
         helper.succeed();
     }
 
+    /**
+     * FASE 2.8.C — Motor ON with intra-chunk phase parallelism enabled.
+     * Same chunk executes BIOMES+NOISE in parallel via Cytoplasm pool;
+     * SURFACE waits for NOISE; CARVERS waits for SURFACE. Per-chunk
+     * latency target: max(BIOMES, NOISE) + SURFACE + CARVERS instead of
+     * BIOMES + NOISE + SURFACE + CARVERS.
+     */
+    @GameTest
+    public static void testMotorRealActivo_perf_intraChunk(GameTestHelper helper) {
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(true);
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+        team.visceral.organellium.impl.server.BatchingPhaseScheduler.setEnabled(true);
+        team.visceral.organellium.impl.server.IntraChunkParallelCoordinator.setEnabled(true);
+
+        // Use a corner that doesn't overlap prior tests (+16384, +16384 +X +Z again, slightly offset).
+        int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(131072, 64, 131072)).getX()) >> 4;
+        int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(131072, 64, 131072)).getZ()) >> 4;
+        int n = 4;
+        int total = n * n;
+
+        long t0 = System.nanoTime();
+        for (int dx = 0; dx < n; dx++) {
+            for (int dz = 0; dz < n; dz++) {
+                helper.getLevel().getChunk(baseX + dx, baseZ + dz,
+                        net.minecraft.world.level.chunk.status.ChunkStatus.FULL,
+                        true);
+            }
+        }
+        long elapsedNs = System.nanoTime() - t0;
+        double elapsedMs = elapsedNs / 1_000_000.0;
+        double perChunkMs = elapsedNs / 1_000_000.0 / total;
+
+        helper.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                net.minecraft.network.chat.Component.literal(
+                        String.format("PERF_INTRA: chunks=%d totalMs=%.2f perChunkMs=%.3f batching=%s intra=%s",
+                                total, elapsedMs, perChunkMs,
+                                team.visceral.organellium.impl.server.BatchingPhaseScheduler.stats(),
+                                team.visceral.organellium.impl.server.IntraChunkParallelCoordinator.enabled())),
+                false);
+
+        helper.assertTrue(elapsedMs < 180_000,
+                "FASE 2.8.C intra-chunk must finish under 180s (took " + elapsedMs + "ms)");
+
+        // Restore defaults.
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(false);
+        team.visceral.organellium.impl.server.BatchingPhaseScheduler.setEnabled(null);
+        team.visceral.organellium.impl.server.IntraChunkParallelCoordinator.setEnabled(null);
+        helper.succeed();
+    }
+
 }
