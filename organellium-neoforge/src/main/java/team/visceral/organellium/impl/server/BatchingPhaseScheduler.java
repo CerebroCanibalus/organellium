@@ -108,6 +108,7 @@ public final class BatchingPhaseScheduler {
     // ========== TELEMETRY ==========
     private static final LongAdder BATCHES_FULL = new LongAdder();
     private static final LongAdder BATCHES_TIMEOUT = new LongAdder();
+    private static final LongAdder BATCHES_SINGLE = new LongAdder();
     private static final LongAdder CHUNKS_BATCHED = new LongAdder();
     private static final LongAdder CHUNKS_FALLBACK = new LongAdder();
 
@@ -164,6 +165,7 @@ public final class BatchingPhaseScheduler {
                 k -> new BatchBuffer(new ArrayList<>(BATCH_SIZE), System.nanoTime()));
 
         List<Entry> toDispatch = null;
+        boolean dispatchImmediately = false;
         synchronized (buf) {
             buf.entries().add(entry);
             if (buf.entries().size() >= BATCH_SIZE) {
@@ -172,13 +174,23 @@ public final class BatchingPhaseScheduler {
                 PENDING.remove(key);
                 BATCHES_FULL.increment();
                 CHUNKS_BATCHED.add(toDispatch.size());
+            } else if (buf.entries().size() == 1) {
+                // Single chunk with no batching benefit — dispatch immediately
+                // (no timeout wait). Saves up to 10ms of latency per chunk.
+                toDispatch = new ArrayList<>(buf.entries());
+                buf.entries().clear();
+                PENDING.remove(key);
+                CHUNKS_BATCHED.increment();
+                BATCHES_SINGLE.increment();
+                dispatchImmediately = true;
             }
         }
 
         if (toDispatch != null) {
             dispatchBatch(toDispatch);
-        } else {
-            // Schedule timeout-based dispatch.
+        } else if (!dispatchImmediately) {
+            // Multi-chunk case (>=2 chunks pending): wait for timeout so more
+            // chunks can accumulate.
             TIMEOUT_SCHEDULER.schedule(() -> {
                 BatchBuffer b = PENDING.get(key);
                 if (b != null) {
@@ -238,6 +250,7 @@ public final class BatchingPhaseScheduler {
         StringBuilder sb = new StringBuilder();
         sb.append("batches_full=").append(BATCHES_FULL.sum());
         sb.append(" batches_timeout=").append(BATCHES_TIMEOUT.sum());
+        sb.append(" batches_single=").append(BATCHES_SINGLE.sum());
         sb.append(" chunks_batched=").append(CHUNKS_BATCHED.sum());
         sb.append(" chunks_fallback=").append(CHUNKS_FALLBACK.sum());
         sb.append(" pending=").append(PENDING.size());
