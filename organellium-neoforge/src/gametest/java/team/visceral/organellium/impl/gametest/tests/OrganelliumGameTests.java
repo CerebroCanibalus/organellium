@@ -648,4 +648,191 @@ bridge.disable();
         helper.succeed();
     }
 
+    // ============================================================================
+    // FASE 2.7 — REAL parallel worldgen via WorldgenPhaseOffloader.
+    //
+    // FASE 2.3 (cyt.gpuRouting) RACED vanilla — duplicate work, +8% overhead.
+    // FASE 2.7 uses the EXISTING WorldgenPhaseOffloader (W2 era) which REPLACES
+    // vanilla execution with Cytoplasm workers — multiple chunks in parallel,
+    // NO duplicate work. This is the path to real speedup.
+    //
+    // - testMotorRealActivo_perf_threadingOff  (vanilla, single-thread)
+    // - testMotorRealActivo_perf_threadingOn   (Cytoplasm offloader pool active)
+    // ============================================================================
+
+    /**
+     * FASE 2.7 baseline — vanilla worldgen, no Cytoplasm offloader.
+     * Same 4x4 area as FASE 2.3 perf tests. Use a different far position
+     * to avoid cached chunks.
+     */
+    @GameTest
+    public static void testMotorRealActivo_perf_threadingOff(GameTestHelper helper) {
+        // Disable FASE 2.3 racing (duplicate work) AND FASE 2.7 threading.
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+        // Ensure FASE 2.7 offloader is OFF for this baseline run.
+        team.visceral.organellium.impl.server.WorldgenPhaseOffloader.getInstance()
+                .setPhasesForTesting(java.util.Set.of());
+
+        // Far position: -16384 x, +16384 z (diagonal opposite of FASE 2.3 PERF_OFF).
+        int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(-16384, 64, 16384)).getX()) >> 4;
+        int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(-16384, 64, 16384)).getZ()) >> 4;
+        int n = 4;
+        int total = n * n;
+
+        long t0 = System.nanoTime();
+        for (int dx = 0; dx < n; dx++) {
+            for (int dz = 0; dz < n; dz++) {
+                helper.getLevel().getChunk(baseX + dx, baseZ + dz,
+                        net.minecraft.world.level.chunk.status.ChunkStatus.FULL,
+                        true);
+            }
+        }
+        long elapsedNs = System.nanoTime() - t0;
+        double elapsedMs = elapsedNs / 1_000_000.0;
+        double perChunkMs = elapsedNs / 1_000_000.0 / total;
+
+        helper.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                net.minecraft.network.chat.Component.literal(
+                        String.format("PERF_THREADING_OFF: chunks=%d totalMs=%.2f perChunkMs=%.3f",
+                                total, elapsedMs, perChunkMs)),
+                false);
+
+        helper.assertTrue(elapsedMs < 60_000,
+                "16-chunk generation must finish under 60s (took " + elapsedMs + "ms)");
+        helper.succeed();
+    }
+
+    /**
+     * FASE 2.7 treatment — Cytoplasm offloader pool active for SURFACE/CARVERS.
+     * These are the safest phases to offload (per-chunk state, no cross-chunk
+     * mutation). The pool has 2-6 workers (cores-2).
+     */
+    @GameTest
+    public static void testMotorRealActivo_perf_threadingOn(GameTestHelper helper) {
+        // Enable FASE 2.7 offloader for SURFACE + CARVERS (the safe phases).
+        // FASE 2.3 racing stays OFF so we don't duplicate work.
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+        team.visceral.organellium.impl.server.WorldgenPhaseOffloader.getInstance()
+                .setPhasesForTesting(java.util.Set.of("surface", "carvers"));
+
+        // Far position: +16384 x, -16384 z (4th corner).
+        int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(16384, 64, -16384)).getX()) >> 4;
+        int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(16384, 64, -16384)).getZ()) >> 4;
+        int n = 4;
+        int total = n * n;
+
+        long t0 = System.nanoTime();
+        for (int dx = 0; dx < n; dx++) {
+            for (int dz = 0; dz < n; dz++) {
+                helper.getLevel().getChunk(baseX + dx, baseZ + dz,
+                        net.minecraft.world.level.chunk.status.ChunkStatus.FULL,
+                        true);
+            }
+        }
+        long elapsedNs = System.nanoTime() - t0;
+        double elapsedMs = elapsedNs / 1_000_000.0;
+        double perChunkMs = elapsedNs / 1_000_000.0 / total;
+
+        helper.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                net.minecraft.network.chat.Component.literal(
+                        String.format("PERF_THREADING_ON: chunks=%d totalMs=%.2f perChunkMs=%.3f",
+                                total, elapsedMs, perChunkMs)),
+                false);
+
+        helper.assertTrue(elapsedMs < 60_000,
+                "16-chunk generation must finish under 60s with threading on (took " + elapsedMs + "ms)");
+
+        // Restore defaults.
+        team.visceral.organellium.impl.server.WorldgenPhaseOffloader.getInstance()
+                .setPhasesForTesting(java.util.Set.of());
+        helper.succeed();
+    }
+
+    /**
+     * FASE 2.8.B — Motor OFF baseline (vanilla mode, single-thread).
+     * Position different from threading tests so chunks are fresh.
+     */
+    @GameTest
+    public static void testMotorRealActivo_perf_motorOff(GameTestHelper helper) {
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(false);
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+        team.visceral.organellium.impl.server.WorldgenPhaseOffloader.getInstance()
+                .setPhasesForTesting(java.util.Set.of());
+
+        // Position: +16384 x, +16384 z.
+        int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(16384, 64, 16384)).getX()) >> 4;
+        int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(16384, 64, 16384)).getZ()) >> 4;
+        int n = 4;
+        int total = n * n;
+
+        long t0 = System.nanoTime();
+        for (int dx = 0; dx < n; dx++) {
+            for (int dz = 0; dz < n; dz++) {
+                helper.getLevel().getChunk(baseX + dx, baseZ + dz,
+                        net.minecraft.world.level.chunk.status.ChunkStatus.FULL,
+                        true);
+            }
+        }
+        long elapsedNs = System.nanoTime() - t0;
+        double elapsedMs = elapsedNs / 1_000_000.0;
+        double perChunkMs = elapsedNs / 1_000_000.0 / total;
+
+        helper.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                net.minecraft.network.chat.Component.literal(
+                        String.format("PERF_MOTOR_OFF: chunks=%d totalMs=%.2f perChunkMs=%.3f",
+                                total, elapsedMs, perChunkMs)),
+                false);
+
+        helper.assertTrue(elapsedMs < 120_000,
+                "FASE 2.8.B motor off must finish under 120s (took " + elapsedMs + "ms)");
+        helper.succeed();
+    }
+
+    /**
+     * FASE 2.8.B+A — Motor ON: Cytoplasm multi-chunk batching via
+     * BatchingPhaseScheduler (2x2 grid, 4 chunks per batch).
+     * Aligned chunks batch in groups of 4. Lock pattern (FASE 2.8.B)
+     * prevents same-chunk races.
+     */
+    @GameTest
+    public static void testMotorRealActivo_perf_motorOn(GameTestHelper helper) {
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(true);
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+        // Enable batching 2x2 for all safe phases.
+        team.visceral.organellium.impl.server.BatchingPhaseScheduler.setEnabled(true);
+
+        // Position: -16384 x, -16384 z.
+        int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(-16384, 64, -16384)).getX()) >> 4;
+        int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(-16384, 64, -16384)).getZ()) >> 4;
+        int n = 4;
+        int total = n * n;
+
+        long t0 = System.nanoTime();
+        for (int dx = 0; dx < n; dx++) {
+            for (int dz = 0; dz < n; dz++) {
+                helper.getLevel().getChunk(baseX + dx, baseZ + dz,
+                        net.minecraft.world.level.chunk.status.ChunkStatus.FULL,
+                        true);
+            }
+        }
+        long elapsedNs = System.nanoTime() - t0;
+        double elapsedMs = elapsedNs / 1_000_000.0;
+        double perChunkMs = elapsedNs / 1_000_000.0 / total;
+
+        helper.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                net.minecraft.network.chat.Component.literal(
+                        String.format("PERF_MOTOR_ON: chunks=%d totalMs=%.2f perChunkMs=%.3f batching=%s",
+                                total, elapsedMs, perChunkMs,
+                                team.visceral.organellium.impl.server.BatchingPhaseScheduler.stats())),
+                false);
+
+        helper.assertTrue(elapsedMs < 120_000,
+                "FASE 2.8.B motor on must finish under 120s (took " + elapsedMs + "ms)");
+
+        // Restore defaults.
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(false);
+        team.visceral.organellium.impl.server.BatchingPhaseScheduler.setEnabled(null);
+        helper.succeed();
+    }
+
 }

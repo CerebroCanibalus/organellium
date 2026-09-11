@@ -94,6 +94,10 @@ public final class EngineConfig {
      * engage to make Cytoplasm racing safe.
      */
     public static boolean motorEnabled() {
+        // Read runtime override if seeded (gametests, /organellium motor on).
+        if (runtimeMotorSeeded) {
+            return enabled() && runtimeMotor;
+        }
         return enabled() && MOTOR;
     }
 
