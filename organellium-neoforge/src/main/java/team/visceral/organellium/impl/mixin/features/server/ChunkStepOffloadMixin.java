@@ -33,11 +33,9 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import team.visceral.organellium.engine.scheduler.ChunkPosition;
 import team.visceral.organellium.impl.server.BatchingPhaseScheduler;
 import team.visceral.organellium.impl.server.ChunkStepContextRegistry;
 import team.visceral.organellium.impl.server.EngineConfig;
-import team.visceral.organellium.impl.server.OrganelliumEngineBridge;
 import team.visceral.organellium.impl.server.PendingPhaseFutures;
 import team.visceral.organellium.impl.server.WorldgenBatcher;
 import team.visceral.organellium.impl.server.WorldgenPhaseOffloader;
@@ -93,17 +91,16 @@ public abstract class ChunkStepOffloadMixin {
             if (BatchingPhaseScheduler.isRecursing()) return;
 
             // FASE 2.9.B — scheduler-driven path (INVERSION DE CONTROL).
-            // Registra la fase individual en el ChunkScheduler y devuelve un
-            // future que el OrganelliumChunkTaskDriver completa. Vanilla NO
-            // ejecuta la fase: solo espera el future.
+            // Captura el contexto vanilla + registra un pending future que el
+            // OrganelliumChunkTaskDriver completa. Vanilla NO ejecuta la fase:
+            // solo espera el future. El driver drena PendingPhaseFutures (NO el
+            // DAG de telemetria del ChunkScheduler) para evitar ejecutar fases
+            // no-safe (bug reproducido en gametest16.log: EMPTY con contexto de
+            // INITIALIZE_LIGHT -> ISE).
             if (EngineConfig.schedulerDriven()) {
-                ChunkStepContextRegistry.getInstance().capture(
-                        context, (ChunkStep) (Object) this, region, chunk);
                 String upperPhase = phase.toUpperCase(Locale.ROOT);
-                ChunkPosition cp = new ChunkPosition(chunkX, chunkZ);
-                int priority = Math.abs(chunkX) + Math.abs(chunkZ);
-                OrganelliumEngineBridge.getInstance().scheduler()
-                        .registerPhase(cp, upperPhase, priority);
+                ChunkStepContextRegistry.getInstance().capture(
+                        upperPhase, context, (ChunkStep) (Object) this, region, chunk);
                 CompletableFuture<ChunkAccess> pending =
                         PendingPhaseFutures.getInstance().register(chunkX, chunkZ, upperPhase);
                 cir.setReturnValue(pending);

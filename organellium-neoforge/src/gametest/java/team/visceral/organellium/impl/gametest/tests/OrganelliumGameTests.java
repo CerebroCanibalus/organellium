@@ -909,4 +909,81 @@ bridge.disable();
         helper.succeed();
     }
 
+    /**
+     * FASE 2.9.B — A/B honesto: scheduler-driven ON vs OFF.
+     *
+     * <p>Genera chunks fresh en 3 posiciones distintas (warmup + OFF + ON) y
+     * reporta perChunkMs. NO es un A/B canonico (no alterna ni promedia N
+     * rondas) — el harness `organellium ab` es el canonico. Estos numeros son
+     * indicativos y sirven para detectar regresiones brutales.</p>
+     *
+     * <p>Verifica ademas que el path scheduler-driven EJECUTA fases
+     * (dispatched > 0) y no falla (failed == 0).</p>
+     */
+    @GameTest
+    public static void testSchedulerDrivenAb(GameTestHelper helper) {
+        // Warmup: 2x2 en posicion A (descartado).
+        warmupChunks(helper, -271000, 271000, 2);
+
+        // OFF (vanilla path).
+        long offMs = timeChunks(helper, -272000, 272000, 3, false);
+
+        // ON (scheduler-driven).
+        team.visceral.organellium.impl.server.OrganelliumChunkTaskDriver.getInstance().reset();
+        long onMs = timeChunks(helper, -273000, 273000, 3, true);
+        String report = team.visceral.organellium.impl.server.OrganelliumChunkTaskDriver.getInstance().report();
+
+        double offPer = offMs / 1_000_000.0 / 9.0;
+        double onPer = onMs / 1_000_000.0 / 9.0;
+        helper.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                net.minecraft.network.chat.Component.literal(String.format(
+                        "SCHED_AB: offPerChunkMs=%.2f onPerChunkMs=%.2f delta=%+.1f%% | %s",
+                        offPer, onPer, (onPer / offPer - 1.0) * 100.0, report)),
+                false);
+
+        helper.assertTrue(
+                team.visceral.organellium.impl.server.OrganelliumChunkTaskDriver.getInstance().tasksDispatched() > 0,
+                "schedulerDriven must have dispatched phases: " + report);
+        helper.assertTrue(
+                team.visceral.organellium.impl.server.OrganelliumChunkTaskDriver.getInstance().tasksFailed() == 0,
+                "schedulerDriven must not fail phases: " + report);
+        helper.succeed();
+    }
+
+    private static void warmupChunks(GameTestHelper helper, int blockX, int blockZ, int n) {
+        int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(blockX, 64, blockZ)).getX()) >> 4;
+        int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(blockX, 64, blockZ)).getZ()) >> 4;
+        for (int dx = 0; dx < n; dx++) {
+            for (int dz = 0; dz < n; dz++) {
+                helper.getLevel().getChunk(baseX + dx, baseZ + dz,
+                        net.minecraft.world.level.chunk.status.ChunkStatus.FULL, true);
+            }
+        }
+    }
+
+    private static long timeChunks(GameTestHelper helper, int blockX, int blockZ, int n, boolean schedulerDriven) {
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(schedulerDriven);
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeSchedulerDriven(schedulerDriven ? true : null);
+        team.visceral.organellium.impl.server.BatchingPhaseScheduler.setEnabled(false);
+        try {
+            int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(blockX, 64, blockZ)).getX()) >> 4;
+            int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(blockX, 64, blockZ)).getZ()) >> 4;
+            long t0 = System.nanoTime();
+            for (int dx = 0; dx < n; dx++) {
+                for (int dz = 0; dz < n; dz++) {
+                    helper.getLevel().getChunk(baseX + dx, baseZ + dz,
+                            net.minecraft.world.level.chunk.status.ChunkStatus.FULL, true);
+                }
+            }
+            return System.nanoTime() - t0;
+        } finally {
+            team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(false);
+            team.visceral.organellium.impl.server.EngineConfig.setRuntimeSchedulerDriven(null);
+            team.visceral.organellium.impl.server.BatchingPhaseScheduler.setEnabled(null);
+            team.visceral.organellium.impl.server.ChunkStepContextRegistry.getInstance().clear();
+            team.visceral.organellium.impl.server.PendingPhaseFutures.getInstance().clear();
+        }
+    }
+
 }

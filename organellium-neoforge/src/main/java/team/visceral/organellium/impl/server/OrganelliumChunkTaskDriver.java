@@ -3,52 +3,54 @@
 // FASE 2.9 — OrganelliumChunkTaskDriver.
 //
 // Punto de INVERSION DE CONTROL: vanilla ejecuta las fases de chunks via su
-// `ChunkGenerationTask` (secuencial, un chunk a la vez). Este driver drena el
-// `ChunkScheduler` (DAG 12 fases por chunk) en el `WorldgenWorkerPool` y
-// ejecuta fases REALES via `OrganelliumPhaseExecutor`.
+// `ChunkGenerationTask` (secuencial, un chunk a la vez). Este driver toma las
+// fases que el `ChunkStepOffloadMixin` intercepto (registradas en
+// `PendingPhaseFutures`), las ejecuta REALES en el `WorldgenPhaseOffloader`
+// pool y completa el future que vanilla espera.
 //
 // Análogo a C2ME: es el `TheChunkSystem` driver que reemplaza el
 // `ChunkMap.runGenerationTasks()` vanilla.
 //
 // Flow:
-//   1. `ChunkMap.runGenerationTasks()` (mixin) llama `driver.pump()` cuando
-//      motor.enabled.
-//   2. `pump()` drena `scheduler.readyTasks()` y las despacha al worker pool.
-//   3. El worker ejecuta `OrganelliumPhaseExecutor.execute(task)` (doWork real).
-//   4. Al completar, `driver.onTaskComplete(task)` marca la fase done y dispara
-//      los dependents (vanilla sigue viendo el holder por sus futures).
+//   1. Vanilla llama `ChunkStep.apply()` -> mixin (schedulerDriven) captura el
+//      contexto (chunk, phase) + registra un pending future + retorna ese future.
+//   2. `ChunkMap.runGenerationTasks()` (mixin) llama `driver.pump()`.
+//   3. `pump()` drena `PendingPhaseFutures` y despacha cada fase al pool.
+//   4. El worker ejecuta `OrganelliumPhaseExecutor.execute(x, z, phase)` (apply
+//      REAL con completeChunkGeneration) y completa el pending future.
+//   5. Vanilla recibe el future completado y continua la cadena.
 //
-// Multiplayer-first: la prioridad la calcula el scheduler (cercania al player
-// via `ChunkScheduler.updatePriority`). Fase actual = FIFO por prioridad.
+// FASE 2.9.B (redesign, 2026-09-11): el driver drena PendingPhaseFutures, NO el
+// DAG de telemetria del ChunkScheduler. Razon: `onChunkScheduled` registra las
+// 12 fases del chunk (telemetria FASE 2.1) con dependencias; drenar
+// `readyTasks()` ejecutaba fases no-safe (EMPTY, INITIALIZE_LIGHT) y el executor
+// leia un contexto sobrescrito de otra fase -> ISE. Reproducido en gametest16.log.
+// El scheduler-driven solo controla las 4 fases SAFE (BIOMES/NOISE/SURFACE/CARVERS).
 //
-// FASE 2.9 MVP: el driver NO reemplaza `ChunkGenerationTask` todavia — solo
-// demuestra que el scheduler puede drenar work REAL en paralelo. La
-// integracion completa con `GenerationChunkHolder` (que el holder espere
-// SOLO el future final) es FASE 2.9.B.
+// Multiplayer-first: la prioridad futura vendra de `ChunkScheduler.updatePriority`
+// (cercania al player). Hoy el pool del offloader es FIFO.
 
 package team.visceral.organellium.impl.server;
 
+import net.minecraft.world.level.chunk.ChunkAccess;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import team.visceral.organellium.engine.scheduler.ChunkPosition;
-import team.visceral.organellium.engine.scheduler.ChunkScheduler;
-import team.visceral.organellium.engine.scheduler.ChunkTask;
-import team.visceral.organellium.engine.workers.ChunkTaskAdapter;
-import team.visceral.organellium.engine.workers.WorldgenWorkerPool;
 
 import java.util.List;
-import java.util.concurrent.Executor;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * FASE 2.9 — driver que conecta el {@link ChunkScheduler} con el
- * {@link WorldgenWorkerPool} via {@link OrganelliumPhaseExecutor}.
+ * FASE 2.9 — driver que conecta las fases interceptadas por el mixin con el
+ * {@link WorldgenPhaseOffloader} pool via {@link OrganelliumPhaseExecutor}.
  *
  * <p>Es el heartbeat del scheduler-driven worldgen: cada llamada a
- * {@link #pump()} drena las tasks listas y las ejecuta en paralelo. Cuando el
- * motor esta OFF, {@link #pump()} es no-op (vanilla sigue como source of truth).</p>
+ * {@link #pump()} drena los pending futures y los ejecuta en paralelo. Cuando
+ * el motor o el flag schedulerDriven estan OFF, {@link #pump()} es no-op
+ * (vanilla sigue como source of truth).</p>
  */
 public final class OrganelliumChunkTaskDriver {
 
@@ -72,81 +74,51 @@ public final class OrganelliumChunkTaskDriver {
     }
 
     /**
-     * Drena el scheduler y despacha las tasks listas al worker pool.
-     * No-op si motor OFF o si ya hay un pump en curso (reentrada del server
-     * thread cuando una task completa sincronicamente).
+     * Drena los pending futures del mixin y los despacha al pool de workers.
+     * No-op si motor/schedulerDriven OFF o si ya hay un pump en curso.
      *
      * @return numero de tasks despachadas en esta llamada
      */
     public int pump() {
-        if (!EngineConfig.motorEnabled()) {
+        if (!EngineConfig.motorEnabled() || !EngineConfig.schedulerDriven()) {
             return 0;
         }
         if (!pumping.compareAndSet(false, true)) {
             return 0; // reentrada
         }
         try {
-            OrganelliumEngineBridge bridge = OrganelliumEngineBridge.getInstance();
-            ChunkScheduler scheduler = bridge.scheduler();
-            // FASE 2.9.B — asegura el pool arrancado (idempotente). Habilitamos
-            // el bridge si aun no lo esta (el driver es el heartbeat del path
-            // scheduler-driven).
-            if (!bridge.isEnabled()) {
-                bridge.enable();
-            }
-            if (!bridge.areWorkersStarted()) {
-                bridge.startWorkers();
-            }
-            WorldgenWorkerPool pool = bridge.workerPool();
-            if (scheduler == null || pool == null) {
+            List<PendingPhaseFutures.Pending> pending =
+                    PendingPhaseFutures.getInstance().claimAll();
+            if (pending.isEmpty()) {
                 return 0;
             }
-            Executor executor = pool.executor();
-            List<ChunkTask> ready = scheduler.readyTasks();
+            ExecutorService pool = WorldgenPhaseOffloader.getInstance().getPool();
             int dispatched = 0;
-            for (ChunkTask task : ready) {
-                // Skip phases already done (scheduler may have raced).
-                if (scheduler.isPhaseDone(task.position(), task.phase())) {
-                    continue;
-                }
-                // Skip tasks without captured context: vanilla hasn't entered
-                // apply() for this chunk-phase yet. The ChunkStepMixin captures
-                // it on apply() HEAD; until then we can't execute the phase
-                // from a worker. Vanilla will execute it (source of truth).
-                if (ChunkStepContextRegistry.getInstance()
-                        .get(task.position().x(), task.position().z()) == null) {
-                    continue;
-                }
+            for (PendingPhaseFutures.Pending p : pending) {
+                final int px = p.chunkX();
+                final int pz = p.chunkZ();
+                final String phase = p.phase();
+                final CompletableFuture<ChunkAccess> future = p.future();
                 try {
-                    ChunkTaskAdapter adapter = new ChunkTaskAdapter(task, () -> {
-                        // onComplete no-op: el executor real corre via PhaseExecutor.
-                    });
-                    final int px = task.position().x();
-                    final int pz = task.position().z();
-                    final String phase = task.phase();
-                    executor.execute(() -> {
+                    pool.execute(() -> {
                         try {
-                            OrganelliumPhaseExecutor.getInstance().execute(task);
-                            scheduler.markPhaseDone(task.position(), task.phase());
+                            ChunkAccess result =
+                                    OrganelliumPhaseExecutor.getInstance().execute(px, pz, phase);
+                            future.complete(result);
                             tasksCompleted.incrementAndGet();
-                            // FASE 2.9.B — completa el future que vanilla espera.
-                            ChunkStepContextRegistry.Context ctx =
-                                    ChunkStepContextRegistry.getInstance().get(px, pz);
-                            PendingPhaseFutures.getInstance().complete(px, pz, phase,
-                                    ctx != null ? ctx.chunk() : null, null);
                         } catch (Throwable t) {
                             tasksFailed.incrementAndGet();
-                            LOGGER.warn("[FASE 2.9] task {} {} fallo: {}",
-                                    task.position(), task.phase(), t.toString());
+                            LOGGER.warn("[FASE 2.9] task ({},{}) {} fallo", px, pz, phase, t);
                             // Completa exceptional para desbloquear a vanilla
                             // (no dejar el holder colgado).
-                            PendingPhaseFutures.getInstance().complete(px, pz, phase, null, t);
+                            future.completeExceptionally(t);
                         }
                     });
                     tasksDispatched.incrementAndGet();
                     dispatched++;
                 } catch (RejectedExecutionException e) {
-                    // Pool shutting down — stop this pump round.
+                    // Pool shutting down — unblock vanilla for the claimed phase.
+                    future.completeExceptionally(e);
                     break;
                 }
             }
@@ -156,9 +128,9 @@ public final class OrganelliumChunkTaskDriver {
         }
     }
 
-    /** true si el motor esta ON (el driver tiene control). */
+    /** true si el motor+flag estan ON (el driver tiene control). */
     public boolean isActive() {
-        return EngineConfig.motorEnabled();
+        return EngineConfig.motorEnabled() && EngineConfig.schedulerDriven();
     }
 
     public long tasksDispatched() {

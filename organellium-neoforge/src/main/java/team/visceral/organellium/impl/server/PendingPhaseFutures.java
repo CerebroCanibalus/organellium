@@ -17,6 +17,8 @@ package team.visceral.organellium.impl.server;
 
 import net.minecraft.world.level.chunk.ChunkAccess;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,6 +31,10 @@ public final class PendingPhaseFutures {
     private static final PendingPhaseFutures INSTANCE = new PendingPhaseFutures();
 
     private record Key(long chunkKey, String phase) {
+    }
+
+    /** Un pending reclamado por el driver para despacho. */
+    public record Pending(int chunkX, int chunkZ, String phase, CompletableFuture<ChunkAccess> future) {
     }
 
     private final Map<Key, CompletableFuture<ChunkAccess>> pending = new ConcurrentHashMap<>();
@@ -51,6 +57,25 @@ public final class PendingPhaseFutures {
     public CompletableFuture<ChunkAccess> register(int chunkX, int chunkZ, String phase) {
         Key key = new Key(chunkKey(chunkX, chunkZ), phase);
         return pending.computeIfAbsent(key, k -> new CompletableFuture<>());
+    }
+
+    /**
+     * FASE 2.9.B — reclama (y remueve) todos los pending actuales para que el
+     * driver los despache. Cada pending lleva su own future; el worker lo
+     * completa directamente. Weakly-consistent iteration de ConcurrentHashMap:
+     * seguro aunque el mixin registre nuevos durante el claim.
+     */
+    public List<Pending> claimAll() {
+        List<Pending> claimed = new ArrayList<>();
+        for (Map.Entry<Key, CompletableFuture<ChunkAccess>> entry : pending.entrySet()) {
+            Key key = entry.getKey();
+            CompletableFuture<ChunkAccess> future = entry.getValue();
+            if (pending.remove(key, future)) {
+                claimed.add(new Pending((int) (key.chunkKey() >> 32), (int) key.chunkKey(),
+                        key.phase(), future));
+            }
+        }
+        return claimed;
     }
 
     /**

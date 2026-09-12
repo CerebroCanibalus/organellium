@@ -57,6 +57,7 @@ public final class WorldgenPhaseOffloader {
     private static final String DEFAULT_PHASES = "off";
 
     private final Set<String> phases;
+    private volatile Set<String> runtimePhasesOverride = null;
     private final ExecutorService pool;
     private final ThreadLocal<Boolean> onPoolWorker;
     private final AtomicLong offloadedCount = new AtomicLong();
@@ -107,7 +108,21 @@ public final class WorldgenPhaseOffloader {
 
     /** ¿La fase debe desviarse al pool? */
     public boolean enabledFor(String phase) {
+        Set<String> runtimeOverride = this.runtimePhasesOverride;
+        if (runtimeOverride != null) {
+            return runtimeOverride.contains(phase);
+        }
         return phases.contains(phase);
+    }
+
+    /**
+     * FASE 2.7 — runtime override for which phases to offload (used by gametests
+     * to switch on threading without restarting the JVM). When set to a non-null
+     * set, this REPLACES the config-driven phases. Pass an empty set to disable
+     * offloading entirely (useful for A/B comparison).
+     */
+    public void setPhasesForTesting(Set<String> runtimePhases) {
+        this.runtimePhasesOverride = runtimePhases;
     }
 
     /** Pool de workers para uso externo (BatchingNoiseScheduler). */

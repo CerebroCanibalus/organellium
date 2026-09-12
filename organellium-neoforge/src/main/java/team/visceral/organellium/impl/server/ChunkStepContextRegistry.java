@@ -1,4 +1,4 @@
-// [DELTA] Organellium (2026-09-11) - Module: neoforge - FASE 2.8.E
+// [DELTA] Organellium (2026-09-11) - Module: neoforge - FASE 2.8.E / 2.9.B
 //
 // FASE 2.8.E — ChunkStepContextRegistry.
 //
@@ -17,9 +17,15 @@
 // (tacs, schedulingManager, dependencies) en makeContext() y lo usa para
 // ejecutar cada fase.
 //
-// Thread-safety: ConcurrentHashMap de ChunkPos → Context. Sin locks.
+// Thread-safety: ConcurrentHashMap de (ChunkPos, phase) → Context. Sin locks.
 //
-// Memory: solo chunks en flight tienen entrada (típicamente decenas).
+// Memory: solo chunks en flight tienen entrada (típicamente decenas). El
+// executor libera el contexto tras ejecutar la fase.
+//
+// FASE 2.9.B (fix): la key es (chunk, PHASE), no solo chunk. Un chunk tiene 12
+// fases; con una key solo-chunk la fase EMPTY leia el contexto de
+// INITIALIZE_LIGHT (sobrescrito) -> ISE "not scheduler-safe". Bug reproducido
+// en gametest16.log.
 
 package team.visceral.organellium.impl.server;
 
@@ -33,7 +39,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * FASE 2.8.E — captura y expone el contexto vanilla por chunk-phase para que
+ * FASE 2.8.E — captura y expone el contexto vanilla por (chunk, phase) para que
  * el WorldgenWorkerPool pueda ejecutar fases REALES desde el scheduler.
  */
 public final class ChunkStepContextRegistry {
@@ -63,8 +69,12 @@ public final class ChunkStepContextRegistry {
         }
     }
 
-    /** Key: ChunkPos.asLong(x,z) → Context. */
-    private final Map<Long, Context> contexts = new ConcurrentHashMap<>();
+    /** Key: ChunkPos.longKey + phase name. */
+    private record Key(long chunkKey, String phase) {
+    }
+
+    /** Key: (ChunkPos.longKey, phase) → Context. */
+    private final Map<Key, Context> contexts = new ConcurrentHashMap<>();
 
     private ChunkStepContextRegistry() {
     }
@@ -73,29 +83,29 @@ public final class ChunkStepContextRegistry {
         return INSTANCE;
     }
 
-    private static long key(int chunkX, int chunkZ) {
+    private static long chunkKey(int chunkX, int chunkZ) {
         return ((long) chunkX << 32) | (chunkZ & 0xFFFFFFFFL);
     }
 
-    /** Captura el contexto de un chunk al entrar a ChunkStep.apply(). */
-    public void capture(WorldGenContext worldGenContext, ChunkStep step,
+    /** Captura el contexto de un (chunk, phase) al entrar a ChunkStep.apply(). */
+    public void capture(String phase, WorldGenContext worldGenContext, ChunkStep step,
                         StaticCache2D<GenerationChunkHolder> region, ChunkAccess chunk) {
-        if (worldGenContext == null || step == null || region == null || chunk == null) {
+        if (phase == null || worldGenContext == null || step == null || region == null || chunk == null) {
             return;
         }
         var pos = chunk.getPos();
-        contexts.put(key(pos.x, pos.z),
+        contexts.put(new Key(chunkKey(pos.x, pos.z), phase),
                 new Context(worldGenContext, step, region, chunk, System.nanoTime()));
     }
 
-    /** Obtiene el contexto de un chunk (null si no capturado aún). */
-    public Context get(int chunkX, int chunkZ) {
-        return contexts.get(key(chunkX, chunkZ));
+    /** Obtiene el contexto de (chunk, phase) (null si no capturado aún). */
+    public Context get(int chunkX, int chunkZ, String phase) {
+        return contexts.get(new Key(chunkKey(chunkX, chunkZ), phase));
     }
 
-    /** Limpia el contexto de un chunk (FULL o descarga). */
-    public void release(int chunkX, int chunkZ) {
-        contexts.remove(key(chunkX, chunkZ));
+    /** Limpia el contexto de (chunk, phase) (tras ejecutar o descargar). */
+    public void release(int chunkX, int chunkZ, String phase) {
+        contexts.remove(new Key(chunkKey(chunkX, chunkZ), phase));
     }
 
     /** Número de contextos en flight (telemetría). */
