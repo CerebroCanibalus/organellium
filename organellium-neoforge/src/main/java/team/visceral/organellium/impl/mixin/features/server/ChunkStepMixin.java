@@ -77,6 +77,15 @@ public abstract class ChunkStepMixin {
         int colon = raw.indexOf(':');
         String phase = (colon >= 0 ? raw.substring(colon + 1) : raw).toUpperCase(Locale.ROOT);
 
+        // FASE 2.8.E — capture the vanilla execution context for the scheduler.
+        // Independent of the harness: when the motor is enabled, the scheduler
+        // may need (worldGenContext, step, region, chunk) to execute a phase
+        // from a Cytoplasm worker. Zero overhead when motor is off.
+        if (team.visceral.organellium.impl.server.EngineConfig.motorEnabled()) {
+            team.visceral.organellium.impl.server.ChunkStepContextRegistry.getInstance()
+                    .capture(context, (ChunkStep) (Object) this, region, chunk);
+        }
+
         OrganelliumServerHarness harness = OrganelliumServerHarness.getInstance();
         if (!harness.isEnabled()) {
             return;
