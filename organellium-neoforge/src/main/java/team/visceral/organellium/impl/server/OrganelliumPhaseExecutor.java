@@ -30,10 +30,19 @@ public final class OrganelliumPhaseExecutor implements WorldgenWorkerPool.PhaseE
 
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/PhaseExecutor");
 
+    private static final OrganelliumPhaseExecutor INSTANCE = new OrganelliumPhaseExecutor();
+
     /** Fases seguras para ejecutar desde un pool separado (sin main dispatcher). */
     private static final java.util.Set<String> SAFE_PHASES = java.util.Set.of(
             "BIOMES", "NOISE", "SURFACE", "CARVERS"
     );
+
+    private OrganelliumPhaseExecutor() {
+    }
+
+    public static OrganelliumPhaseExecutor getInstance() {
+        return INSTANCE;
+    }
 
     @Override
     public void execute(ChunkTask task) throws Exception {

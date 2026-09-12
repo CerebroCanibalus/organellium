@@ -195,11 +195,18 @@ public final class OrganelliumEngineBridge {
         if (!enabled || workersStarted) {
             return;
         }
-        workerPool = new WorldgenWorkerPool(scheduler, task -> {
-            throw new UnsupportedOperationException("drain loop reserved for threading (W2)");
-        }, workerCount);
+        // FASE 2.9 — el PhaseExecutor ahora ejecuta fases REALES via el
+        // contexto capturado (ChunkStepContextRegistry). El driver
+        // OrganelliumChunkTaskDriver drena el scheduler hacia este pool.
+        workerPool = new WorldgenWorkerPool(scheduler,
+                OrganelliumPhaseExecutor.getInstance(), workerCount);
         workersStarted = true;
-        LOGGER.info("[Engine] pool de workers listo ({} workers, idle hasta W2)", workerCount);
+        LOGGER.info("[Engine] pool de workers listo ({} workers, FASE 2.9 executor real)", workerCount);
+    }
+
+    /** FASE 2.9 — expone el worker pool al driver y a la telemetria. */
+    public WorldgenWorkerPool workerPool() {
+        return workerPool;
     }
 
     public void stopWorkers() {

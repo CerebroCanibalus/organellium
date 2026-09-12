@@ -107,6 +107,27 @@ public final class EngineConfig {
         runtimeMotorSeeded = true;
     }
 
+    /**
+     * FASE 2.9 — scheduler-driven execution flag. Separate from the FASE 2.8
+     * offload to avoid double-execution (both paths would run the same phases).
+     * Default OFF; when ON the {@code OrganelliumChunkTaskDriver} drains the
+     * Cytoplasm scheduler instead of the simple offload pool.
+     */
+    private static final boolean SCHEDULER_DRIVEN =
+            Boolean.getBoolean("organellium.cyt.schedulerDriven");
+    private static volatile Boolean runtimeSchedulerDriven = null;
+
+    public static boolean schedulerDriven() {
+        if (runtimeSchedulerDriven != null) {
+            return runtimeSchedulerDriven;
+        }
+        return SCHEDULER_DRIVEN;
+    }
+
+    public static void setRuntimeSchedulerDriven(Boolean enabled) {
+        runtimeSchedulerDriven = enabled;
+    }
+
     private static volatile boolean runtimeMotor;
     private static volatile boolean runtimeMotorSeeded = false;
 
