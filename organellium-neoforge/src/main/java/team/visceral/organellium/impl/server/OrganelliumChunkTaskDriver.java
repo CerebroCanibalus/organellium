@@ -88,6 +88,15 @@ public final class OrganelliumChunkTaskDriver {
         try {
             OrganelliumEngineBridge bridge = OrganelliumEngineBridge.getInstance();
             ChunkScheduler scheduler = bridge.scheduler();
+            // FASE 2.9.B — asegura el pool arrancado (idempotente). Habilitamos
+            // el bridge si aun no lo esta (el driver es el heartbeat del path
+            // scheduler-driven).
+            if (!bridge.isEnabled()) {
+                bridge.enable();
+            }
+            if (!bridge.areWorkersStarted()) {
+                bridge.startWorkers();
+            }
             WorldgenWorkerPool pool = bridge.workerPool();
             if (scheduler == null || pool == null) {
                 return 0;
@@ -112,15 +121,26 @@ public final class OrganelliumChunkTaskDriver {
                     ChunkTaskAdapter adapter = new ChunkTaskAdapter(task, () -> {
                         // onComplete no-op: el executor real corre via PhaseExecutor.
                     });
+                    final int px = task.position().x();
+                    final int pz = task.position().z();
+                    final String phase = task.phase();
                     executor.execute(() -> {
                         try {
                             OrganelliumPhaseExecutor.getInstance().execute(task);
                             scheduler.markPhaseDone(task.position(), task.phase());
                             tasksCompleted.incrementAndGet();
+                            // FASE 2.9.B — completa el future que vanilla espera.
+                            ChunkStepContextRegistry.Context ctx =
+                                    ChunkStepContextRegistry.getInstance().get(px, pz);
+                            PendingPhaseFutures.getInstance().complete(px, pz, phase,
+                                    ctx != null ? ctx.chunk() : null, null);
                         } catch (Throwable t) {
                             tasksFailed.incrementAndGet();
                             LOGGER.warn("[FASE 2.9] task {} {} fallo: {}",
                                     task.position(), task.phase(), t.toString());
+                            // Completa exceptional para desbloquear a vanilla
+                            // (no dejar el holder colgado).
+                            PendingPhaseFutures.getInstance().complete(px, pz, phase, null, t);
                         }
                     });
                     tasksDispatched.incrementAndGet();

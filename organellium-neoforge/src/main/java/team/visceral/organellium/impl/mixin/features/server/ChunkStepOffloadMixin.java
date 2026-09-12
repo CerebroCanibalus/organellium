@@ -33,8 +33,12 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import team.visceral.organellium.engine.scheduler.ChunkPosition;
 import team.visceral.organellium.impl.server.BatchingPhaseScheduler;
+import team.visceral.organellium.impl.server.ChunkStepContextRegistry;
 import team.visceral.organellium.impl.server.EngineConfig;
+import team.visceral.organellium.impl.server.OrganelliumEngineBridge;
+import team.visceral.organellium.impl.server.PendingPhaseFutures;
 import team.visceral.organellium.impl.server.WorldgenBatcher;
 import team.visceral.organellium.impl.server.WorldgenPhaseOffloader;
 
@@ -82,13 +86,37 @@ public abstract class ChunkStepOffloadMixin {
                 return;
             }
             // Anti-recursion: when work submitted to pool re-invokes apply().
+            // offloader guard covers the simple-offload + scheduler-driven paths
+            // (both run on the WorldgenPhaseOffloader pool). BatchingPhaseScheduler
+            // guard covers the multi-chunk batching path (same pool, different flag).
             if (offloader.isOnPoolWorker()) return;
+            if (BatchingPhaseScheduler.isRecursing()) return;
+
+            // FASE 2.9.B — scheduler-driven path (INVERSION DE CONTROL).
+            // Registra la fase individual en el ChunkScheduler y devuelve un
+            // future que el OrganelliumChunkTaskDriver completa. Vanilla NO
+            // ejecuta la fase: solo espera el future.
+            if (EngineConfig.schedulerDriven()) {
+                ChunkStepContextRegistry.getInstance().capture(
+                        context, (ChunkStep) (Object) this, region, chunk);
+                String upperPhase = phase.toUpperCase(Locale.ROOT);
+                ChunkPosition cp = new ChunkPosition(chunkX, chunkZ);
+                int priority = Math.abs(chunkX) + Math.abs(chunkZ);
+                OrganelliumEngineBridge.getInstance().scheduler()
+                        .registerPhase(cp, upperPhase, priority);
+                CompletableFuture<ChunkAccess> pending =
+                        PendingPhaseFutures.getInstance().register(chunkX, chunkZ, upperPhase);
+                cir.setReturnValue(pending);
+                PARALLELIZED_CHUNKS.increment();
+                return;
+            }
 
             // Multi-chunk batching: BIOMES, NOISE, SURFACE, CARVERS all use the
             // generic BatchingPhaseScheduler (2x2 grid, 4 chunks per batch).
             // Aligned chunks batch in groups of 4; misaligned fall through to
             // single-chunk offload below.
-            if (BatchingPhaseScheduler.enabled() && BatchingPhaseScheduler.isAligned(chunkX, chunkZ)) {
+            if (BatchingPhaseScheduler.enabled()
+                    && BatchingPhaseScheduler.isAligned(chunkX, chunkZ)) {
                 final ChunkStep self = (ChunkStep) (Object) this;
                 CompletableFuture<ChunkAccess> batched = switch (phase) {
                     case "noise"    -> BatchingPhaseScheduler.submitNoise(chunk, chunkX, chunkZ,

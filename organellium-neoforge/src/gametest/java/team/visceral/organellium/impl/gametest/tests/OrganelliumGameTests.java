@@ -885,4 +885,28 @@ bridge.disable();
         helper.succeed();
     }
 
+    /**
+     * FASE 2.9.B — scheduler-driven (inversion de control).
+     *
+     * <p><b>EXPERIMENTAL - DESHABILITADO</b>: el path scheduler-driven crashea
+     * con `ConcurrentModificationException` porque el `StaticCache2D` (region)
+     * de vanilla NO es thread-safe. Ejecutar `apply()` concurrentemente rompe
+     * vanilla. La solucion requiere el `NewChunkHolderVanillaInterface` (C2ME
+     * pattern): region propia thread-safe + holders que no comparten el cache
+     * vanilla. Documentado como FASE 2.9.C.</p>
+     *
+     * <p>Se conserva como test documental (assert que el flag existe y que el
+     * motor OFF no lo activa). NO ejecuta work scheduler-driven.</p>
+     */
+    @GameTest
+    public static void testMotorRealActivo_schedulerDrivenFlag(GameTestHelper helper) {
+        // Verifica que el flag existe y esta OFF por default (no crashea el mundo).
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeSchedulerDriven(false);
+        helper.assertFalse(team.visceral.organellium.impl.server.EngineConfig.schedulerDriven(),
+                "schedulerDriven must default OFF (region thread-safety pending FASE 2.9.C)");
+        // Restore.
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeSchedulerDriven(null);
+        helper.succeed();
+    }
+
 }

@@ -61,16 +61,19 @@ public final class OrganelliumPhaseExecutor implements WorldgenWorkerPool.PhaseE
             throw new IllegalStateException(
                     "FASE 2.8.E: phase " + phase + " is not scheduler-safe");
         }
-        // Execute the vanilla phase on THIS worker thread. doWork returns a
-        // CompletableFuture; for the safe phases it completes synchronously
-        // (no main dispatcher involvement), so join() is safe.
+        // Execute the vanilla phase on THIS worker thread. We call step.apply()
+        // (not step.task().doWork()) so the vanilla thenApply(completeChunkGeneration)
+        // runs too — otherwise the chunk never gets marked COMPLETE. The
+        // recursive mixin interception is prevented by the pool-worker guard.
         try {
-            ctx.step().task()
-                    .doWork(ctx.worldGenContext(), ctx.step(), ctx.region(), ctx.chunk())
-                    .join();
+            WorldgenPhaseOffloader offloader = WorldgenPhaseOffloader.getInstance();
+            offloader.setOnPoolWorker(true);
+            ctx.step().apply(ctx.worldGenContext(), ctx.region(), ctx.chunk()).join();
         } catch (Throwable t) {
-            LOGGER.error("[FASE 2.8.E] phase {} for {} failed: {}", phase, task.position(), t.toString());
+            LOGGER.error("[FASE 2.9] phase {} for {} failed: {}", phase, task.position(), t.toString());
             throw new RuntimeException(t);
+        } finally {
+            WorldgenPhaseOffloader.getInstance().setOnPoolWorker(false);
         }
     }
 }
