@@ -277,4 +277,29 @@ class LaneSchedulerTest {
         assertFalse(s.isDone("async"));
         assertEquals(1, syncRuns[0]);
     }
+
+    @Test
+    void perLaneExecutorRoutesStepsToTheirLane() {
+        List<String> routed = Collections.synchronizedList(new ArrayList<>());
+        Executor buildExec = command -> {
+            routed.add("BUILD");
+            command.run();
+        };
+        Executor serialExec = command -> {
+            routed.add("SERIAL");
+            command.run();
+        };
+        LaneScheduler s = new LaneScheduler(buildExec,
+                java.util.Map.of(AsyncTask.Lane.UPLOAD, serialExec), null);
+        s.add(LaneScheduler.Step.of("a").lane(AsyncTask.Lane.BUILD).cpuWork(() -> {
+        }).build());
+        s.add(LaneScheduler.Step.of("b").lane(AsyncTask.Lane.UPLOAD).cpuWork(() -> {
+        }).build());
+
+        s.schedule();
+
+        assertTrue(routed.contains("BUILD"), "lane BUILD usa el default");
+        assertTrue(routed.contains("SERIAL"), "lane UPLOAD usa su executor dedicado");
+        assertTrue(s.allDone());
+    }
 }

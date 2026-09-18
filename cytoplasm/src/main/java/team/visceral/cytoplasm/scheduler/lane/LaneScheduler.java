@@ -173,7 +173,8 @@ public final class LaneScheduler {
         }
     }
 
-    private final Executor cpuExecutor;
+    private final Executor defaultExecutor;
+    private final Map<AsyncTask.Lane, Executor> laneExecutors;
     private final GpuLane gpuLane; // nullable -> no GPU lane
 
     private final Map<Object, Step> steps = new HashMap<>();
@@ -186,8 +187,24 @@ public final class LaneScheduler {
     private final AtomicLong gpuFallbacks = new AtomicLong();
 
     public LaneScheduler(Executor cpuExecutor, GpuLane gpuLane) {
-        this.cpuExecutor = cpuExecutor;
+        this(cpuExecutor, Map.of(), gpuLane);
+    }
+
+    /**
+     * ADR 0006 paso 1.2b — executor POR LANE. Permite serializar una lane (ej.
+     * FEATURES, que escribe a vecinos) en un executor de un solo hilo mientras
+     * el resto corre en el pool paralelo. Lanes sin override usan
+     * {@code defaultExecutor}.
+     */
+    public LaneScheduler(Executor defaultExecutor, Map<AsyncTask.Lane, Executor> laneExecutors,
+                         GpuLane gpuLane) {
+        this.defaultExecutor = defaultExecutor;
+        this.laneExecutors = Map.copyOf(laneExecutors);
         this.gpuLane = gpuLane;
+    }
+
+    private Executor executorFor(AsyncTask.Lane lane) {
+        return laneExecutors.getOrDefault(lane, defaultExecutor);
     }
 
     /** Registra (o reemplaza) un step. No lo despacha hasta llamar a {@link #schedule()}. */
@@ -310,7 +327,7 @@ public final class LaneScheduler {
 
     private void dispatchCpu(Step s) {
         cpuDispatched.incrementAndGet();
-        cpuExecutor.execute(() -> {
+        executorFor(s.lane()).execute(() -> {
             try {
                 if (s.asyncCpuWork != null) {
                     // Arranca el trabajo async; el future completa el step.
