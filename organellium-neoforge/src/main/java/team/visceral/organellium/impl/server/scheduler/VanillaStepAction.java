@@ -41,9 +41,11 @@ public final class VanillaStepAction implements ChunkStatusDag.StepAction {
     @Override
     public CompletableFuture<Void> run(ChunkPos pos, ChunkStatus status) {
         GenerationChunkHolder holder = region.get(pos.x, pos.z);
-        // applyStep devuelve CompletableFuture<ChunkAccess>; el DAG solo espera
-        // completitud, asi que lo aplanamos a Void.
-        return chunkMap.applyStep(holder, pyramid.getStepTo(status), region).thenApply(c -> null);
+        // holder.applyStep (expuesto via AT): acquireStatusBump + chunkMap.applyStep
+        // + completeFuture. Es exactamente lo que hace vanilla; llamar a
+        // chunkMap.applyStep directo NO completaria el future que los callers
+        // vanilla (getOrCreateFuture) esperan -> cuelgue.
+        return holder.applyStep(pyramid.getStepTo(status), chunkMap, region).thenApply(r -> null);
     }
 
     /** Libera los generation refs de la region (llamar al terminar el run). */
