@@ -61,7 +61,9 @@ public final class LaneScheduler {
         private final int priority;
         private final List<Object> deps;
         private final Runnable cpuWork;
+        private final Supplier<CompletableFuture<Void>> asyncCpuWork;
         private final Supplier<CompletableFuture<Void>> gpuWork;
+        private final Runnable onComplete;
 
         private Step(Builder b) {
             this.key = b.key;
@@ -70,7 +72,9 @@ public final class LaneScheduler {
             this.priority = b.priority;
             this.deps = List.copyOf(b.deps);
             this.cpuWork = b.cpuWork;
+            this.asyncCpuWork = b.asyncCpuWork;
             this.gpuWork = b.gpuWork;
+            this.onComplete = b.onComplete;
         }
 
         public Object key() {
@@ -107,7 +111,9 @@ public final class LaneScheduler {
         private List<Object> deps = new ArrayList<>();
         private Runnable cpuWork = () -> {
         };
+        private Supplier<CompletableFuture<Void>> asyncCpuWork;
         private Supplier<CompletableFuture<Void>> gpuWork;
+        private Runnable onComplete;
 
         private Builder(Object key) {
             this.key = key;
@@ -137,6 +143,23 @@ public final class LaneScheduler {
 
         public Builder cpuWork(Runnable cpuWork) {
             this.cpuWork = cpuWork;
+            return this;
+        }
+
+        /**
+         * CPU work ASINCRONO: el supplier arranca el trabajo y devuelve su future.
+         * El worker CPU no se bloquea esperandolo; los dependientes se despachan
+         * al completarse el future. Es el modo que necesitan los steps vanilla
+         * (`ChunkStep.apply` devuelve {@code CompletableFuture}).
+         */
+        public Builder asyncCpuWork(Supplier<CompletableFuture<Void>> asyncCpuWork) {
+            this.asyncCpuWork = asyncCpuWork;
+            return this;
+        }
+
+        /** Callback al completar el step (en el hilo que lo completa). */
+        public Builder onComplete(Runnable onComplete) {
+            this.onComplete = onComplete;
             return this;
         }
 
@@ -289,14 +312,22 @@ public final class LaneScheduler {
         cpuDispatched.incrementAndGet();
         cpuExecutor.execute(() -> {
             try {
-                s.cpuWork.run();
+                if (s.asyncCpuWork != null) {
+                    // Arranca el trabajo async; el future completa el step.
+                    CompletableFuture<Void> f = s.asyncCpuWork.get();
+                    if (f != null) {
+                        f.whenComplete((value, error) -> complete(s.key()));
+                        return;
+                    }
+                } else {
+                    s.cpuWork.run();
+                }
             } catch (Throwable t) {
                 // Excepcion no mata al scheduler (politica Cytoplasm): se
                 // registra y se completa igual para no colgar dependientes.
                 System.err.println("[LaneScheduler] step CPU fallo: " + s.key() + " -> " + t);
-            } finally {
-                complete(s.key());
             }
+            complete(s.key());
         });
     }
 
@@ -328,9 +359,18 @@ public final class LaneScheduler {
     }
 
     private void complete(Object key) {
+        Step step;
         synchronized (this) {
             inFlight.remove(key);
             done.add(key);
+            step = steps.get(key);
+        }
+        if (step != null && step.onComplete != null) {
+            try {
+                step.onComplete.run();
+            } catch (Throwable t) {
+                System.err.println("[LaneScheduler] onComplete fallo: " + key + " -> " + t);
+            }
         }
         schedule();
     }

@@ -25,6 +25,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ChunkStatusDagTest {
 
+    // Bootstrap de MC ANTES de tocar ChunkPyramid: ChunkStatus.<clinit> registra en
+    // BuiltInRegistries, y si se toca antes de bootStrap() la clase queda
+    // permanentemente envenenada ("Could not initialize class BuiltInRegistries"),
+    // arrastrando a TODOS los demas tests del JVM (los GPU bootstrapean despues).
+    static {
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+    }
+
     private static final ChunkPyramid PYRAMID = ChunkPyramid.GENERATION_PYRAMID;
 
     private static final ChunkStatusDag.PhasePolicy POLICY = new ChunkStatusDag.PhasePolicy() {
@@ -41,8 +50,8 @@ class ChunkStatusDagTest {
         }
     };
 
-    private static final ChunkStatusDag.StepAction NOOP = (pos, status) -> {
-    };
+    private static final ChunkStatusDag.StepAction NOOP =
+            (pos, status) -> java.util.concurrent.CompletableFuture.completedFuture(null);
 
     private static Map<ChunkStatusDag.StepKey, LaneScheduler.Step> buildIndexed(
             ChunkPos center, ChunkStatus target) {
@@ -132,5 +141,31 @@ class ChunkStatusDagTest {
         int surface = buildIndexed(new ChunkPos(0, 0), ChunkStatus.SURFACE).size();
         int full = buildIndexed(new ChunkPos(0, 0), ChunkStatus.FULL).size();
         assertTrue(full > surface, "FULL exige mas nodos que SURFACE (full=" + full + " surface=" + surface + ")");
+    }
+
+    @Test
+    void schedulerDrivesDagToTargetCompletion() {
+        ChunkPos center = new ChunkPos(0, 0);
+        java.util.concurrent.atomic.AtomicBoolean targetDone =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicInteger executed =
+                new java.util.concurrent.atomic.AtomicInteger(0);
+        ChunkStatusDag.StepAction counting = (pos, status) -> {
+            executed.incrementAndGet();
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
+        };
+
+        List<LaneScheduler.Step> steps = ChunkStatusDag.build(center, ChunkStatus.SURFACE, PYRAMID,
+                counting, POLICY, () -> targetDone.set(true));
+        LaneScheduler scheduler = new LaneScheduler(Runnable::run, null);
+        for (LaneScheduler.Step step : steps) {
+            scheduler.add(step);
+        }
+
+        scheduler.schedule();
+
+        assertTrue(targetDone.get(), "el callback del target debe dispararse");
+        assertTrue(scheduler.allDone(), "todo el DAG debe completar");
+        assertEquals(steps.size(), executed.get(), "cada nodo se ejecuta exactamente una vez");
     }
 }

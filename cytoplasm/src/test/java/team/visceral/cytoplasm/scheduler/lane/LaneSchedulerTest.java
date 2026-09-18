@@ -241,4 +241,40 @@ class LaneSchedulerTest {
         }
         assertTrue(s.allDone());
     }
+
+    @Test
+    void asyncCpuWorkCompletesWhenFutureResolves() {
+        LaneScheduler s = newScheduler(null);
+        CompletableFuture<Void> work = new CompletableFuture<>();
+        List<String> order = Collections.synchronizedList(new ArrayList<>());
+        s.add(LaneScheduler.Step.of("A")
+                .asyncCpuWork(() -> work)
+                .build());
+        s.add(LaneScheduler.Step.of("B").dependsOn("A").cpuWork(() -> order.add("B")).build());
+
+        s.schedule();
+
+        assertFalse(s.isDone("A"), "async CPU sigue en vuelo");
+        assertEquals(List.of(), order, "B espera al async");
+
+        work.complete(null);
+
+        assertTrue(s.isDone("A"));
+        assertEquals(List.of("B"), order, "al completar el async se despacha B");
+        assertTrue(s.allDone());
+    }
+
+    @Test
+    void asyncCpuWorkDoesNotBlockOtherSteps() {
+        LaneScheduler s = newScheduler(null);
+        int[] syncRuns = {0};
+        s.add(LaneScheduler.Step.of("async").asyncCpuWork(CompletableFuture::new).build());
+        s.add(LaneScheduler.Step.of("sync").cpuWork(() -> syncRuns[0]++).build());
+
+        s.schedule();
+
+        assertTrue(s.isDone("sync"), "el step sync no espera al async");
+        assertFalse(s.isDone("async"));
+        assertEquals(1, syncRuns[0]);
+    }
 }

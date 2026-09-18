@@ -40,9 +40,12 @@ public final class ChunkStatusDag {
     public record StepKey(long chunkKey, int statusIndex) {
     }
 
-    /** Ejecuta un step real. 1.2 lo conecta a vanilla (`ChunkStep.apply`). */
+    /**
+     * Ejecuta un step real y devuelve su future. 1.2 lo conecta a vanilla
+     * (`ChunkMap.applyStep` -> `ChunkStep.apply`, que es asincrono).
+     */
     public interface StepAction {
-        void run(ChunkPos pos, ChunkStatus status);
+        java.util.concurrent.CompletableFuture<Void> run(ChunkPos pos, ChunkStatus status);
     }
 
     /** Lane + aptitud GPU por status (gate de seguridad + GPU bit-exact). */
@@ -68,6 +71,18 @@ public final class ChunkStatusDag {
     public static List<LaneScheduler.Step> build(ChunkPos center, ChunkStatus target,
                                                  ChunkPyramid pyramid,
                                                  StepAction action, PhasePolicy policy) {
+        return build(center, target, pyramid, action, policy, null);
+    }
+
+    /**
+     * Igual que {@link #build(ChunkPos, ChunkStatus, ChunkPyramid, StepAction, PhasePolicy)}
+     * pero adjunta {@code onTargetComplete} al nodo del target (para saber cuando
+     * el chunk llego al status objetivo).
+     */
+    public static List<LaneScheduler.Step> build(ChunkPos center, ChunkStatus target,
+                                                 ChunkPyramid pyramid,
+                                                 StepAction action, PhasePolicy policy,
+                                                 Runnable onTargetComplete) {
         // 1) Clausura transitiva de nodos.
         Map<StepKey, ChunkStatus> nodes = new LinkedHashMap<>();
         Deque<StepKey> work = new ArrayDeque<>();
@@ -111,7 +126,10 @@ public final class ChunkStatusDag {
             LaneScheduler.Builder builder = LaneScheduler.Step.of(key)
                     .lane(policy.laneFor(status))
                     .gpu(policy.gpuFor(status))
-                    .cpuWork(() -> action.run(pos, status));
+                    .asyncCpuWork(() -> action.run(pos, status));
+            if (onTargetComplete != null && key.equals(root)) {
+                builder.onComplete(onTargetComplete);
+            }
 
             int depCount = deps.size();
             for (int r = 0; r < depCount; r++) {
