@@ -36,6 +36,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -58,6 +59,9 @@ public final class OrganelliumChunkTaskDriver {
 
     private static final OrganelliumChunkTaskDriver INSTANCE = new OrganelliumChunkTaskDriver();
 
+    /** Sin jugadores: la prioridad cae a distancia al origen. */
+    private static final int[] EMPTY_PLAYERS = new int[0];
+
     /** Guard de reentrada: pump() se llama desde el server thread; no re-entrar. */
     private final AtomicBoolean pumping = new AtomicBoolean(false);
 
@@ -65,6 +69,10 @@ public final class OrganelliumChunkTaskDriver {
     private final AtomicLong tasksDispatched = new AtomicLong();
     private final AtomicLong tasksCompleted = new AtomicLong();
     private final AtomicLong tasksFailed = new AtomicLong();
+    /** FASE 2.9.C — pumps que aplicaron orden por proximidad. */
+    private final AtomicLong prioritizedBatches = new AtomicLong();
+    /** Log one-shot: confirma en runtime que el path scheduler-driven se activo. */
+    private final AtomicBoolean firstDispatchLogged = new AtomicBoolean(false);
 
     private OrganelliumChunkTaskDriver() {
     }
@@ -75,11 +83,24 @@ public final class OrganelliumChunkTaskDriver {
 
     /**
      * Drena los pending futures del mixin y los despacha al pool de workers.
-     * No-op si motor/schedulerDriven OFF o si ya hay un pump en curso.
+     * No-op si motor/schedulerDriven OFF o si ya hay un pump en curso. Sin
+     * jugadores (headless/tests), la prioridad usa la distancia al origen.
      *
      * @return numero de tasks despachadas en esta llamada
      */
     public int pump() {
+        return pump(EMPTY_PLAYERS);
+    }
+
+    /**
+     * Scheduler-driven pump con prioridad por jugador.
+     *
+     * @param playerChunkXZ pares aplanados {@code [x0,z0,x1,z1,...]} con las
+     *                      coordenadas de chunk de los jugadores en la
+     *                      dimension objetivo. Vacio si no hay jugadores.
+     * @return numero de tasks despachadas en esta llamada
+     */
+    public int pump(int[] playerChunkXZ) {
         if (!EngineConfig.motorEnabled() || !EngineConfig.schedulerDriven()) {
             return 0;
         }
@@ -91,6 +112,17 @@ public final class OrganelliumChunkTaskDriver {
                     PendingPhaseFutures.getInstance().claimAll();
             if (pending.isEmpty()) {
                 return 0;
+            }
+            if (firstDispatchLogged.compareAndSet(false, true)) {
+                LOGGER.info("[FASE 2.9] scheduler-driven ACTIVO en runtime: primer dispatch de {} fase(s), players={}",
+                        pending.size(), playerChunkXZ.length / 2);
+            }
+            // FASE 2.9.C — multiplayer-first: despachar primero los chunks que
+            // un jugador esta esperando. El pool es FIFO, asi que el orden de
+            // submit define el orden de servicio del backlog de este tick.
+            if (EngineConfig.playerPriority()) {
+                sortByProximity(pending, playerChunkXZ);
+                prioritizedBatches.incrementAndGet();
             }
             ExecutorService pool = WorldgenPhaseOffloader.getInstance().getPool();
             int dispatched = 0;
@@ -128,6 +160,38 @@ public final class OrganelliumChunkTaskDriver {
         }
     }
 
+    /**
+     * FASE 2.9.C — ordena in-place por distancia cuadrada al jugador mas
+     * cercano. Sin jugadores, ordena por distancia al origen (cubre spawn y
+     * forced chunks en headless). El sort es estable: los empates conservan el
+     * orden de claim, asi que el resultado es determinista para un mismo mapa.
+     */
+    static void sortByProximity(List<PendingPhaseFutures.Pending> pending,
+                                int[] playerChunkXZ) {
+        pending.sort(Comparator.comparingLong(
+                p -> proximityScore(p.chunkX(), p.chunkZ(), playerChunkXZ)));
+    }
+
+    /**
+     * Score de prioridad (menor = mas urgente). Con jugadores, distancia
+     * cuadrada al mas cercano; sin jugadores, distancia cuadrada al origen.
+     */
+    static long proximityScore(int chunkX, int chunkZ, int[] playerChunkXZ) {
+        if (playerChunkXZ == null || playerChunkXZ.length < 2) {
+            return (long) chunkX * chunkX + (long) chunkZ * chunkZ;
+        }
+        long best = Long.MAX_VALUE;
+        for (int i = 0; i + 1 < playerChunkXZ.length; i += 2) {
+            long dx = (long) chunkX - playerChunkXZ[i];
+            long dz = (long) chunkZ - playerChunkXZ[i + 1];
+            long d = dx * dx + dz * dz;
+            if (d < best) {
+                best = d;
+            }
+        }
+        return best;
+    }
+
     /** true si el motor+flag estan ON (el driver tiene control). */
     public boolean isActive() {
         return EngineConfig.motorEnabled() && EngineConfig.schedulerDriven();
@@ -149,7 +213,14 @@ public final class OrganelliumChunkTaskDriver {
         return "driver_active=" + isActive()
                 + " | dispatched=" + tasksDispatched()
                 + " | completed=" + tasksCompleted()
-                + " | failed=" + tasksFailed();
+                + " | failed=" + tasksFailed()
+                + " | playerPriority=" + EngineConfig.playerPriority()
+                + " | prioritizedBatches=" + prioritizedBatches();
+    }
+
+    /** FASE 2.9.C — pumps que aplicaron el orden por proximidad. */
+    public long prioritizedBatches() {
+        return prioritizedBatches.get();
     }
 
     /** Reset para tests / world reload. */
@@ -157,5 +228,7 @@ public final class OrganelliumChunkTaskDriver {
         tasksDispatched.set(0);
         tasksCompleted.set(0);
         tasksFailed.set(0);
+        prioritizedBatches.set(0);
+        firstDispatchLogged.set(false);
     }
 }

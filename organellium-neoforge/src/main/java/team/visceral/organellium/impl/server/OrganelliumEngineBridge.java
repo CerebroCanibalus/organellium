@@ -202,6 +202,12 @@ public final class OrganelliumEngineBridge {
                 OrganelliumPhaseExecutor.getInstance(), workerCount);
         workersStarted = true;
         LOGGER.info("[Engine] pool de workers listo ({} workers, FASE 2.9 executor real)", workerCount);
+        // FASE 2.9 — estado efectivo de flags en ESTE JVM. Sin esto no se puede
+        // saber si un -D llego al juego (leccion B15: el flag se pierde en el fork
+        // si build.gradle.kts no lo reenvia con systemProperty).
+        LOGGER.info("[Engine] flags efectivos: motor={} schedulerDriven={} playerPriority={} gpuRouting={}",
+                EngineConfig.motorEnabled(), EngineConfig.schedulerDriven(),
+                EngineConfig.playerPriority(), EngineConfig.gpuRoutingEnabled());
     }
 
     /** FASE 2.9 — expone el worker pool al driver y a la telemetria. */

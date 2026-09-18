@@ -29,6 +29,12 @@ public final class EmptyTickSchedulers {
      * for out-of-region positions instead of throwing.
      */
     public static <T> LevelTickAccess<T> wrap(LevelTickAccess<T> delegate) {
+        // FIX 2026-09-18: guarda defensiva. Envolver null revienta en el primer
+        // schedule() real con "this.delegate is null". Devolver null preserva
+        // el comportamiento vanilla (el caller fallaria igual, sin mentir).
+        if (delegate == null) {
+            return null;
+        }
         return new ForgivingTickAccess<>(delegate);
     }
 

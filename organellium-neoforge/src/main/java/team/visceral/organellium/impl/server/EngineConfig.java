@@ -128,6 +128,37 @@ public final class EngineConfig {
         runtimeSchedulerDriven = enabled;
     }
 
+    /**
+     * FASE 2.9.C — player-priority ordering of the scheduler-driven dispatch.
+     * Default OFF. A/B real en cliente (ambos ordenes) mostro efecto NEUTRO:
+     * el aparente +567% en ready->scheduled era artefacto de orden del harness
+     * (gana el que corre primero). Se deja OFF por default; opt-in experimental.
+     * When ON, {@code OrganelliumChunkTaskDriver.pump} sorts the
+     * claimed (chunk, phase) tasks by squared distance to the nearest player
+     * (fallback: distance to origin when no players are present) BEFORE
+     * submitting them to the FIFO pool. Multiplayer-first: the chunks a player
+     * is actually waiting on get a thread first; the backlog drains behind them.
+     * Kill switch: {@code -Dorganellium.cyt.playerPriority=false}.
+     *
+     * <p>Note: this only reorders the CURRENT tick's batch. A per-task priority
+     * queue (jump-ahead on the live queue) is a later iteration.</p>
+     */
+    private static final boolean PLAYER_PRIORITY =
+            Boolean.parseBoolean(System.getProperty("organellium.cyt.playerPriority", "false"));
+    private static volatile Boolean runtimePlayerPriority = null;
+
+    public static boolean playerPriority() {
+        if (runtimePlayerPriority != null) {
+            return runtimePlayerPriority;
+        }
+        return PLAYER_PRIORITY;
+    }
+
+    /** FASE 2.9.C — flips player-priority ordering. Pass {@code null} to reset to the startup flag. */
+    public static void setRuntimePlayerPriority(Boolean enabled) {
+        runtimePlayerPriority = enabled;
+    }
+
     private static volatile boolean runtimeMotor;
     private static volatile boolean runtimeMotorSeeded = false;
 
@@ -149,6 +180,8 @@ public final class EngineConfig {
         return "force=" + FORCE
                 + " | runtimeDisabled=" + runtimeDisabled
                 + " | gpuRouting=" + gpuRoutingEnabled()
-                        + (runtimeGpuRoutingSeeded ? "(runtime, was -D=" + GPU_ROUTING + ")" : "(startup -D flag)");
+                        + (runtimeGpuRoutingSeeded ? "(runtime, was -D=" + GPU_ROUTING + ")" : "(startup -D flag)")
+                + " | schedulerDriven=" + schedulerDriven()
+                + " | playerPriority=" + playerPriority();
     }
 }

@@ -54,8 +54,16 @@ public abstract class MixinWorldGenRegion {
      * FASE 2.6.1 — Bug 2: when getBlockTicks() is called for a position outside
      * the 8-chunk region, vanilla throws ISE. We wrap the returned tick access
      * with a forgiving variant that catches the ISE and returns safe defaults.
+     *
+     * <p><b>FIX 2026-09-18 (crash real en cliente)</b>: esto estaba en
+     * {@code @At("HEAD")} leyendo {@code cir.getReturnValue()} — en HEAD el
+     * retorno SIEMPRE es null, asi que se envolvia null y el primer
+     * {@code schedule()} real (SpringFeature en el overworld) reventaba con
+     * {@code NPE: this.delegate is null}. Latente en gametest (mundo void sin
+     * springs); reproducido al habilitar el motor en un cliente real. Ahora
+     * {@code @At("RETURN")} envuelve el valor real ({@code this.blockTicks}).</p>
      */
-    @Inject(method = "getBlockTicks", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "getBlockTicks", at = @At("RETURN"), cancellable = true)
     private void organellium$wrapBlockTicks(CallbackInfoReturnable<LevelTickAccess<Block>> cir) {
         if (!EngineConfig.motorEnabled()) {
             return;
@@ -64,7 +72,7 @@ public abstract class MixinWorldGenRegion {
         cir.setReturnValue(EmptyTickSchedulers.wrap(original));
     }
 
-    @Inject(method = "getFluidTicks", at = @At("HEAD"), cancellable = true)
+    @Inject(method = "getFluidTicks", at = @At("RETURN"), cancellable = true)
     private void organellium$wrapFluidTicks(CallbackInfoReturnable<LevelTickAccess<Fluid>> cir) {
         if (!EngineConfig.motorEnabled()) {
             return;

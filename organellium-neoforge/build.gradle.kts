@@ -193,6 +193,18 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // F8.4.C: parallel NOISE phase — submit EngineChunkFiller.fill() to worker pool.
             systemProperty("organellium.engine.noiseParallel", providers.systemProperty("organellium.engine.noiseParallel").getOrElse("false"))
             systemProperty("organellium.engine.parity.dimensions", providers.systemProperty("organellium.engine.parity.dimensions").getOrElse(""))
+            // FASE 2.9: motor de worldgen (scheduler-driven) + prioridad por jugador.
+            // CRITICO: sin estos systemProperty los -D se quedan en el daemon de Gradle y
+            // el cliente REAL corre con motor OFF -> la inversion de control nunca se
+            // ejecuta ni se mide en graficos (solo en gametest, que la activa por runtime).
+            systemProperty("organellium.motor.enabled",
+                providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
+            systemProperty("organellium.cyt.schedulerDriven",
+                providers.systemProperty("organellium.cyt.schedulerDriven").getOrElse("false"))
+            systemProperty("organellium.cyt.playerPriority",
+                providers.systemProperty("organellium.cyt.playerPriority").getOrElse("false"))
+            systemProperty("organellium.cyt.gpuRouting",
+                providers.systemProperty("organellium.cyt.gpuRouting").getOrElse("false"))
         }
         create("gameTestClient") {
             type = "client"

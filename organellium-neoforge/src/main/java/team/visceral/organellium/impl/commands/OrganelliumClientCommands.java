@@ -420,6 +420,34 @@ public final class OrganelliumClientCommands {
                             return 1;
                         })));
 
+        // -- FASE 2.9.C: player-priority dispatch toggle --
+        // Ordena el dispatch scheduler-driven por cercania al jugador mas cercano
+        // (o al origen si no hay jugadores). El pool de worldgen es FIFO, asi que
+        // el orden de submit define que chunks reciben un worker primero.
+        root.then(Commands.literal("chunk_priority")
+                .then(Commands.literal("status")
+                        .executes(ctx -> {
+                            String r = team.visceral.organellium.impl.server.OrganelliumChunkTaskDriver
+                                    .getInstance().report();
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "Player-priority dispatch: " + r), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("on")
+                        .executes(ctx -> {
+                            team.visceral.organellium.impl.server.EngineConfig.setRuntimePlayerPriority(true);
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "Player-priority dispatch ENABLED (FASE 2.9.C). Nearest-player chunks get a worldgen worker first."), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("off")
+                        .executes(ctx -> {
+                            team.visceral.organellium.impl.server.EngineConfig.setRuntimePlayerPriority(false);
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "Player-priority dispatch DISABLED (FIFO claim order)."), false);
+                            return 1;
+                        })));
+
         dispatcher.register(root);
     }
 

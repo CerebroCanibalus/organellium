@@ -550,11 +550,16 @@ def main():
         print(f"[INFO] logs reutilizados desde {reuse}")
     else:
         # Ejecutar vuelo A (dur real depende del mode).
+        # Margen de startup: medido en esta maquina ~25s (mod loading + carga de
+        # mundo) antes de que arranque el benchmark. Con +30 el vuelo teleport
+        # (3*stay+6) se pasaba por poco y el harness mataba al cliente JUSTO al
+        # terminar -> ventanas de medicion distintas e invalidas. +75 da aire.
+        STARTUP_MARGIN_SEC = 75
         if args.mode == "teleport":
-            timeout_sec = args.stay * 3 + 30  # 3*stay + 6 settle + 30 margen para startup + dump
+            timeout_sec = args.stay * 3 + 6 + STARTUP_MARGIN_SEC
             actual_dur = args.stay * 3 + 6
         else:
-            timeout_sec = args.dur + 30
+            timeout_sec = args.dur + STARTUP_MARGIN_SEC
             actual_dur = args.dur
         log_a = out_dir / "config_a.log"
         log_b = out_dir / "config_b.log"
