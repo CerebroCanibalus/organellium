@@ -1,19 +1,18 @@
-// [DELTA] Organellium (2026-09-18/19) - Module: neoforge - ADR 0006 paso 1.2c/2d + 2d-prefetch
+// [DELTA] Organellium (2026-09-18/19) - Module: neoforge - ADR 0006 paso 1.2c/2d + 2d-prefetch-v2
 //
 // ADR 0006 paso 1.2c/2d — DUENO del driving loop de generacion.
 //
 // 1.2c: reemplaza el `worldgenMailbox` de vanilla (UN hilo) por un pool.
-// 2d:   PRIORIDAD por `ticketLevel` del holder (menor = mas cerca del player =
-//       primero). Mecanismo inspirado en el `SchedulingManager` de C2ME
-//       (`min(ChunkLevel, currentSyncLoad)`); usamos `ticketLevel` +
-//       `currentSyncLoad` (barato y directo). El priority queue solo ordena lo
-//       ENCOLADO; si hay hilos libres, la tarea corre ya.
-// 2d-prefetch (2026-09-19): cuando el server thread marca `currentSyncLoad=(x,z)`,
-//       BOOST de prioridad a los 8 vecinos radio 1 que ya estan encolados
-//       (cancelamos el viejo PrioritizedTask y encolamos uno nuevo con priority=0).
-//       Ataca el `e2e p99` (lag spikes al teleportar): el server entra al
-//       managedBlock y los vecinos ya estan corriendo/generados.
-//
+// 2d:   PRIORIDAD por `ticketLevel` del holder + boost por `currentSyncLoad`.
+// 2d-prefetch-v2 (2026-09-19): el patron "cancelar task viejo" requiere atomicidad.
+//       La v1 usaba `cancelled` flag separado -> race con worker que ya empezo.
+//       La v2 usa UN SOLO `AtomicBoolean claimed` que combina start+cancel:
+//         - quien hace `compareAndSet(false,true)` primero gana
+//         - el worker: `if (!tryClaim()) return;` antes de delegate.run()
+//         - el boost/dedup: `if (existing.tryClaim()) { reencolar con priority 0 }`
+//         Si el worker YA claimed, el boost/dedup ve true y deja correr.
+//         Si el boost claimed primero, el worker ve true y sale sin tocar nada.
+//       Resultado: cero doble-release del area lock, cero doble-ejecucion.
 // SEGURIDAD: la da `ChunkAreaLock` — cada `holder.applyStep` se envuelve con
 // locks del area (2*blockStateWriteRadius+1)^2 (mecanismo C2ME).
 
@@ -33,12 +32,13 @@ import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * ADR 0006 paso 1.2c/2d/2d-prefetch — dueno del scheduling de generacion
- * con prioridad por ticket + boost por sync-load (radio 1).
+ * ADR 0006 paso 1.2c/2d/2d-prefetch-v2 — dueno del scheduling con prioridad y
+ * boost por sync-load usando claimed-atomicidad.
  */
 public final class OrganelliumSchedulingOwner {
 
@@ -52,22 +52,18 @@ public final class OrganelliumSchedulingOwner {
     private final AtomicLong submitted = new AtomicLong();
     private final AtomicLong failed = new AtomicLong();
     private final AtomicLong seq = new AtomicLong();
+    private final AtomicLong prefetchBoosts = new AtomicLong();
 
     /**
      * ADR 0006 paso 2d-refine — chunk que el server thread esta esperando
-     * SINCronicamente (mecanismo C2ME `SchedulingManager.currentSyncLoad`).
-     * Sus vecinos (Chebyshev <= 8) suben de prioridad -> destraba el server thread.
-     * Escrito/leido en el server thread; volatile por si el pool lo lee.
+     * SINCronicamente. Sus vecinos (radio 1) reciben boost de prioridad.
      */
     private volatile ChunkPos currentSyncLoad = null;
 
     /**
-     * NOTA 2026-09-19: mapa de idempotencia desactivado temporalmente — la
-     * deduplicacion por `queuedByPos.put(cancel old)` introducia race con el
-     * worker que ya empezo a ejecutar el task viejo. Resultado: -38% throughput.
-     * Vanilla no duplica tasks si el caller es single-threaded (server thread
-     * itera pendingGenerationTasks). Si mas adelante hace falta dedup, agregar
-     * `AtomicBoolean started` que se chequea ANTES del delegate.run().
+     * Mapa de idempotencia/boost — indexa por `ChunkPos.toLong()`. Contiene
+     * solo tasks encolados (NO ejecutados). El boost mira este mapa para
+     * reencolar con prioridad 0; el dedup para cancelar duplicados.
      */
     private final ConcurrentMap<Long, PrioritizedTask> queuedByPos = new ConcurrentHashMap<>();
 
@@ -80,13 +76,11 @@ public final class OrganelliumSchedulingOwner {
             t.setDaemon(true);
             return t;
         };
-        // PriorityBlockingQueue ordena lo encolado por PrioritizedTask.compareTo.
-        // Comparator explicito: Runnable NO es Comparable, asi que no vale naturalOrder().
         Comparator<Runnable> byPriority = (a, b) ->
                 ((PrioritizedTask) a).compareTo((PrioritizedTask) b);
         this.pool = new ThreadPoolExecutor(threads, threads, 0L, TimeUnit.MILLISECONDS,
                 new PriorityBlockingQueue<>(11, byPriority), factory);
-        LOGGER.info("[1.2c/2d] scheduling owner listo ({} hilos, area-locks ON, prioridad=ticket+syncLoad, boost=prefetch)", threads);
+        LOGGER.info("[1.2c/2d-v2] scheduling owner listo ({} hilos, area-locks ON, prioridad=ticket+syncLoad, boost=prefetch con claimed-atomicidad)", threads);
     }
 
     public static OrganelliumSchedulingOwner getInstance() {
@@ -98,24 +92,29 @@ public final class OrganelliumSchedulingOwner {
     }
 
     /**
-     * Encola el task con prioridad = ticketLevel del holder (menor = mas cerca
-     * del player = primero). Re-encola al completar cada capa.
+     * Encola el task con prioridad por ticketLevel + boost por currentSyncLoad.
+     * Deduplicacion por `queuedByPos`: si ya hay un task encolado/running para
+     * este pos, intenta cancelarlo (claimed-atomicidad). Si ya empezo, no hace
+     * nada — el nuevo ira despues.
      */
     public void submit(ChunkGenerationTask task) {
         submitted.incrementAndGet();
-        PrioritizedTask pt = new PrioritizedTask(priorityOf(task), seq.getAndIncrement(), () -> runTask(task));
-        // NOTA 2026-09-19: deduplicacion desactivada temporalmente — causa -38%
-        // throughput en flight porque cancela tasks que ya empezaron a ejecutar
-        // (race entre put() y worker.take()). Vanilla NO duplica tasks si el
-        // caller es single-threaded (server thread llama runGenerationTasks).
-        // Si mas adelante hace falta dedup, agregar AtomicBoolean started que se
-        // chequea ANTES del delegate.run() (no solo en cancelled).
+        long posKey = task.getCenter().getPos().toLong();
+        PrioritizedTask pt = new PrioritizedTask(priorityOf(task), seq.getAndIncrement(), posKey, () -> runTask(task));
+        PrioritizedTask prev = queuedByPos.put(posKey, pt);
+        if (prev != null) {
+            // Si el viejo ya claimed (esta ejecutando), no podemos reemplazarlo.
+            // El nuevo pt queda en la cola y se ejecutara despues. El viejo termina
+            // su fase actual normalmente y luego submit() lo reencola via thenRun.
+            // Si el viejo NO claimed aun (esta solo encolado), lo reclamamos: el
+            // worker que lo saque vera claimed=true y saldra sin ejecutar.
+            prev.tryClaim();
+        }
         pool.execute(pt);
     }
 
     /**
      * Prioridad = min(ticketLevel, distancia al currentSyncLoad si <= 8).
-     * Menor = mas urgente. Mismo criterio que el `SchedulingManager` de C2ME.
      */
     private int priorityOf(ChunkGenerationTask task) {
         int priority = task.getCenter().getTicketLevel();
@@ -132,16 +131,33 @@ public final class OrganelliumSchedulingOwner {
 
     /**
      * Marca el chunk que el server thread espera sincronicamente (server thread).
-     *
-     * NOTA 2026-09-19: el boost de vecinos (MOV 3) introducia doble-release
-     * del ChunkAreaLock porque `cancel()` tiene race con el worker que ya
-     * saco el viejo task de la cola. Revertido a solo-prioridad — el
-     * `priorityOf` ya prioriza cualquier submit posterior cuando
-     * `currentSyncLoad` esta activo. La deduplicacion por `queuedByPos`
-     * se mantiene (era util y correcta).
+     * Ademas: boost de prioridad (priority=0) a los 8 vecinos radio 1 que ya
+     * estan encolados. Claimed-atomicidad garantiza que un task en ejecucion
+     * NO se reemplaza (el boost intenta tryClaim y falla si ya empezo).
      */
     public void setCurrentSyncLoad(int x, int z) {
         this.currentSyncLoad = new ChunkPos(x, z);
+        boostNeighbors(x, z);
+    }
+
+    private void boostNeighbors(int cx, int cz) {
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                long key = ChunkPos.asLong(cx + dx, cz + dz);
+                PrioritizedTask existing = queuedByPos.get(key);
+                if (existing == null) continue;
+                // claimed-atomicidad: si ya empezo a ejecutar, tryClaim devuelve
+                // false y dejamos correr. Si solo esta encolado, lo reclamamos y
+                // reencolamos con prioridad 0.
+                if (!existing.tryClaim()) continue;
+                Runnable originalDelegate = existing.delegate;
+                PrioritizedTask boosted = new PrioritizedTask(0, seq.getAndIncrement(), key, originalDelegate);
+                queuedByPos.put(key, boosted);
+                pool.execute(boosted);
+                prefetchBoosts.incrementAndGet();
+            }
+        }
     }
 
     /** Limpia el sync-load (server thread). */
@@ -170,7 +186,7 @@ public final class OrganelliumSchedulingOwner {
     }
 
     public long prefetchBoosts() {
-        return 0L; // desactivado temporalmente
+        return prefetchBoosts.get();
     }
 
     public int queueDepth() {
@@ -183,18 +199,33 @@ public final class OrganelliumSchedulingOwner {
     }
 
     /**
-     * Runnable comparable: prioridad ascendente, empate por orden de llegada.
-     * Version minima 2026-09-19 (sin dedup, sin cancel, sin index).
+     * Runnable comparable. La atomicidad la da `claimed`: quien gana el
+     * `compareAndSet(false,true)` se queda con el derecho a ejecutar. Los demas
+     * (worker race, boost race, dedup race) ven `true` y salen sin tocar nada.
+     * Patron inspirado en "compare-and-set ownership" para resolver el bug de
+     * la v1 (doble-release del area lock).
      */
     private static final class PrioritizedTask implements Runnable, Comparable<PrioritizedTask> {
         private final int priority;
         private final long seq;
+        private final long posKey;
         private final Runnable delegate;
+        private final AtomicBoolean claimed = new AtomicBoolean(false);
 
-        PrioritizedTask(int priority, long seq, Runnable delegate) {
+        PrioritizedTask(int priority, long seq, long posKey, Runnable delegate) {
             this.priority = priority;
             this.seq = seq;
+            this.posKey = posKey;
             this.delegate = delegate;
+        }
+
+        /**
+         * Intenta reclamar este task. Devuelve true si NADIE lo ha reclamado
+         * aun (y por lo tanto este caller es el dueno legitimo). Devuelve
+         * false si ya fue reclamado por otro (worker, boost o dedup).
+         */
+        boolean tryClaim() {
+            return claimed.compareAndSet(false, true);
         }
 
         @Override
@@ -205,6 +236,12 @@ public final class OrganelliumSchedulingOwner {
 
         @Override
         public void run() {
+            // claimed-atomicidad: si ya fue reclamado (por un boost/dedup que
+            // nos gano la carrera, o por otro worker), salimos sin ejecutar.
+            // Si NADIE lo reclamo aun, lo reclamamos nosotros y ejecutamos.
+            if (!claimed.compareAndSet(false, true)) {
+                return;
+            }
             delegate.run();
         }
     }
