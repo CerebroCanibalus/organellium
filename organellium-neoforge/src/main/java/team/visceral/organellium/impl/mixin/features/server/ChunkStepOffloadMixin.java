@@ -90,23 +90,11 @@ public abstract class ChunkStepOffloadMixin {
             if (offloader.isOnPoolWorker()) return;
             if (BatchingPhaseScheduler.isRecursing()) return;
 
-            // FASE 2.9.B — scheduler-driven path (INVERSION DE CONTROL).
-            // Captura el contexto vanilla + registra un pending future que el
-            // OrganelliumChunkTaskDriver completa. Vanilla NO ejecuta la fase:
-            // solo espera el future. El driver drena PendingPhaseFutures (NO el
-            // DAG de telemetria del ChunkScheduler) para evitar ejecutar fases
-            // no-safe (bug reproducido en gametest16.log: EMPTY con contexto de
-            // INITIALIZE_LIGHT -> ISE).
-            if (EngineConfig.schedulerDriven()) {
-                String upperPhase = phase.toUpperCase(Locale.ROOT);
-                ChunkStepContextRegistry.getInstance().capture(
-                        upperPhase, context, (ChunkStep) (Object) this, region, chunk);
-                CompletableFuture<ChunkAccess> pending =
-                        PendingPhaseFutures.getInstance().register(chunkX, chunkZ, upperPhase);
-                cir.setReturnValue(pending);
-                PARALLELIZED_CHUNKS.increment();
-                return;
-            }
+            // FASE 2.9.B scheduler-driven path RETIRADO (2026-09-18, ADR 0006):
+            // lo reemplaza el own-scheduling de 1.2c (@Overwrite runGenerationTasks
+            // + ChunkAreaLock). El path viejo interceptaba apply() y devolvia futures
+            // que solo el driver (retirado junto con MixinChunkMapRunGeneration)
+            // completaba -> deadlock si quedaba activo.
 
             // Multi-chunk batching: BIOMES, NOISE, SURFACE, CARVERS all use the
             // generic BatchingPhaseScheduler (2x2 grid, 4 chunks per batch).

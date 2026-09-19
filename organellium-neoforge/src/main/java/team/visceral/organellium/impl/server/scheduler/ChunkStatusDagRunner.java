@@ -37,9 +37,10 @@ public final class ChunkStatusDagRunner {
     public static CompletableFuture<Void> run(GeneratingChunkMap chunkMap, ChunkPyramid pyramid,
                                               ChunkPos center, ChunkStatus target,
                                               ChunkStatusDag.PhasePolicy policy,
-                                              Executor cpuExecutor, GpuLane gpuLane) {
+                                              Executor cpuExecutor, GpuLane gpuLane,
+                                              team.visceral.cytoplasm.scheduler.lock.ChunkAreaLock areaLock) {
         int radius = pyramid.getStepTo(target).getAccumulatedRadiusOf(ChunkStatus.EMPTY);
-        VanillaStepAction action = new VanillaStepAction(chunkMap, pyramid, center, radius);
+        VanillaStepAction action = new VanillaStepAction(chunkMap, pyramid, center, radius, areaLock);
 
         LaneScheduler scheduler = new LaneScheduler(cpuExecutor, gpuLane);
         CompletableFuture<Void> done = new CompletableFuture<>();

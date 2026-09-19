@@ -129,6 +129,28 @@ public final class EngineConfig {
     }
 
     /**
+     * ADR 0006 paso 1.2c — OWN SCHEDULING: nuestro scheduler es DUENO del driving
+     * loop de generacion (reemplaza el `worldgenMailbox` de un solo hilo). Default
+     * OFF; requiere motor ON. La seguridad la da `ChunkAreaLock` (locks por
+     * blockStateWriteRadius), asi que se puede paralelizar FEATURES sin race.
+     * Activar: {@code -Dorganellium.cyt.ownScheduling=true}.
+     */
+    private static final boolean OWN_SCHEDULING =
+            Boolean.getBoolean("organellium.cyt.ownScheduling");
+    private static volatile Boolean runtimeOwnScheduling = null;
+
+    public static boolean ownScheduling() {
+        if (runtimeOwnScheduling != null) {
+            return runtimeOwnScheduling;
+        }
+        return OWN_SCHEDULING;
+    }
+
+    public static void setRuntimeOwnScheduling(Boolean enabled) {
+        runtimeOwnScheduling = enabled;
+    }
+
+    /**
      * FASE 2.9.C — player-priority ordering of the scheduler-driven dispatch.
      * Default OFF. A/B real en cliente (ambos ordenes) mostro efecto NEUTRO:
      * el aparente +567% en ready->scheduled era artefacto de orden del harness

@@ -910,43 +910,37 @@ bridge.disable();
     }
 
     /**
-     * FASE 2.9.B — A/B honesto: scheduler-driven ON vs OFF.
-     *
-     * <p>Genera chunks fresh en 3 posiciones distintas (warmup + OFF + ON) y
-     * reporta perChunkMs. NO es un A/B canonico (no alterna ni promedia N
-     * rondas) — el harness `organellium ab` es el canonico. Estos numeros son
-     * indicativos y sirven para detectar regresiones brutales.</p>
-     *
-     * <p>Verifica ademas que el path scheduler-driven EJECUTA fases
-     * (dispatched > 0) y no falla (failed == 0).</p>
+     * ADR 0006 paso 1.2c — OWN SCHEDULING: nuestro pool (reemplaza el worldgenMailbox)
+     * + area locks por blockStateWriteRadius. Genera chunks reales, llegan a FULL,
+     * sin crash ni deadlock.
      */
     @GameTest
-    public static void testSchedulerDrivenAb(GameTestHelper helper) {
-        // Warmup: 2x2 en posicion A (descartado).
-        warmupChunks(helper, -271000, 271000, 2);
-
-        // OFF (vanilla path).
-        long offMs = timeChunks(helper, -272000, 272000, 3, false);
-
-        // ON (scheduler-driven).
-        team.visceral.organellium.impl.server.OrganelliumChunkTaskDriver.getInstance().reset();
-        long onMs = timeChunks(helper, -273000, 273000, 3, true);
-        String report = team.visceral.organellium.impl.server.OrganelliumChunkTaskDriver.getInstance().report();
-
-        double offPer = offMs / 1_000_000.0 / 9.0;
-        double onPer = onMs / 1_000_000.0 / 9.0;
-        helper.getLevel().getServer().getPlayerList().broadcastSystemMessage(
-                net.minecraft.network.chat.Component.literal(String.format(
-                        "SCHED_AB: offPerChunkMs=%.2f onPerChunkMs=%.2f delta=%+.1f%% | %s",
-                        offPer, onPer, (onPer / offPer - 1.0) * 100.0, report)),
-                false);
-
-        helper.assertTrue(
-                team.visceral.organellium.impl.server.OrganelliumChunkTaskDriver.getInstance().tasksDispatched() > 0,
-                "schedulerDriven must have dispatched phases: " + report);
-        helper.assertTrue(
-                team.visceral.organellium.impl.server.OrganelliumChunkTaskDriver.getInstance().tasksFailed() == 0,
-                "schedulerDriven must not fail phases: " + report);
+    public static void testOwnSchedulingGeneratesChunks(GameTestHelper helper) {
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(true);
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeOwnScheduling(true);
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+        try {
+            int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(-320000, 64, -320000)).getX()) >> 4;
+            int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(-320000, 64, -320000)).getZ()) >> 4;
+            int n = 3;
+            for (int dx = 0; dx < n; dx++) {
+                for (int dz = 0; dz < n; dz++) {
+                    var chunk = helper.getLevel().getChunk(baseX + dx, baseZ + dz,
+                            net.minecraft.world.level.chunk.status.ChunkStatus.FULL, true);
+                    helper.assertTrue(chunk != null,
+                            "chunk FULL no debe ser null en (" + (baseX + dx) + "," + (baseZ + dz) + ")");
+                }
+            }
+            var owner = team.visceral.organellium.impl.server.scheduler.OrganelliumSchedulingOwner.getInstance();
+            String report = owner.report();
+            helper.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                    net.minecraft.network.chat.Component.literal("OWN_SCHED: " + report), false);
+            helper.assertTrue(owner.submitted() > 0,
+                    "ownScheduling debe haber despachado tasks: " + report);
+        } finally {
+            team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(false);
+            team.visceral.organellium.impl.server.EngineConfig.setRuntimeOwnScheduling(null);
+        }
         helper.succeed();
     }
 
