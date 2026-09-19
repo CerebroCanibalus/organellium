@@ -910,9 +910,11 @@ bridge.disable();
     }
 
     /**
-     * ADR 0006 paso 1.2c — OWN SCHEDULING: nuestro pool (reemplaza el worldgenMailbox)
-     * + area locks por blockStateWriteRadius. Genera chunks reales, llegan a FULL,
-     * sin crash ni deadlock.
+     * ADR 0006 paso 1.2c + SAFE_PHASES — OWN SCHEDULING: nuestro pool corre
+     * SAFE phases (target anterior a FEATURES). Las UNSAFE (FEATURES+) van al
+     * vanilla mailbox single-thread. Validamos que el pool despache tasks
+     * pidiendo chunks con target SAFE (NOISE) — eso fuerza que el path SAFE
+     * del mixin se ejecute y el owner reciba submits.
      */
     @GameTest
     public static void testOwnSchedulingGeneratesChunks(GameTestHelper helper) {
@@ -923,12 +925,15 @@ bridge.disable();
             int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(-320000, 64, -320000)).getX()) >> 4;
             int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(-320000, 64, -320000)).getZ()) >> 4;
             int n = 3;
+            // Pedimos chunks con target SAFE (NOISE) para forzar el path del pool.
+            // Antes del SAFE_PHASES routing el target era FULL y el pool corria
+            // todo; ahora solo SAFE van al pool, asi que pedimos NOISE.
             for (int dx = 0; dx < n; dx++) {
                 for (int dz = 0; dz < n; dz++) {
                     var chunk = helper.getLevel().getChunk(baseX + dx, baseZ + dz,
-                            net.minecraft.world.level.chunk.status.ChunkStatus.FULL, true);
+                            net.minecraft.world.level.chunk.status.ChunkStatus.NOISE, true);
                     helper.assertTrue(chunk != null,
-                            "chunk FULL no debe ser null en (" + (baseX + dx) + "," + (baseZ + dz) + ")");
+                            "chunk NOISE no debe ser null en (" + (baseX + dx) + "," + (baseZ + dz) + ")");
                 }
             }
             var owner = team.visceral.organellium.impl.server.scheduler.OrganelliumSchedulingOwner.getInstance();
