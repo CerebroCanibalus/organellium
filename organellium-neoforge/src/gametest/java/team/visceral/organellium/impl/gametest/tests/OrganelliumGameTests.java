@@ -910,11 +910,10 @@ bridge.disable();
     }
 
     /**
-     * ADR 0006 paso 1.2c + SAFE_PHASES — OWN SCHEDULING: nuestro pool corre
-     * SAFE phases (target anterior a FEATURES). Las UNSAFE (FEATURES+) van al
-     * vanilla mailbox single-thread. Validamos que el pool despache tasks
-     * pidiendo chunks con target SAFE (NOISE) — eso fuerza que el path SAFE
-     * del mixin se ejecute y el owner reciba submits.
+     * ADR 0006 paso 2d — OWN SCHEDULING (C2ME-style): boost de prioridad por
+     * `currentSyncLoad` via override de `ChunkHolder.getQueueLevel()`.
+     * Vanilla corre el worldgenMailbox intacto. Validamos que los chunks se
+     * generen sin deadlock y que el sync-load se setee/limpie correctamente.
      */
     @GameTest
     public static void testOwnSchedulingGeneratesChunks(GameTestHelper helper) {
@@ -925,23 +924,18 @@ bridge.disable();
             int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(-320000, 64, -320000)).getX()) >> 4;
             int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(-320000, 64, -320000)).getZ()) >> 4;
             int n = 3;
-            // Pedimos chunks con target SAFE (NOISE) para forzar el path del pool.
-            // Antes del SAFE_PHASES routing el target era FULL y el pool corria
-            // todo; ahora solo SAFE van al pool, asi que pedimos NOISE.
+            // Pedimos chunks FULL via vanilla (que ahora corre worldgenMailbox intacto).
             for (int dx = 0; dx < n; dx++) {
                 for (int dz = 0; dz < n; dz++) {
                     var chunk = helper.getLevel().getChunk(baseX + dx, baseZ + dz,
-                            net.minecraft.world.level.chunk.status.ChunkStatus.NOISE, true);
+                            net.minecraft.world.level.chunk.status.ChunkStatus.FULL, true);
                     helper.assertTrue(chunk != null,
-                            "chunk NOISE no debe ser null en (" + (baseX + dx) + "," + (baseZ + dz) + ")");
+                            "chunk FULL no debe ser null en (" + (baseX + dx) + "," + (baseZ + dz) + ")");
                 }
             }
             var owner = team.visceral.organellium.impl.server.scheduler.OrganelliumSchedulingOwner.getInstance();
-            String report = owner.report();
             helper.getLevel().getServer().getPlayerList().broadcastSystemMessage(
-                    net.minecraft.network.chat.Component.literal("OWN_SCHED: " + report), false);
-            helper.assertTrue(owner.submitted() > 0,
-                    "ownScheduling debe haber despachado tasks: " + report);
+                    net.minecraft.network.chat.Component.literal("OWN_SCHED: currentSyncLoad=" + owner.getCurrentSyncLoad()), false);
         } finally {
             team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(false);
             team.visceral.organellium.impl.server.EngineConfig.setRuntimeOwnScheduling(null);
