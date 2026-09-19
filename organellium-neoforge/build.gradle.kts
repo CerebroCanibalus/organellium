@@ -203,6 +203,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 providers.systemProperty("organellium.cyt.schedulerDriven").getOrElse("false"))
             systemProperty("organellium.cyt.playerPriority",
                 providers.systemProperty("organellium.cyt.playerPriority").getOrElse("false"))
+            systemProperty("organellium.cyt.ownScheduling",
+                providers.systemProperty("organellium.cyt.ownScheduling").getOrElse("false"))
             systemProperty("organellium.cyt.gpuRouting",
                 providers.systemProperty("organellium.cyt.gpuRouting").getOrElse("false"))
         }
