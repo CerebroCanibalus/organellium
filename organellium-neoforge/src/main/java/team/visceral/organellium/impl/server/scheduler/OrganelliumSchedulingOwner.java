@@ -132,44 +132,16 @@ public final class OrganelliumSchedulingOwner {
 
     /**
      * Marca el chunk que el server thread espera sincronicamente (server thread).
-     * ADEMAS: boost de prioridad (priority=0) a los 8 vecinos radio 1 que ya
-     * estan encolados. Esto ataca `e2e p99` (lag spikes al teleportar) — el
-     * server entra al managedBlock y los vecinos ya estan corriendo/generados.
+     *
+     * NOTA 2026-09-19: el boost de vecinos (MOV 3) introducia doble-release
+     * del ChunkAreaLock porque `cancel()` tiene race con el worker que ya
+     * saco el viejo task de la cola. Revertido a solo-prioridad — el
+     * `priorityOf` ya prioriza cualquier submit posterior cuando
+     * `currentSyncLoad` esta activo. La deduplicacion por `queuedByPos`
+     * se mantiene (era util y correcta).
      */
     public void setCurrentSyncLoad(int x, int z) {
         this.currentSyncLoad = new ChunkPos(x, z);
-        boostNeighbors(x, z);
-    }
-
-    /**
-     * Boost de prioridad para los 8 vecinos radio 1 que ya estan encolados.
-     * Idempotente y conservador: si el vecino NO esta encolado, no hace nada
-     * (vanilla lo encolara despues y el `priorityOf` ya le dara prioridad alta
-     * porque `currentSyncLoad` esta activo). Si esta encolado, lo reencolamos
-     * con prioridad 0 cancelando el viejo.
-     */
-    private void boostNeighbors(int cx, int cz) {
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dz = -1; dz <= 1; dz++) {
-                if (dx == 0 && dz == 0) continue; // el centro ya es currentSyncLoad
-                long key = ChunkPos.asLong(cx + dx, cz + dz);
-                PrioritizedTask existing = queuedByPos.get(key);
-                if (existing == null || existing.isCancelled()) continue;
-                // Creamos un nuevo PrioritizedTask con prioridad 0 (maxima).
-                // Reusamos el Runnable original — `runTask(task)` es idempotente
-                // en cuanto a que si la fase ya avanzo, `runUntilWait` retorna rapido.
-                PrioritizedTask boosted = new PrioritizedTask(0, seq.getAndIncrement(), key, queuedByPos, existing.delegate());
-                PrioritizedTask prev = queuedByPos.put(key, boosted);
-                if (prev == existing) {
-                    existing.cancel();
-                    pool.execute(boosted);
-                    prefetchBoosts.incrementAndGet();
-                } else if (prev != null) {
-                    // Otro task se metio entre medio; cancelamos el nosso y dejamos el otro.
-                    boosted.cancel();
-                }
-            }
-        }
     }
 
     /** Limpia el sync-load (server thread). */
