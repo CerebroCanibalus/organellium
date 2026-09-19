@@ -88,6 +88,28 @@ public final class EngineConfig {
     }
 
     /**
+     * FASE C real (2026-09-19) — LithiumHashPalette cache. Cache FastUtil
+     * frente a vanilla CrudeIncrementalIntIdentityHashBiMap en idFor() de
+     * HashMapPalette. Reduce overhead en SURFACE (que llama idFor miles de
+     * veces por chunk). Patron lithium. Default OFF (alpha).
+     * Activar: {@code -Dorganellium.cyt.lithiumPalette=true}.
+     */
+    private static final boolean LITHIUM_PALETTE =
+            Boolean.getBoolean("organellium.cyt.lithiumPalette");
+    private static volatile Boolean runtimeLithiumPalette = null;
+
+    public static boolean lithiumPalette() {
+        if (runtimeLithiumPalette != null) {
+            return runtimeLithiumPalette;
+        }
+        return LITHIUM_PALETTE;
+    }
+
+    public static void setRuntimeLithiumPalette(Boolean enabled) {
+        runtimeLithiumPalette = enabled;
+    }
+
+    /**
      * FASE 2.6 — returns {@code true} iff the motor (parallel worldgen driver)
      * is enabled for the current process. When false, ALL FASE 2.6 mixins are
      * no-ops (vanilla is preserved exactly). When true, the threading fixes
