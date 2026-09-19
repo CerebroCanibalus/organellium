@@ -33,7 +33,6 @@ import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -53,7 +52,6 @@ public final class OrganelliumSchedulingOwner {
     private final AtomicLong submitted = new AtomicLong();
     private final AtomicLong failed = new AtomicLong();
     private final AtomicLong seq = new AtomicLong();
-    private final AtomicLong prefetchBoosts = new AtomicLong();
 
     /**
      * ADR 0006 paso 2d-refine — chunk que el server thread esta esperando
@@ -64,9 +62,12 @@ public final class OrganelliumSchedulingOwner {
     private volatile ChunkPos currentSyncLoad = null;
 
     /**
-     * ADR 0006 paso 2d-prefetch (2026-09-19) — mapa de idempotencia/boost.
-     * Indexa por `ChunkPos.asLong`. Contiene SOLO tasks encolados o running
-     * (no completados). El boost mira este mapa para reencolar con prioridad 0.
+     * NOTA 2026-09-19: mapa de idempotencia desactivado temporalmente — la
+     * deduplicacion por `queuedByPos.put(cancel old)` introducia race con el
+     * worker que ya empezo a ejecutar el task viejo. Resultado: -38% throughput.
+     * Vanilla no duplica tasks si el caller es single-threaded (server thread
+     * itera pendingGenerationTasks). Si mas adelante hace falta dedup, agregar
+     * `AtomicBoolean started` que se chequea ANTES del delegate.run().
      */
     private final ConcurrentMap<Long, PrioritizedTask> queuedByPos = new ConcurrentHashMap<>();
 
@@ -102,14 +103,13 @@ public final class OrganelliumSchedulingOwner {
      */
     public void submit(ChunkGenerationTask task) {
         submitted.incrementAndGet();
-        long posKey = task.getCenter().getPos().toLong();
-        PrioritizedTask pt = new PrioritizedTask(priorityOf(task), seq.getAndIncrement(), posKey, queuedByPos, () -> runTask(task));
-        // Deduplicacion: si ya hay un task encolado/running para este pos, lo cancelamos.
-        // (puede pasar si vanilla + nuestro codigo se solapan; el segundo submit gana).
-        PrioritizedTask prev = queuedByPos.put(posKey, pt);
-        if (prev != null) {
-            prev.cancel();
-        }
+        PrioritizedTask pt = new PrioritizedTask(priorityOf(task), seq.getAndIncrement(), () -> runTask(task));
+        // NOTA 2026-09-19: deduplicacion desactivada temporalmente — causa -38%
+        // throughput en flight porque cancela tasks que ya empezaron a ejecutar
+        // (race entre put() y worker.take()). Vanilla NO duplica tasks si el
+        // caller es single-threaded (server thread llama runGenerationTasks).
+        // Si mas adelante hace falta dedup, agregar AtomicBoolean started que se
+        // chequea ANTES del delegate.run() (no solo en cancelled).
         pool.execute(pt);
     }
 
@@ -170,7 +170,7 @@ public final class OrganelliumSchedulingOwner {
     }
 
     public long prefetchBoosts() {
-        return prefetchBoosts.get();
+        return 0L; // desactivado temporalmente
     }
 
     public int queueDepth() {
@@ -184,43 +184,17 @@ public final class OrganelliumSchedulingOwner {
 
     /**
      * Runnable comparable: prioridad ascendente, empate por orden de llegada.
-     * Tiene `cancelled` para que el boost pueda "matar" un viejo task encolado
-     * (chequeo en `run()`). Tambien expone `delegate()` para que el boost pueda
-     * reenvolver el mismo Runnable en un nuevo PrioritizedTask. Al ejecutar, se
-     * elimina del mapa de idempotencia (best-effort: si ya fue reemplazado,
-     * `remove(key, value)` no hace nada).
+     * Version minima 2026-09-19 (sin dedup, sin cancel, sin index).
      */
     private static final class PrioritizedTask implements Runnable, Comparable<PrioritizedTask> {
         private final int priority;
         private final long seq;
-        private final long posKey;
-        private final ConcurrentMap<Long, PrioritizedTask> index;
         private final Runnable delegate;
-        private final AtomicBoolean cancelled = new AtomicBoolean(false);
 
-        PrioritizedTask(int priority, long seq, long posKey,
-                        ConcurrentMap<Long, PrioritizedTask> index, Runnable delegate) {
+        PrioritizedTask(int priority, long seq, Runnable delegate) {
             this.priority = priority;
             this.seq = seq;
-            this.posKey = posKey;
-            this.index = index;
             this.delegate = delegate;
-        }
-
-        long posKey() {
-            return posKey;
-        }
-
-        Runnable delegate() {
-            return delegate;
-        }
-
-        boolean cancel() {
-            return cancelled.compareAndSet(false, true);
-        }
-
-        boolean isCancelled() {
-            return cancelled.get();
         }
 
         @Override
@@ -231,17 +205,7 @@ public final class OrganelliumSchedulingOwner {
 
         @Override
         public void run() {
-            if (cancelled.get()) {
-                // Fuimos boosteados/reemplazados; no hacemos nada.
-                return;
-            }
-            try {
-                delegate.run();
-            } finally {
-                // Best-effort: si el boost nos puso un nuevo task en el index,
-                // `remove(key, this)` no hace nada (no somos el "current").
-                index.remove(posKey, this);
-            }
+            delegate.run();
         }
     }
 }
