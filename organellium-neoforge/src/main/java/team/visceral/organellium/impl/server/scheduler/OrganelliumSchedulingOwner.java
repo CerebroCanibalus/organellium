@@ -44,6 +44,14 @@ public final class OrganelliumSchedulingOwner {
     private final AtomicLong failed = new AtomicLong();
     private final AtomicLong seq = new AtomicLong();
 
+    /**
+     * ADR 0006 paso 2d-refine — chunk que el server thread esta esperando
+     * SINCronicamente (mecanismo C2ME `SchedulingManager.currentSyncLoad`).
+     * Sus vecinos (Chebyshev <= 8) suben de prioridad -> destraba el server thread.
+     * Escrito/leido en el server thread; volatile por si el pool lo lee.
+     */
+    private volatile net.minecraft.world.level.ChunkPos currentSyncLoad = null;
+
     private OrganelliumSchedulingOwner() {
         int cores = Runtime.getRuntime().availableProcessors();
         int threads = Math.max(2, Math.min(8, cores - 2));
@@ -76,8 +84,35 @@ public final class OrganelliumSchedulingOwner {
      */
     public void submit(ChunkGenerationTask task) {
         submitted.incrementAndGet();
-        int priority = task.getCenter().getTicketLevel();
+        int priority = priorityOf(task);
         pool.execute(new PrioritizedTask(priority, seq.getAndIncrement(), () -> runTask(task)));
+    }
+
+    /**
+     * Prioridad = min(ticketLevel, distancia al currentSyncLoad si <= 8).
+     * Menor = mas urgente. Mismo criterio que el `SchedulingManager` de C2ME.
+     */
+    private int priorityOf(ChunkGenerationTask task) {
+        int priority = task.getCenter().getTicketLevel();
+        net.minecraft.world.level.ChunkPos sync = this.currentSyncLoad;
+        if (sync != null) {
+            net.minecraft.world.level.ChunkPos pos = task.getCenter().getPos();
+            int distance = Math.max(Math.abs(pos.x - sync.x), Math.abs(pos.z - sync.z));
+            if (distance <= 8) {
+                priority = Math.min(priority, distance);
+            }
+        }
+        return priority;
+    }
+
+    /** Marca el chunk que el server thread espera sincronicamente (server thread). */
+    public void setCurrentSyncLoad(int x, int z) {
+        this.currentSyncLoad = new net.minecraft.world.level.ChunkPos(x, z);
+    }
+
+    /** Limpia el sync-load (server thread). */
+    public void clearCurrentSyncLoad() {
+        this.currentSyncLoad = null;
     }
 
     private void runTask(ChunkGenerationTask task) {

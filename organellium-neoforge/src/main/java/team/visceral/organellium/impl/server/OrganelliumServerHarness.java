@@ -135,6 +135,10 @@ public class OrganelliumServerHarness {
         }
     }
 
+    // ADR 0006 paso 2d-refine: throughput (chunks FULL generados por segundo).
+    private int lastTickingGenerated = -1;
+    private long lastThroughputNanos = 0;
+
     @SubscribeEvent
     public void onServerTickPost(ServerTickEvent.Post event) {
         if (!enabled) {
@@ -147,6 +151,22 @@ public class OrganelliumServerHarness {
             ticksSinceLog = 0;
             LOGGER.info("[Harness] {} {} | {}", WorldgenPhaseOffloader.getInstance().telemetry(),
                     CpuGpuTimelineProfiler.getInstance().summaryLine(), report());
+            // ADR 0006 paso 2d-refine: throughput concurrente (chunks/seg).
+            try {
+                int generated = event.getServer().overworld().getChunkSource().getTickingGenerated();
+                long now = System.nanoTime();
+                if (lastTickingGenerated >= 0 && lastThroughputNanos > 0) {
+                    double secs = (now - lastThroughputNanos) / 1e9;
+                    double perSec = secs > 0 ? (generated - lastTickingGenerated) / secs : 0.0;
+                    LOGGER.info("[Throughput] tickingGenerated={} delta={} chunksPerSec={}",
+                            generated, generated - lastTickingGenerated,
+                            String.format(java.util.Locale.ROOT, "%.1f", perSec));
+                }
+                lastTickingGenerated = generated;
+                lastThroughputNanos = now;
+            } catch (Throwable ignored) {
+                // no romper el harness por la metrica
+            }
             // W-Batching: telemetría del batcher general.
             if (team.visceral.organellium.impl.server.WorldgenBatcher.ENABLED) {
                 LOGGER.info("[W-Batching] {}", team.visceral.organellium.impl.server.WorldgenBatcher.getInstance().telemetry());
