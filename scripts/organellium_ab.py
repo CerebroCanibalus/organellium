@@ -128,6 +128,10 @@ def parse_log(log_path):
         # W-Batching
         "batching_dispatched": [],
         "batching_fallbacks": [],
+        # [Pregen] DISSECTION (diseccion por proceso: trabajo real por fase + paralelismo)
+        "phase_work": [],
+        "parallelism": [],
+        "wall_per_chunk": [],
     }
 
     with open(log_path, "r", encoding="utf-8", errors="replace") as f:
@@ -224,6 +228,30 @@ def parse_log(log_path):
         mm = re.search(r"avg=([0-9.]+)ms/chunk", line)
         if mm and "FastNoise" in line:
             samples["fastnoise_avg_ms"].append(float(mm.group(1)))
+
+        # --- [Pregen] DISSECTION: trabajo real por fase + paralelismo ---
+        m = re.search(
+            r"\[Pregen\] DISSECTION chunks=(\d+) wall=([0-9.]+)s achieved=([0-9.]+) "
+            r"chunksPerSec phaseWork=([0-9.]+)s parallelism=([0-9.]+) wallPerChunk=([0-9.]+)ms",
+            line,
+        )
+        if m:
+            samples["phase_work"].append(float(m.group(4)))
+            samples["parallelism"].append(float(m.group(5)))
+            samples["wall_per_chunk"].append(float(m.group(6)))
+
+        # Filas de la tabla de diseccion: PHASE count total_ms mean_ms %work ...
+        # El mean_ms es el costo REAL por chunk de esa fase (a diferencia del p50).
+        # OJO: la PRIMERA fila (SURFACE) sale pegada a la cabecera en la misma linea
+        # ("where%n  SURFACE  4565 ..."), por eso el patron NO exige el prefijo "]: ".
+        m = re.search(
+            r"(SURFACE|FEATURES|CARVERS|STRUCTURE_STARTS|BIOMES|NOISE|"
+            r"INITIALIZE_LIGHT|STRUCTURE_REFERENCES|SPAWN|LIGHT|FULL)\s+(\d+)\s+"
+            r"([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)%",
+            line,
+        )
+        if m:
+            samples.setdefault(f"phase_{m.group(1).lower()}_mean", []).append(float(m.group(4)))
 
         # --- W-Batching ---
         mm = re.search(r"batched=(\d+)", line)
@@ -394,6 +422,15 @@ def compare(a_metrics, b_metrics, threshold_pct=5.0):
         ("pregen_elapsed", "s", "Pregen elapsed"),
         ("pregen_ticket_ms", "ms", "Pregen ticket ramp"),
         ("chunk_total_p50", "ms", "Chunk total p50"),
+        # Diseccion por proceso (DISSECTION): costo REAL por chunk, no el p50.
+        ("phase_work", "s", "PhaseWork total"),
+        ("wall_per_chunk", "ms", "wall por chunk"),
+        ("phase_surface_mean", "ms", "SURFACE mean"),
+        ("phase_features_mean", "ms", "FEATURES mean"),
+        ("phase_carvers_mean", "ms", "CARVERS mean"),
+        ("phase_structure_starts_mean", "ms", "STRUCTURE_STARTS mean"),
+        ("phase_biomes_mean", "ms", "BIOMES mean"),
+        ("phase_noise_mean", "ms", "NOISE mean"),
         ("surface_p50", "ms", "SURFACE p50"),
         ("features_p50", "ms", "FEATURES p50"),
         ("carvers_p50", "ms", "CARVERS p50"),
@@ -414,6 +451,7 @@ def compare(a_metrics, b_metrics, threshold_pct=5.0):
         ("pregen_final_rate", " ch/s", "Pregen rate (DONE)"),
         ("harness_chunks_per_sec", " ch/s", "Harness chunksPerSec"),
         ("tps", "", "TPS avg"),
+        ("parallelism", "", "parallelism (fases concurrentes)"),
     ]
     # Contadores (informativo)
     counter_keys = [
@@ -665,9 +703,13 @@ def main():
     legacy = (args.repeats == 1 and not args.swap)
 
     run_plan = []  # (config_key, order_name, repeat_idx, log_path)
-    for order_name, seq in orders:
-        for config_key, _flags in seq:
-            for rep in range(1, args.repeats + 1):
+    # Repeats por FUERA y ordenes por DENTRO: asi A y B se INTERCALAN
+    # (A,B,B,A / A,B,B,A / ...) en vez de correr 3 A seguidos y despues 3 B.
+    # Agrupar expone el resultado a drift de la maquina (thermal, JIT, estado del SO),
+    # que es exactamente el sesgo que el swap pretende controlar.
+    for rep in range(1, args.repeats + 1):
+        for order_name, seq in orders:
+            for config_key, _flags in seq:
                 if legacy:
                     log_path = out_dir / f"config_{config_key}.log"
                 else:
