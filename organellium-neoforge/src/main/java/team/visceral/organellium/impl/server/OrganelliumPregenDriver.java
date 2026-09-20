@@ -146,6 +146,8 @@ public final class OrganelliumPregenDriver {
         this.chunksPerSec = 0.0;
         this.done = false;
         this.active = true;
+        // Arranca la diseccion por fase (count+total, hojas sin doble conteo).
+        PregenPhaseStats.getInstance().enable();
         Runtime rt = Runtime.getRuntime();
         LOGGER.info("[Pregen] START radius={} total={} chunks (Chebyshev view; vanilla cap 32) "
                         + "window={} heap={}/{}MB",
@@ -166,6 +168,7 @@ public final class OrganelliumPregenDriver {
             }
         }
         LOGGER.info("[Pregen] STOP (released {} tickets, completed {}/{})", released, completed, total);
+        PregenPhaseStats.getInstance().disable();
         active = false;
         done = false;
         targets = List.of();
@@ -239,10 +242,20 @@ public final class OrganelliumPregenDriver {
         active = false;
         done = true;
         endNanos = now;
-        double elapsedSec = (now - startNanos) / 1e9;
+        long wallNanos = now - startNanos;
+        double elapsedSec = wallNanos / 1e9;
         chunksPerSec = total / Math.max(elapsedSec, 1e-9);
         LOGGER.info("[Pregen] DONE radius={} total={} elapsed={}s chunksPerSec={}",
                 radius, total, fmt(elapsedSec), fmt(chunksPerSec));
+        // Diseccion por proceso: donde se va el tiempo y cuanta concurrencia real hay.
+        PregenPhaseStats stats = PregenPhaseStats.getInstance();
+        try {
+            for (String line : stats.dissection(wallNanos, total).split("\n")) {
+                LOGGER.info(line);
+            }
+        } finally {
+            stats.disable();
+        }
     }
 
     /** Estado legible para {@code /organellium pregen status}. */

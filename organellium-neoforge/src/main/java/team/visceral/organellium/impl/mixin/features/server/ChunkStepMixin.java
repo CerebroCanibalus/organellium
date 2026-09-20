@@ -83,6 +83,10 @@ public abstract class ChunkStepMixin {
         // injection order puts it first (a cancelled HEAD skips later HEAD
         // injectors), so this mixin stays telemetry-only.
 
+        // Diseccionador del pregen (FASE D): count+total por fase, sin el problema de
+        // p50/ThreadLocal anidado de ServerChunkMetrics. No-op si el pregen no corre.
+        team.visceral.organellium.impl.server.PregenPhaseStats.getInstance().begin();
+
         OrganelliumServerHarness harness = OrganelliumServerHarness.getInstance();
         if (!harness.isEnabled()) {
             return;
@@ -114,6 +118,9 @@ public abstract class ChunkStepMixin {
         String raw = this.targetStatus().getName();
         int colon = raw.indexOf(':');
         String phase = (colon >= 0 ? raw.substring(colon + 1) : raw).toUpperCase(Locale.ROOT);
+
+        // Diseccionador del pregen (FASE D): cierra la fase abierta en HEAD.
+        team.visceral.organellium.impl.server.PregenPhaseStats.getInstance().end(phase);
 
         // P1 SUPERFICIE: comparador de paridad — INDEPENDIENTE del harness (flag
         // propio, fast path boolean estático). Bajo threading ON este RETURN corre
