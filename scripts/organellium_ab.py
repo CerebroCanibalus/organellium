@@ -251,6 +251,40 @@ def parse_log(log_path):
     return out
 
 
+def merge_metrics(metrics_list):
+    """Combina las metricas de N corridas de la MISMA config.
+
+    Cada corrida ya viene colapsada por parse_log a {key: {n, mean, median, ...}}.
+    Para combinar tomamos el `mean` de cada corrida como UN sample de la config y
+    recalculamos las estadisticas ENTRE corridas. Es lo que queremos medir: la
+    varianza run-to-run, no la varianza intra-corrida.
+
+    Marca `__runs` para que compare() sepa que hay >=2 corridas y use la MEDIANA
+    entre corridas (mas robusta contra un outlier) en vez de la media.
+    """
+    keys = set()
+    for m in metrics_list:
+        if m:
+            keys.update(m.keys())
+
+    out = {"__runs": len(metrics_list)}
+    for k in keys:
+        vals = [m.get(k, {}).get("mean", 0) for m in metrics_list if m]
+        if not vals:
+            out[k] = {"n": 0, "mean": 0, "median": 0, "min": 0, "max": 0, "stdev": 0, "sum": 0}
+            continue
+        out[k] = {
+            "n": len(vals),
+            "mean": round(statistics.mean(vals), 3),
+            "median": round(statistics.median(vals), 3),
+            "min": round(min(vals), 3),
+            "max": round(max(vals), 3),
+            "stdev": round(statistics.stdev(vals), 3) if len(vals) > 1 else 0,
+            "sum": round(sum(vals), 3),
+        }
+    return out
+
+
 # =============================================================================
 # EJECUCION DEL PREGEN
 # =============================================================================
@@ -395,14 +429,33 @@ def compare(a_metrics, b_metrics, threshold_pct=5.0):
     ]
 
     def verdict(delta_pct, lower_is_better):
+        """delta_pct = (B - A) / A * 100. Positivo => B > A.
+
+        BUG HISTORICO (corregido 2026-09-19): la rama de throughput estaba INVERTIDA
+        (`OK_A` si delta > 0), o sea que toda ganancia de B se etiquetaba como victoria
+        de A. Afectaba a pregen_rate, pregen_final_rate, harness_chunks_per_sec y tps,
+        y por lo tanto a las secciones "Wins/Losses for B" del reporte.
+        """
         if abs(delta_pct) < threshold_pct:
             return "NEUTRAL"
         if lower_is_better:
             return "OK_B" if delta_pct < 0 else "OK_A"
-        return "OK_A" if delta_pct > 0 else "OK_B"
+        return "OK_B" if delta_pct > 0 else "OK_A"
 
-    def stat_or_zero(stats, key, stat="mean"):
-        return stats.get(key, {}).get(stat, 0) if stats else 0
+    def stat_or_zero(stats, key, stat=None):
+        """Estadistico central de una metrica.
+
+        Con 1 corrida (parse_log directo) usa la MEDIA -> comportamiento historico.
+        Con >=2 corridas (merge_metrics) usa la MEDIANA entre corridas.
+        """
+        if not stats:
+            return 0
+        st = stats.get(key)
+        if not st:
+            return 0
+        if stats.get("__runs", 1) >= 2:
+            return st.get("median", 0)
+        return st.get("mean", 0)
 
     for key, unit, label in latency_keys + throughput_keys:
         a_val = stat_or_zero(a_metrics, key)
@@ -456,7 +509,8 @@ def write_csv(rows, path):
             )
 
 
-def write_report(name, config_a, config_b, rows, path, radius, seed, threshold_pct=5.0, view=DEFAULT_VIEW):
+def write_report(name, config_a, config_b, rows, path, radius, seed, threshold_pct=5.0,
+                 view=DEFAULT_VIEW, repeats=1, swap=False, extra_sections=None):
     with open(path, "w", encoding="utf-8") as f:
         f.write(f"# A/B Report: {name}\n\n")
         f.write(f"Generated: {datetime.now().isoformat()}\n\n")
@@ -502,10 +556,20 @@ def write_report(name, config_a, config_b, rows, path, radius, seed, threshold_p
             f.write("\n### Losses for B:\n\n")
             for r in oks_a:
                 f.write(f"- {r['metric']}: {r['delta_pct']:+.1f}% ({r['delta_abs']:+.2f}{r['unit']})\n")
+        f.write(f"\n## Repeticiones y swap\n\n- **--repeats**: {repeats}\n- **--swap**: {swap}\n")
+        if extra_sections:
+            for line in extra_sections:
+                f.write(line + "\n")
         f.write("\n## Metodologia\n\n")
         f.write("El harness tiene sesgo de orden fuerte. Un A/B de una sola pasada NO es\n")
         f.write("confiable: hay que correr el swap (intercambiar A y B) y comparar ambos\n")
         f.write("ordenes antes de declarar ganador.\n")
+        if repeats < 3:
+            f.write(f"\n**[AVISO] --repeats={repeats} < 3**: el protocolo del ledger pide >=3\n")
+            f.write("repeticiones. Con menos, el resultado es SCREENING, no veredicto.\n")
+        if not swap:
+            f.write("\n**[AVISO] sin --swap**: el sesgo de orden NO esta controlado. El\n")
+            f.write("resultado es SCREENING, no veredicto.\n")
 
 
 # =============================================================================
@@ -562,6 +626,12 @@ def main():
                         "subirlo demasiado ahoga el worldgen (mismo JVM).")
     p.add_argument("--seed", type=int, default=1024, help="Seed del mundo (default: 1024)")
     p.add_argument("--regen", action="store_true", help="Borrar mundo bench antes de cargar")
+    p.add_argument("--repeats", type=int, default=1,
+                   help="Corridas por config (default 1). El protocolo del ledger pide >=3: "
+                        "con menos, el resultado es SCREENING, no veredicto.")
+    p.add_argument("--swap", action="store_true",
+                   help="Correr TAMBIEN el orden inverso (B->A) para descartar el sesgo de "
+                        "orden del harness. Duplica las corridas.")
     p.add_argument("--threshold", type=float, default=5.0,
                    help="Threshold (porcentaje) para declarar cambio real (default: 5)")
     p.add_argument("--reuse-logs", help="Directorio con logs previos para re-analisis (no re-ejecuta)")
@@ -586,26 +656,72 @@ def main():
 
     print(f"[INFO] output dir: {out_dir}")
 
+    # --- Plan de corridas -----------------------------------------------------
+    # Con --swap se corren AMBOS ordenes (A->B y B->A): es la unica forma de
+    # descartar el sesgo de orden del harness.
+    orders = [("AB", [("a", config_a), ("b", config_b)])]
+    if args.swap:
+        orders.append(("BA", [("b", config_b), ("a", config_a)]))
+    legacy = (args.repeats == 1 and not args.swap)
+
+    run_plan = []  # (config_key, order_name, repeat_idx, log_path)
+    for order_name, seq in orders:
+        for config_key, _flags in seq:
+            for rep in range(1, args.repeats + 1):
+                if legacy:
+                    log_path = out_dir / f"config_{config_key}.log"
+                else:
+                    log_path = out_dir / f"config_{config_key}_{order_name}_r{rep}.log"
+                run_plan.append((config_key, order_name, rep, log_path))
+
     if args.reuse_logs:
         reuse = Path(args.reuse_logs)
-        if not (reuse / "config_a.log").exists() or not (reuse / "config_b.log").exists():
-            print(f"[ERROR] reuse-logs: faltan config_a.log o config_b.log en {reuse}", file=sys.stderr)
-            sys.exit(1)
+        found = {}
+        for config_key in ("a", "b"):
+            matches = sorted(reuse.glob(f"config_{config_key}.log")) + \
+                sorted(reuse.glob(f"config_{config_key}_*.log"))
+            if not matches:
+                print(f"[ERROR] reuse-logs: no hay config_{config_key}*.log en {reuse}", file=sys.stderr)
+                sys.exit(1)
+            found[config_key] = matches
         import shutil
-        for f in ["config_a.log", "config_b.log"]:
-            shutil.copy2(reuse / f, out_dir / f)
-        print(f"[INFO] logs reutilizados desde {reuse}")
+        run_plan = []
+        for config_key in ("a", "b"):
+            for rep, src in enumerate(found[config_key], start=1):
+                dst = out_dir / f"config_{config_key}_r{rep}.log"
+                shutil.copy2(src, dst)
+                run_plan.append((config_key, "reuse", rep, dst))
+        print(f"[INFO] logs reutilizados desde {reuse}: A={len(found['a'])} B={len(found['b'])}")
     else:
         timeout_sec = compute_timeout(args.radius) + HARD_KILL_EXTRA_SEC
-        log_a = out_dir / "config_a.log"
-        log_b = out_dir / "config_b.log"
-        if not run_pregen(f"{args.name} A", config_a, args.radius, args.view, args.seed, args.regen, log_a, timeout_sec):
-            print("[WARN] pregen A termino con error; continuando con parseo parcial", flush=True)
-        if not run_pregen(f"{args.name} B", config_b, args.radius, args.view, args.seed, args.regen, log_b, timeout_sec):
-            print("[WARN] pregen B termino con error; continuando con parseo parcial", flush=True)
+        total_runs = len(run_plan)
+        print(f"[INFO] plan: {total_runs} corridas (repeats={args.repeats}, swap={args.swap})", flush=True)
+        for idx, (config_key, order_name, rep, log_path) in enumerate(run_plan, start=1):
+            flags = config_a if config_key == "a" else config_b
+            print(f"\n[INFO] === corrida {idx}/{total_runs} | config {config_key.upper()} | "
+                  f"orden {order_name} | rep {rep}/{args.repeats} ===", flush=True)
+            ok = run_pregen(f"{args.name} {config_key.upper()} {order_name} r{rep}", flags,
+                            args.radius, args.view, args.seed, args.regen, log_path, timeout_sec)
+            if not ok:
+                print(f"[WARN] pregen {config_key.upper()} {order_name} r{rep} termino con error; "
+                      f"se usa el log parcial", flush=True)
 
-    a_metrics = parse_log(out_dir / "config_a.log")
-    b_metrics = parse_log(out_dir / "config_b.log")
+    # --- Parseo + agregacion entre corridas -----------------------------------
+    def collect(config_key):
+        out = []
+        for (ck, order_name, rep, log_path) in run_plan:
+            if ck != config_key:
+                continue
+            m = parse_log(log_path)
+            if m:
+                out.append((order_name, rep, m))
+        return out
+
+    runs_a = collect("a")
+    runs_b = collect("b")
+
+    a_metrics = merge_metrics([m for (_o, _r, m) in runs_a])
+    b_metrics = merge_metrics([m for (_o, _r, m) in runs_b])
 
     with open(out_dir / "config_a_metrics.json", "w", encoding="utf-8") as f:
         json.dump(a_metrics, f, indent=2, ensure_ascii=False)
@@ -614,11 +730,54 @@ def main():
 
     rows = compare(a_metrics, b_metrics, threshold_pct=args.threshold)
     write_csv(rows, out_dir / "comparison.csv")
+
+    # --- Chequeo de SWAP: la senal sobrevive al intercambio de orden? ---------
+    swap_lines = []
+    swap_consistent = None
+    if args.swap and not args.reuse_logs:
+        swap_lines.append("")
+        swap_lines.append("| Orden | A (mediana) | B (mediana) | dPct |")
+        swap_lines.append("|---|---|---|---|")
+        deltas = []
+        for order_name in ("AB", "BA"):
+            ma = merge_metrics([m for (o, _r, m) in runs_a if o == order_name])
+            mb = merge_metrics([m for (o, _r, m) in runs_b if o == order_name])
+            a_v = ma.get("pregen_final_rate", {}).get("median", 0)
+            b_v = mb.get("pregen_final_rate", {}).get("median", 0)
+            dp = ((b_v - a_v) / a_v * 100) if a_v else 0
+            deltas.append(dp)
+            swap_lines.append(f"| {order_name} | {a_v} ch/s | {b_v} ch/s | {dp:+.1f}% |")
+        swap_consistent = len(deltas) == 2 and (deltas[0] * deltas[1] > 0)
+        swap_lines.append("")
+        if swap_consistent:
+            swap_lines.append(f"**SWAP CONSISTENTE**: el signo del delta se mantiene en ambos "
+                              f"ordenes ({deltas[0]:+.1f}% / {deltas[1]:+.1f}%). El sesgo de orden "
+                              f"NO explica el resultado.")
+        else:
+            swap_lines.append(f"**SWAP INCONSISTENTE**: el signo cambia entre ordenes "
+                              f"({deltas[0]:+.1f}% / {deltas[1]:+.1f}%). **NO declarar ganador**: "
+                              f"el sesgo de orden domina.")
+
+    # --- Repeticiones: min / mediana / max -----------------------------------
+    rep_lines = []
+    if args.repeats > 1 or args.swap:
+        rep_lines.append("")
+        rep_lines.append("| Config | n | rate min | rate mediana | rate max | stdev | elapsed mediana |")
+        rep_lines.append("|---|---|---|---|---|---|---|")
+        for label, metrics in (("A", a_metrics), ("B", b_metrics)):
+            r = metrics.get("pregen_final_rate", {})
+            e = metrics.get("pregen_elapsed", {})
+            rep_lines.append(
+                f"| {label} | {r.get('n', 0)} | {r.get('min', 0)} | {r.get('median', 0)} | "
+                f"{r.get('max', 0)} | {r.get('stdev', 0)} | {e.get('median', 0)}s |"
+            )
+
     write_report(args.name, args.config_a, args.config_b, rows, out_dir / "report.txt",
-                 radius=args.radius, seed=args.seed, threshold_pct=args.threshold, view=args.view)
+                 radius=args.radius, seed=args.seed, threshold_pct=args.threshold, view=args.view,
+                 repeats=args.repeats, swap=args.swap, extra_sections=swap_lines + rep_lines)
 
     print(f"\n{'=' * 80}")
-    print(f"A/B pregen: {args.name} (radius={args.radius})")
+    print(f"A/B pregen: {args.name} (radius={args.radius}, repeats={args.repeats}, swap={args.swap})")
     print(f"{'=' * 80}")
     print(f"{'Metric':<28} | {'A':>12} | {'B':>12} | {'d%':>8} | {'Verdict':<8}")
     print(f"{'-' * 28} | {'-' * 12} | {'-' * 12} | {'-' * 8} | {'-' * 8}")
@@ -628,12 +787,37 @@ def main():
         delta_pct = f"{r['delta_pct']:+.1f}%" if r['delta_pct'] else "n/a"
         print(f"{r['metric']:<28} | {a_str:>12} | {b_str:>12} | {delta_pct:>8} | {r['verdict']:<8}")
     print(f"{'=' * 80}")
+
+    if rep_lines:
+        print("\n--- Repeticiones (min / mediana / max) ---")
+        for line in rep_lines:
+            print(line)
+    if swap_lines:
+        print("\n--- Swap ---")
+        for line in swap_lines:
+            print(line)
+
     print(f"\nOutputs en: {out_dir}")
-    print("  - config_a.log, config_b.log          (logs crudos)")
+    print(f"  - config_*.log                         (logs crudos, {len(run_plan)})")
     print("  - config_a_metrics.json, config_b_metrics.json")
     print("  - comparison.csv                       (tabla A vs B)")
     print("  - report.txt                           (resumen legible)")
-    print("\n[RECORDATORIO] Corre el swap (--config-a/-b intercambiados) antes de declarar ganador.")
+
+    # --- Veredicto del PROTOCOLO (no del resultado) --------------------------
+    problems = []
+    if args.repeats < 3:
+        problems.append(f"--repeats={args.repeats} < 3")
+    if not args.swap:
+        problems.append("sin --swap")
+    if args.reuse_logs:
+        problems.append("reuse-logs (no hay corridas nuevas ni swap real)")
+    if problems:
+        print(f"\n[SCREENING, NO VEREDICTO] protocolo incompleto: {', '.join(problems)}.")
+        print("  El ledger (docs/perf/ab-ledger.md) pide >=3 repeticiones + swap.")
+    elif swap_consistent is False:
+        print("\n[NO DECLARAR GANADOR] swap inconsistente: el sesgo de orden domina.")
+    else:
+        print("\n[VEREDICTO VALIDO] >=3 repeticiones + swap consistente.")
 
 
 if __name__ == "__main__":
