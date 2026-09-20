@@ -67,8 +67,18 @@ public class MixinPlugin implements IMixinConfigPlugin {
         return null;
     }
 
+    /** [DELTA] S1 SURFACE: FQN del mixin que reemplaza SurfaceRules$Context.updateY. */
+    private static final String SURFACE_NO_ALLOC_MIXIN =
+            "team.visceral.organellium.impl.mixin.features.server.SurfaceRulesContextMixin";
+
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        // [DELTA] S1 SURFACE: kill switch REAL. Con el flag OFF el mixin NO se aplica, asi el
+        // baseline del A/B es vanilla puro (no una reimplementacion nuestra de updateY).
+        // Ver SurfaceLazyBiomeSupplier para el diagnostico.
+        if (SURFACE_NO_ALLOC_MIXIN.equals(mixinClassName)) {
+            return Boolean.getBoolean("organellium.surface.noAllocBiome");
+        }
         return true;
     }
 

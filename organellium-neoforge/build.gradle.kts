@@ -155,6 +155,10 @@ neoForge {
             systemProperty("organellium.fastsetter", providers.systemProperty("organellium.fastsetter").getOrElse("false"))
             systemProperty("organellium.fastsetter.metrics", providers.systemProperty("organellium.fastsetter.metrics").getOrElse("true"))
             systemProperty("organellium.surface.analysis", providers.systemProperty("organellium.surface.analysis").getOrElse("true"))
+            // S1 SURFACE (2026-09-19): reemplaza el Suppliers.memoize(lambda) por bloque de
+            // SurfaceRules$Context.updateY (~66K allocations/chunk) por un supplier reusado.
+            // Kill switch REAL: con OFF el mixin NO se aplica -> baseline vanilla puro.
+            systemProperty("organellium.surface.noAllocBiome", providers.systemProperty("organellium.surface.noAllocBiome").getOrElse("false"))
             // W3.10: kill switch FastNoise-style bypass (default ON).
             systemProperty("organellium.fastnoise", providers.systemProperty("organellium.fastnoise").getOrElse("true"))
             // W-GPU G3c-wire: llenado de esquinas del interpolador via GPU (default OFF).
