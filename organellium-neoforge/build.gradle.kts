@@ -207,6 +207,38 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 providers.systemProperty("organellium.cyt.ownScheduling").getOrElse("false"))
             systemProperty("organellium.cyt.gpuRouting",
                 providers.systemProperty("organellium.cyt.gpuRouting").getOrElse("false"))
+            // FIX 2026-09-19 (bug sistemico): flags leidos en Java pero NO reenviados al
+            // JVM del juego -> el A/B corria AMBOS lados con el default y reportaba un
+            // NEUTRAL espurio. Descubierto con `organellium.cyt.lithiumPalette` (FASE C:
+            // el "NEUTRAL" era que el flag nunca llego). Se reenvian SIN default (solo si
+            // el usuario los paso) para no alterar el comportamiento por defecto.
+            // REGLA: todo flag nuevo `organellium.*` DEBE listarse aqui o no llega.
+            listOf(
+                "organellium.cyt.lithiumPalette",
+                "organellium.cyt.intraChunkParallel",
+                "organellium.smoothSending",
+                "organellium.terrain.opensimplex",
+                "organellium.compat.force",
+                "organellium.cauce.force",
+                "organellium.cauce.cpuTarget",
+                "organellium.cauce.heapPressureTarget",
+                "organellium.cauce.maxPrefetchDistance",
+                "organellium.gpu.colcache",
+                "organellium.gpu.verify",
+                "organellium.gpu.cacheDir",
+                "organellium.render.programcache",
+                "organellium.render.texture_pipeline",
+                "organellium.render.texture_pipeline.anisotropic",
+                "organellium.render.indirect_draw.indexBufferMb",
+                "organellium.render.indirect_draw.initialCapacity",
+                "organellium.render.indirect_draw.vertexBufferMb",
+                "organellium.logBadVertexConsumers",
+                "organellium.mixinTaintEnforceLevel",
+                "organellium.parity.phase",
+                "organellium.benchmark.regen",
+            ).forEach { name ->
+                providers.systemProperty(name).orNull?.let { value -> systemProperty(name, value) }
+            }
         }
         create("gameTestClient") {
             type = "client"

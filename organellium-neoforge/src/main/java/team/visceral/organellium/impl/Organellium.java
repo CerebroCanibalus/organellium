@@ -67,6 +67,11 @@ public class Organellium {
         NeoForge.EVENT_BUS.register(team.visceral.organellium.impl.server.OrganelliumServerHarness.getInstance());
         team.visceral.organellium.impl.server.OrganelliumServerHarness.getInstance().enable();
 
+        // Pregen driver (FASE D, 2026-09-19): genera una vista de chunks mayor al cap
+        // vanilla de 32 (hasta 128) via FORCED tickets. Es el benchmark de THROUGHPUT
+        // que reemplaza los modos flight/teleport del autopilot.
+        NeoForge.EVENT_BUS.register(team.visceral.organellium.impl.server.OrganelliumPregenDriver.getInstance());
+
         // Engine bridge (F8): observa el worldgen vanilla y alimenta el ChunkScheduler
         // del Engine. Fase 1 (observación) = cero riesgo, habilitado por defecto.
         // Fase 2 (workers paralelos): el pool queda listo para desviar fases

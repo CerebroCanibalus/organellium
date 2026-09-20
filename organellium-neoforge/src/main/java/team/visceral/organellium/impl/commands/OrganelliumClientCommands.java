@@ -2,13 +2,10 @@
 package team.visceral.organellium.impl.commands;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.BoolArgumentType;
-import com.mojang.brigadier.arguments.DoubleArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
-import team.visceral.organellium.impl.benchmark.BenchmarkAutoPilot;
 import team.visceral.organellium.impl.cauce.CauceConfig;
 import team.visceral.organellium.impl.cauce.CauceOrchestrator;
 import team.visceral.organellium.impl.compat.OrganelliumCompat;
@@ -319,47 +316,7 @@ public final class OrganelliumClientCommands {
                                     return 1;
                                 }))));
 
-        // -- Benchmark subcommands (harness A/B, Fase 1) --
-        root.then(Commands.literal("bench")
-                .then(Commands.literal("start")
-                        .then(Commands.argument("dir", StringArgumentType.word())
-                                .then(Commands.argument("dur", DoubleArgumentType.doubleArg())
-                                        .executes(ctx -> {
-                                            String dir = StringArgumentType.getString(ctx, "dir");
-                                            double dur = DoubleArgumentType.getDouble(ctx, "dur");
-                                            BenchmarkAutoPilot b = BenchmarkAutoPilot.getInstance();
-                                            if (b.isRunning()) {
-                                                ctx.getSource().sendFailure(Component.literal("Benchmark already running. Use /organellium bench stop first."));
-                                                return 0;
-                                            }
-                                            try {
-                                                b.start(dir, dur);
-                                                ctx.getSource().sendSuccess(() -> Component.literal("Benchmark started: dir=" + dir + " dur=" + dur + "s. Log: run/benchmarks/bench_*.csv"), false);
-                                                return 1;
-                                            } catch (IllegalArgumentException e) {
-                                                ctx.getSource().sendFailure(Component.literal(e.getMessage()));
-                                                return 0;
-                                            }
-                                        }))))
-                .then(Commands.literal("stop")
-                        .executes(ctx -> {
-                            BenchmarkAutoPilot b = BenchmarkAutoPilot.getInstance();
-                            if (!b.isRunning()) {
-                                ctx.getSource().sendFailure(Component.literal("Benchmark is not running."));
-                                return 0;
-                            }
-                            b.stop();
-                            ctx.getSource().sendSuccess(() -> Component.literal("Benchmark stopped. Log: " + b.getOutputFile()), false);
-                            return 1;
-                        }))
-.then(Commands.literal("status")
-                                .executes(ctx -> {
-                                    BenchmarkAutoPilot b = BenchmarkAutoPilot.getInstance();
-                                    ctx.getSource().sendSuccess(() -> Component.literal("Benchmark " + (b.isRunning() ? "RUNNING" : "idle")), false);
-                                    return 1;
-                                })));
-
-// -- FASE 2.0: Thread-safety net toggles --
+        // -- FASE 2.0: Thread-safety net toggles --
         // CheckedThreadLocalRandom is the Cytoplasm FASE 2.0 primitive that
         // detects thread-unsafe random access (e.g. vanilla ThreadLocalRandom
         // being touched from a worker that doesn't own the per-chunk random
@@ -448,7 +405,62 @@ public final class OrganelliumClientCommands {
                             return 1;
                         })));
 
+        // -- FASE D: pregen de vista distante (hasta 128 chunks, cap vanilla 32) --
+        // Benchmark de THROUGHPUT: fuerza la generacion de un cuadrado Chebyshev de
+        // chunks via FORCED tickets (nivel 33 = FULL, sin ticking) y reporta chunks/seg.
+        // Reemplaza los modos flight/teleport del autopilot (2026-09-19).
+        root.then(Commands.literal("pregen")
+                .then(Commands.argument("radius", IntegerArgumentType.integer(1, 128))
+                        .executes(ctx -> startPregen(ctx.getSource(),
+                                IntegerArgumentType.getInteger(ctx, "radius"))))
+                .then(Commands.literal("stop")
+                        .executes(ctx -> {
+                            net.minecraft.server.MinecraftServer server =
+                                    net.minecraft.client.Minecraft.getInstance().getSingleplayerServer();
+                            if (server == null) {
+                                ctx.getSource().sendFailure(Component.literal(
+                                        "Pregen requiere single-player (servidor integrado)."));
+                                return 0;
+                            }
+                            server.execute(() -> {
+                                team.visceral.organellium.impl.server.OrganelliumPregenDriver
+                                        .getInstance().stop();
+                                ctx.getSource().sendSuccess(() -> Component.literal(
+                                        "Pregen detenido (tickets liberados)."), false);
+                            });
+                            return 1;
+                        }))
+                .then(Commands.literal("status")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    team.visceral.organellium.impl.server.OrganelliumPregenDriver
+                                            .getInstance().report()), false);
+                            return 1;
+                        })));
+
         dispatcher.register(root);
+    }
+
+    /** Arranca el pregen en el server thread (los tickets deben tocarse ahi). */
+    private static int startPregen(CommandSourceStack source, int radius) {
+        net.minecraft.server.MinecraftServer server =
+                net.minecraft.client.Minecraft.getInstance().getSingleplayerServer();
+        if (server == null) {
+            source.sendFailure(Component.literal("Pregen requiere single-player (servidor integrado)."));
+            return 0;
+        }
+        server.execute(() -> {
+            var driver = team.visceral.organellium.impl.server.OrganelliumPregenDriver.getInstance();
+            if (!driver.start(server.overworld(), radius)) {
+                source.sendFailure(Component.literal(
+                        "Pregen ya en curso. Usa /organellium pregen stop."));
+                return;
+            }
+            source.sendSuccess(() -> Component.literal(
+                    "Pregen iniciado: radio=" + driver.radius() + " (" + driver.total()
+                            + " chunks). Progreso en latest.log como [Pregen]."), false);
+        });
+        return 1;
     }
 
     // ---- helpers ----

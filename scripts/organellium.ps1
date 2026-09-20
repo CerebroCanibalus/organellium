@@ -25,8 +25,8 @@ USO: organellium <subcomando> [flags]
   build               Compilar.
   clean               Limpia caches.
   gametest [--filter] Ejecutar gametests.
-  run [--vanilla|--bench|--extra "..."]  Lanza el cliente.
-  profile [--dur N] [--seed S] [--regen] [--extra "..."]  Vuelo worldgen.
+  run [--vanilla|--extra "..."]  Lanza el cliente.
+  profile [--radius N] [--seed S] [--regen] [--extra "..."]  Pregen worldgen (throughput).
   ab <mode>           A/B (perf | parity).
   verify-docs         Verificar paths docs vs repo.
   diagnostics <tool>  read-flight | compare-parity.
@@ -37,7 +37,7 @@ USO: organellium <subcomando> [flags]
 
 Examples:
   organellium build
-  organellium profile --seed 1024 --regen --extra "-Dorganellium.profile.surface=true"
+  organellium profile --radius 128 --seed 1024 --regen
   organellium gametest --filter CauceGameTest
 '@
 }
@@ -72,7 +72,6 @@ function Do-Run {
     for ($i = 0; $i -lt $Rest.Count; $i++) {
         switch ($Rest[$i]) {
             '--vanilla' { $mode = 'vanilla' }
-            '--bench'   { $mode = 'bench' }
             '--extra'   {
                 if (($i + 1) -lt $Rest.Count) {
                     $extra += $Rest[($i + 1)..($Rest.Count - 1)]
@@ -86,9 +85,6 @@ function Do-Run {
         'vanilla' {
             & "$LibDir\run_gradle_task.ps1" -Task 'runVanillaClient' -TimeoutSec 120 @extra
         }
-        'bench' {
-            & "$LibDir\run_gradle_task.ps1" -Task 'runClient' -TimeoutSec 120 @(@('-Dorganellium.benchmark=true') + $extra)
-        }
         default {
             & "$LibDir\run_gradle_task.ps1" -Task 'runClient' -TimeoutSec 120 @extra
         }
@@ -97,16 +93,19 @@ function Do-Run {
 }
 
 function Do-Profile {
-    $dur  = 60
-    $seed = 1024
-    $regen = $false
-    $extra = @()
+    # Pregen worldgen (throughput). Unico modo desde 2026-09-19 (flight/teleport
+    # eliminados): genera una vista Chebyshev server-side de radio N (max 128) y
+    # reporta chunks/segundo.
+    $radius = 128
+    $seed   = 1024
+    $regen  = $false
+    $extra  = @()
 
     for ($i = 0; $i -lt $Rest.Count; $i++) {
         switch ($Rest[$i]) {
-            '--dur'   { if (($i + 1) -lt $Rest.Count) { $dur = [int]$Rest[$i + 1]; $i++ } }
-            '--seed'  { if (($i + 1) -lt $Rest.Count) { $seed = [int]$Rest[$i + 1]; $i++ } }
-            '--regen' { $regen = $true }
+            '--radius' { if (($i + 1) -lt $Rest.Count) { $radius = [int]$Rest[$i + 1]; $i++ } }
+            '--seed'   { if (($i + 1) -lt $Rest.Count) { $seed = [int]$Rest[$i + 1]; $i++ } }
+            '--regen'  { $regen = $true }
             '--extra' {
                 if (($i + 1) -lt $Rest.Count) {
                     # --extra puede pasarse multiples veces. Cada llamada agrega
@@ -116,7 +115,7 @@ function Do-Profile {
                     if ($next -match '^-' -or $next -match '\s') {
                         $extra += $next
                     } else {
-                        # Toker simple: split por espacios (soporta "-Da=1 -Db=2")
+                        # Token simple: split por espacios (soporta "-Da=1 -Db=2")
                         $extra += $next -split '\s+'
                     }
                     $i++
@@ -129,14 +128,18 @@ function Do-Profile {
     # Filtrar vacios.
     $extra = @($extra | Where-Object { $_ -ne '' -and $_ -ne $null })
 
-    Write-Host "[INFO] profile dur=$dur seed=$seed regen=$regen"
+    if ($radius -lt 1) { $radius = 1 }
+    if ($radius -gt 128) { $radius = 128 }
+    $total = [int][Math]::Pow(2 * $radius + 1, 2)
+
+    Write-Host "[INFO] profile(pregen) radius=$radius ($total chunks) seed=$seed regen=$regen"
     if ($extra.Count -gt 0) { Write-Host "[INFO] extra: $($extra -join ' ')" }
 
-    & "$LibDir\write_request.ps1" -Dir '+X' -Dur $dur -Seed $seed -Regen:$regen
+    & "$LibDir\write_request.ps1" -Radius $radius -Seed $seed -Regen:$regen
 
-    # Timeout duro: profile normalmente dura <30s pero el juego crashea al exit.
-    # 60s (dur+30) es suficiente para vuelos cortos.
-    $timeoutSec = $dur + 30
+    # Timeout in-game (espejo de BenchmarkAutoPilot.computeTimeout) + margen de arranque.
+    $inGame = [Math]::Max(900, [int]($total / 10) + 300)
+    $timeoutSec = $inGame + 120
     if ($extra.Count -gt 0) {
         & "$LibDir\run_gradle_task.ps1" -Task 'runClient' -TimeoutSec $timeoutSec -ExtraArgs $extra
     } else {
@@ -149,23 +152,21 @@ function Do-Ab {
     # Parsear flags hasta encontrar --name (lo demas se pasa al script Python).
     # Forma: organellium ab --name X --config-a "..." --config-b "..." --dur N --seed S [--regen] [--reuse-logs DIR] [--threshold PCT]
     if ($Rest.Count -eq 0) {
-        Write-Host "Uso: organellium ab --name X --config-a 'flags' --config-b 'flags' [--mode teleport|flight] [--dur N] [--stay N] [--seed S] [--regen] [--threshold PCT] [--reuse-logs DIR] [--out-dir DIR]" -ForegroundColor Yellow
+        Write-Host "Uso: organellium ab --name X --config-a 'flags' --config-b 'flags' [--radius N] [--seed S] [--regen] [--threshold PCT] [--reuse-logs DIR] [--out-dir DIR]" -ForegroundColor Yellow
         Write-Host ""
-        Write-Host "Ejecuta 2 vuelos con configs distintas, parsea logs, y genera reporte CSV + legible." -ForegroundColor Gray
+        Write-Host "Ejecuta 2 corridas de PREGEN con configs distintas, parsea logs, y genera reporte CSV + legible." -ForegroundColor Gray
         Write-Host ""
-        Write-Host "Modo teleport (default, +estable): teletransporta a 3 ubicaciones lejanas y mide stay segundos en cada una." -ForegroundColor Gray
-        Write-Host "Modo flight (legacy): vuelo recto continuo, comportamiento previo." -ForegroundColor Gray
+        Write-Host "PREGEN (unico modo desde 2026-09-19): el servidor genera una vista Chebyshev de radio N" -ForegroundColor Gray
+        Write-Host "(hasta 128 chunks, cap vanilla 32) sin jugador en movimiento. Metrica primaria: chunks/segundo." -ForegroundColor Gray
+        Write-Host "Los modos flight/teleport fueron eliminados (ruido para cambios de worldgen < 10%)." -ForegroundColor Gray
         Write-Host ""
         Write-Host "Ejemplos:" -ForegroundColor Gray
-        Write-Host '  organellium ab --name "Threading off vs on" \'
-        Write-Host '    --config-a "-Dorganellium.threading.phases=off" \'
-        Write-Host '    --config-b "-Dorganellium.threading.phases=surface,carvers"'
-        Write-Host ""
-        Write-Host '  organellium ab --name "Smooth ON vs OFF" --mode teleport --stay 10 --regen \'
-        Write-Host '    --config-a "-Dorganellium.smoothSending=false" \'
-        Write-Host '    --config-b "-Dorganellium.smoothSending=true"'
+        Write-Host '  organellium ab --name "OwnSched off vs on" --radius 128 --regen \'
+        Write-Host '    --config-a "-Dorganellium.motor.enabled=true" \'
+        Write-Host '    --config-b "-Dorganellium.motor.enabled=true -Dorganellium.cyt.ownScheduling=true"'
         Write-Host ""
         Write-Host "Output: build/ab/<timestamp>_<name>/ con logs + metrics.json + comparison.csv + report.txt" -ForegroundColor Gray
+        Write-Host "RECORDATORIO: corre el swap (A/B intercambiados) antes de declarar ganador." -ForegroundColor Gray
         return
     }
     $py = Join-Path $ScriptRoot 'organellium_ab.py'

@@ -954,6 +954,73 @@ bridge.disable();
         }
     }
 
+    /**
+     * FASE C (2026-09-19) — regresion del reemplazo FastUtil de HashMapPalette.
+     *
+     * <p>Contexto: el flag `-Dorganellium.cyt.lithiumPalette` NO se reenviaba al JVM
+     * del juego (bug de flags 2026-09-19), asi que el @Overwrite de HashMapPalette
+     * NUNCA se habia ejercitado en runtime. Este test lo activa via override y valida
+     * el contrato de Palette end-to-end: idFor / valueFor / getSize / getEntries /
+     * copy / write / read / maybeHas.</p>
+     *
+     * <p>Es la red de seguridad del path que el harness pregen va a medir.</p>
+     */
+    @GameTest
+    public static void testLithiumPaletteReplaceOn(GameTestHelper helper) {
+        team.visceral.organellium.impl.server.EngineConfig.setRuntimeLithiumPalette(true);
+        try {
+            helper.assertTrue(team.visceral.organellium.impl.server.EngineConfig.lithiumPalette(),
+                    "lithiumPalette runtime override debe estar ON");
+
+            var registry = net.minecraft.core.registries.BuiltInRegistries.BLOCK;
+            net.minecraft.world.level.chunk.PaletteResize<net.minecraft.world.level.block.Block> resize =
+                    (bits, value) -> 0;
+            var palette = new net.minecraft.world.level.chunk.HashMapPalette<net.minecraft.world.level.block.Block>(
+                    registry, 4, resize);
+
+            int stoneId = palette.idFor(net.minecraft.world.level.block.Blocks.STONE);
+            int dirtId = palette.idFor(net.minecraft.world.level.block.Blocks.DIRT);
+            helper.assertTrue(stoneId == 0 && dirtId == 1,
+                    "idFor debe asignar 0 y 1, got " + stoneId + "," + dirtId);
+            helper.assertTrue(palette.idFor(net.minecraft.world.level.block.Blocks.STONE) == stoneId,
+                    "idFor repetido debe devolver el mismo id");
+            helper.assertTrue(palette.valueFor(0) == net.minecraft.world.level.block.Blocks.STONE,
+                    "valueFor(0) debe ser STONE");
+            helper.assertTrue(palette.valueFor(1) == net.minecraft.world.level.block.Blocks.DIRT,
+                    "valueFor(1) debe ser DIRT");
+            helper.assertTrue(palette.getSize() == 2, "getSize debe ser 2, got " + palette.getSize());
+            helper.assertTrue(palette.getEntries().size() == 2, "getEntries debe tener 2");
+            helper.assertTrue(palette.maybeHas(s -> s == net.minecraft.world.level.block.Blocks.DIRT),
+                    "maybeHas debe encontrar DIRT");
+            helper.assertFalse(palette.maybeHas(s -> s == net.minecraft.world.level.block.Blocks.GOLD_BLOCK),
+                    "maybeHas no debe encontrar GOLD_BLOCK");
+
+            var copy = palette.copy();
+            helper.assertTrue(copy.valueFor(0) == net.minecraft.world.level.block.Blocks.STONE
+                            && copy.valueFor(1) == net.minecraft.world.level.block.Blocks.DIRT,
+                    "copy() debe preservar las entries");
+
+            // write/read: el path de serializacion de chunk (el mas riesgoso).
+            var buf = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+            palette.write(buf);
+            var restored = new net.minecraft.world.level.chunk.HashMapPalette<net.minecraft.world.level.block.Block>(
+                    registry, 4, resize);
+            restored.read(buf);
+            helper.assertTrue(restored.getSize() == 2,
+                    "read debe restaurar 2 entries, got " + restored.getSize());
+            helper.assertTrue(restored.valueFor(0) == net.minecraft.world.level.block.Blocks.STONE
+                            && restored.valueFor(1) == net.minecraft.world.level.block.Blocks.DIRT,
+                    "write/read debe preservar las entries");
+
+            helper.getLevel().getServer().getPlayerList().broadcastSystemMessage(
+                    net.minecraft.network.chat.Component.literal("PERF_LITHIUM_PALETTE_ON: palette contract OK"),
+                    false);
+        } finally {
+            team.visceral.organellium.impl.server.EngineConfig.setRuntimeLithiumPalette(null);
+        }
+        helper.succeed();
+    }
+
     private static long timeChunks(GameTestHelper helper, int blockX, int blockZ, int n, boolean schedulerDriven) {
         team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(schedulerDriven);
         team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
