@@ -96,6 +96,7 @@ public final class BenchmarkAutoPilot {
     private volatile boolean worldBootstrapped;
     private volatile boolean started;
     private volatile boolean exiting;
+    private volatile boolean viewDriftWarned;
     private volatile long startNanos;
     private volatile long timeoutSec = MIN_TIMEOUT_SEC;
 
@@ -297,6 +298,23 @@ public final class BenchmarkAutoPilot {
                 exitClient();
             }
             return;
+        }
+
+        // GUARD de medicon: la vista del cliente es un CONFOUNDER (decide cuantos chunks
+        // del pregen le manda el servidor al cliente, y su mesh compite por CPU con el
+        // worldgen en el mismo JVM). Si alguien la cambia a mitad del run el numero deja
+        // de ser comparable, asi que la re-forzamos cada tick.
+        if (mc.options.renderDistance().get() != pendingView) {
+            if (!viewDriftWarned) {
+                viewDriftWarned = true;
+                LOGGER.warn("Benchmark pregen: render distance cambiada a {} a mitad del run "
+                                + "(esperado {}). Se re-fuerza; si no, la medicion queda contaminada.",
+                        mc.options.renderDistance().get(), pendingView);
+            }
+            mc.options.renderDistance().set(pendingView);
+        }
+        if (mc.options.framerateLimit().get() != PREGEN_FPS) {
+            mc.options.framerateLimit().set(PREGEN_FPS);
         }
 
         long elapsedSec = (System.nanoTime() - startNanos) / 1_000_000_000L;
