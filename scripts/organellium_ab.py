@@ -497,6 +497,31 @@ def parse_extra_args(extra_str):
     return shlex.split(extra_str)
 
 
+def normalize_argv(argv):
+    """argparse clasifica como OPCION cualquier token que empiece con '-'.
+
+    Por eso `--config-a "-Dorganellium.motor.enabled=true"` (valor SIN espacios)
+    falla con "expected one argument": argparse cree que el valor es otra opcion.
+    (Con espacios "colaba" por accidente, porque argparse solo trata como
+    posicional los tokens con espacio.) Los ejemplos del docstring nunca
+    funcionaron por esto.
+
+    Normalizamos la forma separada `--config-a <valor>` a la forma `=`
+    (`--config-a=<valor>`), que argparse parsea sin ambiguedad.
+    """
+    out = []
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok in ("--config-a", "--config-b") and (i + 1) < len(argv):
+            out.append(tok + "=" + argv[i + 1])
+            i += 2
+            continue
+        out.append(tok)
+        i += 1
+    return out
+
+
 def main():
     p = argparse.ArgumentParser(
         description="A/B pregen harness para Organellium",
@@ -514,7 +539,7 @@ def main():
     p.add_argument("--reuse-logs", help="Directorio con logs previos para re-analisis (no re-ejecuta)")
     p.add_argument("--out-dir", dest="out", help="Directorio de salida custom")
 
-    args = p.parse_args()
+    args = p.parse_args(normalize_argv(sys.argv[1:]))
     if args.radius < 1 or args.radius > MAX_RADIUS:
         print(f"[ERROR] --radius debe estar en [1, {MAX_RADIUS}]", file=sys.stderr)
         sys.exit(2)
