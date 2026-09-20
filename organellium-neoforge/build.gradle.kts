@@ -104,8 +104,12 @@ neoForge {
         create("client") {
             client()
             gameDirectory = project.file("run")
-            // Memoria baja: dos instancias en paralelo (harness A/B). 1G heap por cliente.
-            jvmArguments.add("-Xmx1G")
+            // Heap del game JVM. Default 4G. FIX 2026-09-19: con 1G (eleccion vieja
+            // "dos instancias A/B en paralelo") el pregen se quedaba SIN heap:
+            // medido heap=984/1024MB -> GC thrashing -> 1.5 chunks/s en vez de ~100.
+            // El harness ahora corre secuencial, asi que no hace falta racionar.
+            // Override: -Dorganellium.jvm.xmx=8G
+            jvmArguments.add("-Xmx" + providers.systemProperty("organellium.jvm.xmx").getOrElse("4G"))
             // Benchmark harness: forzar ventana completa para renderizar píxeles reales.
             // Propiedades propagables por -D (benchmark.bat las pasa si se desea override).
             programArgument("--width=" + System.getProperty("organellium.window.width", "1920"))

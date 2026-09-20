@@ -42,6 +42,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <pre>
  *   mode=pregen
  *   radius=128
+ *   view=8      (opcional: render distance del cliente; default 8)
  *   seed=1024
  *   regen=true
  * </pre>
@@ -77,6 +78,20 @@ public final class BenchmarkAutoPilot {
     private volatile Integer pendingRadius;
     private volatile Long pendingSeed;
     private volatile boolean pendingRegen;
+    /**
+     * Render distance del cliente durante el pregen. NO es cosmetico:
+     * IntegratedServer fija la view distance del server = max(2, options.renderDistance)
+     * y ChunkMap hace clamp(player.requestedViewDistance, 2, serverViewDistance), asi que
+     * este valor decide cuantos chunks del pregen se le MANDAN al cliente. Con 32 el
+     * cliente recibe el area entera y sus hilos de mesh se comen el CPU del worldgen
+     * (mismo JVM). Con 2 se ve una isla de ~5 chunks. Default 8: el terreno llena la
+     * pantalla (la niebla tapa el borde) y el cliente solo procesa ~289 chunks.
+     */
+    private volatile int pendingView = DEFAULT_VIEW;
+    /** Vista por defecto del pregen (ver {@link #pendingView}). */
+    public static final int DEFAULT_VIEW = 8;
+    /** FPS objetivo durante el pregen (el render thread es CPU del mismo JVM). */
+    private static final int PREGEN_FPS = 30;
 
     private volatile boolean worldBootstrapped;
     private volatile boolean started;
@@ -111,6 +126,7 @@ public final class BenchmarkAutoPilot {
         try {
             String mode = null;
             Integer radius = null;
+            Integer view = null;
             Long seed = null;
             boolean regen = false;
             for (String line : Files.readAllLines(req.toPath(), StandardCharsets.UTF_8)) {
@@ -132,6 +148,12 @@ public final class BenchmarkAutoPilot {
                         } catch (NumberFormatException ignored) {
                         }
                     }
+                    case "view" -> {
+                        try {
+                            view = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
                     case "seed" -> {
                         try {
                             seed = Long.parseLong(val);
@@ -148,9 +170,12 @@ public final class BenchmarkAutoPilot {
                 this.pendingRadius = radius;
                 this.pendingSeed = seed;
                 this.pendingRegen = regen;
+                if (view != null) {
+                    this.pendingView = Math.max(2, Math.min(32, view));
+                }
                 this.timeoutSec = computeTimeout(radius);
-                LOGGER.info("Benchmark pregen request loaded: radius={} seed={} regen={} timeout={}s",
-                        radius, seed, regen, this.timeoutSec);
+                LOGGER.info("Benchmark pregen request loaded: radius={} view={} seed={} regen={} timeout={}s",
+                        radius, this.pendingView, seed, regen, this.timeoutSec);
                 consumeRequestFile(req);
                 return true;
             }
@@ -293,6 +318,20 @@ public final class BenchmarkAutoPilot {
             return;
         }
         int radius = pendingRadius != null ? pendingRadius : OrganelliumPregenDriver.MAX_RADIUS;
+        // El pregen es un benchmark SERVER-SIDE: lo que importa es cuanto tarda el
+        // servidor en generar el area, no lo que renderiza el cliente. Pero el cliente
+        // vive en el MISMO JVM, asi que su carga resta. IntegratedServer fija la view
+        // distance del server = max(2, options.renderDistance) y ChunkMap hace
+        // clamp(player.requestedViewDistance, 2, serverViewDistance): con render 32 el
+        // servidor MANDA los 4225 chunks al cliente, sus hilos de mesh saturan los 6
+        // cores fisicos y el worldgen se queda sin CPU (observado: la prueba se cuelga).
+        // Default 8 = terreno hasta el horizonte con niebla (aspecto normal) y solo
+        // ~289 chunks en el cliente. Override con `view=N` en el request.
+        mc.options.renderDistance().set(pendingView);
+        mc.options.simulationDistance().set(5);
+        mc.options.framerateLimit().set(PREGEN_FPS);
+        LOGGER.info("Benchmark pregen: client view={} sim=5 fps={} (server-side throughput test)",
+                pendingView, PREGEN_FPS);
         // Posicion fija en el ORIGEN (centro del pregen): ambos lados del A/B
         // reciben el MISMO set de chunks y el cliente no introduce varianza.
         if (mc.player != null) {

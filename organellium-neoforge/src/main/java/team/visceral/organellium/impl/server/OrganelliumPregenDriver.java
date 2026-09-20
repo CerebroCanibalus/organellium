@@ -15,22 +15,44 @@ import java.util.List;
 
 /**
  * Pregen driver (FASE D / "distant view"): generates a chunk view LARGER than the
- * vanilla 32-chunk cap by force-ticketing every chunk in a Chebyshev radius.
+ * vanilla 32-chunk cap.
  *
- * <p>Why this exists: vanilla caps the player view distance at 32 chunks and only
- * generates chunks around a player ticket. To measure - and later to serve - a
- * distant view (up to {@link #MAX_RADIUS} = 128 chunks) the server needs a
- * player-independent generation driver. This is that driver: it adds one
- * {@link #PREGEN_TICKET} region ticket (level 33 = FULL, NOT ticking) per chunk,
- * then counts how many reach FULL and reports chunks/second.</p>
+ * <h2>Por que existe</h2>
+ * <p>Vanilla limita la view distance a 32 chunks y solo genera chunks alrededor de
+ * un ticket de jugador. Para medir - y mas adelante servir - una vista distante
+ * (hasta {@link #MAX_RADIUS} = 128) el servidor necesita un driver de generacion
+ * independiente del jugador. Ese es este driver.</p>
  *
- * <p>Measured metric: {@code chunksPerSec} = target chunks that reached FULL
- * divided by wall-clock seconds. This is a THROUGHPUT metric (multiplayer-first):
- * it saturates the worldgen pipeline instead of measuring single-chunk latency.</p>
+ * <h2>Por que ventana acotada y NO un flood plano (aprendido a golpes 2026-09-19)</h2>
+ * <p>La primera version metia un ticket nivel 33 (FULL) por chunk para TODA el area
+ * de golpe. Eso parecia lo natural, pero vanilla {@code ChunkGenerationTask} NO
+ * escala asi:</p>
+ * <pre>
+ *   scheduleLayer(status):
+ *     for x in [pos-r .. pos+r]:            // r = radio acumulado de la capa
+ *       for z in [...]:
+ *         scheduleChunkInLayer(status, cache.get(x,z));   // applyStep POR VECINO
+ * </pre>
+ * <p>Cada tarea ejecuta su capa sobre todo el vecindario y <b>queda esperando los
+ * futures de vecinos que a su vez esperan</b>. Con un nivel plano (todos 33) no hay
+ * direccion: el fan-out es O(N*r^2) y el trabajo se multiplica. Vanilla evita esto
+ * con el <b>gradiente</b> del ticket de jugador (nivel = 26 + distancia): los chunks
+ * internos terminan antes y ya estan listos cuando los externos los necesitan.</p>
+ * <p>Medido: radio 4 (81 chunks, ~81 en vuelo) = 65 chunks/s; radio 32 con 4096 en
+ * vuelo = 1.6 chunks/s (los 11 Worker-Main quemaban 374s de CPU para 90 chunks).</p>
+ * <p>Fix: mantener solo {@link #MAX_INFLIGHT} chunks vivos a la vez y liberar el
+ * ticket en cuanto alcanzan FULL. El vecindario del chunk recien completado queda
+ * sostenido por la propagacion de sus vecinos aun en vuelo (mismo nivel de status
+ * que necesitan), asi que no se descarga ni regenera: la ventana avanza como un
+ * frente de onda y la memoria queda O(ventana) en vez de O(radio^2).</p>
  *
- * <p>Kill switch / cleanup: {@link #stop()} removes every ticket. The driver never
- * runs automatically - it must be started by {@code /organellium pregen <radius>}
- * or by the benchmark autopilot request file ({@code mode=pregen}).</p>
+ * <h2>Metrica</h2>
+ * <p>{@code chunksPerSec} = chunks que alcanzaron FULL / segundos. Es THROUGHPUT
+ * (multiplayer-first), no latencia single-chunk.</p>
+ *
+ * <p>Kill switch: {@link #stop()} libera los tickets vivos. El driver nunca corre
+ * solo; lo arrancan {@code /organellium pregen <radius>} o el autopilot del harness
+ * ({@code mode=pregen}).</p>
  */
 public final class OrganelliumPregenDriver {
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/Pregen");
@@ -38,18 +60,22 @@ public final class OrganelliumPregenDriver {
 
     /**
      * Ticket propio (NO {@code TicketType.FORCED}): evita solaparse con `/forceload`
-     * (que usa nivel 31 = ENTITY_TICKING). Nivel 33 = FULL sin ticking, que es lo que
-     * queremos medir (worldgen puro, sin simulacion de bloques/entidades).
+     * (que usa nivel 31 = ENTITY_TICKING). Nivel 33 = FULL sin ticking: worldgen puro,
+     * sin simulacion de bloques/entidades.
      */
     private static final TicketType<ChunkPos> PREGEN_TICKET =
             TicketType.create("organellium_pregen", Comparator.comparingLong(ChunkPos::toLong));
 
-    /** Hard cap: the largest view radius the driver will generate. */
+    /** Hard cap: la vista mas grande que el driver genera. */
     public static final int MAX_RADIUS = 128;
-    /** Tickets added per server tick: avoids a single-tick hitch when radius is large. */
-    private static final int TICKETS_PER_TICK = 4096;
-    /** Progress scan period (ticks). */
-    private static final int SCAN_INTERVAL_TICKS = 20;
+    /**
+     * Chunks con ticket vivo a la vez. Calibrado contra la explosion O(N*r^2) de
+     * {@code ChunkGenerationTask}: con ~100 en vuelo el frente de onda se comporta
+     * como un pregen normal (decenas de chunks/s); con miles, colapsa a ~1.6 ch/s.
+     */
+    private static final int MAX_INFLIGHT = 128;
+    /** Tick del log de progreso (20 ticks = 1s @ 20 TPS). */
+    private static final int LOG_INTERVAL_TICKS = 20;
 
     public static OrganelliumPregenDriver getInstance() {
         return INSTANCE;
@@ -59,28 +85,27 @@ public final class OrganelliumPregenDriver {
     private volatile boolean done;
     private volatile int radius;
     private volatile int total;
-    private volatile int generated;
+    private volatile int completed;
+    private volatile int admitted;
     private volatile long startNanos;
     private volatile long endNanos;
     private volatile double chunksPerSec;
 
     private ServerLevel level;
     private List<ChunkPos> targets = List.of();
-    private int ticketCursor;
-    private boolean ticketsComplete;
-    private long[] remaining = new long[0];
+    /** Indices de targets admitidos que aun NO alcanzaron FULL (swap-remove O(1)). */
+    private int[] remainingIdx = new int[0];
     private int remainingCount;
-    private int scanCountdown;
+    private int ticksSinceLog;
 
     private OrganelliumPregenDriver() {
     }
 
-    /** True while a pregen run is in flight. */
     public boolean isActive() {
         return active;
     }
 
-    /** True once a pregen run reached 100% (until the next start/stop). */
+    /** True una vez que el run llego a 100% (hasta el siguiente start/stop). */
     public boolean isDone() {
         return done;
     }
@@ -94,14 +119,14 @@ public final class OrganelliumPregenDriver {
     }
 
     public int generated() {
-        return generated;
+        return completed;
     }
 
     public double chunksPerSec() {
         return chunksPerSec;
     }
 
-    /** Starts a run on {@code level} with a Chebyshev radius in [1, {@link #MAX_RADIUS}]. */
+    /** Arranca un run en {@code level} con radio Chebyshev en [1, {@link #MAX_RADIUS}]. */
     public synchronized boolean start(ServerLevel level, int requestedRadius) {
         if (active) {
             return false;
@@ -111,41 +136,44 @@ public final class OrganelliumPregenDriver {
         this.radius = r;
         this.targets = buildTargets(r);
         this.total = this.targets.size();
-        this.remaining = new long[this.total];
-        for (int i = 0; i < this.total; i++) {
-            this.remaining[i] = this.targets.get(i).toLong();
-        }
-        this.remainingCount = this.total;
-        this.generated = 0;
-        this.ticketCursor = 0;
-        this.ticketsComplete = false;
-        this.scanCountdown = SCAN_INTERVAL_TICKS;
+        this.remainingIdx = new int[this.total];
+        this.remainingCount = 0;
+        this.completed = 0;
+        this.admitted = 0;
+        this.ticksSinceLog = 0;
         this.startNanos = System.nanoTime();
         this.endNanos = 0L;
         this.chunksPerSec = 0.0;
         this.done = false;
         this.active = true;
-        LOGGER.info("[Pregen] START radius={} total={} chunks (Chebyshev view; vanilla cap is 32)", r, this.total);
+        Runtime rt = Runtime.getRuntime();
+        LOGGER.info("[Pregen] START radius={} total={} chunks (Chebyshev view; vanilla cap 32) "
+                        + "window={} heap={}/{}MB",
+                r, this.total, MAX_INFLIGHT,
+                (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
+                rt.maxMemory() / (1024L * 1024L));
         return true;
     }
 
-    /** Cancels the run and removes every ticket added so far. */
+    /** Cancela el run y libera todos los tickets vivos. */
     public synchronized void stop() {
+        int released = 0;
         if (level != null) {
-            for (int i = 0; i < ticketCursor; i++) {
-                ChunkPos p = targets.get(i);
+            for (int i = 0; i < remainingCount; i++) {
+                ChunkPos p = targets.get(remainingIdx[i]);
                 level.getChunkSource().removeRegionTicket(PREGEN_TICKET, p, 0, p);
+                released++;
             }
         }
-        LOGGER.info("[Pregen] STOP (released {} tickets)", ticketCursor);
+        LOGGER.info("[Pregen] STOP (released {} tickets, completed {}/{})", released, completed, total);
         active = false;
         done = false;
         targets = List.of();
-        remaining = new long[0];
+        remainingIdx = new int[0];
         remainingCount = 0;
-        ticketCursor = 0;
+        admitted = 0;
+        completed = 0;
         total = 0;
-        generated = 0;
     }
 
     @SubscribeEvent
@@ -163,46 +191,46 @@ public final class OrganelliumPregenDriver {
     private void tick(ServerLevel lvl) {
         long now = System.nanoTime();
 
-        if (!ticketsComplete) {
-            int end = Math.min(ticketCursor + TICKETS_PER_TICK, total);
-            for (int i = ticketCursor; i < end; i++) {
-                ChunkPos p = targets.get(i);
-                lvl.getChunkSource().addRegionTicket(PREGEN_TICKET, p, 0, p);
-            }
-            ticketCursor = end;
-            if (ticketCursor >= total) {
-                ticketsComplete = true;
-                LOGGER.info("[Pregen] tickets queued: {} ({}ms). Generation saturating...",
-                        total, (now - startNanos) / 1_000_000L);
-            }
-        }
-
-        if (--scanCountdown > 0) {
-            return;
-        }
-        scanCountdown = SCAN_INTERVAL_TICKS;
-
-        // Shrinkable scan: check only chunks that are not FULL yet.
+        // 1. Contar los admitidos que llegaron a FULL y LIBERAR su ticket. El chunk
+        //    queda sostenido por la propagacion de los vecinos aun en vuelo (justo
+        //    el status que necesitan), asi que no se descarga ni regenera.
         int i = 0;
         while (i < remainingCount) {
-            long key = remaining[i];
-            if (lvl.getChunkSource().getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key)) != null) {
-                remaining[i] = remaining[remainingCount - 1];
+            ChunkPos p = targets.get(remainingIdx[i]);
+            if (lvl.getChunkSource().getChunkNow(p.x, p.z) != null) {
+                lvl.getChunkSource().removeRegionTicket(PREGEN_TICKET, p, 0, p);
+                remainingIdx[i] = remainingIdx[remainingCount - 1];
                 remainingCount--;
-                generated++;
+                completed++;
             } else {
                 i++;
             }
         }
 
-        double elapsedSec = (now - startNanos) / 1e9;
-        double rate = generated / Math.max(elapsedSec, 1e-9);
-        double eta = rate > 1e-9 ? remainingCount / rate : 0.0;
-        LOGGER.info("[Pregen] progress={}/{} remaining={} elapsed={}s rate={} chunksPerSec eta={}s ticketsQueued={}",
-                generated, total, remainingCount,
-                fmt(elapsedSec), fmt(rate), fmt(eta), ticketCursor);
+        // 2. Admitir mientras haya ventana libre (frente de onda acotado).
+        while (admitted < total && (admitted - completed) < MAX_INFLIGHT) {
+            int idx = admitted++;
+            ChunkPos p = targets.get(idx);
+            lvl.getChunkSource().addRegionTicket(PREGEN_TICKET, p, 0, p);
+            remainingIdx[remainingCount++] = idx;
+        }
 
-        if (ticketsComplete && remainingCount == 0) {
+        // 3. Log de progreso + recursos.
+        if (++ticksSinceLog >= LOG_INTERVAL_TICKS) {
+            ticksSinceLog = 0;
+            double elapsedSec = (now - startNanos) / 1e9;
+            double rate = completed / Math.max(elapsedSec, 1e-9);
+            double eta = rate > 1e-9 ? (total - completed) / rate : 0.0;
+            Runtime rt = Runtime.getRuntime();
+            LOGGER.info("[Pregen] progress={}/{} inflight={} elapsed={}s rate={} chunksPerSec eta={}s "
+                            + "heap={}/{}MB",
+                    completed, total, admitted - completed,
+                    fmt(elapsedSec), fmt(rate), fmt(eta),
+                    (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
+                    rt.maxMemory() / (1024L * 1024L));
+        }
+
+        if (completed >= total) {
             finish(now);
         }
     }
@@ -217,7 +245,7 @@ public final class OrganelliumPregenDriver {
                 radius, total, fmt(elapsedSec), fmt(chunksPerSec));
     }
 
-    /** Human-readable status for {@code /organellium pregen status}. */
+    /** Estado legible para {@code /organellium pregen status}. */
     public String report() {
         if (done) {
             return "Pregen DONE radius=" + radius + " total=" + total
@@ -226,17 +254,19 @@ public final class OrganelliumPregenDriver {
         }
         if (active) {
             double elapsedSec = (System.nanoTime() - startNanos) / 1e9;
-            double rate = generated / Math.max(elapsedSec, 1e-9);
-            return "Pregen RUNNING radius=" + radius + " generated=" + generated + "/" + total
+            double rate = completed / Math.max(elapsedSec, 1e-9);
+            return "Pregen RUNNING radius=" + radius + " generated=" + completed + "/" + total
+                    + " inflight=" + (admitted - completed)
                     + " elapsed=" + fmt(elapsedSec) + "s rate=" + fmt(rate) + " chunksPerSec";
         }
         return "Pregen idle (max radius " + MAX_RADIUS + ").";
     }
 
     /**
-     * Target list: every chunk in the Chebyshev square of side {@code 2r+1},
-     * ordered by squared distance to the origin so nearby chunks are ticketed
-     * (and complete) first - monotonic progress and a stable view.
+     * Lista de objetivos: el cuadrado Chebyshev de lado {@code 2r+1}, ordenado por
+     * distancia al origen. El orden ES el gradiente practico: con la ventana
+     * acotada, los chunks cercanos se admiten (y completan) primero, asi el frente
+     * de onda crece como un disco y la cola se guarda/descarga sola.
      */
     private static List<ChunkPos> buildTargets(int r) {
         int side = 2 * r + 1;

@@ -1,11 +1,16 @@
 # write_request.ps1 - escribe el request file que consume BenchmarkAutoPilot.
-# Uso: . ".\lib\write_request.ps1" -Radius 128 -Seed 1024 -Regen:$false
+# Uso: . ".\lib\write_request.ps1" -Radius 128 -View 8 -Seed 1024 -Regen:$false
 #
 # Desde 2026-09-19 el unico modo es pregen (vista Chebyshev server-side, radio
 # hasta 128). Los modos flight/teleport fueron eliminados.
+#
+# -View = render distance del CLIENTE durante el pregen (no es cosmetico: decide
+# cuantos chunks del pregen le manda el servidor al cliente; ver BenchmarkAutoPilot).
+# Default 8: terreno hasta el horizonte (aspecto normal) sin ahogar el worldgen.
 
 param(
     [int]$Radius   = 128,
+    [int]$View     = 8,
     [int]$Seed     = 1024,
     [bool]$Regen   = $false
 )
@@ -17,6 +22,8 @@ $OptionsSrc = Join-Path $ScriptRoot 'benchmark-options.txt'
 
 if ($Radius -lt 1) { $Radius = 1 }
 if ($Radius -gt 128) { $Radius = 128 }
+if ($View -lt 2) { $View = 2 }
+if ($View -gt 32) { $View = 32 }
 
 # Consume-on-delete: borrar request previo (leccion W2.5).
 $oldRequest = Join-Path $RunDir 'benchmark-request.txt'
@@ -28,7 +35,7 @@ if (Test-Path $OptionsSrc) {
 }
 
 # Escribir request nuevo.
-$lines = @("mode=pregen", "radius=$Radius", "seed=$Seed")
+$lines = @("mode=pregen", "radius=$Radius", "view=$View", "seed=$Seed")
 if ($Regen) { $lines += "regen=true" }
 $RequestPath = Join-Path $RunDir 'benchmark-request.txt'
 $lines | Out-File -FilePath $RequestPath -Encoding ascii -NoNewline:$false

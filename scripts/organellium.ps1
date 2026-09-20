@@ -97,6 +97,7 @@ function Do-Profile {
     # eliminados): genera una vista Chebyshev server-side de radio N (max 128) y
     # reporta chunks/segundo.
     $radius = 128
+    $view   = 8
     $seed   = 1024
     $regen  = $false
     $extra  = @()
@@ -104,6 +105,7 @@ function Do-Profile {
     for ($i = 0; $i -lt $Rest.Count; $i++) {
         switch ($Rest[$i]) {
             '--radius' { if (($i + 1) -lt $Rest.Count) { $radius = [int]$Rest[$i + 1]; $i++ } }
+            '--view'   { if (($i + 1) -lt $Rest.Count) { $view = [int]$Rest[$i + 1]; $i++ } }
             '--seed'   { if (($i + 1) -lt $Rest.Count) { $seed = [int]$Rest[$i + 1]; $i++ } }
             '--regen'  { $regen = $true }
             '--extra' {
@@ -130,12 +132,14 @@ function Do-Profile {
 
     if ($radius -lt 1) { $radius = 1 }
     if ($radius -gt 128) { $radius = 128 }
+    if ($view -lt 2) { $view = 2 }
+    if ($view -gt 32) { $view = 32 }
     $total = [int][Math]::Pow(2 * $radius + 1, 2)
 
-    Write-Host "[INFO] profile(pregen) radius=$radius ($total chunks) seed=$seed regen=$regen"
+    Write-Host "[INFO] profile(pregen) radius=$radius ($total chunks) view=$view seed=$seed regen=$regen"
     if ($extra.Count -gt 0) { Write-Host "[INFO] extra: $($extra -join ' ')" }
 
-    & "$LibDir\write_request.ps1" -Radius $radius -Seed $seed -Regen:$regen
+    & "$LibDir\write_request.ps1" -Radius $radius -View $view -Seed $seed -Regen:$regen
 
     # Timeout in-game (espejo de BenchmarkAutoPilot.computeTimeout) + margen de arranque.
     $inGame = [Math]::Max(900, [int]($total / 10) + 300)

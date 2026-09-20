@@ -37,11 +37,14 @@ if ($Task -in @('runClient','runVanillaClient','runGameTestCiClient') -and $Time
     $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', "gradlew.bat $($gradleArgs -join ' ') > `"$LogPath`" 2>&1") -WindowStyle Hidden -PassThru
     $waited = $proc.WaitForExit($TimeoutSec * 1000)
     if (-not $waited) {
-        Write-Host "[WARN] gradlew no respondio en $TimeoutSec s; matando JVM y wrapper"
-        Get-Process -Name java -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-        Get-Process -Name gradle -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Seconds 1
+        Write-Host "[WARN] gradlew no respondio en $TimeoutSec s; matando el arbol del run"
+        # Matar SOLO el arbol del cmd.exe lanzado (cmd -> gradlew.bat -> java).
+        # NUNCA `Get-Process java | Stop-Process`: se lleva por delante el daemon de
+        # Gradle y, peor, deja el JVM del juego a medias con el mundo y latest.log
+        # BLOQUEADOS -> el siguiente run aborta con "Failed to read level ... data"
+        # (bug observado 2026-09-19).
+        & taskkill.exe /T /F /PID $proc.Id 2>&1 | Out-Null
+        Start-Sleep -Seconds 2
         $ec = -1073740791  # simular crash code
     } else {
         $ec = $proc.ExitCode

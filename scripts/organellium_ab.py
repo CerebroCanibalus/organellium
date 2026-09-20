@@ -69,6 +69,7 @@ AB_BASE = REPO_ROOT / "build" / "ab"
 
 MAX_RADIUS = 128
 DEFAULT_RADIUS = 128
+DEFAULT_VIEW = 8
 # Margen de startup medido en esta maquina ~25s (mod loading + carga de mundo).
 STARTUP_MARGIN_SEC = 90
 # Margen extra sobre el timeout in-game del autopilot (que es la red primaria).
@@ -272,19 +273,19 @@ def write_request_file(lines_req):
     REQUEST_FILE.write_text("\n".join(lines_req) + "\n", encoding="ascii")
 
 
-def run_pregen(name, extra_args, radius, seed, regen, log_path, timeout_sec):
+def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_sec):
     """Ejecuta una corrida de pregen via gradlew runClient.
 
-    Escribe mode=pregen radius=N seed=S regen=true en benchmark-request.txt.
+    Escribe mode=pregen radius=N view=V seed=S regen=true en benchmark-request.txt.
     El autopilot abre el mundo, arma el driver server-side y sale al terminar.
     """
-    lines_req = ["mode=pregen", f"radius={radius}", f"seed={seed}"]
+    lines_req = ["mode=pregen", f"radius={radius}", f"view={view}", f"seed={seed}"]
     if regen:
         lines_req.append("regen=true")
     write_request_file(lines_req)
 
     total = (2 * radius + 1) ** 2
-    print(f"[INFO] pregen '{name}' radius={radius} ({total} chunks) seed={seed} regen={regen}", flush=True)
+    print(f"[INFO] pregen '{name}' radius={radius} ({total} chunks) view={view} seed={seed} regen={regen}", flush=True)
     print(f"[INFO] extra: {' '.join(extra_args) if extra_args else '(none)'}", flush=True)
     print(f"[INFO] timeout: {timeout_sec}s (in-game {compute_timeout(radius)}s)", flush=True)
     print(f"[INFO] log: {log_path}", flush=True)
@@ -433,7 +434,7 @@ def write_csv(rows, path):
             )
 
 
-def write_report(name, config_a, config_b, rows, path, radius, seed, threshold_pct=5.0):
+def write_report(name, config_a, config_b, rows, path, radius, seed, threshold_pct=5.0, view=DEFAULT_VIEW):
     with open(path, "w", encoding="utf-8") as f:
         f.write(f"# A/B Report: {name}\n\n")
         f.write(f"Generated: {datetime.now().isoformat()}\n\n")
@@ -443,6 +444,7 @@ def write_report(name, config_a, config_b, rows, path, radius, seed, threshold_p
         f.write("## Benchmark\n\n")
         f.write("- **Mode**: pregen (vista Chebyshev server-side, sin jugador en movimiento)\n")
         f.write(f"- **Radius**: {radius} chunks ({((2*radius+1)**2)} chunks)\n")
+        f.write(f"- **Client view**: {view} chunks (lo que renderiza el cliente durante el test)\n")
         f.write(f"- **Seed**: {seed}\n")
         f.write("- **Metrica primaria**: chunks/segundo (MAYOR es mejor)\n\n")
         f.write("## Results\n\n")
@@ -532,6 +534,10 @@ def main():
     p.add_argument("--config-b", default="", help="Flags -D para treatment")
     p.add_argument("--radius", type=int, default=DEFAULT_RADIUS,
                    help=f"Radio Chebyshev en chunks (1..{MAX_RADIUS}, default {DEFAULT_RADIUS})")
+    p.add_argument("--view", type=int, default=DEFAULT_VIEW,
+                   help="Render distance del CLIENTE durante el pregen (2..32, default "
+                        f"{DEFAULT_VIEW}). Decide cuantos chunks del pregen recibe el cliente: "
+                        "subirlo demasiado ahoga el worldgen (mismo JVM).")
     p.add_argument("--seed", type=int, default=1024, help="Seed del mundo (default: 1024)")
     p.add_argument("--regen", action="store_true", help="Borrar mundo bench antes de cargar")
     p.add_argument("--threshold", type=float, default=5.0,
@@ -542,6 +548,9 @@ def main():
     args = p.parse_args(normalize_argv(sys.argv[1:]))
     if args.radius < 1 or args.radius > MAX_RADIUS:
         print(f"[ERROR] --radius debe estar en [1, {MAX_RADIUS}]", file=sys.stderr)
+        sys.exit(2)
+    if args.view < 2 or args.view > 32:
+        print("[ERROR] --view debe estar en [2, 32]", file=sys.stderr)
         sys.exit(2)
     config_a = parse_extra_args(args.config_a)
     config_b = parse_extra_args(args.config_b)
@@ -568,9 +577,9 @@ def main():
         timeout_sec = compute_timeout(args.radius) + HARD_KILL_EXTRA_SEC
         log_a = out_dir / "config_a.log"
         log_b = out_dir / "config_b.log"
-        if not run_pregen(f"{args.name} A", config_a, args.radius, args.seed, args.regen, log_a, timeout_sec):
+        if not run_pregen(f"{args.name} A", config_a, args.radius, args.view, args.seed, args.regen, log_a, timeout_sec):
             print("[WARN] pregen A termino con error; continuando con parseo parcial", flush=True)
-        if not run_pregen(f"{args.name} B", config_b, args.radius, args.seed, args.regen, log_b, timeout_sec):
+        if not run_pregen(f"{args.name} B", config_b, args.radius, args.view, args.seed, args.regen, log_b, timeout_sec):
             print("[WARN] pregen B termino con error; continuando con parseo parcial", flush=True)
 
     a_metrics = parse_log(out_dir / "config_a.log")
@@ -584,7 +593,7 @@ def main():
     rows = compare(a_metrics, b_metrics, threshold_pct=args.threshold)
     write_csv(rows, out_dir / "comparison.csv")
     write_report(args.name, args.config_a, args.config_b, rows, out_dir / "report.txt",
-                 radius=args.radius, seed=args.seed, threshold_pct=args.threshold)
+                 radius=args.radius, seed=args.seed, threshold_pct=args.threshold, view=args.view)
 
     print(f"\n{'=' * 80}")
     print(f"A/B pregen: {args.name} (radius={args.radius})")
