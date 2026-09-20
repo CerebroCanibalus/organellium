@@ -273,6 +273,28 @@ def write_request_file(lines_req):
     REQUEST_FILE.write_text("\n".join(lines_req) + "\n", encoding="ascii")
 
 
+def kill_tree(proc):
+    """Mata el ARBOL del proceso lanzado (cmd -> gradlew.bat -> java).
+
+    NUNCA un kill masivo de java: deja el JVM del juego a medias con el mundo y
+    latest.log BLOQUEADOS, y la corrida siguiente aborta con 'Failed to read level
+    ... data' (bug observado 2026-09-19). Con 16 configs en serie un solo cuelgue
+    envenenaria todo el resto.
+    """
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                           capture_output=True)
+        else:
+            proc.kill()
+    except Exception as e:
+        print(f"[WARN] kill_tree fallo: {e}", flush=True)
+    try:
+        proc.wait(timeout=10)
+    except Exception:
+        pass
+
+
 def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_sec):
     """Ejecuta una corrida de pregen via gradlew runClient.
 
@@ -309,8 +331,8 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
                 f.write(chunk)
                 f.flush()
                 if time.time() - start > timeout_sec:
-                    print("[WARN] timeout duro; matando JVM", flush=True)
-                    proc.kill()
+                    print("[WARN] timeout duro; matando el arbol del proceso", flush=True)
+                    kill_tree(proc)
                     break
         except Exception as e:
             print(f"[WARN] stream error: {e}", flush=True)
