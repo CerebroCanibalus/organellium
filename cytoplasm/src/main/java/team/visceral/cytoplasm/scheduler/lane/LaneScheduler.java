@@ -27,7 +27,7 @@ import java.util.function.Supplier;
  * <p>Es puro Java (sin Minecraft) — testeable con JUnit. El host decide que
  * executor usar por lane y como batchear en GPU.</p>
  *
- * <p><b>Reglas de la lane GPU</b>:
+ * <p><b>Reglas de la lane GPU</b>:</p>
  * <ul>
  *   <li>Solo se usa si {@code gpuSuitability != NEVER}, hay {@code gpuWork} y
  *       {@link GpuLane#isAvailable()} es true.</li>
@@ -35,7 +35,7 @@ import java.util.function.Supplier;
  *       ({@link #gpuFallbacks}).</li>
  *   <li>Nunca bloquea: los dependientes se despachan desde el callback de
  *       completado, en el hilo que complete el future.</li>
- * </ul></p>
+ * </ul>
  *
  * <p><b>Thread-safety</b>: el estado del DAG se muta bajo un monitor; el
  * despacho usa un guard de reentrada para que completados sincronicos no

@@ -247,7 +247,7 @@ public final class ChunkPhaseRegistry {
      * Idempotent: callers may invoke at every startup; existing
      * registrations with the same name are replaced.
      *
-     * <p>Vanilla 12 phases mapped:
+     * <p>Vanilla 12 phases mapped:</p>
      * <ul>
      *   <li>STRUCTURE_STARTS (vanilla 1) — BUILD lane, vanilla execution</li>
      *   <li>BIOMES (vanilla 2) — GPU lane, embarrassingly parallel</li>
@@ -255,7 +255,7 @@ public final class ChunkPhaseRegistry {
      *   <li>SURFACE (vanilla 4) — BUILD lane, depends on BIOMES + NOISE</li>
      *   <li>CARVERS (vanilla 5) — BUILD lane, depends on SURFACE</li>
      *   <li>FEATURES (vanilla 6) — BUILD lane, depends on SURFACE</li>
-     * </ul></p>
+     * </ul>
      *
      * <p>The other 6 vanilla statuses (EMPTY, INITIALIZE_LIGHT, LIGHT,
      * SPAWN, FULL, plus STRUCTURE_STARTS) stay on vanilla execution; they

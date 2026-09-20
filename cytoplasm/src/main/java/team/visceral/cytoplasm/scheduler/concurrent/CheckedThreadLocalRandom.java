@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Default is OFF so production runs never throw unexpected AssertionErrors.
  * When ON, any code path that calls {@link #assertThreadSafe()} from a thread
  * NOT in the whitelist triggers a clean AssertionError with thread id, stack
- * trace, and a hint pointing at the offending vanilla call.</b></p>
+ * trace, and a hint pointing at the offending vanilla call.</p>
  *
  * <p><b>Multiplayer-first design</b>: a vanilla server has more concurrent
  * threads than singleplayer (per-player view distance computation, async chunk
@@ -142,12 +142,12 @@ public final class CheckedThreadLocalRandom {
      * detection is disabled, this is a no-op (zero overhead in production).
      *
      * <p>When detection is enabled and the current thread is NOT in the
-     * whitelist, throws {@link AssertionError} with:
+     * whitelist, throws {@link AssertionError} with:</p>
      * <ul>
      *   <li>the offending thread id + name</li>
      *   <li>a hint pointing at vanilla {@code ThreadLocalRandom.current()} usage</li>
      *   <li>the top of the stack trace (where the assertion was thrown)</li>
-     * </ul></p>
+     * </ul>
      *
      * <p>This is the function called by vanilla integration points BEFORE
      * accessing the per-chunk random state.</p>

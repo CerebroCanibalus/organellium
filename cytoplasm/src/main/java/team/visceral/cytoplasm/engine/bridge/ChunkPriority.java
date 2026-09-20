@@ -10,8 +10,8 @@ package team.visceral.cytoplasm.engine.bridge;
  * vanilla's numeric priority into a small enum so implementations can switch
  * on it without leaking MC numeric types into the Cytoplasm API.</p>
  *
- * <p>Order in the enum matters: {@link #LOW} < {@link #NORMAL} < {@link #HIGH}
- * < {@link #URGENT} — implementations may rely on {@link #ordinal()} for
+ * <p>Order in the enum matters: {@link #LOW} &lt; {@link #NORMAL} &lt; {@link #HIGH}
+ * &lt; {@link #URGENT} — implementations may rely on {@link #ordinal()} for
  * ordering comparisons.</p>
  *
  * <p>Future FASE 2.2+ may introduce per-player priority classes (each player
