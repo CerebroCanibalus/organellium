@@ -200,6 +200,13 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // la generacion desde un hilo (worldgenMailbox); con esto las tasks van a nuestro
             // pool. Default OFF.
             systemProperty("organellium.driver.parallel", providers.systemProperty("organellium.driver.parallel").getOrElse("false"))
+        // M1': exclusion mutua REAL en la escritura del PalettedContainer, en vez del detector de
+        // vanilla (que aborta y filtra el permiso -> contenedor envenenado). Kill switch REAL:
+        // con OFF el mixin NO se aplica y queda el detector original.
+        systemProperty("organellium.section.lock", providers.systemProperty("organellium.section.lock").getOrElse("false"))
+        // Override de la separacion de admision, solo para EXPERIMENTOS de techo. -1 = usar la
+        // huella medida de la piramide (valor correcto de produccion).
+        systemProperty("organellium.driver.separation", providers.systemProperty("organellium.driver.separation").getOrElse("-1"))
             // FEATURES paralelo (2026-09-21): area lock 3x3 por blockStateWriteRadius(1).
             // Requiere motor ON. Default OFF: el lock evita corrupcion, pero el ORDEN entre
             // escrituras solapadas de chunks vecinos queda a merced del scheduler.

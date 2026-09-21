@@ -145,11 +145,18 @@ public final class OrganelliumGenerationDriver {
         FANOUT_RADIUS = ok ? fanout : 12;
         WRITE_RADIUS = ok ? Math.max(0, write) : 2;
         FOOTPRINT_RADIUS = FANOUT_RADIUS + WRITE_RADIUS;
-        MIN_SEPARATION = 2 * FOOTPRINT_RADIUS + 1;
+        // Override para EXPERIMENTOS: con `organellium.section.lock` las escrituras ya son
+        // mutuamente excluyentes, asi que la exclusion grande deja de ser necesaria para la
+        // SEGURIDAD. Sirve para medir el TECHO de paralelismo (cuanto ganariamos si el orden
+        // canonico de M3 estuviera resuelto). OJO: con huellas solapadas el ORDEN de las
+        // escrituras entre chunks deja de ser determinista -> NO es configuracion de produccion.
+        int override = Integer.getInteger("organellium.driver.separation", -1);
+        MIN_SEPARATION = override > 0 ? override : 2 * FOOTPRINT_RADIUS + 1;
         LOGGER.info("[GenerationDriver] huella leida de la piramide vanilla: fanout={} "
-                + "escritura={} -> huella={} separacion={}{}",
+                + "escritura={} -> huella={} separacion={}{}{}",
                 FANOUT_RADIUS, WRITE_RADIUS, FOOTPRINT_RADIUS, MIN_SEPARATION,
-                ok ? "" : " (FALLBACK: la lectura fallo)");
+                ok ? "" : " (FALLBACK: la lectura fallo)",
+                override > 0 ? " (OVERRIDE de experimento)" : "");
     }
 
     private static final OrganelliumGenerationDriver INSTANCE = new OrganelliumGenerationDriver();

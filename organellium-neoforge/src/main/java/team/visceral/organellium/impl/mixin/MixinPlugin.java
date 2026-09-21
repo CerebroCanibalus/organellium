@@ -72,21 +72,23 @@ public class MixinPlugin implements IMixinConfigPlugin {
      * [DELTA] Mixins gateados por flag de runtime: FQN -> flag.
      *
      * <p>shouldApplyMixin() los consulta Y los loguea. Sin esta senal, un resultado
-     * NEUTRAL y "el mixin nunca se aplico" son INDISTINGUIBLES en el log — que es
+     * NEUTRAL y "el mixin nunca se aplico" son INDISTINGUIBLES en el log - que es
      * exactamente el modo de fallo que ya nos quemo con los 23 flags que no se
      * reenviaban (ver AGENTS.md, BUG SISTEMICO DE FLAGS). El A/B parsea la linea
      * [MixinGate] para DEMOSTRAR que el tratamiento se aplico (o no).</p>
      */
     private static final Map<String, String> FLAG_GATED_MIXINS = Map.of(
             "team.visceral.organellium.impl.mixin.features.server.SurfaceRulesContextMixin",
-            "organellium.surface.noAllocBiome");
+            "organellium.surface.noAllocBiome",
+            "team.visceral.organellium.impl.mixin.core.world.chunk.PalettedContainerWriteLockMixin",
+            "organellium.section.lock");
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un
      * resultado NEUTRAL y "el mixin nunca se aplico" son indistinguibles.
      *
      * <p><b>OJO: el gate efectivo vive aca (getMixins), NO en shouldApplyMixin.</b> Los
-     * mixins que el plugin agrega via getMixins() no pasan por shouldApplyMixin —
+     * mixins que el plugin agrega via getMixins() no pasan por shouldApplyMixin -
      * verificado 2026-09-21: la linea [MixinGate] puesta ahi jamas aparecio, y los dos A/B
      * de S1 dieron "neutral" con AMBOS lados corriendo el mixin (codigo identico). Es la
      * misma clase de bug que los 23 flags, un piso mas arriba.</p>
