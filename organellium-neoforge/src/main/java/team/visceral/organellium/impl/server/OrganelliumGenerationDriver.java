@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.LongAdder;
@@ -113,6 +114,28 @@ public final class OrganelliumGenerationDriver {
     /** Huella total (chunks de radio alrededor del centro) de una tarea admitida. */
     private static final int FOOTPRINT_RADIUS;
 
+    /**
+     * Entradas de la cola que mira cada barrido de `drainDeferred`.
+     *
+     * <p><b>Medido 2026-09-21</b>: sin tope, ese barrido corre en el SERVER thread en cada
+     * `dispatch` (o sea, cada tick) y con una cola de miles de tareas revienta el MSPT
+     * (5.76 -> 32.14 ms, +458%). La cola ROTA (las rechazadas van al final), asi que un tope
+     * chico igual barre todo con el tiempo.</p>
+     */
+    private static final int DRAIN_SCAN_LIMIT = 64;
+
+    /**
+     * Hilos PROPIOS del driver. 0 = compartir el pool del offload de fases.
+     *
+     * <p>Compartirlo es un error de diseno: las tareas del driver ocupan los mismos 6 hilos que
+     * el trabajo de fase, asi que el driver no AGREGA capacidad, la MUEVE (medido: workerTime
+     * -83.9%). El driver es scheduling corto; el trabajo pesado es de las fases.</p>
+     */
+    private static final int DRIVER_THREADS = Integer.getInteger("organellium.driver.threads", 0);
+
+    /** Cada cuantas tasks despachadas se loguea la telemetria (visibilidad de la admision). */
+    private static final long TELEMETRY_EVERY = 2000;
+
     static {
         int fanout = 0;
         int write = 0;
@@ -178,11 +201,15 @@ public final class OrganelliumGenerationDriver {
     private final AtomicBoolean signalLogged = new AtomicBoolean();
     private final AtomicBoolean overflowLogged = new AtomicBoolean();
 
+    /** Pool propio del driver (null = comparte el del offload de fases). */
+    private final ExecutorService ownPool = createOwnPool();
+
     public final LongAdder admitted = new LongAdder();
     public final LongAdder deferredCount = new LongAdder();
     public final LongAdder completed = new LongAdder();
     public final LongAdder failed = new LongAdder();
     public final LongAdder inlineFallback = new LongAdder();
+    public final LongAdder dispatched = new LongAdder();
 
     private OrganelliumGenerationDriver() {
     }
@@ -191,11 +218,28 @@ public final class OrganelliumGenerationDriver {
         return INSTANCE;
     }
 
+    private static ExecutorService createOwnPool() {
+        if (DRIVER_THREADS <= 0) {
+            return null;
+        }
+        java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+        return Executors.newFixedThreadPool(DRIVER_THREADS, r -> {
+            Thread t = new Thread(r, "organellium-driver-" + n.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
     /** Llamado desde el server thread con cada task pendiente de vanilla. */
     public void dispatch(ChunkGenerationTask task) {
         if (signalLogged.compareAndSet(false, true)) {
             LOGGER.info("[MixinGate] ParallelDriver APLICADO (flag organellium.driver.parallel={})",
                     ENABLED);
+        }
+        dispatched.increment();
+        long d = dispatched.sum();
+        if (d % TELEMETRY_EVERY == 0) {
+            LOGGER.info(telemetry());
         }
         if (tryAdmit(task)) {
             submit(task);
@@ -234,9 +278,9 @@ public final class OrganelliumGenerationDriver {
         drainDeferred();
     }
 
-    /** Admite lo que quepa de la cola (un solo barrido; no gira). */
+    /** Admite lo que quepa de la cola (barrido ACOTADO; no gira). */
     private void drainDeferred() {
-        int n = deferred.size();
+        int n = Math.min(deferred.size(), DRAIN_SCAN_LIMIT);
         for (int i = 0; i < n; i++) {
             ChunkGenerationTask t = deferred.poll();
             if (t == null) {
@@ -251,7 +295,7 @@ public final class OrganelliumGenerationDriver {
     }
 
     private void submit(ChunkGenerationTask task) {
-        ExecutorService pool = WorldgenPhaseOffloader.getInstance().getPool();
+        ExecutorService pool = ownPool != null ? ownPool : WorldgenPhaseOffloader.getInstance().getPool();
         try {
             pool.execute(() -> run(task));
         } catch (RejectedExecutionException e) {

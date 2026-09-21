@@ -210,6 +210,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // Override de la separacion de admision, solo para EXPERIMENTOS de techo. -1 = usar la
         // huella medida de la piramide (valor correcto de produccion).
         systemProperty("organellium.driver.separation", providers.systemProperty("organellium.driver.separation").getOrElse("-1"))
+        // Hilos PROPIOS del driver (0 = compartir el pool de fases, que es el default y esta
+        // medido como error: el driver le roba los hilos al trabajo pesado).
+        systemProperty("organellium.driver.threads", providers.systemProperty("organellium.driver.threads").getOrElse("0"))
             // FEATURES paralelo (2026-09-21): area lock 3x3 por blockStateWriteRadius(1).
             // Requiere motor ON. Default OFF: el lock evita corrupcion, pero el ORDEN entre
             // escrituras solapadas de chunks vecinos queda a merced del scheduler.
