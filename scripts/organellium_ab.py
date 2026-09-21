@@ -39,7 +39,8 @@ Metricas extraidas (regex-based, ASCII puro):
 
 Leccion aplicada (regla 14): variabilidad entre corridas es enorme. Aceptar
 varianza estadistica: promedios + delta umbral minimo (default 5%) para declarar
-cambio real, y SIEMPRE correr el swap (A/B y B/A) para descartar sesgo de orden.
+cambio real. El pregen es determinista (mundo fijo, seed fija, sin jugador en
+movimiento): el control es la dispersion min/mediana/max entre repes, NO el swap.
 
 Leccion aplicada (regla 14): flags -D deben propagarse al JVM forked.
 build.gradle.kts ya tiene systemProperty() explicito; este harness los
@@ -252,6 +253,14 @@ def parse_log(log_path):
         )
         if m:
             samples.setdefault(f"phase_{m.group(1).lower()}_mean", []).append(float(m.group(4)))
+
+        # --- [MixinGate] senal POSITIVA de que un mixin gateado por flag se aplico ---
+        # Sin esto, "NEUTRAL" y "el mixin nunca se aplico" son indistinguibles.
+        # Se guarda como 1.0/0.0 para que atraviese la misma maquinaria de stats.
+        m = re.search(r"\[MixinGate\] (\S+) (APLICADO|NO APLICADO) \(flag ([^=]+)=([a-z]+)\)", line)
+        if m:
+            samples.setdefault(f"gate_{m.group(1).lower()}", []).append(
+                1.0 if m.group(2) == "APLICADO" else 0.0)
 
         # --- W-Batching ---
         mm = re.search(r"batched=(\d+)", line)
@@ -548,7 +557,7 @@ def write_csv(rows, path):
 
 
 def write_report(name, config_a, config_b, rows, path, radius, seed, threshold_pct=5.0,
-                 view=DEFAULT_VIEW, repeats=1, swap=False, extra_sections=None):
+                 view=DEFAULT_VIEW, repeats=1, extra_sections=None):
     with open(path, "w", encoding="utf-8") as f:
         f.write(f"# A/B Report: {name}\n\n")
         f.write(f"Generated: {datetime.now().isoformat()}\n\n")
@@ -594,20 +603,17 @@ def write_report(name, config_a, config_b, rows, path, radius, seed, threshold_p
             f.write("\n### Losses for B:\n\n")
             for r in oks_a:
                 f.write(f"- {r['metric']}: {r['delta_pct']:+.1f}% ({r['delta_abs']:+.2f}{r['unit']})\n")
-        f.write(f"\n## Repeticiones y swap\n\n- **--repeats**: {repeats}\n- **--swap**: {swap}\n")
+        f.write(f"\n## Repeticiones\n\n- **--repeats**: {repeats}\n")
         if extra_sections:
             for line in extra_sections:
                 f.write(line + "\n")
         f.write("\n## Metodologia\n\n")
-        f.write("El harness tiene sesgo de orden fuerte. Un A/B de una sola pasada NO es\n")
-        f.write("confiable: hay que correr el swap (intercambiar A y B) y comparar ambos\n")
-        f.write("ordenes antes de declarar ganador.\n")
+        f.write("El pregen es determinista (mundo fijo, seed fija, sin jugador en movimiento),\n")
+        f.write("asi que NO tiene el sesgo de orden del viejo test de vuelo. El control es la\n")
+        f.write("dispersion min/mediana/max entre repeticiones, no el swap.\n")
         if repeats < 3:
-            f.write(f"\n**[AVISO] --repeats={repeats} < 3**: el protocolo del ledger pide >=3\n")
+            f.write(f"\n**[AVISO] --repeats={repeats} < 3**: el protocolo del ledger pide 3\n")
             f.write("repeticiones. Con menos, el resultado es SCREENING, no veredicto.\n")
-        if not swap:
-            f.write("\n**[AVISO] sin --swap**: el sesgo de orden NO esta controlado. El\n")
-            f.write("resultado es SCREENING, no veredicto.\n")
 
 
 # =============================================================================
@@ -665,11 +671,10 @@ def main():
     p.add_argument("--seed", type=int, default=1024, help="Seed del mundo (default: 1024)")
     p.add_argument("--regen", action="store_true", help="Borrar mundo bench antes de cargar")
     p.add_argument("--repeats", type=int, default=1,
-                   help="Corridas por config (default 1). El protocolo del ledger pide >=3: "
-                        "con menos, el resultado es SCREENING, no veredicto.")
-    p.add_argument("--swap", action="store_true",
-                   help="Correr TAMBIEN el orden inverso (B->A) para descartar el sesgo de "
-                        "orden del harness. Duplica las corridas.")
+                   help="Corridas por config (default 1). El protocolo del ledger pide 3: "
+                        "con menos, el resultado es SCREENING, no veredicto. NO hay --swap: el "
+                        "pregen es determinista y no tiene el sesgo de orden del test en "
+                        "movimiento; el control es la dispersion min/mediana/max entre repes.")
     p.add_argument("--threshold", type=float, default=5.0,
                    help="Threshold (porcentaje) para declarar cambio real (default: 5)")
     p.add_argument("--reuse-logs", help="Directorio con logs previos para re-analisis (no re-ejecuta)")
@@ -695,26 +700,23 @@ def main():
     print(f"[INFO] output dir: {out_dir}")
 
     # --- Plan de corridas -----------------------------------------------------
-    # Con --swap se corren AMBOS ordenes (A->B y B->A): es la unica forma de
-    # descartar el sesgo de orden del harness.
-    orders = [("AB", [("a", config_a), ("b", config_b)])]
-    if args.swap:
-        orders.append(("BA", [("b", config_b), ("a", config_a)]))
-    legacy = (args.repeats == 1 and not args.swap)
+    # SIN swap: el pregen es determinista (mundo fijo, seed fija, sin jugador en
+    # movimiento), asi que NO tiene el sesgo de orden que si tenia el test de vuelo.
+    # El control es la dispersion min/mediana/max entre repeticiones.
+    seq = [("a", config_a), ("b", config_b)]
+    legacy = (args.repeats == 1)
 
     run_plan = []  # (config_key, order_name, repeat_idx, log_path)
-    # Repeats por FUERA y ordenes por DENTRO: asi A y B se INTERCALAN
-    # (A,B,B,A / A,B,B,A / ...) en vez de correr 3 A seguidos y despues 3 B.
-    # Agrupar expone el resultado a drift de la maquina (thermal, JIT, estado del SO),
-    # que es exactamente el sesgo que el swap pretende controlar.
+    # Repes por FUERA y configs por DENTRO -> A y B se INTERCALAN (A,B,A,B,A,B) en vez
+    # de correr 3 A seguidos y despues 3 B, que expondria el resultado a drift de la
+    # maquina (thermal, JIT, estado del SO).
     for rep in range(1, args.repeats + 1):
-        for order_name, seq in orders:
-            for config_key, _flags in seq:
-                if legacy:
-                    log_path = out_dir / f"config_{config_key}.log"
-                else:
-                    log_path = out_dir / f"config_{config_key}_{order_name}_r{rep}.log"
-                run_plan.append((config_key, order_name, rep, log_path))
+        for config_key, _flags in seq:
+            if legacy:
+                log_path = out_dir / f"config_{config_key}.log"
+            else:
+                log_path = out_dir / f"config_{config_key}_r{rep}.log"
+            run_plan.append((config_key, "run", rep, log_path))
 
     if args.reuse_logs:
         reuse = Path(args.reuse_logs)
@@ -733,11 +735,14 @@ def main():
                 dst = out_dir / f"config_{config_key}_r{rep}.log"
                 shutil.copy2(src, dst)
                 run_plan.append((config_key, "reuse", rep, dst))
-        print(f"[INFO] logs reutilizados desde {reuse}: A={len(found['a'])} B={len(found['b'])}")
+        # Con logs reutilizados, el numero de repeticiones es el que HAY, no el default.
+        args.repeats = max(len(found["a"]), len(found["b"]))
+        print(f"[INFO] logs reutilizados desde {reuse}: A={len(found['a'])} B={len(found['b'])} "
+              f"(repeats={args.repeats})")
     else:
         timeout_sec = compute_timeout(args.radius) + HARD_KILL_EXTRA_SEC
         total_runs = len(run_plan)
-        print(f"[INFO] plan: {total_runs} corridas (repeats={args.repeats}, swap={args.swap})", flush=True)
+        print(f"[INFO] plan: {total_runs} corridas (repeats={args.repeats})", flush=True)
         for idx, (config_key, order_name, rep, log_path) in enumerate(run_plan, start=1):
             flags = config_a if config_key == "a" else config_b
             print(f"\n[INFO] === corrida {idx}/{total_runs} | config {config_key.upper()} | "
@@ -750,17 +755,31 @@ def main():
 
     # --- Parseo + agregacion entre corridas -----------------------------------
     def collect(config_key):
+        """Corridas VALIDAS de una config.
+
+        Una corrida SIN DONE no es un dato: es un fallo de arranque (crash de launcher,
+        observado 2026-09-19 con EARLYDISPLAY). Contarla como 0 ensucia media y mediana.
+        """
         out = []
+        skipped = 0
         for (ck, order_name, rep, log_path) in run_plan:
             if ck != config_key:
                 continue
             m = parse_log(log_path)
-            if m:
-                out.append((order_name, rep, m))
-        return out
+            if not m or not m.get("pregen_final_rate", {}).get("n"):
+                skipped += 1
+                print(f"[WARN] corrida {config_key.upper()} r{rep} SIN DONE -> EXCLUIDA del analisis",
+                      flush=True)
+                continue
+            out.append((order_name, rep, m))
+        return out, skipped
 
-    runs_a = collect("a")
-    runs_b = collect("b")
+    runs_a, skipped_a = collect("a")
+    runs_b, skipped_b = collect("b")
+    if not runs_a or not runs_b:
+        print("[ERROR] una config no tiene corridas validas; no hay nada que comparar",
+              file=sys.stderr)
+        sys.exit(1)
 
     a_metrics = merge_metrics([m for (_o, _r, m) in runs_a])
     b_metrics = merge_metrics([m for (_o, _r, m) in runs_b])
@@ -773,36 +792,41 @@ def main():
     rows = compare(a_metrics, b_metrics, threshold_pct=args.threshold)
     write_csv(rows, out_dir / "comparison.csv")
 
-    # --- Chequeo de SWAP: la senal sobrevive al intercambio de orden? ---------
-    swap_lines = []
-    swap_consistent = None
-    if args.swap and not args.reuse_logs:
-        swap_lines.append("")
-        swap_lines.append("| Orden | A (mediana) | B (mediana) | dPct |")
-        swap_lines.append("|---|---|---|---|")
-        deltas = []
-        for order_name in ("AB", "BA"):
-            ma = merge_metrics([m for (o, _r, m) in runs_a if o == order_name])
-            mb = merge_metrics([m for (o, _r, m) in runs_b if o == order_name])
-            a_v = ma.get("pregen_final_rate", {}).get("median", 0)
-            b_v = mb.get("pregen_final_rate", {}).get("median", 0)
-            dp = ((b_v - a_v) / a_v * 100) if a_v else 0
-            deltas.append(dp)
-            swap_lines.append(f"| {order_name} | {a_v} ch/s | {b_v} ch/s | {dp:+.1f}% |")
-        swap_consistent = len(deltas) == 2 and (deltas[0] * deltas[1] > 0)
-        swap_lines.append("")
-        if swap_consistent:
-            swap_lines.append(f"**SWAP CONSISTENTE**: el signo del delta se mantiene en ambos "
-                              f"ordenes ({deltas[0]:+.1f}% / {deltas[1]:+.1f}%). El sesgo de orden "
-                              f"NO explica el resultado.")
-        else:
-            swap_lines.append(f"**SWAP INCONSISTENTE**: el signo cambia entre ordenes "
-                              f"({deltas[0]:+.1f}% / {deltas[1]:+.1f}%). **NO declarar ganador**: "
-                              f"el sesgo de orden domina.")
+    # --- Diferenciacion del tratamiento: el mixin se aplico REALMENTE? ---------
+    # Sin esta senal, "NEUTRAL" y "el mixin nunca se aplico" son INDISTINGUIBLES. Es
+    # justo el modo de fallo que ya nos quemo con los 23 flags que no se reenviaban.
+    treat_lines = []
+    gate_keys = sorted({k for k in list(a_metrics.keys()) + list(b_metrics.keys())
+                        if k.startswith("gate_")})
+    treat_ok = None
+    if gate_keys:
+        treat_lines.append("")
+        treat_lines.append("| Tratamiento ([MixinGate]) | A | B | Diagnostico |")
+        treat_lines.append("|---|---|---|---|")
+        treat_ok = True
+        for k in gate_keys:
+            a_v = a_metrics.get(k, {}).get("median", 0)
+            b_v = b_metrics.get(k, {}).get("median", 0)
+            if a_v != b_v:
+                diag = "DIFERENCIADO (ok)"
+            elif b_v == 1.0:
+                diag = "IGUAL en ambos: aplicado siempre -> no es un tratamiento"
+            else:
+                diag = "**SIN APLICAR en B: el resultado NO vale**"
+                treat_ok = False
+            treat_lines.append(f"| {k} | {a_v:.2f} | {b_v:.2f} | {diag} |")
+        if not treat_ok:
+            treat_lines.append("")
+            treat_lines.append("**[TRATAMIENTO NO APLICADO]**: un mixin gateado por flag no dio "
+                               "senal positiva en B. El A/B midio humo.")
+    else:
+        treat_lines.append("")
+        treat_lines.append("**[SIN SENAL DE TRATAMIENTO]**: ningun `[MixinGate]` en los logs. "
+                           "Si el tratamiento gatea un mixin, el resultado NO vale.")
 
     # --- Repeticiones: min / mediana / max -----------------------------------
     rep_lines = []
-    if args.repeats > 1 or args.swap:
+    if args.repeats > 1:
         rep_lines.append("")
         rep_lines.append("| Config | n | rate min | rate mediana | rate max | stdev | elapsed mediana |")
         rep_lines.append("|---|---|---|---|---|---|---|")
@@ -816,10 +840,10 @@ def main():
 
     write_report(args.name, args.config_a, args.config_b, rows, out_dir / "report.txt",
                  radius=args.radius, seed=args.seed, threshold_pct=args.threshold, view=args.view,
-                 repeats=args.repeats, swap=args.swap, extra_sections=swap_lines + rep_lines)
+                 repeats=args.repeats, extra_sections=treat_lines + rep_lines)
 
     print(f"\n{'=' * 80}")
-    print(f"A/B pregen: {args.name} (radius={args.radius}, repeats={args.repeats}, swap={args.swap})")
+    print(f"A/B pregen: {args.name} (radius={args.radius}, repeats={args.repeats})")
     print(f"{'=' * 80}")
     print(f"{'Metric':<28} | {'A':>12} | {'B':>12} | {'d%':>8} | {'Verdict':<8}")
     print(f"{'-' * 28} | {'-' * 12} | {'-' * 12} | {'-' * 8} | {'-' * 8}")
@@ -834,9 +858,9 @@ def main():
         print("\n--- Repeticiones (min / mediana / max) ---")
         for line in rep_lines:
             print(line)
-    if swap_lines:
-        print("\n--- Swap ---")
-        for line in swap_lines:
+    if treat_lines:
+        print("\n--- Tratamiento ([MixinGate]) ---")
+        for line in treat_lines:
             print(line)
 
     print(f"\nOutputs en: {out_dir}")
@@ -849,17 +873,15 @@ def main():
     problems = []
     if args.repeats < 3:
         problems.append(f"--repeats={args.repeats} < 3")
-    if not args.swap:
-        problems.append("sin --swap")
     if args.reuse_logs:
-        problems.append("reuse-logs (no hay corridas nuevas ni swap real)")
+        problems.append("reuse-logs (no hay corridas nuevas)")
     if problems:
         print(f"\n[SCREENING, NO VEREDICTO] protocolo incompleto: {', '.join(problems)}.")
-        print("  El ledger (docs/perf/ab-ledger.md) pide >=3 repeticiones + swap.")
-    elif swap_consistent is False:
-        print("\n[NO DECLARAR GANADOR] swap inconsistente: el sesgo de orden domina.")
+        print("  El ledger (docs/perf/ab-ledger.md) pide 3 repeticiones por config.")
+    elif treat_ok is False:
+        print("\n[NO DECLARAR GANADOR] tratamiento SIN APLICAR en B: el A/B midio humo.")
     else:
-        print("\n[VEREDICTO VALIDO] >=3 repeticiones + swap consistente.")
+        print("\n[VEREDICTO VALIDO] 3 repeticiones por config, tratamiento diferenciado.")
 
 
 if __name__ == "__main__":
