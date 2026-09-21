@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -67,17 +68,28 @@ public class MixinPlugin implements IMixinConfigPlugin {
         return null;
     }
 
-    /** [DELTA] S1 SURFACE: FQN del mixin que reemplaza SurfaceRules$Context.updateY. */
-    private static final String SURFACE_NO_ALLOC_MIXIN =
-            "team.visceral.organellium.impl.mixin.features.server.SurfaceRulesContextMixin";
+    /**
+     * [DELTA] Mixins gateados por flag de runtime: FQN -> flag.
+     *
+     * <p>shouldApplyMixin() los consulta Y los loguea. Sin esta senal, un resultado
+     * NEUTRAL y "el mixin nunca se aplico" son INDISTINGUIBLES en el log — que es
+     * exactamente el modo de fallo que ya nos quemo con los 23 flags que no se
+     * reenviaban (ver AGENTS.md, BUG SISTEMICO DE FLAGS). El A/B parsea la linea
+     * [MixinGate] para DEMOSTRAR que el tratamiento se aplico (o no).</p>
+     */
+    private static final Map<String, String> FLAG_GATED_MIXINS = Map.of(
+            "team.visceral.organellium.impl.mixin.features.server.SurfaceRulesContextMixin",
+            "organellium.surface.noAllocBiome");
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        // [DELTA] S1 SURFACE: kill switch REAL. Con el flag OFF el mixin NO se aplica, asi el
-        // baseline del A/B es vanilla puro (no una reimplementacion nuestra de updateY).
-        // Ver SurfaceLazyBiomeSupplier para el diagnostico.
-        if (SURFACE_NO_ALLOC_MIXIN.equals(mixinClassName)) {
-            return Boolean.getBoolean("organellium.surface.noAllocBiome");
+        String flag = FLAG_GATED_MIXINS.get(mixinClassName);
+        if (flag != null) {
+            boolean on = Boolean.getBoolean(flag);
+            String simple = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
+            this.logger.info("[MixinGate] {} {} (flag {}={})",
+                    simple, on ? "APLICADO" : "NO APLICADO", flag, on);
+            return on;
         }
         return true;
     }
