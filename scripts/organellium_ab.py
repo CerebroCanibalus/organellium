@@ -140,6 +140,7 @@ def parse_log(log_path):
 
     last_offloads = 0
     last_worker_time = 0.0
+    gate_flags = {}
 
     for line in lines:
         # --- [Pregen] START / DONE / progress / tickets ---
@@ -259,8 +260,9 @@ def parse_log(log_path):
         # Se guarda como 1.0/0.0 para que atraviese la misma maquinaria de stats.
         m = re.search(r"\[MixinGate\] (\S+) (APLICADO|NO APLICADO) \(flag ([^=]+)=([a-z]+)\)", line)
         if m:
-            samples.setdefault(f"gate_{m.group(1).lower()}", []).append(
-                1.0 if m.group(2) == "APLICADO" else 0.0)
+            gate_key = f"gate_{m.group(1).lower()}"
+            samples.setdefault(gate_key, []).append(1.0 if m.group(2) == "APLICADO" else 0.0)
+            gate_flags[gate_key] = m.group(3)
 
         # --- W-Batching ---
         mm = re.search(r"batched=(\d+)", line)
@@ -285,6 +287,7 @@ def parse_log(log_path):
                 "stdev": round(statistics.stdev(vals), 3) if len(vals) > 1 else 0,
                 "sum": round(sum(vals), 3),
             }
+    out["__gateflags"] = gate_flags
     return out
 
 
@@ -306,6 +309,8 @@ def merge_metrics(metrics_list):
 
     out = {"__runs": len(metrics_list)}
     for k in keys:
+        if k.startswith("__"):
+            continue
         vals = [m.get(k, {}).get("mean", 0) for m in metrics_list if m]
         if not vals:
             out[k] = {"n": 0, "mean": 0, "median": 0, "min": 0, "max": 0, "stdev": 0, "sum": 0}
@@ -798,6 +803,11 @@ def main():
     treat_lines = []
     gate_keys = sorted({k for k in list(a_metrics.keys()) + list(b_metrics.keys())
                         if k.startswith("gate_")})
+    # Flag asociada a cada gate (la emite el propio log) + que flags pide ESTE experimento.
+    gate_flags = {}
+    for (_o, _r, m) in runs_a + runs_b:
+        gate_flags.update(m.get("__gateflags") or {})
+    flags_text = f"{args.config_a or ''} {args.config_b or ''}"
     treat_ok = None
     if gate_keys:
         treat_lines.append("")
@@ -807,7 +817,13 @@ def main():
         for k in gate_keys:
             a_v = a_metrics.get(k, {}).get("median", 0)
             b_v = b_metrics.get(k, {}).get("median", 0)
-            if a_v != b_v:
+            flag = gate_flags.get(k, "")
+            # Un gate SOLO se juzga si su flag es parte de este experimento. Si no lo es,
+            # 0/0 es lo correcto (ese gate no aplica) y NO puede invalidar el A/B.
+            relevant = bool(flag) and flag in flags_text
+            if not relevant:
+                diag = f"INFO: '{flag or '?'}' no es parte de este experimento"
+            elif a_v != b_v:
                 diag = "DIFERENCIADO (ok)"
             elif b_v == 1.0:
                 diag = "IGUAL en ambos: aplicado siempre -> no es un tratamiento"
@@ -817,8 +833,8 @@ def main():
             treat_lines.append(f"| {k} | {a_v:.2f} | {b_v:.2f} | {diag} |")
         if not treat_ok:
             treat_lines.append("")
-            treat_lines.append("**[TRATAMIENTO NO APLICADO]**: un mixin gateado por flag no dio "
-                               "senal positiva en B. El A/B midio humo.")
+            treat_lines.append("**[TRATAMIENTO NO APLICADO]**: un flag de ESTE experimento gatea "
+                               "un mixin que no dio senal positiva en B. El A/B midio humo.")
     else:
         treat_lines.append("")
         treat_lines.append("**[SIN SENAL DE TRATAMIENTO]**: ningun `[MixinGate]` en los logs. "

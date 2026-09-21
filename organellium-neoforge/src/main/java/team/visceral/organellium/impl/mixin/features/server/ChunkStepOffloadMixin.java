@@ -67,10 +67,14 @@ public abstract class ChunkStepOffloadMixin {
      * blockStateWriteRadius(1) y WorldGenRegion.ensureCanWrite DESCARTA lo de mas alla.
      * Se puede paralelizar SOLO con {@link ChunkAreaLock} (area 3x3).
      *
-     * <p>Flag aparte y default OFF porque, aunque el lock evita corrupcion, el ORDEN de dos
-     * escrituras al MISMO bloque desde chunks vecinos queda a merced del scheduler: vanilla
-     * es single-thread y el suyo es determinista. Ver docs/perf/ab-ledger.md -> PARALELISMO.
-     * Activar: {@code -Dorganellium.threading.features=true} (requiere motor ON).</p>
+     * <p><b>NO USAR: medido -43%.</b> El A/B del 2026-09-21 (radio 32, 3 repes) dio 66.60 ->
+     * 37.80 ch/s y `parallelism` 2.11 -> 0.91: el gate agrega una dependencia que el chunk
+     * system NO conoce, admite chunks que quedan plantados, el cupo "en vuelo" se drena y el
+     * pool queda idle 2/3 del tiempo. Ver `docs/perf/ab-ledger.md` (RESULTADO 2026-09-21) y
+     * `docs/perf/plan-own-flow.md` (el orden tiene que vivir en el grafo del scheduler).</p>
+     *
+     * <p>Flag aparte y default OFF. Activar: {@code -Dorganellium.threading.features=true}
+     * (requiere motor ON).</p>
      */
     @Unique
     private static final boolean FEATURES_PARALLEL =
