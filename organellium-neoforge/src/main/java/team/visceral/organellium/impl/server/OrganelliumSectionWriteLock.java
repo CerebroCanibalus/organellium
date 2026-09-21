@@ -54,6 +54,20 @@ public final class OrganelliumSectionWriteLock {
 
     private static final int LOG_EVERY = 250_000;
 
+    /**
+     * <b>Modo de MEDICION, no de produccion.</b> Con esto el mixin aplica pero
+     * {@code acquire/release} no hacen NADA: ni lock ni detector.
+     *
+     * <p>Sirve para una sola cosa: medir el <b>TECHO de paralelismo</b> (cuanto ganaria el driver
+     * propio si el orden canonico de M3 estuviera resuelto) sin que el costo del lock contamine
+     * el numero. Medido 2026-09-21: con el lock GLOBAL el pregen cae de 75.7 a ~1 ch/s (-98%),
+     * porque el {@code acquire} del fill de {@code NoiseBasedChunkGenerator} se sostiene durante
+     * todo el chunk y serializa TODOS los fills.</p>
+     *
+     * <p>NO protege nada: es una vara de medir.</p>
+     */
+    public static final boolean NOOP = Boolean.getBoolean("organellium.section.lock.noop");
+
     private static final ReentrantLock LOCK = new ReentrantLock();
 
     public static final LongAdder ACQUIRED = new LongAdder();
@@ -67,6 +81,9 @@ public final class OrganelliumSectionWriteLock {
 
     /** Reemplaza a {@code ThreadingDetector.checkAndLock}. */
     public static void acquire() {
+        if (NOOP) {
+            return;
+        }
         if (!LOCK.tryLock()) {
             // Contencion real: otro hilo esta escribiendo. Es el numero que mide el COSTO.
             long start = System.nanoTime();
@@ -82,6 +99,9 @@ public final class OrganelliumSectionWriteLock {
 
     /** Reemplaza a {@code ThreadingDetector.checkAndUnlock}. */
     public static void release() {
+        if (NOOP) {
+            return;
+        }
         LOCK.unlock();
     }
 

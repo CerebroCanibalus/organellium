@@ -204,6 +204,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // vanilla (que aborta y filtra el permiso -> contenedor envenenado). Kill switch REAL:
         // con OFF el mixin NO se aplica y queda el detector original.
         systemProperty("organellium.section.lock", providers.systemProperty("organellium.section.lock").getOrElse("false"))
+        // Modo MEDICION de techo: el mixin aplica pero acquire/release son no-ops (ni lock ni
+        // detector). Sirve para medir cuanto ganaria el driver si las escrituras fueran gratis.
+        systemProperty("organellium.section.lock.noop", providers.systemProperty("organellium.section.lock.noop").getOrElse("false"))
         // Override de la separacion de admision, solo para EXPERIMENTOS de techo. -1 = usar la
         // huella medida de la piramide (valor correcto de produccion).
         systemProperty("organellium.driver.separation", providers.systemProperty("organellium.driver.separation").getOrElse("-1"))
