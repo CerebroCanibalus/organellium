@@ -34,6 +34,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import team.visceral.organellium.impl.server.BatchingPhaseScheduler;
+import team.visceral.organellium.impl.server.ChunkAreaLock;
 import team.visceral.organellium.impl.server.ChunkStepContextRegistry;
 import team.visceral.organellium.impl.server.EngineConfig;
 import team.visceral.organellium.impl.server.PendingPhaseFutures;
@@ -52,14 +53,35 @@ import java.util.concurrent.atomic.LongAdder;
 public abstract class ChunkStepOffloadMixin {
 
     /**
-     * Set of phases safe to parallelize (no cross-chunk mutation).
+     * Fases paralelizables SIN coordinacion: escriben solo a su propio chunk
+     * (blockStateWriteRadius 0).
      */
     @Unique
     private static final Set<String> PARALLELIZABLE_PHASES = Set.of(
             "BIOMES", "NOISE", "SURFACE", "CARVERS"
-            // FEATURES excluded: mods write to neighbor chunks during feature
-            // placement. Would race with parallel neighbors.
     );
+
+    /**
+     * [DELTA] FEATURES: escribe a VECINOS - ChunkPyramid lo registra con
+     * blockStateWriteRadius(1) y WorldGenRegion.ensureCanWrite DESCARTA lo de mas alla.
+     * Se puede paralelizar SOLO con {@link ChunkAreaLock} (area 3x3).
+     *
+     * <p>Flag aparte y default OFF porque, aunque el lock evita corrupcion, el ORDEN de dos
+     * escrituras al MISMO bloque desde chunks vecinos queda a merced del scheduler: vanilla
+     * es single-thread y el suyo es determinista. Ver docs/perf/ab-ledger.md -> PARALELISMO.
+     * Activar: {@code -Dorganellium.threading.features=true} (requiere motor ON).</p>
+     */
+    @Unique
+    private static final boolean FEATURES_PARALLEL =
+            Boolean.getBoolean("organellium.threading.features");
+
+    @Unique
+    private static final int FEATURES_WRITE_RADIUS = 1;
+
+    /** Guard para loguear la senal de tratamiento UNA sola vez. */
+    @Unique
+    private static final java.util.concurrent.atomic.AtomicBoolean FEATURES_LOGGED =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     /** Counter: how many chunks we parallelized. */
     @Unique
@@ -79,8 +101,14 @@ public abstract class ChunkStepOffloadMixin {
             int chunkX = chunk.getPos().x;
             int chunkZ = chunk.getPos().z;
 
-            // Only parallelize "safe" phases (no cross-chunk mutation).
-            if (!PARALLELIZABLE_PHASES.contains(phase.toUpperCase(Locale.ROOT))) {
+            // [DELTA] FEATURES va por su propio camino (area lock). El resto son fases
+            // "seguras": escriben solo a si mismas (writeRadius 0).
+            boolean isFeatures = "features".equals(phase);
+            if (isFeatures) {
+                if (!FEATURES_PARALLEL) {
+                    return; // default: FEATURES queda vanilla (serial)
+                }
+            } else if (!PARALLELIZABLE_PHASES.contains(phase.toUpperCase(Locale.ROOT))) {
                 return;
             }
             // Anti-recursion: when work submitted to pool re-invokes apply().
@@ -89,6 +117,29 @@ public abstract class ChunkStepOffloadMixin {
             // guard covers the multi-chunk batching path (same pool, different flag).
             if (offloader.isOnPoolWorker()) return;
             if (BatchingPhaseScheduler.isRecursing()) return;
+
+            // [DELTA] FEATURES: el area lock se toma DENTRO del worker. Tomarlo aca (hilo
+            // worldgen) bloquearia el driver y perderiamos justamente el offload.
+            if (isFeatures) {
+                if (FEATURES_LOGGED.compareAndSet(false, true)) {
+                    // Senal POSITIVA para el harness (mismo formato que el [MixinGate] del
+                    // plugin): sin esto no se puede probar que el tratamiento se aplico.
+                    org.slf4j.LoggerFactory.getLogger("Organellium/AreaLock").info(
+                            "[MixinGate] FeaturesParallel APLICADO (flag organellium.threading.features={})",
+                            FEATURES_PARALLEL);
+                }
+                final ChunkStep selfFeatures = (ChunkStep) (Object) this;
+                cir.setReturnValue(offloader.offload(phase, () -> {
+                    long areaKey = ChunkAreaLock.acquire(chunkX, chunkZ, FEATURES_WRITE_RADIUS);
+                    try {
+                        return selfFeatures.apply(context, region, chunk);
+                    } finally {
+                        ChunkAreaLock.release(areaKey);
+                    }
+                }));
+                PARALLELIZED_CHUNKS.increment();
+                return;
+            }
 
             // FASE 2.9.B scheduler-driven path RETIRADO (2026-09-18, ADR 0006):
             // lo reemplaza el own-scheduling de 1.2c (@Overwrite runGenerationTasks

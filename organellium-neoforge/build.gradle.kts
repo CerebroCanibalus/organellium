@@ -196,6 +196,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // supera la ganancia de paralelismo para singleplayer. Para multiplayer, usar:
             // -Dorganellium.threading.phases=surface,carvers
             systemProperty("organellium.threading.phases", providers.systemProperty("organellium.threading.phases").getOrElse("off"))
+            // FEATURES paralelo (2026-09-21): area lock 3x3 por blockStateWriteRadius(1).
+            // Requiere motor ON. Default OFF: el lock evita corrupcion, pero el ORDEN entre
+            // escrituras solapadas de chunks vecinos queda a merced del scheduler.
+            systemProperty("organellium.threading.features", providers.systemProperty("organellium.threading.features").getOrElse("false"))
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))
             systemProperty("organellium.engine.force", providers.systemProperty("organellium.engine.force").getOrElse("false"))
             // F8.4.C: parallel NOISE phase — submit EngineChunkFiller.fill() to worker pool.
