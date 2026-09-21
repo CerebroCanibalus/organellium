@@ -13,11 +13,13 @@ package team.visceral.organellium.impl.mixin.features.server;
 
 import net.minecraft.server.level.ChunkGenerationTask;
 import net.minecraft.server.level.ChunkMap;
+import net.minecraft.server.level.GeneratingChunkMap;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import team.visceral.organellium.impl.server.OrganelliumGenerationDriver;
+import team.visceral.organellium.impl.server.scheduler.OrganelliumChunkScheduler;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -36,30 +38,42 @@ public abstract class MixinChunkMapOwnScheduling {
 
     /**
      * @author Organellium
-     * @reason ADR 0006 paso 1.2c + M1 de docs/perf/plan-own-flow.md.
+     * @reason ADR 0006 paso 1.2c + M1 de docs/perf/plan-own-flow.md, y desde 2026-09-21 el
+     * scheduler completo (docs/perf/scheduler-design.md).
      *
      * <p><b>OFF (default) = vanilla exacto</b>: cada task va al `worldgenMailbox` single-thread.</p>
      *
-     * <p><b>ON</b>: las tasks se despachan a NUESTRO pool. Ese hilo unico es el punto de
-     * serializacion que nos deja en parallelism 2.11 contra el techo de Amdahl 2.84.</p>
+     * <p><b>organellium.scheduler ON</b>: se dirige a nivel de STEP con el
+     * {@link OrganelliumChunkScheduler} (DAG + orden de color). Es el camino nuevo: la unidad
+     * pasa a ser el step de un chunk, no la task con su huella de 12.</p>
+     *
+     * <p><b>organellium.driver.parallel ON</b>: el camino viejo por task, que se conserva para
+     * los A/B y deshabilitado por default (medido: -26% por robarle hilos al offload).</p>
      */
     @Overwrite
     public void runGenerationTasks() {
-        if (!OrganelliumGenerationDriver.ENABLED) {
-            this.pendingGenerationTasks.forEach(this::runGenerationTask);
-            this.pendingGenerationTasks.clear();
-            return;
-        }
-
-        // Copiar-y-limpiar ANTES de despachar: asi ningun hilo del pool puede observar ni
-        // mutar la lista mientras la recorremos (vanilla asume que esta lista es de un solo
-        // hilo, y lo es: `scheduleGenerationTask` solo se alcanza desde el camino de cambio
-        // de ticket, en el server thread).
+        // Copiar-y-limpiar ANTES de despachar: ningun otro hilo debe observar ni mutar esta lista
+        // (vanilla asume un solo hilo, y lo es: scheduleGenerationTask solo se alcanza desde el
+        // camino de cambio de ticket, en el server thread).
         if (this.pendingGenerationTasks.isEmpty()) {
             return;
         }
         List<ChunkGenerationTask> batch = new ArrayList<>(this.pendingGenerationTasks);
         this.pendingGenerationTasks.clear();
+
+        if (OrganelliumChunkScheduler.ENABLED) {
+            OrganelliumChunkScheduler.getInstance()
+                    .accept((GeneratingChunkMap) (Object) this, batch);
+            return;
+        }
+
+        if (!OrganelliumGenerationDriver.ENABLED) {
+            // Vanilla exacto, pero con el batch que ya copiamos.
+            for (ChunkGenerationTask task : batch) {
+                this.runGenerationTask(task);
+            }
+            return;
+        }
 
         OrganelliumGenerationDriver driver = OrganelliumGenerationDriver.getInstance();
         for (ChunkGenerationTask task : batch) {

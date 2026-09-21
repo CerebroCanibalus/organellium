@@ -1,6 +1,6 @@
 // [DELTA] Organellium (2026-09-18) - Module: neoforge - ADR 0006 paso 2d
 //
-// ADR 0006 paso 2d — Prioridad por `currentSyncLoad` (patron C2ME).
+// ADR 0006 paso 2d - Prioridad por `currentSyncLoad` (patron C2ME).
 //
 // C2ME mantiene el `worldgenMailbox` vanilla intacto y solo cambia la
 // PRIORIDAD de las tasks en cola cuando hay un `currentSyncLoad`. El boost
@@ -20,7 +20,7 @@ package team.visceral.organellium.impl.server.scheduler;
 import net.minecraft.world.level.ChunkPos;
 
 /**
- * ADR 0006 paso 2d — solo mantiene el `currentSyncLoad`. El boost de prioridad
+ * ADR 0006 paso 2d - solo mantiene el `currentSyncLoad`. El boost de prioridad
  * se aplica via `MixinChunkHolderQueueLevel` que override `getQueueLevel()`.
  */
 public final class OrganelliumSchedulingOwner {

@@ -33,6 +33,25 @@ public final class ChunkStepGraph {
     private ChunkStepGraph() {
     }
 
+    /**
+     * Radio maximo al que cualquier status puede ser requerido por algun step: es el anillo que
+     * hay que re-evaluar cuando un chunk completa un status (sus dependientes pueden habilitarse).
+     */
+    public static int maxDependentsRadius() {
+        return MAX_ACCUMULATED_RADIUS;
+    }
+
+    /** El radio acumulado maximo de la piramide de generacion (medido: 11 para 1.21.1). */
+    private static final int MAX_ACCUMULATED_RADIUS = computeMaxAccumulatedRadius();
+
+    private static int computeMaxAccumulatedRadius() {
+        int max = 0;
+        for (ChunkStatus target : ChunkStatus.getStatusList()) {
+            max = Math.max(max, maxDependencyRadius(target));
+        }
+        return max;
+    }
+
     public static ChunkStep generationStep(ChunkStatus target) {
         return ChunkPyramid.GENERATION_PYRAMID.getStepTo(target);
     }
