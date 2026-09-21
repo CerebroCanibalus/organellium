@@ -119,7 +119,7 @@ public final class OrganelliumGenerationDriver {
         drainDeferred();
     }
 
-    /** ¿La huella de esta task es disjunta de todas las admitidas? */
+    /** La huella de esta task es disjunta de todas las admitidas? */
     private boolean tryAdmit(ChunkGenerationTask task) {
         int cx = task.getCenter().getPos().x;
         int cz = task.getCenter().getPos().z;
