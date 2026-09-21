@@ -34,8 +34,21 @@ import java.util.concurrent.atomic.LongAdder;
  * {@code ChunkStepOffloadMixin} veria {@code onPoolWorker=true} y ejecutaria las fases INLINE
  * en este hilo, perdiendo justamente el offload.</p>
  *
- * <p><b>Default OFF</b> ({@code -Dorganellium.driver.parallel=true} para activar). Log de
- * senal positiva {@code [MixinGate]} para que el harness pueda probar que se aplico.</p>
+ * <p><b>NO USAR: crashea (medido 2026-09-21).</b> Vanilla lo caza con su propio
+ * {@code ThreadingDetector}: {@code ReportedException: Accessing PalettedContainer from
+ * multiple threads}. Y la causa raiz es estructural: {@code ChunkGenerationTask.scheduleLayer}
+ * no toca solo su chunk - ejecuta {@code applyStep} sobre TODO su vecindario de dependencias,
+ * que llega a <b>radio 8</b> (`ChunkPyramid` pide `STRUCTURE_STARTS` a radio 8) = 17x17 = 289
+ * chunks. Dos drivers a menos de 16 chunks comparten huella -> mismo chunk, dos hilos.</p>
+ *
+ * <p><b>Eso es exactamente por que vanilla serializa el driver en UN hilo</b>, y por que no
+ * alcanza con un area lock chico: el scope correcto es el vecindario completo (17x17), que
+ * ademas ENTRA EN CONFLICTO con el orden radial del chunk system (los 6 workers reciben chunks
+ * de la misma anilla -> se serializan entre si). Hace falta elegir NOSOTROS que chunks
+ * dirigir (M2), no solo paralelizar el driver. Ver `docs/perf/plan-own-flow.md`.</p>
+ *
+ * <p>Default OFF ({@code -Dorganellium.driver.parallel=true} para activar). Log de senal
+ * positiva {@code [MixinGate]} para que el harness pueda probar que se aplico.</p>
  */
 public final class OrganelliumGenerationDriver {
 
