@@ -9,7 +9,7 @@ Desde 2026-09-19 el unico test es PREGEN: el driver server-side
 (OrganelliumPregenDriver) fuerza la generacion de un cuadrado Chebyshev de chunks
 (radio hasta 128, cap vanilla = 32) via FORCED tickets y mide THROUGHPUT
 (chunks/segundo) sin jugador moviendose. Los modos flight/teleport fueron
-eliminados: medían latencia/FPS de un jugador en movimiento, ruido para cambios
+eliminados: median latencia/FPS de un jugador en movimiento, ruido para cambios
 de worldgen < 10%.
 
 Output en build/ab/<timestamp>_<name>/ con:
@@ -400,12 +400,28 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
         shell=False,
     )
 
+    # El ThreadingDetector de vanilla NO crashea limpio: hace aborto mutuo y el hilo que
+    # "falla en adquirir" se queda con el permiso del semaforo y lo FILTRA al tirar (asi
+    # esta escrito en vanilla, que asume que el juego crashea igual). El PalettedContainer
+    # queda envenenado y todo acceso posterior se bloquea PARA SIEMPRE: el pregen se clava
+    # con rate ~0.1 y se come el timeout entero. Abortamos al instante para no perder 17 min.
+    detector_markers = (
+        "Accessing PalettedContainer from multiple threads",
+        "Accessing LevelChunkSection from multiple threads",
+    )
+    detected = False
     with open(log_path, "w", encoding="utf-8", errors="replace") as f:
         start = time.time()
         try:
             for chunk in proc.stdout:
                 f.write(chunk)
                 f.flush()
+                if not detected and any(m in chunk for m in detector_markers):
+                    detected = True
+                    print("[FAIL] ThreadingDetector de vanilla: colision de acceso concurrente", flush=True)
+                    print("[FAIL] el permiso queda filtrado -> chunk envenenado -> pregen clavado", flush=True)
+                    kill_tree(proc)
+                    break
                 if time.time() - start > timeout_sec:
                     print("[WARN] timeout duro; matando el arbol del proceso", flush=True)
                     kill_tree(proc)
@@ -415,6 +431,9 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
 
     proc.wait(timeout=5)
     ec = proc.returncode
+    if detected:
+        print("[FAIL] pregen ABORTADO: huella de concurrencia mal calculada", flush=True)
+        return False
     # Crash esperado de JVM (-1073740791) = OK si dumps existen.
     if ec == -1073740791 or ec == 0:
         print(f"[INFO] pregen OK (exit={ec})", flush=True)

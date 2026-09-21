@@ -29,28 +29,40 @@ import java.util.concurrent.atomic.LongAdder;
  * {@code ChunkGenerationTask.scheduleLayer} NO toca solo su chunk: recorre {@code (2r+1)^2}
  * con {@code r = getRadiusForLayer(status)} = el radio ACUMULADO de dependencias, y llama
  * {@code applyStep} sobre <b>cada vecino</b>. Para {@code STRUCTURE_STARTS} ese radio es
- * <b>8</b> ({@code ChunkPyramid} lo pide a radio 8) -> <b>17x17 = 289 chunks de huella</b>.
- * Paralelizar sin mas hace que dos drivers a menos de 16 chunks compartan huella -> mismo
- * chunk desde dos hilos -> vanilla lo caza con su {@code ThreadingDetector}
+ * <b>8</b> ({@code ChunkPyramid} lo pide a radio 8). Paralelizar sin mas hace que dos drivers
+ * con huellas solapadas escriban el mismo chunk desde dos hilos -> vanilla lo caza con su
+ * {@code ThreadingDetector}
  * ({@code ReportedException: Accessing PalettedContainer from multiple threads}).
+ *
+ * <p><b>La huella NO es el fan-out: es fan-out + ESCRITURA.</b> El fan-out aplica el STEP a
+ * cada vecino dentro del radio acumulado (hasta 8), y CADA uno de esos steps escribe a su
+ * propio {@code blockStateWriteRadius} (hasta 1: FEATURES, `ChunkPyramid` L39). La union es
+ * <b>8 + 1 = 9</b> alrededor del centro.</p>
  *
  * <p><b>Eso es por que vanilla serializa el driver en un hilo.</b> El fan-out lo hace
  * inherentemente NO-LOCAL.</p>
  *
  * <h2>La solucion: admision espacial</h2>
  * El driver mantiene el conjunto de huellas EN VUELO y solo admite una task cuyos centros
- * esten a <b>Chebyshev >= 17</b> de todas las admitidas (17x17 disjuntos => sin solapamiento).
- * Las que no entran quedan en una cola y se admiten cuando se libera un lugar.
+ * esten a <b>Chebyshev >= 19</b> de todas las admitidas (radio 9 => disjuntas => sin
+ * solapamiento). Las que no entran quedan en una cola y se admiten cuando se libera un lugar.
  *
  * <p>Esto tambien resuelve el conflicto con el orden RADIAL del chunk system: los 6 workers
  * reciben chunks de la misma anilla (vecinos entre si), asi que sin admision se serializarian
  * por el lock; la admision elige los que SI pueden correr juntos.</p>
  *
- * <p><b>No hay lock</b>: con footprints disjuntos no hace falta, y un lock de 17x17 sobre
- * stripes produciria colisiones masivas entre las propias tasks admitidas (con 6 tasks x 289
- * stripes en 8192, la probabilidad de que dos compartan al menos una stripe es ~100%) -> se
- * serializarian solas. El safety net es el {@code ThreadingDetector} de vanilla: si la cuenta
- * de la huella esta mal, crashea RUIDOSO en vez de corromper en silencio.</p>
+ * <p><b>No hay lock</b>: con footprints disjuntos no hace falta, y un lock de 19x19 sobre
+ * stripes produciria colisiones masivas entre las propias tasks admitidas (6 tasks x 361
+ * stripes en 8192 => la probabilidad de que dos compartan al menos una stripe es ~100%) -> se
+ * serializarian solas, sin que nada lo delate.</p>
+ *
+ * <p><b>OJO con el {@code ThreadingDetector} de vanilla: NO es un safety net, es una mina.</b>
+ * Hace aborto mutuo y, en el camino, el hilo que "falla en adquirir" termina adquiriendo el
+ * permiso del semaforo y lo <b>FILTRA al tirar la excepcion</b> (asi esta escrito en vanilla:
+ * asume que el juego va a crashear igual). Resultado: ese {@code PalettedContainer} queda
+ * envenenado y TODO acceso posterior se bloquea para siempre -> el pregen se clava en rate
+ * ~0.1 hasta comerse el timeout entero. Por eso una colision cuesta la corrida completa y hay
+ * que acertar la huella A LA PRIMERA. El harness aborta al instante al ver la marca.</p>
  *
  * <p><b>No bloquea</b>: {@code run()} llama {@code runUntilWait} y, si devuelve un future,
  * re-despacha al completarse. Nunca se retiene un hilo esperando (leccion del
@@ -71,14 +83,31 @@ public final class OrganelliumGenerationDriver {
     public static final boolean ENABLED = Boolean.getBoolean("organellium.driver.parallel");
 
     /**
-     * Radio de la huella de una task: el maximo radio ACUMULADO de dependencias en la piramide
-     * vanilla. `ChunkPyramid` pide STRUCTURE_STARTS a radio 8 desde STRUCTURE_REFERENCES en
-     * adelante -> 8.
+     * Radio del FAN-OUT: maximo radio ACUMULADO de dependencias en la piramide vanilla.
+     * `ChunkPyramid` pide STRUCTURE_STARTS a radio 8 (L14/16/19/26/33/37), y
+     * `ChunkStep.getAccumulatedRadiusOf` devuelve `accumulatedDependencies.getRadiusOf(status)`
+     * -> <= 8.
      */
-    private static final int FOOTPRINT_RADIUS = 8;
+    private static final int FANOUT_RADIUS = 8;
 
-    /** Chebyshev minimo entre centros para que dos huellas 17x17 sean DISJUNTAS. */
-    private static final int MIN_SEPARATION = 2 * FOOTPRINT_RADIUS + 1;
+    /**
+     * Radio de ESCRITURA del step mas invasivo: FEATURES tiene `blockStateWriteRadius(1)`
+     * (`ChunkPyramid` L39). NOISE/SURFACE/CARVERS tienen 0 y el resto queda en el default -1,
+     * que significa <b>sin escrituras</b> (`WorldGenRegion.ensureCanWrite` exige
+     * `k <= radius`, y con -1 nunca se cumple).
+     */
+    private static final int WRITE_RADIUS = 1;
+
+    /**
+     * Chebyshev minimo entre centros de dos tareas admitidas.
+     *
+     * <p>Huella = fan-out + escritura = 8 + 1 = 9; dos huellas son disjuntas si los centros
+     * distan >= 2*9+1 = <b>19</b>.</p>
+     *
+     * <p><b>Medido 2026-09-21</b>: con 17 (= 2*8+1, o sea ignorando el radio de escritura) el
+     * detector disparo en FEATURES/{@code OreFeature}: dos tareas a 17 se pisaban en 2 chunks.</p>
+     */
+    private static final int MIN_SEPARATION = 2 * (FANOUT_RADIUS + WRITE_RADIUS) + 1;
 
     private static final OrganelliumGenerationDriver INSTANCE = new OrganelliumGenerationDriver();
 
