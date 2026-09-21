@@ -37,6 +37,7 @@ import team.visceral.organellium.impl.server.BatchingPhaseScheduler;
 import team.visceral.organellium.impl.server.ChunkAreaLock;
 import team.visceral.organellium.impl.server.ChunkStepContextRegistry;
 import team.visceral.organellium.impl.server.EngineConfig;
+import team.visceral.organellium.impl.server.FeaturesOrderGate;
 import team.visceral.organellium.impl.server.PendingPhaseFutures;
 import team.visceral.organellium.impl.server.WorldgenBatcher;
 import team.visceral.organellium.impl.server.WorldgenPhaseOffloader;
@@ -129,14 +130,24 @@ public abstract class ChunkStepOffloadMixin {
                             FEATURES_PARALLEL);
                 }
                 final ChunkStep selfFeatures = (ChunkStep) (Object) this;
-                cir.setReturnValue(offloader.offload(phase, () -> {
-                    long areaKey = ChunkAreaLock.acquire(chunkX, chunkZ, FEATURES_WRITE_RADIUS);
-                    try {
-                        return selfFeatures.apply(context, region, chunk);
-                    } finally {
-                        ChunkAreaLock.release(areaKey);
-                    }
-                }));
+                // ORDEN CANONICO: esperar a los 4 vecinos de clave menor, ENCADENANDO
+                // futures (no bloqueando: bloquear deadlockearia el pool de 6 hilos). Sin
+                // esto, dos FEATURES vecinos que escriben el MISMO bloque dejan el resultado
+                // a merced del scheduler y el terreno varia entre corridas del mismo seed.
+                cir.setReturnValue(FeaturesOrderGate.gate(chunkX, chunkZ, region::get)
+                        .thenCompose(ignored -> offloader.offload(phase, () -> {
+                            long areaKey = ChunkAreaLock.acquire(chunkX, chunkZ, FEATURES_WRITE_RADIUS);
+                            try {
+                                return selfFeatures.apply(context, region, chunk);
+                            } finally {
+                                ChunkAreaLock.release(areaKey);
+                            }
+                        }))
+                        // complete() va DESPUES de que vanilla setee el persisted status (el
+                        // offload re-entra apply(), asi que el futuro externo completa despues
+                        // de completeChunkGeneration). Por eso un sucesor posterior ve el
+                        // status ya actualizado y no busca una entrada removida.
+                        .whenComplete((ignored2, error) -> FeaturesOrderGate.complete(chunkX, chunkZ)));
                 PARALLELIZED_CHUNKS.increment();
                 return;
             }
