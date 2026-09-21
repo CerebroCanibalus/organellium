@@ -878,8 +878,9 @@ def main():
     if problems:
         print(f"\n[SCREENING, NO VEREDICTO] protocolo incompleto: {', '.join(problems)}.")
         print("  El ledger (docs/perf/ab-ledger.md) pide 3 repeticiones por config.")
-    elif treat_ok is False:
-        print("\n[NO DECLARAR GANADOR] tratamiento SIN APLICAR en B: el A/B midio humo.")
+    elif treat_ok is not True:
+        print("\n[NO DECLARAR GANADOR] sin senal de tratamiento ([MixinGate] ausente o sin "
+              "diferenciar): el A/B NO prueba que el tratamiento se aplicara.")
     else:
         print("\n[VEREDICTO VALIDO] 3 repeticiones por config, tratamiento diferenciado.")
 

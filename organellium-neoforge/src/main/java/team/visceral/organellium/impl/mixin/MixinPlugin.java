@@ -81,16 +81,32 @@ public class MixinPlugin implements IMixinConfigPlugin {
             "team.visceral.organellium.impl.mixin.features.server.SurfaceRulesContextMixin",
             "organellium.surface.noAllocBiome");
 
+    /**
+     * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un
+     * resultado NEUTRAL y "el mixin nunca se aplico" son indistinguibles.
+     *
+     * <p><b>OJO: el gate efectivo vive aca (getMixins), NO en shouldApplyMixin.</b> Los
+     * mixins que el plugin agrega via getMixins() no pasan por shouldApplyMixin —
+     * verificado 2026-09-21: la linea [MixinGate] puesta ahi jamas aparecio, y los dos A/B
+     * de S1 dieron "neutral" con AMBOS lados corriendo el mixin (codigo identico). Es la
+     * misma clase de bug que los 23 flags, un piso mas arriba.</p>
+     */
+    private boolean isFlagGateEnabled(String mixin) {
+        String flag = FLAG_GATED_MIXINS.get(MIXIN_PACKAGE_ROOT + mixin);
+        if (flag == null) {
+            return true;
+        }
+        boolean on = Boolean.getBoolean(flag);
+        String simple = mixin.substring(mixin.lastIndexOf('.') + 1);
+        this.logger.info("[MixinGate] {} {} (flag {}={})",
+                simple, on ? "APLICADO" : "NO APLICADO", flag, on);
+        return on;
+    }
+
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        String flag = FLAG_GATED_MIXINS.get(mixinClassName);
-        if (flag != null) {
-            boolean on = Boolean.getBoolean(flag);
-            String simple = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
-            this.logger.info("[MixinGate] {} {} (flag {}={})",
-                    simple, on ? "APLICADO" : "NO APLICADO", flag, on);
-            return on;
-        }
+        // El gate por flag vive en getMixins() -> isFlagGateEnabled. Aca no se puede gatear:
+        // los mixins agregados por el plugin via getMixins() no pasan por este metodo.
         return true;
     }
 
@@ -173,13 +189,27 @@ public class MixinPlugin implements IMixinConfigPlugin {
                         .filter(path -> isClient || !isRenderOnlyMixin(path, rootPath))
                         .map(path -> mixinClassify(rootPath, path))
                         .filter(this::isMixinEnabled)
+                        .filter(this::isFlagGateEnabled)
                         .forEach(possibleMixinClasses::add);
             } catch (IOException e) {
                 e.printStackTrace();
             }
         }
 
-        return new ArrayList<>(possibleMixinClasses);
+        List<String> result = new ArrayList<>(possibleMixinClasses);
+        // [DELTA] Diagnostico inequivoco: sin esto, "el mixin no se aplico" y "el mixin no
+        // estaba en la lista" son indistinguibles. OJO: `result` guarda nombres RELATIVOS
+        // (features.server.X, ver mixinClassify), no FQNs -> hay que sustraer el prefijo.
+        for (Map.Entry<String, String> e : FLAG_GATED_MIXINS.entrySet()) {
+            String fqn = e.getKey();
+            String relative = fqn.substring(MIXIN_PACKAGE_ROOT.length());
+            String simple = fqn.substring(fqn.lastIndexOf('.') + 1);
+            this.logger.info("[MixinGate] {} en lista final: {} (flag {}={})",
+                    simple, result.contains(relative), e.getValue(),
+                    Boolean.getBoolean(e.getValue()));
+        }
+        this.logger.info("Mixin list: {} clase(s)", result.size());
+        return result;
     }
 
     /**
