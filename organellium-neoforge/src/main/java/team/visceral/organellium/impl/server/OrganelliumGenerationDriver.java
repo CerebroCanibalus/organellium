@@ -2,6 +2,9 @@
 package team.visceral.organellium.impl.server;
 
 import net.minecraft.server.level.ChunkGenerationTask;
+import net.minecraft.world.level.chunk.status.ChunkPyramid;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.chunk.status.ChunkStep;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -83,33 +86,82 @@ public final class OrganelliumGenerationDriver {
     public static final boolean ENABLED = Boolean.getBoolean("organellium.driver.parallel");
 
     /**
-     * Radio del FAN-OUT: maximo radio ACUMULADO de dependencias en la piramide vanilla.
-     * `ChunkPyramid` pide STRUCTURE_STARTS a radio 8 (L14/16/19/26/33/37), y
-     * `ChunkStep.getAccumulatedRadiusOf` devuelve `accumulatedDependencies.getRadiusOf(status)`
-     * -> <= 8.
+     * Radio del FAN-OUT: el maximo radio ACUMULADO de dependencias, LEIDO DE LA PROPIA PIRAMIDE
+     * de vanilla en runtime.
+     *
+     * <p>No se deriva a mano A PROPOSITO. Los radios ACUMULAN transitivamente
+     * (`ChunkStep.Builder.buildAccumulatedDependencies` desplaza el radio del padre y mergea con
+     * {@code ChunkStatus.max}), asi que el requerimiento "directo" de 8 NO es el techo: una
+     * cadena de dos saltos puede dar 9 o mas. Dos intentos de derivarlo a mano dieron 8 y 9, y
+     * los dos se quedaron cortos.</p>
      */
-    private static final int FANOUT_RADIUS = 8;
+    private static final int FANOUT_RADIUS;
 
     /**
-     * Radio de ESCRITURA del step mas invasivo: FEATURES tiene `blockStateWriteRadius(1)`
-     * (`ChunkPyramid` L39). NOISE/SURFACE/CARVERS tienen 0 y el resto queda en el default -1,
-     * que significa <b>sin escrituras</b> (`WorldGenRegion.ensureCanWrite` exige
-     * `k <= radius`, y con -1 nunca se cumple).
+     * Radio de ESCRITURA maximo de un step, tambien leido de la piramide. El default es -1 =
+     * <b>sin escrituras</b> ({@code WorldGenRegion.ensureCanWrite} exige {@code k <= radius});
+     * FEATURES lo sube a 1.
      */
-    private static final int WRITE_RADIUS = 1;
+    private static final int WRITE_RADIUS;
 
     /**
-     * Chebyshev minimo entre centros de dos tareas admitidas.
-     *
-     * <p>Huella = fan-out + escritura = 8 + 1 = 9; dos huellas son disjuntas si los centros
-     * distan >= 2*9+1 = <b>19</b>.</p>
-     *
-     * <p><b>Medido 2026-09-21</b>: con 17 (= 2*8+1, o sea ignorando el radio de escritura) el
-     * detector disparo en FEATURES/{@code OreFeature}: dos tareas a 17 se pisaban en 2 chunks.</p>
+     * Chebyshev minimo entre centros de dos tareas admitidas: huella = fan-out + escritura, y
+     * dos huellas son disjuntas a partir de {@code 2*(r+escritura)+1}.
      */
-    private static final int MIN_SEPARATION = 2 * (FANOUT_RADIUS + WRITE_RADIUS) + 1;
+    private static final int MIN_SEPARATION;
+
+    /** Huella total (chunks de radio alrededor del centro) de una tarea admitida. */
+    private static final int FOOTPRINT_RADIUS;
+
+    static {
+        int fanout = 0;
+        int write = 0;
+        boolean ok = false;
+        try {
+            for (ChunkPyramid pyramid : new ChunkPyramid[]{ChunkPyramid.GENERATION_PYRAMID,
+                    ChunkPyramid.LOADING_PYRAMID}) {
+                for (ChunkStatus target : ChunkStatus.getStatusList()) {
+                    ChunkStep step = pyramid.getStepTo(target);
+                    write = Math.max(write, step.blockStateWriteRadius());
+                    for (ChunkStatus status : ChunkStatus.getStatusList()) {
+                        if (!status.isBefore(target)) {
+                            continue;
+                        }
+                        try {
+                            fanout = Math.max(fanout, step.getAccumulatedRadiusOf(status));
+                        } catch (IllegalArgumentException ignored) {
+                            // status fuera del rango de dependencias de este step: no aplica.
+                        }
+                    }
+                }
+            }
+            ok = true;
+        } catch (Throwable t) {
+            LOGGER.error("[GenerationDriver] no se pudo leer la piramide; uso un colchon "
+                    + "conservador. Si el detector dispara, ESTE es el numero a mirar.", t);
+        }
+        // Fallback deliberadamente generoso: preferimos serializar de mas antes que envenenar
+        // un PalettedContainer (que se lleva puesta la corrida entera).
+        FANOUT_RADIUS = ok ? fanout : 12;
+        WRITE_RADIUS = ok ? Math.max(0, write) : 2;
+        FOOTPRINT_RADIUS = FANOUT_RADIUS + WRITE_RADIUS;
+        MIN_SEPARATION = 2 * FOOTPRINT_RADIUS + 1;
+        LOGGER.info("[GenerationDriver] huella leida de la piramide vanilla: fanout={} "
+                + "escritura={} -> huella={} separacion={}{}",
+                FANOUT_RADIUS, WRITE_RADIUS, FOOTPRINT_RADIUS, MIN_SEPARATION,
+                ok ? "" : " (FALLBACK: la lectura fallo)");
+    }
 
     private static final OrganelliumGenerationDriver INSTANCE = new OrganelliumGenerationDriver();
+
+    /**
+     * Candado de la admision. Hace falta de verdad: `tryAdmit` se llama desde el SERVER thread
+     * (`dispatch`) y desde hilos del pool (`release` -> `drainDeferred`). Sin esto, dos hilos
+     * pueden pasar el chequeo a la vez (ver el conjunto vacio, o sin la otra entrada todavia) y
+     * admitir huellas SOLAPADAS -> colision. Medido 2026-09-21: worldgen-3 y worldgen-4
+     * ejecutando FEATURES a la vez.
+     */
+    private final Object admissionLock = new Object();
 
     /** Centros admitidos (huellas en vuelo). Valor = identidad del slot; solo importa la clave. */
     private final Map<Long, Boolean> inFlight = new ConcurrentHashMap<>();
@@ -152,22 +204,26 @@ public final class OrganelliumGenerationDriver {
     private boolean tryAdmit(ChunkGenerationTask task) {
         int cx = task.getCenter().getPos().x;
         int cz = task.getCenter().getPos().z;
-        for (long key : inFlight.keySet()) {
-            int ox = (int) (key >> 32);
-            int oz = (int) key;
-            if (Math.abs(cx - ox) < MIN_SEPARATION && Math.abs(cz - oz) < MIN_SEPARATION) {
-                return false;
+        synchronized (admissionLock) {
+            for (long key : inFlight.keySet()) {
+                int ox = (int) (key >> 32);
+                int oz = (int) key;
+                if (Math.abs(cx - ox) < MIN_SEPARATION && Math.abs(cz - oz) < MIN_SEPARATION) {
+                    return false;
+                }
             }
+            admitted.increment();
+            inFlight.put(key(cx, cz), Boolean.TRUE);
+            return true;
         }
-        admitted.increment();
-        inFlight.put(key(cx, cz), Boolean.TRUE);
-        return true;
     }
 
     private void release(ChunkGenerationTask task) {
         int cx = task.getCenter().getPos().x;
         int cz = task.getCenter().getPos().z;
-        inFlight.remove(key(cx, cz));
+        synchronized (admissionLock) {
+            inFlight.remove(key(cx, cz));
+        }
         drainDeferred();
     }
 
