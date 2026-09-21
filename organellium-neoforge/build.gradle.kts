@@ -196,6 +196,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // supera la ganancia de paralelismo para singleplayer. Para multiplayer, usar:
             // -Dorganellium.threading.phases=surface,carvers
             systemProperty("organellium.threading.phases", providers.systemProperty("organellium.threading.phases").getOrElse("off"))
+            // M1 (docs/perf/plan-own-flow.md): driver de generacion propio. Vanilla dirige TODA
+            // la generacion desde un hilo (worldgenMailbox); con esto las tasks van a nuestro
+            // pool. Default OFF.
+            systemProperty("organellium.driver.parallel", providers.systemProperty("organellium.driver.parallel").getOrElse("false"))
             // FEATURES paralelo (2026-09-21): area lock 3x3 por blockStateWriteRadius(1).
             // Requiere motor ON. Default OFF: el lock evita corrupcion, pero el ORDEN entre
             // escrituras solapadas de chunks vecinos queda a merced del scheduler.
