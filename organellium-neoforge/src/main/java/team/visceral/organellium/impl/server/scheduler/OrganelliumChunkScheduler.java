@@ -55,6 +55,8 @@ public final class OrganelliumChunkScheduler {
     private static final int SWEEP_BUDGET = 512;
     private static final int POKE_RADIUS = 2;
     private static final long TELEMETRY_EVERY = 500;
+    /** Cota del cierre: una demanda no puede crecer sin fin (proteccion contra cuelgues). */
+    private static final int MAX_DEMANDS = 65536;
 
     private static final OrganelliumChunkScheduler INSTANCE = new OrganelliumChunkScheduler();
 
@@ -112,9 +114,18 @@ public final class OrganelliumChunkScheduler {
             }
             demand(key, task.targetStatus);
         }
+        // Instrumentacion de arranque: sin esto, un cuelgue dentro de accept() es invisible.
+        LOGGER.info("[Scheduler] accept: tasks={} demanda={} cierre={} enVuelo={}",
+                pending.size(), demands.size(), closuresAdded.sum(), inFlight.size());
+        long t0 = System.nanoTime();
         // Barrido rotativo: es el latido que re-evalua lo que el cierre habilito.
         sweep();
         drainPokes();
+        double sweepMs = (System.nanoTime() - t0) / 1_000_000.0;
+        if (sweepMs > 50.0) {
+            LOGGER.warn("[Scheduler] el tick de scheduling tardo {} ms (demanda={})",
+                    String.format(java.util.Locale.ROOT, "%.1f", sweepMs), demands.size());
+        }
         long d = dispatched.sum();
         if (d >= TELEMETRY_EVERY && d % TELEMETRY_EVERY < 8) {
             LOGGER.info(telemetry());
@@ -138,6 +149,9 @@ public final class OrganelliumChunkScheduler {
             ChunkStatus prev = demands.get(key);
             if (prev != null && !status.isAfter(prev)) {
                 continue;
+            }
+            if (demands.size() >= MAX_DEMANDS && prev == null) {
+                continue; // cota de seguridad: no crecer sin fin
             }
             demands.put(key, status);
             ChunkDependencies deps = ChunkStepGraph.requirements(status);
@@ -217,10 +231,16 @@ public final class OrganelliumChunkScheduler {
         }
         ChunkStatus next = all.get(nextIndex);
         if (cache == null) {
-            cache = StaticCache2D.create(ChunkPos.getX(key), ChunkPos.getZ(key),
-                    ChunkStepGraph.maxDependentsRadius(),
+            // Radio del STEP, no el maximo global: el cache se usa para que el step lea a SUS
+            // vecinos requeridos. Con el radio maximo (11) se creaba un cuadrado de 529 entradas
+            // POR CHUNK DEMANDADO -> explosion de memoria en el cierre. Con el del step, un step
+            // barato (STRUCTURE_STARTS no requiere vecinos) usa radio 0.
+            int needRadius = ChunkStepGraph.maxDependencyRadius(next);
+            cache = StaticCache2D.create(ChunkPos.getX(key), ChunkPos.getZ(key), needRadius,
                     (x, z) -> map.getVisibleChunkIfPresent(ChunkPos.asLong(x, z)));
-            caches.put(key, cache);
+            // NO se persiste: persistir un cache por chunk demandado (el cierre toca cientos de
+            // miles) era una explosion de memoria. Los que se persisten son los de los tasks,
+            // que son pocos y son los que valen.
         }
         ChunkPos pos = holder.getPos();
         final StaticCache2D<GenerationChunkHolder> lookupCache = cache;

@@ -409,6 +409,14 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
         "Accessing PalettedContainer from multiple threads",
         "Accessing LevelChunkSection from multiple threads",
     )
+    # Seguridad anti-cuelgue: si el worldgen no muestra progreso en STALL_SECONDS, se aborta.
+    # Cubre los dos modos que ya nos costaron timeouts enteros: (a) el pregen nunca llega a
+    # arrancar y (b) arranca y se clava. Un stall no tiene por que costar 17 minutos.
+    stall_seconds = float(os.environ.get("ORGANELLIUM_STALL_SECONDS", "90"))
+    progress_re = re.compile(r"\[Pregen\]\s+progress=(\d+)/")
+    last_progress = None
+    last_progress_at = time.time()
+    stalled = False
     detected = False
     with open(log_path, "w", encoding="utf-8", errors="replace") as f:
         start = time.time()
@@ -422,6 +430,17 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
                     print("[FAIL] el permiso queda filtrado -> chunk envenenado -> pregen clavado", flush=True)
                     kill_tree(proc)
                     break
+                match = progress_re.search(chunk)
+                if match:
+                    if match.group(1) != last_progress:
+                        last_progress = match.group(1)
+                        last_progress_at = time.time()
+                elif time.time() - last_progress_at > stall_seconds:
+                    stalled = True
+                    print(f"[FAIL] SIN PROGRESO por {int(time.time() - last_progress_at)}s "
+                          f"(ultimo progress={last_progress}); abortando", flush=True)
+                    kill_tree(proc)
+                    break
                 if time.time() - start > timeout_sec:
                     print("[WARN] timeout duro; matando el arbol del proceso", flush=True)
                     kill_tree(proc)
@@ -433,6 +452,9 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
     ec = proc.returncode
     if detected:
         print("[FAIL] pregen ABORTADO: huella de concurrencia mal calculada", flush=True)
+        return False
+    if stalled:
+        print("[FAIL] pregen ABORTADO: worldgen atascado", flush=True)
         return False
     # Crash esperado de JVM (-1073740791) = OK si dumps existen.
     if ec == -1073740791 or ec == 0:
