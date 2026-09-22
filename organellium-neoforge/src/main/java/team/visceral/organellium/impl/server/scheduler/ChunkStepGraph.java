@@ -81,8 +81,13 @@ public final class ChunkStepGraph {
      * alcanzo su padre.</p>
      */
     public static boolean ready(ChunkStatus target, int cx, int cz, NeighborLookup lookup) {
-        ChunkStatus own = lookup.statusAt(cx, cz);
-        if (own == null || own.isOrAfter(target) || own.isBefore(target.getParent())) {
+        // OJO: getPersistedStatus() devuelve null para un chunk que TODAVIA NO EMPEZO. Vanilla lo
+        // trata como "hay que generarlo" (`chunkstatus != null && ...`), NO como "no esta listo".
+        // Tratarlo como no-listo es un deadlock de una linea: todos los chunks arrancan en null,
+        // asi que ninguno es nunca ready. Medido 2026-09-21 (debug run 5): 73 s con enVuelo=0.
+        ChunkStatus ownRaw = lookup.statusAt(cx, cz);
+        ChunkStatus own = ownRaw == null ? ChunkStatus.EMPTY : ownRaw;
+        if (own.isOrAfter(target) || own.isBefore(target.getParent())) {
             return false;
         }
         ChunkDependencies deps = requirements(target);
@@ -93,8 +98,9 @@ public final class ChunkStepGraph {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != d) {
                         continue; // solo el anillo
                     }
-                    ChunkStatus s = lookup.statusAt(cx + dx, cz + dz);
-                    if (s == null || s.isBefore(need)) {
+                    ChunkStatus raw = lookup.statusAt(cx + dx, cz + dz);
+                    ChunkStatus s = raw == null ? ChunkStatus.EMPTY : raw;
+                    if (s.isBefore(need)) {
                         return false;
                     }
                 }

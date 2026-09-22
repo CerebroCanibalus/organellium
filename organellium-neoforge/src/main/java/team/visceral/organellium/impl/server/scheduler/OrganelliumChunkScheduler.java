@@ -81,6 +81,8 @@ public final class OrganelliumChunkScheduler {
 
     private volatile ChunkMap chunkMap;
     private final AtomicBoolean signalLogged = new AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicLong acceptCount =
+            new java.util.concurrent.atomic.AtomicLong();
 
     private OrganelliumChunkScheduler() {
     }
@@ -125,6 +127,12 @@ public final class OrganelliumChunkScheduler {
         if (sweepMs > 50.0) {
             LOGGER.warn("[Scheduler] el tick de scheduling tardo {} ms (demanda={})",
                     String.format(java.util.Locale.ROOT, "%.1f", sweepMs), demands.size());
+        }
+        // Latido visible: con el gate puesto solo en `dispatched`, un deadlock con 0 despachos no
+        // loguea NADA (paso en el debug run 5). Ahora se loguea cada N accepts.
+        long accepts = acceptCount.incrementAndGet();
+        if (accepts % 200 == 0) {
+            LOGGER.info(telemetry());
         }
         long d = dispatched.sum();
         if (d >= TELEMETRY_EVERY && d % TELEMETRY_EVERY < 8) {
