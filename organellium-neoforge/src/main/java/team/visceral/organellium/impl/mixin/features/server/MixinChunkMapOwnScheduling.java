@@ -55,15 +55,20 @@ public abstract class MixinChunkMapOwnScheduling {
         // Copiar-y-limpiar ANTES de despachar: ningun otro hilo debe observar ni mutar esta lista
         // (vanilla asume un solo hilo, y lo es: scheduleGenerationTask solo se alcanza desde el
         // camino de cambio de ticket, en el server thread).
-        if (this.pendingGenerationTasks.isEmpty()) {
-            return;
-        }
-        List<ChunkGenerationTask> batch = new ArrayList<>(this.pendingGenerationTasks);
+        List<ChunkGenerationTask> batch = this.pendingGenerationTasks.isEmpty()
+                ? List.of()
+                : new ArrayList<>(this.pendingGenerationTasks);
         this.pendingGenerationTasks.clear();
 
         if (OrganelliumChunkScheduler.ENABLED) {
+            // El scheduler se llama SIEMPRE, incluso con la lista vacia: es su pulso por tick
+            // (barrido de demanda). Con `return` temprano se quedaba sin latido y se clava.
             OrganelliumChunkScheduler.getInstance()
                     .accept((GeneratingChunkMap) (Object) this, batch);
+            return;
+        }
+
+        if (batch.isEmpty()) {
             return;
         }
 

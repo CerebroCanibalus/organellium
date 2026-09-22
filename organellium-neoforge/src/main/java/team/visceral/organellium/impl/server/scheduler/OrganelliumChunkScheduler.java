@@ -6,51 +6,43 @@ import net.minecraft.server.level.GenerationChunkHolder;
 import net.minecraft.server.level.GeneratingChunkMap;
 import net.minecraft.util.StaticCache2D;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.status.ChunkDependencies;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Field;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * [DELTA] P2+P3 del scheduler completo: se es DUENO DEL FLUJO a nivel de STEP.
- * Ver `docs/perf/scheduler-design.md`.
+ * [DELTA] Scheduler completo: se es DUENO DEL FLUJO a nivel de STEP. Ver
+ * `docs/perf/scheduler-design.md`.
  *
- * <h2>Por que a nivel de step</h2>
- * La unidad de vanilla (`ChunkGenerationTask`) tiene huella **12** (fan-out 11 + escritura 1,
- * medido): `scheduleLayer` empuja los steps de TODO el vecindario, asi que la tarea no es local y
- * paralelizarla obliga a excluir vecindarios enteros, que es prohibir el paralelismo
- * (`parallelism` 0.43 vs 2.10). Aca se dirige **un step de UN chunk** por vez; los vecinos avanzan
- * con SUS PROPIAS tareas.
+ * <h2>DEMAND-DRIVEN, no wait-driven (la leccion del primer debug run)</h2>
+ * El primer intento esperaba que los vecinos YA estuvieran en el status requerido. No funciona:
+ * en un mundo nuevo los vecinos no tienen ticket y NO EXISTEN, asi que ningun chunk era ready
+ * nunca -> 0% clavado. <b>El fan-out de `scheduleLayer` no solo amplifica: CREA el trabajo que
+ * falta.</b> Aca eso se reemplaza por una DEMANDA explicita: al pedir un status para un chunk se
+ * propaga el CIERRE DE DEPENDENCIAS del DAG (cada anillo pide `deps.get(d)` a sus vecinos, que a
+ * su vez piden lo suyo), todo con una pila explicita y sin recursion.
  *
- * <h2>Que se reusa de vanilla (no se reescribe el chunk system)</h2>
- * `ChunkGenerationTask` para descubrimiento, `targetStatus` (public final) y SU cache
- * ({@code StaticCache2D}, obtenido por reflexion: es quien tiene las referencias de
- * `acquireGeneration` contadas, asi que el lookup de vecinos va por ahi y no vuelve a adquirir).
- * Y `GenerationChunkHolder.applyStep` (AT) que hace acquireStatusBump + ChunkMap.applyStep +
- * completeFuture. Futuros, persistencia y ChunkHolder son los de vanilla.
+ * <h2>Que se reusa de vanilla</h2>
+ * `ChunkGenerationTask` para descubrimiento y `targetStatus` (public final), su cache
+ * `StaticCache2D` (por reflexion; ahi las referencias de `acquireGeneration` ya estan contadas),
+ * y `GenerationChunkHolder.applyStep` (AT). Futuros, persistencia y ChunkHolder son de vanilla.
  *
- * <h2>Las dos unicas condiciones para despachar</h2>
- * <ol>
- *   <li><b>El DAG</b> ({@link ChunkStepGraph#ready}): el chunk en su status padre y los anillos
- *       vecinos en lo que pida la lista acumulada.</li>
- *   <li><b>El orden de color</b> ({@link #colorOrderSatisfied}) para los steps que escriben a
- *       vecinos (hoy solo FEATURES, radio 1): antes de arrancar, los vecinos en conflicto con
- *       COLOR MENOR tienen que haber COMPLETADO ese mismo step. Local (sin barrera global),
- *       estricto (sin ciclos) y deja el resultado determinado: los escritores de un chunk se
- *       ordenan siempre igual.</li>
- * </ol>
- *
- * <p><b>Los fences NO hacen falta</b> (P4 se cae entero): el DAG ya exige que los vecinos a radio
- * 1 esten en >= CARVERS antes de un FEATURES, o sea que sus escrituras de radio 0 ya terminaron.
- * Y dentro del disco de radio 2r no hay dos chunks del mismo color (solo el propio), asi que dos
- * vecinos nunca escriben a la vez.</p>
+ * <h2>Las dos condiciones para despachar, las dos LOCALES</h2>
+ * El DAG ({@link ChunkStepGraph#ready}) y el orden de color ({@link #colorOrderSatisfied}) para
+ * los steps que escriben a vecinos. Sin locks, sin fences, sin exclusion espacial: la proteccion
+ * es la geometria.
  */
 public final class OrganelliumChunkScheduler {
 
@@ -59,28 +51,32 @@ public final class OrganelliumChunkScheduler {
     /** Kill switch: default OFF. */
     public static final boolean ENABLED = Boolean.getBoolean("organellium.scheduler");
 
-    private static final long TELEMETRY_EVERY = 2000;
+    private static final int SWEEP_BUDGET = 512;
+    private static final int POKE_RADIUS = 2;
+    private static final long TELEMETRY_EVERY = 500;
 
     private static final OrganelliumChunkScheduler INSTANCE = new OrganelliumChunkScheduler();
 
     private static final Field CACHE_FIELD = findCacheField();
 
-    /** Steps EN VUELO, por chunk. Evita despachar dos veces el mismo step. */
     private final Set<Long> inFlight = ConcurrentHashMap.newKeySet();
-
-    /** Task por chunk: da el targetStatus Y el cache con las referencias contadas. */
-    private final Map<Long, ChunkGenerationTask> tasks = new ConcurrentHashMap<>();
-
-    /** El chunk map de la dimension; estable durante la sesion. */
-    private volatile GeneratingChunkMap chunkMap;
+    /** Status REQUERIDO por chunk: tickets de vanilla + cierre del DAG. */
+    private final Map<Long, ChunkStatus> demands = new ConcurrentHashMap<>();
+    /** Cache por chunk (contiene las referencias contadas del vecindario). */
+    private final Map<Long, StaticCache2D<GenerationChunkHolder>> caches = new ConcurrentHashMap<>();
+    /** Cola de re-evaluacion (completados + vecinos). */
+    private final java.util.concurrent.ConcurrentLinkedQueue<Long> pokes =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final AtomicInteger sweepCursor = new AtomicInteger();
 
     public final LongAdder dispatched = new LongAdder();
     public final LongAdder blockedByDag = new LongAdder();
     public final LongAdder blockedByColor = new LongAdder();
     public final LongAdder completed = new LongAdder();
     public final LongAdder failed = new LongAdder();
-    public final LongAdder alreadyDone = new LongAdder();
+    public final LongAdder closuresAdded = new LongAdder();
 
+    private volatile GeneratingChunkMap chunkMap;
     private final AtomicBoolean signalLogged = new AtomicBoolean();
 
     private OrganelliumChunkScheduler() {
@@ -96,35 +92,110 @@ public final class OrganelliumChunkScheduler {
             f.setAccessible(true);
             return f;
         } catch (Throwable t) {
-            LOGGER.error("[Scheduler] sin acceso a ChunkGenerationTask.cache: el scheduler no "
-                    + "puede ejecutar steps", t);
+            LOGGER.error("[Scheduler] sin acceso a ChunkGenerationTask.cache", t);
             return null;
         }
     }
 
-    /**
-     * Descubre trabajo. Se llama desde el server thread con la lista que vanilla habria dirigido.
-     * No hace trabajo pesado: registra el task y evalua si su proximo step ya se puede despachar.
-     */
-    public void accept(GeneratingChunkMap chunkMap, List<ChunkGenerationTask> pending) {
-        this.chunkMap = chunkMap;
+    /** Pulso por tick. Se llama SIEMPRE, aun con la lista de tasks vacia. */
+    public void accept(GeneratingChunkMap map, List<ChunkGenerationTask> pending) {
+        this.chunkMap = map;
         if (ENABLED && signalLogged.compareAndSet(false, true)) {
             LOGGER.info("[MixinGate] ChunkScheduler APLICADO (flag organellium.scheduler=true)");
         }
         for (ChunkGenerationTask task : pending) {
-            tasks.put(task.getCenter().getPos().toLong(), task);
-            drive(task);
+            long key = task.getCenter().getPos().toLong();
+            StaticCache2D<GenerationChunkHolder> cache = cacheOf(task);
+            if (cache != null) {
+                caches.put(key, cache);
+            }
+            demand(key, task.targetStatus);
         }
+        // Barrido rotativo: es el latido que re-evalua lo que el cierre habilito.
+        sweep();
+        drainPokes();
         long d = dispatched.sum();
-        if (d >= TELEMETRY_EVERY && d % TELEMETRY_EVERY < 16) {
+        if (d >= TELEMETRY_EVERY && d % TELEMETRY_EVERY < 8) {
             LOGGER.info(telemetry());
         }
     }
 
-    private void drive(ChunkGenerationTask task) {
-        GenerationChunkHolder holder = task.getCenter();
-        ChunkStatus target = task.targetStatus;
-        if (holder == null || target == null) {
+    /**
+     * Registra la demanda y propaga el CIERRE del DAG a los vecinos.
+     *
+     * <p>Iterativo (pila explicita): el cierre de un chunk es un area de radio 11 y recursar
+     * eso por nivel de status se come la pila.</p>
+     */
+    private void demand(long seedKey, ChunkStatus seedStatus) {
+        ArrayDeque<long[]> stack = new ArrayDeque<>();
+        // [key(2 longs implicitos)] -> usamos dos colas paralelas por simplicidad: key + status idx
+        stack.push(new long[]{seedKey, seedStatus.getIndex()});
+        while (!stack.isEmpty()) {
+            long[] item = stack.pop();
+            long key = item[0];
+            ChunkStatus status = ChunkStatus.getStatusList().get((int) item[1]);
+            ChunkStatus prev = demands.get(key);
+            if (prev != null && !status.isAfter(prev)) {
+                continue;
+            }
+            demands.put(key, status);
+            ChunkDependencies deps = ChunkStepGraph.requirements(status);
+            int cx = ChunkPos.getX(key);
+            int cz = ChunkPos.getZ(key);
+            for (int d = 1; d < deps.size(); d++) {
+                ChunkStatus need = deps.get(d);
+                for (int dx = -d; dx <= d; dx++) {
+                    for (int dz = -d; dz <= d; dz++) {
+                        if (Math.max(Math.abs(dx), Math.abs(dz)) != d) {
+                            continue;
+                        }
+                        long nk = ChunkPos.asLong(cx + dx, cz + dz);
+                        ChunkStatus np = demands.get(nk);
+                        if (np == null || need.isAfter(np)) {
+                            closuresAdded.increment();
+                            stack.push(new long[]{nk, need.getIndex()});
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void sweep() {
+        List<Long> keys = new ArrayList<>(demands.keySet());
+        int n = keys.size();
+        if (n == 0) {
+            return;
+        }
+        int start = Math.floorMod(sweepCursor.getAndAdd(SWEEP_BUDGET), n);
+        for (int i = 0; i < Math.min(SWEEP_BUDGET, n); i++) {
+            drive(keys.get((start + i) % n));
+        }
+    }
+
+    private void drainPokes() {
+        int budget = SWEEP_BUDGET;
+        Long key;
+        while (budget-- > 0 && (key = pokes.poll()) != null) {
+            drive(key);
+        }
+    }
+
+    private void drive(long key) {
+        GeneratingChunkMap map = this.chunkMap;
+        if (map == null || inFlight.contains(key)) {
+            return;
+        }
+        ChunkStatus target = demands.get(key);
+        StaticCache2D<GenerationChunkHolder> cache = caches.get(key);
+        GenerationChunkHolder holder = cache == null ? null : cache.get(ChunkPos.getX(key), ChunkPos.getZ(key));
+        if (holder == null) {
+            holder = map.acquireGeneration(key);
+            if (holder == null) {
+                return;
+            }
+        }
+        if (target == null) {
             return;
         }
         ChunkStatus own = holder.getPersistedStatus();
@@ -132,30 +203,26 @@ public final class OrganelliumChunkScheduler {
             own = ChunkStatus.EMPTY;
         }
         if (own.isOrAfter(target)) {
-            alreadyDone.increment();
             return;
         }
-        int nextIndex = own.getIndex() + 1;
         List<ChunkStatus> all = ChunkStatus.getStatusList();
+        int nextIndex = own.getIndex() + 1;
         if (nextIndex >= all.size()) {
             return;
         }
         ChunkStatus next = all.get(nextIndex);
-        ChunkPos pos = holder.getPos();
-        long key = pos.toLong();
-        if (inFlight.contains(key)) {
-            return;
-        }
-
-        StaticCache2D<GenerationChunkHolder> cache = cacheOf(task);
         if (cache == null) {
-            return;
+            cache = StaticCache2D.create(ChunkPos.getX(key), ChunkPos.getZ(key),
+                    ChunkStepGraph.maxDependentsRadius(),
+                    (x, z) -> map.acquireGeneration(ChunkPos.asLong(x, z)));
+            caches.put(key, cache);
         }
+        ChunkPos pos = holder.getPos();
+        final StaticCache2D<GenerationChunkHolder> lookupCache = cache;
         ChunkStepGraph.NeighborLookup lookup = (x, z) -> {
-            GenerationChunkHolder h = cache.get(x, z);
+            GenerationChunkHolder h = lookupCache.get(x, z);
             return h == null ? null : h.getPersistedStatus();
         };
-
         if (!ChunkStepGraph.ready(next, pos.x, pos.z, lookup)) {
             blockedByDag.increment();
             return;
@@ -164,12 +231,12 @@ public final class OrganelliumChunkScheduler {
             blockedByColor.increment();
             return;
         }
-
         inFlight.add(key);
         dispatched.increment();
         final ChunkStatus step = next;
+        final StaticCache2D<GenerationChunkHolder> stepCache = cache;
         try {
-            holder.applyStep(ChunkStepGraph.generationStep(step), chunkMap, cache)
+            holder.applyStep(ChunkStepGraph.generationStep(step), map, stepCache)
                     .whenComplete((result, error) -> {
                         inFlight.remove(key);
                         if (error != null) {
@@ -178,7 +245,12 @@ public final class OrganelliumChunkScheduler {
                             return;
                         }
                         completed.increment();
-                        pokeAround(pos);
+                        pokes.add(key);
+                        for (int dx = -POKE_RADIUS; dx <= POKE_RADIUS; dx++) {
+                            for (int dz = -POKE_RADIUS; dz <= POKE_RADIUS; dz++) {
+                                pokes.add(ChunkPos.asLong(pos.x + dx, pos.z + dz));
+                            }
+                        }
                     });
         } catch (Throwable t) {
             inFlight.remove(key);
@@ -187,14 +259,7 @@ public final class OrganelliumChunkScheduler {
         }
     }
 
-    /**
-     * Orden de color para los steps que escriben a vecinos.
-     *
-     * <p>Regla LOCAL: antes de arrancar, todo vecino en conflicto (Chebyshev <= 2r) con color
-     * MENOR debe haber COMPLETADO este mismo step. Comparar por color alcanza porque dentro del
-     * disco de radio 2r no hay dos chunks del mismo color: el orden de color es ESTRICTO sobre
-     * los que se pisan (sin ciclos) y deja siempre el mismo terreno.</p>
-     */
+    /** Orden de color para los steps que escriben a vecinos (ver scheduler-design.md P3). */
     private boolean colorOrderSatisfied(ChunkStatus status, int cx, int cz,
                                         ChunkStepGraph.NeighborLookup lookup) {
         int writeRadius = ChunkStepGraph.writeRadius(status);
@@ -220,19 +285,6 @@ public final class OrganelliumChunkScheduler {
         return true;
     }
 
-    /** Al completar un step, los chunks que pueden habilitarse son los que lo requeririan. */
-    private void pokeAround(ChunkPos pos) {
-        int radius = ChunkStepGraph.maxDependentsRadius();
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dz = -radius; dz <= radius; dz++) {
-                ChunkGenerationTask task = tasks.get(ChunkPos.asLong(pos.x + dx, pos.z + dz));
-                if (task != null) {
-                    drive(task);
-                }
-            }
-        }
-    }
-
     private static StaticCache2D<GenerationChunkHolder> cacheOf(ChunkGenerationTask task) {
         if (CACHE_FIELD == null) {
             return null;
@@ -250,8 +302,9 @@ public final class OrganelliumChunkScheduler {
     public String telemetry() {
         return String.format(java.util.Locale.ROOT,
                 "[Scheduler] despachados=%d completados=%d fallidos=%d enVuelo=%d "
-                        + "bloqueadosDag=%d bloqueadosColor=%d yaHechos=%d chunks=%d",
+                        + "bloqueadosDag=%d bloqueadosColor=%d demanda=%d cierre=%d pokes=%d",
                 dispatched.sum(), completed.sum(), failed.sum(), inFlight.size(),
-                blockedByDag.sum(), blockedByColor.sum(), alreadyDone.sum(), tasks.size());
+                blockedByDag.sum(), blockedByColor.sum(), demands.size(),
+                closuresAdded.sum(), pokes.size());
     }
 }
