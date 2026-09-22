@@ -1,6 +1,6 @@
 // [DELTA] Organellium (2026-09-11) - Module: neoforge - FASE 2.8.A
 //
-// FASE 2.8.A — generic batching scheduler for parallel phases.
+// FASE 2.8.A - generic batching scheduler for parallel phases.
 //
 // Innovation vs BatchingNoiseScheduler (which it generalizes): the previous
 // implementation hard-coded NOISE-specific semantics. We refactor to a
@@ -54,7 +54,7 @@ import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Supplier;
 
 /**
- * FASE 2.8.A — generic multi-chunk batching for parallel worldgen phases.
+ * FASE 2.8.A - generic multi-chunk batching for parallel worldgen phases.
  *
  * <p>Singleton per phase name (BIOMES, NOISE, SURFACE, CARVERS). The
  * {@link #submit} method buffers incoming chunks until the batch is full
@@ -132,7 +132,7 @@ public final class BatchingPhaseScheduler {
 
     /**
      * Submit one chunk's apply() execution to the batch scheduler. Does NOT
-     * execute it immediately — defers to {@link #dispatchBatch} which fires
+     * execute it immediately - defers to {@link #dispatchBatch} which fires
      * when the batch fills (4 chunks) or the timeout elapses.
      *
      * <p>Behavior:
@@ -175,7 +175,7 @@ public final class BatchingPhaseScheduler {
                 BATCHES_FULL.increment();
                 CHUNKS_BATCHED.add(toDispatch.size());
             } else if (buf.entries().size() == 1) {
-                // Single chunk with no batching benefit — dispatch immediately
+                // Single chunk with no batching benefit - dispatch immediately
                 // (no timeout wait). Saves up to 10ms of latency per chunk.
                 toDispatch = new ArrayList<>(buf.entries());
                 buf.entries().clear();
@@ -214,7 +214,7 @@ public final class BatchingPhaseScheduler {
     }
 
     /**
-     * Dispatch a full batch — submits each Entry's apply() to Cytoplasm
+     * Dispatch a full batch - submits each Entry's apply() to Cytoplasm
      * worker pool so all 4 chunks in the batch execute concurrently.
      */
     private static void dispatchBatch(List<Entry> batch) {

@@ -2,6 +2,7 @@
 package team.visceral.organellium.impl.server.scheduler;
 
 import net.minecraft.server.level.ChunkGenerationTask;
+import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.GenerationChunkHolder;
 import net.minecraft.server.level.GeneratingChunkMap;
 import net.minecraft.util.StaticCache2D;
@@ -76,7 +77,7 @@ public final class OrganelliumChunkScheduler {
     public final LongAdder failed = new LongAdder();
     public final LongAdder closuresAdded = new LongAdder();
 
-    private volatile GeneratingChunkMap chunkMap;
+    private volatile ChunkMap chunkMap;
     private final AtomicBoolean signalLogged = new AtomicBoolean();
 
     private OrganelliumChunkScheduler() {
@@ -98,7 +99,7 @@ public final class OrganelliumChunkScheduler {
     }
 
     /** Pulso por tick. Se llama SIEMPRE, aun con la lista de tasks vacia. */
-    public void accept(GeneratingChunkMap map, List<ChunkGenerationTask> pending) {
+    public void accept(ChunkMap map, List<ChunkGenerationTask> pending) {
         this.chunkMap = map;
         if (ENABLED && signalLogged.compareAndSet(false, true)) {
             LOGGER.info("[MixinGate] ChunkScheduler APLICADO (flag organellium.scheduler=true)");
@@ -182,20 +183,24 @@ public final class OrganelliumChunkScheduler {
     }
 
     private void drive(long key) {
-        GeneratingChunkMap map = this.chunkMap;
+        ChunkMap map = this.chunkMap;
         if (map == null || inFlight.contains(key)) {
             return;
         }
         ChunkStatus target = demands.get(key);
         StaticCache2D<GenerationChunkHolder> cache = caches.get(key);
-        GenerationChunkHolder holder = cache == null ? null : cache.get(ChunkPos.getX(key), ChunkPos.getZ(key));
+        // PEEK SEGURO: getVisibleChunkIfPresent es public y devuelve null si el chunk no tiene
+        // holder. NUNCA usar acquireGeneration aca: revienta con NPE
+        // (ChunkHolder.increaseGenerationRefCount sobre null) para chunks fuera del rango con
+        // ticket, que es justo lo que toca el cierre del DAG. Medido: crash en "Exception
+        // initializing level" en el primer debug run con demanda.
+        GenerationChunkHolder holder = cache != null
+                ? cache.get(ChunkPos.getX(key), ChunkPos.getZ(key))
+                : map.getVisibleChunkIfPresent(key);
         if (holder == null) {
-            holder = map.acquireGeneration(key);
-            if (holder == null) {
-                return;
-            }
+            holder = map.getVisibleChunkIfPresent(key);
         }
-        if (target == null) {
+        if (holder == null || target == null) {
             return;
         }
         ChunkStatus own = holder.getPersistedStatus();
@@ -214,7 +219,7 @@ public final class OrganelliumChunkScheduler {
         if (cache == null) {
             cache = StaticCache2D.create(ChunkPos.getX(key), ChunkPos.getZ(key),
                     ChunkStepGraph.maxDependentsRadius(),
-                    (x, z) -> map.acquireGeneration(ChunkPos.asLong(x, z)));
+                    (x, z) -> map.getVisibleChunkIfPresent(ChunkPos.asLong(x, z)));
             caches.put(key, cache);
         }
         ChunkPos pos = holder.getPos();

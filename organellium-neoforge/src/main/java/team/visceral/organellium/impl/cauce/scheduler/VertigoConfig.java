@@ -2,11 +2,11 @@
 package team.visceral.organellium.impl.cauce.scheduler;
 
 /**
- * W1 VERTIGO fase 1 — configuración.
+ * W1 VERTIGO fase 1 - configuración.
  *
  * <p>Sigue el patrón de {@code CauceConfig}/{@code EngineConfig}: system
  * properties con override en caliente. VERTIGO reordena las colas de rebuild
- * de secciones por proximidad vertical a la cámara — pure ordering, el estado
+ * de secciones por proximidad vertical a la cámara - pure ordering, el estado
  * final es idéntico (regla: orden, NO formato).</p>
  *
  * <p>VERTIGO es una política del scheduler Cauce (fase 1 client-side); vive
@@ -14,12 +14,12 @@ package team.visceral.organellium.impl.cauce.scheduler;
  * W3) vivirá en engine/scheduler.</p>
  *
  * <ul>
- *   <li>{@code -Dorganellium.vertigo=false} — desactiva el reordenado.
+ *   <li>{@code -Dorganellium.vertigo=false} - desactiva el reordenado.
  *       Default TRUE: reordenar no cambia el resultado, solo el orden.</li>
- *   <li>{@code -Dorganellium.vertigo.yWeight=4.0} — peso vertical del
+ *   <li>{@code -Dorganellium.vertigo.yWeight=4.0} - peso vertical del
  *       comparador. score = dx² + W·dy² + dz². Con W=4, una sección a 8
  *       bloques de Y cuesta como una a 16 XZ. Default 4.0.</li>
- *   <li>{@code -Dorganellium.vertigo.minQueue=8} — solo ordenar colas con más
+ *   <li>{@code -Dorganellium.vertigo.minQueue=8} - solo ordenar colas con más
  *       de N elementos (floods). Costo cero en updates pequeños. Default 8.</li>
  * </ul>
  */

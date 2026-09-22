@@ -15,7 +15,7 @@ import java.util.concurrent.*;
  * <p>El paralelismo real funciona así:
  * <ol>
  *   <li>Chunk entra a NOISE → mixin intercepta → llama submitNoise()</li>
- *   <li>submitNoise NO ejecuta apply — solo almacena el supplier en un batch</li>
+ *   <li>submitNoise NO ejecuta apply - solo almacena el supplier en un batch</li>
  *   <li>Cuando el batch tiene4 chunks (o timeout), dispatchBatch() ejecuta
  *       los4 applies EN PARALELO en nuestro pool</li>
  *   <li>Cada apply corre en su propio hilo del pool → fillArray corre en
@@ -89,7 +89,7 @@ public final class BatchingNoiseScheduler {
     // ========== ENTRY POINT ==========
 
     /**
-     * Intercepta NOISE phase. NO ejecuta apply — solo almacena en batch.
+     * Intercepta NOISE phase. NO ejecuta apply - solo almacena en batch.
      * Retorna future incompleto que se completa cuando el batch se despacha.
      */
     public static CompletableFuture<ChunkAccess> submitNoise(

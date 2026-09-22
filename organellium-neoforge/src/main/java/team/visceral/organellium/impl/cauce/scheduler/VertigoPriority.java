@@ -10,7 +10,7 @@ import java.util.ArrayDeque;
 import java.util.Map;
 
 /**
- * W1 VERTIGO fase 1 — prioridad vertical para las colas de rebuild.
+ * W1 VERTIGO fase 1 - prioridad vertical para las colas de rebuild.
  *
  * <p>Wrapper thin sobre {@link VerticalPriority} de Cytoplasm que conoce
  * {@code RenderSection} (Minecraft-specific). El algoritmo generico de
@@ -19,7 +19,7 @@ import java.util.Map;
  *
  * <p><b>El problema</b>: en floods (teleport, carga de mundo), cientos de
  * secciones entran en las colas de rebuild y se procesan en orden de traversal
- * del occlusion culler (radial XZ, SIN Y) — el terreno aparece bottom-up,
+ * del occlusion culler (radial XZ, SIN Y) - el terreno aparece bottom-up,
  * no desde la Y del jugador.</p>
  *
  * <p><b>La solucion</b>: reordenar cada cola por
@@ -28,7 +28,7 @@ import java.util.Map;
  * meshing-ean primero; el estado final es identico (pure ordering).</p>
  *
  * <p><b>Costo</b>: O(n log n) solo cuando la cola supera
- * {@link VertigoConfig#minQueueSize()} — costo cero en updates pequenos,
+ * {@link VertigoConfig#minQueueSize()} - costo cero en updates pequenos,
  * despreciable frente al coste del meshing mismo.</p>
  *
  * <p>FASE 1.E: el algoritmo se movio a {@code cytoplasm.scheduler.region}
@@ -72,7 +72,7 @@ public final class VertigoPriority {
                                                 double camX, double camY, double camZ,
                                                 float yWeight) {
         RenderSection[] sections = queue.toArray(new RenderSection[0]);
-        // Delegate to Cytoplasm's generic algorithm. TimSort stable —
+        // Delegate to Cytoplasm's generic algorithm. TimSort stable -
         // ties preserve the input order.
         VerticalPriority.sortByVerticalProximity(sections, camX, camY, camZ, yWeight, SECTION_EXTRACTOR);
         queue.clear();

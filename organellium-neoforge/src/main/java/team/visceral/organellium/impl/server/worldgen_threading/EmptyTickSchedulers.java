@@ -1,5 +1,5 @@
 // [DELTA] Organellium (2026-09-11) - Module: neoforge
-// FASE 2.6.1 — Empty no-op tick scheduler wrapper for far-chunk tick forgiveness.
+// FASE 2.6.1 - Empty no-op tick scheduler wrapper for far-chunk tick forgiveness.
 package team.visceral.organellium.impl.server.worldgen_threading;
 
 import net.minecraft.core.BlockPos;

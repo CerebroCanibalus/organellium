@@ -64,7 +64,7 @@ public abstract class MixinChunkMapOwnScheduling {
             // El scheduler se llama SIEMPRE, incluso con la lista vacia: es su pulso por tick
             // (barrido de demanda). Con `return` temprano se quedaba sin latido y se clava.
             OrganelliumChunkScheduler.getInstance()
-                    .accept((GeneratingChunkMap) (Object) this, batch);
+                    .accept((ChunkMap) (Object) this, batch);
             return;
         }
 
