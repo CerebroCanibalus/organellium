@@ -12,14 +12,22 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import team.visceral.organellium.ribosome.RibosomeStats;
 
 /**
- * Instrumentacion (idea A): mide el costo REAL de primeHeightmaps - el pase
- * completo de 256 columnas que vanilla ejecuta en la primera query de
- * OCEAN_FLOOR_WG de ore (y en el prime de 4 mapas de generateFeatures).
- * Solo contadores, cero cambio de comportamiento; con el flag OFF solo lee
- * un booleano.
+ * Instrumentacion (idea A): mide el costo REAL de primeHeightmaps.
+ *
+ * <p><b>Idea B (fastprime con skip de secciones) REFUTADA y removida</b>:
+ * medido 1785 vs 1882 ms vanilla = -5.4% = RUIDO (las zonas de stats swingean
+ * +-10% entre corridas). Premisa erronea: vanilla NUNCA hace full-column scan
+ * - {@code j = getHighestSectionPosition()+16} ancla el inicio en la seccion
+ * mas alta y el loop corta en el PRIMER opaco por columna => el recorrido ya
+ * es minimo (~10-16 bloques/columna) y no hay secciones de aire que saltear.
+ * El prime de 0.45 ms/chunk es intrinseco (4K getBlockState x 3.3 primes/chunk).
+ * Paridad de la variante: 11.6% vs piso 10.2-10.6 (no probable al 100%) -
+ * segundo strike. Ver ADR 0010.
+ *
+ * <p>Solo contadores; con el flag OFF solo lee un booleano.
  */
 @Mixin(Heightmap.class)
-public class MixinHeightmap {
+public abstract class MixinHeightmap {
 
     @Unique
     private static final ThreadLocal<long[]> RIBOSOME_PRIME_T =
