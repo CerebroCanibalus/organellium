@@ -42,7 +42,19 @@ public final class DecorationPlanCache {
      */
     public int[] featuresFor(int step, Set<?> biomeSet, PlanComputer computer) {
         PlanKey key = new PlanKey(step, biomeSet);
-        return plans.computeIfAbsent(key, k -> computer.compute(k.step(), k.biomeSet()));
+        int[] cached = plans.get(key);
+        if (cached != null) {
+            if (RibosomeStats.ENABLED) {
+                RibosomeStats.PLAN_HITS.increment();
+            }
+            return cached;
+        }
+        if (RibosomeStats.ENABLED) {
+            RibosomeStats.PLAN_MISSES.increment();
+        }
+        int[] computed = computer.compute(step, biomeSet);
+        plans.put(key, computed);
+        return computed;
     }
 
     /** Cuantas claves hay (metrica / tests). */

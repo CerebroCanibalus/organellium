@@ -5,7 +5,9 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "MixinApplyBiomeDecoration",
-    "MixinPlacedFeature"
+    "MixinPlacedFeature",
+    "MixinOreFeature",
+    "MixinHeightmap"
   ],
   "client": [],
   "server": []

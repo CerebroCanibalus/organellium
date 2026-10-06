@@ -256,6 +256,14 @@ public final class OrganelliumPregenDriver {
         } finally {
             stats.disable();
         }
+        // Ribosoma: contadores exclusivos de ore/decoration (idea A, R2).
+        // Vacio salvo -Dorganellium.ribosome.stats=true.
+        String riboStats = team.visceral.organellium.ribosome.RibosomeStats.dump();
+        if (!riboStats.isEmpty()) {
+            for (String line : riboStats.split("\n")) {
+                LOGGER.info(line);
+            }
+        }
     }
 
     /** Estado legible para {@code /organellium pregen status}. */

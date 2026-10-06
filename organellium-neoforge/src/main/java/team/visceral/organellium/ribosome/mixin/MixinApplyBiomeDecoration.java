@@ -50,6 +50,7 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import team.visceral.organellium.ribosome.DecorationPlanCache;
 import team.visceral.organellium.ribosome.RibosomeEngine;
+import team.visceral.organellium.ribosome.RibosomeStats;
 
 /**
  * H1 de Ribosoma (ADR 0010): reemplazo del cuerpo de
@@ -157,6 +158,9 @@ public abstract class MixinApplyBiomeDecoration {
             for (int k = 0; k < totalSteps; k++) {
                 int structIdx = 0;
                 if (structureManager.shouldGenerateStructures()) {
+                    if (RibosomeStats.ENABLED) {
+                        RibosomeStats.begin(RibosomeStats.ZONE_STRUCT);
+                    }
                     for (Structure structure : map.getOrDefault(k, Collections.emptyList())) {
                         worldgenrandom.setFeatureSeed(seed, structIdx, k);
                         Supplier<String> supplier = () -> registry.getResourceKey(structure)
@@ -173,6 +177,10 @@ public abstract class MixinApplyBiomeDecoration {
                             throw new ReportedException(report);
                         }
                         structIdx++;
+                    }
+                    if (RibosomeStats.ENABLED) {
+                        RibosomeStats.STRUCT_STEPS.increment();
+                        RibosomeStats.STRUCT_NS.add(RibosomeStats.end(RibosomeStats.ZONE_STRUCT));
                     }
                 }
 
@@ -196,6 +204,9 @@ public abstract class MixinApplyBiomeDecoration {
                                 return sorted;
                             });
 
+                    if (RibosomeStats.ENABLED) {
+                        RibosomeStats.begin(RibosomeStats.ZONE_FEATURE);
+                    }
                     for (int k1 = 0; k1 < aint.length; k1++) {
                         int featureIdx = aint[k1];
                         FeatureSorter.StepFeatureData sfd = list.get(k);
@@ -207,11 +218,17 @@ public abstract class MixinApplyBiomeDecoration {
                             level.setCurrentlyGenerating(supplier1);
                             placedfeature.placeWithBiomeCheck(level,
                                     (ChunkGenerator) (Object) this, worldgenrandom, blockpos);
+                            if (RibosomeStats.ENABLED) {
+                                RibosomeStats.FEATURE_CALLS.increment();
+                            }
                         } catch (Exception e) {
                             CrashReport report = CrashReport.forThrowable(e, "Feature placement");
                             report.addCategory("Feature").setDetail("Description", supplier1::get);
                             throw new ReportedException(report);
                         }
+                    }
+                    if (RibosomeStats.ENABLED) {
+                        RibosomeStats.FEATURE_NS.add(RibosomeStats.end(RibosomeStats.ZONE_FEATURE));
                     }
                 }
             }
