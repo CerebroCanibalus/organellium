@@ -191,6 +191,13 @@ neoForge {
 systemProperty("organellium.profile.timeline", providers.systemProperty("organellium.profile.timeline").getOrElse("false"))
             // W-S4: kill switch FEATURES profiler (default OFF; -Dorganellium.profile.features=true).
             systemProperty("organellium.profile.features", providers.systemProperty("organellium.profile.features").getOrElse("false"))
+// Ribosoma (ADR 0010): kill switches del modulo FEATURES - REGLA: todo flag
+// organellium.* nuevo DEBE estar aqui, sino Gradle no lo pasa al juego y el
+// A/B mide humo (bug de los 23 flags fantasma).
+systemProperty("organellium.ribosome.planner", providers.systemProperty("organellium.ribosome.planner").getOrElse("false"))
+systemProperty("organellium.ribosome.placeloop", providers.systemProperty("organellium.ribosome.placeloop").getOrElse("false"))
+systemProperty("organellium.ribosome.regionio", providers.systemProperty("organellium.ribosome.regionio").getOrElse("false"))
+systemProperty("organellium.ribosome.ore", providers.systemProperty("organellium.ribosome.ore").getOrElse("false"))
 systemProperty("organellium.profile.timeline.out",
     providers.systemProperty("organellium.profile.timeline.out")
         .getOrElse(rootProject.layout.buildDirectory.file("cpu-gpu-timeline.csv").get().asFile.absolutePath))

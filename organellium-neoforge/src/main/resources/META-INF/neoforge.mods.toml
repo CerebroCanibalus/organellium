@@ -8,6 +8,9 @@ config="organellium.mixins.json"
 [[mixins]]
 config="ferrumius.mixins.json"
 
+[[mixins]]
+config="ribosome.mixins.json"
+
 [[mods]]
 modId="organellium"
 version="0.1.0"

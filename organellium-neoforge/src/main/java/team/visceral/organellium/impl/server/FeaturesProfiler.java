@@ -64,6 +64,16 @@ public final class FeaturesProfiler {
             "IceFeature",                     // ice spikes
             "SnowFeature",                    // snow layer
 
+            // --- R0 Ribosoma (ADR 0010): atribucion dentro de Ore + H2/H3 ---
+            "OreFeature.doPlace",             // cuerpo de la veta (prune+scatter+bulk)
+            "OreFeature.place",               // seleccion de target + heightmap scan
+            "OreFeature.canPlaceOre",         // predicate de targets + vecindad
+            "BulkSectionAccess",              // fetch de seccion (getSection/getBlockState)
+            "ensureCanWrite",                 // bounds de escritura (WorldGenRegion)
+            "Heightmap",                      // scan de heightmap WG en OreFeature.place
+            "placeWithContext",               // H2: el pipeline de Streams por feature
+            "WorldGenRegion.getChunk",        // H3: acceso a chunks del region
+
             // Sub-operaciones (Lithium-style targets)
             "setBlockState",                  // escrituras finales
             "getBlockState",                  // lecturas
