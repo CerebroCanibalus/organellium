@@ -97,6 +97,8 @@ public final class BenchmarkAutoPilot {
     private volatile boolean started;
     private volatile boolean exiting;
     private volatile boolean viewDriftWarned;
+    /** true si el cliente se pauso (ESC) durante el run: la corrida queda invalida. */
+    private volatile boolean pauseDetected;
     private volatile long startNanos;
     private volatile long timeoutSec = MIN_TIMEOUT_SEC;
 
@@ -315,6 +317,15 @@ public final class BenchmarkAutoPilot {
         }
         if (mc.options.framerateLimit().get() != PREGEN_FPS) {
             mc.options.framerateLimit().set(PREGEN_FPS);
+        }
+        // La pausa (ESC a mitad del run) detiene el servidor integrado: progreso
+        // congelado con phaseWork normal (obs. ronda 3 B r2 -> 25.0 ch/s artificiales,
+        // tickingGenerated delta=0). Se marca para que el A/B la descarte.
+        if (mc.isPaused() && !pauseDetected) {
+            pauseDetected = true;
+            LOGGER.warn("Benchmark pregen: PAUSA detectada (cliente pausado) a mitad del run. "
+                    + "ESTA CORRIDA QUEDA INVALIDA - no pausar durante el A/B "
+                    + "(grep 'PAUSA detectada' al leer los logs).");
         }
 
         long elapsedSec = (System.nanoTime() - startNanos) / 1_000_000_000L;
