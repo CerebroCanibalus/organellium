@@ -2,6 +2,7 @@
 package team.visceral.organellium.impl.server;
 
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,6 +57,19 @@ public class OrganelliumServerHarness {
 
     public ServerChunkMetrics chunkMetrics() {
         return chunkMetrics;
+    }
+
+    /**
+     * P6 (2026-10-05): cerrar el dump de paridad en la parada normal del server. El writer
+     * solo hace flush cada 500 registros; sin este cierre, una parida sin matar el JVM
+     * pierde la cola. (La ruta del harness de benchmark NO llega aca: sale con System.exit,
+     * ver {@code BenchmarkAutoPilot.exitClient}.)
+     */
+    @SubscribeEvent
+    public void onServerStopping(ServerStoppingEvent event) {
+        if (SurfaceParityDumper.ENABLED) {
+            SurfaceParityDumper.getInstance().close();
+        }
     }
 
     @SubscribeEvent

@@ -14,6 +14,7 @@ import net.minecraft.world.level.chunk.SingleValuePalette;
 import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseChunk;
+import team.visceral.organellium.impl.worldgen.VanillaBlockStateRef;
 
 /**
  * W3.10: Port FastWorldgen.populateNoise 1.21.1 a Mojang mappings.
@@ -238,7 +239,7 @@ public final class OrganelliumNoiseFillDispatcher {
                                     WRITE_NS.addAndGet(System.nanoTime() - tWrite);
 
                                     // Aquifer fluid tick handling (idéntico a vanilla).
-                                    if (aquifer.shouldScheduleFluidUpdate() && !blockstate.getFluidState().isEmpty()) {
+                                    if (aquifer.shouldScheduleFluidUpdate() && !new VanillaBlockStateRef(blockstate).hasFluid()) {
                                         mutable.set(blockX, blockY, blockZ);
                                         chunk.markPosForPostprocessing(mutable);
                                     }

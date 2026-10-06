@@ -20,6 +20,8 @@ java {
 tasks.withType<JavaCompile> {
     options.encoding = "UTF-8"
     options.release = 21
+    // FFM API es preview en Java 21
+    options.compilerArgs.add("--enable-preview")
 }
 
 sourceSets {
@@ -61,6 +63,9 @@ configurations.named("testRuntimeClasspath") {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    // FFM API (Ferrumius) es preview en Java 21: las clases marcadas (minor=0xFFFF)
+    // exigen este flag en runtime; sin el, UnsupportedClassVersionError al cargar.
+    jvmArgs("--enable-preview")
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true
@@ -98,11 +103,19 @@ neoForge {
             sourceSet(project(":cytoplasm").sourceSets["main"])
             sourceSet(project(":organellium-engine").sourceSets["main"])
         }
+        // Ferrumius: segundo modId en el MISMO jar (modulo de organellium-neoforge).
+        // Declarado aca para que el dev runtime lo descubra junto con organellium.
+        create("ferrumius") {
+            sourceSet(sourceSets["main"])
+        }
     }
 
     runs {
         create("client") {
             client()
+            // Ferrumius: clases FFM marcadas como preview (minor=0xFFFF) exigen el
+            // flag en runtime; sin el, UnsupportedClassVersionError al cargar.
+            jvmArguments.add("--enable-preview")
             gameDirectory = project.file("run")
             // Heap del game JVM. Default 4G. FIX 2026-09-19: con 1G (eleccion vieja
             // "dos instancias A/B en paralelo") el pregen se quedaba SIN heap:
@@ -159,6 +172,8 @@ neoForge {
             // SurfaceRules$Context.updateY (~66K allocations/chunk) por un supplier reusado.
             // Kill switch REAL: con OFF el mixin NO se aplica -> baseline vanilla puro.
             systemProperty("organellium.surface.noAllocBiome", providers.systemProperty("organellium.surface.noAllocBiome").getOrElse("false"))
+
+            systemProperty("organellium.surface.compiledRules", providers.systemProperty("organellium.surface.compiledRules").getOrElse("false"))
             // W3.10: kill switch FastNoise-style bypass (default ON).
             systemProperty("organellium.fastnoise", providers.systemProperty("organellium.fastnoise").getOrElse("true"))
             // W-GPU G3c-wire: llenado de esquinas del interpolador via GPU (default OFF).
@@ -231,6 +246,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // ejecuta ni se mide en graficos (solo en gametest, que la activa por runtime).
             systemProperty("organellium.motor.enabled",
                 providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
+            // P6b/G2: kill-switch de Ferrumius (requisito para el gate end-to-end).
+            systemProperty("ferrumius.enabled",
+                providers.systemProperty("ferrumius.enabled").getOrElse("false"))
             systemProperty("organellium.cyt.schedulerDriven",
                 providers.systemProperty("organellium.cyt.schedulerDriven").getOrElse("false"))
             systemProperty("organellium.cyt.playerPriority",
@@ -274,14 +292,29 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         }
         create("gameTestClient") {
             type = "client"
+            // Ferrumius: clases FFM preview requieren el flag en runtime.
+            jvmArguments.add("--enable-preview")
             systemProperty("organellium.enableGameTest", "true")
+            // P6 (2026-10-05): sin estos systemProperty el flag se queda en el daemon de
+            // Gradle y el gametest prueba el DEFAULT (mismo bug que los 23 flags).
+            systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
+            systemProperty("organellium.motor.enabled", providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
+            // P6b/G2: kill-switch de Ferrumius (bug de clase 23 flags: sin esto
+            // el A/B y el gametest nunca podrian encender el motor real).
+            systemProperty("ferrumius.enabled", providers.systemProperty("ferrumius.enabled").getOrElse("false"))
             programArgument("--gametest")
             ideName = "Run Game Tests (Client)"
         }
         create("gameTestCiClient") {
             type = "client"
+            // Ferrumius: clases FFM preview requieren el flag en runtime.
+            jvmArguments.add("--enable-preview")
             systemProperty("organellium.enableGameTest", "true")
             systemProperty("organellium.runAutomatedTests", "true")
+            // P6 (2026-10-05): mismos flags que gameTestClient — el CI es donde corre P6.
+            systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
+            systemProperty("organellium.motor.enabled", providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
+            systemProperty("ferrumius.enabled", providers.systemProperty("ferrumius.enabled").getOrElse("false"))
             // F8.4.D.1: pass through the DFC profile flag via JVM -D so we don't depend
             // on Gradle property propagation (which doesn't reach the child JVM).
             systemProperty("organellium.dfc.profile",
@@ -332,5 +365,56 @@ publishing {
     }
     repositories {
         maven("file://${System.getenv("local_maven")}")
+    }
+}
+
+// Ferrumius Fase 8: compilar librería Rust nativa
+// FIX P6b (2026-10-06): la version anterior capturaba `Project`/`rootProject`
+// dentro de doLast -> INCOMPATIBLE con el configuration cache de Gradle 8.10
+// ("Cannot invoke Build_gradle.file(Object)") y la copia del DLL nunca corria.
+// Ahora todo lo que captura la accion son Strings absolutos + java.io.File.
+tasks.register<Exec>("buildRustLib") {
+    group = "build"
+    description = "Compila la librería Rust de Ferrumius"
+
+    val rustDir = rootProject.file("ferrumius/ferrumius-rust").absolutePath
+    val releaseDir = "$rustDir${File.separator}target${File.separator}release"
+    val nativesDir = file("src/main/resources/natives").absolutePath
+
+    workingDir = File(rustDir)
+
+    // Windows usa cargo.exe directamente
+    if (System.getProperty("os.name").lowercase().contains("win")) {
+        commandLine("cargo", "build", "--release")
+    } else {
+        commandLine("./gradlew", "--version") // placeholder, no funciona en Unix
+    }
+
+    // Copiar librería nativa a resources/natives/
+    doLast {
+        val osName = System.getProperty("os.name").lowercase()
+        val libFile = when {
+            osName.contains("win") -> "ferrumius.dll"
+            osName.contains("mac") -> "libferrumius.dylib"
+            else -> "libferrumius.so"
+        }
+
+        val srcFile = File(releaseDir, libFile)
+        if (srcFile.exists()) {
+            val dstDir = File(nativesDir)
+            dstDir.mkdirs()
+            srcFile.copyTo(File(dstDir, libFile), overwrite = true)
+            println("Ferrumius native library copied: $libFile")
+        } else {
+            println("WARNING: Rust library not found at $srcFile")
+        }
+    }
+}
+
+// Compilar Rust antes de compilar Java si hay natives
+tasks.named("compileJava") {
+    // Solo si el usuario lo pide explícitamente
+    if (project.hasProperty("ferrumius.rust")) {
+        dependsOn("buildRustLib")
     }
 }

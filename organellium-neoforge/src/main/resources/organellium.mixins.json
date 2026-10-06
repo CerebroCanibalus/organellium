@@ -12,5 +12,8 @@
     "conformVisibility": true
   },
   "client": [
+  ],
+  "server": [
+    "features.server.SurfaceCompiledRuleMixin"
   ]
 }

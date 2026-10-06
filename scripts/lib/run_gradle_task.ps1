@@ -66,11 +66,18 @@ if ($ec -ne 0 -and $ec -ne -1073740791) {
     Write-Host "[INFO] gradlew termino con crash esperado de JVM (-1073740791); dumps en disco" -ForegroundColor Yellow
 }
 
-# Para tasks que generan dumps, exit 0 SIEMPRE que el dump este escrito.
-# El crash code -1073740791 no debe fallar el script.
-if ($Task -in @('runClient','runVanillaClient','runGameTestCiClient') -and (Test-Path "build\parity-*.txt")) {
-    Write-Host "[INFO] dumps de paridad detectados; retornando exito" -ForegroundColor Green
-    $ec = 0
+# Para tasks que generan dumps, exit 0 SIEMPRE que el dump se escribio EN ESTA CORRIDA.
+# CHEQUEO DE RECENCIA (fix P6 2026-10-05): con `Test-Path` crudo, los 28 dumps
+# historicos de parity-*.txt en build\ hacian que TODO run devolviera exit 0,
+# enmascarando crashes (medido: gametest FAILED devolvio exit=0).
+if ($Task -in @('runClient','runVanillaClient','runGameTestCiClient')) {
+    $recentDump = Get-ChildItem "build\parity-*.txt" -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -gt (Get-Date).AddMinutes(-10) } |
+        Select-Object -First 1
+    if ($recentDump) {
+        Write-Host "[INFO] dump de paridad fresco de esta corrida ($($recentDump.Name)); retornando exito" -ForegroundColor Green
+        $ec = 0
+    }
 }
 
 exit $ec

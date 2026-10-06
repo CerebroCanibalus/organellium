@@ -14,6 +14,8 @@ package team.visceral.organellium.impl.mixin.features.server;
 import net.minecraft.server.level.ChunkGenerationTask;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.GeneratingChunkMap;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
@@ -30,6 +32,11 @@ public abstract class MixinChunkMapOwnScheduling {
     @Shadow
     @Final
     private List<ChunkGenerationTask> pendingGenerationTasks;
+
+    /** Dimension de ESTE ChunkMap: el scheduler es overworld-only (ver accept() abajo). */
+    @Shadow
+    @Final
+    ServerLevel level;
 
     @Shadow
     private void runGenerationTask(ChunkGenerationTask task) {
@@ -60,7 +67,13 @@ public abstract class MixinChunkMapOwnScheduling {
                 : new ArrayList<>(this.pendingGenerationTasks);
         this.pendingGenerationTasks.clear();
 
-        if (OrganelliumChunkScheduler.ENABLED) {
+        if (OrganelliumChunkScheduler.ENABLED && this.level.dimension() == Level.OVERWORLD) {
+            // SOLO overworld (fix P6 2026-10-05): el scheduler es single-instance con claves
+            // solo-por-posicion; con dos dimensiones activas (los gametests corren en una
+            // dimension de 16 secciones y el overworld tiene 24) los chunks se cruzaban y un
+            // ProtoChunk del overworld se promovio a LevelChunk de la otra dimension ->
+            // ArrayIndexOutOfBoundsException en LevelChunk.<init> (postProcessing 16 vs 24).
+            // Las demas dimensiones siguen el camino vanilla de abajo.
             // El scheduler se llama SIEMPRE, incluso con la lista vacia: es su pulso por tick
             // (barrido de demanda). Con `return` temprano se quedaba sin latido y se clava.
             OrganelliumChunkScheduler.getInstance()

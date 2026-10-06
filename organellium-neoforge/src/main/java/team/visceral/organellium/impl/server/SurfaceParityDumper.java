@@ -66,6 +66,13 @@ public final class SurfaceParityDumper {
     private final Object lock = new Object();
     private BufferedWriter writer;
     private long recorded;
+    /**
+     * P6 (2026-10-05): close() es definitivo. Sin esta bandera, un registro TARDIO (future de
+     * FULL completandose tras close) re-abria el writer con TRUNCATE_EXISTING y BORRABA el
+     * dump completo. Ahora los registros tardios se descartan (cola perdida, consistente con
+     * un kill; compare-parity solo compara claves comunes).
+     */
+    private boolean closed;
 
     private SurfaceParityDumper() {
     }
@@ -141,6 +148,9 @@ public final class SurfaceParityDumper {
     /** Formato: {@code x z global sec0 sec1 ... secN}. Thread-safe (workers concurrentes). */
     private void append(int x, int z, long global, long[] sectionHashes) {
         synchronized (lock) {
+            if (closed) {
+                return; // P6: cerrado = cerrado; NUNCA re-abrir (TRUNCATE_EXISTING borraria todo).
+            }
             try {
                 if (writer == null) {
                     Path path = Path.of(System.getProperty(OUT_PROP, "build/parity-" + label() + ".txt"));
@@ -177,6 +187,10 @@ public final class SurfaceParityDumper {
     /** Flush/cierre al detener el server (llamar desde server stopping). Idempotente. */
     public void close() {
         synchronized (lock) {
+            if (closed) {
+                return;
+            }
+            closed = true;
             if (writer != null) {
                 try {
                     writer.flush();

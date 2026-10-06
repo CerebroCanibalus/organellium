@@ -23,11 +23,24 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class ChunkStepGraph {
 
-    /** Acceso al estado persistido de un chunk vecino. null = no existe todavia. */
+    /**
+     * [DELTA] Acceso al estado persistido de un chunk vecino. null = no existe todavia.
+     */
     @FunctionalInterface
     public interface NeighborLookup {
         @Nullable
         ChunkStatus statusAt(int chunkX, int chunkZ);
+
+        /**
+         * Demanda maxima del scheduler para ese vecino (null = el scheduler jamas lo
+         * despachara alla). Se usa para NO esperar eternamente a un chunk que nunca llegara
+         * al status requerido (fix P6: el gate de color exigia FEATURES a vecinos cuya
+         * demanda maxima era BIOMES -> deadlock de 2.1M bloqueos).
+         */
+        @Nullable
+        default ChunkStatus demandAt(int chunkX, int chunkZ) {
+            return null;
+        }
     }
 
     private ChunkStepGraph() {
@@ -86,8 +99,14 @@ public final class ChunkStepGraph {
         // Tratarlo como no-listo es un deadlock de una linea: todos los chunks arrancan en null,
         // asi que ninguno es nunca ready. Medido 2026-09-21 (debug run 5): 73 s con enVuelo=0.
         ChunkStatus ownRaw = lookup.statusAt(cx, cz);
-        ChunkStatus own = ownRaw == null ? ChunkStatus.EMPTY : ownRaw;
-        if (own.isOrAfter(target) || own.isBefore(target.getParent())) {
+        if (ownRaw == null) {
+            // Fresco: el step EMPTY nunca corrio, asi que lo UNICO despachable es la raiz
+            // EMPTY. La convencion null->EMPTY de mas abajo (deps "se va a generar") NO sirve
+            // para la CADENA de dispatch: null = "nada empezado" y aplicar structure_starts
+            // ahi rompe acquireStatusBump (P6 2026-10-05).
+            return target == ChunkStatus.EMPTY;
+        }
+        if (ownRaw.isOrAfter(target) || ownRaw.isBefore(target.getParent())) {
             return false;
         }
         ChunkDependencies deps = requirements(target);
@@ -107,6 +126,44 @@ public final class ChunkStepGraph {
             }
         }
         return true;
+    }
+
+    /**
+     * Diagnostico de bloqueos (P6): replica las condiciones de {@link #ready} pero reporta la
+     * PRIMERA condicion fallida. Se invoca solo en la ruta de bloqueo (muestreada).
+     *
+     * @return null = listo; si no, descripcion del primer impedimento.
+     */
+    public static String readyDiag(ChunkStatus target, int cx, int cz, NeighborLookup lookup) {
+        ChunkStatus ownRaw = lookup.statusAt(cx, cz);
+        if (ownRaw == null) {
+            return target == ChunkStatus.EMPTY ? null : "fresco sin EMPTY (target=" + target + ")";
+        }
+        if (ownRaw.isOrAfter(target)) {
+            return "ya paso (own=" + ownRaw + " target=" + target + ")";
+        }
+        if (ownRaw.isBefore(target.getParent())) {
+            return "cadena own=" + ownRaw + " parent=" + target.getParent();
+        }
+        ChunkDependencies deps = requirements(target);
+        for (int d = 1; d < deps.size(); d++) {
+            ChunkStatus need = deps.get(d);
+            for (int dx = -d; dx <= d; dx++) {
+                for (int dz = -d; dz <= d; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != d) {
+                        continue;
+                    }
+                    ChunkStatus raw = lookup.statusAt(cx + dx, cz + dz);
+                    ChunkStatus s = raw == null ? ChunkStatus.EMPTY : raw;
+                    if (s.isBefore(need)) {
+                        return "anillo d=" + d + " need=" + need
+                                + " vecino=(" + (cx + dx) + "," + (cz + dz) + ") own=" + s
+                                + (raw == null ? " SIN-HOLDER" : "");
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     /**

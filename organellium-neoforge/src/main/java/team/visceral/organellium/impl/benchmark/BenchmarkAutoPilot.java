@@ -377,6 +377,13 @@ public final class BenchmarkAutoPilot {
                 Thread.sleep(3000); // let the last log lines flush
             } catch (InterruptedException ignored) {
             }
+            // P6 (2026-10-05): cerrar el dump de paridad ANTES del exit. System.exit NO
+            // dispara ServerStoppingEvent, y el writer solo hace flush cada 500 registros:
+            // sin este cierre, cada corrida pierde una cola distinta y compare-parity ve
+            // conjuntos de chunks distintos entre A y B.
+            if (team.visceral.organellium.impl.server.SurfaceParityDumper.ENABLED) {
+                team.visceral.organellium.impl.server.SurfaceParityDumper.getInstance().close();
+            }
             LOGGER.info("Benchmark complete - exiting for harness.");
             System.exit(0);
         }, "benchmark-exit").start();

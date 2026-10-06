@@ -5,9 +5,12 @@ license="LGPL-3.0-only"
 [[mixins]]
 config="organellium.mixins.json"
 
+[[mixins]]
+config="ferrumius.mixins.json"
+
 [[mods]]
 modId="organellium"
-version="${version}"
+version="0.1.0"
 displayName="Organellium"
 logoFile="icon.png"
 description='''
@@ -15,6 +18,17 @@ Organellium is a modernized NeoForge performance mod based on Embeddium and the 
 '''
 credits="Team Visceral, embeddedt, JellySquid / CaffeineMC, Sodium contributors"
 authors="Team Visceral"
+
+[[mods]]
+modId="ferrumius"
+version="0.1.0"
+displayName="Ferrumius"
+description='''
+Ferrumius - Surface rules compiler to Rust bytecode (modulo de Organellium).
+Compila el arbol de SurfaceRules.RuleSource a bytecode Rust optimizado.
+Usa FFM API para integracion Java-Rust sin JNI.
+'''
+authors="Organellium Team"
 
 [[dependencies.organellium]] #optional
 modId = "neoforge" #mandatory
@@ -39,3 +53,17 @@ reason="Organellium replaces Embeddium; they cannot be loaded together."
 versionRange = "[0,)" #mandatory
 ordering = "NONE"
 side = "CLIENT"
+
+[[dependencies.ferrumius]]
+    modId = "neoforge"
+    type = "required"
+    versionRange = "[21.1.15,)"
+    ordering = "NONE"
+    side = "BOTH"
+
+[[dependencies.ferrumius]]
+    modId = "minecraft"
+    type = "required"
+    versionRange = "[1.21.1,)"
+    ordering = "NONE"
+    side = "BOTH"

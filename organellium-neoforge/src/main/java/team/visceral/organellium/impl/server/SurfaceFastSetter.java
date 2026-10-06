@@ -7,6 +7,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import team.visceral.organellium.impl.worldgen.VanillaBlockStateRef;
 
 import java.lang.reflect.Field;
 import java.util.EnumSet;
@@ -324,7 +325,7 @@ public final class SurfaceFastSetter {
             lastColumnZ = z;
             firstNonAirInColumn = false;
         }
-        if (!firstNonAirInColumn && !state.isAir()) {
+        if (!firstNonAirInColumn && !new VanillaBlockStateRef(state).isAir()) {
             markHeightmapsAt(x, y, z, state);
             firstNonAirInColumn = true;
         }

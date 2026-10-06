@@ -198,3 +198,12 @@ Temporary Items
 .Trash-*
 
 build-profile.log
+
+# Artefactos de build de Rust (Ferrumius)
+target/
+
+# Test server local (mundos, configs, mods copiados - nunca se sube)
+test-server/
+
+# Estado del editor heren
+.heren/
