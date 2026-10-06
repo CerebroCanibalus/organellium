@@ -237,6 +237,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // Hilos PROPIOS del driver (0 = compartir el pool de fases, que es el default y esta
         // medido como error: el driver le roba los hilos al trabajo pesado).
         systemProperty("organellium.driver.threads", providers.systemProperty("organellium.driver.threads").getOrElse("0"))
+        // E1 (2026-10-06): ventana de admision del pregen (chunks en vuelo). Default
+        // 128 = calibrado; el A/B 128 vs 256 mide si el ancho del frente de onda paga.
+        systemProperty("organellium.pregen.window", providers.systemProperty("organellium.pregen.window").getOrElse("128"))
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
         systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))

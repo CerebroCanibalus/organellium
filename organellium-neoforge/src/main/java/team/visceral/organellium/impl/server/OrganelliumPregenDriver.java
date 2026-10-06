@@ -72,8 +72,16 @@ public final class OrganelliumPregenDriver {
      * Chunks con ticket vivo a la vez. Calibrado contra la explosion O(N*r^2) de
      * {@code ChunkGenerationTask}: con ~100 en vuelo el frente de onda se comporta
      * como un pregen normal (decenas de chunks/s); con miles, colapsa a ~1.6 ch/s.
+     *
+     * <p><b>E1 (2026-10-06, deshardcodeado)</b>: flag {@code organellium.pregen.window}
+     * (default 128 = valor calibrado, clamp 32..4096). Motivo: el diagnostico de
+     * paralelismo midio que un chunk espera el 98.5% de su residencia (1.57s en la
+     * ventana vs 23ms de trabajo efectivo) y la ventana 11x11 con fanout=11 de la
+     * piramide avanza casi lockstep. El A/B 128 vs 256 mide si el ancho del frente
+     * de onda es el pacer.</p>
      */
-    private static final int MAX_INFLIGHT = 128;
+    private static final int MAX_INFLIGHT = Math.max(32, Math.min(4096,
+            Integer.getInteger("organellium.pregen.window", 128)));
     /** Tick del log de progreso (20 ticks = 1s @ 20 TPS). */
     private static final int LOG_INTERVAL_TICKS = 20;
 
