@@ -1,8 +1,7 @@
 // [DELTA]
 package team.visceral.organellium.ribosome;
 
-import it.unimi.dsi.fastutil.ints.IntArrayList;
-import java.util.Arrays;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -11,20 +10,24 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>Por que es seguro: vanilla sort-ea el int[] de features
  * ({@code Arrays.sort} en ChunkGenerator linea 385) asi que el resultado
  * depende SOLO del conjunto de biomas del chunk, no del orden de insercion del
- * ObjectArraySet. La clave exacta = (step, biome ids ordenados).
+ * ObjectArraySet. Clave exacta = (step, Set<Holder<Biome>>) con igualdad de
+ * conjuntos (Set.equals) - el callante pasa el ObjectArraySet que vanilla ya
+ * construyo (cero alloc extra); el valor se computa UNA vez por clave nueva.
  *
- * <p>Logica pura sin MC: el productor inyecta el computo via {@link PlanComputer}.
- * ConcurrentHashMap porque con el motor las fases corren en varios workers.
+ * <p>Las claves viejas (holder de otro datapack) no se reutilizan porque la
+ * igualdad es por elemento/identidad del holder: solo quedan entradas muertas
+ * en memoria, jamas un cache hit erroneo. ConcurrentHashMap porque con el
+ * motor las fases corren en varios workers.
  */
 public final class DecorationPlanCache {
 
-    /** Productor del plan para (step, biomeIds ordenados) cuando no esta cacheado. */
+    /** Productor del plan para (step, biomeSet) cuando no esta cacheado. */
     @FunctionalInterface
     public interface PlanComputer {
-        int[] compute(int step, int[] sortedBiomeIds);
+        int[] compute(int step, Set<?> biomeSet);
     }
 
-    private record PlanKey(int step, IntArrayList sortedBiomeIds) {}
+    private record PlanKey(int step, Set<?> biomeSet) {}
 
     private final ConcurrentHashMap<PlanKey, int[]> plans = new ConcurrentHashMap<>();
 
@@ -34,14 +37,12 @@ public final class DecorationPlanCache {
     public static final DecorationPlanCache INSTANCE = new DecorationPlanCache();
 
     /**
-     * Devuelve el plan cacheado para (step, biomeIds) o lo computa una vez.
-     * {@code biomeIds} puede venir desordenado; aqui se clona y ordena.
+     * Devuelve el plan cacheado para (step, biomeSet) o lo computa una vez.
+     * El array devuelto es DE SOLO LECTURA (compartido entre chunks).
      */
-    public int[] featuresFor(int step, int[] biomeIds, PlanComputer computer) {
-        int[] sorted = biomeIds.clone();
-        Arrays.sort(sorted);
-        PlanKey key = new PlanKey(step, IntArrayList.wrap(sorted));
-        return plans.computeIfAbsent(key, k -> computer.compute(k.step(), k.sortedBiomeIds().toIntArray()));
+    public int[] featuresFor(int step, Set<?> biomeSet, PlanComputer computer) {
+        PlanKey key = new PlanKey(step, biomeSet);
+        return plans.computeIfAbsent(key, k -> computer.compute(k.step(), k.biomeSet()));
     }
 
     /** Cuantas claves hay (metrica / tests). */
