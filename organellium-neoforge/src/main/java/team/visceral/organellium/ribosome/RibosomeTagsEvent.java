@@ -20,5 +20,6 @@ public final class RibosomeTagsEvent {
     @SubscribeEvent
     public static void onTagsUpdated(TagsUpdatedEvent event) {
         OreRuleMemo.invalidate();
+        OreTagTables.invalidate();
     }
 }

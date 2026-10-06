@@ -31,13 +31,19 @@ public final class RibosomeEngine {
         return Boolean.getBoolean("organellium.ribosome.regionio");
     }
 
-    /** H4: ore fast path (diseno pendiente del dato R0). */
+    /** H4: ore fast path - memo Java de TagMatchTest (seguro, neutro en perf). */
     public static boolean oreEnabled() {
         return Boolean.getBoolean("organellium.ribosome.ore");
     }
 
+    /** Fase 1 (ADR 0011): OreFeature.doPlace ejecutado en Rust. */
+    public static boolean oreRustEnabled() {
+        return Boolean.getBoolean("organellium.ribosome.orerust");
+    }
+
     /** true si cualquier componente del modulo esta activo (para diagnostics). */
     public static boolean anyEnabled() {
-        return plannerEnabled() || placeLoopEnabled() || regionIoEnabled() || oreEnabled();
+        return plannerEnabled() || placeLoopEnabled() || regionIoEnabled()
+                || oreEnabled() || oreRustEnabled();
     }
 }

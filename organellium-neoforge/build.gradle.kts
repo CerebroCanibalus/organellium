@@ -199,6 +199,7 @@ systemProperty("organellium.ribosome.placeloop", providers.systemProperty("organ
 systemProperty("organellium.ribosome.regionio", providers.systemProperty("organellium.ribosome.regionio").getOrElse("false"))
 systemProperty("organellium.ribosome.ore", providers.systemProperty("organellium.ribosome.ore").getOrElse("false"))
 systemProperty("organellium.ribosome.stats", providers.systemProperty("organellium.ribosome.stats").getOrElse("false"))
+systemProperty("organellium.ribosome.orerust", providers.systemProperty("organellium.ribosome.orerust").getOrElse("false"))
 systemProperty("organellium.profile.timeline.out",
     providers.systemProperty("organellium.profile.timeline.out")
         .getOrElse(rootProject.layout.buildDirectory.file("cpu-gpu-timeline.csv").get().asFile.absolutePath))

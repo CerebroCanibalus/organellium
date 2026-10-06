@@ -6,6 +6,7 @@ mod compiler;
 mod codegen;
 mod runtime;
 mod noise;
+pub mod features;
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
