@@ -31,7 +31,7 @@ $content = $docs -join "`n"
 #   impl/render/...
 #   net/minecraft/...
 # Ignora URLs (http/https), anchor tags (#...), y palabras sueltas.
-$pattern = '(?<![A-Za-z0-9])((?:scripts|organellium-api|organellium-neoforge|vanilla-baseline|net|impl|src|assets|run|\.github|gradle|idea)[\\/][A-Za-z0-9_\-\\/\.]+\.(?:java|kt|kts|json|properties|bat|ps1|py|toml|yml|yaml|md|vsh|fsh|glsl|xml|cfg|txt|jar))'
+$pattern = '(?<![A-Za-z0-9])((?:scripts|organellium-api|organellium-neoforge|vanilla-baseline|net|impl|src|assets|run|\.github|gradle|idea)[\\/][A-Za-z0-9_\-\\/\.]+\.(?:java|kts|kt|json|properties|bat|ps1|py|toml|yml|yaml|md|vsh|fsh|glsl|xml|cfg|txt|jar))'
 
 $rawMatches = [regex]::Matches($content, $pattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
 
