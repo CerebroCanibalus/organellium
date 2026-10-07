@@ -4,6 +4,7 @@ package team.visceral.organellium.impl.server;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.lighting.LightEngine;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.slf4j.Logger;
@@ -326,12 +327,20 @@ public final class OrganelliumPregenDriver {
             double rate = completed / Math.max(elapsedSec, 1e-9);
             double eta = rate > 1e-9 ? (total - completed) / rate : 0.0;
             Runtime rt = Runtime.getRuntime();
+            // L1 (muro de luz): poblaciones reales detras del OOM de radio 64.
+            // chunks = holders cargados (si crece ~al total -> chunks nunca descargados);
+            // lightSky/lightBlock = |map| del storage updating (si crece ~lineal con el
+            // progreso -> luz retenida O(area) pese al release de scheduleUnload).
+            var chunkSrc = lvl.getChunkSource();
             LOGGER.info("[Pregen] progress={}/{} inflight={} elapsed={}s rate={} chunksPerSec eta={}s "
-                            + "heap={}/{}MB",
+                            + "heap={}/{}MB chunks={} lightSky={} lightBlock={}",
                     completed, total, admitted - completed,
                     fmt(elapsedSec), fmt(rate), fmt(eta),
                     (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
-                    rt.maxMemory() / (1024L * 1024L));
+                    rt.maxMemory() / (1024L * 1024L),
+                    chunkSrc.getLoadedChunksCount(),
+                    lightMapSize(chunkSrc.getLightEngine().skyEngine),
+                    lightMapSize(chunkSrc.getLightEngine().blockEngine));
             // E2b: sonda de ventana adaptativa (no-op sin el flag auto).
             adaptWindow(now, completed, rt);
         }
@@ -476,6 +485,11 @@ public final class OrganelliumPregenDriver {
      * (monotonico) y libera los anillos que el frente alcanzo (ahi el ticket
      * de ventana nivel 33 ya es el mas fuerte). Idempotente.
      */
+    /** L1: |map| del storage updating de un motor de luz (AT; -1 si el motor no existe). */
+    private static int lightMapSize(LightEngine<?, ?> engine) {
+        return engine == null ? -1 : engine.storage.updatingSectionData.map.size();
+    }
+
     private void prewarmSs(ServerLevel lvl) {
         ChunkPos last = targets.get(admitted - 1);
         int rFront = Math.max(Math.abs(last.x), Math.abs(last.z));
