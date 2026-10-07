@@ -644,6 +644,20 @@ public final class OrganelliumPregenDriver {
         return engine == null ? -1 : engine.storage.updatingSectionData.map.size();
     }
 
+    /**
+     * L1 (muro de luz): trabajo de drenaje pendiente tras DONE = tareas vivas
+     * (refs de generacion) + toDrop + pendingUnloads del overworld. 0 = todo el
+     * flujo de descarga corrio; >0 = el storm de salida abortaria drenajes.
+     */
+    public long drainPending() {
+        if (level == null) {
+            return 0;
+        }
+        var cm = level.getChunkSource().chunkMap;
+        return cm.toDrop.size() + cm.pendingUnloads.size()
+                + ChunkDispatchStats.getInstance().tasksAliveCount();
+    }
+
     private void prewarmSs(ServerLevel lvl) {
         ChunkPos last = targets.get(admitted - 1);
         int rFront = Math.max(Math.abs(last.x), Math.abs(last.z));

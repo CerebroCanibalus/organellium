@@ -388,6 +388,27 @@ public final class BenchmarkAutoPilot {
                 Thread.sleep(3000); // let the last log lines flush
             } catch (InterruptedException ignored) {
             }
+            // L1 (muro de luz): drenaje post-DONE antes del exit. El strand de
+            // tareas/refs y las entradas de toDrop se liberan cuando la ventana de
+            // tickets drena (transiciones de nivel); salir a la primera aborta ese
+            // drenaje y el storm de swapSectionMap revienta el heap (medido: OOM
+            // 5s tras DONE en radio 64). Espera hasta drenar (o 120s de tope).
+            long drainStart = System.currentTimeMillis();
+            long pend = team.visceral.organellium.impl.server.OrganelliumPregenDriver
+                    .getInstance().drainPending();
+            while (pend > 8 && System.currentTimeMillis() - drainStart < 120_000L) {
+                LOGGER.info("[Pregen] DRAIN pend={} elapsed={}s", pend,
+                        (System.currentTimeMillis() - drainStart) / 1000L);
+                try {
+                    Thread.sleep(2000);
+                } catch (InterruptedException ignored) {
+                    break;
+                }
+                pend = team.visceral.organellium.impl.server.OrganelliumPregenDriver
+                        .getInstance().drainPending();
+            }
+            LOGGER.info("[Pregen] DRAIN fin pend={} en {}s", pend,
+                    (System.currentTimeMillis() - drainStart) / 1000L);
             // P6 (2026-10-05): cerrar el dump de paridad ANTES del exit. System.exit NO
             // dispara ServerStoppingEvent, y el writer solo hace flush cada 500 registros:
             // sin este cierre, cada corrida pierde una cola distinta y compare-parity ve
