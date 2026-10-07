@@ -1,4 +1,12 @@
 // [DELTA] Organellium (2026-09-21) - Module: neoforge
+//
+// [ESTADO 2026-10-07 - ADR 0012 F1]: DES-CABLEADO. El modelo de este archivo
+// (demanda/cierre de DAG + readiness por chunk + sweep/pokes) es el P2/P3 que
+// P6 REFUTO a escala (sinHolder -> borde de ventana bloqueado -> unload 97%).
+// El wiring de `organellium.scheduler` paso a `LayerScheduler` (modelo de
+// CAPAS de vanilla + orden propio). Se conserva como referencia para F2
+// (criticidad: ChunkStepGraph requirements/colorOf siguen siendo la fuente del
+// grafo). NO re-cablear sin leer el veredicto P6 en docs/perf/scheduler-design.md.
 package team.visceral.organellium.impl.server.scheduler;
 
 import net.minecraft.server.level.ChunkGenerationTask;

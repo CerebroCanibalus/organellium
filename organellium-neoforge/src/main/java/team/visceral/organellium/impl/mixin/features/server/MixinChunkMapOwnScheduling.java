@@ -21,7 +21,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import team.visceral.organellium.impl.server.OrganelliumGenerationDriver;
-import team.visceral.organellium.impl.server.scheduler.OrganelliumChunkScheduler;
+import team.visceral.organellium.impl.server.scheduler.LayerScheduler;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -50,12 +50,16 @@ public abstract class MixinChunkMapOwnScheduling {
      *
      * <p><b>OFF (default) = vanilla exacto</b>: cada task va al `worldgenMailbox` single-thread.</p>
      *
-     * <p><b>organellium.scheduler ON</b>: se dirige a nivel de STEP con el
-     * {@link OrganelliumChunkScheduler} (DAG + orden de color). Es el camino nuevo: la unidad
-     * pasa a ser el step de un chunk, no la task con su huella de 12.</p>
+     * <p><b>organellium.scheduler ON (ADR 0012 F1, modelo de CAPAS)</b>: la
+     * reanudacion de tasks va a {@link LayerScheduler} - UN hilo propio con cola
+     * determinista (distancia Chebyshev, desempate x,z) en vez del sorter por
+     * distancia de vanilla. La barrera de capa de vanilla (runUntilWait) queda
+     * intacta: sin gates de anillo (la leccion P6). F2 cambiara la prioridad a
+     * criticidad (la palanca D de E2).</p>
      *
-     * <p><b>organellium.driver.parallel ON</b>: el camino viejo por task, que se conserva para
-     * los A/B y deshabilitado por default (medido: -26% por robarle hilos al offload).</p>
+     * <p><b>organellium.driver.parallel ON</b>: el camino viejo por task, que se
+     * conserva para los A/B y deshabilitado por default (medido: -26% por robarle
+     * hilos al offload).</p>
      */
     @Overwrite
     public void runGenerationTasks() {
@@ -67,17 +71,12 @@ public abstract class MixinChunkMapOwnScheduling {
                 : new ArrayList<>(this.pendingGenerationTasks);
         this.pendingGenerationTasks.clear();
 
-        if (OrganelliumChunkScheduler.ENABLED && this.level.dimension() == Level.OVERWORLD) {
-            // SOLO overworld (fix P6 2026-10-05): el scheduler es single-instance con claves
-            // solo-por-posicion; con dos dimensiones activas (los gametests corren en una
-            // dimension de 16 secciones y el overworld tiene 24) los chunks se cruzaban y un
-            // ProtoChunk del overworld se promovio a LevelChunk de la otra dimension ->
-            // ArrayIndexOutOfBoundsException en LevelChunk.<init> (postProcessing 16 vs 24).
-            // Las demas dimensiones siguen el camino vanilla de abajo.
-            // El scheduler se llama SIEMPRE, incluso con la lista vacia: es su pulso por tick
-            // (barrido de demanda). Con `return` temprano se quedaba sin latido y se clava.
-            OrganelliumChunkScheduler.getInstance()
-                    .accept((ChunkMap) (Object) this, batch);
+        if (LayerScheduler.ENABLED && this.level.dimension() == Level.OVERWORLD) {
+            // SOLO overworld (fix P6 2026-10-05): con dos dimensiones activas (los
+            // gametests corren en una dimension de 16 secciones y el overworld tiene
+            // 24) los chunks se cruzaban -> ArrayIndexOutOfBoundsException en
+            // LevelChunk.<init>. Las demas dimensiones siguen el camino vanilla.
+            LayerScheduler.getInstance().accept((ChunkMap) (Object) this, batch);
             return;
         }
 
