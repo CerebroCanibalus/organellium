@@ -342,13 +342,45 @@ public final class OrganelliumPregenDriver {
                 lvl0 = h0 == null ? -999 : h0.getTicketLevel();
             }
             var dm = cm.getDistanceManager();
-            int tixTot = 0;
-            for (var vs : dm.tickets.values()) {
-                tixTot += vs.size();
+            // Sonda 3: clasificacion de tickets vivos (quien mantiene el area cargada)
+            // + distribucion near(f<=10)/far del centro + nivel de 2 targets ya completados.
+            int ours = 0, player = 0, unknown = 0, other = 0, tixNear = 0, tixFar = 0;
+            for (var e : dm.tickets.long2ObjectEntrySet()) {
+                long key = e.getLongKey();
+                if (Math.abs(ChunkPos.getX(key)) <= 10 && Math.abs(ChunkPos.getZ(key)) <= 10) {
+                    tixNear++;
+                } else {
+                    tixFar++;
+                }
+                for (var t : e.getValue()) {
+                    if (t.getType() == PREGEN_TICKET) {
+                        ours++;
+                    } else if (t.getType() == TicketType.PLAYER) {
+                        player++;
+                    } else if (t.getType() == TicketType.UNKNOWN) {
+                        unknown++;
+                    } else {
+                        other++;
+                    }
+                }
+            }
+            int lvl50 = -999, n50 = -1, lvl200 = -999, n200 = -1;
+            if (targets.size() > 50) {
+                long k50 = targets.get(50).toLong();
+                var h50 = cm.getUpdatingChunkIfPresent(k50);
+                lvl50 = h50 == null ? -999 : h50.getTicketLevel();
+                n50 = dm.tickets.containsKey(k50) ? dm.tickets.get(k50).size() : 0;
+            }
+            if (targets.size() > 200) {
+                long k200 = targets.get(200).toLong();
+                var h200 = cm.getUpdatingChunkIfPresent(k200);
+                lvl200 = h200 == null ? -999 : h200.getTicketLevel();
+                n200 = dm.tickets.containsKey(k200) ? dm.tickets.get(k200).size() : 0;
             }
             LOGGER.info("[Pregen] progress={}/{} inflight={} elapsed={}s rate={} chunksPerSec eta={}s "
                             + "heap={}/{}MB chunks={} lightSky={} lightBlock={} "
-                            + "toDrop={} pUnl={} uq={} upd={} tix={}/{} lvl0={}",
+                            + "toDrop={} pUnl={} uq={} upd={} "
+                            + "tix={}/{}/{}/{} near/far={}/{} lvl50={} n50={} lvl200={} n200={}",
                     completed, total, admitted - completed,
                     fmt(elapsedSec), fmt(rate), fmt(eta),
                     (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
@@ -357,7 +389,9 @@ public final class OrganelliumPregenDriver {
                     lightMapSize(chunkSrc.getLightEngine().skyEngine),
                     lightMapSize(chunkSrc.getLightEngine().blockEngine),
                     cm.toDrop.size(), cm.pendingUnloads.size(), cm.unloadQueue.size(),
-                    cm.updatingChunkMap.size(), tixTot, dm.tickets.size(), lvl0);
+                    cm.updatingChunkMap.size(),
+                    ours, player, unknown, other, tixNear, tixFar,
+                    lvl50, n50, lvl200, n200);
             // E2b: sonda de ventana adaptativa (no-op sin el flag auto).
             adaptWindow(now, completed, rt);
         }
