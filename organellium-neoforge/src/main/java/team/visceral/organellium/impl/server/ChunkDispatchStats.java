@@ -91,6 +91,23 @@ public final class ChunkDispatchStats {
         return cancelledSample;
     }
 
+    /** Entre las muestras varadas: cuantas llegaron a despacharse al sorter. */
+    public int sampleDispatchedCount() {
+        int n = 0;
+        for (Object t : cancelledSample) {
+            Byte f = taskFlags.get(t);
+            if (f != null && (f & FLAG_DISPATCHED) != 0) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** Mensajes encolados al sorter y aun no servidos (se limpia en runUntilWait). */
+    public int enqueuePendingCount() {
+        return enqueued.size();
+    }
+
     /** Fase SERVIDA (runUntilWait corrio al menos una vez). */
     public void onTaskServedPhase(Object task) {
         taskFlags.computeIfPresent(task, (k, f) -> (byte) (f | FLAG_SERVED));

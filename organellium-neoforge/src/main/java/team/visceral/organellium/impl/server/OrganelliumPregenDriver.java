@@ -476,7 +476,7 @@ public final class OrganelliumPregenDriver {
                             + "toDrop={} pUnl={} uq={} upd={} "
                             + "tix={}/{}/{}/{} near/far={}/{} lvl50={} n50={} lvl200={} n200={} "
                             + "lvl600={} n600={} lvl1000={} n1000={} purge={} "
-                            + "tasks={}/{} ref2500={} ref4000={} ph={}/{}/{}/{} xfs={}/{}/{}",
+                            + "tasks={}/{} ref2500={} ref4000={} ph={}/{}/{}/{} xfs={}/{}/{} xfd={} enq={}",
                     completed, total, admitted - completed,
                     fmt(elapsedSec), fmt(rate), fmt(eta),
                     (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
@@ -492,7 +492,9 @@ public final class OrganelliumPregenDriver {
                     ChunkDispatchStats.getInstance().tasksAliveCount(),
                     ref2500, ref4000,
                     ph[0], ph[1], ph[2], ph[3],
-                    xfDone, xfPend, xfEmpty);
+                    xfDone, xfPend, xfEmpty,
+                    ChunkDispatchStats.getInstance().sampleDispatchedCount(),
+                    ChunkDispatchStats.getInstance().enqueuePendingCount());
             // E2b: sonda de ventana adaptativa (no-op sin el flag auto).
             adaptWindow(now, completed, rt);
         }
