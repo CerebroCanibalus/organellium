@@ -87,6 +87,11 @@ public abstract class ChunkStepMixin {
         // p50/ThreadLocal anidado de ServerChunkMetrics. No-op si el pregen no corre.
         team.visceral.organellium.impl.server.PregenPhaseStats.getInstance().begin();
 
+        // E2 (mecanismo B): gap inter-fase - el BEGIN solo LEE el ancla del END
+        // anterior y acumula la espera (no escribe). No-op fuera del pregen.
+        team.visceral.organellium.impl.server.PhaseGapStats.getInstance()
+                .onPhaseBegin(chunk.getPos().x, chunk.getPos().z, phase);
+
         OrganelliumServerHarness harness = OrganelliumServerHarness.getInstance();
         if (!harness.isEnabled()) {
             return;
@@ -121,6 +126,10 @@ public abstract class ChunkStepMixin {
 
         // Diseccionador del pregen (FASE D): cierra la fase abierta en HEAD.
         team.visceral.organellium.impl.server.PregenPhaseStats.getInstance().end(phase);
+
+        // E2 (mecanismo B): el END escribe el ancla de tiempo del salto siguiente.
+        team.visceral.organellium.impl.server.PhaseGapStats.getInstance()
+                .onPhaseEnd(chunk.getPos().x, chunk.getPos().z, phase);
 
         // P1 SUPERFICIE: comparador de paridad — INDEPENDIENTE del harness (flag
         // propio, fast path boolean estático). Bajo threading ON este RETURN corre

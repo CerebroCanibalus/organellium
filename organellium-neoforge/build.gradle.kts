@@ -240,6 +240,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // E1 (2026-10-06): ventana de admision del pregen (chunks en vuelo). Default
         // 128 = calibrado; el A/B 128 vs 256 mide si el ancho del frente de onda paga.
         systemProperty("organellium.pregen.window", providers.systemProperty("organellium.pregen.window").getOrElse("128"))
+        // E2b: ventana ADAPTATIVA - sonda de escalera (base*2/base*4/base/2) con veto
+        // de heap, deja la mejor medida. Default OFF.
+        systemProperty("organellium.pregen.window.auto", providers.systemProperty("organellium.pregen.window.auto").getOrElse("false"))
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
         systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))

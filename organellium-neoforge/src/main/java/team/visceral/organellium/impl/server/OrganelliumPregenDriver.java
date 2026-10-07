@@ -82,8 +82,32 @@ public final class OrganelliumPregenDriver {
      */
     private static final int MAX_INFLIGHT = Math.max(32, Math.min(4096,
             Integer.getInteger("organellium.pregen.window", 128)));
+    /**
+     * E2b (2026-10-06): ventana ADAPTATIVA. Sonda de escalera (base*2, base*4,
+     * base/2) en intervalos de {@link #PROBE_NANOS} con veto de heap (&lt;=78%)
+     * y minimo 60 chunks por sonda; queda en el mejor candidato factible (con
+     * margen +4% para mover el best, porque el ruido entre sondas es ~4-5 ch/s).
+     * Motivo: E1 midio el optimum en 256 para ESTE hardware (6 cores/4G); otra
+     * maquina tiene otro optimum y el tunel debe encontrarlo solo.
+     */
+    private static final boolean WINDOW_AUTO =
+            Boolean.getBoolean("organellium.pregen.window.auto");
+    /** Ventana efectiva: la sonda la mueve con auto; si no = MAX_INFLIGHT. */
+    private volatile int windowLimit = MAX_INFLIGHT;
+    /** Duracion de cada sonda de ventana (WALL clock: la TPS varia con carga). */
+    private static final long PROBE_NANOS = 10_000_000_000L;
+    /** Heap maximo aceptable para ensayar ventanas grandes (veto de la sonda). */
+    private static final double PROBE_HEAP_PCT = 0.78;
     /** Tick del log de progreso (20 ticks = 1s @ 20 TPS). */
     private static final int LOG_INTERVAL_TICKS = 20;
+
+    // --- Estado de la sonda (solo con WINDOW_AUTO) ---
+    private long probeStartNanos;
+    private int probeStartCompleted;
+    private int probeSeq;
+    private double probeBestRate = -1.0;
+    private int probeBestWindow = MAX_INFLIGHT;
+    private boolean probeFinalized;
 
     public static OrganelliumPregenDriver getInstance() {
         return INSTANCE;
@@ -156,10 +180,19 @@ public final class OrganelliumPregenDriver {
         this.active = true;
         // Arranca la diseccion por fase (count+total, hojas sin doble conteo).
         PregenPhaseStats.getInstance().enable();
+        PhaseGapStats.getInstance().enable();
+        // Estado de la sonda de ventana adaptativa (E2b).
+        windowLimit = MAX_INFLIGHT;
+        probeStartNanos = 0L;
+        probeStartCompleted = 0;
+        probeSeq = 0;
+        probeBestRate = -1.0;
+        probeBestWindow = MAX_INFLIGHT;
+        probeFinalized = false;
         Runtime rt = Runtime.getRuntime();
         LOGGER.info("[Pregen] START radius={} total={} chunks (Chebyshev view; vanilla cap 32) "
-                        + "window={} heap={}/{}MB",
-                r, this.total, MAX_INFLIGHT,
+                        + "window={} auto={} heap={}/{}MB",
+                r, this.total, windowLimit, WINDOW_AUTO,
                 (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
                 rt.maxMemory() / (1024L * 1024L));
         return true;
@@ -177,6 +210,7 @@ public final class OrganelliumPregenDriver {
         }
         LOGGER.info("[Pregen] STOP (released {} tickets, completed {}/{})", released, completed, total);
         PregenPhaseStats.getInstance().disable();
+        PhaseGapStats.getInstance().disable();
         active = false;
         done = false;
         targets = List.of();
@@ -219,7 +253,7 @@ public final class OrganelliumPregenDriver {
         }
 
         // 2. Admitir mientras haya ventana libre (frente de onda acotado).
-        while (admitted < total && (admitted - completed) < MAX_INFLIGHT) {
+        while (admitted < total && (admitted - completed) < windowLimit) {
             int idx = admitted++;
             ChunkPos p = targets.get(idx);
             lvl.getChunkSource().addRegionTicket(PREGEN_TICKET, p, 0, p);
@@ -239,6 +273,8 @@ public final class OrganelliumPregenDriver {
                     fmt(elapsedSec), fmt(rate), fmt(eta),
                     (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
                     rt.maxMemory() / (1024L * 1024L));
+            // E2b: sonda de ventana adaptativa (no-op sin el flag auto).
+            adaptWindow(now, completed, rt);
         }
 
         if (completed >= total) {
@@ -264,6 +300,17 @@ public final class OrganelliumPregenDriver {
         } finally {
             stats.disable();
         }
+        // E2 (mecanismo B): anatomia de la espera inter-fase por salto.
+        PhaseGapStats gapStats = PhaseGapStats.getInstance();
+        try {
+            for (String line : gapStats.report(total).split("\n")) {
+                LOGGER.info(line);
+            }
+        } finally {
+            gapStats.disable();
+        }
+        // E2b: cierra la sonda de ventana adaptativa (mejor medida hasta aqui).
+        finalizeWindowProbe();
         // Ribosoma: contadores exclusivos de ore/decoration (idea A, R2).
         // Vacio salvo -Dorganellium.ribosome.stats=true.
         String riboStats = team.visceral.organellium.ribosome.RibosomeStats.dump();
@@ -289,6 +336,73 @@ public final class OrganelliumPregenDriver {
                     + " elapsed=" + fmt(elapsedSec) + "s rate=" + fmt(rate) + " chunksPerSec";
         }
         return "Pregen idle (max radius " + MAX_RADIUS + ").";
+    }
+
+    /**
+     * E2b: sonda de ventana adaptativa. Se llama en cada log de progreso
+     * (~1s wall). Mide la tasa de la ventana ACTUAL en intervalos de
+     * {@link #PROBE_NANOS}, ensaya base*2, base*4 y base/2, y deja la mejor
+     * factible (veto de heap y minimo 60 muestras). Sin auto = 2 reads.
+     */
+    private void adaptWindow(long now, int completedNow, Runtime rt) {
+        if (!WINDOW_AUTO || probeFinalized) {
+            return;
+        }
+        if (probeStartNanos == 0L) {
+            // Primer intervalo: mide la ventana BASE.
+            probeStartNanos = now;
+            probeStartCompleted = completedNow;
+            return;
+        }
+        long dt = now - probeStartNanos;
+        if (dt < PROBE_NANOS) {
+            return;
+        }
+        int doneDelta = completedNow - probeStartCompleted;
+        double r = doneDelta / Math.max(dt / 1e9, 1e-9);
+        double heapPct = (rt.totalMemory() - rt.freeMemory())
+                / (double) Math.max(rt.maxMemory(), 1L);
+        boolean feasible = heapPct <= PROBE_HEAP_PCT && doneDelta >= 60;
+        // +4% de margen para mover el best: el ruido entre sondas es ~4-5 ch/s.
+        if (feasible && (probeBestRate < 0.0 || r >= probeBestRate * 1.04)) {
+            probeBestRate = r;
+            probeBestWindow = windowLimit;
+        }
+        LOGGER.info("[PregenWindow] auto: window={} rate={} feasible={} heap={}% best={}@{}",
+                windowLimit, fmt(r), feasible, (int) (heapPct * 100.0),
+                probeBestWindow, fmt(probeBestRate));
+
+        probeSeq++;
+        int next = switch (probeSeq) {
+            case 1 -> clampWindow(MAX_INFLIGHT * 2);
+            case 2 -> clampWindow(MAX_INFLIGHT * 4);
+            case 3 -> clampWindow(MAX_INFLIGHT / 2);
+            default -> -1;
+        };
+        if (next < 0 || next == windowLimit) {
+            finalizeWindowProbe();
+            return;
+        }
+        windowLimit = next;
+        probeStartNanos = now;
+        probeStartCompleted = completedNow;
+    }
+
+    /** E2b: fija la mejor ventana medida y lo loguea (idempotente). */
+    private void finalizeWindowProbe() {
+        if (!WINDOW_AUTO || probeFinalized) {
+            return;
+        }
+        probeFinalized = true;
+        if (probeBestRate >= 0.0) {
+            windowLimit = probeBestWindow;
+        }
+        LOGGER.info("[PregenWindow] auto BEST={} (base={}) bestRate={} probes={}",
+                probeBestWindow, MAX_INFLIGHT, fmt(probeBestRate), probeSeq + 1);
+    }
+
+    private static int clampWindow(int v) {
+        return Math.max(32, Math.min(4096, v));
     }
 
     /**
