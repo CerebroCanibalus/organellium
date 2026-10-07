@@ -96,7 +96,7 @@ public final class OrganelliumGenerationDriver {
      * cadena de dos saltos puede dar 9 o mas. Dos intentos de derivarlo a mano dieron 8 y 9, y
      * los dos se quedaron cortos.</p>
      */
-    private static final int FANOUT_RADIUS;
+    public static final int FANOUT_RADIUS;
 
     /**
      * Radio de ESCRITURA maximo de un step, tambien leido de la piramide. El default es -1 =

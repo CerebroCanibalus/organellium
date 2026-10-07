@@ -109,6 +109,26 @@ public final class OrganelliumPregenDriver {
     private int probeBestWindow = MAX_INFLIGHT;
     private boolean probeFinalized;
 
+    // --- E3 spike (2026-10-06): prewarm de SS por delante del frente ---
+    /**
+     * Exige {@code STRUCTURE_STARTS} en los {@link #FANOUT_RADIUS} anillos
+     * Chebyshev por delante del frente del pregen. Motivo (ledger E2): D = 99%
+     * de la espera inter-fase = la capa de deps (r~8 de SS) tarda 140x su
+     * trabajo porque la ola radial solo la demanda tarde. El ticket es NUESTRO
+     * (PREGEN_TICKET, sin timeout) al nivel {@code ChunkLevel.byStatus(SS)} =
+     * el mismo nivel del UNKNOWN de vanilla pero SIN expirar (evita el
+     * cancel/retry de 1 tick). Al entrar el anillo a la ventana (ticket nivel
+     * 33 = mas fuerte) liberamos el nuestro. Kill switch: flag default OFF.
+     */
+    private static final boolean SS_PREWARM = Boolean.getBoolean("organellium.pregen.sswarm");
+    /** Radio Chebyshev maximo ya demandado (monotonico, sin zigzag). */
+    private int prewarmFrontier;
+    /** Nivel crudo del ticket prewarm (lazy: ChunkLevel.byStatus(SS)). */
+    private int prewarmSsLevel = -1;
+    /** Anillos vivos: radio -&gt; posiciones (insercion = radio creciente). */
+    private final java.util.LinkedHashMap<Integer, java.util.HashSet<Long>> prewarmRings =
+            new java.util.LinkedHashMap<>();
+
     public static OrganelliumPregenDriver getInstance() {
         return INSTANCE;
     }
@@ -190,6 +210,13 @@ public final class OrganelliumPregenDriver {
         probeBestRate = -1.0;
         probeBestWindow = MAX_INFLIGHT;
         probeFinalized = false;
+        // E3: estado del prewarm de SS.
+        prewarmFrontier = 0;
+        prewarmRings.clear();
+        if (SS_PREWARM && prewarmSsLevel < 0) {
+            prewarmSsLevel = net.minecraft.server.level.ChunkLevel.byStatus(
+                    net.minecraft.world.level.chunk.status.ChunkStatus.STRUCTURE_STARTS);
+        }
         Runtime rt = Runtime.getRuntime();
         LOGGER.info("[Pregen] START radius={} total={} chunks (Chebyshev view; vanilla cap 32) "
                         + "window={} auto={} heap={}/{}MB",
@@ -213,6 +240,8 @@ public final class OrganelliumPregenDriver {
         PregenPhaseStats.getInstance().disable();
         PhaseGapStats.getInstance().disable();
         ChunkDispatchStats.getInstance().disable();
+        // E3: libera los anillos de prewarm que queden vivos.
+        releaseAllPrewarm();
         active = false;
         done = false;
         targets = List.of();
@@ -265,6 +294,11 @@ public final class OrganelliumPregenDriver {
             LOGGER.info("[PregenAdmit] idx={} chunk=({},{})", idx, p.x, p.z);
         }
 
+        // 2b. E3 spike: demandar SS por delante del frente (atiaca D, ver E2).
+        if (SS_PREWARM && admitted > 0) {
+            prewarmSs(lvl);
+        }
+
         // 3. Log de progreso + recursos.
         if (++ticksSinceLog >= LOG_INTERVAL_TICKS) {
             ticksSinceLog = 0;
@@ -315,6 +349,8 @@ public final class OrganelliumPregenDriver {
             gapStats.disable();
         }
         ChunkDispatchStats.getInstance().disable();
+        // E3: el pregen termino - libera los anillos de prewarm.
+        releaseAllPrewarm();
         // E2b: cierra la sonda de ventana adaptativa (mejor medida hasta aqui).
         finalizeWindowProbe();
         // Ribosoma: contadores exclusivos de ore/decoration (idea A, R2).
@@ -409,6 +445,84 @@ public final class OrganelliumPregenDriver {
 
     private static int clampWindow(int v) {
         return Math.max(32, Math.min(4096, v));
+    }
+
+    /**
+     * E3: mantiene exigido SS en los {@link #FANOUT_RADIUS} anillos por delante
+     * del frente (monotonico) y libera los anillos que el frente alcanzo (ahi
+     * el ticket de ventana nivel 33 ya es el mas fuerte). Idempotente.
+     */
+    private void prewarmSs(ServerLevel lvl) {
+        ChunkPos last = targets.get(admitted - 1);
+        int rFront = Math.max(Math.abs(last.x), Math.abs(last.z));
+        if (rFront > prewarmFrontier) {
+            prewarmFrontier = rFront;
+        }
+        int want = Math.min(prewarmFrontier + OrganelliumGenerationDriver.FANOUT_RADIUS,
+                MAX_RADIUS + OrganelliumGenerationDriver.FANOUT_RADIUS);
+        while (prewarmMax < want) {
+            prewarmMax++;
+            if (prewarmMax > prewarmFrontier) {
+                demandSsRing(lvl, prewarmMax);
+            }
+        }
+        while (!prewarmRings.isEmpty()) {
+            int first = prewarmRings.keySet().iterator().next();
+            if (first > prewarmFrontier) {
+                break;
+            }
+            releaseSsRing(lvl, first);
+        }
+    }
+
+    /** Radio maximo ya demandado (se avanza de a uno). */
+    private int prewarmMax;
+
+    private void demandSsRing(ServerLevel lvl, int r) {
+        if (prewarmSsLevel < 0) {
+            prewarmSsLevel = net.minecraft.server.level.ChunkLevel.byStatus(
+                    net.minecraft.world.level.chunk.status.ChunkStatus.STRUCTURE_STARTS);
+        }
+        java.util.HashSet<Long> ring = new java.util.HashSet<>();
+        net.minecraft.server.level.DistanceManager dm =
+                lvl.getChunkSource().chunkMap.getDistanceManager();
+        for (int x = -r; x <= r; x++) {
+            for (int z = -r; z <= r; z++) {
+                if (Math.max(Math.abs(x), Math.abs(z)) != r) {
+                    continue;
+                }
+                long key = ChunkPos.asLong(x, z);
+                ring.add(key);
+                ChunkPos p = new ChunkPos(key);
+                dm.addTicket(PREGEN_TICKET, p, prewarmSsLevel, p);
+            }
+        }
+        prewarmRings.put(r, ring);
+        LOGGER.info("[PregenPrewarm] SS ring r={} chunks={} level={}", r, ring.size(), prewarmSsLevel);
+    }
+
+    private void releaseSsRing(ServerLevel lvl, int r) {
+        java.util.HashSet<Long> ring = prewarmRings.remove(r);
+        if (ring == null) {
+            return;
+        }
+        net.minecraft.server.level.DistanceManager dm =
+                lvl.getChunkSource().chunkMap.getDistanceManager();
+        for (long key : ring) {
+            ChunkPos p = new ChunkPos(key);
+            dm.removeTicket(PREGEN_TICKET, p, prewarmSsLevel, p);
+        }
+    }
+
+    /** E3: libera todos los anillos vivos (stop/finish; idempotente). */
+    private void releaseAllPrewarm() {
+        if (level == null) {
+            prewarmRings.clear();
+            return;
+        }
+        while (!prewarmRings.isEmpty()) {
+            releaseSsRing(level, prewarmRings.keySet().iterator().next());
+        }
     }
 
     /**

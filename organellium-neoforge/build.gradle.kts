@@ -243,6 +243,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // E2b: ventana ADAPTATIVA - sonda de escalera (base*2/base*4/base/2) con veto
         // de heap, deja la mejor medida. Default OFF.
         systemProperty("organellium.pregen.window.auto", providers.systemProperty("organellium.pregen.window.auto").getOrElse("false"))
+        // E3 spike: prewarm de SS FANOUT anillos delante del frente (atiaca D=99%).
+        systemProperty("organellium.pregen.sswarm", providers.systemProperty("organellium.pregen.sswarm").getOrElse("false"))
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
         systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
