@@ -39,6 +39,29 @@ import java.util.concurrent.atomic.LongAdder;
  * exacto). Pedagogia P6: sin gates de anillo - <b>jamas programar lo que no esta
  * listo NUESTROSELLOS</b>; la barrera de capa de vanilla ya hace el "no despachar
  * hasta que la capa anterior completa" y no puede dejar chunks plantados.</p>
+ *
+ * <p><b>F1.4 (2026-10-07): -28.3% con drain take-un-por-uno</b> (3/3 pares, cero
+ * solape; MSPT +42%, parallelism 1.19 -&gt; 0.69, workerTime -81% = pool de fases
+ * muerto de hambre). El extract vanilla (`ProcessorMailbox.run()`) prueba que la
+ * estructura mono-hilo NO es el delta (vanilla despacha 1 task por dispatch al
+ * executor = mas overhead por ciclo que nuestro take y aun asi gana): el delta es
+ * CUANTO TRABAJA DISPONE el drain por ciclo y a que costo de locks. Por eso dos
+ * cambios medicibles:</p>
+ *
+ * <p><b>A - OLA (batch)</b>: tras el {@code take()} que despierta al drain, se
+ * vacia la PBQ con {@code drainTo} hasta {@link #BATCH} tareas Y SE EJECUTAN en
+ * orden de prioridad: 1 adquisicion de lock de la PBQ por ola en vez de 1 por
+ * tarea (el lock lo compiten los resubmit de los workers del pool). El orden
+ * (distancia/criticidad) se preserva: drainTo hace pop de la cabeza del heap.</p>
+ *
+ * <p><b>E - PRESUPUESTO DE ADMISION</b>: {@code accept()} corre en el server
+ * thread; su coste se mide (avg/max por llamada) contra el presupuesto
+ * {@link #ADMIT_BUDGET_NS} y se expone en telemetria. Si max &gt; budget, el
+ * resultado {@code EXCEDIDO} autoriza la diferida de cola (fuera del tick) en la
+ * siguiente iteracion - el cap por construccion vive en {@link #ADMIT_MAX_PER_CALL}.
+ * La sonda {@code ocupado/ventana} del drain (tiempo en runUntilWait vs ventana
+ * de 10s) es la que decide si el cuello es DRENAJE (ola ayuda) o INSUMO
+ * (orden/dependencias).</p>
  */
 public final class LayerScheduler {
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/LayerSched");
@@ -61,6 +84,20 @@ public final class LayerScheduler {
      */
     public static final boolean CRITICAL_ORDER =
             Boolean.getBoolean("organellium.scheduler.critical");
+
+    /** A - tamano maximo de ola: drainTo tras el take() de despertar.
+     *  1 lock de PBQ por ola en vez de 1 por tarea. */
+    private static final int BATCH = 64;
+
+    /** E - presupuesto de admision por llamada en el server thread (2ms).
+     *  Si `accept()` (solo enqueue) lo excede, la telemetria marca EXCEDIDO y el
+     *  cap {@link #ADMIT_MAX_PER_CALL} acota el trabajo encolable por llamada. */
+    private static final long ADMIT_BUDGET_NS = 2_000_000L;
+
+    /** E - tope de tareas encoladas por accept() (limite constructivo del tick):
+     *  el excedente queda en `deferredAdmission` (solo server thread) y se admite
+     *  en la siguiente llamada. 4096 x ~100ns ~ 0.4ms < budget. */
+    private static final int ADMIT_MAX_PER_CALL = 4096;
 
     /** Orden determinista F1: distancia Chebyshev al origen, desempate (x,z).
      *  DEBE declararse ANTES de INSTANCE: los initializers de instancia corren
@@ -112,8 +149,26 @@ public final class LayerScheduler {
     public final LongAdder resumes = new LongAdder();
     public final LongAdder completed = new LongAdder();
     public final LongAdder failures = new LongAdder();
+    /** A - olas despachadas y tareas extraidas fuera del take() inicial. */
+    private final LongAdder waves = new LongAdder();
+    private final LongAdder waveTasks = new LongAdder();
+    /** Sonda: nanos DENTRO de runUntilWait (drain ocupado vs ventana). */
+    private final LongAdder busyNanos = new LongAdder();
+    /** E - coste de accept() en el server thread (llamadas/tareas/nanos/max). */
+    private final LongAdder admitCalls = new LongAdder();
+    private final LongAdder admitTasks = new LongAdder();
+    private final LongAdder admitNanos = new LongAdder();
+    private final AtomicInteger admitMaxWindowNs = new AtomicInteger();
+    /** Snapshots para deltas de ventana en maybeTelemetry. */
+    private long prevBusyNanos;
+    private long prevAdmitCalls;
+    private long prevAdmitNanos;
     private volatile long lastFailLogNanos;
     private volatile long lastTelemetryNanos;
+    /** E - excedente de admision diferido al proximo tick (solo server thread:
+     *  accept() unico escritor, llamado desde runGenerationTasks = server thread). */
+    private final java.util.ArrayList<ChunkGenerationTask> deferredAdmission =
+            new java.util.ArrayList<>();
 
     private LayerScheduler() {
     }
@@ -122,6 +177,15 @@ public final class LayerScheduler {
      * Entrada desde runGenerationTasks (server thread). Si el ChunkMap dueño
      * cambio (mundo nuevo/cierre), purga la cola y avanza la epoca: el drain
      * descarta tareas de epocas viejas al tomarlas.
+     *
+     * <p><b>E - presupuesto</b>: el coste de la llamada se mide; el enqueue se
+     * CORTA al presupuesto {@link #ADMIT_BUDGET_NS} (chequeo cada 16 adds ->
+     * overshoot acotado a ~16 tareas) y el excedente se difiere al siguiente
+     * tick (misma garantia de progreso: lo diferido se admite PRIMERO en la
+     * proxima llamada, FIFO; ademas existe el cap de {@link #ADMIT_MAX_PER_CALL}
+     * como limite constructivo). Smoke 2026-10-07: un pico real de 15.4ms en una
+     * sola llamada (PBQ en contencion con el drain durante el flood) = la
+     * evidencia de que el corte por tiempo importa.</p>
      */
     public void accept(Object ownerMap, java.util.List<ChunkGenerationTask> pending) {
         if (!ENABLED) {
@@ -134,11 +198,55 @@ public final class LayerScheduler {
             }
             lastMap = ownerMap;
         }
-        for (ChunkGenerationTask t : pending) {
-            queue.add(t);
-            submitted.increment();
+        if (pending.isEmpty() && deferredAdmission.isEmpty()) {
+            return;
         }
-        if (!pending.isEmpty()) {
+        long t0 = System.nanoTime();
+        long budgetEnd = t0 + ADMIT_BUDGET_NS;
+        int admitted = 0;
+        // 1) Lo diferido del tick anterior (FIFO: no retrasar lo ya prometido),
+        //    cortado por presupuesto - lo no admitido queda primero en la lista.
+        int di = 0;
+        for (; di < deferredAdmission.size(); di++) {
+            if ((di & 15) == 0 && System.nanoTime() > budgetEnd) {
+                break;
+            }
+            queue.add(deferredAdmission.get(di));
+            submitted.increment();
+            admitted++;
+        }
+        if (di > 0) {
+            deferredAdmission.subList(0, di).clear();
+        }
+        // 2) pending nuevo, mismo corte (tiempo + tope constructivo).
+        int pi = 0;
+        for (; pi < pending.size(); pi++) {
+            if (admitted >= ADMIT_MAX_PER_CALL) {
+                break;
+            }
+            if ((pi & 15) == 0 && System.nanoTime() > budgetEnd) {
+                break;
+            }
+            queue.add(pending.get(pi));
+            submitted.increment();
+            admitted++;
+        }
+        if (pi < pending.size()) {
+            // La cola diferida conserva el orden de llegada: lo viejo (arriba)
+            // se admite antes que lo nuevo de este tick.
+            deferredAdmission.addAll(pending.subList(pi, pending.size()));
+        }
+        long dt = System.nanoTime() - t0;
+        admitCalls.increment();
+        admitTasks.add(pending.size());
+        admitNanos.add(dt);
+        int prevMax;
+        int dtInt = dt > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) dt;
+        while (dtInt > (prevMax = admitMaxWindowNs.get())
+                && !admitMaxWindowNs.compareAndSet(prevMax, dtInt)) {
+            // reintento CAS
+        }
+        if (!pending.isEmpty() || admitted > 0) {
             ensureThread();
         }
     }
@@ -167,40 +275,64 @@ public final class LayerScheduler {
     /**
      * Drain unico (equivalente al mailbox worldgen: UN hilo ejecuta la
      * bookkeeping de capas; las fases se desvian al pool via motor.enabled).
+     *
+     * <p><b>A - ola</b>: el take() solo despierta; despues {@code drainTo}
+     * extrae hasta {@link #BATCH} tareas en orden de prioridad y se corren de
+     * una sentada (1 lock de PBQ por ola). La sonda busy/ventana de
+     * maybeTelemetry dice si este drain es el cuello (ocupado ~ ventana) o si
+     * esta sin insumo (ocupado &lt;&lt; ventana = dependencias/orden).</p>
      */
     private void drainLoop() {
         int myEpoch = epoch.get();
         while (true) {
-            ChunkGenerationTask task;
+            ChunkGenerationTask first;
             try {
-                task = queue.take();
+                first = queue.take();
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 return;
             }
-            if (epoch.get() != myEpoch) {
-                // Mundo nuevo (o shutdown): descartar tareas de la epoca vieja.
-                continue;
-            }
-            try {
-                java.util.concurrent.CompletableFuture<?> f = task.runUntilWait();
-                if (f == null) {
-                    completed.increment();
-                } else {
-                    // Mismo encadenado que vanilla (thenRun -> runGenerationTask),
-                    // solo que NUESTRA cola reanuda en vez del sorter.
-                    f.thenRun(() -> resubmit(task));
+            java.util.ArrayList<ChunkGenerationTask> wave = new java.util.ArrayList<>(BATCH);
+            queue.drainTo(wave, BATCH);
+            waves.increment();
+            waveTasks.add(wave.size());
+            runOne(first, myEpoch);
+            for (int i = 0; i < wave.size(); i++) {
+                if (epoch.get() != myEpoch) {
+                    // Mundo nuevo (o shutdown): descartar tareas de la epoca vieja.
+                    break;
                 }
-            } catch (Throwable ex) {
-                failures.increment();
-                long now = System.nanoTime();
-                if (now - lastFailLogNanos > 5_000_000_000L) {
-                    lastFailLogNanos = now;
-                    LOGGER.error("[LayerSched] runUntilWait fallo ({} veces): {}",
-                            failures.sum(), ex.toString());
-                }
+                runOne(wave.get(i), myEpoch);
             }
             maybeTelemetry();
+        }
+    }
+
+    /** Ciclo de una tarea + sonda de ocupacion del drain. */
+    private void runOne(ChunkGenerationTask task, int myEpoch) {
+        if (epoch.get() != myEpoch) {
+            return;
+        }
+        long t0 = System.nanoTime();
+        try {
+            java.util.concurrent.CompletableFuture<?> f = task.runUntilWait();
+            if (f == null) {
+                completed.increment();
+            } else {
+                // Mismo encadenado que vanilla (thenRun -> runGenerationTask),
+                // solo que NUESTRA cola reanuda en vez del sorter.
+                f.thenRun(() -> resubmit(task));
+            }
+        } catch (Throwable ex) {
+            failures.increment();
+            long now = System.nanoTime();
+            if (now - lastFailLogNanos > 5_000_000_000L) {
+                lastFailLogNanos = now;
+                LOGGER.error("[LayerSched] runUntilWait fallo ({} veces): {}",
+                        failures.sum(), ex.toString());
+            }
+        } finally {
+            busyNanos.add(System.nanoTime() - t0);
         }
     }
 
@@ -208,17 +340,41 @@ public final class LayerScheduler {
     private void newEpoch() {
         epoch.incrementAndGet();
         queue.clear();
+        deferredAdmission.clear();
         // El hilo drain sigue vivo (chequea epoca en cada take); NO se resetea
         // threadStarted aqui - solo el handler de muerte lo limpia.
     }
 
     private void maybeTelemetry() {
         long now = System.nanoTime();
-        if (now - lastTelemetryNanos < 10_000_000_000L) {
+        long window = now - lastTelemetryNanos;
+        if (window < 10_000_000_000L) {
             return;
         }
         lastTelemetryNanos = now;
-        LOGGER.info("[LayerSched] {} ", telemetry());
+        // A - olas: tareas por ola promedio de la ventana.
+        long w = waves.sum();
+        long wt = waveTasks.sum();
+        // Sonda - drain ocupado (runUntilWait) vs ventana de 10s.
+        long busy = busyNanos.sum();
+        long busyDelta = busy - prevBusyNanos;
+        prevBusyNanos = busy;
+        // E - coste de accept() en el tick: avg de la ventana + max de la ventana.
+        long calls = admitCalls.sum();
+        long callsDelta = calls - prevAdmitCalls;
+        prevAdmitCalls = calls;
+        long nanos = admitNanos.sum();
+        long nanosDelta = nanos - prevAdmitNanos;
+        prevAdmitNanos = nanos;
+        long maxNs = admitMaxWindowNs.getAndSet(0);
+        long avgUs = callsDelta > 0 ? (nanosDelta / callsDelta) / 1_000L : 0L;
+        String budget = maxNs > ADMIT_BUDGET_NS ? "EXCEDIDO" : "ok";
+        LOGGER.info("[LayerSched] {} tandas={} tareasOla={} ocupado={}/{}s "
+                        + "admision=avg {}us max {}us {} diferidas={}",
+                telemetry(), w, wt,
+                String.format(java.util.Locale.ROOT, "%.1f", busyDelta / 1e9),
+                String.format(java.util.Locale.ROOT, "%.0f", window / 1e9),
+                avgUs, maxNs / 1_000L, budget, deferredAdmission.size());
     }
 
     public String telemetry() {
