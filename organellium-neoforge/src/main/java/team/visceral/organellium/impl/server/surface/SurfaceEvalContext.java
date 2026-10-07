@@ -151,6 +151,33 @@ public final class SurfaceEvalContext {
         return prelim + surfaceDepth - 8;
     }
 
+    // ------------------------------------------------------------------
+    // I1 (ADR 0007) - resolucion de VerticalAnchor para OP_YCHECK.
+    // Espejo EXACTO de VerticalAnchor.resolveY(WorldGenerationContext):
+    //   Absolute -> y | AboveBottom -> minGenY + offset
+    //   BelowTop -> genDepth - 1 + minGenY - offset
+    // R2 setea minGenY/genDepth del mundo real; tests/bench los setean solos.
+    // ------------------------------------------------------------------
+
+    /** Y minimo de generacion del mundo (R2: WorldGenerationContext.getMinGenY). */
+    public int minGenY = -64;
+    /** Profundidad de generacion (R2: WorldGenerationContext.getGenDepth). */
+    public int genDepth = 384;
+
+    public int resolveAnchorY(net.minecraft.world.level.levelgen.VerticalAnchor anchor) {
+        if (anchor instanceof net.minecraft.world.level.levelgen.VerticalAnchor.Absolute a) {
+            return a.y();
+        }
+        if (anchor instanceof net.minecraft.world.level.levelgen.VerticalAnchor.AboveBottom b) {
+            return minGenY + b.offset();
+        }
+        if (anchor instanceof net.minecraft.world.level.levelgen.VerticalAnchor.BelowTop t) {
+            return genDepth - 1 + minGenY - t.offset();
+        }
+        throw new UnsupportedOperationException(
+                "I1: VerticalAnchor desconocido " + anchor.getClass().getName());
+    }
+
     /**
      * Referencia opaca al SurfaceSystem para evitar dependencias circulares.
      */

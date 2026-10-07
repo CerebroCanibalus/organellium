@@ -388,7 +388,8 @@ class FerrumiusABTest {
                         if (block == 0 || block == 2) {
                             net.minecraft.world.level.block.state.BlockState r =
                                 SurfaceRuleInterpreter.execute(
-                                    AB_JAVA_BYTECODE, AB_JAVA_BLOCKS, x, yAbs, z, ctx);
+                                    AB_JAVA_BYTECODE, AB_JAVA_BLOCKS, AB_JAVA_CONSTANTS,
+                                    x, yAbs, z, ctx);
                             local += (r == null ? 0 : 1);
                         }
                     }
@@ -406,26 +407,54 @@ class FerrumiusABTest {
      * Bytecode I1 equivalente en cantidad de trabajo al arbol Rust (5 tests +
      * fallback). Construido a mano porque SurfaceRuleCompiler necesita tipos
      * MC vanilla. Semantica I1 (parcial) documentada arriba.
+     *
+     * <p>ISA nueva (R1.a 2026-10-07): por test {@code [TESTP, JZ(1), BLOCK]}.
+     * El bench context tiene null systemRef/randomState, asi que los tests usan
+     * condiciones de campos-planos (STONE_DEPTH/HOLE/WATER/ABOVE_PRELIM/YCHECK);
+     * el canje NOISE/TEMP -> WATER/ABOVE_PRELIM conserva el mismo trabajo
+     * (maquinaria, no paridad: los dos viejos retornaban false triviales).</p>
      */
     private static int[] AB_JAVA_BYTECODE;
     private static net.minecraft.world.level.block.state.BlockState[] AB_JAVA_BLOCKS;
+    private static Object[] AB_JAVA_CONSTANTS;
 
     private static int instr(int op, int a1, int a2) {
         return (op << 24) | (a1 << 12) | a2;
     }
 
+    private static int testp(int condId, int invert, int pool) {
+        return instr(SurfaceRuleCompiler.OP_TESTP, (condId << 1) | invert, pool);
+    }
+
+    private static int jz(int offset) {
+        return instr(SurfaceRuleCompiler.OP_JZ, 0, offset);
+    }
+
     private static void buildAbJavaBytecode() {
+        // Pools: 0 = stoneDepth, 1 = ycheck, 2 = water.
+        AB_JAVA_CONSTANTS = new Object[] {
+            new Object[]{0, Boolean.FALSE, 0,
+                    net.minecraft.world.level.levelgen.placement.CaveSurface.FLOOR}, // offset/add/range/type
+            new Object[]{net.minecraft.world.level.levelgen.VerticalAnchor.absolute(64),
+                    0, Boolean.FALSE},                                       // ycheck
+            new Object[]{0, 0, Boolean.FALSE},                               // water
+        };
         AB_JAVA_BYTECODE = new int[] {
             SurfaceRuleCompiler.OP_SEQ_START << 24,
-            instr(SurfaceRuleCompiler.OP_TEST, SurfaceRuleCompiler.OP_STONE_DEPTH, 2),
+            testp(SurfaceRuleCompiler.OP_STONE_DEPTH, 0, 0),
+            jz(1),
             instr(SurfaceRuleCompiler.OP_BLOCK, 0, 0),
-            instr(SurfaceRuleCompiler.OP_TEST, SurfaceRuleCompiler.OP_HOLE, 2),
+            testp(SurfaceRuleCompiler.OP_HOLE, 0, 0),
+            jz(1),
             instr(SurfaceRuleCompiler.OP_BLOCK, 1, 0),
-            instr(SurfaceRuleCompiler.OP_TEST, SurfaceRuleCompiler.OP_NOISE, 2),
+            testp(SurfaceRuleCompiler.OP_WATER, 0, 2),
+            jz(1),
             instr(SurfaceRuleCompiler.OP_BLOCK, 2, 0),
-            instr(SurfaceRuleCompiler.OP_TEST, SurfaceRuleCompiler.OP_TEMP, 2),
+            testp(SurfaceRuleCompiler.OP_ABOVE_PRELIM, 0, 0),
+            jz(1),
             instr(SurfaceRuleCompiler.OP_BLOCK, 3, 0),
-            instr(SurfaceRuleCompiler.OP_TEST, SurfaceRuleCompiler.OP_YCHECK, 2),
+            testp(SurfaceRuleCompiler.OP_YCHECK, 0, 1),
+            jz(1),
             instr(SurfaceRuleCompiler.OP_BLOCK, 4, 0),
             instr(SurfaceRuleCompiler.OP_BLOCK, 5, 0), // fallback
             SurfaceRuleCompiler.OP_SEQ_END << 24,
