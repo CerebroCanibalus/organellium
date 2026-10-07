@@ -332,15 +332,32 @@ public final class OrganelliumPregenDriver {
             // lightSky/lightBlock = |map| del storage updating (si crece ~lineal con el
             // progreso -> luz retenida O(area) pese al release de scheduleUnload).
             var chunkSrc = lvl.getChunkSource();
+            var cm = chunkSrc.chunkMap;
+            // Sonda 2: cadena de unload. lvl0 = nivel de ticket del target 0 (completado
+            // al principio de la onda): 33 = sigue FULL-tiqueteado, >=36 = deberia descargar
+            // y no lo hace, -999 = holder fuera del mapa de actualizacion.
+            int lvl0 = -999;
+            if (!targets.isEmpty()) {
+                var h0 = cm.getUpdatingChunkIfPresent(targets.get(0).toLong());
+                lvl0 = h0 == null ? -999 : h0.getTicketLevel();
+            }
+            var dm = cm.getDistanceManager();
+            int tixTot = 0;
+            for (var vs : dm.tickets.values()) {
+                tixTot += vs.size();
+            }
             LOGGER.info("[Pregen] progress={}/{} inflight={} elapsed={}s rate={} chunksPerSec eta={}s "
-                            + "heap={}/{}MB chunks={} lightSky={} lightBlock={}",
+                            + "heap={}/{}MB chunks={} lightSky={} lightBlock={} "
+                            + "toDrop={} pUnl={} uq={} upd={} tix={}/{} lvl0={}",
                     completed, total, admitted - completed,
                     fmt(elapsedSec), fmt(rate), fmt(eta),
                     (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
                     rt.maxMemory() / (1024L * 1024L),
                     chunkSrc.getLoadedChunksCount(),
                     lightMapSize(chunkSrc.getLightEngine().skyEngine),
-                    lightMapSize(chunkSrc.getLightEngine().blockEngine));
+                    lightMapSize(chunkSrc.getLightEngine().blockEngine),
+                    cm.toDrop.size(), cm.pendingUnloads.size(), cm.unloadQueue.size(),
+                    cm.updatingChunkMap.size(), tixTot, dm.tickets.size(), lvl0);
             // E2b: sonda de ventana adaptativa (no-op sin el flag auto).
             adaptWindow(now, completed, rt);
         }
