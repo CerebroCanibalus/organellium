@@ -252,6 +252,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
         systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
+        // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
+        // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
+        systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
             // FEATURES paralelo (2026-09-21): area lock 3x3 por blockStateWriteRadius(1).
             // Requiere motor ON. Default OFF: el lock evita corrupcion, pero el ORDEN entre
             // escrituras solapadas de chunks vecinos queda a merced del scheduler.
@@ -319,6 +322,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // P6 (2026-10-05): sin estos systemProperty el flag se queda en el daemon de
             // Gradle y el gametest prueba el DEFAULT (mismo bug que los 23 flags).
             systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
+        // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
+        // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
+        systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
             systemProperty("organellium.motor.enabled", providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
             // P6b/G2: kill-switch de Ferrumius (bug de clase 23 flags: sin esto
             // el A/B y el gametest nunca podrian encender el motor real).
@@ -334,6 +340,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             systemProperty("organellium.runAutomatedTests", "true")
             // P6 (2026-10-05): mismos flags que gameTestClient — el CI es donde corre P6.
             systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
+        // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
+        // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
+        systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
             systemProperty("organellium.motor.enabled", providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
             systemProperty("ferrumius.enabled", providers.systemProperty("ferrumius.enabled").getOrElse("false"))
             // F8.4.D.1: pass through the DFC profile flag via JVM -D so we don't depend
