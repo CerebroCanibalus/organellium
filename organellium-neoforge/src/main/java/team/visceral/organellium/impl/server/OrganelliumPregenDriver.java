@@ -93,6 +93,27 @@ public final class OrganelliumPregenDriver {
      */
     private static final boolean WINDOW_AUTO =
             Boolean.getBoolean("organellium.pregen.window.auto");
+
+    /**
+     * L1 (muro de luz): purga activa del carril liberado. Al quitar nuestro ticket,
+     * vanilla sube el nivel del chunk a MAX_LEVEL+1 UNA VEZ y {@code getComputedLevel}
+     * lo tira de vuelta a <=MAX_LEVEL con los niveles stale de sus vecinos; nadie
+     * re-dispara la recomputa -> el chunk queda cargado para siempre -> luz/chunks
+     * O(area) -> OOM en radio 64 (medido: 0 descargas mid-run, light 207K secciones).
+     * Default OFF hasta validacion binaria (radio 64 sin OOM).
+     */
+    private static final boolean PURGE =
+            Boolean.getBoolean("organellium.pregen.purge");
+
+    /** Re-disparos de recomputa por tick (cada uno = un checkEdge del grafo de niveles). */
+    private static final int PURGE_BUDGET = 4096;
+
+    /**
+     * Radio que la vista del jugador pinnea permanentemente: PLAYER tickets (nivel 31)
+     * cubren |x|,|z| <= 8 y cada uno alcanza +10 (41 - 31) -> cheb <= 18 jamas se
+     * descarga con el jugador ahi. Purgar esos indices solo desperdicia presupuesto.
+     */
+    private static final int VIEW_PIN_CHEB = 18;
     /** Ventana efectiva: la sonda la mueve con auto; si no = MAX_INFLIGHT. */
     private volatile int windowLimit = MAX_INFLIGHT;
     /** Duracion de cada sonda de ventana (WALL clock: la TPS varia con carga). */
@@ -168,6 +189,9 @@ public final class OrganelliumPregenDriver {
     private List<ChunkPos> targets = List.of();
     /** Indices de targets admitidos que aun NO alcanzaron FULL (swap-remove O(1)). */
     private int[] remainingIdx = new int[0];
+    /** Indices de targets liberados pendientes de purga (solo con PURGE). */
+    private int[] purgeIdx = new int[0];
+    private int purgeCount = 0;
     private int remainingCount;
     private int ticksSinceLog;
 
@@ -210,6 +234,8 @@ public final class OrganelliumPregenDriver {
         this.targets = buildTargets(r);
         this.total = this.targets.size();
         this.remainingIdx = new int[this.total];
+        this.purgeIdx = new int[this.total];
+        this.purgeCount = 0;
         this.remainingCount = 0;
         this.completed = 0;
         this.admitted = 0;
@@ -268,6 +294,8 @@ public final class OrganelliumPregenDriver {
         targets = List.of();
         remainingIdx = new int[0];
         remainingCount = 0;
+        purgeIdx = new int[0];
+        purgeCount = 0;
         admitted = 0;
         completed = 0;
         total = 0;
@@ -295,12 +323,40 @@ public final class OrganelliumPregenDriver {
         while (i < remainingCount) {
             ChunkPos p = targets.get(remainingIdx[i]);
             if (lvl.getChunkSource().getChunkNow(p.x, p.z) != null) {
+                int idx = remainingIdx[i];
                 lvl.getChunkSource().removeRegionTicket(PREGEN_TICKET, p, 0, p);
+                // L1: encolar para purga (re-disparo de recomputa). Los que quedan
+                // pinneados por la vista del jugador (cheb <= 18) no se encolan.
+                if (PURGE && Math.max(Math.abs(p.x), Math.abs(p.z)) > VIEW_PIN_CHEB) {
+                    purgeIdx[purgeCount++] = idx;
+                }
                 remainingIdx[i] = remainingIdx[remainingCount - 1];
                 remainingCount--;
                 completed++;
             } else {
                 i++;
+            }
+        }
+
+        // 1b. PURGA DEL CARRIL LIBERADO (ver PURGE): re-dispara la recomputa del
+        // nivel hasta que el holder supera MAX_LEVEL (entra a toDrop) o cae.
+        // removeTicket -> ticketTracker.update corre incondicional y sin tickets
+        // previos (getTickets = computeIfAbsent) -> re-disparo idempotente seguro.
+        if (PURGE && purgeCount > 0) {
+            int budget = PURGE_BUDGET;
+            int w = 0;
+            while (w < purgeCount && budget > 0) {
+                ChunkPos p = targets.get(purgeIdx[w]);
+                var holder = lvl.getChunkSource().chunkMap.getUpdatingChunkIfPresent(p.toLong());
+                if (holder == null
+                        || holder.getTicketLevel() > net.minecraft.server.level.ChunkLevel.MAX_LEVEL) {
+                    // Ya descargado o ya en ruta (nivel > MAX_LEVEL -> toDrop).
+                    purgeIdx[w] = purgeIdx[--purgeCount];
+                } else {
+                    lvl.getChunkSource().removeRegionTicket(PREGEN_TICKET, p, 0, p);
+                    budget--;
+                    w++;
+                }
             }
         }
 
@@ -364,7 +420,7 @@ public final class OrganelliumPregenDriver {
                     }
                 }
             }
-            int lvl50 = -999, n50 = -1, lvl200 = -999, n200 = -1;
+            int lvl50 = -999, n50 = -1, lvl200 = -999, n200 = -1, lvl600 = -999, n600 = -1, lvl1000 = -999, n1000 = -1;
             if (targets.size() > 50) {
                 long k50 = targets.get(50).toLong();
                 var h50 = cm.getUpdatingChunkIfPresent(k50);
@@ -377,10 +433,24 @@ public final class OrganelliumPregenDriver {
                 lvl200 = h200 == null ? -999 : h200.getTicketLevel();
                 n200 = dm.tickets.containsKey(k200) ? dm.tickets.get(k200).size() : 0;
             }
+            // Muestras FUERA de vista (r>10) y atras del frente: ahi deberia subir a 36.
+            if (targets.size() > 600) {
+                long k600 = targets.get(600).toLong();
+                var h600 = cm.getUpdatingChunkIfPresent(k600);
+                lvl600 = h600 == null ? -999 : h600.getTicketLevel();
+                n600 = dm.tickets.containsKey(k600) ? dm.tickets.get(k600).size() : 0;
+            }
+            if (targets.size() > 1000) {
+                long k1000 = targets.get(1000).toLong();
+                var h1000 = cm.getUpdatingChunkIfPresent(k1000);
+                lvl1000 = h1000 == null ? -999 : h1000.getTicketLevel();
+                n1000 = dm.tickets.containsKey(k1000) ? dm.tickets.get(k1000).size() : 0;
+            }
             LOGGER.info("[Pregen] progress={}/{} inflight={} elapsed={}s rate={} chunksPerSec eta={}s "
                             + "heap={}/{}MB chunks={} lightSky={} lightBlock={} "
                             + "toDrop={} pUnl={} uq={} upd={} "
-                            + "tix={}/{}/{}/{} near/far={}/{} lvl50={} n50={} lvl200={} n200={}",
+                            + "tix={}/{}/{}/{} near/far={}/{} lvl50={} n50={} lvl200={} n200={} "
+                            + "lvl600={} n600={} lvl1000={} n1000={} purge={}",
                     completed, total, admitted - completed,
                     fmt(elapsedSec), fmt(rate), fmt(eta),
                     (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
@@ -391,7 +461,7 @@ public final class OrganelliumPregenDriver {
                     cm.toDrop.size(), cm.pendingUnloads.size(), cm.unloadQueue.size(),
                     cm.updatingChunkMap.size(),
                     ours, player, unknown, other, tixNear, tixFar,
-                    lvl50, n50, lvl200, n200);
+                    lvl50, n50, lvl200, n200, lvl600, n600, lvl1000, n1000, purgeCount);
             // E2b: sonda de ventana adaptativa (no-op sin el flag auto).
             adaptWindow(now, completed, rt);
         }

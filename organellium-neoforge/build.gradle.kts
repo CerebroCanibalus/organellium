@@ -249,6 +249,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // E2b: duracion de la sonda y warmup en segundos (ventana adaptativa).
         systemProperty("organellium.pregen.window.probeSec", providers.systemProperty("organellium.pregen.window.probeSec").getOrElse("10"))
         systemProperty("organellium.pregen.window.warmupSec", providers.systemProperty("organellium.pregen.window.warmupSec").getOrElse("10"))
+        // L1 (muro de luz): purga activa del carril liberado (re-dispara la recomputa
+        // de niveles que vanilla congela) para que los chunks atras del frente se
+        // descarguen y la luz viva en O(ventana). Default OFF hasta validar radio 64.
+        systemProperty("organellium.pregen.purge", providers.systemProperty("organellium.pregen.purge").getOrElse("false"))
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
         systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
