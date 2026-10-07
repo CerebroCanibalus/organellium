@@ -253,6 +253,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // de niveles que vanilla congela) para que los chunks atras del frente se
         // descarguen y la luz viva en O(ventana). Default OFF hasta validar radio 64.
         systemProperty("organellium.pregen.purge", providers.systemProperty("organellium.pregen.purge").getOrElse("false"))
+        // L1: liberacion SINCOLA de tareas canceladas (fuera del sorter, cuyo bucket
+        // de queueLevel 42+ se starvea todo el pregen) - desatoca generationRefCount
+        // y permite descargas mid-run. Default OFF hasta validar radio 64.
+        systemProperty("organellium.pregen.syncRelease", providers.systemProperty("organellium.pregen.syncRelease").getOrElse("false"))
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
         systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))

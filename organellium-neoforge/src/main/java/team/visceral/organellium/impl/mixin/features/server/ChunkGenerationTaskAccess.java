@@ -24,4 +24,7 @@ public interface ChunkGenerationTaskAccess {
 
     @Accessor("scheduledLayer")
     List<CompletableFuture<ChunkResult<ChunkAccess>>> getScheduledLayer();
+
+    @Accessor("markedForCancellation")
+    boolean isMarkedForCancellation();
 }
