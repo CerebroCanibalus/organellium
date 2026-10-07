@@ -446,11 +446,23 @@ public final class OrganelliumPregenDriver {
                 lvl1000 = h1000 == null ? -999 : h1000.getTicketLevel();
                 n1000 = dm.tickets.containsKey(k1000) ? dm.tickets.get(k1000).size() : 0;
             }
+            // L1: refcount (generationRefCount) en targets lejanos YA liberados ->
+            // si >0 sin tareas en vuelo que lo justifiquen = refs varadas.
+            int ref2500 = -1, ref4000 = -1;
+            if (targets.size() > 2500) {
+                var h = cm.getUpdatingChunkIfPresent(targets.get(2500).toLong());
+                ref2500 = h == null ? -999 : h.getGenerationRefCount();
+            }
+            if (targets.size() > 4000) {
+                var h = cm.getUpdatingChunkIfPresent(targets.get(4000).toLong());
+                ref4000 = h == null ? -999 : h.getGenerationRefCount();
+            }
             LOGGER.info("[Pregen] progress={}/{} inflight={} elapsed={}s rate={} chunksPerSec eta={}s "
                             + "heap={}/{}MB chunks={} lightSky={} lightBlock={} "
                             + "toDrop={} pUnl={} uq={} upd={} "
                             + "tix={}/{}/{}/{} near/far={}/{} lvl50={} n50={} lvl200={} n200={} "
-                            + "lvl600={} n600={} lvl1000={} n1000={} purge={}",
+                            + "lvl600={} n600={} lvl1000={} n1000={} purge={} "
+                            + "tasks={}/{} ref2500={} ref4000={}",
                     completed, total, admitted - completed,
                     fmt(elapsedSec), fmt(rate), fmt(eta),
                     (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
@@ -461,7 +473,10 @@ public final class OrganelliumPregenDriver {
                     cm.toDrop.size(), cm.pendingUnloads.size(), cm.unloadQueue.size(),
                     cm.updatingChunkMap.size(),
                     ours, player, unknown, other, tixNear, tixFar,
-                    lvl50, n50, lvl200, n200, lvl600, n600, lvl1000, n1000, purgeCount);
+                    lvl50, n50, lvl200, n200, lvl600, n600, lvl1000, n1000, purgeCount,
+                    ChunkDispatchStats.getInstance().tasksCreatedCount(),
+                    ChunkDispatchStats.getInstance().tasksAliveCount(),
+                    ref2500, ref4000);
             // E2b: sonda de ventana adaptativa (no-op sin el flag auto).
             adaptWindow(now, completed, rt);
         }

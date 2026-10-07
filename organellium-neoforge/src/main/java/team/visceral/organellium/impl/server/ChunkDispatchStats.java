@@ -40,7 +40,39 @@ public final class ChunkDispatchStats {
 
     private volatile boolean enabled;
 
+    /**
+     * L1: ciclo de vida de {@code ChunkGenerationTask} (SIEMPRE cuenta, sin gate
+     * enable: los pares create/release son universales). El delta = tareas VIVAS
+     * reteniendo {@code generationRefCount} (footprint de ~(2*8+1)^2 = 289 holders
+     * c/u). delta >> inflight = tareas varadas = refs huerfanas que bloquean
+     * {@code toDrop} (skip {@code getGenerationRefCount() != 0}) y con ello la
+     * descarga de chunks/luz.
+     */
+    private final java.util.concurrent.atomic.AtomicLong tasksCreated =
+            new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong tasksReleased =
+            new java.util.concurrent.atomic.AtomicLong();
+
     private ChunkDispatchStats() {
+    }
+
+    /** Inyeccion en {@code ChunkGenerationTask.create} (adquiere 289 refs). */
+    public void onTaskCreated() {
+        tasksCreated.incrementAndGet();
+    }
+
+    /** Inyeccion en {@code ChunkGenerationTask.releaseClaim} (libera las 289). */
+    public void onTaskReleased() {
+        tasksReleased.incrementAndGet();
+    }
+
+    public long tasksCreatedCount() {
+        return tasksCreated.get();
+    }
+
+    /** Tareas vivas = creadas - liberadas. */
+    public long tasksAliveCount() {
+        return tasksCreated.get() - tasksReleased.get();
     }
 
     public void enable() {
