@@ -167,6 +167,101 @@ class SurfaceRuleCompilerTest {
 
     // ------------------------------------------------------------------
 
+    @Test
+    void testCompileAllConditionSources() {
+        // Walk de TODAS las familias de condiciones del overworld (lado fuente):
+        // si alguna fallara -> compile=null (fail-closed) y el assertNotNull
+        // revienta aqui, no en runtime.
+        SurfaceRules.RuleSource src = SurfaceRules.sequence(
+                SurfaceRules.ifTrue(SurfaceRules.hole(),
+                        SurfaceRules.state(Blocks.STONE.defaultBlockState())),
+                SurfaceRules.ifTrue(SurfaceRules.steep(),
+                        SurfaceRules.state(Blocks.STONE.defaultBlockState())),
+                SurfaceRules.ifTrue(SurfaceRules.temperature(),
+                        SurfaceRules.state(Blocks.STONE.defaultBlockState())),
+                SurfaceRules.ifTrue(SurfaceRules.abovePreliminarySurface(),
+                        SurfaceRules.state(Blocks.STONE.defaultBlockState())),
+                SurfaceRules.ifTrue(SurfaceRules.not(SurfaceRules.hole()),
+                        SurfaceRules.state(Blocks.STONE.defaultBlockState())),
+                SurfaceRules.ifTrue(SurfaceRules.isBiome(PLAINS),
+                        SurfaceRules.state(Blocks.STONE.defaultBlockState())),
+                SurfaceRules.ifTrue(
+                        SurfaceRules.yBlockCheck(
+                                net.minecraft.world.level.levelgen.VerticalAnchor.absolute(0), 0),
+                        SurfaceRules.state(Blocks.STONE.defaultBlockState())),
+                SurfaceRules.ifTrue(
+                        SurfaceRules.waterBlockCheck(0, 0),
+                        SurfaceRules.state(Blocks.STONE.defaultBlockState())),
+                SurfaceRules.ifTrue(
+                        SurfaceRules.stoneDepthCheck(0, false, 0,
+                                net.minecraft.world.level.levelgen.placement.CaveSurface.FLOOR),
+                        SurfaceRules.state(Blocks.STONE.defaultBlockState())),
+                SurfaceRules.ifTrue(
+                        SurfaceRules.noiseCondition(
+                                net.minecraft.resources.ResourceKey.create(
+                                        net.minecraft.core.registries.Registries.NOISE,
+                                        ResourceLocation.withDefaultNamespace("temperature")),
+                                -0.5, 0.5),
+                        SurfaceRules.state(Blocks.STONE.defaultBlockState())),
+                SurfaceRules.ifTrue(
+                        SurfaceRules.verticalGradient("minecraft:bedrock_floor",
+                                net.minecraft.world.level.levelgen.VerticalAnchor.bottom(),
+                                net.minecraft.world.level.levelgen.VerticalAnchor.aboveBottom(5)),
+                        SurfaceRules.state(Blocks.STONE.defaultBlockState())));
+        CompiledSurfaceRule rule = SurfaceRuleCompiler.compile(src);
+        assertNotNull(rule, "todas las familias de condiciones deben compilar");
+        assertTrue(rule.bytecode().length > 20, "bytecode esperado no vacio");
+    }
+
+    @Test
+    void testEvalHole() {
+        // Context.HoleCondition: surfaceDepth <= 0.
+        SurfaceRules.RuleSource src = SurfaceRules.sequence(
+                SurfaceRules.ifTrue(SurfaceRules.hole(),
+                        SurfaceRules.state(Blocks.STONE.defaultBlockState())));
+        CompiledSurfaceRule rule = SurfaceRuleCompiler.compile(src);
+        assertNotNull(rule);
+
+        SurfaceEvalContext ctx = fakeCtx();
+        ctx.surfaceDepth = 0;
+        assertSame(Blocks.STONE.defaultBlockState(), rule.tryApply(0, 64, 0, ctx),
+                "surfaceDepth=0 -> hole -> STONE");
+        ctx.surfaceDepth = 1;
+        assertNull(rule.tryApply(0, 64, 0, ctx), "surfaceDepth=1 -> no hole");
+    }
+
+    @Test
+    void testEvalSteep() {
+        // Context.SteepMaterialCondition: pendiente >= 4 en el eje Z vecino.
+        SurfaceRules.RuleSource src = SurfaceRules.sequence(
+                SurfaceRules.ifTrue(SurfaceRules.steep(),
+                        SurfaceRules.state(Blocks.STONE.defaultBlockState())));
+        CompiledSurfaceRule rule = SurfaceRuleCompiler.compile(src);
+        assertNotNull(rule);
+
+        // Rampa: z>=1 sube 4 -> h2 - h1 = 4 -> steep.
+        SurfaceEvalContext ramp = ctxWithHeight((x, z) -> z >= 1 ? 64 : 60);
+        assertSame(Blocks.STONE.defaultBlockState(), rule.tryApply(0, 64, 0, ramp),
+                "pendiente 4 -> steep -> STONE");
+        // Plano: todas iguales -> no steep.
+        SurfaceEvalContext flat = ctxWithHeight((x, z) -> 64);
+        assertNull(rule.tryApply(0, 64, 0, flat), "plano -> no steep");
+    }
+
+    // ------------------------------------------------------------------
+
+    /** Contexto con getHeight custom (para STEEP). */
+    private static SurfaceEvalContext ctxWithHeight(java.util.function.IntBinaryOperator h) {
+        return new SurfaceEvalContext(new SurfaceEvalContext.SurfaceSystemRef() {
+            @Override public int getSurfaceDepth(int x, int z) { return 0; }
+            @Override public double getSurfaceSecondary(int x, int z) { return 0.0; }
+            @Override public Holder<Biome> getBiome(int x, int y, int z) { return null; }
+            @Override public int getHeight(int x, int z) { return h.applyAsInt(x, z); }
+            @Override public BlockState getDefaultBlock() { return Blocks.STONE.defaultBlockState(); }
+            @Override public int getSeaLevel() { return 63; }
+        }, null, null);
+    }
+
     /** Contexto de eval fake default (sin bioma/ruido: condiciones de campos). */
     private static SurfaceEvalContext fakeCtx() {
         // Sin updateXZ: computeMinSurfaceLevel necesita noiseChunk (null aca);

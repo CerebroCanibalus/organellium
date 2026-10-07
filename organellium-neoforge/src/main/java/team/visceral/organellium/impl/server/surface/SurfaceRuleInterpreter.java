@@ -19,11 +19,13 @@ import net.minecraft.world.level.block.state.BlockState;
  * secuencias van aplanadas: el primer BLOCK que matchea retorna), TESTP pone
  * el acumulador, JZ salta el followup si {@code !acc}, BLOCK retorna el estado.</p>
  *
- * <p><b>Fail-loud</b>: condiciones cuya semantica exacta aun no esta portada
- * (R1.b) lanzan {@link UnsupportedOperationException} - NUNCA devuelven false
- * silencioso (terreno incorrecto sin aviso). El flag
- * {@code organellium.surface.compiledRules} sigue OFF hasta R2, asi que en
- * produccion esto es inalcanzable.</p>
+ * <p><b>R1.b (2026-10-07)</b>: TODAS las condiciones portadas con la semantica
+ * exacta del extract: STONE_DEPTH/WATER/YCHECK/NOISE/VGRAD/STEEP/TEMP +
+ * HOLE/ABOVE_PRELIM verificados contra los computes de Context. Paridad de
+ * EVAL de NOISE/VGRAD/TEMP/ABOVE_PRELIM = R2 gametests (necesitan
+ * RandomState/Biome/NoiseChunk reales); unit-testeados: biome/stonedepth/
+ * water/ycheck/hole/steep. Queda fail-loud: OP_BANDLANDS + opcodes/conds
+ * desconocidos (el flag sigue OFF).</p>
  *
  * <p>Ver ADR 0007 para el diseno completo.</p>
  */
@@ -154,21 +156,71 @@ public final class SurfaceRuleInterpreter {
                         >= ctx.resolveAnchorY(anchor) + ctx.surfaceDepth * mult;
             }
             case SurfaceRuleCompiler.OP_HOLE: {
-                // TODO R1.b: Hole.apply -> context.hole (compute vive en
-                // Context; verificar contra el setup de SurfaceSystem).
+                // Extract Context.HoleCondition.compute (VERIFICADO exacto):
                 return ctx.surfaceDepth <= 0;
             }
             case SurfaceRuleCompiler.OP_ABOVE_PRELIM: {
-                // TODO R1.b: AbovePreliminarySurface.apply ->
-                // context.abovePreliminarySurface (compute vive en Context).
+                // Extract Context.AbovePreliminarySurfaceCondition (VERIFICADO):
+                // blockY >= getMinSurfaceLevel() (lerp2 exacto en el contexto).
                 return y >= ctx.minSurfaceLevel;
             }
-            case SurfaceRuleCompiler.OP_NOISE:
-            case SurfaceRuleCompiler.OP_VGRAD:
-            case SurfaceRuleCompiler.OP_STEEP:
+            case SurfaceRuleCompiler.OP_NOISE: {
+                // Extract NoiseThresholdConditionSource.compute (exacto):
+                // v = normalNoise.getValue(blockX, 0, blockZ); min <= v <= max.
+                Object[] p = (Object[]) constants[poolIdx];
+                @SuppressWarnings("unchecked")
+                net.minecraft.resources.ResourceKey<net.minecraft.world.level.levelgen.synth.NormalNoise.NoiseParameters> noiseKey =
+                        (net.minecraft.resources.ResourceKey<net.minecraft.world.level.levelgen.synth.NormalNoise.NoiseParameters>) p[0];
+                double min = (Double) p[1];
+                double max = (Double) p[2];
+                double v = ctx.getNoise(noiseKey, x, 0.0, z);
+                return v >= min && v <= max;
+            }
+            case SurfaceRuleCompiler.OP_VGRAD: {
+                // Extract VerticalGradientConditionSource.compute (exacto):
+                // k<=trueBelow -> true; k>=falseAbove -> false;
+                // else map(k, i, j, 1, 0) > randomFloat.
+                Object[] p = (Object[]) constants[poolIdx];
+                net.minecraft.resources.ResourceLocation name =
+                        (net.minecraft.resources.ResourceLocation) p[0];
+                int trueBelow = ctx.resolveAnchorY(
+                        (net.minecraft.world.level.levelgen.VerticalAnchor) p[1]);
+                int falseAbove = ctx.resolveAnchorY(
+                        (net.minecraft.world.level.levelgen.VerticalAnchor) p[2]);
+                if (y <= trueBelow) {
+                    return true;
+                }
+                if (y >= falseAbove) {
+                    return false;
+                }
+                double d0 = net.minecraft.util.Mth.map((double) y,
+                        (double) trueBelow, (double) falseAbove, 1.0, 0.0);
+                return (double) ctx.getGradientFloat(name, x, y, z) < d0;
+            }
+            case SurfaceRuleCompiler.OP_STEEP: {
+                // Extract Context.SteepMaterialCondition.compute (exacto):
+                // pendiente >= 4 en WORLD_SURFACE_WG vecino dentro del chunk
+                // (coordenadas locales con clamp 0..15).
+                int i = x & 15;
+                int j = z & 15;
+                int baseX = x - i;
+                int baseZ = z - j;
+                int k = Math.max(j - 1, 0);
+                int l = Math.min(j + 1, 15);
+                int h1 = ctx.getHeight(baseX + i, baseZ + k);
+                int h2 = ctx.getHeight(baseX + i, baseZ + l);
+                if (h2 >= h1 + 4) {
+                    return true;
+                }
+                int k1 = Math.max(i - 1, 0);
+                int l1 = Math.min(i + 1, 15);
+                int i2 = ctx.getHeight(baseX + k1, baseZ + j);
+                int j2 = ctx.getHeight(baseX + l1, baseZ + j);
+                return i2 >= j2 + 4;
+            }
             case SurfaceRuleCompiler.OP_TEMP: {
-                throw new UnsupportedOperationException(
-                        "I1 R1.b: condicion id=" + condId + " sin portar (fail-loud)");
+                // Extract Context.TemperatureHelperCondition.compute (exacto).
+                return ctx.coldEnoughToSnow(x, y, z);
             }
             default: {
                 throw new UnsupportedOperationException(

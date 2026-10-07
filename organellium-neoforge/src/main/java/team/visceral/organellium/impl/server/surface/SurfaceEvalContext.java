@@ -142,13 +142,38 @@ public final class SurfaceEvalContext {
     }
 
     private int computeMinSurfaceLevel(int x, int z) {
-        // Implementacion simplificada: usa el nivel de superficie preliminar
-        // de la celda actual. La implementacion real necesita interpolar
-        // entre las 4 celdas vecinas como hace vanilla.
+        // EXACTO vs Context.getMinSurfaceLevel (extract 2026-10-07): lerp2
+        // bilineal de las 4 celdas vecinas (cell = >>4) + surfaceDepth - 8.
         int cellX = x >> 4;
         int cellZ = z >> 4;
-        int prelim = getPreliminarySurfaceLevel(cellX, cellZ);
-        return prelim + surfaceDepth - 8;
+        int c0 = getPreliminarySurfaceLevel(cellX << 4, cellZ << 4);
+        int c1 = getPreliminarySurfaceLevel((cellX + 1) << 4, cellZ << 4);
+        int c2 = getPreliminarySurfaceLevel(cellX << 4, (cellZ + 1) << 4);
+        int c3 = getPreliminarySurfaceLevel((cellX + 1) << 4, (cellZ + 1) << 4);
+        float fx = (x & 15) / 16.0F;
+        float fz = (z & 15) / 16.0F;
+        int l = net.minecraft.util.Mth.floor(net.minecraft.util.Mth.lerp2(fx, fz,
+                (double) c0, (double) c1, (double) c2, (double) c3));
+        return l + surfaceDepth - 8;
+    }
+
+    // ------------------------------------------------------------------
+    // I1 R1.b - helpers de condiciones (espejo de los computes del extract,
+    // con datos del contexto: cero allocs en el hot path).
+    // ------------------------------------------------------------------
+
+    /** VGRAD: random posicional por nombre (RandomState.getOrCreateRandomFactory). */
+    public float getGradientFloat(net.minecraft.resources.ResourceLocation name, int x, int y, int z) {
+        return randomState.getOrCreateRandomFactory(name).at(x, y, z).nextFloat();
+    }
+
+    /** Reusable: TEMP llama biome.coldEnoughToSnow(pos) - MutableBlockPos propio. */
+    private final net.minecraft.core.BlockPos.MutableBlockPos tempPos =
+            new net.minecraft.core.BlockPos.MutableBlockPos();
+
+    /** TEMP: Context.TemperatureHelperCondition.compute (exacto). */
+    public boolean coldEnoughToSnow(int x, int y, int z) {
+        return getBiome().value().coldEnoughToSnow(tempPos.set(x, y, z));
     }
 
     // ------------------------------------------------------------------
