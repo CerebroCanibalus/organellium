@@ -26,9 +26,10 @@ import java.util.concurrent.atomic.LongAdder;
  * <p><b>F1 = equivalencia</b>: mismo maquinaria de vanilla (task, scheduleLayer,
  * futuros, claims, releaseClaim - TODO dentro de runUntilWait), solo cambia el
  * medio de despacho: UN hilo propio ({@code organellium-sched}) con cola
- * prioritaria en vez del mailbox por distancia. Orden de F1 = distancia Chebyshev
+ * prioritaria envez del mailbox por distancia. Orden de F1 = distancia Chebyshev
  * al origen (equivalente al queueLevel del player en el centro del pregen),
- * desempate por (x,z) = DETERMINISTA. F2 cambiara la prioridad a criticidad.</p>
+ * desempate por (x,z) = DETERMINISTA. F2 cambiara la prioridad a criticidad.
+ * [SUPERSEDEED POR F1.6: ahora la clave primaria es el queueLevel real].</p>
  *
  * <p><b>Lo que NO toca</b>: tickets/DistanceManager (admision = vanilla + pregen
  * driver), {@code holder.applyStep} (pasos inline donde corre el drain), unload.
@@ -62,6 +63,18 @@ import java.util.concurrent.atomic.LongAdder;
  * La sonda {@code ocupado/ventana} del drain (tiempo en runUntilWait vs ventana
  * de 10s) es la que decide si el cuello es DRENAJE (ola ayuda) o INSUMO
  * (orden/dependencias).</p>
+ *
+ * <p><b>F1.6 - URGENCIA (2026-10-07, opcion 1 del veredicto F1.5)</b>: el
+ * orden vuelve a ser el CONTRATO COMPLETO, no solo la mecanica (regla 17
+ * ampliada 2026-10-07). Clave primaria = {@code holder.getQueueLevel()} ASC =
+ * la INFORMACION del peticionario que F1.4/F1.5 descartaron, luego criticidad
+ * F2 ({@link #CRITICAL_ORDER}), luego distancia. El JFR (2026-10-07) atribuyo
+ * el MSPT +48% a parks del server thread esperando sincronamente futures de
+ * chunks que nuestra cola servia tarde (sin CPU extra, sin bloqueos de
+ * monitor). El nivel se CONGELA al encolar ({@link Entry}) porque muta con los
+ * tickets y la PBQ exige clave estable. Telemetria nueva: {@code nivel=min..max
+ * avg=} (spread de urgencia). Veredicto: A/B con criterios pre-registrados
+ * (|delta| &lt; 10% = regresion eliminada; &gt;10% = parkar ADR 0012 en rate).</p>
  */
 public final class LayerScheduler {
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/LayerSched");
@@ -99,25 +112,57 @@ public final class LayerScheduler {
      *  en la siguiente llamada. 4096 x ~100ns ~ 0.4ms < budget. */
     private static final int ADMIT_MAX_PER_CALL = 4096;
 
-    /** Orden determinista F1: distancia Chebyshev al origen, desempate (x,z).
+    /** F1.6 (2026-10-07): elemento de cola con TODA la clave congelada al
+     *  encolar. Motivo doble: (1) la PBQ exige clave estable - `holder.
+     *  getQueueLevel()` muta con los tickets mientras la task espera, leerlo
+     *  en vivo en el comparador corrompe el heap; (2) congelar tambien
+     *  capa/cheb/x/z hace cada sift solo-int (antes cada comparacion llamaba
+     *  `getCenter()`). La task vive en `task`. */
+    private static final class Entry {
+        final int level; // queueLevel del holder CENTER al encolar = urgencia
+        final int layer;
+        final int cheb;
+        final int x;
+        final int z;
+        final ChunkGenerationTask task;
+
+        Entry(ChunkGenerationTask t) {
+            ChunkPos p = t.getCenter().getPos();
+            this.x = p.x;
+            this.z = p.z;
+            this.cheb = Math.max(Math.abs(p.x), Math.abs(p.z));
+            this.layer = layerIndex(t);
+            int lvl;
+            try {
+                lvl = t.getCenter().getQueueLevel();
+            } catch (Throwable ignored) {
+                lvl = 0; // holder liberado/estado raro: urgencia neutra
+            }
+            this.level = lvl;
+            this.task = t;
+        }
+    }
+
+    /** Orden F1.6: (1) queueLevel ASC = urgencia del peticionario (la
+     *  INFORMACION del protocolo vanilla q/ F1.4/F1.5 descartaron - JFR
+     *  2026-10-07: el tick esperaba +16ms/tick chunks q/ nuestra cola servia
+     *  tarde); (2) si CRITICAL_ORDER, capa ASC (F2); (3) distancia Chebyshev
+     *  con desempate (x,z) = determinista.
      *  DEBE declararse ANTES de INSTANCE: los initializers de instancia corren
      *  durante `new LayerScheduler()` y un ORDER null = PBQ con orden natural
      *  -> ClassCastException (bug F1 2026-10-07). */
-    private static final Comparator<ChunkGenerationTask> ORDER = (a, b) -> {
-        if (CRITICAL_ORDER) {
-            int la = layerIndex(a);
-            int lb = layerIndex(b);
-            if (la != lb) {
-                return Integer.compare(la, lb);
-            }
+    private static final Comparator<Entry> ORDER = (a, b) -> {
+        if (a.level != b.level) {
+            return Integer.compare(a.level, b.level);
         }
-        int da = cheb(a);
-        int db = cheb(b);
-        if (da != db) {
-            return Integer.compare(da, db);
+        if (CRITICAL_ORDER && a.layer != b.layer) {
+            return Integer.compare(a.layer, b.layer);
         }
-        int cx = Integer.compare(a.getCenter().getPos().x, b.getCenter().getPos().x);
-        return cx != 0 ? cx : Integer.compare(a.getCenter().getPos().z, b.getCenter().getPos().z);
+        if (a.cheb != b.cheb) {
+            return Integer.compare(a.cheb, b.cheb);
+        }
+        int cx = Integer.compare(a.x, b.x);
+        return cx != 0 ? cx : Integer.compare(a.z, b.z);
     };
 
     /** Capa actual de la task (null = nunca arranco -> EMPTY = -1 = primero). */
@@ -126,18 +171,13 @@ public final class LayerScheduler {
         return s == null ? -1 : s.getIndex();
     }
 
-    private static int cheb(ChunkGenerationTask t) {
-        ChunkPos p = t.getCenter().getPos();
-        return Math.max(Math.abs(p.x), Math.abs(p.z));
-    }
-
     private static final LayerScheduler INSTANCE = new LayerScheduler();
 
     public static LayerScheduler getInstance() {
         return INSTANCE;
     }
 
-    private final PriorityBlockingQueue<ChunkGenerationTask> queue =
+    private final PriorityBlockingQueue<Entry> queue =
             new PriorityBlockingQueue<>(256, ORDER);
     private final AtomicBoolean threadStarted = new AtomicBoolean();
     private final AtomicInteger epoch = new AtomicInteger();
@@ -165,6 +205,13 @@ public final class LayerScheduler {
     private long prevAdmitNanos;
     private volatile long lastFailLogNanos;
     private volatile long lastTelemetryNanos;
+    /** F1.6 - spread del queueLevel al encolar (validacion de urgencia). */
+    private final LongAdder levelSum = new LongAdder();
+    private final LongAdder levelCount = new LongAdder();
+    private final AtomicInteger levelMin = new AtomicInteger(Integer.MAX_VALUE);
+    private final AtomicInteger levelMax = new AtomicInteger(Integer.MIN_VALUE);
+    private long prevLevelSum;
+    private long prevLevelCount;
     /** E - excedente de admision diferido al proximo tick (solo server thread:
      *  accept() unico escritor, llamado desde runGenerationTasks = server thread). */
     private final java.util.ArrayList<ChunkGenerationTask> deferredAdmission =
@@ -211,7 +258,7 @@ public final class LayerScheduler {
             if ((di & 15) == 0 && System.nanoTime() > budgetEnd) {
                 break;
             }
-            queue.add(deferredAdmission.get(di));
+            enqueue(deferredAdmission.get(di));
             submitted.increment();
             admitted++;
         }
@@ -227,7 +274,7 @@ public final class LayerScheduler {
             if ((pi & 15) == 0 && System.nanoTime() > budgetEnd) {
                 break;
             }
-            queue.add(pending.get(pi));
+            enqueue(pending.get(pi));
             submitted.increment();
             admitted++;
         }
@@ -251,10 +298,26 @@ public final class LayerScheduler {
         }
     }
 
+    /** Encola con la clave congelada (accept + resubmit) y alimenta la sonda
+     *  de spread de nivel. `submitted`/`resumes` los cuentan los llamadores. */
+    private void enqueue(ChunkGenerationTask task) {
+        Entry e = new Entry(task);
+        queue.add(e);
+        levelCount.increment();
+        levelSum.add(e.level);
+        int prev;
+        while (e.level < (prev = levelMin.get()) && !levelMin.compareAndSet(prev, e.level)) {
+            // CAS min
+        }
+        while (e.level > (prev = levelMax.get()) && !levelMax.compareAndSet(prev, e.level)) {
+            // CAS max
+        }
+    }
+
     /** Reanudacion encadenada (desde el future de la capa, cualquier hilo). */
     private void resubmit(ChunkGenerationTask task) {
         resumes.increment();
-        queue.add(task);
+        enqueue(task);
     }
 
     private void ensureThread() {
@@ -268,8 +331,8 @@ public final class LayerScheduler {
             threadStarted.set(false);
         });
         t.start();
-        LOGGER.info("[LayerSched] hilo organellium-sched arrancado (orden={})",
-                CRITICAL_ORDER ? "criticidad (capa ASC)" : "distancia Chebyshev");
+        LOGGER.info("[LayerSched] hilo organellium-sched arrancado (orden=queueLevel+distancia{})",
+                CRITICAL_ORDER ? "+criticidad (F2)" : "");
     }
 
     /**
@@ -285,24 +348,24 @@ public final class LayerScheduler {
     private void drainLoop() {
         int myEpoch = epoch.get();
         while (true) {
-            ChunkGenerationTask first;
+            Entry first;
             try {
                 first = queue.take();
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 return;
             }
-            java.util.ArrayList<ChunkGenerationTask> wave = new java.util.ArrayList<>(BATCH);
+            java.util.ArrayList<Entry> wave = new java.util.ArrayList<>(BATCH);
             queue.drainTo(wave, BATCH);
             waves.increment();
             waveTasks.add(wave.size());
-            runOne(first, myEpoch);
+            runOne(first.task, myEpoch);
             for (int i = 0; i < wave.size(); i++) {
                 if (epoch.get() != myEpoch) {
                     // Mundo nuevo (o shutdown): descartar tareas de la epoca vieja.
                     break;
                 }
-                runOne(wave.get(i), myEpoch);
+                runOne(wave.get(i).task, myEpoch);
             }
             maybeTelemetry();
         }
@@ -369,12 +432,27 @@ public final class LayerScheduler {
         long maxNs = admitMaxWindowNs.getAndSet(0);
         long avgUs = callsDelta > 0 ? (nanosDelta / callsDelta) / 1_000L : 0L;
         String budget = maxNs > ADMIT_BUDGET_NS ? "EXCEDIDO" : "ok";
+        // F1.6 - spread del queueLevel encolado en la ventana (urgencia).
+        long lc = levelCount.sum();
+        long lcDelta = lc - prevLevelCount;
+        prevLevelCount = lc;
+        long ls = levelSum.sum();
+        long lsDelta = ls - prevLevelSum;
+        prevLevelSum = ls;
+        String nivel;
+        if (lcDelta > 0) {
+            int lMin = levelMin.getAndSet(Integer.MAX_VALUE);
+            int lMax = levelMax.getAndSet(Integer.MIN_VALUE);
+            nivel = lMin + ".." + lMax + " avg=" + lsDelta / lcDelta;
+        } else {
+            nivel = "-";
+        }
         LOGGER.info("[LayerSched] {} tandas={} tareasOla={} ocupado={}/{}s "
-                        + "admision=avg {}us max {}us {} diferidas={}",
+                        + "admision=avg {}us max {}us {} diferidas={} nivel={}",
                 telemetry(), w, wt,
                 String.format(java.util.Locale.ROOT, "%.1f", busyDelta / 1e9),
                 String.format(java.util.Locale.ROOT, "%.0f", window / 1e9),
-                avgUs, maxNs / 1_000L, budget, deferredAdmission.size());
+                avgUs, maxNs / 1_000L, budget, deferredAdmission.size(), nivel);
     }
 
     public String telemetry() {

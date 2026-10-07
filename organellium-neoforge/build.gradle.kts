@@ -123,6 +123,14 @@ neoForge {
             // El harness ahora corre secuencial, asi que no hace falta racionar.
             // Override: -Dorganellium.jvm.xmx=8G
             jvmArguments.add("-Xmx" + providers.systemProperty("organellium.jvm.xmx").getOrElse("4G"))
+            // Gancho generico de JVM args (mismo patron que jvm.xmx). Ej real:
+            // arrancar JFR para atribuir MSPT (campana F1.5, 2026-10-07):
+            //   -Dorganellium.jvm.extra="-XX:StartFlightRecording=settings=profile,dumponexit=true"
+            // providers.systemProperty: la configuration cache se invalida al cambiar.
+            val jvmExtra = providers.systemProperty("organellium.jvm.extra").getOrElse("")
+            if (jvmExtra.isNotBlank()) {
+                jvmArguments.addAll(jvmExtra.trim().split(Regex("\\s+")))
+            }
             // Benchmark harness: forzar ventana completa para renderizar píxeles reales.
             // Propiedades propagables por -D (benchmark.bat las pasa si se desea override).
             programArgument("--width=" + System.getProperty("organellium.window.width", "1920"))
