@@ -258,6 +258,9 @@ public final class OrganelliumPregenDriver {
             ChunkPos p = targets.get(idx);
             lvl.getChunkSource().addRegionTicket(PREGEN_TICKET, p, 0, p);
             remainingIdx[remainingCount++] = idx;
+            // E2-debug: linea de admision para cruzar contra [GapSample] (¿el ancla
+            // del gap es ANTERIOR a la admision? = espera fuera de la ventana).
+            LOGGER.info("[PregenAdmit] idx={} chunk=({},{})", idx, p.x, p.z);
         }
 
         // 3. Log de progreso + recursos.

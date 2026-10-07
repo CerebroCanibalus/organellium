@@ -43,10 +43,14 @@ public final class PhaseGapStats {
     };
     private static final String[] EDGE_LABEL = {"<1", "<5", "<25", "<100", "<500", "<2s", ">=2s"};
 
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger("Organellium/PhaseGap");
+
     private static final class Hop {
         final LongAdder count = new LongAdder();
         final LongAdder total = new LongAdder();
         final AtomicLong max = new AtomicLong();
+        final AtomicLong sampleSeq = new AtomicLong();
         final LongAdder[] buckets = new LongAdder[EDGE_NS.length + 1];
 
         Hop() {
@@ -140,10 +144,11 @@ public final class PhaseGapStats {
         if (prev == null || prev[1] != ord - 1L) {
             return;
         }
-        long gap = System.nanoTime() - prev[0];
+        long now = System.nanoTime();
+        long gap = now - prev[0];
         // Basura defensiva: >1h = clock weirdness; se ignora.
         if (gap >= 0L && gap < 3_600_000_000_000L) {
-            record(ord, gap);
+            record(ord, gap, chunkX, chunkZ, now);
         }
     }
 
@@ -166,7 +171,7 @@ public final class PhaseGapStats {
         last.put(key, new long[]{System.nanoTime(), ordI});
     }
 
-    private void record(int ord, long gap) {
+    private void record(int ord, long gap, int chunkX, int chunkZ, long nowNanos) {
         Hop h = hops.computeIfAbsent(ord, k -> new Hop());
         h.count.increment();
         h.total.add(gap);
@@ -182,6 +187,16 @@ public final class PhaseGapStats {
             }
         }
         h.buckets[b].increment();
+        // E2-debug: samples crudos (~1 de cada 257) para auditar la conservacion
+        // (residencia vs suma de gaps) con timestamps derivables del log.
+        long sampleSeq = h.sampleSeq.incrementAndGet();
+        if (sampleSeq % 257 == 1L) {
+            String prevName = names.get(ord - 1) == null ? "?" : names.get(ord - 1);
+            String curName = names.get(ord) == null ? "?" : names.get(ord);
+            LOGGER.info("[GapSample] {}->{} chunk=({},{}) gapMs={} tMs={}",
+                    prevName, curName, chunkX, chunkZ, gap / 1_000_000L,
+                    nowNanos / 1_000_000L);
+        }
     }
 
     /**
