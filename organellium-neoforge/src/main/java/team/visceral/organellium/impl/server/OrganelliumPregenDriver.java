@@ -458,12 +458,25 @@ public final class OrganelliumPregenDriver {
                 ref4000 = h == null ? -999 : h.getGenerationRefCount();
             }
             long[] ph = ChunkDispatchStats.getInstance().taskPhaseHistogram();
+            // L1: sondeo de tareas varadas - estado de su ultimo future pendiente.
+            int xfDone = 0, xfPend = 0, xfEmpty = 0;
+            for (Object t : ChunkDispatchStats.getInstance().cancelledSamples()) {
+                var layer = ((team.visceral.organellium.impl.mixin.features.server.ChunkGenerationTaskAccess) t)
+                        .getScheduledLayer();
+                if (layer.isEmpty()) {
+                    xfEmpty++;
+                } else if (layer.getLast().isDone()) {
+                    xfDone++;
+                } else {
+                    xfPend++;
+                }
+            }
             LOGGER.info("[Pregen] progress={}/{} inflight={} elapsed={}s rate={} chunksPerSec eta={}s "
                             + "heap={}/{}MB chunks={} lightSky={} lightBlock={} "
                             + "toDrop={} pUnl={} uq={} upd={} "
                             + "tix={}/{}/{}/{} near/far={}/{} lvl50={} n50={} lvl200={} n200={} "
                             + "lvl600={} n600={} lvl1000={} n1000={} purge={} "
-                            + "tasks={}/{} ref2500={} ref4000={} ph={}/{}/{}/{}",
+                            + "tasks={}/{} ref2500={} ref4000={} ph={}/{}/{}/{} xfs={}/{}/{}",
                     completed, total, admitted - completed,
                     fmt(elapsedSec), fmt(rate), fmt(eta),
                     (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
@@ -478,7 +491,8 @@ public final class OrganelliumPregenDriver {
                     ChunkDispatchStats.getInstance().tasksCreatedCount(),
                     ChunkDispatchStats.getInstance().tasksAliveCount(),
                     ref2500, ref4000,
-                    ph[0], ph[1], ph[2], ph[3]);
+                    ph[0], ph[1], ph[2], ph[3],
+                    xfDone, xfPend, xfEmpty);
             // E2b: sonda de ventana adaptativa (no-op sin el flag auto).
             adaptWindow(now, completed, rt);
         }

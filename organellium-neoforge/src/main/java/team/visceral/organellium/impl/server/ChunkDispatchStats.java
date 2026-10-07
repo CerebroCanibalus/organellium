@@ -54,6 +54,9 @@ public final class ChunkDispatchStats {
             new java.util.concurrent.atomic.AtomicLong();
     /** Flags de fase por tarea viva (identity; se va en releaseClaim). */
     private final ConcurrentHashMap<Object, Byte> taskFlags = new ConcurrentHashMap<>();
+    /** Muestras de canceladas para sondeo (max 8, COW por cross-thread). */
+    private final java.util.concurrent.CopyOnWriteArrayList<Object> cancelledSample =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private ChunkDispatchStats() {
     }
@@ -78,6 +81,14 @@ public final class ChunkDispatchStats {
     /** Fase CANCELADA (markForCancellation). */
     public void onTaskCancelled(Object task) {
         taskFlags.computeIfPresent(task, (k, f) -> (byte) (f | FLAG_CANCELLED));
+        if (cancelledSample.size() < 8) {
+            cancelledSample.add(task);
+        }
+    }
+
+    /** Muestras de tareas canceladas varadas (max 8) para el sondeo de fases. */
+    public java.util.List<Object> cancelledSamples() {
+        return cancelledSample;
     }
 
     /** Fase SERVIDA (runUntilWait corrio al menos una vez). */
