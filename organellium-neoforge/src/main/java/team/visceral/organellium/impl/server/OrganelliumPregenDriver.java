@@ -95,7 +95,15 @@ public final class OrganelliumPregenDriver {
     /** Ventana efectiva: la sonda la mueve con auto; si no = MAX_INFLIGHT. */
     private volatile int windowLimit = MAX_INFLIGHT;
     /** Duracion de cada sonda de ventana (WALL clock: la TPS varia con carga). */
-    private static final long PROBE_NANOS = 10_000_000_000L;
+    private static final long PROBE_NANOS =
+            Integer.getInteger("organellium.pregen.window.probeSec", 10) * 1_000_000_000L;
+    /**
+     * Calentamiento: las primeras segundas (JIT + chunks faciles del centro)
+     * ensucian la sonda BASE y sesgan toda la escalera - E2b midio base=55.1
+     * contra un real ~65-70. Las sondas no arrancan hasta pasado esto.
+     */
+    private static final long PROBE_WARMUP_NANOS =
+            Integer.getInteger("organellium.pregen.window.warmupSec", 10) * 1_000_000_000L;
     /** Heap maximo aceptable para ensayar ventanas grandes (veto de la sonda). */
     private static final double PROBE_HEAP_PCT = 0.78;
     /** Tick del log de progreso (20 ticks = 1s @ 20 TPS). */
@@ -111,16 +119,28 @@ public final class OrganelliumPregenDriver {
 
     // --- E3 spike (2026-10-06): prewarm de SS por delante del frente ---
     /**
-     * Exige {@code STRUCTURE_STARTS} en los {@link #FANOUT_RADIUS} anillos
-     * Chebyshev por delante del frente del pregen. Motivo (ledger E2): D = 99%
-     * de la espera inter-fase = la capa de deps (r~8 de SS) tarda 140x su
-     * trabajo porque la ola radial solo la demanda tarde. El ticket es NUESTRO
-     * (PREGEN_TICKET, sin timeout) al nivel {@code ChunkLevel.byStatus(SS)} =
-     * el mismo nivel del UNKNOWN de vanilla pero SIN expirar (evita el
-     * cancel/retry de 1 tick). Al entrar el anillo a la ventana (ticket nivel
-     * 33 = mas fuerte) liberamos el nuestro. Kill switch: flag default OFF.
+     * E3 spike (2026-10-06): exige {@code STRUCTURE_STARTS} por delante del
+     * frente. Screening: D(SS->SR) 26939.7 -> 14576.9 ms (-46%), GAP-SUM -46%,
+     * 0 errores (ver ledger E3). Valores:
+     * <ul>
+     *   <li>{@code off} (default) - sin prewarm;</li>
+     *   <li>{@code ahead} / {@code true} - FANOUT anillos por delante del
+     *       frente (demandados a medida que avanza);</li>
+     *   <li>{@code all} - TODO el cuadrado (MAX_RADIUS+FANOUT) exigido a SS
+     *       en el primer tick: maxima anticipacion (memoria: ~7.5k chunks
+     *       retenidos a nivel 44).</li>
+     * </ul>
+     * El ticket es NUESTRO (PREGEN_TICKET, sin timeout) al nivel
+     * {@code ChunkLevel.byStatus(SS)} (=44 en 1.21.1) - el mismo nivel del
+     * UNKNOWN de vanilla pero SIN expirar (evita cancel/retry de 1 tick).
+     * Al entrar el anillo a la ventana (ticket nivel 33 = mas fuerte) se
+     * libera el nuestro. Kill switch: flag default OFF.
      */
-    private static final boolean SS_PREWARM = Boolean.getBoolean("organellium.pregen.sswarm");
+    private static final String SS_PREWARM = System.getProperty("organellium.pregen.sswarm", "off");
+
+    private static boolean sswarmEnabled() {
+        return !"off".equals(SS_PREWARM) && !"false".equals(SS_PREWARM);
+    }
     /** Radio Chebyshev maximo ya demandado (monotonico, sin zigzag). */
     private int prewarmFrontier;
     /** Nivel crudo del ticket prewarm (lazy: ChunkLevel.byStatus(SS)). */
@@ -213,14 +233,14 @@ public final class OrganelliumPregenDriver {
         // E3: estado del prewarm de SS.
         prewarmFrontier = 0;
         prewarmRings.clear();
-        if (SS_PREWARM && prewarmSsLevel < 0) {
+        if (sswarmEnabled() && prewarmSsLevel < 0) {
             prewarmSsLevel = net.minecraft.server.level.ChunkLevel.byStatus(
                     net.minecraft.world.level.chunk.status.ChunkStatus.STRUCTURE_STARTS);
         }
         Runtime rt = Runtime.getRuntime();
         LOGGER.info("[Pregen] START radius={} total={} chunks (Chebyshev view; vanilla cap 32) "
-                        + "window={} auto={} heap={}/{}MB",
-                r, this.total, windowLimit, WINDOW_AUTO,
+                        + "window={} auto={} prewarm={} heap={}/{}MB",
+                r, this.total, windowLimit, WINDOW_AUTO, SS_PREWARM,
                 (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
                 rt.maxMemory() / (1024L * 1024L));
         return true;
@@ -295,7 +315,7 @@ public final class OrganelliumPregenDriver {
         }
 
         // 2b. E3 spike: demandar SS por delante del frente (atiaca D, ver E2).
-        if (SS_PREWARM && admitted > 0) {
+        if (sswarmEnabled() && admitted > 0) {
             prewarmSs(lvl);
         }
 
@@ -391,6 +411,10 @@ public final class OrganelliumPregenDriver {
             return;
         }
         if (probeStartNanos == 0L) {
+            // Warmup: no se mide nada hasta que el mundo/JIT se asienten.
+            if (now - startNanos < PROBE_WARMUP_NANOS) {
+                return;
+            }
             // Primer intervalo: mide la ventana BASE.
             probeStartNanos = now;
             probeStartCompleted = completedNow;
@@ -448,9 +472,9 @@ public final class OrganelliumPregenDriver {
     }
 
     /**
-     * E3: mantiene exigido SS en los {@link #FANOUT_RADIUS} anillos por delante
-     * del frente (monotonico) y libera los anillos que el frente alcanzo (ahi
-     * el ticket de ventana nivel 33 ya es el mas fuerte). Idempotente.
+     * E3: mantiene exigido SS en los FANOUT anillos por delante del frente
+     * (monotonico) y libera los anillos que el frente alcanzo (ahi el ticket
+     * de ventana nivel 33 ya es el mas fuerte). Idempotente.
      */
     private void prewarmSs(ServerLevel lvl) {
         ChunkPos last = targets.get(admitted - 1);
@@ -458,8 +482,12 @@ public final class OrganelliumPregenDriver {
         if (rFront > prewarmFrontier) {
             prewarmFrontier = rFront;
         }
-        int want = Math.min(prewarmFrontier + OrganelliumGenerationDriver.FANOUT_RADIUS,
-                MAX_RADIUS + OrganelliumGenerationDriver.FANOUT_RADIUS);
+        int fanout = OrganelliumGenerationDriver.FANOUT_RADIUS;
+        // "all" = todo el cuadrado de una (anticipacion maxima); "ahead" =
+        // FANOUT anillos por delante del frente.
+        int want = "all".equals(SS_PREWARM)
+                ? MAX_RADIUS + fanout
+                : Math.min(prewarmFrontier + fanout, MAX_RADIUS + fanout);
         while (prewarmMax < want) {
             prewarmMax++;
             if (prewarmMax > prewarmFrontier) {
