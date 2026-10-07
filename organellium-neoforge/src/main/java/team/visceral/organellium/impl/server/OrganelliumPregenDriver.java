@@ -181,6 +181,7 @@ public final class OrganelliumPregenDriver {
         // Arranca la diseccion por fase (count+total, hojas sin doble conteo).
         PregenPhaseStats.getInstance().enable();
         PhaseGapStats.getInstance().enable();
+        ChunkDispatchStats.getInstance().enable();
         // Estado de la sonda de ventana adaptativa (E2b).
         windowLimit = MAX_INFLIGHT;
         probeStartNanos = 0L;
@@ -211,6 +212,7 @@ public final class OrganelliumPregenDriver {
         LOGGER.info("[Pregen] STOP (released {} tickets, completed {}/{})", released, completed, total);
         PregenPhaseStats.getInstance().disable();
         PhaseGapStats.getInstance().disable();
+        ChunkDispatchStats.getInstance().disable();
         active = false;
         done = false;
         targets = List.of();
@@ -312,6 +314,7 @@ public final class OrganelliumPregenDriver {
         } finally {
             gapStats.disable();
         }
+        ChunkDispatchStats.getInstance().disable();
         // E2b: cierra la sonda de ventana adaptativa (mejor medida hasta aqui).
         finalizeWindowProbe();
         // Ribosoma: contadores exclusivos de ore/decoration (idea A, R2).

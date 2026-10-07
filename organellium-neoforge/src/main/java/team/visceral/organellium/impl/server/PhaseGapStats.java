@@ -61,8 +61,14 @@ public final class PhaseGapStats {
     }
 
     private final ConcurrentHashMap<Integer, Hop> hops = new ConcurrentHashMap<>();
+    /** Descomposicion D=deps, Q=cola del mailbox, I=inline; clave "D:ord" etc. */
+    private final ConcurrentHashMap<String, Hop> subHops = new ConcurrentHashMap<>();
     /** chunkKey -&gt; {lastEndNanos, lastOrdinal} (solo escribe onPhaseEnd). */
     private final ConcurrentHashMap<Long, long[]> last = new ConcurrentHashMap<>();
+    /** Saltos sin tarea atribuible (offload u otro camino de scheduling). */
+    private final LongAdder attribOther = new LongAdder();
+    /** Saltos disparados por la tarea de OTRO chunk (A anterior al ancla). */
+    private final LongAdder attribForeign = new LongAdder();
 
     private volatile boolean enabled;
     private volatile Map<String, Integer> ordinals;
@@ -77,7 +83,10 @@ public final class PhaseGapStats {
 
     public void enable() {
         hops.clear();
+        subHops.clear();
         last.clear();
+        attribOther.reset();
+        attribForeign.reset();
         buildIndexIfNeeded();
         enabled = true;
     }
@@ -149,7 +158,50 @@ public final class PhaseGapStats {
         // Basura defensiva: >1h = clock weirdness; se ignora.
         if (gap >= 0L && gap < 3_600_000_000_000L) {
             record(ord, gap, chunkX, chunkZ, now);
+            decompose(ord, prev[0], now);
         }
+    }
+
+    /**
+     * E2: reparte el gap en D (deps: fin fase N -&gt; tarea lista), Q (cola del
+     * mailbox: lista -&gt; servido) e I (inline: servido -&gt; apply begin, debe
+     * ser ~0). Requiere tarea atribuible en este hilo (ChunkDispatchStats).
+     */
+    private void decompose(int ord, long prevEnd, long now) {
+        long[] ts = ChunkDispatchStats.getInstance().currentStamps();
+        if (ts == null) {
+            attribOther.increment();
+            return;
+        }
+        if (ts[0] < prevEnd) {
+            // La tarea que dispara el paso es de OTRO chunk: A no explica este gap.
+            attribForeign.increment();
+            return;
+        }
+        recordSub("D", ord, ts[0] - prevEnd);
+        recordSub("Q", ord, ts[1] - ts[0]);
+        recordSub("I", ord, now - ts[1]);
+    }
+
+    private void recordSub(String type, int ord, long nanos) {
+        if (nanos < 0L || nanos >= 3_600_000_000_000L) {
+            return;
+        }
+        Hop h = subHops.computeIfAbsent(type + ":" + ord, k -> new Hop());
+        h.count.increment();
+        h.total.add(nanos);
+        long m;
+        while (nanos > (m = h.max.get()) && !h.max.compareAndSet(m, nanos)) {
+            // retry del CAS
+        }
+        int b = EDGE_NS.length;
+        for (int i = 0; i < EDGE_NS.length; i++) {
+            if (nanos < EDGE_NS[i]) {
+                b = i;
+                break;
+            }
+        }
+        h.buckets[b].increment();
     }
 
     /** Fin de {@code phase}: escribe el ancla de tiempo para el siguiente salto. */
@@ -238,6 +290,39 @@ public final class PhaseGapStats {
                     "  GAP-SUM por chunk = %.1f ms (media de los gaps registrados; "
                             + "re-ejecuciones y huecos sin ancla no cuentan)%n",
                     (sumTotal / (double) chunks) / 1e6));
+        }
+        // E2: descomposicion del gap en las dos colas de vanilla + deps.
+        java.util.TreeSet<Integer> subOrds = new java.util.TreeSet<>();
+        for (String k : subHops.keySet()) {
+            subOrds.add(Integer.parseInt(k.substring(2)));
+        }
+        if (!subOrds.isEmpty()) {
+            sb.append(String.format(Locale.ROOT,
+                    "  DESCOMPOSICION (D: fin fase N -> tarea lista = deps | "
+                            + "Q: lista -> servido = cola mailbox | "
+                            + "I: servido -> apply = inline):%n"));
+            sb.append(String.format(Locale.ROOT, "  %-26s %10s %10s %8s %8s%n",
+                    "SALTO", "D mean_ms", "Q mean_ms", "I mean", "n"));
+            for (int ord : subOrds) {
+                String prevName = names.get(ord - 1) == null ? "?" : names.get(ord - 1);
+                String curName = names.get(ord) == null ? "?" : names.get(ord);
+                Hop d = subHops.get("D:" + ord);
+                Hop q = subHops.get("Q:" + ord);
+                Hop i = subHops.get("I:" + ord);
+                long n = d != null ? d.count.sum() : 0L;
+                if (n == 0L) {
+                    continue;
+                }
+                sb.append(String.format(Locale.ROOT, "  %-10s -> %-12s %10.1f %10.1f %7.2f %8d%n",
+                        prevName, curName,
+                        (d.total.sum() / (double) n) / 1e6,
+                        (q != null ? q.total.sum() : 0L) / (double) n / 1e6,
+                        (i != null ? i.total.sum() : 0L) / (double) n / 1e6,
+                        n));
+            }
+            sb.append(String.format(Locale.ROOT,
+                    "  atribucion: otros=%d (offload/sin tarea) foreign=%d (tarea de otro chunk)%n",
+                    attribOther.sum(), attribForeign.sum()));
         }
         return sb.toString();
     }
