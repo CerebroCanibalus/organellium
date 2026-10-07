@@ -39,11 +39,16 @@ public abstract class ChunkGenerationTaskMixin {
     // L1: ciclo de vida create/releaseClaim (contadores de tareas vivas).
     @Inject(method = "create", at = @At("RETURN"))
     private static void organellium$onCreate(CallbackInfoReturnable<ChunkGenerationTask> cir) {
-        ChunkDispatchStats.getInstance().onTaskCreated();
+        ChunkDispatchStats.getInstance().onTaskCreated(cir.getReturnValue());
     }
 
     @Inject(method = "releaseClaim", at = @At("RETURN"))
     private void organellium$onRelease(CallbackInfo ci) {
-        ChunkDispatchStats.getInstance().onTaskReleased();
+        ChunkDispatchStats.getInstance().onTaskReleased((Object) this);
+    }
+
+    @Inject(method = "markForCancellation", at = @At("RETURN"))
+    private void organellium$onCancel(CallbackInfo ci) {
+        ChunkDispatchStats.getInstance().onTaskCancelled((Object) this);
     }
 }

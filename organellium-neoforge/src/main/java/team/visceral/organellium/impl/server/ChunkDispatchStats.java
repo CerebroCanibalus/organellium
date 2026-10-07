@@ -52,19 +52,62 @@ public final class ChunkDispatchStats {
             new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicLong tasksReleased =
             new java.util.concurrent.atomic.AtomicLong();
+    /** Flags de fase por tarea viva (identity; se va en releaseClaim). */
+    private final ConcurrentHashMap<Object, Byte> taskFlags = new ConcurrentHashMap<>();
 
     private ChunkDispatchStats() {
     }
 
     /** Inyeccion en {@code ChunkGenerationTask.create} (adquiere 289 refs). */
-    public void onTaskCreated() {
+    public void onTaskCreated(Object task) {
         tasksCreated.incrementAndGet();
+        taskFlags.putIfAbsent(task, (byte) 0);
     }
 
     /** Inyeccion en {@code ChunkGenerationTask.releaseClaim} (libera las 289). */
-    public void onTaskReleased() {
+    public void onTaskReleased(Object task) {
         tasksReleased.incrementAndGet();
+        taskFlags.remove(task);
     }
+
+    /** Fase DESPACHADA: runGenerationTask encolo el mensaje al sorter. */
+    public void onTaskDispatched(Object task) {
+        taskFlags.computeIfPresent(task, (k, f) -> (byte) (f | FLAG_DISPATCHED));
+    }
+
+    /** Fase CANCELADA (markForCancellation). */
+    public void onTaskCancelled(Object task) {
+        taskFlags.computeIfPresent(task, (k, f) -> (byte) (f | FLAG_CANCELLED));
+    }
+
+    /** Fase SERVIDA (runUntilWait corrio al menos una vez). */
+    public void onTaskServedPhase(Object task) {
+        taskFlags.computeIfPresent(task, (k, f) -> (byte) (f | FLAG_SERVED));
+    }
+
+    /**
+     * Histograma de fases de tareas vivas: [creada-sin-despachar,
+     * despachada-sin-servir, servida-viva, CANCELADA-SIN-LIBERAR (varada)].
+     */
+    public long[] taskPhaseHistogram() {
+        long c = 0, d = 0, s = 0, x = 0;
+        for (byte f : taskFlags.values()) {
+            if ((f & FLAG_CANCELLED) != 0) {
+                x++;
+            } else if ((f & FLAG_SERVED) != 0) {
+                s++;
+            } else if ((f & FLAG_DISPATCHED) != 0) {
+                d++;
+            } else {
+                c++;
+            }
+        }
+        return new long[]{c, d, s, x};
+    }
+
+    private static final byte FLAG_DISPATCHED = 1;
+    private static final byte FLAG_SERVED = 2;
+    private static final byte FLAG_CANCELLED = 4;
 
     public long tasksCreatedCount() {
         return tasksCreated.get();
@@ -93,6 +136,8 @@ public final class ChunkDispatchStats {
 
     /** [A] runGenerationTask: la tarea (re)encola su mensaje. */
     public void onTaskEnqueued(Object task) {
+        // Fase de ciclo de vida (L1): sin gate enable (los pares crean/sirven son universales).
+        taskFlags.computeIfPresent(task, (k, f) -> (byte) (f | FLAG_DISPATCHED));
         if (!enabled) {
             return;
         }
@@ -101,6 +146,7 @@ public final class ChunkDispatchStats {
 
     /** [B] runUntilWait HEAD: el mensaje fue servido en el hilo worldgen. */
     public void onTaskServed(Object task) {
+        taskFlags.computeIfPresent(task, (k, f) -> (byte) (f | FLAG_SERVED));
         if (!enabled) {
             current.remove();
             return;

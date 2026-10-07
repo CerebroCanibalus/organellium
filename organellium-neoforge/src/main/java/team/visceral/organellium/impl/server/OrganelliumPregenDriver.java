@@ -457,12 +457,13 @@ public final class OrganelliumPregenDriver {
                 var h = cm.getUpdatingChunkIfPresent(targets.get(4000).toLong());
                 ref4000 = h == null ? -999 : h.getGenerationRefCount();
             }
+            long[] ph = ChunkDispatchStats.getInstance().taskPhaseHistogram();
             LOGGER.info("[Pregen] progress={}/{} inflight={} elapsed={}s rate={} chunksPerSec eta={}s "
                             + "heap={}/{}MB chunks={} lightSky={} lightBlock={} "
                             + "toDrop={} pUnl={} uq={} upd={} "
                             + "tix={}/{}/{}/{} near/far={}/{} lvl50={} n50={} lvl200={} n200={} "
                             + "lvl600={} n600={} lvl1000={} n1000={} purge={} "
-                            + "tasks={}/{} ref2500={} ref4000={}",
+                            + "tasks={}/{} ref2500={} ref4000={} ph={}/{}/{}/{}",
                     completed, total, admitted - completed,
                     fmt(elapsedSec), fmt(rate), fmt(eta),
                     (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
@@ -476,7 +477,8 @@ public final class OrganelliumPregenDriver {
                     lvl50, n50, lvl200, n200, lvl600, n600, lvl1000, n1000, purgeCount,
                     ChunkDispatchStats.getInstance().tasksCreatedCount(),
                     ChunkDispatchStats.getInstance().tasksAliveCount(),
-                    ref2500, ref4000);
+                    ref2500, ref4000,
+                    ph[0], ph[1], ph[2], ph[3]);
             // E2b: sonda de ventana adaptativa (no-op sin el flag auto).
             adaptWindow(now, completed, rt);
         }
