@@ -10,6 +10,7 @@ import java.util.Comparator;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -112,6 +113,18 @@ public final class LayerScheduler {
      *  en la siguiente llamada. 4096 x ~100ns ~ 0.4ms < budget. */
     private static final int ADMIT_MAX_PER_CALL = 4096;
 
+    /** F1.6.B - espera en cola (residencia Entry: take - enqueue). Buckets
+     *  log2: 1..512ms, 1..16s, >16s -> p50/p99 por ventana sin almacenar.
+     *  DEBE declararse ANTES de INSTANCE: el constructor new LongAdder[WAIT_BUCKETS]
+     *  corre durante `new LayerScheduler()` y un WAIT_BUCKETS=0 = array muerto
+     *  -> AIOOBE al drenar (bug F1.6.B 2026-10-07, mismo clase que el ORDER F1). */
+    private static final long[] WAIT_EDGES_NS = {
+            1_000_000L, 2_000_000L, 4_000_000L, 8_000_000L, 16_000_000L,
+            32_000_000L, 64_000_000L, 128_000_000L, 256_000_000L, 512_000_000L,
+            1_000_000_000L, 2_000_000_000L, 4_000_000_000L, 8_000_000_000L,
+            16_000_000_000L };
+    private static final int WAIT_BUCKETS = WAIT_EDGES_NS.length + 1;
+
     /** F1.6 (2026-10-07): elemento de cola con TODA la clave congelada al
      *  encolar. Motivo doble: (1) la PBQ exige clave estable - `holder.
      *  getQueueLevel()` muta con los tickets mientras la task espera, leerlo
@@ -124,6 +137,9 @@ public final class LayerScheduler {
         final int cheb;
         final int x;
         final int z;
+        /** F1.6.B - sonda de espera en cola: nanos al encolar (residencia =
+         *  take - este valor; el epitafio de ADR 0012 mide la cola, no la clave). */
+        final long enqueuedAtNanos;
         final ChunkGenerationTask task;
 
         Entry(ChunkGenerationTask t) {
@@ -139,6 +155,7 @@ public final class LayerScheduler {
                 lvl = 0; // holder liberado/estado raro: urgencia neutra
             }
             this.level = lvl;
+            this.enqueuedAtNanos = System.nanoTime();
             this.task = t;
         }
     }
@@ -212,12 +229,47 @@ public final class LayerScheduler {
     private final AtomicInteger levelMax = new AtomicInteger(Integer.MIN_VALUE);
     private long prevLevelSum;
     private long prevLevelCount;
+    /** F1.6.B - espera en cola. */
+    private final LongAdder[] waitBuckets;
+    private final LongAdder waitSum = new LongAdder();
+    private final LongAdder waitCount = new LongAdder();
+    private final AtomicLong waitMaxNs = new AtomicLong();
+    private final long[] prevWaitBuckets;
+    private long prevWaitSum;
+    private long prevWaitCount;
     /** E - excedente de admision diferido al proximo tick (solo server thread:
      *  accept() unico escritor, llamado desde runGenerationTasks = server thread). */
     private final java.util.ArrayList<ChunkGenerationTask> deferredAdmission =
             new java.util.ArrayList<>();
 
     private LayerScheduler() {
+        this.waitBuckets = new LongAdder[WAIT_BUCKETS];
+        this.prevWaitBuckets = new long[WAIT_BUCKETS];
+        for (int i = 0; i < WAIT_BUCKETS; i++) {
+            this.waitBuckets[i] = new LongAdder();
+        }
+    }
+
+    /** F1.6.B - registra la residencia en cola de una tarea al drenarse. */
+    private void recordWait(long ns) {
+        waitCount.increment();
+        waitSum.add(ns);
+        int b = WAIT_BUCKETS - 1;
+        for (int i = 0; i < WAIT_EDGES_NS.length; i++) {
+            if (ns <= WAIT_EDGES_NS[i]) {
+                b = i;
+                break;
+            }
+        }
+        waitBuckets[b].increment();
+        long prev;
+        while (ns > (prev = waitMaxNs.get()) && !waitMaxNs.compareAndSet(prev, ns)) {
+            // CAS max
+        }
+    }
+
+    private static long bucketUpperMs(int i) {
+        return i < WAIT_EDGES_NS.length ? WAIT_EDGES_NS[i] / 1_000_000L : 16_000L;
     }
 
     /**
@@ -298,11 +350,25 @@ public final class LayerScheduler {
         }
     }
 
-    /** Encola con la clave congelada (accept + resubmit) y alimenta la sonda
-     *  de spread de nivel. `submitted`/`resumes` los cuentan los llamadores. */
+    /** Encola en la PBQ con la clave congelada (solo accept) + sonda de nivel. */
     private void enqueue(ChunkGenerationTask task) {
         Entry e = new Entry(task);
         queue.add(e);
+        statsLevel(e);
+    }
+
+    /** Reanudacion encadenada (future de capa, cualquier hilo) -> PBQ.
+     *  [F1.6.B: el CARRIL FRESCO (FIFO aparte) produjo DEADLOCK en pregen -
+     *  26962 reanudaciones drenadas, luego futures que nunca completan, drain
+     *  al 0, sub=4158<4225 (claims retenidos), fallos=0; REVERTIDO 2026-10-07
+     *  sin thread dump (JVM matado antes) - ver ledger F1.6.B + PARK ADR 0012.] */
+    private void resubmit(ChunkGenerationTask task) {
+        resumes.increment();
+        enqueue(task);
+    }
+
+    /** Sonda de spread de nivel (ambos carriles). */
+    private void statsLevel(Entry e) {
         levelCount.increment();
         levelSum.add(e.level);
         int prev;
@@ -312,12 +378,6 @@ public final class LayerScheduler {
         while (e.level > (prev = levelMax.get()) && !levelMax.compareAndSet(prev, e.level)) {
             // CAS max
         }
-    }
-
-    /** Reanudacion encadenada (desde el future de la capa, cualquier hilo). */
-    private void resubmit(ChunkGenerationTask task) {
-        resumes.increment();
-        enqueue(task);
     }
 
     private void ensureThread() {
@@ -350,6 +410,9 @@ public final class LayerScheduler {
         while (true) {
             Entry first;
             try {
+                // Bloqueante: wake instantaneo por add de PBQ (los resubmits
+                // vuelven por aqui; el poll(timeout) de F1.6.B solo existia para
+                // el carril fresco REVERTIDO).
                 first = queue.take();
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
@@ -359,12 +422,14 @@ public final class LayerScheduler {
             queue.drainTo(wave, BATCH);
             waves.increment();
             waveTasks.add(wave.size());
+            recordWait(System.nanoTime() - first.enqueuedAtNanos);
             runOne(first.task, myEpoch);
             for (int i = 0; i < wave.size(); i++) {
                 if (epoch.get() != myEpoch) {
                     // Mundo nuevo (o shutdown): descartar tareas de la epoca vieja.
                     break;
                 }
+                recordWait(System.nanoTime() - wave.get(i).enqueuedAtNanos);
                 runOne(wave.get(i).task, myEpoch);
             }
             maybeTelemetry();
@@ -404,7 +469,7 @@ public final class LayerScheduler {
         epoch.incrementAndGet();
         queue.clear();
         deferredAdmission.clear();
-        // El hilo drain sigue vivo (chequea epoca en cada take); NO se resetea
+        // El hilo drain sigue vivo (chequea epoca en cada ciclo); NO se resetea
         // threadStarted aqui - solo el handler de muerte lo limpia.
     }
 
@@ -447,12 +512,46 @@ public final class LayerScheduler {
         } else {
             nivel = "-";
         }
+        // F1.6.B - espera en cola de la ventana (residencia; epitafio ADR 0012).
+        long wc = waitCount.sum();
+        long wcDelta = wc - prevWaitCount;
+        prevWaitCount = wc;
+        long ws = waitSum.sum();
+        long wsDelta = ws - prevWaitSum;
+        prevWaitSum = ws;
+        long[] wb = new long[WAIT_BUCKETS];
+        for (int i = 0; i < WAIT_BUCKETS; i++) {
+            long s = waitBuckets[i].sum();
+            wb[i] = s - prevWaitBuckets[i];
+            prevWaitBuckets[i] = s;
+        }
+        long wMaxNs = waitMaxNs.getAndSet(0);
+        String cola = "-";
+        if (wcDelta > 0) {
+            long avgMs = (wsDelta / wcDelta) / 1_000_000L;
+            long p50T = wcDelta / 2;
+            long p99T = wcDelta * 99 / 100;
+            long acc = 0;
+            long p50 = -1;
+            long p99 = -1;
+            for (int i = 0; i < WAIT_BUCKETS && (p50 < 0 || p99 < 0); i++) {
+                acc += wb[i];
+                if (p50 < 0 && acc >= p50T) {
+                    p50 = bucketUpperMs(i);
+                }
+                if (p99 < 0 && acc >= p99T) {
+                    p99 = bucketUpperMs(i);
+                }
+            }
+            cola = "avg=" + avgMs + " p50<=" + p50 + " p99<=" + p99
+                    + " max=" + wMaxNs / 1_000_000L + "ms";
+        }
         LOGGER.info("[LayerSched] {} tandas={} tareasOla={} ocupado={}/{}s "
-                        + "admision=avg {}us max {}us {} diferidas={} nivel={}",
+                        + "admision=avg {}us max {}us {} diferidas={} nivel={} esperaCola={}",
                 telemetry(), w, wt,
                 String.format(java.util.Locale.ROOT, "%.1f", busyDelta / 1e9),
                 String.format(java.util.Locale.ROOT, "%.0f", window / 1e9),
-                avgUs, maxNs / 1_000L, budget, deferredAdmission.size(), nivel);
+                avgUs, maxNs / 1_000L, budget, deferredAdmission.size(), nivel, cola);
     }
 
     public String telemetry() {
