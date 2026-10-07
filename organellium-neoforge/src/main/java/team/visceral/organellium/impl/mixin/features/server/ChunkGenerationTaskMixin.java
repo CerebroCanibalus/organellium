@@ -5,6 +5,7 @@ import net.minecraft.server.level.ChunkGenerationTask;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import team.visceral.organellium.impl.server.ChunkDispatchStats;
 
@@ -42,7 +43,7 @@ public abstract class ChunkGenerationTaskMixin {
     }
 
     @Inject(method = "releaseClaim", at = @At("RETURN"))
-    private void organellium$onRelease(CallbackInfoReturnable<Void> cir) {
+    private void organellium$onRelease(CallbackInfo ci) {
         ChunkDispatchStats.getInstance().onTaskReleased();
     }
 }
