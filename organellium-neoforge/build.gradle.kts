@@ -195,6 +195,9 @@ neoForge {
             // W4.1 gate diseno 2a (2026-10-08): probe hit/miss de getLayer (1 corrida
             // diagnostica; los adders por llamada inflan los ms de prop: leer solo la tasa).
             systemProperty("organellium.light.layerProbe", providers.systemProperty("organellium.light.layerProbe").getOrElse("false"))
+            // LUX-1.1 (ADR 0013): seeding de cielo columnar (misma semantica/orden que
+            // vanilla, primitivas baratas). Gate de paridad obligatorio antes de default ON.
+            systemProperty("organellium.lux.skySeeding", providers.systemProperty("organellium.lux.skySeeding").getOrElse("false"))
             // W3.10: kill switch FastNoise-style bypass (default ON).
             systemProperty("organellium.fastnoise", providers.systemProperty("organellium.fastnoise").getOrElse("true"))
             // SmoothChunkSending (antes SIN reforward -> con EngineAutoConfig el archivo
