@@ -72,6 +72,10 @@ public class Organellium {
         // que reemplaza los modos flight/teleport del autopilot.
         NeoForge.EVENT_BUS.register(team.visceral.organellium.impl.server.OrganelliumPregenDriver.getInstance());
 
+        // W4.1 (2026-10-08): loop sintetico de ediciones de luz (medicion de gameplay).
+        // Solo lee dos volatiles por tick hasta que el modo=lightstress lo arma.
+        NeoForge.EVENT_BUS.register(team.visceral.organellium.impl.light.LightStress.INSTANCE);
+
         // Engine bridge (F8): observa el worldgen vanilla y alimenta el ChunkScheduler
         // del Engine. Fase 1 (observación) = cero riesgo, habilitado por defecto.
         // Fase 2 (workers paralelos): el pool queda listo para desviar fases

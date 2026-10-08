@@ -19,6 +19,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import team.visceral.organellium.impl.light.LightStress;
 import team.visceral.organellium.impl.server.OrganelliumPregenDriver;
 
 import java.io.File;
@@ -74,10 +75,14 @@ public final class BenchmarkAutoPilot {
     private final AtomicInteger worldLoadGate = new AtomicInteger(0);
 
     // ---- request state ----
-    private volatile String pendingMode;      // only "pregen" since 2026-09-19
+    private volatile String pendingMode;      // "pregen" | "lightstress" (2026-10-08)
     private volatile Integer pendingRadius;
     private volatile Long pendingSeed;
     private volatile boolean pendingRegen;
+    /** W4.1 lightstress: duracion del loop de ediciones en segundos (request sec=). */
+    private volatile int pendingSec = 60;
+    /** W4.1 lightstress: ediciones por tick (request edits=). */
+    private volatile int pendingEdits = 6;
     /**
      * Render distance del cliente durante el pregen. NO es cosmetico:
      * IntegratedServer fija la view distance del server = max(2, options.renderDistance)
@@ -131,6 +136,8 @@ public final class BenchmarkAutoPilot {
             Integer radius = null;
             Integer view = null;
             Long seed = null;
+            Integer sec = null;
+            Integer edits = null;
             boolean regen = false;
             for (String line : Files.readAllLines(req.toPath(), StandardCharsets.UTF_8)) {
                 String s = line.trim();
@@ -163,10 +170,39 @@ public final class BenchmarkAutoPilot {
                         } catch (NumberFormatException ignored) {
                         }
                     }
+                    case "sec" -> {
+                        try {
+                            sec = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    case "edits" -> {
+                        try {
+                            edits = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
                     case "regen" -> regen = val.equalsIgnoreCase("true");
                     default -> {
                     }
                 }
+            }
+            // W4.1 (2026-10-08): modo lightstress - bootstrap del mundo + loop de
+            // ediciones de luz (medicion de gameplay, ver impl/light/LightStress).
+            if ("lightstress".equalsIgnoreCase(mode)) {
+                this.pendingMode = "lightstress";
+                this.pendingSeed = seed;
+                this.pendingRegen = regen;
+                this.pendingSec = sec != null ? Math.max(5, Math.min(600, sec)) : 60;
+                this.pendingEdits = edits != null ? Math.max(1, Math.min(64, edits)) : 6;
+                if (view != null) {
+                    this.pendingView = Math.max(2, Math.min(32, view));
+                }
+                this.timeoutSec = this.pendingSec + 180L;
+                LOGGER.info("Benchmark lightstress request loaded: sec={} edits={} view={} seed={} timeout={}s",
+                        this.pendingSec, this.pendingEdits, this.pendingView, seed, this.timeoutSec);
+                consumeRequestFile(req);
+                return true;
             }
             if ("pregen".equalsIgnoreCase(mode) && radius != null) {
                 this.pendingMode = "pregen";
@@ -182,8 +218,8 @@ public final class BenchmarkAutoPilot {
                 consumeRequestFile(req);
                 return true;
             }
-            LOGGER.warn("Benchmark request file {} unsupported (mode={}); only mode=pregen is supported "
-                    + "since 2026-09-19 (flight/teleport removed)", req, mode);
+            LOGGER.warn("Benchmark request file {} unsupported (mode={}); supported: mode=pregen, "
+                    + "mode=lightstress (flight/teleport removed 2026-09-19)", req, mode);
         } catch (IOException e) {
             LOGGER.error("Could not read benchmark request file {}", req, e);
         }
@@ -292,8 +328,31 @@ public final class BenchmarkAutoPilot {
             if (mc.player != null && mc.level != null) {
                 if (worldLoadGate.incrementAndGet() >= WORLD_LOAD_GATE_TICKS) {
                     started = true;
-                    armPregen(mc);
+                    if ("lightstress".equals(pendingMode)) {
+                        armLightStress(mc);
+                    } else {
+                        armPregen(mc);
+                    }
                 }
+            }
+            return;
+        }
+
+        // W4.1: modo lightstress - espera a que LightStress termine (o timeout).
+        // Sin las guardas de pregen (vista/fps/pausa): el test corto no las necesita
+        // y el MSPT lo reporta el propio LightStress.
+        if ("lightstress".equals(pendingMode)) {
+            if (LightStress.INSTANCE.isDone()) {
+                if (!exiting) {
+                    exiting = true;
+                    LOGGER.info("Benchmark lightstress complete - exiting for harness.");
+                    exitClient();
+                }
+            } else if (!exiting && (System.nanoTime() - startNanos) / 1_000_000_000L > timeoutSec) {
+                exiting = true;
+                LOGGER.warn("Benchmark lightstress TIMEOUT after {}s (loop still armed) - exiting anyway.",
+                        timeoutSec);
+                exitClient();
             }
             return;
         }
@@ -342,6 +401,32 @@ public final class BenchmarkAutoPilot {
                         elapsedSec, OrganelliumPregenDriver.getInstance().report());
                 exitClient();
             }
+        }
+    }
+
+    /**
+     * W4.1: arma el loop de ediciones de luz ( {@link LightStress} ) en el hilo del
+     * servidor integrado. Mismo perfil de carga que pregen (view/fps fijos) para que
+     * el MSPT del stress sea comparable entre corridas.
+     */
+    private void armLightStress(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        if (server == null) {
+            LOGGER.error("Benchmark lightstress requires an integrated server; aborting.");
+            return;
+        }
+        mc.options.renderDistance().set(pendingView);
+        mc.options.simulationDistance().set(5);
+        mc.options.framerateLimit().set(PREGEN_FPS);
+        this.startNanos = System.nanoTime();
+        int sec = pendingSec;
+        int edits = pendingEdits;
+        server.execute(() -> LightStress.INSTANCE.start(server.overworld(), sec, edits));
+        LOGGER.info("Benchmark lightstress armed: sec={} edits/tick={} view={} fps={} (server-side light test)",
+                sec, edits, pendingView, PREGEN_FPS);
+        if (mc.player != null) {
+            mc.player.displayClientMessage(
+                    Component.literal("LightStress armed: " + sec + "s x " + edits + " edits/tick"), false);
         }
     }
 

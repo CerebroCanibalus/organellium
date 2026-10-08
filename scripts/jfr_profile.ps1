@@ -15,6 +15,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Label,
     [switch]$Scheduler,
+    [switch]$LightStats,
     [int]$Radius = 32,
     [int]$Seed = 1024
 )
@@ -39,6 +40,9 @@ $extra = @(
     "--extra", "-Dorganellium.jvm.extra=-XX:StartFlightRecording=settings=profile,dumponexit=true"
 )
 if ($Scheduler) { $extra += @("--extra", "-Dorganellium.scheduler=true") }
+# W4: sonda de luz (mixins [MixinGate] + reporte [LightStats]) para correlacionar
+# los frames JFR de SkyLightEngine/ThreadedLevelLightEngine con el costo medido.
+if ($LightStats) { $extra += @("--extra", "-Dorganellium.light.stats=true") }
 
 $args = @("profile", "--radius", "$Radius", "--view", "8", "--seed", "$Seed", "--regen") + $extra
 $out = Join-Path $RepoRoot "build\jfr\$Label.out"
@@ -61,12 +65,35 @@ if (-not $gamePid) {
 }
 Write-Host "[JFR] game pid=$gamePid label=$Label scheduler=$([bool]$Scheduler)"
 
-# Dump a mitad de pregen (boot ~15-40s ya consumidos en el loop; +45s cae
-# dentro de la ventana de generacion radio 32 ~70-100s).
-Start-Sleep -Seconds 45
+# W4 (fix 2026-10-08): dump fijo a los 45s caia en BOOT (0 samples de luz - medido).
+# Ahora se espera al INICIO del pregen ([Pregen] progress en latest.log) + 40s, y se
+# intenta un segundo dump al terminar (superset: JFR.dump copia todos los eventos
+# acumulados; si el exit crashea la carrera, vale el primer dump).
+$gt = Join-Path $RepoRoot 'organellium-neoforge\run\logs\latest.log'
+$started = $false
+for ($i = 0; $i -lt 90 -and -not $started; $i++) {
+    Start-Sleep -Seconds 2
+    if ((Test-Path $gt) -and (Select-String -Path $gt -Pattern '\[Pregen\] progress' -Quiet -ErrorAction SilentlyContinue)) {
+        $started = $true
+    }
+}
+if (-not $started) { Write-Host "[WARN] no se vio [Pregen] progress en 180s; dump igual a los 40s" }
+Start-Sleep -Seconds 40
 $dumpFile = Join-Path $RepoRoot "build\jfr\$Label.jfr"
 & $jcmd $gamePid "JFR.dump" "filename=$dumpFile"
-Write-Host "[JFR] dump exit=$LASTEXITCODE -> $dumpFile"
+Write-Host "[JFR] dump#1 exit=$LASTEXITCODE -> $dumpFile"
+
+# Segundo dump al terminar el pregen (superset; solo si el proceso sigue vivo).
+for ($i = 0; $i -lt 60; $i++) {
+    if ($p.HasExited) { Write-Host "[JFR] proceso salio antes del dump#2"; break }
+    Start-Sleep -Seconds 1
+    if ((Test-Path $gt) -and (Select-String -Path $gt -Pattern "DONE radius=" -Quiet -ErrorAction SilentlyContinue)) {
+        Start-Sleep -Seconds 2
+        & $jcmd $gamePid "JFR.dump" "filename=$dumpFile"
+        Write-Host "[JFR] dump#2 exit=$LASTEXITCODE -> $dumpFile (superset)"
+        break
+    }
+}
 
 try { Wait-Process -Id $p.Id -Timeout 600 } catch { Write-Host "[WARN] timeout esperando el proceso" }
 
