@@ -95,7 +95,13 @@ public class MixinPlugin implements IMixinConfigPlugin {
             "organellium.light.layerProbe",
             // LUX-1.1 (ADR 0013, 2026-10-08): seeding de cielo columnar.
             "team.visceral.organellium.impl.mixin.features.light.SkyLightSeedingMixin",
-            "organellium.lux.skySeeding");
+            "organellium.lux.skySeeding",
+            // LUX-1.G0 (ADR 0013, 2026-10-08): procedencia de enqueues (2 mixins:
+            // contexto en SkyLightEngine + counters en LightEngine base).
+            "team.visceral.organellium.impl.mixin.features.light.LightProvenanceContextMixin",
+            "organellium.lux.skyProbe",
+            "team.visceral.organellium.impl.mixin.features.light.LightProvenanceCountMixin",
+            "organellium.lux.skyProbe");
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

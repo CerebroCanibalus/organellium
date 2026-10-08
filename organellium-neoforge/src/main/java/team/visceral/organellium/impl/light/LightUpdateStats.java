@@ -174,6 +174,7 @@ public final class LightUpdateStats {
         }
         // Familia de sondas de luz: el probe de la cache comparte ciclo de vida.
         LightLayerProbe.reset();
+        LightProvenance.reset();
         PROP_NANOS_BY_THREAD.clear();
         prevPropNodes = 0L;
         prevBatchCalls = 0L;
@@ -298,6 +299,13 @@ public final class LightUpdateStats {
             String probe = LightLayerProbe.report();
             if (!probe.isEmpty()) {
                 sb.append('\n').append(probe);
+            }
+        }
+        // Procedencia de enqueues (LUX-1.G0): solo con su flag ON (corrida diagnostica).
+        if (LightProvenance.isEnabled()) {
+            String prov = LightProvenance.report();
+            if (!prov.isEmpty()) {
+                sb.append('\n').append(prov);
             }
         }
         return sb.toString();

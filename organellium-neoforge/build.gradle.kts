@@ -198,6 +198,9 @@ neoForge {
             // LUX-1.1 (ADR 0013): seeding de cielo columnar (misma semantica/orden que
             // vanilla, primitivas baratas). Gate de paridad obligatorio antes de default ON.
             systemProperty("organellium.lux.skySeeding", providers.systemProperty("organellium.lux.skySeeding").getOrElse("false"))
+            // LUX-1.G0 (ADR 0013): probe de procedencia de enqueues (corrida diagnostica
+            // con light.stats=true; decide el corte de LUX-1.2).
+            systemProperty("organellium.lux.skyProbe", providers.systemProperty("organellium.lux.skyProbe").getOrElse("false"))
             // W3.10: kill switch FastNoise-style bypass (default ON).
             systemProperty("organellium.fastnoise", providers.systemProperty("organellium.fastnoise").getOrElse("true"))
             // SmoothChunkSending (antes SIN reforward -> con EngineAutoConfig el archivo
