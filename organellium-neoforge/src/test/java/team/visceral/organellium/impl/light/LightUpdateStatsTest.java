@@ -44,6 +44,21 @@ public class LightUpdateStatsTest {
     }
 
     @Test
+    void histogramaDeBatchPorBuckets() {
+        // bounds: <1 <5 <10 <50 <100 <250 >=250 (ms)
+        LightUpdateStats.recordBatch(0L, 500_000L);      // 0.5ms  -> bucket 0
+        LightUpdateStats.recordBatch(0L, 7_000_000L);    // 7ms    -> bucket 2
+        LightUpdateStats.recordBatch(0L, 300_000_000L);  // 300ms  -> bucket 6 (tail)
+        assertEquals(1, LightUpdateStats.batchBucketCount(0));
+        assertEquals(1, LightUpdateStats.batchBucketCount(2));
+        assertEquals(1, LightUpdateStats.batchBucketCount(6));
+        assertEquals(0, LightUpdateStats.batchBucketCount(5));
+        String report = LightUpdateStats.report(1_000_000_000L);
+        assertTrue(report.contains("BATCH hist"), report);
+        assertTrue(report.contains(">=250=1"), report);
+    }
+
+    @Test
     void duracionNegativaSeSaturaEnCero() {
         LightUpdateStats.recordPropagation(LightUpdateStats.KIND_SKY, 100L, 50L, 1);
         assertEquals(0, LightUpdateStats.propNanos(LightUpdateStats.KIND_SKY));

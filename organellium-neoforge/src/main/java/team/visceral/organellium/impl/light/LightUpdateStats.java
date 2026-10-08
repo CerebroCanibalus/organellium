@@ -68,6 +68,16 @@ public final class LightUpdateStats {
     private static final LongAdder BATCH_NANOS = new LongAdder();
     private static final AtomicLong BATCH_MAX = new AtomicLong();
 
+    /**
+     * Histograma de duracion de batch (W4.1 ataque 3): la metrica del corte es el
+     * TAIL (max 234ms vanilla), y un conteo por buckets da p99 aproximado sin
+     * almacenar reservoir. Bounds en ns; el ultimo bucket es &gt;= el ultimo bound.
+     */
+    private static final long[] BATCH_BOUNDS_NANOS = {
+            1_000_000L, 5_000_000L, 10_000_000L, 50_000_000L, 100_000_000L, 250_000_000L
+    };
+    private static final LongAdder[] BATCH_BUCKETS = new LongAdder[BATCH_BOUNDS_NANOS.length + 1];
+
     /** Atribucion de la propagacion por nombre de hilo (delta en cada ventana). */
     private static final ConcurrentHashMap<String, LongAdder> PROP_NANOS_BY_THREAD = new ConcurrentHashMap<>();
 
@@ -86,6 +96,9 @@ public final class LightUpdateStats {
             PROP_NANOS[i] = new LongAdder();
             PROP_NODES[i] = new LongAdder();
             PROP_MAX[i] = new AtomicLong();
+        }
+        for (int i = 0; i < BATCH_BUCKETS.length; i++) {
+            BATCH_BUCKETS[i] = new LongAdder();
         }
     }
 
@@ -130,7 +143,17 @@ public final class LightUpdateStats {
         BATCH_CALLS.increment();
         BATCH_NANOS.add(d);
         BATCH_MAX.accumulateAndGet(d, Math::max);
+        BATCH_BUCKETS[batchBucket(d)].increment();
         maybeWindowLog(endNanos);
+    }
+
+    /** Bucket de histograma para duracion d (ns). */
+    private static int batchBucket(long d) {
+        int i = 0;
+        while (i < BATCH_BOUNDS_NANOS.length && d >= BATCH_BOUNDS_NANOS[i]) {
+            i++;
+        }
+        return i;
     }
 
     /** Limpia todo (arranque de pregen + tests). */
@@ -146,6 +169,9 @@ public final class LightUpdateStats {
         BATCH_CALLS.reset();
         BATCH_NANOS.reset();
         BATCH_MAX.set(0L);
+        for (LongAdder b : BATCH_BUCKETS) {
+            b.reset();
+        }
         PROP_NANOS_BY_THREAD.clear();
         prevPropNodes = 0L;
         prevBatchCalls = 0L;
@@ -254,6 +280,11 @@ public final class LightUpdateStats {
                 BATCH_MAX.get() / 1e6, pct(batchNanos, wallNanos)));
         sb.append(String.format(Locale.ROOT,
                 "%n    (en servidor la propagacion corre DENTRO del batch: self ~= batch - prop del mismo hilo)"));
+        sb.append(String.format(Locale.ROOT, "%n    BATCH hist (ms):"));
+        String[] labels = {"<1", "<5", "<10", "<50", "<100", "<250", ">=250"};
+        for (int i = 0; i < BATCH_BUCKETS.length; i++) {
+            sb.append(String.format(Locale.ROOT, " %s=%d", labels[i], BATCH_BUCKETS[i].sum()));
+        }
 
         sb.append("\n  POR HILO (propagacion)");
         for (Map.Entry<String, LongAdder> e : PROP_NANOS_BY_THREAD.entrySet()) {
@@ -287,6 +318,10 @@ public final class LightUpdateStats {
 
     static long batchNanos() {
         return BATCH_NANOS.sum();
+    }
+
+    static long batchBucketCount(int bucket) {
+        return BATCH_BUCKETS[bucket].sum();
     }
 
     private static double ms(long nanos) {

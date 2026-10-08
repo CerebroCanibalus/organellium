@@ -86,7 +86,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
             "team.visceral.organellium.impl.mixin.features.light.LightEngineStatsMixin",
             "organellium.light.stats",
             "team.visceral.organellium.impl.mixin.features.light.ThreadedLevelLightEngineStatsMixin",
-            "organellium.light.stats");
+            "organellium.light.stats",
+            // W4.1 ataque 3 (2026-10-08): corte del batch 1000 -> batchSize.
+            "team.visceral.organellium.impl.mixin.features.light.LightEngineBatchSplitMixin",
+            "organellium.light.batchSplit");
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

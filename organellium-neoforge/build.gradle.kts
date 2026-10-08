@@ -188,6 +188,10 @@ neoForge {
             // W4.0 (2026-10-08): sonda de luz - timer del BFS real (hilo light) y su
             // batch. Gate de mixins [MixinGate] + salida [LightStats]. Default OFF.
             systemProperty("organellium.light.stats", providers.systemProperty("organellium.light.stats").getOrElse("false"))
+            // W4.1 ataque 3 (2026-10-08): partir el batch del light engine (vanilla
+            // 1000). batchSize solo tiene efecto con batchSplit=true; clamp 32..1000.
+            systemProperty("organellium.light.batchSplit", providers.systemProperty("organellium.light.batchSplit").getOrElse("false"))
+            systemProperty("organellium.light.batchSize", providers.systemProperty("organellium.light.batchSize").getOrElse("1000"))
             // W3.10: kill switch FastNoise-style bypass (default ON).
             systemProperty("organellium.fastnoise", providers.systemProperty("organellium.fastnoise").getOrElse("true"))
             // SmoothChunkSending (antes SIN reforward -> con EngineAutoConfig el archivo
