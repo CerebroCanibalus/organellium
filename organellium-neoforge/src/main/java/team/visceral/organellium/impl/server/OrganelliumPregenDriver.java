@@ -670,6 +670,24 @@ public final class OrganelliumPregenDriver {
                 + ChunkDispatchStats.getInstance().tasksAliveCount();
     }
 
+    /**
+     * LUX-0 (2026-10-08): vierte el hash de luz de la region pregen (sky+block por
+     * chunk) si {@code -Dorganellium.light.parity=<label>} esta armado. Se llama desde
+     * la fase de salida del autopilot (tras DRAIN; el server sigue tiqueando y el
+     * dumper espera quiescencia del hilo de luz). Sin armado = no-op total.
+     */
+    public void dumpLightParity() {
+        if (!team.visceral.organellium.impl.light.LightParityDumper.isEnabled()
+                || level == null || radius <= 0) {
+            return;
+        }
+        try {
+            team.visceral.organellium.impl.light.LightParityDumper.dump(level, radius);
+        } catch (Throwable t) {
+            LOGGER.warn("[LightParity] dump fallo: {}", t.toString(), t);
+        }
+    }
+
     private void prewarmSs(ServerLevel lvl) {
         ChunkPos last = targets.get(admitted - 1);
         int rFront = Math.max(Math.abs(last.x), Math.abs(last.z));

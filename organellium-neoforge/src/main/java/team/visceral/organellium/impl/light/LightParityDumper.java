@@ -1,0 +1,234 @@
+// [DELTA] Organellium (2026-10-08) - Module: neoforge
+package team.visceral.organellium.impl.light;
+
+import net.minecraft.core.SectionPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.DataLayer;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.lighting.LightEngine;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Locale;
+import java.util.TreeMap;
+import java.util.zip.CRC32;
+
+/**
+ * [DELTA] LUX-0 - harness de PARIDAD de luz: hash de los DataLayers (sky+block) de la
+ * region pregen, OFF vs ON mismo seed -> identidad bit-a-bit.
+ *
+ * <p><b>Por que es la base</b> (decision General 2026-10-08: "primero las bases"):
+ * todo ataque al motor (LUX-1 sky columnar, LUX-2 block+WLP, LUX-3 curva/colores) y la
+ * CONFLUENCIA de flags como {@code batchSplit} (cambiar la intercalacion BFS/tareas no
+ * debe cambiar la luz final) necesitan un gate que diga "misma luz" sin leer millones de
+ * nibbles a ojo. Este vertido es ese gate.</p>
+ *
+ * <p><b>Armadura</b>: {@code -Dorganellium.light.parity=<label>} (vacio = OFF, default)
+ * + {@code organellium.light.parity.out} (path; reforward en build.gradle.kts con
+ * default {@code build/light-parity-<label>.txt}). Se vacia desde
+ * {@code OrganelliumPregenDriver.dumpLightParity()} en la fase de salida del autopilot
+ * (tras el DRAIN, con el server aun tiqueando).</p>
+ *
+ * <p><b>Canon</b> (anti-falsos-positivos): un DataLayer homogeneo {@code fill(v)} y uno
+ * materializado con TODOS los nibbles = v producen el MISMO digest ({@code 0x20|v}) -
+ * canonicos por valor, no por representacion. {@code getData()} solo se llama cuando
+ * {@code data != null} (verificado via {@code isDefinitelyHomogenous()}) -> el dump
+ * NUNCA materializa layeres (cero side-effect en vanilla; medido: un DataLayer()
+ * homogeneo sigue {@code isEmpty()} tras el digest). Secciones sin objeto = 0x00.</p>
+ *
+ * <p><b>Conjunto de chunks</b>: el pregen con {@code purge} descarga atras del frente ->
+ * el set cargado puede tener JITTER de timing entre corridas. Por eso: el vertido barre
+ * el CUADRADO COMPLETO (marcando 'U' los no-cargados) y el comparador evalua solo la
+ * INTERSECCION, reportando los solo-A/solo-B como WARN (no como fallo).</p>
+ */
+public final class LightParityDumper {
+
+    /** Label (gate): vacio = OFF. */
+    public static final String FLAG = "organellium.light.parity";
+    /** Path de salida; si no esta seteado se usa {@code light-parity-<label>.txt} en el CWD. */
+    public static final String OUT_FLAG = "organellium.light.parity.out";
+    public static final String VERSION = "v1";
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/LightParity");
+    private static final long SETTLE_TIMEOUT_MS = 15_000L;
+
+    private LightParityDumper() {
+    }
+
+    public static String label() {
+        String v = System.getProperty(FLAG, "");
+        return v == null ? "" : v.trim();
+    }
+
+    public static boolean isEnabled() {
+        return !label().isEmpty();
+    }
+
+    /**
+     * Vuelca la paridad de la region pregen. Llamar DESPUES del drain (el hilo de luz
+     * puede seguir trabajando mientras el server tiquea: primero se espera quiescencia).
+     */
+    public static void dump(ServerLevel level, int radius) {
+        if (!isEnabled() || level == null || radius <= 0) {
+            return;
+        }
+        try {
+            String body = awaitStableBody(level, radius);
+            Path out = Path.of(System.getProperty(OUT_FLAG,
+                    "light-parity-" + label() + ".txt"));
+            if (out.getParent() != null) {
+                Files.createDirectories(out.getParent());
+            }
+            String header = "# organellium light-parity " + VERSION + " label=" + label()
+                    + " radius=" + radius + " seed-based-scan=square\n";
+            String global = globalDigest(header + body);
+            Files.writeString(out, header + body + global, StandardCharsets.US_ASCII);
+            LOGGER.info("[LightParity] escrito: {} ({})", out.toAbsolutePath(),
+                    body.lines().filter(l -> !l.startsWith("#")).count() + " lineas");
+        } catch (Exception e) {
+            LOGGER.warn("[LightParity] dump fallo: {}", e.toString(), e);
+        }
+    }
+
+    /**
+     * Settle DOBLE (leccion del primer vertido 2026-10-08: solo hasLightWork() dio
+     * falso-estable y el cielo diffirio en 151 chunks): (1) esperar quiescencia de los
+     * engines y (2) exigir DOS lecturas del cuerpo IGUALES con 1.5s de gap (mata
+     * batches en vuelo del sorter y recomputas de purge todavia convergiendo). Si no
+     * estabiliza en el timeout se escribe la ultima lectura con WARN.
+     */
+    private static String awaitStableBody(ServerLevel level, int radius)
+            throws InterruptedException {
+        long deadline = System.currentTimeMillis() + SETTLE_TIMEOUT_MS;
+        while (System.currentTimeMillis() < deadline && hasLightWork(level)) {
+            Thread.sleep(50L);
+        }
+        String body = buildBody(level, radius);
+        int equalStreak = 0;
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(1500L);
+            String again = buildBody(level, radius);
+            if (again.equals(body)) {
+                equalStreak++;
+                if (equalStreak >= 1) {
+                    return again;
+                }
+            } else {
+                equalStreak = 0;
+                body = again;
+            }
+        }
+        LOGGER.warn("[LightParity] cuerpo INESTABLE tras {}ms: se escribe la ultima "
+                + "lectura (el vertido puede verse afectado por trabajo en vuelo)",
+                SETTLE_TIMEOUT_MS);
+        return body;
+    }
+
+    private static boolean hasLightWork(ServerLevel level) {
+        var engine = level.getChunkSource().getLightEngine();
+        return engine.skyEngine.hasLightWork() || engine.blockEngine.hasLightWork();
+    }
+
+    private static String buildBody(ServerLevel level, int radius) {
+        var engine = level.getChunkSource().getLightEngine();
+        TreeMap<String, String> rows = new TreeMap<>();
+        int withData = 0;
+        int unloaded = 0;
+        for (int x = -radius; x <= radius; x++) {
+            for (int z = -radius; z <= radius; z++) {
+                ChunkAccess chunk = level.getChunkSource()
+                        .getChunk(x, z, ChunkStatus.FULL, false);
+                String key = x + "," + z;
+                if (chunk == null) {
+                    rows.put(key, "U");
+                    unloaded++;
+                    continue;
+                }
+                int sky = columnDigest(engine.skyEngine, level, chunk);
+                int blk = columnDigest(engine.blockEngine, level, chunk);
+                rows.put(key, "sky=" + hex8(sky) + ",block=" + hex8(blk));
+                withData++;
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("# chunks=").append(rows.size())
+                .append(" data=").append(withData)
+                .append(" unloaded=").append(unloaded).append('\n');
+        rows.forEach((k, v) -> sb.append(k).append('=').append(v).append('\n'));
+        return sb.toString();
+    }
+
+    /** CRC32 de todas las secciones de un motor para un chunk (orden: seccion ascendente). */
+    static int columnDigest(LightEngine<?, ?> engine, ServerLevel level, ChunkAccess chunk) {
+        CRC32 crc = new CRC32();
+        var pos = chunk.getPos();
+        for (int i = 0; i < chunk.getSectionsCount(); i++) {
+            int sectionY = level.getSectionYFromSectionIndex(i);
+            updateDigest(crc, engine.getDataLayerData(
+                    SectionPos.of(pos.x, sectionY, pos.z)));
+        }
+        return (int) crc.getValue();
+    }
+
+    /**
+     * Canon del digest de UNA seccion (pure, testeable):
+     * 0x00 = sin DataLayer; 0x20|v = homogeneo con valor v (OBJETO o materializado
+     * uniforme - canonico); 0x03 + 2048 bytes = contenido mixto.
+     * NUNCA materializa: getData() solo con data != null (tras isDefinitelyHomogenous).
+     */
+    static void updateDigest(CRC32 crc, DataLayer dl) {
+        if (dl == null) {
+            crc.update(0x00);
+            return;
+        }
+        if (dl.isDefinitelyHomogenous()) {
+            for (int v = 0; v <= 15; v++) {
+                if (dl.isDefinitelyFilledWith(v)) {
+                    crc.update(0x20 | v);
+                    return;
+                }
+            }
+            crc.update(0x2F); // inalcanzable: defaultValue es 0..15
+            return;
+        }
+        // data != null aqui (isDefinitelyHomogenous() == data==null) -> sin mutacion.
+        byte[] raw = dl.getData();
+        Integer uniform = uniformValue(raw);
+        if (uniform != null) {
+            crc.update(0x20 | uniform);
+            return;
+        }
+        crc.update(0x03);
+        crc.update(raw, 0, raw.length);
+    }
+
+    /** v si TODOS los nibbles del array son v; null si hay mezcla. */
+    private static Integer uniformValue(byte[] raw) {
+        if (raw.length == 0) {
+            return null;
+        }
+        int v = raw[0] & 15;
+        byte expected = (byte) (v * 0x11); // ambos nibbles = v
+        for (byte b : raw) {
+            if (b != expected) {
+                return null;
+            }
+        }
+        return v;
+    }
+
+    private static String globalDigest(String body) {
+        CRC32 crc = new CRC32();
+        byte[] bytes = body.getBytes(StandardCharsets.US_ASCII);
+        crc.update(bytes, 0, bytes.length);
+        return "# global=" + hex8((int) crc.getValue()) + "\n";
+    }
+
+    private static String hex8(int v) {
+        return String.format(Locale.ROOT, "%08x", v);
+    }
+}

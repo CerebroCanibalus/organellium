@@ -239,6 +239,13 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             systemProperty("organellium.parity.out",
                 providers.systemProperty("organellium.parity.out")
                     .getOrElse(rootProject.layout.buildDirectory.file("parity-$parityLabel.txt").get().asFile.absolutePath))
+            // LUX-0 (2026-10-08): paridad de LUZ - label vacio = OFF (dump en la salida
+            // del autopilot, tras DRAIN). out por defecto en build/ (mismo patron arriba).
+            val lightParityLabel = providers.systemProperty("organellium.light.parity").getOrElse("")
+            systemProperty("organellium.light.parity", lightParityLabel)
+            systemProperty("organellium.light.parity.out",
+                providers.systemProperty("organellium.light.parity.out")
+                    .getOrElse(rootProject.layout.buildDirectory.file("light-parity-$lightParityLabel.txt").get().asFile.absolutePath))
             // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO
             // (fiddle de biomas = paridad imposible por celda; ganancia cero).
             // W2 threading: fases desviadas del hilo worldgen a pool propio (default OFF desde 2026-08-27).

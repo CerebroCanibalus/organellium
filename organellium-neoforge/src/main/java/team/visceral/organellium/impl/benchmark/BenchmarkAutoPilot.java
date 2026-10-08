@@ -500,6 +500,10 @@ public final class BenchmarkAutoPilot {
             }
             LOGGER.info("[Pregen] DRAIN fin pend={} en {}s", pend,
                     (System.currentTimeMillis() - drainStart) / 1000L);
+            // LUX-0: paridad de luz post-drain (settle del hilo de luz incluido;
+            // solo actua con -Dorganellium.light.parity=<label>).
+            team.visceral.organellium.impl.server.OrganelliumPregenDriver
+                    .getInstance().dumpLightParity();
             // P6 (2026-10-05): cerrar el dump de paridad ANTES del exit. System.exit NO
             // dispara ServerStoppingEvent, y el writer solo hace flush cada 500 registros:
             // sin este cierre, cada corrida pierde una cola distinta y compare-parity ve
