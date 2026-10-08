@@ -50,7 +50,7 @@ public final class EngineAutoConfig {
     /** Punto de entrada production (PreLaunch). Fail-soft: jamas rompe el arranque. */
     public static void run() {
         try {
-            Path path = FMLPaths.CONFIGDIR.get().resolve(FILE_NAME);
+            Path path = configPath();
             if (Files.notExists(path)) {
                 writeFirstRun(path);
                 LOGGER.info("[AutoConfig] primera jugada: perfil de hardware escrito en {} (cores={}, heapMax={}MB)",
@@ -61,6 +61,68 @@ public final class EngineAutoConfig {
         } catch (Throwable t) {
             LOGGER.error("[AutoConfig] fallo (se usan los defaults de codigo, flags -D siguen mandando)", t);
         }
+    }
+
+    /** Ruta canonica del archivo del jugador (el UNICO archivo de motor). */
+    static Path configPath() {
+        return FMLPaths.CONFIGDIR.get().resolve(FILE_NAME);
+    }
+
+    /**
+     * Lee el valor actual de una clave en el archivo del jugador.
+     * Null si el archivo o la clave no existen (o error de IO -> warn).
+     */
+    public static String readUserValue(String key) {
+        return readUserValue(configPath(), key);
+    }
+
+    static String readUserValue(Path path, String key) {
+        try {
+            if (Files.notExists(path)) {
+                return null;
+            }
+            String prefix = key + "=";
+            for (String line : Files.readAllLines(path)) {
+                String trimmed = line.trim();
+                if (trimmed.startsWith(prefix)) {
+                    return trimmed.substring(prefix.length()).trim();
+                }
+            }
+            return null;
+        } catch (IOException e) {
+            LOGGER.warn("[AutoConfig] no pude leer {} ({}): {}", path.getFileName(), key, e.toString());
+            return null;
+        }
+    }
+
+    /**
+     * Escribe/actualiza UNA clave preservando header, comentarios y las demas
+     * claves. Es el camino del JUGADOR (menu de opciones); run() jamas escribe
+     * si el archivo existe. Si el archivo falta, crea primero el perfil base.
+     */
+    public static void writeUserValue(String key, String value) throws IOException {
+        writeUserValue(configPath(), key, value);
+    }
+
+    static void writeUserValue(Path path, String key, String value) throws IOException {
+        if (Files.notExists(path)) {
+            writeFirstRun(path);
+        }
+        String entry = key + "=" + value;
+        java.util.List<String> lines = Files.readAllLines(path);
+        boolean replaced = false;
+        String prefix = key + "=";
+        for (int i = 0; i < lines.size(); i++) {
+            if (lines.get(i).trim().startsWith(prefix)) {
+                lines.set(i, entry);
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) {
+            lines.add(entry);
+        }
+        Files.writeString(path, String.join("\n", lines) + "\n");
     }
 
     /**

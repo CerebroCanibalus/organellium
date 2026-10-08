@@ -83,6 +83,7 @@ public class OrganelliumVideoOptionsScreen extends Screen {
         pages.add(OrganelliumGameOptionPages.general());
         pages.add(OrganelliumGameOptionPages.quality());
         pages.add(OrganelliumGameOptionPages.performance());
+        pages.add(OrganelliumGameOptionPages.worldgen());
         pages.add(OrganelliumGameOptionPages.advanced());
 
         OptionGUIConstructionEvent.BUS.post(new OptionGUIConstructionEvent(pages));

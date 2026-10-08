@@ -39,6 +39,9 @@ import java.util.List;
 public class OrganelliumGameOptionPages {
     private static final OrganelliumOptionsStorage sodiumOpts = new OrganelliumOptionsStorage();
     private static final MinecraftOptionsStorage vanillaOpts = MinecraftOptionsStorage.INSTANCE;
+    // Seccion Worldgen (2026-10-08): opciones de motor -> organellium-engine.properties.
+    private static final team.visceral.organellium.impl.gui.options.storage.EngineOptionsStorage engineOpts =
+            new team.visceral.organellium.impl.gui.options.storage.EngineOptionsStorage();
 
     private static int computeMaxRangeForRenderDistance(@SuppressWarnings("SameParameterValue") int injectedRenderDistance) {
         if(vanillaOpts.getData().renderDistance().values() instanceof OptionInstance.IntRange range) {
@@ -449,6 +452,60 @@ public class OrganelliumGameOptionPages {
                 .build());
 
         return new OptionPage(StandardOptions.Pages.ADVANCED, Component.translatable("sodium.options.pages.advanced"), ImmutableList.copyOf(groups));
+    }
+
+    /**
+     * Seccion Worldgen (2026-10-08): opciones de motor para el jugador, cada
+     * una con nombre + tooltip explicativos. Persistencia = mismo archivo que
+     * el auto-tune (organellium-engine.properties); todos los flags se leen en
+     * static final -> REQUIRES_GAME_RESTART (la UI avisa en Apply).
+     */
+    public static OptionPage worldgen() {
+        List<OptionGroup> groups = new ArrayList<>();
+
+        groups.add(OptionGroup.createBuilder()
+                .setId(StandardOptions.Group.WORLDGEN)
+                .add(OptionImpl.createBuilder(boolean.class, engineOpts)
+                        .setId(StandardOptions.Option.WORLDGEN_ENGINE_MOTOR)
+                        .setName(Component.translatable("organellium.options.worldgen.motor.name"))
+                        .setTooltip(Component.translatable("organellium.options.worldgen.motor.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.motor = value, opts -> opts.motor)
+                        .setImpact(OptionImpact.HIGH)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .add(OptionImpl.createBuilder(boolean.class, engineOpts)
+                        .setId(StandardOptions.Option.WORLDGEN_RUST_SURFACE)
+                        .setName(Component.translatable("organellium.options.worldgen.rust_surface.name"))
+                        .setTooltip(Component.translatable("organellium.options.worldgen.rust_surface.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.rustSurface = value, opts -> opts.rustSurface)
+                        .setImpact(OptionImpact.MEDIUM)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .add(OptionImpl.createBuilder(boolean.class, engineOpts)
+                        .setId(StandardOptions.Option.WORLDGEN_FAST_NOISE)
+                        .setName(Component.translatable("organellium.options.worldgen.fast_noise.name"))
+                        .setTooltip(Component.translatable("organellium.options.worldgen.fast_noise.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.fastNoise = value, opts -> opts.fastNoise)
+                        .setImpact(OptionImpact.MEDIUM)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .add(OptionImpl.createBuilder(boolean.class, engineOpts)
+                        .setId(StandardOptions.Option.WORLDGEN_SMOOTH_SENDING)
+                        .setName(Component.translatable("organellium.options.worldgen.smooth_sending.name"))
+                        .setTooltip(Component.translatable("organellium.options.worldgen.smooth_sending.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.smoothSending = value, opts -> opts.smoothSending)
+                        .setImpact(OptionImpact.LOW)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .build());
+
+        return new OptionPage(StandardOptions.Pages.WORLDGEN,
+                Component.translatable("organellium.options.pages.worldgen"),
+                ImmutableList.copyOf(groups));
     }
 
     public static OptionStorage<Options> getVanillaOpts() {

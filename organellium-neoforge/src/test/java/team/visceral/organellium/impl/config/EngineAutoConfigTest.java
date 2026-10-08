@@ -133,4 +133,51 @@ public class EngineAutoConfigTest {
         assertEquals("false", System.getProperty("ferrumius.enabled"),
                 "-D explicito tiene prioridad sobre el archivo");
     }
+
+    @Test
+    void writeUserValue_preservesHeader_comments_andOtherKeys() throws Exception {
+        Path file = tmp.resolve(EngineAutoConfig.FILE_NAME);
+        EngineAutoConfig.writeFirstRun(file);
+
+        // El menu de opciones cambia UNA clave (camino del jugador).
+        EngineAutoConfig.writeUserValue(file, "organellium.motor.enabled", "false");
+        EngineAutoConfig.writeUserValue(file, "organellium.custom.keep", "7");
+
+        String content = Files.readString(file);
+        assertTrue(content.startsWith("# Organellium"), "el header se conserva");
+        assertTrue(content.contains("organellium.motor.enabled=false"), "clave actualizada");
+        assertTrue(content.contains("organellium.fastnoise=true"), "las demas claves intactas");
+        assertTrue(content.contains("organellium.custom.keep=7"), "claves nuevas agregadas");
+        // Reemplazo idempotente: escribir dos veces no duplica la linea.
+        EngineAutoConfig.writeUserValue(file, "organellium.motor.enabled", "true");
+        long occurrences = Files.readString(file).lines()
+                .filter(l -> l.trim().startsWith("organellium.motor.enabled=")).count();
+        assertEquals(1, occurrences, "linea unica tras re-escribir");
+        assertEquals("true", EngineAutoConfig.readUserValue(file, "organellium.motor.enabled"));
+        assertEquals(null, EngineAutoConfig.readUserValue(file, "organellium.no.existe"));
+    }
+
+    @Test
+    void engineSettings_load_fromFile_thenSysprop_thenFalse() throws Exception {
+        Path file = tmp.resolve(EngineAutoConfig.FILE_NAME);
+        EngineAutoConfig.writeFirstRun(file);
+        // El jugador apaga el motor en el menu.
+        EngineAutoConfig.writeUserValue(file, EngineSettings.KEY_MOTOR, "false");
+
+        // 1) Valor del archivo manda.
+        EngineSettings fromFile = EngineSettings.loadFrom(file);
+        assertFalse(fromFile.motor, "valor del jugador (false) manda sobre el perfil");
+        assertTrue(fromFile.rustSurface, "perfil auto-tune intacto en las demas claves");
+
+        // 2) Sin archivo -> sysprop efectiva.
+        for (String key : MANAGED_KEYS) {
+            System.clearProperty(key);
+        }
+        System.setProperty(EngineSettings.KEY_FAST_NOISE, "true");
+        EngineSettings fromSysprop = EngineSettings.loadFrom(tmp.resolve("no-existe.properties"));
+        assertTrue(fromSysprop.fastNoise, "fallback a system property");
+        assertFalse(fromSysprop.motor, "sin archivo ni sysprop -> default false");
+        assertFalse(fromSysprop.rustSurface);
+        assertFalse(fromSysprop.smoothSending);
+    }
 }

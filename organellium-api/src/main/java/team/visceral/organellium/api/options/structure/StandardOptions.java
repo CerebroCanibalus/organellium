@@ -18,6 +18,7 @@ public final class StandardOptions {
         public static final ResourceLocation CPU_SAVING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "cpu_saving");
         public static final ResourceLocation SORTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "sorting");
         public static final ResourceLocation LIGHTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lighting");
+        public static final ResourceLocation WORLDGEN = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen");
     }
 
     public static class Pages {
@@ -25,6 +26,7 @@ public final class StandardOptions {
         public static final OptionIdentifier<Void> QUALITY = OptionIdentifier.create(OrganelliumConstants.MODID, "quality");
         public static final OptionIdentifier<Void> PERFORMANCE = OptionIdentifier.create(OrganelliumConstants.MODID, "performance");
         public static final OptionIdentifier<Void> ADVANCED = OptionIdentifier.create(OrganelliumConstants.MODID, "advanced");
+        public static final OptionIdentifier<Void> WORLDGEN = OptionIdentifier.create(OrganelliumConstants.MODID, "worldgen");
     }
 
     public static class Option {
@@ -63,5 +65,10 @@ public final class StandardOptions {
         public static final ResourceLocation TRANSLUCENT_FACE_SORTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "translucent_face_sorting");
         public static final ResourceLocation USE_QUAD_NORMALS_FOR_LIGHTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "use_quad_normals_for_lighting");
         public static final ResourceLocation RENDER_PASS_OPTIMIZATION = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "render_pass_optimization");
+        // Seccion Worldgen del menu de opciones (2026-10-08) - opciones de motor.
+        public static final ResourceLocation WORLDGEN_ENGINE_MOTOR = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_engine_motor");
+        public static final ResourceLocation WORLDGEN_RUST_SURFACE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_rust_surface");
+        public static final ResourceLocation WORLDGEN_FAST_NOISE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_fast_noise");
+        public static final ResourceLocation WORLDGEN_SMOOTH_SENDING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_smooth_sending");
     }
 }

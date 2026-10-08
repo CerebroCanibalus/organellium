@@ -1,5 +1,14 @@
 {
   "organellium.conflicting_mod": "Organellium ha detectado que tienes mods instalados que pueden causar problemas conocidos de renderizado. Es recomendable que los desinstales. Échale un ojo a la lista debajo.",
   "organellium.conflicting_mod_list": "[{2}]",
-  "organellium.search_bar_empty": "Buscar ajustes..."
+  "organellium.search_bar_empty": "Buscar ajustes...",
+  "organellium.options.pages.worldgen": "Generación del mundo",
+  "organellium.options.worldgen.motor.name": "Motor paralelo de generación",
+  "organellium.options.worldgen.motor.tooltip": "Genera el terreno usando varios núcleos de tu CPU a la vez en lugar de uno solo. En equipos con 4 o más núcleos hace que explorar zonas nuevas sea notablemente más rápido (hasta +54% medido). El ajuste automático de la primera vez lo deja apagado en equipos de 1 a 3 núcleos, donde no ayuda. Se aplica al reiniciar el juego.",
+  "organellium.options.worldgen.rust_surface.name": "Constructor de superficie en Rust",
+  "organellium.options.worldgen.rust_surface.tooltip": "Construye las capas superiores del terreno (hierba, piedra, arena, etc.) con un motor en Rust más rápido que el incluido en el juego. Recomendado para todo el mundo; forma parte del perfil optimizado por defecto. Se aplica al reiniciar el juego.",
+  "organellium.options.worldgen.fast_noise.name": "Ruido de terreno optimizado",
+  "organellium.options.worldgen.fast_noise.tooltip": "Rellena el interior de los chunks con un generador de ruido más rápido. El mundo resultante es idéntico; solo mejora la velocidad de generación. Se aplica al reiniciar el juego.",
+  "organellium.options.worldgen.smooth_sending.name": "Envío de chunks suave",
+  "organellium.options.worldgen.smooth_sending.tooltip": "Reparte el envío de los chunks a lo largo de varios ticks mientras exploras, en lugar de mandarlos todos de golpe. Reduce los tirones al moverte rápido. Se aplica al reiniciar el juego."
 }
