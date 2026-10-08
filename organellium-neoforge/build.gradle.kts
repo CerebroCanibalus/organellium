@@ -187,6 +187,11 @@ neoForge {
             systemProperty("organellium.surface.parityProbe", providers.systemProperty("organellium.surface.parityProbe").getOrElse("false"))
             // W3.10: kill switch FastNoise-style bypass (default ON).
             systemProperty("organellium.fastnoise", providers.systemProperty("organellium.fastnoise").getOrElse("true"))
+            // SmoothChunkSending (antes SIN reforward -> con EngineAutoConfig el archivo
+            // lo pondria ON en dev y cambiaria el baseline de todos los benches).
+            // Default "false" = comportamiento historico de dev intacto; en production
+            // (sin -D) el organellium-engine.properties del jugador lo pone ON.
+            systemProperty("organellium.smoothSending", providers.systemProperty("organellium.smoothSending").getOrElse("false"))
             // W-GPU G3c-wire: llenado de esquinas del interpolador via GPU (default OFF).
             systemProperty("organellium.gpu.fill", providers.systemProperty("organellium.gpu.fill").getOrElse("false"))
             systemProperty("organellium.gpu.fp32", providers.systemProperty("organellium.gpu.fp32").getOrElse("true"))

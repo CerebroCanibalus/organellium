@@ -8,6 +8,12 @@ import team.visceral.organellium.impl.compatibility.workarounds.OrganelliumWorka
 
 public class OrganelliumPreLaunch {
     public static void onPreLaunch() {
+        // Auto-config de motor: PRIMERA JUGADA -> escribe config/organellium-engine.properties;
+        // luego solo LEE (nunca re-escribe = respeta ediciones del jugador). Antes que todo
+        // el resto: los static final de flags (EngineConfig/FerrumiusConfig/CauceConfig) se
+        // inicializen DESPUES y vean los system properties ya inyectados. Fail-soft interno.
+        team.visceral.organellium.impl.config.EngineAutoConfig.run();
+
         if(FMLLoader.getDist() == Dist.CLIENT) {
             GraphicsAdapterProbe.findAdapters();
             OrganelliumWorkarounds.init();
