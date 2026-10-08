@@ -81,7 +81,12 @@ public class MixinPlugin implements IMixinConfigPlugin {
             "team.visceral.organellium.impl.mixin.features.server.SurfaceRulesContextMixin",
             "organellium.surface.noAllocBiome",
             "team.visceral.organellium.impl.mixin.core.world.chunk.PalettedContainerWriteLockMixin",
-            "organellium.section.lock");
+            "organellium.section.lock",
+            // W4.0 sonda de luz (2026-10-08): timer del BFS real + su batch.
+            "team.visceral.organellium.impl.mixin.features.light.LightEngineStatsMixin",
+            "organellium.light.stats",
+            "team.visceral.organellium.impl.mixin.features.light.ThreadedLevelLightEngineStatsMixin",
+            "organellium.light.stats");
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

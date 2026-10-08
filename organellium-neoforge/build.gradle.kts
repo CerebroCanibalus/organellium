@@ -185,6 +185,9 @@ neoForge {
             // I1 R3: sonda de paridad por bloque (eval vanilla + bytecode en la
             // misma posicion, log de divergencias). Debug, default OFF.
             systemProperty("organellium.surface.parityProbe", providers.systemProperty("organellium.surface.parityProbe").getOrElse("false"))
+            // W4.0 (2026-10-08): sonda de luz - timer del BFS real (hilo light) y su
+            // batch. Gate de mixins [MixinGate] + salida [LightStats]. Default OFF.
+            systemProperty("organellium.light.stats", providers.systemProperty("organellium.light.stats").getOrElse("false"))
             // W3.10: kill switch FastNoise-style bypass (default ON).
             systemProperty("organellium.fastnoise", providers.systemProperty("organellium.fastnoise").getOrElse("true"))
             // SmoothChunkSending (antes SIN reforward -> con EngineAutoConfig el archivo

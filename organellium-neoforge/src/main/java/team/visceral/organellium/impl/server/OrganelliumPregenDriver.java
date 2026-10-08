@@ -249,6 +249,11 @@ public final class OrganelliumPregenDriver {
         PregenPhaseStats.getInstance().enable();
         PhaseGapStats.getInstance().enable();
         ChunkDispatchStats.getInstance().enable();
+        // W4.0 sonda de luz: limpia contadores de la sesion. Solo con el flag ON
+        // (con OFF los mixins gateados ni se aplicaron y nada se acumula).
+        if (team.visceral.organellium.impl.light.LightUpdateStats.isEnabled()) {
+            team.visceral.organellium.impl.light.LightUpdateStats.reset();
+        }
         // Estado de la sonda de ventana adaptativa (E2b).
         windowLimit = MAX_INFLIGHT;
         probeStartNanos = 0L;
@@ -541,6 +546,13 @@ public final class OrganelliumPregenDriver {
         String riboStats = team.visceral.organellium.ribosome.RibosomeStats.dump();
         if (!riboStats.isEmpty()) {
             for (String line : riboStats.split("\n")) {
+                LOGGER.info(line);
+            }
+        }
+        // W4.0 sonda de luz: trabajo REAL del light engine (BFS en el hilo light + su
+        // batch) como % del wall del pregen. Vacio salvo -Dorganellium.light.stats=true.
+        if (team.visceral.organellium.impl.light.LightUpdateStats.isEnabled()) {
+            for (String line : team.visceral.organellium.impl.light.LightUpdateStats.report(wallNanos).split("\n")) {
                 LOGGER.info(line);
             }
         }
