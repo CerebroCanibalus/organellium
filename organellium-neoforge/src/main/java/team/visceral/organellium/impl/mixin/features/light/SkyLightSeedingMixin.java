@@ -1,8 +1,12 @@
 // [DELTA] Organellium (2026-10-08) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.light;
 
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.lighting.ChunkSkyLightSources;
 import net.minecraft.world.level.lighting.LayerLightSectionStorage;
@@ -64,6 +68,38 @@ public abstract class SkyLightSeedingMixin {
     // 'not located in the target class'). Solucion: AT public en LightEngine.enqueueIncrease
     // + invocacion via (Object) cast al target (patron de la casa).
 
+    // ---------- LUX-1.2a: absorber del flood INTRA-chunk (flag runtime skySpread) ----------
+
+    /** Declarados en ESTA clase (target) -> @Shadow privado SI funciona. */
+    @Shadow
+    private int countEmptySectionsBelowIfAtBorder(long pos) {
+        throw new AssertionError("@Shadow no implementado");
+    }
+
+    @Shadow
+    private void propagateFromEmptySections(long pos, Direction direction, int level,
+                                            boolean increase, int emptyBelow) {
+        throw new AssertionError("@Shadow no implementado");
+    }
+
+    /** Direction.values() cacheado (el clone por llamada de values() seria basura/node). */
+    @Unique
+    private static final Direction[] ORG_DIRS = Direction.values();
+
+    /**
+     * Onda intra-chunk: (pos, entry) empujados por el seeding y por el walk propio;
+     * se drena COMPLETA antes de retornar de propagateLightSources (no hay anidamiento:
+     * propagateFromEmptySections solo encola a vanilla, nunca a la onda). Lazy init en
+     * org$wavePush (mismo supuesto de un-hilo-por-engine que vanilla: sus colas y
+     * mutablePos de instancia son igual de compartidos).
+     */
+    @Unique
+    private LongArrayFIFOQueue org$wavePos;
+    @Unique
+    private LongArrayFIFOQueue org$waveEntry;
+    @Unique
+    private net.minecraft.core.BlockPos.MutableBlockPos org$mutable;
+
     /**
      * @author Organellium
      * @reason LUX-1.1: seeding columnar con heightmaps precargados y escritura de
@@ -74,6 +110,9 @@ public abstract class SkyLightSeedingMixin {
         long zeroNode = SectionPos.getZeroNode(pos.x, pos.z);
         LayerLightSectionStorage storage = ((LightEngine) (Object) this).storage;
         storage.setLightEnabled(zeroNode, true);
+        // LUX-1.2a: absorber el flood intra-chunk dentro de ESTA llamada (runtime flag;
+        // el mixin solo existe con skySeeding ON, y skySpread ON lo extiende).
+        boolean spread = Boolean.getBoolean("organellium.lux.skySpread");
 
         ChunkSkyLightSources empty = emptyChunkSources;
         SkyLightSectionStorage skyStorage = (SkyLightSectionStorage) storage;
@@ -164,9 +203,16 @@ public abstract class SkyLightSeedingMixin {
                             if (y == src || y < nMax) {
                                 long blockPos = net.minecraft.core.BlockPos.asLong(
                                         baseX + rx, y, baseZ + rz);
-                                ((LightEngine) (Object) this).enqueueIncrease(blockPos,
-                                        LightEngine.QueueEntry.increaseSkySourceInDirections(
-                                                y == src, y < nZm, y < nZp, y < nXm, y < nXp));
+                                long entry = LightEngine.QueueEntry.increaseSkySourceInDirections(
+                                        y == src, y < nZm, y < nZp, y < nXm, y < nXp);
+                                if (spread) {
+                                    // Onda propia: el walk intra se resuelve aqui dentro
+                                    // (sin pasar por la FIFO de vanilla = G0 flood cae);
+                                    // los cruces de frontera salen como enqueue vanilla.
+                                    org$wavePush(blockPos, entry);
+                                } else {
+                                    ((LightEngine) (Object) this).enqueueIncrease(blockPos, entry);
+                                }
                             }
                         }
                         if (src < yBase) {
@@ -178,6 +224,13 @@ public abstract class SkyLightSeedingMixin {
             if (!anyBelow) {
                 break;
             }
+        }
+
+        // LUX-1.2a: drenar la onda intra-chunk (seeding + cada celda mejorada) antes
+        // de retornar; la FIFO de vanilla queda SOLO con los cruces de frontera y las
+        // ediciones (handoff identico a vanilla: mismos entries, mismos targets).
+        if (spread && org$wavePos != null && !org$wavePos.isEmpty()) {
+            org$drainWave(storage, pos.x, pos.z);
         }
     }
 
@@ -196,5 +249,105 @@ public abstract class SkyLightSeedingMixin {
                 out[row + rx] = src.getLowestSourceY(rx, rz);
             }
         }
+    }
+
+    @Unique
+    private void org$wavePush(long target, long entry) {
+        if (org$wavePos == null) {
+            org$wavePos = new LongArrayFIFOQueue();
+            org$waveEntry = new LongArrayFIFOQueue();
+        }
+        org$wavePos.enqueue(target);
+        org$waveEntry.enqueue(entry);
+    }
+
+    /**
+     * Drenaje de la onda - espejo fiel del drain vanilla ({@code propagateIncreases}):
+     * lee el nivel ACTUAL del storage y solo camina si {@code level == fromLevel}
+     * (las entradas obsoletas se descartan igual). La rama isIncreaseFromEmission se
+     * omite porque ninguna de nuestras entradas lleva el bit2048 (solo lo ponen los
+     * bloques emisores via checkNode, camino que sigue siendo vanilla).
+     */
+    @Unique
+    private void org$drainWave(LayerLightSectionStorage storage, int chunkX, int chunkZ) {
+        while (!org$wavePos.isEmpty()) {
+            long p = org$wavePos.dequeueLong();
+            long e = org$waveEntry.dequeueLong();
+            int level = storage.getStoredLevel(p);
+            int from = LightEngine.QueueEntry.getFromLevel(e);
+            if (level == from) {
+                org$processIncrease(p, e, level, storage, chunkX, chunkZ);
+            }
+        }
+    }
+
+    /**
+     * Espejo fiel de {@code SkyLightEngine.propagateIncrease} con el corte intra/inter:
+     * misma semantica (prefiltro level-1, opacidad del objetivo max(1,lightBlock),
+     * shapeOccludes, setStoredLevel, cand&gt;1 -> entry, propagateFromEmptySections
+     * SIEMPRE tras mejorar) salvo el destino del nuevo entry: dentro de nuestro chunk
+     * -> onda propia (absorbida); fuera -> FIFO de vanilla (handoff identico).
+     *
+     * <p>Las piezas feas van por los caminos vanilla EXACTOS: los privados declarados
+     * en el target via @Shadow (countEmptySectionsBelowIfAtBorder,
+     * propagateFromEmptySections) y los protected de LightEngine via AT + cast
+     * (getState/getOpacity/shapeOccludes/isEmptyShape) - paridad por construccion.</p>
+     */
+    @Unique
+    private void org$processIncrease(long p, long entry, int level,
+                                     LayerLightSectionStorage storage, int chunkX, int chunkZ) {
+        LightEngine self = (LightEngine) (Object) this;
+        if (org$mutable == null) {
+            org$mutable = new net.minecraft.core.BlockPos.MutableBlockPos();
+        }
+        BlockState selfState = null;
+        int emptyBelow = countEmptySectionsBelowIfAtBorder(p);
+
+        for (Direction direction : ORG_DIRS) {
+            if (!LightEngine.QueueEntry.shouldPropagateInDirection(entry, direction)) {
+                continue;
+            }
+            long target = net.minecraft.core.BlockPos.offset(p, direction);
+            if (!storage.storingLightForSection(SectionPos.blockToSection(target))) {
+                continue;
+            }
+            int targetCur = storage.getStoredLevel(target);
+            int pre = level - 1;
+            if (pre <= targetCur) {
+                continue;
+            }
+            org$mutable.set(target);
+            BlockState targetState = self.getState(org$mutable);
+            int cand = level - self.getOpacity(targetState, org$mutable);
+            if (cand <= targetCur) {
+                continue;
+            }
+            if (selfState == null) {
+                selfState = LightEngine.QueueEntry.isFromEmptyShape(entry)
+                        ? Blocks.AIR.defaultBlockState()
+                        : self.getState(org$mutable.set(p));
+            }
+            if (self.shapeOccludes(p, selfState, target, targetState, direction)) {
+                continue;
+            }
+            storage.setStoredLevel(target, cand);
+            if (cand > 1) {
+                long newEntry = LightEngine.QueueEntry.increaseSkipOneDirection(
+                        cand, LightEngine.isEmptyShape(targetState), direction.getOpposite());
+                if (org$inChunk(target, chunkX, chunkZ)) {
+                    org$wavePush(target, newEntry);
+                } else {
+                    self.enqueueIncrease(target, newEntry);
+                }
+            }
+            propagateFromEmptySections(target, direction, cand, true, emptyBelow);
+        }
+    }
+
+    /** El target cae en NUESTRO chunk (columna completa: X/Z definen el chunk). */
+    @Unique
+    private static boolean org$inChunk(long target, int chunkX, int chunkZ) {
+        return (net.minecraft.core.BlockPos.getX(target) >> 4) == chunkX
+                && (net.minecraft.core.BlockPos.getZ(target) >> 4) == chunkZ;
     }
 }

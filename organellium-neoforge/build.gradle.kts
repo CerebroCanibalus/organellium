@@ -198,6 +198,10 @@ neoForge {
             // LUX-1.1 (ADR 0013): seeding de cielo columnar (misma semantica/orden que
             // vanilla, primitivas baratas). Gate de paridad obligatorio antes de default ON.
             systemProperty("organellium.lux.skySeeding", providers.systemProperty("organellium.lux.skySeeding").getOrElse("false"))
+            // LUX-1.2a (ADR 0013): absorber del flood INTRA-chunk dentro de la lamina de
+            // seeding (requiere skySeeding=true). Runtime check dentro del @Overwrite;
+            // el aceptacion G0 = floodIncrease DEBE caer en la re-corrida del probe.
+            systemProperty("organellium.lux.skySpread", providers.systemProperty("organellium.lux.skySpread").getOrElse("false"))
             // LUX-1.G0 (ADR 0013): probe de procedencia de enqueues (corrida diagnostica
             // con light.stats=true; decide el corte de LUX-1.2).
             systemProperty("organellium.lux.skyProbe", providers.systemProperty("organellium.lux.skyProbe").getOrElse("false"))

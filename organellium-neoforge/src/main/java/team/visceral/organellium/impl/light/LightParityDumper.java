@@ -54,7 +54,7 @@ public final class LightParityDumper {
     public static final String VERSION = "v1";
 
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/LightParity");
-    private static final long SETTLE_TIMEOUT_MS = 15_000L;
+    private static final long SETTLE_TIMEOUT_MS = 25_000L;
 
     private LightParityDumper() {
     }
@@ -97,9 +97,11 @@ public final class LightParityDumper {
     /**
      * Settle DOBLE (leccion del primer vertido 2026-10-08: solo hasLightWork() dio
      * falso-estable y el cielo diffirio en 151 chunks): (1) esperar quiescencia de los
-     * engines y (2) exigir DOS lecturas del cuerpo IGUALES con 1.5s de gap (mata
-     * batches en vuelo del sorter y recomputas de purge todavia convergiendo). Si no
-     * estabiliza en el timeout se escribe la ultima lectura con WARN.
+     * engines y (2) exigir DOS lecturas del cuerpo IGUALES con 2s de gap (mata batches
+     * en vuelo del sorter y recomputas de purge todavia convergiendo). Si no estabiliza
+     * en el timeout se escribe la ultima lectura con WARN (2026-10-08: el smoke de
+     * skySpread tardo >15s en estabilizar - vigilar en el A/B formal si pasa SOLO en
+     * el lado tratado = bug; en ambos = recompute post-DRAIN del substrato).
      */
     private static String awaitStableBody(ServerLevel level, int radius)
             throws InterruptedException {
@@ -109,23 +111,83 @@ public final class LightParityDumper {
         }
         String body = buildBody(level, radius);
         int equalStreak = 0;
+        String lastDiffSample = "(sin muestra)";
+        long lastDiffCount = -1;
         while (System.currentTimeMillis() < deadline) {
-            Thread.sleep(1500L);
+            Thread.sleep(2000L);
             String again = buildBody(level, radius);
-            if (again.equals(body)) {
+            // El criterio es SKY-ONLY (leccion del difdiag 2026-10-08: en shams puras el
+            // sky SI converge pero el BLOCK del anillo cliente churning ~10 chunks
+            // post-DRAIN - vanilla, ambos lados - hacia que full-body NUNCA convergiera
+            // y el WARN chillara siempre). El vertido se escribe COMPLETO.
+            String a = skyProjection(body);
+            String b = skyProjection(again);
+            if (b.equals(a)) {
                 equalStreak++;
                 if (equalStreak >= 1) {
                     return again;
                 }
             } else {
                 equalStreak = 0;
+                lastDiffCount = diffCount(a, b);
+                lastDiffSample = firstDiffSample(a, b);
                 body = again;
             }
         }
-        LOGGER.warn("[LightParity] cuerpo INESTABLE tras {}ms: se escribe la ultima "
-                + "lectura (el vertido puede verse afectado por trabajo en vuelo)",
-                SETTLE_TIMEOUT_MS);
+        LOGGER.warn("[LightParity] SKY INESTABLE tras {}ms: {} lineas sky distintas en "
+                + "la ultima lectura. Muestra: {}", SETTLE_TIMEOUT_MS, lastDiffCount, lastDiffSample);
         return body;
+    }
+
+    /** Proyeccion sky-only: "x,z=sky=HEX,block=HEX" -> "x,z=sky=HEX" (lineas # intactas). */
+    private static String skyProjection(String body) {
+        StringBuilder sb = new StringBuilder(body.length());
+        for (String line : body.split("\n", -1)) {
+            int idx = line.indexOf(",block=");
+            sb.append(idx >= 0 ? line.substring(0, idx) : line).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** Cuenta de lineas con valor distinto entre dos cuerpos (incluye header #). */
+    private static long diffCount(String a, String b) {
+        String[] la = a.split("\n");
+        String[] lb = b.split("\n");
+        int n = Math.min(la.length, lb.length);
+        long diff = Math.abs(la.length - lb.length);
+        for (int i = 0; i < n; i++) {
+            if (!la[i].equals(lb[i])) {
+                diff++;
+            }
+        }
+        return diff;
+    }
+
+    /** Primeras 3 lineas distintas (clave=valor truncado a 120 chars) para el WARN. */
+    private static String firstDiffSample(String a, String b) {
+        String[] la = a.split("\n");
+        String[] lb = b.split("\n");
+        StringBuilder sb = new StringBuilder();
+        int shown = 0;
+        int n = Math.min(la.length, lb.length);
+        for (int i = 0; i < n && shown < 3; i++) {
+            if (!la[i].equals(lb[i])) {
+                if (shown > 0) {
+                    sb.append(" | ");
+                }
+                sb.append("A[").append(trunc(la[i])).append("] vs B[").append(trunc(lb[i])).append(']');
+                shown++;
+            }
+        }
+        if (shown == 0 && la.length != lb.length) {
+            sb.append("longitudes ").append(la.length).append(" vs ").append(lb.length);
+        }
+        return sb.toString();
+    }
+
+    private static String trunc(String s) {
+        String t = s.trim();
+        return t.length() > 120 ? t.substring(0, 120) + "..." : t;
     }
 
     private static boolean hasLightWork(ServerLevel level) {
