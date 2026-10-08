@@ -192,6 +192,9 @@ neoForge {
             // 1000). batchSize solo tiene efecto con batchSplit=true; clamp 32..1000.
             systemProperty("organellium.light.batchSplit", providers.systemProperty("organellium.light.batchSplit").getOrElse("false"))
             systemProperty("organellium.light.batchSize", providers.systemProperty("organellium.light.batchSize").getOrElse("1000"))
+            // W4.1 gate diseno 2a (2026-10-08): probe hit/miss de getLayer (1 corrida
+            // diagnostica; los adders por llamada inflan los ms de prop: leer solo la tasa).
+            systemProperty("organellium.light.layerProbe", providers.systemProperty("organellium.light.layerProbe").getOrElse("false"))
             // W3.10: kill switch FastNoise-style bypass (default ON).
             systemProperty("organellium.fastnoise", providers.systemProperty("organellium.fastnoise").getOrElse("true"))
             // SmoothChunkSending (antes SIN reforward -> con EngineAutoConfig el archivo

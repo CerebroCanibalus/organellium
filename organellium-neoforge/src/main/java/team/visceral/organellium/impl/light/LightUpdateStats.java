@@ -172,6 +172,8 @@ public final class LightUpdateStats {
         for (LongAdder b : BATCH_BUCKETS) {
             b.reset();
         }
+        // Familia de sondas de luz: el probe de la cache comparte ciclo de vida.
+        LightLayerProbe.reset();
         PROP_NANOS_BY_THREAD.clear();
         prevPropNodes = 0L;
         prevBatchCalls = 0L;
@@ -290,6 +292,13 @@ public final class LightUpdateStats {
         for (Map.Entry<String, LongAdder> e : PROP_NANOS_BY_THREAD.entrySet()) {
             sb.append(String.format(Locale.ROOT, "%n    %-24s %9.2fms",
                     e.getKey(), ms(e.getValue().sum())));
+        }
+        // Probe de la cache de getLayer (W4.1 gate 2a): solo si su flag esta ON.
+        if (LightLayerProbe.isEnabled()) {
+            String probe = LightLayerProbe.report();
+            if (!probe.isEmpty()) {
+                sb.append('\n').append(probe);
+            }
         }
         return sb.toString();
     }
