@@ -69,10 +69,23 @@ public class SurfaceCompiledRuleMixin {
     private static final java.util.concurrent.atomic.AtomicBoolean ORGANELLIUM_EVAL_LOGGED =
             new java.util.concurrent.atomic.AtomicBoolean();
 
-    /** Diagnostico one-shot: ¿corrio el HEAD y con que flag? (1 linea/JVM). */
+    /** Senal de tratamiento (MixinGate-style): 1 linea por JVM. */
     @Unique
     private static final java.util.concurrent.atomic.AtomicBoolean ORGANELLIUM_HEAD_LOGGED =
             new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Sonda de paridad por bloque (debug): evalua vanilla Y bytecode en la
+     * MISMA posicion y loguea las primeras divergencias. Solo con flag
+     * organellium.surface.parityProbe=true (default OFF, reforwarded).
+     */
+    @Unique
+    private static final boolean ORGANELLIUM_PARITY_PROBE =
+            Boolean.getBoolean("organellium.surface.parityProbe");
+
+    @Unique
+    private static final java.util.concurrent.atomic.AtomicInteger ORGANELLIUM_PROBE_HITS =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     /** Frame por hilo (buildSurface = 1 por hilo a la vez). */
     @Unique
@@ -153,6 +166,26 @@ public class SurfaceCompiledRuleMixin {
             return self.tryApply(x, y, z);
         }
         try {
+            if (ORGANELLIUM_PARITY_PROBE) {
+                BlockState vanilla = self.tryApply(x, y, z);
+                BlockState ours = frame.rule.tryApply(x, y, z, frame.eval);
+                if (!java.util.Objects.equals(vanilla, ours)
+                        && ORGANELLIUM_PROBE_HITS.incrementAndGet() <= 40) {
+                    org.slf4j.LoggerFactory.getLogger("Organellium-Surface").info(
+                            "[I1PROBE] pos=({}, {}, {}) vanilla={} ours={} trace=[{}] ctx{water={} minSL={} sd={} above={} biome={}} hits={}",
+                            x, y, z, vanilla, ours,
+                            team.visceral.organellium.impl.server.surface.SurfaceRuleInterpreter.consumeTrace(),
+                            frame.eval.waterHeight, frame.eval.minSurfaceLevel,
+                            frame.eval.surfaceDepth, frame.eval.stoneDepthAbove,
+                            frame.eval.biome, ORGANELLIUM_PROBE_HITS.get());
+                } else if (vanilla != null || ours != null) {
+                    // Limpiar el trace de evals sin divergencia (evita acumular).
+                    if (team.visceral.organellium.impl.server.surface.SurfaceRuleInterpreter.PROBE_TRACE) {
+                        team.visceral.organellium.impl.server.surface.SurfaceRuleInterpreter.consumeTrace();
+                    }
+                }
+                return ours;
+            }
             // null = sin match (mismo contrato que vanilla).
             return frame.rule.tryApply(x, y, z, frame.eval);
         } catch (Throwable t) {

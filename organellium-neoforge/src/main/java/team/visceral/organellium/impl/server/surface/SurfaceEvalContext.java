@@ -51,6 +51,58 @@ public final class SurfaceEvalContext {
     private final RandomState randomState;
     private final NoiseChunk noiseChunk;
 
+    // ------------------------------------------------------------------
+    // I1 perf (2026-10-07): memo LazyXZ por columna (vanilla: NoiseThreshold
+    // y Steep = LazyXZ -> 1 evaluacion POR COLUMNA; sin esto NOISE corre
+    // noise.getValue() y STEEP 4 heightmaps POR BLOQUE). Invalidado por la
+    // COLUMNA OBSERVADA (blockX/blockZ), no por updateXZ: robusto aunque el
+    // caller pinee campos a mano (bench). 8 slots directos por poolIdx.
+    // ------------------------------------------------------------------
+    private int memoColX = Integer.MIN_VALUE;
+    private int memoColZ = Integer.MIN_VALUE;
+    private final long[] xzKeys = new long[8];
+    private final boolean[] xzVals = new boolean[8];
+    private final boolean[] xzValid = new boolean[8];
+
+    /** -1 = miss; 0/1 = valor memoizado de (condId,poolIdx) en esta columna. */
+    public int xzMemoGet(int condId, int poolIdx) {
+        syncMemoColumn();
+        int i = poolIdx & 7;
+        long key = ((long) condId << 32) | (poolIdx & 0xFFFFFFFFL);
+        if (xzValid[i] && xzKeys[i] == key) {
+            return xzVals[i] ? 1 : 0;
+        }
+        return -1;
+    }
+
+    public void xzMemoPut(int condId, int poolIdx, boolean value) {
+        syncMemoColumn();
+        int i = poolIdx & 7;
+        xzKeys[i] = ((long) condId << 32) | (poolIdx & 0xFFFFFFFFL);
+        xzVals[i] = value;
+        xzValid[i] = true;
+    }
+
+    private void syncMemoColumn() {
+        if (memoColX != blockX || memoColZ != blockZ) {
+            memoColX = blockX;
+            memoColZ = blockZ;
+            java.util.Arrays.fill(xzValid, false);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // I1 perf: memos de VGRAD (factory posicional) y anclas - vanilla las
+    // resuelve UNA vez por apply(); nosotros por eval sin memo (map lookup
+    // por posicion). Aqui se resuelven una vez por frame/contexto.
+    // ------------------------------------------------------------------
+    private final java.util.Map<net.minecraft.resources.ResourceLocation,
+            net.minecraft.world.level.levelgen.PositionalRandomFactory> factoryMemo =
+            new java.util.HashMap<>();
+
+    private final java.util.Map<net.minecraft.world.level.levelgen.VerticalAnchor, Integer> anchorMemo =
+            new java.util.IdentityHashMap<>();
+
     public SurfaceEvalContext(
         SurfaceSystemRef systemRef,
         RandomState randomState,
@@ -143,19 +195,29 @@ public final class SurfaceEvalContext {
         return systemRef.getSeaLevel();
     }
 
+    private long prelimCellOrigin = Long.MIN_VALUE;
+    private final int[] prelimCache = new int[4];
+
     private int computeMinSurfaceLevel(int x, int z) {
         // EXACTO vs Context.getMinSurfaceLevel (extract 2026-10-07): lerp2
         // bilineal de las 4 celdas vecinas (cell = >>4) + surfaceDepth - 8.
+        // Cache por CELDA (como vanilla: lastPreliminarySurfaceCellOrigin):
+        // 4 computeIfAbsent de mapa por CHUNK en vez de 4 por columna.
         int cellX = x >> 4;
         int cellZ = z >> 4;
-        int c0 = getPreliminarySurfaceLevel(cellX << 4, cellZ << 4);
-        int c1 = getPreliminarySurfaceLevel((cellX + 1) << 4, cellZ << 4);
-        int c2 = getPreliminarySurfaceLevel(cellX << 4, (cellZ + 1) << 4);
-        int c3 = getPreliminarySurfaceLevel((cellX + 1) << 4, (cellZ + 1) << 4);
+        long origin = ((long) cellX << 32) | (cellZ & 0xFFFFFFFFL);
+        if (origin != prelimCellOrigin) {
+            prelimCellOrigin = origin;
+            prelimCache[0] = getPreliminarySurfaceLevel(cellX << 4, cellZ << 4);
+            prelimCache[1] = getPreliminarySurfaceLevel((cellX + 1) << 4, cellZ << 4);
+            prelimCache[2] = getPreliminarySurfaceLevel(cellX << 4, (cellZ + 1) << 4);
+            prelimCache[3] = getPreliminarySurfaceLevel((cellX + 1) << 4, (cellZ + 1) << 4);
+        }
         float fx = (x & 15) / 16.0F;
         float fz = (z & 15) / 16.0F;
         int l = net.minecraft.util.Mth.floor(net.minecraft.util.Mth.lerp2(fx, fz,
-                (double) c0, (double) c1, (double) c2, (double) c3));
+                (double) prelimCache[0], (double) prelimCache[1],
+                (double) prelimCache[2], (double) prelimCache[3]));
         return l + surfaceDepth - 8;
     }
 
@@ -164,9 +226,14 @@ public final class SurfaceEvalContext {
     // con datos del contexto: cero allocs en el hot path).
     // ------------------------------------------------------------------
 
-    /** VGRAD: random posicional por nombre (RandomState.getOrCreateRandomFactory). */
+    /** VGRAD: random posicional por nombre (memo por frame; vanilla: 1x por apply). */
     public float getGradientFloat(net.minecraft.resources.ResourceLocation name, int x, int y, int z) {
-        return randomState.getOrCreateRandomFactory(name).at(x, y, z).nextFloat();
+        net.minecraft.world.level.levelgen.PositionalRandomFactory factory = factoryMemo.get(name);
+        if (factory == null) {
+            factory = randomState.getOrCreateRandomFactory(name);
+            factoryMemo.put(name, factory);
+        }
+        return factory.at(x, y, z).nextFloat();
     }
 
     /** Reusable: TEMP llama biome.coldEnoughToSnow(pos) - MutableBlockPos propio. */
@@ -192,17 +259,23 @@ public final class SurfaceEvalContext {
     public int genDepth = 384;
 
     public int resolveAnchorY(net.minecraft.world.level.levelgen.VerticalAnchor anchor) {
+        Integer cached = anchorMemo.get(anchor);
+        if (cached != null) {
+            return cached;
+        }
+        int resolved;
         if (anchor instanceof net.minecraft.world.level.levelgen.VerticalAnchor.Absolute a) {
-            return a.y();
+            resolved = a.y();
+        } else if (anchor instanceof net.minecraft.world.level.levelgen.VerticalAnchor.AboveBottom b) {
+            resolved = minGenY + b.offset();
+        } else if (anchor instanceof net.minecraft.world.level.levelgen.VerticalAnchor.BelowTop t) {
+            resolved = genDepth - 1 + minGenY - t.offset();
+        } else {
+            throw new UnsupportedOperationException(
+                    "I1: VerticalAnchor desconocido " + anchor.getClass().getName());
         }
-        if (anchor instanceof net.minecraft.world.level.levelgen.VerticalAnchor.AboveBottom b) {
-            return minGenY + b.offset();
-        }
-        if (anchor instanceof net.minecraft.world.level.levelgen.VerticalAnchor.BelowTop t) {
-            return genDepth - 1 + minGenY - t.offset();
-        }
-        throw new UnsupportedOperationException(
-                "I1: VerticalAnchor desconocido " + anchor.getClass().getName());
+        anchorMemo.put(anchor, resolved);
+        return resolved;
     }
 
     /**

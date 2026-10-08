@@ -282,6 +282,12 @@ public final class BenchmarkAutoPilot {
         }
         Minecraft mc = Minecraft.getInstance();
 
+        // El MC hace mouse grab al entrar al mundo del bench: el cursor queda
+        // atrapado ~1s por corrida (queja del General 2026-10-07). Patron ya
+        // probado en VanillaBaselineBenchmark (CHANGELOG 2026-08-12):
+        // releaseMouse() durante corridas -> el jugador conserva su cursor.
+        mc.mouseHandler.releaseMouse();
+
         if (!started) {
             if (mc.player != null && mc.level != null) {
                 if (worldLoadGate.incrementAndGet() >= WORLD_LOAD_GATE_TICKS) {

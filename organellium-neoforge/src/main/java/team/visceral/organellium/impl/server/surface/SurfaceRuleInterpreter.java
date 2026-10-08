@@ -31,6 +31,26 @@ import net.minecraft.world.level.block.state.BlockState;
  */
 public final class SurfaceRuleInterpreter {
 
+    /**
+     * Trace de puertas (solo organellium.surface.parityProbe=true): registra
+     * cada TESTP (condId=resultado) de la evaluacion en curso. Lo consume el
+     * probe del mixin al ver una divergencia -> nombra la condicion exacta
+     * (bug estructural = trace con false pero BLOCK igual; semantico = trace
+     * todo true y un valor de contexto sospechoso).
+     */
+    public static final boolean PROBE_TRACE =
+            Boolean.getBoolean("organellium.surface.parityProbe");
+
+    private static final ThreadLocal<StringBuilder> TRACE = ThreadLocal.withInitial(StringBuilder::new);
+
+    /** Devuelve y limpia el trace de la ultima evaluacion de este hilo. */
+    public static String consumeTrace() {
+        StringBuilder sb = TRACE.get();
+        String s = sb.toString();
+        sb.setLength(0);
+        return s;
+    }
+
     private SurfaceRuleInterpreter() {}
 
     /**
@@ -46,6 +66,9 @@ public final class SurfaceRuleInterpreter {
         int pc = 0;
         int len = bytecode.length;
         boolean acc = false;
+        if (PROBE_TRACE) {
+            TRACE.get().setLength(0);
+        }
         // Sincronizar posicion en el contexto (vanilla: context.blockY por
         // posicion; los callers "clasicos" seteaban los campos a mano, pero
         // tryApply(x,y,z) debe ser autocontenido).
@@ -71,6 +94,10 @@ public final class SurfaceRuleInterpreter {
                     int invert = arg1 & 1;
                     boolean raw = evaluateCondition(condId, arg2, constants, x, y, z, ctx);
                     acc = invert == 1 ? !raw : raw;
+                    if (PROBE_TRACE) {
+                        TRACE.get().append(condId).append('=').append(acc ? 1 : 0)
+                                .append(invert == 1 ? 'N' : '.').append(' ');
+                    }
                     pc++;
                     break;
                 }
@@ -167,6 +194,11 @@ public final class SurfaceRuleInterpreter {
             case SurfaceRuleCompiler.OP_NOISE: {
                 // Extract NoiseThresholdConditionSource.compute (exacto):
                 // v = normalNoise.getValue(blockX, 0, blockZ); min <= v <= max.
+                // Memo LazyXZ (vanilla evalua 1x por columna, no por bloque).
+                int memo = ctx.xzMemoGet(condId, poolIdx);
+                if (memo >= 0) {
+                    return memo == 1;
+                }
                 Object[] p = (Object[]) constants[poolIdx];
                 @SuppressWarnings("unchecked")
                 net.minecraft.resources.ResourceKey<net.minecraft.world.level.levelgen.synth.NormalNoise.NoiseParameters> noiseKey =
@@ -174,7 +206,9 @@ public final class SurfaceRuleInterpreter {
                 double min = (Double) p[1];
                 double max = (Double) p[2];
                 double v = ctx.getNoise(noiseKey, x, 0.0, z);
-                return v >= min && v <= max;
+                boolean res = v >= min && v <= max;
+                ctx.xzMemoPut(condId, poolIdx, res);
+                return res;
             }
             case SurfaceRuleCompiler.OP_VGRAD: {
                 // Extract VerticalGradientConditionSource.compute (exacto):
@@ -200,7 +234,12 @@ public final class SurfaceRuleInterpreter {
             case SurfaceRuleCompiler.OP_STEEP: {
                 // Extract Context.SteepMaterialCondition.compute (exacto):
                 // pendiente >= 4 en WORLD_SURFACE_WG vecino dentro del chunk
-                // (coordenadas locales con clamp 0..15).
+                // (coordenadas locales con clamp 0..15). Memo LazyXZ: 4
+                // heightmaps 1x por columna, no por bloque.
+                int memo = ctx.xzMemoGet(condId, poolIdx);
+                if (memo >= 0) {
+                    return memo == 1;
+                }
                 int i = x & 15;
                 int j = z & 15;
                 int baseX = x - i;
@@ -209,14 +248,18 @@ public final class SurfaceRuleInterpreter {
                 int l = Math.min(j + 1, 15);
                 int h1 = ctx.getHeight(baseX + i, baseZ + k);
                 int h2 = ctx.getHeight(baseX + i, baseZ + l);
+                boolean steep;
                 if (h2 >= h1 + 4) {
-                    return true;
+                    steep = true;
+                } else {
+                    int k1 = Math.max(i - 1, 0);
+                    int l1 = Math.min(i + 1, 15);
+                    int i2 = ctx.getHeight(baseX + k1, baseZ + j);
+                    int j2 = ctx.getHeight(baseX + l1, baseZ + j);
+                    steep = i2 >= j2 + 4;
                 }
-                int k1 = Math.max(i - 1, 0);
-                int l1 = Math.min(i + 1, 15);
-                int i2 = ctx.getHeight(baseX + k1, baseZ + j);
-                int j2 = ctx.getHeight(baseX + l1, baseZ + j);
-                return i2 >= j2 + 4;
+                ctx.xzMemoPut(condId, poolIdx, steep);
+                return steep;
             }
             case SurfaceRuleCompiler.OP_TEMP: {
                 // Extract Context.TemperatureHelperCondition.compute (exacto).

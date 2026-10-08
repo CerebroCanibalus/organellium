@@ -182,6 +182,9 @@ neoForge {
             systemProperty("organellium.surface.noAllocBiome", providers.systemProperty("organellium.surface.noAllocBiome").getOrElse("false"))
 
             systemProperty("organellium.surface.compiledRules", providers.systemProperty("organellium.surface.compiledRules").getOrElse("false"))
+            // I1 R3: sonda de paridad por bloque (eval vanilla + bytecode en la
+            // misma posicion, log de divergencias). Debug, default OFF.
+            systemProperty("organellium.surface.parityProbe", providers.systemProperty("organellium.surface.parityProbe").getOrElse("false"))
             // W3.10: kill switch FastNoise-style bypass (default ON).
             systemProperty("organellium.fastnoise", providers.systemProperty("organellium.fastnoise").getOrElse("true"))
             // W-GPU G3c-wire: llenado de esquinas del interpolador via GPU (default OFF).
@@ -260,11 +263,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // L1 (muro de luz): purga activa del carril liberado (re-dispara la recomputa
         // de niveles que vanilla congela) para que los chunks atras del frente se
         // descarguen y la luz viva en O(ventana). Default OFF hasta validar radio 64.
-        systemProperty("organellium.pregen.purge", providers.systemProperty("organellium.pregen.purge").getOrElse("false"))
+        systemProperty("organellium.pregen.purge", providers.systemProperty("organellium.pregen.purge").getOrElse("true"))
         // L1: liberacion SINCOLA de tareas canceladas (fuera del sorter, cuyo bucket
         // de queueLevel 42+ se starvea todo el pregen) - desatoca generationRefCount
         // y permite descargas mid-run. Default OFF hasta validar radio 64.
-        systemProperty("organellium.pregen.syncRelease", providers.systemProperty("organellium.pregen.syncRelease").getOrElse("false"))
+        systemProperty("organellium.pregen.syncRelease", providers.systemProperty("organellium.pregen.syncRelease").getOrElse("true"))
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
         systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
