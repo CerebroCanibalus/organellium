@@ -75,7 +75,10 @@ public final class SurfaceEvalContext {
 
     /**
      * Actualiza el contexto para un nuevo bloque (X, Y, Z).
-     * Equivale a {@code SurfaceRules.Context.updateY()}.
+     * Equivale a {@code SurfaceRules.Context.updateY()} - EXACTO: vanilla
+     * re-memoiza el bioma POR BLOQUE (Suppliers.memoize en updateY), asi que
+     * este mirror DEBE invalidar el cache del bioma si no (bug R2 2026-10-07:
+     * biomas 3D servidos stale desde la primera columna).
      */
     public void updateY(int x, int y, int z, int stoneDepthAbove, int stoneDepthBelow, int waterHeight) {
         this.blockX = x;
@@ -84,8 +87,7 @@ public final class SurfaceEvalContext {
         this.stoneDepthAbove = stoneDepthAbove;
         this.stoneDepthBelow = stoneDepthBelow;
         this.waterHeight = waterHeight;
-        // El bioma se actualiza solo cuando cambia la columna
-        // (el interprete lo maneja)
+        this.biome = null; // vanilla: nueva memoizacion por posicion
     }
 
     /**

@@ -87,6 +87,15 @@ public abstract class FerrumiusSurfaceMixin {
             return; // vanilla
         }
 
+        // PRECEDENCIA I1 (ADR 0007, 2026-10-07): dos dueenos del scan no
+        // pueden coexistir - si organellium.surface.compiledRules esta ON, el
+        // compilador de bytecode es dueno y Ferrumius cede (el cancel de
+        // Ferrumius dejaba al path I1 SIN EJECUTAR jamas: smoke sin logs [I1]).
+        // Arms de A/B: I1 ON / Ferrumius ON / vanilla (ambos OFF).
+        if (Boolean.getBoolean("organellium.surface.compiledRules")) {
+            return;
+        }
+
         // El access bridge corre dentro de ESTA instancia (this == SurfaceSystem):
         // surfaceDepth/secundary/extensiones/defaultBlock son miembros de vanilla.
         FerrumiusSurfaceEngine.SurfaceAccess access = new FerrumiusSurfaceEngine.SurfaceAccess() {

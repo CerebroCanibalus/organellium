@@ -1,13 +1,13 @@
 // [DELTA]
 package team.visceral.organellium.impl.mixin.features.server;
 
-import net.minecraft.core.BlockPos;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.Registry;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseChunk;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.SurfaceRules;
@@ -17,172 +17,191 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import team.visceral.organellium.impl.server.surface.CompiledSurfaceRule;
-import team.visceral.organellium.impl.server.surface.SurfaceEvalContext;
 import team.visceral.organellium.impl.server.surface.SurfaceRuleCompiler;
+import team.visceral.organellium.impl.server.surface.SurfaceRuleFrame;
 
 /**
- * [DELTA] I1: Compilador de reglas de superficie.
+ * I1 R2 (ADR 0007) - REEMPLAZO SOLO de la EVALUACION de reglas de superficie.
  *
- * <p>Reemplaza la evaluacion del arbol de reglas de vanilla por bytecode
- * compilado. Ver ADR 0007 para el diseno completo.
+ * <p><b>Diseno (reemplaza al spike con scan propio - era incorrecto):</b>
+ * vanilla conserva el SCAN completo de {@code buildSurface} (columnas,
+ * stoneDepth incremental, erodedBadlandsExtension/frozenOceanExtension,
+ * BlockColumn) = <b>paridad por construccion</b>. Nosotros interceptamos
+ * UNA sola invocacion: {@code surfacerules$surfacerule.tryApply(x,y,z)} ->
+ * interprete de bytecode. Los datos de posicion entran por REDIRECTS de
+ * {@code updateXZ/updateY} (ARGS de vanilla = exactos, sin leer campos de
+ * Context); el resto desde los PARAMS de buildSurface (todos publicos).
+ * El frame vive en {@link SurfaceRuleFrame} (clase top-level: las clases
+ * internas de mixin estan prohibidas - IllegalClassLoadError).</p>
  *
- * <p>Kill switch: {@code organellium.surface.compiledRules} (default OFF).
+ * <p><b>Failsafe triple</b>: flag OFF -> sin frame; compile null
+ * (fail-closed: nodos de mods) -> frame sin rule -> tryApply vanilla;
+ * excepcion en compile/eval -> vanilla + log UNA vez.</p>
+ *
+ * <p>Kill switch: {@code organellium.surface.compiledRules} (default OFF,
+ * reforwarded en build.gradle.kts).</p>
  */
 @Mixin(SurfaceSystem.class)
 public class SurfaceCompiledRuleMixin {
 
     @Unique
-    private static final boolean ORGANELLIUM_COMPILED_RULES = Boolean.getBoolean("organellium.surface.compiledRules");
+    private static final boolean ORGANELLIUM_COMPILED_RULES =
+            Boolean.getBoolean("organellium.surface.compiledRules");
+
+    /**
+     * Cache global por RuleSource: el bytecode es independiente del mundo
+     * (anchors sin resolver, biomas por ResourceKey) -> Sirve para todos los
+     * chunks/worlds. Optional = cachea tambien el fail-closed (null) para no
+     * reintentar compile 16k veces.
+     */
+    @Unique
+    private static final ConcurrentHashMap<SurfaceRules.RuleSource, Optional<CompiledSurfaceRule>>
+            ORGANELLIUM_COMPILE_CACHE = new ConcurrentHashMap<>();
 
     @Unique
-    private static final ThreadLocal<CompiledSurfaceRule> organellium$tlCompiledRule = new ThreadLocal<>();
+    private static final java.util.concurrent.atomic.AtomicBoolean ORGANELLIUM_COMPILE_LOGGED =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     @Unique
-    private static final ThreadLocal<SurfaceEvalContext> organellium$tlEvalContext = new ThreadLocal<>();
+    private static final java.util.concurrent.atomic.AtomicBoolean ORGANELLIUM_EVAL_LOGGED =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
-    @Inject(method = "buildSurface", at = @At("HEAD"), cancellable = true)
-    private void organellium$compiledSurfaceRules(
+    /** Diagnostico one-shot: ¿corrio el HEAD y con que flag? (1 linea/JVM). */
+    @Unique
+    private static final java.util.concurrent.atomic.AtomicBoolean ORGANELLIUM_HEAD_LOGGED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** Frame por hilo (buildSurface = 1 por hilo a la vez). */
+    @Unique
+    private static final ThreadLocal<SurfaceRuleFrame> ORGANELLIUM_FRAME = new ThreadLocal<>();
+
+    // ------------------------------------------------------------------
+    // HEAD: capturar params + compilar (cacheado) + armar el frame. NO cancela.
+    // ------------------------------------------------------------------
+    @Inject(method = "buildSurface", at = @At("HEAD"))
+    private void organellium$captureFrame(
         RandomState randomState,
         BiomeManager biomeManager,
         Registry<Biome> biomeRegistry,
         boolean findSpawn,
-        WorldGenerationContext context,
+        WorldGenerationContext worldGenContext,
         ChunkAccess chunk,
         NoiseChunk noiseChunk,
         SurfaceRules.RuleSource ruleSource,
         CallbackInfo ci
     ) {
-        if (!ORGANELLIUM_COMPILED_RULES) return;
-
+        if (ORGANELLIUM_HEAD_LOGGED.compareAndSet(false, true)) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-Surface").info(
+                    "[I1] HEAD corrio: flag={} sysprop={}",
+                    ORGANELLIUM_COMPILED_RULES,
+                    System.getProperty("organellium.surface.compiledRules"));
+        }
+        if (!ORGANELLIUM_COMPILED_RULES) {
+            return;
+        }
         try {
-            CompiledSurfaceRule compiledRule = organellium$tlCompiledRule.get();
-            if (compiledRule == null) {
-                // Compilar el arbol de reglas una vez por RuleSource
-                // NOTA: esto es un spike. La implementacion real necesita cachear
-                // el compiled rule por RuleSource, no por thread.
-                compiledRule = compileRuleSource(ruleSource, context, chunk, noiseChunk);
-                organellium$tlCompiledRule.set(compiledRule);
-                org.slf4j.LoggerFactory.getLogger("Organellium-Surface")
-                    .info("[Compiled Rules] Bytecode compiled: {} instructions, {} block states",
-                        compiledRule.bytecode().length, compiledRule.blockStates().length);
+            Optional<CompiledSurfaceRule> cached =
+                    ORGANELLIUM_COMPILE_CACHE.computeIfAbsent(ruleSource,
+                            rs -> Optional.ofNullable(SurfaceRuleCompiler.compile(rs)));
+            CompiledSurfaceRule rule = cached.orElse(null);
+            if (rule != null && ORGANELLIUM_COMPILE_LOGGED.compareAndSet(false, true)) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-Surface").info(
+                        "[I1] reglas compiladas: {} instrs, {} estados, {} constantes",
+                        rule.bytecode().length, rule.blockStates().length,
+                        rule.constants().length);
+            } else if (rule == null && ORGANELLIUM_COMPILE_LOGGED.compareAndSet(false, true)) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-Surface").info(
+                        "[I1] compile skip (nodos desconocidos/fail-closed) -> arbol vanilla");
             }
-
-            SurfaceEvalContext ctx = organellium$tlEvalContext.get();
-            if (ctx == null) {
-                ctx = createEvalContext(randomState, noiseChunk, chunk, biomeManager, context);
-                organellium$tlEvalContext.set(ctx);
-            }
-
-            int chunkMinX = chunk.getPos().getMinBlockX();
-            int chunkMinZ = chunk.getPos().getMinBlockZ();
-
-            for (int x = 0; x < 16; x++) {
-                for (int z = 0; z < 16; z++) {
-                    int worldX = chunkMinX + x;
-                    int worldZ = chunkMinZ + z;
-                    int surfaceY = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z) + 1;
-
-                    ctx.updateXZ(worldX, worldZ);
-
-                    int stoneDepthAbove = 0;
-                    int stoneDepthBelow = 0;
-                    int waterHeight = Integer.MIN_VALUE;
-                    int minY = chunk.getMinBuildHeight();
-
-                    for (int y = surfaceY; y >= minY; y--) {
-                        BlockState blockState = chunk.getBlockState(new BlockPos(worldX, y, worldZ));
-
-                        if (blockState.isAir()) {
-                            stoneDepthAbove = 0;
-                            stoneDepthBelow = 0;
-                        } else if (!blockState.getFluidState().isEmpty()) {
-                            if (waterHeight == Integer.MIN_VALUE) {
-                                waterHeight = y + 1;
-                            }
-                        } else {
-                            stoneDepthBelow++;
-                            int depthAbove = 0;
-                            for (int dy = y - 1; dy >= minY - 1; dy--) {
-                                if (!ctx.isStone(chunk.getBlockState(new BlockPos(worldX, dy, worldZ)))) {
-                                    break;
-                                }
-                                depthAbove++;
-                            }
-                            stoneDepthAbove = depthAbove;
-
-                            ctx.updateY(worldX, y, worldZ, stoneDepthAbove, stoneDepthBelow, waterHeight);
-
-                            if (blockState == ctx.getDefaultBlock()) {
-                                BlockState result = compiledRule.tryApply(worldX, y, worldZ, ctx);
-                                if (result != null) {
-                                    chunk.setBlockState(new BlockPos(worldX, y, worldZ), result, false);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            ci.cancel();
-        } catch (Exception e) {
+            SurfaceRuleFrame frame = SurfaceRuleFrame.create(
+                    rule, randomState, noiseChunk, chunk, biomeManager,
+                    (SurfaceSystem) (Object) this);
+            frame.eval.minGenY = worldGenContext.getMinGenY();
+            frame.eval.genDepth = worldGenContext.getGenDepth();
+            ORGANELLIUM_FRAME.set(frame);
+        } catch (Throwable t) {
+            ORGANELLIUM_FRAME.remove();
             org.slf4j.LoggerFactory.getLogger("Organellium-Surface")
-                .warn("[Compiled Rules] Failed, falling back to vanilla: {}", e.getMessage());
+                    .warn("[I1] frame init fallo -> vanilla: {}", t.toString());
         }
     }
 
-    private static CompiledSurfaceRule compileRuleSource(
-        SurfaceRules.RuleSource ruleSource,
-        WorldGenerationContext context,
-        ChunkAccess chunk,
-        NoiseChunk noiseChunk
-    ) {
-        // Compilar el arbol de reglas a bytecode usando un contexto dummy.
-        // El RuleSource es inmutable y compartido entre chunks, asi que el
-        // bytecode compilado es valido para todo el mundo.
-        return SurfaceRuleCompiler.compile(ruleSource);
+    /** Limpieza del frame al terminar (y en el camino vanilla puro). */
+    @Inject(method = "buildSurface", at = @At("RETURN"))
+    private void organellium$clearFrame(CallbackInfo ci) {
+        ORGANELLIUM_FRAME.remove();
     }
 
-    private static SurfaceEvalContext createEvalContext(
-        RandomState randomState,
-        NoiseChunk noiseChunk,
-        ChunkAccess chunk,
-        BiomeManager biomeManager,
-        WorldGenerationContext context
+    // ------------------------------------------------------------------
+    // EVAL: el unico punto reemplazado.
+    // ------------------------------------------------------------------
+    @Redirect(
+        method = "buildSurface",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/levelgen/SurfaceRules$SurfaceRule;tryApply(III)Lnet/minecraft/world/level/block/state/BlockState;"
+        )
+    )
+    private BlockState organellium$evalCompiled(
+        SurfaceRules.SurfaceRule self, int x, int y, int z
     ) {
-        SurfaceEvalContext.SurfaceSystemRef systemRef = new SurfaceEvalContext.SurfaceSystemRef() {
-            @Override
-            public int getSurfaceDepth(int x, int z) {
-                return 0;
+        SurfaceRuleFrame frame = ORGANELLIUM_FRAME.get();
+        if (frame == null || frame.rule == null) {
+            return self.tryApply(x, y, z);
+        }
+        try {
+            // null = sin match (mismo contrato que vanilla).
+            return frame.rule.tryApply(x, y, z, frame.eval);
+        } catch (Throwable t) {
+            // Fail-loud -> log UNA vez y caer al arbol vanilla de ESTA posicion
+            // (el flag esta en dev; nunca silencioso).
+            if (ORGANELLIUM_EVAL_LOGGED.compareAndSet(false, true)) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-Surface")
+                        .error("[I1] eval fallo -> vanilla: {}", t.toString());
             }
+            return self.tryApply(x, y, z);
+        }
+    }
 
-            @Override
-            public double getSurfaceSecondary(int x, int z) {
-                return 0.0;
-            }
+    // ------------------------------------------------------------------
+    // MIRROR de posicion: los ARGS de vanilla = fuente exacta (sin AT de Context).
+    // ------------------------------------------------------------------
+    @Redirect(
+        method = "buildSurface",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/levelgen/SurfaceRules$Context;updateXZ(II)V"
+        )
+    )
+    private void organellium$mirrorUpdateXZ(SurfaceRules.Context self, int x, int z) {
+        self.updateXZ(x, z); // vanilla intacto (frozenOceanExtension lo usa)
+        SurfaceRuleFrame frame = ORGANELLIUM_FRAME.get();
+        if (frame != null) {
+            // Recalcula depth/secondary/minSurfaceLevel con los MISMOS metodos
+            // que vanilla (SurfaceSystem AT'd) -> mismo valor, cero AT de campos.
+            frame.eval.updateXZ(x, z);
+        }
+    }
 
-            @Override
-            public net.minecraft.core.Holder<Biome> getBiome(int x, int y, int z) {
-                return biomeManager.getBiome(new BlockPos(x, y, z));
-            }
-
-            @Override
-            public int getHeight(int x, int z) {
-                return chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z);
-            }
-
-            @Override
-            public BlockState getDefaultBlock() {
-                return net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
-            }
-
-            @Override
-            public int getSeaLevel() {
-                return 63;
-            }
-        };
-
-        return new SurfaceEvalContext(systemRef, randomState, noiseChunk);
+    @Redirect(
+        method = "buildSurface",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/world/level/levelgen/SurfaceRules$Context;updateY(IIIIII)V"
+        )
+    )
+    private void organellium$mirrorUpdateY(SurfaceRules.Context self,
+            int stoneDepthAbove, int stoneDepthBelow, int waterHeight,
+            int x, int y, int z) {
+        self.updateY(stoneDepthAbove, stoneDepthBelow, waterHeight, x, y, z);
+        SurfaceRuleFrame frame = ORGANELLIUM_FRAME.get();
+        if (frame != null) {
+            // Orden de params de vanilla: updateY(i2=above, k3=below, j2=water,
+            // i1=x, i3=y, j1=z) (buildSurface linea 148 del extract).
+            frame.eval.updateY(x, y, z, stoneDepthAbove, stoneDepthBelow, waterHeight);
+        }
     }
 }
