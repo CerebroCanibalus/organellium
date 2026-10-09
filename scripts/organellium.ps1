@@ -43,6 +43,15 @@ Examples:
 }
 
 function Do-Build {
+    # Gate COMPLETO: JUnit de los modulos puros PRIMERO (segundos, fail-fast).
+    # Hueco sellado 2026-10-09 (D0/SkyCanonicalTest): run_gradle_task default
+    # -Project organellium-neoforge -> :cytoplasm:test y :organellium-engine:test
+    # NUNCA corrían en `organellium build` (solo se compilaba engine:jar como
+    # dependencia). Sin esto, "build verde" no garantizaba los tests puros.
+    & "$LibDir\run_gradle_task.ps1" -Task 'test' -Project 'cytoplasm'
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & "$LibDir\run_gradle_task.ps1" -Task 'test' -Project 'organellium-engine'
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & "$LibDir\run_gradle_task.ps1" -Task 'build' @Rest
     exit $LASTEXITCODE
 }
