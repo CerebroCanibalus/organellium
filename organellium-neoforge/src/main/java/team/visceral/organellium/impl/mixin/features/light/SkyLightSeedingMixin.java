@@ -18,6 +18,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
+import org.apache.logging.log4j.LogManager;
 
 /**
  * [DELTA] LUX-1.1 (ADR 0013) - seeding de cielo columnar: sobreescribe
@@ -85,6 +86,18 @@ public abstract class SkyLightSeedingMixin {
     /** Direction.values() cacheado (el clone por llamada de values() seria basura/node). */
     @Unique
     private static final Direction[] ORG_DIRS = Direction.values();
+
+    /** Guard de recursion del re-seed de vecinos (solo el nivel primario re-sembr). */
+    @Unique
+    private static final ThreadLocal<Boolean> ORG_RESEEDING = ThreadLocal.withInitial(() -> false);
+
+    /** Trazabilidad del re-seed (contador + one-shot log [LuxReseed]). */
+    @Unique
+    private static final java.util.concurrent.atomic.AtomicLong ORG_RESEED_CALLS =
+            new java.util.concurrent.atomic.AtomicLong();
+    @Unique
+    private static final java.util.concurrent.atomic.AtomicBoolean ORG_RESEED_LOGGED =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     /**
      * Onda intra-chunk: (pos, entry) empujados por el seeding y por el walk propio;
@@ -231,6 +244,42 @@ public abstract class SkyLightSeedingMixin {
         // ediciones (handoff identico a vanilla: mismos entries, mismos targets).
         if (spread && org$wavePos != null && !org$wavePos.isEmpty()) {
             org$drainWave(storage, pos.x, pos.z);
+        }
+
+        // LUX-1.2b-early (B0, 2026-10-08): re-seed de vecinos = punto de fijo para los
+        // edges faltantes. La seeding original corre con nvl(vecino, empty) =
+        // NEGATIVE_INFINITY cuando el vecino aun no existe -> NO emite flags hacia el y
+        // nadie los re-emite (raiz del wobble: franja y=64-79 estable-corta, medido en
+        // detalle: 1071 celdas en 3 chunks, 100% banda de superficie). Al llegar C,
+        // re-sembrar sus vecinos EXISTENTES (idempotente, misma semantica) cubre todo
+        // par (X,Y): el que llego despues recalcula sus flags con el barrio completo.
+        // Guard ThreadLocal: solo el nivel primario re-sembr (los re-seeds NO
+        // re-sembran -> exactamente 1 nivel, sin recursion). Un vecino no-Enabled no
+        // hace nada (getDataLayerToWrite -> null -> todas las secciones continue).
+        if (Boolean.getBoolean("organellium.lux.reseedNeighbors") && !ORG_RESEEDING.get()) {
+            ORG_RESEEDING.set(true);
+            try {
+                int[][] deltas = {{pos.x + 1, pos.z}, {pos.x - 1, pos.z},
+                        {pos.x, pos.z + 1}, {pos.x, pos.z - 1}};
+                int reseeded = 0;
+                for (int[] d : deltas) {
+                    if (organellium$fetch(d[0], d[1], empty) != empty) {
+                        propagateLightSources(new ChunkPos(d[0], d[1]));
+                        reseeded++;
+                    }
+                }
+                // Trazabilidad (leccion de los 23 flags): sin esto, "el re-seed no
+                // ayudo" y "el flag nunca llego" son indistinguibles.
+                ORG_RESEED_CALLS.addAndGet(reseeded);
+                if (ORG_RESEED_LOGGED.compareAndSet(false, true)) {
+                    LogManager.getLogger("Organellium/LightStats")
+                            .info("[LuxReseed] activo en primera seed (vecinos re-sembrados"
+                                    + " en esta: {}, total acumulado: {})",
+                                    reseeded, ORG_RESEED_CALLS.get());
+                }
+            } finally {
+                ORG_RESEEDING.set(false);
+            }
         }
     }
 

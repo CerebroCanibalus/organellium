@@ -202,6 +202,9 @@ neoForge {
             // seeding (requiere skySeeding=true). Runtime check dentro del @Overwrite;
             // el aceptacion G0 = floodIncrease DEBE caer en la re-corrida del probe.
             systemProperty("organellium.lux.skySpread", providers.systemProperty("organellium.lux.skySpread").getOrElse("false"))
+            // LUX-1.2b-early (B0): re-seed de vecinos al llegar = punto de fijo para los
+            // edges faltantes (raiz del wobble: franja de superficie estable-corta).
+            systemProperty("organellium.lux.reseedNeighbors", providers.systemProperty("organellium.lux.reseedNeighbors").getOrElse("false"))
             // LUX-1.G0 (ADR 0013): probe de procedencia de enqueues (corrida diagnostica
             // con light.stats=true; decide el corte de LUX-1.2).
             systemProperty("organellium.lux.skyProbe", providers.systemProperty("organellium.lux.skyProbe").getOrElse("false"))
@@ -256,6 +259,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             systemProperty("organellium.light.parity.out",
                 providers.systemProperty("organellium.light.parity.out")
                     .getOrElse(rootProject.layout.buildDirectory.file("light-parity-$lightParityLabel.txt").get().asFile.absolutePath))
+            // B0 de LUX-1.2b (2026-10-08): chunks con vertido de celdas crudas (sky) para
+            // ver la divergencia de atractores a nivel celda. Default vacio = OFF.
+            systemProperty("organellium.light.parity.detail", providers.systemProperty("organellium.light.parity.detail").getOrElse(""))
             // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO
             // (fiddle de biomas = paridad imposible por celda; ganancia cero).
             // W2 threading: fases desviadas del hilo worldgen a pool propio (default OFF desde 2026-08-27).

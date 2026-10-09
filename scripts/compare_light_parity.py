@@ -21,6 +21,8 @@ def load(path):
                 if line.startswith("# global="):
                     global_digest = line.split("=", 1)[1].strip()
                 continue
+            if line.startswith("S "):  # detalle de celdas (B0): no es fila de parity
+                continue
             key, _, val = line.partition("=")
             rows[key] = val
     return rows, global_digest

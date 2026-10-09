@@ -51,6 +51,13 @@ public final class LightParityDumper {
     public static final String FLAG = "organellium.light.parity";
     /** Path de salida; si no esta seteado se usa {@code light-parity-<label>.txt} en el CWD. */
     public static final String OUT_FLAG = "organellium.light.parity.out";
+    /**
+     * Chunks con vertido de celdas crudas (sky, hex 4096 chars/seccion) para diagnostico
+     * de atractores (B0 de LUX-1.2b): pares "x,z" separados por PUNTO Y COMA, p.ej.
+     * "-1,-5;-9,-2;-6,6". Solo afecta al vertido (NO al criterio de estabilidad ni al
+     * digest global).
+     */
+    public static final String DETAIL_FLAG = "organellium.light.parity.detail";
     public static final String VERSION = "v1";
 
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/LightParity");
@@ -78,6 +85,7 @@ public final class LightParityDumper {
         }
         try {
             String body = awaitStableBody(level, radius);
+            String detail = buildDetail(level);
             Path out = Path.of(System.getProperty(OUT_FLAG,
                     "light-parity-" + label() + ".txt"));
             if (out.getParent() != null) {
@@ -86,12 +94,80 @@ public final class LightParityDumper {
             String header = "# organellium light-parity " + VERSION + " label=" + label()
                     + " radius=" + radius + " seed-based-scan=square\n";
             String global = globalDigest(header + body);
-            Files.writeString(out, header + body + global, StandardCharsets.US_ASCII);
-            LOGGER.info("[LightParity] escrito: {} ({})", out.toAbsolutePath(),
-                    body.lines().filter(l -> !l.startsWith("#")).count() + " lineas");
+            Files.writeString(out, header + body + detail + global, StandardCharsets.US_ASCII);
+            LOGGER.info("[LightParity] escrito: {} ({}{})", out.toAbsolutePath(),
+                    body.lines().filter(l -> !l.startsWith("#")).count() + " lineas",
+                    detail.isEmpty() ? "" : " +detalle celdas");
         } catch (Exception e) {
             LOGGER.warn("[LightParity] dump fallo: {}", e.toString(), e);
         }
+    }
+
+    /**
+     * Vertido crudo sky de los chunks en {@link #DETAIL_FLAG} (secciones top-down,
+     * hex de los 2048 bytes del DataLayer) - para ver EN CELDAS la divergencia de los
+     * atractores (B0 de LUX-1.2b: que celdas y en que direccion difiere el anillo).
+     * Se lee DESPUES del settle (fuera del criterio de estabilidad sky-only) y NO
+     * entra al digest global (solo diagnostico).
+     */
+    private static String buildDetail(ServerLevel level) {
+        String spec = System.getProperty(DETAIL_FLAG, "");
+        if (spec == null || spec.isBlank()) {
+            return "";
+        }
+        var engine = level.getChunkSource().getLightEngine();
+        StringBuilder sb = new StringBuilder();
+        for (String tok : spec.split(";")) {
+            String[] parts = tok.trim().split(",");
+            if (parts.length != 2) {
+                continue;
+            }
+            int x;
+            int z;
+            try {
+                x = Integer.parseInt(parts[0].trim());
+                z = Integer.parseInt(parts[1].trim());
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            ChunkAccess chunk = level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false);
+            sb.append("# detail chunk ").append(x).append(',').append(z);
+            if (chunk == null) {
+                sb.append(" NO-CARGADO\n");
+                continue;
+            }
+            sb.append('\n');
+            for (int i = 0; i < chunk.getSectionsCount(); i++) {
+                int sectionY = level.getSectionYFromSectionIndex(i);
+                DataLayer dl = engine.skyEngine.getDataLayerData(
+                        SectionPos.of(x, sectionY, z));
+                sb.append("# section ").append(sectionY).append('\n');
+                if (dl == null) {
+                    sb.append("S null\n");
+                } else if (dl.isDefinitelyHomogenous()) {
+                    int v = 0;
+                    for (int cand = 0; cand <= 15; cand++) {
+                        if (dl.isDefinitelyFilledWith(cand)) {
+                            v = cand;
+                            break;
+                        }
+                    }
+                    sb.append("S fill ").append(v).append('\n');
+                } else {
+                    sb.append("S ").append(hex16(dl.getData())).append('\n');
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String hex16(byte[] raw) {
+        StringBuilder sb = new StringBuilder(raw.length * 2);
+        for (byte b : raw) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
     }
 
     /**
