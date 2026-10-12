@@ -40,7 +40,18 @@ public class Vulkan {
 
     public static final boolean ENABLE_VALIDATION_LAYERS = MoltenVKConfig.validationEnabled();
 
-    public static final boolean DYNAMIC_RENDERING = false;
+    // [DELTA] D-3: experimento dynamic rendering gateado (screening PASS 2026-10-12:
+    // sesion completa con paridad visual, cero errores; nota: el pop de occlusion
+    // 2-3ms que noto el General es el lodDepthSnapshot stale de Volcanic, presente
+    // en ambos caminos, mitigacion = U3). Default OFF = camino clasico upstream.
+    public static final boolean DYNAMIC_RENDERING = Boolean.getBoolean("organellium.render.dynamicRendering");
+
+    static {
+        if (DYNAMIC_RENDERING) {
+            org.apache.logging.log4j.LogManager.getLogger("Volcanic")
+                    .info("[DynamicRender] VK_KHR_dynamic_rendering ACTIVADO (experimento D-3)");
+        }
+    }
 
     public static final Set<String> VALIDATION_LAYERS;
 
