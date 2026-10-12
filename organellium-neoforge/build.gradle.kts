@@ -283,6 +283,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             systemProperty("organellium.render.sunDirectional", providers.systemProperty("organellium.render.sunDirectional").getOrElse("false"))
             systemProperty("organellium.render.backend", providers.systemProperty("organellium.render.backend").getOrElse("gl"))
             systemProperty("organellium.render.gaussianAA", providers.systemProperty("organellium.render.gaussianAA").getOrElse("false"))
+            systemProperty("organellium.render.dynamicRendering", providers.systemProperty("organellium.render.dynamicRendering").getOrElse("false"))
+            // [DELTA] U1 R4: samples MSAA del Gaussian AA (solo 2|4 validos; otro => 4).
+            systemProperty("organellium.render.aaSamples", providers.systemProperty("organellium.render.aaSamples").getOrElse("4"))
             // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO
             // (fiddle de biomas = paridad imposible por celda; ganancia cero).
             // W2 threading: fases desviadas del hilo worldgen a pool propio (default OFF desde 2026-08-27).

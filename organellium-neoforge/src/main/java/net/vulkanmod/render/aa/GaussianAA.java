@@ -1,14 +1,19 @@
 // [DELTA] U1 (2026-10-12): Gaussian Antialiasing - decision del General Beria.
-// Tecnica de Bob Burrough (ThreatInteractive/GaussianAntialiasing, fork de bburrough,
-// MIT/public domain): en vez de muestrear la geometria en el CENTRO exacto de cada
-// pixel (jaggies), se muestrea un punto ALEATORIO dentro del pixel; la persistencia
-// de vision promedia los bordes entre frames -> suavizado perceptual con COSTO CERO
-// (por frame: 2 floats aleatorios + un translateLocal sobre la proyeccion).
-// Implementacion: jitter aleatorio por frame en la proyeccion del MUNDO, en el mismo
-// punto de inyeccion que VtuJitter (GameRendererJitterMixin -> renderLevel). Solo
-// aplica sin render-scale VTU (el VTU ya jitea con Halton para su reconstruccion;
-// sumar jitter aleatorio romperia su reproject history). Reemplaza al FXAA de
-// radiance y al SMAA muerto (archivado) como AA del renderer unificado (ADR 0014).
+// Tecnica ORIGINAL de Bob Burrough (ThreatInteractive/GaussianAntialiasing, fork de
+// bburrough, MIT/public domain - LEIDA del Codigo, no del README):
+//   CameraJitter.cs -> mode "Equirectangular" (el default del autor): por frame,
+//   azar entre 4 posiciones FIJAS (±0.25, ±0.25) pXel -> amplitud MINIMA discreta
+//   (esa es la mitigacion del jitter, no esta en el README). El original usa16
+//   camaras + shader que selecciona por-pixel (hash espacial+tiempo) entre los16
+//   renders; el adaptativo single-render conserva la parte TEMPORAL: el frustum
+//   muestrea en otra sub-posicion cada frame y la persistencia de vision promedia.
+// Mecanismo EXACTO del autor: OBLICUIDAD del frustum = elementos m02/m12 de la
+// matriz de proyeccion (mat[0,2]/mat[1,2]) -> shift CONSTANTE en NDC para todas
+// las profundidades (una asymmetric frustum = la posicion de muestreo de cada pixel
+// se mueve angularmente). ⊘translateLocal: era perspectiva-dependiente (w ~ 1/z)
+// => la mano saltaba ~1px mientras el fondo casi no se movia = jitter visible +
+// mal anti-aliasing (medido por el General en la primera version).
+// Costo: cero (4 enteros + asignar2 floats por frame, sin passes ni shaders).
 package net.vulkanmod.render.aa;
 
 import org.apache.logging.log4j.LogManager;
@@ -20,6 +25,11 @@ public final class GaussianAA {
 
     private static final Logger LOGGER = LogManager.getLogger("Volcanic");
     private static boolean logged;
+
+    /** Los 4 offsets del modo Equirectangular del autor: cuadrado de +/-0.25 pixel. */
+    private static final float QUARTER_PIXEL = 0.25f;
+    private static final float[] CORNER_X = {-QUARTER_PIXEL, QUARTER_PIXEL, QUARTER_PIXEL, -QUARTER_PIXEL};
+    private static final float[] CORNER_Y = {-QUARTER_PIXEL, -QUARTER_PIXEL, QUARTER_PIXEL, QUARTER_PIXEL};
 
     private GaussianAA() {
     }
@@ -33,19 +43,28 @@ public final class GaussianAA {
         boolean on = "true".equalsIgnoreCase(System.getProperty("organellium.render.gaussianAA", "false"));
         if (!logged) {
             logged = true;
-            LOGGER.info("[GaussianAA] organellium.render.gaussianAA={} (jitter aleatorio por frame en la proyeccion del mundo; costo cero, suavizado por persistencia de vision)",
+            LOGGER.info("[GaussianAA] organellium.render.gaussianAA={} (modo Equirectangular del autor:4 posiciones a +/-0.25px por frame, oblicuidad m02/m12, persistencia de vision)",
                     on);
         }
         return on;
     }
 
-    /** Jitter sub-pixel en X, rango [-0.5, 0.5) pixel (uniforme). */
-    public static float nextJitterX() {
-        return ThreadLocalRandom.current().nextFloat() - 0.5f;
+    /**
+     * El indice de esquina del frame (0..3): patron exacto de CameraJitter.Update
+     * (un Random.Range(0,4) por frame para h+v). El caller lo resuelve UNA vez y lo
+     * proyecta a ambos ejes con offsetX/offsetY.
+     */
+    public static int nextCornerIndex() {
+        return ThreadLocalRandom.current().nextInt(4);
     }
 
-    /** Jitter sub-pixel en Y, rango [-0.5, 0.5) pixel (uniforme). */
-    public static float nextJitterY() {
-        return ThreadLocalRandom.current().nextFloat() - 0.5f;
+    /** Offset X para un indice de esquina. */
+    public static float offsetX(int corner) {
+        return CORNER_X[corner & 3];
+    }
+
+    /** Offset Y para un indice de esquina. */
+    public static float offsetY(int corner) {
+        return CORNER_Y[corner & 3];
     }
 }

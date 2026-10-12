@@ -75,7 +75,13 @@ public class VulkanImage {
     public static VulkanImage createTextureImage(Builder builder) {
         VulkanImage image = new VulkanImage(builder);
 
-        image.createImage(builder.mipLevels, builder.width, builder.height, builder.format, builder.usage);
+        // [DELTA] U1 R4: una imagen MSAA NO es sampleable - se quita SAMPLED del
+        // usage (quien la crea decide el resto); samples pasa al createImage.
+        int usage = builder.samples > 1
+                ? builder.usage & ~VK_IMAGE_USAGE_SAMPLED_BIT
+                : builder.usage;
+
+        image.createImage(builder.mipLevels, builder.width, builder.height, builder.format, usage, builder.samples);
         image.mainImageView = createImageView(image.id, builder.format, image.aspect, builder.mipLevels);
 
         image.sampler = SamplerManager.getTextureSampler(builder.mipLevels, builder.samplerFlags);
@@ -102,6 +108,20 @@ public class VulkanImage {
         return image;
     }
 
+    // [DELTA] U1 R4: sobrecarga MSAA (Gaussian AA) - la depth multi-sampled solo
+    // lleva DEPTH_STENCIL_ATTACHMENT (no sampleable); quien la llama decide usage.
+    public static VulkanImage createDepthImage(int format, int width, int height, int usage, int samples, boolean blur, boolean clamp) {
+        VulkanImage image = VulkanImage.builder(width, height)
+                .setFormat(format)
+                .setUsage(usage)
+                .setSamples(samples)
+                .setLinearFiltering(blur)
+                .setClamp(clamp)
+                .createVulkanImage();
+
+        return image;
+    }
+
     public static VulkanImage createWhiteTexture() {
         try (MemoryStack stack = stackPush()) {
             int i = 0xFFFFFFFF;
@@ -120,17 +140,19 @@ public class VulkanImage {
         }
     }
 
-    private void createImage(int mipLevels, int width, int height, int format, int usage) {
+    private void createImage(int mipLevels, int width, int height, int format, int usage, int samples) {
 
         try (MemoryStack stack = stackPush()) {
 
             LongBuffer pTextureImage = stack.mallocLong(1);
             PointerBuffer pAllocation = stack.pointers(0L);
 
+            // [DELTA] U1 R4: samples real (1 en el camino vanilla).
             MemoryManager.createImage(width, height, mipLevels,
                     format, VK_IMAGE_TILING_OPTIMAL,
                     usage,
                     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                    samples,
                     pTextureImage,
                     pAllocation);
 
@@ -464,6 +486,8 @@ public class VulkanImage {
         int formatSize;
         byte mipLevels = 1;
         int usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        // [DELTA] U1 R4: sample count MSAA (1 = camino vanilla).
+        int samples = 1;
 
         byte samplerFlags = 0;
 
@@ -495,6 +519,12 @@ public class VulkanImage {
 
         public Builder setUsage(int usage) {
             this.usage = usage;
+            return this;
+        }
+
+        // [DELTA] U1 R4: MSAA - samples>1 => imagen multi-sampled (y sin SAMPLED).
+        public Builder setSamples(int samples) {
+            this.samples = samples;
             return this;
         }
 

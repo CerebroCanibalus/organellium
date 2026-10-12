@@ -62,12 +62,58 @@ public class SwapChain extends Framebuffer {
             this.depthAttachment = null;
         }
 
+        // [DELTA] U1 R4: las imagenes MSAA se liberan y recrean con el swapchain.
+        freeMsaaImages();
+
         if (!DYNAMIC_RENDERING) {
             this.FBO_map.forEach((pass, framebuffers) -> Arrays.stream(framebuffers).forEach(id -> vkDestroyFramebuffer(getVkDevice(), id, null)));
             this.FBO_map.clear();
         }
 
         createSwapChain();
+    }
+
+    // [DELTA] U1 R4: MSAA (Gaussian AA) - la variante Nx de este framebuffers vive en
+    // msaaColor/msaaDepth (el swapchain image y la depth 1x quedan como resolve).
+    @Override
+    public void setSamples(int samples) {
+        if (samples == this.samples) {
+            return;
+        }
+        super.setSamples(samples);
+
+        freeMsaaImages();
+        if (!DYNAMIC_RENDERING) {
+            this.FBO_map.forEach((pass, framebuffers) -> Arrays.stream(framebuffers).forEach(id -> vkDestroyFramebuffer(getVkDevice(), id, null)));
+            this.FBO_map.clear();
+        }
+        createMsaaResources();
+    }
+
+    private void createMsaaResources() {
+        if (this.samples <= 1 || this.width <= 0 || this.height <= 0) {
+            return;
+        }
+
+        this.msaaColor = VulkanImage.builder(this.width, this.height)
+                .setFormat(this.format)
+                .setUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+                .setSamples(this.samples)
+                .createVulkanImage();
+        this.msaaDepth = VulkanImage.createDepthImage(this.depthFormat, this.width, this.height,
+                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                this.samples, false, false);
+    }
+
+    private void freeMsaaImages() {
+        if (this.msaaColor != null) {
+            this.msaaColor.free();
+            this.msaaColor = null;
+        }
+        if (this.msaaDepth != null) {
+            this.msaaDepth.free();
+            this.msaaDepth = null;
+        }
     }
 
     private void createSwapChain() {
@@ -161,6 +207,8 @@ public class SwapChain extends Framebuffer {
 
         createGlIds();
         createDepthResources();
+        // [DELTA] U1 R4: (re)crea las imagenes MSAA del swapchain (no-op en 1x).
+        createMsaaResources();
     }
 
     private void createGlIds() {
@@ -184,7 +232,12 @@ public class SwapChain extends Framebuffer {
             long[] framebuffers = new long[this.swapChainImages.size()];
 
             for (int i = 0; i < this.swapChainImages.size(); ++i) {
-                LongBuffer attachments = stack.longs(this.swapChainImages.get(i).getImageView(), this.depthAttachment.getImageView());
+                // [DELTA] U1 R4: en MSAA el orden es [msaaColor, msaaDepth?, imagen
+                // swapchain (resolve), depth (resolve?)] identico a RenderPass.
+                LongBuffer attachments = this.samples > 1
+                        ? stack.longs(this.msaaColor.getAttachmentView(), this.msaaDepth.getAttachmentView(),
+                        this.swapChainImages.get(i).getImageView(), this.depthAttachment.getImageView())
+                        : stack.longs(this.swapChainImages.get(i).getImageView(), this.depthAttachment.getImageView());
 
                 LongBuffer pFramebuffer = stack.mallocLong(1);
 
@@ -251,6 +304,9 @@ public class SwapChain extends Framebuffer {
         }
 
         this.depthAttachment.free();
+
+        // [DELTA] U1 R4: disposal de las imagenes MSAA del swapchain.
+        freeMsaaImages();
     }
 
     public long getId() {

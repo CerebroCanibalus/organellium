@@ -282,6 +282,16 @@ public class Renderer {
             frameTimestampArmed = false;
         }
 
+        // [DELTA] U1 R4: Gaussian AA (MSAA + VK_EXT_sample_locations) - sample locations
+        // del frame. vkCmdSetSampleLocationsEXT es de command buffer (persiste hasta el
+        // proximo set); advanceFrame() aplica el jitter GLOBAL acotado sobre el patron
+        // fijo grid 1x1 (count=spp) = ciclado temporal sin saltos de media pantalla.
+        if (net.vulkanmod.render.aa.GaussianAASampleLocations.enabled()) {
+            net.vulkanmod.render.aa.GaussianAASampleLocations.advanceFrame();
+            EXTSampleLocations.vkCmdSetSampleLocationsEXT(commandBuffer,
+                    net.vulkanmod.render.aa.GaussianAASampleLocations.fillInfo(stack));
+        }
+
         boolean frameStart = !recordingCmds;
         recordingCmds = true;
         if (frameStart) {
@@ -600,7 +610,11 @@ public class Renderer {
         }
 
         PipelineState currentState = PipelineState.getCurrentPipelineState(boundRenderPass);
-        final long handle = pipeline.getHandle(currentState);
+        // [DELTA] U1 R4: variante MSAA del pipeline si el framebuffer ligado tiene
+        // samples>1 (Gaussian AA); samples=1 delega en el camino vanilla.
+        final int samples = boundRenderPass.getFramebuffer() != null
+                ? boundRenderPass.getFramebuffer().getSamples() : 1;
+        final long handle = pipeline.getHandle(currentState, samples);
 
         if (handle == 0L) {
             return false;

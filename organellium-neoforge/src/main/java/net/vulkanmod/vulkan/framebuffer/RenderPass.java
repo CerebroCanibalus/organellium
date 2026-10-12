@@ -34,6 +34,9 @@ public class RenderPass {
     private final int depthFinalLayout;
     private final int fbColorAttachmentCount;
     private final int fbDepthFormat;
+    // [DELTA] U1 R4: samples MSAA leidos del framebuffer (parte de la clave de
+    // compatibilidad: sin esto los VkFramebuffer cacheados colisionan entre 1x y Nx).
+    private final int msaaSamples;
     AttachmentInfo colorAttachmentInfo;
     AttachmentInfo colorAttachmentInfo2;
     AttachmentInfo depthAttachmentInfo;
@@ -73,7 +76,8 @@ public class RenderPass {
                 && a.colorFinalLayout == b.colorFinalLayout
                 && a.depthFinalLayout == b.depthFinalLayout
                 && a.fbColorAttachmentCount == b.fbColorAttachmentCount
-                && a.fbDepthFormat == b.fbDepthFormat;
+                && a.fbDepthFormat == b.fbDepthFormat
+                && a.msaaSamples == b.msaaSamples;
     }
 
     public RenderPass(Framebuffer framebuffer, AttachmentInfo colorAttachmentInfo, AttachmentInfo colorAttachmentInfo2, AttachmentInfo depthAttachmentInfo) {
@@ -98,9 +102,11 @@ public class RenderPass {
         this.depthFinalLayout = finalLayoutOf(depthAttachmentInfo);
         this.fbColorAttachmentCount = colorAttachmentCountOf(framebuffer);
         this.fbDepthFormat = depthFormatOf(framebuffer);
+        // [DELTA] U1 R4: samples MSAA del framebuffer (1 = vanilla).
+        this.msaaSamples = framebuffer != null ? Math.max(1, framebuffer.getSamples()) : 1;
         this.compatibilityKey = java.util.Objects.hash(count, this.colorFormat, this.colorFormat2,
                 this.depthAttachmentFormat, this.colorFinalLayout, this.depthFinalLayout,
-                this.fbColorAttachmentCount, this.fbDepthFormat);
+                this.fbColorAttachmentCount, this.fbDepthFormat, this.msaaSamples);
 
         if (!Vulkan.DYNAMIC_RENDERING) {
             framebuffer.addRenderPass(this);
@@ -113,9 +119,17 @@ public class RenderPass {
     private void createRenderPass() {
         creations++;
 
+        // [DELTA] U1 R4: el camino MSAA usa la API "2" (vkCreateRenderPass2, core 1.2)
+        // porque VkSubpassDescriptionDepthStencilResolve SOLO cuelga de
+        // VkSubpassDescription2 (vk.xml: structextends="VkSubpassDescription2"; la v1
+        // no tiene pNext). samples=1 => camino clasico original byte-identico.
+        if (this.msaaSamples > 1) {
+            createRenderPassMsaa();
+            return;
+        }
+
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkAttachmentDescription.Buffer attachments = VkAttachmentDescription.calloc(attachmentCount, stack);
-            VkAttachmentReference.Buffer attachmentRefs = VkAttachmentReference.calloc(attachmentCount, stack);
 
             VkSubpassDescription.Buffer subpass = VkSubpassDescription.calloc(1, stack);
             subpass.pipelineBindPoint(VK_PIPELINE_BIND_POINT_GRAPHICS);
@@ -221,17 +235,223 @@ public class RenderPass {
         }
     }
 
+    /**
+     * [DELTA] U1 R4: camino MSAA (Gaussian AA) via API "2" (vkCreateRenderPass2, core
+     * 1.2). Los attachments de color/depth van con samples=N y se ANADEN resolve
+     * attachments (samples=1): color via pResolveAttachments y depth via
+     * VkSubpassDescriptionDepthStencilResolve (AVERAGE). El orden de attachments DEBE
+     * coincidir con el del Framebuffer:
+     * [msaaColor, msaaColor2?, msaaDepth?, color, color2?, depth?].
+     */
+    private void createRenderPassMsaa() {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            final int msaaBit = net.vulkanmod.render.aa.GaussianAASampleLocations.samplesBit(this.msaaSamples);
+
+            int colorCount = (colorAttachmentInfo != null ? 1 : 0) + (colorAttachmentInfo2 != null ? 1 : 0);
+            int resolveCount = colorCount + (depthAttachmentInfo != null ? 1 : 0);
+            int totalAttachments = attachmentCount + resolveCount;
+
+            VkAttachmentDescription2.Buffer attachments = VkAttachmentDescription2.calloc(totalAttachments, stack);
+
+            int colorIdx = -1, color2Idx = -1, depthIdx = -1;
+            int colorResolveIdx = -1, color2ResolveIdx = -1, depthResolveIdx = -1;
+            int i = 0;
+            if (colorAttachmentInfo != null) colorIdx = i++;
+            if (colorAttachmentInfo2 != null) color2Idx = i++;
+            if (depthAttachmentInfo != null) depthIdx = i++;
+            if (colorAttachmentInfo != null) colorResolveIdx = i++;
+            if (colorAttachmentInfo2 != null) color2ResolveIdx = i++;
+            if (depthAttachmentInfo != null) depthResolveIdx = i++;
+
+            if (colorAttachmentInfo != null) {
+                attachments.get(colorIdx).format(colorAttachmentInfo.format)
+                        .samples(msaaBit)
+                        .loadOp(colorAttachmentInfo.loadOp)
+                        .storeOp(colorAttachmentInfo.storeOp)
+                        .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                        .stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
+                        .initialLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                        // el MSAA se queda en COLOR_ATTACHMENT_OPTIMAL; el resolve carga
+                        // la finalLayout original del color.
+                        .finalLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            }
+
+            if (colorAttachmentInfo2 != null) {
+                attachments.get(color2Idx).format(colorAttachmentInfo2.format)
+                        .samples(msaaBit)
+                        .loadOp(colorAttachmentInfo2.loadOp)
+                        .storeOp(colorAttachmentInfo2.storeOp)
+                        .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                        .stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
+                        .initialLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                        .finalLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            }
+
+            if (depthAttachmentInfo != null) {
+                attachments.get(depthIdx).format(depthAttachmentInfo.format)
+                        .samples(msaaBit)
+                        .loadOp(depthAttachmentInfo.loadOp)
+                        // el AVERAGE resolve LEE el depth MSAA -> STORE obligatorio.
+                        .storeOp(VK_ATTACHMENT_STORE_OP_STORE)
+                        .stencilLoadOp(depthAttachmentInfo.loadOp)
+                        .stencilStoreOp(VK_ATTACHMENT_STORE_OP_STORE)
+                        .initialLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                        .finalLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            }
+
+            if (colorAttachmentInfo != null) {
+                attachments.get(colorResolveIdx).format(colorAttachmentInfo.format)
+                        .samples(VK_SAMPLE_COUNT_1_BIT)
+                        .loadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                        .storeOp(VK_ATTACHMENT_STORE_OP_STORE)
+                        .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                        .stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
+                        .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED)
+                        .finalLayout(colorAttachmentInfo.finalLayout);
+            }
+
+            if (colorAttachmentInfo2 != null) {
+                attachments.get(color2ResolveIdx).format(colorAttachmentInfo2.format)
+                        .samples(VK_SAMPLE_COUNT_1_BIT)
+                        .loadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                        .storeOp(VK_ATTACHMENT_STORE_OP_STORE)
+                        .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                        .stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
+                        .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED)
+                        .finalLayout(colorAttachmentInfo2.finalLayout);
+            }
+
+            if (depthAttachmentInfo != null) {
+                attachments.get(depthResolveIdx).format(depthAttachmentInfo.format)
+                        .samples(VK_SAMPLE_COUNT_1_BIT)
+                        .loadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                        .storeOp(VK_ATTACHMENT_STORE_OP_STORE)
+                        .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                        .stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
+                        .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED)
+                        .finalLayout(depthAttachmentInfo.finalLayout);
+            }
+
+            VkSubpassDescription2.Buffer subpass = VkSubpassDescription2.calloc(1, stack);
+            subpass.pipelineBindPoint(VK_PIPELINE_BIND_POINT_GRAPHICS);
+
+            VkAttachmentReference2.Buffer colorRefs = colorCount > 0 ? VkAttachmentReference2.calloc(colorCount, stack) : null;
+            VkAttachmentReference2.Buffer resolveRefs = colorCount > 0 ? VkAttachmentReference2.calloc(colorCount, stack) : null;
+            int c = 0;
+
+            if (colorAttachmentInfo != null) {
+                colorRefs.get(c).attachment(colorIdx).layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                        .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT);
+                resolveRefs.get(c).attachment(colorResolveIdx).layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                        .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT);
+                ++c;
+            }
+
+            if (colorAttachmentInfo2 != null) {
+                colorRefs.get(c).attachment(color2Idx).layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                        .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT);
+                resolveRefs.get(c).attachment(color2ResolveIdx).layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                        .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT);
+                ++c;
+            }
+
+            if (colorCount > 0) {
+                subpass.colorAttachmentCount(colorCount);
+                subpass.pColorAttachments(colorRefs);
+                subpass.pResolveAttachments(resolveRefs);
+            }
+
+            if (depthAttachmentInfo != null) {
+                int depthAspect = VulkanImage.hasStencilComponent(depthAttachmentInfo.format)
+                        ? (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
+                        : VK_IMAGE_ASPECT_DEPTH_BIT;
+
+                VkAttachmentReference2 depthAttachmentRef = VkAttachmentReference2.calloc(stack)
+                        .attachment(depthIdx)
+                        .layout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                        .aspectMask(depthAspect);
+
+                subpass.pDepthStencilAttachment(depthAttachmentRef);
+
+                // Depth resolve AVERAGE (VkSubpassDescriptionDepthStencilResolve, core
+                // 1.2): el depth resuelto 1x es el que despues samplea Volcanic
+                // (Hi-Z, captures, post-shaders).
+                VkAttachmentReference2 depthResolveRef = VkAttachmentReference2.calloc(stack)
+                        .attachment(depthResolveIdx)
+                        .layout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+                        .aspectMask(VK_IMAGE_ASPECT_DEPTH_BIT);
+                VkSubpassDescriptionDepthStencilResolve depthResolve =
+                        VkSubpassDescriptionDepthStencilResolve.calloc(stack);
+                depthResolve.sType$Default();
+                depthResolve.depthResolveMode(VK12.VK_RESOLVE_MODE_AVERAGE_BIT);
+                depthResolve.stencilResolveMode(VK12.VK_RESOLVE_MODE_SAMPLE_ZERO_BIT);
+                depthResolve.pDepthStencilResolveAttachment(depthResolveRef);
+                subpass.pNext(depthResolve.address());
+            }
+
+            VkRenderPassCreateInfo2 renderPassInfo = VkRenderPassCreateInfo2.calloc(stack);
+            renderPassInfo.sType$Default()
+                    .pAttachments(attachments)
+                    .pSubpasses(subpass);
+
+            switch (colorAttachmentInfo.finalLayout) {
+                case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR -> {
+                    VkSubpassDependency2.Buffer subpassDependencies = VkSubpassDependency2.calloc(1, stack);
+                    subpassDependencies.get(0).sType$Default()
+                            .srcSubpass(VK_SUBPASS_EXTERNAL)
+                            .dstSubpass(0)
+                            .srcStageMask(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT)
+                            .dstStageMask(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT)
+                            .srcAccessMask(0)
+                            .dstAccessMask(0);
+
+                    renderPassInfo.pDependencies(subpassDependencies);
+                }
+                case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL -> {
+                    int srcStages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+                    int srcAccess = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                    if (depthAttachmentInfo != null && depthAttachmentInfo.finalLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+                        srcStages |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+                        srcAccess |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                    }
+                    VkSubpassDependency2.Buffer subpassDependencies = VkSubpassDependency2.calloc(1, stack);
+                    subpassDependencies.get(0).sType$Default()
+                            .srcSubpass(0)
+                            .dstSubpass(VK_SUBPASS_EXTERNAL)
+                            .srcStageMask(srcStages)
+                            .dstStageMask(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT)
+                            .srcAccessMask(srcAccess)
+                            .dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+
+                    renderPassInfo.pDependencies(subpassDependencies);
+                }
+            }
+
+            LongBuffer pRenderPass = stack.mallocLong(1);
+
+            if (VK12.vkCreateRenderPass2(Vulkan.getVkDevice(), renderPassInfo, null, pRenderPass) != VK_SUCCESS) {
+                throw new RuntimeException("Failed to create MSAA render pass");
+            }
+
+            id = pRenderPass.get(0);
+        }
+    }
+
     public void beginRenderPass(VkCommandBuffer commandBuffer, long framebufferId, MemoryStack stack) {
 
-        if (colorAttachmentInfo != null
-                && framebuffer.getColorAttachment().getCurrentLayout() != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-            framebuffer.getColorAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        if (colorAttachmentInfo2 != null
-                && framebuffer.getColorAttachment2().getCurrentLayout() != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-            framebuffer.getColorAttachment2().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        if (depthAttachmentInfo != null
-                && framebuffer.getDepthAttachment().getCurrentLayout() != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
-            framebuffer.getDepthAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        // [DELTA] U1 R4: con MSAA las transiciones de layout van sobre las IMAGENES
+        // multi-sampled (las resueltas 1x transicionan por sus finalLayouts aqui y en
+        // endRenderPass, igual que antes); samples=1 = camino original byte-identico.
+        final boolean msaa = this.msaaSamples > 1;
+        if (colorAttachmentInfo != null)
+            transitionIfNeeded(stack, commandBuffer, msaa ? framebuffer.getMsaaColor() : framebuffer.getColorAttachment(),
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        if (colorAttachmentInfo2 != null)
+            transitionIfNeeded(stack, commandBuffer, msaa ? framebuffer.getMsaaColor2() : framebuffer.getColorAttachment2(),
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        if (depthAttachmentInfo != null)
+            transitionIfNeeded(stack, commandBuffer, msaa ? framebuffer.getMsaaDepth() : framebuffer.getDepthAttachment(),
+                    VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
 
         VkRenderPassBeginInfo renderPassInfo = VkRenderPassBeginInfo.calloc(stack);
         renderPassInfo.sType$Default();
@@ -243,19 +463,34 @@ public class RenderPass {
         renderArea.extent().set(framebuffer.getWidth(), framebuffer.getHeight());
         renderPassInfo.renderArea(renderArea);
 
-        VkClearValue.Buffer clearValues = VkClearValue.malloc(this.attachmentCount, stack);
-        int cv = 0;
-        clearValues.get(cv++).color().float32(VRenderSystem.clearColor);
+        // [DELTA] U1 R4: los clear values se indexan por INDICE DE ATTACHMENT; en MSAA
+        // los clears van en los attachments multi-sampled (los resolve son DONT_CARE).
+        int totalAttachments = attachmentCount + (msaa
+                ? (colorAttachmentInfo != null ? 1 : 0) + (colorAttachmentInfo2 != null ? 1 : 0) + (depthAttachmentInfo != null ? 1 : 0)
+                : 0);
+        VkClearValue.Buffer clearValues = VkClearValue.malloc(totalAttachments, stack);
+        int colorIdx = 0;
+        int depthIdx = (colorAttachmentInfo != null ? 1 : 0) + (colorAttachmentInfo2 != null ? 1 : 0);
+        if (colorAttachmentInfo != null)
+            clearValues.get(colorIdx).color().float32(VRenderSystem.clearColor);
         if (colorAttachmentInfo2 != null)
-            clearValues.get(cv++).color().float32(stack.floats(0.0f, 0.0f, 0.0f, 0.0f));
+            clearValues.get(colorIdx + 1).color().float32(stack.floats(0.0f, 0.0f, 0.0f, 0.0f));
         if (depthAttachmentInfo != null)
-            clearValues.get(cv).depthStencil().set(VRenderSystem.clearDepthValue, VRenderSystem.clearStencilValue);
+            clearValues.get(depthIdx).depthStencil().set(VRenderSystem.clearDepthValue, VRenderSystem.clearStencilValue);
 
         renderPassInfo.pClearValues(clearValues);
 
         vkCmdBeginRenderPass(commandBuffer, renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
 
         Renderer.getInstance().setBoundRenderPass(this);
+    }
+
+    private static void transitionIfNeeded(MemoryStack stack, VkCommandBuffer commandBuffer,
+                                           VulkanImage image, int layout) {
+        if (image == null || image.getCurrentLayout() == layout) {
+            return;
+        }
+        image.transitionImageLayout(stack, commandBuffer, layout);
     }
 
     public void endRenderPass(VkCommandBuffer commandBuffer) {

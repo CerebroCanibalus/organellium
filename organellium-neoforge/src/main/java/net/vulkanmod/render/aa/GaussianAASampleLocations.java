@@ -1,0 +1,256 @@
+// [DELTA] U1 R4 (2026-10-12): MSAA real + VK_EXT_sample_locations. La rama de
+// PROMEDIADO de la tecnica "Gaussian Antialiasing" (Bob Burrough): el pipeline
+// renderiza N samples por pixel (VK_SAMPLE_COUNT_2/4_BIT) con posiciones de muestra
+// CUSTOM (grid 1x1 = count x spp = 2 o 4 posiciones, patron rotated-grid fijo) y el
+// render pass los RESUELVE (pResolveAttachments + depth AVERAGE) => promediado POR
+// FRAME dentro del propio frame (NO estocastico 1-spp). Un jitter GLOBAL acotado
+// (+/-0.10 por eje, modulo 1, clamp al rango del device) por frame cicla el patron
+// temporalmente SIN saltos de media pantalla (persistencia de vision encima).
+// El device GTX1060 reporta maxGrid=1x1 => el patron DEBE ser grid 1x1 con
+// count = spp (VU legal). Un grid 4x4 era el bug que causaba ruido: el driver se
+// quedaba con 1 posicion global por frame.
+// Spec verificada: coord upper-left origin dentro del pixel (VkSampleLocationEXT),
+// rango device [0.0,0.9375]; sampleLocationsInfo del pipeline se ignora con dynamic
+// state (VkPipelineSampleLocationsStateCreateInfoEXT) -> patron libre por frame.
+// Fallback: si el device no reporta VK_SAMPLE_COUNT_1_BIT en sampleLocationSampleCounts
+// o la extension falta -> enabled()=false con log one-shot = muestreo vanilla.
+package net.vulkanmod.render.aa;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.EXTSampleLocations;
+import org.lwjgl.vulkan.VK11;
+import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
+import org.lwjgl.vulkan.VkPhysicalDeviceSampleLocationsPropertiesEXT;
+import org.lwjgl.vulkan.VkSampleLocationEXT;
+import org.lwjgl.vulkan.VkSampleLocationsInfoEXT;
+
+import java.util.concurrent.ThreadLocalRandom;
+
+public final class GaussianAASampleLocations {
+
+    private static final Logger LOGGER = LogManager.getLogger("Volcanic");
+
+    /** Techo del flag organellium.render.aaSamples (acepta 2 o 4; otro => 4). */
+    public static final int MAX_SAMPLES = 4;
+
+    /** Tope seguro de coordenada del patron (rango maximo medido en el device). */
+    public static final float COORD_SAFE_MAX = 0.9375f;
+
+    /** Amplitud del jitter temporal global por eje (modulo 1, luego clamp). */
+    public static final float JITTER_AMPLITUDE = 0.10f;
+
+    // Patron base fijo por spp (posiciones sub-pixel, origin upper-left, dentro de
+    // [0, COORD_SAFE_MAX]). spp=4: rotated-grid del diseno; spp=2: diagonal.
+    // [DELTA] Fix typo del patron: rotated-grid canonico 4x (1,3),(3,7),(5,1),(7,5)/8
+    // (cada coordenada usada exactamente 2 veces = sin bias direccional; el spec previo
+    // duplicaba X=0.875).
+    private static final float[] BASE4_X = {0.125f, 0.375f, 0.625f, 0.875f};
+    private static final float[] BASE4_Y = {0.375f, 0.875f, 0.125f, 0.625f};
+    private static final float[] BASE2_X = {0.25f, 0.75f};
+    private static final float[] BASE2_Y = {0.25f, 0.75f};
+
+    private static volatile boolean extensionPresent;
+    private static volatile boolean supported;
+    private static volatile boolean probeRan;
+    private static volatile float jitterX;
+    private static volatile float jitterY;
+    private static volatile float coordMin = 0.0f;
+    private static volatile float coordMax = COORD_SAFE_MAX;
+
+    private GaussianAASampleLocations() {
+    }
+
+    /**
+     * Probe en runtime (se llama al crear el device, antes de cualquier pipeline):
+     * extension presente + sampleLocationSampleCounts contiene VK_SAMPLE_COUNT_1_BIT
+     * (MC usa pipelines de1 sample - es LA pregunta de la GTX 1060).
+     * NOTA: VK_EXT_sample_locations NO tiene feature struct en Vulkan (verificado en
+     * la spec: los See-Also de VkSampleLocationsInfoEXT/VkPipelineSampleLocationsState
+     * no listan ningun FeaturesEXT y LWJGL no lo expone) -> habilitar la extension de
+     * device es suficiente. One-shot SIEMPRE (flag nunca-llegado vs no-soportado).
+     */
+    public static void probe(org.lwjgl.vulkan.VkPhysicalDevice physicalDevice) {
+        if (probeRan) {
+            return;
+        }
+        probeRan = true;
+
+        boolean active = GaussianAA.active();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            // 1) Extension de device presente? (enumeracion en2 llamadas: count -> buffer)
+            java.nio.IntBuffer pCount = stack.ints(0);
+            int r = org.lwjgl.vulkan.VK10.vkEnumerateDeviceExtensionProperties(
+                    physicalDevice, (CharSequence) null, pCount, null);
+            if (r != org.lwjgl.vulkan.VK10.VK_SUCCESS) {
+                throw new IllegalStateException("vkEnumerateDeviceExtensionProperties failed: " + r);
+            }
+            boolean ext = false;
+            int count = pCount.get(0);
+            if (count > 0) {
+                org.lwjgl.vulkan.VkExtensionProperties.Buffer exts =
+                        org.lwjgl.vulkan.VkExtensionProperties.calloc(count, stack);
+                java.nio.IntBuffer pCount2 = stack.ints(count);
+                org.lwjgl.vulkan.VK10.vkEnumerateDeviceExtensionProperties(
+                        physicalDevice, (CharSequence) null, pCount2, exts);
+                for (int i = 0; i < pCount2.get(0); i++) {
+                    if (EXTSampleLocations.VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME.equals(exts.get(i).extensionNameString())) {
+                        ext = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!ext) {
+                extensionPresent = false;
+                supported = false;
+                LOGGER.info("[GaussianAA] VK_EXT_sample_locations NO presente en el device (flag={}) -> muestreo vanilla", active);
+                return;
+            }
+            extensionPresent = true;
+
+            // 2) Propiedades: counts (contiene 1-bit?), grid max, rango de coordenadas.
+            VkPhysicalDeviceSampleLocationsPropertiesEXT props =
+                    VkPhysicalDeviceSampleLocationsPropertiesEXT.calloc(stack);
+            props.sType$Default();
+            VkPhysicalDeviceProperties2 props2 = VkPhysicalDeviceProperties2.calloc(stack);
+            props2.sType$Default();
+            props2.pNext(props.address());
+            VK11.vkGetPhysicalDeviceProperties2(physicalDevice, props2);
+
+            int counts = props.sampleLocationSampleCounts();
+            boolean oneBit = (counts & VK11.VK_SAMPLE_COUNT_1_BIT) != 0;
+            java.nio.FloatBuffer rangeBuf = props.sampleLocationCoordinateRange();
+            coordMin = rangeBuf.get(0);
+            coordMax = rangeBuf.get(1);
+
+            supported = oneBit;
+            int gridW = props.maxSampleLocationGridSize().width();
+            int gridH = props.maxSampleLocationGridSize().height();
+            LOGGER.info(
+                    "[GaussianAA] probe VK_EXT_sample_locations: ext=true counts=0x{} maxGrid={}x{} range=[{},{}] variable={} counts1ppp={} -> supported={} (flag={})",
+                    Integer.toHexString(counts), gridW, gridH, coordMin, coordMax,
+                    props.variableSampleLocations(), oneBit, supported, active);
+            if (active && !supported) {
+                LOGGER.warn("[GaussianAA] flag ON pero el device NO soporta sample locations -> muestreo vanilla");
+            } else if (active) {
+                LOGGER.info("[GaussianAA] MSAA activo: patron fijo grid 1x1 (count=spp) + jitter temporal global acotado (+-{}/-{} por frame)",
+                        JITTER_AMPLITUDE, JITTER_AMPLITUDE);
+            }
+        } catch (Throwable t) {
+            supported = false;
+            LOGGER.warn("[GaussianAA] probe fallo ({}), fallback a muestreo vanilla", t.toString());
+        }
+    }
+
+    /** true si el flag esta ON y el device lo soporta (unico gate de TODA la feature). */
+    public static boolean enabled() {
+        return supported && GaussianAA.active();
+    }
+
+    /**
+     * Lee y clampa el flag organellium.render.aaSamples (default 4): solo 2 o 4
+     * son validos; cualquier otro valor (o parseo fallido) => 4. Puro (sin gate
+     * de supported) para poder testear el clamp sin dispositivo Vulkan.
+     */
+    public static int parseSampleCount() {
+        String raw = System.getProperty("organellium.render.aaSamples", "4");
+        int n;
+        try {
+            n = Integer.parseInt(raw.trim());
+        } catch (NumberFormatException e) {
+            return MAX_SAMPLES;
+        }
+        return (n == 2 || n == MAX_SAMPLES) ? n : MAX_SAMPLES;
+    }
+
+    /**
+     * Samples MSAA por frame: el flag aaSamples (2|4) solo si el Gaussian AA esta
+     * habilitado (probe + flag maestro); si no 1 (camino vanilla byte-identico).
+     */
+    public static int msaaSamples() {
+        return enabled() ? parseSampleCount() : 1;
+    }
+
+    /** VK_SAMPLE_COUNT_X_BIT correspondiente a un conteo de samples (1|2|4). */
+    public static int samplesBit(int samples) {
+        return switch (samples) {
+            case 2 -> VK11.VK_SAMPLE_COUNT_2_BIT;
+            case MAX_SAMPLES -> VK11.VK_SAMPLE_COUNT_4_BIT;
+            default -> VK11.VK_SAMPLE_COUNT_1_BIT;
+        };
+    }
+
+    /** VK_SAMPLE_COUNT_X_BIT del conteo activo (msaaSamples()). */
+    public static int msaaSamplesBit() {
+        return samplesBit(msaaSamples());
+    }
+
+    /**
+     * Nuevo jitter GLOBAL del frame: offset aleatorio uniforme en
+     * [-JITTER_AMPLITUDE, +JITTER_AMPLITUDE] en x e y, SUMADO a todas las
+     * posiciones del patron (envuelto modulo 1 y clampado al rango del device).
+     * Ciclado temporal SIN saltos de media pantalla.
+     */
+    public static void advanceFrame() {
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        jitterX = (random.nextFloat() * 2.0f - 1.0f) * JITTER_AMPLITUDE;
+        jitterY = (random.nextFloat() * 2.0f - 1.0f) * JITTER_AMPLITUDE;
+    }
+
+    /** Patron base puro X de la muestra `i` para un conteo de samples (2|4). */
+    public static float baseX(int i, int samples) {
+        return samples == 2 ? BASE2_X[i] : BASE4_X[i & 3];
+    }
+
+    /** Patron base puro Y de la muestra `i` para un conteo de samples (2|4). */
+    public static float baseY(int i, int samples) {
+        return samples == 2 ? BASE2_Y[i] : BASE4_Y[i & 3];
+    }
+
+    /** Posicion X ACTUAL (base + jitter del frame, modulo 1, clamp) de la muestra i. */
+    public static float sampleX(int i, int samples) {
+        return wrapClamp(baseX(i, samples) + jitterX);
+    }
+
+    /** Posicion Y ACTUAL (base + jitter del frame, modulo 1, clamp) de la muestra i. */
+    public static float sampleY(int i, int samples) {
+        return wrapClamp(baseY(i, samples) + jitterY);
+    }
+
+    /** Modulo 1 (resultado en [0,1)) y luego clamp al rango seguro del device. */
+    private static float wrapClamp(float v) {
+        float wrapped = v - (float) Math.floor(v);
+        float min = coordMin;
+        float max = Math.min(coordMax, COORD_SAFE_MAX);
+        return Math.max(min, Math.min(max, wrapped));
+    }
+
+    /**
+     * VkSampleLocationsInfoEXT del frame para el conteo activo: grid 1x1,
+     * sampleLocationsPerPixel = spp-bit, count = spp (VU-01527), posiciones =
+     * patron base + jitter global actual.
+     */
+    public static VkSampleLocationsInfoEXT fillInfo(MemoryStack stack) {
+        int spp = msaaSamples();
+        VkSampleLocationsInfoEXT info = VkSampleLocationsInfoEXT.calloc(stack);
+        info.sType$Default();
+        info.sampleLocationsPerPixel(samplesBit(spp));
+        info.sampleLocationGridSize(e -> {
+            e.width(1);
+            e.height(1);
+        });
+        VkSampleLocationEXT.Buffer locations = VkSampleLocationEXT.calloc(spp, stack);
+        for (int i = 0; i < spp; i++) {
+            locations.get(i).x(sampleX(i, spp));
+            locations.get(i).y(sampleY(i, spp));
+        }
+        info.pSampleLocations(locations);
+        // LWJGL 3.3.3 NO expone setter instance de sampleLocationsCount (lo deriva del
+        // buffer/grid) -> escritura explicita via accessor estatico para garantizar
+        // count = spp x gridW x gridH = spp x 1 x 1 (VU-01527).
+        VkSampleLocationsInfoEXT.nsampleLocationsCount(info.address(), spp);
+        return info;
+    }
+}

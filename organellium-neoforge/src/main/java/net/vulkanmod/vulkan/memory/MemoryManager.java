@@ -178,6 +178,14 @@ public class MemoryManager {
 
     public static synchronized void createImage(int width, int height, int mipLevels, int format, int tiling, int usage, int memProperties,
                                                 LongBuffer pTextureImage, PointerBuffer pTextureImageMemory) {
+        // [DELTA] U1 R4: delegacion con 1 sample (camino vanilla byte-identico).
+        createImage(width, height, mipLevels, format, tiling, usage, memProperties, VK_SAMPLE_COUNT_1_BIT,
+                pTextureImage, pTextureImageMemory);
+    }
+
+    // [DELTA] U1 R4: sobrecarga con samples para imagenes MSAA (Gaussian AA).
+    public static synchronized void createImage(int width, int height, int mipLevels, int format, int tiling, int usage, int memProperties,
+                                                int samples, LongBuffer pTextureImage, PointerBuffer pTextureImageMemory) {
         if (CompatProfiler.ENABLED) {
             CompatProfiler.vulkanAllocations++;
         }
@@ -197,7 +205,17 @@ public class MemoryManager {
             imageInfo.tiling(tiling);
             imageInfo.initialLayout(VK_IMAGE_LAYOUT_UNDEFINED);
             imageInfo.usage(usage);
-            imageInfo.samples(VK_SAMPLE_COUNT_1_BIT);
+            // [DELTA] U1 R4: sample count real (MSAA) en vez del 1x fijo.
+            imageInfo.samples(samples);
+
+            // [DELTA] U1 R3: Gaussian AA - las imagenes depth renderizadas con sample
+            // locations custom necesitan el flag de compatibilidad para sus transiciones
+            // de layout (VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT).
+            if (net.vulkanmod.render.aa.GaussianAASampleLocations.enabled()
+                    && (usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
+                imageInfo.flags(imageInfo.flags()
+                        | org.lwjgl.vulkan.EXTSampleLocations.VK_IMAGE_CREATE_SAMPLE_LOCATIONS_COMPATIBLE_DEPTH_BIT_EXT);
+            }
 
             imageInfo.pQueueFamilyIndices(stack.ints(0, 1));
 

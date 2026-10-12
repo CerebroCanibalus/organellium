@@ -106,6 +106,10 @@ public class DefaultMainPass implements MainPass {
         this.mainFramebuffer = this.swapChain;
         this.frameGraph = RenderPipelines.active().frameGraph().get();
 
+        // [DELTA] U1 R4: MSAA (Gaussian AA) - el conteo es constante por sesion; se
+        // fija en el framebuffers ANTES de construir los render passes (1x = no-op).
+        this.swapChain.setSamples(net.vulkanmod.render.aa.GaussianAASampleLocations.msaaSamples());
+
         bindRenderPasses();
         createPresentRenderPass();
     }
@@ -213,6 +217,8 @@ public class DefaultMainPass implements MainPass {
                     .setLinearFiltering(true)
                     .setColorAttachment2Format(VK_FORMAT_R16G16B16A16_SFLOAT)
                     .setDepthFormat(org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT)
+                    // [DELTA] U1 R4: MSAA en el target escalado (Gaussian AA; 1x = no-op).
+                    .setSamples(net.vulkanmod.render.aa.GaussianAASampleLocations.msaaSamples())
                     .build();
             this.scaledColorAttachmentGlId = GlTexture.genTextureId();
             GlTexture.bindIdToImage(this.scaledColorAttachmentGlId, this.scaledFramebuffer.getColorAttachment());

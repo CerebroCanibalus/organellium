@@ -42,16 +42,20 @@ public final class VtuJitter {
         }
 
         if (!wanted) {
-            // [DELTA] U1 (2026-10-12): Gaussian Antialiasing (tecnica de Bob Burrough,
-            // ver net/vulkanmod/render/aa/GaussianAA). Sin VTU, el jitter de la
-            // proyeccion es ALEATORIO por frame en [-0.5, 0.5) pixel: la persistencia
-            // de vision promedia los bordes = suavizado perceptual costo cero.
-            // Con VTU activo gana el jitter de Halton del propio VTU (su present
-            // history lo requiere); no se suman.
-            if (net.vulkanmod.render.aa.GaussianAA.active()) {
-                pixelX = net.vulkanmod.render.aa.GaussianAA.nextJitterX();
-                pixelY = net.vulkanmod.render.aa.GaussianAA.nextJitterY();
-                worldProjection.translateLocal(2.0f * pixelX / width, -2.0f * pixelY / height, 0.0f);
+            // [DELTA] U1 R3: Gaussian Antialiasing (tecnica de Bob Burrough, ver
+            // net/vulkanmod/render/aa/GaussianAA). JERARQUIA: si el device soporta
+            // VK_EXT_sample_locations (muestreo ESPATIAL real por pixel, no mueve la
+            // imagen), el jitter temporal de la proyeccion NO aplica (era el que
+            // movia el cielo entre frames); el oblicuo m02/m12 queda SOLO como
+            // fallback temporal cuando el device no soporta sample locations.
+            if (net.vulkanmod.render.aa.GaussianAA.active()
+                    && !net.vulkanmod.render.aa.GaussianAASampleLocations.enabled()) {
+                int corner = net.vulkanmod.render.aa.GaussianAA.nextCornerIndex();
+                pixelX = net.vulkanmod.render.aa.GaussianAA.offsetX(corner);
+                pixelY = net.vulkanmod.render.aa.GaussianAA.offsetY(corner);
+                // Unidades:1/(width/2) =2/width = NDC de1 pixel (SetObliqueness del autor).
+                worldProjection.m02(2.0f * pixelX / width);
+                worldProjection.m12(-2.0f * pixelY / height);
             } else {
                 phase = 0;
                 pixelX = 0.0f;

@@ -25,6 +25,9 @@ import static org.lwjgl.vulkan.VK10.*;
 
 public class GraphicsPipeline extends Pipeline {
     private final Object2LongMap<PipelineState> graphicsPipelines = new Object2LongOpenHashMap<>();
+    // [DELTA] U1 R4: variantes MSAA (Gaussian AA) cacheadas aparte - el mapa de arriba
+    // sigue siendo SOLO el camino 1x (vanilla byte-identico).
+    private final Object2LongMap<PipelineState> msaaPipelines = new Object2LongOpenHashMap<>();
     private static final Set<String> loggedPipelineFailures = ConcurrentHashMap.newKeySet();
 
     private static int builds;
@@ -51,7 +54,7 @@ public class GraphicsPipeline extends Pipeline {
         createShaderModules(builder.vertShaderSPIRV, builder.fragShaderSPIRV);
 
         if (builder.renderPass != null)
-            graphicsPipelines.computeIfAbsent(PipelineState.DEFAULT, this::createGraphicsPipeline);
+            graphicsPipelines.computeIfAbsent(PipelineState.DEFAULT, s -> createGraphicsPipeline((PipelineState) s, 1));
 
         createDescriptorSets(Renderer.getFramesNum());
 
@@ -64,17 +67,30 @@ public class GraphicsPipeline extends Pipeline {
 
     public long getHandle(PipelineState state) {
         if (!CompatProfiler.ENABLED) {
-            return graphicsPipelines.computeIfAbsent(state, this::createGraphicsPipeline);
+            return graphicsPipelines.computeIfAbsent(state, s -> createGraphicsPipeline((PipelineState) s, 1));
         }
         long[] wasMiss = {0};
-        long handle = graphicsPipelines.computeIfAbsent(state, s -> { wasMiss[0] = 1; return createGraphicsPipeline((PipelineState) s); });
+        long handle = graphicsPipelines.computeIfAbsent(state, s -> { wasMiss[0] = 1; return createGraphicsPipeline((PipelineState) s, 1); });
         if (wasMiss[0] == 1) CompatProfiler.shaderCacheMisses++; else CompatProfiler.shaderCacheHits++;
         return handle;
     }
 
-    private long createGraphicsPipeline(PipelineState state) {
+    /**
+     * [DELTA] U1 R4: variante por sample count (Gaussian AA). samples<=1 delega en el
+     * camino 1x existente; samples>1 usa el mapa MSAA (rasterizationSamples=N + sample
+     * locations por dynamic state). El caller (Renderer.bindGraphicsPipeline) resuelve
+     * el conteo desde el framebuffer del render pass ligado.
+     */
+    public long getHandle(PipelineState state, int samples) {
+        if (samples <= 1) {
+            return getHandle(state);
+        }
+        return this.msaaPipelines.computeIfAbsent(state, s -> createGraphicsPipeline((PipelineState) s, samples));
+    }
+
+    private long createGraphicsPipeline(PipelineState state, int samples) {
         long start = System.nanoTime();
-        long handle = buildGraphicsPipeline(state);
+        long handle = buildGraphicsPipeline(state, samples);
         buildNanos += System.nanoTime() - start;
         builds++;
         return handle;
@@ -102,7 +118,7 @@ public class GraphicsPipeline extends Pipeline {
         return total;
     }
 
-    private long buildGraphicsPipeline(PipelineState state) {
+    private long buildGraphicsPipeline(PipelineState state, int samples) {
         try (MemoryStack stack = stackPush()) {
             ByteBuffer entryPoint = stack.UTF8("main");
 
@@ -157,7 +173,42 @@ public class GraphicsPipeline extends Pipeline {
             VkPipelineMultisampleStateCreateInfo multisampling = VkPipelineMultisampleStateCreateInfo.calloc(stack);
             multisampling.sType(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
             multisampling.sampleShadingEnable(false);
-            multisampling.rasterizationSamples(VK_SAMPLE_COUNT_1_BIT);
+            // [DELTA] U1 R4: sample count de ESTA variante (1x = vanilla).
+            multisampling.rasterizationSamples(samples > 1
+                    ? net.vulkanmod.render.aa.GaussianAASampleLocations.samplesBit(samples)
+                    : VK_SAMPLE_COUNT_1_BIT);
+
+            // [DELTA] U1 R4: Gaussian AA (VK_EXT_sample_locations). SOLO las variantes
+            // MSAA (samples>1) llevan sample locations + su dynamic state; las 1x no
+            // cambian. El sampleLocationsInfo estatico es un dummy VALIDO (grid 1x1,
+            // count=spp, posiciones dentro del rango) - con
+            // VK_DYNAMIC_STATE_SAMPLE_LOCATIONS_EXT la spec lo ignora y manda el set
+            // por frame (patron + jitter del frame). Solo si el probe dio soporte.
+            final boolean gaussianSampleLoc = samples > 1
+                    && net.vulkanmod.render.aa.GaussianAASampleLocations.enabled();
+            if (gaussianSampleLoc) {
+                org.lwjgl.vulkan.VkPipelineSampleLocationsStateCreateInfoEXT sampleLocationsState =
+                        org.lwjgl.vulkan.VkPipelineSampleLocationsStateCreateInfoEXT.calloc(stack);
+                sampleLocationsState.sType$Default();
+                sampleLocationsState.sampleLocationsEnable(true);
+                org.lwjgl.vulkan.VkSampleLocationsInfoEXT staticInfo = sampleLocationsState.sampleLocationsInfo();
+                staticInfo.sType$Default();
+                staticInfo.sampleLocationsPerPixel(net.vulkanmod.render.aa.GaussianAASampleLocations.samplesBit(samples));
+                staticInfo.sampleLocationGridSize(e -> {
+                    e.width(1);
+                    e.height(1);
+                });
+                org.lwjgl.vulkan.VkSampleLocationEXT.Buffer locs =
+                        org.lwjgl.vulkan.VkSampleLocationEXT.calloc(samples, stack);
+                for (int s = 0; s < samples; s++) {
+                    locs.get(s).x(net.vulkanmod.render.aa.GaussianAASampleLocations.sampleX(s, samples));
+                    locs.get(s).y(net.vulkanmod.render.aa.GaussianAASampleLocations.sampleY(s, samples));
+                }
+                staticInfo.pSampleLocations(locs);
+                // count derivado por LWJGL es (spp x 1 x 1 = spp); fijado explicito (VU-01527).
+                org.lwjgl.vulkan.VkSampleLocationsInfoEXT.nsampleLocationsCount(staticInfo.address(), samples);
+                multisampling.pNext(sampleLocationsState.address());
+            }
 
             VkPipelineDepthStencilStateCreateInfo depthStencil = VkPipelineDepthStencilStateCreateInfo.calloc(stack);
             depthStencil.sType(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
@@ -218,23 +269,32 @@ public class GraphicsPipeline extends Pipeline {
             VkPipelineDynamicStateCreateInfo dynamicStates = VkPipelineDynamicStateCreateInfo.calloc(stack);
             dynamicStates.sType(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
 
+            // [DELTA] U1 R3: los dynamic states en int[] para poder ANADIR condicionalmente
+            // VK_DYNAMIC_STATE_SAMPLE_LOCATIONS_EXT (Gaussian AA) sin duplicar las4 ramas.
+            int[] baseDynamicStates;
             if (topology == VK_PRIMITIVE_TOPOLOGY_LINE_LIST || polygonMode == VK_POLYGON_MODE_LINE) {
                 if (stencilEnabled)
-                    dynamicStates.pDynamicStates(stack.ints(VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+                    baseDynamicStates = new int[]{VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
                             VK_DYNAMIC_STATE_LINE_WIDTH, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
-                            VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_BLEND_CONSTANTS));
+                            VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_BLEND_CONSTANTS};
                 else
-                    dynamicStates.pDynamicStates(stack.ints(VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
-                            VK_DYNAMIC_STATE_LINE_WIDTH, VK_DYNAMIC_STATE_BLEND_CONSTANTS));
+                    baseDynamicStates = new int[]{VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+                            VK_DYNAMIC_STATE_LINE_WIDTH, VK_DYNAMIC_STATE_BLEND_CONSTANTS};
             } else {
                 if (stencilEnabled)
-                    dynamicStates.pDynamicStates(stack.ints(VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+                    baseDynamicStates = new int[]{VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
                             VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
-                            VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_BLEND_CONSTANTS));
+                            VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_BLEND_CONSTANTS};
                 else
-                    dynamicStates.pDynamicStates(stack.ints(VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_VIEWPORT,
-                            VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS));
+                    baseDynamicStates = new int[]{VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_VIEWPORT,
+                            VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS};
             }
+            if (gaussianSampleLoc) {
+                baseDynamicStates = java.util.Arrays.copyOf(baseDynamicStates, baseDynamicStates.length + 1);
+                baseDynamicStates[baseDynamicStates.length - 1] =
+                        org.lwjgl.vulkan.EXTSampleLocations.VK_DYNAMIC_STATE_SAMPLE_LOCATIONS_EXT;
+            }
+            dynamicStates.pDynamicStates(stack.ints(baseDynamicStates));
 
             VkGraphicsPipelineCreateInfo.Buffer pipelineInfo = VkGraphicsPipelineCreateInfo.calloc(1, stack);
             pipelineInfo.sType(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
@@ -298,6 +358,12 @@ public class GraphicsPipeline extends Pipeline {
             vkDestroyPipeline(DeviceManager.vkDevice, pipeline, null);
         });
         graphicsPipelines.clear();
+
+        // [DELTA] U1 R4: destruccion de las variantes MSAA (Gaussian AA).
+        this.msaaPipelines.forEach((state, pipeline) -> {
+            vkDestroyPipeline(DeviceManager.vkDevice, pipeline, null);
+        });
+        this.msaaPipelines.clear();
 
         vkDestroyDescriptorSetLayout(DeviceManager.vkDevice, descriptorSetLayout, null);
         vkDestroyPipelineLayout(DeviceManager.vkDevice, pipelineLayout, null);

@@ -36,6 +36,14 @@ public class Framebuffer {
     private VulkanImage colorAttachment2;
     protected VulkanImage depthAttachment;
 
+    // [DELTA] U1 R4: muestras MSAA (Gaussian AA). msaaColor/msaaColor2/msaaDepth son
+    // las imagenes multi-sampled; colorAttachment/depthAttachment quedan como
+    // target de RESOLVE (1x, sampleables) en el camino MSAA.
+    protected int samples = 1;
+    protected VulkanImage msaaColor;
+    protected VulkanImage msaaColor2;
+    protected VulkanImage msaaDepth;
+
     private final ObjectArrayList<RenderPass> renderPasses = new ObjectArrayList<>();
 
     private final Reference2LongArrayMap<RenderPass> framebufferIds = new Reference2LongArrayMap<>();
@@ -53,6 +61,7 @@ public class Framebuffer {
         this.depthLinearFiltering = builder.depthLinearFiltering;
         this.hasColorAttachment = builder.hasColorAttachment;
         this.hasDepthAttachment = builder.hasDepthAttachment;
+        this.samples = builder.samples;
 
         if (builder.createImages)
             this.createImages();
@@ -92,6 +101,32 @@ public class Framebuffer {
 
             this.attachmentCount++;
         }
+
+        // [DELTA] U1 R4: imagenes MSAA (Gaussian AA). Uso SOLO attachment (nunca
+        // SAMPLED); los logicos de arriba quedan como target de resolve 1x.
+        if (this.samples > 1) {
+            if (this.hasColorAttachment) {
+                this.msaaColor = VulkanImage.builder(this.width, this.height)
+                        .setFormat(format)
+                        .setUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+                        .setSamples(this.samples)
+                        .createVulkanImage();
+            }
+
+            if (this.format2 != 0) {
+                this.msaaColor2 = VulkanImage.builder(this.width, this.height)
+                        .setFormat(format2)
+                        .setUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+                        .setSamples(this.samples)
+                        .createVulkanImage();
+            }
+
+            if (this.hasDepthAttachment) {
+                this.msaaDepth = VulkanImage.createDepthImage(depthFormat, this.width, this.height,
+                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                        this.samples, false, true);
+            }
+        }
     }
 
     public void resize(int newWidth, int newHeight) {
@@ -110,6 +145,24 @@ public class Framebuffer {
             LongBuffer attachments;
             if (colorAttachment == null) {
                 throw new IllegalStateException();
+            }
+            // [DELTA] U1 R4: en MSAA el orden DEBE ser identico al de
+            // RenderPass.createRenderPass: primero los multi-sampled, despues los
+            // de resolve (1x). Con samples=1 el orden clasico NO cambia.
+            else if (this.samples > 1 && colorAttachment2 != null && msaaDepth != null && depthAttachment != null) {
+                attachments = stack.longs(msaaColor.getAttachmentView(), msaaColor2.getAttachmentView(), msaaDepth.getAttachmentView(),
+                        colorAttachment.getAttachmentView(), colorAttachment2.getAttachmentView(), depthAttachment.getAttachmentView());
+            } else if (this.samples > 1 && colorAttachment2 != null && depthAttachment != null) {
+                attachments = stack.longs(msaaColor.getAttachmentView(), msaaDepth.getAttachmentView(),
+                        colorAttachment.getAttachmentView(), colorAttachment2.getAttachmentView(), depthAttachment.getAttachmentView());
+            } else if (this.samples > 1 && colorAttachment2 != null) {
+                attachments = stack.longs(msaaColor.getAttachmentView(), msaaColor2.getAttachmentView(),
+                        colorAttachment.getAttachmentView(), colorAttachment2.getAttachmentView());
+            } else if (this.samples > 1 && depthAttachment != null) {
+                attachments = stack.longs(msaaColor.getAttachmentView(), msaaDepth.getAttachmentView(),
+                        colorAttachment.getAttachmentView(), depthAttachment.getAttachmentView());
+            } else if (this.samples > 1) {
+                attachments = stack.longs(msaaColor.getAttachmentView(), colorAttachment.getAttachmentView());
             } else if (colorAttachment2 != null && depthAttachment != null) {
                 attachments = stack.longs(colorAttachment.getAttachmentView(), colorAttachment2.getAttachmentView(), depthAttachment.getAttachmentView());
             } else if (colorAttachment2 != null) {
@@ -191,6 +244,21 @@ public class Framebuffer {
 
             if (this.depthAttachment != null)
                 this.depthAttachment.free();
+
+            // [DELTA] U1 R4: liberation de las imagenes MSAA (resize/disposal siguen
+            // el mismo patron que los attachments logicos).
+            if (this.msaaColor != null) {
+                this.msaaColor.free();
+                this.msaaColor = null;
+            }
+            if (this.msaaColor2 != null) {
+                this.msaaColor2.free();
+                this.msaaColor2 = null;
+            }
+            if (this.msaaDepth != null) {
+                this.msaaDepth.free();
+                this.msaaDepth = null;
+            }
         }
 
         final VkDevice device = Vulkan.getVkDevice();
@@ -219,6 +287,27 @@ public class Framebuffer {
 
     public VulkanImage getColorAttachment2() {
         return colorAttachment2;
+    }
+
+    // [DELTA] U1 R4: acceso a las muestras MSAA (los3 multi-sampled; null en 1x).
+    public int getSamples() {
+        return this.samples;
+    }
+
+    public void setSamples(int samples) {
+        this.samples = samples;
+    }
+
+    public VulkanImage getMsaaColor() {
+        return this.msaaColor;
+    }
+
+    public VulkanImage getMsaaColor2() {
+        return this.msaaColor2;
+    }
+
+    public VulkanImage getMsaaDepth() {
+        return this.msaaDepth;
     }
 
     public int getColorAttachmentCount() {
@@ -263,6 +352,9 @@ public class Framebuffer {
 
         boolean linearFiltering;
         boolean depthLinearFiltering;
+
+        // [DELTA] U1 R4: samples MSAA por frame (1 = vanilla).
+        int samples = 1;
 
         public Builder(int width, int height, int colorAttachments, boolean hasDepthAttachment) {
             Validate.isTrue(colorAttachments > 0 || hasDepthAttachment, "At least 1 attachment needed");
@@ -329,6 +421,13 @@ public class Framebuffer {
 
         public Builder setDepthLinearFiltering(boolean b) {
             this.depthLinearFiltering = b;
+
+            return this;
+        }
+
+        // [DELTA] U1 R4: MSAA - decide las imagenes MSAA del framebuffer.
+        public Builder setSamples(int samples) {
+            this.samples = samples;
 
             return this;
         }

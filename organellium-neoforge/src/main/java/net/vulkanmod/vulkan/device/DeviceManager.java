@@ -184,6 +184,10 @@ public abstract class DeviceManager {
                 queueCreateInfo.pQueuePriorities(stack.floats(1.0f));
             }
 
+            // [DELTA] U1 R3: probe de VK_EXT_sample_locations para el Gaussian AA
+            // (una vez, ANTES de decidir extension/feature del device).
+            net.vulkanmod.render.aa.GaussianAASampleLocations.probe(physicalDevice);
+
             VkPhysicalDeviceVulkan11Features deviceVulkan11Features = VkPhysicalDeviceVulkan11Features.calloc(stack);
             deviceVulkan11Features.sType$Default();
             deviceVulkan11Features.shaderDrawParameters(device.isDrawIndirectSupported());
@@ -207,14 +211,19 @@ public abstract class DeviceManager {
             createInfo.pEnabledFeatures(deviceFeatures.features());
             createInfo.pNext(deviceVulkan11Features);
 
+            VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicRenderingFeaturesKHR = null;
             if (Vulkan.DYNAMIC_RENDERING) {
-                VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicRenderingFeaturesKHR = VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack);
+                dynamicRenderingFeaturesKHR = VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack);
                 dynamicRenderingFeaturesKHR.sType$Default();
                 dynamicRenderingFeaturesKHR.dynamicRendering(true);
 
                 deviceVulkan11Features.pNext(dynamicRenderingFeaturesKHR.address());
 
             }
+
+            // [DELTA] U1 R3: VK_EXT_sample_locations (Gaussian AA) NO tiene feature
+            // struct en Vulkan (verificado en spec/LWJGL) -> habilitar la extension de
+            // device (mas abajo) es suficiente; el probe ya valido counts 1-spp.
 
             // via the loader (validation mode) the portability driver requires VK_KHR_portability_subset
             java.util.Set<String> deviceExtensions = new java.util.HashSet<>(Vulkan.REQUIRED_EXTENSION);
@@ -223,6 +232,10 @@ public abstract class DeviceManager {
             }
             if (device.isDrawIndirectCountSupported()) {
                 deviceExtensions.add(KHRDrawIndirectCount.VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
+            }
+            // [DELTA] U1 R3: extension del Gaussian AA (solo si el probe dio soporte).
+            if (net.vulkanmod.render.aa.GaussianAASampleLocations.enabled()) {
+                deviceExtensions.add(org.lwjgl.vulkan.EXTSampleLocations.VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME);
             }
             createInfo.ppEnabledExtensionNames(asPointerBuffer(deviceExtensions));
 
