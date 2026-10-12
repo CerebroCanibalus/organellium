@@ -31,7 +31,11 @@ benchmark-request.txt
 
 ### Gradle ###
 .gradle
-build/
+# [DELTA] Anclado: la regla "build/" sin anclar se comia el paquete fuente
+# net/vulkanmod/render/chunk/build/ (28 archivos nunca commiteados - landmine
+# descubierto 2026-10-12). Cobertura equivalente para outputs: raiz + modulos.
+/build/
+*/build/
 
 # Ignore Gradle GUI config
 gradle-app.setting
@@ -200,7 +204,9 @@ Temporary Items
 build-profile.log
 
 # Artefactos de build de Rust (Ferrumius)
-target/
+# [DELTA] Anclado a ferrumius/: la regla "target/" sin anclar se comia el paquete
+# fuente mixin/render/target/ (2 mixins nunca commiteados).
+ferrumius/**/target/
 
 # Test server local (mundos, configs, mods copiados - nunca se sube)
 test-server/
