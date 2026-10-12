@@ -1,0 +1,319 @@
+package net.vulkanmod.render.chunk.buffer;
+
+import net.vulkanmod.render.pipeline.RenderPipeline;
+import net.vulkanmod.render.chunk.ChunkArea;
+import net.vulkanmod.render.chunk.RenderSection;
+import net.vulkanmod.render.chunk.build.UploadBuffer;
+import net.vulkanmod.render.chunk.util.StaticQueue;
+import net.vulkanmod.render.culling.DepthOcclusion;
+import net.vulkanmod.render.vertex.CustomVertexFormat;
+import net.vulkanmod.render.vertex.TerrainRenderType;
+import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.memory.IndirectBuffer;
+import net.vulkanmod.vulkan.shader.Pipeline;
+import org.joml.Vector3i;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.vulkan.VkCommandBuffer;
+
+import java.nio.ByteBuffer;
+import java.util.EnumMap;
+
+import static org.lwjgl.vulkan.VK10.*;
+
+public class DrawBuffers {
+    private static final int VERTEX_SIZE = Renderer.getInstance().getPipelineManager().TERRAIN_VERTEX_FORMAT.getVertexSize();
+    private static final int INDEX_SIZE = Short.BYTES;
+    private static final int SOLID_VERTEX_BUFFER_BYTES = 1_048_576;
+    private static final int CUTOUT_VERTEX_BUFFER_BYTES = 1_048_576;
+    private static final int CUTOUT_MIPPED_VERTEX_BUFFER_BYTES = 2_097_152;
+    private static final int TRANSLUCENT_VERTEX_BUFFER_BYTES = 524_288;
+
+    private final int index;
+    private final Vector3i origin;
+    private final int minHeight;
+
+    private boolean allocated = false;
+    AreaBuffer indexBuffer;
+    private final EnumMap<TerrainRenderType, AreaBuffer> vertexBuffers = new EnumMap<>(TerrainRenderType.class);
+
+    public DrawBuffers(int index, Vector3i origin, int minHeight) {
+        this.index = index;
+        this.origin = origin;
+        this.minHeight = minHeight;
+    }
+
+    public void upload(RenderSection section, UploadBuffer buffer, TerrainRenderType renderType) {
+        DrawParameters drawParameters = section.getDrawParameters(renderType);
+        int vertexOffset = drawParameters.vertexOffset;
+        int firstIndex = -1;
+
+        if (!buffer.indexOnly) {
+            AreaBuffer.Segment segment = this.getAreaBufferOrAlloc(renderType).upload(buffer.getVertexBuffer(), vertexOffset, drawParameters);
+            vertexOffset = segment.offset / VERTEX_SIZE;
+
+            drawParameters.baseInstance = encodeSectionOffset(section.xOffset(), section.yOffset(), section.zOffset());
+        }
+
+        if (!buffer.autoIndices) {
+            if (this.indexBuffer == null)
+                this.indexBuffer = new AreaBuffer(AreaBuffer.Usage.INDEX, 131072, INDEX_SIZE);
+
+            AreaBuffer.Segment segment = this.indexBuffer.upload(buffer.getIndexBuffer(), drawParameters.firstIndex, drawParameters);
+            firstIndex = segment.offset / INDEX_SIZE;
+        }
+
+        drawParameters.indexCount = buffer.indexCount;
+        drawParameters.firstIndex = firstIndex;
+        drawParameters.vertexOffset = vertexOffset;
+
+        buffer.release();
+    }
+
+    private AreaBuffer getAreaBufferOrAlloc(TerrainRenderType renderType) {
+        this.allocated = true;
+
+        return this.vertexBuffers.computeIfAbsent(
+                renderType, renderType1 -> new AreaBuffer(AreaBuffer.Usage.VERTEX, initialVertexBufferElementCount(renderType), VERTEX_SIZE));
+    }
+
+    static int initialVertexBufferElementCount(TerrainRenderType renderType) {
+        return Math.max(1, (initialVertexBufferBytes(renderType) + VERTEX_SIZE - 1) / VERTEX_SIZE);
+    }
+
+    private static int initialVertexBufferBytes(TerrainRenderType renderType) {
+        return switch (renderType) {
+            case SOLID -> SOLID_VERTEX_BUFFER_BYTES;
+            case CUTOUT -> CUTOUT_VERTEX_BUFFER_BYTES;
+            case CUTOUT_MIPPED -> CUTOUT_MIPPED_VERTEX_BUFFER_BYTES;
+            case TRANSLUCENT, TRIPWIRE -> TRANSLUCENT_VERTEX_BUFFER_BYTES;
+        };
+    }
+
+    public AreaBuffer getAreaBuffer(TerrainRenderType r) {
+        return this.vertexBuffers.get(r);
+    }
+
+    private boolean hasRenderType(TerrainRenderType r) {
+        return this.vertexBuffers.containsKey(r);
+    }
+
+    private int encodeSectionOffset(int xOffset, int yOffset, int zOffset) {
+        final int xOffset1 = (xOffset & 127);
+        final int zOffset1 = (zOffset & 127);
+        final int yOffset1 = (yOffset - this.minHeight & 127);
+        return yOffset1 << 16 | zOffset1 << 8 | xOffset1;
+    }
+
+    public static final float POS_OFFSET = Renderer.getInstance().getPipelineManager().TERRAIN_VERTEX_FORMAT == CustomVertexFormat.COMPRESSED_TERRAIN ? 4.0f : 0.0f;
+
+    private void updateChunkAreaOrigin(VkCommandBuffer commandBuffer, Pipeline pipeline, double camX, double camY, double camZ, MemoryStack stack) {
+        float xOffset = (float) ((this.origin.x) + POS_OFFSET - camX);
+        float yOffset = (float) ((this.origin.y) + POS_OFFSET - camY);
+        float zOffset = (float) ((this.origin.z) + POS_OFFSET - camZ);
+
+        ByteBuffer byteBuffer = stack.malloc(12);
+
+        byteBuffer.putFloat(0, xOffset);
+        byteBuffer.putFloat(4, yOffset);
+        byteBuffer.putFloat(8, zOffset);
+
+        vkCmdPushConstants(commandBuffer, pipeline.getLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, byteBuffer);
+    }
+
+    public boolean buildDrawBatchesIndirect(IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType) {
+        return buildDrawBatchesIndirect(indirectBuffer, queue, terrainRenderType, 0L, false, false);
+    }
+
+    public boolean buildDrawBatchesIndirect(IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType, long fadeNow, boolean fadingOnly) {
+        return buildDrawBatchesIndirect(indirectBuffer, queue, terrainRenderType, fadeNow, fadingOnly, true);
+    }
+
+    public boolean buildDrawBatchesIndirect(IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType, long fadeNow, boolean fadingOnly, boolean occlusion) {
+
+        boolean sawFading = false;
+
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+
+            ByteBuffer byteBuffer = stack.malloc(20 * queue.size());
+            long bufferPtr = MemoryUtil.memAddress0(byteBuffer);
+
+            boolean isTranslucent = terrainRenderType == TerrainRenderType.TRANSLUCENT;
+            boolean fadeFilter = fadeNow != 0L;
+            boolean occlusionActive = occlusion && DepthOcclusion.active();
+
+            int drawCount = 0;
+
+            final int queueSize = queue.size();
+            for (int idx = 0; idx < queueSize; idx++) {
+
+                final RenderSection section = queue.get(isTranslucent ? queueSize - 1 - idx : idx);
+                final DrawParameters drawParameters = section.getDrawParameters(terrainRenderType);
+
+                if (drawParameters.indexCount <= 0)
+                    continue;
+
+                if (occlusionActive) {
+                    boolean hidden = section.occlusionHidden();
+                    DepthOcclusion.recordTest(hidden);
+                    if (hidden)
+                        continue;
+                }
+
+                int baseInstance = drawParameters.baseInstance;
+                if (fadeFilter) {
+                    int fadeAlpha = section.fadeAlpha127(fadeNow);
+                    if (fadeAlpha < 127)
+                        sawFading = true;
+                    if ((fadeAlpha < 127) != fadingOnly)
+                        continue;
+                    if (fadingOnly)
+                        baseInstance |= fadeAlpha << 24;
+                }
+
+                long ptr = bufferPtr + (drawCount * 20L);
+                MemoryUtil.memPutInt(ptr, drawParameters.indexCount);
+                MemoryUtil.memPutInt(ptr + 4, 1);
+                MemoryUtil.memPutInt(ptr + 8, drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex);
+                MemoryUtil.memPutInt(ptr + 12, drawParameters.vertexOffset);
+                MemoryUtil.memPutInt(ptr + 16, baseInstance);
+
+                drawCount++;
+            }
+
+            if (drawCount == 0) return sawFading;
+
+            indirectBuffer.recordCopyCmd(byteBuffer.position(0));
+
+            vkCmdDrawIndexedIndirect(Renderer.getCommandBuffer(), indirectBuffer.getId(), indirectBuffer.getOffset(), drawCount, 20);
+        }
+
+        return sawFading;
+    }
+
+    public boolean buildDrawBatchesDirect(StaticQueue<RenderSection> queue, TerrainRenderType renderType) {
+        return buildDrawBatchesDirect(queue, renderType, 0L, false, false);
+    }
+
+    public boolean buildDrawBatchesDirect(StaticQueue<RenderSection> queue, TerrainRenderType renderType, long fadeNow, boolean fadingOnly) {
+        return buildDrawBatchesDirect(queue, renderType, fadeNow, fadingOnly, true);
+    }
+
+    public boolean buildDrawBatchesDirect(StaticQueue<RenderSection> queue, TerrainRenderType renderType, long fadeNow, boolean fadingOnly, boolean occlusion) {
+        boolean isTranslucent = renderType == TerrainRenderType.TRANSLUCENT;
+        boolean fadeFilter = fadeNow != 0L;
+        boolean occlusionActive = occlusion && DepthOcclusion.active();
+        VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
+
+        boolean sawFading = false;
+
+        final int queueSize = queue.size();
+        for (int idx = 0; idx < queueSize; idx++) {
+            final RenderSection section = queue.get(isTranslucent ? queueSize - 1 - idx : idx);
+            final DrawParameters drawParameters = section.getDrawParameters(renderType);
+
+            if (drawParameters.indexCount <= 0)
+                continue;
+
+            if (occlusionActive) {
+                boolean hidden = section.occlusionHidden();
+                net.vulkanmod.render.culling.DepthOcclusion.recordTest(hidden);
+                if (hidden)
+                    continue;
+            }
+
+            int baseInstance = drawParameters.baseInstance;
+            if (fadeFilter) {
+                int fadeAlpha = section.fadeAlpha127(fadeNow);
+                if (fadeAlpha < 127)
+                    sawFading = true;
+                if ((fadeAlpha < 127) != fadingOnly)
+                    continue;
+                if (fadingOnly)
+                    baseInstance |= fadeAlpha << 24;
+            }
+
+            final int firstIndex = drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex;
+            vkCmdDrawIndexed(commandBuffer, drawParameters.indexCount, 1, firstIndex, drawParameters.vertexOffset, baseInstance);
+        }
+
+        return sawFading;
+    }
+
+    // buffers must already be bound via bindBuffers; used by the shadow pass
+    public void drawSingleSection(RenderSection section, TerrainRenderType renderType) {
+        final DrawParameters drawParameters = section.getDrawParameters(renderType);
+        if (drawParameters.indexCount <= 0)
+            return;
+        final int firstIndex = drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex;
+        vkCmdDrawIndexed(Renderer.getCommandBuffer(), drawParameters.indexCount, 1, firstIndex,
+                drawParameters.vertexOffset, drawParameters.baseInstance);
+    }
+
+    public void bindBuffers(VkCommandBuffer commandBuffer, RenderPipeline renderPipeline, TerrainRenderType terrainRenderType, double camX, double camY, double camZ) {
+        Pipeline pipeline = (Pipeline) renderPipeline;
+
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            var vertexBuffer = getAreaBuffer(terrainRenderType);
+            nvkCmdBindVertexBuffers(commandBuffer, 0, 1, stack.npointer(vertexBuffer.getId()), stack.npointer(0));
+            updateChunkAreaOrigin(commandBuffer, pipeline, camX, camY, camZ, stack);
+        }
+
+        if (terrainRenderType == TerrainRenderType.TRANSLUCENT) {
+            vkCmdBindIndexBuffer(commandBuffer, this.indexBuffer.getId(), 0, VK_INDEX_TYPE_UINT16);
+        }
+
+    }
+
+    public void releaseBuffers() {
+        if (!this.allocated)
+            return;
+
+        this.vertexBuffers.values().forEach(AreaBuffer::freeBuffer);
+        this.vertexBuffers.clear();
+
+        if (this.indexBuffer != null)
+            this.indexBuffer.freeBuffer();
+        this.indexBuffer = null;
+
+        this.allocated = false;
+    }
+
+    public boolean isAllocated() {
+        return !this.vertexBuffers.isEmpty();
+    }
+
+    public EnumMap<TerrainRenderType, AreaBuffer> getVertexBuffers() {
+        return vertexBuffers;
+    }
+
+    public AreaBuffer getIndexBuffer() {
+        return indexBuffer;
+    }
+
+    public static class DrawParameters {
+        int indexCount = 0;
+        int firstIndex = -1;
+        int vertexOffset = -1;
+        int baseInstance;
+
+        public DrawParameters() {}
+
+        public void reset(ChunkArea chunkArea, TerrainRenderType r) {
+            AreaBuffer areaBuffer = chunkArea.getDrawBuffers().getAreaBuffer(r);
+            if (areaBuffer != null && this.vertexOffset != -1) {
+                areaBuffer.setSegmentFree(this.vertexOffset);
+            }
+
+            AreaBuffer indexBuffer = chunkArea.getDrawBuffers().getIndexBuffer();
+            if (indexBuffer != null && this.firstIndex != -1) {
+                indexBuffer.setSegmentFree(this.firstIndex);
+            }
+
+            this.indexCount = 0;
+            this.firstIndex = -1;
+            this.vertexOffset = -1;
+        }
+    }
+
+}

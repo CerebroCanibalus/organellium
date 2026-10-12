@@ -41,6 +41,14 @@ dependencies {
     // W-GPU (G1): bindings OpenCL para aceleración worldgen. MISMA versión que MC.
     // NO necesita natives: bindea contra el OpenCL.dll del sistema (ICD loader del driver).
     implementation("org.lwjgl:lwjgl-opencl:3.3.3")
+    // FASE 1 VULKAN: Flywheel backend SPI para el mixin de compat (vendor jar, LGPL del fork).
+    compileOnly(files("libs/flywheel-neoforge-1.21.1-1.0.6.jar"))
+    // FASE 1 VULKAN (2026-10-12): renderer Volcanic vendored (net/vulkanmod, LGPL-3.0).
+    // lwjgl-vulkan/shaderc/vma - MISMA version 3.3.3 que la base LWJGL de NeoForge.
+    // lwjgl-vulkan NO lleva natives en Windows: vulkan-1.dll es del sistema.
+    implementation("org.lwjgl:lwjgl-vulkan:3.3.3")
+    implementation("org.lwjgl:lwjgl-shaderc:3.3.3")
+    implementation("org.lwjgl:lwjgl-vma:3.3.3")
     // ModDevGradle: los runs usan legacyClasspath generado de additionalRuntimeClasspath
     // (NO hereda de runtimeClasspath). Sin esta línea, NoClassDefFoundError en runtime.
     // Declarada DESPUÉS del bloque neoForge: la configuración la crea el plugin lazy.
@@ -77,6 +85,11 @@ tasks.withType<Test>().configureEach {
 // por eso se referencia aquí (lazy) y no en el bloque dependencies.
 configurations.matching { it.name == "additionalRuntimeClasspath" }.configureEach {
     dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-opencl:3.3.3"))
+    dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-vulkan:3.3.3"))
+    dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-shaderc:3.3.3"))
+    dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-vma:3.3.3"))
+    dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-shaderc:3.3.3:natives-windows"))
+    dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-vma:3.3.3:natives-windows"))
 }
 
 neoForge {

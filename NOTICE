@@ -1,0 +1,28 @@
+Organellium - NOTICE de atribucion de terceros
+==============================================
+
+Este proyecto incorpora codigo de terceros bajo LGPL-3.0. Se conservan sus
+licencias originales y se creditan sus lineajes aqui (obligacion LGPL: los
+origenes permanecen identificados y la atribucion viaja con el código).
+
+1) Embeddium / Sodium (LGPL-3.0) - base del renderer OpenGL actual
+   - Sodium: CaffeineMC (JellySquid y colaboradores), https://github.com/CaffeineMC/sodium
+   - Embeddium (fork NeoForge/Forge del Sodium 0.5.8 FOSS): FiniteReality (embeddedt),
+     Asek3 y colaboradores, https://github.com/FiniteReality/embeddium
+   Organellium es un fork de Embeddium 1.0.15 (MC 1.21.1) con deltas propios marcados.
+
+2) VulkanMod / Volcanic (LGPL-3.0-only) - renderer Vulkan vendorizado en
+   organellium-neoforge/src/main/java/net/vulkanmod (FASE 1, 2026-10-12)
+   - Original VulkanMod: xCollateral y contribuidores, https://github.com/xCollateral/VulkanMod
+   - Puerto NeoForge "VulkanMod Reforged": Rindw (TrulyRin),
+     https://github.com/TrulyRin/VulkanMod-Reforged
+   - Fork "Volcanic": NelWenn, https://github.com/NelWenn/Volcanic
+   - Repositorio actual: RevoIDE/Volcanic, https://github.com/RevoIDE/Volcanic
+   Modificaciones documentadas en el NOTICE upstream (copiado en
+   docs/audit/volcanic-NOTICE-upstream.txt). El nombre/branding "VulkanMod" puede
+   tener derechos aparte de la LGPLv3 del codigo.
+
+3) Ferrumius (Rust, dentro de este repo) - propio; ver ferrumius/ferrumius-rust.
+
+Licencias completas: COPYING (GPL-3.0 del proyecto) + COPYING.LESSER (LGPL-3.0
+aplicable a las partes heredadas).
