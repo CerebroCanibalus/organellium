@@ -262,6 +262,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // B0 de LUX-1.2b (2026-10-08): chunks con vertido de celdas crudas (sky) para
             // ver la divergencia de atractores a nivel celda. Default vacio = OFF.
             systemProperty("organellium.light.parity.detail", providers.systemProperty("organellium.light.parity.detail").getOrElse(""))
+            // D1 del plan D (ADR 0013): probe de reparacion canonica (requiere
+            // parity activo + detail con los chunks; corre al final del dump).
+            systemProperty("organellium.lux.repairProbe", providers.systemProperty("organellium.lux.repairProbe").getOrElse("false"))
             // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO
             // (fiddle de biomas = paridad imposible por celda; ganancia cero).
             // W2 threading: fases desviadas del hilo worldgen a pool propio (default OFF desde 2026-08-27).

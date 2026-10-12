@@ -98,6 +98,9 @@ public final class LightParityDumper {
             LOGGER.info("[LightParity] escrito: {} ({}{})", out.toAbsolutePath(),
                     body.lines().filter(l -> !l.startsWith("#")).count() + " lineas",
                     detail.isEmpty() ? "" : " +detalle celdas");
+            // D1 del plan D (ADR 0013): diff canonica SkyCanonical vs flood
+            // guardado, dentro del mismo punto post-DRAIN (su propio flag).
+            LightRepairProbe.run(level, label());
         } catch (Exception e) {
             LOGGER.warn("[LightParity] dump fallo: {}", e.toString(), e);
         }
