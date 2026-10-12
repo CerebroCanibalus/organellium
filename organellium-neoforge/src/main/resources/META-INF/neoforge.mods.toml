@@ -11,6 +11,9 @@ config="ferrumius.mixins.json"
 [[mixins]]
 config="ribosome.mixins.json"
 
+[[mixins]]
+config="vulkanmod.mixins.json"
+
 [[mods]]
 modId="organellium"
 version="0.1.0"

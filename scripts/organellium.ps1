@@ -18,6 +18,36 @@ $LogsDir    = Join-Path $RunDir 'logs'
 # NOTA: los scripts de lib tienen [Parameter(Mandatory)], no se pueden dot-source.
 # Se invocan con & que les da su propio scope.
 
+# [DELTA] FASE-1 M2b (2026-10-12): los mundos de prueba acumulados llenaban el disco
+# (MEDIDO: 328 organellium-test-* + 24 organellium-bench-* = 4.61 GB en run/saves tras
+# semanas de corridas). Limpieza posterior a cada corrida; los mundos de prueba son
+# artefactos desechables (se regeneran en cada sesion). El mundo del usuario y el bench
+# mas reciente (referencia visual del cliente) NUNCA se tocan.
+function Clear-GametestWorlds {
+    $saves = Join-Path $RunDir 'saves'
+    if (Test-Path $saves) {
+        $targets = @(Get-ChildItem $saves -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like 'organellium-test-*' })
+        foreach ($t in $targets) { Remove-Item $t.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($targets.Count -gt 0) { Write-Host "[cleanup] $($targets.Count) mundo(s) organellium-test-* eliminados de run/saves" }
+    }
+}
+
+function Clear-StaleBenchWorlds {
+    $saves = Join-Path $RunDir 'saves'
+    if (Test-Path $saves) {
+        $benches = @(Get-ChildItem $saves -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like 'organellium-bench-*' } |
+            Sort-Object LastWriteTime -Descending)
+        if ($benches.Count -gt 1) {
+            foreach ($old in ($benches | Select-Object -Skip 1)) {
+                Remove-Item $old.FullName -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            Write-Host "[cleanup] $($benches.Count - 1) bench world(s) viejos eliminados (se conserva el mas reciente)"
+        }
+    }
+}
+
 function Show-Usage {
 @'
 USO: organellium <subcomando> [flags]
@@ -72,6 +102,7 @@ function Do-GameTest {
     $args = @()
     if ($prefix) { $args += "-Porganellium.testPrefix=`"$prefix`"" }
     & "$LibDir\run_gradle_task.ps1" -Task 'runGameTestCiClient' -TimeoutSec 300 @args
+    Clear-GametestWorlds
     exit $LASTEXITCODE
 }
 
@@ -158,6 +189,8 @@ function Do-Profile {
     } else {
         & "$LibDir\run_gradle_task.ps1" -Task 'runClient' -TimeoutSec $timeoutSec
     }
+    Clear-GametestWorlds
+    Clear-StaleBenchWorlds
     exit $LASTEXITCODE
 }
 

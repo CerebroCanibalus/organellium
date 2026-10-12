@@ -42,6 +42,15 @@ public class Organellium {
         MOD_VERSION = modContainer.getModInfo().getVersion().toString();
         modContainer.registerExtensionPoint(IConfigScreenFactory.class, (mc, screen) -> new OrganelliumVideoOptionsScreen(screen, OrganelliumVideoOptionsScreen.makePages()));
 
+        // FASE 1 M2 (2026-10-12): con backend=vulkan, bootstrap manual del renderer Volcanic.
+        // Su @Mod("vulkanmod") se elimino al vendorizar (net/vulkanmod/Initializer [DELTA]):
+        // aca se le pasa NUESTRO bus/container para que registre sus listeners (CIT/fusion
+        // model loaders, compat bootstrap, settings screen). Con gl = no se carga ni se toca.
+        if ("vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "gl"))) {
+            LOGGER.info("[VulkanBackend] backend=vulkan -> bootstrap net.vulkanmod.Initializer");
+            new net.vulkanmod.Initializer(modEventBus, modContainer);
+        }
+
         if("true".equals(System.getProperty("organellium.enableGameTest"))) {
             try {
                 modEventBus.register(Class.forName("team.visceral.organellium.impl.gametest.content.TestRegistry"));

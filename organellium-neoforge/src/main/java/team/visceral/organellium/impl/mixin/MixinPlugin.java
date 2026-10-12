@@ -45,6 +45,12 @@ public class MixinPlugin implements IMixinConfigPlugin {
             throw new RuntimeException("Could not load configuration file for " + MODNAME, e);
         }
 
+        // [DELTA] M2 (2026-10-12): trazabilidad one-shot del backend. Aparece SIEMPRE en el
+        // log: con gl se ve "gl" aqui y en vulkanmod.mixins.json; el flag nunca-llegado y el
+        // no-efecto quedan distinguibles (leccion de los 23 flags).
+        this.logger.info("[VulkanBackend] organellium.render.backend={} (con vulkan se apagan los mixins del camino GL)",
+                System.getProperty("organellium.render.backend", "gl"));
+
         this.logger.info("Loaded configuration file for " + MODNAME + ": {} options available, {} override(s) found",
                 this.config.getOptionCount(), this.config.getOptionOverrideCount());
 
@@ -209,6 +215,9 @@ public class MixinPlugin implements IMixinConfigPlugin {
                         .filter(MixinClassValidator::isMixinClass)
                         // Skip render-only mixins on dedicated server.
                         .filter(path -> isClient || !isRenderOnlyMixin(path, rootPath))
+                        // [DELTA] M2: con backend=vulkan, apagar el camino GL (Volcanic
+                        // reemplaza todo el renderer - doble dueno de un target = crash).
+                        .filter(path -> !isVulkanBackend() || !isGlPathMixin(path, rootPath))
                         .map(path -> mixinClassify(rootPath, path))
                         .filter(this::isMixinEnabled)
                         .filter(this::isFlagGateEnabled)
@@ -245,6 +254,39 @@ public class MixinPlugin implements IMixinConfigPlugin {
                 || relativeStr.startsWith("features/render/")
                 || relativeStr.startsWith("core/gui/")
                 || relativeStr.startsWith("features/gui/");
+    }
+
+    /**
+     * [DELTA] M2 (2026-10-12): true si el backend efectivo es vulkan (flag de sesion
+     * organellium.render.backend, default gl = status quo).
+     */
+    private static boolean isVulkanBackend() {
+        return "vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "gl"));
+    }
+
+    /**
+     * [DELTA] M2: prefijos del camino GL que pelearian con el renderer Vulkan de Volcanic
+     * (reemplazo TOTAL de las rutas de render). Es el set server-safe de isRenderOnlyMixin
+     * MAS model/textures/gui-options/post/shader/workarounds-de-contexto. NO incluye
+     * light/worldgen_threading/server/world-biome: son comunes y no tocan el pipeline de
+     * render. Si un mixin conflictivo aparece en el smoke, se anade aca (iteracion empirica).
+     */
+    private static final String[] VULKAN_OFF_PREFIXES = {
+            "core/render/", "core/gui/", "core/model/", "core/postprocess/",
+            "features/render/", "features/gui/", "features/model/", "features/options/",
+            "features/post/", "features/shader/", "features/textures/",
+            "workarounds/context_creation/", "workarounds/event_loop/"
+    };
+
+    private static boolean isGlPathMixin(Path classPath, Path rootPath) {
+        Path relative = rootPath.relativize(classPath);
+        String relativeStr = relative.toString().replace('\\', '/');
+        for (String prefix : VULKAN_OFF_PREFIXES) {
+            if (relativeStr.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

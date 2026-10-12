@@ -21,6 +21,11 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void onLoad(String mixinPackage) {
+        // [DELTA] M2 (2026-10-12): trazabilidad one-shot del backend efectivo. Si el flag
+        // nunca llega, se ve "gl" aca Y en el MixinPlugin de organellium.
+        org.apache.logging.log4j.LogManager.getLogger("Volcanic").info(
+                "[VulkanBackend] vulkanmod.mixins.json cargado con organellium.render.backend={} (con gl estos mixins NO aplican)",
+                System.getProperty("organellium.render.backend", "gl"));
     }
 
     @Override
@@ -30,6 +35,13 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        // [DELTA] M2 (2026-10-12): kill-switch de backend. Default "gl" = NINGUN mixin de
+        // Volcanic aplica (status quo intacto). Solo con organellium.render.backend=vulkan
+        // el renderer reemplazante toma el control de las rutas vanilla de render.
+        if (!"vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "gl"))) {
+            return false;
+        }
+
         if (mixinClassName.startsWith(CREATE_MIXIN_PACKAGE)) {
             return CREATE_MAIN_MENU_SCREEN_MIXIN.equals(mixinClassName)
                     && CREATE_MAIN_MENU_SCREEN.equals(targetClassName);

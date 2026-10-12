@@ -281,6 +281,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // Q-1 (ADR 0013 / light-quality s.1): termino direccional del sol en los
             // shaders de chunks (USE_SUN_DIRECTIONAL; sesion constante, RESTART).
             systemProperty("organellium.render.sunDirectional", providers.systemProperty("organellium.render.sunDirectional").getOrElse("false"))
+            systemProperty("organellium.render.backend", providers.systemProperty("organellium.render.backend").getOrElse("gl"))
             // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO
             // (fiddle de biomas = paridad imposible por celda; ganancia cero).
             // W2 threading: fases desviadas del hilo worldgen a pool propio (default OFF desde 2026-08-27).
