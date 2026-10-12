@@ -7,13 +7,13 @@ import team.visceral.organellium.impl.render.chunk.terrain.TerrainRenderPass;
 import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkMeshFormats;
 import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkVertexType;
 
-public record ChunkShaderOptions(ChunkFogMode fog, TerrainRenderPass pass, ChunkVertexType vertexType, boolean indirectDraw, boolean lightDebug) {
+public record ChunkShaderOptions(ChunkFogMode fog, TerrainRenderPass pass, ChunkVertexType vertexType, boolean indirectDraw, boolean lightDebug, boolean sunDirectional) {
     public ChunkShaderOptions(ChunkFogMode fog, TerrainRenderPass pass, ChunkVertexType vertexType) {
-        this(fog, pass, vertexType, false, false);
+        this(fog, pass, vertexType, false, false, false);
     }
 
     public ChunkShaderOptions(ChunkFogMode fog, TerrainRenderPass pass, ChunkVertexType vertexType, boolean indirectDraw) {
-        this(fog, pass, vertexType, indirectDraw, false);
+        this(fog, pass, vertexType, indirectDraw, false, false);
     }
 
     public ShaderConstants constants() {
@@ -35,6 +35,11 @@ public record ChunkShaderOptions(ChunkFogMode fog, TerrainRenderPass pass, Chunk
 
         if (this.lightDebug) {
             constants.add("USE_LIGHTMAP_DEBUG");
+        }
+
+        // Q-1: termino direccional del sol (flag de sesion, REQUIRES_GAME_RESTART).
+        if (this.sunDirectional) {
+            constants.add("USE_SUN_DIRECTIONAL");
         }
 
         constants.add("VERT_POS_SCALE", String.valueOf(this.vertexType.getPositionScale()));

@@ -22,6 +22,7 @@ import team.visceral.organellium.impl.render.chunk.region.RenderRegion;
 import team.visceral.organellium.impl.render.chunk.shader.ChunkShaderBindingPoints;
 import team.visceral.organellium.impl.render.chunk.shader.ChunkShaderInterface;
 import team.visceral.organellium.impl.render.chunk.shader.ChunkShaderOptions;
+import team.visceral.organellium.impl.render.chunk.shader.SunDirectional;
 import team.visceral.organellium.impl.render.chunk.terrain.TerrainRenderPass;
 import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkMeshAttribute;
 import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkMeshFormats;
@@ -31,7 +32,11 @@ import team.visceral.organellium.impl.render.indirect.IndirectDrawConfig;
 import team.visceral.organellium.impl.render.profiling.RenderPipelineProfiler;
 import team.visceral.organellium.impl.render.viewport.CameraTransform;
 import team.visceral.organellium.impl.util.BitwiseMath;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4fc;
+import org.joml.Vector3f;
 import org.lwjgl.system.MemoryUtil;
 
 import java.util.Iterator;
@@ -39,6 +44,11 @@ import java.util.Iterator;
 public class DefaultChunkRenderer extends ShaderChunkRenderer {
     private static final long DEBUG_LOG_INTERVAL_MS = 8000L;
     private static final int MAX_INDIRECT_COMMANDS_PER_DRAW = 2048;
+
+    // Q-1: buffers del termino direccional del sol (hilo de render; un solo caller).
+    private static final Vector3f ORG_SUN_DIR_TMP = new Vector3f();
+    private static final float[] ORG_SUN_DIR = new float[3];
+    private static final float[] ORG_SUN_COLOR = new float[3];
 
     private final MultiDrawBatch batch;
 
@@ -132,6 +142,31 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
                 String.format("%.1f", avgRegions), String.format("%.1f", avgCommands));
     }
 
+    /**
+     * Q-1: sube u_SunDirView/u_SunColor/u_SunStrength por frame. La direccion va
+     * en ESPACIO DE VISTA (la normal de cara se deriva en vista con dFdx/dFdy y
+     * se orienta a camara = independiente del winding). Con el flag OFF el define
+     * no existe -> uniformes no-op (cero costo). Sin nivel (menu) o en
+     * dimensiones con techo/sin cielo la fuerza es 0 = termino inerte (look
+     * identico a vanilla).
+     */
+    private void setupSunUniforms(ChunkShaderInterface shader, Matrix4fc modelView) {
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level == null) {
+            shader.setSunData(0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f);
+            return;
+        }
+        float angle = SunDirectional.angleRad(level.getDayTime());
+        float strength = level.dimensionType().hasSkyLight() && !level.dimensionType().hasCeiling()
+                ? SunDirectional.strength(angle)
+                : 0.0f;
+        SunDirectional.dir(angle, ORG_SUN_DIR);
+        SunDirectional.color(angle, ORG_SUN_COLOR);
+        ORG_SUN_DIR_TMP.set(ORG_SUN_DIR[0], ORG_SUN_DIR[1], ORG_SUN_DIR[2]).mulDirection(modelView);
+        shader.setSunData(ORG_SUN_DIR_TMP.x, ORG_SUN_DIR_TMP.y, ORG_SUN_DIR_TMP.z,
+                ORG_SUN_COLOR[0], ORG_SUN_COLOR[1], ORG_SUN_COLOR[2], strength);
+    }
+
     @Override
     public void render(ChunkRenderMatrices matrices,
                        CommandList commandList,
@@ -153,6 +188,9 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
         // Camera fractional offset for smooth translation; used by indirect-draw path.
         // No-op when u_CameraFrac doesn't exist in the shader variant.
         shader.setCameraFrac(-camera.fracX, -camera.fracY, -camera.fracZ);
+
+        // Q-1: termino direccional del sol (no-op sin el define USE_SUN_DIRECTIONAL).
+        this.setupSunUniforms(shader, matrices.modelView());
 
         this.isIndexedPass = renderPass.isSorted();
 

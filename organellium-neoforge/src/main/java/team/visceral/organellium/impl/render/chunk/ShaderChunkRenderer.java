@@ -21,6 +21,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public abstract class ShaderChunkRenderer implements ChunkRenderer {
     private static final Set<String> LOGGED_SHADER_VARIANTS = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
+    // Q-1: flag de SESION (REQUIRES_GAME_RESTART como las opciones del menu) ->
+    // leerlo una vez; entra a la clave de cache del programa via ChunkShaderOptions.
+    private static final boolean SUN_DIRECTIONAL = Boolean.getBoolean("organellium.render.sunDirectional");
+
     private final Map<ChunkShaderOptions, GlProgram<ChunkShaderInterface>> programs = new Object2ObjectOpenHashMap<>();
 
     protected final ChunkVertexType vertexType;
@@ -83,7 +87,7 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
         pass.startDrawing();
 
         ChunkShaderOptions options = new ChunkShaderOptions(ChunkFogMode.SMOOTH, pass, this.vertexType, indirectDraw,
-                RenderPipelineProfiler.getInstance().isLightDebug());
+                RenderPipelineProfiler.getInstance().isLightDebug(), SUN_DIRECTIONAL);
 
         this.activeProgram = this.compileProgram(options);
         this.activeProgram.bind();

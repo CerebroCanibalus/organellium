@@ -13,6 +13,14 @@ in vec4 v_LightDebugColor;
 in float v_MaterialMipBias;
 in float v_MaterialAlphaCutoff;
 
+#ifdef USE_SUN_DIRECTIONAL
+// Q-1: termino direccional del sol (NdotL por cara, sin sombras dinamicas).
+in vec3 v_FragViewPos;
+uniform vec3 u_SunDirView; // unidad AL sol en espacio de vista
+uniform vec3 u_SunColor; // color del termino (hora dorada al horizonte)
+uniform float u_SunStrength; // 0 = termino inerte (identico a vanilla)
+#endif
+
 uniform sampler2D u_BlockTex; // The block texture
 
 uniform vec4 u_FogColor; // The color of the shader fog
@@ -44,6 +52,24 @@ void main() {
 
     // Apply ambient occlusion "shade"
     diffuseColor.rgb *= v_Color.a;
+#endif
+
+#ifdef USE_SUN_DIRECTIONAL
+    // Q-1: termino direccional del sol por cara - NdotL con normal geometrica
+    // (dFdx/dFdy del punto en vista), orientada a camara = independiente del
+    // winding. Piso 0.35: ninguna cara queda mas oscura que el look legible de
+    // vanilla. De noche/horizonte u_SunStrength = 0 -> bloque inerte.
+    if (u_SunStrength > 0.0) {
+        vec3 n = normalize(cross(dFdx(v_FragViewPos), dFdy(v_FragViewPos)));
+        vec3 toCam = normalize(-v_FragViewPos);
+        if (dot(n, toCam) < 0.0) {
+            n = -n;
+        }
+        float ndotl = max(dot(n, u_SunDirView), 0.0);
+        float term = mix(0.35, 1.0, ndotl);
+        // Se aplica a diffuseColor ANTES del fog (la niega por encima).
+        diffuseColor.rgb *= mix(vec3(1.0), u_SunColor * term, u_SunStrength);
+    }
 #endif
 
     fragColor = _linearFog(diffuseColor, v_FragDistance, u_FogColor, u_FogStart, u_FogEnd);
