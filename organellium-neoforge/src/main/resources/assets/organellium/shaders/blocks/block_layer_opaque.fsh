@@ -19,6 +19,10 @@ in vec3 v_FragViewPos;
 uniform vec3 u_SunDirView; // unidad AL sol en espacio de vista
 uniform vec3 u_SunColor; // color del termino (hora dorada al horizonte)
 uniform float u_SunStrength; // 0 = termino inerte (identico a vanilla)
+// Q-1b: termino lunar - la direccion es -u_SunDirView (la luna siempre es
+// opuesta al sol, identidad geometrica; sin uniform de direccion propio).
+uniform vec3 u_MoonColor; // color frio y palido
+uniform float u_MoonStrength; // 0 = sin termino lunar
 #endif
 
 uniform sampler2D u_BlockTex; // The block texture
@@ -69,6 +73,20 @@ void main() {
         float term = mix(0.35, 1.0, ndotl);
         // Se aplica a diffuseColor ANTES del fog (la niega por encima).
         diffuseColor.rgb *= mix(vec3(1.0), u_SunColor * term, u_SunStrength);
+    }
+
+    // Q-1b: termino lunar - misma matematica con la direccion OPUESTA al sol y
+    // fuerza/color propios (debil y frio). Las ramas sol/luna son excluyentes
+    // por construccion (elevaciones opuestas: solo una puede ser > 0).
+    if (u_MoonStrength > 0.0) {
+        vec3 n = normalize(cross(dFdx(v_FragViewPos), dFdy(v_FragViewPos)));
+        vec3 toCam = normalize(-v_FragViewPos);
+        if (dot(n, toCam) < 0.0) {
+            n = -n;
+        }
+        float ndotl = max(dot(n, -u_SunDirView), 0.0);
+        float term = mix(0.35, 1.0, ndotl);
+        diffuseColor.rgb *= mix(vec3(1.0), u_MoonColor * term, u_MoonStrength);
     }
 #endif
 

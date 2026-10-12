@@ -34,6 +34,9 @@ public class ChunkShaderInterface {
     private final GlUniformFloat3v uniformSunDirView;
     private final GlUniformFloat3v uniformSunColor;
     private final GlUniformFloat uniformSunStrength;
+    // Q-1b: termino lunar (la direccion se reutiliza -u_SunDirView en el shader).
+    private final GlUniformFloat3v uniformMoonColor;
+    private final GlUniformFloat uniformMoonStrength;
 
     // The fog shader component used by this program in order to setup the appropriate GL state
     private final ChunkShaderFogComponent fogShader;
@@ -46,6 +49,8 @@ public class ChunkShaderInterface {
         this.uniformSunDirView = bindUniformOptional(context, "u_SunDirView", GlUniformFloat3v::new);
         this.uniformSunColor = bindUniformOptional(context, "u_SunColor", GlUniformFloat3v::new);
         this.uniformSunStrength = bindUniformOptional(context, "u_SunStrength", GlUniformFloat::new);
+        this.uniformMoonColor = bindUniformOptional(context, "u_MoonColor", GlUniformFloat3v::new);
+        this.uniformMoonStrength = bindUniformOptional(context, "u_MoonStrength", GlUniformFloat::new);
 
         // Trazabilidad Q-1 (leccion 23-flags): sin esta linea, "el flag nunca llego"
         // y "el termino no se nota" son indistinguibles. Si el GLSL hubiera fallado,
@@ -127,6 +132,19 @@ public class ChunkShaderInterface {
         }
         if (this.uniformSunStrength != null && this.uniformSunStrength.getLocation() >= 0) {
             this.uniformSunStrength.setFloat(strength);
+        }
+    }
+
+    /**
+     * Q-1b: termino lunar. La direccion NO tiene uniform propio: la luna es
+     * opuesta al sol por identidad geometrica -> el shader usa -u_SunDirView.
+     */
+    public void setMoonData(float colorR, float colorG, float colorB, float strength) {
+        if (this.uniformMoonColor != null && this.uniformMoonColor.getLocation() >= 0) {
+            this.uniformMoonColor.set(colorR, colorG, colorB);
+        }
+        if (this.uniformMoonStrength != null && this.uniformMoonStrength.getLocation() >= 0) {
+            this.uniformMoonStrength.setFloat(strength);
         }
     }
 }

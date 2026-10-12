@@ -49,6 +49,7 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
     private static final Vector3f ORG_SUN_DIR_TMP = new Vector3f();
     private static final float[] ORG_SUN_DIR = new float[3];
     private static final float[] ORG_SUN_COLOR = new float[3];
+    private static final float[] ORG_MOON_COLOR = new float[3];
 
     private final MultiDrawBatch batch;
 
@@ -160,11 +161,23 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
         float strength = level.dimensionType().hasSkyLight() && !level.dimensionType().hasCeiling()
                 ? SunDirectional.strength(angle)
                 : 0.0f;
+        // Q-1b: termino lunar (mismas condiciones de dimension; la direccion es
+        // -sol por identidad geometrica y vive en el shader).
+        float moonStrength = strength > 0.0f
+                ? 0.0f
+                : (level.dimensionType().hasSkyLight() && !level.dimensionType().hasCeiling()
+                        ? SunDirectional.moonElevation(angle)
+                                * SunDirectional.moonFullness(level.getMoonPhase())
+                                * SunDirectional.MOON_BASE
+                        : 0.0f);
         SunDirectional.dir(angle, ORG_SUN_DIR);
         SunDirectional.color(angle, ORG_SUN_COLOR);
+        SunDirectional.moonColor(ORG_MOON_COLOR);
         ORG_SUN_DIR_TMP.set(ORG_SUN_DIR[0], ORG_SUN_DIR[1], ORG_SUN_DIR[2]).mulDirection(modelView);
         shader.setSunData(ORG_SUN_DIR_TMP.x, ORG_SUN_DIR_TMP.y, ORG_SUN_DIR_TMP.z,
                 ORG_SUN_COLOR[0], ORG_SUN_COLOR[1], ORG_SUN_COLOR[2], strength);
+        shader.setMoonData(ORG_MOON_COLOR[0], ORG_MOON_COLOR[1], ORG_MOON_COLOR[2],
+                moonStrength);
     }
 
     @Override

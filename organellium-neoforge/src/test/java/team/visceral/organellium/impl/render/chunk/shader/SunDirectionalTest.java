@@ -66,4 +66,30 @@ class SunDirectionalTest {
         assertEquals(1.0f, v[1], EPS, "cenit = blanco puro");
         assertEquals(1.0f, v[2], EPS);
     }
+
+    @Test
+    void moonFullnessMatchesVanillaBrightnessTable() {
+        // Tabla vanilla "moon brightness" verbatim: llena=1 ... nueva=0 ... llena.
+        float[] table = {1.0f, 0.75f, 0.5f, 0.25f, 0.0f, 0.25f, 0.5f, 0.75f};
+        for (int phase = 0; phase < 8; phase++) {
+            assertEquals(table[phase], SunDirectional.moonFullness(phase), EPS,
+                    "fase " + phase);
+        }
+        assertEquals(1.0f, SunDirectional.moonFullness(8), EPS, "wraparound");
+        assertEquals(0.5f, SunDirectional.moonFullness(-2), EPS, "fase negativa");
+    }
+
+    @Test
+    void moonRisesWhenSunSets() {
+        // Opuesta al sol: plena de noche al cenit; de dia, bajo el horizonte = 0.
+        assertEquals(1.0f, SunDirectional.moonElevation(SunDirectional.angleRad(18000L)),
+                EPS, "luna llena al cenit en la medianoche");
+        assertEquals(0.0f, SunDirectional.moonElevation(SunDirectional.angleRad(6000L)),
+                EPS, "la luna esta bajo el horizonte al mediodia");
+        assertEquals(0.45f, SunDirectional.MOON_BASE, EPS,
+                "la luna es mas debil que el sol (base < 1)");
+        SunDirectional.moonColor(v);
+        assertTrue(v[2] > v[1] && v[1] > v[0], "color lunar frio (b>g>r): "
+                + v[0] + "," + v[1] + "," + v[2]);
+    }
 }
