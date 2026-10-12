@@ -34,10 +34,29 @@ public final class VtuJitter {
 
         boolean wanted = net.vulkanmod.render.vsr.Vsr.clampBackend(Initializer.CONFIG.vsrBackend) == net.vulkanmod.render.vsr.Vsr.VTU;
 
-        if (!wanted || width <= 0 || height <= 0) {
+        if (width <= 0 || height <= 0) {
             phase = 0;
             pixelX = 0.0f;
             pixelY = 0.0f;
+            return;
+        }
+
+        if (!wanted) {
+            // [DELTA] U1 (2026-10-12): Gaussian Antialiasing (tecnica de Bob Burrough,
+            // ver net/vulkanmod/render/aa/GaussianAA). Sin VTU, el jitter de la
+            // proyeccion es ALEATORIO por frame en [-0.5, 0.5) pixel: la persistencia
+            // de vision promedia los bordes = suavizado perceptual costo cero.
+            // Con VTU activo gana el jitter de Halton del propio VTU (su present
+            // history lo requiere); no se suman.
+            if (net.vulkanmod.render.aa.GaussianAA.active()) {
+                pixelX = net.vulkanmod.render.aa.GaussianAA.nextJitterX();
+                pixelY = net.vulkanmod.render.aa.GaussianAA.nextJitterY();
+                worldProjection.translateLocal(2.0f * pixelX / width, -2.0f * pixelY / height, 0.0f);
+            } else {
+                phase = 0;
+                pixelX = 0.0f;
+                pixelY = 0.0f;
+            }
             return;
         }
 
