@@ -66,9 +66,10 @@ public class DefaultMainPass implements MainPass {
     // [DELTA v7] solo se copia la PRIMERA depth-only clear por frame (la pre-mano, con
     // el terreno); se re-arma en el present. Ver DepthEdgeAA.shouldSnapshotWorldDepth.
     private boolean depthEdgeWantWorldDepth = true;
-    // [DELTA v8] Historial de color del mundo (pre-mano, sin GUI) para el acumulador TAA
-    // (ruta Vsr.VTU, slot 2). Ping-pong: se escribe en el frame N (para N+1) y se lee en
-    // el present del frame actual el que se escribio en N-1.
+    // [DELTA v8] Historial del acumulador TAA. [DELTA v9] Ahora realimenta su PROPIA
+    // salida: taaSource = color CRUDO del mundo del frame (entrada del resolve);
+    // taaHistoryPrev/taaHistory = ping-pong del ACUMULADO.
+    private VulkanImage taaSource;
     private VulkanImage taaHistory;
     private VulkanImage taaHistoryPrev;
     private int scaledDepthClears;
@@ -790,12 +791,9 @@ public class DefaultMainPass implements MainPass {
         Framebuffer source = this.mainFramebuffer;
         int backend = net.vulkanmod.render.vsr.Vsr.clampBackend(Initializer.CONFIG.vsrBackend);
 
-        // [DELTA v8] El AA del menu (Off/Bajo/Medio/Alto) ES el TAA: el backend VTU trae
-        // el acumulador temporal (shader vsr_upscale) y el jitter de frustum (VtuJitter).
-        // Sin forzarlo manda CONFIG.vsrBackend (p. ej. FSR1) y no hay AA.
-        if (net.vulkanmod.render.aa.GaussianAA.taaActive()) {
-            backend = net.vulkanmod.render.vsr.Vsr.VTU;
-        }
+        // [DELTA v9] El TAA ya NO usa la ruta Vsr.VTU: se hace en un resolve propio en el
+        // punto pre-mano (resolveTaa), que SI realimenta su propia salida. Dejar VTU aca
+        // seria un SEGUNDO acumulador encadenado (doble TAA).
 
         boolean oneToOne = source.getWidth() == this.swapChain.getWidth()
                 && source.getHeight() == this.swapChain.getHeight();
@@ -852,28 +850,11 @@ public class DefaultMainPass implements MainPass {
         }
 
         updateVsrState();
-        // [DELTA v8] TAA (ruta Vsr.VTU): slot 0 = color del mundo (ya bindeado por el
-        // caller), slot 1 = DEPTH del mundo (snapshot pre-mano), slot 2 = HISTORIAL del
-        // frame anterior. Sin esto el shader ve white como depth => `depth >= 1.0` =>
-        // `return current` => jamas acumula (jitter = temblor sin AA).
-        if (net.vulkanmod.render.aa.GaussianAA.taaActive()
-                && this.depthEdgeWorldDepth != null && this.taaHistoryPrev != null) {
-            net.vulkanmod.render.aa.GaussianAA.logTaaState(
-                    net.vulkanmod.render.vsr.Vsr.resolvedBackend(), true, true);
-            VTextureSelector.bindTexture(1, this.depthEdgeWorldDepth);
-            VTextureSelector.bindTexture(2, this.taaHistoryPrev);
-        } else {
-            VTextureSelector.bindTexture(1, VTextureSelector.getWhiteTexture());
-            VTextureSelector.bindTexture(2, VTextureSelector.getWhiteTexture());
-        }
+        // [DELTA v9] El present ya NO acumula (lo hace resolveTaa en pre-mano): solo
+        // presenta el mundo ya resuelto + la GUI.
+        VTextureSelector.bindTexture(1, VTextureSelector.getWhiteTexture());
+        VTextureSelector.bindTexture(2, VTextureSelector.getWhiteTexture());
         DrawUtil.blitVsrToScreen();
-
-        // [DELTA v8] frontera de frame: el historial recien escrito (taaHistory) pasa a ser
-        // el "prev" que leera el present del frame siguiente; el viejo prev queda libre
-        // como buffer de escritura. Ping-pong de 2 imagenes.
-        VulkanImage tmp = this.taaHistoryPrev;
-        this.taaHistoryPrev = this.taaHistory;
-        this.taaHistory = tmp;
     }
 
     private void resolveScaledFramebufferToSwapchain(VkCommandBuffer commandBuffer, boolean keepRendering) {
@@ -1119,10 +1100,13 @@ public class DefaultMainPass implements MainPass {
                 && framebuffer == this.scaledFramebuffer
                 && isUsingScaledFramebuffer()) {
             this.depthEdgeWorldDepth = snapshotScaledDepth(this.depthEdgeWorldDepth);
-            // [DELTA v8] TAA: ademas el COLOR del mundo (punto pre-mano => sin GUI) como
-            // historial del frame siguiente (lo lee Vsr.VTU en el slot 2 del upscale).
             if (net.vulkanmod.render.aa.GaussianAA.taaActive()) {
-                this.taaHistory = snapshotColor(this.taaHistory, this.scaledFramebuffer);
+                // [DELTA v9] Resolve TAA en el punto PRE-MANO. El historial DEBE ser la
+                // salida ACUMULADA (antes se copiaba el render CRUDO => blend de 2 frames,
+                // no TAA). Se lee color crudo + depth + acumulado previo; se escribe el
+                // ACUMULADO al color del mundo y se copia al historial del frame siguiente.
+                this.taaSource = snapshotColor(this.taaSource, this.scaledFramebuffer);
+                this.resolveTaa();
             }
             // Los clears posteriores del frame ya no contienen el mundo: no re-copiar.
             this.depthEdgeWantWorldDepth = false;
@@ -1253,6 +1237,35 @@ public class DefaultMainPass implements MainPass {
                 Renderer.clearViewportScale();
         }
         return target;
+    }
+
+    /**
+     * [DELTA v9] Resolve TAA: lee color crudo + depth + ACUMULADO previo, reproyecta y
+     * escribe el acumulado al COLOR DEL MUNDO (se ejecuta pre-mano, asi la mano/GUI
+     * dibujan encima). Luego copia el acumulado al historial del frame siguiente
+     * (ping-pong) => history_{N+1} = resultado_N (el lazo cerrado que faltaba).
+     */
+    private void resolveTaa() {
+        VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
+        Renderer.getInstance().endRenderPass(commandBuffer);
+
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VTextureSelector.bindTexture(0, this.taaSource);
+            VTextureSelector.bindTexture(1, this.depthEdgeWorldDepth);
+            VTextureSelector.bindTexture(2, this.taaHistoryPrev);
+            net.vulkanmod.render.aa.DepthEdgeUniforms.update();
+
+            this.scaledFramebuffer.beginRenderPass(commandBuffer, this.auxRenderPass, stack);
+            Renderer.clearViewportScale();
+            DrawUtil.blitDepthEdgeToScreen();
+            Renderer.getInstance().endRenderPass(commandBuffer);
+
+            this.taaHistory = snapshotColor(this.taaHistory, this.scaledFramebuffer);
+
+            VulkanImage tmp = this.taaHistoryPrev;
+            this.taaHistoryPrev = this.taaHistory;
+            this.taaHistory = tmp;
+        }
     }
 
     public void rebindMainTarget() {

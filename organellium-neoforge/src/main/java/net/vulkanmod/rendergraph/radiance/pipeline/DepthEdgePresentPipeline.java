@@ -9,6 +9,8 @@ import net.vulkanmod.vulkan.shader.pipeline.Sampler;
 import net.vulkanmod.vulkan.shader.pipeline.Stage;
 import net.vulkanmod.vulkan.shader.pipeline.Ubo;
 import net.vulkanmod.vulkan.shader.pipeline.VertexFormatRef;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.joml.Vector4f;
 
 @GfxPipeline(basePath = "depth_edge_present", vertex = "depth_edge_present", fragment = "depth_edge_present", vertexFormat = VertexFormatRef.NONE)
@@ -24,9 +26,16 @@ public final class DepthEdgePresentPipeline implements PipelineDefinition {
         // [DELTA] AA v6: Kernel = radio(px)/sigma/strength/reservado del filtro gaussiano
         // tangencial; lo fija el NIVEL del menu (Bajo/Medio/Alto).
         Vector4f DepthEdgeKernel;
+        // [DELTA v9] TAA: matrices de reproyeccion (mismo par que usa el VSR/VTU).
+        Matrix4f FogInvMVPMat;
+        Matrix4f FogPrevMVP;
+        Vector3f FogCameraPos;
+        Vector3f FogPrevCameraPos;
     }
 
     // El nombre del campo solo decide el SLOT de VTextureSelector (Sampler0 -> 0).
     @Sampler(binding = 1) int Sampler0;
     @Sampler(binding = 2) int Sampler1;
+    // [DELTA v9] TAA: historial del frame anterior (slot 2).
+    @Sampler(binding = 3) int Sampler2;
 }
