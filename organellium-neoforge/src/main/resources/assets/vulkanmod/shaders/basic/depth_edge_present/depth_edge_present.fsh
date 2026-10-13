@@ -112,7 +112,12 @@ void main() {
     // delta = paso en bloques en escala de grises (fondo visible atenuado; 1
     // bloque ~ 0.4, >=3.4 satura). El mundo se muestra atenuado para poder ubicarse.
     if (dbg == 1) {
-        fragColor = vec4(mix(center * 0.25, vec3(1.0, 0.0, 0.0), mask), 1.0);
+        // [DELTA v7] Debug del DETECTOR: mundo a brillo REAL + rojo FUERTE donde el
+        // clasificador marca. Antes el mundo se atenuaba a 0.25 y el rojo se escalaba
+        // por mask => un escalon de 1 bloque (mask~0.5) daba un rojo tenue ilegible.
+        // Objetivo: verificar que el detector DELINEA los bordes de bloque.
+        float on = mask > 0.02 ? 0.85 : 0.0;
+        fragColor = vec4(mix(center, vec3(1.0, 0.0, 0.0), on), 1.0);
         return;
     }
     if (dbg == 2) {
@@ -121,56 +126,49 @@ void main() {
         return;
     }
 
-    // Sin borde de grupo => pixel intacto (escalones de 1 bloque nitidos, planos).
+    // [DELTA v7] debug=blur: fuerza el kernel en TODO el cuadro (mask = 0.7) para
+    // verificar que el MECANISMO del blend funciona: si el cuadro entero se ve
+    // borroso, el blend corre y el problema estaba en la direccion del kernel; si no
+    // se ve borroso, el problema esta en el present/UBO, no en el detector.
+    if (dbg == 3) {
+        mask = 0.7;
+    }
+
+    // Sin borde detectado => pixel intacto (planos y zonas internas de cara).
     if (mask <= 0.0) {
         fragColor = vec4(center, 1.0);
         return;
     }
 
-    // Tangente al borde: perpendicular al gradiente de 1/dist (afin en planos =>
-    // direccion estable; en un seam cruza el borde). Los taps son simetricos
-    // (+/-) => el signo/orientacion del gradiente no importa. En UV: el paso de
-    // un pixel del COLOR (misma resolucion que la depth: ambas del target offscreen).
-    vec2 grad = vec2(idR - idL, idD - idU);
-    if (dot(grad, grad) < 1.0e-16) {
-        fragColor = vec4(center, 1.0);
-        return;
-    }
-
-    vec2 texel = 1.0 / vec2(size);
-    vec2 stepUv = normalize(vec2(-grad.y, grad.x)) * texel;
-
-    // [DELTA] AA v6 guiado por depth: kernel GAUSSIANO 1D a lo largo de la tangente
-    // (perpendicular al gradiente de 1/dist). El detector decide DONDE (mask); el
-    // kernel decide CUANTO (radio/sigma del nivel del menu Bajo/Medio/Alto). Un tap
-    // que cae en CIELO reemplaza su color por center => se suaviza la silueta sin
-    // mezclar HACIA el fondo (sin halo). Pesos w(i) = exp(-i^2 / 2sigma^2).
+    // [DELTA v7 guiado por depth] El detector decide DONDE (mask); el kernel decide
+    // CUANTO (radio/sigma del nivel Bajo/Medio/Alto). Kernel GAUSSIANO 2D (disco)
+    // CENTRADO en el pixel: en un borde el disco abarca AMBOS lados del escalon => el
+    // pixel de borde se mezcla con el otro lado => el diente de sierra se suaviza.
+    // (v6 usaba un kernel 1D ALINEADO a la tangente: el color a lo largo de un borde
+    // es ~constante => avg ~= center => mix = NO-OP. Por eso el detector marcaba
+    // perfecto y NO se veia ningun cambio. El AA se ve si y solo si el kernel cruza
+    // el borde, no si lo recorre.)
     float radius = max(DepthEdgeKernel.x, 0.5);
     float sigma = max(DepthEdgeKernel.y, 0.5);
     float strength = DepthEdgeKernel.z;
     float denom = 2.0 * sigma * sigma;
+    float r2 = radius * radius;
 
+    vec2 texel = 1.0 / vec2(size);
     int r = int(ceil(radius));
     float wSum = 0.0;
     vec3 acc = vec3(0.0);
-    for (int i = -r; i <= r; ++i) {
-        float fi = float(i);
-        if (abs(fi) > radius) {
-            continue;
+    for (int dy = -r; dy <= r; ++dy) {
+        for (int dx = -r; dx <= r; ++dx) {
+            float dd = float(dx * dx + dy * dy);
+            if (dd > r2) {
+                continue;
+            }
+            float w = exp(-dd / denom);
+            vec2 uv = clamp(texCoord + vec2(float(dx), float(dy)) * texel, vec2(0.0), vec2(1.0));
+            acc += texture(ColorSampler, uv).rgb * w;
+            wSum += w;
         }
-        float w = exp(-(fi * fi) / denom);
-
-        vec2 uv = clamp(texCoord + fi * stepUv, vec2(0.0), vec2(1.0));
-        // [DELTA v7] Se usa el color REAL del tap (incluido el CIELO). Antes los taps
-        // que caian en cielo se reemplazaban por center "para no mezclar hacia el
-        // fondo" => en una SILUETA (el caso que el detector marca con mask 1) TODOS los
-        // taps terminaban siendo center => avg == center => mix == center => CERO
-        // suavizado (por eso la silueta de la mano era lo unico con rojo y nada se
-        // suavizaba). Mezclar con el fondo ES el antialiasing de la silueta.
-        vec3 s = texture(ColorSampler, uv).rgb;
-
-        acc += s * w;
-        wSum += w;
     }
     vec3 avg = acc / max(wSum, 1.0e-5);
 

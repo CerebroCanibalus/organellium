@@ -78,6 +78,8 @@ public final class DepthEdgeAA {
     public static final int DEBUG_OFF = 0;
     public static final int DEBUG_MASK = 1;
     public static final int DEBUG_DELTA = 2;
+    /** [DELTA v7] Fuerza el kernel en TODO el cuadro (verifica el mecanismo del blend). */
+    public static final int DEBUG_BLUR = 3;
 
     private static final Logger LOGGER = LogManager.getLogger("Volcanic");
     private static volatile boolean logged;
@@ -194,10 +196,10 @@ public final class DepthEdgeAA {
         int level = AaOptions.mode();
         float radius;
         switch (level) {
-            case AaOptions.DEPTH_EDGE -> radius = 2.0f;   // 1 = Bajo
-            case AaOptions.MSAA2 -> radius = 3.0f;        // 2 = Medio (valor del enum reusado)
-            case AaOptions.MSAA4 -> radius = 5.0f;        // 3 = Alto
-            default -> radius = 3.0f;                     // flag legacy sin nivel
+            case AaOptions.DEPTH_EDGE -> radius = 1.0f;   // 1 = Bajo  (disco 3x3 px)
+            case AaOptions.MSAA2 -> radius = 2.0f;        // 2 = Medio (disco 5x5 px, valor del enum reusado)
+            case AaOptions.MSAA4 -> radius = 3.0f;        // 3 = Alto  (disco 7x7 px)
+            default -> radius = 2.0f;                     // flag legacy sin nivel
         }
 
         String raw = System.getProperty(FLAG + ".radius");
@@ -233,7 +235,7 @@ public final class DepthEdgeAA {
         return new float[]{low, high};
     }
 
-    /** [DELTA v5] Modo debug desde el flag: "off"|"mask"|"delta" (default off). */
+    /** [DELTA v5] Modo debug desde el flag: "off"|"mask"|"delta"|"blur" (default off). */
     public static int parseDebugMode(String raw) {
         if (raw == null) {
             return DEBUG_OFF;
@@ -241,6 +243,7 @@ public final class DepthEdgeAA {
         return switch (raw.trim().toLowerCase(java.util.Locale.ROOT)) {
             case "mask" -> DEBUG_MASK;
             case "delta" -> DEBUG_DELTA;
+            case "blur" -> DEBUG_BLUR;
             default -> DEBUG_OFF;
         };
     }

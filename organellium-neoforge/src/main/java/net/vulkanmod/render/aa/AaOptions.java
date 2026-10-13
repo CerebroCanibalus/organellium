@@ -16,8 +16,16 @@ public final class AaOptions {
     /**
      * Nivel de AA elegido en el menu. Null-safe: durante el arranque del device el
      * CONFIG puede no estar cargado todavia -> 0 (Off).
+     *
+     * [DELTA v7] Override de sesion para PRUEBAS: -Dorganellium.render.aaLevel=N (0..3)
+     * fija el nivel desde el launch sin depender del menu ni del config persistido
+     * (el ciclo del menu pasa por Off y "apagaba" las corridas de debug).
      */
     public static int mode() {
+        int forced = Integer.getInteger("organellium.render.aaLevel", -1);
+        if (forced >= 0) {
+            return Math.min(forced, MSAA4);
+        }
         try {
             net.vulkanmod.config.Config cfg = net.vulkanmod.Initializer.CONFIG;
             return cfg != null ? cfg.aaLevel : OFF;

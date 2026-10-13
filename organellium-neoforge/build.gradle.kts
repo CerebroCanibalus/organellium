@@ -304,6 +304,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // rampa smoothstep (nitido < low, blend >= high). Los viejos knobs t0/t1
             // (ratio adimensional) fueron REEMPLAZADOS. debug = off|mask|delta.
             systemProperty("organellium.render.depthEdgeAA", providers.systemProperty("organellium.render.depthEdgeAA").getOrElse("false"))
+            // [DELTA] AA: override de nivel para pruebas (0..3). Si la sesion NO lo setea
+            // no se envia => manda el nivel del menu/config (AaOptions.mode()).
+            providers.systemProperty("organellium.render.aaLevel").orNull?.let {
+                systemProperty("organellium.render.aaLevel", it)
+            }
             // [DELTA] AA: estos dos NO fuerzan default -> el default vive en el CODIGO
             // (DepthEdgeAA.DEFAULT_EDGE_BLOCKS_*). Forzar "1.5"/"3.0" aca SIEMPRE seteaba
             // la property y pisaba el default del codigo (bug sistemico de flags: el A/B
