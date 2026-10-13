@@ -119,6 +119,7 @@ vec3 sampleHistory(vec2 uv) {
 }
 
 float debugFeedback = -1.0;
+float debugWorldW = 0.0;
 
 vec3 accumulate(vec3 current, vec3 mn, vec3 mx) {
     debugFeedback = 0.0;
@@ -131,6 +132,7 @@ vec3 accumulate(vec3 current, vec3 mn, vec3 mx) {
 
     vec4 ndc = vec4(texCoord.x * 2.0 - 1.0, 1.0 - texCoord.y * 2.0, depth, 1.0);
     vec4 world = FogInvMVPMat * ndc;
+    debugWorldW = world.w;
     if (abs(world.w) < 1.0e-6) {
         debugFeedback = -3.0;   // NARANJA: reconstruccion degenerada (InvMVP*ndc)
         return current;
@@ -317,22 +319,18 @@ void main() {
         result = accumulate(result, mn, mx);
 
         if (VsrParams.z > 0.5) {
-            // [DELTA v8] Un color POR RAMA de fallo (antes todas daban rojo y no se distinguia).
-            if (debugFeedback <= -5.5) {
-                result = vec3(1.0, 1.0, 0.0);      // AMARILLO: motion > umbral
-            } else if (debugFeedback <= -4.5) {
-                result = vec3(1.0, 0.0, 1.0);      // MAGENTA: prevUV fuera de [0,1]
-            } else if (debugFeedback <= -3.5) {
-                result = vec3(0.0, 1.0, 1.0);      // CYAN: pc.w <= 0
-            } else if (debugFeedback <= -2.5) {
-                result = vec3(1.0, 0.5, 0.0);      // NARANJA: world.w ~ 0
-            } else if (debugFeedback <= -1.5) {
-                result = vec3(0.0, 0.0, 0.4);      // AZUL: sin depth
+            // [DELTA v8] Valores CRUDOS: R = depth muestreada, G = |world.w| escalado.
+            // (depth ~0.999 => rojo brillante; world.w ~0 => verde apagado.)
+            if (debugFeedback <= -1.5) {
+                result = vec3(1.0, 0.0, 0.0);            // AZUL->rojo: no deberia usarse
             } else if (debugFeedback <= 0.0) {
-                result = vec3(1.0, 0.0, 0.0);      // ROJO: sin clasificar
+                result = vec3(1.0, 0.0, 0.0);
             } else {
-                result = vec3(0.0, debugFeedback, 0.0);  // VERDE: acumula (brillo = peso)
+                result = vec3(0.0, debugFeedback, 0.0);
             }
+            float dd = texture(Sampler1, texCoord).r;
+            float ww = debugWorldW;
+            result = vec3(clamp(dd, 0.0, 1.0), clamp(abs(ww) * 100.0, 0.0, 1.0), 0.0);
         }
     }
 
