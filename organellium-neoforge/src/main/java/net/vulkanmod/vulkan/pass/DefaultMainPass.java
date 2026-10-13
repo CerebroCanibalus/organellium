@@ -1252,6 +1252,13 @@ public class DefaultMainPass implements MainPass {
 
         int cur = this.taaRingFrame & 3;
 
+        // [DELTA v10] Con supersampling (renderScale > 100) el mundo vive a Sx: el resolve
+        // DEBE escribir a la resolucion FINAL (mainFramebuffer, la que lee el present) para
+        // que el dither no lo promedie el downsample. Con renderScale == 100 el target sigue
+        // siendo scaledFramebuffer (comportamiento sin cambios).
+        boolean ss = RenderScale.isSupersampling(Initializer.CONFIG.renderScale);
+        var target = ss ? this.mainFramebuffer : this.scaledFramebuffer;
+
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // Anillo: slot 0 = frame actual; slots 2..5 = los 3 frames previos (muestras
             // temporales del dither). El shader SELECCIONA una por pixel.
@@ -1263,7 +1270,7 @@ public class DefaultMainPass implements MainPass {
             VTextureSelector.bindTexture(5, this.taaRing[cur]); // slot 5 (binding 6) reservado
             net.vulkanmod.render.aa.DepthEdgeUniforms.update();
 
-            this.scaledFramebuffer.beginRenderPass(commandBuffer, this.auxRenderPass, stack);
+            target.beginRenderPass(commandBuffer, this.auxRenderPass, stack);
             Renderer.clearViewportScale();
             DrawUtil.blitDepthEdgeToScreen();
             Renderer.getInstance().endRenderPass(commandBuffer);
