@@ -120,6 +120,7 @@ vec3 sampleHistory(vec2 uv) {
 
 float debugFeedback = -1.0;
 float debugWorldW = 0.0;
+float debugMotion = 0.0;
 
 vec3 accumulate(vec3 current, vec3 mn, vec3 mx) {
     debugFeedback = 0.0;
@@ -162,6 +163,7 @@ vec3 accumulate(vec3 current, vec3 mn, vec3 mx) {
     history = clamp(history, mn - slack, mx + slack);
 
     float motion = length(prevUV - texCoord);
+    debugMotion = motion;
     float feedback = 0.92 * (1.0 - smoothstep(0.02, 0.12, motion));
     debugFeedback = feedback <= 0.0 ? -6.0 : feedback;   // AMARILLO: motion excesiva
 
@@ -323,22 +325,9 @@ void main() {
         result = accumulate(result, mn, mx);
 
         if (VsrParams.z > 0.5) {
-            // [DELTA v8] Un color POR RAMA de fallo del acumulador.
-            if (debugFeedback <= -5.5) {
-                result = vec3(1.0, 1.0, 0.0);      // AMARILLO: motion > umbral
-            } else if (debugFeedback <= -4.5) {
-                result = vec3(1.0, 0.0, 1.0);      // MAGENTA: prevUV fuera de [0,1]
-            } else if (debugFeedback <= -3.5) {
-                result = vec3(0.0, 1.0, 1.0);      // CYAN: pc.w <= 0
-            } else if (debugFeedback <= -2.5) {
-                result = vec3(1.0, 0.5, 0.0);      // NARANJA: world.w ~ 0
-            } else if (debugFeedback <= -1.5) {
-                result = vec3(0.0, 0.0, 0.4);      // AZUL: sin depth
-            } else if (debugFeedback <= 0.0) {
-                result = vec3(1.0, 0.0, 0.0);      // ROJO: sin clasificar
-            } else {
-                result = vec3(0.0, debugFeedback, 0.0);  // VERDE: acumula (brillo = peso)
-            }
+            // [DELTA v8] R = motion (desalineo UV x2000: 1px@1920 => 1.0), G = feedback.
+            // Quieto, R deberia ser ~0 (reproyeccion exacta). Si R es alto => desalineo.
+            result = vec3(clamp(debugMotion * 2000.0, 0.0, 1.0), clamp(debugFeedback, 0.0, 1.0), 0.0);
         }
     }
 
