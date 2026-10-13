@@ -32,7 +32,10 @@ public final class VtuJitter {
         targetWidth = width;
         targetHeight = height;
 
-        boolean wanted = net.vulkanmod.render.vsr.Vsr.clampBackend(Initializer.CONFIG.vsrBackend) == net.vulkanmod.render.vsr.Vsr.VTU;
+        // [DELTA v8] wanted se decide con el backend RESUELTO (Vsr.resolvedBackend), NO con
+        // CONFIG.vsrBackend crudo: updateVsrState puede degradar VTU->FSR1 (sin acumulador)
+        // y si igual jittereabamos => imagen temblando SIN AA (bug historico).
+        boolean wanted = net.vulkanmod.render.vsr.Vsr.resolvedBackend() == net.vulkanmod.render.vsr.Vsr.VTU;
 
         if (width <= 0 || height <= 0) {
             phase = 0;
@@ -70,7 +73,14 @@ public final class VtuJitter {
         pixelX = halton(phase + 1, 2) - 0.5f;
         pixelY = halton(phase + 1, 3) - 0.5f;
 
-        worldProjection.translateLocal(2.0f * pixelX / width, -2.0f * pixelY / height, 0.0f);
+        // [DELTA v8] Metodo CORRECTO del autor (CameraJitter.SetObliqueness): OBLICUIDAD
+        // del frustum = elementos m02/m12 de la matriz de proyeccion => shift CONSTANTE en
+        // NDC a TODA profundidad. translateLocal era perspectiva-dependiente (w ~ 1/z): la
+        // mano saltaba ~1px mientras el fondo casi no se movia = jitter VISIBLE + mal AA
+        // (medido por el General en la primera version). Esto es lo que hacia que VTU
+        // temblara en vez de suavizar.
+        worldProjection.m02(2.0f * pixelX / width);
+        worldProjection.m12(-2.0f * pixelY / height);
     }
 
     private static float halton(int index, int base) {

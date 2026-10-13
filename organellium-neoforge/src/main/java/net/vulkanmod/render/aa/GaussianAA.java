@@ -67,6 +67,25 @@ public final class GaussianAA {
     }
 
     /**
+     * [DELTA v8] TAA activo = jitter sub-pixel + ACUMULADOR temporal (ruta Vsr.VTU, shader
+     * vsr_upscale). Es lo que enciende el nivel de AA del menu (Off/Bajo/Medio/Alto). El
+     * jitter SOLO debe correr si el acumulador corre: jitter sin acumulador = imagen
+     * temblando (el bug historico "movia el cielo entre frames").
+     */
+    public static boolean taaActive() {
+        // El flag legacy o cualquier nivel del menu (>= 1) => TAA.
+        boolean on = active() || AaOptions.mode() >= AaOptions.DEPTH_EDGE;
+        if (!loggedTaa) {
+            loggedTaa = true;
+            LOGGER.info("[GaussianAA] TAA (jitter + acumulador Vsr.VTU)={} (nivel menu={})",
+                    on, AaOptions.mode());
+        }
+        return on;
+    }
+
+    private static volatile boolean loggedTaa;
+
+    /**
      * El indice de esquina del frame (0..3): patron exacto de CameraJitter.Update
      * (un Random.Range(0,4) por frame para h+v). El caller lo resuelve UNA vez y lo
      * proyecta a ambos ejes con offsetX/offsetY.

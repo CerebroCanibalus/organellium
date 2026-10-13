@@ -132,6 +132,11 @@ public final class Vsr {
         return PARAMS;
     }
 
+    /** [DELTA v8] Backend EFECTIVAMENTE resuelto (el que el shader usa como mode). */
+    public static int resolvedBackend() {
+        return lastBackend;
+    }
+
     public static MappedBuffer getJitter() {
         return JITTER;
     }

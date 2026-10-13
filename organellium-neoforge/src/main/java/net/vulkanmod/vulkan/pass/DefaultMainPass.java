@@ -66,6 +66,11 @@ public class DefaultMainPass implements MainPass {
     // [DELTA v7] solo se copia la PRIMERA depth-only clear por frame (la pre-mano, con
     // el terreno); se re-arma en el present. Ver DepthEdgeAA.shouldSnapshotWorldDepth.
     private boolean depthEdgeWantWorldDepth = true;
+    // [DELTA v8] Historial de color del mundo (pre-mano, sin GUI) para el acumulador TAA
+    // (ruta Vsr.VTU, slot 2). Ping-pong: se escribe en el frame N (para N+1) y se lee en
+    // el present del frame actual el que se escribio en N-1.
+    private VulkanImage taaHistory;
+    private VulkanImage taaHistoryPrev;
     private int scaledDepthClears;
     private boolean liveDepthIsForeground;
 
@@ -785,6 +790,13 @@ public class DefaultMainPass implements MainPass {
         Framebuffer source = this.mainFramebuffer;
         int backend = net.vulkanmod.render.vsr.Vsr.clampBackend(Initializer.CONFIG.vsrBackend);
 
+        // [DELTA v8] El AA del menu (Off/Bajo/Medio/Alto) ES el TAA: el backend VTU trae
+        // el acumulador temporal (shader vsr_upscale) y el jitter de frustum (VtuJitter).
+        // Sin forzarlo manda CONFIG.vsrBackend (p. ej. FSR1) y no hay AA.
+        if (net.vulkanmod.render.aa.GaussianAA.taaActive()) {
+            backend = net.vulkanmod.render.vsr.Vsr.VTU;
+        }
+
         boolean oneToOne = source.getWidth() == this.swapChain.getWidth()
                 && source.getHeight() == this.swapChain.getHeight();
 
@@ -792,7 +804,10 @@ public class DefaultMainPass implements MainPass {
             backend = net.vulkanmod.render.vsr.Vsr.SHARPEN_ONLY;
         }
 
-        if (!postShaderActive() && backend == net.vulkanmod.render.vsr.Vsr.VTU) {
+        if (!postShaderActive() && backend == net.vulkanmod.render.vsr.Vsr.VTU
+                && !net.vulkanmod.render.aa.GaussianAA.taaActive()) {
+            // [DELTA v8] VTU degradado a FSR1 SOLO si el TAA no esta pedido. El TAA
+            // (jitter+acumulador) ES el VTU: degradarlo dejaba el jitter sin acumulador.
             backend = net.vulkanmod.render.vsr.Vsr.FSR1;
         }
 
@@ -834,9 +849,26 @@ public class DefaultMainPass implements MainPass {
         }
 
         updateVsrState();
-        VTextureSelector.bindTexture(1, VTextureSelector.getWhiteTexture());
-        VTextureSelector.bindTexture(2, VTextureSelector.getWhiteTexture());
+        // [DELTA v8] TAA (ruta Vsr.VTU): slot 0 = color del mundo (ya bindeado por el
+        // caller), slot 1 = DEPTH del mundo (snapshot pre-mano), slot 2 = HISTORIAL del
+        // frame anterior. Sin esto el shader ve white como depth => `depth >= 1.0` =>
+        // `return current` => jamas acumula (jitter = temblor sin AA).
+        if (net.vulkanmod.render.aa.GaussianAA.taaActive()
+                && this.depthEdgeWorldDepth != null && this.taaHistoryPrev != null) {
+            VTextureSelector.bindTexture(1, this.depthEdgeWorldDepth);
+            VTextureSelector.bindTexture(2, this.taaHistoryPrev);
+        } else {
+            VTextureSelector.bindTexture(1, VTextureSelector.getWhiteTexture());
+            VTextureSelector.bindTexture(2, VTextureSelector.getWhiteTexture());
+        }
         DrawUtil.blitVsrToScreen();
+
+        // [DELTA v8] frontera de frame: el historial recien escrito (taaHistory) pasa a ser
+        // el "prev" que leera el present del frame siguiente; el viejo prev queda libre
+        // como buffer de escritura. Ping-pong de 2 imagenes.
+        VulkanImage tmp = this.taaHistoryPrev;
+        this.taaHistoryPrev = this.taaHistory;
+        this.taaHistory = tmp;
     }
 
     private void resolveScaledFramebufferToSwapchain(VkCommandBuffer commandBuffer, boolean keepRendering) {
@@ -880,7 +912,8 @@ public class DefaultMainPass implements MainPass {
      * clear pre-GUI: el buffer de depth vivo ya esta a 1.0 en el momento del present.
      */
     private VulkanImage depthEdgePresentDepth() {
-        if (postShaderActive() || !net.vulkanmod.render.aa.DepthEdgeAA.active()) {
+        if (postShaderActive() || !net.vulkanmod.render.aa.DepthEdgeAA.active()
+                || net.vulkanmod.render.aa.GaussianAA.taaActive()) {
             return null;
         }
         if (!isUsingScaledFramebuffer() || this.scaledFramebuffer == null) {
@@ -1073,12 +1106,19 @@ public class DefaultMainPass implements MainPass {
         // present) y solo en un clear depth-only (el de inicio de mundo lleva color =>
         // colorClear=true lo descarta). Con el flag OFF esta rama es falsa =>
         // comportamiento post-shader intacto.
+        boolean aaNeedsWorldDepth = net.vulkanmod.render.aa.DepthEdgeAA.active()
+                || net.vulkanmod.render.aa.GaussianAA.taaActive();
         if (net.vulkanmod.render.aa.DepthEdgeAA.shouldSnapshotWorldDepth(
-                net.vulkanmod.render.aa.DepthEdgeAA.active(), postShaderActive(), colorClear,
+                aaNeedsWorldDepth, postShaderActive(), colorClear,
                 this.depthEdgeWantWorldDepth)
                 && framebuffer == this.scaledFramebuffer
                 && isUsingScaledFramebuffer()) {
             this.depthEdgeWorldDepth = snapshotScaledDepth(this.depthEdgeWorldDepth);
+            // [DELTA v8] TAA: ademas el COLOR del mundo (punto pre-mano => sin GUI) como
+            // historial del frame siguiente (lo lee Vsr.VTU en el slot 2 del upscale).
+            if (net.vulkanmod.render.aa.GaussianAA.taaActive()) {
+                this.taaHistory = snapshotColor(this.taaHistory, this.scaledFramebuffer);
+            }
             // Los clears posteriores del frame ya no contienen el mundo: no re-copiar.
             this.depthEdgeWantWorldDepth = false;
         }
@@ -1144,6 +1184,61 @@ public class DefaultMainPass implements MainPass {
 
             target.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             src.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+
+            source.beginRenderPass(commandBuffer, this.auxRenderPass, stack);
+
+            if (isUsingScaledFramebuffer())
+                Renderer.setViewportScale(this.swapChain.getWidth(), this.swapChain.getHeight());
+            else
+                Renderer.clearViewportScale();
+        }
+        return target;
+    }
+
+    /**
+     * [DELTA v8] Copia el COLOR del target offscreen a una imagen propia (mismo patron que
+     * snapshotDepth, pero aspecto COLOR). Es el HISTORIAL del acumulador TAA: se toma en el
+     * punto pre-mano (color = mundo, sin GUI ni mano) y lo consume Vsr.VTU en el slot 2.
+     */
+    private VulkanImage snapshotColor(VulkanImage target, Framebuffer source) {
+        VulkanImage src = source.getColorAttachment();
+
+        int w = src.width;
+        int h = src.height;
+
+        if (target == null || target.width != w || target.height != h || target.format != src.format) {
+            if (target != null) target.free();
+
+            target = VulkanImage.builder(w, h)
+                    .setFormat(src.format)
+                    .setUsage(VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+                    .setLinearFiltering(false)
+                    .setClamp(true)
+                    .createVulkanImage();
+        }
+
+        VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
+        Renderer.getInstance().endRenderPass(commandBuffer);
+
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            src.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            target.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+
+            VkImageCopy.Buffer region = VkImageCopy.calloc(1, stack);
+
+            region.srcSubresource().set(VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1);
+            region.srcOffset().set(0, 0, 0);
+            region.dstSubresource().set(VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1);
+            region.dstOffset().set(0, 0, 0);
+            region.extent().set(w, h, 1);
+
+            vkCmdCopyImage(commandBuffer,
+                    src.getId(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    target.getId(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    region);
+
+            target.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            src.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
             source.beginRenderPass(commandBuffer, this.auxRenderPass, stack);
 
