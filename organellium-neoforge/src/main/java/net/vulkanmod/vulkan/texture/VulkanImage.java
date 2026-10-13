@@ -365,6 +365,15 @@ public class VulkanImage {
             return;
         }
 
+        // [DELTA v10] Traza de la transicion (caza el crash #2 del gametest Vulkan:
+        // vkCmdPipelineBarrier revienta con imagen de id VALIDO). El ultimo log antes del
+        // crash = los parametros culpables. -Dorganellium.debug.transitionTrace=true.
+        if (Boolean.getBoolean("organellium.debug.transitionTrace")) {
+            net.vulkanmod.Initializer.LOGGER.info("[transitionTrace] img={} fmt={} {}x{} aspect={} {}->{} stages {}/{} cmd={}",
+                    Long.toHexString(image.getId()), image.format, image.width, image.height, image.aspect,
+                    oldLayout, newLayout, sourceStage, destinationStage, commandBuffer);
+        }
+
         VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, stack);
         barrier.sType(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER);
         barrier.oldLayout(image.currentLayout);
