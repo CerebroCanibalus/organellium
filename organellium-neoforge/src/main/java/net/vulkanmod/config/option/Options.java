@@ -494,8 +494,19 @@ public abstract class Options {
                                 new CyclingOption<>(Component.translatable("vulkanmod.options.aa"),
                                         new Integer[]{ 0, 1, 2, 3 },
                                         value -> {
+                                            int previous = config.aaLevel;
                                             config.aaLevel = value;
-                                            Renderer.scheduleSwapChainUpdate();
+                                            // [DELTA] MSAA es estado de DEVICE (swapchain/framebuffers
+                                            // samples=N + variantes de pipeline): al cruzar hacia o
+                                            // desde MSAA se dispara la recarga de recursos sola (el
+                                            // hook Minecraft.reloadResourcePacks -> AaRuntime.applyOnReload
+                                            // re-lee el nivel y recrea el swapchain). Off<->Depth-edge
+                                            // es live: solo pide update del swapchain.
+                                            if ((previous >= 2) != (value >= 2)) {
+                                                minecraft.reloadResourcePacks();
+                                            } else {
+                                                Renderer.scheduleSwapChainUpdate();
+                                            }
                                         },
                                         () -> config.aaLevel)
                                         .setTranslator(value -> Component.literal(switch (value) {
