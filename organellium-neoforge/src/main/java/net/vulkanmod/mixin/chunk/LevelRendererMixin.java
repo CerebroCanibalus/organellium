@@ -103,7 +103,9 @@ public abstract class LevelRendererMixin {
 
     @Inject(method = "renderLevel", at = @At("HEAD"))
     private void prepareLevelRenderState(DeltaTracker deltaTracker, boolean bl, Camera camera, GameRenderer gameRenderer, LightTexture lightTexture, Matrix4f matrix4f, Matrix4f matrix4f2, CallbackInfo ci) {
-        if (DefaultMainPass.postShaderActive()) {
+        // [DELTA v8] El snapshot de matrices "prev" tambien lo necesita el TAA (AA del menu),
+        // no solo el post-shader: sin el, FogPrevMVP queda en CERO y la reproyeccion muere.
+        if (DefaultMainPass.postShaderActive() || net.vulkanmod.render.aa.GaussianAA.taaActive()) {
             VRenderSystem.snapshotPrevFrameMatrices();
         }
         volcanic$prepareWorldPassRenderState();
@@ -140,7 +142,11 @@ public abstract class LevelRendererMixin {
             }
         }
 
-        if (postShader)
+        // [DELTA v8] CAUSA RAIZ del "TAA corre pero no acumula": esta captura (MVP actual,
+        // MVP inverso y posicion de camara) estaba SOLO con post-shader. Sin ella el TAA
+        // recibia FogInvMVPMat y FogCameraPos en CERO => world.w = 0 => reproyeccion muerta
+        // => feedback 0 en TODO el terreno => jitter sin acumulador (temblor).
+        if (postShader || net.vulkanmod.render.aa.GaussianAA.taaActive())
             VRenderSystem.captureWorldViewMatrix(modelView, camX, camY, camZ);
 
         this.volcanic$worldRenderer.renderSectionLayer(renderType, camX, camY, camZ, modelView, projectionMatrix);
