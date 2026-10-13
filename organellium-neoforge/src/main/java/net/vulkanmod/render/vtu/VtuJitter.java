@@ -57,8 +57,10 @@ public final class VtuJitter {
                 pixelX = net.vulkanmod.render.aa.GaussianAA.offsetX(corner);
                 pixelY = net.vulkanmod.render.aa.GaussianAA.offsetY(corner);
                 // Unidades:1/(width/2) =2/width = NDC de1 pixel (SetObliqueness del autor).
-                worldProjection.m02(2.0f * pixelX / width);
-                worldProjection.m12(-2.0f * pixelY / height);
+                // [DELTA v8] m20/m21 (NO m02/m12): JOML es m<col><fila>; el termino oblicuo
+                // (coef. de z en clip.x) es m20. m02 deformaba la depth y NO movia la imagen.
+                worldProjection.m20(2.0f * pixelX / width);
+                worldProjection.m21(-2.0f * pixelY / height);
             } else {
                 phase = 0;
                 pixelX = 0.0f;
@@ -74,13 +76,14 @@ public final class VtuJitter {
         pixelY = halton(phase + 1, 3) - 0.5f;
 
         // [DELTA v8] Metodo CORRECTO del autor (CameraJitter.SetObliqueness): OBLICUIDAD
-        // del frustum = elementos m02/m12 de la matriz de proyeccion => shift CONSTANTE en
-        // NDC a TODA profundidad. translateLocal era perspectiva-dependiente (w ~ 1/z): la
-        // mano saltaba ~1px mientras el fondo casi no se movia = jitter VISIBLE + mal AA
-        // (medido por el General en la primera version). Esto es lo que hacia que VTU
-        // temblara en vez de suavizar.
-        worldProjection.m02(2.0f * pixelX / width);
-        worldProjection.m12(-2.0f * pixelY / height);
+        // del frustum = elemento m20/m21 de la matriz de proyeccion (coef. de z en clip.x/y)
+        // => shift CONSTANTE en NDC a TODA profundidad.
+        // OJO: JOML es m<col><fila>; el autor escribe mat[0,2] en Unity (que indexa
+        // [fila,col]) => el MISMO elemento es m20 en JOML. El port puso m02 (= coef. de x
+        // en clip.z, o sea deformaba la DEPTH) => el frustum NO se movia => los frames
+        // jitterizados eran IDENTICOS => el acumulador promediaba lo mismo => CERO AA.
+        worldProjection.m20(2.0f * pixelX / width);
+        worldProjection.m21(-2.0f * pixelY / height);
     }
 
     private static float halton(int index, int base) {
