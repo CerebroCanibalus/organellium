@@ -26,6 +26,23 @@ public final class GaussianAA {
     private static final Logger LOGGER = LogManager.getLogger("Volcanic");
     private static boolean logged;
 
+    // [DELTA] (2026-10-13): snapshot del nivel MSAA del menu. El MSAA es estado de DEVICE
+    // (swapchain + framebuffers samples=N + variantes de pipeline) -> se decide al arrancar
+    // y se RE-LEE al recargar recursos (F3+T), NO en vivo.
+    private static Boolean configMsaa;
+
+    private static boolean configWantsMsaa() {
+        if (configMsaa == null) {
+            configMsaa = AaOptions.mode() >= AaOptions.MSAA2;
+        }
+        return configMsaa;
+    }
+
+    /** [DELTA] (2026-10-13): re-lee el nivel del menu; se llama al recargar recursos. */
+    public static void reloadConfigLevel() {
+        configMsaa = null;
+    }
+
     /** Los 4 offsets del modo Equirectangular del autor: cuadrado de +/-0.25 pixel. */
     private static final float QUARTER_PIXEL = 0.25f;
     private static final float[] CORNER_X = {-QUARTER_PIXEL, QUARTER_PIXEL, QUARTER_PIXEL, -QUARTER_PIXEL};
@@ -41,7 +58,7 @@ public final class GaussianAA {
      */
     public static boolean active() {
         boolean on = "true".equalsIgnoreCase(System.getProperty("organellium.render.gaussianAA", "false"))
-                || AaOptions.mode() >= AaOptions.MSAA2;
+                || configWantsMsaa();
         if (!logged) {
             logged = true;
             LOGGER.info("[GaussianAA] organellium.render.gaussianAA={} (v4: MSAA+sample locations como primario - ver [GaussianAA] MSAA activo; el temporal Equirectangular +/-0.25px con oblicuidad m02/m12 queda SOLO de fallback si el device no soporta sample locations)",

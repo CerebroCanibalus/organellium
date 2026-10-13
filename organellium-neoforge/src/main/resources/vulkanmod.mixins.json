@@ -78,6 +78,7 @@
     "render.GuiRenderStateBoundaryMixin",
     "render.LevelRendererMixin",
     "render.MinecraftMixin",
+    "render.MinecraftReloadAaMixin",
     "render.RenderSystemAccessor",
     "render.RenderSystemMixin",
     "render.RenderTypeM",

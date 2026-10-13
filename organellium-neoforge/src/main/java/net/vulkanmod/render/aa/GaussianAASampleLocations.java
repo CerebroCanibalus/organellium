@@ -150,6 +150,15 @@ public final class GaussianAASampleLocations {
     }
 
     /**
+     * [DELTA] (2026-10-13): soporte del DEVICE para VK_EXT_sample_locations, independiente
+     * del flag/nivel. La extension de device se habilita con ESTO (no con enabled()): asi
+     * vkCmdSetSampleLocationsEXT siempre es resoluble y activar MSAA no crashea con NPE.
+     */
+    public static boolean deviceSupported() {
+        return supported;
+    }
+
+    /**
      * Lee y clampa el flag organellium.render.aaSamples (default 4): solo 2 o 4
      * son validos; cualquier otro valor (o parseo fallido) => 4. Puro (sin gate
      * de supported) para poder testear el clamp sin dispositivo Vulkan.

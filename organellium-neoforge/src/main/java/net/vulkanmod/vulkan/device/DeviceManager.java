@@ -241,7 +241,7 @@ public abstract class DeviceManager {
                 deviceExtensions.add(KHRDrawIndirectCount.VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
             }
             // [DELTA] U1 R3: extension del Gaussian AA (solo si el probe dio soporte).
-            if (net.vulkanmod.render.aa.GaussianAASampleLocations.enabled()) {
+            if (net.vulkanmod.render.aa.GaussianAASampleLocations.deviceSupported()) {
                 deviceExtensions.add(org.lwjgl.vulkan.EXTSampleLocations.VK_EXT_SAMPLE_LOCATIONS_EXTENSION_NAME);
             }
             createInfo.ppEnabledExtensionNames(asPointerBuffer(deviceExtensions));
