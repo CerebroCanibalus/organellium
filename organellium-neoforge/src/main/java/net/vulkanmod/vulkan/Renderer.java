@@ -580,6 +580,11 @@ public class Renderer {
         this.boundRenderPass = boundRenderPass;
     }
 
+    /** [DELTA v10] Limpia el framebuffer bindeado (sub-passes que cierran por su cuenta). */
+    public void clearBoundFramebuffer() {
+        this.boundFramebuffer = null;
+    }
+
     public RenderPass getBoundRenderPass() {
         return boundRenderPass;
     }

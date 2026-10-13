@@ -650,6 +650,19 @@ public class RenderPass {
             endDynamicRendering(commandBuffer);
         else
             endRenderPass(commandBuffer);
+
+        // [DELTA v10] Estado del Renderer: si ESTE pass era el bindeado, se limpia. Los
+        // sub-passes (ShadowMap: endTintPass/endEntityPass) cierran ACA DIRECTO, no via
+        // Renderer.endRenderPass, y sin esto el boundRenderPass quedaba apuntando a un pass
+        // YA CERRADO => un endRenderPass posterior (rebindMainTarget) mandaba
+        // vkCmdEndRenderingKHR SIN begin => UB => crash del driver (medido: crash del
+        // gametest Vulkan via TestUtils.obtainScreenshot -> MainTarget.bindWrite ->
+        // rebindMainTarget -> endRenderPass -> vkCmdEndRenderingKHR, pc en nvoglv64).
+        Renderer renderer = Renderer.getInstance();
+        if (renderer != null && renderer.getBoundRenderPass() == this) {
+            renderer.setBoundRenderPass(null);
+            renderer.clearBoundFramebuffer();
+        }
     }
 
     public Framebuffer getFramebuffer() {
