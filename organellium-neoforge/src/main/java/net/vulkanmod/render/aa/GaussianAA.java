@@ -167,4 +167,24 @@ public final class GaussianAA {
     public static int bayer4x4(int x, int y) {
         return BAYER4[(y & 3) * 4 + (x & 3)];
     }
+
+    /**
+     * [DELTA v10] Reparto espacial/temporal del nivel (diseno: Bajo=1x16, Medio=4x4,
+     * Alto=16x1 -> ver docs/architecture/aa-gaussian.md). Hasta que existan el anillo de N
+     * texturas y el render a Sx (RenderScale), se degrada a lo disponible. Override por
+     * launch: -Dorganellium.render.aaSpatial=N -Dorganellium.render.aaTemporal=N.
+     */
+    public static int[] spatialTemporal() {
+        int nS = readInt("organellium.render.aaSpatial", 1);
+        int nT = readInt("organellium.render.aaTemporal", 2);
+        return new int[]{Math.max(1, nS), Math.max(1, nT)};
+    }
+
+    private static int readInt(String key, int def) {
+        try {
+            return Integer.parseInt(System.getProperty(key, Integer.toString(def)));
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
 }

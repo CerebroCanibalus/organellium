@@ -45,36 +45,34 @@ public final class DepthEdgeUniforms {
         return KERNEL;
     }
 
+    private static int frame;
+
     /** Escribe los uniforms del frame (una vez por present, antes del draw). */
     public static void update() {
-        float[] t = DepthEdgeAA.edgeBlocks();
-
-        // near/far del MUNDO: GameRenderer 1.21.1 usa PROJECTION_Z_NEAR=0.05 y
-        // far=renderDistance*4 con renderDistance=effectiveRenderDistance*16
-        // (verificado en build/_extract/.../GameRenderer.java:981-990). La matriz
-        // en VRenderSystem.projectionMatrix NO sirve aqui: en el present ya es la
-        // ortho del GUI (setProjectionMatrix corre despues del nivel).
-        Minecraft minecraft = Minecraft.getInstance();
-        int renderDistanceChunks = minecraft != null && minecraft.options != null
-                ? minecraft.options.getEffectiveRenderDistance() : 8;
-        float[] ab = DepthEdgeAA.projectionTerms(DepthEdgeAA.PROJECTION_NEAR,
-                DepthEdgeAA.farDistance(renderDistanceChunks));
-
+        // [DELTA v10] Diseno nuevo: resolve por SELECCION (docs/architecture/aa-gaussian.md).
+        // Params: x=enable, y=nT (temporales), z=nS (sub-posiciones por eje), w=fase.
+        int[] st = GaussianAA.spatialTemporal();
         PARAMS.putFloat(0, 1.0f);
-        PARAMS.putFloat(4, t[0]);
-        PARAMS.putFloat(8, t[1]);
-        PARAMS.putFloat(12, DepthEdgeAA.CURV_NOISE);
+        PARAMS.putFloat(4, st[1]);
+        PARAMS.putFloat(8, st[0]);
+        PARAMS.putFloat(12, frame++);
 
-        PROJ.putFloat(0, ab[0]);
-        PROJ.putFloat(4, ab[1]);
+        // Proj: x=1/width, y=1/height, z=debug, w=motion (0..1).
+        int w = 0;
+        int h = 0;
+        try {
+            var swapChain = net.vulkanmod.vulkan.Vulkan.getSwapChain();
+            if (swapChain != null) {
+                w = swapChain.getWidth();
+                h = swapChain.getHeight();
+            }
+        } catch (Throwable ignored) {
+        }
+
+        PROJ.putFloat(0, w > 0 ? 1.0f / w : 0.0f);
+        PROJ.putFloat(4, h > 0 ? 1.0f / h : 0.0f);
         PROJ.putFloat(8, DepthEdgeAA.parseDebugMode(System.getProperty(DepthEdgeAA.DEBUG_FLAG, "off")));
-        // w = umbral de CIELO como depth real: el domo de cielo vive a distancia
-        // FINITA (su depth queda por debajo de 1.0 => el viejo test "d>=0.9999999"
-        // fallaba y el cielo se clasificaba como terreno a ~500 bloques => banda
-        // naranja en el horizonte). Se clasifica sky en el borde REAL del terreno
-        // (renderDistanceChunks*16) via la misma linealizacion: dSky = A + B/zTerreno.
-        float zTerreno = renderDistanceChunks * 16.0f;
-        PROJ.putFloat(12, ab[0] + ab[1] / zTerreno);
+        PROJ.putFloat(12, 0.0f); // motion-aware: pendiente (necesita el delta de camara)
 
         // [DELTA] AA v6: kernel gaussiano del nivel del menu (radio px / sigma / strength).
         float[] k = DepthEdgeAA.kernel();

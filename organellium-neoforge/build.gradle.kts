@@ -309,6 +309,14 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             providers.systemProperty("organellium.render.aaLevel").orNull?.let {
                 systemProperty("organellium.render.aaLevel", it)
             }
+            // [DELTA v10] Reparto espacial/temporal del resolve por SELECCION
+            // (docs/architecture/aa-gaussian.md). Solo se reenvia si la sesion lo setea.
+            providers.systemProperty("organellium.render.aaSpatial").orNull?.let {
+                systemProperty("organellium.render.aaSpatial", it)
+            }
+            providers.systemProperty("organellium.render.aaTemporal").orNull?.let {
+                systemProperty("organellium.render.aaTemporal", it)
+            }
             // [DELTA] Diagnostico del TAA (peso del acumulador pintado en pantalla).
             providers.systemProperty("organellium.render.vsrDebug").orNull?.let {
                 systemProperty("organellium.render.vsrDebug", it)
