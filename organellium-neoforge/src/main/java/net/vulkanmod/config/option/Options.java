@@ -507,9 +507,9 @@ public abstract class Options {
                                         },
                                         () -> config.aaLevel)
                                         .setTranslator(value -> Component.literal(switch (value) {
-                                            case 1 -> "Depth-edge";
-                                            case 2 -> "MSAA 2x";
-                                            case 3 -> "MSAA 4x";
+                                            case 1 -> "Bajo";
+                                            case 2 -> "Medio";
+                                            case 3 -> "Alto";
                                             default -> "Off";
                                         }))
                                         .setTooltip(Component.translatable("vulkanmod.options.aa.tooltip"))

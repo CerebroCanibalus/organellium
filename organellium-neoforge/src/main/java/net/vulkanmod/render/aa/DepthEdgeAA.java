@@ -99,7 +99,9 @@ public final class DepthEdgeAA {
      * vanilla). Se lee por frame (costo ~ns) y loguea one-shot al activar.
      */
     public static boolean active() {
-        boolean on = flagOn() || AaOptions.mode() == AaOptions.DEPTH_EDGE;
+        // [DELTA] AA unificado: los niveles 1..3 del menu son el MISMO AA guiado por depth
+        // (intensidad creciente); el detector corre siempre dentro del pass.
+        boolean on = flagOn() || AaOptions.mode() >= AaOptions.DEPTH_EDGE;
         if (!logged) {
             logged = true;
             if (!on) {
