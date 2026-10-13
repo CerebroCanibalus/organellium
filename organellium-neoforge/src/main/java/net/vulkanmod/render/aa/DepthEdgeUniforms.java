@@ -47,6 +47,55 @@ public final class DepthEdgeUniforms {
 
     private static int frame;
 
+    // [DELTA v10] Motion-aware (detalle 5, docs/architecture/aa-gaussian.md): el eje
+    // temporal es invencion nuestra (el autor es puramente espacial) => al moverse, la
+    // seleccion debe caer al frame ACTUAL para no mostrar frames viejos (staleness). El
+    // factor 0..1 lo consume el shader: sel = mix(seleccion, actual, motion).
+    private static double prevCamX, prevCamY, prevCamZ;
+    private static float prevYaw, prevPitch;
+    private static boolean motionInit;
+
+    private static float motionFactor() {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.gameRenderer == null) {
+                return 0.0f;
+            }
+            var cam = mc.gameRenderer.getMainCamera();
+            if (cam == null) {
+                return 0.0f;
+            }
+            var pos = cam.getPosition();
+            float yaw = cam.getYRot();
+            float pitch = cam.getXRot();
+
+            if (!motionInit) {
+                motionInit = true;
+                prevCamX = pos.x; prevCamY = pos.y; prevCamZ = pos.z;
+                prevYaw = yaw; prevPitch = pitch;
+                return 0.0f;
+            }
+
+            double dx = pos.x - prevCamX;
+            double dy = pos.y - prevCamY;
+            double dz = pos.z - prevCamZ;
+            float dyaw = Math.abs(yaw - prevYaw);
+            float dpitch = Math.abs(pitch - prevPitch);
+
+            prevCamX = pos.x; prevCamY = pos.y; prevCamZ = pos.z;
+            prevYaw = yaw; prevPitch = pitch;
+
+            double move = Math.sqrt(dx * dx + dy * dy + dz * dz);   // bloques/frame
+            float rot = Math.max(dyaw, dpitch);                     // grados/frame
+
+            // 0.05 bloques/frame o 0.5 grados/frame => movimiento pleno.
+            float m = (float) Math.max(move / 0.05, rot / 0.5);
+            return Math.min(1.0f, m);
+        } catch (Throwable ignored) {
+            return 0.0f;
+        }
+    }
+
     /** Escribe los uniforms del frame (una vez por present, antes del draw). */
     public static void update() {
         // [DELTA v10] Diseno nuevo: resolve por SELECCION (docs/architecture/aa-gaussian.md).
@@ -72,7 +121,7 @@ public final class DepthEdgeUniforms {
         PROJ.putFloat(0, w > 0 ? 1.0f / w : 0.0f);
         PROJ.putFloat(4, h > 0 ? 1.0f / h : 0.0f);
         PROJ.putFloat(8, DepthEdgeAA.parseDebugMode(System.getProperty(DepthEdgeAA.DEBUG_FLAG, "off")));
-        PROJ.putFloat(12, 0.0f); // motion-aware: pendiente (necesita el delta de camara)
+        PROJ.putFloat(12, motionFactor()); // motion-aware (detalle 5)
 
         // [DELTA] AA v6: kernel gaussiano del nivel del menu (radio px / sigma / strength).
         float[] k = DepthEdgeAA.kernel();
