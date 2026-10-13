@@ -175,9 +175,28 @@ public final class GaussianAA {
      * launch: -Dorganellium.render.aaSpatial=N -Dorganellium.render.aaTemporal=N.
      */
     public static int[] spatialTemporal() {
-        int nS = readInt("organellium.render.aaSpatial", 1);
-        int nT = readInt("organellium.render.aaTemporal", 4);
-        return new int[]{Math.max(1, nS), Math.max(1, nT)};
+        // Override de sesion para pruebas: -Dorganellium.render.aaSpatial=N -D...aaTemporal=N.
+        String sProp = System.getProperty("organellium.render.aaSpatial");
+        String tProp = System.getProperty("organellium.render.aaTemporal");
+        if (sProp != null || tProp != null) {
+            return new int[]{Math.max(1, readInt("organellium.render.aaSpatial", 1)),
+                    Math.max(1, readInt("organellium.render.aaTemporal", 4))};
+        }
+
+        // Nivel del menu (docs/architecture/aa-gaussian.md): 16 muestras = S*S espacial x N
+        // temporal. Bajo = todos TEMPORALES, Medio = mitad y mitad, Alto = todos ESPACIALES.
+        // OJO: el eje espacial necesita renderScale = 100*S (Options > renderScale); sin eso
+        // las sub-posiciones caen sobre un render 1x (blend bilineal, sin info nueva).
+        switch (AaOptions.mode()) {
+            case AaOptions.DEPTH_EDGE:
+                return new int[]{1, 4};   // Bajo: 1 espacial x 4 temporales
+            case AaOptions.MSAA2:
+                return new int[]{2, 2};   // Medio: 2x2 espacial x 2 temporales
+            case AaOptions.MSAA4:
+                return new int[]{4, 1};   // Alto: 4x4 espacial x 1 temporal
+            default:
+                return new int[]{1, 1};   // Off
+        }
     }
 
     private static int readInt(String key, int def) {
