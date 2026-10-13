@@ -72,8 +72,11 @@ public final class VtuJitter {
         phaseCount = resolvePhaseCount(width);
         phase = (phase + 1) % phaseCount;
 
-        pixelX = (halton(phase + 1, 2) - 0.5f) * 0.5f;
-        pixelY = (halton(phase + 1, 3) - 0.5f) * 0.5f;
+        // [DELTA v9] +-0.5px: cobertura COMPLETA del pixel. Ahora si es seguro: el lazo
+        // del historial esta cerrado (el acumulador promedia de verdad), asi que la
+        // cobertura grande da AA real sin el temblor de "blend de 2 frames".
+        pixelX = halton(phase + 1, 2) - 0.5f;
+        pixelY = halton(phase + 1, 3) - 0.5f;
 
         // [DELTA v8] Metodo CORRECTO del autor (CameraJitter.SetObliqueness): OBLICUIDAD
         // del frustum = elemento m20/m21 de la matriz de proyeccion (coef. de z en clip.x/y)
