@@ -42,14 +42,17 @@ layout(binding = 5) uniform sampler2D HistorySampler2; // muestra temporal st=3
 layout(location = 0) in vec2 texCoord;
 layout(location = 0) out vec4 fragColor;
 
-// Dither ORDENADO (Bayer 4x4). Devuelve 0..1. Correlacionado espacialmente => el ojo lo
-// tolera mucho mejor que el ruido blanco del autor.
-float bayer(ivec2 p) {
-    int m[16] = int[16](0, 8, 2, 10,
-                        12, 4, 14, 6,
-                        3, 11, 1, 9,
-                        15, 7, 13, 5);
-    return float(m[(p.y & 3) * 4 + (p.x & 3)]) * (1.0 / 16.0);
+// [DELTA v12] Hash del AUTOR (`rand3dTo1d`, GaussianAntialias.shader:147-155): dither de
+// RUIDO BLANCO por pixel y por frame. Organellium habia puesto un Bayer 4x4 "ordenado"
+// argumentando mejor tolerancia al ruido correlacionado => ERROR DE FONDO: con un grid SxS
+// el dither ordenado se CORRELACIONA con la grilla de sub-posiciones (con S=4 el bloque 4x4
+// recorre las 16 en orden = tiling perfecto visible; con S=2 el interleave es fino y se
+// disimula). El rebaraje por frame tampoco salvaba: era la traslacion de un patron ordenado.
+// El ruido blanco NO se correlaciona con la grilla en ningun S.
+float rand3dTo1d(vec3 value, vec3 dotDir) {
+    vec3 smallValue = sin(value);
+    float random = dot(smallValue, dotDir);
+    return fract(sin(random) * 143758.5453);
 }
 
 void main() {
@@ -66,11 +69,14 @@ void main() {
     float phase = DepthEdgeParams.w;
     float motion = clamp(DepthEdgeProj.w, 0.0, 1.0);
 
-    // Pixel entero (para el dither ordenado).
-    ivec2 pix = ivec2(texCoord * vec2(1.0 / DepthEdgeProj.x, 1.0 / DepthEdgeProj.y));
-
-    // Indice de muestra: Bayer (espacial) + fase (temporal, baja discrepancia).
-    float d = fract(bayer(pix) + phase * 0.6180339887);
+    // [DELTA v12] Coords del autor: centro de PIXEL en UV (snap) + el TIEMPO, y el hash de
+    // ruido blanco. El indice sale del hash, NO de un dither ordenado (ver rand3dTo1d).
+    vec2 pxSize = vec2(DepthEdgeProj.x, DepthEdgeProj.y);   // 1/width, 1/height
+    vec3 screenCoords = vec3(
+        (floor(texCoord.x / pxSize.x) + 0.5) * pxSize.x,
+        phase,
+        (floor(texCoord.y / pxSize.y) + 0.5) * pxSize.y);
+    float d = rand3dTo1d(screenCoords, vec3(12.9898, 78.233, 37.719));
     int total = nS * nS * nT;
     int s = int(d * float(total)) % total;
 
