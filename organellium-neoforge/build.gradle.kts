@@ -295,6 +295,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             systemProperty("organellium.render.dynamicRendering", providers.systemProperty("organellium.render.dynamicRendering").getOrElse("true"))
             // [DELTA] U1 R4: samples MSAA del Gaussian AA (solo 2|4 validos; otro => 4).
             systemProperty("organellium.render.aaSamples", providers.systemProperty("organellium.render.aaSamples").getOrElse("4"))
+            // [DELTA] debug (2026-10-13): repro automatico de la banda del atardecer
+            // (fuerza horas de sunset + captura sola en run/screenshots). Default OFF.
+            systemProperty("organellium.debug.sunsetShot", providers.systemProperty("organellium.debug.sunsetShot").getOrElse("false"))
             // [DELTA] DepthEdgeAA v5: post fullscreen guiado por depth resuelta
             // (default OFF => camino vanilla byte-identico). SELECTIVO: el clasificador
             // mide el paso de depth linealizada en UNIDADES DE BLOQUE; low/high =
