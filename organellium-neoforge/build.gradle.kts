@@ -321,6 +321,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             providers.systemProperty("organellium.render.renderScale").orNull?.let {
                 systemProperty("organellium.render.renderScale", it)
             }
+            // [DELTA v10] Traza del estado de cada clear (caza el crash del gametest Vulkan).
+            providers.systemProperty("organellium.debug.clearTrace").orNull?.let {
+                systemProperty("organellium.debug.clearTrace", it)
+            }
             // [DELTA] Diagnostico del TAA (peso del acumulador pintado en pantalla).
             providers.systemProperty("organellium.render.vsrDebug").orNull?.let {
                 systemProperty("organellium.render.vsrDebug", it)
@@ -476,6 +480,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // sobre el default gl/Embeddium del reforward. Override de sesion disponible.
             systemProperty("organellium.render.backend",
                 providers.systemProperty("organellium.render.backend").getOrElse("vulkan"))
+            systemProperty("organellium.debug.clearTrace",
+                providers.systemProperty("organellium.debug.clearTrace").getOrElse("false"))
             // P6 (2026-10-05): mismos flags que gameTestClient — el CI es donde corre P6.
             systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
         // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler

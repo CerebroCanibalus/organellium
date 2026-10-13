@@ -798,6 +798,13 @@ public class Renderer {
                 clearDepthAttachment.clearValue(depthValue);
             }
 
+            if (width <= 0 || height <= 0) {
+                if (Boolean.getBoolean("organellium.debug.clearTrace")) {
+                    Initializer.LOGGER.warn("[clearTrace] SKIP clear con extent invalido {}x{} (v={})", width, height, v);
+                }
+                return;
+            }
+
             VkRect2D renderArea = VkRect2D.malloc(stack);
             renderArea.offset().set(0, 0);
             renderArea.extent().set(width, height);
@@ -806,6 +813,15 @@ public class Renderer {
             pRect.rect(renderArea);
             pRect.baseArrayLayer(0);
             pRect.layerCount(1);
+
+            // [DELTA v10] Traza del estado del clear (para cazar el crash del gametest Vulkan:
+            // EXCEPTION_ACCESS_VIOLATION en vkCmdClearAttachments). El ultimo log antes del
+            // crash = el estado culpable. -Dorganellium.debug.clearTrace=true.
+            if (Boolean.getBoolean("organellium.debug.clearTrace")) {
+                Initializer.LOGGER.info("[clearTrace] v={} extent={}x{} pass={} fb={} attachments={} cmd={}",
+                        v, width, height, INSTANCE.boundRenderPass != null,
+                        INSTANCE.boundFramebuffer, attachmentsCount, INSTANCE.currentCmdBuffer);
+            }
 
             vkCmdClearAttachments(INSTANCE.currentCmdBuffer, pAttachments, pRect);
         }
