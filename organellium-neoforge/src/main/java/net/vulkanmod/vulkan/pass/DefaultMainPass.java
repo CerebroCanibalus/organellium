@@ -1117,6 +1117,21 @@ public class DefaultMainPass implements MainPass {
             this.depthEdgeWantWorldDepth = false;
         }
 
+        // [DELTA v10] Los snapshots/resolve de arriba cierran el render pass (endRenderPass)
+        // y NO lo reabren => el vkCmdClearAttachments del LLAMADOR salia FUERA de pass => UB =>
+        // crash del driver (medido en el gametest Vulkan; traza clearTrace: pass=false fb=null).
+        // Se reabre el pass original antes de devolver el control.
+        Renderer renderer = Renderer.getInstance();
+        if (framebuffer != null && renderer.getBoundRenderPass() == null) {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                framebuffer.beginRenderPass(Renderer.getCommandBuffer(), this.auxRenderPass, stack);
+                if (isUsingScaledFramebuffer())
+                    Renderer.setViewportScale(this.swapChain.getWidth(), this.swapChain.getHeight());
+                else
+                    Renderer.clearViewportScale();
+            }
+        }
+
         if (!postShaderActive() || framebuffer != this.scaledFramebuffer || !isUsingScaledFramebuffer()) {
             return;
         }
