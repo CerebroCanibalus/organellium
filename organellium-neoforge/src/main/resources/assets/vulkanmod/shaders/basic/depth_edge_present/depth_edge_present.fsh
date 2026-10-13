@@ -84,12 +84,16 @@ void main() {
     vec2 sub = vec2((fi + 0.5) / float(nS) - 0.5, (fj + 0.5) / float(nS) - 0.5);
     vec2 uv = texCoord + sub * vec2(DepthEdgeProj.x, DepthEdgeProj.y);
 
-    // SELECCION (no promedio): st=0 => frame actual; st>0 => muestra temporal del anillo.
+    // SELECCION (no promedio): stEff=0 => frame actual; stEff>0 => muestra temporal del anillo.
+    // MOTION-AWARE (detalle 5): al moverse cae SOLO la variedad TEMPORAL (frames viejos =
+    // staleness) a 0; la variedad ESPACIAL se conserva (sub-posiciones del MISMO instante)
+    // => no hay staleness Y el AA no se pierde al moverse. Sin `mix`: es SELECCION pura.
+    int stEff = (motion > 0.5) ? 0 : st;
     vec3 sel;
-    if (st == 0)      sel = texture(ColorSampler, uv).rgb;
-    else if (st == 1) sel = texture(HistorySampler, uv).rgb;
-    else if (st == 2) sel = texture(HistorySampler1, uv).rgb;
-    else              sel = texture(HistorySampler2, uv).rgb;
+    if (stEff == 0)      sel = texture(ColorSampler, uv).rgb;
+    else if (stEff == 1) sel = texture(HistorySampler, uv).rgb;
+    else if (stEff == 2) sel = texture(HistorySampler1, uv).rgb;
+    else                 sel = texture(HistorySampler2, uv).rgb;
 
     // Motion-aware (detalle 5): al moverse, la seleccion cae al frame actual => sin
     // staleness (el autor no lo necesita porque es puramente espacial).

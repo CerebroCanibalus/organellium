@@ -461,6 +461,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // el A/B y el gametest nunca podrian encender el motor real).
             systemProperty("ferrumius.enabled", providers.systemProperty("ferrumius.enabled").getOrElse("false"))
             programArgument("--gametest")
+            // [DELTA v10] Los gametests corren sobre el renderer NUEVO (Vulkan), no gl/Embeddium.
+            systemProperty("organellium.render.backend",
+                providers.systemProperty("organellium.render.backend").getOrElse("vulkan"))
             ideName = "Run Game Tests (Client)"
         }
         create("gameTestCiClient") {
@@ -469,6 +472,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             jvmArguments.add("--enable-preview")
             systemProperty("organellium.enableGameTest", "true")
             systemProperty("organellium.runAutomatedTests", "true")
+            // [DELTA v10] Los gametests deben correr sobre el renderer NUEVO (Vulkan), no
+            // sobre el default gl/Embeddium del reforward. Override de sesion disponible.
+            systemProperty("organellium.render.backend",
+                providers.systemProperty("organellium.render.backend").getOrElse("vulkan"))
             // P6 (2026-10-05): mismos flags que gameTestClient — el CI es donde corre P6.
             systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
         // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
