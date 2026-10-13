@@ -125,13 +125,14 @@ vec3 accumulate(vec3 current, vec3 mn, vec3 mx) {
 
     float depth = texture(Sampler1, texCoord).r;
     if (depth >= 1.0) {
-        debugFeedback = -2.0;
+        debugFeedback = -2.0;   // AZUL: sin depth
         return current;
     }
 
     vec4 ndc = vec4(texCoord.x * 2.0 - 1.0, 1.0 - texCoord.y * 2.0, depth, 1.0);
     vec4 world = FogInvMVPMat * ndc;
     if (abs(world.w) < 1.0e-6) {
+        debugFeedback = -3.0;   // NARANJA: reconstruccion degenerada (InvMVP*ndc)
         return current;
     }
 
@@ -139,12 +140,14 @@ vec3 accumulate(vec3 current, vec3 mn, vec3 mx) {
     vec3 prevRel = p + (FogCameraPos - FogPrevCameraPos);
     vec4 pc = FogPrevMVP * vec4(prevRel, 1.0);
     if (pc.w <= 0.0) {
+        debugFeedback = -4.0;   // CYAN: el punto cae DETRAS de la camara previa (signo de w)
         return current;
     }
 
     vec2 pndc = pc.xy / pc.w;
     vec2 prevUV = vec2(pndc.x * 0.5 + 0.5, 0.5 - pndc.y * 0.5) - VsrJitter.zw * VsrInputInfo.zw;
     if (any(lessThan(prevUV, vec2(0.0))) || any(greaterThan(prevUV, vec2(1.0)))) {
+        debugFeedback = -5.0;   // MAGENTA: la reproyeccion cae FUERA de la pantalla
         return current;
     }
 
@@ -154,7 +157,7 @@ vec3 accumulate(vec3 current, vec3 mn, vec3 mx) {
 
     float motion = length(prevUV - texCoord);
     float feedback = 0.92 * (1.0 - smoothstep(0.02, 0.12, motion));
-    debugFeedback = feedback;
+    debugFeedback = feedback <= 0.0 ? -6.0 : feedback;   // AMARILLO: motion excesiva
 
     return mix(current, history, feedback);
 }
@@ -314,12 +317,21 @@ void main() {
         result = accumulate(result, mn, mx);
 
         if (VsrParams.z > 0.5) {
-            if (debugFeedback < -1.5) {
-                result = vec3(0.0, 0.0, 0.4);
+            // [DELTA v8] Un color POR RAMA de fallo (antes todas daban rojo y no se distinguia).
+            if (debugFeedback <= -5.5) {
+                result = vec3(1.0, 1.0, 0.0);      // AMARILLO: motion > umbral
+            } else if (debugFeedback <= -4.5) {
+                result = vec3(1.0, 0.0, 1.0);      // MAGENTA: prevUV fuera de [0,1]
+            } else if (debugFeedback <= -3.5) {
+                result = vec3(0.0, 1.0, 1.0);      // CYAN: pc.w <= 0
+            } else if (debugFeedback <= -2.5) {
+                result = vec3(1.0, 0.5, 0.0);      // NARANJA: world.w ~ 0
+            } else if (debugFeedback <= -1.5) {
+                result = vec3(0.0, 0.0, 0.4);      // AZUL: sin depth
             } else if (debugFeedback <= 0.0) {
-                result = vec3(1.0, 0.0, 0.0);
+                result = vec3(1.0, 0.0, 0.0);      // ROJO: sin clasificar
             } else {
-                result = vec3(0.0, debugFeedback, 0.0);
+                result = vec3(0.0, debugFeedback, 0.0);  // VERDE: acumula (brillo = peso)
             }
         }
     }
