@@ -63,6 +63,9 @@ public class DefaultMainPass implements MainPass {
     // [DELTA v6] evidencia one-shot: el present corre el shader con depth? (diagnostico)
     private boolean depthEdgePresentLogged;
     private boolean depthEdgePresentWarned;
+    // [DELTA v7] solo se copia la PRIMERA depth-only clear por frame (la pre-mano, con
+    // el terreno); se re-arma en el present. Ver DepthEdgeAA.shouldSnapshotWorldDepth.
+    private boolean depthEdgeWantWorldDepth = true;
     private int scaledDepthClears;
     private boolean liveDepthIsForeground;
 
@@ -800,6 +803,11 @@ public class DefaultMainPass implements MainPass {
     }
 
     private void blitToSwapchain(VulkanImage depthEdgeDepth) {
+        // [DELTA v7] frontera de frame (el present es la ultima operacion del frame):
+        // re-armar la copia de la depth del mundo para el frame siguiente. La captura
+        // la hace el PRIMER clear depth-only tras renderLevel (ver onDepthClear).
+        this.depthEdgeWantWorldDepth = true;
+
         // [DELTA] DepthEdgeAA: con depth resuelta presente se usa el pipeline
         // depth_edge_present (color slot 0 ya bindeado por el caller + depth slot 1);
         // VSR queda fuera de este path mientras el flag este ON. Sin depth = camino
@@ -1057,19 +1065,22 @@ public class DefaultMainPass implements MainPass {
 
     @Override
     public void onDepthClear(Framebuffer framebuffer, boolean colorClear) {
-        // [DELTA] DepthEdgeAA: el clear de profundidad PRE-GUI (GameRenderer.render,
-        // justo despues del mundo y antes de la GUI: bindWrite del main target +
-        // RenderSystem.clear(DEPTH) sin color) borraria la depth que el present
-        // necesita muestrear => se COPIA a una imagen propia ANTES del clear (mismo
-        // patron que capturedWorldDepth del post-shader). Se discrimina por colorClear:
-        // el clear de inicio de mundo (color+depth, LevelRenderer.renderLevel) NO se
-        // copia, para no cambiar el render pass a mitad del mundo. Con el flag OFF
-        // esta rama es falsa => comportamiento post-shader intacto.
+        // [DELTA v7] DepthEdgeAA: el frame 1.21.1 hace VARIOS clears depth-only
+        // (GameRenderer): 1276 pre-MANO (depth = TERRENO, justo tras renderLevel) y
+        // luego 1038/1074 pre/post-GUI (depth ya sin terreno). Copiar en TODOS =
+        // quedarse con el ULTIMO => el present leia todo "cielo" y no suavizaba nada.
+        // Se copia SOLO la PRIMERA de cada frame (wantWorldDepth, re-armado en el
+        // present) y solo en un clear depth-only (el de inicio de mundo lleva color =>
+        // colorClear=true lo descarta). Con el flag OFF esta rama es falsa =>
+        // comportamiento post-shader intacto.
         if (net.vulkanmod.render.aa.DepthEdgeAA.shouldSnapshotWorldDepth(
-                net.vulkanmod.render.aa.DepthEdgeAA.active(), postShaderActive(), colorClear)
+                net.vulkanmod.render.aa.DepthEdgeAA.active(), postShaderActive(), colorClear,
+                this.depthEdgeWantWorldDepth)
                 && framebuffer == this.scaledFramebuffer
                 && isUsingScaledFramebuffer()) {
             this.depthEdgeWorldDepth = snapshotScaledDepth(this.depthEdgeWorldDepth);
+            // Los clears posteriores del frame ya no contienen el mundo: no re-copiar.
+            this.depthEdgeWantWorldDepth = false;
         }
 
         if (!postShaderActive() || framebuffer != this.scaledFramebuffer || !isUsingScaledFramebuffer()) {

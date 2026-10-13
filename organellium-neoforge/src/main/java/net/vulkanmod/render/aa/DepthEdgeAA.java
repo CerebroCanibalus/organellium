@@ -81,6 +81,7 @@ public final class DepthEdgeAA {
 
     private static final Logger LOGGER = LogManager.getLogger("Volcanic");
     private static volatile boolean logged;
+    private static volatile boolean loggedOff;
     private static volatile boolean loggedPath;
     private static volatile boolean loggedFailure;
     private static volatile boolean loggedPresent;
@@ -110,20 +111,26 @@ public final class DepthEdgeAA {
         // [DELTA] AA unificado: los niveles 1..3 del menu son el MISMO AA guiado por depth
         // (intensidad creciente); el detector corre siempre dentro del pass.
         boolean on = flagOn() || AaOptions.mode() >= AaOptions.DEPTH_EDGE;
-        if (!logged) {
-            logged = true;
-            if (!on) {
-                LOGGER.info("[DepthEdgeAA] {}=false (default OFF, camino vanilla byte-identico)", FLAG);
-            } else if (!backendVulkan()) {
-                LOGGER.info("[DepthEdgeAA] flag ON pero organellium.render.backend != vulkan -> no-op");
-            } else {
+        boolean effective = on && backendVulkan();
+
+        // [DELTA v6] El log one-shot latcheaba en el ARRANQUE (antes de que la config del
+        // menu cargara) => imprimia "OFF" y NUNCA imprimia los umbrales reales. Ahora se
+        // latchea cuando esta realmente activo (y el OFF aparte, para no perderlo).
+        if (effective) {
+            if (!logged) {
+                logged = true;
                 float[] t = edgeBlocks();
+                float[] k = kernel();
                 LOGGER.info(
-                        "[DepthEdgeAA] activo (SELECTIVO): delta de depth linealizada en bloques; nitido < low={} blend >= high={} (rampa smoothstep, floor={}); cielo: centro sky intacto, silueta terreno->cielo SI se mezcla (taps sky reemplazados por center); modo debug={} (off|mask|delta); MSAA OFF recomendado: -Dorganellium.render.gaussianAA=false",
-                        t[0], t[1], CURV_NOISE, parseDebugMode(System.getProperty(DEBUG_FLAG, "off")));
+                        "[DepthEdgeAA] activo (AA guiado por depth, nivel menu={}): escalon de 1 bloque => mask~0.5, rampa low={} .. high={}; kernel radio={}px sigma={}px; debug={}",
+                        AaOptions.mode(), t[0], t[1], k[0], k[1],
+                        parseDebugMode(System.getProperty(DEBUG_FLAG, "off")));
             }
+        } else if (!loggedOff) {
+            loggedOff = true;
+            LOGGER.info("[DepthEdgeAA] inactivo (nivel del menu = Off) -> camino vanilla byte-identico");
         }
-        return on && backendVulkan();
+        return effective;
     }
 
     /** One-shot: el flag forzo el path offscreen aunque renderScale==100. */
@@ -322,14 +329,21 @@ public final class DepthEdgeAA {
     }
 
     /**
-     * [DELTA v6] Decide si un depth clear debe disparar la copia de la depth del
-     * mundo para el present (DepthEdgeAA). Cierto solo para el clear depth-only que
-     * el frame hace DESPUES del mundo y ANTES de la GUI (en 1.21.1 el clear de inicio
-     * de mundo lleva color => colorClear=true lo descarta); nunca con post-shader
-     * activo (ese dueño tiene su propio capturedWorldDepth). Puro para testearlo.
+     * [DELTA v7] Decide si un depth clear debe disparar la copia de la depth del
+     * mundo para el present (DepthEdgeAA).
+     *
+     * CRITICO: el frame 1.21.1 hace VARIOS clears depth-only (GameRenderer):
+     *   1276 (pre-MANO, justo tras renderLevel)  -> depth = TERRENO   <- el que sirve
+     *   1038 (pre-GUI) / 1074 (post-GUI)         -> depth ya sin terreno (mano/vacia)
+     * Copiar en TODOS = quedarse con el ULTIMO (sin terreno) => el present leia todo
+     * "cielo" (d0 >= skyDepth) => return center en cada pixel => CERO AA sin importar
+     * el nivel. Por eso se copia solo el PRIMERO de la ventana: wantWorldDepth se
+     * re-arma una vez por frame, en el present. Nunca con post-shader (ese dueño tiene
+     * su propio capturedWorldDepth). Puro para testearlo.
      */
-    public static boolean shouldSnapshotWorldDepth(boolean depthEdgeActive, boolean postShaderActive, boolean colorClear) {
-        return depthEdgeActive && !postShaderActive && !colorClear;
+    public static boolean shouldSnapshotWorldDepth(boolean depthEdgeActive, boolean postShaderActive,
+                                                   boolean colorClear, boolean wantWorldDepth) {
+        return depthEdgeActive && !postShaderActive && !colorClear && wantWorldDepth;
     }
 
     /** smoothstep(low, high, deltaBloques) puro (espejo del shader). */

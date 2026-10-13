@@ -161,8 +161,13 @@ void main() {
         float w = exp(-(fi * fi) / denom);
 
         vec2 uv = clamp(texCoord + fi * stepUv, vec2(0.0), vec2(1.0));
-        ivec2 tp = clamp(ivec2(floor(uv * vec2(size))), ivec2(0), maxP);
-        vec3 s = depthAt(tp, maxP) >= skyDepth() ? center : texture(ColorSampler, uv).rgb;
+        // [DELTA v7] Se usa el color REAL del tap (incluido el CIELO). Antes los taps
+        // que caian en cielo se reemplazaban por center "para no mezclar hacia el
+        // fondo" => en una SILUETA (el caso que el detector marca con mask 1) TODOS los
+        // taps terminaban siendo center => avg == center => mix == center => CERO
+        // suavizado (por eso la silueta de la mano era lo unico con rojo y nada se
+        // suavizaba). Mezclar con el fondo ES el antialiasing de la silueta.
+        vec3 s = texture(ColorSampler, uv).rgb;
 
         acc += s * w;
         wSum += w;

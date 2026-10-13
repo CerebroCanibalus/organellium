@@ -281,18 +281,20 @@ class DepthEdgeAATest {
 
     @Test
     void worldDepthSnapshotOnlyOnThePostWorldDepthOnlyClear() {
-        // [DELTA v6] El snapshot de la depth del mundo para el present solo debe
-        // dispararse con el flag ON, sin post-shader y en el clear DEPTH-ONLY
-        // pre-GUI (colorClear=false). Cualquier otro caso deja el present sin
-        // depth => cae al present normal (degradacion segura).
-        assertTrue(DepthEdgeAA.shouldSnapshotWorldDepth(true, false, false),
-                "flag ON + sin post-shader + clear depth-only = snapshot");
-        assertFalse(DepthEdgeAA.shouldSnapshotWorldDepth(false, false, false),
+        // [DELTA v7] Solo la PRIMERA depth-only clear del frame (la pre-mano, justo
+        // tras renderLevel) contiene el TERRENO: los clears pre/post-GUI ya lo
+        // perdieron. Copiar en todos = quedarse con el ultimo => el present leia todo
+        // cielo => cero AA en cualquier nivel (bug visto en cliente: todo azul).
+        assertTrue(DepthEdgeAA.shouldSnapshotWorldDepth(true, false, false, true),
+                "flag ON + sin post-shader + depth-only + primera del frame = copiar");
+        assertFalse(DepthEdgeAA.shouldSnapshotWorldDepth(true, false, false, false),
+                "ya se copio en este frame (clear pre/post-GUI) => NO re-copiar");
+        assertFalse(DepthEdgeAA.shouldSnapshotWorldDepth(false, false, false, true),
                 "flag OFF => jamas (camino scaled/FSR de Volcanic byte-identico)");
-        assertFalse(DepthEdgeAA.shouldSnapshotWorldDepth(true, true, false),
+        assertFalse(DepthEdgeAA.shouldSnapshotWorldDepth(true, true, false, true),
                 "post-shader activo => su propio present/capturedWorldDepth manda");
-        assertFalse(DepthEdgeAA.shouldSnapshotWorldDepth(true, false, true),
+        assertFalse(DepthEdgeAA.shouldSnapshotWorldDepth(true, false, true, true),
                 "clear de inicio de mundo (color+depth) NO se copia");
-        assertFalse(DepthEdgeAA.shouldSnapshotWorldDepth(false, true, true));
+        assertFalse(DepthEdgeAA.shouldSnapshotWorldDepth(false, true, true, false));
     }
 }
