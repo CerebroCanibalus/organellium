@@ -111,6 +111,8 @@
   "vulkanmod.options.category.atmosphere": "Atmosphere",
   "vulkanmod.options.horizonFog": "Horizon Fog",
   "vulkanmod.options.horizonFog.tooltip": "Smoothly fades distant terrain into the sky right at the render distance edge to hide chunk borders. Lower values pull the fog closer to the edge and make it thinner; Off disables it entirely.",
+  "vulkanmod.options.aa": "Anti-Aliasing",
+  "vulkanmod.options.aa.tooltip": "Off | Depth-edge (smooths group edges, keeps single-block steps sharp) | MSAA 2x/4x (GaussianAA raster). Changing to/from MSAA may need a world reload.",
   "vulkanmod.options.category.shaderPack": "Shader Pack",
   "vulkanmod.options.shaderSettings": "Shader Settings",
   "vulkanmod.options.shadowsEnabled": "Sun Shadows",

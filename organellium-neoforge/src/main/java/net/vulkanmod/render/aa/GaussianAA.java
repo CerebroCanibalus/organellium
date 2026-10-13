@@ -40,7 +40,8 @@ public final class GaussianAA {
      * pueda cambiarlo sin reiniciar la JVM.
      */
     public static boolean active() {
-        boolean on = "true".equalsIgnoreCase(System.getProperty("organellium.render.gaussianAA", "false"));
+        boolean on = "true".equalsIgnoreCase(System.getProperty("organellium.render.gaussianAA", "false"))
+                || AaOptions.mode() >= AaOptions.MSAA2;
         if (!logged) {
             logged = true;
             LOGGER.info("[GaussianAA] organellium.render.gaussianAA={} (v4: MSAA+sample locations como primario - ver [GaussianAA] MSAA activo; el temporal Equirectangular +/-0.25px con oblicuidad m02/m12 queda SOLO de fallback si el device no soporta sample locations)",

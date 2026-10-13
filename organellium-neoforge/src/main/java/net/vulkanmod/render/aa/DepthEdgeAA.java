@@ -99,7 +99,7 @@ public final class DepthEdgeAA {
      * vanilla). Se lee por frame (costo ~ns) y loguea one-shot al activar.
      */
     public static boolean active() {
-        boolean on = flagOn();
+        boolean on = flagOn() || AaOptions.mode() == AaOptions.DEPTH_EDGE;
         if (!logged) {
             logged = true;
             if (!on) {

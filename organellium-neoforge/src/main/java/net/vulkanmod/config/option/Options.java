@@ -488,7 +488,24 @@ public abstract class Options {
                                 () -> minecraftOptions.mipmapLevels().get())
                                 .setTranslator(value -> Component.nullToEmpty(value.toString()))
                                 .setImpact(PerformanceImpact.LOW)
-                })
+                }),
+                new OptionBlock(Component.translatable("vulkanmod.options.category.antialiasing").getString(),
+                        new Option<?>[]{
+                                new CyclingOption<>(Component.translatable("vulkanmod.options.aa"),
+                                        new Integer[]{ 0, 1, 2, 3 },
+                                        value -> {
+                                            config.aaLevel = value;
+                                            Renderer.scheduleSwapChainUpdate();
+                                        },
+                                        () -> config.aaLevel)
+                                        .setTranslator(value -> Component.literal(switch (value) {
+                                            case 1 -> "Depth-edge";
+                                            case 2 -> "MSAA 2x";
+                                            case 3 -> "MSAA 4x";
+                                            default -> "Off";
+                                        }))
+                                        .setTooltip(Component.translatable("vulkanmod.options.aa.tooltip"))
+                        })
         };
     }
 

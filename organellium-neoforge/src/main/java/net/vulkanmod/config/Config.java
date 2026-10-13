@@ -62,6 +62,10 @@ public class Config {
 
     public int aaMode = 1;
 
+    // [DELTA] AA del renderer unificado (menu grafico): 0=Off, 1=DepthEdge selectivo,
+    // 2=MSAA 2x, 3=MSAA 4x. Leido por frame via AaOptions.mode().
+    public int aaLevel = 0;
+
     public boolean glassReflections = true;
     public boolean pbrDebugNormals = false;
 

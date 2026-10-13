@@ -155,6 +155,10 @@ public final class GaussianAASampleLocations {
      * de supported) para poder testear el clamp sin dispositivo Vulkan.
      */
     public static int parseSampleCount() {
+        int mode = AaOptions.mode();
+        if (mode >= AaOptions.MSAA2) {
+            return mode >= AaOptions.MSAA4 ? MAX_SAMPLES : 2;
+        }
         String raw = System.getProperty("organellium.render.aaSamples", "4");
         int n;
         try {
