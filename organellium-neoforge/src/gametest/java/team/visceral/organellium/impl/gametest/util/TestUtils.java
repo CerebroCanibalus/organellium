@@ -145,26 +145,23 @@ public final class TestUtils {
 
     public static void obtainScreenshot(String name) {
         var mc = Minecraft.getInstance();
-        mc.submit(() -> {
-            mc.getMainRenderTarget().bindWrite(true);
-            // Render a frame by force
-            mc.gameRenderer.setRenderBlockOutline(false);
-            mc.gameRenderer.render(DeltaTracker.ONE, true);
-            mc.gameRenderer.setRenderBlockOutline(true);
-            mc.getMainRenderTarget().unbindWrite();
-            NativeImage nativeimage = Screenshot.takeScreenshot(mc.getMainRenderTarget());
-            File screenShotDir = new File(mc.gameDirectory, "screenshots");
-            screenShotDir.mkdir();
-            File screenShot = new File(screenShotDir, name + ".png");
-            screenShot.delete();
-            try {
-                nativeimage.writeToFile(screenShot);
-            } catch(Exception e) {
-                LOGGER.warn("Screenshot failed", e);
-            } finally {
-                nativeimage.close();
+        // [DELTA v10] Vulkan-safe: la version anterior hacia a mano
+        // `MainTarget.bindWrite(true)` + `gameRenderer.render(...)` FORZADO. Eso corria en un
+        // mc.submit (fuera del frame): MainTargetMixin -> DefaultMainPass.rebindMainTarget ->
+        // Framebuffer.beginRenderPass -> vkCmdPipelineBarrier sobre el command buffer del frame
+        // ANTERIOR (ya cerrado) => grabacion invalida => crash en nvoglv64. Se usa el camino de
+        // vanilla (el mismo de F2): Screenshot.grab encola/ejecuta en el render thread y llama a
+        // takeScreenshot en el punto correcto.
+        var latch = new java.util.concurrent.CountDownLatch(1);
+        Screenshot.grab(mc.gameDirectory, name + ".png", mc.getMainRenderTarget(),
+                component -> latch.countDown());
+        try {
+            if (!latch.await(30, java.util.concurrent.TimeUnit.SECONDS)) {
+                LOGGER.warn("Screenshot '{}' timeout", name);
             }
-        }).join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**
