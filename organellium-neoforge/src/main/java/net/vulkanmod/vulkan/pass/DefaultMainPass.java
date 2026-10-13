@@ -210,11 +210,13 @@ public class DefaultMainPass implements MainPass {
     private void resolveMainFramebuffer() {
         this.mainTargetResolvedThisFrame = true;
 
-        // [DELTA v10] Override de sesion para el smoke/A-B del supersampling: permite fijar
-        // el render scale por launch (-Dorganellium.render.renderScale=200) sin depender del
-        // menu. Ausente => manda el config.
-        int scale = RenderScale.clamp(Integer.getInteger("organellium.render.renderScale",
-                Initializer.CONFIG.renderScale));
+        // [DELTA v10/v11] Render scale efectivo: override de sesion (smoke/A-B) o el
+        // supermuestreo IMPLICITO del nivel de AA. Las muestras ESPACIALES del dither EXIGEN
+        // render a Sx (a 1x las sub-posiciones caen dentro del mismo texel => sin info nueva).
+        // Se toma el MAYOR para no pisar un renderScale del usuario (FSR) mas alto.
+        int cfgScale = Integer.getInteger("organellium.render.renderScale", Initializer.CONFIG.renderScale);
+        int scale = RenderScale.clamp(Math.max(cfgScale,
+                net.vulkanmod.render.aa.GaussianAA.supersampleScale()));
 
         if (!shouldUseScaledFramebuffer(scale)) {
             setMainFramebuffer(this.swapChain);

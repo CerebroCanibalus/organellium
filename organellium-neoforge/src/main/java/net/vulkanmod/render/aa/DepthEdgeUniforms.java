@@ -101,7 +101,9 @@ public final class DepthEdgeUniforms {
         // [DELTA v10] Diseno nuevo: resolve por SELECCION (docs/architecture/aa-gaussian.md).
         // Params: x=enable, y=nT (temporales), z=nS (sub-posiciones por eje), w=fase.
         int[] st = GaussianAA.spatialTemporal();
-        PARAMS.putFloat(0, 1.0f);
+        // [DELTA v11] x = enable REAL: antes era 1.0 fijo => la rama "copiar sin AA" del shader
+        // era codigo muerto (el Off del menu no apagaba nada). Ahora sigue al nivel activo.
+        PARAMS.putFloat(0, GaussianAA.taaActive() ? 1.0f : 0.0f);
         PARAMS.putFloat(4, st[1]);
         PARAMS.putFloat(8, st[0]);
         PARAMS.putFloat(12, frame++);
