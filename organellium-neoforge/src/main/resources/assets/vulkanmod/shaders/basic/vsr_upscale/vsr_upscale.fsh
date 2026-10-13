@@ -147,7 +147,11 @@ vec3 accumulate(vec3 current, vec3 mn, vec3 mx) {
     }
 
     vec2 pndc = pc.xy / pc.w;
-    vec2 prevUV = vec2(pndc.x * 0.5 + 0.5, 0.5 - pndc.y * 0.5) - VsrJitter.zw * VsrInputInfo.zw;
+    // [DELTA v8] SIN resta del delta de jitter: FogMVPMat/FogPrevMVP se capturan de
+    // vulkanProjectionMatrix, que YA incluye la oblicuidad del jitter => la reproyeccion
+    // ya compensa el jitter. Restarlo otra vez desplazaba el historial ~1px => fantasma
+    // movil (el "tiembla mas" con el acumulador encendido).
+    vec2 prevUV = vec2(pndc.x * 0.5 + 0.5, 0.5 - pndc.y * 0.5);
     if (any(lessThan(prevUV, vec2(0.0))) || any(greaterThan(prevUV, vec2(1.0)))) {
         debugFeedback = -5.0;   // MAGENTA: la reproyeccion cae FUERA de la pantalla
         return current;
