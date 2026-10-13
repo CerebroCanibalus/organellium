@@ -124,6 +124,14 @@ public abstract class VRenderSystem {
 
     public static void captureWorldViewMatrix(Matrix4f cameraView, double cx, double cy, double cz) {
         scratchCapMVP.set(vulkanProjectionMatrix);
+        // [DELTA v9] La reproyeccion TAA (resolve) debe usar la proyeccion SIN el jitter:
+        // el historial ACUMULADO esta alineado a la GRILLA de pixeles (promedio de
+        // sub-muestras), no al jitter de un frame puntual. Con el jitter incluido, el
+        // historial se muestreaba desplazado ~el jitter => estela/desfase en las zonas
+        // planas (los bordes escapaban porque su motion alto apaga el acumulador).
+        // El jitter se aplica SOLO en m20/m21 (VtuJitter) => se anulan aca.
+        scratchCapMVP.m20(0.0f);
+        scratchCapMVP.m21(0.0f);
         scratchCapMVP.mul(cameraView);
         scratchCapMVP.get(capturedMVPForwardView);
         scratchCapMVP.invert(scratchCapInvMVP);
