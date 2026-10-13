@@ -35,6 +35,39 @@ public class DrawUtil {
         blit(pipeline != null ? pipeline : manager.getPipeline(PipelineManager.PIPELINE_RENDER_SCALE_BLIT));
     }
 
+    // [DELTA] DepthEdgeAA: present guiado por profundidad (flag
+    // organellium.render.depthEdgeAA). El pipeline se construye LAZY para que con el
+    // flag OFF (default) no se compile SPIR-V ni exista la variante en el camino.
+    // Si la compilacion del shader falla: log one-shot + fallback al blit normal
+    // (kill-switch suave, sin romper el frame).
+    public static void blitDepthEdgeToScreen() {
+        PipelineManager manager = Renderer.getInstance().getPipelineManager();
+        GraphicsPipeline pipeline = manager.getPipeline(PipelineManager.PIPELINE_DEPTH_EDGE_PRESENT);
+
+        if (pipeline == null && !depthEdgeBuildFailed) {
+            try {
+                net.vulkanmod.vulkan.shader.pipeline.PipelineRegistry.register(
+                        net.vulkanmod.rendergraph.radiance.pipeline.DepthEdgePresentPipeline.class);
+                pipeline = net.vulkanmod.vulkan.shader.pipeline.PipelineRegistry.get(
+                        net.vulkanmod.rendergraph.radiance.pipeline.DepthEdgePresentPipeline.class);
+                manager.registerPipeline(PipelineManager.PIPELINE_DEPTH_EDGE_PRESENT, pipeline);
+            } catch (Throwable t) {
+                depthEdgeBuildFailed = true;
+                net.vulkanmod.render.aa.DepthEdgeAA.logPipelineFailure(t);
+                pipeline = null;
+            }
+        }
+
+        if (pipeline != null) {
+            blit(pipeline);
+            return;
+        }
+
+        blit(manager.getPipeline(PipelineManager.PIPELINE_RENDER_SCALE_BLIT));
+    }
+
+    private static boolean depthEdgeBuildFailed;
+
     public static void blit(GraphicsPipeline blitPipeline) {
         RenderSystem.disableCull();
         VRenderSystem.setPrimitiveTopologyGL(GL11.GL_TRIANGLES);

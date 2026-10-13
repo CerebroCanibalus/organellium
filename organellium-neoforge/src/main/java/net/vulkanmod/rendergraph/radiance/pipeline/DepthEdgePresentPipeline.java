@@ -1,0 +1,26 @@
+// [DELTA] DepthEdgeAA (2026-10-12): definition del pipeline del present guiado por
+// profundidad. Fullscreen triangle (sin vertex format) + un UBO de params + dos
+// samplers: slot 0 = color del mundo (escena resuelta), slot 1 = depth resuelta 1x.
+package net.vulkanmod.rendergraph.radiance.pipeline;
+
+import net.vulkanmod.vulkan.shader.pipeline.GfxPipeline;
+import net.vulkanmod.vulkan.shader.pipeline.PipelineDefinition;
+import net.vulkanmod.vulkan.shader.pipeline.Sampler;
+import net.vulkanmod.vulkan.shader.pipeline.Stage;
+import net.vulkanmod.vulkan.shader.pipeline.Ubo;
+import net.vulkanmod.vulkan.shader.pipeline.VertexFormatRef;
+import org.joml.Vector4f;
+
+@GfxPipeline(basePath = "depth_edge_present", vertex = "depth_edge_present", fragment = "depth_edge_present", vertexFormat = VertexFormatRef.NONE)
+public final class DepthEdgePresentPipeline implements PipelineDefinition {
+    // std140: el orden de los campos DEBE reflejar el bloque GLSL (offsets acumulados
+    // por declaracion, ver PipelineFactory.addUniformFields).
+    @Ubo(stage = Stage.FRAGMENT, binding = 0)
+    static class FragUbo {
+        Vector4f DepthEdgeParams;
+    }
+
+    // El nombre del campo solo decide el SLOT de VTextureSelector (Sampler0 -> 0).
+    @Sampler(binding = 1) int Sampler0;
+    @Sampler(binding = 2) int Sampler1;
+}

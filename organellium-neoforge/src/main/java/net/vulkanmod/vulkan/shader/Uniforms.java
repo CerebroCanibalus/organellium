@@ -95,5 +95,9 @@ public class Uniforms {
         vec4f_uniformMap.put("VsrParams", net.vulkanmod.render.vsr.Vsr::getParams);
         vec4f_uniformMap.put("VsrJitter", net.vulkanmod.render.vsr.Vsr::getJitter);
 
+        // [DELTA] DepthEdgeAA: params del present guiado por profundidad (enable,
+        // t0, t1, noise floor). Solo lo lee depth_edge_present.fsh.
+        vec4f_uniformMap.put("DepthEdgeParams", net.vulkanmod.render.aa.DepthEdgeUniforms::params);
+
     }
 }

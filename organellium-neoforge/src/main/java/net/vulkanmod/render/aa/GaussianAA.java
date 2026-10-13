@@ -43,7 +43,7 @@ public final class GaussianAA {
         boolean on = "true".equalsIgnoreCase(System.getProperty("organellium.render.gaussianAA", "false"));
         if (!logged) {
             logged = true;
-            LOGGER.info("[GaussianAA] organellium.render.gaussianAA={} (modo Equirectangular del autor:4 posiciones a +/-0.25px por frame, oblicuidad m02/m12, persistencia de vision)",
+            LOGGER.info("[GaussianAA] organellium.render.gaussianAA={} (v4: MSAA+sample locations como primario - ver [GaussianAA] MSAA activo; el temporal Equirectangular +/-0.25px con oblicuidad m02/m12 queda SOLO de fallback si el device no soporta sample locations)",
                     on);
         }
         return on;

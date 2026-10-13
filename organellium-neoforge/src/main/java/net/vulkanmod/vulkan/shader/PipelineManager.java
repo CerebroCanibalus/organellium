@@ -21,6 +21,9 @@ public abstract class PipelineManager {
     public static final String PIPELINE_FAST_BLIT = "core.fast_blit";
     public static final String PIPELINE_RENDER_SCALE_BLIT = "core.render_scale_blit";
     public static final String PIPELINE_VSR_UPSCALE = "core.vsr_upscale";
+    // [DELTA] DepthEdgeAA: present fullscreen guiado por depth resuelta 1x (lazy,
+    // solo se construye con organellium.render.depthEdgeAA=true).
+    public static final String PIPELINE_DEPTH_EDGE_PRESENT = "core.depth_edge_present";
     public static final String PIPELINE_EXTERNAL_LOD = "core.external_lod";
     public static final String PIPELINE_EXTERNAL_LOD_TEXTURED = "core.external_lod_textured";
     public static final String PIPELINE_EXTERNAL_LOD_WATER = "core.external_lod_water";

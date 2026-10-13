@@ -58,6 +58,12 @@ dependencies {
 dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // [DELTA] DepthEdgeAA: el test que compila los shaders con shaderc (mismo
+    // compilador que PipelineFactory en runtime) necesita los natives en la JVM de
+    // tests; sin ellos SPIRVUtils no puede inicializar. Solo Windows (mismo contrato
+    // .bat del repo) - en otro OS el test se omite via Assumptions.
+    testRuntimeOnly("org.lwjgl:lwjgl:3.3.3:natives-windows")
+    testRuntimeOnly("org.lwjgl:lwjgl-shaderc:3.3.3:natives-windows")
 }
 
 // ModDevGradle no conecta las librerias de MC al test sourceSet por defecto:
@@ -286,6 +292,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             systemProperty("organellium.render.dynamicRendering", providers.systemProperty("organellium.render.dynamicRendering").getOrElse("false"))
             // [DELTA] U1 R4: samples MSAA del Gaussian AA (solo 2|4 validos; otro => 4).
             systemProperty("organellium.render.aaSamples", providers.systemProperty("organellium.render.aaSamples").getOrElse("4"))
+            // [DELTA] DepthEdgeAA: post fullscreen guiado por depth resuelta 1x
+            // (default OFF => camino vanilla byte-identico). t0/t1 = rampa de la
+            // mascara sobre el ratio |lap|/(|grad|+floor).
+            systemProperty("organellium.render.depthEdgeAA", providers.systemProperty("organellium.render.depthEdgeAA").getOrElse("false"))
+            systemProperty("organellium.render.depthEdgeAA.t0", providers.systemProperty("organellium.render.depthEdgeAA.t0").getOrElse("0.3"))
+            systemProperty("organellium.render.depthEdgeAA.t1", providers.systemProperty("organellium.render.depthEdgeAA.t1").getOrElse("0.8"))
             // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO
             // (fiddle de biomas = paridad imposible por celda; ganancia cero).
             // W2 threading: fases desviadas del hilo worldgen a pool propio (default OFF desde 2026-08-27).

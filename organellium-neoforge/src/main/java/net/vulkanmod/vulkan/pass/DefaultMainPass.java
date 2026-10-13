@@ -242,6 +242,18 @@ public class DefaultMainPass implements MainPass {
         if (postShaderActive())
             return base;
 
+        // [DELTA] DepthEdgeAA: con el flag ON el mundo renderiza offscreen aunque
+        // renderScale==100 (mismo tamano de pantalla) para que el present pueda
+        // samplear color + depth resuelta. Sin flag = condicion original intacta.
+        if (net.vulkanmod.render.aa.DepthEdgeAA.active()) {
+            if (!RenderScale.isScaled(scale)) {
+                // solo cuenta como "forzado" cuando el flag metio el offscreen
+                // (con renderScale<100 el path ya era offscreen)
+                net.vulkanmod.render.aa.DepthEdgeAA.logPathForced(scale);
+            }
+            return base;
+        }
+
         return RenderScale.isScaled(scale) && base && minecraft.screen == null;
     }
 
@@ -774,7 +786,20 @@ public class DefaultMainPass implements MainPass {
                 backend, Initializer.CONFIG.vsrSharpness);
     }
 
-    private void blitToSwapchain() {
+    private void blitToSwapchain(VulkanImage depthEdgeDepth) {
+        // [DELTA] DepthEdgeAA: con depth resuelta presente se usa el pipeline
+        // depth_edge_present (color slot 0 ya bindeado por el caller + depth slot 1);
+        // VSR queda fuera de este path mientras el flag este ON. Sin depth = camino
+        // original byte-identico.
+        if (depthEdgeDepth != null) {
+            net.vulkanmod.render.aa.DepthEdgeUniforms.update();
+            VTextureSelector.bindTexture(1, depthEdgeDepth);
+            DrawUtil.blitDepthEdgeToScreen();
+            // El resto del frame asume slot 1 = white (contrato de blitVsrToScreen).
+            VTextureSelector.bindTexture(1, VTextureSelector.getWhiteTexture());
+            return;
+        }
+
         updateVsrState();
         VTextureSelector.bindTexture(1, VTextureSelector.getWhiteTexture());
         VTextureSelector.bindTexture(2, VTextureSelector.getWhiteTexture());
@@ -793,17 +818,41 @@ public class DefaultMainPass implements MainPass {
                 return;
             }
 
+            // [DELTA] DepthEdgeAA: la depth resuelta 1x pasa a SHADER_READ_ONLY para
+            // el sampler del present (mismo patron de transicion que el color arriba;
+            // fuera de render pass, el pass del mundo ya termino).
+            VulkanImage depthEdgeDepth = depthEdgePresentDepth();
+            if (depthEdgeDepth != null) {
+                depthEdgeDepth.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
+
             this.swapChain.getColorAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             this.swapChain.beginRenderPass(commandBuffer, this.presentRenderPass, stack);
             Renderer.clearViewportScale();
             Renderer.resetViewport();
             Renderer.resetScissor();
             VTextureSelector.bindTexture(0, this.mainFramebuffer.getColorAttachment());
-            blitToSwapchain();
+            blitToSwapchain(depthEdgeDepth);
             if (!keepRendering) {
                 Renderer.getInstance().endRenderPass(commandBuffer);
             }
         }
+    }
+
+    /**
+     * [DELTA] DepthEdgeAA: depth resuelta 1x del target offscreen a bindear en el
+     * present; null si el feature esta off, si el present es el de un post-shader
+     * (ese dueño del present) o si el target activo no es el offscreen nuestro
+     * (nunca muestrear la depth del swapchain que se esta escribiendo).
+     */
+    private VulkanImage depthEdgePresentDepth() {
+        if (postShaderActive() || !net.vulkanmod.render.aa.DepthEdgeAA.active()) {
+            return null;
+        }
+        if (!isUsingScaledFramebuffer() || this.scaledFramebuffer == null) {
+            return null;
+        }
+        return this.scaledFramebuffer.getDepthAttachment();
     }
 
     private void resolvePostShader(VkCommandBuffer commandBuffer, MemoryStack stack, boolean keepRendering) {
@@ -844,7 +893,8 @@ public class DefaultMainPass implements MainPass {
         Renderer.resetViewport();
         Renderer.resetScissor();
         VTextureSelector.bindTexture(0, this.mainFramebuffer.getColorAttachment());
-        blitToSwapchain();
+        // [DELTA] DepthEdgeAA: el present de un post-shader es suyo; sin depth.
+        blitToSwapchain(null);
         if (!keepRendering) {
             Renderer.getInstance().endRenderPass(commandBuffer);
         }
