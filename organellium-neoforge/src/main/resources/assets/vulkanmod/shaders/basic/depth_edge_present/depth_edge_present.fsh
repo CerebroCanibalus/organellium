@@ -78,6 +78,13 @@ void main() {
 
     vec3 history = texture(HistorySampler, prevUV).rgb;
 
+    // [DELTA v9] DEBUG: quieto, |actual - historial| debe ser ~0 si la reproyeccion
+    // esta alineada. Si es alto => desalineo (y su magnitud, x10, es el error).
+    if (DepthEdgeProj.z > 0.5) {
+        fragColor = vec4(clamp(abs(current - history) * 10.0, 0.0, 1.0), 0.0, 0.0, 1.0);
+        return;
+    }
+
     // Peso adaptativo al movimiento (igual que el VSR/VTU): quieto acumula fuerte,
     // moviendose suelta para no dejar estela.
     float motion = length(prevUV - texCoord);
