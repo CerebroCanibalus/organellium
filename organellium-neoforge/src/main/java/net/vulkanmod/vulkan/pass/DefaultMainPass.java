@@ -843,7 +843,10 @@ public class DefaultMainPass implements MainPass {
         }
 
         // [DELTA v6] evidencia: AA pedido pero sin depth => el present no suaviza.
-        if (net.vulkanmod.render.aa.DepthEdgeAA.active() && !this.depthEdgePresentWarned) {
+        // [DELTA v8] Con el TAA ON el present depth_edge NO corre a proposito => no avisar.
+        if (net.vulkanmod.render.aa.DepthEdgeAA.active()
+                && !net.vulkanmod.render.aa.GaussianAA.taaActive()
+                && !this.depthEdgePresentWarned) {
             this.depthEdgePresentWarned = true;
             net.vulkanmod.render.aa.DepthEdgeAA.logPresentMissingDepth();
         }
@@ -855,6 +858,8 @@ public class DefaultMainPass implements MainPass {
         // `return current` => jamas acumula (jitter = temblor sin AA).
         if (net.vulkanmod.render.aa.GaussianAA.taaActive()
                 && this.depthEdgeWorldDepth != null && this.taaHistoryPrev != null) {
+            net.vulkanmod.render.aa.GaussianAA.logTaaState(
+                    net.vulkanmod.render.vsr.Vsr.resolvedBackend(), true, true);
             VTextureSelector.bindTexture(1, this.depthEdgeWorldDepth);
             VTextureSelector.bindTexture(2, this.taaHistoryPrev);
         } else {

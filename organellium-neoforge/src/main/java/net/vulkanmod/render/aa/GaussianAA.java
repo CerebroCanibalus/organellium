@@ -85,6 +85,21 @@ public final class GaussianAA {
 
     private static volatile boolean loggedTaa;
 
+    private static volatile boolean loggedTaaState;
+
+    /**
+     * [DELTA v8] Evidencia del TAA (sin depender de una captura): el backend resuelto debe
+     * ser 3 (VTU) y la depth+historial deben estar bindeados. Si el AA "no se ve", esto dice
+     * si la ruta corre o si el historial nunca se lleno.
+     */
+    public static void logTaaState(int resolvedBackend, boolean hasDepth, boolean hasHistory) {
+        if (loggedTaaState || !hasHistory) {
+            return;
+        }
+        loggedTaaState = true;
+        LOGGER.info("[GaussianAA] TAA corriendo: backend resuelto={} (3=VTU) depth={} historial=OK",
+                resolvedBackend, hasDepth);
+    }
     /**
      * El indice de esquina del frame (0..3): patron exacto de CameraJitter.Update
      * (un Random.Range(0,4) por frame para h+v). El caller lo resuelve UNA vez y lo
