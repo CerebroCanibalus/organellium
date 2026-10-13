@@ -118,4 +118,53 @@ public final class GaussianAA {
     public static float offsetY(int corner) {
         return CORNER_Y[corner & 3];
     }
+
+    // ---------------------------------------------------------------------------------
+    // [DELTA v10] Diseno nuevo (docs/architecture/aa-gaussian.md): 16 muestras =
+    // SxS espacial x N temporal. Estas son las 16 POSICIONES REALES (detalle 2: el autor
+    // usa Random.Range(0,4) = solo 4 esquinas con duplicados) y el dither ORDENADO
+    // (detalle 1: el autor usa ruido blanco, que sobre textura da grano). Las consume el
+    // resolve por SELECCION (no promedio).
+    // ---------------------------------------------------------------------------------
+
+    /** Cantidad de muestras del autor (16 = 4x4). */
+    public static final int SAMPLES = 16;
+
+    private static final float[] POS_X = new float[SAMPLES];
+    private static final float[] POS_Y = new float[SAMPLES];
+
+    static {
+        for (int j = 0; j < 4; j++) {
+            for (int i = 0; i < 4; i++) {
+                int idx = j * 4 + i;
+                // grid 4x4 ROTADO (cada fila desplazada 0.25 de celda) => mejor cobertura
+                // que 4 esquinas. Unidades: PIXEL dentro del pixel, rango [-0.5, +0.5].
+                POS_X[idx] = (i + 0.5f + j * 0.25f) / 4.0f - 0.5f;
+                POS_Y[idx] = (j + 0.5f) / 4.0f - 0.5f;
+            }
+        }
+    }
+
+    /** Sub-posicion X (en px, [-0.5,+0.5]) de la muestra i (0..15). */
+    public static float sampleX(int i) {
+        return POS_X[i & (SAMPLES - 1)];
+    }
+
+    /** Sub-posicion Y (en px, [-0.5,+0.5]) de la muestra i (0..15). */
+    public static float sampleY(int i) {
+        return POS_Y[i & (SAMPLES - 1)];
+    }
+
+    /** Matriz de Bayer 4x4: dither ORDENADO (0..15) en vez de ruido blanco. */
+    private static final int[] BAYER4 = {
+            0, 8, 2, 10,
+            12, 4, 14, 6,
+            3, 11, 1, 9,
+            15, 7, 13, 5,
+    };
+
+    /** Valor del dither ordenado (0..15) para el pixel (x,y). */
+    public static int bayer4x4(int x, int y) {
+        return BAYER4[(y & 3) * 4 + (x & 3)];
+    }
 }
