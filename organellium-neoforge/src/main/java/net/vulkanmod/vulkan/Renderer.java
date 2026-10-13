@@ -716,7 +716,12 @@ public class Renderer {
         Renderer renderer = Renderer.getInstance();
         Framebuffer framebuffer = renderer.boundFramebuffer;
 
-        if (framebuffer == null) {
+        // [DELTA v10] vkCmdClearAttachments SOLO es valido DENTRO de un render pass. El check
+        // previo miraba unicamente `boundFramebuffer`; si el pass ya cerro (boundRenderPass
+        // == null) pero el framebuffer quedo seteado, la llamada salia FUERA de pass => UB =>
+        // crash del driver (medido en el gametest Vulkan: EXCEPTION_ACCESS_VIOLATION en
+        // nvoglv64.dll llamando vkCmdClearAttachments desde VRenderSystem.clear).
+        if (framebuffer == null || renderer.getBoundRenderPass() == null) {
             if (skipRendering || !isRecording())
                 return;
 
