@@ -355,6 +355,16 @@ public class VulkanImage {
     public static void transitionLayout(MemoryStack stack, VkCommandBuffer commandBuffer, VulkanImage image, int baseLevel, int oldLayout, int newLayout,
                                         int sourceStage, int srcAccessMask, int destinationStage, int dstAccessMask) {
 
+        // [DELTA v10] Diagnostico + guard: un barrier sobre una imagen LIBERADA (id==0) es un
+        // handle invalido => vkCmdPipelineBarrier revienta el driver (medido en el gametest
+        // Vulkan: path de screenshot, rebindMainTarget -> beginDynamicRendering). Se registra
+        // el llamador (stack) y se OMITE el barrier para que el test siga y deje la evidencia.
+        if (image.getId() == 0L) {
+            net.vulkanmod.Initializer.LOGGER.warn("[transitionLayout] imagen LIBERADA (id=0, fmt={}, {}x{}) - barrier OMITIDO",
+                    image.format, image.width, image.height, new Throwable("caller"));
+            return;
+        }
+
         VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, stack);
         barrier.sType(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER);
         barrier.oldLayout(image.currentLayout);
