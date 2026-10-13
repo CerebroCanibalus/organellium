@@ -72,8 +72,8 @@ public final class VtuJitter {
         phaseCount = resolvePhaseCount(width);
         phase = (phase + 1) % phaseCount;
 
-        pixelX = halton(phase + 1, 2) - 0.5f;
-        pixelY = halton(phase + 1, 3) - 0.5f;
+        pixelX = (halton(phase + 1, 2) - 0.5f) * 0.5f;
+        pixelY = (halton(phase + 1, 3) - 0.5f) * 0.5f;
 
         // [DELTA v8] Metodo CORRECTO del autor (CameraJitter.SetObliqueness): OBLICUIDAD
         // del frustum = elemento m20/m21 de la matriz de proyeccion (coef. de z en clip.x/y)
