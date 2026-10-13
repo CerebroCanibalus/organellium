@@ -304,8 +304,16 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // rampa smoothstep (nitido < low, blend >= high). Los viejos knobs t0/t1
             // (ratio adimensional) fueron REEMPLAZADOS. debug = off|mask|delta.
             systemProperty("organellium.render.depthEdgeAA", providers.systemProperty("organellium.render.depthEdgeAA").getOrElse("false"))
-            systemProperty("organellium.render.depthEdgeAA.edgeBlocksLow", providers.systemProperty("organellium.render.depthEdgeAA.edgeBlocksLow").getOrElse("1.5"))
-            systemProperty("organellium.render.depthEdgeAA.edgeBlocksHigh", providers.systemProperty("organellium.render.depthEdgeAA.edgeBlocksHigh").getOrElse("3.0"))
+            // [DELTA] AA: estos dos NO fuerzan default -> el default vive en el CODIGO
+            // (DepthEdgeAA.DEFAULT_EDGE_BLOCKS_*). Forzar "1.5"/"3.0" aca SIEMPRE seteaba
+            // la property y pisaba el default del codigo (bug sistemico de flags: el A/B
+            // medía humo). Ahora solo se reenvia si la sesion la setea explicitamente.
+            providers.systemProperty("organellium.render.depthEdgeAA.edgeBlocksLow").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA.edgeBlocksLow", it)
+            }
+            providers.systemProperty("organellium.render.depthEdgeAA.edgeBlocksHigh").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA.edgeBlocksHigh", it)
+            }
             systemProperty("organellium.render.depthEdgeAA.debug", providers.systemProperty("organellium.render.depthEdgeAA.debug").getOrElse("off"))
             // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO
             // (fiddle de biomas = paridad imposible por celda; ganancia cero).
