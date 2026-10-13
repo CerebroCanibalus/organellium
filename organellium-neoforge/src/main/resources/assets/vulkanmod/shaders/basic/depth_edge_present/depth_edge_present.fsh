@@ -38,7 +38,12 @@ layout(binding = 2) uniform sampler2D DepthSampler;
 layout(location = 0) in vec2 texCoord;
 layout(location = 0) out vec4 fragColor;
 
-const float SKY_DEPTH = 0.9999999;
+// Umbral de cielo = depth del borde real del terreno (DepthEdgeProj.w); el domo
+// de cielo vive a distancia finita y su depth cae por debajo de 1.0 (el viejo
+// test >=0.9999999 lo clasificaba como terreno => banda naranja en el horizonte).
+float skyDepth() {
+    return DepthEdgeProj.w;
+}
 
 float depthAt(ivec2 p, ivec2 maxP) {
     return texelFetch(DepthSampler, clamp(p, ivec2(0), maxP), 0).r;
@@ -66,8 +71,8 @@ void main() {
     int dbg = int(DepthEdgeProj.z + 0.5);
 
     // Cielo: nunca se toca (mask 0). La silueta se suaviza desde el lado terreno.
-    if (d0 >= SKY_DEPTH) {
-        fragColor = dbg == 0 ? vec4(center, 1.0) : vec4(0.0, 0.0, 0.0, 1.0);
+    if (d0 >= skyDepth()) {
+        fragColor = dbg == 0 ? vec4(center, 1.0) : vec4(0.05, 0.12, 0.30, 1.0);
         return;
     }
 
@@ -102,13 +107,14 @@ void main() {
     float mask = smoothstep(DepthEdgeParams.y, DepthEdgeParams.z, delta);
 
     // Modos debug (organellium.render.depthEdgeAA.debug): mask = mascara en rojo,
-    // delta = paso en bloques en escala de grises (gris pleno a >= 4 bloques).
+    // delta = paso en bloques en escala de grises (fondo visible atenuado; 1
+    // bloque ~ 0.4, >=3.4 satura). El mundo se muestra atenuado para poder ubicarse.
     if (dbg == 1) {
-        fragColor = vec4(mask, mask * 0.15, mask * 0.15, 1.0);
+        fragColor = vec4(mix(center * 0.25, vec3(1.0, 0.0, 0.0), mask), 1.0);
         return;
     }
     if (dbg == 2) {
-        float v = clamp(delta * 0.25, 0.0, 1.0);
+        float v = clamp(0.15 + delta * 0.25, 0.0, 1.0);
         fragColor = vec4(v, v, v, 1.0);
         return;
     }
@@ -141,11 +147,11 @@ void main() {
 
         vec2 uvP = clamp(texCoord + off, vec2(0.0), vec2(1.0));
         ivec2 tp = clamp(ivec2(floor(uvP * vec2(size))), ivec2(0), maxP);
-        avg += depthAt(tp, maxP) >= SKY_DEPTH ? center : texture(ColorSampler, uvP).rgb;
+        avg += depthAt(tp, maxP) >= skyDepth() ? center : texture(ColorSampler, uvP).rgb;
 
         vec2 uvM = clamp(texCoord - off, vec2(0.0), vec2(1.0));
         ivec2 tm = clamp(ivec2(floor(uvM * vec2(size))), ivec2(0), maxP);
-        avg += depthAt(tm, maxP) >= SKY_DEPTH ? center : texture(ColorSampler, uvM).rgb;
+        avg += depthAt(tm, maxP) >= skyDepth() ? center : texture(ColorSampler, uvM).rgb;
     }
     avg /= 6.0;
 

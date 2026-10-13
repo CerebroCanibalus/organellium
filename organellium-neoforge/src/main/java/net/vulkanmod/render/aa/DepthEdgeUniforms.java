@@ -62,6 +62,12 @@ public final class DepthEdgeUniforms {
         PROJ.putFloat(0, ab[0]);
         PROJ.putFloat(4, ab[1]);
         PROJ.putFloat(8, DepthEdgeAA.parseDebugMode(System.getProperty(DepthEdgeAA.DEBUG_FLAG, "off")));
-        PROJ.putFloat(12, 0.0f);
+        // w = umbral de CIELO como depth real: el domo de cielo vive a distancia
+        // FINITA (su depth queda por debajo de 1.0 => el viejo test "d>=0.9999999"
+        // fallaba y el cielo se clasificaba como terreno a ~500 bloques => banda
+        // naranja en el horizonte). Se clasifica sky en el borde REAL del terreno
+        // (renderDistanceChunks*16) via la misma linealizacion: dSky = A + B/zTerreno.
+        float zTerreno = renderDistanceChunks * 16.0f;
+        PROJ.putFloat(12, ab[0] + ab[1] / zTerreno);
     }
 }
