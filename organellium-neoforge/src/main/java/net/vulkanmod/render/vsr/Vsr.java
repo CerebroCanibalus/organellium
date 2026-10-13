@@ -112,7 +112,12 @@ public final class Vsr {
 
         PARAMS.putFloat(0, sharpness);
         PARAMS.putFloat(4, lastBackend);
-        PARAMS.putFloat(8, net.vulkanmod.Initializer.CONFIG.vsrDebug ? 1.0f : 0.0f);
+        // [DELTA v8] Override de sesion para diagnosticar el TAA:
+        // -Dorganellium.render.vsrDebug=true pinta el PESO del acumulador
+        // (verde = feedback, rojo = 0 => NO acumula, azul = sin depth).
+        boolean vsrDebug = net.vulkanmod.Initializer.CONFIG.vsrDebug
+                || "true".equalsIgnoreCase(System.getProperty("organellium.render.vsrDebug", "false"));
+        PARAMS.putFloat(8, vsrDebug ? 1.0f : 0.0f);
         PARAMS.putFloat(12, 0.0f);
     }
 

@@ -309,6 +309,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             providers.systemProperty("organellium.render.aaLevel").orNull?.let {
                 systemProperty("organellium.render.aaLevel", it)
             }
+            // [DELTA] Diagnostico del TAA (peso del acumulador pintado en pantalla).
+            providers.systemProperty("organellium.render.vsrDebug").orNull?.let {
+                systemProperty("organellium.render.vsrDebug", it)
+            }
             // [DELTA] AA: estos dos NO fuerzan default -> el default vive en el CODIGO
             // (DepthEdgeAA.DEFAULT_EDGE_BLOCKS_*). Forzar "1.5"/"3.0" aca SIEMPRE seteaba
             // la property y pisaba el default del codigo (bug sistemico de flags: el A/B
