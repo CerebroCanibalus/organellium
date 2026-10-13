@@ -184,38 +184,42 @@ public final class GaussianAA {
                     Math.max(1, readInt("organellium.render.aaTemporal", 4))};
         }
 
-        // [DELTA v11] Nivel del menu = reparto del dither. nS (espacial) esta TOPEADO por el
-        // supermuestreo alcanzable: RenderScale.MAX=200 => 2x => 2x2 espacial maximo. El
-        // "16 espacial" (4x4) necesitaria 400% (16x pixeles) -> no viable hoy.
-        //   1 Bajo  = 1x4 (1 espacial x 4 temporales)
-        //   2 Medio = 2x2 (2x2 espacial x 2 temporales)
-        //   3 Alto  = 2x4 (2x2 espacial x 4 temporales = 16 muestras)
+        // [DELTA v12] DATO DEL GENERAL (2026-10-13, medicion visual): el eje ESPACIAL entrega
+        // el AA; el TEMPORAL no aporta y RESTA (los frames viejos = staleness). Coincide con
+        // el autor original: PURAMENTE ESPACIAL (16 camaras del mismo instante).
+        //   Off   = sin AA
+        //   1 Bajo  = 2x · 2x2 espacial = 4 muestras   (4x pixeles)
+        //   2 Medio = 3x · 3x3 espacial = 9 muestras   (9x pixeles)
+        //   3 Alto  = 4x · 4x4 espacial = 16 muestras  (16x pixeles, la tecnica del autor)
         switch (AaOptions.mode()) {
             case AaOptions.DEPTH_EDGE:
-                return new int[]{1, 4};   // Bajo
+                return new int[]{2, 1};   // Bajo
             case AaOptions.MSAA2:
-                return new int[]{2, 2};   // Medio
+                return new int[]{3, 1};   // Medio
             case AaOptions.MSAA4:
-                return new int[]{2, 4};   // Alto
+                return new int[]{4, 1};   // Alto
             default:
                 return new int[]{1, 1};   // Off
         }
     }
 
     /**
-     * [DELTA v11] Supermuestreo IMPLICITO del nivel (Sx, en %): es lo que habilita las
-     * muestras ESPACIALES (el eje temporal no lo necesita: son frames previos a 1x).
-     * Off/Bajo = 1x (100). El resolve escribe a la resolucion final cuando hay supersampling.
+     * [DELTA v12] Supermuestreo del nivel (Sx, en %): SxS sub-posiciones ESPACIALES del
+     * mismo instante. Sin supersampling no hay muestras espaciales (a 1x las sub-posiciones
+     * caen dentro del mismo texel). El temporal NO lo necesita (son frames previos a 1x).
      */
     public static int supersampleScale() {
         if (System.getProperty("organellium.render.aaSpatial") != null) {
             int nS = readInt("organellium.render.aaSpatial", 1);
-            return nS >= 4 ? 400 : nS >= 2 ? 200 : 100;
+            return nS >= 4 ? 400 : nS >= 3 ? 300 : nS >= 2 ? 200 : 100;
         }
         switch (AaOptions.mode()) {
-            case AaOptions.MSAA2:
-            case AaOptions.MSAA4:
+            case AaOptions.DEPTH_EDGE:
                 return 200;
+            case AaOptions.MSAA2:
+                return 300;
+            case AaOptions.MSAA4:
+                return 400;
             default:
                 return 100;
         }

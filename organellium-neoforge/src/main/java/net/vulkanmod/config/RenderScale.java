@@ -2,9 +2,9 @@ package net.vulkanmod.config;
 
 public final class RenderScale {
     public static final int MIN = 50;
-    // [DELTA v10] 200 = supersampling (>100): el mundo se renderiza a Sx y el resolve
-    // baja con SELECCION (dither), no con un promedio. Default 100 => inerte.
-    public static final int MAX = 200;
+    // [DELTA v11] 400 = 4x (supermuestreo puro). Habilita grid 4x4 espacial (16 muestras del
+    // mismo instante). Default 100 => inerte.
+    public static final int MAX = 400;
     public static final int STEP = 1;
     public static final int DEFAULT = 100;
 
