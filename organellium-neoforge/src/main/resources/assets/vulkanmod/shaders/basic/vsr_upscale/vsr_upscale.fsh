@@ -329,8 +329,10 @@ void main() {
                 result = vec3(0.0, debugFeedback, 0.0);
             }
             float dd = texture(Sampler1, texCoord).r;
-            float ww = debugWorldW;
-            result = vec3(clamp(dd, 0.0, 1.0), clamp(abs(ww) * 100.0, 0.0, 1.0), 0.0);
+            float matOk = (FogInvMVPMat[0][0] != 0.0 || FogInvMVPMat[3][3] != 0.0) ? 1.0 : 0.0;
+            float camOk = (FogCameraPos.x != 0.0 || FogCameraPos.y != 0.0 || FogCameraPos.z != 0.0) ? 1.0 : 0.0;
+            // R = depth, G = FogInvMVPMat llega (1=si), B = FogCameraPos llega (1=si)
+            result = vec3(clamp(dd, 0.0, 1.0), matOk, camOk);
         }
     }
 
