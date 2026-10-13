@@ -46,8 +46,14 @@ public final class DepthEdgeAA {
     /** delta en bloques para diagnosticar umbrales en cliente sin adivinar). */
     public static final String DEBUG_FLAG = FLAG + ".debug";
 
-    public static final float DEFAULT_EDGE_BLOCKS_LOW = 1.5f;
-    public static final float DEFAULT_EDGE_BLOCKS_HIGH = 3.0f;
+    // [DELTA] AA v6: los defaults BAJAN. Observacion en cliente: "los mismos dientes de
+    // sierra en todos los niveles". Los dientes de sierra de un mundo voxel SON los
+    // escalones de 1 bloque: con low=1.5 les dabamos mask 0 (nítidos) => el AA quedaba
+    // mudo en la mayoria de la escena. Con low=0.5/high=1.5 un escalon de 1 bloque
+    // (delta ~= 1.0 bloque) => mask ~= 0.5 y >= 2 bloques => mask 1.
+    // Los flags EDGE_BLOCKS_LOW/HIGH siguen mandando si estan seteados en la sesion.
+    public static final float DEFAULT_EDGE_BLOCKS_LOW = 0.5f;
+    public static final float DEFAULT_EDGE_BLOCKS_HIGH = 1.5f;
 
     /** GameRenderer.PROJECTION_Z_NEAR (1.21.1, verificado en build/_extract). */
     public static final float PROJECTION_NEAR = 0.05f;
@@ -77,6 +83,8 @@ public final class DepthEdgeAA {
     private static volatile boolean logged;
     private static volatile boolean loggedPath;
     private static volatile boolean loggedFailure;
+    private static volatile boolean loggedPresent;
+    private static volatile boolean loggedMissingDepth;
 
     private DepthEdgeAA() {
     }
@@ -126,6 +134,30 @@ public final class DepthEdgeAA {
         loggedPath = true;
         LOGGER.info("[DepthEdgeAA] path offscreen forzado (renderScale={} -> scaledFramebuffer + present con depth resuelta)",
                 scale);
+    }
+
+    /**
+     * [DELTA v6] One-shot de EVIDENCIA: el present SI corre el shader con la depth
+     * resuelta => el AA es efectivo. Si el radio sale 0 o esto no aparece (y si
+     * aparece logPresentMissingDepth), el problema es el pipeline/snapshot, no los
+     * umbrales. Permite diagnosticar sin depender de una captura del cliente.
+     */
+    public static void logPresentActive(float radius, float sigma) {
+        if (loggedPresent) {
+            return;
+        }
+        loggedPresent = true;
+        LOGGER.info("[DepthEdgeAA] present CON depth resuelta -> AA efectivo (kernel radio={}px sigma={}px)",
+                radius, sigma);
+    }
+
+    /** [DELTA v6] One-shot: AA activo pero SIN snapshot de depth => el present no suaviza. */
+    public static void logPresentMissingDepth() {
+        if (loggedMissingDepth) {
+            return;
+        }
+        loggedMissingDepth = true;
+        LOGGER.warn("[DepthEdgeAA] AA ACTIVO pero depthEdgeWorldDepth==null -> el present NO suaviza (revisar onDepthClear/snapshot)");
     }
 
     /** One-shot: fallo al construir depth_edge_present -> fallback al blit normal. */

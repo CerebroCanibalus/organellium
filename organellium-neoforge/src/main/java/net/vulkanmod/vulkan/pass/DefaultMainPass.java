@@ -60,6 +60,9 @@ public class DefaultMainPass implements MainPass {
     // profundidad pre-GUI (GameRenderer.render lo borra tras el mundo) para que el
     // present pueda samplear la depth REAL aunque el buffer vivo ya este a 1.0.
     private VulkanImage depthEdgeWorldDepth;
+    // [DELTA v6] evidencia one-shot: el present corre el shader con depth? (diagnostico)
+    private boolean depthEdgePresentLogged;
+    private boolean depthEdgePresentWarned;
     private int scaledDepthClears;
     private boolean liveDepthIsForeground;
 
@@ -802,12 +805,24 @@ public class DefaultMainPass implements MainPass {
         // VSR queda fuera de este path mientras el flag este ON. Sin depth = camino
         // original byte-identico.
         if (depthEdgeDepth != null) {
+            // [DELTA v6] evidencia one-shot (sin depender de una captura del cliente).
+            if (!this.depthEdgePresentLogged) {
+                this.depthEdgePresentLogged = true;
+                float[] k = net.vulkanmod.render.aa.DepthEdgeAA.kernel();
+                net.vulkanmod.render.aa.DepthEdgeAA.logPresentActive(k[0], k[1]);
+            }
             net.vulkanmod.render.aa.DepthEdgeUniforms.update();
             VTextureSelector.bindTexture(1, depthEdgeDepth);
             DrawUtil.blitDepthEdgeToScreen();
             // El resto del frame asume slot 1 = white (contrato de blitVsrToScreen).
             VTextureSelector.bindTexture(1, VTextureSelector.getWhiteTexture());
             return;
+        }
+
+        // [DELTA v6] evidencia: AA pedido pero sin depth => el present no suaviza.
+        if (net.vulkanmod.render.aa.DepthEdgeAA.active() && !this.depthEdgePresentWarned) {
+            this.depthEdgePresentWarned = true;
+            net.vulkanmod.render.aa.DepthEdgeAA.logPresentMissingDepth();
         }
 
         updateVsrState();
