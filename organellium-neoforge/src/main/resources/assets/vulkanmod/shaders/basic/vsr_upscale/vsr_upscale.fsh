@@ -323,20 +323,22 @@ void main() {
         result = accumulate(result, mn, mx);
 
         if (VsrParams.z > 0.5) {
-            // [DELTA v8] Valores CRUDOS: R = depth muestreada, G = |world.w| escalado.
-            // (depth ~0.999 => rojo brillante; world.w ~0 => verde apagado.)
-            if (debugFeedback <= -1.5) {
-                result = vec3(1.0, 0.0, 0.0);            // AZUL->rojo: no deberia usarse
+            // [DELTA v8] Un color POR RAMA de fallo del acumulador.
+            if (debugFeedback <= -5.5) {
+                result = vec3(1.0, 1.0, 0.0);      // AMARILLO: motion > umbral
+            } else if (debugFeedback <= -4.5) {
+                result = vec3(1.0, 0.0, 1.0);      // MAGENTA: prevUV fuera de [0,1]
+            } else if (debugFeedback <= -3.5) {
+                result = vec3(0.0, 1.0, 1.0);      // CYAN: pc.w <= 0
+            } else if (debugFeedback <= -2.5) {
+                result = vec3(1.0, 0.5, 0.0);      // NARANJA: world.w ~ 0
+            } else if (debugFeedback <= -1.5) {
+                result = vec3(0.0, 0.0, 0.4);      // AZUL: sin depth
             } else if (debugFeedback <= 0.0) {
-                result = vec3(1.0, 0.0, 0.0);
+                result = vec3(1.0, 0.0, 0.0);      // ROJO: sin clasificar
             } else {
-                result = vec3(0.0, debugFeedback, 0.0);
+                result = vec3(0.0, debugFeedback, 0.0);  // VERDE: acumula (brillo = peso)
             }
-            float dd = texture(Sampler1, texCoord).r;
-            float matOk = (FogInvMVPMat[0][0] != 0.0 || FogInvMVPMat[3][3] != 0.0) ? 1.0 : 0.0;
-            float camOk = (FogCameraPos.x != 0.0 || FogCameraPos.y != 0.0 || FogCameraPos.z != 0.0) ? 1.0 : 0.0;
-            // R = depth, G = FogInvMVPMat llega (1=si), B = FogCameraPos llega (1=si)
-            result = vec3(clamp(dd, 0.0, 1.0), matOk, camOk);
         }
     }
 
