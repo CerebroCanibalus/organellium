@@ -36,6 +36,11 @@ public final class DepthEdgePresentPipeline implements PipelineDefinition {
     // El nombre del campo solo decide el SLOT de VTextureSelector (Sampler0 -> 0).
     @Sampler(binding = 1) int Sampler0;
     @Sampler(binding = 2) int Sampler1;
-    // [DELTA v9] TAA: historial del frame anterior (slot 2).
+    // [DELTA v10] Anillo temporal del resolve por SELECCION (docs/architecture/aa-gaussian.md):
+    // slot 2 = frame actual; slots 3..5 = los 3 frames previos (muestras temporales). El
+    // shader selecciona UNA por pixel (dither) => no promedia => sin estela.
     @Sampler(binding = 3) int Sampler2;
+    @Sampler(binding = 4) int Sampler3;
+    @Sampler(binding = 5) int Sampler4;
+    @Sampler(binding = 6) int Sampler5;
 }

@@ -35,7 +35,9 @@ layout(binding = 0) uniform UBO {
 
 layout(binding = 1) uniform sampler2D ColorSampler;    // frame actual (render a Sx)
 layout(binding = 2) uniform sampler2D DepthSampler;    // reservado
-layout(binding = 3) uniform sampler2D HistorySampler;  // muestra temporal previa
+layout(binding = 3) uniform sampler2D HistorySampler;  // muestra temporal st=1
+layout(binding = 4) uniform sampler2D HistorySampler1; // muestra temporal st=2
+layout(binding = 5) uniform sampler2D HistorySampler2; // muestra temporal st=3
 
 layout(location = 0) in vec2 texCoord;
 layout(location = 0) out vec4 fragColor;
@@ -60,7 +62,7 @@ void main() {
     }
 
     int nS = max(1, int(DepthEdgeParams.z + 0.5));   // sub-posiciones por eje
-    int nT = max(1, int(DepthEdgeParams.y + 0.5));   // muestras temporales
+    int nT = clamp(int(DepthEdgeParams.y + 0.5), 1, 4);   // muestras temporales (anillo=4)
     float phase = DepthEdgeParams.w;
     float motion = clamp(DepthEdgeProj.w, 0.0, 1.0);
 
@@ -82,9 +84,12 @@ void main() {
     vec2 sub = vec2((fi + 0.5) / float(nS) - 0.5, (fj + 0.5) / float(nS) - 0.5);
     vec2 uv = texCoord + sub * vec2(DepthEdgeProj.x, DepthEdgeProj.y);
 
-    // SELECCION (no promedio): st==0 => frame actual; st>0 => muestra temporal previa.
-    vec3 sel = (st == 0) ? texture(ColorSampler, uv).rgb
-                         : texture(HistorySampler, uv).rgb;
+    // SELECCION (no promedio): st=0 => frame actual; st>0 => muestra temporal del anillo.
+    vec3 sel;
+    if (st == 0)      sel = texture(ColorSampler, uv).rgb;
+    else if (st == 1) sel = texture(HistorySampler, uv).rgb;
+    else if (st == 2) sel = texture(HistorySampler1, uv).rgb;
+    else              sel = texture(HistorySampler2, uv).rgb;
 
     // Motion-aware (detalle 5): al moverse, la seleccion cae al frame actual => sin
     // staleness (el autor no lo necesita porque es puramente espacial).

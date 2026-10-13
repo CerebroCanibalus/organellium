@@ -67,11 +67,11 @@ public class DefaultMainPass implements MainPass {
     // el terreno); se re-arma en el present. Ver DepthEdgeAA.shouldSnapshotWorldDepth.
     private boolean depthEdgeWantWorldDepth = true;
     // [DELTA v8] Historial del acumulador TAA. [DELTA v9] Ahora realimenta su PROPIA
-    // salida: taaSource = color CRUDO del mundo del frame (entrada del resolve);
-    // taaHistoryPrev/taaHistory = ping-pong del ACUMULADO.
-    private VulkanImage taaSource;
-    private VulkanImage taaHistory;
-    private VulkanImage taaHistoryPrev;
+    // [DELTA v10] Anillo temporal de 4 frames CRUDOS (cada uno jitterizado en otra
+    // sub-posicion) = las muestras temporales del resolve por SELECCION. NO hay acumulado:
+    // la seleccion NO promedia (docs/architecture/aa-gaussian.md).
+    private final VulkanImage[] taaRing = new VulkanImage[4];
+    private int taaRingFrame;
     private int scaledDepthClears;
     private boolean liveDepthIsForeground;
 
@@ -1105,7 +1105,8 @@ public class DefaultMainPass implements MainPass {
                 // salida ACUMULADA (antes se copiaba el render CRUDO => blend de 2 frames,
                 // no TAA). Se lee color crudo + depth + acumulado previo; se escribe el
                 // ACUMULADO al color del mundo y se copia al historial del frame siguiente.
-                this.taaSource = snapshotColor(this.taaSource, this.scaledFramebuffer);
+                int ringSlot = this.taaRingFrame & 3;
+                this.taaRing[ringSlot] = snapshotColor(this.taaRing[ringSlot], this.scaledFramebuffer);
                 this.resolveTaa();
             }
             // Los clears posteriores del frame ya no contienen el mundo: no re-copiar.
@@ -1249,23 +1250,26 @@ public class DefaultMainPass implements MainPass {
         VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
         Renderer.getInstance().endRenderPass(commandBuffer);
 
+        int cur = this.taaRingFrame & 3;
+
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VTextureSelector.bindTexture(0, this.taaSource);
+            // Anillo: slot 0 = frame actual; slots 2..5 = los 3 frames previos (muestras
+            // temporales del dither). El shader SELECCIONA una por pixel.
+            VTextureSelector.bindTexture(0, this.taaRing[cur]);
             VTextureSelector.bindTexture(1, this.depthEdgeWorldDepth);
-            VTextureSelector.bindTexture(2, this.taaHistoryPrev);
+            VTextureSelector.bindTexture(2, this.taaRing[(cur + 3) & 3]);
+            VTextureSelector.bindTexture(3, this.taaRing[(cur + 2) & 3]);
+            VTextureSelector.bindTexture(4, this.taaRing[(cur + 1) & 3]);
+            VTextureSelector.bindTexture(5, this.taaRing[cur]); // slot 5 (binding 6) reservado
             net.vulkanmod.render.aa.DepthEdgeUniforms.update();
 
             this.scaledFramebuffer.beginRenderPass(commandBuffer, this.auxRenderPass, stack);
             Renderer.clearViewportScale();
             DrawUtil.blitDepthEdgeToScreen();
             Renderer.getInstance().endRenderPass(commandBuffer);
-
-            this.taaHistory = snapshotColor(this.taaHistory, this.scaledFramebuffer);
-
-            VulkanImage tmp = this.taaHistoryPrev;
-            this.taaHistoryPrev = this.taaHistory;
-            this.taaHistory = tmp;
         }
+
+        this.taaRingFrame++;
     }
 
     public void rebindMainTarget() {

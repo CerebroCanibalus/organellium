@@ -176,7 +176,7 @@ public final class GaussianAA {
      */
     public static int[] spatialTemporal() {
         int nS = readInt("organellium.render.aaSpatial", 1);
-        int nT = readInt("organellium.render.aaTemporal", 2);
+        int nT = readInt("organellium.render.aaTemporal", 4);
         return new int[]{Math.max(1, nS), Math.max(1, nT)};
     }
 
