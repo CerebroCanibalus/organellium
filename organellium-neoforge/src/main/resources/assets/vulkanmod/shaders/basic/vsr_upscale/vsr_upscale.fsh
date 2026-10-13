@@ -164,9 +164,9 @@ vec3 accumulate(vec3 current, vec3 mn, vec3 mx) {
 
     float motion = length(prevUV - texCoord);
     debugMotion = motion;
-    // [DELTA v8] 0.92 -> 0.96: promedio mas largo => el residual sub-pixel del jitter
-    // (el "parpadeo" del feedback quieto) se promedia mas y el temblor cae.
-    float feedback = 0.96 * (1.0 - smoothstep(0.02, 0.12, motion));
+    // [DELTA v8] 0.96 -> 0.97: mas memoria => el parpadeo de la LEJANIA (donde la
+    // reconstruccion de depth es mas ruidosa) se promedia mas.
+    float feedback = 0.97 * (1.0 - smoothstep(0.02, 0.12, motion));
     debugFeedback = feedback <= 0.0 ? -6.0 : feedback;   // AMARILLO: motion excesiva
 
     return mix(current, history, feedback);
