@@ -155,6 +155,13 @@ public abstract class LevelRendererMixin {
     @Inject(method = "renderSky", at = @At("HEAD"))
     private void prepareSkyRenderState(Matrix4f modelView, Matrix4f projection, float partialTick, Camera camera, boolean isFoggy, Runnable skyFogSetup, CallbackInfo ci) {
         volcanic$prepareWorldPassRenderState();
+        // [DELTA] fix banda naranja del atardecer (2026-10-13): el fan del glow del Sol
+        // (LevelRenderer.renderSky -> TRIANGLE_FAN POSITION_COLOR con alfa 0 en el borde)
+        // se dibuja con enableBlend() pero HEREDA un blend func stale (ONE,ZERO) del frame
+        // previo -> su alfa no se aplica y sale un disco/banda naranja solida en vez del
+        // degradado radial. Se restaura el default (SRC_ALPHA/ONE_MINUS_SRC_ALPHA) antes
+        // del cielo; el disco del cielo va sin blend (no lo afecta).
+        com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
     }
 
     @Inject(method = "renderClouds", at = @At("HEAD"))
