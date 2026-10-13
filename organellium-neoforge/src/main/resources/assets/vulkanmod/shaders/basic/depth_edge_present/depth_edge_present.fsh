@@ -78,17 +78,24 @@ void main() {
 
     vec3 history = texture(HistorySampler, prevUV).rgb;
 
-    // [DELTA v9] DEBUG: quieto, |actual - historial| debe ser ~0 si la reproyeccion
-    // esta alineada. Si es alto => desalineo (y su magnitud, x10, es el error).
+    // Peso adaptativo al movimiento. [DELTA v9] BUG DE UNIDADES: el umbral del VSR/VTU
+    // (0.02..0.12 en UV) son 38..230 PIXELES a 1080p => el acumulador seguia mezclando
+    // con ~30px de movimiento = la ESTELA (el historial viejo se queda pegado; por eso
+    // "si muevo muy rapido se quita": recien a 230px el peso cae a 0). Aca el umbral es
+    // en pixeles reales (~1..6px a 1080p): quieto acumula fuerte, movimiento real suelta.
+    float motion = length(prevUV - texCoord);
+    float feedback = 0.97 * (1.0 - smoothstep(0.0006, 0.0030, motion));
+
+    // [DELTA v9] DEBUG (DepthEdgeProj.z): mide las DOS causas posibles de "sin AA":
+    //   R = feedback  -> BLANCO = acumula (0.97), NEGRO = pasa de largo (~0).
+    //   G = |actual - historial| x10 -> VERDE = desalineo del historial.
+    // R blanco + G negro => acumula y esta alineado => el problema es que el JITTER
+    // no varia entre frames (no hay nada que promediar). R negro => el peso adaptativo
+    // al movimiento esta matando el acumulador.
     if (DepthEdgeProj.z > 0.5) {
-        fragColor = vec4(clamp(abs(current - history) * 10.0, 0.0, 1.0), 1.0);
+        fragColor = vec4(feedback, clamp(abs(current - history) * 10.0, 0.0, 1.0), 0.0, 1.0);
         return;
     }
-
-    // Peso adaptativo al movimiento (igual que el VSR/VTU): quieto acumula fuerte,
-    // moviendose suelta para no dejar estela.
-    float motion = length(prevUV - texCoord);
-    float feedback = 0.97 * (1.0 - smoothstep(0.02, 0.12, motion));
 
     fragColor = vec4(mix(current, history, feedback), 1.0);
 }
