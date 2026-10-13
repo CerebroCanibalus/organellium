@@ -15,8 +15,10 @@ public interface MainPass {
 
     void end(VkCommandBuffer commandBuffer);
 
-    /** Called just before a depth clear, so a depth post shader can snapshot depth before it's wiped. */
-    default void onDepthClear(Framebuffer framebuffer) {}
+    /** Called just before a depth clear, so a depth post shader can snapshot depth before it's wiped.
+     *  {@code colorClear} indica si el mismo clear incluye color (true = clear de inicio de mundo;
+     *  false = clear depth-only pre-GUI). */
+    default void onDepthClear(Framebuffer framebuffer, boolean colorClear) {}
 
     /** Called right after {@link #onDepthClear} for the same clear: return true to skip the depth aspect
      *  of that clear (color is still cleared). */

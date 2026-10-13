@@ -260,6 +260,17 @@ public final class DepthEdgeAA {
         return Math.max(0.0f, Math.max(stepX, stepY));
     }
 
+    /**
+     * [DELTA v6] Decide si un depth clear debe disparar la copia de la depth del
+     * mundo para el present (DepthEdgeAA). Cierto solo para el clear depth-only que
+     * el frame hace DESPUES del mundo y ANTES de la GUI (en 1.21.1 el clear de inicio
+     * de mundo lleva color => colorClear=true lo descarta); nunca con post-shader
+     * activo (ese dueño tiene su propio capturedWorldDepth). Puro para testearlo.
+     */
+    public static boolean shouldSnapshotWorldDepth(boolean depthEdgeActive, boolean postShaderActive, boolean colorClear) {
+        return depthEdgeActive && !postShaderActive && !colorClear;
+    }
+
     /** smoothstep(low, high, deltaBloques) puro (espejo del shader). */
     public static float edgeMask(float deltaBlocks, float low, float high) {
         if (!(low < high)) {

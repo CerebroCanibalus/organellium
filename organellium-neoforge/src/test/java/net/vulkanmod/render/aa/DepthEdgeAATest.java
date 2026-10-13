@@ -267,4 +267,21 @@ class DepthEdgeAATest {
         assertFalse(DepthEdgeAA.isSky(0.5f));
         assertFalse(DepthEdgeAA.isSky(0.0f));
     }
+
+    @Test
+    void worldDepthSnapshotOnlyOnThePostWorldDepthOnlyClear() {
+        // [DELTA v6] El snapshot de la depth del mundo para el present solo debe
+        // dispararse con el flag ON, sin post-shader y en el clear DEPTH-ONLY
+        // pre-GUI (colorClear=false). Cualquier otro caso deja el present sin
+        // depth => cae al present normal (degradacion segura).
+        assertTrue(DepthEdgeAA.shouldSnapshotWorldDepth(true, false, false),
+                "flag ON + sin post-shader + clear depth-only = snapshot");
+        assertFalse(DepthEdgeAA.shouldSnapshotWorldDepth(false, false, false),
+                "flag OFF => jamas (camino scaled/FSR de Volcanic byte-identico)");
+        assertFalse(DepthEdgeAA.shouldSnapshotWorldDepth(true, true, false),
+                "post-shader activo => su propio present/capturedWorldDepth manda");
+        assertFalse(DepthEdgeAA.shouldSnapshotWorldDepth(true, false, true),
+                "clear de inicio de mundo (color+depth) NO se copia");
+        assertFalse(DepthEdgeAA.shouldSnapshotWorldDepth(false, true, true));
+    }
 }

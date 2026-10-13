@@ -56,6 +56,10 @@ public class DefaultMainPass implements MainPass {
     private VulkanImage coloredShadowDepth;
     private VulkanImage capturedOpaqueDepth;
     private VulkanImage capturedForegroundDepth;
+    // [DELTA] DepthEdgeAA: copia de la depth del mundo tomada ANTES del clear de
+    // profundidad pre-GUI (GameRenderer.render lo borra tras el mundo) para que el
+    // present pueda samplear la depth REAL aunque el buffer vivo ya este a 1.0.
+    private VulkanImage depthEdgeWorldDepth;
     private int scaledDepthClears;
     private boolean liveDepthIsForeground;
 
@@ -295,6 +299,12 @@ public class DefaultMainPass implements MainPass {
         if (this.capturedForegroundDepth != null) {
             this.capturedForegroundDepth.free();
             this.capturedForegroundDepth = null;
+        }
+
+        // [DELTA] DepthEdgeAA: la copia de depth vive con el scaledFramebuffer.
+        if (this.depthEdgeWorldDepth != null) {
+            this.depthEdgeWorldDepth.free();
+            this.depthEdgeWorldDepth = null;
         }
 
         if (this.scaledColorAttachmentGlId != -1) {
@@ -840,10 +850,11 @@ public class DefaultMainPass implements MainPass {
     }
 
     /**
-     * [DELTA] DepthEdgeAA: depth resuelta 1x del target offscreen a bindear en el
-     * present; null si el feature esta off, si el present es el de un post-shader
-     * (ese dueño del present) o si el target activo no es el offscreen nuestro
-     * (nunca muestrear la depth del swapchain que se esta escribiendo).
+     * [DELTA] DepthEdgeAA: depth del mundo a bindear en el present; null si el
+     * feature esta off, si el present es el de un post-shader (ese dueño del present)
+     * o si el target activo no es el offscreen nuestro (nunca muestrear la depth del
+     * swapchain que se esta escribiendo). Es la COPIA hecha por onDepthClear antes del
+     * clear pre-GUI: el buffer de depth vivo ya esta a 1.0 en el momento del present.
      */
     private VulkanImage depthEdgePresentDepth() {
         if (postShaderActive() || !net.vulkanmod.render.aa.DepthEdgeAA.active()) {
@@ -852,7 +863,7 @@ public class DefaultMainPass implements MainPass {
         if (!isUsingScaledFramebuffer() || this.scaledFramebuffer == null) {
             return null;
         }
-        return this.scaledFramebuffer.getDepthAttachment();
+        return this.depthEdgeWorldDepth;
     }
 
     private void resolvePostShader(VkCommandBuffer commandBuffer, MemoryStack stack, boolean keepRendering) {
@@ -1030,7 +1041,22 @@ public class DefaultMainPass implements MainPass {
     }
 
     @Override
-    public void onDepthClear(Framebuffer framebuffer) {
+    public void onDepthClear(Framebuffer framebuffer, boolean colorClear) {
+        // [DELTA] DepthEdgeAA: el clear de profundidad PRE-GUI (GameRenderer.render,
+        // justo despues del mundo y antes de la GUI: bindWrite del main target +
+        // RenderSystem.clear(DEPTH) sin color) borraria la depth que el present
+        // necesita muestrear => se COPIA a una imagen propia ANTES del clear (mismo
+        // patron que capturedWorldDepth del post-shader). Se discrimina por colorClear:
+        // el clear de inicio de mundo (color+depth, LevelRenderer.renderLevel) NO se
+        // copia, para no cambiar el render pass a mitad del mundo. Con el flag OFF
+        // esta rama es falsa => comportamiento post-shader intacto.
+        if (net.vulkanmod.render.aa.DepthEdgeAA.shouldSnapshotWorldDepth(
+                net.vulkanmod.render.aa.DepthEdgeAA.active(), postShaderActive(), colorClear)
+                && framebuffer == this.scaledFramebuffer
+                && isUsingScaledFramebuffer()) {
+            this.depthEdgeWorldDepth = snapshotScaledDepth(this.depthEdgeWorldDepth);
+        }
+
         if (!postShaderActive() || framebuffer != this.scaledFramebuffer || !isUsingScaledFramebuffer()) {
             return;
         }

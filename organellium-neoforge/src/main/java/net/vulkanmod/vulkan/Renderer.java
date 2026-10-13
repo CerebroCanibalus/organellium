@@ -759,7 +759,7 @@ public class Renderer {
 
             if (clearDepth) {
                 // snapshot world depth before the clear wipes it
-                INSTANCE.mainPass.onDepthClear(framebuffer);
+                INSTANCE.mainPass.onDepthClear(framebuffer, clearColor);
                 // pass may want the depth kept for the resolve to sample; color still cleared
                 if (INSTANCE.mainPass.suppressDepthClear(framebuffer)) {
                     clearDepth = false;
