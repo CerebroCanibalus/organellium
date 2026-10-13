@@ -145,6 +145,33 @@ public final class DepthEdgeAA {
     }
 
     /**
+     * [DELTA] AA v6 guiado por depth: kernel gaussiano tangencial segun el NIVEL del
+     * menu (Off/Bajo/Medio/Alto). El detector decide DONDE suavizar; estos valores
+     * deciden CUANTO. Devuelve {radioPx, sigma, strength, reservado}. Radios elegidos
+     * para ser VISIBLES (2/3/5 px) y sigma ~0.7*radio (gaussiana bien concentrada). Un
+     * flag de sesion (FLAG + ".radius") permite override para pruebas. Puro/testeable.
+     */
+    public static float[] kernel() {
+        int level = AaOptions.mode();
+        float radius;
+        switch (level) {
+            case AaOptions.DEPTH_EDGE -> radius = 2.0f;   // 1 = Bajo
+            case AaOptions.MSAA2 -> radius = 3.0f;        // 2 = Medio (valor del enum reusado)
+            case AaOptions.MSAA4 -> radius = 5.0f;        // 3 = Alto
+            default -> radius = 3.0f;                     // flag legacy sin nivel
+        }
+
+        String raw = System.getProperty(FLAG + ".radius");
+        if (raw != null) {
+            radius = parseFloatOrDefault(raw, radius);
+        }
+        radius = Math.max(0.5f, Math.min(16.0f, radius));
+
+        float sigma = Math.max(0.6f, radius * 0.7f);
+        return new float[]{radius, sigma, 1.0f, 0.0f};
+    }
+
+    /**
      * [DELTA v5] Resuelve los umbrales en bloques a partir de los crudos del
      * sistema: parse fallido o <= 0 => default; low >= high (rampa invalida) =>
      * ambos defaults. Puro para poder testearlo sin JVM de juego.

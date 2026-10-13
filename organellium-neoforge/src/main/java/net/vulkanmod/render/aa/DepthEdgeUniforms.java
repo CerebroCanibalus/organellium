@@ -27,6 +27,8 @@ public final class DepthEdgeUniforms {
      */
     private static final MappedBuffer PARAMS = new MappedBuffer(4 * Float.BYTES);
     private static final MappedBuffer PROJ = new MappedBuffer(4 * Float.BYTES);
+    // [DELTA] AA v6: kernel gaussiano tangencial (radio/sigma/strength/reservado).
+    private static final MappedBuffer KERNEL = new MappedBuffer(4 * Float.BYTES);
 
     private DepthEdgeUniforms() {
     }
@@ -37,6 +39,10 @@ public final class DepthEdgeUniforms {
 
     public static MappedBuffer proj() {
         return PROJ;
+    }
+
+    public static MappedBuffer kernel() {
+        return KERNEL;
     }
 
     /** Escribe los uniforms del frame (una vez por present, antes del draw). */
@@ -69,5 +75,12 @@ public final class DepthEdgeUniforms {
         // (renderDistanceChunks*16) via la misma linealizacion: dSky = A + B/zTerreno.
         float zTerreno = renderDistanceChunks * 16.0f;
         PROJ.putFloat(12, ab[0] + ab[1] / zTerreno);
+
+        // [DELTA] AA v6: kernel gaussiano del nivel del menu (radio px / sigma / strength).
+        float[] k = DepthEdgeAA.kernel();
+        KERNEL.putFloat(0, k[0]);
+        KERNEL.putFloat(4, k[1]);
+        KERNEL.putFloat(8, k[2]);
+        KERNEL.putFloat(12, k[3]);
     }
 }

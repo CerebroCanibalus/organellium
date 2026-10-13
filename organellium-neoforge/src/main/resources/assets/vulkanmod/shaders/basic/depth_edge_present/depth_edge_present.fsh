@@ -28,8 +28,10 @@
 layout(binding = 0) uniform UBO {
     // x = enable, y = edgeBlocksLow, z = edgeBlocksHigh, w = CURV_NOISE
     vec4 DepthEdgeParams;
-    // x = A, y = B (dist = B/(d-A)), z = debug (0 off, 1 mask, 2 delta), w = 0
+    // x = A, y = B (dist = B/(d-A)), z = debug (0 off, 1 mask, 2 delta), w = dSky
     vec4 DepthEdgeProj;
+    // x = radio (px), y = sigma, z = strength (0..1), w = reservado  [AA v6 guiado por depth]
+    vec4 DepthEdgeKernel;
 };
 
 layout(binding = 1) uniform sampler2D ColorSampler;
@@ -138,22 +140,34 @@ void main() {
     vec2 texel = 1.0 / vec2(size);
     vec2 stepUv = normalize(vec2(-grad.y, grad.x)) * texel;
 
-    // Taps tangentes +/-1,2,3 px (blend mas ancho que el v4 +/-1,2); un tap que
-    // cae en CIelo reemplaza su color por center => la silueta se suaviza sin
-    // mezclar HACIA el fondo (sin halo).
-    vec3 avg = vec3(0.0);
-    for (int i = 1; i <= 3; ++i) {
-        vec2 off = float(i) * stepUv;
+    // [DELTA] AA v6 guiado por depth: kernel GAUSSIANO 1D a lo largo de la tangente
+    // (perpendicular al gradiente de 1/dist). El detector decide DONDE (mask); el
+    // kernel decide CUANTO (radio/sigma del nivel del menu Bajo/Medio/Alto). Un tap
+    // que cae en CIELO reemplaza su color por center => se suaviza la silueta sin
+    // mezclar HACIA el fondo (sin halo). Pesos w(i) = exp(-i^2 / 2sigma^2).
+    float radius = max(DepthEdgeKernel.x, 0.5);
+    float sigma = max(DepthEdgeKernel.y, 0.5);
+    float strength = DepthEdgeKernel.z;
+    float denom = 2.0 * sigma * sigma;
 
-        vec2 uvP = clamp(texCoord + off, vec2(0.0), vec2(1.0));
-        ivec2 tp = clamp(ivec2(floor(uvP * vec2(size))), ivec2(0), maxP);
-        avg += depthAt(tp, maxP) >= skyDepth() ? center : texture(ColorSampler, uvP).rgb;
+    int r = int(ceil(radius));
+    float wSum = 0.0;
+    vec3 acc = vec3(0.0);
+    for (int i = -r; i <= r; ++i) {
+        float fi = float(i);
+        if (abs(fi) > radius) {
+            continue;
+        }
+        float w = exp(-(fi * fi) / denom);
 
-        vec2 uvM = clamp(texCoord - off, vec2(0.0), vec2(1.0));
-        ivec2 tm = clamp(ivec2(floor(uvM * vec2(size))), ivec2(0), maxP);
-        avg += depthAt(tm, maxP) >= skyDepth() ? center : texture(ColorSampler, uvM).rgb;
+        vec2 uv = clamp(texCoord + fi * stepUv, vec2(0.0), vec2(1.0));
+        ivec2 tp = clamp(ivec2(floor(uv * vec2(size))), ivec2(0), maxP);
+        vec3 s = depthAt(tp, maxP) >= skyDepth() ? center : texture(ColorSampler, uv).rgb;
+
+        acc += s * w;
+        wSum += w;
     }
-    avg /= 6.0;
+    vec3 avg = acc / max(wSum, 1.0e-5);
 
-    fragColor = vec4(mix(center, avg, mask), 1.0);
+    fragColor = vec4(mix(center, avg, clamp(mask * strength, 0.0, 1.0)), 1.0);
 }

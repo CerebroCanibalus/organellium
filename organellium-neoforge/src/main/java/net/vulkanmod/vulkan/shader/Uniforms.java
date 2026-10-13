@@ -100,6 +100,8 @@ public class Uniforms {
         // y modo debug). Solo lo lee depth_edge_present.fsh.
         vec4f_uniformMap.put("DepthEdgeParams", net.vulkanmod.render.aa.DepthEdgeUniforms::params);
         vec4f_uniformMap.put("DepthEdgeProj", net.vulkanmod.render.aa.DepthEdgeUniforms::proj);
+        // [DELTA] AA v6: kernel gaussiano (radio px / sigma / strength) del nivel del menu.
+        vec4f_uniformMap.put("DepthEdgeKernel", net.vulkanmod.render.aa.DepthEdgeUniforms::kernel);
 
     }
 }

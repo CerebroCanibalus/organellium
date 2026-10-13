@@ -21,6 +21,9 @@ public final class DepthEdgePresentPipeline implements PipelineDefinition {
         Vector4f DepthEdgeParams;
         // [DELTA] DepthEdgeAA v5: Proj = A/B de la linealizacion (dist = B/(d-A)) + debug.
         Vector4f DepthEdgeProj;
+        // [DELTA] AA v6: Kernel = radio(px)/sigma/strength/reservado del filtro gaussiano
+        // tangencial; lo fija el NIVEL del menu (Bajo/Medio/Alto).
+        Vector4f DepthEdgeKernel;
     }
 
     // El nombre del campo solo decide el SLOT de VTextureSelector (Sampler0 -> 0).
