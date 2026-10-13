@@ -233,8 +233,12 @@ public class GraphicsPipeline extends Pipeline {
                 depthStencil.back(depthStencil.front());
             }
 
+            // [DELTA] dynamic-as-base: el conteo de color attachments DEBE coincidir con el
+            // VkRenderingInfo del begin (VU de dynamic rendering), asi que bajo KHR se toma
+            // del framebuffer IGUAL que en el clasico (antes quedaba forzado a 1 y el
+            // gnormal del offscreen se perdia).
             int colorAttachmentCount = 1;
-            if (!Vulkan.DYNAMIC_RENDERING && state.renderPass != null && state.renderPass.getFramebuffer() != null) {
+            if (state.renderPass != null && state.renderPass.getFramebuffer() != null) {
                 colorAttachmentCount = Math.max(1, state.renderPass.getFramebuffer().getColorAttachmentCount());
             }
 
@@ -317,12 +321,20 @@ public class GraphicsPipeline extends Pipeline {
             }
             else {
 
+                final net.vulkanmod.vulkan.framebuffer.Framebuffer fb = state.renderPass.getFramebuffer();
+                // [DELTA] dynamic-as-base: declarar AMBOS formatos de color cuando el
+                // framebuffer los tiene (gnormal del offscreen); el conteo ya coincide con
+                // colorAttachmentCount (VU de dynamic rendering).
+                int[] colorFormats = fb.getColorAttachmentCount() > 1 && fb.getFormat2() != 0
+                        ? new int[]{fb.getFormat(), fb.getFormat2()}
+                        : new int[]{fb.getFormat()};
+
                 VkPipelineRenderingCreateInfoKHR renderingInfo = VkPipelineRenderingCreateInfoKHR.calloc(stack);
                 renderingInfo.sType(KHRDynamicRendering.VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR);
-                renderingInfo.pColorAttachmentFormats(stack.ints(state.renderPass.getFramebuffer().getFormat()));
-                renderingInfo.depthAttachmentFormat(state.renderPass.getFramebuffer().getDepthFormat());
-                renderingInfo.stencilAttachmentFormat(VulkanImage.hasStencilComponent(state.renderPass.getFramebuffer().getDepthFormat())
-                        ? state.renderPass.getFramebuffer().getDepthFormat() : VK_FORMAT_UNDEFINED);
+                renderingInfo.pColorAttachmentFormats(stack.ints(colorFormats));
+                renderingInfo.depthAttachmentFormat(fb.getDepthFormat());
+                renderingInfo.stencilAttachmentFormat(VulkanImage.hasStencilComponent(fb.getDepthFormat())
+                        ? fb.getDepthFormat() : VK_FORMAT_UNDEFINED);
                 pipelineInfo.pNext(renderingInfo);
             }
 

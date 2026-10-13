@@ -40,17 +40,24 @@ public class Vulkan {
 
     public static final boolean ENABLE_VALIDATION_LAYERS = MoltenVKConfig.validationEnabled();
 
-    // [DELTA] D-3: experimento dynamic rendering gateado (screening PASS 2026-10-12:
-    // sesion completa con paridad visual, cero errores; nota: el pop de occlusion
-    // 2-3ms que noto el General es el lodDepthSnapshot stale de Volcanic, presente
-    // en ambos caminos, mitigacion = U3). Default OFF = camino clasico upstream.
-    public static final boolean DYNAMIC_RENDERING = Boolean.getBoolean("organellium.render.dynamicRendering");
+    // [DELTA] D-3 -> BASE (2026-10-12): dynamic rendering (VK_KHR_dynamic_rendering)
+    // pasa a ser la BASE de trabajo del renderer unificado. Default ON; la property
+    // organellium.render.dynamicRendering es ahora un KILL-SWITCH: con
+    // -Dorganellium.render.dynamicRendering=false se vuelve al render pass clasico
+    // (camino upstream byte-identico, sin tocar renderScale/FSR).
+    // Historia: screening D-3 con paridad visual y cero errores (el pop de occlusion
+    // 2-3ms es el lodDepthSnapshot stale de Volcanic, presente en AMBOS caminos,
+    // mitigacion U3). OJO: D-3 se valido ANTES de U1-AA (R4-R6), o sea el path AA
+    // (present DepthEdge + MSAA/sample-locations) nunca corrio bajo dynamic; por eso
+    // beginDynamicRendering se reescribio como espejo fiel del clasico (ver RenderPass).
+    public static final boolean DYNAMIC_RENDERING =
+            Boolean.parseBoolean(System.getProperty("organellium.render.dynamicRendering", "true"));
 
     static {
-        if (DYNAMIC_RENDERING) {
-            org.apache.logging.log4j.LogManager.getLogger("Volcanic")
-                    .info("[DynamicRender] VK_KHR_dynamic_rendering ACTIVADO (experimento D-3)");
-        }
+        org.apache.logging.log4j.LogManager.getLogger("Volcanic")
+                .info("[DynamicRender] VK_KHR_dynamic_rendering {}", DYNAMIC_RENDERING
+                        ? "ON (base; kill-switch: -Dorganellium.render.dynamicRendering=false)"
+                        : "OFF (kill-switch: render pass clasico)");
     }
 
     public static final Set<String> VALIDATION_LAYERS;

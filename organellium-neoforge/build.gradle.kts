@@ -289,7 +289,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             systemProperty("organellium.render.sunDirectional", providers.systemProperty("organellium.render.sunDirectional").getOrElse("false"))
             systemProperty("organellium.render.backend", providers.systemProperty("organellium.render.backend").getOrElse("gl"))
             systemProperty("organellium.render.gaussianAA", providers.systemProperty("organellium.render.gaussianAA").getOrElse("false"))
-            systemProperty("organellium.render.dynamicRendering", providers.systemProperty("organellium.render.dynamicRendering").getOrElse("false"))
+            // [DELTA] D-3 -> BASE (2026-10-12): dynamic rendering (VK_KHR_dynamic_rendering) es
+            // la BASE del renderer; DEFAULT ON. La property es ahora KILL-SWITCH:
+            // -Dorganellium.render.dynamicRendering=false vuelve al render pass clasico.
+            systemProperty("organellium.render.dynamicRendering", providers.systemProperty("organellium.render.dynamicRendering").getOrElse("true"))
             // [DELTA] U1 R4: samples MSAA del Gaussian AA (solo 2|4 validos; otro => 4).
             systemProperty("organellium.render.aaSamples", providers.systemProperty("organellium.render.aaSamples").getOrElse("4"))
             // [DELTA] DepthEdgeAA v5: post fullscreen guiado por depth resuelta

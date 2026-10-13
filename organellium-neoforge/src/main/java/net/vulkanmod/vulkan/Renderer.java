@@ -420,10 +420,9 @@ public class Renderer {
         if (skipRendering || this.boundFramebuffer == null)
             return;
 
-        if (!DYNAMIC_RENDERING)
-            this.boundRenderPass.endRenderPass(currentCmdBuffer);
-        else
-            KHRDynamicRendering.vkCmdEndRenderingKHR(commandBuffer);
+        // [DELTA] dynamic-as-base: un solo dispatch (el cierre KHR + la contabilidad de
+        // layouts viven en RenderPass.endRendering; el clasico es byte-identico).
+        this.boundRenderPass.endRendering(commandBuffer);
 
         this.boundRenderPass = null;
         this.boundFramebuffer = null;

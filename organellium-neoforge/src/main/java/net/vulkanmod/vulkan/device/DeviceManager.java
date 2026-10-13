@@ -212,6 +212,13 @@ public abstract class DeviceManager {
             createInfo.pNext(deviceVulkan11Features);
 
             VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicRenderingFeaturesKHR = null;
+            // [DELTA] dynamic-as-base (auditado 2026-10-12): el device se crea con
+            // VK_API_VERSION_1_2 (ver vkDevice mas abajo) y dynamic rendering entra por la
+            // extension VK_KHR_dynamic_rendering -> el feature struct correcto es el KHR
+            // (VkPhysicalDeviceDynamicRenderingFeaturesKHR); el core 1.3
+            // (VkPhysicalDeviceVulkan13Features::dynamicRendering) NO aplica con API 1.2.
+            // La extension se exige en REQUIRED_EXTENSION (si el device no la tiene queda
+            // fuera de isDeviceSuitable) => habilitar el feature aqui es valido.
             if (Vulkan.DYNAMIC_RENDERING) {
                 dynamicRenderingFeaturesKHR = VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack);
                 dynamicRenderingFeaturesKHR.sType$Default();

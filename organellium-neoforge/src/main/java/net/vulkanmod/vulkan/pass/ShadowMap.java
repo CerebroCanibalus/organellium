@@ -161,7 +161,7 @@ public class ShadowMap {
         if (this.cascadeFb == null || this.tintRenderPass == null) {
             return;
         }
-        this.tintRenderPass.endRenderPass(commandBuffer);
+        this.tintRenderPass.endRendering(commandBuffer);
     }
 
     public VulkanImage getTintImage(int cascade) {
@@ -192,7 +192,7 @@ public class ShadowMap {
         if (this.cascadeFb == null || this.entityRenderPass == null) {
             return;
         }
-        this.entityRenderPass.endRenderPass(commandBuffer);
+        this.entityRenderPass.endRendering(commandBuffer);
     }
 
     private final Vector3f sunFwd = new Vector3f();
@@ -245,7 +245,7 @@ public class ShadowMap {
 
             worldRenderer.renderShadowTerrain(cam.x, cam.y, cam.z, i, cascadeRadius(i));
 
-            this.renderPass.endRenderPass(commandBuffer);
+            this.renderPass.endRendering(commandBuffer);
         }
     }
 

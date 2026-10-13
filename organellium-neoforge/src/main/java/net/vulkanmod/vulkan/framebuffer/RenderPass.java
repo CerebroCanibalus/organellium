@@ -508,61 +508,148 @@ public class RenderPass {
         Renderer.getInstance().setBoundRenderPass(null);
     }
 
+    /**
+     * [DELTA] dynamic-as-base (2026-10-12): espejo FIEL de {@link #beginRenderPass} para el
+     * backend VK_KHR_dynamic_rendering. El port original de Volcanic omitia tres cosas que
+     * el clasico SI hace y que son obligatorias para que el camino ON sea CORRECTO (no
+     * solo "no crashea"); D-3 se valido ANTES de U1-AA, asi que el path AA nunca corrio aqui:
+     *   (1) transiciones de layout (en el clasico las hace beginRenderPass);
+     *   (2) MSAA (Gaussian AA): bindear las imagenes multi-sampled con RESOLVE a las 1x
+     *       (antes se bindeaba la 1x con pipelines samples=N => VU roto);
+     *   (3) segundo color attachment (gnormal de los shaders radiance), que antes se perdia.
+     * Ademas el clear sale de VRenderSystem (igual que el clasico), no del (0,0,0,1) fijo.
+     */
     public void beginDynamicRendering(VkCommandBuffer commandBuffer, MemoryStack stack) {
+        final boolean msaa = this.msaaSamples > 1;
+
+        // mismas transiciones que beginRenderPass(): con MSAA van sobre las imagenes
+        // multi-sampled (las resueltas 1x transicionan por sus finalLayouts externos).
+        if (colorAttachmentInfo != null)
+            transitionIfNeeded(stack, commandBuffer, msaa ? framebuffer.getMsaaColor() : framebuffer.getColorAttachment(),
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        if (colorAttachmentInfo2 != null)
+            transitionIfNeeded(stack, commandBuffer, msaa ? framebuffer.getMsaaColor2() : framebuffer.getColorAttachment2(),
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        if (depthAttachmentInfo != null)
+            transitionIfNeeded(stack, commandBuffer, msaa ? framebuffer.getMsaaDepth() : framebuffer.getDepthAttachment(),
+                    VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+
         VkRect2D renderArea = VkRect2D.malloc(stack);
         renderArea.offset().set(0, 0);
         renderArea.extent().set(framebuffer.getWidth(), framebuffer.getHeight());
 
-        VkClearValue.Buffer clearValues = VkClearValue.malloc(2, stack);
-        clearValues.get(0).color().float32(stack.floats(0.0f, 0.0f, 0.0f, 1.0f));
-        clearValues.get(1).depthStencil().set(VRenderSystem.clearDepthValue, VRenderSystem.clearStencilValue);
+        // [0]=color, [1]=color2, [2]=depth/stencil (mismo mapeo que el clasico).
+        VkClearValue.Buffer clearValues = VkClearValue.malloc(3, stack);
+        clearValues.get(0).color().float32(VRenderSystem.clearColor);
+        clearValues.get(1).color().float32(stack.floats(0.0f, 0.0f, 0.0f, 0.0f));
+        clearValues.get(2).depthStencil().set(VRenderSystem.clearDepthValue, VRenderSystem.clearStencilValue);
 
         VkRenderingInfo renderingInfo = VkRenderingInfo.calloc(stack);
         renderingInfo.sType(KHRDynamicRendering.VK_STRUCTURE_TYPE_RENDERING_INFO_KHR);
         renderingInfo.renderArea(renderArea);
         renderingInfo.layerCount(1);
 
-        if (colorAttachmentInfo != null) {
-            VkRenderingAttachmentInfo.Buffer colorAttachment = VkRenderingAttachmentInfo.calloc(1, stack);
-            colorAttachment.sType(KHRDynamicRendering.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR);
-            colorAttachment.imageView(framebuffer.getColorAttachment().getImageView());
-            colorAttachment.imageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            colorAttachment.loadOp(colorAttachmentInfo.loadOp);
-            colorAttachment.storeOp(colorAttachmentInfo.storeOp);
-            colorAttachment.clearValue(clearValues.get(0));
-
-            renderingInfo.pColorAttachments(colorAttachment);
+        int colorCount = (colorAttachmentInfo != null ? 1 : 0) + (colorAttachmentInfo2 != null ? 1 : 0);
+        if (colorCount > 0) {
+            VkRenderingAttachmentInfo.Buffer colorAttachments = VkRenderingAttachmentInfo.calloc(colorCount, stack);
+            int c = 0;
+            if (colorAttachmentInfo != null) {
+                fillColorAttachment(colorAttachments.get(c++), colorAttachmentInfo,
+                        msaa ? framebuffer.getMsaaColor() : framebuffer.getColorAttachment(),
+                        msaa ? framebuffer.getColorAttachment() : null,
+                        clearValues.get(0));
+            }
+            if (colorAttachmentInfo2 != null) {
+                fillColorAttachment(colorAttachments.get(c++), colorAttachmentInfo2,
+                        msaa ? framebuffer.getMsaaColor2() : framebuffer.getColorAttachment2(),
+                        msaa ? framebuffer.getColorAttachment2() : null,
+                        clearValues.get(1));
+            }
+            renderingInfo.pColorAttachments(colorAttachments);
         }
 
         if (depthAttachmentInfo != null) {
-            VkRenderingAttachmentInfo depthAttachment = VkRenderingAttachmentInfo.calloc(stack);
-            depthAttachment.sType(KHRDynamicRendering.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR);
-            depthAttachment.imageView(framebuffer.getDepthAttachment().getImageView());
-            depthAttachment.imageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-            depthAttachment.loadOp(depthAttachmentInfo.loadOp);
-            depthAttachment.storeOp(depthAttachmentInfo.storeOp);
-            depthAttachment.clearValue(clearValues.get(1));
+            VulkanImage depthImage = msaa ? framebuffer.getMsaaDepth() : framebuffer.getDepthAttachment();
+            VulkanImage depthResolve = msaa ? framebuffer.getDepthAttachment() : null;
 
-            renderingInfo.pDepthAttachment(depthAttachment);
+            renderingInfo.pDepthAttachment(
+                    depthAttachment(stack, depthAttachmentInfo, depthImage, depthResolve, clearValues.get(2)));
 
             if (VulkanImage.hasStencilComponent(depthAttachmentInfo.format)) {
-                VkRenderingAttachmentInfo stencilAttachment = VkRenderingAttachmentInfo.calloc(stack);
-                stencilAttachment.sType(KHRDynamicRendering.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR);
-                stencilAttachment.imageView(framebuffer.getDepthAttachment().getImageView());
-                stencilAttachment.imageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-                stencilAttachment.loadOp(depthAttachmentInfo.loadOp);
-                stencilAttachment.storeOp(depthAttachmentInfo.storeOp);
-                stencilAttachment.clearValue(clearValues.get(1));
-
-                renderingInfo.pStencilAttachment(stencilAttachment);
+                // solo se resuelve DEPTH (AVERAGE); el stencil queda en NONE (no lo leemos
+                // resuelto y AVERAGE no es un stencil resolve mode valido en la mayoria de GPUs).
+                renderingInfo.pStencilAttachment(
+                        depthAttachment(stack, depthAttachmentInfo, depthImage, null, clearValues.get(2)));
             }
         }
 
         KHRDynamicRendering.vkCmdBeginRenderingKHR(commandBuffer, renderingInfo);
     }
 
+    // [DELTA] dynamic-as-base: un VkRenderingAttachmentInfo de color (con resolve si es MSAA).
+    private static void fillColorAttachment(VkRenderingAttachmentInfo attachment, AttachmentInfo info,
+                                            VulkanImage image, VulkanImage resolveImage, VkClearValue clearValue) {
+        attachment.sType(KHRDynamicRendering.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR);
+        attachment.imageView(image.getImageView());
+        attachment.imageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        attachment.loadOp(info.loadOp);
+        attachment.storeOp(info.storeOp);
+        attachment.clearValue(clearValue);
+
+        if (resolveImage != null) {
+            attachment.resolveMode(VK12.VK_RESOLVE_MODE_AVERAGE_BIT);
+            attachment.resolveImageView(resolveImage.getImageView());
+            attachment.resolveImageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        }
+    }
+
+    // [DELTA] dynamic-as-base: VkRenderingAttachmentInfo de depth (con resolve AVERAGE si es MSAA).
+    private static VkRenderingAttachmentInfo depthAttachment(MemoryStack stack, AttachmentInfo info,
+                                                            VulkanImage image, VulkanImage resolveImage, VkClearValue clearValue) {
+        VkRenderingAttachmentInfo attachment = VkRenderingAttachmentInfo.calloc(stack);
+        attachment.sType(KHRDynamicRendering.VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR);
+        attachment.imageView(image.getImageView());
+        attachment.imageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        attachment.loadOp(info.loadOp);
+        attachment.storeOp(info.storeOp);
+        attachment.clearValue(clearValue);
+
+        if (resolveImage != null) {
+            attachment.resolveMode(VK12.VK_RESOLVE_MODE_AVERAGE_BIT);
+            attachment.resolveImageView(resolveImage.getImageView());
+            attachment.resolveImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        }
+        return attachment;
+    }
+
     public void endDynamicRendering(VkCommandBuffer commandBuffer) {
         KHRDynamicRendering.vkCmdEndRenderingKHR(commandBuffer);
+
+        // [DELTA] dynamic-as-base: misma contabilidad de layouts que el endRenderPass
+        // clasico; sin esto las transiciones del proximo begin irian con oldLayout erroneo.
+        // Las imagenes MSAA quedan donde las dejo el begin (igual que en el clasico).
+        if (colorAttachmentInfo != null)
+            framebuffer.getColorAttachment().setCurrentLayout(colorAttachmentInfo.finalLayout);
+
+        if (colorAttachmentInfo2 != null)
+            framebuffer.getColorAttachment2().setCurrentLayout(colorAttachmentInfo2.finalLayout);
+
+        if (depthAttachmentInfo != null)
+            framebuffer.getDepthAttachment().setCurrentLayout(depthAttachmentInfo.finalLayout);
+
+        Renderer.getInstance().setBoundRenderPass(null);
+    }
+
+    /**
+     * [DELTA] dynamic-as-base: dispatch unico de cierre (clasico vs KHR). Lo usan
+     * {@code Renderer.endRenderPass} y los sub-passes que cierran por su cuenta
+     * (ShadowMap): con el kill-switch OFF es exactamente el endRenderPass clasico.
+     */
+    public void endRendering(VkCommandBuffer commandBuffer) {
+        if (Vulkan.DYNAMIC_RENDERING)
+            endDynamicRendering(commandBuffer);
+        else
+            endRenderPass(commandBuffer);
     }
 
     public Framebuffer getFramebuffer() {

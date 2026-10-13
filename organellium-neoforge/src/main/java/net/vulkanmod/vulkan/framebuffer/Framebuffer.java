@@ -326,6 +326,12 @@ public class Framebuffer {
         return this.format;
     }
 
+    // [DELTA] dynamic-as-base: formato del 2do color attachment (0 = no hay). Necesario
+    // porque en KHR el pipeline declara sus formatos de attachment (VkRenderingCreateInfo).
+    public int getFormat2() {
+        return this.format2;
+    }
+
     public int getDepthFormat() {
         return this.depthFormat;
     }
