@@ -1,18 +1,31 @@
-// [DELTA] DepthEdgeAA (2026-10-12): post-pass de AA guiado por profundidad en el
-// present fullscreen (flag organellium.render.depthEdgeAA, default false, solo
-// backend=vulkan). La depth RESUELTA 1x del target offscreen clasifica bordes
-// geometricos y el shader depth_edge_present suaviza SOLO ahi: caras planas
-// (solo textura) y GUI quedan intactos. Motivo: con MSAA 4x quedan puntitos/beads
-// en los seams de bloques a distancia (peticion explicita: "calcular los bordes y
-// no bordes por bloque con un buffer de profundidad").
+// [DELTA] DepthEdgeAA v5 (2026-10-12): post-pass de AA SELECTIVO guiado por
+// profundidad en el present fullscreen (flag organellium.render.depthEdgeAA,
+// default OFF, solo backend=vulkan). La depth RESUELTA 1x del target offscreen
+// clasifica bordes en UNIDADES DE BLOQUE (delta de distancia linealizada) y el
+// shader depth_edge_present suaviza SOLO bordes de GRUPOS (>= edgeBlocksLow);
+// los escalones internos de 1 bloque quedan NITIDOS. Decision del General: el
+// MSAA 4x suaviza el blend en CADA seam de bloque (mesher de Volcanic emite una
+// cara por bloque => el "artefacto" ES el blend del MSAA en costuras de 1 bloque)
+// => el raster NO puede discriminar, el post SI. MSAA queda OFF en este modo.
 //
-// Medida de borde (espejo exacto en depth_edge_present.fsh):
-//   ratio = |segunda diferencia| / (|gradiente| + ruido)
-// El ratio es ADIMENSIONAL => umbral estable a cualquier distancia (la intencion
-// del spec) y da ~0 en superficies lisas; la primera diferencia sola (maxDeltaVecino
-// del spec) dispara en vision rasante (el plano del suelo cambia depth rapido por
-// pixel y habria borroso en casi toda la pantalla). Consecuencia: NO hace falta
-// linealizacion ni uNear/uFar (otra desviacion documentada del spec).
+// Linealizacion (VERIFICADA en el codigo, ver comentario de projectionTerms):
+//   depth(d) = A + B/dist  =>  dist = B/(d - A)   [A ~= 1.00005, B ~= -0.025]
+// con near/far de GameRenderer 1.21.1 (PROJECTION_Z_NEAR=0.05,
+// getDepthFar=renderDistance*16*4) - ver build/_extract/.../GameRenderer.java.
+//
+// Clasificador (espejo exacto en depth_edge_present.fsh):
+//   paso en bloques = |2da diferencia de 1/dist| * max(z0*zVecino)
+// 1/dist es AFINE en screen space para cualquier superficie plana a cualquier
+// angulo (vision rasante incluida) => su2da diferencia ~0 en planos (sin AA en
+// el suelo lejano, el falso positivo de la primera diferencia del spec) y ~= 
+// paso/(z1*z2) en un seam; multiplicar por el producto de las distancias
+// recupera el paso en BLOQUES exacto (no hay sesgo por distancia). Politica:
+//   delta < edgeBlocksLow (1.5) => sin blend (escalones de 1 bloque nitidos)
+//   delta >= edgeBlocksLow      => blend (grupo), rampa smoothstep(low, high)
+//   centro sky => mask 0 (nunca se toca el cielo); centro TERRENO con vecino
+//   sky (delta enorme) => SI se mezcla (silueta vs cielo = guard invertido) y
+//   los taps tangentes que caen en sky reemplazan su color por center (no se
+//   mezcla HACIA el fondo => sin halo).
 //
 // Todo lo de aca es puro (sin Vulkan, sin LWJGL) para testearlo en DepthEdgeAATest.
 package net.vulkanmod.render.aa;
@@ -23,26 +36,42 @@ import org.apache.logging.log4j.Logger;
 public final class DepthEdgeAA {
 
     public static final String FLAG = "organellium.render.depthEdgeAA";
-    public static final String T0_FLAG = "organellium.render.depthEdgeAA.t0";
-    public static final String T1_FLAG = "organellium.render.depthEdgeAA.t1";
 
-    /** Rampa por defecto de la mascara sobre el ratio (0 = plana, 1 = step tipico). */
-    public static final float DEFAULT_T0 = 0.3f;
-    public static final float DEFAULT_T1 = 0.8f;
+    /** [DELTA v5] reemplazan a los viejos t0/t1 (ratio adimensional): ahora el */
+    /** clasificador mide el paso en UNIDADES DE BLOQUE sobre depth linealizada. */
+    public static final String EDGE_BLOCKS_LOW_FLAG = FLAG + ".edgeBlocksLow";
+    public static final String EDGE_BLOCKS_HIGH_FLAG = FLAG + ".edgeBlocksHigh";
+
+    /** [DELTA v5] modo debug: "off" | "mask" | "delta" (pintan la mascara / el */
+    /** delta en bloques para diagnosticar umbrales en cliente sin adivinar). */
+    public static final String DEBUG_FLAG = FLAG + ".debug";
+
+    public static final float DEFAULT_EDGE_BLOCKS_LOW = 1.5f;
+    public static final float DEFAULT_EDGE_BLOCKS_HIGH = 3.0f;
+
+    /** GameRenderer.PROJECTION_Z_NEAR (1.21.1, verificado en build/_extract). */
+    public static final float PROJECTION_NEAR = 0.05f;
 
     /**
-     * Piso de ruido del ratio: ~33 ULP de D32_SFLOAT en [0.5,1] (la depth del
-     * target offscreen es D32_SFLOAT, ver DefaultMainPass.resolveMainFramebuffer).
-     * Sin el, la precision del depth levanta mascara en caras planas.
+     * [DELTA v5] Piso de ruido del clasificador en el dominio del paso: la
+     * cuantizacion D32 de la depth en [0.5,1] da error de distancia
+     * |dz/dd| ~= z^2/|B| ~= 40*z^2 por ULP (~2.4e-6*z^2 con |B| ~= 0.025); la 2da
+     * diferencia combina 4 muestras => ruido ~= 4.8e-6*z^2 bloques. delta -=
+     * CURV_NOISE * (factor de escala) descarta caras planas sin mascara (costo:
+     * las medidas quedan sesgadas -0.05 bloques a z=100, -0.8 a z=400).
      */
-    public static final float NOISE_FLOOR = 2.0e-6f;
+    public static final float CURV_NOISE = 5.0e-6f;
 
     /**
      * Cielo: el clear depth es exactamente 1.0f (VRenderSystem.DEFAULT_DEPTH_VALUE)
-     * y el AVERAGE MSAA de muestras 1.0 sigue siendo exacto. Cualquier geometry
-     * dentro del render distance queda por debajo (en 512 bloques, d ~ 0.99995).
+     * y sin MSAA no hay resolve que lo altere. Cualquier geometry dentro del
+     * render distance queda por debajo (en 256 bloques, d ~= 0.99995 con far=512).
      */
     public static final float SKY_DEPTH = 0.9999999f;
+
+    public static final int DEBUG_OFF = 0;
+    public static final int DEBUG_MASK = 1;
+    public static final int DEBUG_DELTA = 2;
 
     private static final Logger LOGGER = LogManager.getLogger("Volcanic");
     private static volatile boolean logged;
@@ -78,9 +107,10 @@ public final class DepthEdgeAA {
             } else if (!backendVulkan()) {
                 LOGGER.info("[DepthEdgeAA] flag ON pero organellium.render.backend != vulkan -> no-op");
             } else {
-                float[] t = thresholds();
-                LOGGER.info("[DepthEdgeAA] activo: bordes por depth resuelta 1x, t0={} t1={} floor={} sky>={} (solo el pass present; GUI y caras planas intactas)",
-                        t[0], t[1], NOISE_FLOOR, SKY_DEPTH);
+                float[] t = edgeBlocks();
+                LOGGER.info(
+                        "[DepthEdgeAA] activo (SELECTIVO): delta de depth linealizada en bloques; nitido < low={} blend >= high={} (rampa smoothstep, floor={}); cielo: centro sky intacto, silueta terreno->cielo SI se mezcla (taps sky reemplazados por center); modo debug={} (off|mask|delta); MSAA OFF recomendado: -Dorganellium.render.gaussianAA=false",
+                        t[0], t[1], CURV_NOISE, parseDebugMode(System.getProperty(DEBUG_FLAG, "off")));
             }
         }
         return on && backendVulkan();
@@ -106,32 +136,45 @@ public final class DepthEdgeAA {
                 t.toString());
     }
 
-    /** {t0, t1} efectivos (flag -> default, con validacion y orden). */
-    public static float[] thresholds() {
-        return resolveThresholds(System.getProperty(T0_FLAG), System.getProperty(T1_FLAG));
+    /** {low, high} efectivos (flag -> default, con validacion y orden). */
+    public static float[] edgeBlocks() {
+        return resolveEdgeBlocks(System.getProperty(EDGE_BLOCKS_LOW_FLAG),
+                System.getProperty(EDGE_BLOCKS_HIGH_FLAG));
     }
 
     /**
-     * Resuelve los umbrales a partir de los crudos del sistema: parse fallido o
-     * fuera de [0,1) => default; t0 >= t1 (rampa invalida) => ambos defaults.
-     * Puro para poder testearlo sin JVM de juego.
+     * [DELTA v5] Resuelve los umbrales en bloques a partir de los crudos del
+     * sistema: parse fallido o <= 0 => default; low >= high (rampa invalida) =>
+     * ambos defaults. Puro para poder testearlo sin JVM de juego.
      */
-    public static float[] resolveThresholds(String rawT0, String rawT1) {
-        float t0 = parseFloatOrDefault(rawT0, DEFAULT_T0);
-        float t1 = parseFloatOrDefault(rawT1, DEFAULT_T1);
+    public static float[] resolveEdgeBlocks(String rawLow, String rawHigh) {
+        float low = parseFloatOrDefault(rawLow, DEFAULT_EDGE_BLOCKS_LOW);
+        float high = parseFloatOrDefault(rawHigh, DEFAULT_EDGE_BLOCKS_HIGH);
 
-        if (!(t0 >= 0.0f && t0 < 1.0f)) {
-            t0 = DEFAULT_T0;
+        if (!(low > 0.0f)) {
+            low = DEFAULT_EDGE_BLOCKS_LOW;
         }
-        if (!(t1 >= 0.0f && t1 < 1.0f)) {
-            t1 = DEFAULT_T1;
+        if (!(high > 0.0f)) {
+            high = DEFAULT_EDGE_BLOCKS_HIGH;
         }
-        if (t0 >= t1) {
-            t0 = DEFAULT_T0;
-            t1 = DEFAULT_T1;
+        if (low >= high) {
+            low = DEFAULT_EDGE_BLOCKS_LOW;
+            high = DEFAULT_EDGE_BLOCKS_HIGH;
         }
 
-        return new float[]{t0, t1};
+        return new float[]{low, high};
+    }
+
+    /** [DELTA v5] Modo debug desde el flag: "off"|"mask"|"delta" (default off). */
+    public static int parseDebugMode(String raw) {
+        if (raw == null) {
+            return DEBUG_OFF;
+        }
+        return switch (raw.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "mask" -> DEBUG_MASK;
+            case "delta" -> DEBUG_DELTA;
+            default -> DEBUG_OFF;
+        };
     }
 
     private static float parseFloatOrDefault(String raw, float def) {
@@ -145,21 +188,84 @@ public final class DepthEdgeAA {
         }
     }
 
-    /** Ratio de borde (espejo del shader). laplacian/gradient ya normalizados. */
-    public static float edgeRatio(float laplacian, float gradient) {
-        float denom = gradient + NOISE_FLOOR;
-        if (!(denom > 0.0f)) {
-            return 0.0f;
-        }
-        return laplacian / denom;
+    /**
+     * Far del mundo en bloques: GameRenderer.getDepthFar() = renderDistance*4 con
+     * renderDistance = getEffectiveRenderDistance()*16 (bloques) => chunks*64.
+     */
+    public static float farDistance(int effectiveRenderDistanceChunks) {
+        int rd = Math.max(effectiveRenderDistanceChunks, 2);
+        return rd * 64.0f;
     }
 
-    /** smoothstep(t0, t1, ratio) puro (espejo del shader). */
-    public static float mask(float ratio, float t0, float t1) {
-        if (!(t0 < t1)) {
+    /**
+     * [DELTA v5] {A, B} de la linea de depth del target offscreen, con la matriz
+     * REAL del frame. Verificado en el codigo:
+     *   - Matrix4fM (vulkanmod.mixins.json) fuerza zZeroToOne=true en
+     *     Matrix4f.perspective => near->0, far->1;
+     *   - VRenderSystem.applyProjectionMatrix aplica encima el remapeo GL->VK
+     *     z' = 0.5*(z+w) => el rango final es [0.5, 1.0] (near->0.5, far->1.0).
+     * Resultado: depth(dist) = A + B/dist con A = (2f-n)/(2(f-n)) ~= 1.00005 y
+     * B = -f*n/(2(f-n)) ~= -n/2 = -0.025. Invertir: dist = B/(d - A).
+     */
+    public static float[] projectionTerms(float near, float far) {
+        float denom = 2.0f * (far - near);
+        return new float[]{(2.0f * far - near) / denom, -(far * near) / denom};
+    }
+
+    /**
+     * [DELTA v5] Distancia en bloques desde una depth del target offscreen
+     * (espejo del shader: distBlocks = B/(d - A); cielo d=1.0 -> dist = far).
+     */
+    public static float depthToBlocks(float depth, float a, float b) {
+        return b / (depth - a);
+    }
+
+    /**
+     * [DELTA v5] Clasificador puro (espejo del shader): paso de depth estimado en
+     * BLOQUES desde la profundidad cruda del centro + 4 vecinos. Devuelve 0 en
+     * superficies lisas a cualquier angulo (2da diferencia de 1/dist ~= 0 en
+     * planos) y ~= paso real en un seam. El centro cielo => 0 (sin AA en el cielo;
+     * la silueta se clasifica desde el lado terreno).
+     */
+    public static float edgeDeltaBlocks(float d0, float dL, float dR, float dU, float dD, float a, float b) {
+        if (isSky(d0)) {
             return 0.0f;
         }
-        float t = (ratio - t0) / (t1 - t0);
+
+        float z0 = depthToBlocks(d0, a, b);
+        if (!(z0 > 0.0f)) {
+            return 0.0f;
+        }
+
+        // 1/dist afin en screen space: la 2da diferencia mide el paso/(z1*z2);
+        // multiplicar por max(z0*zVecino) recupera el paso en bloques (exacto en
+        // steps de un solo lado y en steps simetricos).
+        float id0 = 1.0f / z0;
+        float idL = (dL - a) / b;
+        float idR = (dR - a) / b;
+        float idU = (dU - a) / b;
+        float idD = (dD - a) / b;
+
+        float zL = b / (dL - a);
+        float zR = b / (dR - a);
+        float zU = b / (dU - a);
+        float zD = b / (dD - a);
+
+        float mx = Math.max(z0 * zL, z0 * zR);
+        float my = Math.max(z0 * zU, z0 * zD);
+
+        float stepX = Math.abs(idL + idR - 2.0f * id0) * mx - CURV_NOISE * mx;
+        float stepY = Math.abs(idU + idD - 2.0f * id0) * my - CURV_NOISE * my;
+
+        return Math.max(0.0f, Math.max(stepX, stepY));
+    }
+
+    /** smoothstep(low, high, deltaBloques) puro (espejo del shader). */
+    public static float edgeMask(float deltaBlocks, float low, float high) {
+        if (!(low < high)) {
+            return 0.0f;
+        }
+        float t = (deltaBlocks - low) / (high - low);
         if (!(t > 0.0f)) {
             return 0.0f;
         }
@@ -169,7 +275,16 @@ public final class DepthEdgeAA {
         return t * t * (3.0f - 2.0f * t);
     }
 
-    /** Sky guard: el horizonte lo maneja el MSAA, no se mezcla con el fondo. */
+    /**
+     * [DELTA v5] Mascara completa del pass (espejo de la rama no-debug del
+     * shader): centro sky => 0; si no smoothstep del paso en bloques.
+     */
+    public static float classifyMask(float d0, float dL, float dR, float dU, float dD,
+                                     float a, float b, float low, float high) {
+        return edgeMask(edgeDeltaBlocks(d0, dL, dR, dU, dD, a, b), low, high);
+    }
+
+    /** Cielo: el pixel NO se toca (mask 0); la silueta la decide el lado terreno. */
     public static boolean isSky(float depth) {
         return depth >= SKY_DEPTH;
     }

@@ -95,9 +95,11 @@ public class Uniforms {
         vec4f_uniformMap.put("VsrParams", net.vulkanmod.render.vsr.Vsr::getParams);
         vec4f_uniformMap.put("VsrJitter", net.vulkanmod.render.vsr.Vsr::getJitter);
 
-        // [DELTA] DepthEdgeAA: params del present guiado por profundidad (enable,
-        // t0, t1, noise floor). Solo lo lee depth_edge_present.fsh.
+        // [DELTA] DepthEdgeAA v5: params del present guiado por profundidad
+        // (enable/edgeBlocksLow/edgeBlocksHigh/CURV_NOISE + A/B de la linealizacion
+        // y modo debug). Solo lo lee depth_edge_present.fsh.
         vec4f_uniformMap.put("DepthEdgeParams", net.vulkanmod.render.aa.DepthEdgeUniforms::params);
+        vec4f_uniformMap.put("DepthEdgeProj", net.vulkanmod.render.aa.DepthEdgeUniforms::proj);
 
     }
 }

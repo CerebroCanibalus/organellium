@@ -292,12 +292,15 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             systemProperty("organellium.render.dynamicRendering", providers.systemProperty("organellium.render.dynamicRendering").getOrElse("false"))
             // [DELTA] U1 R4: samples MSAA del Gaussian AA (solo 2|4 validos; otro => 4).
             systemProperty("organellium.render.aaSamples", providers.systemProperty("organellium.render.aaSamples").getOrElse("4"))
-            // [DELTA] DepthEdgeAA: post fullscreen guiado por depth resuelta 1x
-            // (default OFF => camino vanilla byte-identico). t0/t1 = rampa de la
-            // mascara sobre el ratio |lap|/(|grad|+floor).
+            // [DELTA] DepthEdgeAA v5: post fullscreen guiado por depth resuelta
+            // (default OFF => camino vanilla byte-identico). SELECTIVO: el clasificador
+            // mide el paso de depth linealizada en UNIDADES DE BLOQUE; low/high =
+            // rampa smoothstep (nitido < low, blend >= high). Los viejos knobs t0/t1
+            // (ratio adimensional) fueron REEMPLAZADOS. debug = off|mask|delta.
             systemProperty("organellium.render.depthEdgeAA", providers.systemProperty("organellium.render.depthEdgeAA").getOrElse("false"))
-            systemProperty("organellium.render.depthEdgeAA.t0", providers.systemProperty("organellium.render.depthEdgeAA.t0").getOrElse("0.3"))
-            systemProperty("organellium.render.depthEdgeAA.t1", providers.systemProperty("organellium.render.depthEdgeAA.t1").getOrElse("0.8"))
+            systemProperty("organellium.render.depthEdgeAA.edgeBlocksLow", providers.systemProperty("organellium.render.depthEdgeAA.edgeBlocksLow").getOrElse("1.5"))
+            systemProperty("organellium.render.depthEdgeAA.edgeBlocksHigh", providers.systemProperty("organellium.render.depthEdgeAA.edgeBlocksHigh").getOrElse("3.0"))
+            systemProperty("organellium.render.depthEdgeAA.debug", providers.systemProperty("organellium.render.depthEdgeAA.debug").getOrElse("off"))
             // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO
             // (fiddle de biomas = paridad imposible por celda; ganancia cero).
             // W2 threading: fases desviadas del hilo worldgen a pool propio (default OFF desde 2026-08-27).

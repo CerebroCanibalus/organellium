@@ -17,7 +17,10 @@ public final class DepthEdgePresentPipeline implements PipelineDefinition {
     // por declaracion, ver PipelineFactory.addUniformFields).
     @Ubo(stage = Stage.FRAGMENT, binding = 0)
     static class FragUbo {
+        // [DELTA] DepthEdgeAA v5: Params = enable/edgeBlocksLow/edgeBlocksHigh/CURV_NOISE.
         Vector4f DepthEdgeParams;
+        // [DELTA] DepthEdgeAA v5: Proj = A/B de la linealizacion (dist = B/(d-A)) + debug.
+        Vector4f DepthEdgeProj;
     }
 
     // El nombre del campo solo decide el SLOT de VTextureSelector (Sampler0 -> 0).

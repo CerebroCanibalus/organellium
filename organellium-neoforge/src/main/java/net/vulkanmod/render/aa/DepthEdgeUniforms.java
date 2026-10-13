@@ -1,21 +1,32 @@
-// [DELTA] DepthEdgeAA (2026-10-12): UBO del shader depth_edge_present (un solo
-// vec4 std140, registrado en Uniforms.setupDefaultUniforms como "DepthEdgeParams").
-// Clase SEPARADA de DepthEdgeAA a proposito: aloca MappedBuffer (LWJGL) en su
-// <clinit>, y los tests puros de DepthEdgeAA no deben cargarla.
+// [DELTA] DepthEdgeAA v5 (2026-10-12): UBO del shader depth_edge_present (DOS
+// vec4 std140, registrado en Uniforms.setupDefaultUniforms como "DepthEdgeParams"
+// y "DepthEdgeProj"). Clase SEPARADA de DepthEdgeAA a proposito: aloca MappedBuffer
+// (LWJGL) y lee Minecraft en su update(), y los tests puros de DepthEdgeAA no
+// deben cargarla.
 package net.vulkanmod.render.aa;
 
+import net.minecraft.client.Minecraft;
 import net.vulkanmod.vulkan.util.MappedBuffer;
 
 public final class DepthEdgeUniforms {
 
     /*
-     * std140: un vec4 => offsets 0,4,8,12 (16 bytes). El orden DEBE reflejar el
-     * bloque GLSL de depth_edge_present.fsh (ver comentario de PipelineFactory).
+     * std140: cada vec4 => offsets 0,4,8,12 dentro de su bloque de 16 bytes; los
+     * dos bloques quedan en 0 y 16. El orden DEBE reflejar el bloque GLSL de
+     * depth_edge_present.fsh (ver comentario de PipelineFactory).
+     * DepthEdgeParams:
      *   x = enable (1 => el shader corre la rama de borde; 0 => solo copia color)
-     *   y = t0, z = t1 (rampeo del smoothstep)
-     *   w = piso de ruido del ratio (evita mascara por precision del depth)
+     *   y = edgeBlocksLow, z = edgeBlocksHigh (rampa smoothstep del paso en bloques)
+     *   w = CURV_NOISE (piso de ruido D32 del clasificador)
+     * DepthEdgeProj:
+     *   x = A, y = B (linealizacion: dist_bloques = B/(d - A); ver
+     *       DepthEdgeAA.projectionTerms - matriz REAL del mundo, near 0.05 +
+     *       far=chunks*64 de GameRenderer 1.21.1)
+     *   z = modo debug (0 off, 1 mask, 2 delta)
+     *   w = reservado (0)
      */
     private static final MappedBuffer PARAMS = new MappedBuffer(4 * Float.BYTES);
+    private static final MappedBuffer PROJ = new MappedBuffer(4 * Float.BYTES);
 
     private DepthEdgeUniforms() {
     }
@@ -24,12 +35,33 @@ public final class DepthEdgeUniforms {
         return PARAMS;
     }
 
+    public static MappedBuffer proj() {
+        return PROJ;
+    }
+
     /** Escribe los uniforms del frame (una vez por present, antes del draw). */
     public static void update() {
-        float[] t = DepthEdgeAA.thresholds();
+        float[] t = DepthEdgeAA.edgeBlocks();
+
+        // near/far del MUNDO: GameRenderer 1.21.1 usa PROJECTION_Z_NEAR=0.05 y
+        // far=renderDistance*4 con renderDistance=effectiveRenderDistance*16
+        // (verificado en build/_extract/.../GameRenderer.java:981-990). La matriz
+        // en VRenderSystem.projectionMatrix NO sirve aqui: en el present ya es la
+        // ortho del GUI (setProjectionMatrix corre despues del nivel).
+        Minecraft minecraft = Minecraft.getInstance();
+        int renderDistanceChunks = minecraft != null && minecraft.options != null
+                ? minecraft.options.getEffectiveRenderDistance() : 8;
+        float[] ab = DepthEdgeAA.projectionTerms(DepthEdgeAA.PROJECTION_NEAR,
+                DepthEdgeAA.farDistance(renderDistanceChunks));
+
         PARAMS.putFloat(0, 1.0f);
         PARAMS.putFloat(4, t[0]);
         PARAMS.putFloat(8, t[1]);
-        PARAMS.putFloat(12, DepthEdgeAA.NOISE_FLOOR);
+        PARAMS.putFloat(12, DepthEdgeAA.CURV_NOISE);
+
+        PROJ.putFloat(0, ab[0]);
+        PROJ.putFloat(4, ab[1]);
+        PROJ.putFloat(8, DepthEdgeAA.parseDebugMode(System.getProperty(DepthEdgeAA.DEBUG_FLAG, "off")));
+        PROJ.putFloat(12, 0.0f);
     }
 }

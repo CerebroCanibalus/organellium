@@ -1,23 +1,35 @@
 #version 450
 
-// [DELTA] DepthEdgeAA (2026-10-12): present fullscreen guiado por profundidad.
-// Muestrea el color del mundo (binding 1) y la DEPTH RESUELTA 1x (binding 2,
-// D32_SFLOAT, ya transicionada a SHADER_READ_ONLY por DefaultMainPass) y aplica
-// suavizado SOLO en bordes geometricos: mascara de borde + blend A LO LARGO de la
-// costura (tangente = perpendicular al gradiente de depth). Con enable=0 (flag
-// OFF) el shader solo copia el color: costo cero y salida identica al blit.
+// [DELTA] DepthEdgeAA v5 (2026-10-12): present fullscreen guiado por profundidad,
+// AA SELECTIVO (decision del General: suavizar bordes de GRUPOS de bloques, no
+// costuras de 1 bloque - el MSAA mezcla en cada seam del mesher por-bloque y ese
+// blend ES el artefacto). Muestrea el color del mundo (binding 1) y la DEPTH
+// RESUELTA 1x (binding 2, D32_SFLOAT, ya transicionada a SHADER_READ_ONLY por
+// DefaultMainPass) y aplica suavizado SOLO donde el paso de depth linealizado
+// supera edgeBlocksLow: mascara smoothstep(low, high, deltaBloques) + blend A LO
+// LARGO de la costura (tangente = perpendicular al gradiente de 1/dist, taps
+// +/-1,2,3 px). Con enable=0 (flag OFF) el shader solo copia el color.
 //
-// Medida de borde: ratio = |segunda diferencia| / (|gradiente| + floor).
-//   - Superficie lisa (plano en vision rasante incluido): lap ~ 0 => ratio ~ 0.
-//   - Step geometrico (seam de bloques): |lap| ~ |grad| => ratio ~ 1.
-//   - Adimensional => el umbral NO depende de la distancia (sin near/far).
-//   - floor ~ 33 ULP de D32 en [0.5,1]: la precision del depth no levanta mascara.
-// Sky guard sobre el centro Y los 4 vecinos: el horizonte lo maneja el MSAA, aqui
-// no se mezcla con el fondo (halo).
+// Linealizacion (matriz real del mundo: near=0.05, far=chunks*64, Matrix4fM
+// zZeroToOne + remapeo VRenderSystem => rango [0.5,1.0]):
+//   dist_bloques(d) = B/(d - A)   con A ~= 1.00005, B ~= -0.025 (uniforms)
+//
+// Clasificador (delta en UNIDADES DE BLOQUE, inmune a vision rasante):
+//   1/dist es afine en screen space para superficies planas a cualquier angulo
+//   => su 2da diferencia ~0 en planos (sin AA sobre el suelo lejano) y
+//   ~= paso/(z1*z2) en un seam; multiplicar por max(z0*zVecino) recupera el paso
+//   en bloques. delta < edgeBlocksLow (1.5) => escalones de 1 bloque NITIDOS;
+//   delta >= low => blend de grupo (rampa hasta high = 3.0).
+// Cielo: el pixel CENTRO sky queda intacto (mask 0); un pixel de TERRENO con
+// vecino sky (delta enorme) SI se mezcla = silueta suavizada contra el cielo, y
+// los taps tangentes que caen en sky reemplazan su color por center (no se
+// mezcla HACIA el fondo => sin halo).
 
 layout(binding = 0) uniform UBO {
-    // x = enable, y = t0, z = t1, w = noise floor (std140: un solo vec4)
+    // x = enable, y = edgeBlocksLow, z = edgeBlocksHigh, w = CURV_NOISE
     vec4 DepthEdgeParams;
+    // x = A, y = B (dist = B/(d-A)), z = debug (0 off, 1 mask, 2 delta), w = 0
+    vec4 DepthEdgeProj;
 };
 
 layout(binding = 1) uniform sampler2D ColorSampler;
@@ -30,6 +42,12 @@ const float SKY_DEPTH = 0.9999999;
 
 float depthAt(ivec2 p, ivec2 maxP) {
     return texelFetch(DepthSampler, clamp(p, ivec2(0), maxP), 0).r;
+}
+
+// Distancia en bloques desde una depth cruda (ambos terminos negativos => > 0;
+// el cielo d=1.0 linealiza a exactamente far).
+float distBlocks(float d) {
+    return DepthEdgeProj.y / (d - DepthEdgeProj.x);
 }
 
 void main() {
@@ -45,42 +63,91 @@ void main() {
     ivec2 p = clamp(ivec2(floor(texCoord * vec2(size))), ivec2(0), maxP);
 
     float d0 = depthAt(p, maxP);
+    int dbg = int(DepthEdgeProj.z + 0.5);
+
+    // Cielo: nunca se toca (mask 0). La silueta se suaviza desde el lado terreno.
+    if (d0 >= SKY_DEPTH) {
+        fragColor = dbg == 0 ? vec4(center, 1.0) : vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    float z0 = distBlocks(d0);
+
     float dL = depthAt(p + ivec2(-1, 0), maxP);
     float dR = depthAt(p + ivec2(1, 0), maxP);
     float dU = depthAt(p + ivec2(0, -1), maxP);
     float dD = depthAt(p + ivec2(0, 1), maxP);
 
-    if (d0 >= SKY_DEPTH || dL >= SKY_DEPTH || dR >= SKY_DEPTH
-            || dU >= SKY_DEPTH || dD >= SKY_DEPTH) {
+    // Clasificador: paso estimado en bloques via 2da diferencia de 1/dist
+    // (= (d - A)/B, sin division extra) escalada por la distancia de los
+    // extremos; el piso CURV_NOISE descarta el ruido de cuantizacion D32.
+    float id0 = 1.0 / z0;
+    float idL = (dL - DepthEdgeProj.x) / DepthEdgeProj.y;
+    float idR = (dR - DepthEdgeProj.x) / DepthEdgeProj.y;
+    float idU = (dU - DepthEdgeProj.x) / DepthEdgeProj.y;
+    float idD = (dD - DepthEdgeProj.x) / DepthEdgeProj.y;
+
+    float zL = distBlocks(dL);
+    float zR = distBlocks(dR);
+    float zU = distBlocks(dU);
+    float zD = distBlocks(dD);
+
+    float mx = max(z0 * zL, z0 * zR);
+    float my = max(z0 * zU, z0 * zD);
+
+    float stepX = abs(idL + idR - 2.0 * id0) * mx - DepthEdgeParams.w * mx;
+    float stepY = abs(idU + idD - 2.0 * id0) * my - DepthEdgeParams.w * my;
+
+    float delta = max(0.0, max(stepX, stepY));
+    float mask = smoothstep(DepthEdgeParams.y, DepthEdgeParams.z, delta);
+
+    // Modos debug (organellium.render.depthEdgeAA.debug): mask = mascara en rojo,
+    // delta = paso en bloques en escala de grises (gris pleno a >= 4 bloques).
+    if (dbg == 1) {
+        fragColor = vec4(mask, mask * 0.15, mask * 0.15, 1.0);
+        return;
+    }
+    if (dbg == 2) {
+        float v = clamp(delta * 0.25, 0.0, 1.0);
+        fragColor = vec4(v, v, v, 1.0);
+        return;
+    }
+
+    // Sin borde de grupo => pixel intacto (escalones de 1 bloque nitidos, planos).
+    if (mask <= 0.0) {
         fragColor = vec4(center, 1.0);
         return;
     }
 
-    vec2 grad = vec2(dR - dL, dD - dU);
-    float lap = max(abs(dL + dR - 2.0 * d0), abs(dU + dD - 2.0 * d0));
-    float ratio = lap / (length(grad) + DepthEdgeParams.w);
-    float mask = smoothstep(DepthEdgeParams.y, DepthEdgeParams.z, ratio);
-
-    // grad ~ 0 con lap ~ 0 da ratio ~ 0 (mask ya 0); el guard cubre el caso de
-    // un pixel aislado (vecinos iguales entre si y distintos al centro).
-    if (mask <= 0.0 || dot(grad, grad) < 1.0e-16) {
-        fragColor = vec4(center, 1.0);
-        return;
-    }
-
-    // Tangente al borde: perpendicular al gradiente. Los taps son simetricos
+    // Tangente al borde: perpendicular al gradiente de 1/dist (afin en planos =>
+    // direccion estable; en un seam cruza el borde). Los taps son simetricos
     // (+/-) => el signo/orientacion del gradiente no importa. En UV: el paso de
     // un pixel del COLOR (misma resolucion que la depth: ambas del target offscreen).
+    vec2 grad = vec2(idR - idL, idD - idU);
+    if (dot(grad, grad) < 1.0e-16) {
+        fragColor = vec4(center, 1.0);
+        return;
+    }
+
     vec2 texel = 1.0 / vec2(size);
     vec2 stepUv = normalize(vec2(-grad.y, grad.x)) * texel;
 
-    vec2 uv = texCoord;
+    // Taps tangentes +/-1,2,3 px (blend mas ancho que el v4 +/-1,2); un tap que
+    // cae en CIelo reemplaza su color por center => la silueta se suaviza sin
+    // mezclar HACIA el fondo (sin halo).
     vec3 avg = vec3(0.0);
-    avg += texture(ColorSampler, clamp(uv + stepUv, vec2(0.0), vec2(1.0))).rgb;
-    avg += texture(ColorSampler, clamp(uv - stepUv, vec2(0.0), vec2(1.0))).rgb;
-    avg += texture(ColorSampler, clamp(uv + 2.0 * stepUv, vec2(0.0), vec2(1.0))).rgb;
-    avg += texture(ColorSampler, clamp(uv - 2.0 * stepUv, vec2(0.0), vec2(1.0))).rgb;
-    avg *= 0.25;
+    for (int i = 1; i <= 3; ++i) {
+        vec2 off = float(i) * stepUv;
+
+        vec2 uvP = clamp(texCoord + off, vec2(0.0), vec2(1.0));
+        ivec2 tp = clamp(ivec2(floor(uvP * vec2(size))), ivec2(0), maxP);
+        avg += depthAt(tp, maxP) >= SKY_DEPTH ? center : texture(ColorSampler, uvP).rgb;
+
+        vec2 uvM = clamp(texCoord - off, vec2(0.0), vec2(1.0));
+        ivec2 tm = clamp(ivec2(floor(uvM * vec2(size))), ivec2(0), maxP);
+        avg += depthAt(tm, maxP) >= SKY_DEPTH ? center : texture(ColorSampler, uvM).rgb;
+    }
+    avg /= 6.0;
 
     fragColor = vec4(mix(center, avg, mask), 1.0);
 }
