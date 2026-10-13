@@ -81,7 +81,7 @@ void main() {
     // [DELTA v9] DEBUG: quieto, |actual - historial| debe ser ~0 si la reproyeccion
     // esta alineada. Si es alto => desalineo (y su magnitud, x10, es el error).
     if (DepthEdgeProj.z > 0.5) {
-        fragColor = vec4(clamp(abs(current - history) * 10.0, 0.0, 1.0), 0.0, 0.0, 1.0);
+        fragColor = vec4(clamp(abs(current - history) * 10.0, 0.0, 1.0), 1.0);
         return;
     }
 
