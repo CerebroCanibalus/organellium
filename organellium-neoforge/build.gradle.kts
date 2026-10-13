@@ -317,6 +317,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             providers.systemProperty("organellium.render.aaTemporal").orNull?.let {
                 systemProperty("organellium.render.aaTemporal", it)
             }
+            // [DELTA v10] Render scale por launch (supersampling para el smoke/A-B del AA).
+            providers.systemProperty("organellium.render.renderScale").orNull?.let {
+                systemProperty("organellium.render.renderScale", it)
+            }
             // [DELTA] Diagnostico del TAA (peso del acumulador pintado en pantalla).
             providers.systemProperty("organellium.render.vsrDebug").orNull?.let {
                 systemProperty("organellium.render.vsrDebug", it)

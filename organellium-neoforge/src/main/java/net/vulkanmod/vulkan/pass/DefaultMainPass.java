@@ -210,7 +210,11 @@ public class DefaultMainPass implements MainPass {
     private void resolveMainFramebuffer() {
         this.mainTargetResolvedThisFrame = true;
 
-        int scale = RenderScale.clamp(Initializer.CONFIG.renderScale);
+        // [DELTA v10] Override de sesion para el smoke/A-B del supersampling: permite fijar
+        // el render scale por launch (-Dorganellium.render.renderScale=200) sin depender del
+        // menu. Ausente => manda el config.
+        int scale = RenderScale.clamp(Integer.getInteger("organellium.render.renderScale",
+                Initializer.CONFIG.renderScale));
 
         if (!shouldUseScaledFramebuffer(scale)) {
             setMainFramebuffer(this.swapChain);
