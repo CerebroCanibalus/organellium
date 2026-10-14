@@ -44,6 +44,15 @@ public final class VtuJitter {
             return;
         }
 
+        // [DELTA v12] Modos EXPERIMENTALES del menu (AaOptions nivel 4/5): el jitter del
+        // frustum manda sobre el backend VSR, para poder probar los 4 modos 1:1 con
+        // CameraJitter del autor. Se aplica ANTES del branch de VTU para que el modo gane.
+        if (net.vulkanmod.render.aa.AaOptions.frustumJitter()
+                && !net.vulkanmod.render.aa.GaussianAASampleLocations.enabled()) {
+            applyFrustumJitter(worldProjection, width, height);
+            return;
+        }
+
         if (!wanted) {
             // [DELTA] U1 R3: Gaussian Antialiasing (tecnica de Bob Burrough, ver
             // net/vulkanmod/render/aa/GaussianAA). JERARQUIA: si el device soporta
@@ -53,14 +62,7 @@ public final class VtuJitter {
             // fallback temporal cuando el device no soporta sample locations.
             if (net.vulkanmod.render.aa.GaussianAA.active()
                     && !net.vulkanmod.render.aa.GaussianAASampleLocations.enabled()) {
-                int corner = net.vulkanmod.render.aa.GaussianAA.nextCornerIndex();
-                pixelX = net.vulkanmod.render.aa.GaussianAA.offsetX(corner);
-                pixelY = net.vulkanmod.render.aa.GaussianAA.offsetY(corner);
-                // Unidades:1/(width/2) =2/width = NDC de1 pixel (SetObliqueness del autor).
-                // [DELTA v8] m20/m21 (NO m02/m12): JOML es m<col><fila>; el termino oblicuo
-                // (coef. de z en clip.x) es m20. m02 deformaba la depth y NO movia la imagen.
-                worldProjection.m20(2.0f * pixelX / width);
-                worldProjection.m21(-2.0f * pixelY / height);
+                applyFrustumJitter(worldProjection, width, height);
             } else {
                 phase = 0;
                 pixelX = 0.0f;
@@ -72,9 +74,7 @@ public final class VtuJitter {
         phaseCount = resolvePhaseCount(width);
         phase = (phase + 1) % phaseCount;
 
-        // [DELTA v9] +-0.5px: cobertura COMPLETA del pixel. Ahora si es seguro: el lazo
-        // del historial esta cerrado (el acumulador promedia de verdad), asi que la
-        // cobertura grande da AA real sin el temblor de "blend de 2 frames".
+        // [DELTA v9] +-0.5px: cobertura completa del pixel.
         pixelX = halton(phase + 1, 2) - 0.5f;
         pixelY = halton(phase + 1, 3) - 0.5f;
 
@@ -85,6 +85,23 @@ public final class VtuJitter {
         // [fila,col]) => el MISMO elemento es m20 en JOML. El port puso m02 (= coef. de x
         // en clip.z, o sea deformaba la DEPTH) => el frustum NO se movia => los frames
         // jitterizados eran IDENTICOS => el acumulador promediaba lo mismo => CERO AA.
+        worldProjection.m20(2.0f * pixelX / width);
+        worldProjection.m21(-2.0f * pixelY / height);
+    }
+
+    private static final float[] FRUSTUM_OFFSET = new float[2];
+
+    /**
+     * [DELTA v12] Aplica el jitter del frustum del frame segun el modo de AaOptions
+     * (Equirectangular / Random / Gaussian / Radial, 1:1 con CameraJitter del autor).
+     * OBLICUIDAD del frustum = m20/m21 (JOML m<col><fila>) => shift constante en NDC a
+     * toda profundidad.
+     */
+    private static void applyFrustumJitter(Matrix4f worldProjection, int width, int height) {
+        net.vulkanmod.render.aa.GaussianAA.nextFrustumOffset(FRUSTUM_OFFSET);
+        pixelX = FRUSTUM_OFFSET[0];
+        pixelY = FRUSTUM_OFFSET[1];
+        // Unidades: 1/(width/2) = 2/width = NDC de 1 pixel (SetObliqueness del autor).
         worldProjection.m20(2.0f * pixelX / width);
         worldProjection.m21(-2.0f * pixelY / height);
     }

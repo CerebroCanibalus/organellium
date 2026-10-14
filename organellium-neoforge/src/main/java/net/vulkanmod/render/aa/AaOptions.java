@@ -1,36 +1,175 @@
-// [DELTA] Organellium (2026-10-13): nivel de AA del renderer unificado, expuesto en el
-// menu de opciones graficas. Fuente unica que leen los tres gates del AA.
+// [DELTA] Organellium (2026-10-14): nivel de AA del renderer unificado, expuesto en el
+// menu de opciones graficas. FUENTE UNICA que leen todos los gates del AA.
+//
+// ESCALERA DE MODOS (decision del General 2026-10-14): Off | Bajo | Alto.
+// Los dos niveles son MSAA + GAA (la tecnica de SELECCION de Bob Burrough) a distinto
+// costo de muestras:
+//   0 Off   sin AA (1x, camino vanilla byte-identico)
+//   1 Bajo  MSAA 2x + GAA seleccion  (~1x fill, 2 muestras/pixel)
+//   2 Alto  MSAA 4x + GAA seleccion  (~1x fill, 4 muestras/pixel)
+// El costo dominante del SSAA (SxS fill) no existe aca: con MSAA se sombrea 1 vez por
+// pixel y el costo real es cobertura/memoria (N muestras).
+//
+// POR QUE SIN CLASIFICADOR DE PROFUNDIDAD (diagnostico definitivo 2026-10-14, ver
+// docs/architecture/aa-gaussian.md 12):
+//  1) La SELECCION nunca MEZCLA: copia UNA muestra intacta. En una costura coplanar el
+//     pixel queda con el color de un quad (no una banda de medio valor) => la REJILLA
+//     por bloque no puede existir, y los bloques quedan NITIDOS por construccion
+//     (regla de oro: no se aliasean bloques individuales).
+//  2) El gate depth-edge (DepthEdgeAA) estaba ROTO: su ruido (el redondeo con que dos
+//     quads COPLANARES interpolan la depth, proporcional al gradiente local) y su senal
+//     (el escalon) viven en la MISMA cantidad => todo piso que mata el ruido mata el
+//     escalon. Todos los umbrales (0.5 / 1.0 / 2.0) dieron rejilla. Queda DORMIDO
+//     (flag organellium.render.depthEdgeAA=true) para diagnostico, con debug modes.
+//  3) El "Experimental Bajo" validado por el General (SSAA 2x + IGN + jitter Radial)
+//     TAMPOCO tenia clasificador: seleccion pura.
+// Los ids viejos del config (SSAA 1..5, MSAA 6..7) se MIGRAN con normalize() para no
+// romper configs guardadas ni los flags -Dorganellium.render.aaLevel=6|7 de las docs.
 package net.vulkanmod.render.aa;
+
+import java.util.Locale;
 
 public final class AaOptions {
 
-    /** 0 = Off, 1 = DepthEdge (selectivo por grupos de bloques), 2 = MSAA 2x, 3 = MSAA 4x. */
+    // Anti-aliasing off.
     public static final int OFF = 0;
-    public static final int DEPTH_EDGE = 1;
-    public static final int MSAA2 = 2;
-    public static final int MSAA4 = 3;
+    // Niveles de la escalera nueva: MSAA + GAA.
+    public static final int BAJO = 1;   // MSAA 2x + seleccion GAA
+    public static final int ALTO = 2;   // MSAA 4x + seleccion GAA
+    public static final int MAX = ALTO;
+
+    // Modos de jitter del frustum: 1:1 con CameraJitter.FrustumSamplingMode del autor
+    // (C:\...\GaussianAntialiasing\Assets\CameraJitter.cs, lineas 117-159).
+    public static final int JITTER_EQUIRECT = 0;   // 4 esquinas +-0.25px (DEFAULT del autor)
+    public static final int JITTER_RANDOM = 1;     // uniforme +-0.5px
+    public static final int JITTER_GAUSSIAN = 2;   // gaussiana sigma ~0.25px (el "namesake")
+    public static final int JITTER_RADIAL = 3;     // 5 puntos en un circulo r=0.5px, ciclo determinista
+
+    // Dither del resolve (hash del shader de seleccion).
+    public static final int DITHER_WHITE = 0;      // rand3dTo1d del autor (ruido blanco)
+    public static final int DITHER_IGN = 1;        // interleaved gradient noise (Jimenez)
 
     private AaOptions() {
     }
 
     /**
-     * Nivel de AA elegido en el menu. Null-safe: durante el arranque del device el
-     * CONFIG puede no estar cargado todavia -> 0 (Off).
+     * [DELTA 2026-10-14] Migracion de ids viejos a la escalera Off/Bajo/Alto:
+     *   0 Off, 1 Baja(SSAA2), 2 Media(SSAA3), 3 Alta(SSAA4), 4 ExpBajo, 5 ExpAlto,
+     *   6 MSAA4, 7 MSAA2.
+     *   -> 0/1/1/2/1/2/2/1  (todo nivel de AA no-Off cae en Bajo o Alto).
+     * Asi los configs persistidos y los flags de sesion (-Dorganellium.render.aaLevel=6)
+     * siguen funcionando sin sorpresas. Valores desconocidos se clampean al rango.
+     */
+    public static int normalize(int raw) {
+        return switch (raw) {
+            case 0 -> OFF;
+            case 1, 4, 7 -> BAJO;          // Baja SSAA2 / ExpBajo / MSAA2
+            case 2, 3, 5, 6 -> ALTO;       // Media / Alta / ExpAlto / MSAA4
+            default -> Math.max(OFF, Math.min(MAX, raw));
+        };
+    }
+
+    /**
+     * Nivel efectivo del menu (0..MAX). Null-safe: durante el arranque del device el
+     * CONFIG puede no estar cargado todavia -> OFF.
      *
-     * [DELTA v7] Override de sesion para PRUEBAS: -Dorganellium.render.aaLevel=N (0..3)
-     * fija el nivel desde el launch sin depender del menu ni del config persistido
-     * (el ciclo del menu pasa por Off y "apagaba" las corridas de debug).
+     * Override de sesion para PRUEBAS: -Dorganellium.render.aaLevel=N (0..7, ver
+     * normalize()) fija el nivel desde el launch sin depender del menu ni del config.
      */
     public static int mode() {
         int forced = Integer.getInteger("organellium.render.aaLevel", -1);
         if (forced >= 0) {
-            return Math.min(forced, MSAA4);
+            return normalize(forced);
         }
         try {
             net.vulkanmod.config.Config cfg = net.vulkanmod.Initializer.CONFIG;
-            return cfg != null ? cfg.aaLevel : OFF;
+            return cfg != null ? normalize(cfg.aaLevel) : OFF;
         } catch (Throwable t) {
             return OFF;
         }
+    }
+
+    /** Etiqueta del modo (la usa el menu). ASCII puro: Java compila en cp1252 en Windows. */
+    public static String label(int mode) {
+        return switch (normalize(mode)) {
+            case BAJO -> "Bajo (MSAA 2x + GAA)";
+            case ALTO -> "Alto (MSAA 4x + GAA)";
+            default -> "Off";
+        };
+    }
+
+    /** Costo de FILL del modo = multiplicador de pixeles del render del mundo (SxS). */
+    public static int fillCost(int mode) {
+        // MSAA: ~1x fill (se sombrea 1 vez por pixel); el costo real es cobertura y
+        // memoria (N muestras), no NxN pixeles.
+        return 1;
+    }
+
+    /**
+     * [DELTA v13] true si el nivel es MSAA + seleccion (N muestras del MISMO instante a
+     * resolucion nativa, leidas con sampler2DMS en el resolve).
+     */
+    public static boolean msaa() {
+        int m = mode();
+        return m == BAJO || m == ALTO;
+    }
+
+    /** Muestras MSAA del nivel (2|4); 0 si el nivel es Off. */
+    public static int msaaSamples() {
+        return switch (mode()) {
+            case BAJO -> 2;
+            case ALTO -> 4;
+            default -> 0;
+        };
+    }
+
+    /**
+     * Modo de jitter del frustum (sub-posicion de muestreo por frame). Solo aplica a los
+     * caminos SSAA (frustumJitter()); el MSAA no lo usa (sus N muestras son del MISMO
+     * instante). Default Radial = la receta del "Experimental Bajo" validado.
+     * Override de sesion -Dorganellium.render.aaJitter=equirect|random|gaussian|radial.
+     */
+    public static int jitterMode() {
+        String p = System.getProperty("organellium.render.aaJitter");
+        if (p != null) {
+            switch (p.trim().toLowerCase(Locale.ROOT)) {
+                case "random" -> {
+                    return JITTER_RANDOM;
+                }
+                case "gaussian" -> {
+                    return JITTER_GAUSSIAN;
+                }
+                case "radial" -> {
+                    return JITTER_RADIAL;
+                }
+                case "equirect" -> {
+                    return JITTER_EQUIRECT;
+                }
+                default -> {
+                }
+            }
+        }
+        return JITTER_RADIAL;
+    }
+
+    /**
+     * Dither del resolve. Default IGN (receta del "Experimental Bajo": IGN + jitter
+     * Radial). Override: -Dorganellium.render.aaDither=white|ign.
+     */
+    public static int ditherMode() {
+        String p = System.getProperty("organellium.render.aaDither");
+        if (p != null) {
+            return "ign".equalsIgnoreCase(p.trim()) ? DITHER_IGN : DITHER_WHITE;
+        }
+        return DITHER_IGN;
+    }
+
+    /**
+     * true si el nivel pide jitter TEMPORAL del frustum (sub-posicion por frame). El MSAA
+     * no lo pide: sus N muestras ya son variedad sub-pixel del MISMO instante; ademas un
+     * jitter de frustum sin acumulador temporal mueve la imagen entera entre frames.
+     */
+    public static boolean frustumJitter() {
+        return false;
     }
 }

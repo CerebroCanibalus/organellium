@@ -317,6 +317,14 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             providers.systemProperty("organellium.render.aaTemporal").orNull?.let {
                 systemProperty("organellium.render.aaTemporal", it)
             }
+
+            providers.systemProperty("organellium.render.aaJitter").orNull?.let {
+                systemProperty("organellium.render.aaJitter", it)
+            }
+
+            providers.systemProperty("organellium.render.aaDither").orNull?.let {
+                systemProperty("organellium.render.aaDither", it)
+            }
             // [DELTA v10] Render scale por launch (supersampling para el smoke/A-B del AA).
             providers.systemProperty("organellium.render.renderScale").orNull?.let {
                 systemProperty("organellium.render.renderScale", it)
@@ -341,6 +349,21 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             }
             providers.systemProperty("organellium.render.depthEdgeAA.edgeBlocksHigh").orNull?.let {
                 systemProperty("organellium.render.depthEdgeAA.edgeBlocksHigh", it)
+            }
+
+            providers.systemProperty("organellium.render.depthEdgeAA.curvNoise").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA.curvNoise", it)
+            }
+
+            providers.systemProperty("organellium.render.depthEdgeAA.curvRel").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA.curvRel", it)
+            }
+            providers.systemProperty("organellium.render.depthEdgeAA.msaaCurvRel").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA.msaaCurvRel", it)
+            }
+
+            providers.systemProperty("organellium.render.depthEdgeAA.response").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA.response", it)
             }
             systemProperty("organellium.render.depthEdgeAA.debug", providers.systemProperty("organellium.render.depthEdgeAA.debug").getOrElse("off"))
             // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO

@@ -77,7 +77,9 @@ public class VulkanImage {
 
         // [DELTA] U1 R4: una imagen MSAA NO es sampleable - se quita SAMPLED del
         // usage (quien la crea decide el resto); samples pasa al createImage.
-        int usage = builder.samples > 1
+        // [DELTA v13] MSAA+seleccion: una imagen multi-sampled SI se puede leer con
+        // sampler2DMS + texelFetch; el caller lo pide con setSampleableMsaa(true).
+        int usage = (builder.samples > 1 && !builder.sampleableMsaa)
                 ? builder.usage & ~VK_IMAGE_USAGE_SAMPLED_BIT
                 : builder.usage;
 
@@ -115,6 +117,9 @@ public class VulkanImage {
                 .setFormat(format)
                 .setUsage(usage)
                 .setSamples(samples)
+                // [DELTA v13] si el caller pide SAMPLED en una imagen multi-sampled, CONSERVARLO
+                // (createTextureImage lo borra por defecto) => se puede leer con sampler2DMS.
+                .setSampleableMsaa((usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0)
                 .setLinearFiltering(blur)
                 .setClamp(clamp)
                 .createVulkanImage();
@@ -312,6 +317,13 @@ public class VulkanImage {
                 srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
                 sourceStage = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
             }
+            // [DELTA v13] MSAA+seleccion: la depth multi-sampled se SAMPLEA con sampler2DMS,
+            // asi que pasa por DEPTH_STENCIL_READ_ONLY_OPTIMAL (valor clasico 4, que el switch
+            // no contemplaba -> "Unexpected value:4" al transicionarla).
+            case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL -> {
+                srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                sourceStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            }
             default -> throw new RuntimeException("Unexpected value:" + image.currentLayout);
         }
 
@@ -335,6 +347,11 @@ public class VulkanImage {
             case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL -> {
                 dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
                 destinationStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+            }
+            // [DELTA v13] destino: leer la depth multi-sampled con sampler2DMS (fragment shader).
+            case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL -> {
+                dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
             }
             case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR -> {
                 destinationStage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
@@ -507,6 +524,9 @@ public class VulkanImage {
         int usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         // [DELTA] U1 R4: sample count MSAA (1 = camino vanilla).
         int samples = 1;
+        // [DELTA v13] MSAA+seleccion: conservar SAMPLED en imagenes multi-sampled (se
+        // leen con sampler2DMS + texelFetch en el resolve por SELECCION).
+        boolean sampleableMsaa = false;
 
         byte samplerFlags = 0;
 
@@ -544,6 +564,12 @@ public class VulkanImage {
         // [DELTA] U1 R4: MSAA - samples>1 => imagen multi-sampled (y sin SAMPLED).
         public Builder setSamples(int samples) {
             this.samples = samples;
+            return this;
+        }
+
+        // [DELTA v13] MSAA+seleccion: permite leer las muestras individuales (sampler2DMS).
+        public Builder setSampleableMsaa(boolean b) {
+            this.sampleableMsaa = b;
             return this;
         }
 

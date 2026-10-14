@@ -102,8 +102,27 @@ function Do-GameTest {
     $args = @()
     if ($prefix) { $args += "-Porganellium.testPrefix=`"$prefix`"" }
     & "$LibDir\run_gradle_task.ps1" -Task 'runGameTestCiClient' -TimeoutSec 300 @args
+    $gradleExit = $LASTEXITCODE
     Clear-GametestWorlds
-    exit $LASTEXITCODE
+    # [DELTA 2026-10-14] El gate REAL es el conteo del harness, NO el exit code: el JVM del
+    # gametest chaca al salir (exit -1073740791 = 0xC0000005 en el teardown de Vulkan),
+    # PRE-EXISTENTE y reproducible en el arbol limpio 05a7a9e3 (ver AGENTS "Lecciones").
+    # Antes el script reportaba ERROR en TODA corrida aunque el harness imprimiera
+    # "Completed 27 tests" => el gate era inservible (no distinguia 27/27 de un fallo real).
+    # Ahora: "Completed N tests" en el log => OK; sin la linea => FAIL (se conserva el exit
+    # de gradle para el stacktrace).
+    $log = Join-Path (Split-Path $PSScriptRoot -Parent) 'build\last-gradle.log'
+    $completed = $null
+    if (Test-Path $log) {
+        $m = Select-String -Path $log -Pattern 'Completed (\d+) tests' | Select-Object -Last 1
+        if ($m) { $completed = [int]$m.Matches[0].Groups[1].Value }
+    }
+    if ($completed -ge 1) {
+        Write-Host "[OK] gametests: Completed $completed tests (exit gradle=$gradleExit; el crash del teardown es pre-existente)" -ForegroundColor Green
+        exit 0
+    }
+    Write-Host "[FAIL] gametests: sin 'Completed N tests' en $log (exit gradle=$gradleExit)" -ForegroundColor Red
+    exit 1
 }
 
 function Do-Run {

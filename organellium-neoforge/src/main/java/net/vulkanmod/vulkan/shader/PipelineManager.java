@@ -24,6 +24,9 @@ public abstract class PipelineManager {
     // [DELTA] DepthEdgeAA: present fullscreen guiado por depth resuelta 1x (lazy,
     // solo se construye con organellium.render.depthEdgeAA=true).
     public static final String PIPELINE_DEPTH_EDGE_PRESENT = "core.depth_edge_present";
+    // [DELTA v13] MSAA + seleccion: resolve que lee las N muestras del color multi-sampled
+    // (sampler2DMS) y selecciona una por pixel (lazy, solo con los modos MSAA).
+    public static final String PIPELINE_MSAA_SELECT = "core.msaa_select";
     public static final String PIPELINE_EXTERNAL_LOD = "core.external_lod";
     public static final String PIPELINE_EXTERNAL_LOD_TEXTURED = "core.external_lod_textured";
     public static final String PIPELINE_EXTERNAL_LOD_WATER = "core.external_lod_water";

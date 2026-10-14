@@ -68,6 +68,37 @@ public class DrawUtil {
 
     private static boolean depthEdgeBuildFailed;
 
+    // [DELTA v13] MSAA + seleccion: resolve que lee las N muestras del color multi-sampled
+    // y SELECCIONA una por pixel. Lazy como el de depth_edge (con los modos MSAA off no se
+    // compila SPIR-V ni existe la variante).
+    public static void blitMsaaSelectToScreen() {
+        PipelineManager manager = Renderer.getInstance().getPipelineManager();
+        GraphicsPipeline pipeline = manager.getPipeline(PipelineManager.PIPELINE_MSAA_SELECT);
+
+        if (pipeline == null && !msaaSelectBuildFailed) {
+            try {
+                net.vulkanmod.vulkan.shader.pipeline.PipelineRegistry.register(
+                        net.vulkanmod.rendergraph.radiance.pipeline.MsaaSelectPipeline.class);
+                pipeline = net.vulkanmod.vulkan.shader.pipeline.PipelineRegistry.get(
+                        net.vulkanmod.rendergraph.radiance.pipeline.MsaaSelectPipeline.class);
+                manager.registerPipeline(PipelineManager.PIPELINE_MSAA_SELECT, pipeline);
+            } catch (Throwable t) {
+                msaaSelectBuildFailed = true;
+                net.vulkanmod.render.aa.DepthEdgeAA.logPipelineFailure(t);
+                pipeline = null;
+            }
+        }
+
+        if (pipeline != null) {
+            blit(pipeline);
+            return;
+        }
+
+        blit(manager.getPipeline(PipelineManager.PIPELINE_RENDER_SCALE_BLIT));
+    }
+
+    private static boolean msaaSelectBuildFailed;
+
     public static void blit(GraphicsPipeline blitPipeline) {
         RenderSystem.disableCull();
         VRenderSystem.setPrimitiveTopologyGL(GL11.GL_TRIANGLES);

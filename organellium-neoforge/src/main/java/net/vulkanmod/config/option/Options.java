@@ -492,7 +492,14 @@ public abstract class Options {
                 new OptionBlock(Component.translatable("vulkanmod.options.category.antialiasing").getString(),
                         new Option<?>[]{
                                 new CyclingOption<>(Component.translatable("vulkanmod.options.aa"),
-                                        new Integer[]{ 0, 1, 2, 3 },
+                                        // [DELTA 2026-10-14] Escalera final: Off | Bajo | Alto.
+                                        // Bajo = MSAA 2x + GAA (seleccion), Alto = MSAA 4x + GAA:
+                                        // la tecnica validada por el General ("Experimental Bajo")
+                                        // sin supermuestreo (~1x fill en ambos). El clasificador de
+                                        // profundidad quedo dormido (ver AaOptions/doc).
+                                        new Integer[]{ net.vulkanmod.render.aa.AaOptions.OFF,
+                                                net.vulkanmod.render.aa.AaOptions.BAJO,
+                                                net.vulkanmod.render.aa.AaOptions.ALTO },
                                         value -> {
                                             int previous = config.aaLevel;
                                             config.aaLevel = value;
@@ -505,13 +512,8 @@ public abstract class Options {
                                                 minecraft.reloadResourcePacks();
                                             }
                                         },
-                                        () -> config.aaLevel)
-                                        .setTranslator(value -> Component.literal(switch (value) {
-                                            case 1 -> "Bajo";
-                                            case 2 -> "Medio";
-                                            case 3 -> "Alto";
-                                            default -> "Off";
-                                        }))
+                                        () -> net.vulkanmod.render.aa.AaOptions.normalize(config.aaLevel))
+                                        .setTranslator(value -> Component.literal(net.vulkanmod.render.aa.AaOptions.label(value)))
                                         .setTooltip(Component.translatable("vulkanmod.options.aa.tooltip"))
                         })
         };

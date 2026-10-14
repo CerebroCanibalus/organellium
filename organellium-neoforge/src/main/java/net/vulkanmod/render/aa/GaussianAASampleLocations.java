@@ -138,6 +138,27 @@ public final class GaussianAASampleLocations {
                 LOGGER.info("[GaussianAA] MSAA activo: patron fijo grid 1x1 (count=spp) + jitter temporal global acotado (+-{}/-{} por frame)",
                         JITTER_AMPLITUDE, JITTER_AMPLITUDE);
             }
+
+            // [DELTA v13] DIAGNOSTICO del RESOLVE de depth: RenderPass.createRenderPassMsaa usa
+            // VK_RESOLVE_MODE_AVERAGE_BIT hardcodeado para la depth. Si AVERAGE (0x8) NO esta en
+            // supportedDepthResolveModes, ese resolve es ILEGAL => la depth resuelta sale con
+            // ruido => el clasificador de cumulos dispara en cada costura coplanar (la rejilla).
+            try {
+                org.lwjgl.vulkan.VkPhysicalDeviceDepthStencilResolveProperties dsr =
+                        org.lwjgl.vulkan.VkPhysicalDeviceDepthStencilResolveProperties.calloc(stack);
+                dsr.sType$Default();
+                VkPhysicalDeviceProperties2 dsrP2 = VkPhysicalDeviceProperties2.calloc(stack);
+                dsrP2.sType$Default();
+                dsrP2.pNext(dsr.address());
+                VK11.vkGetPhysicalDeviceProperties2(physicalDevice, dsrP2);
+                int depthModes = dsr.supportedDepthResolveModes();
+                LOGGER.info("[GaussianAA] depth resolve support: depthModes=0x{} stencilModes=0x{} AVERAGE_en_depth={}",
+                        Integer.toHexString(depthModes),
+                        Integer.toHexString(dsr.supportedStencilResolveModes()),
+                        (depthModes & org.lwjgl.vulkan.VK12.VK_RESOLVE_MODE_AVERAGE_BIT) != 0);
+            } catch (Throwable t) {
+                LOGGER.warn("[GaussianAA] no se pudo consultar el depth resolve: {}", t.toString());
+            }
         } catch (Throwable t) {
             supported = false;
             LOGGER.warn("[GaussianAA] probe fallo ({}), fallback a muestreo vanilla", t.toString());
@@ -179,6 +200,12 @@ public final class GaussianAASampleLocations {
      * habilitado (probe + flag maestro); si no 1 (camino vanilla byte-identico).
      */
     public static int msaaSamples() {
+        // [DELTA v13] Modos MSAA del menu (2x/4x): N muestras del mismo instante con el
+        // patron ESTANDAR del driver (sin sample-locations custom => enabled() sigue false).
+        int menu = net.vulkanmod.render.aa.AaOptions.msaaSamples();
+        if (menu > 1) {
+            return menu;
+        }
         return enabled() ? parseSampleCount() : 1;
     }
 

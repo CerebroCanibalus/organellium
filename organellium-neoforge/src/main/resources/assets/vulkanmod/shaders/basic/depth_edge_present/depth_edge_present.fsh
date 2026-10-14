@@ -12,9 +12,9 @@
 //             muestra distinta del MISMO instante => sin staleness);
 //   temporal: frames previos jitterizados (el eje temporal es invencion nuestra: el autor
 //             es puramente espacial; lo mitiga el MOTION-AWARE).
-// El indice 0..(S*S*N-1) sale de un dither ORDENADO (Bayer 4x4, detalle 1: el autor usa
-// ruido BLANCO => grano sobre textura) + una fase temporal de baja discrepancia (golden
-// ratio, detalle 4: el autor rebaraja cada frame => shimmer).
+// El indice 0..(S*S*N-1) sale de un dither seleccionable (DepthEdgeKernel.w): el RUIDO
+// BLANCO del autor (rand3dTo1d) o IGN (interleaved gradient noise, coherente en espacio).
+// La fase temporal rebaraja la seleccion por frame (el autor usa fmod(_Time,100)).
 //
 // SIN reproyeccion: una muestra vieja se ve como RUIDO (un pixel con un frame anterior),
 // no como MANCHA (lo que hacia el promedio). Eso elimina la cadena fragil del TAA.
@@ -55,6 +55,15 @@ float rand3dTo1d(vec3 value, vec3 dotDir) {
     return fract(sin(random) * 143758.5453);
 }
 
+// [DELTA v12] IGN = interleaved gradient noise (Jorge Jimenez). El autor lo dejo
+// DEFINIDO pero sin usar (GaussianAntialias.shader:134-138). Es un dither COHERENTE en
+// espacio (gradiente diagonal suave) => menos grano que el ruido blanco, y a diferencia
+// del Bayer NO se correlaciona en tiling con la grilla SxS. Se rebaraja por frame con un
+// offset en las coordenadas (el ojo integra). Seleccionable via DepthEdgeKernel.w.
+float ign(vec2 px) {
+    return fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
+}
+
 void main() {
     vec3 current = texture(ColorSampler, texCoord).rgb;
 
@@ -76,7 +85,12 @@ void main() {
         (floor(texCoord.x / pxSize.x) + 0.5) * pxSize.x,
         phase,
         (floor(texCoord.y / pxSize.y) + 0.5) * pxSize.y);
-    float d = rand3dTo1d(screenCoords, vec3(12.9898, 78.233, 37.719));
+    // [DELTA v12] Dither seleccionable (DepthEdgeKernel.w): 0 = ruido blanco del autor,
+    // 1 = IGN. IGN usa el pixel + un offset temporal (phase) para rebarajar por frame.
+    int dither = int(DepthEdgeKernel.w + 0.5);
+    float d = (dither == 1)
+            ? ign(floor(texCoord / pxSize) + 0.5 + phase * 5.0)
+            : rand3dTo1d(screenCoords, vec3(12.9898, 78.233, 37.719));
     int total = nS * nS * nT;
     int s = int(d * float(total)) % total;
 

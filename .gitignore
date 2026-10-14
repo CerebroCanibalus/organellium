@@ -213,3 +213,7 @@ test-server/
 
 # Estado del editor heren
 .heren/
+
+# [DELTA 2026-10-14] Settings locales generados por el cliente dev (aaLevel, etc.):
+# datos de usuario de cada sesion, nunca se suben.
+organellium-neoforge/config/

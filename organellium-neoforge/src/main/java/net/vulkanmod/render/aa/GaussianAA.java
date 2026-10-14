@@ -33,7 +33,7 @@ public final class GaussianAA {
 
     private static boolean configWantsMsaa() {
         if (configMsaa == null) {
-            configMsaa = AaOptions.mode() >= AaOptions.MSAA2;
+            configMsaa = AaOptions.mode() >= AaOptions.BAJO;
         }
         return configMsaa;
     }
@@ -74,7 +74,7 @@ public final class GaussianAA {
      */
     public static boolean taaActive() {
         // El flag legacy o cualquier nivel del menu (>= 1) => AA por seleccion (dither).
-        boolean on = active() || AaOptions.mode() >= AaOptions.DEPTH_EDGE;
+        boolean on = active() || AaOptions.mode() != AaOptions.OFF;
         if (!loggedTaa) {
             loggedTaa = true;
             int[] st = spatialTemporal();
@@ -118,6 +118,56 @@ public final class GaussianAA {
     /** Offset Y para un indice de esquina. */
     public static float offsetY(int corner) {
         return CORNER_Y[corner & 3];
+    }
+
+    // ---------------------------------------------------------------------------------
+    // [DELTA v12] Offsets del jitter del frustum por frame. Los 4 modos son 1:1 con
+    // CameraJitter.FrustumSamplingMode del autor (frustum sampling). Se escriben en
+    // out[0]/out[1] en unidades de PIXEL. Consumidor: VtuJitter.applyToWorldProjection.
+    // ---------------------------------------------------------------------------------
+    private static final int RADIAL_COUNT = 5;   // el autor: radial_sample_count = 5
+    private static int radialIndex;
+
+    public static void nextFrustumOffset(float[] out) {
+        switch (AaOptions.jitterMode()) {
+            case AaOptions.JITTER_RANDOM -> {
+                // [0,1) -> [-1,1) * 0.5 => uniforme +-0.5px (CameraJitter "Random").
+                out[0] = (float) (ThreadLocalRandom.current().nextDouble() * 2.0 - 1.0) * 0.5f;
+                out[1] = (float) (ThreadLocalRandom.current().nextDouble() * 2.0 - 1.0) * 0.5f;
+            }
+            case AaOptions.JITTER_GAUSSIAN -> {
+                // NextGaussian()/2 * 0.5 => sigma ~0.25px (CameraJitter "Gaussian": namesake).
+                out[0] = (float) (nextGaussian() / 2.0) * 0.5f;
+                out[1] = (float) (nextGaussian() / 2.0) * 0.5f;
+            }
+            case AaOptions.JITTER_RADIAL -> {
+                // 5 puntos en un circulo r=0.5px, avanzando count/2 por frame => ciclo
+                // DETERMINISTA (CameraJitter "Radial": sin azar => sin shimmer aleatorio).
+                radialIndex = (radialIndex + RADIAL_COUNT / 2) % RADIAL_COUNT;
+                double angle = (radialIndex + 1.0) / RADIAL_COUNT * (Math.PI * 2.0);
+                out[0] = (float) Math.cos(angle) * 0.5f;
+                out[1] = (float) Math.sin(angle) * 0.5f;
+            }
+            default -> {
+                // Equirectangular: 4 esquinas +-0.25px elegidas al azar (DEFAULT del autor).
+                int corner = nextCornerIndex();
+                out[0] = offsetX(corner);
+                out[1] = offsetY(corner);
+            }
+        }
+    }
+
+    /** Box-Muller: N(0,1) (port de CameraJitter.NextGaussian). */
+    private static double nextGaussian() {
+        double u;
+        double v;
+        double s;
+        do {
+            u = 2.0 * ThreadLocalRandom.current().nextDouble() - 1.0;
+            v = 2.0 * ThreadLocalRandom.current().nextDouble() - 1.0;
+            s = u * u + v * v;
+        } while (s >= 1.0 || s == 0.0);
+        return u * Math.sqrt(-2.0 * Math.log(s) / s);
     }
 
     // ---------------------------------------------------------------------------------
@@ -170,10 +220,10 @@ public final class GaussianAA {
     }
 
     /**
-     * [DELTA v10] Reparto espacial/temporal del nivel (diseno: Bajo=1x16, Medio=4x4,
-     * Alto=16x1 -> ver docs/architecture/aa-gaussian.md). Hasta que existan el anillo de N
-     * texturas y el render a Sx (RenderScale), se degrada a lo disponible. Override por
-     * launch: -Dorganellium.render.aaSpatial=N -Dorganellium.render.aaTemporal=N.
+     * [DELTA v12] Reparto espacial/temporal del nivel. La escalera vive en AaOptions
+     * (Baja=SSAA 2x / Media=SSAA 3x / Alta=SSAA 4x / Experimentales=SSAA 2x + jitter);
+     * diseno en docs/architecture/aa-gaussian.md. Override por launch:
+     * -Dorganellium.render.aaSpatial=N -Dorganellium.render.aaTemporal=N.
      */
     public static int[] spatialTemporal() {
         // Override de sesion para pruebas: -Dorganellium.render.aaSpatial=N -D...aaTemporal=N.
@@ -184,23 +234,12 @@ public final class GaussianAA {
                     Math.max(1, readInt("organellium.render.aaTemporal", 4))};
         }
 
-        // [DELTA v12] DATO DEL GENERAL (2026-10-13, medicion visual): el eje ESPACIAL entrega
-        // el AA; el TEMPORAL no aporta y RESTA (los frames viejos = staleness). Coincide con
-        // el autor original: PURAMENTE ESPACIAL (16 camaras del mismo instante).
-        //   Off   = sin AA
-        //   1 Bajo  = 2x · 2x2 espacial = 4 muestras   (4x pixeles)
-        //   2 Medio = 3x · 3x3 espacial = 9 muestras   (9x pixeles)
-        //   3 Alto  = 4x · 4x4 espacial = 16 muestras  (16x pixeles, la tecnica del autor)
-        switch (AaOptions.mode()) {
-            case AaOptions.DEPTH_EDGE:
-                return new int[]{2, 1};   // Bajo
-            case AaOptions.MSAA2:
-                return new int[]{3, 1};   // Medio
-            case AaOptions.MSAA4:
-                return new int[]{4, 1};   // Alto
-            default:
-                return new int[]{1, 1};   // Off
-        }
+        // [DELTA 2026-10-14] Escalera final Off | Bajo | Alto = MSAA + GAA a resolucion
+        // NATIVA: las sub-posiciones las da el propio MSAA (N muestras/pixel), no el
+        // supermuestreo => 1x1 espacial, 1x1 temporal en TODOS los niveles. El SSAA salio
+        // del menu (su supermuestreo 200/300/400% ya no se pide); el override de sesion
+        // aaSpatial de arriba sigue disponible para pruebas del camino SSAA dormido.
+        return new int[]{1, 1};
     }
 
     /**
@@ -213,16 +252,10 @@ public final class GaussianAA {
             int nS = readInt("organellium.render.aaSpatial", 1);
             return nS >= 4 ? 400 : nS >= 3 ? 300 : nS >= 2 ? 200 : 100;
         }
-        switch (AaOptions.mode()) {
-            case AaOptions.DEPTH_EDGE:
-                return 200;
-            case AaOptions.MSAA2:
-                return 300;
-            case AaOptions.MSAA4:
-                return 400;
-            default:
-                return 100;
-        }
+        // [DELTA 2026-10-14] Escalera final Off | Bajo | Alto: MSAA a resolucion NATIVA
+        // => sin supermuestreo en ningún nivel (100%). El override aaSpatial de arriba
+        // sigue disponible para pruebas del camino SSAA dormido.
+        return 100;
     }
 
     private static int readInt(String key, int def) {

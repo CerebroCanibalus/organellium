@@ -96,6 +96,58 @@ public final class DepthEdgeUniforms {
         }
     }
 
+    /**
+     * [DELTA v13] Uniforms del resolve MSAA por SELECCION. MISMO buffer que el camino SSAA
+     * pero con el layout del CLASIFICADOR DE CUMULOS (regla de oro del doc: NO se aliasean
+     * bloques individuales):
+     *   Params: x=enable, y=edgeBlocksLow, z=edgeBlocksHigh, w=CURV_NOISE
+     *   Proj:   x=A, y=B, z=debug, w=skyDepth
+     *   Kernel: x=nSamples, y=dither, z=phase, w=GATE (0 dormido = producto, 1 opt-in)
+     * Los dos caminos son excluyentes por frame, asi que reescribir el buffer es seguro.
+     */
+    public static void updateMsaa() {
+        float[] t = DepthEdgeAA.edgeBlocks();
+
+        int renderDistanceChunks = 8;
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.options != null) {
+                renderDistanceChunks = mc.options.getEffectiveRenderDistance();
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // near/far del MUNDO (GameRenderer 1.21.1): near=0.05, far=chunks*64.
+        float[] ab = DepthEdgeAA.projectionTerms(DepthEdgeAA.PROJECTION_NEAR,
+                DepthEdgeAA.farDistance(renderDistanceChunks));
+
+        PARAMS.putFloat(0, GaussianAA.taaActive()
+                ? (DepthEdgeAA.responseSelect() ? 2.0f : 1.0f) : 0.0f);
+        PARAMS.putFloat(4, t[0]);
+        PARAMS.putFloat(8, t[1]);
+        PARAMS.putFloat(12, DepthEdgeAA.curvNoise());
+
+        PROJ.putFloat(0, ab[0]);
+        PROJ.putFloat(4, ab[1]);
+        PROJ.putFloat(8, DepthEdgeAA.parseDebugMode(System.getProperty(DepthEdgeAA.DEBUG_FLAG, "off")));
+        // skyDepth = depth del borde REAL del terreno CON MARGEN (ver SKY_MARGIN_FACTOR:
+        // sin margen el terreno del borde cae EXACTAMENTE en el umbral => la silueta
+        // parpadea por bloque ahi = rejilla en el horizonte lejano). El domo de cielo
+        // queda por encima del umbral.
+        float zTerreno = renderDistanceChunks * 16.0f * DepthEdgeAA.SKY_MARGIN_FACTOR;
+        PROJ.putFloat(12, ab[0] + ab[1] / zTerreno);
+
+        int n = AaOptions.msaaSamples();
+        KERNEL.putFloat(0, n > 1 ? n : 4);
+        KERNEL.putFloat(4, AaOptions.ditherMode());
+        KERNEL.putFloat(8, frame++);
+        // [DELTA 2026-10-14] w = GATE del clasificador (0 = OFF, el default de producto;
+        // 1 = -Dorganellium.render.depthEdgeAA=true o un debug activo). Antes aca iba el
+        // piso curvRel, que el shader v15+ ni usa (el gate quedo dormido por diagnostico;
+        // ver DepthEdgeAA.gateEnabled y docs/architecture/aa-gaussian.md 12).
+        KERNEL.putFloat(12, DepthEdgeAA.gateEnabled() ? 1.0f : 0.0f);
+    }
+
     /** Escribe los uniforms del frame (una vez por present, antes del draw). */
     public static void update() {
         // [DELTA v10] Diseno nuevo: resolve por SELECCION (docs/architecture/aa-gaussian.md).
@@ -104,7 +156,10 @@ public final class DepthEdgeUniforms {
         // [DELTA v11] x = enable REAL: antes era 1.0 fijo => la rama "copiar sin AA" del shader
         // era codigo muerto (el Off del menu no apagaba nada). Ahora sigue al nivel activo.
         PARAMS.putFloat(0, GaussianAA.taaActive() ? 1.0f : 0.0f);
-        PARAMS.putFloat(4, st[1]);
+        // [DELTA v13] Params.y = nT (camino SSAA) o nSamples (camino MSAA): los modos son
+        // excluyentes, el shader de cada camino lee el suyo.
+        int msaaSamples = AaOptions.msaaSamples();
+        PARAMS.putFloat(4, msaaSamples > 1 ? msaaSamples : st[1]);
         PARAMS.putFloat(8, st[0]);
         PARAMS.putFloat(12, frame++);
 
@@ -130,6 +185,8 @@ public final class DepthEdgeUniforms {
         KERNEL.putFloat(0, k[0]);
         KERNEL.putFloat(4, k[1]);
         KERNEL.putFloat(8, k[2]);
-        KERNEL.putFloat(12, k[3]);
+        // [DELTA v12] KERNEL.w = dither del resolve (0 = ruido blanco del autor, 1 = IGN).
+        // El cuarto campo estaba reservado (k[3] == 0.0) y el shader NO usaba el kernel.
+        KERNEL.putFloat(12, AaOptions.ditherMode());
     }
 }

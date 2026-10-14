@@ -73,8 +73,8 @@ class DepthEdgeAATest {
     @Test
     void edgeBlocksDefaultWhenFlagsAbsent() {
         float[] t = DepthEdgeAA.resolveEdgeBlocks(null, null);
-        assertEquals(0.5f, t[0], 1.0e-6f, "low default = 0.5 bloques (v6: atrapa escalones de 1 bloque)");
-        assertEquals(1.5f, t[1], 1.0e-6f, "high default = 1.5 bloques (v6)");
+        assertEquals(2.0f, t[0], 1.0e-6f, "low default = 2.0 (v15: cumulo de 2 bloques; 1.0 = arena)");
+        assertEquals(3.0f, t[1], 1.0e-6f, "high default = 3.0 bloques");
         assertTrue(t[0] < t[1], "la rampa low..high debe ser creciente");
     }
 
@@ -89,31 +89,32 @@ class DepthEdgeAATest {
     void edgeBlocksHealGarbageAndInvalidOrder() {
         // parseo fallido de un solo lado => ese default, el otro se respeta
         float[] t = DepthEdgeAA.resolveEdgeBlocks("abc", "4.0");
-        assertEquals(0.5f, t[0], 1.0e-6f);
+        assertEquals(2.0f, t[0], 1.0e-6f);
         assertEquals(4.0f, t[1], 1.0e-6f);
 
-        // NaN / no positivo => default de ese lado; si el rampa resultante queda
-        // invalida (low default 0.5 >= high 0.5) => ambos defaults
+        // NaN / no positivo => default de ese lado; si la rampa resultante queda invertida
+        // (low default 2.0 >= high 0.5) => high se DERIVA (low * RAMP_FACTOR).
         t = DepthEdgeAA.resolveEdgeBlocks("NaN", "0.5");
-        assertEquals(0.5f, t[0], 1.0e-6f);
-        assertEquals(1.5f, t[1], 1.0e-6f, "rampa invalida tras healing => high default");
+        assertEquals(2.0f, t[0], 1.0e-6f);
+        assertEquals(6.0f, t[1], 1.0e-6f, "rampa invertida tras healing => high derivado");
 
         t = DepthEdgeAA.resolveEdgeBlocks("NaN", "5.0");
-        assertEquals(0.5f, t[0], 1.0e-6f);
+        assertEquals(2.0f, t[0], 1.0e-6f);
         assertEquals(5.0f, t[1], 1.0e-6f, "rampa valida tras healing => high respeta");
 
         t = DepthEdgeAA.resolveEdgeBlocks("-1.0", "2.0");
-        assertEquals(0.5f, t[0], 1.0e-6f);
-        assertEquals(2.0f, t[1], 1.0e-6f);
+        assertEquals(2.0f, t[0], 1.0e-6f);
+        assertEquals(6.0f, t[1], 1.0e-6f, "low default 2.0 == high 2.0 => high derivado");
 
-        // rampa invertida o degenerada (low >= high) => ambos defaults
+        // [DELTA v14] Rampa invertida o degenerada: low MANDA (antes se reseteaba en silencio
+        // y la calibracion por flag media el default) y high se DERIVA de low.
         float[] inv = DepthEdgeAA.resolveEdgeBlocks("4.0", "1.5");
-        assertEquals(0.5f, inv[0], 1.0e-6f);
-        assertEquals(1.5f, inv[1], 1.0e-6f);
+        assertEquals(4.0f, inv[0], 1.0e-6f, "low del usuario sobrevive a la rampa invertida");
+        assertEquals(12.0f, inv[1], 1.0e-6f, "high derivado = low * RAMP_FACTOR");
 
         float[] eq = DepthEdgeAA.resolveEdgeBlocks("2.0", "2.0");
-        assertEquals(0.5f, eq[0], 1.0e-6f);
-        assertEquals(1.5f, eq[1], 1.0e-6f);
+        assertEquals(2.0f, eq[0], 1.0e-6f);
+        assertEquals(6.0f, eq[1], 1.0e-6f);
     }
 
     @Test
@@ -155,25 +156,25 @@ class DepthEdgeAATest {
     }
 
     @Test
-    void oneBlockStepGetsPartialMask() {
-        // [DELTA v6] ANTES este test exigia que un escalon de 1 bloque quedara NITIDO
-        // (mask 0 con low=1.5). La observacion en cliente fue "los mismos dientes de
-        // sierra en todos los niveles": los dientes de sierra de un mundo voxel SON
-        // los escalones de 1 bloque, asi que el criterio se INVIERTE: delta ~= 1.0
-        // bloque cae en el medio de la rampa nueva (0.5..1.5) => mask parcial.
+    void oneBlockStepStaysSharpUnderV14Policy() {
+        // [DELTA v14] INVERSION de politica respecto de v6. El criterio del cliente es
+        // "NO se aliasean BLOQUES INDIVIDUALES": la arena voxel esta LLENA de escalones
+        // de 1 bloque y AA'earlos dibuja la rejilla por bloque (medido con debug=blur).
+        // Con el default 1.0/1.5 un escalon de 1 bloque (delta ~= 1.0) queda en el BORDE
+        // de la rampa => NITIDO; >= 2 bloques (un CUMULO) => mask completa.
         float delta = DepthEdgeAA.edgeDeltaBlocks(dOf(100.0f), dOf(100.0f), dOf(101.0f),
                 dOf(100.0f), dOf(100.0f), AB[0], AB[1]);
         assertTrue(delta > 0.85f && delta < 1.05f, "paso de 1 bloque debe medir ~1: " + delta);
 
         float m = DepthEdgeAA.edgeMask(delta, DepthEdgeAA.DEFAULT_EDGE_BLOCKS_LOW,
                 DepthEdgeAA.DEFAULT_EDGE_BLOCKS_HIGH);
-        assertTrue(m > 0.3f && m < 0.6f, "escalon de 1 bloque => mask parcial con el default v6: " + m);
+        assertTrue(m < 0.15f, "escalon de 1 bloque => NITIDO (bloque individual): " + m);
 
-        // >= 2 bloques ya satura la rampa nueva (mask 1)
-        float d2 = DepthEdgeAA.edgeDeltaBlocks(dOf(100.0f), dOf(100.0f), dOf(102.0f),
+        // >= 2 bloques = CUMULO => satura la rampa del default v15 (mask 1)
+        float d2 = DepthEdgeAA.edgeDeltaBlocks(dOf(100.0f), dOf(100.0f), dOf(104.0f),
                 dOf(100.0f), dOf(100.0f), AB[0], AB[1]);
         assertEquals(1.0f, DepthEdgeAA.edgeMask(d2, DepthEdgeAA.DEFAULT_EDGE_BLOCKS_LOW,
-                DepthEdgeAA.DEFAULT_EDGE_BLOCKS_HIGH), 1.0e-6f);
+                DepthEdgeAA.DEFAULT_EDGE_BLOCKS_HIGH), 1.0e-6f, "cumulo de 4 bloques => mask 1");
 
         // lo mismo cerca (sesgo cero por el factor z0*zVecino)
         float cerca = DepthEdgeAA.edgeDeltaBlocks(dOf(8.0f), dOf(8.0f), dOf(9.0f),

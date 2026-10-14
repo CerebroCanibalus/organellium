@@ -62,8 +62,11 @@ public class Config {
 
     public int aaMode = 1;
 
-    // [DELTA] AA del renderer unificado (menu grafico): 0=Off, 1=DepthEdge selectivo,
-    // 2=MSAA 2x, 3=MSAA 4x. Leido por frame via AaOptions.mode().
+    // [DELTA 2026-10-14] AA del renderer unificado (menu grafico). Escalera final:
+    // 0=Off, 1=Bajo (MSAA 2x + GAA seleccion), 2=Alto (MSAA 4x + GAA seleccion).
+    // Los ids viejos (SSAA 1..5, MSAA 6..7) se migran con AaOptions.normalize().
+    // Leido por frame via AaOptions.mode(); orden del menu en Options.java;
+    // diseno + diagnostico en docs/architecture/aa-gaussian.md.
     public int aaLevel = 0;
 
     public boolean glassReflections = true;

@@ -52,8 +52,28 @@ public final class DepthEdgeAA {
     // mudo en la mayoria de la escena. Con low=0.5/high=1.5 un escalon de 1 bloque
     // (delta ~= 1.0 bloque) => mask ~= 0.5 y >= 2 bloques => mask 1.
     // Los flags EDGE_BLOCKS_LOW/HIGH siguen mandando si estan seteados en la sesion.
-    public static final float DEFAULT_EDGE_BLOCKS_LOW = 0.5f;
-    public static final float DEFAULT_EDGE_BLOCKS_HIGH = 1.5f;
+    // [DELTA v15] El umbral del clasificador v5 se mide en BLOQUES y el General lo midio
+    // en cliente: un escalon real de 1 bloque vale ~1.0 (y la arena voxel esta LLENA de
+    // esos => con low=0.5..1.0 entraban = "rejilla"). La regla de oro prohibe aliasea r
+    // bloques individuales: con 2.0 solo pasan los CUMULOS (>= 2 bloques). El detector
+    // NUNCA estuvo roto; el umbral era el problema.
+    public static final float DEFAULT_EDGE_BLOCKS_LOW = 2.0f;
+    public static final float DEFAULT_EDGE_BLOCKS_HIGH = 3.0f;
+
+    /** [DELTA v14] Rampa derivada cuando el usuario mueve SOLO edgeBlocksLow. */
+    public static final float RAMP_FACTOR = 3.0f;
+
+    /**
+     * [DELTA v14] Margen (en DISTANCIA) del umbral de cielo sobre el borde real del
+     * terreno. El terreno puede llegar EXACTAMENTE al render distance y sin margen su
+     * depth cae justo en el umbral => el test de silueta parpadea por bloque ahi (rejilla
+     * en el horizonte lejano). 1.25 => en depth son ~1e-5 (cientos de veces la
+     * cuantizacion del depth en el borde) y sigue MUY por debajo del domo de cielo.
+     */
+    public static final float SKY_MARGIN_FACTOR = 1.25f;
+
+    // [DELTA v13] Piso de ruido RELATIVO al gradiente local (ver curvRel()).
+    public static final float CURV_REL_DEFAULT = 0.5f;
 
     /** GameRenderer.PROJECTION_Z_NEAR (1.21.1, verificado en build/_extract). */
     public static final float PROJECTION_NEAR = 0.05f;
@@ -80,6 +100,10 @@ public final class DepthEdgeAA {
     public static final int DEBUG_DELTA = 2;
     /** [DELTA v7] Fuerza el kernel en TODO el cuadro (verifica el mecanismo del blend). */
     public static final int DEBUG_BLUR = 3;
+    /** [DELTA v14] Muestra la depth cruda como rampa de distancia (prueba de vida del camino). */
+    public static final int DEBUG_DEPTH = 4;
+    /** [DELTA v14] Muestra el RANGO de las muestras MSAA en bloques (¿difieren entre si?). */
+    public static final int DEBUG_SPREAD = 5;
 
     private static final Logger LOGGER = LogManager.getLogger("Volcanic");
     private static volatile boolean logged;
@@ -112,7 +136,7 @@ public final class DepthEdgeAA {
     public static boolean active() {
         // [DELTA] AA unificado: los niveles 1..3 del menu son el MISMO AA guiado por depth
         // (intensidad creciente); el detector corre siempre dentro del pass.
-        boolean on = flagOn() || AaOptions.mode() >= AaOptions.DEPTH_EDGE;
+        boolean on = flagOn() || AaOptions.mode() != AaOptions.OFF;
         boolean effective = on && backendVulkan();
 
         // [DELTA v6] El log one-shot latcheaba en el ARRANQUE (antes de que la config del
@@ -124,8 +148,10 @@ public final class DepthEdgeAA {
                 float[] t = edgeBlocks();
                 float[] k = kernel();
                 LOGGER.info(
-                        "[DepthEdgeAA] activo (AA guiado por depth, nivel menu={}): escalon de 1 bloque => mask~0.5, rampa low={} .. high={}; kernel radio={}px sigma={}px; debug={}",
-                        AaOptions.mode(), t[0], t[1], k[0], k[1],
+                        "[DepthEdgeAA] activo (nivel menu={} => {}): respuesta=SELECCION GAA | gate de profundidad={} | rampa low={} .. high={} (solo con gate/debug) | kernel radio={}px sigma={}px | debug={}",
+                        AaOptions.mode(), AaOptions.label(AaOptions.mode()),
+                        gateEnabled() ? "ON (opt-in)" : "OFF (la seleccion no mezcla => sin rejilla)",
+                        t[0], t[1], k[0], k[1],
                         parseDebugMode(System.getProperty(DEBUG_FLAG, "off")));
             }
         } else if (!loggedOff) {
@@ -186,6 +212,43 @@ public final class DepthEdgeAA {
     }
 
     /**
+     * [DELTA v13] Piso de ruido del clasificador (unidades de 1/dist). Override de sesion
+     * -Dorganellium.render.depthEdgeAA.curvNoise=N para CALIBRAR sin recompilar: el ruido
+     * (diferencias de interpolacion entre quads COPLANARES adyacentes) se amplifica con z0^2
+     * igual que el piso => un piso proporcional lo cancela a toda distancia.
+     */
+    public static float curvNoise() {
+        return parseFloatOrDefault(System.getProperty(FLAG + ".curvNoise"), CURV_NOISE);
+    }
+
+    /**
+     * [DELTA v13/2026-10-14] El piso RELATIVO al gradiente (curvRel, default 0.5) existe y
+     * se usa en el clasificador del camino SSAA; en el camino MSAA quedo SIN USO porque el
+     * estadistico que lo necesitaba (el ajuste de plano v14) se descarto: ver
+     * docs/architecture/aa-gaussian.md 12 - con el clasificador v5 el piso que mata el ruido
+     * (coplanar ~ gradiente) mata tambien la senal (el gradiente INCLUYE el escalon).
+     * No existe flag propio del camino MSAA: el gate esta dormido (ver gateEnabled()).
+     */
+    public static float curvRel() {
+        return parseFloatOrDefault(System.getProperty(FLAG + ".curvRel"), CURV_REL_DEFAULT);
+    }
+
+    /**
+     * [DELTA v13/2026-10-14] Respuesta del resolve MSAA:
+     *  - SELECCION (DEFAULT): la tecnica GAA del autor. Copia UNA muestra intacta =>
+     *    NUNCA inventa un color intermedio. En una costura coplanar el pixel queda con el
+     *    color de un quad (no una banda de medio valor = la rejilla que producia el
+     *    PROMEDIO); en un borde real, el dither por pixel + la fase temporal por frame
+     *    suavizan sin blur (huella <= 1px). Es lo que valido el General en SSAA.
+     *  - PROMEDIO (opt-in): promedia las N muestras MSAA -> suave pero MEZCLA en cada
+     *    costura del mesher por-bloque (el artefacto original). Solo para A/B.
+     * Override: -Dorganellium.render.depthEdgeAA.response=average|select.
+     */
+    public static boolean responseSelect() {
+        return !"average".equalsIgnoreCase(System.getProperty(FLAG + ".response", "select"));
+    }
+
+    /**
      * [DELTA] AA v6 guiado por depth: kernel gaussiano tangencial segun el NIVEL del
      * menu (Off/Bajo/Medio/Alto). El detector decide DONDE suavizar; estos valores
      * deciden CUANTO. Devuelve {radioPx, sigma, strength, reservado}. Radios elegidos
@@ -196,9 +259,8 @@ public final class DepthEdgeAA {
         int level = AaOptions.mode();
         float radius;
         switch (level) {
-            case AaOptions.DEPTH_EDGE -> radius = 1.0f;   // 1 = Bajo  (disco 3x3 px)
-            case AaOptions.MSAA2 -> radius = 2.0f;        // 2 = Medio (disco 5x5 px, valor del enum reusado)
-            case AaOptions.MSAA4 -> radius = 3.0f;        // 3 = Alto  (disco 7x7 px)
+            case AaOptions.BAJO -> radius = 1.0f;         // Bajo  (disco 3x3 px)
+            case AaOptions.ALTO -> radius = 3.0f;         // Alto  (disco 7x7 px)
             default -> radius = 2.0f;                     // flag legacy sin nivel
         }
 
@@ -227,9 +289,12 @@ public final class DepthEdgeAA {
         if (!(high > 0.0f)) {
             high = DEFAULT_EDGE_BLOCKS_HIGH;
         }
+        // [DELTA v14] FIX de calibracion (bug medido en cliente 2026-10-13): antes, low >= high
+        // => AMBOS defaults. Con eso, pasar SOLO -D...edgeBlocksLow=2.0 (high queda en su default
+        // 1.5 => 2.0 >= 1.5) se DESCARTABA EN SILENCIO: el log imprimia low=0.5 y el A/B medIa el
+        // default. Ahora low manda (es LA perilla de calibracion) y la rampa se DERIVA de el.
         if (low >= high) {
-            low = DEFAULT_EDGE_BLOCKS_LOW;
-            high = DEFAULT_EDGE_BLOCKS_HIGH;
+            high = low * RAMP_FACTOR;
         }
 
         return new float[]{low, high};
@@ -244,6 +309,8 @@ public final class DepthEdgeAA {
             case "mask" -> DEBUG_MASK;
             case "delta" -> DEBUG_DELTA;
             case "blur" -> DEBUG_BLUR;
+            case "depth" -> DEBUG_DEPTH;
+            case "spread" -> DEBUG_SPREAD;
             default -> DEBUG_OFF;
         };
     }
@@ -329,6 +396,22 @@ public final class DepthEdgeAA {
         float stepY = Math.abs(idU + idD - 2.0f * id0) * my - CURV_NOISE * my;
 
         return Math.max(0.0f, Math.max(stepX, stepY));
+    }
+
+    /**
+     * [DELTA 2026-10-14] Gate del clasificador de profundidad: APAGADO por defecto.
+     *
+     * Diagnostico definitivo: el gate nacio cuando la respuesta era un BLUR (ahi si hay
+     * que evitar mezclar en costuras coplanares), pero la SELECCION GAA nunca mezcla y su
+     * ruido (redondeo de interpolacion entre quads coplanares ~ gradiente local) y su senal
+     * (el escalon) viven en la MISMA cantidad => todo piso que mata el ruido mata el
+     * escalon (umbral 0.5/1.0/2.0 = rejilla en los tres casos). Ver AaOptions/doc.
+     *
+     * Reactivacion opt-in: -Dorganellium.render.depthEdgeAA=true, o cualquier modo debug
+     * activo (mask|delta|blur|depth|spread) porque esos pintan con el clasificador.
+     */
+    public static boolean gateEnabled() {
+        return flagOn() || parseDebugMode(System.getProperty(DEBUG_FLAG, "off")) != DEBUG_OFF;
     }
 
     /**

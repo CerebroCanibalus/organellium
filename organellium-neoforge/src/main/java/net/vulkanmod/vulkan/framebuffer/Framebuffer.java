@@ -106,10 +106,14 @@ public class Framebuffer {
         // SAMPLED); los logicos de arriba quedan como target de resolve 1x.
         if (this.samples > 1) {
             if (this.hasColorAttachment) {
+                // [DELTA v13] MSAA+seleccion: msaaColor ADEMAS es sampleable (sampler2DMS)
+                // para el resolve por SELECCION (en vez del AVERAGE de pResolveAttachments).
                 this.msaaColor = VulkanImage.builder(this.width, this.height)
                         .setFormat(format)
-                        .setUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+                        .setUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+                                | org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_SAMPLED_BIT)
                         .setSamples(this.samples)
+                        .setSampleableMsaa(true)
                         .createVulkanImage();
             }
 
@@ -122,8 +126,13 @@ public class Framebuffer {
             }
 
             if (this.hasDepthAttachment) {
+                // [DELTA v13] msaaDepth ADEMAS sampleable: el discriminador lee las MUESTRAS
+                // de profundidad (sampler2DMS) para distinguir costura coplanar (misma depth)
+                // de borde real (depth distinta). Requiere storeOp STORE (ya lo fija
+                // buildRenderPasses) y TRANSICION a DEPTH_STENCIL_READ_ONLY al samplearla.
                 this.msaaDepth = VulkanImage.createDepthImage(depthFormat, this.width, this.height,
-                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+                                | org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_SAMPLED_BIT,
                         this.samples, false, true);
             }
         }

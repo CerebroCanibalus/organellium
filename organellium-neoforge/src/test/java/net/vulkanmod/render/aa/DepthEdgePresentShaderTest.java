@@ -18,6 +18,10 @@ class DepthEdgePresentShaderTest {
     private static final String BASE =
             "/assets/vulkanmod/shaders/basic/depth_edge_present/depth_edge_present";
 
+    // [DELTA v13] MSAA + seleccion: mismo gate offline para el resolve con sampler2DMS.
+    private static final String MSAA_BASE =
+            "/assets/vulkanmod/shaders/basic/msaa_select/msaa_select";
+
     @Test
     void depthEdgePresentShadersCompileToSpirv() {
         Assumptions.assumeTrue(
@@ -26,6 +30,16 @@ class DepthEdgePresentShaderTest {
 
         compile(BASE + ".vsh", SPIRVUtils.ShaderKind.VERTEX_SHADER);
         compile(BASE + ".fsh", SPIRVUtils.ShaderKind.FRAGMENT_SHADER);
+    }
+
+    @Test
+    void msaaSelectShadersCompileToSpirv() {
+        Assumptions.assumeTrue(
+                System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win"),
+                "natives de shaderc solo en Windows (contrato .bat del repo)");
+
+        compile(MSAA_BASE + ".vsh", SPIRVUtils.ShaderKind.VERTEX_SHADER);
+        compile(MSAA_BASE + ".fsh", SPIRVUtils.ShaderKind.FRAGMENT_SHADER);
     }
 
     /**

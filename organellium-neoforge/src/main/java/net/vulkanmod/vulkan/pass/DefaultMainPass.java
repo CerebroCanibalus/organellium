@@ -107,6 +107,10 @@ public class DefaultMainPass implements MainPass {
     private int scaledFramebufferWidth = -1;
     private int scaledFramebufferHeight = -1;
     private int scaledFramebufferScale = RenderScale.DEFAULT;
+    // [DELTA v13] samples MSAA del framebuffer escalado (clave de reconstruccion).
+    private int scaledFramebufferSamples = 1;
+    // [DELTA v13] evidencia one-shot del resolve MSAA.
+    private boolean msaaResolveLogged;
     private int scaledColorAttachmentGlId = -1;
     private int scaledDepthAttachmentGlId = -1;
     private boolean renderScaleResolvedThisFrame;
@@ -229,10 +233,14 @@ public class DefaultMainPass implements MainPass {
         int scaledWidth = RenderScale.scaleDimension(this.swapChain.getWidth(), scale);
         int scaledHeight = RenderScale.scaleDimension(this.swapChain.getHeight(), scale);
 
+        // [DELTA v13] Los SAMPLES MSAA entran en la clave del framebuffer: cambiar de modo
+        // MSAA 2x <-> 4x (mismo scale) DEBE reconstruir el attachment multi-sampled.
+        int msaaSamples = net.vulkanmod.render.aa.GaussianAASampleLocations.msaaSamples();
         if (this.scaledFramebuffer == null
                 || this.scaledFramebufferWidth != scaledWidth
                 || this.scaledFramebufferHeight != scaledHeight
-                || this.scaledFramebufferScale != scale) {
+                || this.scaledFramebufferScale != scale
+                || this.scaledFramebufferSamples != msaaSamples) {
             disposeScaledFramebuffer();
 
             this.scaledFramebuffer = Framebuffer.builder(scaledWidth, scaledHeight, 1, true)
@@ -240,7 +248,7 @@ public class DefaultMainPass implements MainPass {
                     .setColorAttachment2Format(VK_FORMAT_R16G16B16A16_SFLOAT)
                     .setDepthFormat(org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT)
                     // [DELTA] U1 R4: MSAA en el target escalado (Gaussian AA; 1x = no-op).
-                    .setSamples(net.vulkanmod.render.aa.GaussianAASampleLocations.msaaSamples())
+                    .setSamples(msaaSamples)
                     .build();
             this.scaledColorAttachmentGlId = GlTexture.genTextureId();
             GlTexture.bindIdToImage(this.scaledColorAttachmentGlId, this.scaledFramebuffer.getColorAttachment());
@@ -249,6 +257,7 @@ public class DefaultMainPass implements MainPass {
             this.scaledFramebufferWidth = scaledWidth;
             this.scaledFramebufferHeight = scaledHeight;
             this.scaledFramebufferScale = scale;
+            this.scaledFramebufferSamples = msaaSamples;
         }
 
         setMainFramebuffer(this.scaledFramebuffer);
@@ -338,6 +347,7 @@ public class DefaultMainPass implements MainPass {
         this.scaledFramebufferWidth = -1;
         this.scaledFramebufferHeight = -1;
         this.scaledFramebufferScale = RenderScale.DEFAULT;
+        this.scaledFramebufferSamples = 1;
     }
 
     private boolean isUsingScaledFramebuffer() {
@@ -865,6 +875,60 @@ public class DefaultMainPass implements MainPass {
 
     private void resolveScaledFramebufferToSwapchain(VkCommandBuffer commandBuffer, boolean keepRendering) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
+            // [DELTA v13] MSAA + seleccion: el resolve lee las N muestras del color
+            // multi-sampled (mundo + MANO, mismo instante, resolucion NATIVA) y SELECCIONA
+            // una por pixel. Corre aca (limite de la GUI, post-mano) => la mano tambien
+            // recibe AA y la GUI (dibujada despues, a 1x) queda nitida.
+            if (net.vulkanmod.render.aa.AaOptions.msaa() && this.scaledFramebuffer != null
+                    && this.scaledFramebuffer.getMsaaColor() != null) {
+                VulkanImage msaa = this.scaledFramebuffer.getMsaaColor();
+                // [DELTA v13] La depth MSAA se SAMPLEA (sampler2DMS) => transicion obligatoria
+                // a DEPTH_STENCIL_READ_ONLY_OPTIMAL (si no, la lectura es basura: todo cielo).
+                // beginDynamicRendering la devuelve a ATTACHMENT por transitionIfNeeded.
+                VulkanImage msaaDepth = this.scaledFramebuffer.getMsaaDepth();
+                if (msaaDepth != null) {
+                    msaaDepth.transitionImageLayout(stack, commandBuffer,
+                            VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+                }
+                // [DELTA v13] Evidencia one-shot: el resolve MSAA CORRE (objetivo, sin depender
+                // del ojo del usuario). Si esta linea aparece, el camino se ejecuta; el debug
+                // del shader (DepthEdgeProj.z) pinta R=dither / G=indice para ver la seleccion.
+                if (!this.msaaResolveLogged) {
+                    this.msaaResolveLogged = true;
+                    net.vulkanmod.Initializer.LOGGER.info(
+                            "[MSAA] resolve por SELECCION corriendo: samples={} msaaColor={}x{} debug={}",
+                            this.scaledFramebuffer.getSamples(), msaa.width, msaa.height,
+                            net.vulkanmod.render.aa.DepthEdgeAA.parseDebugMode(
+                                    System.getProperty(net.vulkanmod.render.aa.DepthEdgeAA.DEBUG_FLAG, "off")));
+                }
+                msaa.transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                this.swapChain.getColorAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                this.swapChain.beginRenderPass(commandBuffer, this.presentRenderPass, stack);
+                Renderer.clearViewportScale();
+                Renderer.resetViewport();
+                Renderer.resetScissor();
+                VTextureSelector.bindTexture(0, msaa);
+                // [DELTA v13] slot 1 = MUESTRAS de depth del msaaDepth (sampler2DMS): el
+                // discriminador compara la profundidad de las N muestras.
+                VTextureSelector.bindTexture(1, msaaDepth != null
+                        ? msaaDepth : VTextureSelector.getWhiteTexture());
+                // [DELTA v13] slot 2 = depth RESUELTA 1x (mismo tamano) SOLO para textureSize
+                // (textureSize no tiene overload para sampler2DMS).
+                VTextureSelector.bindTexture(2, this.depthEdgeWorldDepth != null
+                        ? this.depthEdgeWorldDepth : VTextureSelector.getWhiteTexture());
+                // [DELTA v13] CRITICO: re-armar la copia de la depth del mundo para el frame
+                // siguiente. Lo hace blitToSwapchain() en el camino normal, pero el camino
+                // MSAA retorna ANTES => sin esto depthEdgeWorldDepth queda null => el shader
+                // bindea blanco (depth=1.0) => TODO se clasifica como cielo (mascara 0, cero AA).
+                this.depthEdgeWantWorldDepth = true;
+                net.vulkanmod.render.aa.DepthEdgeUniforms.updateMsaa();
+                DrawUtil.blitMsaaSelectToScreen();
+                if (!keepRendering) {
+                    Renderer.getInstance().endRenderPass(commandBuffer);
+                }
+                return;
+            }
+
             this.mainFramebuffer.getColorAttachment().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             if (this.scaledFramebuffer != null && this.scaledFramebuffer.getColorAttachment2() != null) {
                 this.scaledFramebuffer.getColorAttachment2().transitionImageLayout(stack, commandBuffer, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -1106,7 +1170,11 @@ public class DefaultMainPass implements MainPass {
                 && framebuffer == this.scaledFramebuffer
                 && isUsingScaledFramebuffer()) {
             this.depthEdgeWorldDepth = snapshotScaledDepth(this.depthEdgeWorldDepth);
-            if (net.vulkanmod.render.aa.GaussianAA.taaActive()) {
+            // [DELTA v13] MSAA: el resolve NO va pre-mano (excluiria la MANO, que tambien
+            // debe recibir AA). Va en el limite de la GUI
+            // (resolveScaledFramebufferToSwapchain) => entran mundo+mano y la GUI queda nitida.
+            if (net.vulkanmod.render.aa.GaussianAA.taaActive()
+                    && !net.vulkanmod.render.aa.AaOptions.msaa()) {
                 // [DELTA v9] Resolve TAA en el punto PRE-MANO. El historial DEBE ser la
                 // salida ACUMULADA (antes se copiaba el render CRUDO => blend de 2 frames,
                 // no TAA). Se lee color crudo + depth + acumulado previo; se escribe el
