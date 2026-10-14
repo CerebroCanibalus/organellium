@@ -164,7 +164,12 @@ class DepthEdgeAATest {
         // de la rampa => NITIDO; >= 2 bloques (un CUMULO) => mask completa.
         float delta = DepthEdgeAA.edgeDeltaBlocks(dOf(100.0f), dOf(100.0f), dOf(101.0f),
                 dOf(100.0f), dOf(100.0f), AB[0], AB[1]);
-        assertTrue(delta > 0.85f && delta < 1.05f, "paso de 1 bloque debe medir ~1: " + delta);
+        // [DELTA 2026-10-14] El piso CURV_NOISE sesga la medida -CURV_NOISE*z^2 bloques
+        // (a z=100 => -0.2): es el precio de cubrir la cuantizacion D24 (~9.5e-6*z^2); el
+        // contrato del clasificador es "paso - piso", no "paso" crudo.
+        float biasZ100 = DepthEdgeAA.CURV_NOISE * 100.0f * 100.0f;
+        assertTrue(Math.abs(delta - (1.0f - biasZ100)) < 0.05f,
+                "paso de 1 bloque mide 1 menos el piso: " + delta);
 
         float m = DepthEdgeAA.edgeMask(delta, DepthEdgeAA.DEFAULT_EDGE_BLOCKS_LOW,
                 DepthEdgeAA.DEFAULT_EDGE_BLOCKS_HIGH);
@@ -194,7 +199,10 @@ class DepthEdgeAATest {
         // paso de 2 bloques => transicion suave (0 < mask < 1)
         float d2 = DepthEdgeAA.edgeDeltaBlocks(dOf(100.0f), dOf(100.0f), dOf(102.0f),
                 dOf(100.0f), dOf(100.0f), AB[0], AB[1]);
-        assertTrue(d2 > 1.85f && d2 < 2.05f, "paso de 2 bloques debe medir ~2: " + d2);
+        // [DELTA 2026-10-14] contrato "paso - piso" (ver oneBlockStepStaysSharpUnderV14Policy).
+        float biasZ100 = DepthEdgeAA.CURV_NOISE * 100.0f * 100.0f;
+        assertTrue(Math.abs(d2 - (2.0f - biasZ100)) < 0.05f,
+                "paso de 2 bloques mide 2 menos el piso: " + d2);
         float m2 = DepthEdgeAA.edgeMask(d2, 1.5f, 3.0f);
         assertTrue(m2 > 0.0f && m2 < 1.0f, "paso de 2 bloques en la rampa: " + m2);
     }

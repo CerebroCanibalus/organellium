@@ -112,7 +112,7 @@
   "vulkanmod.options.horizonFog": "Horizon Fog",
   "vulkanmod.options.horizonFog.tooltip": "Smoothly fades distant terrain into the sky right at the render distance edge to hide chunk borders. Lower values pull the fog closer to the edge and make it thinner; Off disables it entirely.",
   "vulkanmod.options.aa": "Anti-Aliasing",
-  "vulkanmod.options.aa.tooltip": "Off | Bajo (MSAA 2x) | Alto (MSAA 4x): Gaussian AA by SELECTION - each pixel copies ONE MSAA sample instead of averaging them, so block seams never get a half-blend grid and single blocks stay sharp; edges soften via temporal dither (~1x fill cost).",
+  "vulkanmod.options.aa.tooltip": "Off | Bajo (MSAA 2x) | Alto (MSAA 4x): MSAA + depth-guided AA. A depth classifier decides per pixel where to blend the MSAA samples (block-cluster edges, horizon, leaf cutouts) and where to keep the pixel untouched (coplanar seams, single-block steps) so blocks stay sharp. ~1x fill cost.",
   "vulkanmod.options.category.shaderPack": "Shader Pack",
   "vulkanmod.options.shaderSettings": "Shader Settings",
   "vulkanmod.options.shadowsEnabled": "Sun Shadows",

@@ -1,39 +1,37 @@
 #version 450
 
-// [DELTA v16] Resolve AA por MSAA + GAA (SELECCION), SIN gate de profundidad.
+// [DELTA v17] Resolve AA por MSAA + GAA con GATE de profundidad (ON por defecto).
 //
 // PRODUCTO (escalera del menu, AaOptions): Off = sin AA | Bajo = MSAA 2x | Alto = MSAA 4x.
-// La tecnica: en vez de PROMEDIAR las N muestras (el promedio MEZCLA y genera una banda de
-// medio valor en cada costura del mesher por-bloque = la REJILLA), cada pixel COPIA UNA
-// muestra elegida por dither (IGN + fase temporal del frame en el hash). Nunca se inventa
-// un color intermedio => en una costura coplanar el pixel queda con el color real de un
-// quad y los bloques se mantienen NITIDOS por construccion (regla de oro: NO se aliasean
-// bloques individuales). En bordes reales, dither por pixel + variedad temporal = suavizado
-// perceptual con huella <= 1px (la misma receta que el "Experimental Bajo" validado en SSAA).
-// Los samples de un mismo quad son IDENTICOS tras el shade por pixel => en regiones planas
-// la seleccion no cambia absolutamente nada (cero ruido agregado).
+// El resolve corre en el limite de la GUI (post-mano) => mundo + mano con AA, GUI nitida.
 //
-// DIAGNOSTICO DEL GATE (docs/architecture/aa-gaussian.md 12): el clasificador v5 de
-// profundidad queda DORMIDO (DepthEdgeKernel.w = 0) y solo se usa en los modos debug o con
-// -Dorganellium.render.depthEdgeAA=true. Motivo medido:
-//   * su RUIDO = el redondeo con que dos quads COPLANARES adyacentes interpolan la depth,
-//     proporcional al gradiente local ("arena rasante rejillada / cesped de frente limpio");
-//   * su SENAL = el escalon, y el gradiente que usaria el piso INCLUYE el propio escalon
-//     => cualquier piso que mata el ruido mata la senal. Umbral 0.5 / 1.0 / 2.0 = rejilla en
-//     los tres casos (2026-10-13/14): ruido y senal en la MISMA cantidad => el gate no sirve
-//     y la tecnica de seleccion no lo necesita.
+// COMO FUNCIONA (diseno final 2026-10-14, tras las 3 mediciones del General):
+//  1) El CLASIFICADOR (binding 3, depth resuelta 1x) decide POR PIXEL si hay borde real:
+//     silueta (terreno con vecino cielo) o escalon >= edgeBlocksLow bloques (2da
+//     diferencia de 1/dist escalada por z^2 => paso en bloques; el ruido de cuantizacion
+//     del D24 tambien escala con z^2 y lo cubre el piso CURV_NOISE = DepthEdgeParams.w).
+//  2) Borde real => PROMEDIO de las N muestras (DepthEdgeParams.x = 1): el AA clasico,
+//     suave; en los bordes alpha de las hojas (cutout) entrega el blend correcto.
+//  3) Sin borde (costura coplanar, escalon de 1 bloque, terreno liso) => el pixel queda
+//     INTACTO (sample 0): ni mezcla ni dither => los bloques se quedan NITIDOS
+//     (regla de oro: NO se aliasean bloques individuales).
 //
-// Modos debug (DepthEdgeProj.z, -Dorganellium.render.depthEdgeAA.debug=...):
-//   1 mask  = rojo donde el gate RESPONDERIA, mundo atenuado
-//   2 delta = clasificador v5 en escala de grises
-//   3 blur  = calibracion en escala de color (magenta=silueta; azul .125 cian .25 verde .5
-//             amarillo 1 naranja 2 rojo >=4 bloques)
-//   4 depth = depth cruda como rampa de distancia (prueba de vida)
-//   5 spread= rango de las N muestras MSAA en bloques (prueba de vida multi-sampled)
+// POR QUE NO "SELECCION GAA" SIN GATE (medido, no teorico): sin un downsample que la
+// promedie, la seleccion deja un dither a escala de PIXEL ENTERO (en SSAA lo promedia el
+// present; en MSAA no hay) => rejilla sobre los bloques y dientes de sierra dentro de las
+// hojas. Y el promedio SIN gate deja banda de medio valor en CADA escalon de 1 bloque.
+// Por eso el gate es el mecanismo que cumple a la vez "sin rejilla" + "hojas/cumulos
+// suaves".
+//
+// Overrides: -Dorganellium.render.depthEdgeAA=false (opt-out => promedia en TODO),
+//   -Dorganellium.render.depthEdgeAA.response=select (respuesta GAA pura, A/B).
+// Debug (-Dorganellium.render.depthEdgeAA.debug=...): 1 mask | 2 delta | 3 blur (escala
+//   de color calibrada: magenta=silueta; azul .125 cian .25 verde .5 amarillo 1 naranja 2
+//   rojo >=4 bloques) | 4 depth | 5 spread.
 
 layout(binding = 0) uniform UBO {
     // x = enable (0 off, 1 PROMEDIO, 2 SELECCION), y = edgeBlocksLow, z = edgeBlocksHigh,
-    // w = CURV_NOISE (piso de cuantizacion del clasificador v5)
+    // w = CURV_NOISE (piso de cuantizacion D24 del clasificador)
     vec4 DepthEdgeParams;
     // x = A, y = B (dist_bloques = B/(d-A)), z = debug, w = SKY DEPTH (umbral de cielo)
     vec4 DepthEdgeProj;
@@ -74,11 +72,10 @@ vec3 colorScale(float v) {
     return mix(vec3(1.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), (lv - 0.6666) * 3.0);
 }
 
-// Respuesta GAA: SELECCION (default) o PROMEDIO (override de A/B).
+// Respuesta en un borde APROBADO: PROMEDIO (default) o SELECCION (override de A/B).
 vec3 resolvePixel(ivec2 px, int n) {
     if (DepthEdgeParams.x > 1.5) {
-        // SELECCION: dither del autor con la fase TEMPORAL del frame en el hash (la
-        // variedad por frame es lo que hace que el ojo integre el suavizado).
+        // SELECCION: dither del autor con la fase TEMPORAL del frame en el hash.
         float phase = DepthEdgeKernel.z;
         int dither = int(DepthEdgeKernel.y + 0.5);
         vec3 screenCoords = vec3(floor(gl_FragCoord.x) + 0.5, phase, floor(gl_FragCoord.y) + 0.5);
@@ -89,7 +86,7 @@ vec3 resolvePixel(ivec2 px, int n) {
         return texelFetch(MsaaColor, px, s).rgb;
     }
 
-    // PROMEDIO (solo A/B: mezcla en cada costura).
+    // PROMEDIO (default): el AA clasico sobre las N muestras.
     vec3 acc = vec3(0.0);
     for (int i = 0; i < 4; i++) {
         if (i >= n) {
@@ -115,14 +112,14 @@ void main() {
 
     bool gate = DepthEdgeKernel.w > 0.5;
 
-    // PRODUCTO: gate dormido y sin debug => respuesta directa. NO se lee depth (ni la
-    // silueta ni el clasificador intervienen: la seleccion no mezcla en ninguna costura).
+    // Opt-out del gate: respuesta en TODO el cuadro (el PROMEDIO ahi es el resolve MSAA
+    // clasico: suave pero con banda de medio valor en cada escalon de 1 bloque).
     if (!gate && dbg == 0) {
         fragColor = vec4(resolvePixel(px, n), 1.0);
         return;
     }
 
-    // ---------------- camino de DIAGNOSTICO (gate y/o debug activo) ----------------
+    // ---------------- clasificador sobre la depth resuelta 1x ----------------
     float A = DepthEdgeProj.x;
     float B = DepthEdgeProj.y;
 
@@ -148,9 +145,9 @@ void main() {
     bool skyN = (dL >= sky) || (dR >= sky) || (dU >= sky) || (dD >= sky);
     bool silhouette = !isSky && skyN;
 
-    // Clasificador v5: 2da diferencia de 1/dist escalada por el producto de distancias
-    // (paso en BLOQUES, invariante a la pendiente en superficies lisas). Ver diagnostico
-    // arriba: su ruido ~ gradiente local, sin piso fiable => dormido en el producto.
+    // Clasificador: 2da diferencia de 1/dist escalada por el producto de distancias =>
+    // paso en BLOQUES (1/dist es afine en screen space para cualquier plano => en superficies
+    // lisas ~0). El piso DepthEdgeParams.w cubre la cuantizacion del D24 (tambien ~z^2).
     float delta = 0.0;
     if (!isSky) {
         float id0 = (d0 - A) / B;
@@ -192,7 +189,7 @@ void main() {
         fragColor = vec4(colorScale((dMax - dMin) * zRef * zRef / abs(B)), 1.0);
         return;
     }
-    // Debug 1 (mask): rojo donde el gate RESPONDERIA, mundo atenuado.
+    // Debug 1 (mask): rojo donde el gate PROMEDIA, mundo atenuado.
     if (dbg == 1) {
         fragColor = vec4(mix(color0 * 0.25, vec3(1.0, 0.0, 0.0), realEdge ? 1.0 : 0.0), 1.0);
         return;
@@ -207,12 +204,13 @@ void main() {
         return;
     }
 
-    // Gate activo y sin borde real => pixel INTACTO (costuras coplanares, escalones de 1
-    // bloque, cielo). Con gate dormido esto NUNCA se ejecuta (se retorno arriba).
-    if (gate && !realEdge) {
+    // Sin borde real => pixel INTACTO (costura coplanar, escalon de 1 bloque, terreno
+    // liso): sample 0 tal cual. Es lo que evita la rejilla por bloque.
+    if (!realEdge) {
         fragColor = vec4(color0, 1.0);
         return;
     }
 
+    // Borde real (silueta / cumulo de 2+ bloques / borde alpha de hojas) => respuesta.
     fragColor = vec4(resolvePixel(px, n), 1.0);
 }

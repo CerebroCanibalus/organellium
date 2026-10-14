@@ -79,14 +79,22 @@ public final class DepthEdgeAA {
     public static final float PROJECTION_NEAR = 0.05f;
 
     /**
-     * [DELTA v5] Piso de ruido del clasificador en el dominio del paso: la
-     * cuantizacion D32 de la depth en [0.5,1] da error de distancia
-     * |dz/dd| ~= z^2/|B| ~= 40*z^2 por ULP (~2.4e-6*z^2 con |B| ~= 0.025); la 2da
-     * diferencia combina 4 muestras => ruido ~= 4.8e-6*z^2 bloques. delta -=
-     * CURV_NOISE * (factor de escala) descarta caras planas sin mascara (costo:
-     * las medidas quedan sesgadas -0.05 bloques a z=100, -0.8 a z=400).
+     * [DELTA v5/2026-10-14] Piso de ruido del clasificador en el dominio del paso.
+     *
+     * EL RUIDO REAL (calculado y medido 2026-10-14): la profundidad del target es D24
+     * (Vulkan.use24BitsDepthFormat) => ULP = 1/2^24 ~= 5.96e-8 sobre [0,1]. La 2da
+     * diferencia combina 4 errores (eL + eR - 2*e0) => peor caso 4 ULP = 2.38e-7 en depth;
+     * en BLOQUES eso es (2.38e-7)*(z^2/|B|) = 2.38e-7 * 40 z^2 ~= 9.5e-6 * z^2. El piso
+     * viejo (5e-6) cubria ~el 50% del peor caso => a distancia el clasificador disparaba
+     * con la CUANTIZACION sola = la rejilla lejana. Ahora 2e-5 = margen 2x.
+     * Consecuencia honesta: el piso sesga la medida -(2e-5*z^2) bloques (0.2 a z=100,
+     * 1.3 a z=256), asi que escalones de 1 bloque medidos mas alla de z~=225 quedan
+     * bajo el umbral (y ahi tampoco hacen falta: son sub-pixeles). La SILUETA no depende
+     * del piso (test de cielo), asi que el horizonte sigue con AA a cualquier distancia.
+     * El ruido y el senal ambos escalan con z^2 => la resolucion de escalon del formato
+     * es ~2 bloques a z=460; D32_SFLOAT la llevaria a ~2 bloques a z=7000 (follow-up).
      */
-    public static final float CURV_NOISE = 5.0e-6f;
+    public static final float CURV_NOISE = 2.0e-5f;
 
     /**
      * Cielo: el clear depth es exactamente 1.0f (VRenderSystem.DEFAULT_DEPTH_VALUE)
@@ -148,9 +156,10 @@ public final class DepthEdgeAA {
                 float[] t = edgeBlocks();
                 float[] k = kernel();
                 LOGGER.info(
-                        "[DepthEdgeAA] activo (nivel menu={} => {}): respuesta=SELECCION GAA | gate de profundidad={} | rampa low={} .. high={} (solo con gate/debug) | kernel radio={}px sigma={}px | debug={}",
+                        "[DepthEdgeAA] activo (nivel menu={} => {}): respuesta={} | gate de profundidad={} | rampa low={} .. high={} | kernel radio={}px sigma={}px | debug={}",
                         AaOptions.mode(), AaOptions.label(AaOptions.mode()),
-                        gateEnabled() ? "ON (opt-in)" : "OFF (la seleccion no mezcla => sin rejilla)",
+                        responseSelect() ? "SELECCION (dither GAA)" : "PROMEDIO (suave)",
+                        gateEnabled() ? "ON (default)" : "OFF (opt-out)",
                         t[0], t[1], k[0], k[1],
                         parseDebugMode(System.getProperty(DEBUG_FLAG, "off")));
             }
@@ -234,18 +243,17 @@ public final class DepthEdgeAA {
     }
 
     /**
-     * [DELTA v13/2026-10-14] Respuesta del resolve MSAA:
-     *  - SELECCION (DEFAULT): la tecnica GAA del autor. Copia UNA muestra intacta =>
-     *    NUNCA inventa un color intermedio. En una costura coplanar el pixel queda con el
-     *    color de un quad (no una banda de medio valor = la rejilla que producia el
-     *    PROMEDIO); en un borde real, el dither por pixel + la fase temporal por frame
-     *    suavizan sin blur (huella <= 1px). Es lo que valido el General en SSAA.
-     *  - PROMEDIO (opt-in): promedia las N muestras MSAA -> suave pero MEZCLA en cada
-     *    costura del mesher por-bloque (el artefacto original). Solo para A/B.
-     * Override: -Dorganellium.render.depthEdgeAA.response=average|select.
+     * [DELTA v13/2026-10-14] Respuesta del resolve MSAA en un borde APROBADO por el gate:
+     *  - PROMEDIO (DEFAULT): promedia las N muestras => es el AA clasico (suave). En los
+     *    bordes alpha de las hojas (cutout) entrega el blend correcto del coverage.
+     *  - SELECCION (opt-in): la tecnica GAA pura. Sin un downsample que la promedie deja
+     *    un DITHER POR PIXEL ENTERO => medido por el General 2026-10-14: rejilla sobre los
+     *    bloques y dientes de sierra dentro de las hojas. Solo tiene sentido donde algo
+     *    promedia despues (el SSAA 2x downsamplea y ahi si se ve "casi perfecto").
+     * Override: -Dorganellium.render.depthEdgeAA.response=select|average.
      */
     public static boolean responseSelect() {
-        return !"average".equalsIgnoreCase(System.getProperty(FLAG + ".response", "select"));
+        return "select".equalsIgnoreCase(System.getProperty(FLAG + ".response", "average"));
     }
 
     /**
@@ -399,19 +407,28 @@ public final class DepthEdgeAA {
     }
 
     /**
-     * [DELTA 2026-10-14] Gate del clasificador de profundidad: APAGADO por defecto.
+     * [DELTA 2026-10-14] Gate del clasificador de profundidad: **ON por defecto**.
      *
-     * Diagnostico definitivo: el gate nacio cuando la respuesta era un BLUR (ahi si hay
-     * que evitar mezclar en costuras coplanares), pero la SELECCION GAA nunca mezcla y su
-     * ruido (redondeo de interpolacion entre quads coplanares ~ gradiente local) y su senal
-     * (el escalon) viven en la MISMA cantidad => todo piso que mata el ruido mata el
-     * escalon (umbral 0.5/1.0/2.0 = rejilla en los tres casos). Ver AaOptions/doc.
+     * El gate decide DONDE aplicar la respuesta (PROMEDIO, suave) y donde dejar el pixel
+     * INTACTO (sample 0, nitido). Sin gate:
+     *  - el PROMEDIO deja una banda de medio valor en CADA escalon de 1 bloque del terreno
+     *    voxel (el artefacto original: "el blend del MSAA en cada seam del mesher");
+     *  - la SELECCION deja un dither a escala de PIXEL ENTERO (no hay downsample que lo
+     *    promedie - en SSAA lo hace el present; en MSAA no hay; el javadoc v13 lo advertia)
+     *    => rejilla en los bloques y dientes de sierra dentro de las hojas (medido por el
+     *    General 2026-10-14).
+     * Con gate: costuras coplanares y escalones de 1 bloque => NITIDOS (regla de oro);
+     * silueta + escalones de 2+ bloques + bordes alpha (hojas) => PROMEDIADOS (suaves).
      *
-     * Reactivacion opt-in: -Dorganellium.render.depthEdgeAA=true, o cualquier modo debug
-     * activo (mask|delta|blur|depth|spread) porque esos pintan con el clasificador.
+     * Nota: flagOn() sigue en default false (alimenta active() para el Off del menu);
+     * aca la ausencia del flag significa "gate activo".
+     * Opt-out: -Dorganellium.render.depthEdgeAA=false. Los modos debug (mask|delta|blur|
+     * depth|spread) fuerzan el gate porque pintan con el clasificador.
      */
     public static boolean gateEnabled() {
-        return flagOn() || parseDebugMode(System.getProperty(DEBUG_FLAG, "off")) != DEBUG_OFF;
+        String raw = System.getProperty(FLAG);
+        boolean on = raw == null || !"false".equalsIgnoreCase(raw.trim());
+        return on || parseDebugMode(System.getProperty(DEBUG_FLAG, "off")) != DEBUG_OFF;
     }
 
     /**
