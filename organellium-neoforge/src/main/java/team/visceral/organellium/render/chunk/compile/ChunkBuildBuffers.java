@@ -11,10 +11,10 @@ import team.visceral.organellium.render.chunk.data.BuiltSectionMeshParts;
 import team.visceral.organellium.render.chunk.terrain.DefaultTerrainRenderPasses;
 import team.visceral.organellium.render.chunk.terrain.TerrainRenderPass;
 import team.visceral.organellium.render.chunk.terrain.material.Material;
-import team.visceral.organellium.render.chunk.vertex.builder.ChunkMeshBufferBuilder;
+import team.visceral.organellium.render.chunk.vertex.ChunkMeshBufferBuilder;
 import team.visceral.organellium.render.chunk.vertex.format.ChunkVertexType;
 import team.visceral.organellium.common.util.NativeBuffer;
-import team.visceral.organellium.render.chunk.sorting.TranslucentQuadAnalyzer;
+import team.visceral.organellium.render.chunk.TranslucentQuadAnalyzer;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;

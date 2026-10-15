@@ -1,0 +1,518 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
+package team.visceral.organellium.glue;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.AccessibilityOnboardingScreen;
+import net.minecraft.client.gui.screens.GenericMessageScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import team.visceral.organellium.worldgen.light.LightStress;
+import team.visceral.organellium.worldgen.OrganelliumPregenDriver;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Deterministic world bootstrap + pregen orchestration for the A/B harness.
+ *
+ * <p>HISTORY (2026-09-19): the old flight/teleport autopilot modes were REMOVED.
+ * They measured a moving player (latency + FPS), which the A/B harness could not
+ * distinguish from noise for worldgen changes below ~10%. The single remaining
+ * test is <b>pregen</b>: load a chunk view larger than the vanilla 32-chunk cap
+ * (up to {@link OrganelliumPregenDriver#MAX_RADIUS}) and measure raw throughput
+ * (chunks/second) with no player motion.</p>
+ *
+ * <p>Entry point: {@code benchmark-request.txt} in the game dir, written by
+ * {@code scripts/organellium_ab.py}. Format (key=value, one per line):</p>
+ * <pre>
+ *   mode=pregen
+ *   radius=128
+ *   view=8      (opcional: render distance del cliente; default 8)
+ *   seed=1024
+ *   regen=true
+ * </pre>
+ *
+ * <p>The file is consumed on read (deleted) so it can never contaminate a later
+ * session (lesson W2.5). The client boots the world with a fixed seed, arms the
+ * server-side {@link OrganelliumPregenDriver}, and exits the JVM once the driver
+ * reports DONE.</p>
+ */
+// El autopilot ya NO mueve al jugador: abre el mundo deterministico, dispara el
+// pregen server-side y sale. Un solo test, una sola metrica: throughput.
+public final class BenchmarkAutoPilot {
+    private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/Benchmark");
+
+    private static final BenchmarkAutoPilot INSTANCE = new BenchmarkAutoPilot();
+
+    /** Seed used when the request file does not carry one (same on both A/B sides). */
+    private static final long DEFAULT_SEED = 1024L;
+
+    /** Ticks to wait after join before arming the driver (~2s at 20 TPS). */
+    private static final int WORLD_LOAD_GATE_TICKS = 40;
+
+    /**
+     * Hard in-game timeout. Safety net only: the harness also kills the JVM.
+     * Conservative rate assumption of 10 chunks/s keeps this generous.
+     */
+    private static final long MIN_TIMEOUT_SEC = 900L;
+
+    private final AtomicInteger worldLoadGate = new AtomicInteger(0);
+
+    // ---- request state ----
+    private volatile String pendingMode;      // "pregen" | "lightstress" (2026-10-08)
+    private volatile Integer pendingRadius;
+    private volatile Long pendingSeed;
+    private volatile boolean pendingRegen;
+    /** W4.1 lightstress: duracion del loop de ediciones en segundos (request sec=). */
+    private volatile int pendingSec = 60;
+    /** W4.1 lightstress: ediciones por tick (request edits=). */
+    private volatile int pendingEdits = 6;
+    /**
+     * Render distance del cliente durante el pregen. NO es cosmetico:
+     * IntegratedServer fija la view distance del server = max(2, options.renderDistance)
+     * y ChunkMap hace clamp(player.requestedViewDistance, 2, serverViewDistance), asi que
+     * este valor decide cuantos chunks del pregen se le MANDAN al cliente. Con 32 el
+     * cliente recibe el area entera y sus hilos de mesh se comen el CPU del worldgen
+     * (mismo JVM). Con 2 se ve una isla de ~5 chunks. Default 8: el terreno llena la
+     * pantalla (la niebla tapa el borde) y el cliente solo procesa ~289 chunks.
+     */
+    private volatile int pendingView = DEFAULT_VIEW;
+    /** Vista por defecto del pregen (ver {@link #pendingView}). */
+    public static final int DEFAULT_VIEW = 8;
+    /** FPS objetivo durante el pregen (el render thread es CPU del mismo JVM). */
+    private static final int PREGEN_FPS = 30;
+
+    private volatile boolean worldBootstrapped;
+    private volatile boolean started;
+    private volatile boolean exiting;
+    private volatile boolean viewDriftWarned;
+    /** true si el cliente se pauso (ESC) durante el run: la corrida queda invalida. */
+    private volatile boolean pauseDetected;
+    private volatile long startNanos;
+    private volatile long timeoutSec = MIN_TIMEOUT_SEC;
+
+    public static BenchmarkAutoPilot getInstance() {
+        return INSTANCE;
+    }
+
+    private BenchmarkAutoPilot() {
+    }
+
+    public boolean isStarted() {
+        return started;
+    }
+
+    /**
+     * Loads the harness request file. The file presence is the authoritative signal
+     * for benchmark mode (no dependence on Gradle daemon / system-property propagation).
+     */
+    private boolean loadRequestFile() {
+        if (pendingMode != null) {
+            return true;
+        }
+        File req = new File(Minecraft.getInstance().gameDirectory, "benchmark-request.txt");
+        if (!req.isFile()) {
+            LOGGER.debug("No benchmark request file found at {}", req);
+            return false;
+        }
+        try {
+            String mode = null;
+            Integer radius = null;
+            Integer view = null;
+            Long seed = null;
+            Integer sec = null;
+            Integer edits = null;
+            boolean regen = false;
+            for (String line : Files.readAllLines(req.toPath(), StandardCharsets.UTF_8)) {
+                String s = line.trim();
+                if (s.isEmpty() || s.startsWith("#")) {
+                    continue;
+                }
+                int eq = s.indexOf('=');
+                if (eq <= 0) {
+                    continue;
+                }
+                String key = s.substring(0, eq).trim();
+                String val = s.substring(eq + 1).trim();
+                switch (key) {
+                    case "mode" -> mode = val;
+                    case "radius" -> {
+                        try {
+                            radius = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    case "view" -> {
+                        try {
+                            view = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    case "seed" -> {
+                        try {
+                            seed = Long.parseLong(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    case "sec" -> {
+                        try {
+                            sec = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    case "edits" -> {
+                        try {
+                            edits = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    case "regen" -> regen = val.equalsIgnoreCase("true");
+                    default -> {
+                    }
+                }
+            }
+            // W4.1 (2026-10-08): modo lightstress - bootstrap del mundo + loop de
+            // ediciones de luz (medicion de gameplay, ver worldgen/light/LightStress).
+            if ("lightstress".equalsIgnoreCase(mode)) {
+                this.pendingMode = "lightstress";
+                this.pendingSeed = seed;
+                this.pendingRegen = regen;
+                this.pendingSec = sec != null ? Math.max(5, Math.min(600, sec)) : 60;
+                this.pendingEdits = edits != null ? Math.max(1, Math.min(64, edits)) : 6;
+                if (view != null) {
+                    this.pendingView = Math.max(2, Math.min(32, view));
+                }
+                this.timeoutSec = this.pendingSec + 180L;
+                LOGGER.info("Benchmark lightstress request loaded: sec={} edits={} view={} seed={} timeout={}s",
+                        this.pendingSec, this.pendingEdits, this.pendingView, seed, this.timeoutSec);
+                consumeRequestFile(req);
+                return true;
+            }
+            if ("pregen".equalsIgnoreCase(mode) && radius != null) {
+                this.pendingMode = "pregen";
+                this.pendingRadius = radius;
+                this.pendingSeed = seed;
+                this.pendingRegen = regen;
+                if (view != null) {
+                    this.pendingView = Math.max(2, Math.min(32, view));
+                }
+                this.timeoutSec = computeTimeout(radius);
+                LOGGER.info("Benchmark pregen request loaded: radius={} view={} seed={} regen={} timeout={}s",
+                        radius, this.pendingView, seed, regen, this.timeoutSec);
+                consumeRequestFile(req);
+                return true;
+            }
+            LOGGER.warn("Benchmark request file {} unsupported (mode={}); supported: mode=pregen, "
+                    + "mode=lightstress (flight/teleport removed 2026-09-19)", req, mode);
+        } catch (IOException e) {
+            LOGGER.error("Could not read benchmark request file {}", req, e);
+        }
+        return false;
+    }
+
+    /**
+     * Consume-on-delete: borra el request file tras leerlo (leccion W2.5: un request
+     * huerfano en run/ contamina la siguiente sesion que comparta directorio).
+     */
+    private void consumeRequestFile(File req) {
+        try {
+            Files.deleteIfExists(req.toPath());
+            LOGGER.info("Benchmark request file consumed (deleted): {}", req);
+        } catch (IOException e) {
+            LOGGER.warn("Could not delete consumed benchmark request file {}", req, e);
+        }
+    }
+
+    /** Timeout generoso: asume >= 10 chunks/s. Solo red de seguridad. */
+    private static long computeTimeout(int radius) {
+        long side = 2L * radius + 1L;
+        long total = side * side;
+        return Math.max(MIN_TIMEOUT_SEC, total / 10L + 300L);
+    }
+
+    /**
+     * Bootstraps a world with a fixed seed so both sides of the A/B generate the
+     * exact same terrain. Fired from the title screen once the request is armed.
+     */
+    @SubscribeEvent
+    public void onScreenInit(ScreenEvent.Init.Post event) {
+        if (worldBootstrapped) {
+            return;
+        }
+        if (!(event.getScreen() instanceof TitleScreen || event.getScreen() instanceof AccessibilityOnboardingScreen)) {
+            return;
+        }
+        if (pendingMode == null) {
+            loadRequestFile();
+        }
+        if (pendingMode == null) {
+            return;
+        }
+        worldBootstrapped = true;
+
+        long seed = DEFAULT_SEED;
+        if (pendingSeed != null) {
+            seed = pendingSeed;
+        } else {
+            String seedProp = System.getProperty("organellium.benchmark.seed");
+            if (seedProp != null) {
+                try {
+                    seed = Long.parseLong(seedProp);
+                } catch (NumberFormatException e) {
+                    LOGGER.warn("Invalid organellium.benchmark.seed '{}', using default {}", seedProp, DEFAULT_SEED);
+                }
+            }
+        }
+
+        Minecraft mc = Minecraft.getInstance();
+        var messageScreen = new GenericMessageScreen(Component.literal("Opening benchmark world (seed " + seed + ")..."));
+        mc.forceSetScreen(messageScreen);
+        String levelName = "organellium-bench-" + seed;
+        // regen=true borra el mundo persistido -> worldgen fresco pre-entrada.
+        boolean regen = pendingRegen || Boolean.getBoolean("organellium.benchmark.regen");
+        if (regen && mc.getLevelSource().levelExists(levelName)) {
+            try (var access = mc.getLevelSource().createAccess(levelName)) {
+                access.deleteLevel();
+                LOGGER.info("Benchmark world DELETED for regen: name={} (worldgen fresco pre-entrada)", levelName);
+            } catch (Exception e) {
+                LOGGER.warn("Benchmark regen: no pude borrar {} ({}), se reutiliza", levelName, e.toString());
+            }
+        }
+        if (mc.getLevelSource().levelExists(levelName)) {
+            mc.createWorldOpenFlows().openWorld(levelName, () -> {
+            });
+            LOGGER.info("Benchmark world opened (existing, reuse): name={} seed={}", levelName, seed);
+        } else {
+            LevelSettings settings = new LevelSettings(levelName, GameType.CREATIVE, false, Difficulty.PEACEFUL, true,
+                    new GameRules(), WorldDataConfiguration.DEFAULT);
+            mc.createWorldOpenFlows().createFreshLevel(settings.levelName(), settings,
+                    new WorldOptions(seed, true, false), registry ->
+                            registry.registryOrThrow(Registries.WORLD_PRESET)
+                                    .getHolderOrThrow(WorldPresets.NORMAL).value().createWorldDimensions(),
+                    messageScreen);
+            LOGGER.info("Benchmark world created (fresh): name={} seed={} (NORMAL preset)", levelName, seed);
+        }
+    }
+
+    /** Client tick: arm the driver once the world is ready, then poll until DONE. */
+    @SubscribeEvent
+    public void onClientTick(ClientTickEvent.Post event) {
+        if (pendingMode == null) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+
+        // El MC hace mouse grab al entrar al mundo del bench: el cursor queda
+        // atrapado ~1s por corrida (queja del General 2026-10-07). Patron ya
+        // probado en VanillaBaselineBenchmark (CHANGELOG 2026-08-12):
+        // releaseMouse() durante corridas -> el jugador conserva su cursor.
+        mc.mouseHandler.releaseMouse();
+
+        if (!started) {
+            if (mc.player != null && mc.level != null) {
+                if (worldLoadGate.incrementAndGet() >= WORLD_LOAD_GATE_TICKS) {
+                    started = true;
+                    if ("lightstress".equals(pendingMode)) {
+                        armLightStress(mc);
+                    } else {
+                        armPregen(mc);
+                    }
+                }
+            }
+            return;
+        }
+
+        // W4.1: modo lightstress - espera a que LightStress termine (o timeout).
+        // Sin las guardas de pregen (vista/fps/pausa): el test corto no las necesita
+        // y el MSPT lo reporta el propio LightStress.
+        if ("lightstress".equals(pendingMode)) {
+            if (LightStress.INSTANCE.isDone()) {
+                if (!exiting) {
+                    exiting = true;
+                    LOGGER.info("Benchmark lightstress complete - exiting for harness.");
+                    exitClient();
+                }
+            } else if (!exiting && (System.nanoTime() - startNanos) / 1_000_000_000L > timeoutSec) {
+                exiting = true;
+                LOGGER.warn("Benchmark lightstress TIMEOUT after {}s (loop still armed) - exiting anyway.",
+                        timeoutSec);
+                exitClient();
+            }
+            return;
+        }
+
+        if (OrganelliumPregenDriver.getInstance().isDone()) {
+            if (!exiting) {
+                exiting = true;
+                LOGGER.info("Benchmark pregen complete - exiting for harness. {}",
+                        OrganelliumPregenDriver.getInstance().report());
+                exitClient();
+            }
+            return;
+        }
+
+        // GUARD de medicon: la vista del cliente es un CONFOUNDER (decide cuantos chunks
+        // del pregen le manda el servidor al cliente, y su mesh compite por CPU con el
+        // worldgen en el mismo JVM). Si alguien la cambia a mitad del run el numero deja
+        // de ser comparable, asi que la re-forzamos cada tick.
+        if (mc.options.renderDistance().get() != pendingView) {
+            if (!viewDriftWarned) {
+                viewDriftWarned = true;
+                LOGGER.warn("Benchmark pregen: render distance cambiada a {} a mitad del run "
+                                + "(esperado {}). Se re-fuerza; si no, la medicion queda contaminada.",
+                        mc.options.renderDistance().get(), pendingView);
+            }
+            mc.options.renderDistance().set(pendingView);
+        }
+        if (mc.options.framerateLimit().get() != PREGEN_FPS) {
+            mc.options.framerateLimit().set(PREGEN_FPS);
+        }
+        // La pausa (ESC a mitad del run) detiene el servidor integrado: progreso
+        // congelado con phaseWork normal (obs. ronda 3 B r2 -> 25.0 ch/s artificiales,
+        // tickingGenerated delta=0). Se marca para que el A/B la descarte.
+        if (mc.isPaused() && !pauseDetected) {
+            pauseDetected = true;
+            LOGGER.warn("Benchmark pregen: PAUSA detectada (cliente pausado) a mitad del run. "
+                    + "ESTA CORRIDA QUEDA INVALIDA - no pausar durante el A/B "
+                    + "(grep 'PAUSA detectada' al leer los logs).");
+        }
+
+        long elapsedSec = (System.nanoTime() - startNanos) / 1_000_000_000L;
+        if (elapsedSec > timeoutSec) {
+            if (!exiting) {
+                exiting = true;
+                LOGGER.warn("Benchmark pregen TIMEOUT after {}s (driver still active) - exiting anyway. {}",
+                        elapsedSec, OrganelliumPregenDriver.getInstance().report());
+                exitClient();
+            }
+        }
+    }
+
+    /**
+     * W4.1: arma el loop de ediciones de luz ( {@link LightStress} ) en el hilo del
+     * servidor integrado. Mismo perfil de carga que pregen (view/fps fijos) para que
+     * el MSPT del stress sea comparable entre corridas.
+     */
+    private void armLightStress(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        if (server == null) {
+            LOGGER.error("Benchmark lightstress requires an integrated server; aborting.");
+            return;
+        }
+        mc.options.renderDistance().set(pendingView);
+        mc.options.simulationDistance().set(5);
+        mc.options.framerateLimit().set(PREGEN_FPS);
+        this.startNanos = System.nanoTime();
+        int sec = pendingSec;
+        int edits = pendingEdits;
+        server.execute(() -> LightStress.INSTANCE.start(server.overworld(), sec, edits));
+        LOGGER.info("Benchmark lightstress armed: sec={} edits/tick={} view={} fps={} (server-side light test)",
+                sec, edits, pendingView, PREGEN_FPS);
+        if (mc.player != null) {
+            mc.player.displayClientMessage(
+                    Component.literal("LightStress armed: " + sec + "s x " + edits + " edits/tick"), false);
+        }
+    }
+
+    /** Arms the server-side pregen driver on the integrated server thread. */
+    private void armPregen(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        if (server == null) {
+            LOGGER.error("Benchmark pregen requires an integrated server; aborting.");
+            return;
+        }
+        int radius = pendingRadius != null ? pendingRadius : OrganelliumPregenDriver.MAX_RADIUS;
+        // El pregen es un benchmark SERVER-SIDE: lo que importa es cuanto tarda el
+        // servidor en generar el area, no lo que renderiza el cliente. Pero el cliente
+        // vive en el MISMO JVM, asi que su carga resta. IntegratedServer fija la view
+        // distance del server = max(2, options.renderDistance) y ChunkMap hace
+        // clamp(player.requestedViewDistance, 2, serverViewDistance): con render 32 el
+        // servidor MANDA los 4225 chunks al cliente, sus hilos de mesh saturan los 6
+        // cores fisicos y el worldgen se queda sin CPU (observado: la prueba se cuelga).
+        // Default 8 = terreno hasta el horizonte con niebla (aspecto normal) y solo
+        // ~289 chunks en el cliente. Override con `view=N` en el request.
+        mc.options.renderDistance().set(pendingView);
+        mc.options.simulationDistance().set(5);
+        mc.options.framerateLimit().set(PREGEN_FPS);
+        LOGGER.info("Benchmark pregen: client view={} sim=5 fps={} (server-side throughput test)",
+                pendingView, PREGEN_FPS);
+        // Posicion fija en el ORIGEN (centro del pregen): ambos lados del A/B
+        // reciben el MISMO set de chunks y el cliente no introduce varianza.
+        if (mc.player != null) {
+            mc.player.connection.sendCommand("gamemode spectator");
+            mc.player.setPos(new net.minecraft.world.phys.Vec3(0.0, 120.0, 0.0));
+        }
+        this.startNanos = System.nanoTime();
+        server.execute(() -> {
+            var driver = OrganelliumPregenDriver.getInstance();
+            if (!driver.start(server.overworld(), radius)) {
+                LOGGER.error("Benchmark pregen driver refused to start (already active).");
+            }
+        });
+        LOGGER.info("Benchmark pregen armed: radius={} timeout={}s", radius, timeoutSec);
+        if (mc.player != null) {
+            mc.player.displayClientMessage(
+                    Component.literal("Benchmark pregen armed: radius " + radius + " chunks"), false);
+        }
+    }
+
+    /** Unattended harness: exit the client cleanly so the script can proceed. */
+    private void exitClient() {
+        new Thread(() -> {
+            try {
+                Thread.sleep(3000); // let the last log lines flush
+            } catch (InterruptedException ignored) {
+            }
+            // L1 (muro de luz): drenaje post-DONE antes del exit. El strand de
+            // tareas/refs y las entradas de toDrop se liberan cuando la ventana de
+            // tickets drena (transiciones de nivel); salir a la primera aborta ese
+            // drenaje y el storm de swapSectionMap revienta el heap (medido: OOM
+            // 5s tras DONE en radio 64). Espera hasta drenar (o 120s de tope).
+            long drainStart = System.currentTimeMillis();
+            long pend = team.visceral.organellium.worldgen.OrganelliumPregenDriver
+                    .getInstance().drainPending();
+            while (pend > 8 && System.currentTimeMillis() - drainStart < 120_000L) {
+                LOGGER.info("[Pregen] DRAIN pend={} elapsed={}s", pend,
+                        (System.currentTimeMillis() - drainStart) / 1000L);
+                try {
+                    Thread.sleep(2000);
+                } catch (InterruptedException ignored) {
+                    break;
+                }
+                pend = team.visceral.organellium.worldgen.OrganelliumPregenDriver
+                        .getInstance().drainPending();
+            }
+            LOGGER.info("[Pregen] DRAIN fin pend={} en {}s", pend,
+                    (System.currentTimeMillis() - drainStart) / 1000L);
+            // LUX-0: paridad de luz post-drain (settle del hilo de luz incluido;
+            // solo actua con -Dorganellium.light.parity=<label>).
+            team.visceral.organellium.worldgen.OrganelliumPregenDriver
+                    .getInstance().dumpLightParity();
+            // P6 (2026-10-05): cerrar el dump de paridad ANTES del exit. System.exit NO
+            // dispara ServerStoppingEvent, y el writer solo hace flush cada 500 registros:
+            // sin este cierre, cada corrida pierde una cola distinta y compare-parity ve
+            // conjuntos de chunks distintos entre A y B.
+            if (team.visceral.organellium.worldgen.SurfaceParityDumper.ENABLED) {
+                team.visceral.organellium.worldgen.SurfaceParityDumper.getInstance().close();
+            }
+            LOGGER.info("Benchmark complete - exiting for harness.");
+            System.exit(0);
+        }, "benchmark-exit").start();
+    }
+}

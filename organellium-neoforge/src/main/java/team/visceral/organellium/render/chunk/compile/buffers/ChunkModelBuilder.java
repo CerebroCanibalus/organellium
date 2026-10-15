@@ -3,7 +3,7 @@ package team.visceral.organellium.render.chunk.compile.buffers;
 
 import team.visceral.organellium.render.model.quad.properties.ModelQuadFacing;
 import team.visceral.organellium.render.chunk.terrain.material.Material;
-import team.visceral.organellium.render.chunk.vertex.builder.ChunkMeshBufferBuilder;
+import team.visceral.organellium.render.chunk.vertex.ChunkMeshBufferBuilder;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 
 public interface ChunkModelBuilder {

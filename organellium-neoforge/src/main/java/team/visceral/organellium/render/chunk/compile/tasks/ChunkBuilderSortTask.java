@@ -9,8 +9,8 @@ import team.visceral.organellium.render.chunk.compile.ChunkBuildOutput;
 import team.visceral.organellium.render.chunk.data.BuiltSectionMeshParts;
 import team.visceral.organellium.render.chunk.terrain.TerrainRenderPass;
 import team.visceral.organellium.common.util.NativeBuffer;
-import team.visceral.organellium.common.util.task.CancellationToken;
-import team.visceral.organellium.render.chunk.sorting.TranslucentQuadAnalyzer;
+import team.visceral.organellium.common.util.CancellationToken;
+import team.visceral.organellium.render.chunk.TranslucentQuadAnalyzer;
 
 import java.nio.ByteBuffer;
 import java.util.Map;

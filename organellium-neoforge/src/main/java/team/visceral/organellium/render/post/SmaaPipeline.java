@@ -13,7 +13,7 @@ import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL30C;
 
 import team.visceral.organellium.render.gl.GlObject;
-import team.visceral.organellium.render.gl.array.GlVertexArray;
+import team.visceral.organellium.render.gl.GlVertexArray;
 import team.visceral.organellium.render.gl.shader.GlProgram;
 import team.visceral.organellium.render.gl.shader.GlShader;
 import team.visceral.organellium.render.gl.shader.ShaderConstants;

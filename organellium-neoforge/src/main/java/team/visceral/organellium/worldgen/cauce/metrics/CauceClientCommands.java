@@ -7,7 +7,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import team.visceral.organellium.worldgen.cauce.CauceConfig;
 import team.visceral.organellium.worldgen.cauce.CauceOrchestrator;
-import team.visceral.organellium.worldgen.cauce.gametest.CauceGameTestSession;
+import team.visceral.organellium.worldgen.cauce.CauceGameTestSession;
 
 // Expuestos también bajo /organellium cauce status|metrics|gametest.
 public class CauceClientCommands {

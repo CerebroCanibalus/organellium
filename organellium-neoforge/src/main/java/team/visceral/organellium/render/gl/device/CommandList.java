@@ -1,9 +1,9 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.render.gl.device;
 
-import team.visceral.organellium.render.gl.array.GlVertexArray;
+import team.visceral.organellium.render.gl.GlVertexArray;
 import team.visceral.organellium.render.gl.buffer.*;
-import team.visceral.organellium.render.gl.sync.GlFence;
+import team.visceral.organellium.render.gl.GlFence;
 import team.visceral.organellium.render.gl.tessellation.GlPrimitiveType;
 import team.visceral.organellium.render.gl.tessellation.GlTessellation;
 import team.visceral.organellium.render.gl.tessellation.TessellationBinding;

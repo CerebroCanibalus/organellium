@@ -64,7 +64,7 @@ import net.minecraft.world.phys.Vec3;
 import org.apache.commons.lang3.ArrayUtils;
 import team.visceral.organellium.api.ChunkMeshEvent;
 import team.visceral.organellium.render.ShaderModBridge;
-import team.visceral.organellium.render.chunk.sorting.TranslucentQuadAnalyzer;
+import team.visceral.organellium.render.chunk.TranslucentQuadAnalyzer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 

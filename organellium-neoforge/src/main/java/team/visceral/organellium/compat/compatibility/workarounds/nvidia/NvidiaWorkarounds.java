@@ -2,7 +2,7 @@
 package team.visceral.organellium.compat.compatibility.workarounds.nvidia;
 
 import team.visceral.organellium.compat.compatibility.environment.OSInfo;
-import team.visceral.organellium.common.platform.unix.Libc;
+import team.visceral.organellium.common.platform.Libc;
 import team.visceral.organellium.common.platform.windows.api.Kernel32;
 import team.visceral.organellium.common.platform.windows.WindowsCommandLine;
 import org.slf4j.Logger;

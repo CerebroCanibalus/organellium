@@ -12,7 +12,7 @@ import net.minecraft.network.chat.Component;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import team.visceral.organellium.worldgen.cauce.gametest.CauceGameTestSession;
+import team.visceral.organellium.worldgen.cauce.CauceGameTestSession;
 import team.visceral.organellium.worldgen.cauce.scheduler.CauceLane;
 
 import java.util.Locale;

@@ -4,7 +4,7 @@ package team.visceral.organellium.render.chunk.compile.buffers;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import team.visceral.organellium.render.model.quad.properties.ModelQuadFacing;
 import team.visceral.organellium.render.chunk.terrain.material.Material;
-import team.visceral.organellium.render.chunk.vertex.builder.ChunkMeshBufferBuilder;
+import team.visceral.organellium.render.chunk.vertex.ChunkMeshBufferBuilder;
 import team.visceral.organellium.render.chunk.vertex.format.ChunkVertexEncoder;
 
 import team.visceral.organellium.common.util.ModelQuadUtil;

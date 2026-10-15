@@ -14,7 +14,7 @@ import team.visceral.organellium.render.chunk.data.BuiltSectionInfo;
 import team.visceral.organellium.render.chunk.data.BuiltSectionMeshParts;
 import team.visceral.organellium.render.chunk.terrain.DefaultTerrainRenderPasses;
 import team.visceral.organellium.render.chunk.terrain.TerrainRenderPass;
-import team.visceral.organellium.common.util.task.CancellationToken;
+import team.visceral.organellium.common.util.CancellationToken;
 import team.visceral.organellium.render.world.WorldSlice;
 import team.visceral.organellium.render.world.cloned.ChunkRenderContext;
 import net.minecraft.CrashReport;

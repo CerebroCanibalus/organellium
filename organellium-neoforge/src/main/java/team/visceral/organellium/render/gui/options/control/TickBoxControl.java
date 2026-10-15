@@ -8,7 +8,7 @@ import team.visceral.organellium.api.math.Dim2i;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.navigation.CommonInputs;
 import net.minecraft.client.renderer.Rect2i;
-import team.visceral.organellium.render.gui.theme.DefaultColors;
+import team.visceral.organellium.render.gui.DefaultColors;
 
 public class TickBoxControl implements Control<Boolean> {
     private final Option<Boolean> option;

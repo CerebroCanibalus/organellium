@@ -3,7 +3,7 @@ package team.visceral.organellium.render.model.color;
 
 import team.visceral.organellium.api.render.chunk.OrganelliumBlockAndTintGetter;
 import team.visceral.organellium.render.model.quad.ModelQuadView;
-import team.visceral.organellium.render.model.quad.blender.BlendedColorProvider;
+import team.visceral.organellium.render.model.quad.BlendedColorProvider;
 import team.visceral.organellium.api.util.ColorARGB;
 import net.minecraft.client.color.block.BlockColor;
 import net.minecraft.core.BlockPos;

@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import team.visceral.organellium.worldgen.smoothsending.ExponentialMovingAverage;
+import team.visceral.organellium.worldgen.ExponentialMovingAverage;
 
 /**
  * W-SMOOTH — Suaviza la tasa de envío de chunks al client.

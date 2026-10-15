@@ -2,7 +2,7 @@
 package team.visceral.organellium.render.immediate.model;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import team.visceral.organellium.render.matrix_stack.CachingPoseStack;
+import team.visceral.organellium.render.CachingPoseStack;
 import team.visceral.organellium.common.math.MatrixHelperInternal;
 import team.visceral.organellium.api.vertex.buffer.VertexBufferWriter;
 import team.visceral.organellium.api.vertex.format.common.ModelVertex;

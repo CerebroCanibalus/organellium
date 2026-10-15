@@ -2,10 +2,10 @@
 package team.visceral.organellium.render.model.light;
 
 import team.visceral.organellium.render.model.light.data.LightDataAccess;
-import team.visceral.organellium.render.model.light.flat.FlatLightPipeline;
+import team.visceral.organellium.render.model.light.FlatLightPipeline;
 import team.visceral.organellium.render.model.light.smooth.SmoothLightPipeline;
 import net.neoforged.neoforge.common.NeoForgeConfig;
-import team.visceral.organellium.render.chunk.light.ForgeLightPipeline;
+import team.visceral.organellium.render.chunk.ForgeLightPipeline;
 
 import java.util.EnumMap;
 

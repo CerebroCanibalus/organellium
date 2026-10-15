@@ -34,7 +34,7 @@ import team.visceral.organellium.render.gui.frame.components.SearchTextFieldMode
 import team.visceral.organellium.render.gui.frame.tab.Tab;
 import team.visceral.organellium.render.gui.frame.tab.TabFrame;
 import team.visceral.organellium.render.gui.screen.PromptScreen;
-import team.visceral.organellium.render.gui.theme.DefaultColors;
+import team.visceral.organellium.render.gui.DefaultColors;
 import team.visceral.organellium.render.ShaderModBridge;
 import team.visceral.organellium.common.util.PlatformUtil;
 import org.lwjgl.glfw.GLFW;

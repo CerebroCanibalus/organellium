@@ -21,7 +21,7 @@ import org.spongepowered.asm.mixin.Unique;
  * regions.</p>
  *
  * <p>Anisotropic filtering (16x) is handled separately by
- * {@link team.visceral.organellium.mixin.features.textures.pipeline.AbstractTextureMixin}.</p>
+ * {@link team.visceral.organellium.mixin.features.textures.AbstractTextureMixin}.</p>
  */
 @Mixin(MipmapGenerator.class)
 // Intercepta la generación de mipmaps de sprites para aplicar el pipeline

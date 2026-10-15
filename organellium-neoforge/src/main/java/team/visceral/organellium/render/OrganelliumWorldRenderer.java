@@ -14,7 +14,7 @@ import team.visceral.organellium.Organellium;
 import team.visceral.organellium.worldgen.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.render.gl.device.CommandList;
 import team.visceral.organellium.render.gl.device.RenderDevice;
-import team.visceral.organellium.render.model.quad.blender.BlendedColorProvider;
+import team.visceral.organellium.render.model.quad.BlendedColorProvider;
 import team.visceral.organellium.render.chunk.ChunkRenderMatrices;
 import team.visceral.organellium.render.chunk.RenderSectionManager;
 import team.visceral.organellium.render.chunk.lists.ChunkRenderList;

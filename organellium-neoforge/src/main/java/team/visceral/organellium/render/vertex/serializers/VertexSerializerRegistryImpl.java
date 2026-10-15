@@ -3,7 +3,7 @@ package team.visceral.organellium.render.vertex.serializers;
 
 import it.unimi.dsi.fastutil.longs.Long2ReferenceMap;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
-import team.visceral.organellium.render.vertex.serializers.generated.VertexSerializerFactory;
+import team.visceral.organellium.render.vertex.serializers.VertexSerializerFactory;
 import team.visceral.organellium.api.vertex.format.VertexFormatDescription;
 import team.visceral.organellium.api.vertex.serializer.VertexSerializer;
 import team.visceral.organellium.api.vertex.serializer.VertexSerializerRegistry;

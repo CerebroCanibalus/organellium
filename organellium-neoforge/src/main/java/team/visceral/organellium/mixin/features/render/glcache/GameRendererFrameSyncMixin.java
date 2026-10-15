@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import team.visceral.organellium.render.glcache.ProgramBindCache;
+import team.visceral.organellium.render.ProgramBindCache;
 
 /**
  * Marks the program-bind cache stale once per frame so the first bind always executes.

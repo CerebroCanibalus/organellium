@@ -42,7 +42,7 @@ import net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtension
 import org.apache.commons.lang3.mutable.MutableFloat;
 import org.apache.commons.lang3.mutable.MutableInt;
 import team.visceral.organellium.render.chunk.compile.GlobalChunkBuildContext;
-import team.visceral.organellium.render.fluid.OrganelliumFluidSpriteCache;
+import team.visceral.organellium.render.OrganelliumFluidSpriteCache;
 
 import java.util.Objects;
 

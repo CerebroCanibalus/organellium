@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.mixin.core.render;
 
-import team.visceral.organellium.render.matrix_stack.CachingPoseStack;
+import team.visceral.organellium.render.CachingPoseStack;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.*;

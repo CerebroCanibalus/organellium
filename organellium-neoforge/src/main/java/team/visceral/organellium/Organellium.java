@@ -20,7 +20,7 @@ import team.visceral.organellium.worldgen.cauce.metrics.CauceClientCommands;
 import team.visceral.organellium.render.indirect.IndirectDrawConfig;
 import team.visceral.organellium.compat.OrganelliumCompat;
 import team.visceral.organellium.render.profiling.RenderProfileClientCommands;
-import team.visceral.organellium.common.sodium.FlawlessFrames;
+import team.visceral.organellium.common.FlawlessFrames;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
@@ -102,7 +102,7 @@ public class Organellium {
         FlawlessFrames.onClientInitialization();
         new team.visceral.organellium.render.profiling.LightDebugOverlay();
         // Benchmark autopilot + FPS sampler (harness A/B). Ticker lives on the GAME bus.
-        NeoForge.EVENT_BUS.register(team.visceral.organellium.glue.benchmark.BenchmarkAutoPilot.getInstance());
+        NeoForge.EVENT_BUS.register(team.visceral.organellium.glue.BenchmarkAutoPilot.getInstance());
     }
 
     private static void initializeRenderPipeline() {
@@ -121,7 +121,7 @@ public class Organellium {
 
     private void registerClientCommands(final RegisterClientCommandsEvent event) {
         // New unified dispatcher (preferred)
-        team.visceral.organellium.glue.commands.OrganelliumClientCommands.register(event.getDispatcher());
+        team.visceral.organellium.glue.OrganelliumClientCommands.register(event.getDispatcher());
 
         // Legacy dispatchers — deprecated but kept for muscle-memory
         CauceClientCommands.register(event.getDispatcher());

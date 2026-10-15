@@ -2,7 +2,7 @@
 package team.visceral.organellium.render.chunk.compile.executor;
 
 import team.visceral.organellium.render.chunk.compile.ChunkBuildContext;
-import team.visceral.organellium.common.util.task.CancellationToken;
+import team.visceral.organellium.common.util.CancellationToken;
 
 public interface ChunkJob extends CancellationToken {
     void execute(ChunkBuildContext context);

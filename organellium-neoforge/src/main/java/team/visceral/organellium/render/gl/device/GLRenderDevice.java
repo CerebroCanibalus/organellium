@@ -1,11 +1,11 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.render.gl.device;
 
-import team.visceral.organellium.render.gl.array.GlVertexArray;
+import team.visceral.organellium.render.gl.GlVertexArray;
 import team.visceral.organellium.render.gl.buffer.*;
 import team.visceral.organellium.render.gl.functions.DeviceFunctions;
-import team.visceral.organellium.render.gl.state.GlStateTracker;
-import team.visceral.organellium.render.gl.sync.GlFence;
+import team.visceral.organellium.render.gl.GlStateTracker;
+import team.visceral.organellium.render.gl.GlFence;
 import team.visceral.organellium.render.gl.tessellation.*;
 import team.visceral.organellium.render.gl.util.EnumBitField;
 import org.lwjgl.opengl.*;
@@ -40,7 +40,7 @@ public class GLRenderDevice implements RenderDevice {
         }
 
         BufferUploader.reset();
-        team.visceral.organellium.render.glcache.ProgramBindCache.invalidate();
+        team.visceral.organellium.render.ProgramBindCache.invalidate();
 
         this.stateTracker.clear();
         this.isActive = true;
@@ -53,7 +53,7 @@ public class GLRenderDevice implements RenderDevice {
         }
 
         this.stateTracker.clear();
-        team.visceral.organellium.render.glcache.ProgramBindCache.invalidate();
+        team.visceral.organellium.render.ProgramBindCache.invalidate();
         this.isActive = false;
     }
 

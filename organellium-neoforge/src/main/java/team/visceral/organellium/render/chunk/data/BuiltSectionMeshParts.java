@@ -3,7 +3,7 @@ package team.visceral.organellium.render.chunk.data;
 
 import team.visceral.organellium.render.gl.util.VertexRange;
 import team.visceral.organellium.common.util.NativeBuffer;
-import team.visceral.organellium.render.chunk.sorting.TranslucentQuadAnalyzer;
+import team.visceral.organellium.render.chunk.TranslucentQuadAnalyzer;
 import org.jetbrains.annotations.Nullable;
 
 public class BuiltSectionMeshParts {

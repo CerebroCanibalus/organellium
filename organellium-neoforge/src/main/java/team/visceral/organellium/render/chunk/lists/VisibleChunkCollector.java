@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.Queue;
 import team.visceral.organellium.render.chunk.occlusion.OcclusionCuller;
 import team.visceral.organellium.render.chunk.region.RenderRegion;
-import team.visceral.organellium.common.sodium.FlawlessFrames;
+import team.visceral.organellium.common.FlawlessFrames;
 
 public class VisibleChunkCollector implements OcclusionCuller.Visitor {
     private final ObjectArrayList<ChunkRenderList> sortedRenderLists;

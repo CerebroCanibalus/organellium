@@ -7,7 +7,7 @@ import team.visceral.organellium.render.gl.buffer.*;
 import team.visceral.organellium.render.gl.device.CommandList;
 import team.visceral.organellium.render.gl.device.RenderDevice;
 import team.visceral.organellium.render.gl.functions.BufferStorageFunctions;
-import team.visceral.organellium.render.gl.sync.GlFence;
+import team.visceral.organellium.render.gl.GlFence;
 import team.visceral.organellium.render.gl.util.EnumBitField;
 import team.visceral.organellium.common.util.MathUtil;
 

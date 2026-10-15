@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.worldgen.cauce.jobs;
 
-import team.visceral.organellium.common.util.task.CancellationToken;
+import team.visceral.organellium.common.util.CancellationToken;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 

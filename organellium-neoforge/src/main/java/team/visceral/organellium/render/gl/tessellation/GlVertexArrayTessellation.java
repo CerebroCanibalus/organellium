@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.render.gl.tessellation;
 
-import team.visceral.organellium.render.gl.array.GlVertexArray;
+import team.visceral.organellium.render.gl.GlVertexArray;
 import team.visceral.organellium.render.gl.device.CommandList;
 
 public class GlVertexArrayTessellation extends GlAbstractTessellation {
