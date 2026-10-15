@@ -29,9 +29,15 @@ layout(binding = 0) uniform UBO {
     // x = blend (fuerza del offset, 0..1), y = quality (iteraciones del span search),
     // z = texelScale (escala del paso de busqueda), w = noiseControl (0..1)
     vec4 DepthEdgeKernel;
+    // [DELTA 2026-10-14] x = 1 => usar el ALFA del mapa de SMAA como umbral (la fusion de
+    // HQAA). Con 0 se usa DepthEdgeParams.w (FXAA puro, tier Media).
+    vec4 FxaaFlags;
 };
 
 layout(binding = 1) uniform sampler2D ColorSampler;
+// [DELTA 2026-10-14] binding 2 = slot 1 = mapa de bordes de SMAA (pase 1 de HQAA). En el
+// camino FXAA-solo queda en la textura blanca => el flag lo desactiva.
+layout(binding = 2) uniform sampler2D EdgeMapSampler;
 
 layout(location = 0) in vec2 texCoord;
 layout(location = 0) out vec4 fragColor;
@@ -51,6 +57,16 @@ void main() {
 
     vec2 rcp = vec2(DepthEdgeParams.x, DepthEdgeParams.y);
     float edgeThreshold = DepthEdgeParams.w;
+
+    // [DELTA 2026-10-14] LA FUSION DE HQAA (HQAALFXPS, HQAALite.fx:1535-1536): si el pase de
+    // deteccion de SMAA dejo su mapa en el slot 1, el UMBRAL del FXAA sale del ALFA de ese
+    // mapa (= el umbral adaptativo que calculo SMAA) en vez del uniforme. Eso es lo que hace a
+    // HQAA "HQAA": el detector de SMAA (robusto, por patrones) maneja la puerta del FXAA =>
+    // casi no hay falsos positivos => casi no emborrona. Sin el mapa (slot 1 = blanco) cae al
+    // umbral del uniforme y se comporta como el FXAA puro (tier Media solo-FXAA).
+    if (FxaaFlags.x > 0.5) {
+        edgeThreshold = texture(EdgeMapSampler, texCoord).a;
+    }
     float blendStrength = DepthEdgeKernel.x;
     int maxIterations = max(1, int(DepthEdgeKernel.y + 0.5));
     float texelScale = DepthEdgeKernel.z;

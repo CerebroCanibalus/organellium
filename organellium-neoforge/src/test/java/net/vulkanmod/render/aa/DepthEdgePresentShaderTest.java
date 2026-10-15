@@ -22,6 +22,46 @@ class DepthEdgePresentShaderTest {
     private static final String MSAA_BASE =
             "/assets/vulkanmod/shaders/basic/msaa_select/msaa_select";
 
+    // [DELTA 2026-10-14] HQAA: FXAA (Media) + los 3 pases de SMAA (fase 2).
+    private static final String FXAA_BASE = "/assets/vulkanmod/shaders/basic/fxaa/fxaa";
+    private static final String SMAA_EDGE_BASE = "/assets/vulkanmod/shaders/basic/smaa_edge/smaa_edge";
+    private static final String SMAA_WEIGHTS_BASE = "/assets/vulkanmod/shaders/basic/smaa_weights/smaa_weights";
+    private static final String SMAA_BLEND_BASE = "/assets/vulkanmod/shaders/basic/smaa_blend/smaa_blend";
+
+    @Test
+    void fxaaShadersCompileToSpirv() {
+        assumeWindows();
+        compile(FXAA_BASE + ".vsh", SPIRVUtils.ShaderKind.VERTEX_SHADER);
+        compile(FXAA_BASE + ".fsh", SPIRVUtils.ShaderKind.FRAGMENT_SHADER);
+    }
+
+    @Test
+    void smaaEdgeShadersCompileToSpirv() {
+        assumeWindows();
+        compile(SMAA_EDGE_BASE + ".vsh", SPIRVUtils.ShaderKind.VERTEX_SHADER);
+        compile(SMAA_EDGE_BASE + ".fsh", SPIRVUtils.ShaderKind.FRAGMENT_SHADER);
+    }
+
+    @Test
+    void smaaWeightsShadersCompileToSpirv() {
+        assumeWindows();
+        compile(SMAA_WEIGHTS_BASE + ".vsh", SPIRVUtils.ShaderKind.VERTEX_SHADER);
+        compile(SMAA_WEIGHTS_BASE + ".fsh", SPIRVUtils.ShaderKind.FRAGMENT_SHADER);
+    }
+
+    @Test
+    void smaaBlendShadersCompileToSpirv() {
+        assumeWindows();
+        compile(SMAA_BLEND_BASE + ".vsh", SPIRVUtils.ShaderKind.VERTEX_SHADER);
+        compile(SMAA_BLEND_BASE + ".fsh", SPIRVUtils.ShaderKind.FRAGMENT_SHADER);
+    }
+
+    private static void assumeWindows() {
+        Assumptions.assumeTrue(
+                System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win"),
+                "natives de shaderc solo en Windows (contrato .bat del repo)");
+    }
+
     @Test
     void depthEdgePresentShadersCompileToSpirv() {
         Assumptions.assumeTrue(

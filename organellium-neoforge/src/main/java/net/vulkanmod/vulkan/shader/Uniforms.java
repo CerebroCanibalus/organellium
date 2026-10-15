@@ -105,6 +105,8 @@ public class Uniforms {
         // [DELTA PlaneEdgeAA 2026-10-14] mascara por identidad de plano: enable + umbral
         // de escalon + perpendiculares + debug. Solo lo lee msaa_select.fsh.
         vec4f_uniformMap.put("PlaneEdgeParams", net.vulkanmod.render.aa.DepthEdgeUniforms::plane);
+        // [DELTA 2026-10-14] FxaaFlags: 5o vec4 del UBO de fxaa.fsh (fusion HQAA).
+        vec4f_uniformMap.put("FxaaFlags", net.vulkanmod.render.aa.DepthEdgeUniforms::fxaaFlags);
 
     }
 }

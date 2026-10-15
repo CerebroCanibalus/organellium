@@ -35,6 +35,9 @@ public final class DepthEdgeUniforms {
     //   z = bordes perpendiculares reciben AA (0/1)
     //   w = modo debug propio (PlaneEdgeAA.DEBUG_*, 0 = off)
     private static final MappedBuffer PLANE = new MappedBuffer(4 * Float.BYTES);
+    // [DELTA 2026-10-14] 5o vec4 del UBO de fxaa.fsh: flags de la fusion HQAA (x = usar el
+    // alfa del mapa de SMAA como umbral del FXAA).
+    private static final MappedBuffer FLAGS = new MappedBuffer(4 * Float.BYTES);
 
     private DepthEdgeUniforms() {
     }
@@ -208,6 +211,17 @@ public final class DepthEdgeUniforms {
         KERNEL.putFloat(4, 12.0f);
         KERNEL.putFloat(8, 1.0f);
         KERNEL.putFloat(12, 0.0f);
+
+        // [DELTA 2026-10-14] Flags.x = usar el alfa del mapa de SMAA como umbral (cadena HQAA).
+        FLAGS.putFloat(0, AaOptions.hqaa() ? 1.0f : 0.0f);
+        FLAGS.putFloat(4, 0.0f);
+        FLAGS.putFloat(8, 0.0f);
+        FLAGS.putFloat(12, 0.0f);
+    }
+
+    /** [DELTA 2026-10-14] 5o vec4 del UBO de fxaa.fsh (flags de la fusion HQAA). */
+    public static MappedBuffer fxaaFlags() {
+        return FLAGS;
     }
 
     /** Escribe los uniforms del frame (una vez por present, antes del draw). */

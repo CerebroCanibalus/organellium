@@ -26,8 +26,12 @@ public final class FxaaPipeline implements PipelineDefinition {
         Vector4f DepthEdgeParams;
         // Kernel = blend, quality (iteraciones), texelScale, noiseControl.
         Vector4f DepthEdgeKernel;
+        // [DELTA 2026-10-14] Flags = x = usar el alfa del mapa de SMAA como umbral (fusion HQAA).
+        Vector4f FxaaFlags;
     }
 
     // binding 1 = slot 0 de VTextureSelector = color del mundo.
     @Sampler(binding = 1) int Sampler0;
+    // [DELTA 2026-10-14] binding 2 = slot 1 = mapa de bordes de SMAA (cadena HQAA).
+    @Sampler(binding = 2) int Sampler1;
 }

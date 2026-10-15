@@ -330,6 +330,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             providers.systemProperty("organellium.render.msaa").orNull?.let {
                 systemProperty("organellium.render.msaa", it)
             }
+
+            providers.systemProperty("organellium.render.hqaa").orNull?.let {
+                systemProperty("organellium.render.hqaa", it)
+            }
             // [DELTA v10] Reparto espacial/temporal del resolve por SELECCION
             // (docs/architecture/aa-gaussian.md). Solo se reenvia si la sesion lo setea.
             providers.systemProperty("organellium.render.aaSpatial").orNull?.let {

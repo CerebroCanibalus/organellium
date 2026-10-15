@@ -134,6 +134,15 @@ public final class AaOptions {
     }
 
     /**
+     * [DELTA 2026-10-14] HQAA (cadena SMAA + FXAA + fusion) = la version completa del tier
+     * MEDIA. Flag de sesion mientras se integra la plomeria de multi-pase:
+     * -Dorganellium.render.hqaa=true. Sin el, MEDIA = FXAA puro.
+     */
+    public static boolean hqaa() {
+        return "true".equalsIgnoreCase(System.getProperty("organellium.render.hqaa", "false"));
+    }
+
+    /**
      * [DELTA 2026-10-14] FXAA (tier BAJO, en validacion): post-proceso ESPACIAL, port de HQAA
      * (FXAA 3.11 con luma por canal dominante + spans diagonales). Flag de sesion mientras se
      * mide: -Dorganellium.render.fxaa=true. NO arregla el aliasing de texturas (eso es TAA/MSAA).
