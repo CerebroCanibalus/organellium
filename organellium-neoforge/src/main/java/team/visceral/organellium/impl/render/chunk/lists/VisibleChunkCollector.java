@@ -2,7 +2,7 @@
 package team.visceral.organellium.impl.render.chunk.lists;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
+import team.visceral.organellium.worldgen.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.impl.render.chunk.ChunkUpdateType;
 import team.visceral.organellium.impl.render.chunk.RenderSection;
 import java.util.ArrayDeque;

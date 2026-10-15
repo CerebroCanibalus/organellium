@@ -6,7 +6,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.ModifyConstant;
-import team.visceral.organellium.impl.light.LightBatchConfig;
+import team.visceral.organellium.worldgen.light.LightBatchConfig;
 
 /**
  * [DELTA] W4.1 ataque 3 - parte el batch del light engine (vanilla = 1000 tareas).

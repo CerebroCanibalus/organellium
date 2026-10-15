@@ -14,7 +14,7 @@ import net.minecraft.world.level.chunk.SingleValuePalette;
 import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseChunk;
-import team.visceral.organellium.impl.worldgen.VanillaBlockStateRef;
+import team.visceral.organellium.worldgen.engine.VanillaBlockStateRef;
 
 /**
  * W3.10: Port FastWorldgen.populateNoise 1.21.1 a Mojang mappings.

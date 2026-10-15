@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import team.visceral.organellium.impl.light.LightUpdateStats;
+import team.visceral.organellium.worldgen.light.LightUpdateStats;
 
 /**
  * [DELTA] W4.0 sonda de luz - timer de {@code LightEngine.runLightUpdates} (el BFS real:

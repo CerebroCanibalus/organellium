@@ -7,7 +7,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import team.visceral.organellium.impl.worldgen.VanillaBlockStateRef;
+import team.visceral.organellium.worldgen.engine.VanillaBlockStateRef;
 
 import java.lang.reflect.Field;
 import java.util.EnumSet;

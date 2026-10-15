@@ -1,48 +1,108 @@
 #!/usr/bin/env python3
-# Reemplazo de paquete a NIVEL DE BYTES (seguro por construccion: no decodifica nada).
-# Uso: python scripts/_apply_rename.py <archivo> [<archivo> ...]
-import sys
+"""
+rename_package_bytes.py - Reemplazo de paquete a NIVEL DE BYTES.
+
+SEGURO POR CONSTRUCCION: no decodifica ni re-encodea nada. Lee bytes, reemplaza
+secuencias ASCII y escribe bytes. No puede corromper UTF-8, BOM ni line endings.
+
+POR QUE EXISTE (landmine medido 2026-10-15): reescribir archivos con
+ReadAllText/WriteAllText de PowerShell pasando una encoding explicita CORROMPE EN
+SILENCIO los archivos con BOM UTF-8 (AGENTS.md: EF BB BF). ReadAllText(path, enc)
+DETECTA el BOM: decodifica UTF-8 (caracteres reales: circulo tachado, em-dash) y
+despues ESCRIBE con la encoding dada; los caracteres fuera de ella caen al
+best-fit del encoder (circulo tachado -> '?', em-dash -> '-') y TODO el archivo
+queda reescrito. Un test con GetString/GetBytes NO lo ve (no pasa por el BOM).
+
+Uso:
+    python scripts/rename_package_bytes.py --pair old=new [--pair old2=new2 ...] <archivo|dir> ...
+    python scripts/rename_package_bytes.py --pair a.b.c=x.y.z --dry-run src/
+    python scripts/rename_package_bytes.py --pair old=new --list   # solo lista, no escribe
+
+Extensiones que procesa: .java .kts .json .properties .toml .accesswidener .md
+(dirs: se recorre recursivo; se saltan build/, .git/, .gradle/, run/, test-server/).
+Reporta por archivo: reemplazos y bytes altos antes/despues (deben coincidir).
+"""
+import argparse
 import os
+import sys
 
-PAIRS = [
-    (b"team.visceral.organellium.impl.server", b"team.visceral.organellium.worldgen"),
-    (b"team/visceral/organellium/impl/server", b"team/visceral/organellium.worldgen"),
-    (b"impl.server", b"worldgen"),
-    (b"impl/server", b"worldgen"),
-]
-
-
-def apply(path):
-    with open(path, "rb") as fh:
-        data = fh.read()
-    orig = data
-    hits = 0
-    for old, new in PAIRS:
-        hits += data.count(old)
-        data = data.replace(old, new)
-    if data != orig:
-        with open(path, "wb") as fh:
-            fh.write(data)
-        return hits
-    return 0
+EXTS = (".java", ".kts", ".json", ".properties", ".toml", ".accesswidener", ".md")
+SKIP_DIRS = ("build", ".git", ".gradle", "run", "test-server", ".settings", "idea")
 
 
 def high(b):
     return sum(1 for x in b if x > 127)
 
 
-total = 0
-for p in sys.argv[1:]:
-    if not os.path.exists(p):
-        print("  FALTA: %s" % p)
-        continue
-    with open(p, "rb") as fh:
-        before = fh.read()
-    h = apply(p)
-    with open(p, "rb") as fh:
-        after = fh.read()
-    print("  %-55s reemplazos=%3d  bytes altos: %d -> %d  %s" % (
-        os.path.basename(p), h, high(before), high(after),
-        "OK" if high(before) == high(after) else "!!! BYTES PERDIDOS !!!"))
-    total += h
-print("  total reemplazos: %d" % total)
+def process(path, pairs, dry):
+    with open(path, "rb") as fh:
+        data = fh.read()
+    orig = data
+    hits = 0
+    for old, new in pairs:
+        hits += data.count(old)
+        data = data.replace(old, new)
+    if data == orig:
+        return None
+    if not dry:
+        with open(path, "wb") as fh:
+            fh.write(data)
+    return (hits, high(orig), high(data))
+
+
+def iter_files(targets):
+    for t in targets:
+        if os.path.isfile(t):
+            if t.endswith(EXTS):
+                yield t
+        elif os.path.isdir(t):
+            for root, dirs, files in os.walk(t):
+                dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+                for fn in files:
+                    if fn.endswith(EXTS):
+                        yield os.path.join(root, fn)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--pair", action="append", required=True, help="old=new (repetible; se aplican EN ORDEN)")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--list", action="store_true", help="lista archivos afectados, no escribe")
+    ap.add_argument("targets", nargs="+")
+    args = ap.parse_args()
+
+    pairs = []
+    for p in args.pair:
+        if "=" not in p:
+            print("ERROR: --pair necesita formato old=new: %s" % p)
+            return 2
+        old, new = p.split("=", 1)
+        pairs.append((old.encode("utf-8"), new.encode("utf-8")))
+
+    changed, total_hits, lost = 0, 0, []
+    for path in iter_files(args.targets):
+        r = process(path, pairs, args.dry_run or args.list)
+        if r is None:
+            continue
+        hits, hb, ha = r
+        changed += 1
+        total_hits += hits
+        if args.list:
+            print("  %s  (%d reemplazos)" % (path, hits))
+            continue
+        flag = "OK" if hb == ha else "!!! BYTES PERDIDOS !!!"
+        if hb != ha:
+            lost.append(path)
+        print("  %-88s hits=%3d  altos: %d -> %d  %s" % (path[-88:], hits, hb, ha, flag))
+
+    verb = "afectaria" if (args.dry_run or args.list) else "modificado"
+    print("  ---")
+    print("  %s: %d archivo(s), %d reemplazos" % (verb, changed, total_hits))
+    if lost:
+        print("  !!! %d archivo(s) con BYTES ALTOS PERDIDOS -> revisar encoding !!!" % len(lost))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

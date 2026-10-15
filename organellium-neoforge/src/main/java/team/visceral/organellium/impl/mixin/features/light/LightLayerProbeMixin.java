@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import team.visceral.organellium.impl.light.LightLayerProbe;
+import team.visceral.organellium.worldgen.light.LightLayerProbe;
 
 /**
  * [DELTA] W4.1 gate de diseno 2a - probe exacto de la cache de getLayer.

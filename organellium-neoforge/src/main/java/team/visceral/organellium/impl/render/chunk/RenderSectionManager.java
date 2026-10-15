@@ -7,16 +7,16 @@ import it.unimi.dsi.fastutil.longs.Long2ReferenceMaps;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.*;
 import team.visceral.organellium.impl.Organellium;
-import team.visceral.organellium.impl.cauce.CauceConfig;
-import team.visceral.organellium.impl.cauce.CauceOrchestrator;
-import team.visceral.organellium.impl.cauce.jobs.CauceCancellationToken;
-import team.visceral.organellium.impl.cauce.jobs.CauceChunkJobRouter;
-import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
-import team.visceral.organellium.impl.cauce.metrics.VertigoMetrics;
-import team.visceral.organellium.impl.cauce.scheduler.CauceLane;
-import team.visceral.organellium.impl.cauce.scheduler.VertigoPriority;
-import team.visceral.organellium.impl.cauce.snapshot.CauceChunkRenderContext;
-import team.visceral.organellium.impl.cauce.snapshot.SectionSnapshotCache;
+import team.visceral.organellium.worldgen.cauce.CauceConfig;
+import team.visceral.organellium.worldgen.cauce.CauceOrchestrator;
+import team.visceral.organellium.worldgen.cauce.jobs.CauceCancellationToken;
+import team.visceral.organellium.worldgen.cauce.jobs.CauceChunkJobRouter;
+import team.visceral.organellium.worldgen.cauce.metrics.ChunkLifecycleMetrics;
+import team.visceral.organellium.worldgen.cauce.metrics.VertigoMetrics;
+import team.visceral.organellium.worldgen.cauce.scheduler.CauceLane;
+import team.visceral.organellium.worldgen.cauce.scheduler.VertigoPriority;
+import team.visceral.organellium.worldgen.cauce.snapshot.CauceChunkRenderContext;
+import team.visceral.organellium.worldgen.cauce.snapshot.SectionSnapshotCache;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import team.visceral.organellium.impl.gl.device.CommandList;
@@ -262,7 +262,7 @@ public class RenderSectionManager {
         this.rebuildLists = visitor.getRebuildLists();
 
                 // a la cámara ANTES de que submitRebuildTasks las drene hacia Cauce.
-        // Pure ordering — el estado final es idéntico (ver impl/cauce/scheduler/VertigoPriority).
+        // Pure ordering — el estado final es idéntico (ver worldgen/cauce/scheduler/VertigoPriority).
         VertigoPriority.sortRebuildLists(this.rebuildLists,
                 this.cameraPosition.x, this.cameraPosition.y, this.cameraPosition.z);
 

@@ -251,8 +251,8 @@ public final class OrganelliumPregenDriver {
         ChunkDispatchStats.getInstance().enable();
         // W4.0 sonda de luz: limpia contadores de la sesion. Solo con el flag ON
         // (con OFF los mixins gateados ni se aplicaron y nada se acumula).
-        if (team.visceral.organellium.impl.light.LightUpdateStats.isEnabled()) {
-            team.visceral.organellium.impl.light.LightUpdateStats.reset();
+        if (team.visceral.organellium.worldgen.light.LightUpdateStats.isEnabled()) {
+            team.visceral.organellium.worldgen.light.LightUpdateStats.reset();
         }
         // Estado de la sonda de ventana adaptativa (E2b).
         windowLimit = MAX_INFLIGHT;
@@ -551,8 +551,8 @@ public final class OrganelliumPregenDriver {
         }
         // W4.0 sonda de luz: trabajo REAL del light engine (BFS en el hilo light + su
         // batch) como % del wall del pregen. Vacio salvo -Dorganellium.light.stats=true.
-        if (team.visceral.organellium.impl.light.LightUpdateStats.isEnabled()) {
-            for (String line : team.visceral.organellium.impl.light.LightUpdateStats.report(wallNanos).split("\n")) {
+        if (team.visceral.organellium.worldgen.light.LightUpdateStats.isEnabled()) {
+            for (String line : team.visceral.organellium.worldgen.light.LightUpdateStats.report(wallNanos).split("\n")) {
                 LOGGER.info(line);
             }
         }
@@ -677,12 +677,12 @@ public final class OrganelliumPregenDriver {
      * dumper espera quiescencia del hilo de luz). Sin armado = no-op total.
      */
     public void dumpLightParity() {
-        if (!team.visceral.organellium.impl.light.LightParityDumper.isEnabled()
+        if (!team.visceral.organellium.worldgen.light.LightParityDumper.isEnabled()
                 || level == null || radius <= 0) {
             return;
         }
         try {
-            team.visceral.organellium.impl.light.LightParityDumper.dump(level, radius);
+            team.visceral.organellium.worldgen.light.LightParityDumper.dump(level, radius);
         } catch (Throwable t) {
             LOGGER.warn("[LightParity] dump fallo: {}", t.toString(), t);
         }

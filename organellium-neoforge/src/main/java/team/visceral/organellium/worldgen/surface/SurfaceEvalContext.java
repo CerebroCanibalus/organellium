@@ -9,7 +9,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.NoiseChunk;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.synth.NormalNoise;
-import team.visceral.organellium.impl.worldgen.VanillaBlockStateRef;
+import team.visceral.organellium.worldgen.engine.VanillaBlockStateRef;
 
 /**
  * Contexto de evaluacion de reglas de superficie sin allocaciones.

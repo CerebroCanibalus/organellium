@@ -35,7 +35,7 @@ import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.model.data.ModelData;
 import team.visceral.organellium.api.ChunkDataBuiltEvent;
-import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
+import team.visceral.organellium.worldgen.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.impl.chunk.MeshAppenderRenderer;
 import team.visceral.organellium.impl.model.UnwrappableBakedModel;
 

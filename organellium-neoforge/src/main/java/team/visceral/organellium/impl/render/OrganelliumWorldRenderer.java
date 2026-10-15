@@ -11,7 +11,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexMultiConsumer;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import team.visceral.organellium.impl.Organellium;
-import team.visceral.organellium.impl.cauce.metrics.ChunkLifecycleMetrics;
+import team.visceral.organellium.worldgen.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.impl.gl.device.CommandList;
 import team.visceral.organellium.impl.gl.device.RenderDevice;
 import team.visceral.organellium.impl.model.quad.blender.BlendedColorProvider;

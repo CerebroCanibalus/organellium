@@ -19,7 +19,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import team.visceral.organellium.impl.light.LightStress;
+import team.visceral.organellium.worldgen.light.LightStress;
 import team.visceral.organellium.worldgen.OrganelliumPregenDriver;
 
 import java.io.File;
@@ -188,7 +188,7 @@ public final class BenchmarkAutoPilot {
                 }
             }
             // W4.1 (2026-10-08): modo lightstress - bootstrap del mundo + loop de
-            // ediciones de luz (medicion de gameplay, ver impl/light/LightStress).
+            // ediciones de luz (medicion de gameplay, ver worldgen/light/LightStress).
             if ("lightstress".equalsIgnoreCase(mode)) {
                 this.pendingMode = "lightstress";
                 this.pendingSeed = seed;
