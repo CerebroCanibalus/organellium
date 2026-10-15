@@ -284,6 +284,20 @@ public final class DepthEdgeAA {
     }
 
     /**
+     * [DELTA 2026-10-14] SKIP DE CIELO del promedio consciente del cielo (default FALSE).
+     * MOTIVO (MEDIDO EN CLIENTE con debug=change): con el skip ON el resolve SALTEABA TODAS
+     * las muestras (MsaaDepth se leia como cielo) => counted == 0 => el promedio devolvia la
+     * muestra 0 => CERO AA en toda la pantalla (R=0 G=0 B>0 = pantalla AZUL en el debug),
+     * aunque la mascara encienda y las muestras MSAA sean distintas entre si.
+     * Default OFF => el promedio promedia las N muestras SIEMPRE (resolve MSAA clasico).
+     * Override: -Dorganellium.render.depthEdgeAA.skySkip=true (restaura el skip, que evita
+     * el halo claro en las siluetas SOLO si el umbral de cielo es correcto).
+     */
+    public static boolean skySkip() {
+        return "true".equalsIgnoreCase(System.getProperty(FLAG + ".skySkip", "false"));
+    }
+
+    /**
      * [DELTA] AA v6 guiado por depth: kernel gaussiano tangencial segun el NIVEL del
      * menu (Off/Bajo/Medio/Alto). El detector decide DONDE suavizar; estos valores
      * deciden CUANTO. Devuelve {radioPx, sigma, strength, reservado}. Radios elegidos

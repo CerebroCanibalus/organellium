@@ -60,6 +60,21 @@ public final class PlaneEdgeAA {
      * rojo silueta.
      */
     public static final int DEBUG_VERDICT = 10;
+    /**
+     * [PRUEBA DE VIDA DEL MSAA] Diferencia de COLOR entre las muestras. Si sale negro en
+     * todo el cuadro, las muestras son identicas y el promedio no tiene material que
+     * mezclar (promedio == muestra 0) => "no se ve el AA" aunque la mascara encienda.
+     */
+    public static final int DEBUG_SPREAD_COLOR = 11;
+    /**
+     * [SALUD DEL AA] Las 3 senales de la cadena en un solo cuadro (una corrida, no varias):
+     *   R = CAMBIO del resolve |resolvePixel - muestra0| x4 (negro => el AA no cambia nada);
+     *   G = MUESTRAS contadas por el promedio / 4 (negro => el promedio las saltea como
+     *       cielo y devuelve la muestra 0: el sospechoso principal);
+     *   B = SPREAD de color entre muestras x4 (negro => las muestras son identicas: falla
+     *       del MSAA, no de la mascara).
+     */
+    public static final int DEBUG_CHANGE = 12;
 
     /**
      * Cap de DISTANCIA (en bloques) SOLO para el veredicto STEP. A partir de aca un pixel
@@ -130,6 +145,8 @@ public final class PlaneEdgeAA {
             case "plane" -> DEBUG_PLANE;
             case "info" -> DEBUG_INFO;
             case "verdict" -> DEBUG_VERDICT;
+            case "spread" -> DEBUG_SPREAD_COLOR;
+            case "change" -> DEBUG_CHANGE;
             default -> DEBUG_OFF;
         };
     }

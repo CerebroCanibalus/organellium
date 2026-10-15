@@ -199,15 +199,22 @@ vec3 resolvePixel(ivec2 px, int n) {
         return texelFetch(MsaaColor, px, s).rgb;
     }
 
-    // PROMEDIO (default): el AA clasico sobre las N muestras, SALTANDO las de cielo.
+    // PROMEDIO (default): el AA clasico sobre las N muestras.
+    // [DELTA 2026-10-14] El SKIP de cielo esta DESACTIVADO por defecto (DepthEdgeProj.w < 0
+    // = "sin skip"). MEDIDO EN CLIENTE (debug=change): con el skip activo el resolve
+    // salteaba TODAS las muestras (el terreno se leia como cielo) => counted == 0 =>
+    // devolvia la muestra 0 => CERO AA en toda la pantalla (R=0 G=0 B>0 = pantalla azul),
+    // aunque la mascara encienda y el MSAA produzca muestras distintas.
+    // Opt-in: -Dorganellium.render.depthEdgeAA.skySkip=true.
     float sky = DepthEdgeProj.w;
+    bool skySkip = sky > 0.0;
     vec3 acc = vec3(0.0);
     int counted = 0;
     for (int i = 0; i < 4; i++) {
         if (i >= n) {
             break;
         }
-        if (texelFetch(MsaaDepth, px, i).r >= sky) {
+        if (skySkip && texelFetch(MsaaDepth, px, i).r >= sky) {
             continue;                       // muestra de cielo: no se mezcla HACIA el fondo
         }
         acc += texelFetch(MsaaColor, px, i).rgb;
@@ -250,7 +257,11 @@ void main() {
     ivec2 size = textureSize(ResolvedDepth, 0);
     ivec2 maxP = size - ivec2(1);
     ivec2 p = clamp(px, ivec2(0), maxP);
+    // [DELTA 2026-10-14] sky < 0 => skip de cielo DESACTIVADO (ver resolvePixel). Guarda
+    // isSky/skyN/stepH: con sky negativo las comparaciones d>=sky darian "todo cielo" y
+    // "toda silueta" => hay que gatearlas para no romper el clasificador dormido.
     float sky = DepthEdgeProj.w;
+    bool skySkip = sky > 0.0;
 
     float d0 = texelFetch(ResolvedDepth, p, 0).r;
     float dL = texelFetch(ResolvedDepth, clamp(p + ivec2(-1, 0), ivec2(0), maxP), 0).r;
@@ -278,8 +289,10 @@ void main() {
         return;
     }
 
-    bool isSky = d0 >= sky;
-    bool skyN = (dL >= sky) || (dR >= sky) || (dU >= sky) || (dD >= sky);
+    // [DELTA 2026-10-14] gateadas por skySkip: con sky negativo (skip off) d>=sky daria
+    // "todo cielo"/"toda silueta" y romperia el clasificador dormido.
+    bool isSky = skySkip && d0 >= sky;
+    bool skyN = skySkip && ((dL >= sky) || (dR >= sky) || (dU >= sky) || (dD >= sky));
     bool silhouette = !isSky && skyN;
 
     // Clasificador: 2da diferencia de 1/dist escalada por el producto de distancias =>
@@ -308,12 +321,12 @@ void main() {
     vec2 texelUV = 1.0 / vec2(size);
     float h0 = worldY(texCoord, d0);
     float stepH = 0.0;
-    if (dL < sky && dR < sky) {
+    if (skySkip && dL < sky && dR < sky) {
         float hL = worldY(texCoord - vec2(texelUV.x, 0.0), dL);
         float hR = worldY(texCoord + vec2(texelUV.x, 0.0), dR);
         stepH = max(stepH, abs(hL + hR - 2.0 * h0));
     }
-    if (dU < sky && dD < sky) {
+    if (skySkip && dU < sky && dD < sky) {
         float hU = worldY(texCoord - vec2(0.0, texelUV.y), dU);
         float hD = worldY(texCoord + vec2(0.0, texelUV.y), dD);
         stepH = max(stepH, abs(hU + hD - 2.0 * h0));
@@ -406,6 +419,53 @@ void main() {
     if (pdbg == 9) {
         vec4 n0 = texelFetch(MsaaNormal, px, 0);
         fragColor = vec4(planeHasInfo(n0.xyz) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), 1.0);
+        return;
+    }
+    // Debug 11 (spread de COLOR): |s_i - s_0| en grises (x4 para visibilidad). PRUEBA DE
+    // VIDA DEL MSAA: si sale NEGRO en todo el cuadro, las muestras tienen el MISMO color =>
+    // el promedio no tiene material que mezclar (promedio == sample 0) => "no se ve el AA"
+    // aunque la mascara encienda. Si sale brillante en los bordes, el MSAA si produce
+    // muestras distintas y el problema estaria en la respuesta.
+    if (pdbg == 11) {
+        vec3 s0 = texelFetch(MsaaColor, px, 0).rgb;
+        vec3 spread = vec3(0.0);
+        for (int i = 1; i < 4; i++) {
+            if (i >= n) {
+                break;
+            }
+            spread = max(spread, abs(texelFetch(MsaaColor, px, i).rgb - s0));
+        }
+        fragColor = vec4(spread * 4.0, 1.0);
+        return;
+    }
+    // Debug 12 (SALUD DEL AA): las 3 senales de la cadena en un solo cuadro, para no
+    // depender de varias corridas.
+    //   R = CAMBIO que produce el resolve: |resolvePixel - muestra0| x4.
+    //       NEGRO => el resolve devuelve la muestra 0 tal cual => el AA no cambia NADA.
+    //   G = MUESTRAS contadas por el promedio / 4 (n=2 => 0.5 si cuenta las 2).
+    //       NEGRO => el promedio saltea TODAS las muestras (las lee como cielo) => devuelve
+    //       la muestra 0 => cero AA. Es el sospechoso principal.
+    //   B = SPREAD de color entre muestras x4.
+    //       NEGRO => las muestras son IDENTICAS => el MSAA no produce variedad => el AA no
+    //       tiene material que mezclar (falla del MSAA, no de la mascara).
+    if (pdbg == 12) {
+        vec3 s0 = texelFetch(MsaaColor, px, 0).rgb;
+        vec3 spread = vec3(0.0);
+        int counted = 0;
+        float sky = DepthEdgeProj.w;
+        for (int i = 0; i < 4; i++) {
+            if (i >= n) {
+                break;
+            }
+            spread = max(spread, abs(texelFetch(MsaaColor, px, i).rgb - s0));
+            if (texelFetch(MsaaDepth, px, i).r < sky) {
+                counted++;
+            }
+        }
+        vec3 aa = resolvePixel(px, n);
+        float change = length(abs(aa - s0));
+        fragColor = vec4(change * 4.0, float(counted) / 4.0,
+                max(spread.r, max(spread.g, spread.b)) * 4.0, 1.0);
         return;
     }
     // Debug 1 (mask): rojo donde el gate PROMEDIA. El mundo va en ESCALA DE GRISES

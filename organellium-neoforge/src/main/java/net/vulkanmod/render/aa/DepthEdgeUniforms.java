@@ -146,7 +146,16 @@ public final class DepthEdgeUniforms {
         // parpadea por bloque ahi = rejilla en el horizonte lejano). El domo de cielo
         // queda por encima del umbral.
         float zTerreno = renderDistanceChunks * 16.0f * DepthEdgeAA.SKY_MARGIN_FACTOR;
-        PROJ.putFloat(12, ab[0] + ab[1] / zTerreno);
+        // [DELTA 2026-10-14] w = umbral de cielo del PROMEDIO CONSCIENTE DEL CIELO, o -1
+        // para DESACTIVARLO. MEDIDO EN CLIENTE (debug=change): con el skip activo el resolve
+        // salteaba TODAS las muestras (MsaaDepth se leia como cielo) => counted==0 => devolvia
+        // la muestra 0 => CERO AA (pantalla azul en el debug). Por eso queda APAGADO en el
+        // camino de producto (mascara por plano) y se conserva el umbral real en el
+        // clasificador dormido por profundidad (que lo necesita para la silueta).
+        // Opt-in: -Dorganellium.render.depthEdgeAA.skySkip=true.
+        PROJ.putFloat(12, PlaneEdgeAA.active() && !DepthEdgeAA.skySkip()
+                ? -1.0f
+                : ab[0] + ab[1] / zTerreno);
 
         int n = AaOptions.msaaSamples();
         KERNEL.putFloat(0, n > 1 ? n : 4);
