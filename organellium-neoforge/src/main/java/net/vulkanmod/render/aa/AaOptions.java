@@ -135,34 +135,31 @@ public final class AaOptions {
     public static String description(int mode) {
         return switch (normalize(mode)) {
             case BAJO -> """
-                    TAA - antialiasing TEMPORAL.
-                    Como funciona: acumula varias imagenes de frames anteriores, reproyectadas
-                    segun el movimiento de la camara, y las mezcla. Suaviza bordes de geometria
-                    Y el detalle fino de las TEXTURAS (lo que el MSAA no puede ver).
-                    Costo: BAJO - 1 imagen de historial extra + 1 pase de resolucion.
-                    Contra: deja estelas (ghosting) en objetos en movimiento.""";
+                    TAA (antialiasing temporal).
+                    Reutiliza los fotogramas anteriores, reajustados al movimiento de la camara,
+                    para suavizar la imagen. Reduce los bordes dentados y tambien el parpadeo
+                    del detalle fino de las texturas.
+                    Es el modo mas liviano.
+                    Contra: al moverse rapido puede quedar una leve estela en los objetos.""";
             case MEDIA -> """
-                    MorphAA - SMAA + FXAA, post-proceso sobre la imagen final.
-                    Como funciona: SMAA detecta los bordes por patrones y calcula pesos; FXAA
-                    los suaviza, y el UMBRAL del FXAA sale del detector de SMAA (por eso casi
-                    no emborrona lo que no es un borde real). Sin estelas.
-                    Arregla bordes de geometria y parte del detalle de texturas, incluidas
-                    hojas y pasto (que el MSAA no toca).
-                    Costo: MEDIO - 3 pases a pantalla completa, sin memoria extra.""";
+                    MorphAA (SMAA + FXAA).
+                    Trabaja sobre la imagen ya dibujada: detecta los bordes y los suaviza,
+                    mezclando solo donde hace falta. No deja estelas.
+                    Suaviza los bordes de la geometria y tambien las hojas y el pasto, que el
+                    MSAA por su cuenta no toca.
+                    Mas pesado que Bajo, pero liviano al lado de Alto.""";
             case ALTO -> """
-                    MSAA 8x + MorphAA - la combinacion completa.
-                    Como funciona: la geometria se muestrea 8 veces dentro de cada pixel y se
-                    promedia al resolver (bordes EXACTOS, sin heuristicas ni falsos positivos);
-                    ENCIMA corre la cadena MorphAA, que cubre lo que el MSAA no puede ver: el
-                    detalle de las TEXTURAS y las hojas/pasto.
-                    Costo: ALTO - 8x memoria y ancho de banda de color y profundidad del mundo
-                    (~128 MB a 1080p), aunque se sigue sombreando 1 vez por pixel.
-                    MEDIDO en GTX1060 a 1080p: los FPS NO caen respecto del 4x.""";
+                    MSAA 8x + MorphAA.
+                    Toma 8 muestras dentro de cada pixel y las promedia, lo que deja los bordes
+                    de la geometria limpios y precisos; encima se aplica el suavizado de Medio,
+                    que cubre las texturas y las hojas.
+                    Es el modo de mayor calidad y el que mas memoria de video usa: en equipos con
+                    poca VRAM puede convenir bajar a Medio.""";
             default -> """
-                    Sin anti-aliasing.
+                    Sin suavizado de bordes.
                     Los bordes de la geometria y el detalle fino de las texturas se ven
-                    escalonados (aliasing) y titilan al moverse.
-                    Costo: ninguno.""";
+                    escalonados y parpadean al moverse.
+                    No consume recursos extra.""";
         };
     }
 
