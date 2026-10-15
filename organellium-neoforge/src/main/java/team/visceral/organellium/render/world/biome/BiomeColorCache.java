@@ -1,4 +1,5 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
+// [PENDIENTE] ADR 0014 (U2/U3): cerebro portable SIN CABLEAR - ver AGENTS.md > COMPONENTES SIN CABLEAR
 package team.visceral.organellium.render.world.biome;
 
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;

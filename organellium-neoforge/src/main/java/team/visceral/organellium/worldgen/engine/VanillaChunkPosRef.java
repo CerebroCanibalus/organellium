@@ -1,4 +1,5 @@
 // [DELTA]
+// [PENDIENTE] ADR 0008: adaptador MC<->engine SIN INSTANCIAR - ver AGENTS.md > COMPONENTES SIN CABLEAR
 package team.visceral.organellium.worldgen.engine;
 
 import net.minecraft.world.level.ChunkPos;
