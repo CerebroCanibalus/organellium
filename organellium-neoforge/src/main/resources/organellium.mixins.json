@@ -1,10 +1,10 @@
 {
-  "package" : "team.visceral.organellium.impl.mixin",
+  "package" : "team.visceral.organellium.mixin",
   "refmap": "organellium-refmap.json",
   "required" : true,
   "minVersion": "0.8",
   "compatibilityLevel" : "JAVA_21",
-  "plugin" : "team.visceral.organellium.impl.mixin.MixinPlugin",
+  "plugin" : "team.visceral.organellium.mixin.MixinPlugin",
   "injectors" : {
     "defaultRequire" : 1
   },

@@ -2,7 +2,7 @@
 package team.visceral.organellium.render.chunk.compile;
 
 import net.minecraft.client.Minecraft;
-import team.visceral.organellium.impl.mixin.core.render.MinecraftAccessor;
+import team.visceral.organellium.mixin.core.render.MinecraftAccessor;
 import org.jetbrains.annotations.Nullable;
 
 public final class GlobalChunkBuildContext {

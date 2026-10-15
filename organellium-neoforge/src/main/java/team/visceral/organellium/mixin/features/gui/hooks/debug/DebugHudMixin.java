@@ -1,0 +1,64 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
+package team.visceral.organellium.mixin.features.gui.hooks.debug;
+
+import com.google.common.collect.Lists;
+import team.visceral.organellium.Organellium;
+import team.visceral.organellium.render.OrganelliumWorldRenderer;
+import team.visceral.organellium.common.util.MathUtil;
+import team.visceral.organellium.common.util.NativeBuffer;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.DebugScreenOverlay;
+import team.visceral.organellium.common.integrity.MixinTaintDetector;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Redirect;
+
+import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
+
+import static team.visceral.organellium.Organellium.MODNAME;
+
+@Mixin(DebugScreenOverlay.class)
+public abstract class DebugHudMixin {
+    @Redirect(method = "getSystemInformation", at = @At(value = "INVOKE", target = "Lcom/google/common/collect/Lists;newArrayList([Ljava/lang/Object;)Ljava/util/ArrayList;", remap = false))
+    private ArrayList<String> redirectRightTextEarly(Object[] elements) {
+        ArrayList<String> strings = Lists.newArrayList((String[]) elements);
+        strings.add("");
+        strings.add("%s%s Renderer (%s)".formatted(MixinTaintDetector.getTaintingMods().isEmpty() ? ChatFormatting.GREEN : ChatFormatting.RED, MODNAME, Organellium.getVersion()));
+
+        // Embeddium: Show a lot less with reduced debug info
+        if(Minecraft.getInstance().showOnlyReducedInfo()) {
+           return strings;
+        }
+
+        var renderer = OrganelliumWorldRenderer.instanceNullable();
+
+        if (renderer != null) {
+            strings.addAll(renderer.getDebugStrings());
+        }
+
+        for (int i = 0; i < strings.size(); i++) {
+            String str = strings.get(i);
+
+            if (str.startsWith("Allocated:")) {
+                strings.add(i + 1, getNativeMemoryString());
+
+                break;
+            }
+        }
+
+        return strings;
+    }
+
+    @Unique
+    private static String getNativeMemoryString() {
+        return "Off-Heap: +" + MathUtil.toMib(getNativeMemoryUsage()) + "MB";
+    }
+
+    @Unique
+    private static long getNativeMemoryUsage() {
+        return ManagementFactory.getMemoryMXBean().getNonHeapMemoryUsage().getUsed() + NativeBuffer.getTotalAllocated();
+    }
+}

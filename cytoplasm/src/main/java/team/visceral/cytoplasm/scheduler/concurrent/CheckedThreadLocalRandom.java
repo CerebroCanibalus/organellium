@@ -47,7 +47,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p><b>Pure logic, zero Minecraft dependency</b> — lives in Cytoplasm so it
  * can be reused by mods, server tools, or future GPU paths. The vanilla
  * integration (mixin hooks, executor registration) lives in
- * {@code organellium-neoforge/impl/mixin/features/threading-fixes/}.</p>
+ * {@code organellium-neoforge/mixin/features/threading-fixes/}.</p>
  */
 public final class CheckedThreadLocalRandom {
 

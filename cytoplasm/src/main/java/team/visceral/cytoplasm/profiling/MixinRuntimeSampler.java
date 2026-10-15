@@ -18,7 +18,7 @@ import java.util.Map;
  *
  * <p>Attribution model:</p>
  * <ul>
- *   <li>A handler frame looks like {@code team.visceral.organellium.impl.mixin.X.MixinX.organellium$onY}
+ *   <li>A handler frame looks like {@code team.visceral.organellium.mixin.X.MixinX.organellium$onY}
  *       (mod prefix + {@code $} + handler name).</li>
  *   <li>Non-handler frames inside a known mod package are attributed to that mod as "direct".</li>
  *   <li>Everything else is "minecraft/other".</li>

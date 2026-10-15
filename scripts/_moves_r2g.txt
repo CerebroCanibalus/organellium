@@ -1,5 +1,0 @@
-# R2-g: el ultimo bloque de impl/ -> mixin/
-# 131 archivos. El gating del MixinPlugin es RELATIVO dentro del paquete (core/, features/,
-# modcompat/, workarounds/) -> mover el arbol entero es seguro; solo cambia MIXIN_PACKAGE_ROOT,
-# que el par de paquete actualiza junto con el "package"/"plugin" de organellium.mixins.json.
-impl/mixin=mixin

@@ -466,7 +466,7 @@ public final class OrganelliumPregenDriver {
             // L1: sondeo de tareas varadas - estado de su ultimo future pendiente.
             int xfDone = 0, xfPend = 0, xfEmpty = 0;
             for (Object t : ChunkDispatchStats.getInstance().cancelledSamples()) {
-                var layer = ((team.visceral.organellium.impl.mixin.features.server.ChunkGenerationTaskAccess) t)
+                var layer = ((team.visceral.organellium.mixin.features.server.ChunkGenerationTaskAccess) t)
                         .getScheduledLayer();
                 if (layer.isEmpty()) {
                     xfEmpty++;
