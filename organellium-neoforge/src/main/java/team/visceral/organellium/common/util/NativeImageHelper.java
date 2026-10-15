@@ -2,7 +2,7 @@
 package team.visceral.organellium.common.util;
 
 import com.mojang.blaze3d.platform.NativeImage;
-import team.visceral.organellium.mixin.features.textures.NativeImageAccessor;
+import team.visceral.organellium.render.mixin.textures.NativeImageAccessor;
 
 import java.util.Locale;
 

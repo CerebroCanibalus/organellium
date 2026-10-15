@@ -32,18 +32,59 @@ import static team.visceral.organellium.Organellium.MODNAME;
 @SuppressWarnings("unused")
 public class MixinPlugin implements IMixinConfigPlugin {
     private static final String MOD_ID = "organellium";
-    private static final String MIXIN_PACKAGE_ROOT = "team.visceral.organellium.mixin.";
+
+    /**
+     * R3: un config por dominio, cada uno con su `package`. El plugin deriva el dominio del
+     * paquete que Mixin le pasa en onLoad; el nombre relativo que devuelve getMixins() se
+     * resuelve contra ESE paquete.
+     *
+     * <p>El `package` de un config NO puede ser un ancestro con clases normales: Mixin lanza
+     * "X is in a defined mixin package" al cargar cualquier no-mixin de ahi (medido 2026-10-15).
+     * Por eso son 3 configs y no uno con package=team.visceral.organellium.</p>
+     */
+    private static final Map<String, String> DOMAIN_PACKAGES = Map.of(
+            "render", "team.visceral.organellium.render.mixin",
+            "worldgen", "team.visceral.organellium.worldgen.mixin",
+            "glue", "team.visceral.organellium.glue.mixin");
+
+    /**
+     * R3: el dominio `render` es CLIENTE: sus targets viven en net.minecraft.client.* y no
+     * existen en un server dedicado.
+     */
+    private static final String CLIENT_DOMAIN = "render";
+
+    /**
+     * Camino GL: solo el dominio render pelea con el renderer Vulkan de Volcanic. Prefijos
+     * relativos al paquete del config render.
+     */
+    private static final String[] GL_PATH_PREFIXES = {
+            "render/", "gui/", "model/", "postprocess/", "options/", "post/", "shader/",
+            "textures/", "workarounds/context_creation/", "workarounds/event_loop/"
+    };
 
     private final Logger logger = LogManager.getLogger(MODNAME);
     private MixinConfig config;
+    /** R3: dominio de ESTE config ("render"|"worldgen"|"glue") + prefijo de su paquete. */
+    private String domain;
+    private String mixinPackagePrefix;
 
     @Override
     public void onLoad(String mixinPackage) {
+        this.domain = DOMAIN_PACKAGES.entrySet().stream()
+                .filter(e -> e.getValue().equals(mixinPackage))
+                .map(Map.Entry::getKey)
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException(
+                        MODNAME + ": MixinPlugin llamado con un package desconocido: " + mixinPackage));
+        this.mixinPackagePrefix = mixinPackage + ".";
+
         try {
-            this.config = MixinConfig.load(ConfigMigrator.handleConfigMigration("organellium-mixins.properties").toFile());
+            this.config = MixinConfig.load(ConfigMigrator.handleConfigMigration("organellium-mixins.properties").toFile(), this.domain);
         } catch (Exception e) {
             throw new RuntimeException("Could not load configuration file for " + MODNAME, e);
         }
+
+        this.logger.info("[R3] MixinConfig dominio={} package={}", this.domain, mixinPackage);
 
         // [DELTA] M2 (2026-10-12): trazabilidad one-shot del backend. Aparece SIEMPRE en el
         // log: con gl se ve "gl" aqui y en vulkanmod.mixins.json; el flag nunca-llegado y el
@@ -84,29 +125,29 @@ public class MixinPlugin implements IMixinConfigPlugin {
      * [MixinGate] para DEMOSTRAR que el tratamiento se aplico (o no).</p>
      */
     private static final Map<String, String> FLAG_GATED_MIXINS = Map.of(
-            "team.visceral.organellium.mixin.features.server.SurfaceRulesContextMixin",
+            "team.visceral.organellium.worldgen.mixin.server.SurfaceRulesContextMixin",
             "organellium.surface.noAllocBiome",
-            "team.visceral.organellium.mixin.core.world.chunk.PalettedContainerWriteLockMixin",
+            "team.visceral.organellium.worldgen.mixin.world.chunk.PalettedContainerWriteLockMixin",
             "organellium.section.lock",
             // W4.0 sonda de luz (2026-10-08): timer del BFS real + su batch.
-            "team.visceral.organellium.mixin.features.light.LightEngineStatsMixin",
+            "team.visceral.organellium.worldgen.mixin.light.LightEngineStatsMixin",
             "organellium.light.stats",
-            "team.visceral.organellium.mixin.features.light.ThreadedLevelLightEngineStatsMixin",
+            "team.visceral.organellium.worldgen.mixin.light.ThreadedLevelLightEngineStatsMixin",
             "organellium.light.stats",
             // W4.1 ataque 3 (2026-10-08): corte del batch 1000 -> batchSize.
-            "team.visceral.organellium.mixin.features.light.LightEngineBatchSplitMixin",
+            "team.visceral.organellium.worldgen.mixin.light.LightEngineBatchSplitMixin",
             "organellium.light.batchSplit",
             // W4.1 gate de diseno 2a (2026-10-08): probe de hit/miss de getLayer.
-            "team.visceral.organellium.mixin.features.light.LightLayerProbeMixin",
+            "team.visceral.organellium.worldgen.mixin.light.LightLayerProbeMixin",
             "organellium.light.layerProbe",
             // LUX-1.1 (ADR 0013, 2026-10-08): seeding de cielo columnar.
-            "team.visceral.organellium.mixin.features.light.SkyLightSeedingMixin",
+            "team.visceral.organellium.worldgen.mixin.light.SkyLightSeedingMixin",
             "organellium.lux.skySeeding",
             // LUX-1.G0 (ADR 0013, 2026-10-08): procedencia de enqueues (2 mixins:
             // contexto en SkyLightEngine + counters en LightEngine base).
-            "team.visceral.organellium.mixin.features.light.LightProvenanceContextMixin",
+            "team.visceral.organellium.worldgen.mixin.light.LightProvenanceContextMixin",
             "organellium.lux.skyProbe",
-            "team.visceral.organellium.mixin.features.light.LightProvenanceCountMixin",
+            "team.visceral.organellium.worldgen.mixin.light.LightProvenanceCountMixin",
             "organellium.lux.skyProbe");
 
     /**
@@ -120,7 +161,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
      * misma clase de bug que los 23 flags, un piso mas arriba.</p>
      */
     private boolean isFlagGateEnabled(String mixin) {
-        String flag = FLAG_GATED_MIXINS.get(MIXIN_PACKAGE_ROOT + mixin);
+        String flag = FLAG_GATED_MIXINS.get(this.mixinPackagePrefix + mixin);
         if (flag == null) {
             return true;
         }
@@ -195,65 +236,54 @@ public class MixinPlugin implements IMixinConfigPlugin {
         }
 
         ModFile modFile = modFileInfo.getFile();
-        // FASE 2.6: worldgen-threading mixins apply on dedicated server too.
-        // Render-only mixins (features/render/, core/render/) are skipped via isClient check.
+        // R3: el dominio de ESTE config decide todo. `render` es cliente: en un server dedicado
+        // sus targets (net.minecraft.client.*) no existen, asi que el config entero no aporta nada.
         boolean isClient = FMLLoader.getDist() == Dist.CLIENT;
-        Set<Path> rootPaths = new HashSet<>();
-        // This allows us to see it from multiple sourcesets if need be.
-        for (String basePackage : new String[] { "core", "features", "modcompat", "workarounds" }) {
-            Path mixinPackagePath = modFile.findResource("team", "visceral", "organellium", "mixin", basePackage);
-            if (Files.exists(mixinPackagePath)) {
-                rootPaths.add(mixinPackagePath.getParent().toAbsolutePath());
-            }
+        if (CLIENT_DOMAIN.equals(this.domain) && !isClient) {
+            this.logger.info("[R3] dominio render en server dedicado: 0 mixins (targets de cliente)");
+            return new ArrayList<>();
         }
 
+        Path domainRoot = modFile.findResource("team", "visceral", "organellium", this.domain, "mixin");
+        if (!Files.exists(domainRoot)) {
+            this.logger.error("[R3] no existe el arbol del dominio {}: {}", this.domain, domainRoot);
+            return new ArrayList<>();
+        }
+        Path domainRootAbs = domainRoot.toAbsolutePath();
+
         Set<String> possibleMixinClasses = new HashSet<>();
-        for (Path rootPath : rootPaths) {
-            try (Stream<Path> mixinStream = Files.find(rootPath, Integer.MAX_VALUE, (path, attrs) -> attrs.isRegularFile() && path.getFileName().toString().endsWith(".class"))) {
-                mixinStream
-                        .map(Path::toAbsolutePath)
-                        .filter(MixinClassValidator::isMixinClass)
-                        // Skip render-only mixins on dedicated server.
-                        .filter(path -> isClient || !isRenderOnlyMixin(path, rootPath))
-                        // [DELTA] M2: con backend=vulkan, apagar el camino GL (Volcanic
-                        // reemplaza todo el renderer - doble dueno de un target = crash).
-                        .filter(path -> !isVulkanBackend() || !isGlPathMixin(path, rootPath))
-                        .map(path -> mixinClassify(rootPath, path))
-                        .filter(this::isMixinEnabled)
-                        .filter(this::isFlagGateEnabled)
-                        .forEach(possibleMixinClasses::add);
-            } catch (IOException e) {
-                e.printStackTrace();
-            }
+        try (Stream<Path> mixinStream = Files.find(domainRootAbs, Integer.MAX_VALUE,
+                (path, attrs) -> attrs.isRegularFile() && path.getFileName().toString().endsWith(".class"))) {
+            mixinStream
+                    .map(Path::toAbsolutePath)
+                    .filter(MixinClassValidator::isMixinClass)
+                    // [DELTA] M2: con backend=vulkan, apagar el camino GL (Volcanic reemplaza
+                    // todo el renderer - doble dueno de un target = crash). Solo afecta a render.
+                    .filter(path -> !isVulkanBackend() || !isGlPathMixin(path, domainRootAbs))
+                    .map(path -> mixinClassify(domainRootAbs, path))
+                    .filter(this::isMixinEnabled)
+                    .filter(this::isFlagGateEnabled)
+                    .forEach(possibleMixinClasses::add);
+        } catch (IOException e) {
+            e.printStackTrace();
         }
 
         List<String> result = new ArrayList<>(possibleMixinClasses);
         // [DELTA] Diagnostico inequivoco: sin esto, "el mixin no se aplico" y "el mixin no
-        // estaba en la lista" son indistinguibles. OJO: `result` guarda nombres RELATIVOS
-        // (features.server.X, ver mixinClassify), no FQNs -> hay que sustraer el prefijo.
+        // estaba en la lista" son indistinguibles. Solo se reportan los flags de ESTE dominio.
         for (Map.Entry<String, String> e : FLAG_GATED_MIXINS.entrySet()) {
             String fqn = e.getKey();
-            String relative = fqn.substring(MIXIN_PACKAGE_ROOT.length());
+            if (!fqn.startsWith(this.mixinPackagePrefix)) {
+                continue;
+            }
+            String relative = fqn.substring(this.mixinPackagePrefix.length());
             String simple = fqn.substring(fqn.lastIndexOf('.') + 1);
             this.logger.info("[MixinGate] {} en lista final: {} (flag {}={})",
                     simple, result.contains(relative), e.getValue(),
                     Boolean.getBoolean(e.getValue()));
         }
-        this.logger.info("Mixin list: {} clase(s)", result.size());
+        this.logger.info("Mixin list: {} clase(s) [dominio {}]", result.size(), this.domain);
         return result;
-    }
-
-    /**
-     * Returns true if the mixin lives in a render-only package (core/render/* or features/render/*).
-     * These touch OpenGL / client-only classes and must NOT load on dedicated server.
-     */
-    private static boolean isRenderOnlyMixin(Path classPath, Path rootPath) {
-        Path relative = rootPath.relativize(classPath);
-        String relativeStr = relative.toString().replace('\\', '/');
-        return relativeStr.startsWith("core/render/")
-                || relativeStr.startsWith("features/render/")
-                || relativeStr.startsWith("core/gui/")
-                || relativeStr.startsWith("features/gui/");
     }
 
     /**
@@ -264,24 +294,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
         return "vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "gl"));
     }
 
-    /**
-     * [DELTA] M2: prefijos del camino GL que pelearian con el renderer Vulkan de Volcanic
-     * (reemplazo TOTAL de las rutas de render). Es el set server-safe de isRenderOnlyMixin
-     * MAS model/textures/gui-options/post/shader/workarounds-de-contexto. NO incluye
-     * light/worldgen_threading/server/world-biome: son comunes y no tocan el pipeline de
-     * render. Si un mixin conflictivo aparece en el smoke, se anade aca (iteracion empirica).
-     */
-    private static final String[] VULKAN_OFF_PREFIXES = {
-            "core/render/", "core/gui/", "core/model/", "core/postprocess/",
-            "features/render/", "features/gui/", "features/model/", "features/options/",
-            "features/post/", "features/shader/", "features/textures/",
-            "workarounds/context_creation/", "workarounds/event_loop/"
-    };
-
     private static boolean isGlPathMixin(Path classPath, Path rootPath) {
         Path relative = rootPath.relativize(classPath);
         String relativeStr = relative.toString().replace('\\', '/');
-        for (String prefix : VULKAN_OFF_PREFIXES) {
+        for (String prefix : GL_PATH_PREFIXES) {
             if (relativeStr.startsWith(prefix)) {
                 return true;
             }

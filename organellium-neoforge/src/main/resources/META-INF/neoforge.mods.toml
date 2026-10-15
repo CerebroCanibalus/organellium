@@ -3,7 +3,13 @@ loaderVersion="[1,)"
 license="LGPL-3.0-only"
 
 [[mixins]]
-config="organellium.mixins.json"
+config="organellium-render.mixins.json"
+
+[[mixins]]
+config="organellium-worldgen.mixins.json"
+
+[[mixins]]
+config="organellium-glue.mixins.json"
 
 [[mixins]]
 config="ferrumius.mixins.json"

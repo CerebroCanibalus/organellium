@@ -23,23 +23,23 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MIXIN = os.path.join(ROOT, "organellium-neoforge", "src", "main", "java",
-                     "team", "visceral", "organellium", "mixin")
-CFG = os.path.join(MIXIN, "MixinConfig.java")
-ROOTS = ("core", "features", "modcompat", "workarounds")
+ORG = os.path.join(ROOT, "organellium-neoforge", "src", "main", "java",
+                   "team", "visceral", "organellium")
+CFG = os.path.join(ORG, "mixin", "MixinConfig.java")
+DOMAINS = ("render", "worldgen", "glue")
 RULE_RE = re.compile(r'this\.addMixinRule\("([^"]+)",\s*true\);')
 
 
 def mixin_names():
     out = []
-    for root in ROOTS:
-        d = os.path.join(MIXIN, root)
+    for dom in DOMAINS:
+        d = os.path.join(ORG, dom, "mixin")
         if not os.path.isdir(d):
             continue
         for dirpath, _dirs, files in os.walk(d):
             for fn in files:
                 if fn.endswith(".java") and b"@Mixin(" in open(os.path.join(dirpath, fn), "rb").read():
-                    out.append(os.path.relpath(os.path.join(dirpath, fn), MIXIN)
+                    out.append(os.path.relpath(os.path.join(dirpath, fn), ORG)
                                .replace("\\", "/")[:-5].replace("/", "."))
     return out
 
@@ -59,7 +59,7 @@ def main():
     text = data.decode("utf-8", "surrogateescape")
     rules = RULE_RE.findall(text)
 
-    orphan = [r for r in rules if not os.path.isdir(os.path.join(MIXIN, r.replace(".", os.sep)))]
+    orphan = [r for r in rules if not os.path.isdir(os.path.join(ORG, r.replace(".", os.sep)))]
     print("=== reglas: %d   huerfanas (carpeta inexistente): %d ===" % (len(rules), len(orphan)))
     for o in orphan:
         print("    - " + o)

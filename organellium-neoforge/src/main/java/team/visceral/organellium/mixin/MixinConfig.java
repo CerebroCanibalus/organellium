@@ -26,52 +26,16 @@ public class MixinConfig {
 
     private final Map<String, MixinOption> options = new HashMap<>();
 
-    private MixinConfig() {
-        // Defines the default rules which can be configured by the user or other mods.
-        // You must manually add a rule for any new mixins not covered by an existing package rule.
-        this.addMixinRule("core", true); // TODO: Don't actually allow the user to disable this
-
-        this.addMixinRule("features", true);
-
-        this.addMixinRule("features.gui", true);
-
-        this.addMixinRule("features.gui.hooks", true);
-
-
-        this.addMixinRule("features.model", true);
-
-        this.addMixinRule("features.options", true);
-        this.addMixinRule("features.options.render_layers", true);
-
-        this.addMixinRule("features.render", true);
-
-        this.addMixinRule("features.render.entity", true);
-        this.addMixinRule("features.render.entity.fast_render", true);
-
-        this.addMixinRule("features.render.gui", true);
-        this.addMixinRule("features.render.gui.font", true);
-
-        this.addMixinRule("features.render.immediate", true);
-        this.addMixinRule("features.render.immediate.buffer_builder", true);
-
-        this.addMixinRule("features.render.model", true);
-
-
-        this.addMixinRule("features.render.world", true);
-        this.addMixinRule("features.render.world.sky", true);
-
-        this.addMixinRule("features.server", true);
-
-        this.addMixinRule("features.shader", true);
-
-        this.addMixinRule("features.textures", true);
-        this.addMixinRule("features.textures.animations", true);
-        this.addMixinRule("features.textures.mipmaps", true);
-
-
-        this.addMixinRule("workarounds", true);
-        this.addMixinRule("workarounds.context_creation", true);
-        this.addMixinRule("workarounds.event_loop", true);
+    private MixinConfig(String domain) {
+        // R3: reglas POR DOMINIO. El nombre que llega a getEffectiveOptionForMixin es
+        // relativo al `package` de ESTE config (team.visceral.organellium.<domain>.mixin),
+        // asi que la tabla depende del dominio. Se generan del arbol (scripts/r3).
+        // Un paquete sin regla que lo cubra => el mixin se DESACTIVA con ERROR.
+        switch (domain) {
+            case "render" -> addRules(RENDER_RULES);
+            case "worldgen" -> addRules(WORLDGEN_RULES);
+            default -> addRules(GLUE_RULES);
+        }
 
         Pattern replacePattern = Pattern.compile("[^\\w]");
 
@@ -88,6 +52,61 @@ public class MixinConfig {
 
     private static boolean isModLoaded(String modId) {
         return LoadingModList.get().getModFileById(modId) != null;
+    }
+
+    private static final String[] RENDER_RULES = {
+            "client",
+            "gui",
+            "gui.hooks",
+            "model",
+            "model.colors",
+            "model.quad",
+            "options",
+            "options.render_layers",
+            "post",
+            "postprocess",
+            "render",
+            "render.entity",
+            "render.entity.fast_render",
+            "render.entity.remove_streams",
+            "render.glcache",
+            "render.gui",
+            "render.gui.font",
+            "render.immediate",
+            "render.immediate.buffer_builder",
+            "render.immediate.buffer_builder.sorting",
+            "render.immediate.consumer",
+            "render.model",
+            "render.world",
+            "render.world.sky",
+            "shader",
+            "textures",
+            "textures.animations.tracking",
+            "textures.animations.upload",
+            "textures.mipmaps",
+            "workarounds.context_creation",
+            "workarounds.event_loop",
+            "world",
+            "world.map",
+    };
+
+    private static final String[] WORLDGEN_RULES = {
+            "light",
+            "server",
+            "server.fastnoise",
+            "world",
+            "world.chunk",
+            "worldgen_threading",
+    };
+
+    private static final String[] GLUE_RULES = {
+            "core",
+    };
+
+    private void addRules(String[] rules) {
+        for (String r : rules) {
+            this.addMixinRule(r, true);
+        }
     }
 
     private void applyBuiltInCompatOverrides() {
@@ -222,7 +241,7 @@ public class MixinConfig {
      * Loads the configuration file from the specified location. If it does not exist, a new configuration file will be
      * created. The file on disk will then be updated to include any new options.
      */
-    public static MixinConfig load(File file) {
+    public static MixinConfig load(File file, String domain) {
         if (!file.exists()) {
             try {
                 writeDefaultConfig(file);
@@ -230,7 +249,7 @@ public class MixinConfig {
                 LOGGER.warn("Could not write default configuration file", e);
             }
 
-            MixinConfig config = new MixinConfig();
+            MixinConfig config = new MixinConfig(domain);
             config.applyModOverrides();
 
             return config;
@@ -244,7 +263,7 @@ public class MixinConfig {
             throw new RuntimeException("Could not load config file", e);
         }
 
-        MixinConfig config = new MixinConfig();
+        MixinConfig config = new MixinConfig(domain);
         config.readProperties(props);
         config.applyModOverrides();
 
