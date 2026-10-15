@@ -882,6 +882,14 @@ public class DefaultMainPass implements MainPass {
     }
 
     private void blitToSwapchain(VulkanImage depthEdgeDepth) {
+        // [DELTA 2026-10-14] FXAA (tier BAJO): post-proceso espacial sobre el color del mundo
+        // (slot 0 ya bindeado por el caller). Tiene precedencia sobre los otros caminos.
+        if (net.vulkanmod.render.aa.AaOptions.fxaa()) {
+            net.vulkanmod.render.aa.DepthEdgeUniforms.updateFxaa();
+            DrawUtil.blitFxaaToScreen();
+            return;
+        }
+
         // [DELTA v7] frontera de frame (el present es la ultima operacion del frame):
         // re-armar la copia de la depth del mundo para el frame siguiente. La captura
         // la hace el PRIMER clear depth-only tras renderLevel (ver onDepthClear).

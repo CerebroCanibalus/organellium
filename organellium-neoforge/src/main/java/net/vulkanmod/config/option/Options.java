@@ -499,7 +499,8 @@ public abstract class Options {
                                         // profundidad quedo dormido (ver AaOptions/doc).
                                         new Integer[]{ net.vulkanmod.render.aa.AaOptions.OFF,
                                                 net.vulkanmod.render.aa.AaOptions.BAJO,
-                                                net.vulkanmod.render.aa.AaOptions.ALTO },
+                                                net.vulkanmod.render.aa.AaOptions.MEDIA,
+                        net.vulkanmod.render.aa.AaOptions.ALTO },
                                         value -> {
                                             int previous = config.aaLevel;
                                             config.aaLevel = value;

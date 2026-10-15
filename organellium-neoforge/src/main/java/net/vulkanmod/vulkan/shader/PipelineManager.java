@@ -27,6 +27,9 @@ public abstract class PipelineManager {
     // [DELTA v13] MSAA + seleccion: resolve que lee las N muestras del color multi-sampled
     // (sampler2DMS) y selecciona una por pixel (lazy, solo con los modos MSAA).
     public static final String PIPELINE_MSAA_SELECT = "core.msaa_select";
+    // [DELTA 2026-10-14] FXAA (tier BAJO): post-proceso espacial, port de HQAA (FXAA 3.11 con
+    // luma por canal dominante + spans diagonales). Lazy: solo se compila si el tier corre.
+    public static final String PIPELINE_FXAA = "core.fxaa";
     public static final String PIPELINE_EXTERNAL_LOD = "core.external_lod";
     public static final String PIPELINE_EXTERNAL_LOD_TEXTURED = "core.external_lod_textured";
     public static final String PIPELINE_EXTERNAL_LOD_WATER = "core.external_lod_water";

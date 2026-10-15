@@ -319,6 +319,17 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             providers.systemProperty("organellium.render.aaLevel").orNull?.let {
                 systemProperty("organellium.render.aaLevel", it)
             }
+
+            // [DELTA 2026-10-14] AA nuevos (FXAA + MSAA de diagnostico). SIN ESTO el flag NO
+            // llega al juego (JavaExec no hereda system properties) y el A/B mide humo: paso
+            // exactamente eso en la primera corrida de FXAA (corrio el GAA, no el FXAA).
+            providers.systemProperty("organellium.render.fxaa").orNull?.let {
+                systemProperty("organellium.render.fxaa", it)
+            }
+
+            providers.systemProperty("organellium.render.msaa").orNull?.let {
+                systemProperty("organellium.render.msaa", it)
+            }
             // [DELTA v10] Reparto espacial/temporal del resolve por SELECCION
             // (docs/architecture/aa-gaussian.md). Solo se reenvia si la sesion lo setea.
             providers.systemProperty("organellium.render.aaSpatial").orNull?.let {

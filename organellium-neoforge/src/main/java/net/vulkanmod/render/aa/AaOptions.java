@@ -33,9 +33,16 @@ public final class AaOptions {
 
     // Anti-aliasing off.
     public static final int OFF = 0;
-    // Niveles de la escalera nueva: MSAA + GAA.
-    public static final int BAJO = 1;   // MSAA 2x + seleccion GAA
-    public static final int ALTO = 2;   // MSAA 4x + seleccion GAA
+    // [DELTA 2026-10-14] ESCALERA FINAL, ordenada por la MEDICION del General (no por teoria):
+    //   Bajo  = TAA   -> temporal; arregla bordes Y texturas, ghosting leve
+    //   Media = FXAA  -> espacial (port de HQAA: FXAA 3.11 + luma por canal dominante + spans
+    //                    diagonales); sin ghosting. Medido: "mejor que el TAA, peor que el MSAA"
+    //   Alta  = MSAA 4x UNIFORME -> "se ve perfecto"
+    // (Muy alta = MSAA 8x queda PENDIENTE: necesita manejar las sample locations, ver
+    //  GaussianAASampleLocations: el patron custom solo define 2 y 4 posiciones.)
+    public static final int BAJO = 1;
+    public static final int MEDIA = 2;
+    public static final int ALTO = 3;
     public static final int MAX = ALTO;
 
     // Modos de jitter del frustum: 1:1 con CameraJitter.FrustumSamplingMode del autor
@@ -63,8 +70,9 @@ public final class AaOptions {
     public static int normalize(int raw) {
         return switch (raw) {
             case 0 -> OFF;
-            case 1, 4, 7 -> BAJO;          // Baja SSAA2 / ExpBajo / MSAA2
-            case 2, 3, 5, 6 -> ALTO;       // Media / Alta / ExpAlto / MSAA4
+            case 1 -> BAJO;                // TAA
+            case 2 -> MEDIA;               // FXAA
+            case 3 -> ALTO;                // MSAA 4x uniforme
             default -> Math.max(OFF, Math.min(MAX, raw));
         };
     }
@@ -93,6 +101,7 @@ public final class AaOptions {
     public static String label(int mode) {
         return switch (normalize(mode)) {
             case BAJO -> "Bajo (TAA)";
+            case MEDIA -> "Media (FXAA)";
             case ALTO -> "Alto (MSAA 4x)";
             default -> "Off";
         };
@@ -115,13 +124,24 @@ public final class AaOptions {
         // a ~1x fill en vez de 4x pixeles. El "grid" historico NO era el MSAA: era el JITTER
         // sin acumulador (VtuJitter, activo porque el backend quedaba en VTU) + la frontera
         // que creaba la mascara (pixeles promediados vs no promediados).
-        return mode() == ALTO || msaaDiagnosticSamples() > 0;
+        return mode() >= ALTO || msaaDiagnosticSamples() > 0;
     }
 
     /** Muestras del MSAA de diagnostico (2|4); 0 si el flag no esta. */
     public static int msaaDiagnosticSamples() {
         int n = Integer.getInteger("organellium.render.msaa", 0);
         return n >= 2 ? Math.min(4, n) : 0;
+    }
+
+    /**
+     * [DELTA 2026-10-14] FXAA (tier BAJO, en validacion): post-proceso ESPACIAL, port de HQAA
+     * (FXAA 3.11 con luma por canal dominante + spans diagonales). Flag de sesion mientras se
+     * mide: -Dorganellium.render.fxaa=true. NO arregla el aliasing de texturas (eso es TAA/MSAA).
+     */
+    public static boolean fxaa() {
+        // [DELTA 2026-10-14] MEDIA de la escalera (validado: "mejor que el TAA, peor que el MSAA").
+        return mode() == MEDIA
+                || "true".equalsIgnoreCase(System.getProperty("organellium.render.fxaa", "false"));
     }
 
     /**

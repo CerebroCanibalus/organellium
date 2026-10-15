@@ -99,6 +99,37 @@ public class DrawUtil {
 
     private static boolean msaaSelectBuildFailed;
 
+    // [DELTA 2026-10-14] FXAA (tier BAJO): post-proceso espacial sobre el color del mundo
+    // (port de HQAA = FXAA 3.11 + luma por canal dominante + spans diagonales). Lazy como los
+    // otros: sin el tier activo no se compila SPIR-V ni existe la variante.
+    public static void blitFxaaToScreen() {
+        PipelineManager manager = Renderer.getInstance().getPipelineManager();
+        GraphicsPipeline pipeline = manager.getPipeline(PipelineManager.PIPELINE_FXAA);
+
+        if (pipeline == null && !fxaaBuildFailed) {
+            try {
+                net.vulkanmod.vulkan.shader.pipeline.PipelineRegistry.register(
+                        net.vulkanmod.rendergraph.radiance.pipeline.FxaaPipeline.class);
+                pipeline = net.vulkanmod.vulkan.shader.pipeline.PipelineRegistry.get(
+                        net.vulkanmod.rendergraph.radiance.pipeline.FxaaPipeline.class);
+                manager.registerPipeline(PipelineManager.PIPELINE_FXAA, pipeline);
+            } catch (Throwable t) {
+                fxaaBuildFailed = true;
+                net.vulkanmod.render.aa.DepthEdgeAA.logPipelineFailure(t);
+                pipeline = null;
+            }
+        }
+
+        if (pipeline != null) {
+            blit(pipeline);
+            return;
+        }
+
+        blit(manager.getPipeline(PipelineManager.PIPELINE_RENDER_SCALE_BLIT));
+    }
+
+    private static boolean fxaaBuildFailed;
+
     public static void blit(GraphicsPipeline blitPipeline) {
         RenderSystem.disableCull();
         VRenderSystem.setPrimitiveTopologyGL(GL11.GL_TRIANGLES);

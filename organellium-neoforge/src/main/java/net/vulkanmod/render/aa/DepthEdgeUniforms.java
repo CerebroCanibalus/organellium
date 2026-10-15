@@ -177,9 +177,41 @@ public final class DepthEdgeUniforms {
                 System.getProperty(PlaneEdgeAA.DEBUG_FLAG, "off")));
     }
 
+    /**
+     * [DELTA 2026-10-14] Uniforms del FXAA (tier BAJO). REUSA los buffers del AA (los caminos
+     * son excluyentes por frame => reescribirlos es seguro).
+     *   Params: x = 1/width, y = 1/height, z = enable, w = umbral de borde
+     *   Kernel: x = blend (fuerza), y = quality (iteraciones del span search),
+     *           z = texelScale (paso de busqueda), w = noiseControl
+     */
+    public static void updateFxaa() {
+        int w = 0;
+        int h = 0;
+        try {
+            var swapChain = net.vulkanmod.vulkan.Vulkan.getSwapChain();
+            if (swapChain != null) {
+                w = swapChain.getWidth();
+                h = swapChain.getHeight();
+            }
+        } catch (Throwable ignored) {
+        }
+
+        PARAMS.putFloat(0, w > 0 ? 1.0f / w : 0.0f);
+        PARAMS.putFloat(4, h > 0 ? 1.0f / h : 0.0f);
+        PARAMS.putFloat(8, AaOptions.fxaa() ? 1.0f : 0.0f);
+        // 0.166 = FXAA_EDGE_THRESHOLD del preset "Quality" de Lottes (FXAA 3.11).
+        PARAMS.putFloat(12, 0.166f);
+
+        // 1.0 = blend pleno (HqaaFxBlend); 12 iteraciones = calidad del span search de 3.11;
+        // texelScale 1.0 = paso de un texel; noiseControl 0.0 = sin recorte del blend.
+        KERNEL.putFloat(0, 1.0f);
+        KERNEL.putFloat(4, 12.0f);
+        KERNEL.putFloat(8, 1.0f);
+        KERNEL.putFloat(12, 0.0f);
+    }
+
     /** Escribe los uniforms del frame (una vez por present, antes del draw). */
-    public static void update() {
-        // [DELTA v10] Diseno nuevo: resolve por SELECCION (docs/architecture/aa-gaussian.md).
+    public static void update() {        // [DELTA v10] Diseno nuevo: resolve por SELECCION (docs/architecture/aa-gaussian.md).
         // Params: x=enable, y=nT (temporales), z=nS (sub-posiciones por eje), w=fase.
         int[] st = GaussianAA.spatialTemporal();
         // [DELTA v11] x = enable REAL: antes era 1.0 fijo => la rama "copiar sin AA" del shader
