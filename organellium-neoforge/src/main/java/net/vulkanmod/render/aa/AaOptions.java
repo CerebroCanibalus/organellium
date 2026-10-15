@@ -140,8 +140,9 @@ public final class AaOptions {
                     para suavizar la imagen. Reduce los bordes dentados y tambien el parpadeo
                     del detalle fino de las texturas.
                     Es el modo mas liviano.
-                    Contra: al moverse rapido puede quedar una leve estela en los objetos, y en
-                    Minecraft se nota un pequeno temblor en los bordes (es propio de la tecnica).""";
+                    Contra: al moverse rapido puede quedar una leve estela en los objetos, y un
+                    pequeno temblor en los bordes. Es propio de la tecnica, pero en Minecraft se
+                    nota mas que en otros juegos.""";
             case MEDIA -> """
                     MorphAA (SMAA + FXAA).
                     Trabaja sobre la imagen ya dibujada: detecta los bordes y los suaviza,
