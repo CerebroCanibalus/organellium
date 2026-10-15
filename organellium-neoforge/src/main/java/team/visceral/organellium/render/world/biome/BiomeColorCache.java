@@ -2,8 +2,8 @@
 package team.visceral.organellium.render.world.biome;
 
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
-import team.visceral.organellium.impl.util.color.BoxBlur;
-import team.visceral.organellium.impl.util.color.BoxBlur.ColorBuffer;
+import team.visceral.organellium.common.util.color.BoxBlur;
+import team.visceral.organellium.common.util.color.BoxBlur.ColorBuffer;
 import team.visceral.organellium.render.world.cloned.ChunkRenderContext;
 import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.util.Mth;

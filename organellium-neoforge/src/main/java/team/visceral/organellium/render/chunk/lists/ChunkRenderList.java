@@ -3,9 +3,9 @@ package team.visceral.organellium.render.chunk.lists;
 
 import team.visceral.organellium.render.chunk.RenderSection;
 import team.visceral.organellium.render.chunk.RenderSectionFlags;
-import team.visceral.organellium.impl.util.iterator.ByteIterator;
-import team.visceral.organellium.impl.util.iterator.ReversibleByteArrayIterator;
-import team.visceral.organellium.impl.util.iterator.ByteArrayIterator;
+import team.visceral.organellium.common.util.iterator.ByteIterator;
+import team.visceral.organellium.common.util.iterator.ReversibleByteArrayIterator;
+import team.visceral.organellium.common.util.iterator.ByteArrayIterator;
 import team.visceral.organellium.render.chunk.region.RenderRegion;
 import org.jetbrains.annotations.Nullable;
 

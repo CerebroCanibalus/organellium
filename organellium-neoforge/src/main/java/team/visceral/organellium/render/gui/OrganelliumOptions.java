@@ -6,11 +6,11 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.annotations.SerializedName;
 import com.google.gson.JsonSyntaxException;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.api.options.TextProvider;
 import net.minecraft.client.GraphicsStatus;
 import net.minecraft.network.chat.Component;
-import team.visceral.organellium.impl.config.ConfigMigrator;
+import team.visceral.organellium.glue.config.ConfigMigrator;
 
 import java.io.FileReader;
 import java.io.IOException;
@@ -19,7 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
-import static team.visceral.organellium.impl.Organellium.MODID;
+import static team.visceral.organellium.Organellium.MODID;
 
 public class OrganelliumOptions {
     private static final String DEFAULT_FILE_NAME = MODID + "-options.json";

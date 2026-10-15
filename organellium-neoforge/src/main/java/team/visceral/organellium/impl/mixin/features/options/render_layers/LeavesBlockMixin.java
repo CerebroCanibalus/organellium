@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.options.render_layers;
 
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Block;

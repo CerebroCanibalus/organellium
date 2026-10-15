@@ -2,14 +2,14 @@
 package team.visceral.organellium.impl.mixin.features.gui.hooks.debug;
 
 import com.google.common.collect.Lists;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.OrganelliumWorldRenderer;
-import team.visceral.organellium.impl.util.MathUtil;
-import team.visceral.organellium.impl.util.NativeBuffer;
+import team.visceral.organellium.common.util.MathUtil;
+import team.visceral.organellium.common.util.NativeBuffer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.DebugScreenOverlay;
-import team.visceral.organellium.impl.integrity.MixinTaintDetector;
+import team.visceral.organellium.common.integrity.MixinTaintDetector;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -18,7 +18,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 
-import static team.visceral.organellium.impl.Organellium.MODNAME;
+import static team.visceral.organellium.Organellium.MODNAME;
 
 @Mixin(DebugScreenOverlay.class)
 public abstract class DebugHudMixin {

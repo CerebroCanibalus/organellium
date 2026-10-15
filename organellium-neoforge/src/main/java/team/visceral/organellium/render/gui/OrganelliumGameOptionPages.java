@@ -12,7 +12,7 @@ import team.visceral.organellium.api.options.structure.OptionGroup;
 import team.visceral.organellium.api.options.structure.OptionImpact;
 import team.visceral.organellium.api.options.structure.OptionImpl;
 import team.visceral.organellium.api.options.structure.OptionPage;
-import team.visceral.organellium.impl.compat.modernui.MuiGuiScaleHook;
+import team.visceral.organellium.compat.modernui.MuiGuiScaleHook;
 import team.visceral.cytoplasm.compat.workarounds.Workarounds;
 import team.visceral.organellium.render.gl.arena.staging.MappedStagingBuffer;
 import team.visceral.organellium.render.gl.device.RenderDevice;

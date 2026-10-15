@@ -2,7 +2,7 @@
 package team.visceral.organellium.render.gui.frame.tab;
 
 import com.mojang.blaze3d.platform.NativeImage;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.gui.widgets.FlatButtonWidget;
 import team.visceral.organellium.api.math.Dim2i;
 import net.minecraft.client.Minecraft;

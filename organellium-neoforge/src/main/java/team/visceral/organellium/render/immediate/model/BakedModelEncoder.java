@@ -3,8 +3,8 @@ package team.visceral.organellium.render.immediate.model;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import team.visceral.organellium.render.model.quad.ModelQuadView;
-import team.visceral.organellium.impl.util.ModelQuadUtil;
-import team.visceral.organellium.impl.math.MatrixHelperInternal;
+import team.visceral.organellium.common.util.ModelQuadUtil;
+import team.visceral.organellium.common.math.MatrixHelperInternal;
 import team.visceral.organellium.api.util.ColorABGR;
 import team.visceral.organellium.api.util.ColorU8;
 import team.visceral.organellium.api.vertex.buffer.VertexBufferWriter;

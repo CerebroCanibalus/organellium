@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.render.gui.screen;
 
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;

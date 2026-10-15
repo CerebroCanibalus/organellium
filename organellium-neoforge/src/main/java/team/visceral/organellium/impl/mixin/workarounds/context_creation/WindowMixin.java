@@ -1,15 +1,15 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.workarounds.context_creation;
 
-import team.visceral.organellium.impl.Organellium;
-import team.visceral.organellium.impl.compatibility.checks.ModuleScanner;
-import team.visceral.organellium.impl.compatibility.checks.LateDriverScanner;
+import team.visceral.organellium.Organellium;
+import team.visceral.organellium.compat.compatibility.checks.ModuleScanner;
+import team.visceral.organellium.compat.compatibility.checks.LateDriverScanner;
 import team.visceral.cytoplasm.compat.workarounds.Workarounds;
-import team.visceral.organellium.impl.compatibility.workarounds.nvidia.NvidiaWorkarounds;
+import team.visceral.organellium.compat.compatibility.workarounds.nvidia.NvidiaWorkarounds;
 import net.minecraft.Util;
 import net.neoforged.fml.loading.FMLConfig;
 import net.neoforged.fml.loading.ImmediateWindowHandler;
-import team.visceral.organellium.impl.bootstrap.OrganelliumEarlyWindowHacks;
+import team.visceral.organellium.glue.bootstrap.OrganelliumEarlyWindowHacks;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GLCapabilities;

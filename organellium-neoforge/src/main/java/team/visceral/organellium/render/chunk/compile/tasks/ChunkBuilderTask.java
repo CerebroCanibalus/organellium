@@ -2,7 +2,7 @@
 package team.visceral.organellium.render.chunk.compile.tasks;
 
 import team.visceral.organellium.render.chunk.compile.ChunkBuildContext;
-import team.visceral.organellium.impl.util.task.CancellationToken;
+import team.visceral.organellium.common.util.task.CancellationToken;
 
 /**
  * Build tasks are immutable jobs (with optional prioritization) which contain all the necessary state to perform

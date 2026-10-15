@@ -2,7 +2,7 @@
 package team.visceral.organellium.render.chunk.terrain;
 
 import net.minecraft.client.renderer.RenderType;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.chunk.terrain.material.Material;
 
 /**

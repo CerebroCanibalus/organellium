@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.render.world.sky;
 
-import team.visceral.organellium.impl.util.color.FastCubicSampler;
+import team.visceral.organellium.common.util.color.FastCubicSampler;
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.FogRenderer;

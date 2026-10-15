@@ -47,7 +47,7 @@ public class CauceClientCommands {
     }
 
     private static Component buildStatusReport() {
-        var compatibility = team.visceral.organellium.impl.compat.OrganelliumCompat.manager();
+        var compatibility = team.visceral.organellium.compat.OrganelliumCompat.manager();
         boolean propertyEnabled = Boolean.getBoolean("organellium.cauce.enabled");
         boolean runtimeDisabled = CauceConfig.isRuntimeDisabled();
         boolean forced = compatibility.isForced();

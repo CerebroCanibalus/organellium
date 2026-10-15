@@ -18,7 +18,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import team.visceral.organellium.api.util.ColorABGR;
-import team.visceral.organellium.impl.math.MatrixHelperInternal;
+import team.visceral.organellium.common.math.MatrixHelperInternal;
 import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryStack;
 import org.spongepowered.asm.mixin.Mixin;

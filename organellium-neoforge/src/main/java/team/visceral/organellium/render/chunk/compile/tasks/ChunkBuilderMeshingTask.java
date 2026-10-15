@@ -14,7 +14,7 @@ import team.visceral.organellium.render.chunk.data.BuiltSectionInfo;
 import team.visceral.organellium.render.chunk.data.BuiltSectionMeshParts;
 import team.visceral.organellium.render.chunk.terrain.DefaultTerrainRenderPasses;
 import team.visceral.organellium.render.chunk.terrain.TerrainRenderPass;
-import team.visceral.organellium.impl.util.task.CancellationToken;
+import team.visceral.organellium.common.util.task.CancellationToken;
 import team.visceral.organellium.render.world.WorldSlice;
 import team.visceral.organellium.render.world.cloned.ChunkRenderContext;
 import net.minecraft.CrashReport;
@@ -36,7 +36,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.model.data.ModelData;
 import team.visceral.organellium.api.ChunkDataBuiltEvent;
 import team.visceral.organellium.worldgen.cauce.metrics.ChunkLifecycleMetrics;
-import team.visceral.organellium.impl.chunk.MeshAppenderRenderer;
+import team.visceral.organellium.glue.chunk.MeshAppenderRenderer;
 import team.visceral.organellium.render.model.UnwrappableBakedModel;
 
 import java.util.Map;

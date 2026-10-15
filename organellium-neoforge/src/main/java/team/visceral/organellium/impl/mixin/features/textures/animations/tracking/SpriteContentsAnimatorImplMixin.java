@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.textures.animations.tracking;
 
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.texture.SpriteContentsExtended;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import org.spongepowered.asm.mixin.Final;

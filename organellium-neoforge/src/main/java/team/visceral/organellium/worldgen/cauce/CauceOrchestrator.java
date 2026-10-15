@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.worldgen.cauce;
 
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.worldgen.cauce.scheduler.CauceScheduler;
 
 // Punto de entrada único de Cauce: inicializa el scheduler, aplica compat checks y
@@ -33,7 +33,7 @@ public final class CauceOrchestrator {
             return INSTANCE;
         }
 
-        var compatibility = team.visceral.organellium.impl.compat.OrganelliumCompat.manager();
+        var compatibility = team.visceral.organellium.compat.OrganelliumCompat.manager();
         if (!compatibility.isModuleCompatible("cauce")) {
             CauceConfig.setRuntimeDisabled(true);
             Organellium.logger().warn("Cauce Chunk Renderer will remain disabled due to incompatible mods. " +

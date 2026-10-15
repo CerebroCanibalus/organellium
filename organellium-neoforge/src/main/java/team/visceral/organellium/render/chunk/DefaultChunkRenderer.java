@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.render.chunk;
 
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.gl.attribute.GlVertexAttributeBinding;
 import team.visceral.organellium.render.gl.attribute.GlVertexFormat;
 import team.visceral.organellium.render.gl.buffer.GlBuffer;
@@ -31,7 +31,7 @@ import team.visceral.organellium.render.indirect.GlobalChunkGeometryBuffer;
 import team.visceral.organellium.render.indirect.IndirectDrawConfig;
 import team.visceral.organellium.render.profiling.RenderPipelineProfiler;
 import team.visceral.organellium.render.viewport.CameraTransform;
-import team.visceral.organellium.impl.util.BitwiseMath;
+import team.visceral.organellium.common.util.BitwiseMath;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import org.jetbrains.annotations.Nullable;

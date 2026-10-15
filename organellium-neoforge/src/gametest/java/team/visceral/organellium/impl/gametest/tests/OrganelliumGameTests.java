@@ -405,12 +405,12 @@ bridge.disable();
      */
     @GameTest
     public static void testCompatEmptyStateAllowsAllSubParts(GameTestHelper helper) {
-        team.visceral.organellium.impl.compat.OrganelliumCompat.setForceOverride(false);
+        team.visceral.organellium.compat.OrganelliumCompat.setForceOverride(false);
         // In the gametest world, none of C2ME/Lithium/Starlight are loaded,
         // so no sub-parts should be blocked by default.
-        boolean threadingBlocked = team.visceral.organellium.impl.compat.OrganelliumCompat.isThreadingSubPartBlocked();
-        boolean lightBlocked = team.visceral.organellium.impl.compat.OrganelliumCompat.isLightSubPartBlocked();
-        java.util.Set<String> blocked = team.visceral.organellium.impl.compat.OrganelliumCompat.blockedEngineSubParts();
+        boolean threadingBlocked = team.visceral.organellium.compat.OrganelliumCompat.isThreadingSubPartBlocked();
+        boolean lightBlocked = team.visceral.organellium.compat.OrganelliumCompat.isLightSubPartBlocked();
+        java.util.Set<String> blocked = team.visceral.organellium.compat.OrganelliumCompat.blockedEngineSubParts();
         helper.assertFalse(threadingBlocked,
                 "worldgen.threading sub-part must be enabled with no conflicting mod loaded");
         helper.assertFalse(lightBlocked,
@@ -428,18 +428,18 @@ bridge.disable();
     public static void testCompatForceModeShortCircuitsAllSubParts(GameTestHelper helper) {
         // Enable force override (this is a test-only API; production sets it via
         // -Dorganellium.compat.force=true system property).
-        team.visceral.organellium.impl.compat.OrganelliumCompat.setForceOverride(true);
+        team.visceral.organellium.compat.OrganelliumCompat.setForceOverride(true);
         // After force: ALL sub-parts are available regardless of loaded mods.
-        boolean threadingBlocked = team.visceral.organellium.impl.compat.OrganelliumCompat.isThreadingSubPartBlocked();
-        boolean lightBlocked = team.visceral.organellium.impl.compat.OrganelliumCompat.isLightSubPartBlocked();
-        java.util.Set<String> blocked = team.visceral.organellium.impl.compat.OrganelliumCompat.blockedEngineSubParts();
+        boolean threadingBlocked = team.visceral.organellium.compat.OrganelliumCompat.isThreadingSubPartBlocked();
+        boolean lightBlocked = team.visceral.organellium.compat.OrganelliumCompat.isLightSubPartBlocked();
+        java.util.Set<String> blocked = team.visceral.organellium.compat.OrganelliumCompat.blockedEngineSubParts();
         helper.assertFalse(threadingBlocked, "force mode must unblock threading sub-part");
         helper.assertFalse(lightBlocked, "force mode must unblock light sub-part");
         helper.assertTrue(blocked.isEmpty(), "force mode must report no blocked sub-parts");
-        helper.assertTrue(team.visceral.organellium.impl.compat.OrganelliumCompat.isForceOverride(),
+        helper.assertTrue(team.visceral.organellium.compat.OrganelliumCompat.isForceOverride(),
                 "forceOverride must report ON");
         // Restore for other tests
-        team.visceral.organellium.impl.compat.OrganelliumCompat.setForceOverride(false);
+        team.visceral.organellium.compat.OrganelliumCompat.setForceOverride(false);
         helper.succeed();
     }
 

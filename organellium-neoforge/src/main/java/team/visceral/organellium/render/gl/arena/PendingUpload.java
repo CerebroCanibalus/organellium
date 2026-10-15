@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.render.gl.arena;
 
-import team.visceral.organellium.impl.util.NativeBuffer;
+import team.visceral.organellium.common.util.NativeBuffer;
 
 public class PendingUpload {
     private final NativeBuffer data;

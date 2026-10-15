@@ -12,7 +12,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.util.StringUtil;
 import team.visceral.organellium.render.gui.OrganelliumVideoOptionsScreen;
-import team.visceral.organellium.impl.util.StringUtils;
+import team.visceral.organellium.common.util.StringUtils;
 
 import java.util.*;
 import java.util.function.Predicate;

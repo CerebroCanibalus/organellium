@@ -2,7 +2,7 @@
 package team.visceral.organellium.render.chunk;
 
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.gl.attribute.GlVertexFormat;
 import team.visceral.organellium.render.gl.device.CommandList;
 import team.visceral.organellium.render.gl.device.RenderDevice;

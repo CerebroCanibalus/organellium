@@ -4,7 +4,7 @@ package team.visceral.organellium.ribosome;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.TagsUpdatedEvent;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 
 /**
  * Invalida la memo de vetas ({@link OreRuleMemo}) cuando cambian los tags

@@ -2,7 +2,7 @@
 package team.visceral.organellium.worldgen.cauce.jobs;
 
 import net.minecraft.client.multiplayer.ClientLevel;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.worldgen.cauce.CauceOrchestrator;
 import team.visceral.organellium.worldgen.cauce.scheduler.CauceLane;
 import team.visceral.organellium.worldgen.cauce.scheduler.CauceLaneExecutor;
@@ -12,7 +12,7 @@ import team.visceral.organellium.render.chunk.compile.GlobalChunkBuildContext;
 import team.visceral.organellium.render.chunk.compile.executor.ChunkJobResult;
 import team.visceral.organellium.render.chunk.compile.tasks.ChunkBuilderTask;
 import team.visceral.organellium.render.chunk.vertex.format.ChunkVertexType;
-import team.visceral.organellium.impl.util.task.CancellationToken;
+import team.visceral.organellium.common.util.task.CancellationToken;
 
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;

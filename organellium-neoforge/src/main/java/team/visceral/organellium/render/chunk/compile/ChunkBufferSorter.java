@@ -3,7 +3,7 @@ package team.visceral.organellium.render.chunk.compile;
 
 import com.google.common.primitives.Floats;
 import it.unimi.dsi.fastutil.ints.IntArrays;
-import team.visceral.organellium.impl.util.NativeBuffer;
+import team.visceral.organellium.common.util.NativeBuffer;
 import team.visceral.organellium.render.chunk.sorting.TranslucentQuadAnalyzer;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.system.MemoryUtil;

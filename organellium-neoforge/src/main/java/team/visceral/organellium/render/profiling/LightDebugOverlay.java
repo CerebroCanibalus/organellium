@@ -10,7 +10,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.common.NeoForge;
-import team.visceral.organellium.impl.util.TextureUtil;
+import team.visceral.organellium.common.util.TextureUtil;
 
 /**
  * Small on-screen overlay that shows lighting diagnostics when lightmap debug is active.

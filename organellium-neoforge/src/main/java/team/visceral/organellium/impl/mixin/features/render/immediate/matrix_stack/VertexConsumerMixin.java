@@ -3,7 +3,7 @@ package team.visceral.organellium.impl.mixin.features.render.immediate.matrix_st
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import team.visceral.organellium.impl.math.MatrixHelperInternal;
+import team.visceral.organellium.common.math.MatrixHelperInternal;
 import org.joml.Math;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;

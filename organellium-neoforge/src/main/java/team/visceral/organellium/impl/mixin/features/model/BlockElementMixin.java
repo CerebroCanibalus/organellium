@@ -1,10 +1,10 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.model;
 
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import net.minecraft.client.renderer.block.model.BlockElement;
 import team.visceral.organellium.render.model.EpsilonizableBlockElement;
-import team.visceral.organellium.impl.util.PlatformUtil;
+import team.visceral.organellium.common.util.PlatformUtil;
 import org.joml.Vector3f;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;

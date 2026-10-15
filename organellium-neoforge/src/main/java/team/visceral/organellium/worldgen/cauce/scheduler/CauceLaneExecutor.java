@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.worldgen.cauce.scheduler;
 
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.worldgen.cauce.CauceConfig;
 import team.visceral.organellium.worldgen.cauce.metrics.CauceLaneMetrics;
 

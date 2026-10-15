@@ -7,7 +7,7 @@ import it.unimi.dsi.fastutil.objects.ReferenceSets;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import static team.visceral.organellium.impl.Organellium.MODNAME;
+import static team.visceral.organellium.Organellium.MODNAME;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
 

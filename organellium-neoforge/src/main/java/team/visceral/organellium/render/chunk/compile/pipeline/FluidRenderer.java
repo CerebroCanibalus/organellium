@@ -22,7 +22,7 @@ import team.visceral.organellium.render.chunk.terrain.material.DefaultMaterials;
 import team.visceral.organellium.render.chunk.terrain.material.Material;
 import team.visceral.organellium.render.chunk.vertex.format.ChunkVertexEncoder;
 import team.visceral.organellium.render.world.WorldSlice;
-import team.visceral.organellium.impl.util.DirectionUtil;
+import team.visceral.organellium.common.util.DirectionUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;

@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.textures.mipmaps;
 
-import team.visceral.organellium.impl.util.color.ColorSRGB;
+import team.visceral.organellium.common.util.color.ColorSRGB;
 import net.minecraft.client.renderer.texture.MipmapGenerator;
 import net.minecraft.util.FastColor;
 import org.spongepowered.asm.mixin.Mixin;

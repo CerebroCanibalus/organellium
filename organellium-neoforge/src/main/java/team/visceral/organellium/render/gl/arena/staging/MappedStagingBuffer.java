@@ -9,7 +9,7 @@ import team.visceral.organellium.render.gl.device.RenderDevice;
 import team.visceral.organellium.render.gl.functions.BufferStorageFunctions;
 import team.visceral.organellium.render.gl.sync.GlFence;
 import team.visceral.organellium.render.gl.util.EnumBitField;
-import team.visceral.organellium.impl.util.MathUtil;
+import team.visceral.organellium.common.util.MathUtil;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;

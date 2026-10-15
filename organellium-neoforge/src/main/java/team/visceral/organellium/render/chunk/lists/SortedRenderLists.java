@@ -3,7 +3,7 @@ package team.visceral.organellium.render.chunk.lists;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import team.visceral.organellium.render.chunk.RenderSection;
-import team.visceral.organellium.impl.util.iterator.ReversibleObjectArrayIterator;
+import team.visceral.organellium.common.util.iterator.ReversibleObjectArrayIterator;
 import team.visceral.organellium.render.chunk.region.RenderRegion;
 
 public class SortedRenderLists implements ChunkRenderListIterable {

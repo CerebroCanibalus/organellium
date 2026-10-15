@@ -2,7 +2,7 @@
 package team.visceral.organellium.render.chunk.data;
 
 import team.visceral.organellium.render.gl.util.VertexRange;
-import team.visceral.organellium.impl.util.NativeBuffer;
+import team.visceral.organellium.common.util.NativeBuffer;
 import team.visceral.organellium.render.chunk.sorting.TranslucentQuadAnalyzer;
 import org.jetbrains.annotations.Nullable;
 

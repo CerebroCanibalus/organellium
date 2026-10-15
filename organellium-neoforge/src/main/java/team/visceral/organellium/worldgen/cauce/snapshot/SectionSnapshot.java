@@ -25,7 +25,7 @@ import net.neoforged.neoforge.client.model.data.ModelDataManager;
 import net.neoforged.neoforge.common.world.AuxiliaryLightManager;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.world.ReadableContainerExtended;
 
 import java.util.Map;

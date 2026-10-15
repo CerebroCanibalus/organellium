@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.render.gui.options.storage;
 
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.api.options.structure.OptionStorage;
 import team.visceral.organellium.render.gui.OrganelliumOptions;
 

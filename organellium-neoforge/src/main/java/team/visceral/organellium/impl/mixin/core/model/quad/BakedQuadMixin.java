@@ -7,7 +7,7 @@ import team.visceral.organellium.render.model.quad.properties.ModelQuadFacing;
 import team.visceral.organellium.render.model.quad.properties.ModelQuadFlags;
 import team.visceral.organellium.render.chunk.sprite.SpriteTransparencyLevel;
 import team.visceral.organellium.render.chunk.sprite.SpriteTransparencyLevelHolder;
-import team.visceral.organellium.impl.util.ModelQuadUtil;
+import team.visceral.organellium.common.util.ModelQuadUtil;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.Direction;
@@ -17,7 +17,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 
-import static team.visceral.organellium.impl.util.ModelQuadUtil.*;
+import static team.visceral.organellium.common.util.ModelQuadUtil.*;
 
 @Mixin(BakedQuad.class)
 public class BakedQuadMixin implements BakedQuadView {

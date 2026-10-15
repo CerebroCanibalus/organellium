@@ -2,13 +2,13 @@
 package team.visceral.organellium.impl.mixin.core;
 
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.gui.screen.ConfigCorruptedScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.main.GameConfig;
 import net.minecraft.server.packs.resources.ReloadableResourceManager;
 import net.minecraft.util.profiling.ProfilerFiller;
-import team.visceral.organellium.impl.compatibility.checks.ResourcePackScanner;
+import team.visceral.organellium.compat.compatibility.checks.ResourcePackScanner;
 import org.lwjgl.opengl.GL32C;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;

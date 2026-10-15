@@ -2,16 +2,16 @@
 package team.visceral.organellium.impl.mixin;
 
 import net.neoforged.fml.ModLoadingIssue;
-import team.visceral.organellium.impl.OrganelliumPreLaunch;
+import team.visceral.organellium.OrganelliumPreLaunch;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.loading.FMLLoader;
 import net.neoforged.fml.loading.moddiscovery.ModFile;
 import net.neoforged.fml.loading.moddiscovery.ModFileInfo;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import team.visceral.organellium.impl.asm.AnnotationProcessingEngine;
-import team.visceral.organellium.impl.config.ConfigMigrator;
-import team.visceral.organellium.impl.integrity.MixinTaintDetector;
+import team.visceral.organellium.common.asm.AnnotationProcessingEngine;
+import team.visceral.organellium.glue.config.ConfigMigrator;
+import team.visceral.organellium.common.integrity.MixinTaintDetector;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -27,7 +27,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
-import static team.visceral.organellium.impl.Organellium.MODNAME;
+import static team.visceral.organellium.Organellium.MODNAME;
 
 @SuppressWarnings("unused")
 public class MixinPlugin implements IMixinConfigPlugin {

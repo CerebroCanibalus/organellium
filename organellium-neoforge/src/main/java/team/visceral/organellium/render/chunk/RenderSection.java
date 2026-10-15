@@ -7,7 +7,7 @@ import team.visceral.organellium.render.chunk.occlusion.GraphDirectionSet;
 import team.visceral.organellium.render.chunk.occlusion.VisibilityEncoding;
 import team.visceral.organellium.render.chunk.region.RenderRegion;
 import team.visceral.organellium.render.chunk.terrain.TerrainRenderPass;
-import team.visceral.organellium.impl.util.task.CancellationToken;
+import team.visceral.organellium.common.util.task.CancellationToken;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;

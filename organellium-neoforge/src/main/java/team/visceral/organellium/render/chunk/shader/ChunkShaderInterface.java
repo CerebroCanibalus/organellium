@@ -7,7 +7,7 @@ import team.visceral.organellium.render.gl.shader.uniform.GlUniformFloat;
 import team.visceral.organellium.render.gl.shader.uniform.GlUniformFloat3v;
 import team.visceral.organellium.render.gl.shader.uniform.GlUniformInt;
 import team.visceral.organellium.render.gl.shader.uniform.GlUniformMatrix4f;
-import team.visceral.organellium.impl.util.TextureUtil;
+import team.visceral.organellium.common.util.TextureUtil;
 import org.joml.Matrix4fc;
 import org.lwjgl.opengl.GL32C;
 

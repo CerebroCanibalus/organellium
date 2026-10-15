@@ -2,8 +2,8 @@
 package team.visceral.organellium.impl.mixin.features.textures.mipmaps;
 
 import com.mojang.blaze3d.platform.NativeImage;
-import team.visceral.organellium.impl.util.NativeImageHelper;
-import team.visceral.organellium.impl.util.color.ColorSRGB;
+import team.visceral.organellium.common.util.NativeImageHelper;
+import team.visceral.organellium.common.util.color.ColorSRGB;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.resources.ResourceLocation;

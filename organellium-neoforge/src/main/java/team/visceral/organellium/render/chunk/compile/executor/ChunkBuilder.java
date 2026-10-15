@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.render.chunk.compile.executor;
 
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.chunk.compile.ChunkBuildContext;
 import team.visceral.organellium.render.chunk.compile.tasks.ChunkBuilderTask;
 import team.visceral.organellium.render.chunk.vertex.format.ChunkVertexType;

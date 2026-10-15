@@ -2,8 +2,8 @@
 package team.visceral.organellium.render.gui.options.storage;
 
 import team.visceral.organellium.api.options.structure.OptionStorage;
-import team.visceral.organellium.impl.Organellium;
-import team.visceral.organellium.impl.config.EngineSettings;
+import team.visceral.organellium.Organellium;
+import team.visceral.organellium.glue.config.EngineSettings;
 
 /**
  * Storage de la seccion Worldgen del menu de opciones (2026-10-08).

@@ -2,7 +2,7 @@
 package team.visceral.organellium.impl.mixin.features.render.immediate.buffer_builder.sorting;
 
 import com.mojang.blaze3d.vertex.VertexSorting;
-import team.visceral.organellium.impl.util.sorting.VertexSorters;
+import team.visceral.organellium.common.util.sorting.VertexSorters;
 import org.joml.Vector3f;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;

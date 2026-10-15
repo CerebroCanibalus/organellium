@@ -5,7 +5,7 @@ import team.visceral.organellium.render.model.quad.BakedQuadView;
 import team.visceral.organellium.render.immediate.model.BakedModelEncoder;
 import team.visceral.organellium.render.texture.SpriteUtil;
 import team.visceral.organellium.render.vertex.VertexConsumerUtils;
-import team.visceral.organellium.impl.util.DirectionUtil;
+import team.visceral.organellium.common.util.DirectionUtil;
 import team.visceral.organellium.api.util.ColorABGR;
 import team.visceral.organellium.api.vertex.buffer.VertexBufferWriter;
 import net.minecraft.client.renderer.RenderType;

@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.textures.animations.upload;
 
-import team.visceral.organellium.impl.util.NativeImageHelper;
+import team.visceral.organellium.common.util.NativeImageHelper;
 import team.visceral.organellium.impl.mixin.features.textures.SpriteContentsInvoker;
 import team.visceral.organellium.api.util.ColorMixer;
 import net.minecraft.client.renderer.texture.SpriteContents;

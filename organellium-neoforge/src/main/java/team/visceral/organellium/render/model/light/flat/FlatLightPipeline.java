@@ -2,7 +2,7 @@
 package team.visceral.organellium.render.model.light.flat;
 
 import team.visceral.organellium.api.util.NormI8;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.model.light.LightPipeline;
 import team.visceral.organellium.render.model.light.data.LightDataAccess;
 import team.visceral.organellium.render.model.light.data.QuadLightData;

@@ -2,7 +2,7 @@
 package team.visceral.organellium.render.profiling;
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 
 import java.util.Arrays;
 

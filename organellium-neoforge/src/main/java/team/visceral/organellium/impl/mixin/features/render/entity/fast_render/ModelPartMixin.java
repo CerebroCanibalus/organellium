@@ -6,7 +6,7 @@ import team.visceral.organellium.render.immediate.model.EntityRenderer;
 import team.visceral.organellium.render.immediate.model.ModelCuboid;
 import team.visceral.organellium.render.immediate.model.ModelPartData;
 import team.visceral.organellium.render.matrix_stack.CachingPoseStack;
-import team.visceral.organellium.impl.math.MatrixHelperInternal;
+import team.visceral.organellium.common.math.MatrixHelperInternal;
 import team.visceral.organellium.api.util.ColorARGB;
 import team.visceral.organellium.api.vertex.buffer.VertexBufferWriter;
 import net.minecraft.client.model.geom.ModelPart;

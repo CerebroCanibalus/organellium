@@ -1,11 +1,11 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.render.model.quad;
 
-import static team.visceral.organellium.impl.util.ModelQuadUtil.*;
+import static team.visceral.organellium.common.util.ModelQuadUtil.*;
 
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.Direction;
-import team.visceral.organellium.impl.util.ModelQuadUtil;
+import team.visceral.organellium.common.util.ModelQuadUtil;
 
 /**
  * A simple implementation of the {@link ModelQuadViewMutable} interface which can provide an on-heap scratch area

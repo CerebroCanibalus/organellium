@@ -13,7 +13,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.regex.Pattern;
 
-import static team.visceral.organellium.impl.Organellium.MODNAME;
+import static team.visceral.organellium.Organellium.MODNAME;
 
 /**
  * <a href="https://github.com/CaffeineMC/sodium-fabric/wiki/Configuration-File">Documentation of these options...</a>

@@ -20,7 +20,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import org.apache.commons.lang3.Validate;
 import team.visceral.organellium.render.gui.theme.DefaultColors;
-import team.visceral.organellium.impl.util.PlatformUtil;
+import team.visceral.organellium.common.util.PlatformUtil;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;

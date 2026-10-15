@@ -10,7 +10,7 @@ import team.visceral.organellium.api.options.OptionIdentifier;
 import team.visceral.organellium.render.gui.frame.AbstractFrame;
 import team.visceral.organellium.render.gui.frame.OptionPageFrame;
 import team.visceral.organellium.render.gui.frame.ScrollableFrame;
-import team.visceral.organellium.impl.util.PlatformUtil;
+import team.visceral.organellium.common.util.PlatformUtil;
 
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;

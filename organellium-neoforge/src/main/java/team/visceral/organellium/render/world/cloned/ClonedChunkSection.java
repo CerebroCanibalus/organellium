@@ -9,7 +9,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import team.visceral.organellium.worldgen.cauce.snapshot.SectionSnapshot;
 import team.visceral.organellium.render.world.ReadableContainerExtended;
 import team.visceral.organellium.render.world.WorldSlice;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;

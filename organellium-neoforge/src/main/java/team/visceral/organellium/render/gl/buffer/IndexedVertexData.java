@@ -2,7 +2,7 @@
 package team.visceral.organellium.render.gl.buffer;
 
 import team.visceral.organellium.render.gl.attribute.GlVertexFormat;
-import team.visceral.organellium.impl.util.NativeBuffer;
+import team.visceral.organellium.common.util.NativeBuffer;
 
 /**
  * Helper type for tagging the vertex format alongside the raw buffer data.

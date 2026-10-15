@@ -6,7 +6,7 @@ import team.visceral.organellium.api.vertex.format.common.GlyphVertex;
 import net.minecraft.client.gui.font.glyphs.BakedGlyph;
 import team.visceral.organellium.api.vertex.buffer.VertexBufferWriter;
 import team.visceral.organellium.api.util.ColorABGR;
-import team.visceral.organellium.impl.math.MatrixHelperInternal;
+import team.visceral.organellium.common.math.MatrixHelperInternal;
 import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryStack;
 import org.spongepowered.asm.mixin.*;

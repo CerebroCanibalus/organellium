@@ -1,0 +1,24 @@
+# R2-d/e/f: los restos de impl/ -> common/, compat/, glue/ + entrypoint al raiz
+# common/ (infra MC-agnostica)
+impl/util=common/util
+impl/platform=common/platform
+impl/data=common/data
+impl/math=common/math
+impl/asm=common/asm
+impl/taint=common/taint
+impl/sodium=common/sodium
+impl/integrity=common/integrity
+# compat/ (compatibility primero: impl.compat es su prefijo; el orden por longitud lo cubre igual)
+impl/compatibility=compat/compatibility
+impl/compat=compat
+# glue/ (entrypoint, comandos, config, registro)
+impl/commands=glue/commands
+impl/config=glue/config
+impl/bootstrap=glue/bootstrap
+impl/debug=glue/debug
+impl/benchmark=glue/benchmark
+impl/tags=glue/tags
+impl/chunk=glue/chunk
+# entrypoint @Mod al raiz del paquete
+impl/Organellium.java=Organellium.java
+impl/OrganelliumPreLaunch.java=OrganelliumPreLaunch.java

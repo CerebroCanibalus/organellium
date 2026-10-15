@@ -4,7 +4,7 @@ package team.visceral.organellium.render.chunk.region;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.gl.arena.PendingUpload;
 import team.visceral.organellium.render.gl.arena.staging.FallbackStagingBuffer;
 import team.visceral.organellium.render.gl.arena.staging.MappedStagingBuffer;

@@ -2,7 +2,7 @@
 package team.visceral.organellium.render.chunk.region;
 
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
-import team.visceral.organellium.impl.Organellium;
+import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.gl.arena.GlBufferArena;
 import team.visceral.organellium.render.gl.arena.staging.StagingBuffer;
 import team.visceral.organellium.render.gl.buffer.GlBuffer;
@@ -14,7 +14,7 @@ import team.visceral.organellium.render.chunk.lists.ChunkRenderList;
 import team.visceral.organellium.render.chunk.terrain.TerrainRenderPass;
 import team.visceral.organellium.render.chunk.vertex.format.ChunkMeshFormats;
 import team.visceral.organellium.render.indirect.GlobalChunkGeometryBuffer;
-import team.visceral.organellium.impl.util.MathUtil;
+import team.visceral.organellium.common.util.MathUtil;
 import net.minecraft.core.SectionPos;
 import org.apache.commons.lang3.Validate;
 import org.jetbrains.annotations.Nullable;

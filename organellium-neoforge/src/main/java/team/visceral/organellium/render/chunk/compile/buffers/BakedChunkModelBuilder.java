@@ -7,7 +7,7 @@ import team.visceral.organellium.render.chunk.terrain.material.Material;
 import team.visceral.organellium.render.chunk.vertex.builder.ChunkMeshBufferBuilder;
 import team.visceral.organellium.render.chunk.vertex.format.ChunkVertexEncoder;
 
-import team.visceral.organellium.impl.util.ModelQuadUtil;
+import team.visceral.organellium.common.util.ModelQuadUtil;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import team.visceral.organellium.render.chunk.data.BuiltSectionInfo;
 import org.joml.Vector3f;
