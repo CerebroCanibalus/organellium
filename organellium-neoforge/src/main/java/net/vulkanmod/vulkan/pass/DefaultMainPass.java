@@ -113,8 +113,8 @@ public class DefaultMainPass implements MainPass {
     private boolean msaaResolveLogged;
     // [DELTA 2026-10-15] evidencia one-shot del combo MSAA + cadena HQAA.
     private boolean msaaHqaaLogged;
-    // [DELTA 2026-10-15] diagnostico one-shot de los valores CRUDOS del camino AA.
-    private boolean aaDiagLogged;
+    // [DELTA 2026-10-15] ultimo nivel de AA logueado (para loguear en cada CAMBIO).
+    private int aaDiagLastMode = -1;
     // [DELTA 2026-10-15] evidencia one-shot de que la AA forzo el offscreen a renderScale=100.
     private static boolean aaPathForcedLogged;
     private int scaledColorAttachmentGlId = -1;
@@ -1024,9 +1024,6 @@ public class DefaultMainPass implements MainPass {
      * One-shot: una linea por sesion.
      */
     private void logAaDiag() {
-        if (this.aaDiagLogged) {
-            return;
-        }
         // Sin mundo cargado el estado NO es el que importa (en el menu screen != null y no hay
         // offscreen): se espera al primer frame in-world.
         net.minecraft.client.Minecraft mc = null;
@@ -1037,8 +1034,21 @@ public class DefaultMainPass implements MainPass {
         if (mc == null || mc.level == null) {
             return;
         }
-        this.aaDiagLogged = true;
+        // [DELTA 2026-10-15] Se loguea en cada CAMBIO de nivel, NO one-shot. Motivo medido hoy:
+        // en una sesion de prueba de modos el one-shot solo confirmaba el estado INICIAL, asi
+        // que no habia forma de saber QUE nivel estaba activo en cada observacion del General
+        // (y eso obligo a repetir corridas). Ahora cada switch del menu deja su linea.
+        int modeNow = net.vulkanmod.render.aa.AaOptions.mode();
+        if (modeNow == this.aaDiagLastMode) {
+            return;
+        }
+        this.aaDiagLastMode = modeNow;
 
+        // OJO CON LA LECTURA: este metodo corre en end(), o sea DESPUES de que el GUI resolvio el
+        // render scale (resolveRenderScaleForGui hace el trabajo de AA y RECIEN DESPUES cambia el
+        // framebuffer principal). Por eso `main==scaled` e `isUsingScaledFramebuffer` salen FALSE
+        // aunque la AA haya corrido: reportan el estado TARDIO. El dato que prueba que el camino
+        // existe es `scaledFb` (y el [HQAA]/[MSAA+HQAA] que salen cuando corre).
         boolean scaledFb = this.scaledFramebuffer != null;
         boolean mainIsScaled = this.mainFramebuffer == this.scaledFramebuffer;
         int cfgScale = net.vulkanmod.Initializer.CONFIG != null ? net.vulkanmod.Initializer.CONFIG.renderScale : -1;
