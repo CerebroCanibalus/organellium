@@ -46,10 +46,22 @@ public final class GaussianAASampleLocations {
     // [DELTA] Fix typo del patron: rotated-grid canonico 4x (1,3),(3,7),(5,1),(7,5)/8
     // (cada coordenada usada exactamente 2 veces = sin bias direccional; el spec previo
     // duplicaba X=0.875).
-    private static final float[] BASE4_X = {0.125f, 0.375f, 0.625f, 0.875f};
-    private static final float[] BASE4_Y = {0.375f, 0.875f, 0.125f, 0.625f};
-    private static final float[] BASE2_X = {0.25f, 0.75f};
-    private static final float[] BASE2_Y = {0.25f, 0.75f};
+    //
+    // [DELTA PlaneEdgeAA 2026-10-14] La MUESTRA 0 va en el CENTRO del pixel (0.5, 0.5).
+    // MOTIVO (diagnostico pedido por el General): el resolve lee `texelFetch(MsaaColor,
+    // px, 0)` para los pixeles SIN AA, y el shader corre POR PIXEL (no por muestra) => las
+    // muestras de un pixel tienen el mismo color SALVO cuando el pixel cruza dos triangulos
+    // (exactamente las costuras entre bloques). Ahi la muestra 0 puede caer en el bloque
+    // VECINO mientras el centro pertenece a este => el resolve escribia el color del bloque
+    // equivocado = una linea sutil en cada borde, que EMPEORA CON LA DISTANCIA (la sangria
+    // del atlas en los mips) y aparece en TODO lo texturizado (bloques, cross-quads y hasta
+    // las nubes, que no escriben el buffer de plano => prueba de que NO era el clasificador).
+    // Con el patron ESTANDAR del driver (2x = (0.75,0.75)/(0.25,0.25)) NINGUNA muestra cae
+    // en el centro => el readout desplazaba la imagen +0.25px en x e y.
+    private static final float[] BASE4_X = {0.5f, 0.375f, 0.625f, 0.875f};
+    private static final float[] BASE4_Y = {0.5f, 0.875f, 0.125f, 0.625f};
+    private static final float[] BASE2_X = {0.5f, 0.25f};
+    private static final float[] BASE2_Y = {0.5f, 0.75f};
 
     private static volatile boolean extensionPresent;
     private static volatile boolean supported;
@@ -165,9 +177,18 @@ public final class GaussianAASampleLocations {
         }
     }
 
-    /** true si el flag esta ON y el device lo soporta (unico gate de TODA la feature). */
+    /**
+     * true si las SAMPLE LOCATIONS CUSTOM estan en uso (gate de la plomeria: flag de
+     * compatibilidad de las imagenes de depth, dynamic state de los pipelines y el set por
+     * frame).
+     *
+     * [DELTA PlaneEdgeAA 2026-10-14] Incluye los modos MSAA del MENU (Bajo/Alto): sin esto
+     * el driver aplica su patron ESTANDAR (sin ninguna muestra en el centro del pixel) y el
+     * readout sin AA del resolve se desplaza +0.25px => linea sutil en cada costura de
+     * bloque. Con el gate abierto, el patron es NUESTRO (muestra 0 en el centro).
+     */
     public static boolean enabled() {
-        return supported && GaussianAA.active();
+        return supported && (GaussianAA.active() || net.vulkanmod.render.aa.AaOptions.msaa());
     }
 
     /**
@@ -230,9 +251,14 @@ public final class GaussianAASampleLocations {
      * Ciclado temporal SIN saltos de media pantalla.
      */
     public static void advanceFrame() {
-        ThreadLocalRandom random = ThreadLocalRandom.current();
-        jitterX = (random.nextFloat() * 2.0f - 1.0f) * JITTER_AMPLITUDE;
-        jitterY = (random.nextFloat() * 2.0f - 1.0f) * JITTER_AMPLITUDE;
+        // [DELTA PlaneEdgeAA 2026-10-14] JITTER OFF. El jitter movia TODAS las posiciones
+        // del patron (incluida la muestra 0) => el readout SIN AA dejaba de ser el centro
+        // del pixel y volvia la linea en las costuras (ademas de parpadear frame a frame).
+        // El eje temporal ya estaba MEDIDO como sin aporte (docs/architecture/aa-gaussian.md:
+        // "el eje TEMPORAL no aporta y RESTA"). Se conserva el metodo para no romper el
+        // flujo del frame ni la instrumentacion.
+        jitterX = 0.0f;
+        jitterY = 0.0f;
     }
 
     /** Patron base puro X de la muestra `i` para un conteo de samples (2|4). */

@@ -96,19 +96,37 @@ class GaussianAASampleLocationsTest {
     }
 
     @Test
-    void jitterActuallyMovesThePattern() {
-        // Sin variacion no hay ciclado temporal = sin AA temporal (trampa silenciosa).
-        GaussianAASampleLocations.advanceFrame();
+    void jitterIsDisabledSoSampleZeroStaysAtThePixelCenter() {
+        // [DELTA PlaneEdgeAA 2026-10-14] CONTRATO INVERTIDO A PROPOSITO (antes:
+        // jitterActuallyMovesThePattern). El jitter movia TODAS las posiciones, incluida la
+        // muestra 0 => el resolve (que lee sample 0 para los pixeles SIN AA) dejaba de
+        // muestrear el centro del pixel. El eje temporal ya estaba medido como sin aporte
+        // (docs/architecture/aa-gaussian.md).
         float x0 = GaussianAASampleLocations.sampleX(0, 4);
-        boolean moved = false;
-        for (int frame = 0; frame < 200; frame++) {
+        float y0 = GaussianAASampleLocations.sampleY(0, 4);
+        for (int frame = 0; frame < 50; frame++) {
             GaussianAASampleLocations.advanceFrame();
-            if (Math.abs(GaussianAASampleLocations.sampleX(0, 4) - x0) > 1.0E-4f) {
-                moved = true;
-                break;
-            }
+            assertEquals(x0, GaussianAASampleLocations.sampleX(0, 4), 1.0E-6f,
+                    "el jitter volvio a mover la muestra 0");
+            assertEquals(y0, GaussianAASampleLocations.sampleY(0, 4), 1.0E-6f,
+                    "el jitter volvio a mover la muestra 0");
         }
-        assertTrue(moved, "el jitter nunca movio el patron en 200 frames");
+    }
+
+    @Test
+    void laMuestraCeroEstaEnElCentroDelPixel() {
+        // REGRESION del bug de la "linea sutil en cada costura de bloque": el resolve lee
+        // la muestra 0 para los pixeles SIN AA y el shader corre POR PIXEL => si la muestra
+        // 0 no esta en el centro, en un pixel que cruza dos triangulos (una costura) se
+        // escribe el color del bloque VECINO. El patron ESTANDAR del driver (2x =
+        // (0.75,0.75)/(0.25,0.25)) no tenia ninguna muestra en el centro: de ahi el
+        // desplazamiento de +0.25px en x e y de toda la imagen.
+        for (int spp : new int[]{2, 4}) {
+            assertEquals(0.5f, GaussianAASampleLocations.sampleX(0, spp), 1.0E-6f,
+                    "sample 0 fuera del centro en x (spp=" + spp + ")");
+            assertEquals(0.5f, GaussianAASampleLocations.sampleY(0, spp), 1.0E-6f,
+                    "sample 0 fuera del centro en y (spp=" + spp + ")");
+        }
     }
 
     @Test
