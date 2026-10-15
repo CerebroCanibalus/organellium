@@ -303,7 +303,17 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // mide el paso de depth linealizada en UNIDADES DE BLOQUE; low/high =
             // rampa smoothstep (nitido < low, blend >= high). Los viejos knobs t0/t1
             // (ratio adimensional) fueron REEMPLAZADOS. debug = off|mask|delta.
-            systemProperty("organellium.render.depthEdgeAA", providers.systemProperty("organellium.render.depthEdgeAA").getOrElse("false"))
+            // [DELTA 2026-10-14] FIX: se reenviaba con getOrElse("false") => la property
+            // estaba SIEMPRE materializada en el JVM del juego (en "false" cuando el
+            // usuario no la paso). Eso rompio el default-ON de gateEnabled() (que
+            // esperaba null para "ausente") => el GATE QUEDO APAGADO en toda corrida dev
+            // y el build 9112014f promediaba en TODOS los pixeles (el artefacto
+            // original). Ahora solo se reenvia si el usuario la paso (patron orNull, como
+            // aaLevel); ausente => null => gate ON por defecto. flagOn() sigue leyendo
+            // "false" por su default, asi que active()/Off no cambian.
+            providers.systemProperty("organellium.render.depthEdgeAA").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA", it)
+            }
             // [DELTA] AA: override de nivel para pruebas (0..3). Si la sesion NO lo setea
             // no se envia => manda el nivel del menu/config (AaOptions.mode()).
             providers.systemProperty("organellium.render.aaLevel").orNull?.let {
@@ -364,6 +374,22 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
 
             providers.systemProperty("organellium.render.depthEdgeAA.response").orNull?.let {
                 systemProperty("organellium.render.depthEdgeAA.response", it)
+            }
+
+            // [DELTA PlaneEdgeAA 2026-10-14] mascara por IDENTIDAD DE PLANO
+            // (docs/architecture/aa-plane-edge.md). Mismo patron orNull: el default vive en
+            // el CODIGO (PlaneEdgeAA.enabled() = true), asi que forzarlo aca lo pisaria.
+            providers.systemProperty("organellium.render.planeEdgeAA").orNull?.let {
+                systemProperty("organellium.render.planeEdgeAA", it)
+            }
+            providers.systemProperty("organellium.render.planeEdgeAA.stepThreshold").orNull?.let {
+                systemProperty("organellium.render.planeEdgeAA.stepThreshold", it)
+            }
+            providers.systemProperty("organellium.render.planeEdgeAA.perpendicularAA").orNull?.let {
+                systemProperty("organellium.render.planeEdgeAA.perpendicularAA", it)
+            }
+            providers.systemProperty("organellium.render.planeEdgeAA.debug").orNull?.let {
+                systemProperty("organellium.render.planeEdgeAA.debug", it)
             }
             systemProperty("organellium.render.depthEdgeAA.debug", providers.systemProperty("organellium.render.depthEdgeAA.debug").getOrElse("off"))
             // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO

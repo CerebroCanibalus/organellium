@@ -78,7 +78,19 @@ void main() {
         if (vanillaColor.a < AlphaCutout) {
             discard;
         }
-        outNormal = vec4(0.0, 0.0, 1.0, 1.0);
+        // [DELTA PlaneEdgeAA 2026-10-14] IDENTIDAD DE PLANO para la mascara de AA
+        // (docs/architecture/aa-plane-edge.md): normal geometrica PLANA (derivadas de
+        // worldPos) + constante de plano exacta = dot(worldPos, normal).
+        //  - dos caras COPLANARES contiguas dan el MISMO par (eje, constante) => cero
+        //    borde => la rejilla de bloques desaparece por construccion;
+        //  - NO se usa el flip dot(geoN, worldPos) de la rama Camille: cambiaria el signo
+        //    de la constante entre pixeles vecinos y el test de coplanaridad fallaria;
+        //  - el discard de arriba (alpha cutout) es intencional: un hueco de hoja NO
+        //    escribe y conserva el plano del fondo => su borde alpha se detecta.
+        vec3 planeN = cross(dFdx(worldPos), dFdy(worldPos));
+        float planeL = length(planeN);
+        planeN = planeL > 1.0e-20 ? planeN / planeL : vec3(0.0);
+        outNormal = vec4(planeN, dot(worldPos, planeN));
         fragColor = linear_fog(vanillaColor, vertexDistance, FogStart, FogEnd, FogColor);
         return;
     }

@@ -118,10 +118,16 @@ public class Framebuffer {
             }
 
             if (this.format2 != 0) {
+                // [DELTA PlaneEdgeAA 2026-10-14] msaaColor2 ADEMAS es sampleable
+                // (sampler2DMS): el resolve lee la IDENTIDAD DE PLANO por muestra (el
+                // resolve automatico PROMEDIA, y en un pixel mezclado hoja/fondo el
+                // promedio seria un plano basura; por muestra es el valor real).
                 this.msaaColor2 = VulkanImage.builder(this.width, this.height)
                         .setFormat(format2)
-                        .setUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+                        .setUsage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+                                | org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_SAMPLED_BIT)
                         .setSamples(this.samples)
+                        .setSampleableMsaa(true)
                         .createVulkanImage();
             }
 

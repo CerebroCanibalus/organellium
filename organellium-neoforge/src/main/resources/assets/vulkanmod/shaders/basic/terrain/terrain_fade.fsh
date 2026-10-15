@@ -97,7 +97,14 @@ void main() {
         if (vanillaColor.a < AlphaCutout) {
             discard;
         }
-        outNormal = vec4(0.0, 0.0, 1.0, 1.0);
+        // [DELTA PlaneEdgeAA 2026-10-14] identidad de PLANO para la mascara de AA
+        // (docs/architecture/aa-plane-edge.md): mismo contrato que terrain.fsh. Sin esto
+        // los chunks en fade dejarian el 2o attachment INDEFINIDO (basura => bordes
+        // falsos en toda la zona de fade).
+        vec3 planeN = cross(dFdx(worldPos), dFdy(worldPos));
+        float planeL = length(planeN);
+        planeN = planeL > 1.0e-20 ? planeN / planeL : vec3(0.0);
+        outNormal = vec4(planeN, dot(worldPos, planeN));
         fragColor = linear_fog(vanillaColor, vertexDistance, FogStart, FogEnd, FogColor);
         return;
     }

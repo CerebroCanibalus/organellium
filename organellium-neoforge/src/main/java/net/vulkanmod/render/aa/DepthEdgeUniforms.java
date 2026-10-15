@@ -29,6 +29,12 @@ public final class DepthEdgeUniforms {
     private static final MappedBuffer PROJ = new MappedBuffer(4 * Float.BYTES);
     // [DELTA] AA v6: kernel gaussiano tangencial (radio/sigma/strength/reservado).
     private static final MappedBuffer KERNEL = new MappedBuffer(4 * Float.BYTES);
+    // [DELTA PlaneEdgeAA 2026-10-14] params de la mascara por identidad de plano:
+    //   x = enabled (1 => el shader clasifica por plano, 0 => clasificador de profundidad)
+    //   y = umbral de escalon en bloques (PlaneEdgeAA.stepThreshold)
+    //   z = bordes perpendiculares reciben AA (0/1)
+    //   w = modo debug propio (PlaneEdgeAA.DEBUG_*, 0 = off)
+    private static final MappedBuffer PLANE = new MappedBuffer(4 * Float.BYTES);
 
     private DepthEdgeUniforms() {
     }
@@ -43,6 +49,11 @@ public final class DepthEdgeUniforms {
 
     public static MappedBuffer kernel() {
         return KERNEL;
+    }
+
+    /** [DELTA PlaneEdgeAA] 4o vec4 del UBO del resolve (msaa_select.fsh). */
+    public static MappedBuffer plane() {
+        return PLANE;
     }
 
     private static int frame;
@@ -146,6 +157,15 @@ public final class DepthEdgeUniforms {
         // piso curvRel, que el shader v15+ ni usa (el gate quedo dormido por diagnostico;
         // ver DepthEdgeAA.gateEnabled y docs/architecture/aa-gaussian.md 12).
         KERNEL.putFloat(12, DepthEdgeAA.gateEnabled() ? 1.0f : 0.0f);
+
+        // [DELTA PlaneEdgeAA 2026-10-14] mascara por IDENTIDAD DE PLANO (ver
+        // docs/architecture/aa-plane-edge.md). El shader la usa SOLO si enabled()==1;
+        // con 0 corre el clasificador de profundidad de arriba, intacto.
+        PLANE.putFloat(0, PlaneEdgeAA.active() ? 1.0f : 0.0f);
+        PLANE.putFloat(4, PlaneEdgeAA.stepThreshold());
+        PLANE.putFloat(8, PlaneEdgeAA.perpendicularAA() ? 1.0f : 0.0f);
+        PLANE.putFloat(12, PlaneEdgeAA.parseDebugMode(
+                System.getProperty(PlaneEdgeAA.DEBUG_FLAG, "off")));
     }
 
     /** Escribe los uniforms del frame (una vez por present, antes del draw). */

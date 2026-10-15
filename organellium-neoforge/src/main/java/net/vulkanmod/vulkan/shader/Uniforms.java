@@ -102,6 +102,9 @@ public class Uniforms {
         vec4f_uniformMap.put("DepthEdgeProj", net.vulkanmod.render.aa.DepthEdgeUniforms::proj);
         // [DELTA] AA v6: kernel gaussiano (radio px / sigma / strength) del nivel del menu.
         vec4f_uniformMap.put("DepthEdgeKernel", net.vulkanmod.render.aa.DepthEdgeUniforms::kernel);
+        // [DELTA PlaneEdgeAA 2026-10-14] mascara por identidad de plano: enable + umbral
+        // de escalon + perpendiculares + debug. Solo lo lee msaa_select.fsh.
+        vec4f_uniformMap.put("PlaneEdgeParams", net.vulkanmod.render.aa.DepthEdgeUniforms::plane);
 
     }
 }

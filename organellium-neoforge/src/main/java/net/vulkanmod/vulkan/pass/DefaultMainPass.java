@@ -192,6 +192,42 @@ public class DefaultMainPass implements MainPass {
         this.presentRenderPass = builder.build();
     }
 
+    // [DELTA 2026-10-14] FIX del NPE al cambiar de nivel de AA en vivo (menu ->
+    // reloadResourcePacks -> AaRuntime.applyOnReload -> swapChain.setSamples). Los
+    // RenderPass CACHES capturan msaaSamples en el CONSTRUCTOR; al bajar a 1 sample
+    // freeMsaaImages() deja getMsaaColor() en null y el pass viejo seguia bindeando la
+    // imagen multi-sampled => NPE en RenderPass.fillColorAttachment (crash del
+    // 14:29:22). Reconstruir TODO lo cacheado. Seguro: con DYNAMIC_RENDERING
+    // cleanUp() es no-op y esto corre ENTRE frames (boundRenderPass se limpia por
+    // frame, Renderer:427 => la identidad nueva no rompe las comparaciones ==).
+    public void invalidateRenderPasses() {
+        if (this.swapMainRenderPass != null) {
+            this.swapMainRenderPass.cleanUp();
+            this.swapMainRenderPass = null;
+        }
+        if (this.swapAuxRenderPass != null) {
+            this.swapAuxRenderPass.cleanUp();
+            this.swapAuxRenderPass = null;
+        }
+        if (this.scaledMainRenderPass != null) {
+            this.scaledMainRenderPass.cleanUp();
+            this.scaledMainRenderPass = null;
+        }
+        if (this.scaledAuxRenderPass != null) {
+            this.scaledAuxRenderPass.cleanUp();
+            this.scaledAuxRenderPass = null;
+        }
+        if (this.presentRenderPass != null) {
+            this.presentRenderPass.cleanUp();
+            this.presentRenderPass = null;
+        }
+        this.mainRenderPass = null;
+        this.auxRenderPass = null;
+
+        bindRenderPasses();
+        createPresentRenderPass();
+    }
+
     private void setMainFramebuffer(Framebuffer framebuffer) {
         if (this.mainFramebuffer == framebuffer) {
             return;
@@ -258,6 +294,12 @@ public class DefaultMainPass implements MainPass {
             this.scaledFramebufferHeight = scaledHeight;
             this.scaledFramebufferScale = scale;
             this.scaledFramebufferSamples = msaaSamples;
+            // [DELTA 2026-10-14] disposeScaledFramebuffer() destruyo los passes escalados;
+            // re-vincular para reconstruirlos con el sampleCount NUEVO. Sin esto,
+            // mainRenderPass queda apuntando al objeto viejo (conteo stale) y bindea
+            // getMsaaColor()==null cuando el nivel baja a 1x => NPE (mismo bug del
+            // crash 14:29:22, rama escalada).
+            bindRenderPasses();
         }
 
         setMainFramebuffer(this.scaledFramebuffer);
@@ -297,6 +339,14 @@ public class DefaultMainPass implements MainPass {
         if (this.scaledFramebuffer == null) {
             return;
         }
+
+        // [DELTA 2026-10-14] FIX del VK_ERROR_DEVICE_LOST al cambiar de nivel de AA en
+        // vivo (menu -> reloadResourcePacks -> applyOnReload): este FB (con msaaColor/
+        // msaaDepth) se destruye al inicio del frame SIGUIENTE con los command buffers
+        // del frame anterior todavia EN VUELO referenciandolo => el submit fallaba con
+        // DEVICE_LOST. Drenar la cola antes de liberar (mismo criterio que
+        // SwapChain.setSamples y Vulkan.cleanUp).
+        Vulkan.waitIdle();
 
         if (this.scaledMainRenderPass != null) {
             this.scaledMainRenderPass.cleanUp();
@@ -916,6 +966,19 @@ public class DefaultMainPass implements MainPass {
                 // (textureSize no tiene overload para sampler2DMS).
                 VTextureSelector.bindTexture(2, this.depthEdgeWorldDepth != null
                         ? this.depthEdgeWorldDepth : VTextureSelector.getWhiteTexture());
+                // [DELTA PlaneEdgeAA 2026-10-14] slot 3 = MUESTRAS de la IDENTIDAD DE PLANO
+                // (2o attachment, RGBA16F, sampleable). El clasificador nuevo lee el plano
+                // de cada pixel y de sus vecinos; el centinela (0,0,0,0) = "sin info".
+                // Transicion obligatoria fuera del render pass (mismo patron que msaaDepth).
+                VulkanImage msaaNormal = this.scaledFramebuffer.getMsaaColor2();
+                if (msaaNormal != null) {
+                    msaaNormal.transitionImageLayout(stack, commandBuffer,
+                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                } else if (net.vulkanmod.render.aa.PlaneEdgeAA.active()) {
+                    net.vulkanmod.render.aa.PlaneEdgeAA.logMissingBuffer();
+                }
+                VTextureSelector.bindTexture(3, msaaNormal != null
+                        ? msaaNormal : VTextureSelector.getWhiteTexture());
                 // [DELTA v13] CRITICO: re-armar la copia de la depth del mundo para el frame
                 // siguiente. Lo hace blitToSwapchain() en el camino normal, pero el camino
                 // MSAA retorna ANTES => sin esto depthEdgeWorldDepth queda null => el shader

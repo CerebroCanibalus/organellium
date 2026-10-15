@@ -140,68 +140,75 @@ class DepthEdgeAATest {
         assertEquals(128.0f, DepthEdgeAA.farDistance(0), 1.0e-6f);
     }
 
+    /** Elevacion del rayo fisicamente coherente con una distancia t (camara 1.62 sobre el suelo). */
+    private static float sinAt(float t) {
+        return 1.62f / t;
+    }
+
+    /**
+     * Mide un ESCALON VERTICAL de dh bloques a distancia t: la geometria real mete
+     * dh/sin(theta) de longitud de rayo (FIX #A: el clasificador mide ALTURA = dt*sin).
+     */
+    private static float deltaOfStep(float t, float dh) {
+        float s = sinAt(t);
+        return DepthEdgeAA.edgeDeltaBlocks(dOf(t), dOf(t), dOf(t + dh / s),
+                dOf(t), dOf(t), AB[0], AB[1], s);
+    }
+
     @Test
     void flatPlaneHasNoMaskAtAnyAngle() {
-        // Vision rasante: un plano visto de canto tiene depth que cambia MUCHO por
-        // pixel (10 -> 11.1 -> 9.1) pero 1/dist sigue siendo afine => 2da
-        // diferencia ~0 => delta 0 => sin AA en el suelo (el falso positivo del
-        // maxDeltaVecino del spec).
+        // Vision rasante: un plano HORIZONTAL visto de canto tiene depth que cambia MUCHO
+        // por pixel (10 -> 11.1 -> 9.1) pero la ALTURA no cambia => sin AA en el suelo.
         float z0 = 10.0f, zL = 1.0f / 0.09f, zR = 1.0f / 0.11f;
         float zU = 1.0f / 0.095f, zD = 1.0f / 0.105f;
+        float sinTheta = sinAt(z0);   // coherente con t=10 (1.62/10)
 
-        float delta = DepthEdgeAA.edgeDeltaBlocks(dOf(z0), dOf(zL), dOf(zR), dOf(zU), dOf(zD), AB[0], AB[1]);
-        assertEquals(0.0f, delta, 1.0e-3f, "plano rasante no debe levantar delta: " + delta);
+        float delta = DepthEdgeAA.edgeDeltaBlocks(dOf(z0), dOf(zL), dOf(zR), dOf(zU), dOf(zD),
+                AB[0], AB[1], sinTheta);
+        assertEquals(0.0f, delta, 1.0e-3f, "plano horizontal no debe levantar delta: " + delta);
         assertEquals(0.0f, DepthEdgeAA.classifyMask(dOf(z0), dOf(zL), dOf(zR), dOf(zU), dOf(zD),
-                AB[0], AB[1], 1.5f, 3.0f), 1.0e-6f);
+                AB[0], AB[1], sinTheta, 1.5f, 3.0f), 1.0e-6f);
     }
 
     @Test
     void oneBlockStepStaysSharpUnderV14Policy() {
-        // [DELTA v14] INVERSION de politica respecto de v6. El criterio del cliente es
-        // "NO se aliasean BLOQUES INDIVIDUALES": la arena voxel esta LLENA de escalones
-        // de 1 bloque y AA'earlos dibuja la rejilla por bloque (medido con debug=blur).
-        // Con el default 1.0/1.5 un escalon de 1 bloque (delta ~= 1.0) queda en el BORDE
-        // de la rampa => NITIDO; >= 2 bloques (un CUMULO) => mask completa.
-        float delta = DepthEdgeAA.edgeDeltaBlocks(dOf(100.0f), dOf(100.0f), dOf(101.0f),
-                dOf(100.0f), dOf(100.0f), AB[0], AB[1]);
-        // [DELTA 2026-10-14] El piso CURV_NOISE sesga la medida -CURV_NOISE*z^2 bloques
-        // (a z=100 => -0.2): es el precio de cubrir la cuantizacion D24 (~9.5e-6*z^2); el
-        // contrato del clasificador es "paso - piso", no "paso" crudo.
-        float biasZ100 = DepthEdgeAA.CURV_NOISE * 100.0f * 100.0f;
-        assertTrue(Math.abs(delta - (1.0f - biasZ100)) < 0.05f,
-                "paso de 1 bloque mide 1 menos el piso: " + delta);
-
-        float m = DepthEdgeAA.edgeMask(delta, DepthEdgeAA.DEFAULT_EDGE_BLOCKS_LOW,
+        // [DELTA v14] INVERSION de politica: "NO se aliasean BLOQUES INDIVIDUALES" (la
+        // arena voxel esta LLENA de escalones de 1 bloque => AA'earlos = la rejilla).
+        // [DELTA 2026-10-14, FIX #A] el clasificador mide ALTURA vertical (dh = dt*sin),
+        // invariante a la distancia: 1 bloque mide ~1 en LEJANO y en CERCA => nitido;
+        // un CUMULO (>= 2 bloques) pasa el umbral 2.0 => mask completa.
+        float lejano = deltaOfStep(100.0f, 1.0f);
+        float bias = DepthEdgeAA.CURV_NOISE;
+        assertTrue(Math.abs(lejano - (1.0f - bias)) < 0.06f,
+                "1 bloque en lejano mide 1 menos el piso: " + lejano);
+        float mLejano = DepthEdgeAA.edgeMask(lejano, DepthEdgeAA.DEFAULT_EDGE_BLOCKS_LOW,
                 DepthEdgeAA.DEFAULT_EDGE_BLOCKS_HIGH);
-        assertTrue(m < 0.15f, "escalon de 1 bloque => NITIDO (bloque individual): " + m);
+        assertTrue(mLejano < 0.15f, "escalon de 1 bloque en lejano => NITIDO: " + mLejano);
 
-        // >= 2 bloques = CUMULO => satura la rampa del default v15 (mask 1)
-        float d2 = DepthEdgeAA.edgeDeltaBlocks(dOf(100.0f), dOf(100.0f), dOf(104.0f),
-                dOf(100.0f), dOf(100.0f), AB[0], AB[1]);
+        float cerca = deltaOfStep(8.0f, 1.0f);
+        assertTrue(Math.abs(cerca - (1.0f - bias)) < 0.06f,
+                "1 bloque en cerca mide 1 menos el piso (invariante): " + cerca);
+        float mCerca = DepthEdgeAA.edgeMask(cerca, DepthEdgeAA.DEFAULT_EDGE_BLOCKS_LOW,
+                DepthEdgeAA.DEFAULT_EDGE_BLOCKS_HIGH);
+        assertTrue(mCerca < 0.15f, "escalon de 1 bloque en cerca => NITIDO: " + mCerca);
+
+        // >= 2 bloques = CUMULO => satura la rampa del default (mask 1)
+        float d2 = deltaOfStep(100.0f, 4.0f);
         assertEquals(1.0f, DepthEdgeAA.edgeMask(d2, DepthEdgeAA.DEFAULT_EDGE_BLOCKS_LOW,
                 DepthEdgeAA.DEFAULT_EDGE_BLOCKS_HIGH), 1.0e-6f, "cumulo de 4 bloques => mask 1");
-
-        // lo mismo cerca (sesgo cero por el factor z0*zVecino)
-        float cerca = DepthEdgeAA.edgeDeltaBlocks(dOf(8.0f), dOf(8.0f), dOf(9.0f),
-                dOf(8.0f), dOf(8.0f), AB[0], AB[1]);
-        assertEquals(1.0f, cerca, 0.05f, "paso de 1 bloque a 8 bloques: " + cerca);
     }
 
     @Test
     void groupStepGetsBlended() {
         // Step de GRUPO (4 bloques, p.ej. borde de plataforma contra vacio):
-        // delta ~= 4.0 (menos el piso ~0.05) => mascara completa.
-        float delta = DepthEdgeAA.edgeDeltaBlocks(dOf(100.0f), dOf(100.0f), dOf(104.0f),
-                dOf(100.0f), dOf(100.0f), AB[0], AB[1]);
+        // delta ~= 4.0 (menos el piso) => mascara completa. [FIX #A: en ALTURA, invariante.]
+        float delta = deltaOfStep(100.0f, 4.0f);
         assertTrue(delta > 3.5f, "paso de 4 bloques debe medir ~4: " + delta);
         assertEquals(1.0f, DepthEdgeAA.edgeMask(delta, 1.5f, 3.0f), 1.0e-6f);
 
         // paso de 2 bloques => transicion suave (0 < mask < 1)
-        float d2 = DepthEdgeAA.edgeDeltaBlocks(dOf(100.0f), dOf(100.0f), dOf(102.0f),
-                dOf(100.0f), dOf(100.0f), AB[0], AB[1]);
-        // [DELTA 2026-10-14] contrato "paso - piso" (ver oneBlockStepStaysSharpUnderV14Policy).
-        float biasZ100 = DepthEdgeAA.CURV_NOISE * 100.0f * 100.0f;
-        assertTrue(Math.abs(d2 - (2.0f - biasZ100)) < 0.05f,
+        float d2 = deltaOfStep(100.0f, 2.0f);
+        assertTrue(Math.abs(d2 - (2.0f - DepthEdgeAA.CURV_NOISE)) < 0.06f,
                 "paso de 2 bloques mide 2 menos el piso: " + d2);
         float m2 = DepthEdgeAA.edgeMask(d2, 1.5f, 3.0f);
         assertTrue(m2 > 0.0f && m2 < 1.0f, "paso de 2 bloques en la rampa: " + m2);
@@ -209,39 +216,47 @@ class DepthEdgeAATest {
 
     @Test
     void skySilhouetteFromTerrainSideBlends() {
-        // Centro TERRENO con vecino CIelo (delta enorme) => SI se mezcla (guard
-        // invertido del v4: la silueta se suaviza contra el cielo).
+        // Centro TERRENO con vecino CIelo => silueta: el espejo (classifyMask) devuelve la
+        // mascara completa igual que el shader (realEdge = silueta || delta >= low). El
+        // delta POR SI SOLO es 0 aqui: el vecino cielo se EXCLUYE del escalon (su
+        // "distancia" es el far plane = un falso escalon gigante).
+        float sinTheta = sinAt(100.0f);
         float delta = DepthEdgeAA.edgeDeltaBlocks(dOf(100.0f), dOf(100.0f), DepthEdgeAA.SKY_DEPTH,
-                dOf(100.0f), dOf(100.0f), AB[0], AB[1]);
-        assertTrue(delta > 3.0f, "silueta debe saturar la rampa: " + delta);
+                dOf(100.0f), dOf(100.0f), AB[0], AB[1], sinTheta);
+        assertEquals(0.0f, delta, 1.0e-3f,
+                "vecino cielo NO debe aportar escalon (delta " + delta + ")");
         assertEquals(1.0f, DepthEdgeAA.classifyMask(dOf(100.0f), dOf(100.0f), DepthEdgeAA.SKY_DEPTH,
-                dOf(100.0f), dOf(100.0f), AB[0], AB[1], 1.5f, 3.0f), 1.0e-6f);
+                dOf(100.0f), dOf(100.0f), AB[0], AB[1], sinTheta, 1.5f, 3.0f), 1.0e-6f,
+                "pero la SILUETA si dispara => mask completa");
     }
 
     @Test
     void skyCenterHasNoMask() {
         // El cielo NUNCA se toca: centro sky => 0 aunque sus vecinos sean terreno.
+        float sinTheta = sinAt(50.0f);
         float delta = DepthEdgeAA.edgeDeltaBlocks(DepthEdgeAA.SKY_DEPTH, dOf(50.0f), dOf(50.0f),
-                dOf(50.0f), dOf(50.0f), AB[0], AB[1]);
+                dOf(50.0f), dOf(50.0f), AB[0], AB[1], sinTheta);
         assertEquals(0.0f, delta, 1.0e-6f);
         assertEquals(0.0f, DepthEdgeAA.classifyMask(DepthEdgeAA.SKY_DEPTH, dOf(50.0f), dOf(50.0f),
-                dOf(50.0f), dOf(50.0f), AB[0], AB[1], 1.5f, 3.0f), 1.0e-6f);
+                dOf(50.0f), dOf(50.0f), AB[0], AB[1], sinTheta, 1.5f, 3.0f), 1.0e-6f);
     }
 
     @Test
     void depthNoiseStaysBelowTheMask() {
-        // Ruido de cuantizacion D32 (~1 ULP en [0.5,1] ~= 6e-8) en una cara plana
-        // no debe levantar mascara a ninguna distancia: por eso existe CURV_NOISE.
-        // Peor caso: los DOS vecinos desplazados en el mismo sentido.
+        // Ruido de cuantizacion D24 (~1 ULP ~= 6e-8) en una cara plana no debe levantar
+        // mascara a ninguna distancia: por eso existe CURV_NOISE (piso 0.3 en el dominio
+        // de ALTURA, donde el ruido es ULP*t*sin/|B| ~= 0.0015 a t=400).
         float ulp = 6.0e-8f;
+        float s100 = sinAt(100.0f);
         float delta = DepthEdgeAA.edgeDeltaBlocks(dOf(100.0f), dOf(100.0f) + ulp, dOf(100.0f) + ulp,
-                dOf(100.0f) + ulp, dOf(100.0f) + ulp, AB[0], AB[1]);
-        assertEquals(0.0f, delta, 1.0e-6f, "ruido D32 no debe levantar delta: " + delta);
+                dOf(100.0f) + ulp, dOf(100.0f) + ulp, AB[0], AB[1], s100);
+        assertEquals(0.0f, delta, 1.0e-6f, "ruido D24 no debe levantar delta: " + delta);
 
-        // y a distancia larga (z=400, donde el error de distancia por ULP crece ~z^2)
+        // y a distancia larga (t=400)
+        float s400 = sinAt(400.0f);
         float deltaLargo = DepthEdgeAA.edgeDeltaBlocks(dOf(400.0f), dOf(400.0f) + ulp, dOf(400.0f) + ulp,
-                dOf(400.0f) + ulp, dOf(400.0f) + ulp, AB[0], AB[1]);
-        assertEquals(0.0f, deltaLargo, 1.0e-6f, "ruido D32 lejano no debe levantar delta: " + deltaLargo);
+                dOf(400.0f) + ulp, dOf(400.0f) + ulp, AB[0], AB[1], s400);
+        assertEquals(0.0f, deltaLargo, 1.0e-6f, "ruido D24 lejano no debe levantar delta: " + deltaLargo);
     }
 
     @Test

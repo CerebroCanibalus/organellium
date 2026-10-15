@@ -19,6 +19,23 @@ public final class AaRuntime {
         } catch (Throwable ignored) {
             // sin swapchain (aun no inicializado) -> queda para el proximo arranque.
         }
+
+        // [DELTA 2026-10-14] FIX del NPE al cambiar de nivel de AA en vivo: el setSamples
+        // de arriba cambia el sampleCount del FB principal y freeMsaaImages() deja
+        // getMsaaColor() en null; los RenderPass CACHES conservan el conteo viejo y
+        // bindearian esa imagen null => NPE en RenderPass.fillColorAttachment (crash
+        // 2026-10-14_14.29.22). Invalidar YA (entre frames: boundRenderPass se limpia
+        // por frame, Renderer:427, asi que cambiar la identidad es seguro).
+        try {
+            net.vulkanmod.vulkan.Renderer renderer = net.vulkanmod.vulkan.Renderer.getInstance();
+            if (renderer != null
+                    && renderer.getMainPass() instanceof net.vulkanmod.vulkan.pass.DefaultMainPass mainPass) {
+                mainPass.invalidateRenderPasses();
+            }
+        } catch (Throwable ignored) {
+            // sin renderer aun -> los passes se construyen en el proximo arranque.
+        }
+
         net.vulkanmod.vulkan.Renderer.scheduleSwapChainUpdate();
     }
 }

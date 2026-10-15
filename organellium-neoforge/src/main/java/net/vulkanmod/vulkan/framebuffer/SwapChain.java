@@ -82,6 +82,14 @@ public class SwapChain extends Framebuffer {
         }
         super.setSamples(samples);
 
+        // [DELTA 2026-10-14] FIX del VK_ERROR_DEVICE_LOST al cambiar de nivel de AA en
+        // vivo (menu -> reloadResourcePacks -> AaRuntime.applyOnReload -> aca): la
+        // destruccion ocurria con command buffers EN VUELO todavia referenciando las
+        // imagenes multi-sampled (hasta 2-3 frames de profundidad) => el siguiente
+        // submit fallaba con DEVICE_LOST. Drenar la cola antes de liberar (helper
+        // publico, mismo patron que Vulkan.cleanUp).
+        Vulkan.waitIdle();
+
         freeMsaaImages();
         if (!DYNAMIC_RENDERING) {
             this.FBO_map.forEach((pass, framebuffers) -> Arrays.stream(framebuffers).forEach(id -> vkDestroyFramebuffer(getVkDevice(), id, null)));

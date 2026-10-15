@@ -79,22 +79,31 @@ public final class DepthEdgeAA {
     public static final float PROJECTION_NEAR = 0.05f;
 
     /**
-     * [DELTA v5/2026-10-14] Piso de ruido del clasificador en el dominio del paso.
+     * [DELTA v5/2026-10-14] Piso de ruido del clasificador en el dominio de la ALTURA
+     * VERTICAL (ver FIX #A en edgeDeltaBlocks: dh = |dt| * sin(theta)).
      *
-     * EL RUIDO REAL (calculado y medido 2026-10-14): la profundidad del target es D24
-     * (Vulkan.use24BitsDepthFormat) => ULP = 1/2^24 ~= 5.96e-8 sobre [0,1]. La 2da
-     * diferencia combina 4 errores (eL + eR - 2*e0) => peor caso 4 ULP = 2.38e-7 en depth;
-     * en BLOQUES eso es (2.38e-7)*(z^2/|B|) = 2.38e-7 * 40 z^2 ~= 9.5e-6 * z^2. El piso
-     * viejo (5e-6) cubria ~el 50% del peor caso => a distancia el clasificador disparaba
-     * con la CUANTIZACION sola = la rejilla lejana. Ahora 2e-5 = margen 2x.
-     * Consecuencia honesta: el piso sesga la medida -(2e-5*z^2) bloques (0.2 a z=100,
-     * 1.3 a z=256), asi que escalones de 1 bloque medidos mas alla de z~=225 quedan
-     * bajo el umbral (y ahi tampoco hacen falta: son sub-pixeles). La SILUETA no depende
-     * del piso (test de cielo), asi que el horizonte sigue con AA a cualquier distancia.
-     * El ruido y el senal ambos escalan con z^2 => la resolucion de escalon del formato
-     * es ~2 bloques a z=460; D32_SFLOAT la llevaria a ~2 bloques a z=7000 (follow-up).
+     * En este dominio el ruido de cuantizacion D24 es ULP*t*sin(theta)/|B| y sin(theta)
+     * ~ REF/t => el ruido es ~CONSTANTE (0.0015 bloques a t=400, 0.039 a t=10000) =>
+     * BASTA un piso constante (en el dominio viejo crecia con z^2 e igual no cubria el
+     * lejano). El valor 0.3 cubre ademas el redondeo de interpolacion entre quads
+     * COPLANARES medido (~0.25) y deja pasar los escalones de 1 bloque (1.0 - 0.3 = 0.7
+     * > 0, y ademas bien por debajo del umbral 2.0).
      */
-    public static final float CURV_NOISE = 2.0e-5f;
+    public static final float CURV_NOISE = 0.3f;
+
+    /**
+     * [FIX #A v3 2026-10-14] Cap de DISTANCIA del gate interior (bloques): mas alla de
+     * esto un pixel abarca varios bloques de la escalera voxel y sus escalones de 1 bloque
+     * se ALIASAN en saltos de 4+ bloques/pixele => indistinguibles de un cumulo real
+     * (limite de INFORMACION, no de formula: medido en cliente - el rojo siguiendo las
+     * colinas lejanas con la reconstruccion del mundo funcionando bien). El gate interior
+     * solo es confiable donde los dientes voxel estan resueltos (campo cercano: a 1920px
+     * FOV70 un pixel abarca ~1.5 bloques recien a t~1200 head-on, pero a una ladera de
+     * 10 grados de oblicuidad ya a t~190). La SILUETA (horizonte) NO se limita: la decide
+     * el vecino cielo, no este delta. Debe coincidir con el literal 200.0 del shader
+     * msaa_select.fsh (no hay canal para compartirla).
+     */
+    public static final float MAX_GATE_DISTANCE = 200.0f;
 
     /**
      * Cielo: el clear depth es exactamente 1.0f (VRenderSystem.DEFAULT_DEPTH_VALUE)
@@ -112,6 +121,14 @@ public final class DepthEdgeAA {
     public static final int DEBUG_DEPTH = 4;
     /** [DELTA v14] Muestra el RANGO de las muestras MSAA en bloques (¿difieren entre si?). */
     public static final int DEBUG_SPREAD = 5;
+    /**
+     * [DELTA 2026-10-14] INTEGRIDAD del snapshot: |z_vivo(sample 0, el MISMO frame) -
+     * z_snapshot| en bloques. Separa "los datos del snapshot no corresponden a lo que se
+     * dibuja" (amarillo/rojo => stale/desfasado) de "los datos estan bien y el problema
+     * es la matematica" (azul/cian). Nota: el sample 0 esta desplazado ~0.25px del centro
+     * => en pendientes rasantes espera cian (~0.5), no azul puro.
+     */
+    public static final int DEBUG_INTEGRITY = 6;
 
     private static final Logger LOGGER = LogManager.getLogger("Volcanic");
     private static volatile boolean logged;
@@ -153,6 +170,16 @@ public final class DepthEdgeAA {
         if (effective) {
             if (!logged) {
                 logged = true;
+                if (PlaneEdgeAA.enabled()) {
+                    // [DELTA PlaneEdgeAA 2026-10-14] Evitar el log enganoso: con la mascara
+                    // por IDENTIDAD DE PLANO activa, este clasificador por profundidad esta
+                    // DORMIDO (el shader ni lo evalua). El resolve (MSAA) y la respuesta
+                    // (GAA) son los mismos: lo unico que cambio es de donde sale la mascara.
+                    LOGGER.info("[DepthEdgeAA] clasificador por PROFUNDIDAD DORMIDO: la mascara la da "
+                            + "PlaneEdgeAA (identidad de plano). Kill-switch: -D{}=false",
+                            PlaneEdgeAA.FLAG);
+                    return effective;
+                }
                 float[] t = edgeBlocks();
                 float[] k = kernel();
                 LOGGER.info(
@@ -319,6 +346,7 @@ public final class DepthEdgeAA {
             case "blur" -> DEBUG_BLUR;
             case "depth" -> DEBUG_DEPTH;
             case "spread" -> DEBUG_SPREAD;
+            case "integrity", "cmp" -> DEBUG_INTEGRITY;
             default -> DEBUG_OFF;
         };
     }
@@ -367,13 +395,24 @@ public final class DepthEdgeAA {
     }
 
     /**
-     * [DELTA v5] Clasificador puro (espejo del shader): paso de depth estimado en
-     * BLOQUES desde la profundidad cruda del centro + 4 vecinos. Devuelve 0 en
-     * superficies lisas a cualquier angulo (2da diferencia de 1/dist ~= 0 en
-     * planos) y ~= paso real en un seam. El centro cielo => 0 (sin AA en el cielo;
-     * la silueta se clasifica desde el lado terreno).
+     * [DELTA v5/2026-10-14] Clasificador puro (espejo del shader): paso de depth estimado
+     * en BLOQUES DE ALTURA VERTICAL desde la profundidad cruda del centro + 4 vecinos.
+     *
+     * FIX #A (la rejilla): la metrica VIEJA (2da diferencia de 1/dist x z^2) media en
+     * LONGITUD DE RAYO = dh/sin(theta) => crecia con la distancia (medido en cliente:
+     * ~2 cerca, >=8 lejos) y un escalon de 1 bloque pasaba el umbral 2.0 SOLO a distancia
+     * => rejilla en vistas rasantes. La nueva: dh = |t_vecino - t0| * sin(theta), donde
+     * sinTheta = componente vertical del rayo (exacto, de la camara; el shader lo deriva
+     * de FogInvMVPMat/FogCameraPos). Invariante a la distancia; un plano horizontal da 0
+     * EXACTO. Devuelve 0 en superficies lisas y ~= dh real en un seam. El centro cielo
+     * => 0 (sin AA en el cielo; la silueta se clasifica desde el lado terreno).
+     *
+     * Nota: la exclusion de vecinos CIELO usa isSky() (SKY_DEPTH) mientras el shader usa
+     * el umbral marginal (DepthEdgeProj.w); difieren solo en la franja de borde, donde
+     * manda la silueta. Validado por simulacion en DepthEdgeAAGrazingSimulationTest.
      */
-    public static float edgeDeltaBlocks(float d0, float dL, float dR, float dU, float dD, float a, float b) {
+    public static float edgeDeltaBlocks(float d0, float dL, float dR, float dU, float dD,
+                                        float a, float b, float sinTheta) {
         if (isSky(d0)) {
             return 0.0f;
         }
@@ -383,27 +422,26 @@ public final class DepthEdgeAA {
             return 0.0f;
         }
 
-        // 1/dist afin en screen space: la 2da diferencia mide el paso/(z1*z2);
-        // multiplicar por max(z0*zVecino) recupera el paso en bloques (exacto en
-        // steps de un solo lado y en steps simetricos).
-        float id0 = 1.0f / z0;
-        float idL = (dL - a) / b;
-        float idR = (dR - a) / b;
-        float idU = (dU - a) / b;
-        float idD = (dD - a) / b;
+        float stepH = 0.0f;
+        if (!isSky(dL)) {
+            stepH = Math.max(stepH, Math.abs(depthToBlocks(dL, a, b) - z0));
+        }
+        if (!isSky(dR)) {
+            stepH = Math.max(stepH, Math.abs(depthToBlocks(dR, a, b) - z0));
+        }
+        if (!isSky(dU)) {
+            stepH = Math.max(stepH, Math.abs(depthToBlocks(dU, a, b) - z0));
+        }
+        if (!isSky(dD)) {
+            stepH = Math.max(stepH, Math.abs(depthToBlocks(dD, a, b) - z0));
+        }
 
-        float zL = b / (dL - a);
-        float zR = b / (dR - a);
-        float zU = b / (dU - a);
-        float zD = b / (dD - a);
-
-        float mx = Math.max(z0 * zL, z0 * zR);
-        float my = Math.max(z0 * zU, z0 * zD);
-
-        float stepX = Math.abs(idL + idR - 2.0f * id0) * mx - CURV_NOISE * mx;
-        float stepY = Math.abs(idU + idD - 2.0f * id0) * my - CURV_NOISE * my;
-
-        return Math.max(0.0f, Math.max(stepX, stepY));
+        float dh = Math.max(0.0f, stepH * Math.abs(sinTheta) - CURV_NOISE);
+        // [FIX #A v3] Cap de distancia (espejo del shader): mas alla de MAX_GATE_DISTANCE
+        // los escalones voxel se aliasan (un pixel abarca varios bloques) y el delta no
+        // distingue un cumulo real => se apaga. La silueta es independiente (el shader la
+        // calcula aparte con el vecino cielo).
+        return z0 > MAX_GATE_DISTANCE ? 0.0f : dh;
     }
 
     /**
@@ -469,8 +507,15 @@ public final class DepthEdgeAA {
      * shader): centro sky => 0; si no smoothstep del paso en bloques.
      */
     public static float classifyMask(float d0, float dL, float dR, float dU, float dD,
-                                     float a, float b, float low, float high) {
-        return edgeMask(edgeDeltaBlocks(d0, dL, dR, dU, dD, a, b), low, high);
+                                     float a, float b, float sinTheta, float low, float high) {
+        // [DELTA 2026-10-14] Espejo COMPLETO del shader: realEdge = silueta || delta >= low.
+        // La silueta (centro TERRENO con vecino CIelo) dispara a tope sin rampa, igual que
+        // en msaa_select.fsh; sin esto el espejo mentia sobre el caso de la silueta.
+        boolean silhouette = !isSky(d0) && (isSky(dL) || isSky(dR) || isSky(dU) || isSky(dD));
+        if (silhouette) {
+            return 1.0f;
+        }
+        return edgeMask(edgeDeltaBlocks(d0, dL, dR, dU, dD, a, b, sinTheta), low, high);
     }
 
     /** Cielo: el pixel NO se toca (mask 0); la silueta la decide el lado terreno. */

@@ -61,6 +61,14 @@ public class RenderPass {
         return this.compatibilityKey;
     }
 
+    // [DELTA 2026-10-14] sampleCount con el que se construyo este pass (capturado en el
+    // constructor). Lo usa DefaultMainPass para detectar STALEZ: si el framebuffer cambio
+    // de muestras (cambio de nivel de AA en vivo) el pass viejo bindearia
+    // getMsaaColor() == null => NPE (crash-2026-10-14_14.29.22-client.txt).
+    public int getMsaaSamples() {
+        return this.msaaSamples;
+    }
+
     public static boolean compatible(RenderPass a, RenderPass b) {
         if (a == b) {
             return true;
