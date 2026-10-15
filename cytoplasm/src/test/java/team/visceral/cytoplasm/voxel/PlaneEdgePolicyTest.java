@@ -159,6 +159,17 @@ class PlaneEdgePolicyTest {
     }
 
     @Test
+    void conUmbralCeroLaCosturaCoplanarTambienRecibeAA() {
+        // A/B de la REGLA DE ORO (espejo del shader: PlaneEdgeParams.y <= 0 => veredicto AA).
+        // Con el umbral por defecto la costura coplanar queda NITIDA; con umbral 0 entra al
+        // AA. Dos bloques coplanares son casi identicos (promediar es inofensivo) y en las
+        // fronteras entre bloques DISTINTOS da la transicion correcta.
+        assertEquals(PlaneEdgePolicy.Verdict.COPLANAR, PlaneEdgePolicy.classify(tapa(65f), tapa(65f)));
+        assertFalse(PlaneEdgePolicy.appliesAA(PlaneEdgePolicy.Verdict.COPLANAR, 0f, TH));
+        assertTrue(PlaneEdgePolicy.appliesAA(PlaneEdgePolicy.Verdict.COPLANAR, 0f, 0f));
+    }
+
+    @Test
     void umbralExactoEnElLimiteSeConsideraBorde() {
         // Semantica del >= documentada: un delta exactamente igual al umbral recibe AA.
         assertTrue(aa(tapa(65f), tapa(64f), 1.0f));

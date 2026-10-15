@@ -78,8 +78,10 @@ public final class GaussianAA {
         if (!loggedTaa) {
             loggedTaa = true;
             int[] st = spatialTemporal();
-            LOGGER.info("[GaussianAA] AA por SELECCION (dither, SIN promedio)={} nivel={} espacial={}x{} temporal={} supersample={}%",
-                    on, AaOptions.mode(), st[0], st[0], st[1], supersampleScale());
+            LOGGER.info("[GaussianAA] AA activo={} nivel={} respuesta={} espacial={}x{} temporal={} supersample={}%",
+                    on, AaOptions.mode(),
+                    DepthEdgeAA.responseSelect() ? "SELECCION (dither)" : "PROMEDIO (suave)",
+                    st[0], st[0], st[1], supersampleScale());
         }
         return on;
     }

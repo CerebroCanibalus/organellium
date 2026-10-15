@@ -153,7 +153,12 @@ int planeNeighborVerdict(ivec2 q, bool info0, int ax0, int k0, float tBlocks) {
     }
     float stepBlocks = abs(float(planeKey(nN.w) - k0)) / 16.0;
     if (stepBlocks <= 0.0) {
-        return 1;
+        // [DELTA PlaneEdgeAA 2026-10-14] Con umbral <= 0 la COSTURA COPLANAR tambien entra
+        // al AA. Es el A/B de la regla de oro: dos bloques coplanares son casi identicos
+        // (promediar es inofensivo) y en las fronteras entre bloques DISTINTOS da la
+        // transicion correcta. La regla de oro original salio de mediciones contaminadas
+        // por el bug de la muestra 0 (ver seccion 13 del doc).
+        return PlaneEdgeParams.y <= 0.0 ? 3 : 1;
     }
     if (tBlocks > PLANE_STEP_MAX_DISTANCE) {
         return 2;                                   // lejos: la escalera voxel se aliasa

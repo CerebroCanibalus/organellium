@@ -946,8 +946,10 @@ public class DefaultMainPass implements MainPass {
                 if (!this.msaaResolveLogged) {
                     this.msaaResolveLogged = true;
                     net.vulkanmod.Initializer.LOGGER.info(
-                            "[MSAA] resolve por SELECCION corriendo: samples={} msaaColor={}x{} debug={}",
+                            "[MSAA] resolve corriendo: samples={} msaaColor={}x{} respuesta={} debug={}",
                             this.scaledFramebuffer.getSamples(), msaa.width, msaa.height,
+                            net.vulkanmod.render.aa.DepthEdgeAA.responseSelect()
+                                    ? "SELECCION (dither)" : "PROMEDIO (suave)",
                             net.vulkanmod.render.aa.DepthEdgeAA.parseDebugMode(
                                     System.getProperty(net.vulkanmod.render.aa.DepthEdgeAA.DEBUG_FLAG, "off")));
                 }

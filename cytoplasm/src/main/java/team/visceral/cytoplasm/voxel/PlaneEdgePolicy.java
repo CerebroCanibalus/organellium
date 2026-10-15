@@ -120,7 +120,12 @@ public final class PlaneEdgePolicy {
     public static boolean appliesAA(Verdict verdict, float stepBlocks, float thresholdBlocks,
                                     boolean perpendicularAA) {
         return switch (verdict) {
-            case UNKNOWN, COPLANAR -> false;
+            case UNKNOWN -> false;
+            // [DELTA PlaneEdgeAA 2026-10-14] Con umbral <= 0 la costura COPLANAR tambien
+            // entra al AA (espejo exacto del shader: PlaneEdgeParams.y <= 0.0 => veredicto
+            // AA). Es el A/B de la REGLA DE ORO, cuya medicion original estaba contaminada
+            // por el bug de la muestra 0 (ver docs/architecture/aa-plane-edge.md s.13).
+            case COPLANAR -> thresholdBlocks <= 0.0f;
             case STEP -> stepBlocks >= thresholdBlocks;
             case PERPENDICULAR -> perpendicularAA;
             case FOLIAGE, SILHOUETTE -> true;

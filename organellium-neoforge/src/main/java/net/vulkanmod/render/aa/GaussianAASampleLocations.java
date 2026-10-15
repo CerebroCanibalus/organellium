@@ -58,8 +58,8 @@ public final class GaussianAASampleLocations {
     // las nubes, que no escriben el buffer de plano => prueba de que NO era el clasificador).
     // Con el patron ESTANDAR del driver (2x = (0.75,0.75)/(0.25,0.25)) NINGUNA muestra cae
     // en el centro => el readout desplazaba la imagen +0.25px en x e y.
-    private static final float[] BASE4_X = {0.5f, 0.375f, 0.625f, 0.875f};
-    private static final float[] BASE4_Y = {0.5f, 0.875f, 0.125f, 0.625f};
+    private static final float[] BASE4_X = {0.5f, 0.125f, 0.875f, 0.375f};
+    private static final float[] BASE4_Y = {0.5f, 0.375f, 0.625f, 0.875f};
     private static final float[] BASE2_X = {0.5f, 0.25f};
     private static final float[] BASE2_Y = {0.5f, 0.75f};
 
@@ -147,8 +147,12 @@ public final class GaussianAASampleLocations {
             if (active && !supported) {
                 LOGGER.warn("[GaussianAA] flag ON pero el device NO soporta sample locations -> muestreo vanilla");
             } else if (active) {
-                LOGGER.info("[GaussianAA] MSAA activo: patron fijo grid 1x1 (count=spp) + jitter temporal global acotado (+-{}/-{} por frame)",
-                        JITTER_AMPLITUDE, JITTER_AMPLITUDE);
+                // [DELTA PlaneEdgeAA 2026-10-14] El mensaje decia "+ jitter temporal global
+                // acotado" pero el jitter esta APAGADO a proposito (movia la muestra 0 fuera
+                // del centro del pixel; ver advanceFrame). Log honesto:
+                LOGGER.info("[GaussianAA] sample locations CUSTOM activas: patron propio con la MUESTRA 0 "
+                        + "EN EL CENTRO del pixel (0.5,0.5), sin jitter (el readout sin AA del resolve "
+                        + "debe ser el centro exacto)");
             }
 
             // [DELTA v13] DIAGNOSTICO del RESOLVE de depth: RenderPass.createRenderPassMsaa usa
