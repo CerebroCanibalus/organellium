@@ -342,7 +342,13 @@ public class DefaultMainPass implements MainPass {
         // estaban BIEN y aun asi no corria nada. Mismo patron que el branch de DepthEdgeAA
         // de arriba: forzar el offscreen (mismo tamano de pantalla).
         // Con aaLevel=0 (Off, el default del config) NO se fuerza: camino intacto.
-        if (net.vulkanmod.render.aa.AaOptions.mode() != net.vulkanmod.render.aa.AaOptions.OFF) {
+        // [DELTA 2026-10-15] La condicion incluye los OVERRIDES de sesion (msaa() cubre el flag
+        // -Dorganellium.render.msaa=N y el nivel Alto; hqaa() cubre -Dorganellium.render.hqaa).
+        // Sin esto el combo con aaLevel=0 (Off + flags, el caso que veniamos usando para probar)
+        // quedaba bloqueado por el propio gate: el offscreen no se forzaba y la AA no corria.
+        if (net.vulkanmod.render.aa.AaOptions.mode() != net.vulkanmod.render.aa.AaOptions.OFF
+                || net.vulkanmod.render.aa.AaOptions.msaa()
+                || net.vulkanmod.render.aa.AaOptions.hqaa()) {
             if (!RenderScale.isScaled(scale) && !aaPathForcedLogged) {
                 aaPathForcedLogged = true;
                 net.vulkanmod.Initializer.LOGGER.info(

@@ -63,6 +63,15 @@ public final class GaussianAASampleLocations {
     private static final float[] BASE2_X = {0.5f, 0.25f};
     private static final float[] BASE2_Y = {0.5f, 0.75f};
 
+    // [DELTA 2026-10-15] spp=8 (Muy alto): rotated grid 8-rook canonico (cada coordenada
+    // usada UNA vez por eje => sin bias direccional), con la MUESTRA 0 movida al CENTRO
+    // (0.5,0.5) por el MISMO motivo que 4x: el resolve lee texelFetch(MsaaColor, px, 0) para
+    // los pixeles sin AA y el shader corre POR PIXEL, asi que la muestra 0 debe caer en el
+    // centro exacto o el readout se desplaza y vuelve la linea en cada costura.
+    // Todas las coordenadas dentro de [0, COORD_SAFE_MAX=0.9375].
+    private static final float[] BASE8_X = {0.5f, 0.0625f, 0.5625f, 0.1875f, 0.8125f, 0.3125f, 0.6875f, 0.9375f};
+    private static final float[] BASE8_Y = {0.5f, 0.4375f, 0.3125f, 0.6875f, 0.0625f, 0.8125f, 0.5625f, 0.9375f};
+
     private static volatile boolean extensionPresent;
     private static volatile boolean supported;
     private static volatile boolean probeRan;
@@ -217,7 +226,8 @@ public final class GaussianAASampleLocations {
         } catch (NumberFormatException e) {
             return MAX_SAMPLES;
         }
-        return (n == 2 || n == MAX_SAMPLES) ? n : MAX_SAMPLES;
+        // [DELTA 2026-10-15] 8 tambien es valido (MAX_SAMPLES=4 sigue siendo el FALLBACK).
+        return (n == 2 || n == 4 || n == 8) ? n : MAX_SAMPLES;
     }
 
     /**
@@ -243,6 +253,11 @@ public final class GaussianAASampleLocations {
     public static int samplesBit(int samples) {
         return switch (samples) {
             case 2 -> VK11.VK_SAMPLE_COUNT_2_BIT;
+            // [DELTA 2026-10-15] 8 muestras (nivel "Muy alto"). El device lo soporta: el probe
+            // reporta counts=0x1f (1|2|4|8|16). El patron custom de 8 posiciones existe
+            // (BASE8_*), asi que NO se cae al patron estandar del driver (que reintroduce la
+            // linea en las costuras: sin muestra en el centro el readout se desplaza +0.25px).
+            case 8 -> VK11.VK_SAMPLE_COUNT_8_BIT;
             case MAX_SAMPLES -> VK11.VK_SAMPLE_COUNT_4_BIT;
             default -> VK11.VK_SAMPLE_COUNT_1_BIT;
         };
@@ -270,14 +285,26 @@ public final class GaussianAASampleLocations {
         jitterY = 0.0f;
     }
 
-    /** Patron base puro X de la muestra `i` para un conteo de samples (2|4). */
+    /** Patron base puro X de la muestra `i` para un conteo de samples (2|4|8). */
     public static float baseX(int i, int samples) {
-        return samples == 2 ? BASE2_X[i] : BASE4_X[i & 3];
+        if (samples == 2) {
+            return BASE2_X[i];
+        }
+        if (samples == 8) {
+            return BASE8_X[i & 7];
+        }
+        return BASE4_X[i & 3];
     }
 
-    /** Patron base puro Y de la muestra `i` para un conteo de samples (2|4). */
+    /** Patron base puro Y de la muestra `i` para un conteo de samples (2|4|8). */
     public static float baseY(int i, int samples) {
-        return samples == 2 ? BASE2_Y[i] : BASE4_Y[i & 3];
+        if (samples == 2) {
+            return BASE2_Y[i];
+        }
+        if (samples == 8) {
+            return BASE8_Y[i & 7];
+        }
+        return BASE4_Y[i & 3];
     }
 
     /** Posicion X ACTUAL (base + jitter del frame, modulo 1, clamp) de la muestra i. */

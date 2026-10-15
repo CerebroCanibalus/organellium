@@ -5,8 +5,9 @@
 // Los dos niveles son MSAA + GAA (la tecnica de SELECCION de Bob Burrough) a distinto
 // costo de muestras:
 //   0 Off   sin AA (1x, camino vanilla byte-identico)
-//   1 Bajo  MSAA 2x + GAA seleccion  (~1x fill, 2 muestras/pixel)
-//   2 Alto  MSAA 4x + GAA seleccion  (~1x fill, 4 muestras/pixel)
+//   1 Bajo  TAA                      (~1x fill + 1 imagen de historial)
+//   2 Medio MorphAA (SMAA+FXAA)      (3 pases a pantalla completa, sin memoria extra)
+//   3 Alto  MSAA 8x + MorphAA        (8 muestras/pixel + la cadena encima)
 // El costo dominante del SSAA (SxS fill) no existe aca: con MSAA se sombrea 1 vez por
 // pixel y el costo real es cobertura/memoria (N muestras).
 //
@@ -33,15 +34,20 @@ public final class AaOptions {
 
     // Anti-aliasing off.
     public static final int OFF = 0;
-    // [DELTA 2026-10-14] ESCALERA FINAL, ordenada por la MEDICION del General (no por teoria):
-    //   Bajo  = TAA   -> temporal; arregla bordes Y texturas, ghosting leve
-    //   Media = HQAA  -> espacial: SMAA (bordes + pesos) + FXAA 3.11 + FUSION (el alfa del
-    //                    mapa de bordes de SMAA es el umbral del FXAA) => el detector robusto
-    //                    maneja la puerta del FXAA y casi no hay falsos positivos. Sin ghosting.
-    //                    Sustituye al FXAA suelto, que el General midio como "justito".
-    //   Alta  = MSAA 4x UNIFORME -> "se ve perfecto"
-    // (Muy alta = MSAA 8x queda PENDIENTE: necesita manejar las sample locations, ver
-    //  GaussianAASampleLocations: el patron custom solo define 2 y 4 posiciones.)
+    // [DELTA 2026-10-15] ESCALERA FINAL, ordenada por la MEDICION del General (no por teoria):
+    //   Bajo  = TAA            -> temporal; arregla bordes Y texturas, ghosting leve
+    //   Medio = MorphAA        -> espacial: SMAA (bordes + pesos) + FXAA 3.11 + FUSION (el alfa
+    //                             del mapa de bordes de SMAA es el umbral del FXAA) => el
+    //                             detector robusto maneja la puerta del FXAA y casi no hay
+    //                             falsos positivos. Sin ghosting.
+    //   Alto  = MSAA 8x + MorphAA -> el "killer combo": el MSAA da cobertura de geometria
+    //                             EXACTA y la cadena cubre lo que el MSAA no puede ver
+    //                             (texturas, hojas/pasto). MEDIDO en GTX1060 1080p:
+    //                             "practicamente ni noto los dientes de sierra y los FPS
+    //                             iguales". El 4x se DESCARTO como tier por "casi no hay
+    //                             diferencia de medio" => no justificaba su costo.
+    // El 8x corre con patron de sample locations PROPIO (BASE8_*, muestra 0 en el centro):
+    // caer al patron estandar del driver reintroduce la linea en cada costura de bloque.
     public static final int BAJO = 1;
     public static final int MEDIA = 2;
     public static final int ALTO = 3;
@@ -73,8 +79,8 @@ public final class AaOptions {
         return switch (raw) {
             case 0 -> OFF;
             case 1 -> BAJO;                // TAA
-            case 2 -> MEDIA;               // FXAA
-            case 3 -> ALTO;                // MSAA 4x uniforme
+            case 2 -> MEDIA;               // MorphAA (SMAA+FXAA)
+            case 3 -> ALTO;                // MSAA 8x + MorphAA
             default -> Math.max(OFF, Math.min(MAX, raw));
         };
     }
@@ -114,7 +120,7 @@ public final class AaOptions {
         return switch (normalize(mode)) {
             case BAJO -> "TAA";
             case MEDIA -> "MorphAA (SMAA+FXAA)";
-            case ALTO -> "MSAA 4x";
+            case ALTO -> "MSAA 8x + MorphAA";
             default -> "ninguna";
         };
     }
@@ -144,13 +150,14 @@ public final class AaOptions {
                     hojas y pasto (que el MSAA no toca).
                     Costo: MEDIO - 3 pases a pantalla completa, sin memoria extra.""";
             case ALTO -> """
-                    MSAA 4x - multisampling, 4 muestras por pixel.
-                    Como funciona: la geometria se muestrea 4 veces dentro de cada pixel y se
-                    promedia al resolver. Suaviza los BORDES de geometria de forma EXACTA, sin
-                    heuristicas ni falsos positivos.
-                    No arregla el detalle de las TEXTURAS (se sombrea 1 vez por pixel) ni las
-                    hojas/pasto (necesitarian alpha-to-coverage).
-                    Costo: ALTO - 4x memoria y ancho de banda de color y profundidad del mundo.""";
+                    MSAA 8x + MorphAA - la combinacion completa.
+                    Como funciona: la geometria se muestrea 8 veces dentro de cada pixel y se
+                    promedia al resolver (bordes EXACTOS, sin heuristicas ni falsos positivos);
+                    ENCIMA corre la cadena MorphAA, que cubre lo que el MSAA no puede ver: el
+                    detalle de las TEXTURAS y las hojas/pasto.
+                    Costo: ALTO - 8x memoria y ancho de banda de color y profundidad del mundo
+                    (~128 MB a 1080p), aunque se sigue sombreando 1 vez por pixel.
+                    MEDIDO en GTX1060 a 1080p: los FPS NO caen respecto del 4x.""";
             default -> """
                     Sin anti-aliasing.
                     Los bordes de la geometria y el detalle fino de las texturas se ven
@@ -179,10 +186,12 @@ public final class AaOptions {
         return mode() >= ALTO || msaaDiagnosticSamples() > 0;
     }
 
-    /** Muestras del MSAA de diagnostico (2|4); 0 si el flag no esta. */
+    /** Muestras del MSAA de diagnostico (2|4|8); 0 si el flag no esta. */
     public static int msaaDiagnosticSamples() {
         int n = Integer.getInteger("organellium.render.msaa", 0);
-        return n >= 2 ? Math.min(4, n) : 0;
+        // [DELTA 2026-10-15] techo 8 (antes 4): el device soporta 8 muestras y el patron
+        // custom de 8 posiciones existe, asi que el "Muy alto" es alcanzable por flag.
+        return n >= 2 ? Math.min(8, n) : 0;
     }
 
     /**
@@ -191,9 +200,11 @@ public final class AaOptions {
      * -Dorganellium.render.hqaa=true. Sin el, MEDIA = FXAA puro.
      */
     public static boolean hqaa() {
-        // [DELTA 2026-10-14] CABLEADO: MEDIA = HQAA (la cadena validada en cliente). El flag
-        // sigue siendo el override de diagnostico (fuerza la cadena en cualquier nivel).
-        return mode() == MEDIA
+        // [DELTA 2026-10-15] ALTO tambien corre la cadena: el tier es MSAA 8x + MorphAA (el
+        // "killer combo"). El MSAA pone cobertura de geometria exacta; la cadena pone lo que el
+        // MSAA NO puede ver (detalle de TEXTURAS, hojas/pasto). MEDIDO por el General en 8x:
+        // "practicamente ni noto los dientes de sierra y los FPS iguales" => "excelente".
+        return mode() == MEDIA || mode() == ALTO
                 || "true".equalsIgnoreCase(System.getProperty("organellium.render.hqaa", "false"));
     }
 
@@ -249,11 +260,14 @@ public final class AaOptions {
         }
     }
 
-    /** Muestras MSAA del nivel (2|4); 0 si el nivel es Off. */
+    /** Muestras MSAA del nivel (2|4|8); 0 si el nivel es Off. */
     public static int msaaSamples() {
-        // [DELTA 2026-10-14] ALTO = MSAA 4x UNIFORME; el flag de diagnostico puede forzar 2|4.
+        // [DELTA 2026-10-15] ALTO = MSAA 8x. Decision del General tras MEDIR en cliente:
+        // "practicamente ni noto los dientes de sierra y los FPS iguales" (GTX1060, 1080p).
+        // El 4x quedo DESCARTADO como tier porque "casi no hay diferencia de medio" => no
+        // justificaba su costo de memoria. El flag de diagnostico puede forzar 2|4|8.
         if (mode() == ALTO) {
-            return 4;
+            return 8;
         }
         return msaaDiagnosticSamples();
     }

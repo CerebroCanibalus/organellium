@@ -210,7 +210,7 @@ vec3 resolvePixel(ivec2 px, int n) {
     bool skySkip = sky > 0.0;
     vec3 acc = vec3(0.0);
     int counted = 0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 8; i++) {
         if (i >= n) {
             break;
         }
@@ -378,7 +378,7 @@ void main() {
     if (dbg == 5) {
         float dMin = 1.0;
         float dMax = 0.0;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 8; i++) {
             if (i >= n) {
                 break;
             }
@@ -429,7 +429,7 @@ void main() {
     if (pdbg == 11) {
         vec3 s0 = texelFetch(MsaaColor, px, 0).rgb;
         vec3 spread = vec3(0.0);
-        for (int i = 1; i < 4; i++) {
+        for (int i = 1; i < 8; i++) {
             if (i >= n) {
                 break;
             }

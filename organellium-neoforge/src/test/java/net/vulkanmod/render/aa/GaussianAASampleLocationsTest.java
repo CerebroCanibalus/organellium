@@ -21,8 +21,9 @@ class GaussianAASampleLocationsTest {
     }
 
     @Test
-    void sampleCountFlagClampsToTwoOrFour() {
-        // El flag aaSamples solo acepta 2|4; cualquier otro (o parseo fallido) => 4.
+    void sampleCountFlagClampsToTwoFourOrEight() {
+        // [DELTA 2026-10-15] El flag aaSamples acepta 2|4|8 (8 = nivel "Muy alto": el device
+        // soporta 8 y el patron custom BASE8_* existe); cualquier otro (o parseo fallido) => 4.
         String previous = System.getProperty("organellium.render.aaSamples");
         try {
             System.clearProperty("organellium.render.aaSamples");
@@ -35,7 +36,10 @@ class GaussianAASampleLocationsTest {
             assertEquals(4, GaussianAASampleLocations.parseSampleCount(), "4 es valido");
 
             System.setProperty("organellium.render.aaSamples", "8");
-            assertEquals(4, GaussianAASampleLocations.parseSampleCount(), "8 => clamp a 4");
+            assertEquals(8, GaussianAASampleLocations.parseSampleCount(), "8 es valido (Muy alto)");
+
+            System.setProperty("organellium.render.aaSamples", "16");
+            assertEquals(4, GaussianAASampleLocations.parseSampleCount(), "16 => clamp a 4");
 
             System.setProperty("organellium.render.aaSamples", "0");
             assertEquals(4, GaussianAASampleLocations.parseSampleCount(), "0 => clamp a 4");
@@ -52,11 +56,33 @@ class GaussianAASampleLocationsTest {
     }
 
     @Test
+    void eightSamplePatternKeepsSampleZeroAtCenterAndStaysInRange() {
+        // [DELTA 2026-10-15] El patron de 8 muestras debe cumplir lo MISMO que 4x:
+        //  (a) muestra 0 en el CENTRO exacto: el resolve lee texelFetch(MsaaColor, px, 0) para
+        //      los pixeles sin AA y el shader corre POR PIXEL => si la muestra 0 no esta en el
+        //      centro, el readout se desplaza y vuelve la linea de 1px en cada costura;
+        //  (b) TODAS las posiciones dentro del rango seguro del device (<= COORD_SAFE_MAX).
+        assertEquals(0.5f, GaussianAASampleLocations.baseX(0, 8), 1.0e-6f, "muestra 0 X en el centro");
+        assertEquals(0.5f, GaussianAASampleLocations.baseY(0, 8), 1.0e-6f, "muestra 0 Y en el centro");
+        for (int i = 0; i < 8; i++) {
+            float x = GaussianAASampleLocations.baseX(i, 8);
+            float y = GaussianAASampleLocations.baseY(i, 8);
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    x >= 0.0f && x <= GaussianAASampleLocations.COORD_SAFE_MAX, "X fuera de rango en i=" + i + ": " + x);
+            org.junit.jupiter.api.Assertions.assertTrue(
+                    y >= 0.0f && y <= GaussianAASampleLocations.COORD_SAFE_MAX, "Y fuera de rango en i=" + i + ": " + y);
+        }
+    }
+
+    @Test
     void samplesBitMatchesCount() {
         assertEquals(2, org.lwjgl.vulkan.VK11.VK_SAMPLE_COUNT_2_BIT);
         assertEquals(4, org.lwjgl.vulkan.VK11.VK_SAMPLE_COUNT_4_BIT);
         assertEquals(GaussianAASampleLocations.samplesBit(2), org.lwjgl.vulkan.VK11.VK_SAMPLE_COUNT_2_BIT);
         assertEquals(GaussianAASampleLocations.samplesBit(4), org.lwjgl.vulkan.VK11.VK_SAMPLE_COUNT_4_BIT);
+        // [DELTA 2026-10-15] 8 muestras (nivel "Muy alto"): el bit debe ser el de 8, NO el de 4
+        // (un bit equivocado crearia el framebuffer con otro conteo del que cree el patron).
+        assertEquals(GaussianAASampleLocations.samplesBit(8), org.lwjgl.vulkan.VK11.VK_SAMPLE_COUNT_8_BIT);
         assertEquals(GaussianAASampleLocations.samplesBit(1), org.lwjgl.vulkan.VK11.VK_SAMPLE_COUNT_1_BIT);
         assertEquals(GaussianAASampleLocations.samplesBit(3), org.lwjgl.vulkan.VK11.VK_SAMPLE_COUNT_1_BIT);
     }
