@@ -35,8 +35,10 @@ public final class AaOptions {
     public static final int OFF = 0;
     // [DELTA 2026-10-14] ESCALERA FINAL, ordenada por la MEDICION del General (no por teoria):
     //   Bajo  = TAA   -> temporal; arregla bordes Y texturas, ghosting leve
-    //   Media = FXAA  -> espacial (port de HQAA: FXAA 3.11 + luma por canal dominante + spans
-    //                    diagonales); sin ghosting. Medido: "mejor que el TAA, peor que el MSAA"
+    //   Media = HQAA  -> espacial: SMAA (bordes + pesos) + FXAA 3.11 + FUSION (el alfa del
+    //                    mapa de bordes de SMAA es el umbral del FXAA) => el detector robusto
+    //                    maneja la puerta del FXAA y casi no hay falsos positivos. Sin ghosting.
+    //                    Sustituye al FXAA suelto, que el General midio como "justito".
     //   Alta  = MSAA 4x UNIFORME -> "se ve perfecto"
     // (Muy alta = MSAA 8x queda PENDIENTE: necesita manejar las sample locations, ver
     //  GaussianAASampleLocations: el patron custom solo define 2 y 4 posiciones.)
@@ -101,7 +103,7 @@ public final class AaOptions {
     public static String label(int mode) {
         return switch (normalize(mode)) {
             case BAJO -> "Bajo (TAA)";
-            case MEDIA -> "Media (FXAA)";
+            case MEDIA -> "Media (SMAA+FXAA)";
             case ALTO -> "Alto (MSAA 4x)";
             default -> "Off";
         };
@@ -139,7 +141,10 @@ public final class AaOptions {
      * -Dorganellium.render.hqaa=true. Sin el, MEDIA = FXAA puro.
      */
     public static boolean hqaa() {
-        return "true".equalsIgnoreCase(System.getProperty("organellium.render.hqaa", "false"));
+        // [DELTA 2026-10-14] CABLEADO: MEDIA = HQAA (la cadena validada en cliente). El flag
+        // sigue siendo el override de diagnostico (fuerza la cadena en cualquier nivel).
+        return mode() == MEDIA
+                || "true".equalsIgnoreCase(System.getProperty("organellium.render.hqaa", "false"));
     }
 
     /**
@@ -148,9 +153,9 @@ public final class AaOptions {
      * mide: -Dorganellium.render.fxaa=true. NO arregla el aliasing de texturas (eso es TAA/MSAA).
      */
     public static boolean fxaa() {
-        // [DELTA 2026-10-14] MEDIA de la escalera (validado: "mejor que el TAA, peor que el MSAA").
-        return mode() == MEDIA
-                || "true".equalsIgnoreCase(System.getProperty("organellium.render.fxaa", "false"));
+        // [DELTA 2026-10-14] MEDIA ya NO es FXAA suelto: es HQAA (SMAA+FXAA+fusion). El FXAA
+        // suelto queda como override de diagnostico (-Dorganellium.render.fxaa=true).
+        return "true".equalsIgnoreCase(System.getProperty("organellium.render.fxaa", "false"));
     }
 
     /**

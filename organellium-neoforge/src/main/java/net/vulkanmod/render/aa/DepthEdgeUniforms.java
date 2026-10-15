@@ -201,7 +201,12 @@ public final class DepthEdgeUniforms {
 
         PARAMS.putFloat(0, w > 0 ? 1.0f / w : 0.0f);
         PARAMS.putFloat(4, h > 0 ? 1.0f / h : 0.0f);
-        PARAMS.putFloat(8, AaOptions.fxaa() ? 1.0f : 0.0f);
+        // [DELTA 2026-10-14] BUG CORREGIDO: el enable era solo AaOptions.fxaa(). Dentro de la
+        // cadena HQAA el pase 3 llama a updateFxaa() con fxaa()==false (el tier es MEDIA=HQAA,
+        // no el FXAA suelto) => el shader caia en su kill-switch (linea 53) y copiaba el color
+        // SIN FXAA ni fusion. El AA que se veia era SOLO del pase 4 (SMAA). Ahora el enable
+        // cubre los dos consumidores del pipeline.
+        PARAMS.putFloat(8, (AaOptions.fxaa() || AaOptions.hqaa()) ? 1.0f : 0.0f);
         // 0.166 = FXAA_EDGE_THRESHOLD del preset "Quality" de Lottes (FXAA 3.11).
         PARAMS.putFloat(12, 0.166f);
 
