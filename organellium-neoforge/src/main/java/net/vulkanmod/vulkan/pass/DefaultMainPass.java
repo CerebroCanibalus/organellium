@@ -113,6 +113,10 @@ public class DefaultMainPass implements MainPass {
     private boolean msaaResolveLogged;
     // [DELTA 2026-10-15] evidencia one-shot del combo MSAA + cadena HQAA.
     private boolean msaaHqaaLogged;
+    // [DELTA 2026-10-15] diagnostico one-shot de los valores CRUDOS del camino AA.
+    private boolean aaDiagLogged;
+    // [DELTA 2026-10-15] evidencia one-shot de que la AA forzo el offscreen a renderScale=100.
+    private static boolean aaPathForcedLogged;
     private int scaledColorAttachmentGlId = -1;
     private int scaledDepthAttachmentGlId = -1;
     private boolean renderScaleResolvedThisFrame;
@@ -329,6 +333,24 @@ public class DefaultMainPass implements MainPass {
             return base;
         }
 
+        // [DELTA 2026-10-15] La AA entera (TAA / MorphAA / MSAA) vive DENTRO del camino
+        // offscreen: resolveScaledFramebufferToSwapchain() solo corre si
+        // isUsingScaledFramebuffer() (scaledFramebuffer != null && mainFramebuffer ==
+        // scaledFramebuffer). Con renderScale==100 no habia offscreen => NINGUN modo de AA
+        // corria. MEDIDO con [AA-DIAG]: cfgRenderScale=100 isScaled=false scaledFb=false
+        // con prop.hqaa=true prop.msaa=2 msaa()=true hqaa()=true => los flags y los gates
+        // estaban BIEN y aun asi no corria nada. Mismo patron que el branch de DepthEdgeAA
+        // de arriba: forzar el offscreen (mismo tamano de pantalla).
+        // Con aaLevel=0 (Off, el default del config) NO se fuerza: camino intacto.
+        if (net.vulkanmod.render.aa.AaOptions.mode() != net.vulkanmod.render.aa.AaOptions.OFF) {
+            if (!RenderScale.isScaled(scale) && !aaPathForcedLogged) {
+                aaPathForcedLogged = true;
+                net.vulkanmod.Initializer.LOGGER.info(
+                        "[AA] offscreen forzado por la AA con renderScale={} (la AA vive en el camino offscreen)", scale);
+            }
+            return base;
+        }
+
         return RenderScale.isScaled(scale) && base && minecraft.screen == null;
     }
 
@@ -469,6 +491,10 @@ public class DefaultMainPass implements MainPass {
 
     @Override
     public void end(VkCommandBuffer commandBuffer) {
+        // [DELTA 2026-10-15] Diagnostico del gate de la AA. Va ACA y no dentro de
+        // resolveScaledFramebufferToSwapchain: ese metodo solo corre si el gate YA paso, asi
+        // que un log adentro es circular (no aparece nunca justo cuando mas se lo necesita).
+        logAaDiag();
         Renderer.getInstance().endRenderPass(commandBuffer);
 
         try(MemoryStack stack = MemoryStack.stackPush()) {
@@ -982,6 +1008,47 @@ public class DefaultMainPass implements MainPass {
         VTextureSelector.bindTexture(1, VTextureSelector.getWhiteTexture());
         VTextureSelector.bindTexture(2, VTextureSelector.getWhiteTexture());
         DrawUtil.blitVsrToScreen();
+    }
+
+    /**
+     * [DELTA 2026-10-15] DIAGNOSTICO del camino MSAA/combo: imprime los valores CRUDOS en el
+     * punto de decision. Existe porque el log VACIO de la corrida del combo dejo DOS candidatos
+     * sin distinguir: (a) el flag no llego al juego, (b) el flag llego pero el branch se salto
+     * (getMsaaColor()==null con samples=2). Sin esto, cualquier prueba del combo mide humo.
+     * One-shot: una linea por sesion.
+     */
+    private void logAaDiag() {
+        if (this.aaDiagLogged) {
+            return;
+        }
+        // Sin mundo cargado el estado NO es el que importa (en el menu screen != null y no hay
+        // offscreen): se espera al primer frame in-world.
+        net.minecraft.client.Minecraft mc = null;
+        try {
+            mc = net.minecraft.client.Minecraft.getInstance();
+        } catch (Throwable ignored) {
+        }
+        if (mc == null || mc.level == null) {
+            return;
+        }
+        this.aaDiagLogged = true;
+
+        boolean scaledFb = this.scaledFramebuffer != null;
+        boolean mainIsScaled = this.mainFramebuffer == this.scaledFramebuffer;
+        int cfgScale = net.vulkanmod.Initializer.CONFIG != null ? net.vulkanmod.Initializer.CONFIG.renderScale : -1;
+        boolean isScaled = net.vulkanmod.config.RenderScale.isScaled(cfgScale);
+        String screen = mc.screen != null ? mc.screen.getClass().getSimpleName() : "null";
+        boolean using = this.isUsingScaledFramebuffer();
+
+        net.vulkanmod.Initializer.LOGGER.info(
+                "[AA-DIAG] scaledFb={} main==scaled={} cfgRenderScale={} isScaled={} screen={} isUsingScaledFramebuffer={} | prop.hqaa={} prop.msaa={} prop.aaLevel={} | mode={} msaa()={} hqaa()={}",
+                scaledFb, mainIsScaled, cfgScale, isScaled, screen, using,
+                System.getProperty("organellium.render.hqaa"),
+                System.getProperty("organellium.render.msaa"),
+                System.getProperty("organellium.render.aaLevel"),
+                net.vulkanmod.render.aa.AaOptions.mode(),
+                net.vulkanmod.render.aa.AaOptions.msaa(),
+                net.vulkanmod.render.aa.AaOptions.hqaa());
     }
 
     private void resolveScaledFramebufferToSwapchain(VkCommandBuffer commandBuffer, boolean keepRendering) {
