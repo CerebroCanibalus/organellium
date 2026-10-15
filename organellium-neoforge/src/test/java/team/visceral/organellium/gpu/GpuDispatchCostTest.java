@@ -52,18 +52,18 @@ class GpuDispatchCostTest {
 
     @Test
     void measureDispatchCost() {
-        Assumptions.assumeTrue(team.visceral.organellium.impl.server.gpu
+        Assumptions.assumeTrue(team.visceral.organellium.worldgen.gpu
                 .OrganelliumGpuDevice.get().isAvailable(), "sin GPU");
         RandomState rs = overworldState();
         DensityFunction fd = rs.router().finalDensity();
 
         long t0 = System.nanoTime();
-        var compiled = team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler.compile(fd);
+        var compiled = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(fd);
         System.out.printf("emision Java: %d ms (%d chars)%n",
                 (System.nanoTime() - t0) / 1_000_000, compiled.kernelSource.length());
 
         t0 = System.nanoTime();
-        team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels.prepare(compiled);
+        team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(compiled);
         System.out.printf("prepare (build CL o cache): %d ms%n",
                 (System.nanoTime() - t0) / 1_000_000);
 
@@ -79,14 +79,14 @@ class GpuDispatchCostTest {
 
         // calentamiento JIT
         for (int i = 0; i < 3; i++) {
-            assertNotNull(team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels
+            assertNotNull(team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels
                     .evalTree(compiled, xs, ys, zs));
         }
 
         long[] times = new long[8];
         for (int i = 0; i < 8; i++) {
             t0 = System.nanoTime();
-            var out = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels
+            var out = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels
                     .evalTree(compiled, xs, ys, zs);
             times[i] = System.nanoTime() - t0;
             assertNotNull(out);
@@ -107,13 +107,13 @@ class GpuDispatchCostTest {
             }
         }
         for (int i = 0; i < 5; i++) {
-            assertNotNull(team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels
+            assertNotNull(team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels
                     .evalTree(compiled, xs2, ys2, zs2));
         }
         long[] t2 = new long[8];
         for (int i = 0; i < 8; i++) {
             t0 = System.nanoTime();
-            var out = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels
+            var out = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels
                     .evalTree(compiled, xs2, ys2, zs2);
             t2[i] = System.nanoTime() - t0;
             assertNotNull(out);

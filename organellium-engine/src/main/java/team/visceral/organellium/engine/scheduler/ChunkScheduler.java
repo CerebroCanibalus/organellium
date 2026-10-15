@@ -18,7 +18,7 @@ import java.util.Map;
  * drains {@link #readyTasks()} in priority order (closest to the player first).</p>
  *
  * <p>Pure logic, no executor, no Minecraft dependency — execution strategy is the
- * caller's (the NeoForge bridge in {@code impl/server/} plugs the worker pool in).
+ * caller's (the NeoForge bridge in {@code worldgen/} plugs the worker pool in).
  * Backed by {@link TaskGraph} from Cytoplasm: reuse, do not reinvent.</p>
  */
 public class ChunkScheduler {

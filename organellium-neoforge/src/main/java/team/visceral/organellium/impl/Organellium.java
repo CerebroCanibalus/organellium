@@ -73,13 +73,13 @@ public class Organellium {
 
         // Server harness (F7): TPS/mSPT + per-phase worldgen telemetry.
         // Registered on the GAME bus so ServerTickEvent.Pre/Post fire on the integrated server.
-        NeoForge.EVENT_BUS.register(team.visceral.organellium.impl.server.OrganelliumServerHarness.getInstance());
-        team.visceral.organellium.impl.server.OrganelliumServerHarness.getInstance().enable();
+        NeoForge.EVENT_BUS.register(team.visceral.organellium.worldgen.OrganelliumServerHarness.getInstance());
+        team.visceral.organellium.worldgen.OrganelliumServerHarness.getInstance().enable();
 
         // Pregen driver (FASE D, 2026-09-19): genera una vista de chunks mayor al cap
         // vanilla de 32 (hasta 128) via FORCED tickets. Es el benchmark de THROUGHPUT
         // que reemplaza los modos flight/teleport del autopilot.
-        NeoForge.EVENT_BUS.register(team.visceral.organellium.impl.server.OrganelliumPregenDriver.getInstance());
+        NeoForge.EVENT_BUS.register(team.visceral.organellium.worldgen.OrganelliumPregenDriver.getInstance());
 
         // W4.1 (2026-10-08): loop sintetico de ediciones de luz (medicion de gameplay).
         // Solo lee dos volatiles por tick hasta que el modo=lightstress lo arma.
@@ -89,7 +89,7 @@ public class Organellium {
         // del Engine. Fase 1 (observación) = cero riesgo, habilitado por defecto.
         // Fase 2 (workers paralelos): el pool queda listo para desviar fases
         // worker-safe (engine.parallelPhases) fuera del server thread.
-        var engineBridge = team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance();
+        var engineBridge = team.visceral.organellium.worldgen.OrganelliumEngineBridge.getInstance();
         engineBridge.enable();
         engineBridge.startWorkers();
 

@@ -29,7 +29,7 @@ class BlendedNoiseBitExactTest {
 
     private static boolean gpuAvailable() {
         try {
-            return team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get().isAvailable();
+            return team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get().isAvailable();
         } catch (Throwable t) {
             return false;
         }
@@ -55,7 +55,7 @@ class BlendedNoiseBitExactTest {
         Assumptions.assumeTrue(gpuAvailable(), "GPU no disponible - test omitido");
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
-        var dev = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get();
+        var dev = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get();
         assertTrue(dev.runSelfTest(), "selftest fallo");
 
         // Config A: la del overworld real (sloped_cheese):
@@ -82,16 +82,16 @@ class BlendedNoiseBitExactTest {
                     configs[c][0], configs[c][1], configs[c][2], configs[c][3], configs[c][4]);
 
             long t0 = System.nanoTime();
-            var compiled = team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler.compile(bn);
-        team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels.prepare(compiled);
+            var compiled = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(bn);
+        team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(compiled);
             long compileMs = (System.nanoTime() - t0) / 1_000_000;
 
             double[] ref = new double[SAMPLES];
             for (int i = 0; i < SAMPLES; i++) {
-                ref[i] = bn.compute(team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler
+                ref[i] = bn.compute(team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler
                         .contextAt(xs[i], ys[i], zs[i]));
             }
-            double[] gpu = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels
+            double[] gpu = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels
                     .evalTree(compiled, xs, ys, zs);
             assertNotNull(gpu, "evalTree retorno null (GPU fallo) en config " + labels[c]);
 
@@ -111,14 +111,14 @@ class BlendedNoiseBitExactTest {
         DensityFunction noiseSide = noiseLeaf(nnMix, 0.25, 0.75);
         DensityFunction mixedTree = DensityFunctions.add(bnMix, noiseSide);
 
-        var compiledMix = team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler.compile(mixedTree);
-        team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels.prepare(compiledMix);
+        var compiledMix = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(mixedTree);
+        team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(compiledMix);
         double[] refMix = new double[SAMPLES];
         for (int i = 0; i < SAMPLES; i++) {
-            refMix[i] = mixedTree.compute(team.visceral.organellium.impl.server.gpu
+            refMix[i] = mixedTree.compute(team.visceral.organellium.worldgen.gpu
                     .OrganelliumDfClCompiler.contextAt(xs[i], ys[i], zs[i]));
         }
-        double[] gpuMix = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels
+        double[] gpuMix = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels
                 .evalTree(compiledMix, xs, ys, zs);
         assertNotNull(gpuMix, "evalTree null (mixto)");
         var repMix = team.visceral.cytoplasm.parity.BitExact.compare(refMix, gpuMix);

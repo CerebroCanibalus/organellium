@@ -36,7 +36,7 @@ dependencies {
     implementation(project(":organellium-api"))
     implementation(project(":cytoplasm"))
     // Organellium Engine (F8): worldgen server-side. Lógica pura en subproyecto,
-    // puente fino en impl/server/ (patrón Cytoplasm — el engine no importa NeoForge).
+    // puente fino en worldgen/ (patrón Cytoplasm — el engine no importa NeoForge).
     implementation(project(":organellium-engine"))
     // W-GPU (G1): bindings OpenCL para aceleración worldgen. MISMA versión que MC.
     // NO necesita natives: bindea contra el OpenCL.dll del sistema (ICD loader del driver).

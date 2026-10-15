@@ -30,7 +30,7 @@ class G3b1BitExactTest {
 
     private static boolean gpuAvailable() {
         try {
-            return team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get().isAvailable();
+            return team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get().isAvailable();
         } catch (Throwable t) {
             return false;
         }
@@ -41,7 +41,7 @@ class G3b1BitExactTest {
         Assumptions.assumeTrue(gpuAvailable(), "GPU no disponible - test omitido");
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
-        var dev = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get();
+        var dev = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get();
         assertTrue(dev.runSelfTest(), "selftest fallo");
 
         NormalNoise na = NormalNoise.create(new LegacyRandomSource(SEED), -7, 1.0, 1.0, 1.0);
@@ -91,11 +91,11 @@ class G3b1BitExactTest {
         DensityFunction interpTree =
                 DensityFunctions.interpolated(inner);
 
-        var compiled = team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler.compile(
+        var compiled = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(
                 interpTree,
-                new team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler.CellParams(
+                new team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.CellParams(
                         cp.firstX(), cp.firstY(), cp.firstZ(), cp.cellWidth(), cp.cellHeight()));
-        team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels.prepare(compiled);
+        team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(compiled);
         System.out.printf("interpolated: compilado (%d chars)%n", compiled.kernelSource.length());
         try {
             java.nio.file.Files.writeString(java.nio.file.Path.of("build/dfcl-interp.cl"),
@@ -108,7 +108,7 @@ class G3b1BitExactTest {
         for (int i = 0; i < SAMPLES; i++) {
             ref[i] = javaInterpolated(inner, cp, xs[i], ys[i], zs[i]);
         }
-        double[] gpu = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels
+        double[] gpu = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels
                 .evalTree(compiled, xs, ys, zs);
         assertNotNull(gpu, "interpolated: evalTree retorno null");
         long mismatches = countMismatches("interpolated", ref, gpu);
@@ -149,8 +149,8 @@ class G3b1BitExactTest {
 
     private void checkTree(String label, DensityFunction tree, CellParams ignored,
                            int[] xs, int[] ys, int[] zs) {
-        var compiled = team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler.compile(tree);
-        team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels.prepare(compiled);
+        var compiled = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(tree);
+        team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(compiled);
         System.out.printf("%s: compilado (%d chars)%n", label, compiled.kernelSource.length());
         try {
             java.nio.file.Files.writeString(java.nio.file.Path.of("build/dfcl-" + label + ".cl"),
@@ -161,10 +161,10 @@ class G3b1BitExactTest {
         int n = xs.length;
         double[] ref = new double[n];
         for (int i = 0; i < n; i++) {
-            ref[i] = tree.compute(team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler
+            ref[i] = tree.compute(team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler
                     .contextAt(xs[i], ys[i], zs[i]));
         }
-        double[] gpu = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels
+        double[] gpu = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels
                 .evalTree(compiled, xs, ys, zs);
         assertNotNull(gpu, label + ": evalTree retorno null");
         long mismatches = countMismatches(label, ref, gpu);
@@ -172,7 +172,7 @@ class G3b1BitExactTest {
     }
 
     private static DensityFunction.FunctionContext at(int x, int y, int z) {
-        return team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler.contextAt(x, y, z);
+        return team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.contextAt(x, y, z);
     }
 
     private static DensityFunction noiseLeaf(NormalNoise nn, double xzScale, double yScale) throws Exception {

@@ -9,8 +9,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import team.visceral.organellium.impl.server.ChunkDispatchStats;
-import team.visceral.organellium.impl.server.GenerationTaskGuard;
+import team.visceral.organellium.worldgen.ChunkDispatchStats;
+import team.visceral.organellium.worldgen.GenerationTaskGuard;
 
 import java.util.concurrent.CompletableFuture;
 

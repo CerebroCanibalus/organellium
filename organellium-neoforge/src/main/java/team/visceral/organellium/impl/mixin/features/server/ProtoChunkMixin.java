@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import team.visceral.organellium.impl.server.SurfaceFastSetter;
+import team.visceral.organellium.worldgen.SurfaceFastSetter;
 
 /**
  * P1 SUPERFICIE I4-a+b — bypass de {@code ProtoChunk.setBlockState} durante SURFACE.

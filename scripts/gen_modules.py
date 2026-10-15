@@ -31,6 +31,7 @@ Uso:
 
 import argparse
 import difflib
+import os
 import re
 import sys
 from collections import defaultdict
@@ -61,6 +62,7 @@ MODULES = [
 RE_DELTA = re.compile(r"^\s*//\s*\[DELTA[^\]]*\]")
 RE_UPSTREAM = re.compile(r"^\s*//\s*\[UPSTREAM via rebrand\][^\n]*?Original:\s*(\S+)")
 RE_MODULE_TAG = re.compile(r"-\s*Module:\s*([A-Za-z0-9_-]+)")
+RE_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.MULTILINE)
 
 # Raices de paquete de nuestro codigo (lo que el rebrand renombro).
 OUR_PKG_ROOTS = ("team.visceral.organellium", "team.visceral.cytoplasm")
@@ -156,6 +158,21 @@ def classify_module(module_id: str, src_root: Path, volcanic_index: dict,
         m_up = RE_UPSTREAM.search(header)
         m_de = RE_DELTA.search(header)
         m_tag = RE_MODULE_TAG.search(header)
+
+        # el path debe coincidir con el paquete declarado: si no, el arbol miente.
+        # (Paso real: el reemplazo de paquete toca el TEXTO de los archivos movidos a mano,
+        #  no su ubicacion -> quedan tests con package 'worldgen' viviendo en 'impl/server'.)
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                body = fh.read(8192)
+        except OSError:
+            body = ""
+        m_pkg = RE_PACKAGE.search(body)
+        if m_pkg:
+            expected = os.path.dirname(rel).replace("/", ".")
+            if expected and m_pkg.group(1) != expected:
+                rec["flags"].append("PKG_PATH_MISMATCH")
+                rec["note"] = "declara '%s' pero vive en '%s'" % (m_pkg.group(1), expected)
 
         if m_up:
             original = m_up.group(1)

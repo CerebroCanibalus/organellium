@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import team.visceral.organellium.impl.server.worldgen_threading.RandomProxyFactory;
+import team.visceral.organellium.worldgen.worldgen_threading.RandomProxyFactory;
 
 /**
  * Wraps the vanilla {@code Level.random} field so every call to a random method first

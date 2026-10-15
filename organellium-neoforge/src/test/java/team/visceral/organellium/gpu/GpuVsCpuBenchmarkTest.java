@@ -24,7 +24,7 @@ class GpuVsCpuBenchmarkTest {
 
     private static boolean gpuAvailable() {
         try {
-            return team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get().isAvailable();
+            return team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get().isAvailable();
         } catch (Throwable t) {
             return false;
         }
@@ -33,7 +33,7 @@ class GpuVsCpuBenchmarkTest {
     @Test
     void benchmarkCpuVsGpu16OctaveTerrainNoise() {
         Assumptions.assumeTrue(gpuAvailable(), "GPU no disponible - benchmark omitido");
-        var dev = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get();
+        var dev = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get();
         assertTrue(dev.runSelfTest(), "selftest fallo");
 
         // Config terrain-like: 16 niveles (la mas comun en worldgen overworld).
@@ -74,14 +74,14 @@ class GpuVsCpuBenchmarkTest {
         if (sink == Math.PI) System.out.println("(sink)");
 
         // ---- WARMUP GPU (compilacion + caches driver) ----
-        var kern = team.visceral.organellium.impl.server.gpu.OrganelliumGpuPerlinKernels.class;
+        var kern = team.visceral.organellium.worldgen.gpu.OrganelliumGpuPerlinKernels.class;
         assertNotNull(kern);
 
         // ---- MEDICION GPU (incluye upload + dispatch + download) ----
         long gpuBest = Long.MAX_VALUE;
         for (int r = 0; r < ROUNDS + 1; r++) {
             long t0 = System.nanoTime();
-            double[] out = team.visceral.organellium.impl.server.gpu.OrganelliumGpuPerlinKernels
+            double[] out = team.visceral.organellium.worldgen.gpu.OrganelliumGpuPerlinKernels
                     .evalPerlin(perlin, xs, ys, zs);
             long dt = System.nanoTime() - t0;
             assertNotNull(out);

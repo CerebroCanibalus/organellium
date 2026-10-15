@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import team.visceral.organellium.impl.server.gpu.OrganelliumGpuCornerCache;
+import team.visceral.organellium.worldgen.gpu.OrganelliumGpuCornerCache;
 
 /**
  * [DELTA] W-GPU G3c-wire: sirve las esquinas del interpolador desde la cache GPU.

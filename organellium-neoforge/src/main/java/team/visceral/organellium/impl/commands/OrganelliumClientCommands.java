@@ -114,13 +114,13 @@ public final class OrganelliumClientCommands {
         root.then(Commands.literal("server")
                 .then(Commands.literal("status")
                         .executes(ctx -> {
-                            String report = team.visceral.organellium.impl.server.OrganelliumServerHarness.getInstance().report();
+                            String report = team.visceral.organellium.worldgen.OrganelliumServerHarness.getInstance().report();
                             ctx.getSource().sendSuccess(() -> Component.literal(report), false);
                             return 1;
                         }))
                 .then(Commands.literal("reset")
                         .executes(ctx -> {
-                            var harness = team.visceral.organellium.impl.server.OrganelliumServerHarness.getInstance();
+                            var harness = team.visceral.organellium.worldgen.OrganelliumServerHarness.getInstance();
                             harness.tickProfiler().reset();
                             harness.chunkMetrics().clear();
                             ctx.getSource().sendSuccess(() -> Component.literal("Server harness metrics reset."), false);
@@ -131,13 +131,13 @@ public final class OrganelliumClientCommands {
         root.then(Commands.literal("engine")
                 .then(Commands.literal("status")
                         .executes(ctx -> {
-                            String report = team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance().report();
+                            String report = team.visceral.organellium.worldgen.OrganelliumEngineBridge.getInstance().report();
                             ctx.getSource().sendSuccess(() -> Component.literal(report), false);
                             return 1;
                         }))
                 .then(Commands.literal("enable")
                         .executes(ctx -> {
-                            var bridge = team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance();
+                            var bridge = team.visceral.organellium.worldgen.OrganelliumEngineBridge.getInstance();
                             bridge.enable();
                             bridge.startWorkers();
                             ctx.getSource().sendSuccess(() -> Component.literal("Engine bridge enabled (modo observación, plan v3)."), false);
@@ -145,7 +145,7 @@ public final class OrganelliumClientCommands {
                         }))
                 .then(Commands.literal("disable")
                         .executes(ctx -> {
-                            team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance().disable();
+                            team.visceral.organellium.worldgen.OrganelliumEngineBridge.getInstance().disable();
                             ctx.getSource().sendSuccess(() -> Component.literal("Engine bridge disabled."), false);
                             return 1;
                         })));
@@ -355,7 +355,7 @@ public final class OrganelliumClientCommands {
         root.then(Commands.literal("phase_router")
                 .then(Commands.literal("status")
                         .executes(ctx -> {
-                            String r = team.visceral.organellium.impl.server.PhaseRouter.getInstance().report();
+                            String r = team.visceral.organellium.worldgen.PhaseRouter.getInstance().report();
                             String registry = team.visceral.cytoplasm.engine.bridge.ChunkPhaseRegistry.getInstance().report();
                             ctx.getSource().sendSuccess(() -> Component.literal("PhaseRouter: " + r), false);
                             ctx.getSource().sendSuccess(() -> Component.literal("Registry: " + registry), false);
@@ -363,7 +363,7 @@ public final class OrganelliumClientCommands {
                         }))
                 .then(Commands.literal("on")
                         .executes(ctx -> {
-                            team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(true);
+                            team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(true);
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                     "Cytoplasm GPU routing ENABLED (FASE 2.2.X). Vanilla execution still source-of-truth; " +
                                     "BIOMES+NOISE tasks raced in parallel. Default OFF."), false);
@@ -371,7 +371,7 @@ public final class OrganelliumClientCommands {
                         }))
                 .then(Commands.literal("off")
                         .executes(ctx -> {
-                            team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+                            team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(false);
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                     "Cytoplasm GPU routing DISABLED. Vanilla is sole worldgen driver (Cytoplasm observation only)."), false);
                             return 1;
@@ -384,7 +384,7 @@ public final class OrganelliumClientCommands {
         root.then(Commands.literal("chunk_priority")
                 .then(Commands.literal("status")
                         .executes(ctx -> {
-                            String r = team.visceral.organellium.impl.server.OrganelliumChunkTaskDriver
+                            String r = team.visceral.organellium.worldgen.OrganelliumChunkTaskDriver
                                     .getInstance().report();
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                     "Player-priority dispatch: " + r), false);
@@ -392,14 +392,14 @@ public final class OrganelliumClientCommands {
                         }))
                 .then(Commands.literal("on")
                         .executes(ctx -> {
-                            team.visceral.organellium.impl.server.EngineConfig.setRuntimePlayerPriority(true);
+                            team.visceral.organellium.worldgen.EngineConfig.setRuntimePlayerPriority(true);
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                     "Player-priority dispatch ENABLED (FASE 2.9.C). Nearest-player chunks get a worldgen worker first."), false);
                             return 1;
                         }))
                 .then(Commands.literal("off")
                         .executes(ctx -> {
-                            team.visceral.organellium.impl.server.EngineConfig.setRuntimePlayerPriority(false);
+                            team.visceral.organellium.worldgen.EngineConfig.setRuntimePlayerPriority(false);
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                     "Player-priority dispatch DISABLED (FIFO claim order)."), false);
                             return 1;
@@ -423,7 +423,7 @@ public final class OrganelliumClientCommands {
                                 return 0;
                             }
                             server.execute(() -> {
-                                team.visceral.organellium.impl.server.OrganelliumPregenDriver
+                                team.visceral.organellium.worldgen.OrganelliumPregenDriver
                                         .getInstance().stop();
                                 ctx.getSource().sendSuccess(() -> Component.literal(
                                         "Pregen detenido (tickets liberados)."), false);
@@ -433,7 +433,7 @@ public final class OrganelliumClientCommands {
                 .then(Commands.literal("status")
                         .executes(ctx -> {
                             ctx.getSource().sendSuccess(() -> Component.literal(
-                                    team.visceral.organellium.impl.server.OrganelliumPregenDriver
+                                    team.visceral.organellium.worldgen.OrganelliumPregenDriver
                                             .getInstance().report()), false);
                             return 1;
                         })));
@@ -450,7 +450,7 @@ public final class OrganelliumClientCommands {
             return 0;
         }
         server.execute(() -> {
-            var driver = team.visceral.organellium.impl.server.OrganelliumPregenDriver.getInstance();
+            var driver = team.visceral.organellium.worldgen.OrganelliumPregenDriver.getInstance();
             if (!driver.start(server.overworld(), radius)) {
                 source.sendFailure(Component.literal(
                         "Pregen ya en curso. Usa /organellium pregen stop."));

@@ -27,7 +27,7 @@ class DumpClSourceTest {
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
         var bn = BlendedNoise.createUnseeded(0.25, 0.125, 80.0, 160.0, 1.0);
-        var compiled = team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler.compile(bn);
+        var compiled = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(bn);
         Path out = Path.of(System.getProperty("java.io.tmpdir"), "dfcl-dump.cl");
         Files.writeString(out, compiled.kernelSource);
         System.out.println("DUMP -> " + out);
@@ -54,7 +54,7 @@ class DumpClSourceTest {
                 net.minecraft.core.registries.Registries.NOISE_SETTINGS).getOrThrow(key).value();
         var rs = net.minecraft.world.level.levelgen.RandomState.create(settings,
                 provider.lookupOrThrow(net.minecraft.core.registries.Registries.NOISE), 1024L);
-        var big = team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler
+        var big = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler
                 .compile(rs.router().finalDensity());
         Path out2 = Path.of(System.getProperty("java.io.tmpdir"), "dfcl-overworld-fp32.cl");
         Files.writeString(out2, big.kernelSource);

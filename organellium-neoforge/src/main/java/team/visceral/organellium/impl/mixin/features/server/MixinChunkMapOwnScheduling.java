@@ -20,8 +20,8 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
-import team.visceral.organellium.impl.server.OrganelliumGenerationDriver;
-import team.visceral.organellium.impl.server.scheduler.LayerScheduler;
+import team.visceral.organellium.worldgen.OrganelliumGenerationDriver;
+import team.visceral.organellium.worldgen.scheduler.LayerScheduler;
 
 import java.util.ArrayList;
 import java.util.List;

@@ -24,7 +24,7 @@ class DfTreeBitExactTest {
 
     private static boolean gpuAvailable() {
         try {
-            return team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get().isAvailable();
+            return team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get().isAvailable();
         } catch (Throwable t) {
             return false;
         }
@@ -53,7 +53,7 @@ class DfTreeBitExactTest {
         // DensityFunctions registra codecs en BuiltInRegistries en <clinit>: requiere bootstrap.
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
-        var dev = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get();
+        var dev = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get();
         assertTrue(dev.runSelfTest(), "selftest fallo");
 
         RandomSource rsA = new LegacyRandomSource(SEED);
@@ -108,20 +108,20 @@ class DfTreeBitExactTest {
 
     private void checkTree(String label, DensityFunction tree, int[] xs, int[] ys, int[] zs) {
         long t0 = System.nanoTime();
-        var compiled = team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler.compile(tree);
-        team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels.prepare(compiled);
+        var compiled = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(tree);
+        team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(compiled);
         long compileMs = (System.nanoTime() - t0) / 1_000_000;
         System.out.printf("%s: compilado en %d ms%n", label, compileMs);
 
         int n = xs.length;
         double[] ref = new double[n];
         for (int i = 0; i < n; i++) {
-            ref[i] = tree.compute(team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler
+            ref[i] = tree.compute(team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler
                     .contextAt(xs[i], ys[i], zs[i]));
         }
 
         t0 = System.nanoTime();
-        double[] gpu = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels
+        double[] gpu = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels
                 .evalTree(compiled, xs, ys, zs);
         long gpuMs = (System.nanoTime() - t0) / 1_000_000;
         System.out.printf("%s: GPU eval %d ms%n", label, gpuMs);

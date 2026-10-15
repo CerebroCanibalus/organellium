@@ -311,7 +311,7 @@ public class OrganelliumGameTests {
      */
     @GameTest
     public static void testEngineBridgePhase1Observation(GameTestHelper helper) {
-        var bridge = team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance();
+        var bridge = team.visceral.organellium.worldgen.OrganelliumEngineBridge.getInstance();
 
         // (a) enable es idempotente y no lanza.
         bridge.enable();
@@ -358,7 +358,7 @@ public class OrganelliumGameTests {
      */
     @GameTest
     public static void testEngineObservationMode(GameTestHelper helper) {
-        var bridge = team.visceral.organellium.impl.server.OrganelliumEngineBridge.getInstance();
+        var bridge = team.visceral.organellium.worldgen.OrganelliumEngineBridge.getInstance();
 
         // Plan v3 (W0): the bridge is OBSERVATION-ONLY. The F8 functional fill
         // (EngineChunkFiller + adapters) was removed; threading (W2) will rebuild
@@ -468,19 +468,19 @@ bridge.disable();
     @GameTest
     public static void testMotorRealActivo_cytGpuRoutingEnablesWiring(GameTestHelper helper) {
         // Default state: cyt.gpuRouting should be off.
-        helper.assertFalse(team.visceral.organellium.impl.server.EngineConfig.gpuRoutingEnabled(),
+        helper.assertFalse(team.visceral.organellium.worldgen.EngineConfig.gpuRoutingEnabled(),
                 "cyt.gpuRouting must default to OFF in production");
 
         // Enable cyt.gpuRouting for the duration of this test.
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(true);
-        team.visceral.organellium.impl.server.PhaseRouter.getInstance().setWired(true);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(true);
+        team.visceral.organellium.worldgen.PhaseRouter.getInstance().setWired(true);
         try {
             // Verify the flag flipped correctly.
-            helper.assertTrue(team.visceral.organellium.impl.server.EngineConfig.gpuRoutingEnabled(),
+            helper.assertTrue(team.visceral.organellium.worldgen.EngineConfig.gpuRoutingEnabled(),
                     "cyt.gpuRouting must be ON after setRuntimeGpuRouting(true)");
 
             // Verify PhaseRouter reports the racing mode is on.
-            String phaseRouterReport = team.visceral.organellium.impl.server.PhaseRouter
+            String phaseRouterReport = team.visceral.organellium.worldgen.PhaseRouter
                     .getInstance().report();
             helper.assertTrue(phaseRouterReport.contains("gpu_routing=true"),
                     "PhaseRouter must report gpu_routing=true, got: " + phaseRouterReport);
@@ -508,8 +508,8 @@ bridge.disable();
         } finally {
             // Always restore default (cyt.gpuRouting=false) so subsequent
             // tests run with the production-safe default.
-            team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
-            team.visceral.organellium.impl.server.PhaseRouter.getInstance().setWired(false);
+            team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(false);
+            team.visceral.organellium.worldgen.PhaseRouter.getInstance().setWired(false);
         }
     }
 
@@ -521,8 +521,8 @@ bridge.disable();
     @GameTest
     public static void testMotorRealActivo_defaultOffDoesNotSubmitRacing(GameTestHelper helper) {
         // Default OFF state. PhaseRouter should only markSeen, never submit.
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
-        helper.assertFalse(team.visceral.organellium.impl.server.EngineConfig.gpuRoutingEnabled(),
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(false);
+        helper.assertFalse(team.visceral.organellium.worldgen.EngineConfig.gpuRoutingEnabled(),
                 "cyt.gpuRouting must default to OFF in production");
 
         // Force chunk generation; vanilla must complete without exceptions.
@@ -564,8 +564,8 @@ bridge.disable();
      */
     @GameTest
     public static void testMotorRealActivo_perf_cytGpuRoutingOff(GameTestHelper helper) {
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
-        helper.assertFalse(team.visceral.organellium.impl.server.EngineConfig.gpuRoutingEnabled(),
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(false);
+        helper.assertFalse(team.visceral.organellium.worldgen.EngineConfig.gpuRoutingEnabled(),
                 "cyt.gpuRouting must default to OFF in production");
 
         // Use a far position so chunks are freshly generated (not pre-loaded).
@@ -610,9 +610,9 @@ bridge.disable();
      */
     @GameTest
     public static void testMotorRealActivo_perf_cytGpuRoutingOn(GameTestHelper helper) {
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(true);
-        team.visceral.organellium.impl.server.PhaseRouter.getInstance().setWired(true);
-        helper.assertTrue(team.visceral.organellium.impl.server.EngineConfig.gpuRoutingEnabled(),
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(true);
+        team.visceral.organellium.worldgen.PhaseRouter.getInstance().setWired(true);
+        helper.assertTrue(team.visceral.organellium.worldgen.EngineConfig.gpuRoutingEnabled(),
                 "cyt.gpuRouting must be ON for this test");
 
         // Use a far position so chunks are freshly generated.
@@ -643,8 +643,8 @@ bridge.disable();
                 "16-chunk generation must finish under 60s with cyt.gpuRouting on (took " + elapsedMs + "ms)");
 
         // Restore default for other tests.
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
-        team.visceral.organellium.impl.server.PhaseRouter.getInstance().setWired(false);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(false);
+        team.visceral.organellium.worldgen.PhaseRouter.getInstance().setWired(false);
         helper.succeed();
     }
 
@@ -668,9 +668,9 @@ bridge.disable();
     @GameTest
     public static void testMotorRealActivo_perf_threadingOff(GameTestHelper helper) {
         // Disable FASE 2.3 racing (duplicate work) AND FASE 2.7 threading.
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(false);
         // Ensure FASE 2.7 offloader is OFF for this baseline run.
-        team.visceral.organellium.impl.server.WorldgenPhaseOffloader.getInstance()
+        team.visceral.organellium.worldgen.WorldgenPhaseOffloader.getInstance()
                 .setPhasesForTesting(java.util.Set.of());
 
         // Far position: -16384 x, +16384 z (diagonal opposite of FASE 2.3 PERF_OFF).
@@ -711,8 +711,8 @@ bridge.disable();
     public static void testMotorRealActivo_perf_threadingOn(GameTestHelper helper) {
         // Enable FASE 2.7 offloader for SURFACE + CARVERS (the safe phases).
         // FASE 2.3 racing stays OFF so we don't duplicate work.
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
-        team.visceral.organellium.impl.server.WorldgenPhaseOffloader.getInstance()
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(false);
+        team.visceral.organellium.worldgen.WorldgenPhaseOffloader.getInstance()
                 .setPhasesForTesting(java.util.Set.of("surface", "carvers"));
 
         // Far position: +16384 x, -16384 z (4th corner).
@@ -743,7 +743,7 @@ bridge.disable();
                 "16-chunk generation must finish under 60s with threading on (took " + elapsedMs + "ms)");
 
         // Restore defaults.
-        team.visceral.organellium.impl.server.WorldgenPhaseOffloader.getInstance()
+        team.visceral.organellium.worldgen.WorldgenPhaseOffloader.getInstance()
                 .setPhasesForTesting(java.util.Set.of());
         helper.succeed();
     }
@@ -754,9 +754,9 @@ bridge.disable();
      */
     @GameTest
     public static void testMotorRealActivo_perf_motorOff(GameTestHelper helper) {
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(false);
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
-        team.visceral.organellium.impl.server.WorldgenPhaseOffloader.getInstance()
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeMotorEnabled(false);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(false);
+        team.visceral.organellium.worldgen.WorldgenPhaseOffloader.getInstance()
                 .setPhasesForTesting(java.util.Set.of());
 
         // Position: +16384 x, +16384 z.
@@ -796,10 +796,10 @@ bridge.disable();
      */
     @GameTest
     public static void testMotorRealActivo_perf_motorOn(GameTestHelper helper) {
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(true);
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeMotorEnabled(true);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(false);
         // Enable batching 2x2 for all safe phases.
-        team.visceral.organellium.impl.server.BatchingPhaseScheduler.setEnabled(true);
+        team.visceral.organellium.worldgen.BatchingPhaseScheduler.setEnabled(true);
 
         // Position: -16384 x, -16384 z.
         int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(-16384, 64, -16384)).getX()) >> 4;
@@ -823,15 +823,15 @@ bridge.disable();
                 net.minecraft.network.chat.Component.literal(
                         String.format("PERF_MOTOR_ON: chunks=%d totalMs=%.2f perChunkMs=%.3f batching=%s",
                                 total, elapsedMs, perChunkMs,
-                                team.visceral.organellium.impl.server.BatchingPhaseScheduler.stats())),
+                                team.visceral.organellium.worldgen.BatchingPhaseScheduler.stats())),
                 false);
 
         helper.assertTrue(elapsedMs < 120_000,
                 "FASE 2.8.B motor on must finish under 120s (took " + elapsedMs + "ms)");
 
         // Restore defaults.
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(false);
-        team.visceral.organellium.impl.server.BatchingPhaseScheduler.setEnabled(null);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeMotorEnabled(false);
+        team.visceral.organellium.worldgen.BatchingPhaseScheduler.setEnabled(null);
         helper.succeed();
     }
 
@@ -844,10 +844,10 @@ bridge.disable();
      */
     @GameTest
     public static void testMotorRealActivo_perf_intraChunk(GameTestHelper helper) {
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(true);
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
-        team.visceral.organellium.impl.server.BatchingPhaseScheduler.setEnabled(true);
-        team.visceral.organellium.impl.server.IntraChunkParallelCoordinator.setEnabled(true);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeMotorEnabled(true);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(false);
+        team.visceral.organellium.worldgen.BatchingPhaseScheduler.setEnabled(true);
+        team.visceral.organellium.worldgen.IntraChunkParallelCoordinator.setEnabled(true);
 
         // Use a corner that doesn't overlap prior tests (+16384, +16384 +X +Z again, slightly offset).
         int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(131072, 64, 131072)).getX()) >> 4;
@@ -871,17 +871,17 @@ bridge.disable();
                 net.minecraft.network.chat.Component.literal(
                         String.format("PERF_INTRA: chunks=%d totalMs=%.2f perChunkMs=%.3f batching=%s intra=%s",
                                 total, elapsedMs, perChunkMs,
-                                team.visceral.organellium.impl.server.BatchingPhaseScheduler.stats(),
-                                team.visceral.organellium.impl.server.IntraChunkParallelCoordinator.enabled())),
+                                team.visceral.organellium.worldgen.BatchingPhaseScheduler.stats(),
+                                team.visceral.organellium.worldgen.IntraChunkParallelCoordinator.enabled())),
                 false);
 
         helper.assertTrue(elapsedMs < 180_000,
                 "FASE 2.8.C intra-chunk must finish under 180s (took " + elapsedMs + "ms)");
 
         // Restore defaults.
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(false);
-        team.visceral.organellium.impl.server.BatchingPhaseScheduler.setEnabled(null);
-        team.visceral.organellium.impl.server.IntraChunkParallelCoordinator.setEnabled(null);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeMotorEnabled(false);
+        team.visceral.organellium.worldgen.BatchingPhaseScheduler.setEnabled(null);
+        team.visceral.organellium.worldgen.IntraChunkParallelCoordinator.setEnabled(null);
         helper.succeed();
     }
 
@@ -901,11 +901,11 @@ bridge.disable();
     @GameTest
     public static void testMotorRealActivo_schedulerDrivenFlag(GameTestHelper helper) {
         // Verifica que el flag existe y esta OFF por default (no crashea el mundo).
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeSchedulerDriven(false);
-        helper.assertFalse(team.visceral.organellium.impl.server.EngineConfig.schedulerDriven(),
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeSchedulerDriven(false);
+        helper.assertFalse(team.visceral.organellium.worldgen.EngineConfig.schedulerDriven(),
                 "schedulerDriven must default OFF (region thread-safety pending FASE 2.9.C)");
         // Restore.
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeSchedulerDriven(null);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeSchedulerDriven(null);
         helper.succeed();
     }
 
@@ -917,9 +917,9 @@ bridge.disable();
      */
     @GameTest
     public static void testOwnSchedulingGeneratesChunks(GameTestHelper helper) {
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(true);
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeOwnScheduling(true);
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeMotorEnabled(true);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeOwnScheduling(true);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(false);
         try {
             int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(-320000, 64, -320000)).getX()) >> 4;
             int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(-320000, 64, -320000)).getZ()) >> 4;
@@ -933,12 +933,12 @@ bridge.disable();
                             "chunk FULL no debe ser null en (" + (baseX + dx) + "," + (baseZ + dz) + ")");
                 }
             }
-            var owner = team.visceral.organellium.impl.server.scheduler.OrganelliumSchedulingOwner.getInstance();
+            var owner = team.visceral.organellium.worldgen.scheduler.OrganelliumSchedulingOwner.getInstance();
             helper.getLevel().getServer().getPlayerList().broadcastSystemMessage(
                     net.minecraft.network.chat.Component.literal("OWN_SCHED: currentSyncLoad=" + owner.getCurrentSyncLoad()), false);
         } finally {
-            team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(false);
-            team.visceral.organellium.impl.server.EngineConfig.setRuntimeOwnScheduling(null);
+            team.visceral.organellium.worldgen.EngineConfig.setRuntimeMotorEnabled(false);
+            team.visceral.organellium.worldgen.EngineConfig.setRuntimeOwnScheduling(null);
         }
         helper.succeed();
     }
@@ -967,9 +967,9 @@ bridge.disable();
      */
     @GameTest
     public static void testLithiumPaletteReplaceOn(GameTestHelper helper) {
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeLithiumPalette(true);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeLithiumPalette(true);
         try {
-            helper.assertTrue(team.visceral.organellium.impl.server.EngineConfig.lithiumPalette(),
+            helper.assertTrue(team.visceral.organellium.worldgen.EngineConfig.lithiumPalette(),
                     "lithiumPalette runtime override debe estar ON");
 
             var registry = net.minecraft.core.registries.BuiltInRegistries.BLOCK;
@@ -1016,16 +1016,16 @@ bridge.disable();
                     net.minecraft.network.chat.Component.literal("PERF_LITHIUM_PALETTE_ON: palette contract OK"),
                     false);
         } finally {
-            team.visceral.organellium.impl.server.EngineConfig.setRuntimeLithiumPalette(null);
+            team.visceral.organellium.worldgen.EngineConfig.setRuntimeLithiumPalette(null);
         }
         helper.succeed();
     }
 
     private static long timeChunks(GameTestHelper helper, int blockX, int blockZ, int n, boolean schedulerDriven) {
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(schedulerDriven);
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeGpuRouting(false);
-        team.visceral.organellium.impl.server.EngineConfig.setRuntimeSchedulerDriven(schedulerDriven ? true : null);
-        team.visceral.organellium.impl.server.BatchingPhaseScheduler.setEnabled(false);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeMotorEnabled(schedulerDriven);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeGpuRouting(false);
+        team.visceral.organellium.worldgen.EngineConfig.setRuntimeSchedulerDriven(schedulerDriven ? true : null);
+        team.visceral.organellium.worldgen.BatchingPhaseScheduler.setEnabled(false);
         try {
             int baseX = (helper.absolutePos(new net.minecraft.core.BlockPos(blockX, 64, blockZ)).getX()) >> 4;
             int baseZ = (helper.absolutePos(new net.minecraft.core.BlockPos(blockX, 64, blockZ)).getZ()) >> 4;
@@ -1038,11 +1038,11 @@ bridge.disable();
             }
             return System.nanoTime() - t0;
         } finally {
-            team.visceral.organellium.impl.server.EngineConfig.setRuntimeMotorEnabled(false);
-            team.visceral.organellium.impl.server.EngineConfig.setRuntimeSchedulerDriven(null);
-            team.visceral.organellium.impl.server.BatchingPhaseScheduler.setEnabled(null);
-            team.visceral.organellium.impl.server.ChunkStepContextRegistry.getInstance().clear();
-            team.visceral.organellium.impl.server.PendingPhaseFutures.getInstance().clear();
+            team.visceral.organellium.worldgen.EngineConfig.setRuntimeMotorEnabled(false);
+            team.visceral.organellium.worldgen.EngineConfig.setRuntimeSchedulerDriven(null);
+            team.visceral.organellium.worldgen.BatchingPhaseScheduler.setEnabled(null);
+            team.visceral.organellium.worldgen.ChunkStepContextRegistry.getInstance().clear();
+            team.visceral.organellium.worldgen.PendingPhaseFutures.getInstance().clear();
         }
     }
 

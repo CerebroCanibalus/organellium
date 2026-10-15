@@ -19,8 +19,8 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import team.visceral.organellium.impl.server.SurfaceFastSetter;
-import team.visceral.organellium.impl.server.gpu.OrganelliumSurfaceRuleKernels;
+import team.visceral.organellium.worldgen.SurfaceFastSetter;
+import team.visceral.organellium.worldgen.gpu.OrganelliumSurfaceRuleKernels;
 
 import java.util.HashMap;
 import java.util.Map;

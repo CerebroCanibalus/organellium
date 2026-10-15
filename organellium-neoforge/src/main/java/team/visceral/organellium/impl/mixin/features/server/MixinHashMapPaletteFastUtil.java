@@ -88,7 +88,7 @@ public abstract class MixinHashMapPaletteFastUtil<T> implements Palette<T> {
      */
     @Overwrite
     public int idFor(T obj) {
-        if (!team.visceral.organellium.impl.server.EngineConfig.lithiumPalette()) {
+        if (!team.visceral.organellium.worldgen.EngineConfig.lithiumPalette()) {
             int i = this.values.getId(obj);
             if (i == -1) {
                 i = this.values.add(obj);
@@ -115,7 +115,7 @@ public abstract class MixinHashMapPaletteFastUtil<T> implements Palette<T> {
      */
     @Overwrite
     public boolean maybeHas(Predicate<T> predicate) {
-        if (!team.visceral.organellium.impl.server.EngineConfig.lithiumPalette()) {
+        if (!team.visceral.organellium.worldgen.EngineConfig.lithiumPalette()) {
             for (int i = 0; i < this.getSize(); i++) {
                 if (predicate.test(this.values.byId(i))) return true;
             }
@@ -134,7 +134,7 @@ public abstract class MixinHashMapPaletteFastUtil<T> implements Palette<T> {
      */
     @Overwrite
     public T valueFor(int id) {
-        if (!team.visceral.organellium.impl.server.EngineConfig.lithiumPalette()) {
+        if (!team.visceral.organellium.worldgen.EngineConfig.lithiumPalette()) {
             T t = this.values.byId(id);
             if (t == null) throw new net.minecraft.world.level.chunk.MissingPaletteEntryException(id);
             return t;
@@ -154,7 +154,7 @@ public abstract class MixinHashMapPaletteFastUtil<T> implements Palette<T> {
      */
     @Overwrite
     public void read(FriendlyByteBuf buf) {
-        if (!team.visceral.organellium.impl.server.EngineConfig.lithiumPalette()) {
+        if (!team.visceral.organellium.worldgen.EngineConfig.lithiumPalette()) {
             this.values.clear();
             int i = buf.readVarInt();
             for (int j = 0; j < i; j++) {
@@ -205,7 +205,7 @@ public abstract class MixinHashMapPaletteFastUtil<T> implements Palette<T> {
      */
     @Overwrite
     public List<T> getEntries() {
-        if (!team.visceral.organellium.impl.server.EngineConfig.lithiumPalette()) {
+        if (!team.visceral.organellium.worldgen.EngineConfig.lithiumPalette()) {
             ArrayList<T> arraylist = new ArrayList<>();
             this.values.iterator().forEachRemaining(arraylist::add);
             return arraylist;
@@ -224,7 +224,7 @@ public abstract class MixinHashMapPaletteFastUtil<T> implements Palette<T> {
      */
     @Overwrite
     public int getSize() {
-        if (!team.visceral.organellium.impl.server.EngineConfig.lithiumPalette()) {
+        if (!team.visceral.organellium.worldgen.EngineConfig.lithiumPalette()) {
             return this.values.size();
         }
         organellium$ensureInit();
@@ -237,7 +237,7 @@ public abstract class MixinHashMapPaletteFastUtil<T> implements Palette<T> {
      */
     @Overwrite
     public Palette<T> copy() {
-        if (!team.visceral.organellium.impl.server.EngineConfig.lithiumPalette()) {
+        if (!team.visceral.organellium.worldgen.EngineConfig.lithiumPalette()) {
             // Constructor publico con List (el de BiMap es private).
             return new HashMapPalette<T>(this.registry, this.bits, this.resizeHandler, this.getEntries());
         }

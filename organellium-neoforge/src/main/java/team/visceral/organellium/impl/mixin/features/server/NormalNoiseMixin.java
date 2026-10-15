@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import team.visceral.organellium.impl.server.noise.opensimplex.OpenSimplex2NormalNoise;
+import team.visceral.organellium.worldgen.noise.opensimplex.OpenSimplex2NormalNoise;
 
 /**
  * [DELTA] W-OpenSimplex: reemplaza PerlinNoise/ImprovedNoise por OpenSimplex2S en TODA la noise router.

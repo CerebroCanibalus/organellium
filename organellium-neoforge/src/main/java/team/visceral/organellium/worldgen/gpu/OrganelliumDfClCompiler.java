@@ -1,0 +1,1173 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
+package team.visceral.organellium.worldgen.gpu;
+
+import it.unimi.dsi.fastutil.doubles.DoubleList;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.DensityFunctions;
+import net.minecraft.world.level.levelgen.synth.NormalNoise;
+import net.minecraft.world.level.levelgen.synth.PerlinNoise;
+import net.minecraft.util.CubicSpline;
+import net.minecraft.util.ToFloatFunction;
+import net.minecraft.util.Mth;
+
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * [DELTA] W-GPU G3b: compilador de arboles de DensityFunctions a OpenCL C.
+ *
+ * <p>G3b-0: nodos puros (Constant/YClampedGradient/Noise/RangeChoice/Ap2/Mapped/MulOrAdd).
+ * G3b-1: Markers como passthrough standalone (los caches solo activan DENTRO del pase
+ * de NoiseChunk; fuera delegan directo), SPLINES en FLOAT32 con orden exacto, e
+ * INTERPOLATED en modo esquinas (evalua el wrapped en las 8 esquinas de la celda +
+ * trilerp con deltas enteros — equivalente al cache de corners de NoiseInterpolator
+ * porque el wrapped es puro).
+ *
+ * <p>REGLA DE PARIDAD: cada emision replica el orden de operaciones Java exacto,
+ * incluyendo FP32 en splines (lerpf, linearExtend) y divisiones enteras->double
+ * de los deltas del interpolador.
+ */
+public final class OrganelliumDfClCompiler {
+
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU");
+
+    public static final int LEAF_STRIDE = 16;
+
+    /** Parametros de celda para modo interpolador (G3b-1). null = sin modo. */
+    public record CellParams(int firstX, int firstY, int firstZ, int cellWidth, int cellHeight) {
+    }
+
+    public static final class Compiled {
+        public final String kernelSource;
+        public final List<NormalNoise> leafOrder;
+        public final byte[] perms;
+        public final double[] oxys;
+        public final double[] amps;
+        public final double[] leafParams;
+        /** Caches de columna (FlatCache/Cache2D): 0 = arbol sin pasada col_fill. */
+        public final int columnSlots;
+        /** Referencias vivas de los inners de cada slot (diagnostico in-game). */
+        public final java.util.List<DensityFunction> colInnerDfs;
+        public final java.util.List<Boolean> colFlatFlags;
+
+        Compiled(String src, List<NormalNoise> leaves, byte[] perms, double[] oxys,
+                 double[] amps, double[] leafParams, int columnSlots,
+                 java.util.List<DensityFunction> colInnerDfs, java.util.List<Boolean> colFlatFlags) {
+            this.kernelSource = src;
+            this.leafOrder = leaves;
+            this.perms = perms;
+            this.oxys = oxys;
+            this.amps = amps;
+            this.leafParams = leafParams;
+            this.columnSlots = columnSlots;
+            this.colInnerDfs = colInnerDfs;
+            this.colFlatFlags = colFlatFlags;
+        }
+    }
+
+    private static Field fNNFirst;
+    private static Field fNNSecond;
+    private static Field fNNValueFactor;
+    private static Field fPNLevels;
+    private static Field fPAmplitudes;
+    private static Field fPLowIn;
+    private static Field fPLowVal;
+    private static Field fImpPerm;
+    private static Field fImpXo;
+    private static Field fImpYo;
+    private static Field fImpZo;
+    private static Field fBNMain;
+    private static Field fBNMin;
+    private static Field fBNMax;
+    private static Field fBNXzMult;
+    private static Field fBNYMult;
+    private static Field fBNXzFac;
+    private static Field fBNYFac;
+    private static Field fBNSmear;
+    private static boolean fieldsInit;
+
+    // Emisión actual (funciones separadas vs kernel body).
+    private final StringBuilder functions = new StringBuilder();
+    private final List<NormalNoise> leafOrder = new ArrayList<>();
+    private final List<byte[]> permBlobs = new ArrayList<>();
+    private final List<double[]> oxyBlobs = new ArrayList<>();
+    private final List<double[]> ampBlobs = new ArrayList<>();
+    private final Map<DensityFunction, String> funcCache = new IdentityHashMap<>();
+    private final Map<CubicSpline<?, ?>, String> splineCache = new IdentityHashMap<>();
+    private int levelOffset = 0;
+    private int varIdx = 0;
+    private int funcIdx = 0;
+    private CellParams cellParams; // null = interpolated no permitido
+
+    // ---- Caches de columna (FlatCache/Cache2D in-game): dos pasadas ----
+    // Pasa 1 (col_fill): evalua el subarbol de cada slot UNA vez por columna
+    // (25 por chunk) -> colScratch[slot*25+col]. Pasa 2 (df_eval): lee scratch.
+    // AHORRO REAL: vanilla reutiliza estos valores entre las ~49 esquinas Y;
+    // sin esto re-evaluamos los ruidos 2D caros 49x (por eso perdiamos vs CPU).
+    private final java.util.List<String> colSlotInnerFns = new java.util.ArrayList<>();
+    private final java.util.List<Boolean> colSlotIsFlat = new java.util.ArrayList<>();
+    private final java.util.Map<String, Integer> colSlotByInnerFn = new java.util.HashMap<>();
+
+    // ---- W-GPU v2 (WG-A/B): modo FP32 terreno-propio ----
+    /** FP32: -Dorganellium.gpu.fp32=true. Suelta paridad 1:1 (producto documentado). */
+    public static final boolean FP32 =
+            Boolean.parseBoolean(System.getProperty("organellium.gpu.fp32", "false"));
+
+    private OrganelliumDfClCompiler(CellParams cp) {
+        this.cellParams = cp;
+    }
+
+    /** Compila sin modo interpolador (markers = passthrough standalone). */
+    public static Compiled compile(DensityFunction root) {
+        return compile(root, null);
+    }
+
+    public static synchronized Compiled compile(DensityFunction root, CellParams cp) {
+        OrganelliumDfClCompiler c = new OrganelliumDfClCompiler(cp);
+        c.initFields();
+        String result = c.emitCall(root, "ix", "iy", "iz");
+        return c.finish(result);
+    }
+
+    private void initFields() {
+        if (fieldsInit) return;
+        try {
+            fNNFirst = NormalNoise.class.getDeclaredField("first");
+            fNNSecond = NormalNoise.class.getDeclaredField("second");
+            fNNValueFactor = NormalNoise.class.getDeclaredField("valueFactor");
+            for (Field f : new Field[]{fNNFirst, fNNSecond, fNNValueFactor}) f.setAccessible(true);
+
+            Class<?> pc = PerlinNoise.class;
+            fPNLevels = pc.getDeclaredField("noiseLevels");
+            fPAmplitudes = pc.getDeclaredField("amplitudes");
+            fPLowIn = pc.getDeclaredField("lowestFreqInputFactor");
+            fPLowVal = pc.getDeclaredField("lowestFreqValueFactor");
+            for (Field f : new Field[]{fPNLevels, fPAmplitudes, fPLowIn, fPLowVal}) f.setAccessible(true);
+
+            Class<?> ic = net.minecraft.world.level.levelgen.synth.ImprovedNoise.class;
+            fImpPerm = ic.getDeclaredField("p");
+            fImpXo = ic.getDeclaredField("xo");
+            fImpYo = ic.getDeclaredField("yo");
+            fImpZo = ic.getDeclaredField("zo");
+            for (Field f : new Field[]{fImpPerm, fImpXo, fImpYo, fImpZo}) f.setAccessible(true);
+            Class<?> bc = net.minecraft.world.level.levelgen.synth.BlendedNoise.class;
+            fBNMain = bc.getDeclaredField("mainNoise");
+            fBNMin = bc.getDeclaredField("minLimitNoise");
+            fBNMax = bc.getDeclaredField("maxLimitNoise");
+            fBNXzMult = bc.getDeclaredField("xzMultiplier");
+            fBNYMult = bc.getDeclaredField("yMultiplier");
+            fBNXzFac = bc.getDeclaredField("xzFactor");
+            fBNYFac = bc.getDeclaredField("yFactor");
+            fBNSmear = bc.getDeclaredField("smearScaleMultiplier");
+            for (Field f : new Field[]{fBNMain, fBNMin, fBNMax, fBNXzMult, fBNYMult,
+                    fBNXzFac, fBNYFac, fBNSmear}) f.setAccessible(true);
+            fieldsInit = true;
+        } catch (Throwable t) {
+            throw new IllegalStateException(t);
+        }
+    }
+
+    /**
+     * Garantiza que df sea evaluble como llamada a funcion estatica y retorna
+     * la expresion de llamada con los punteros de buffers.
+     */
+    private String emitCall(DensityFunction df, String px, String py, String pz) {
+        // Constantes: inline directo (sin funcion).
+        if (df instanceof DensityFunctions.Constant c) {
+            return lit(c.value());
+        }
+        return ensureFunction(df) + "(" + px + "," + py + "," + pz
+                + ",allPerms,allOxys,allAmps,leafParams)";
+    }
+
+    /** Registra df como funcion standalone y retorna SOLO su nombre. */
+    private String ensureFunction(DensityFunction df) {
+        String cached = funcCache.get(df);
+        if (cached != null) {
+            return cached;
+        }
+        String fname = "fn" + (funcIdx++);
+        funcCache.put(df, fname);
+        LOGGER.info("[dfcl] fn{} <= {}", fname, df.getClass().getSimpleName());
+
+        StringBuilder fnBody = new StringBuilder();
+        String expr = emit(df, "cx", "cy", "cz", fnBody); // puede registrar sub-funciones recursivamente
+        LOGGER.info("[dfcl] fn{} body={} chars, expr={}", fname, fnBody.length(), expr);
+        functions.append(String.format(
+                "static double %s(int cx, int cy, int cz, __global const uchar* allPerms,"
+                        + " __global const double* allOxys, __global const double* allAmps,"
+                        + " __global const double* leafParams) {\n%s    return %s;\n}\n",
+                fname, fnBody, expr));
+        return fname;
+    }
+
+    private String nextVar() {
+        return "v" + (varIdx++);
+    }
+
+    /** Emite sentencias + expresion final para df en el contexto actual (px/py/pz). */
+    private String emit(DensityFunction df, String ix, String iy, String iz, StringBuilder sb) {
+        LOGGER.info("[dfcl] emit {} ({})", df.getClass().getSimpleName(),
+                Integer.toHexString(System.identityHashCode(df)));
+        if (df instanceof DensityFunctions.Constant c) {
+            return lit(c.value());
+        }
+        // YClampedGradient
+        if (df instanceof DensityFunctions.YClampedGradient g) {
+            String t = nextVar();
+            String v = nextVar();
+            sb.append(String.format("    double %s = ((double)%s - %s) / (%s - %s);\n",
+                    t, iy, lit((double) g.fromY()), lit((double) g.toY()), lit((double) g.fromY())));
+            sb.append(String.format("    %s = %s < 0.0 ? 0.0 : (%s > 1.0 ? 1.0 : %s);\n", t, t, t, t));
+            sb.append(String.format("    double %s = %s + %s * (%s - %s);\n",
+                    v, lit(g.fromValue()), t, lit(g.toValue()), lit(g.fromValue())));
+            return v;
+        }
+        // Noise
+        if (df instanceof DensityFunctions.Noise n) {
+            NormalNoise nn = n.noise().noise();
+            if (nn == null) return "0.0";
+            int li = registerLeaf(nn);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = leaf_eval(%d, (double)%s * %s, (double)%s * %s, (double)%s * %s, allPerms, allOxys, allAmps, leafParams);\n",
+                    v, li, ix, lit(n.xzScale()), iy, lit(n.yScale()), iz, lit(n.xzScale())));
+            return v;
+        }
+        // RangeChoice
+        if (df instanceof DensityFunctions.RangeChoice rc) {
+            String in = emit(rc.input(), ix, iy, iz, sb);
+            String a = emit(rc.whenInRange(), ix, iy, iz, sb);
+            String b = emit(rc.whenOutOfRange(), ix, iy, iz, sb);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = (%s >= %s && %s < %s) ? %s : %s;\n",
+                    v, in, lit(rc.minInclusive()), in, lit(rc.maxExclusive()), a, b));
+            return v;
+        }
+        // MulOrAdd (factories add/mul con argumento constante)
+        if (df instanceof DensityFunctions.MulOrAdd moa) {
+            String a = emit(moa.input(), ix, iy, iz, sb);
+            String v = nextVar();
+            if (moa.specificType() == DensityFunctions.MulOrAdd.Type.MUL) {
+                sb.append(String.format("    double %s = %s * %s;\n", v, a, lit(moa.argument())));
+            } else {
+                sb.append(String.format("    double %s = %s + %s;\n", v, a, lit(moa.argument())));
+            }
+            return v;
+        }
+        // Ap2
+        if (df instanceof DensityFunctions.TwoArgumentSimpleFunction
+                && df instanceof DensityFunctions.Ap2 ap) {
+            String a = emit(ap.argument1(), ix, iy, iz, sb);
+            String b = emit(ap.argument2(), ix, iy, iz, sb);
+            String v = nextVar();
+            switch (ap.type()) {
+                case ADD -> sb.append(String.format("    double %s = %s + %s;\n", v, a, b));
+                case MUL -> sb.append(String.format("    double %s = %s == 0.0 ? 0.0 : %s * %s;\n", v, a, a, b));
+                case MIN -> sb.append(String.format("    double %s = fmin(%s, %s);\n", v, a, b));
+                case MAX -> sb.append(String.format("    double %s = fmax(%s, %s);\n", v, a, b));
+            }
+            return v;
+        }
+        // Mapped
+        if (df instanceof DensityFunctions.Mapped m) {
+            String a = emit(m.input(), ix, iy, iz, sb);
+            String v = nextVar();
+            switch (m.type()) {
+                case ABS -> sb.append(String.format("    double %s = fabs(%s);\n", v, a));
+                case SQUARE -> sb.append(String.format("    double %s = %s * %s;\n", v, a, a));
+                case CUBE -> sb.append(String.format("    double %s = %s * %s * %s;\n", v, a, a, a));
+                case HALF_NEGATIVE -> sb.append(String.format(
+                        "    double %s = %s > 0.0 ? %s : %s * 0.5;\n", v, a, a, a));
+                case QUARTER_NEGATIVE -> sb.append(String.format(
+                        "    double %s = %s > 0.0 ? %s : %s * 0.25;\n", v, a, a, a));
+                case SQUEEZE -> sb.append(String.format(
+                        "    double sq_%s = clamp(%s, -1.0, 1.0); double %s = sq_%s / 2.0 - sq_%s * sq_%s * sq_%s / 24.0;\n",
+                        v, a, v, v, v, v, v));
+            }
+            return v;
+        }
+        // Markers: FUERA del pase de NoiseChunk los caches delegan directo (vanilla:
+        // Cache2D/CacheOnce/FlatCache/Interpolated hacen function.compute(ctx) si ctx != chunk).
+        if (df instanceof DensityFunctions.Marker mk) {
+            if (mk.type() == DensityFunctions.Marker.Type.Interpolated && cellParams != null) {
+                return emitInterpolated(mk.wrapped(), ix, iy, iz, sb);
+            }
+            return emit(mk.wrapped(), ix, iy, iz, sb);
+        }
+        // HolderHolder: referencia de registro (continents/erosion/ridges/depth...) -> delegar
+        if (df instanceof DensityFunctions.HolderHolder hh) {
+            return emitCall(hh.function().value(), ix, iy, iz);
+        }
+        // BlendAlpha/BlendOffset standalone: constantes vanilla (1.0 / 0.0)
+        if (df == DensityFunctions.BlendAlpha.INSTANCE) {
+            return "1.0";
+        }
+        if (df == DensityFunctions.BlendOffset.INSTANCE) {
+            return "0.0";
+        }
+        // BlendDensity standalone: IDENTIDAD. Vanilla delega a ctx.getBlender()
+        // .blendDensity(ctx, input) — con Blender.EMPTY (contexto plano) es passthrough.
+        // (El 'return 0.0' que se ve en DensityFunctions.java es de BlendOffset.)
+        if (df instanceof DensityFunctions.BlendDensity bd) {
+            return emit(bd.input(), ix, iy, iz, sb);
+        }
+        // Clamp: Mth.clamp(input, min, max)
+        if (df instanceof DensityFunctions.Clamp cl) {
+            String a = emit(cl.input(), ix, iy, iz, sb);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = %s < %s ? %s : (%s > %s ? %s : %s);\n",
+                    v, a, lit(cl.minValue()), lit(cl.minValue()),
+                    a, lit(cl.maxValue()), lit(cl.maxValue()), a));
+            return v;
+        }
+        // ShiftedNoise: noise.getValue(x*xz+shiftX, y*yScale+shiftY, z*xz+shiftZ)
+        if (df instanceof DensityFunctions.ShiftedNoise sn) {
+            NormalNoise nn = sn.noise().noise();
+            if (nn == null) return "0.0";
+            int li = registerLeaf(nn);
+            String ex = emit(sn.shiftX(), ix, iy, iz, sb);
+            String ey = emit(sn.shiftY(), ix, iy, iz, sb);
+            String ez = emit(sn.shiftZ(), ix, iy, iz, sb);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = leaf_eval(%d, (double)%s * %s + %s, (double)%s * %s + %s, (double)%s * %s + %s, allPerms, allOxys, allAmps, leafParams);\n",
+                    v, li, ix, lit(sn.xzScale()), ex, iy, lit(sn.yScale()), ey, iz, lit(sn.xzScale()), ez));
+            return v;
+        }
+        // WeirdScaledSampler: d0=mapper(input); d0*abs(noise(x/d0,y/d0,z/d0))
+        if (df instanceof DensityFunctions.WeirdScaledSampler ws) {
+            NormalNoise nn = ws.noise().noise();
+            if (nn == null) return "0.0";
+            int li = registerLeaf(nn);
+            String vin = emit(ws.input(), ix, iy, iz, sb);
+            String d0 = nextVar();
+            if (ws.rarityValueMapper() == DensityFunctions.WeirdScaledSampler.RarityValueMapper.TYPE1) {
+                sb.append(String.format(
+                        "    double %s = %s < -0.5 ? 0.75 : (%s < 0.0 ? 1.0 : (%s < 0.5 ? 1.5 : 2.0));\n",
+                        d0, vin, vin, vin));
+            } else {
+                sb.append(String.format(
+                        "    double %s = %s < -0.75 ? 0.5 : (%s < -0.5 ? 0.75 : (%s < 0.5 ? 1.0 : (%s < 0.75 ? 2.0 : 3.0)));\n",
+                        d0, vin, vin, vin, vin));
+            }
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = %s * fabs(leaf_eval(%d, (double)%s / %s, (double)%s / %s, (double)%s / %s, allPerms, allOxys, allAmps, leafParams));\n",
+                    v, d0, li, ix, d0, iy, d0, iz, d0));
+            return v;
+        }
+        // ShiftA/ShiftB: offsetNoise.getValue(a*0.25,b*0.25,c*0.25)*4.0
+        // ShiftA = (x,0,z); ShiftB = (z,x,0)
+        if (df instanceof DensityFunctions.ShiftA sa) {
+            NormalNoise nn = sa.offsetNoise().noise();
+            if (nn == null) return "0.0";
+            int li = registerLeaf(nn);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = leaf_eval(%d, (double)%s * 0.25, 0.0, (double)%s * 0.25, allPerms, allOxys, allAmps, leafParams) * 4.0;\n",
+                    v, li, ix, iz));
+            return v;
+        }
+        if (df instanceof DensityFunctions.ShiftB sbn) {
+            NormalNoise nn = sbn.offsetNoise().noise();
+            if (nn == null) return "0.0";
+            int li = registerLeaf(nn);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = leaf_eval(%d, (double)%s * 0.25, (double)%s * 0.25, 0.0, allPerms, allOxys, allAmps, leafParams) * 4.0;\n",
+                    v, li, iz, ix));
+            return v;
+        }
+        // Shift generico: (x,y,z) directos
+        if (df instanceof DensityFunctions.Shift sh) {
+            NormalNoise nn = sh.offsetNoise().noise();
+            if (nn == null) return "0.0";
+            int li = registerLeaf(nn);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = leaf_eval(%d, (double)%s * 0.25, (double)%s * 0.25, (double)%s * 0.25, allPerms, allOxys, allAmps, leafParams) * 4.0;\n",
+                    v, li, ix, iy, iz));
+            return v;
+        }
+        // BlendedNoise: old_blended_noise - tres stacks (main/min/max)
+        if (df instanceof net.minecraft.world.level.levelgen.synth.BlendedNoise bn) {
+            int li = registerBlended(bn);
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = blended_eval(%d, (double)%s, (double)%s, (double)%s, allPerms, allOxys, allAmps, leafParams);\n",
+                    v, li, ix, iy, iz));
+            return v;
+        }
+        // Spline
+        if (df instanceof DensityFunctions.Spline s) {
+            String fname = splineFunc(s.spline());
+            String v = nextVar();
+            sb.append(String.format(
+                    "    double %s = (double)%s(%s, %s, %s, allPerms, allOxys, allAmps, leafParams);\n",
+                    v, fname, ix, iy, iz));
+            return v;
+        }
+        // Wrappers INTERNOS de NoiseChunk (aparecen solo in-game: mapAll(this::wrap)
+        // reemplaza los markers del arbol por estas clases). Son memoizacion pura:
+        // soltar el cache no cambia valores.
+        //  - FlatCache: wrapped evaluado en (quart(X), Y=0, quart(Z)) — pin vanilla.
+        //  - Cache2D / CacheOnce: wrapped directo (funciones ya independientes de Y).
+        if (isNoiseChunkWrapper(df)) {
+            DensityFunction inner = noiseChunkWrapped(df);
+            String cls = df.getClass().getSimpleName();
+            boolean colCacheOn = !FP32 && Boolean.parseBoolean(
+                    System.getProperty("organellium.gpu.colcache", "true"));
+            if ((cFlatCache.isInstance(df) || cCache2D.isInstance(df)) && colCacheOn) {
+                // Slot de columna: inner se evalua UNA vez por columna en col_fill;
+                // aqui solo leemos scratch. Slot id ASIGNADO POST-recursion para que
+                // las dependencias (slots anidados) tengan indice menor y col_fill
+                // las llene antes dentro del mismo work-item.
+                String innerFn = ensureFunction(inner);
+                boolean isFlat = cFlatCache.isInstance(df);
+                int slot = colSlotByInnerFn.computeIfAbsent(innerFn,
+                        k -> {
+                            colSlotInnerFns.add(innerFn);
+                            colSlotIsFlat.add(isFlat);
+                            return colSlotInnerFns.size() - 1;
+                        });
+                String v = nextVar();
+                sb.append(String.format(
+                        "    double %s = col_read(colScratch, %d, cx, cz, gBaseX, gBaseZ, cellW);\n",
+                        v, slot));
+                return v;
+            }
+            // CacheOnce: memo por posicion exacta de funcion pura -> passthrough.
+            // Tambien cae aqui FlatCache/Cache2D con colcache=false (aislamiento).
+            String innerFn = ensureFunction(inner);
+            if (cFlatCache.isInstance(df)) {
+                String v = nextVar();
+                sb.append(String.format(
+                        "    double %s = %s(((int)%s >> 2) << 2, 0.0, ((int)%s >> 2) << 2, allPerms, allOxys, allAmps, leafParams);%n",
+                        v, innerFn, ix, iz));
+                return v;
+            }
+            return innerFn + "(" + ix + "," + iy + "," + iz
+                    + ",allPerms,allOxys,allAmps,leafParams)";
+        }
+        throw new UnsupportedOperationException(
+                "G3b: nodo no soportado: " + df.getClass().getName());
+    }
+
+    private static volatile boolean ncwInit;
+    private static Class<?> cFlatCache, cCache2D, cCacheOnce;
+
+    private static boolean isNoiseChunkWrapper(DensityFunction df) {
+        if (!ncwInit) {
+            try {
+                String base = "net.minecraft.world.level.levelgen.NoiseChunk$";
+                cFlatCache = Class.forName(base + "FlatCache");
+                cCache2D = Class.forName(base + "Cache2D");
+                cCacheOnce = Class.forName(base + "CacheOnce");
+                ncwInit = true;
+            } catch (ClassNotFoundException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return cFlatCache.isInstance(df) || cCache2D.isInstance(df) || cCacheOnce.isInstance(df);
+    }
+
+    private static DensityFunction noiseChunkWrapped(DensityFunction df) {
+        try {
+            var m = df.getClass().getMethod("wrapped");
+            // Module barrier: clase package-private => invoke exige setAccessible
+            // aunque el metodo sea public (leccion accessors, regla 14).
+            m.setAccessible(true);
+            return (DensityFunction) m.invoke(df);
+        } catch (Exception e) {
+            throw new IllegalStateException(
+                    "wrapped() de wrapper NoiseChunk: " + df.getClass().getName(), e);
+        }
+    }
+
+    /** Llamada estandar a una funcion ya registrada (helpers de emision). */
+    private String ensureFunctionCall(String fnName, String ix, String iy, String iz) {
+        return fnName + "(" + ix + "," + iy + "," + iz
+                + ",allPerms,allOxys,allAmps,leafParams)";
+    }
+
+    /**
+     * Interpolado en modo esquinas: evalua el wrapped en las 8 esquinas de la celda
+     * y trilerpa con deltas enteros (replica exacta de NoiseChunk.NoiseInterpolator).
+     */
+    private String emitInterpolated(DensityFunction wrapped, String ix, String iy, String iz, StringBuilder sb) {
+        int cw = cellParams.cellWidth();
+        int ch = cellParams.cellHeight();
+        // Registrar el wrapped como funcion y obtener SOLO el nombre (los puntos de
+        // llamada reales son las esquinas de la celda, no cx/cy/cz literales).
+        String innerFn = ensureFunction(wrapped);
+
+        String v = nextVar();
+        // SIN llaves: los vars deben quedar en scope del kernel (nombres únicos).
+        // celda actual (division entera como vanilla: (block - start)/cellSize)
+        sb.append(String.format("    int ccx = (%s - %d) / %d;\n", ix, cellParams.firstX(), cw));
+        sb.append(String.format("    int ccy = (%s - %d) / %d;\n", iy, cellParams.firstY(), ch));
+        sb.append(String.format("    int ccz = (%s - %d) / %d;\n", iz, cellParams.firstZ(), cw));
+        sb.append(String.format("    int sx = %d + ccx * %d;\n", cellParams.firstX(), cw));
+        sb.append(String.format("    int sy = %d + ccy * %d;\n", cellParams.firstY(), ch));
+        sb.append(String.format("    int sz = %d + ccz * %d;\n", cellParams.firstZ(), cw));
+        // deltas EXACTOS vanilla: (double)inCell / (double)cellSize
+        sb.append(String.format("    double dx = (double)(%s - sx) / (double)%d;\n", ix, cw));
+        sb.append(String.format("    double dy = (double)(%s - sy) / (double)%d;\n", iy, ch));
+        sb.append(String.format("    double dz = (double)(%s - sz) / (double)%d;\n", iz, cw));
+        // 8 esquinas via la funcion del wrapped
+        String[] cn = new String[8];
+        int[][] offs = {{0, 0, 0}, {cw, 0, 0}, {0, ch, 0}, {cw, ch, 0},
+                {0, 0, cw}, {cw, 0, cw}, {0, ch, cw}, {cw, ch, cw}};
+        for (int i = 0; i < 8; i++) {
+            sb.append(String.format("    double c%d = %s(sx + %d, sy + %d, sz + %d, allPerms, allOxys, allAmps, leafParams);\n",
+                    i, innerFn, offs[i][0], offs[i][1], offs[i][2]));
+            cn[i] = "c" + i;
+        }
+        // Mth.lerp3(a,b,c, n000,n100,n010,n110, n001,n101,n011,n111)
+        //  = lerp(c, lerp2(a,b,n000,n100,n010,n110), lerp2(a,b,n001,n101,n011,n111))
+        // orden vanilla de NoiseInterpolator: noise000..111 = slice0/slice1 indices
+        sb.append(String.format(
+                "    double z%sa = mth_lerp(dy, mth_lerp(dx, %s, %s), mth_lerp(dx, %s, %s));\n",
+                v, cn[0], cn[1], cn[2], cn[3]));
+        sb.append(String.format(
+                "    double z%sb = mth_lerp(dy, mth_lerp(dx, %s, %s), mth_lerp(dx, %s, %s));\n",
+                v, cn[4], cn[5], cn[6], cn[7]));
+        sb.append(String.format("    double %s = mth_lerp(dz, z%sa, z%sb);\n", v, v, v));
+        return v;
+    }
+
+    // ---------- splines (FP32) ----------
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private String splineFunc(CubicSpline<?, ?> spline) {
+        String cached = splineCache.get(spline);
+        if (cached != null) return cached;
+        String fname = "sp" + splineCache.size();
+        splineCache.put(spline, fname);
+
+        if (spline instanceof CubicSpline.Constant cp) {
+            functions.append(String.format(
+                    "static float %s(int ix, int iy, int iz, __global const uchar* allPerms,"
+                            + " __global const double* allOxys, __global const double* allAmps,"
+                            + " __global const double* leafParams) {\n    return %s;\n}\n",
+                    fname, flit(cp.value())));
+            return fname;
+        }
+        if (spline instanceof CubicSpline.Multipoint) {
+            @SuppressWarnings("rawtypes")
+            CubicSpline.Multipoint mp = (CubicSpline.Multipoint) spline;
+            // coordinate: ToFloatFunction<Point>; en vanilla siempre Spline.Coordinate o constante.
+            Object coord = mp.coordinate();
+            String coordExpr;
+            if (coord instanceof DensityFunctions.Spline.Coordinate sc) {
+                DensityFunction f = sc.function().value();
+                coordExpr = "(float)" + emitCall(f, "ix", "iy", "iz");
+            } else {
+                throw new UnsupportedOperationException(
+                        "coordenada spline no soportada: " + coord.getClass());
+            }
+
+            int len = mp.locations().length;
+            StringBuilder locArr = new StringBuilder("__constant float LOC_" + fname.substring(2) + "[] = {");
+            StringBuilder derArr = new StringBuilder("__constant float DER_" + fname.substring(2) + "[] = {");
+            for (int i = 0; i < len; i++) {
+                locArr.append(flit(mp.locations()[i])).append(i + 1 < len ? "," : "");
+                derArr.append(flit(mp.derivatives()[i])).append(i + 1 < len ? "," : "");
+            }
+            locArr.append("};\n");
+            derArr.append("};\n");
+            functions.append(locArr).append(derArr);
+
+            String[] childCalls = new String[len];
+            for (int i = 0; i < len; i++) {
+                childCalls[i] = splineFunc((CubicSpline<?, ?>) mp.values().get(i));
+            }
+
+            // v6/v7 dependen del intervalo runtime (istart): if-chain de llamadas hijas.
+            String argsP = "ix, iy, iz, allPerms, allOxys, allAmps, leafParams";
+            StringBuilder v6chain = new StringBuilder();
+            StringBuilder v7chain = new StringBuilder();
+            for (int i = 0; i < len; i++) {
+                String call = childCalls[i] + "(" + argsP + ")";
+                v6chain.append(i == 0 ? "if" : "else if").append(" (istart == ").append(i).append(") v6 = ").append(call).append(";\n");
+                v7chain.append(i == 0 ? "if" : "else if").append(" (istart == ").append(i - 1).append(") v7 = ").append(call).append(";\n");
+            }
+            // v6: hijo[istart]; v7: hijo[istart+1] (istart en [1, len-2] aqui).
+            // Para istart==len-1 no se llega (rama exclusiva), el else-if cubre.
+
+            functions.append(String.format("""
+                            static float %1$s(int ix, int iy, int iz, __global const uchar* allPerms,
+                                               __global const double* allOxys, __global const double* allAmps,
+                                               __global const double* leafParams) {
+                                float f = %2$s;
+                                int lo = 0, hi = %3$d;
+                                while (lo < hi) { int mid = (lo + hi) >> 1; if (f < LOC_%4$s[mid]) hi = mid; else lo = mid + 1; }
+                                int istart = lo - 1;
+                                if (istart < 0) {
+                                    float val = %5$s;
+                                    float dv = DER_%4$s[0];
+                                    return dv == 0.0f ? val : val + dv * (f - LOC_%4$s[0]);
+                                } else if (istart == %3$d - 1) {
+                                    float val = %6$s;
+                                    float dv = DER_%4$s[%3$d - 1];
+                                    return dv == 0.0f ? val : val + dv * (f - LOC_%4$s[%3$d - 1]);
+                                } else {
+                                    float l1 = LOC_%4$s[istart];
+                                    float l2 = LOC_%4$s[istart + 1];
+                                    float t = (f - l1) / (l2 - l1);
+                                    float v6;
+                                    float v7;
+                                    %7$s
+                                    %8$s
+                                    float d4 = DER_%4$s[istart];
+                                    float d5 = DER_%4$s[istart + 1];
+                                    float f8 = d4 * (l2 - l1) - (v7 - v6);
+                                    float f9 = -d5 * (l2 - l1) + (v7 - v6);
+                                    return (v6 + t * (v7 - v6)) + t * (1.0f - t) * ((f8) + t * (f9 - f8));
+                                }
+                            }
+                            """,
+                    fname, coordExpr, len, fname.substring(2),
+                    childCalls[0] + "(" + argsP + ")", childCalls[len - 1] + "(" + argsP + ")",
+                    v6chain.toString(), v7chain.toString()));
+            return fname;
+        }
+        throw new UnsupportedOperationException("spline node: " + spline.getClass());
+    }
+
+    // ---------- empaquetado hojas ----------
+
+    private int registerLeaf(NormalNoise nn) {
+        try {
+            PerlinNoise first = (PerlinNoise) fNNFirst.get(nn);
+            PerlinNoise second = (PerlinNoise) fNNSecond.get(nn);
+            double vf = (double) fNNValueFactor.get(nn);
+            Packed p1 = packPerlin(first);
+            Packed p2 = packPerlin(second);
+            LOGGER.info("[dfcl] hoja {}: nl1={} nl2={} lowIn={} lowVal={} vf={}",
+                    leafOrder.size(), p1.numLevels(), p2.numLevels(), p1.lowIn(), p1.lowVal(), vf);
+            append(p1);
+            append(p2);
+            leafOrder.add(nn);
+            return leafOrder.size() - 1;
+        } catch (Throwable t) {
+            throw new IllegalStateException("registro hoja", t);
+        }
+    }
+
+
+    // Hojas blended: indices por hoja guardados para finish()
+    private final List<net.minecraft.world.level.levelgen.synth.BlendedNoise> blendedOrder = new ArrayList<>();
+
+    private int registerBlended(net.minecraft.world.level.levelgen.synth.BlendedNoise bn) {
+        try {
+            PerlinNoise main = (PerlinNoise) fBNMain.get(bn);
+            PerlinNoise min = (PerlinNoise) fBNMin.get(bn);
+            PerlinNoise max = (PerlinNoise) fBNMax.get(bn);
+            append(packPerlin(main));
+            append(packPerlin(min));
+            append(packPerlin(max));
+            leafOrder.add(null); // marcador no-normal
+            blendedOrder.add(bn);
+            // FIX colision leafParams: retornar el indice del SLOT EN leafOrder
+            // (donde finish() escribe), NO el indice dentro de blendedOrder.
+            // Con hojas de ruido antes del blended, ambos difieren -> el kernel
+            // leia la region de otra hoja -> NaN masivo (culpable G3c, 44% divergente).
+            return leafOrder.size() - 1;
+        } catch (Throwable t) {
+            throw new IllegalStateException("registro blended", t);
+        }
+    }
+
+    private record Packed(int numLevels, byte[][] tables, double[][] oxys, double[] amps,
+                          double lowIn, double lowVal) {
+    }
+
+    private Packed packPerlin(PerlinNoise noise) throws Exception {
+        Object arrObj = fPNLevels.get(noise);
+        int len = java.lang.reflect.Array.getLength(arrObj);
+        DoubleList ampsDL = (DoubleList) fPAmplitudes.get(noise);
+        double lowIn = (double) fPLowIn.get(noise);
+        double lowVal = (double) fPLowVal.get(noise);
+        byte[][] tables = new byte[len][];
+        double[][] oxys = new double[len][];
+        double[] amps = new double[len];
+        for (int i = 0; i < len; i++) {
+            amps[i] = ampsDL.getDouble(i);
+            var in = (net.minecraft.world.level.levelgen.synth.ImprovedNoise)
+                    java.lang.reflect.Array.get(arrObj, i);
+            if (in == null) continue;
+            tables[i] = (byte[]) fImpPerm.get(in);
+            oxys[i] = new double[]{fImpXo.getDouble(in), fImpYo.getDouble(in), fImpZo.getDouble(in)};
+        }
+        return new Packed(len, tables, oxys, amps, lowIn, lowVal);
+    }
+
+    private void append(Packed p) {
+        for (int i = 0; i < p.numLevels(); i++) {
+            permBlobs.add(p.tables()[i] != null ? p.tables()[i] : new byte[256]);
+            oxyBlobs.add(p.oxys()[i] != null ? p.oxys()[i] : new double[]{0, 0, 0});
+            ampBlobs.add(new double[]{p.amps()[i]});
+            levelOffset++;
+        }
+    }
+
+    private static String lit(double d) {
+        // Delegado a Cytoplasm (paridad centralizada): hex-float round-trip exacto.
+        return team.visceral.cytoplasm.parity.HexLiteral.smart(d);
+    }
+
+    private static String flit(float f) {
+        // Delegado a Cytoplasm: hex-float float con sufijo f.
+        return team.visceral.cytoplasm.parity.HexLiteral.c99(f);
+    }
+
+    private Compiled finish(String resultExpr) {
+        double[] leafParams = new double[Math.max(1, leafOrder.size() * LEAF_STRIDE)];
+        int cursor = 0;
+        try {
+            int blendedIdx = 0;
+            for (int i = 0; i < leafOrder.size(); i++) {
+                NormalNoise nn = leafOrder.get(i);
+                if (nn == null) {
+                    // hoja BlendedNoise: [2, offMain, nlMain, nlMin, nlMax, lowIn, lowVal, xzMult, yMult, xzFac, yFac, smear]
+                    net.minecraft.world.level.levelgen.synth.BlendedNoise bn = blendedOrder.get(blendedIdx++);
+                    try {
+                        PerlinNoise main = (PerlinNoise) fBNMain.get(bn);
+                        PerlinNoise min = (PerlinNoise) fBNMin.get(bn);
+                        PerlinNoise max = (PerlinNoise) fBNMax.get(bn);
+                        int nlM = levelCount(main);
+                        int nlMin = levelCount(min);
+                        int nlX = levelCount(max);
+                        int b = i * LEAF_STRIDE;
+                        leafParams[b + 0] = 2;
+                        leafParams[b + 1] = cursor;
+                        leafParams[b + 2] = nlM;
+                        leafParams[b + 3] = nlMin;
+                        leafParams[b + 4] = nlX;
+                        leafParams[b + 5] = lowInOf(main);
+                        leafParams[b + 6] = lowValOf(main);
+                        leafParams[b + 7] = (double) fBNXzMult.get(bn);
+                        leafParams[b + 8] = (double) fBNYMult.get(bn);
+                        leafParams[b + 9] = (double) fBNXzFac.get(bn);
+                        leafParams[b + 10] = (double) fBNYFac.get(bn);
+                        leafParams[b + 11] = (double) fBNSmear.get(bn);
+                        cursor += nlM + nlMin + nlX;
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                    continue;
+                }
+                PerlinNoise first = (PerlinNoise) fNNFirst.get(nn);
+                PerlinNoise second = (PerlinNoise) fNNSecond.get(nn);
+                double vf = (double) fNNValueFactor.get(nn);
+                int nl = levelCount(first);
+                leafParams[i * LEAF_STRIDE + 0] = 1;
+                leafParams[i * LEAF_STRIDE + 1] = cursor;
+                leafParams[i * LEAF_STRIDE + 2] = nl;
+                leafParams[i * LEAF_STRIDE + 3] = lowInOf(first);
+                leafParams[i * LEAF_STRIDE + 4] = lowValOf(first);
+                leafParams[i * LEAF_STRIDE + 5] = vf;
+                cursor += nl + levelCount(second);
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+
+        byte[] perms = concatBytes(permBlobs);
+        double[] oxys = concatDoubles(oxyBlobs);
+        double[] amps = concatDoubles(ampBlobs);
+        if (perms.length == 0) {
+            perms = new byte[256];
+            oxys = new double[]{0, 0, 0};
+            amps = new double[]{0};
+        }
+
+        // Firma extendida sobre el fuente ENSAMBLADO COMPLETO (funciones generadas
+        // Y helpers del template): llamadas y definiciones deben crecer JUNTAS.
+        // Leccion: leaf_eval/blended_eval viven en el TEMPLATE; si solo extiendo
+        // functions.toString(), las defs quedan cortas -> undeclared identifier.
+        int nSlots = colSlotInnerFns.size();
+        StringBuilder colFillBody = new StringBuilder();
+        for (int s = 0; s < nSlots; s++) {
+            // FlatCache: vanilla evalua en (quart(bx), 0.0, quart(bz)) [pin Y=0].
+            // Cache2D: primera-Y-de-la-columna (cyCol) - first-Y-wins del llenado.
+            String coordsExpr = colSlotIsFlat.get(s)
+                    ? "(((int)bx >> 2) << 2), 0.0, (((int)bz >> 2) << 2)"
+                    : "bx, cyCol, bz";
+            colFillBody.append(String.format(
+                    "colScratch[%d * 25 + gid] = %s(%s, allPerms, allOxys, allAmps, leafParamsCol, colScratch, gBaseX, gBaseZ, cellW);%n            ",
+                    s, colSlotInnerFns.get(s), coordsExpr));
+        }
+
+        String srcOut = KERNEL_TEMPLATE
+                .replace("__FUNCS__", functions.toString())
+                .replace("__BODY__", "")
+                .replace("__RESULT__", resultExpr)
+                .replace("__COLFILL_BODY__", colFillBody.toString());
+
+        // Reemplazos globales POST-ensamblado (idempotentes: los nuevos tails ya
+        // no contienen el patron original). col_fill es inmune por su param
+        // renombrado (leafParamsCol).
+        // OJO: hay DOS variantes de llamada - con espacios (fn bodies formateados)
+        // y sin espacios (emitCall/raiz). Y las DEFS deben conservar su ')' final.
+        srcOut = srcOut.replace(
+                ", allPerms, allOxys, allAmps, leafParams)",
+                ", allPerms, allOxys, allAmps, leafParams, colScratch, gBaseX, gBaseZ, cellW)");
+        srcOut = srcOut.replace(
+                ",allPerms,allOxys,allAmps,leafParams)",
+                ",allPerms,allOxys,allAmps,leafParams,colScratch,gBaseX,gBaseZ,cellW)");
+        srcOut = srcOut.replace(
+                "__global const double *leafParams)",
+                "__global const double *leafParams, __global const double *colScratch,"
+                        + " const int gBaseX, const int gBaseZ, const int cellW)");
+        // Variante de funciones generadas (ensureFunction): estrella pegada al tipo.
+        srcOut = srcOut.replace(
+                "__global const double* leafParams)",
+                "__global const double* leafParams, __global const double* colScratch,"
+                        + " const int gBaseX, const int gBaseZ, const int cellW)");
+
+        // WG-A: modo FP32 — conversion global double->float. Los literales
+        // hex-float doubles se convierten implicitamente al asignar (redondeo a
+        // float = EXACTAMENTE la semantica del modo). Sin paridad por diseño.
+        if (FP32) {
+            srcOut = srcOut.replace("double", "float");
+            // Literales SIN sufijo son double en CL: pasarlos a builtins
+            // sobrecargados (clamp/fmin/mix) con args float = "ambiguous call".
+            // Sufijar TODO literal flotante con f.
+            srcOut = srcOut.replaceAll("(0x[0-9a-fA-F]+\\.[0-9a-fA-F]*p[+-]?[0-9]+)(?![fF\\w])", "$1f");
+            srcOut = srcOut.replaceAll("((?<![\\w.])-?\\d+\\.\\d+(?:[eE][+-]?\\d+)?)(?![fF\\w])", "$1f");
+        }
+
+        LOGGER.info("[W-GPU dfcl] arbol compilado: hojas={} niveles={} funcs={} leafEvalCalls={} ceros={} colSlots={}",
+                leafOrder.size(), levelOffset, funcIdx,
+                countOccurrences(srcOut, "leaf_eval("), countOccurrences(srcOut, "return 0.0"), nSlots);
+        // Referencias vivas de inners para diagnostico (los DensityFunction son
+        // estables: pertenecen al router compartido).
+        java.util.List<DensityFunction> innerDfs = new java.util.ArrayList<>();
+        for (String fn : colSlotInnerFns) {
+            for (var e : funcCache.entrySet()) {
+                if (e.getValue().equals(fn)) {
+                    innerDfs.add(e.getKey());
+                    break;
+                }
+            }
+        }
+        return new Compiled(srcOut, leafOrder, perms, oxys, amps, leafParams, nSlots,
+                innerDfs, new java.util.ArrayList<>(colSlotIsFlat));
+    }
+
+    private int levelCount(PerlinNoise noise) throws Exception {
+        Object arrObj = fPNLevels.get(noise);
+        return java.lang.reflect.Array.getLength(arrObj);
+    }
+
+    private double lowInOf(PerlinNoise noise) throws Exception {
+        return (double) fPLowIn.get(noise);
+    }
+
+    private double lowValOf(PerlinNoise noise) throws Exception {
+        return (double) fPLowVal.get(noise);
+    }
+
+    private static byte[] concatBytes(List<byte[]> list) {
+        int total = list.stream().mapToInt(b -> b.length).sum();
+        byte[] out = new byte[total];
+        int pos = 0;
+        for (byte[] b : list) {
+            System.arraycopy(b, 0, out, pos, b.length);
+            pos += b.length;
+        }
+        return out;
+    }
+
+    private static double[] concatDoubles(List<double[]> list) {
+        int total = list.stream().mapToInt(d -> d.length).sum();
+        double[] out = new double[total];
+        int pos = 0;
+        for (double[] d : list) {
+            System.arraycopy(d, 0, out, pos, d.length);
+            pos += d.length;
+        }
+        return out;
+    }
+
+    private static int countOccurrences(String hay, String needle) {
+        int n = 0, idx = 0;
+        while ((idx = hay.indexOf(needle, idx)) >= 0) {
+            n++;
+            idx += needle.length();
+        }
+        return n;
+    }
+
+    /** Contexto FunctionContext para tests/referencia Java. */
+    public static DensityFunction.FunctionContext contextAt(int x, int y, int z) {
+        return new DensityFunction.FunctionContext() {
+            @Override
+            public int blockX() {
+                return x;
+            }
+
+            @Override
+            public int blockY() {
+                return y;
+            }
+
+            @Override
+            public int blockZ() {
+                return z;
+            }
+        };
+    }
+
+    // __FUNCS__ = funciones df/spline; __RESULT__ = expresion final del root.
+    private static final String KERNEL_TEMPLATE = """
+            #pragma OPENCL FP_CONTRACT OFF
+
+            __constant int GRAD[16][3] = {
+                {1,1,0},{-1,1,0},{1,-1,0},{-1,-1,0},
+                {1,0,1},{-1,0,1},{1,0,-1},{-1,0,-1},
+                {0,1,1},{0,-1,1},{0,1,-1},{0,-1,-1},
+                {1,1,0},{0,-1,1},{-1,1,0},{0,-1,-1}
+            };
+
+            static int mth_floor(double v) {
+                int i = (int)v;
+                return v < (double)i ? i - 1 : i;
+            }
+            static double mth_lerp(double delta, double start, double end) {
+                return start + delta * (end - start);
+            }
+            static double mth_smoothstep(double t) {
+                return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+            }
+            static double grad_dot(int gidx, double x, double y, double z) {
+                __constant int *g = GRAD[gidx & 15];
+                return (double)g[0] * x + (double)g[1] * y + (double)g[2] * z;
+            }
+            static double perlin_wrap(double v) {
+                double f = floor(v / 33554432.0 + 0.5);
+                return v - f * 33554432.0;
+            }
+            static double improved_full(__global const uchar *perm,
+                                        double xo, double yo, double zo,
+                                        double px, double py, double pz,
+                                        double yScale, double yMax) {
+                double d0 = px + xo;
+                double d1 = py + yo;
+                double d2 = pz + zo;
+                int xi = mth_floor(d0);
+                int yi = mth_floor(d1);
+                int zi = mth_floor(d2);
+                double dx = d0 - (double)xi;
+                double dy = d1 - (double)yi;
+                double dz = d2 - (double)zi;
+                double dsub = 0.0;
+                if (yScale != 0.0) {
+                    double d7 = (yMax >= 0.0 && yMax < dy) ? yMax : dy;
+                    dsub = (double)mth_floor(d7 / yScale + (double)1.0e-7f) * yScale;
+                }
+                int pi = perm[xi & 0xFF];
+                int pj = perm[(xi + 1) & 0xFF];
+                int pk = perm[(pi + yi) & 0xFF];
+                int pl = perm[(pi + yi + 1) & 0xFF];
+                int pi1 = perm[(pj + yi) & 0xFF];
+                int pj1 = perm[(pj + yi + 1) & 0xFF];
+                double g00 = grad_dot(perm[(pk + zi) & 0xFF], dx, dy - dsub, dz);
+                double g10 = grad_dot(perm[(pi1 + zi) & 0xFF], dx - 1.0, dy - dsub, dz);
+                double g01 = grad_dot(perm[(pl + zi) & 0xFF], dx, dy - dsub - 1.0, dz);
+                double g11 = grad_dot(perm[(pj1 + zi) & 0xFF], dx - 1.0, dy - dsub - 1.0, dz);
+                double g001 = grad_dot(perm[(pk + zi + 1) & 0xFF], dx, dy - dsub, dz - 1.0);
+                double g101 = grad_dot(perm[(pi1 + zi + 1) & 0xFF], dx - 1.0, dy - dsub, dz - 1.0);
+                double g011 = grad_dot(perm[(pl + zi + 1) & 0xFF], dx, dy - dsub - 1.0, dz - 1.0);
+                double g111 = grad_dot(perm[(pj1 + zi + 1) & 0xFF], dx - 1.0, dy - dsub - 1.0, dz - 1.0);
+                double sx = mth_smoothstep(dx);
+                double sy = mth_smoothstep(dy);
+                double sz = mth_smoothstep(dz);
+                double z0 = mth_lerp(sy, mth_lerp(sx, g00, g10), mth_lerp(sx, g01, g11));
+                double z1 = mth_lerp(sy, mth_lerp(sx, g001, g101), mth_lerp(sx, g011, g111));
+                return mth_lerp(sz, z0, z1);
+            }
+            static double improved_sample(__global const uchar *perm,
+                                          double xo, double yo, double zo,
+                                          double px, double py, double pz) {
+                return improved_full(perm, xo, yo, zo, px, py, pz, 0.0, 0.0);
+            }
+static double perlin_core(__global const uchar *permBase,
+                                      __global const double *oxyBase,
+                                      __global const double *ampBase,
+                                      int numLevels,
+                                      double lowIn, double lowVal,
+                                      double x, double y, double z) {
+                double acc = 0.0;
+                double inf = lowIn;
+                double vlf = lowVal;
+                for (int i = 0; i < numLevels; ++i) {
+                    if (ampBase[i] != 0.0) {
+                        __global const uchar *perm = permBase + (long)i * 256;
+                        double val = improved_sample(perm,
+                                oxyBase[i * 3 + 0], oxyBase[i * 3 + 1], oxyBase[i * 3 + 2],
+                                perlin_wrap(x * inf), perlin_wrap(y * inf), perlin_wrap(z * inf));
+                        acc += ampBase[i] * val * vlf;
+                    }
+                    inf *= 2.0;
+                    vlf /= 2.0;
+                }
+                return acc;
+            }
+            static double normal_core(__global const uchar *allPerms,
+                                      __global const double *allOxys,
+                                      __global const double *allAmps,
+                                      int off, int nl,
+                                      double lowIn, double lowVal, double vf,
+                                      double x, double y, double z) {
+                double a = perlin_core(allPerms + (long)off * 256, allOxys + (long)off * 3,
+                                       allAmps + off, nl, lowIn, lowVal, x, y, z);
+                double b = perlin_core(allPerms + (long)(off + nl) * 256, allOxys + (long)(off + nl) * 3,
+                                       allAmps + off + nl, nl, lowIn, lowVal,
+                                       x * 1.0181268882175227, y * 1.0181268882175227, z * 1.0181268882175227);
+                return (a + b) * vf;
+            }
+            static double blended_stack(__global const uchar *allPerms,
+                                        __global const double *allOxys,
+                                        __global const double *allAmps,
+                                        int off, int nl, int jmax,
+                                        double sx, double sy, double sz,
+                                        double yScaleBase, double yMaxBase) {
+                double acc = 0.0;
+                double d11 = 1.0;
+                for (int j = 0; j < jmax; ++j) {
+                    int li = nl - 1 - j;
+                    if (li >= 0 && allAmps[off + li] != 0.0) {
+                        __global const uchar *perm = allPerms + (long)(off + li) * 256;
+                        double val = improved_full(perm,
+                                allOxys[(off + li) * 3], allOxys[(off + li) * 3 + 1], allOxys[(off + li) * 3 + 2],
+                                perlin_wrap(sx * d11), perlin_wrap(sy * d11), perlin_wrap(sz * d11),
+                                yScaleBase * d11, yMaxBase * d11);
+                        acc += val / d11;
+                    }
+                    d11 /= 2.0;
+                }
+                return acc;
+            }
+            static double blended_eval(int li, double X, double Y, double Z,
+                                       __global const uchar *allPerms,
+                                       __global const double *allOxys,
+                                       __global const double *allAmps,
+                                       __global const double *leafParams) {
+                int b = li * 16;
+                int offM = (int)leafParams[b + 1];
+                int nlM = (int)leafParams[b + 2];
+                int nlMin = (int)leafParams[b + 3];
+                int nlX = (int)leafParams[b + 4];
+                double xzM = leafParams[b + 7];
+                double yM = leafParams[b + 8];
+                double xzF = leafParams[b + 9];
+                double yF = leafParams[b + 10];
+                double smear = leafParams[b + 11];
+                double d0 = X * xzM;
+                double d1 = Y * yM;
+                double d2 = Z * xzM;
+                double d3 = d0 / xzF;
+                double d4 = d1 / yF;
+                double d5 = d2 / xzF;
+                double d6 = yM * smear;
+                double d7 = d6 / yF;
+                double d10 = blended_stack(allPerms, allOxys, allAmps,
+                        offM, nlM, 8, d3, d4, d5, d7, d4);
+                double d16 = (d10 / 10.0 + 1.0) / 2.0;
+                double d8 = 0.0;
+                double d9 = 0.0;
+                if (!(d16 >= 1.0)) {
+                    d8 = blended_stack(allPerms, allOxys, allAmps,
+                            offM + nlM, nlMin, 16, d0, d1, d2, d6, d1);
+                }
+                if (!(d16 <= 0.0)) {
+                    d9 = blended_stack(allPerms, allOxys, allAmps,
+                            offM + nlM + nlMin, nlX, 16, d0, d1, d2, d6, d1);
+                }
+                double dd = d16 < 0.0 ? 0.0 : (d16 > 1.0 ? 1.0 : d16);
+                double s0 = d8 / 512.0;
+                double s1 = d9 / 512.0;
+                return (s0 + dd * (s1 - s0)) / 128.0;
+            }
+            static double leaf_eval(int li, double lx, double ly, double lz,
+                                    __global const uchar *allPerms,
+                                    __global const double *allOxys,
+                                    __global const double *allAmps,
+                                    __global const double *leafParams) {
+                int base = li * 16;
+                int type = (int)leafParams[base + 0];
+                if (type == 0) {
+                    return perlin_core(allPerms + (long)(int)leafParams[base + 1] * 256,
+                                       allOxys + (long)(int)leafParams[base + 1] * 3,
+                                       allAmps + (int)leafParams[base + 1],
+                                       (int)leafParams[base + 2],
+                                       leafParams[base + 3], leafParams[base + 4], lx, ly, lz);
+                }
+                if (type == 2) {
+                    return blended_eval(li, lx, ly, lz, allPerms, allOxys, allAmps, leafParams);
+                }
+                return normal_core(allPerms, allOxys, allAmps,
+                                   (int)leafParams[base + 1], (int)leafParams[base + 2],
+                                   leafParams[base + 3], leafParams[base + 4],
+                                   leafParams[base + 5], lx, ly, lz);
+            }
+
+            static double col_read(__global const double *colScratch, int slot,
+                                   int cx, int cz, int gBaseX, int gBaseZ, int cellW) {
+                int colX = (cx - gBaseX) / cellW;
+                int colZ = (cz - gBaseZ) / cellW;
+                return colScratch[slot * 25 + colZ * 5 + colX];
+            }
+
+            __FUNCS__
+
+            __kernel void col_fill(__global double *colScratch,
+                                   __global const int *meta,
+                                   __global const uchar *allPerms,
+                                   __global const double *allOxys,
+                                   __global const double *allAmps,
+                                   __global const double *leafParamsCol) {
+                int gid = get_global_id(0);
+                if (gid >= 25) return;
+                int gBaseX = meta[0];
+                int gBaseZ = meta[1];
+                int cellW = meta[2];
+                int cyCol = meta[3];
+                int bx = gBaseX + (gid % 5) * cellW;
+                int bz = gBaseZ + (gid / 5) * cellW;
+                __COLFILL_BODY__
+            }
+
+            __kernel void df_eval(__global const int *ixs,
+                                  __global const int *iys,
+                                  __global const int *izs,
+                                  __global const uchar *allPerms,
+                                  __global const double *allOxys,
+                                  __global const double *allAmps,
+                                  __global const double *leafParams,
+                                  __global const double *colScratch,
+                                  const int gBaseX,
+                                  const int gBaseZ,
+                                  const int cellW,
+                                  __global double *out,
+                                  const int n) {
+                int gid = get_global_id(0);
+                if (gid >= n) return;
+                int ix = ixs[gid];
+                int iy = iys[gid];
+                int iz = izs[gid];
+
+                out[gid] = __RESULT__;
+            }
+            """;
+}

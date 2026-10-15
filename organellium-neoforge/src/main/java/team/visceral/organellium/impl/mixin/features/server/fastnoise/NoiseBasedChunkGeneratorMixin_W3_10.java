@@ -20,9 +20,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import java.lang.reflect.Method;
-import team.visceral.organellium.impl.server.fastnoise.OrganelliumFastBiomeGen;
-import team.visceral.organellium.impl.server.fastnoise.OrganelliumFastChunkSection;
-import team.visceral.organellium.impl.server.fastnoise.OrganelliumNoiseFillDispatcher;
+import team.visceral.organellium.worldgen.fastnoise.OrganelliumFastBiomeGen;
+import team.visceral.organellium.worldgen.fastnoise.OrganelliumFastChunkSection;
+import team.visceral.organellium.worldgen.fastnoise.OrganelliumNoiseFillDispatcher;
 
 /**
  * W3.10: Mixin FastNoise-style adapted to Mojang 1.21.1.

@@ -22,7 +22,7 @@ package team.visceral.organellium.impl.mixin.features.worldgen_threading;
 import net.minecraft.server.level.GenerationChunkHolder;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
-import team.visceral.organellium.impl.server.duck.IChunkLock;
+import team.visceral.organellium.worldgen.duck.IChunkLock;
 
 import java.util.concurrent.locks.StampedLock;
 

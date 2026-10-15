@@ -20,7 +20,7 @@ import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import team.visceral.organellium.impl.light.LightStress;
-import team.visceral.organellium.impl.server.OrganelliumPregenDriver;
+import team.visceral.organellium.worldgen.OrganelliumPregenDriver;
 
 import java.io.File;
 import java.io.IOException;
@@ -485,7 +485,7 @@ public final class BenchmarkAutoPilot {
             // drenaje y el storm de swapSectionMap revienta el heap (medido: OOM
             // 5s tras DONE en radio 64). Espera hasta drenar (o 120s de tope).
             long drainStart = System.currentTimeMillis();
-            long pend = team.visceral.organellium.impl.server.OrganelliumPregenDriver
+            long pend = team.visceral.organellium.worldgen.OrganelliumPregenDriver
                     .getInstance().drainPending();
             while (pend > 8 && System.currentTimeMillis() - drainStart < 120_000L) {
                 LOGGER.info("[Pregen] DRAIN pend={} elapsed={}s", pend,
@@ -495,21 +495,21 @@ public final class BenchmarkAutoPilot {
                 } catch (InterruptedException ignored) {
                     break;
                 }
-                pend = team.visceral.organellium.impl.server.OrganelliumPregenDriver
+                pend = team.visceral.organellium.worldgen.OrganelliumPregenDriver
                         .getInstance().drainPending();
             }
             LOGGER.info("[Pregen] DRAIN fin pend={} en {}s", pend,
                     (System.currentTimeMillis() - drainStart) / 1000L);
             // LUX-0: paridad de luz post-drain (settle del hilo de luz incluido;
             // solo actua con -Dorganellium.light.parity=<label>).
-            team.visceral.organellium.impl.server.OrganelliumPregenDriver
+            team.visceral.organellium.worldgen.OrganelliumPregenDriver
                     .getInstance().dumpLightParity();
             // P6 (2026-10-05): cerrar el dump de paridad ANTES del exit. System.exit NO
             // dispara ServerStoppingEvent, y el writer solo hace flush cada 500 registros:
             // sin este cierre, cada corrida pierde una cola distinta y compare-parity ve
             // conjuntos de chunks distintos entre A y B.
-            if (team.visceral.organellium.impl.server.SurfaceParityDumper.ENABLED) {
-                team.visceral.organellium.impl.server.SurfaceParityDumper.getInstance().close();
+            if (team.visceral.organellium.worldgen.SurfaceParityDumper.ENABLED) {
+                team.visceral.organellium.worldgen.SurfaceParityDumper.getInstance().close();
             }
             LOGGER.info("Benchmark complete - exiting for harness.");
             System.exit(0);

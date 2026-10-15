@@ -37,7 +37,7 @@ import java.util.Set;
  * <p><b>Pure logic, zero Minecraft dependency</b>: lives in Cytoplasm so the
  * bridge can be tested with JUnit without booting a Minecraft client/server.
  * The vanilla-side adapter is in {@code organellium-neoforge}'s
- * {@code impl/server/} package.</p>
+ * {@code worldgen/} package.</p>
  */
 public interface ChunkSystem<K> {
 

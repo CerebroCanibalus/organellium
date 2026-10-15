@@ -12,9 +12,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import team.visceral.cytoplasm.engine.bridge.ChunkSystem;
 import team.visceral.cytoplasm.scheduler.async.AsyncScheduler;
 import team.visceral.organellium.engine.scheduler.ChunkPosition;
-import team.visceral.organellium.impl.server.OrganelliumEngineBridge;
-import team.visceral.organellium.impl.server.PhaseRouter;
-import team.visceral.organellium.impl.server.VanillaChunkSystemImpl;
+import team.visceral.organellium.worldgen.OrganelliumEngineBridge;
+import team.visceral.organellium.worldgen.PhaseRouter;
+import team.visceral.organellium.worldgen.VanillaChunkSystemImpl;
 
 import java.util.List;
 import java.util.Set;

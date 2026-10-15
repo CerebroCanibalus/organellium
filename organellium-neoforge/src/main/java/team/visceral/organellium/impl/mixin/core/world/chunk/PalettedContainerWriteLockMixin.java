@@ -4,7 +4,7 @@ package team.visceral.organellium.impl.mixin.core.world.chunk;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
-import team.visceral.organellium.impl.server.OrganelliumSectionWriteLock;
+import team.visceral.organellium.worldgen.OrganelliumSectionWriteLock;
 
 /**
  * [DELTA] Reemplaza el detector de vanilla por un mutex REAL en el acceso a

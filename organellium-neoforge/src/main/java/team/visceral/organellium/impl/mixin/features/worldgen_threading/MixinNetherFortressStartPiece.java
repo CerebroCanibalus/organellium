@@ -21,7 +21,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import team.visceral.organellium.impl.server.EngineConfig;
+import team.visceral.organellium.worldgen.EngineConfig;
 
 import java.util.ArrayList;
 import java.util.Collections;

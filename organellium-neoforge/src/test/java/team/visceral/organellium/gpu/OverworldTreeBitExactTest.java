@@ -34,7 +34,7 @@ class OverworldTreeBitExactTest {
 
     private static boolean gpuAvailable() {
         try {
-            return team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get().isAvailable();
+            return team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get().isAvailable();
         } catch (Throwable t) {
             return false;
         }
@@ -84,14 +84,14 @@ class OverworldTreeBitExactTest {
 
     private static team.visceral.cytoplasm.parity.BitExact.Report evalStandalone(
             DensityFunction node, int[] xs, int[] ys, int[] zs) {
-        var compiled = team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler.compile(node);
-        team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels.prepare(compiled);
+        var compiled = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(node);
+        team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(compiled);
         double[] ref = new double[xs.length];
         for (int i = 0; i < ref.length; i++) {
-            ref[i] = node.compute(team.visceral.organellium.impl.server.gpu.OrganelliumDfClCompiler
+            ref[i] = node.compute(team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler
                     .contextAt(xs[i], ys[i], zs[i]));
         }
-        double[] gpu = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDfKernels
+        double[] gpu = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels
                 .evalTree(compiled, xs, ys, zs);
         assertNotNull(gpu, "evalTree null para " + node);
         var report = team.visceral.cytoplasm.parity.BitExact.compare(ref, gpu);
@@ -117,7 +117,7 @@ class OverworldTreeBitExactTest {
     @Test
     void endToEndFinalDensityMatchesJavaBitExact() {
         Assumptions.assumeTrue(gpuAvailable(), "GPU no disponible - test omitido");
-        var dev = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get();
+        var dev = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get();
         assertTrue(dev.runSelfTest(), "selftest fallo");
 
         RandomState rs = overworldState();
@@ -138,7 +138,7 @@ class OverworldTreeBitExactTest {
     @Test
     void isolateDivergentNode() {
         Assumptions.assumeTrue(gpuAvailable(), "GPU no disponible - test omitido");
-        var dev = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get();
+        var dev = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get();
         Assumptions.assumeTrue(dev.runSelfTest(), "selftest fallo");
 
         RandomState rs = overworldState();

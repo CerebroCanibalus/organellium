@@ -25,7 +25,7 @@ class PerlinOctavesBitExactTest {
 
     private static boolean gpuAvailable() {
         try {
-            return team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get().isAvailable();
+            return team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get().isAvailable();
         } catch (Throwable t) {
             return false;
         }
@@ -60,7 +60,7 @@ class PerlinOctavesBitExactTest {
     @Test
     void perlinAndNormalNoiseGpuMatchJavaBitExact() {
         Assumptions.assumeTrue(gpuAvailable(), "GPU no disponible - test omitido");
-        var dev = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get();
+        var dev = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get();
         assertTrue(dev.runSelfTest(), "selftest fallo");
 
         // Configs representativas: pocas octavas, terrain-like (16 niveles), con huecos.
@@ -96,7 +96,7 @@ class PerlinOctavesBitExactTest {
                 long t0 = System.nanoTime();
                 compare("perlin seed=" + seed + " levels=" + amps.size(), perlin,
                         (o, idx) -> p.getValue(xs[idx], ys[idx], zs[idx]),
-                        dummy -> team.visceral.organellium.impl.server.gpu.OrganelliumGpuPerlinKernels
+                        dummy -> team.visceral.organellium.worldgen.gpu.OrganelliumGpuPerlinKernels
                                 .evalPerlin(perlin, xs, ys, zs),
                         xs, ys, zs);
                 total += SAMPLES;
@@ -135,9 +135,9 @@ class PerlinOctavesBitExactTest {
             var second = (PerlinNoise) fSecond.get(nn);
             double factor = (double) fFactor.get(nn);
 
-            double[] a = team.visceral.organellium.impl.server.gpu.OrganelliumGpuPerlinKernels
+            double[] a = team.visceral.organellium.worldgen.gpu.OrganelliumGpuPerlinKernels
                     .evalPerlin(first, xs, ys, zs);
-            double[] b = team.visceral.organellium.impl.server.gpu.OrganelliumGpuPerlinKernels
+            double[] b = team.visceral.organellium.worldgen.gpu.OrganelliumGpuPerlinKernels
                     .evalPerlin(second, scale(xs), scale(ys), scale(zs));
             if (a == null || b == null) return null;
             double[] out = new double[xs.length];

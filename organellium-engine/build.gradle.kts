@@ -7,7 +7,7 @@ plugins {
 // Logica pura: NO depende de Minecraft/NeoForge/GL -- testeable con JUnit/gametest.
 // Patron validado con Cytoplasm y SectionRenderDataUnsafe (aprobado por el General 2026-08-12).
 // El engine modela el DAG de ChunkStatus (12 fases 1.21.1) sobre TaskGraph de Cytoplasm
-// y lo ejecuta con un pool de workers propio. El puente NeoForge vive en impl/server/.
+// y lo ejecuta con un pool de workers propio. El puente NeoForge vive en worldgen/.
 
 operator fun String.invoke(): String {
     return (rootProject.properties[this] as String?)!!

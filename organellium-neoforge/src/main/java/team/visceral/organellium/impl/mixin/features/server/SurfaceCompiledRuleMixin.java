@@ -19,9 +19,9 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import team.visceral.organellium.impl.server.surface.CompiledSurfaceRule;
-import team.visceral.organellium.impl.server.surface.SurfaceRuleCompiler;
-import team.visceral.organellium.impl.server.surface.SurfaceRuleFrame;
+import team.visceral.organellium.worldgen.surface.CompiledSurfaceRule;
+import team.visceral.organellium.worldgen.surface.SurfaceRuleCompiler;
+import team.visceral.organellium.worldgen.surface.SurfaceRuleFrame;
 
 /**
  * I1 R2 (ADR 0007) - REEMPLAZO SOLO de la EVALUACION de reglas de superficie.
@@ -174,14 +174,14 @@ public class SurfaceCompiledRuleMixin {
                     org.slf4j.LoggerFactory.getLogger("Organellium-Surface").info(
                             "[I1PROBE] pos=({}, {}, {}) vanilla={} ours={} trace=[{}] ctx{water={} minSL={} sd={} above={} biome={}} hits={}",
                             x, y, z, vanilla, ours,
-                            team.visceral.organellium.impl.server.surface.SurfaceRuleInterpreter.consumeTrace(),
+                            team.visceral.organellium.worldgen.surface.SurfaceRuleInterpreter.consumeTrace(),
                             frame.eval.waterHeight, frame.eval.minSurfaceLevel,
                             frame.eval.surfaceDepth, frame.eval.stoneDepthAbove,
                             frame.eval.biome, ORGANELLIUM_PROBE_HITS.get());
                 } else if (vanilla != null || ours != null) {
                     // Limpiar el trace de evals sin divergencia (evita acumular).
-                    if (team.visceral.organellium.impl.server.surface.SurfaceRuleInterpreter.PROBE_TRACE) {
-                        team.visceral.organellium.impl.server.surface.SurfaceRuleInterpreter.consumeTrace();
+                    if (team.visceral.organellium.worldgen.surface.SurfaceRuleInterpreter.PROBE_TRACE) {
+                        team.visceral.organellium.worldgen.surface.SurfaceRuleInterpreter.consumeTrace();
                     }
                 }
                 return ours;

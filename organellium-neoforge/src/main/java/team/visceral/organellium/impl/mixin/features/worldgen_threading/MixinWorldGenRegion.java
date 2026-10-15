@@ -26,8 +26,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import team.visceral.organellium.impl.server.EngineConfig;
-import team.visceral.organellium.impl.server.worldgen_threading.EmptyTickSchedulers;
+import team.visceral.organellium.worldgen.EngineConfig;
+import team.visceral.organellium.worldgen.worldgen_threading.EmptyTickSchedulers;
 
 @Mixin(WorldGenRegion.class)
 public abstract class MixinWorldGenRegion {

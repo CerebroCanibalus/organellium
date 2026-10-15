@@ -25,7 +25,7 @@ class ImprovedNoiseBitExactTest {
 
     private static boolean gpuAvailable() {
         try {
-            return team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get().isAvailable();
+            return team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get().isAvailable();
         } catch (Throwable t) {
             return false;
         }
@@ -36,7 +36,7 @@ class ImprovedNoiseBitExactTest {
         Assumptions.assumeTrue(gpuAvailable(),
                 "GPU OpenCL con fp64 no disponible - Tier 2 activo, test omitido");
 
-        var dev = team.visceral.organellium.impl.server.gpu.OrganelliumGpuDevice.get();
+        var dev = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get();
         assertTrue(dev.runSelfTest(), "selftest del dispositivo fallo");
 
         long totalSamples = 0;
@@ -85,7 +85,7 @@ class ImprovedNoiseBitExactTest {
 
             // GPU.
             long t0 = System.nanoTime();
-            double[] gpu = team.visceral.organellium.impl.server.gpu.OrganelliumGpuNoiseKernels
+            double[] gpu = team.visceral.organellium.worldgen.gpu.OrganelliumGpuNoiseKernels
                     .evalImprovedNoise(noise, xs, ys, zs);
             long dtMs = (System.nanoTime() - t0) / 1_000_000;
 

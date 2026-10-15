@@ -13,11 +13,11 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import team.visceral.cytoplasm.scheduler.observer.VanillaPhaseObserver;
-import team.visceral.organellium.impl.server.OrganelliumServerHarness;
-import team.visceral.organellium.impl.server.PhaseRouter;
-import team.visceral.organellium.impl.server.SurfaceParityDumper;
-import team.visceral.organellium.impl.server.phase.VanillaBiomesStatus;
-import team.visceral.organellium.impl.server.phase.VanillaNoiseStatus;
+import team.visceral.organellium.worldgen.OrganelliumServerHarness;
+import team.visceral.organellium.worldgen.PhaseRouter;
+import team.visceral.organellium.worldgen.SurfaceParityDumper;
+import team.visceral.organellium.worldgen.phase.VanillaBiomesStatus;
+import team.visceral.organellium.worldgen.phase.VanillaNoiseStatus;
 import team.visceral.organellium.engine.scheduler.ChunkPosition;
 
 import java.util.Locale;
@@ -85,11 +85,11 @@ public abstract class ChunkStepMixin {
 
         // Diseccionador del pregen (FASE D): count+total por fase, sin el problema de
         // p50/ThreadLocal anidado de ServerChunkMetrics. No-op si el pregen no corre.
-        team.visceral.organellium.impl.server.PregenPhaseStats.getInstance().begin();
+        team.visceral.organellium.worldgen.PregenPhaseStats.getInstance().begin();
 
         // E2 (mecanismo B): gap inter-fase - el BEGIN solo LEE el ancla del END
         // anterior y acumula la espera (no escribe). No-op fuera del pregen.
-        team.visceral.organellium.impl.server.PhaseGapStats.getInstance()
+        team.visceral.organellium.worldgen.PhaseGapStats.getInstance()
                 .onPhaseBegin(chunk.getPos().x, chunk.getPos().z, phase);
 
         OrganelliumServerHarness harness = OrganelliumServerHarness.getInstance();
@@ -111,7 +111,7 @@ public abstract class ChunkStepMixin {
             if (pos != null) {
                 PhaseRouter.getInstance().onPhaseUpgradeRequested(
                         targetStatus(), pos, context,
-                        team.visceral.organellium.impl.server.OrganelliumEngineBridge
+                        team.visceral.organellium.worldgen.OrganelliumEngineBridge
                                 .getInstance().asyncScheduler());
             }
         }
@@ -125,10 +125,10 @@ public abstract class ChunkStepMixin {
         String phase = (colon >= 0 ? raw.substring(colon + 1) : raw).toUpperCase(Locale.ROOT);
 
         // Diseccionador del pregen (FASE D): cierra la fase abierta en HEAD.
-        team.visceral.organellium.impl.server.PregenPhaseStats.getInstance().end(phase);
+        team.visceral.organellium.worldgen.PregenPhaseStats.getInstance().end(phase);
 
         // E2 (mecanismo B): el END escribe el ancla de tiempo del salto siguiente.
-        team.visceral.organellium.impl.server.PhaseGapStats.getInstance()
+        team.visceral.organellium.worldgen.PhaseGapStats.getInstance()
                 .onPhaseEnd(chunk.getPos().x, chunk.getPos().z, phase);
 
         // P1 SUPERFICIE: comparador de paridad — INDEPENDIENTE del harness (flag
