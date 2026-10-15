@@ -2,8 +2,8 @@
 package team.visceral.organellium.impl.compatibility.checks;
 
 import team.visceral.organellium.impl.compatibility.workarounds.nvidia.NvidiaDriverVersion;
-import team.visceral.organellium.impl.gui.console.Console;
-import team.visceral.organellium.impl.gui.console.message.MessageLevel;
+import team.visceral.organellium.render.gui.console.Console;
+import team.visceral.organellium.render.gui.console.message.MessageLevel;
 import net.minecraft.Util;
 import net.minecraft.network.chat.Component;
 import team.visceral.organellium.impl.compatibility.environment.GLContextInfo;

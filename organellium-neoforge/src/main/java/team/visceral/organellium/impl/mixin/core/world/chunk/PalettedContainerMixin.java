@@ -1,8 +1,8 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.core.world.chunk;
 
-import team.visceral.organellium.impl.world.PaletteStorageExtended;
-import team.visceral.organellium.impl.world.ReadableContainerExtended;
+import team.visceral.organellium.render.world.PaletteStorageExtended;
+import team.visceral.organellium.render.world.ReadableContainerExtended;
 import net.minecraft.util.BitStorage;
 import net.minecraft.world.level.chunk.Palette;
 import net.minecraft.world.level.chunk.PalettedContainer;

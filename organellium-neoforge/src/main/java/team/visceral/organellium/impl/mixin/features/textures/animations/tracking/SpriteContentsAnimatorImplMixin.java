@@ -2,7 +2,7 @@
 package team.visceral.organellium.impl.mixin.features.textures.animations.tracking;
 
 import team.visceral.organellium.impl.Organellium;
-import team.visceral.organellium.impl.render.texture.SpriteContentsExtended;
+import team.visceral.organellium.render.texture.SpriteContentsExtended;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;

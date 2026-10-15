@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Thread-safe cancellation token used by the Cauce chunk build pipeline.
  *
- * <p>Each token is shared between a {@link team.visceral.organellium.impl.render.chunk.RenderSection}
+ * <p>Each token is shared between a {@link team.visceral.organellium.render.chunk.RenderSection}
  * and the async build task submitted to the {@code BUILD} lane. When the section is invalidated,
  * destroyed, or superseded by a newer update, the token is cancelled so the worker can stop early.</p>
  */

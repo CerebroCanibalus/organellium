@@ -3,8 +3,8 @@ package team.visceral.organellium.worldgen.cauce.scheduler;
 
 import team.visceral.cytoplasm.scheduler.region.VerticalPriority;
 import team.visceral.organellium.worldgen.cauce.metrics.VertigoMetrics;
-import team.visceral.organellium.impl.render.chunk.ChunkUpdateType;
-import team.visceral.organellium.impl.render.chunk.RenderSection;
+import team.visceral.organellium.render.chunk.ChunkUpdateType;
+import team.visceral.organellium.render.chunk.RenderSection;
 
 import java.util.ArrayDeque;
 import java.util.Map;

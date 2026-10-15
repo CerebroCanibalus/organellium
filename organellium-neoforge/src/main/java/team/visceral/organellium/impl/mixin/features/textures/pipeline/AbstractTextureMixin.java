@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import team.visceral.organellium.impl.render.texture.pipeline.TexturePipelineConfig;
+import team.visceral.organellium.render.texture.pipeline.TexturePipelineConfig;
 
 /**
  * Hooks into {@link AbstractTexture#setFilter} to force anisotropic filtering

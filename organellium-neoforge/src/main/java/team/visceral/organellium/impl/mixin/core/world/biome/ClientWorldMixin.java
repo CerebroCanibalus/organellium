@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.core.world.biome;
 
-import team.visceral.organellium.impl.world.BiomeSeedProvider;
+import team.visceral.organellium.render.world.BiomeSeedProvider;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.renderer.LevelRenderer;

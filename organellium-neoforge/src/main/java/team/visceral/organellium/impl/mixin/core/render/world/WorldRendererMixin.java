@@ -3,10 +3,10 @@ package team.visceral.organellium.impl.mixin.core.render.world;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import net.minecraft.client.renderer.*;
-import team.visceral.organellium.impl.gl.device.RenderDevice;
-import team.visceral.organellium.impl.render.OrganelliumWorldRenderer;
-import team.visceral.organellium.impl.render.viewport.ViewportProvider;
-import team.visceral.organellium.impl.world.WorldRendererExtended;
+import team.visceral.organellium.render.gl.device.RenderDevice;
+import team.visceral.organellium.render.OrganelliumWorldRenderer;
+import team.visceral.organellium.render.viewport.ViewportProvider;
+import team.visceral.organellium.render.world.WorldRendererExtended;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;

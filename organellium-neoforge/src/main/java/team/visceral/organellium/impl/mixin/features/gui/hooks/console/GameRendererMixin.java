@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.gui.hooks.console;
 
-import team.visceral.organellium.impl.gui.console.ConsoleHooks;
+import team.visceral.organellium.render.gui.console.ConsoleHooks;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;

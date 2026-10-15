@@ -29,19 +29,38 @@ import sys
 EXTS = (".java", ".kts", ".json", ".properties", ".toml", ".accesswidener", ".md")
 SKIP_DIRS = ("build", ".git", ".gradle", "run", "test-server", ".settings", "idea")
 
+# Lineas que NO se reescriben NUNCA: referencian la estructura del UPSTREAM, no la nuestra.
+# Corromperlas mata el diff contra el upstream y gen_modules lo flagea como ORIGINAL_MISSING.
+# Formato del marcador: // [UPSTREAM via rebrand] (fecha) - Original: org/embeddedt/embeddium/impl/...
+KEEP_LINE_MARKERS = (b"Original:", b"[UPSTREAM via rebrand]")
+
 
 def high(b):
     return sum(1 for x in b if x > 127)
+
+
+def replace_lines(data, pairs):
+    """
+    Reemplaza por lineas, saltando las lineas protegidas (KEEP_LINE_MARKERS).
+    Preserva los terminadores tal cual (split/join por \\n, sin tocar \\r).
+    """
+    lines = data.split(b"\n")
+    hits = 0
+    for i, ln in enumerate(lines):
+        if any(m in ln for m in KEEP_LINE_MARKERS):
+            continue
+        for old, new in pairs:
+            hits += ln.count(old)
+            ln = ln.replace(old, new)
+        lines[i] = ln
+    return b"\n".join(lines), hits
 
 
 def process(path, pairs, dry):
     with open(path, "rb") as fh:
         data = fh.read()
     orig = data
-    hits = 0
-    for old, new in pairs:
-        hits += data.count(old)
-        data = data.replace(old, new)
+    data, hits = replace_lines(data, pairs)
     if data == orig:
         return None
     if not dry:

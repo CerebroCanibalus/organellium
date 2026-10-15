@@ -3,7 +3,7 @@ package team.visceral.organellium.impl.mixin.features.model;
 
 import team.visceral.organellium.impl.Organellium;
 import net.minecraft.client.renderer.block.model.BlockElement;
-import team.visceral.organellium.impl.model.EpsilonizableBlockElement;
+import team.visceral.organellium.render.model.EpsilonizableBlockElement;
 import team.visceral.organellium.impl.util.PlatformUtil;
 import org.joml.Vector3f;
 import org.spongepowered.asm.mixin.Final;

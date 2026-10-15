@@ -2,9 +2,9 @@
 package team.visceral.organellium.impl.chunk;
 
 import it.unimi.dsi.fastutil.objects.ReferenceArraySet;
-import team.visceral.organellium.impl.render.chunk.compile.ChunkBuildBuffers;
-import team.visceral.organellium.impl.render.chunk.terrain.material.DefaultMaterials;
-import team.visceral.organellium.impl.render.chunk.terrain.material.Material;
+import team.visceral.organellium.render.chunk.compile.ChunkBuildBuffers;
+import team.visceral.organellium.render.chunk.terrain.material.DefaultMaterials;
+import team.visceral.organellium.render.chunk.terrain.material.Material;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.BlockAndTintGetter;
 import team.visceral.organellium.api.MeshAppender;

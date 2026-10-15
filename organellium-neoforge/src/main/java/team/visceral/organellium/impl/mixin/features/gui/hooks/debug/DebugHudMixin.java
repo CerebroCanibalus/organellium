@@ -3,7 +3,7 @@ package team.visceral.organellium.impl.mixin.features.gui.hooks.debug;
 
 import com.google.common.collect.Lists;
 import team.visceral.organellium.impl.Organellium;
-import team.visceral.organellium.impl.render.OrganelliumWorldRenderer;
+import team.visceral.organellium.render.OrganelliumWorldRenderer;
 import team.visceral.organellium.impl.util.MathUtil;
 import team.visceral.organellium.impl.util.NativeBuffer;
 import net.minecraft.ChatFormatting;

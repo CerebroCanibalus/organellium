@@ -1,8 +1,8 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.render.entity.fast_render;
 
-import team.visceral.organellium.impl.model.ModelCuboidAccessor;
-import team.visceral.organellium.impl.render.immediate.model.ModelCuboid;
+import team.visceral.organellium.render.model.ModelCuboidAccessor;
+import team.visceral.organellium.render.immediate.model.ModelCuboid;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.core.Direction;
 import org.jetbrains.annotations.Nullable;

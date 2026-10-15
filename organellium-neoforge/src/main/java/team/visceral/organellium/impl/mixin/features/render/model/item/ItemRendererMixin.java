@@ -1,11 +1,11 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.render.model.item;
 
-import team.visceral.organellium.impl.model.quad.BakedQuadView;
-import team.visceral.organellium.impl.render.immediate.model.BakedModelEncoder;
-import team.visceral.organellium.impl.render.texture.SpriteUtil;
-import team.visceral.organellium.impl.render.vertex.VertexConsumerUtils;
-import team.visceral.organellium.impl.model.color.interop.ItemColorsExtended;
+import team.visceral.organellium.render.model.quad.BakedQuadView;
+import team.visceral.organellium.render.immediate.model.BakedModelEncoder;
+import team.visceral.organellium.render.texture.SpriteUtil;
+import team.visceral.organellium.render.vertex.VertexConsumerUtils;
+import team.visceral.organellium.render.model.color.interop.ItemColorsExtended;
 import team.visceral.organellium.impl.util.DirectionUtil;
 import team.visceral.organellium.api.util.ColorARGB;
 import team.visceral.organellium.api.vertex.buffer.VertexBufferWriter;

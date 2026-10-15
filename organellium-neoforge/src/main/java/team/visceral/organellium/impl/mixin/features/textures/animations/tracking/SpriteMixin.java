@@ -4,7 +4,7 @@ package team.visceral.organellium.impl.mixin.features.textures.animations.tracki
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
-import team.visceral.organellium.impl.render.texture.SpriteUtil;
+import team.visceral.organellium.render.texture.SpriteUtil;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;

@@ -13,9 +13,9 @@ import team.visceral.organellium.worldgen.cauce.gametest.CauceGameTestSession;
 import team.visceral.organellium.worldgen.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.worldgen.cauce.metrics.VertigoMetrics;
 import team.visceral.organellium.worldgen.cauce.scheduler.VertigoConfig;
-import team.visceral.organellium.impl.render.indirect.IndirectDrawConfig;
-import team.visceral.organellium.impl.render.profiling.RenderPipelineProfiler;
-import team.visceral.organellium.impl.render.texture.pipeline.TexturePipelineConfig;
+import team.visceral.organellium.render.indirect.IndirectDrawConfig;
+import team.visceral.organellium.render.profiling.RenderPipelineProfiler;
+import team.visceral.organellium.render.texture.pipeline.TexturePipelineConfig;
 import team.visceral.cytoplasm.scheduler.concurrent.CheckedThreadLocalRandom;
 
 /**
@@ -228,8 +228,8 @@ public final class OrganelliumClientCommands {
                 .then(Commands.literal("mixins")
                         .then(Commands.literal("start")
                                 .executes(ctx -> {
-                                    team.visceral.organellium.impl.render.profiling.OrganelliumMixinProfiler profiler =
-                                            team.visceral.organellium.impl.render.profiling.OrganelliumMixinProfiler.getInstance();
+                                    team.visceral.organellium.render.profiling.OrganelliumMixinProfiler profiler =
+                                            team.visceral.organellium.render.profiling.OrganelliumMixinProfiler.getInstance();
                                     profiler.reset();
                                     profiler.start();
                                     ctx.getSource().sendSuccess(() -> Component.literal(
@@ -238,15 +238,15 @@ public final class OrganelliumClientCommands {
                                 }))
                         .then(Commands.literal("stop")
                                 .executes(ctx -> {
-                                    team.visceral.organellium.impl.render.profiling.OrganelliumMixinProfiler profiler =
-                                            team.visceral.organellium.impl.render.profiling.OrganelliumMixinProfiler.getInstance();
+                                    team.visceral.organellium.render.profiling.OrganelliumMixinProfiler profiler =
+                                            team.visceral.organellium.render.profiling.OrganelliumMixinProfiler.getInstance();
                                     String report = profiler.stop();
                                     sendReportToChat(ctx.getSource(), report);
                                     return 1;
                                 }))
                         .then(Commands.literal("status")
                                 .executes(ctx -> {
-                                    String status = team.visceral.organellium.impl.render.profiling.OrganelliumMixinProfiler.getInstance().status();
+                                    String status = team.visceral.organellium.render.profiling.OrganelliumMixinProfiler.getInstance().status();
                                     ctx.getSource().sendSuccess(() -> Component.literal(status), false);
                                     return 1;
                                 })));

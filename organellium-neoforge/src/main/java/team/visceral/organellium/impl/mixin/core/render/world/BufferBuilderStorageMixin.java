@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.core.render.world;
 
-import team.visceral.organellium.impl.render.chunk.NonStoringBuilderPool;
+import team.visceral.organellium.render.chunk.NonStoringBuilderPool;
 import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.SectionBufferBuilderPool;
 import org.spongepowered.asm.mixin.Mixin;

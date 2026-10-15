@@ -7,8 +7,8 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import org.jetbrains.annotations.Nullable;
 import team.visceral.organellium.api.MeshAppender;
 import team.visceral.organellium.api.ChunkMeshEvent;
-import team.visceral.organellium.impl.world.cloned.ChunkRenderContext;
-import team.visceral.organellium.impl.world.cloned.ClonedChunkSection;
+import team.visceral.organellium.render.world.cloned.ChunkRenderContext;
+import team.visceral.organellium.render.world.cloned.ClonedChunkSection;
 
 import java.util.List;
 

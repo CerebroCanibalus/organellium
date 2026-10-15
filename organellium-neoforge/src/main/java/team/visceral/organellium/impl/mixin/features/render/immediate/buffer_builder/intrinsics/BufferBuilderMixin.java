@@ -4,9 +4,9 @@ package team.visceral.organellium.impl.mixin.features.render.immediate.buffer_bu
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import team.visceral.organellium.impl.model.quad.ModelQuadView;
-import team.visceral.organellium.impl.render.immediate.model.BakedModelEncoder;
-import team.visceral.organellium.impl.render.texture.SpriteUtil;
+import team.visceral.organellium.render.model.quad.ModelQuadView;
+import team.visceral.organellium.render.immediate.model.BakedModelEncoder;
+import team.visceral.organellium.render.texture.SpriteUtil;
 import team.visceral.organellium.api.util.ColorABGR;
 import team.visceral.organellium.api.vertex.buffer.VertexBufferWriter;
 import net.minecraft.client.renderer.block.model.BakedQuad;

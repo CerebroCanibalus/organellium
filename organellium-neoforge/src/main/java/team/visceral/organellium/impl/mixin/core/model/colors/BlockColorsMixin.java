@@ -3,7 +3,7 @@ package team.visceral.organellium.impl.mixin.core.model.colors;
 
 import it.unimi.dsi.fastutil.objects.*;
 import team.visceral.organellium.impl.Organellium;
-import team.visceral.organellium.impl.model.color.interop.BlockColorsExtended;
+import team.visceral.organellium.render.model.color.interop.BlockColorsExtended;
 import net.minecraft.client.color.block.BlockColor;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.core.registries.BuiltInRegistries;

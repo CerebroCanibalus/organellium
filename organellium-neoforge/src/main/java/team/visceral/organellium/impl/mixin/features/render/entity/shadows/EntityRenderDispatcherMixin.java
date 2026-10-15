@@ -3,7 +3,7 @@ package team.visceral.organellium.impl.mixin.features.render.entity.shadows;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import team.visceral.organellium.impl.render.vertex.VertexConsumerUtils;
+import team.visceral.organellium.render.vertex.VertexConsumerUtils;
 import team.visceral.organellium.api.vertex.buffer.VertexBufferWriter;
 import team.visceral.organellium.api.vertex.format.common.ModelVertex;
 import net.minecraft.client.renderer.LightTexture;

@@ -1,0 +1,23 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/impl/model/color/interop/BlockColorsExtended.java
+// Organellium module: neoforge
+package team.visceral.organellium.render.model.color.interop;
+
+import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
+import it.unimi.dsi.fastutil.objects.ReferenceSet;
+import net.minecraft.client.color.block.BlockColor;
+import net.minecraft.client.color.block.BlockColors;
+import net.minecraft.world.level.block.Block;
+
+public interface BlockColorsExtended {
+    static Reference2ReferenceMap<Block, BlockColor> getProviders(BlockColors blockColors) {
+        return ((BlockColorsExtended) blockColors).sodium$getProviders();
+    }
+
+    static ReferenceSet<Block> getOverridenVanillaBlocks(BlockColors blockColors) {
+        return ((BlockColorsExtended) blockColors).sodium$getOverridenVanillaBlocks();
+    }
+
+    Reference2ReferenceMap<Block, BlockColor> sodium$getProviders();
+
+    ReferenceSet<Block> sodium$getOverridenVanillaBlocks();
+}

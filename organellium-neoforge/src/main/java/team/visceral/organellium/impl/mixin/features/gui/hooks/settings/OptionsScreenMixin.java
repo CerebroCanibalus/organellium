@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.features.gui.hooks.settings;
 
-import team.visceral.organellium.impl.gui.OrganelliumVideoOptionsScreen;
+import team.visceral.organellium.render.gui.OrganelliumVideoOptionsScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.options.OptionsScreen;
 import net.minecraft.network.chat.Component;

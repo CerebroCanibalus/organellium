@@ -6,12 +6,12 @@ import team.visceral.organellium.impl.Organellium;
 import team.visceral.organellium.worldgen.cauce.CauceOrchestrator;
 import team.visceral.organellium.worldgen.cauce.scheduler.CauceLane;
 import team.visceral.organellium.worldgen.cauce.scheduler.CauceLaneExecutor;
-import team.visceral.organellium.impl.render.chunk.compile.ChunkBuildContext;
-import team.visceral.organellium.impl.render.chunk.compile.ChunkBuildOutput;
-import team.visceral.organellium.impl.render.chunk.compile.GlobalChunkBuildContext;
-import team.visceral.organellium.impl.render.chunk.compile.executor.ChunkJobResult;
-import team.visceral.organellium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
-import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkVertexType;
+import team.visceral.organellium.render.chunk.compile.ChunkBuildContext;
+import team.visceral.organellium.render.chunk.compile.ChunkBuildOutput;
+import team.visceral.organellium.render.chunk.compile.GlobalChunkBuildContext;
+import team.visceral.organellium.render.chunk.compile.executor.ChunkJobResult;
+import team.visceral.organellium.render.chunk.compile.tasks.ChunkBuilderTask;
+import team.visceral.organellium.render.chunk.vertex.format.ChunkVertexType;
 import team.visceral.organellium.impl.util.task.CancellationToken;
 
 import java.util.concurrent.RejectedExecutionException;
@@ -22,7 +22,7 @@ import java.util.function.Consumer;
  *
  * <p>When Cauce is enabled, mesh/sort tasks are executed on lane {@code BUILD} using
  * per-lane {@link ChunkBuildContext}s. Results are delivered asynchronously to the
- * provided collector, which feeds into {@link team.visceral.organellium.impl.render.chunk.RenderSectionManager#uploadChunks()}.
+ * provided collector, which feeds into {@link team.visceral.organellium.render.chunk.RenderSectionManager#uploadChunks()}.
  * Upload itself remains on the render thread because OpenGL contexts are thread-bound,
  * but post-upload book-keeping can be offloaded to lane {@code COMMIT}.</p>
  */
@@ -48,7 +48,7 @@ public final class CauceChunkJobRouter {
      * Submits a meshing task to the {@code BUILD} lane.
      * The result is delivered asynchronously to {@code resultCollector}.
      *
-     * @param cancellationToken token shared with the owning {@link team.visceral.organellium.impl.render.chunk.RenderSection};
+     * @param cancellationToken token shared with the owning {@link team.visceral.organellium.render.chunk.RenderSection};
      *                          the worker checks it before starting and during execution to abort early
      * @return {@code true} if the task was accepted, {@code false} if the lane is saturated
      */

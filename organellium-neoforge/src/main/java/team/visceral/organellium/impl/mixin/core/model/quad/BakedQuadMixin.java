@@ -1,12 +1,12 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.core.model.quad;
 
-import team.visceral.organellium.impl.model.quad.BakedQuadView;
-import team.visceral.organellium.impl.model.quad.ModelQuad;
-import team.visceral.organellium.impl.model.quad.properties.ModelQuadFacing;
-import team.visceral.organellium.impl.model.quad.properties.ModelQuadFlags;
-import team.visceral.organellium.impl.render.chunk.sprite.SpriteTransparencyLevel;
-import team.visceral.organellium.impl.render.chunk.sprite.SpriteTransparencyLevelHolder;
+import team.visceral.organellium.render.model.quad.BakedQuadView;
+import team.visceral.organellium.render.model.quad.ModelQuad;
+import team.visceral.organellium.render.model.quad.properties.ModelQuadFacing;
+import team.visceral.organellium.render.model.quad.properties.ModelQuadFlags;
+import team.visceral.organellium.render.chunk.sprite.SpriteTransparencyLevel;
+import team.visceral.organellium.render.chunk.sprite.SpriteTransparencyLevelHolder;
 import team.visceral.organellium.impl.util.ModelQuadUtil;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;

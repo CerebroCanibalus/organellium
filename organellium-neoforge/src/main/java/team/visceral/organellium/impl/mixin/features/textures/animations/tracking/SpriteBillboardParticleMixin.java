@@ -2,7 +2,7 @@
 package team.visceral.organellium.impl.mixin.features.textures.animations.tracking;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import team.visceral.organellium.impl.render.texture.SpriteUtil;
+import team.visceral.organellium.render.texture.SpriteUtil;
 import net.minecraft.client.Camera;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.SingleQuadParticle;

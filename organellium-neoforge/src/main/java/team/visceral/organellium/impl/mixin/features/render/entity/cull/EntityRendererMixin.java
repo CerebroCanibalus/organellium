@@ -4,7 +4,7 @@ package team.visceral.organellium.impl.mixin.features.render.entity.cull;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.world.entity.Leashable;
-import team.visceral.organellium.impl.render.OrganelliumWorldRenderer;
+import team.visceral.organellium.render.OrganelliumWorldRenderer;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.world.entity.Entity;

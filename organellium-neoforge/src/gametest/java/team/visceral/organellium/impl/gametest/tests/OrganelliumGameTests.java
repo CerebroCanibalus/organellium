@@ -11,10 +11,10 @@ import org.lwjgl.system.MemoryUtil;
 import team.visceral.organellium.impl.gametest.content.TestRegistry;
 import team.visceral.organellium.impl.gametest.content.client.InstrumentingModelWrapper;
 import team.visceral.organellium.impl.gametest.util.TestUtils;
-import team.visceral.organellium.impl.model.quad.properties.ModelQuadFacing;
-import team.visceral.organellium.impl.render.chunk.compile.pipeline.BlockOcclusionCache;
-import team.visceral.organellium.impl.render.chunk.data.SectionRenderDataUnsafe;
-import team.visceral.organellium.impl.render.indirect.IndirectCommandBuffer;
+import team.visceral.organellium.render.model.quad.properties.ModelQuadFacing;
+import team.visceral.organellium.render.chunk.compile.pipeline.BlockOcclusionCache;
+import team.visceral.organellium.render.chunk.data.SectionRenderDataUnsafe;
+import team.visceral.organellium.render.indirect.IndirectCommandBuffer;
 
 public class OrganelliumGameTests {
     /**

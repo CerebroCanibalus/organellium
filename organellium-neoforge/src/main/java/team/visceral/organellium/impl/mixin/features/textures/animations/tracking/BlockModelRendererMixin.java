@@ -3,7 +3,7 @@ package team.visceral.organellium.impl.mixin.features.textures.animations.tracki
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import team.visceral.organellium.impl.render.texture.SpriteUtil;
+import team.visceral.organellium.render.texture.SpriteUtil;
 import net.minecraft.client.renderer.block.ModelBlockRenderer;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.core.BlockPos;

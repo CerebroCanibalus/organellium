@@ -3,7 +3,7 @@ package team.visceral.organellium.impl.mixin.core.model.colors;
 
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
-import team.visceral.organellium.impl.model.color.interop.ItemColorsExtended;
+import team.visceral.organellium.render.model.color.interop.ItemColorsExtended;
 import net.minecraft.client.color.item.ItemColor;
 import net.minecraft.client.color.item.ItemColors;
 import net.minecraft.world.item.ItemStack;

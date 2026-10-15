@@ -11,15 +11,15 @@ import net.neoforged.neoforge.common.NeoForge;
 import team.visceral.organellium.api.OrganelliumConstants;
 import team.visceral.organellium.impl.data.fingerprint.FingerprintMeasure;
 import team.visceral.organellium.impl.data.fingerprint.HashedFingerprint;
-import team.visceral.organellium.impl.gui.OrganelliumOptions;
-import team.visceral.organellium.impl.gui.OrganelliumVideoOptionsScreen;
-import team.visceral.organellium.impl.render.ShaderModBridge;
+import team.visceral.organellium.render.gui.OrganelliumOptions;
+import team.visceral.organellium.render.gui.OrganelliumVideoOptionsScreen;
+import team.visceral.organellium.render.ShaderModBridge;
 import team.visceral.organellium.worldgen.cauce.CauceOrchestrator;
 import team.visceral.organellium.worldgen.cauce.CauceConfig;
 import team.visceral.organellium.worldgen.cauce.metrics.CauceClientCommands;
-import team.visceral.organellium.impl.render.indirect.IndirectDrawConfig;
+import team.visceral.organellium.render.indirect.IndirectDrawConfig;
 import team.visceral.organellium.impl.compat.OrganelliumCompat;
-import team.visceral.organellium.impl.render.profiling.RenderProfileClientCommands;
+import team.visceral.organellium.render.profiling.RenderProfileClientCommands;
 import team.visceral.organellium.impl.sodium.FlawlessFrames;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -100,7 +100,7 @@ public class Organellium {
 
     public void onClientSetup(final FMLClientSetupEvent event) {
         FlawlessFrames.onClientInitialization();
-        new team.visceral.organellium.impl.render.profiling.LightDebugOverlay();
+        new team.visceral.organellium.render.profiling.LightDebugOverlay();
         // Benchmark autopilot + FPS sampler (harness A/B). Ticker lives on the GAME bus.
         NeoForge.EVENT_BUS.register(team.visceral.organellium.impl.benchmark.BenchmarkAutoPilot.getInstance());
     }

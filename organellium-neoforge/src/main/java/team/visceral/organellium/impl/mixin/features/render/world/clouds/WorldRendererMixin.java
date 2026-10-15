@@ -2,7 +2,7 @@
 package team.visceral.organellium.impl.mixin.features.render.world.clouds;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import team.visceral.organellium.impl.render.immediate.CloudRenderer;
+import team.visceral.organellium.render.immediate.CloudRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;

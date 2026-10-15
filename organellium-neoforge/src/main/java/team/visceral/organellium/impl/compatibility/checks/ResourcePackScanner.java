@@ -2,8 +2,8 @@
 package team.visceral.organellium.impl.compatibility.checks;
 
 import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
-import team.visceral.organellium.impl.gui.console.Console;
-import team.visceral.organellium.impl.gui.console.message.MessageLevel;
+import team.visceral.organellium.render.gui.console.Console;
+import team.visceral.organellium.render.gui.console.message.MessageLevel;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;

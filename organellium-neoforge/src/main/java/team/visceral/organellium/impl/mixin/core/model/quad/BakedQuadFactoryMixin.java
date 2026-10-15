@@ -8,8 +8,8 @@ import net.minecraft.client.renderer.block.model.BlockElementFace;
 import net.minecraft.client.renderer.block.model.FaceBakery;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
-import team.visceral.organellium.impl.model.quad.BakedQuadView;
-import team.visceral.organellium.impl.model.quad.properties.ModelQuadFlags;
+import team.visceral.organellium.render.model.quad.BakedQuadView;
+import team.visceral.organellium.render.model.quad.properties.ModelQuadFlags;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 

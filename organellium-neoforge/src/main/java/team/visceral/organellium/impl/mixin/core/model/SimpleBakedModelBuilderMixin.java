@@ -2,8 +2,8 @@
 package team.visceral.organellium.impl.mixin.core.model;
 
 import net.minecraft.client.resources.model.SimpleBakedModel;
-import team.visceral.organellium.impl.model.quad.BakedQuadView;
-import team.visceral.organellium.impl.model.quad.properties.ModelQuadFlags;
+import team.visceral.organellium.render.model.quad.BakedQuadView;
+import team.visceral.organellium.render.model.quad.properties.ModelQuadFlags;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;

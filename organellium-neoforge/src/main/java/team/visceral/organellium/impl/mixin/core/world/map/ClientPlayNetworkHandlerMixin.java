@@ -2,8 +2,8 @@
 package team.visceral.organellium.impl.mixin.core.world.map;
 
 import team.visceral.organellium.worldgen.cauce.metrics.ChunkLifecycleMetrics;
-import team.visceral.organellium.impl.render.chunk.map.ChunkStatus;
-import team.visceral.organellium.impl.render.chunk.map.ChunkTrackerHolder;
+import team.visceral.organellium.render.chunk.map.ChunkStatus;
+import team.visceral.organellium.render.chunk.map.ChunkTrackerHolder;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;

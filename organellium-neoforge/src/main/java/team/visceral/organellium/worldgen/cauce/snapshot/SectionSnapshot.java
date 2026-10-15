@@ -26,7 +26,7 @@ import net.neoforged.neoforge.common.world.AuxiliaryLightManager;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import team.visceral.organellium.impl.Organellium;
-import team.visceral.organellium.impl.world.ReadableContainerExtended;
+import team.visceral.organellium.render.world.ReadableContainerExtended;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;

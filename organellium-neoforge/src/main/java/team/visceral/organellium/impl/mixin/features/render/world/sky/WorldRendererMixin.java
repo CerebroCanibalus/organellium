@@ -5,7 +5,7 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.FogRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.world.level.material.FogType;
-import team.visceral.organellium.impl.render.ShaderModBridge;
+import team.visceral.organellium.render.ShaderModBridge;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;

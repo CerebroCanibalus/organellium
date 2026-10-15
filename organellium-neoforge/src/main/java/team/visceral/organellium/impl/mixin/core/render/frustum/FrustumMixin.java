@@ -1,10 +1,10 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.mixin.core.render.frustum;
 
-import team.visceral.organellium.impl.render.viewport.frustum.SimpleFrustum;
+import team.visceral.organellium.render.viewport.frustum.SimpleFrustum;
 import net.minecraft.client.renderer.culling.Frustum;
-import team.visceral.organellium.impl.render.viewport.Viewport;
-import team.visceral.organellium.impl.render.viewport.ViewportProvider;
+import team.visceral.organellium.render.viewport.Viewport;
+import team.visceral.organellium.render.viewport.ViewportProvider;
 import org.joml.FrustumIntersection;
 import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Final;

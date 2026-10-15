@@ -1,9 +1,9 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.impl.util;
 
-import team.visceral.organellium.impl.model.quad.ModelQuadView;
-import team.visceral.organellium.impl.model.quad.properties.ModelQuadFacing;
-import team.visceral.organellium.impl.render.chunk.vertex.format.ChunkVertexEncoder;
+import team.visceral.organellium.render.model.quad.ModelQuadView;
+import team.visceral.organellium.render.model.quad.properties.ModelQuadFacing;
+import team.visceral.organellium.render.chunk.vertex.format.ChunkVertexEncoder;
 import team.visceral.organellium.api.util.ColorARGB;
 import team.visceral.organellium.api.util.NormI8;
 import net.minecraft.core.Direction;

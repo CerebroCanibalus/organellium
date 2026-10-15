@@ -3,7 +3,7 @@ package team.visceral.organellium.impl.mixin.core;
 
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import team.visceral.organellium.impl.Organellium;
-import team.visceral.organellium.impl.gui.screen.ConfigCorruptedScreen;
+import team.visceral.organellium.render.gui.screen.ConfigCorruptedScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.main.GameConfig;
 import net.minecraft.server.packs.resources.ReloadableResourceManager;

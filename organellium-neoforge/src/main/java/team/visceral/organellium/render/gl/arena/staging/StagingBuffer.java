@@ -1,0 +1,17 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
+package team.visceral.organellium.render.gl.arena.staging;
+
+import team.visceral.organellium.render.gl.buffer.GlBuffer;
+import team.visceral.organellium.render.gl.device.CommandList;
+
+import java.nio.ByteBuffer;
+
+public interface StagingBuffer {
+    void enqueueCopy(CommandList commandList, ByteBuffer data, GlBuffer dst, long writeOffset);
+
+    void flush(CommandList commandList);
+
+    void delete(CommandList commandList);
+
+    void flip();
+}
