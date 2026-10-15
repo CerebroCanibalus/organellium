@@ -1,4 +1,4 @@
-package team.visceral.organellium.impl.gametest.network;
+package team.visceral.organellium.gametest.network;
 
 import io.netty.buffer.ByteBuf;
 import net.minecraft.client.Minecraft;
@@ -9,7 +9,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import team.visceral.organellium.api.OrganelliumConstants;
-import team.visceral.organellium.impl.gametest.content.TestRegistry;
+import team.visceral.organellium.gametest.content.TestRegistry;
 
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;

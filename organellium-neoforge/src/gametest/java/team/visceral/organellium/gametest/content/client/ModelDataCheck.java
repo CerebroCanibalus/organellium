@@ -1,4 +1,4 @@
-package team.visceral.organellium.impl.gametest.content.client;
+package team.visceral.organellium.gametest.content.client;
 
 import java.util.concurrent.atomic.AtomicLong;
 

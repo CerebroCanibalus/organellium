@@ -1,5 +1,5 @@
 // [DELTA] Ferrumius (2026-10-05) - Module: ferrumius
-package team.visceral.organellium.impl.gametest.tests;
+package team.visceral.organellium.gametest.tests;
 
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;

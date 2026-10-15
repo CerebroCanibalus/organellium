@@ -1,4 +1,4 @@
-package team.visceral.organellium.impl.gametest.util;
+package team.visceral.organellium.gametest.util;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.logging.LogUtils;
@@ -10,7 +10,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import team.visceral.organellium.impl.gametest.network.SyncS2CPacket;
+import team.visceral.organellium.gametest.network.SyncS2CPacket;
 import org.slf4j.Logger;
 
 import java.io.File;

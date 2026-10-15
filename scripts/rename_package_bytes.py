@@ -26,7 +26,11 @@ import argparse
 import os
 import sys
 
-EXTS = (".java", ".kts", ".json", ".properties", ".toml", ".accesswidener", ".md")
+EXTS = (".java", ".kts", ".json", ".properties", ".toml", ".accesswidener", ".md", ".py", ".cfg")
+# Archivos SIN extension que SI son referencias reales (landmine 2026-10-15):
+#   META-INF/services/<fqn-de-la-interfaz>  -> contenido: FQN del provider (ServiceLoader).
+# Un FQN viejo ahi NO lo ve el build y revienta en runtime con ServiceConfigurationError.
+EXTRA_BASENAMES = ("services",)
 SKIP_DIRS = ("build", ".git", ".gradle", "run", "test-server", ".settings", "idea")
 
 # Lineas que NO se reescriben NUNCA: referencian la estructura del UPSTREAM, no la nuestra.
@@ -72,13 +76,14 @@ def process(path, pairs, dry):
 def iter_files(targets):
     for t in targets:
         if os.path.isfile(t):
-            if t.endswith(EXTS):
+            if t.endswith(EXTS) or os.path.basename(os.path.dirname(t)) in EXTRA_BASENAMES:
                 yield t
         elif os.path.isdir(t):
             for root, dirs, files in os.walk(t):
                 dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+                in_services = os.path.basename(root) in EXTRA_BASENAMES
                 for fn in files:
-                    if fn.endswith(EXTS):
+                    if fn.endswith(EXTS) or in_services:
                         yield os.path.join(root, fn)
 
 

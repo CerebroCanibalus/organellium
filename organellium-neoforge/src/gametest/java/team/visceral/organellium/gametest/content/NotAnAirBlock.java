@@ -1,4 +1,4 @@
-package team.visceral.organellium.impl.gametest.content;
+package team.visceral.organellium.gametest.content;
 
 import net.minecraft.world.level.block.AirBlock;
 import net.minecraft.world.level.block.RenderShape;

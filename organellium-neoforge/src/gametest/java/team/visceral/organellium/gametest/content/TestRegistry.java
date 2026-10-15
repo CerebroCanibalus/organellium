@@ -1,4 +1,4 @@
-package team.visceral.organellium.impl.gametest.content;
+package team.visceral.organellium.gametest.content;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.*;
@@ -42,11 +42,11 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import team.visceral.organellium.api.OrganelliumConstants;
-import team.visceral.organellium.impl.gametest.content.client.InstrumentingModelWrapper;
-import team.visceral.organellium.impl.gametest.content.client.TestModel;
-import team.visceral.organellium.impl.gametest.network.SyncS2CPacket;
-import team.visceral.organellium.impl.gametest.tests.OrganelliumGameTests;
-import team.visceral.organellium.impl.gametest.util.TestUtils;
+import team.visceral.organellium.gametest.content.client.InstrumentingModelWrapper;
+import team.visceral.organellium.gametest.content.client.TestModel;
+import team.visceral.organellium.gametest.network.SyncS2CPacket;
+import team.visceral.organellium.gametest.tests.OrganelliumGameTests;
+import team.visceral.organellium.gametest.util.TestUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

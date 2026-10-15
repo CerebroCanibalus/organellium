@@ -1,4 +1,4 @@
-package team.visceral.organellium.impl.gametest.tests;
+package team.visceral.organellium.gametest.tests;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -8,9 +8,9 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import org.lwjgl.system.MemoryUtil;
-import team.visceral.organellium.impl.gametest.content.TestRegistry;
-import team.visceral.organellium.impl.gametest.content.client.InstrumentingModelWrapper;
-import team.visceral.organellium.impl.gametest.util.TestUtils;
+import team.visceral.organellium.gametest.content.TestRegistry;
+import team.visceral.organellium.gametest.content.client.InstrumentingModelWrapper;
+import team.visceral.organellium.gametest.util.TestUtils;
 import team.visceral.organellium.render.model.quad.properties.ModelQuadFacing;
 import team.visceral.organellium.render.chunk.compile.pipeline.BlockOcclusionCache;
 import team.visceral.organellium.render.chunk.data.SectionRenderDataUnsafe;

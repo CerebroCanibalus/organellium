@@ -1,7 +1,7 @@
-package team.visceral.organellium.impl.gametest.tests;
+package team.visceral.organellium.gametest.tests;
 
 import team.visceral.organellium.api.service.FlawlessFramesService;
-import team.visceral.organellium.impl.gametest.content.TestRegistry;
+import team.visceral.organellium.gametest.content.TestRegistry;
 
 import java.util.function.Consumer;
 import java.util.function.Function;

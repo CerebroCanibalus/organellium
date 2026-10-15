@@ -342,11 +342,11 @@ TOPICS = {
         # cauce esta en nuestro repo, no en el jar
         "source": "organellium",
         "classes": [
-            "team.visceral.organellium.impl.cauce.CauceOrchestrator",
-            "team.visceral.organellium.impl.cauce.scheduler.CauceScheduler",
-            "team.visceral.organellium.impl.cauce.scheduler.CauceLaneExecutor",
-            "team.visceral.organellium.impl.cauce.jobs.CauceChunkJobRouter",
-            "team.visceral.organellium.impl.render.chunk.RenderSectionManager",
+            "team.visceral.organellium.worldgen.cauce.CauceOrchestrator",
+            "team.visceral.organellium.worldgen.cauce.scheduler.CauceScheduler",
+            "team.visceral.organellium.worldgen.cauce.scheduler.CauceLaneExecutor",
+            "team.visceral.organellium.worldgen.cauce.jobs.CauceChunkJobRouter",
+            "team.visceral.organellium.render.chunk.RenderSectionManager",
         ],
         "flow": "RenderSectionManager.submitRebuildTasks -> CauceChunkJobRouter.submitBuild -> CauceScheduler.submit -> CauceLaneExecutor.tryAcquire -> ThreadPoolExecutor.execute",
     },
@@ -425,7 +425,7 @@ def render_topic_pipeline(topic_key, jar, out_dir):
     max_nm = max(m["n_methods"] for _, m in metrics)
 
     for outer, m in metrics:
-        short = outer.replace("net.minecraft.", "nm.").replace("team.visceral.organellium.impl.", "o.")
+        short = outer.replace("net.minecraft.", "nm.").replace("team.visceral.organellium.", "o.")
         bar = format_metric(m["loc"], max_loc)
         # complejidad = LOC * metodos (proxy simple)
         cx = m["loc"] * m["n_methods"]

@@ -53,7 +53,7 @@ public class Organellium {
 
         if("true".equals(System.getProperty("organellium.enableGameTest"))) {
             try {
-                modEventBus.register(Class.forName("team.visceral.organellium.impl.gametest.content.TestRegistry"));
+                modEventBus.register(Class.forName("team.visceral.organellium.gametest.content.TestRegistry"));
             } catch (ClassNotFoundException e) {
                 throw new RuntimeException(e);
             }

@@ -1,4 +1,4 @@
-package team.visceral.organellium.impl.gametest.content.client;
+package team.visceral.organellium.gametest.content.client;
 
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.model.BakedQuad;

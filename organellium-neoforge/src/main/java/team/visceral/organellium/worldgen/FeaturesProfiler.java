@@ -289,7 +289,7 @@ public final class FeaturesProfiler {
                 .replace("net.minecraft.world.level.levelgen.", "MC.")
                 .replace("net.minecraft.world.level.chunk.", "MC.chunk.")
                 .replace("net.minecraft.world.level.", "MC.level.")
-                .replace("team.visceral.organellium.impl.", "ORG.");
+                .replace("team.visceral.organellium.", "ORG.");
     }
 
     public boolean isRunning() {
