@@ -39,8 +39,8 @@ RESOURCE_ROOTS = [
     os.path.join(ROOT, "organellium-neoforge", "src", "gametest", "resources"),
     os.path.join(ROOT, "organellium-api", "src", "main", "resources"),
 ]
-# el plugin escanea estos subpaquetes dentro del arbol de mixins
-MIXIN_SCANNED = ("core", "features", "modcompat", "workarounds")
+# R3: el plugin escanea {render,worldgen,glue}/mixin/**. Un @Mixin FUERA de ahi no lo ve nadie.
+MIXIN_SCANNED_PREFIXES = ("render/mixin/", "worldgen/mixin/", "glue/mixin/")
 RE_PKG = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.MULTILINE)
 RE_CLASS = re.compile(r"\b(?:public|final|abstract|\s)*\s*(?:class|interface|enum|record)\s+(\w+)")
 ANNOT_KEEP = ("@Mod", "@EventBusSubscriber", "@Mixin")
@@ -110,10 +110,10 @@ def main():
         simple = c["name"]
         if re.search(r'"[\w.]*%s"' % re.escape(simple), resource_text):
             continue
-        if OUR_MIXIN_DIR in c["rel"]:
-            tail = c["rel"].split(OUR_MIXIN_DIR, 1)[1]
-            if tail.split("/")[0] in MIXIN_SCANNED:
-                continue  # lo escanea el plugin
+        # R3: el plugin escanea {render,worldgen,glue}/mixin/** (relativo a organellium/)
+        rel_org = c["rel"].split("team/visceral/organellium/", 1)[-1]
+        if any(rel_org.startswith(p) for p in MIXIN_SCANNED_PREFIXES):
+            continue  # lo escanea el plugin
         mixin_bad.append(c)
 
     # B) clases sin referencias
@@ -158,7 +158,7 @@ def main():
         }, indent=2))
         return 0
 
-    print("=== A) MIXINS QUE NADIE ESCANEA (fuera de %s) ===" % (MIXIN_SCANNED,))
+    print("=== A) MIXINS QUE NADIE ESCANEA (fuera de %s) ===" % (MIXIN_SCANNED_PREFIXES,))
     if not mixin_bad:
         print("  ninguno")
     for c in mixin_bad:

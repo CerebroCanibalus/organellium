@@ -29,7 +29,11 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JAVA = os.path.join(ROOT, "organellium-neoforge", "src", "main", "java")
 ORG = os.path.join(JAVA, "team", "visceral", "organellium")
-MIXIN_ROOT = os.path.join(ORG, "mixin")
+# R3: un config por dominio, y su paquete ES su raiz. El plugin escanea {render,worldgen,glue}/mixin/**.
+DOMAIN_MIXIN_ROOTS = {d: os.path.join(ORG, d, "mixin") for d in ("render", "worldgen", "glue")}
+# camino GL (relativo al paquete del config render): un merge que lo cambie habilita el mixin bajo vulkan
+GL_PATH = ("render/", "gui/", "model/", "postprocess/", "options/", "post/", "shader/",
+           "textures/", "workarounds/context_creation/", "workarounds/event_loop/")
 
 RENDER_ONLY = ["core/render/", "features/render/", "core/gui/", "features/gui/"]
 VULKAN_OFF = ["core/render/", "core/gui/", "core/model/", "core/postprocess/",
@@ -77,12 +81,18 @@ def main():
         if subs:
             unsafe.append((rel, "contenedor (subcarpetas: %s) - raiz de namespace" % ",".join(sorted(subs))))
             continue
-        if os.path.normpath(dirpath).startswith(os.path.normpath(MIXIN_ROOT)):
-            rm = os.path.relpath(dirpath, MIXIN_ROOT).replace("\\", "/") + "/"
-            pm = os.path.relpath(parent, MIXIN_ROOT).replace("\\", "/") + "/"
-            if matches(rm, RENDER_ONLY) != matches(pm, RENDER_ONLY) or matches(rm, VULKAN_OFF) != matches(pm, VULKAN_OFF):
-                unsafe.append((rel, "mixin: el merge cambiaria el gating (renderOnly/glPath)"))
+        for dom, mroot in DOMAIN_MIXIN_ROOTS.items():
+            if not os.path.normpath(dirpath).startswith(os.path.normpath(mroot) + os.sep):
                 continue
+            relm = os.path.relpath(dirpath, mroot).replace("\\", "/")
+            prelm = os.path.relpath(parent, mroot).replace("\\", "/")
+            if prelm == ".":
+                unsafe.append((rel, "mixin en la RAIZ del config: sin puntos no hay regla que lo cubra"))
+            elif dom == "render" and (matches(relm + "/", GL_PATH) != matches(prelm + "/", GL_PATH)):
+                unsafe.append((rel, "mixin: el merge cambiaria el gating del camino GL"))
+            break
+        if unsafe and unsafe[-1][0] == rel:
+            continue
         old_pkg = prel.replace("/", ".")
         new_pkg = "/".join(prel.split("/")[:-1]).replace("/", ".")
         safe.append({"dir": rel, "file": fname, "old_pkg": old_pkg, "new_pkg": new_pkg})
