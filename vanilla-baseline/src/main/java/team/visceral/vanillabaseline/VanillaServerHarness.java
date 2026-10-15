@@ -1,3 +1,5 @@
+// [DELTA] Organellium (2026-10-15) - Module: vanilla-baseline
+
 package team.visceral.vanillabaseline;
 
 import net.minecraft.server.level.ServerLevel;

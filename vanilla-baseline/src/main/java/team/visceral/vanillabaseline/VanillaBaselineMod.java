@@ -1,3 +1,5 @@
+// [DELTA] Organellium (2026-10-15) - Module: vanilla-baseline
+
 package team.visceral.vanillabaseline;
 
 import net.neoforged.bus.api.IEventBus;
@@ -5,7 +7,7 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 
 /**
- * [BENCHMARK-AGENT] — Vanilla baseline bench mod.
+ * [BENCHMARK-AGENT] ??? Vanilla baseline bench mod.
  *
  * <p>Loads ONLY the benchmark agent (spectator autopilot + FPS sampler) and server telemetry.
  * No renderer, no chunk pipeline, no Organellium code. Its single purpose is producing
