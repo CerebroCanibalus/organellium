@@ -102,12 +102,20 @@ public final class PlaneEdgeAA {
     }
 
     /**
-     * Mascara por plano habilitada? DEFAULT TRUE (es el camino nuevo de producto); el
-     * kill-switch explicitamente en false vuelve al clasificador por profundidad.
+     * Mascara por plano habilitada? DEFAULT FALSE (era TRUE).
+     *
+     * [DELTA 2026-10-15] MEDIDO EN CLIENTE con un A/B de UNA SOLA variable (mismo nivel Alto,
+     * 4 muestras, respuesta PROMEDIO; lo unico distinto la mascara): con la mascara ON
+     * reaparece la RENDIJA en cada costura de bloque; con OFF desaparece. Causa: el
+     * clasificador marca como "borde real" costuras COPLANARES (falso positivo) => esos
+     * pixeles reciben el PROMEDIO => el color del bloque vecino se cuela = linea de 1px por
+     * costura. El estado validado por el General como "se ve perfecto" es el resolve UNIFORME
+     * (ver AaOptions.msaa), asi que la mascara queda como OPT-IN hasta que el clasificador no
+     * de falsos positivos en coplanares.
      */
     public static boolean enabled() {
         String raw = System.getProperty(FLAG);
-        return raw == null || parseFlag(raw);
+        return raw != null && parseFlag(raw);
     }
 
     /** Umbral efectivo en bloques (flag -> default de Cytoplasm, validado). */

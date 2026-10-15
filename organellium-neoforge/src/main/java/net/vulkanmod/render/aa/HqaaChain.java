@@ -45,12 +45,19 @@ public final class HqaaChain {
     private VulkanImage edgesImage;
     private VulkanImage weightsImage;
     private VulkanImage tempImage;
+    // [DELTA 2026-10-15] 4to target: la resolucion MSAA a 1x cuando el MSAA y la cadena
+    // corren JUNTOS (MSAA 2x + SMAA/FXAA). El camino MSAA puro resuelve DIRECTO al swapchain
+    // y retorna antes de blitToSwapchain; para combinar hay que resolver a un target 1x
+    // intermedio y que la cadena lea ESE.
+    private VulkanImage resolvedImage;
     private Framebuffer edgesFb;
     private Framebuffer weightsFb;
     private Framebuffer tempFb;
+    private Framebuffer resolvedFb;
     private RenderPass edgesRp;
     private RenderPass weightsRp;
     private RenderPass tempRp;
+    private RenderPass resolvedRp;
     private int width = -1;
     private int height = -1;
 
@@ -72,6 +79,11 @@ public final class HqaaChain {
     /** [DELTA 2026-10-14] Para el debug de bisecto: la salida del pase 1. */
     public VulkanImage edgesImage() {
         return edgesImage;
+    }
+
+    /** [DELTA 2026-10-15] El mundo ya resuelto a 1x cuando el MSAA y la cadena corren juntos. */
+    public VulkanImage resolvedImage() {
+        return resolvedImage;
     }
 
     public boolean failed() {
@@ -98,7 +110,7 @@ public final class HqaaChain {
             return false;
         }
         ensureTargets(w, h);
-        if (edgesFb == null || weightsFb == null || tempFb == null) {
+        if (edgesFb == null || weightsFb == null || tempFb == null || resolvedFb == null) {
             failed = true;
             return false;
         }
@@ -131,6 +143,67 @@ public final class HqaaChain {
 
     // Los Class<?> van en metodos para no importar las clases de pipeline aca arriba
     // (el registro es LAZY y solo debe tocar estas clases si el tier corre).
+    /**
+     * [DELTA 2026-10-15] MSAA + cadena: resuelve las N muestras del color multi-sampled a un
+     * target 1x para que la cadena pueda leerlo. Es EXACTAMENTE el mismo pipeline y los mismos
+     * uniforms que el camino MSAA puro (blitMsaaSelectToScreen + updateMsaa), con UNA
+     * diferencia: el render pass apunta a un framebuffer PROPIO en vez del swapchain. El camino
+     * MSAA puro resuelve DIRECTO al swapchain y retorna antes de blitToSwapchain; por eso la
+     * cadena nunca podia correr encima del MSAA.
+     *
+     * El caller debe haber CERRADO su render pass. Deja el target en SHADER_READ_ONLY.
+     *
+     * @return el target 1x ya resuelto, o null si no se pudo. Con null NO se abrio ningun
+     *         render pass: el caller puede caer sin riesgo al camino MSAA puro de siempre.
+     */
+    public VulkanImage resolveMsaa(VkCommandBuffer cb, MemoryStack stack, VulkanImage msaaColor,
+                                   VulkanImage msaaDepth, VulkanImage resolvedDepth,
+                                   VulkanImage msaaNormal) {
+        if (failed || msaaColor == null) {
+            return null;
+        }
+        int w = msaaColor.width;
+        int h = msaaColor.height;
+        if (w <= 0 || h <= 0) {
+            return null;
+        }
+        ensureTargets(w, h);
+        if (resolvedFb == null || resolvedImage == null) {
+            return null;
+        }
+
+        // Entradas a SHADER_READ_ONLY FUERA del render pass. La depth MSAA va a
+        // DEPTH_STENCIL_READ_ONLY porque se samplea con sampler2DMS: si no, la lectura es
+        // basura (todo cielo) -- mismo landmine que el camino MSAA puro ya documenta.
+        msaaColor.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        if (msaaDepth != null) {
+            msaaDepth.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+        }
+        if (msaaNormal != null) {
+            msaaNormal.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+        resolvedImage.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+
+        resolvedFb.beginRenderPass(cb, resolvedRp, stack);
+        Renderer.clearViewportScale();
+        Renderer.resetViewport();
+        Renderer.resetScissor();
+
+        VTextureSelector.bindTexture(0, msaaColor);
+        VTextureSelector.bindTexture(1, msaaDepth != null ? msaaDepth : VTextureSelector.getWhiteTexture());
+        VTextureSelector.bindTexture(2, resolvedDepth != null ? resolvedDepth : VTextureSelector.getWhiteTexture());
+        VTextureSelector.bindTexture(3, msaaNormal != null ? msaaNormal : VTextureSelector.getWhiteTexture());
+
+        // Mismos uniforms que el camino MSAA puro. Con el gate dormido (default de producto) el
+        // shader PROMEDIA las N muestras = el "Alto" que el General midio como "se ve perfecto".
+        DepthEdgeUniforms.updateMsaa();
+        net.vulkanmod.vulkan.util.DrawUtil.blitMsaaSelectToScreen();
+        Renderer.getInstance().endRenderPass(cb);
+
+        resolvedImage.transitionImageLayout(stack, cb, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        return resolvedImage;
+    }
+
     private static Class<? extends net.vulkanmod.vulkan.shader.pipeline.PipelineDefinition> SmaaEdgePipelineDef() {
         return net.vulkanmod.rendergraph.radiance.pipeline.SmaaEdgePipeline.class;
     }
@@ -230,15 +303,18 @@ public final class HqaaChain {
         edgesFb = Framebuffer.builder(w, h, 1, false).setFormat(VK_FORMAT_R8G8B8A8_UNORM).build();
         weightsFb = Framebuffer.builder(w, h, 1, false).setFormat(VK_FORMAT_R8G8B8A8_UNORM).build();
         tempFb = Framebuffer.builder(w, h, 1, false).setFormat(VK_FORMAT_R8G8B8A8_UNORM).build();
+        resolvedFb = Framebuffer.builder(w, h, 1, false).setFormat(VK_FORMAT_R8G8B8A8_UNORM).build();
 
         edgesImage = edgesFb.getColorAttachment();
         weightsImage = weightsFb.getColorAttachment();
         tempImage = tempFb.getColorAttachment();
+        resolvedImage = resolvedFb.getColorAttachment();
 
         // LOAD (no CLEAR): cada target se escribe completo por su pase.
         edgesRp = passFor(edgesFb);
         weightsRp = passFor(weightsFb);
         tempRp = passFor(tempFb);
+        resolvedRp = passFor(resolvedFb);
 
         width = w;
         height = h;
@@ -256,12 +332,14 @@ public final class HqaaChain {
         if (edgesRp != null) edgesRp.cleanUp();
         if (weightsRp != null) weightsRp.cleanUp();
         if (tempRp != null) tempRp.cleanUp();
+        if (resolvedRp != null) resolvedRp.cleanUp();
         if (edgesFb != null) edgesFb.cleanUp();
         if (weightsFb != null) weightsFb.cleanUp();
         if (tempFb != null) tempFb.cleanUp();
-        edgesRp = weightsRp = tempRp = null;
-        edgesFb = weightsFb = tempFb = null;
-        edgesImage = weightsImage = tempImage = null;
+        if (resolvedFb != null) resolvedFb.cleanUp();
+        edgesRp = weightsRp = tempRp = resolvedRp = null;
+        edgesFb = weightsFb = tempFb = resolvedFb = null;
+        edgesImage = weightsImage = tempImage = resolvedImage = null;
         width = -1;
         height = -1;
     }

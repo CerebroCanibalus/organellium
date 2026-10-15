@@ -135,7 +135,15 @@ public final class DepthEdgeUniforms {
         float[] ab = DepthEdgeAA.projectionTerms(DepthEdgeAA.PROJECTION_NEAR,
                 DepthEdgeAA.farDistance(renderDistanceChunks));
 
-        PARAMS.putFloat(0, GaussianAA.taaActive()
+        // [DELTA 2026-10-15] BUG CORREGIDO: el enable estaba atado a GaussianAA.taaActive(), que
+        // es un PROXY de "hay AA?" (active() || mode() != OFF). Con aaLevel=0 (Off) + el flag de
+        // diagnostico -Dorganellium.render.msaa=N, taaActive() era FALSE => enable=0 => el shader
+        // caia en su kill-switch (msaa_select.fsh:239, "fragColor = color0") => resolvia SOLO la
+        // muestra 0 = CERO MSAA, en silencio. La condicion real es "hay algo que resolver", y eso
+        // es exactamente AaOptions.msaa() (el unico gate de los dos callers de este update).
+        // Con el tier Alto el valor es identico al viejo (msaa()==true ahi), asi que no cambia
+        // nada de lo ya validado; lo que arregla es el camino de diagnostico y el combo con HQAA.
+        PARAMS.putFloat(0, AaOptions.msaa()
                 ? (DepthEdgeAA.responseSelect() ? 2.0f : 1.0f) : 0.0f);
         PARAMS.putFloat(4, t[0]);
         PARAMS.putFloat(8, t[1]);

@@ -111,6 +111,8 @@ public class DefaultMainPass implements MainPass {
     private int scaledFramebufferSamples = 1;
     // [DELTA v13] evidencia one-shot del resolve MSAA.
     private boolean msaaResolveLogged;
+    // [DELTA 2026-10-15] evidencia one-shot del combo MSAA + cadena HQAA.
+    private boolean msaaHqaaLogged;
     private int scaledColorAttachmentGlId = -1;
     private int scaledDepthAttachmentGlId = -1;
     private boolean renderScaleResolvedThisFrame;
@@ -991,6 +993,61 @@ public class DefaultMainPass implements MainPass {
             if (net.vulkanmod.render.aa.AaOptions.msaa() && this.scaledFramebuffer != null
                     && this.scaledFramebuffer.getMsaaColor() != null) {
                 VulkanImage msaa = this.scaledFramebuffer.getMsaaColor();
+
+                // [DELTA 2026-10-15] MSAA + cadena HQAA (la combinacion que el General pidio
+                // medir): MSAA = cobertura de geometria exacta; SMAA/FXAA = aliasing de TEXTURAS
+                // (que el MSAA no puede ver: sombrea 1 vez por pixel) + hojas/pasto (que el MSAA
+                // no cubre sin alpha-to-coverage). El camino MSAA puro resuelve DIRECTO al
+                // swapchain y retorna antes de blitToSwapchain; aca se resuelve a un target 1x y
+                // la cadena corre ENCIMA. Si resolveMsaa() devuelve null NO se abrio ningun
+                // render pass => se cae sin riesgo al camino MSAA puro de abajo.
+                //
+                // ATENCION (2026-10-15): este combo se creyo culpable de la RENDIJA y se
+                // revirtio; era FALSO. La rendija la causaba PlaneEdgeAA activo por defecto
+                // (ya arreglado: default OFF). Ver AGENTS.md + hqaa-integration.md CORRECCION.
+                if (net.vulkanmod.render.aa.AaOptions.hqaa()) {
+                    net.vulkanmod.render.aa.HqaaChain chain = net.vulkanmod.render.aa.HqaaChain.instance();
+                    // re-armar la copia de la depth del mundo para el frame siguiente (mismo
+                    // motivo que el camino MSAA puro: sin esto el shader bindea blanco y TODO
+                    // se clasifica como cielo).
+                    this.depthEdgeWantWorldDepth = true;
+                    VulkanImage resolved = chain.resolveMsaa(commandBuffer, stack, msaa,
+                            this.scaledFramebuffer.getMsaaDepth(), this.depthEdgeWorldDepth,
+                            this.scaledFramebuffer.getMsaaColor2());
+                    if (resolved != null) {
+                        boolean ok = chain.runIntermediates(commandBuffer, resolved);
+                        // Evidencia one-shot (objetiva, sin depender del ojo): que el combo
+                        // CORRIO y con cuantas muestras. Si esta linea aparece con samples=N,
+                        // el MSAA se resolvio a 1x y la cadena corrio encima.
+                        if (!this.msaaHqaaLogged) {
+                            this.msaaHqaaLogged = true;
+                            net.vulkanmod.Initializer.LOGGER.info(
+                                    "[MSAA+HQAA] resolve MSAA a 1x + cadena SMAA+FXAA: samples={} mundo={}x{} cadenaOk={}",
+                                    this.scaledFramebuffer.getSamples(), resolved.width, resolved.height, ok);
+                        }
+                        this.swapChain.getColorAttachment().transitionImageLayout(stack, commandBuffer,
+                                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                        this.swapChain.beginRenderPass(commandBuffer, this.presentRenderPass, stack);
+                        Renderer.clearViewportScale();
+                        Renderer.resetViewport();
+                        Renderer.resetScissor();
+                        if (ok) {
+                            VTextureSelector.bindTexture(0, chain.tempImage());
+                            VTextureSelector.bindTexture(1, chain.weightsImage());
+                            net.vulkanmod.render.aa.DepthEdgeUniforms.updateSmaaBlend(
+                                    resolved.width, resolved.height);
+                            DrawUtil.blitSmaaBlendToScreen();
+                        } else {
+                            // kill-switch suave: sin cadena queda el MSAA resuelto (el "Alto").
+                            VTextureSelector.bindTexture(0, resolved);
+                            DrawUtil.blitRenderScaleToScreen();
+                        }
+                        if (!keepRendering) {
+                            Renderer.getInstance().endRenderPass(commandBuffer);
+                        }
+                        return;
+                    }
+                }
                 // [DELTA v13] La depth MSAA se SAMPLEA (sampler2DMS) => transicion obligatoria
                 // a DEPTH_STENCIL_READ_ONLY_OPTIMAL (si no, la lectura es basura: todo cielo).
                 // beginDynamicRendering la devuelve a ATTACHMENT por transitionIfNeeded.
