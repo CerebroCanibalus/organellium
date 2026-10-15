@@ -1,8 +1,8 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
-package team.visceral.organellium.worldgen.cauce.scheduler;
+package team.visceral.organellium.render.bridge.cauce.scheduler;
 
 import team.visceral.cytoplasm.scheduler.region.VerticalPriority;
-import team.visceral.organellium.worldgen.cauce.metrics.VertigoMetrics;
+import team.visceral.organellium.render.bridge.cauce.metrics.VertigoMetrics;
 import team.visceral.organellium.render.chunk.ChunkUpdateType;
 import team.visceral.organellium.render.chunk.RenderSection;
 

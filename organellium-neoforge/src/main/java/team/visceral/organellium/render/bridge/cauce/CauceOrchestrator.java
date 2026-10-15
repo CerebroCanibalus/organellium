@@ -1,8 +1,8 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
-package team.visceral.organellium.worldgen.cauce;
+package team.visceral.organellium.render.bridge.cauce;
 
 import team.visceral.organellium.Organellium;
-import team.visceral.organellium.worldgen.cauce.scheduler.CauceScheduler;
+import team.visceral.organellium.render.bridge.cauce.scheduler.CauceScheduler;
 
 // Punto de entrada único de Cauce: inicializa el scheduler, aplica compat checks y
 // expone los toggles de runtime (/organellium module cauce).

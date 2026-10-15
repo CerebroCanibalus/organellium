@@ -1,5 +1,5 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
-package team.visceral.organellium.worldgen.cauce.metrics;
+package team.visceral.organellium.render.bridge.cauce.metrics;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrays;
@@ -12,8 +12,8 @@ import net.minecraft.network.chat.Component;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import team.visceral.organellium.worldgen.cauce.CauceGameTestSession;
-import team.visceral.organellium.worldgen.cauce.scheduler.CauceLane;
+import team.visceral.organellium.render.bridge.cauce.CauceGameTestSession;
+import team.visceral.organellium.render.bridge.cauce.scheduler.CauceLane;
 
 import java.util.Locale;
 
@@ -191,10 +191,10 @@ public class ChunkLifecycleMetrics {
         LOGGER.info(buildReport());
         // W2.5: telemetría VERTIGO en la misma ventana (auto-log para A/B automatizados).
         // Siempre se loguea: la distribución |dy| es el BASELINE también cuando está OFF.
-        String vertigoState = team.visceral.organellium.worldgen.cauce.scheduler.VertigoConfig.enabled()
+        String vertigoState = team.visceral.organellium.render.bridge.cauce.scheduler.VertigoConfig.enabled()
                 ? "ON" : "OFF";
         LOGGER.info("[Vertigo " + vertigoState + "] "
-                + team.visceral.organellium.worldgen.cauce.metrics.VertigoMetrics.getInstance().report());
+                + team.visceral.organellium.render.bridge.cauce.metrics.VertigoMetrics.getInstance().report());
 
         clearLatencies();
     }

@@ -342,10 +342,10 @@ TOPICS = {
         # cauce esta en nuestro repo, no en el jar
         "source": "organellium",
         "classes": [
-            "team.visceral.organellium.worldgen.cauce.CauceOrchestrator",
-            "team.visceral.organellium.worldgen.cauce.scheduler.CauceScheduler",
-            "team.visceral.organellium.worldgen.cauce.scheduler.CauceLaneExecutor",
-            "team.visceral.organellium.worldgen.cauce.jobs.CauceChunkJobRouter",
+            "team.visceral.organellium.render.bridge.cauce.CauceOrchestrator",
+            "team.visceral.organellium.render.bridge.cauce.scheduler.CauceScheduler",
+            "team.visceral.organellium.render.bridge.cauce.scheduler.CauceLaneExecutor",
+            "team.visceral.organellium.render.bridge.cauce.jobs.CauceChunkJobRouter",
             "team.visceral.organellium.render.chunk.RenderSectionManager",
         ],
         "flow": "RenderSectionManager.submitRebuildTasks -> CauceChunkJobRouter.submitBuild -> CauceScheduler.submit -> CauceLaneExecutor.tryAcquire -> ThreadPoolExecutor.execute",

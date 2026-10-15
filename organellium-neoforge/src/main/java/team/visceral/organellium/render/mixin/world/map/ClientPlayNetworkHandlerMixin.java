@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.render.mixin.world.map;
 
-import team.visceral.organellium.worldgen.cauce.metrics.ChunkLifecycleMetrics;
+import team.visceral.organellium.render.bridge.cauce.metrics.ChunkLifecycleMetrics;
 import team.visceral.organellium.render.chunk.map.ChunkStatus;
 import team.visceral.organellium.render.chunk.map.ChunkTrackerHolder;
 import net.minecraft.client.multiplayer.ClientLevel;

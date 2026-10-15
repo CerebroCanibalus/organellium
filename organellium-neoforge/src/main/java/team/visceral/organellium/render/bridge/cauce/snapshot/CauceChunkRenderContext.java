@@ -1,5 +1,5 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
-package team.visceral.organellium.worldgen.cauce.snapshot;
+package team.visceral.organellium.render.bridge.cauce.snapshot;
 
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.SectionPos;

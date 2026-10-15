@@ -1,5 +1,5 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
-package team.visceral.organellium.worldgen.cauce.metrics;
+package team.visceral.organellium.render.bridge.cauce.metrics;
 
 import java.util.ArrayList;
 import java.util.Collections;

@@ -1,9 +1,9 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
-package team.visceral.organellium.worldgen.cauce.scheduler;
+package team.visceral.organellium.render.bridge.cauce.scheduler;
 
 import team.visceral.organellium.Organellium;
-import team.visceral.organellium.worldgen.cauce.CauceConfig;
-import team.visceral.organellium.worldgen.cauce.metrics.CauceLaneMetrics;
+import team.visceral.organellium.render.bridge.cauce.CauceConfig;
+import team.visceral.organellium.render.bridge.cauce.metrics.CauceLaneMetrics;
 
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;

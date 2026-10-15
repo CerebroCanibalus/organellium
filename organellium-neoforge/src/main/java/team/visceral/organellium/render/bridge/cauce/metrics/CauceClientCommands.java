@@ -1,13 +1,13 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
-package team.visceral.organellium.worldgen.cauce.metrics;
+package team.visceral.organellium.render.bridge.cauce.metrics;
 
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
-import team.visceral.organellium.worldgen.cauce.CauceConfig;
-import team.visceral.organellium.worldgen.cauce.CauceOrchestrator;
-import team.visceral.organellium.worldgen.cauce.CauceGameTestSession;
+import team.visceral.organellium.render.bridge.cauce.CauceConfig;
+import team.visceral.organellium.render.bridge.cauce.CauceOrchestrator;
+import team.visceral.organellium.render.bridge.cauce.CauceGameTestSession;
 
 // Expuestos también bajo /organellium cauce status|metrics|gametest.
 public class CauceClientCommands {

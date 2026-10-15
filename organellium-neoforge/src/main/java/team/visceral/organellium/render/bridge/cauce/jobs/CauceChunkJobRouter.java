@@ -1,11 +1,11 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
-package team.visceral.organellium.worldgen.cauce.jobs;
+package team.visceral.organellium.render.bridge.cauce.jobs;
 
 import net.minecraft.client.multiplayer.ClientLevel;
 import team.visceral.organellium.Organellium;
-import team.visceral.organellium.worldgen.cauce.CauceOrchestrator;
-import team.visceral.organellium.worldgen.cauce.scheduler.CauceLane;
-import team.visceral.organellium.worldgen.cauce.scheduler.CauceLaneExecutor;
+import team.visceral.organellium.render.bridge.cauce.CauceOrchestrator;
+import team.visceral.organellium.render.bridge.cauce.scheduler.CauceLane;
+import team.visceral.organellium.render.bridge.cauce.scheduler.CauceLaneExecutor;
 import team.visceral.organellium.render.chunk.compile.ChunkBuildContext;
 import team.visceral.organellium.render.chunk.compile.ChunkBuildOutput;
 import team.visceral.organellium.render.chunk.compile.GlobalChunkBuildContext;

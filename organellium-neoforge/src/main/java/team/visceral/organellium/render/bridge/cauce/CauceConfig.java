@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
-package team.visceral.organellium.worldgen.cauce;
+package team.visceral.organellium.render.bridge.cauce;
 
-import team.visceral.organellium.worldgen.cauce.scheduler.CauceLane;
+import team.visceral.organellium.render.bridge.cauce.scheduler.CauceLane;
 // Lee system properties (-Dorganellium.cauce.*) y soporta override en caliente.
 public final class CauceConfig {
     private static final boolean ENABLED = Boolean.getBoolean("organellium.cauce.enabled");

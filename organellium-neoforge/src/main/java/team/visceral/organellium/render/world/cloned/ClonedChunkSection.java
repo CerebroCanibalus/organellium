@@ -6,7 +6,7 @@ import it.unimi.dsi.fastutil.ints.Int2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectFunction;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
-import team.visceral.organellium.worldgen.cauce.snapshot.SectionSnapshot;
+import team.visceral.organellium.render.bridge.cauce.snapshot.SectionSnapshot;
 import team.visceral.organellium.render.world.ReadableContainerExtended;
 import team.visceral.organellium.render.world.WorldSlice;
 import team.visceral.organellium.Organellium;

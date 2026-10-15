@@ -1,5 +1,5 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
-package team.visceral.organellium.worldgen.cauce.jobs;
+package team.visceral.organellium.render.bridge.cauce.jobs;
 
 import team.visceral.organellium.common.util.CancellationToken;
 
