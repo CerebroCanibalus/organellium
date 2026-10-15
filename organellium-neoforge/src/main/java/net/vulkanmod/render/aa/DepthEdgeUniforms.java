@@ -191,7 +191,9 @@ public final class DepthEdgeUniforms {
         // BUG CORREGIDO: con el valor viejo (GaussianAA.taaActive() ? 1 : 0) el shader caia
         // en su KILL-SWITCH en TODOS los casos alcanzables (la ruta exige taaActive()==false
         // => x==0 => copiaba el color sin AA) => el GAA era INALCANZABLE por construccion.
-        PARAMS.putFloat(0, 1.0f);
+        // [DELTA 2026-10-14] x = 2 => TAA (reproyeccion + clamping + mezcla) para el tier BAJO;
+        // x = 1 => SELECCION GAA (no usado por la escalera, queda para diagnostico).
+        PARAMS.putFloat(0, AaOptions.taa() ? 2.0f : 1.0f);
         // [DELTA v13] Params.y = nT (camino SSAA) o nSamples (camino MSAA): los modos son
         // excluyentes, el shader de cada camino lee el suyo.
         int msaaSamples = AaOptions.msaaSamples();

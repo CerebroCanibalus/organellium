@@ -1430,6 +1430,13 @@ public class DefaultMainPass implements MainPass {
             Renderer.getInstance().endRenderPass(commandBuffer);
         }
 
+        // [DELTA 2026-10-14] LAZO CERRADO del TAA: el historial del frame siguiente DEBE ser la
+        // SALIDA ACUMULADA (no el render crudo). El caller copio el CRUDO al ring slot antes
+        // del resolve (slot 0 = ColorSampler del frame actual); aca se re-copia la salida ya
+        // resuelta para que el proximo frame lea la acumulacion. Sin esto el blend es de 2
+        // frames y no hay TAA (es el bug que dejaba la estela / cero AA).
+        this.taaRing[cur] = snapshotColor(this.taaRing[cur], this.scaledFramebuffer);
+
         this.taaRingFrame++;
     }
 

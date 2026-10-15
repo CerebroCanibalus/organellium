@@ -92,8 +92,8 @@ public final class AaOptions {
     /** Etiqueta del modo (la usa el menu). ASCII puro: Java compila en cp1252 en Windows. */
     public static String label(int mode) {
         return switch (normalize(mode)) {
-            case BAJO -> "Bajo (MSAA 2x)";
-            case ALTO -> "Alto (SSAA 2x)";
+            case BAJO -> "Bajo (TAA)";
+            case ALTO -> "Alto (MSAA 4x)";
             default -> "Off";
         };
     }
@@ -110,17 +110,26 @@ public final class AaOptions {
      * resolucion nativa, leidas con sampler2DMS en el resolve).
      */
     public static boolean msaa() {
-        // [DELTA 2026-10-14] ALTO es SUPERMUESTREO (render a 2x + downsample del present), NO
-        // resolve MSAA: si los dos corren juntos el resolve MSAA lee el framebuffer Sx con
-        // coordenadas 1x (lee un solo cuadrante de la imagen).
-        if (supersample()) {
-            return false;
-        }
-        if (supersampleOverride() > 1) {
-            return false;
-        }
-        int m = mode();
-        return m == BAJO;
+        // [DELTA 2026-10-14] MSAA UNIFORME = tier ALTO. MEDIDO EN CLIENTE ("se ve perfecto"):
+        // con el resolve UNIFORME (sin mascara) y SIN jitter, el MSAA 4x reemplaza al SSAA 2x
+        // a ~1x fill en vez de 4x pixeles. El "grid" historico NO era el MSAA: era el JITTER
+        // sin acumulador (VtuJitter, activo porque el backend quedaba en VTU) + la frontera
+        // que creaba la mascara (pixeles promediados vs no promediados).
+        return mode() == ALTO || msaaDiagnosticSamples() > 0;
+    }
+
+    /** Muestras del MSAA de diagnostico (2|4); 0 si el flag no esta. */
+    public static int msaaDiagnosticSamples() {
+        int n = Integer.getInteger("organellium.render.msaa", 0);
+        return n >= 2 ? Math.min(4, n) : 0;
+    }
+
+    /**
+     * [DELTA 2026-10-14] BAJO = TAA (jitter sub-pixel + historial + reproyeccion por camara +
+     * clamping de vecindario). Costo ~1x fill + el historial. Decision del General.
+     */
+    public static boolean taa() {
+        return mode() == BAJO;
     }
 
     /**
@@ -131,7 +140,9 @@ public final class AaOptions {
      * del autor solo paga a 16+ capturas, donde el dither ya es fino.
      */
     public static boolean supersample() {
-        return mode() == ALTO;
+        // [DELTA 2026-10-14] La escalera ya NO usa SSAA: ALTO = MSAA 4x uniforme (mas barato y
+        // medido como "perfecto"). El SSAA sigue alcanzable por el override aaSpatial.
+        return false;
     }
 
     /**
@@ -156,11 +167,11 @@ public final class AaOptions {
 
     /** Muestras MSAA del nivel (2|4); 0 si el nivel es Off. */
     public static int msaaSamples() {
-        // [DELTA 2026-10-14] ALTO = 0: es SSAA, no MSAA (ver supersample()).
-        return switch (mode()) {
-            case BAJO -> 2;
-            default -> 0;
-        };
+        // [DELTA 2026-10-14] ALTO = MSAA 4x UNIFORME; el flag de diagnostico puede forzar 2|4.
+        if (mode() == ALTO) {
+            return 4;
+        }
+        return msaaDiagnosticSamples();
     }
 
     /**
@@ -210,6 +221,8 @@ public final class AaOptions {
      * jitter de frustum sin acumulador temporal mueve la imagen entera entre frames.
      */
     public static boolean frustumJitter() {
-        return false;
+        // [DELTA 2026-10-14] BAJO = TAA: el jitter sub-pixel por frame ES su fuente de
+        // muestras (sin el, el historial acumularia la MISMA imagen => cero AA).
+        return taa();
     }
 }

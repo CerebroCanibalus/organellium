@@ -73,6 +73,74 @@ void main() {
         return;
     }
 
+    // [DELTA 2026-10-14] TAA (DepthEdgeParams.x > 1.5): el tier BAJO. REPROYECTA el historial
+    // y MEZCLA (promedia) con CLAMPING DE VECINDARIO. Distinto de la SELECCION (x == 1, el
+    // GAA): la seleccion COPIA una muestra (dither de N niveles); el TAA PROMEDIA con rechazo
+    // de muestras viejas. El clamping (min/max del vecindario 3x3 del frame ACTUAL) es lo que
+    // evita el ghosting y era exactamente lo que faltaba cuando el acumulador viejo dejo la
+    // "estela": sin el, una muestra vieja entra tal cual y se arrastra.
+    if (DepthEdgeParams.x > 1.5) {
+        vec2 pxSize = vec2(DepthEdgeProj.x, DepthEdgeProj.y);
+        float d = texture(DepthSampler, texCoord).r;
+
+        // Reproyeccion: mundo desde el depth (matriz zZeroToOne) -> clip del frame ANTERIOR
+        // -> UV previa. El terreno es ESTATICO => la reproyeccion por camara es exacta.
+        vec4 wp = FogInvMVPMat * vec4(texCoord * 2.0 - 1.0, d, 1.0);
+        vec3 world = wp.xyz / max(abs(wp.w), 1.0e-9);
+        vec4 pc = FogPrevMVP * vec4(world, 1.0);
+        vec2 prevUV = (pc.xy / max(abs(pc.w), 1.0e-9)) * 0.5 + 0.5;
+
+        // [DELTA 2026-10-14] VARIANCE CLIPPING (Salvi 2016) en vez de min/max PUROS: en el
+        // terreno LEJANO cada pixel abarca muchos bloques => el vecindario 3x3 tiene un rango
+        // de color enorme (aliasing de la escalera voxel) => min/max queda DEMASIADO permisivo
+        // y deja pasar historial viejo => ghosting a la lejania (medido por el General: cerca
+        // casi no ghostea porque el vecindario es homogeneo). El recorte por DESVIACION acota
+        // el rango segun la variacion real del frame actual.
+        vec3 m1 = vec3(0.0);
+        vec3 m2 = vec3(0.0);
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                vec3 c = texture(ColorSampler, texCoord + vec2(float(x), float(y)) * pxSize).rgb;
+                m1 += c;
+                m2 += c * c;
+            }
+        }
+        m1 /= 9.0;
+        m2 /= 9.0;
+        vec3 sigma = sqrt(max(m2 - m1 * m1, vec3(0.0)));
+        vec3 mn = m1 - 1.25 * sigma;
+        vec3 mx = m1 + 1.25 * sigma;
+
+        // Fuera de pantalla (disoclusion) => historial invalido => se usa el frame actual.
+        bool offScreen = any(lessThan(prevUV, vec2(0.0))) || any(greaterThan(prevUV, vec2(1.0)));
+        vec3 hist = clamp(texture(HistorySampler, prevUV).rgb, mn, mx);
+
+        // [DELTA 2026-10-14] RECHAZO por LUMINANCIA + BORDE DE PROFUNDIDAD (tecnica tomada de
+        // Salt's Anti Aliasing, taa_resolve.fsh) + factor de MOVIMIENTO. El peso del historial
+        // baja donde el frame actual difiere del historial (luminancia) o donde hay un borde de
+        // profundidad. MOTIVO MEDIDO (General): el ghosting era "mas que nada a la lejania" --
+        // alla cada pixel cruza muchos escalones voxel, o sea el borde de profundidad es DENSO
+        // justo donde ghosteaba; cerca el vecindario es homogeneo y no hace falta rechazar.
+        float depthEdge = 0.0;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                float dn = texture(DepthSampler, texCoord + vec2(float(x), float(y)) * pxSize).r;
+                depthEdge = max(depthEdge, abs(d - dn) / max(1.0 - d, 1.0e-5));
+            }
+        }
+        float lumaDelta = abs(dot(current, vec3(0.299, 0.587, 0.114))
+                            - dot(hist, vec3(0.299, 0.587, 0.114)));
+        float rejection = clamp(lumaDelta * 2.5 + depthEdge * 12.0, 0.0, 1.0);
+        float motion = clamp(DepthEdgeProj.w, 0.0, 1.0);
+
+        // alpha = peso del frame ACTUAL: sube con el rechazo y con el movimiento (menos historia
+        // = menos estela). offScreen (disoclusion) => frame actual puro.
+        float alpha = offScreen ? 1.0
+                : clamp(0.12 + rejection * 0.70 + motion * 0.50, 0.0, 1.0);
+        fragColor = vec4(mix(hist, current, alpha), 1.0);
+        return;
+    }
+
     int nS = max(1, int(DepthEdgeParams.z + 0.5));   // sub-posiciones por eje
     int nT = clamp(int(DepthEdgeParams.y + 0.5), 1, 4);   // muestras temporales (anillo=4)
     float phase = DepthEdgeParams.w;

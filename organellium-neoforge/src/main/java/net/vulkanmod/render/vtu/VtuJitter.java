@@ -20,6 +20,20 @@ public final class VtuJitter {
         prevPixelX = pixelX;
         prevPixelY = pixelY;
 
+        // [DELTA 2026-10-14] NO JITTER en el camino MSAA: su resolve NO acumula historia, asi
+        // que las sub-posiciones no las consume nadie => el jitter solo hace TEMBLAR la imagen
+        // +-0.5px por frame (el bug historico "movia el cielo entre frames"). En costuras de
+        // alto contraste (cada borde de bloque) eso se ve como lineas parpadeando = "rejilla",
+        // y ademas mata la percepcion del AA fino. CONTAMINO TODAS las pruebas de MSAA: con el
+        // menu != Off, taaActive() dejaba el backend en VTU => wanted=true => jitter activo
+        // aunque el resolve MSAA no acumulara. Los caminos VSR/VTU y TAA SI acumulan: intactos.
+        if (net.vulkanmod.render.aa.AaOptions.msaa()) {
+            phase = 0;
+            pixelX = 0.0f;
+            pixelY = 0.0f;
+            return;
+        }
+
         int width = 0;
         int height = 0;
 

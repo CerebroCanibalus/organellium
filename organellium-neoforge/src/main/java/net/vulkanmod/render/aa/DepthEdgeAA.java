@@ -478,6 +478,12 @@ public final class DepthEdgeAA {
      * depth|spread) fuerzan el gate porque pintan con el clasificador.
      */
     public static boolean gateEnabled() {
+        // [DELTA 2026-10-14] El MSAA es SIEMPRE de resolve UNIFORME: la mascara crea una
+        // frontera "promediado / no promediado" que se ve como rejilla en cada costura de
+        // bloque. MEDIDO EN CLIENTE: con el resolve uniforme + sin jitter "se ve perfecto".
+        if (net.vulkanmod.render.aa.AaOptions.msaa()) {
+            return false;
+        }
         String raw = System.getProperty(FLAG);
         boolean on = raw == null || !"false".equalsIgnoreCase(raw.trim());
         return on || parseDebugMode(System.getProperty(DEBUG_FLAG, "off")) != DEBUG_OFF;
