@@ -130,6 +130,36 @@ public class DrawUtil {
 
     private static boolean fxaaBuildFailed;
 
+    // [DELTA 2026-10-14] HQAA pase 4: mezcla de vecindario de SMAA (cierra la cadena). Lee el
+    // slot 0 (salida del FXAA) + el slot 1 (los pesos del pase 2). Lazy como los otros.
+    public static void blitSmaaBlendToScreen() {
+        PipelineManager manager = Renderer.getInstance().getPipelineManager();
+        GraphicsPipeline pipeline = manager.getPipeline(PipelineManager.PIPELINE_SMAA_BLEND);
+
+        if (pipeline == null && !smaaBlendBuildFailed) {
+            try {
+                net.vulkanmod.vulkan.shader.pipeline.PipelineRegistry.register(
+                        net.vulkanmod.rendergraph.radiance.pipeline.SmaaBlendPipeline.class);
+                pipeline = net.vulkanmod.vulkan.shader.pipeline.PipelineRegistry.get(
+                        net.vulkanmod.rendergraph.radiance.pipeline.SmaaBlendPipeline.class);
+                manager.registerPipeline(PipelineManager.PIPELINE_SMAA_BLEND, pipeline);
+            } catch (Throwable t) {
+                smaaBlendBuildFailed = true;
+                net.vulkanmod.render.aa.DepthEdgeAA.logPipelineFailure(t);
+                pipeline = null;
+            }
+        }
+
+        if (pipeline != null) {
+            blit(pipeline);
+            return;
+        }
+
+        blit(manager.getPipeline(PipelineManager.PIPELINE_RENDER_SCALE_BLIT));
+    }
+
+    private static boolean smaaBlendBuildFailed;
+
     public static void blit(GraphicsPipeline blitPipeline) {
         RenderSystem.disableCull();
         VRenderSystem.setPrimitiveTopologyGL(GL11.GL_TRIANGLES);

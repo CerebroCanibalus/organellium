@@ -882,6 +882,57 @@ public class DefaultMainPass implements MainPass {
     }
 
     private void blitToSwapchain(VulkanImage depthEdgeDepth) {
+        // [DELTA 2026-10-14] HQAA (tier MEDIA completo): cadena SMAA+FXAA. Precedencia maxima.
+        // El caller ya abrio el render pass del swapchain => se CIERRA, corren los 3 pases
+        // intermedios, y se REABRE para la mezcla final (mismo patron que resolveTaa).
+        if (net.vulkanmod.render.aa.AaOptions.hqaa()) {
+            net.vulkanmod.render.aa.HqaaChain chain = net.vulkanmod.render.aa.HqaaChain.instance();
+            VulkanImage worldColor = this.mainFramebuffer.getColorAttachment();
+            VkCommandBuffer cb = Renderer.getCommandBuffer();
+
+            Renderer.getInstance().endRenderPass(cb);
+            boolean ok = chain.runIntermediates(cb, worldColor);
+
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                this.swapChain.getColorAttachment().transitionImageLayout(stack, cb,
+                        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                this.swapChain.beginRenderPass(cb, this.presentRenderPass, stack);
+                Renderer.clearViewportScale();
+                Renderer.resetViewport();
+                Renderer.resetScissor();
+
+                if (ok) {
+                    // [DELTA 2026-10-14] BISECTO: -Dorganellium.render.hqaa.debug=edges|weights|fxaa
+                    // pinta esa etapa intermedia como color (copia plana) para ver DONDE se pierde
+                    // la imagen. Sin el flag corre la mezcla normal.
+                    String dbg = System.getProperty("organellium.render.hqaa.debug", "");
+                    if (!dbg.isEmpty()) {
+                        VulkanImage stage = switch (dbg.trim().toLowerCase()) {
+                            case "edges" -> chain.edgesImage();
+                            case "weights" -> chain.weightsImage();
+                            default -> chain.tempImage();
+                        };
+                        if (stage != null) {
+                            VTextureSelector.bindTexture(0, stage);
+                            DrawUtil.blitRenderScaleToScreen();
+                            return;
+                        }
+                    }
+                    VTextureSelector.bindTexture(0, chain.tempImage());
+                    VTextureSelector.bindTexture(1, chain.weightsImage());
+                    net.vulkanmod.render.aa.DepthEdgeUniforms.updateSmaaBlend(
+                            worldColor.width, worldColor.height);
+                    DrawUtil.blitSmaaBlendToScreen();
+                } else {
+                    // Kill-switch suave: si la cadena no arranco, FXAA solo (el tier sigue vivo).
+                    VTextureSelector.bindTexture(0, worldColor);
+                    net.vulkanmod.render.aa.DepthEdgeUniforms.updateFxaa();
+                    DrawUtil.blitFxaaToScreen();
+                }
+            }
+            return;
+        }
+
         // [DELTA 2026-10-14] FXAA (tier BAJO): post-proceso espacial sobre el color del mundo
         // (slot 0 ya bindeado por el caller). Tiene precedencia sobre los otros caminos.
         if (net.vulkanmod.render.aa.AaOptions.fxaa()) {

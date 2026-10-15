@@ -16,13 +16,8 @@ public final class SmaaWeightsPipeline implements PipelineDefinition {
     static class FragUbo {
         // Params = 1/width, 1/height, enable, reservado.
         Vector4f DepthEdgeParams;
-        // Kernel = searchRadius, corners, areaRange, reservado.
+        // Kernel = searchRadius, corners, areaRangeDiag, reservado.
         Vector4f DepthEdgeKernel;
-        // Offsets de SMAA (los arma el CPU igual que el VS de HQAA, lineas 1336-1343).
-        Vector4f Offsets0;
-        Vector4f Offsets1;
-        // Offsets2.xyz = offset[2]; .w libre.
-        Vector4f Offsets2;
     }
 
     // binding 1 = slot 0 = mapa de bordes (salida del pase 1).

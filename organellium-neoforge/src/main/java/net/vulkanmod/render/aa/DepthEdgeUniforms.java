@@ -224,6 +224,46 @@ public final class DepthEdgeUniforms {
         return FLAGS;
     }
 
+    // ---------------------------------------------------------------- cadena HQAA
+    // [DELTA 2026-10-14] Los 3 pases de SMAA reusan los mismos buffers (los pases son
+    // secuenciales dentro del frame => reescribir entre pases es seguro).
+
+    /** Pase 1 (deteccion de bordes): Params = (1/w,1/h,enable,umbral base); Kernel = (dynamicRange, lowLuma, smallestColorStep, _). */
+    public static void updateSmaaEdge(int w, int h) {
+        PARAMS.putFloat(0, w > 0 ? 1.0f / w : 0.0f);
+        PARAMS.putFloat(4, h > 0 ? 1.0f / h : 0.0f);
+        PARAMS.putFloat(8, 1.0f);
+        PARAMS.putFloat(12, 0.10f);
+        KERNEL.putFloat(0, 0.15f);
+        KERNEL.putFloat(4, 0.5f);
+        KERNEL.putFloat(8, 1.0f / 255.0f);
+        KERNEL.putFloat(12, 0.0f);
+    }
+
+    /** Pase 2 (pesos): Params = (1/w,1/h,enable,_); Kernel = (searchRadius, corners, areaRangeDiag, _). */
+    public static void updateSmaaWeights(int w, int h) {
+        PARAMS.putFloat(0, w > 0 ? 1.0f / w : 0.0f);
+        PARAMS.putFloat(4, h > 0 ? 1.0f / h : 0.0f);
+        PARAMS.putFloat(8, 1.0f);
+        PARAMS.putFloat(12, 0.0f);
+        KERNEL.putFloat(0, 12.0f);
+        KERNEL.putFloat(4, 0.25f);
+        KERNEL.putFloat(8, 12.0f);
+        KERNEL.putFloat(12, 0.0f);
+    }
+
+    /** Pase 3 (mezcla): Params = (1/w,1/h,enable,_); Kernel = (noiseControl, _, _, _). */
+    public static void updateSmaaBlend(int w, int h) {
+        PARAMS.putFloat(0, w > 0 ? 1.0f / w : 0.0f);
+        PARAMS.putFloat(4, h > 0 ? 1.0f / h : 0.0f);
+        PARAMS.putFloat(8, 1.0f);
+        PARAMS.putFloat(12, 0.0f);
+        KERNEL.putFloat(0, 0.0f);
+        KERNEL.putFloat(4, 0.0f);
+        KERNEL.putFloat(8, 0.0f);
+        KERNEL.putFloat(12, 0.0f);
+    }
+
     /** Escribe los uniforms del frame (una vez por present, antes del draw). */
     public static void update() {        // [DELTA v10] Diseno nuevo: resolve por SELECCION (docs/architecture/aa-gaussian.md).
         // Params: x=enable, y=nT (temporales), z=nS (sub-posiciones por eje), w=fase.

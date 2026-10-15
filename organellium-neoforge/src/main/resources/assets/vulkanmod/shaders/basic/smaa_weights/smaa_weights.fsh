@@ -19,13 +19,10 @@
 layout(binding = 0) uniform UBO {
     // x = 1/width, y = 1/height, z = enable, w = reserved
     vec4 DepthEdgeParams;
-    // x = searchRadius (iteraciones), y = corners (0..1), z = areaRange (16), w = reserved
+    // x = searchRadius (iteraciones), y = corners (0..1), z = areaRangeDiag, w = reserved
     vec4 DepthEdgeKernel;
-    // offset[0] = xyzw ; offset[1] = xyzw  (los arma el CPU como el VS de HQAA)
-    vec4 Offsets0;
-    vec4 Offsets1;
-    // offset[2] = xyzw ; z = areaRangeDiag
-    vec4 Offsets2;
+    // NOTA: los offsets de SMAA (HQAA lineas 1336-1343) los INTERPOLA el VS de HQAA => son
+    // por-pixel, NO pueden ser uniformes. Se calculan inline en main() desde texCoord + rcp.
 };
 
 layout(binding = 1) uniform sampler2D EdgesSampler;   // mapa de bordes (RGBA8 del pase 1)
@@ -248,8 +245,14 @@ void main() {
 
     vec2 rcp = vec2(DepthEdgeParams.x, DepthEdgeParams.y);
     vec2 size = vec2(1.0 / max(rcp.x, 1.0e-9), 1.0 / max(rcp.y, 1.0e-9));
+    float searchRadius = DepthEdgeKernel.x;
     float corners = DepthEdgeKernel.y;
-    float areaRangeDiag = Offsets2.z;
+    float areaRangeDiag = DepthEdgeKernel.z;
+
+    // Offsets de SMAA calculados INLINE (el VS de HQAA los interpola por-pixel, lineas 1336-1343).
+    vec4 off0 = texCoord.xyxy + rcp.xyxy * vec4(-0.25, -0.125, 1.25, -0.125);
+    vec4 off1 = texCoord.xyxy + rcp.xyxy * vec4(-0.125, -0.25, -0.125, 1.25);
+    vec4 off2 = rcp.xxyy * (vec2(-2.0, 2.0).xyxy * searchRadius) + vec4(off0.xz, off1.yw);
 
     vec4 weights = vec4(0.0);
     vec2 e = texture(EdgesSampler, texCoord).rg;
@@ -262,9 +265,9 @@ void main() {
 
     if (e.g > 0.0) {
         vec3 coords = vec3(
-                searchXLeft(EdgesSampler, SearchSampler, Offsets0.xy, rcp, Offsets2.x),
-                Offsets1.y,
-                searchXRight(EdgesSampler, SearchSampler, Offsets0.zw, rcp, Offsets2.y));
+                searchXLeft(EdgesSampler, SearchSampler, off0.xy, rcp, off2.x),
+                off1.y,
+                searchXRight(EdgesSampler, SearchSampler, off0.zw, rcp, off2.y));
         float e1 = texture(EdgesSampler, coords.xy).r;
         // d = |texel del extremo - centro| en TEXELES (el HLSL usa SM_BUFFERINFO.zz = ancho).
         vec2 d = abs(coords.xz * size - texCoord * size);
@@ -277,9 +280,9 @@ void main() {
 
     if (e.r > 0.0) {
         vec3 coords = vec3(
-                Offsets0.x,
-                searchYUp(EdgesSampler, SearchSampler, Offsets1.xy, rcp, Offsets2.z),
-                searchYDown(EdgesSampler, SearchSampler, Offsets1.zw, rcp, Offsets2.w));
+                off0.x,
+                searchYUp(EdgesSampler, SearchSampler, off1.xy, rcp, off2.z),
+                searchYDown(EdgesSampler, SearchSampler, off1.zw, rcp, off2.w));
         float e1 = texture(EdgesSampler, coords.xy).g;
         vec2 d = abs(coords.yz * size - texCoord * size);
         float e2 = texture(EdgesSampler, vec2(coords.x, coords.z) + vec2(0.0, rcp.y)).g;

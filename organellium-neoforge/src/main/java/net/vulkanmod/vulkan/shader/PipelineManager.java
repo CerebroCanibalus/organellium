@@ -30,6 +30,10 @@ public abstract class PipelineManager {
     // [DELTA 2026-10-14] FXAA (tier BAJO): post-proceso espacial, port de HQAA (FXAA 3.11 con
     // luma por canal dominante + spans diagonales). Lazy: solo se compila si el tier corre.
     public static final String PIPELINE_FXAA = "core.fxaa";
+    // [DELTA 2026-10-14] Cadena HQAA (tier MEDIA completo): los 3 pases de SMAA + la fusion.
+    public static final String PIPELINE_SMAA_EDGE = "core.smaa_edge";
+    public static final String PIPELINE_SMAA_WEIGHTS = "core.smaa_weights";
+    public static final String PIPELINE_SMAA_BLEND = "core.smaa_blend";
     public static final String PIPELINE_EXTERNAL_LOD = "core.external_lod";
     public static final String PIPELINE_EXTERNAL_LOD_TEXTURED = "core.external_lod_textured";
     public static final String PIPELINE_EXTERNAL_LOD_WATER = "core.external_lod_water";
