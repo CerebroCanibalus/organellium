@@ -35,12 +35,14 @@ import net.minecraft.world.level.chunk.PalettedContainer.Strategy;
  * diferido para el final del fill (en {@link OrganelliumNoiseFillDispatcher#populateNoise}).
  * Esto convierte 17K updates de count O(1) en 1 scan O(N) por section.
  *
- * <p><b>Acceso a campos private</b>: usamos reflection porque el module barrier
- * de Java 9+ impide que {@code LevelChunkSection} (módulo minecraft@1.21.1)
- * implemente {@code LevelChunkSectionAccessor} (módulo organellium@0.1.0) en runtime
- * (ClassCastException). Los accessors mixin solo funcionan desde dentro de OTROS mixins.
- * Esta es la {@code lección módulo system (regla 14, tercera iteración)}: usar accessors
- * mixin desde código regular es un anti-pattern.
+ * <p><b>Acceso a campos private</b>: usamos reflection cacheada porque el module barrier
+ * de Java 9+ impide que {@code LevelChunkSection} (módulo minecraft@1.21.1) implemente una
+ * interfaz de accessor inyectada por mixin (módulo organellium@0.1.0) en runtime: el cast
+ * lanza ClassCastException. Un accessor mixin solo es visible desde DENTRO de otro mixin.
+ * Esta es la lección módulo system (regla 14, tercera iteración): usar accessors mixin desde
+ * código regular es un anti-pattern. Los accessors de ese intento se ELIMINARON en el sweep
+ * de código muerto (2026-10-15); el detalle histórico queda en
+ * {@code docs/history/AGENTS-pre-fase-0-full.md}.
  */
 public final class OrganelliumFastChunkSection {
 
