@@ -99,13 +99,63 @@ public final class AaOptions {
         }
     }
 
-    /** Etiqueta del modo (la usa el menu). ASCII puro: Java compila en cp1252 en Windows. */
+    /** Etiqueta del modo (la usa el menu). CORTA a proposito: el detalle va en description(). */
     public static String label(int mode) {
         return switch (normalize(mode)) {
-            case BAJO -> "Bajo (TAA)";
-            case MEDIA -> "Media (SMAA+FXAA)";
-            case ALTO -> "Alto (MSAA 4x)";
+            case BAJO -> "Bajo";
+            case MEDIA -> "Medio";
+            case ALTO -> "Alto";
             default -> "Off";
+        };
+    }
+
+    /** Nombre de la TECNICA del modo (para logs y para la explicacion del menu). */
+    public static String technique(int mode) {
+        return switch (normalize(mode)) {
+            case BAJO -> "TAA";
+            case MEDIA -> "MorphAA (SMAA+FXAA)";
+            case ALTO -> "MSAA 4x";
+            default -> "ninguna";
+        };
+    }
+
+    /**
+     * Explicacion del modo para el TOOLTIP del menu: que tecnica es, COMO funciona y que
+     * RECURSOS consume. El menu ya soporta tooltip por VALOR (Option.setTooltip(Function<T,
+     * Component>) + getTooltip() aplicado al valor actual), asi que cada nivel explica lo suyo
+     * en vez de compartir un texto generico.
+     * ASCII puro (cp1252) y sin acentos, como el resto del archivo.
+     */
+    public static String description(int mode) {
+        return switch (normalize(mode)) {
+            case BAJO -> """
+                    TAA - antialiasing TEMPORAL.
+                    Como funciona: acumula varias imagenes de frames anteriores, reproyectadas
+                    segun el movimiento de la camara, y las mezcla. Suaviza bordes de geometria
+                    Y el detalle fino de las TEXTURAS (lo que el MSAA no puede ver).
+                    Costo: BAJO - 1 imagen de historial extra + 1 pase de resolucion.
+                    Contra: deja estelas (ghosting) en objetos en movimiento.""";
+            case MEDIA -> """
+                    MorphAA - SMAA + FXAA, post-proceso sobre la imagen final.
+                    Como funciona: SMAA detecta los bordes por patrones y calcula pesos; FXAA
+                    los suaviza, y el UMBRAL del FXAA sale del detector de SMAA (por eso casi
+                    no emborrona lo que no es un borde real). Sin estelas.
+                    Arregla bordes de geometria y parte del detalle de texturas, incluidas
+                    hojas y pasto (que el MSAA no toca).
+                    Costo: MEDIO - 3 pases a pantalla completa, sin memoria extra.""";
+            case ALTO -> """
+                    MSAA 4x - multisampling, 4 muestras por pixel.
+                    Como funciona: la geometria se muestrea 4 veces dentro de cada pixel y se
+                    promedia al resolver. Suaviza los BORDES de geometria de forma EXACTA, sin
+                    heuristicas ni falsos positivos.
+                    No arregla el detalle de las TEXTURAS (se sombrea 1 vez por pixel) ni las
+                    hojas/pasto (necesitarian alpha-to-coverage).
+                    Costo: ALTO - 4x memoria y ancho de banda de color y profundidad del mundo.""";
+            default -> """
+                    Sin anti-aliasing.
+                    Los bordes de la geometria y el detalle fino de las texturas se ven
+                    escalonados (aliasing) y titilan al moverse.
+                    Costo: ninguno.""";
         };
     }
 

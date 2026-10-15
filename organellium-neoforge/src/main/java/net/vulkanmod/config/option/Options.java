@@ -515,7 +515,13 @@ public abstract class Options {
                                         },
                                         () -> net.vulkanmod.render.aa.AaOptions.normalize(config.aaLevel))
                                         .setTranslator(value -> Component.literal(net.vulkanmod.render.aa.AaOptions.label(value)))
-                                        .setTooltip(Component.translatable("vulkanmod.options.aa.tooltip"))
+                                        // [DELTA 2026-10-14] Tooltip POR VALOR: cada nivel explica
+                                        // su tecnica, como funciona y su costo. El menu ya lo
+                                        // soporta (Option.setTooltip(Function) + getTooltip()
+                                        // aplicado al valor ACTUAL), antes se compartia un texto
+                                        // generico para los 4 niveles.
+                                        .setTooltip(value -> Component.literal(
+                                                net.vulkanmod.render.aa.AaOptions.description(value)))
                         })
         };
     }

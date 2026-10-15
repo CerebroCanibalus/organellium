@@ -169,7 +169,7 @@ public final class PlaneEdgeAA {
                 LOGGER.info(
                         "[PlaneEdgeAA] mascara por IDENTIDAD DE PLANO activa (nivel menu={} => {}): "
                                 + "umbral de escalon={} bloques | perpendiculares AA={} | debug={}",
-                        AaOptions.mode(), AaOptions.label(AaOptions.mode()),
+                        AaOptions.mode(), AaOptions.label(AaOptions.mode()) + " / " + AaOptions.technique(AaOptions.mode()),
                         stepThreshold(), perpendicularAA() ? "si" : "no",
                         parseDebugMode(System.getProperty(DEBUG_FLAG, "off")));
             }

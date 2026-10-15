@@ -184,7 +184,7 @@ public final class DepthEdgeAA {
                 float[] k = kernel();
                 LOGGER.info(
                         "[DepthEdgeAA] activo (nivel menu={} => {}): respuesta={} | gate de profundidad={} | rampa low={} .. high={} | kernel radio={}px sigma={}px | debug={}",
-                        AaOptions.mode(), AaOptions.label(AaOptions.mode()),
+                        AaOptions.mode(), AaOptions.label(AaOptions.mode()) + " / " + AaOptions.technique(AaOptions.mode()),
                         responseSelect() ? "SELECCION (dither GAA)" : "PROMEDIO (suave)",
                         gateEnabled() ? "ON (default)" : "OFF (opt-out)",
                         t[0], t[1], k[0], k[1],
