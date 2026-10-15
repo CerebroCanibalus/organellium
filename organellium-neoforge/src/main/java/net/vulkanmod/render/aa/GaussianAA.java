@@ -254,10 +254,11 @@ public final class GaussianAA {
             int nS = readInt("organellium.render.aaSpatial", 1);
             return nS >= 4 ? 400 : nS >= 3 ? 300 : nS >= 2 ? 200 : 100;
         }
-        // [DELTA 2026-10-14] Escalera final Off | Bajo | Alto: MSAA a resolucion NATIVA
-        // => sin supermuestreo en ningún nivel (100%). El override aaSpatial de arriba
-        // sigue disponible para pruebas del camino SSAA dormido.
-        return 100;
+        // [DELTA 2026-10-14] Escalera nueva (decision del General tras medir):
+        //   ALTO = SSAA 2x (render a 2x + downsample del present) => 200%.
+        //   BAJO = MSAA 2x a resolucion NATIVA (pendiente de reemplazo por TAA) => 100%.
+        // El override aaSpatial de arriba sigue disponible para pruebas del camino SSAA.
+        return AaOptions.supersample() ? 200 : 100;
     }
 
     private static int readInt(String key, int def) {

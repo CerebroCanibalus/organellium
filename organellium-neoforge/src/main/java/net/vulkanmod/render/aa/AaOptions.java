@@ -92,8 +92,8 @@ public final class AaOptions {
     /** Etiqueta del modo (la usa el menu). ASCII puro: Java compila en cp1252 en Windows. */
     public static String label(int mode) {
         return switch (normalize(mode)) {
-            case BAJO -> "Bajo (MSAA 2x + GAA)";
-            case ALTO -> "Alto (MSAA 4x + GAA)";
+            case BAJO -> "Bajo (MSAA 2x)";
+            case ALTO -> "Alto (SSAA 2x)";
             default -> "Off";
         };
     }
@@ -110,15 +110,55 @@ public final class AaOptions {
      * resolucion nativa, leidas con sampler2DMS en el resolve).
      */
     public static boolean msaa() {
+        // [DELTA 2026-10-14] ALTO es SUPERMUESTREO (render a 2x + downsample del present), NO
+        // resolve MSAA: si los dos corren juntos el resolve MSAA lee el framebuffer Sx con
+        // coordenadas 1x (lee un solo cuadrante de la imagen).
+        if (supersample()) {
+            return false;
+        }
+        if (supersampleOverride() > 1) {
+            return false;
+        }
         int m = mode();
-        return m == BAJO || m == ALTO;
+        return m == BAJO;
+    }
+
+    /**
+     * [DELTA 2026-10-14] ALTO = SSAA 2x SOLO (decision del General tras medir): el render a
+     * 2x con el downsample del present es lo que da el resultado limpio; el GAA (seleccion)
+     * quedo DESCARTADO porque a 4 muestras es un dither de 4 niveles (misma familia de
+     * artefacto que el MSAA) y el PROMEDIO es un estimador estrictamente mejor. La tecnica
+     * del autor solo paga a 16+ capturas, donde el dither ya es fino.
+     */
+    public static boolean supersample() {
+        return mode() == ALTO;
+    }
+
+    /**
+     * [DELTA 2026-10-14] Supermuestreo de SESION: -Dorganellium.render.aaSpatial=N (N>=2).
+     * Con el activo el mundo renderiza a Sx y el GAA (depth_edge_present) SELECCIONA una de
+     * las SxS sub-posiciones por pixel (tecnica del autor; ver aa-gaussian.md). 0 = sin
+     * override (escalera normal). Es la puerta del camino SSAA+GAA que quedo dormido al
+     * adoptar MSAA, y la base del tier ALTO de la escalera nueva.
+     */
+    public static int supersampleOverride() {
+        String p = System.getProperty("organellium.render.aaSpatial");
+        if (p == null) {
+            return 0;
+        }
+        try {
+            int n = Integer.parseInt(p.trim());
+            return n >= 2 ? Math.min(4, n) : 0;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     /** Muestras MSAA del nivel (2|4); 0 si el nivel es Off. */
     public static int msaaSamples() {
+        // [DELTA 2026-10-14] ALTO = 0: es SSAA, no MSAA (ver supersample()).
         return switch (mode()) {
             case BAJO -> 2;
-            case ALTO -> 4;
             default -> 0;
         };
     }

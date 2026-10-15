@@ -184,7 +184,14 @@ public final class DepthEdgeUniforms {
         int[] st = GaussianAA.spatialTemporal();
         // [DELTA v11] x = enable REAL: antes era 1.0 fijo => la rama "copiar sin AA" del shader
         // era codigo muerto (el Off del menu no apagaba nada). Ahora sigue al nivel activo.
-        PARAMS.putFloat(0, GaussianAA.taaActive() ? 1.0f : 0.0f);
+        // [DELTA 2026-10-14] x = enable del resolve GAA (depth_edge_present). Es 1 SIEMPRE
+        // que este update() corre: el unico camino que lo llama (blitToSwapchain con
+        // depthEdgeDepth != null) ya esta gateado por DepthEdgeAA.active() &&
+        // !GaussianAA.taaActive() en DefaultMainPass.depthEdgePresentDepth.
+        // BUG CORREGIDO: con el valor viejo (GaussianAA.taaActive() ? 1 : 0) el shader caia
+        // en su KILL-SWITCH en TODOS los casos alcanzables (la ruta exige taaActive()==false
+        // => x==0 => copiaba el color sin AA) => el GAA era INALCANZABLE por construccion.
+        PARAMS.putFloat(0, 1.0f);
         // [DELTA v13] Params.y = nT (camino SSAA) o nSamples (camino MSAA): los modos son
         // excluyentes, el shader de cada camino lee el suyo.
         int msaaSamples = AaOptions.msaaSamples();

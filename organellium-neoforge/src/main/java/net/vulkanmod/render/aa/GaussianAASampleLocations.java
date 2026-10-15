@@ -225,6 +225,11 @@ public final class GaussianAASampleLocations {
      * habilitado (probe + flag maestro); si no 1 (camino vanilla byte-identico).
      */
     public static int msaaSamples() {
+        // [DELTA 2026-10-14] Camino SSAA (aaSpatial >= 2): el framebuffer Sx es 1x sample y
+        // las sub-posiciones las da el propio supermuestreo, no el MSAA.
+        if (net.vulkanmod.render.aa.AaOptions.supersampleOverride() > 1) {
+            return 1;
+        }
         // [DELTA v13] Modos MSAA del menu (2x/4x): N muestras del mismo instante con el
         // patron ESTANDAR del driver (sin sample-locations custom => enabled() sigue false).
         int menu = net.vulkanmod.render.aa.AaOptions.msaaSamples();
