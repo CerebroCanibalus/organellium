@@ -1,3 +1,5 @@
+// [DELTA] Organellium (2026-10-15) - Modificado sobre Volcanic (vendor net/vulkanmod): ver diff contra volcanic-upstream.
+
 package net.vulkanmod.render.vsr;
 
 import net.vulkanmod.vulkan.util.MappedBuffer;
