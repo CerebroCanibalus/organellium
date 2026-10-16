@@ -85,6 +85,9 @@ public final class ChunkJamProbe {
         long taskStart;
         long taskNanosTotal;
         long taskCalls;
+
+        /** mailbox (por nombre) -> [tells, tellsConColaVacia, maxOcupacion, sumaOcupacion] */
+        final Map<String, long[]> mailboxes = new LinkedHashMap<>();
     }
 
     private static final ThreadLocal<State> STATE = ThreadLocal.withInitial(State::new);
@@ -177,6 +180,57 @@ public final class ChunkJamProbe {
         }
         s.taskNanosTotal += System.nanoTime() - s.taskStart;
         s.taskCalls++;
+    }
+
+    /**
+     * Mailbox de worldgen: cuantas tareas se encolaron y <b>como estaba la cola al llegar</b>.
+     *
+     * <p>Clave para distinguir <b>STARVED</b> de <b>SATURADO</b>:
+     * <ul>
+     *   <li>cola VACIA al llegar casi siempre -&gt; nadie encola -&gt; los workers estan
+     *       <b>hambrientos</b>: el cuello esta AGUAS ARRIBA (dependencias/demanda), no en su
+     *       velocidad. Es la firma del diagnostico E2 (&gt;99% de la vida de un chunk es ESPERA).</li>
+     *   <li>cola LLENA al llegar -&gt; los workers estan <b>saturados</b>: el cuello es capacidad.</li>
+     * </ul>
+     *
+     * <p>Se mide ocupacion y NO tiempo de espera a proposito: {@code tell()} mete en una
+     * {@code StrictQueue} (cola de PRIORIDAD), asi que envolver la tarea con un timestamp daria
+     * una correlacion FALSA -- la que se ejecuta no es la que se acaba de encolar.
+     */
+    public static void mailboxTell(String name, int sizeBefore) {
+        if (!ENABLED) {
+            return;
+        }
+        State s = STATE.get();
+        long[] slot = s.mailboxes.computeIfAbsent(name, k -> new long[4]);
+        slot[0]++;                       // tells
+        if (sizeBefore <= 0) {
+            slot[1]++;                   // tells con cola VACIA
+        }
+        if (sizeBefore > slot[2]) {
+            slot[2] = sizeBefore;        // max de ocupacion visto
+        }
+        slot[3] += sizeBefore;           // suma (para el promedio)
+    }
+
+    /** Bloque de reporte de mailboxes. Vacio si no se encolo nada. */
+    private static String mailboxReport(State s) {
+        if (s.mailboxes.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.format(Locale.ROOT, "%n   [mailbox] ocupacion al encolar (vacia = hambriento):"));
+        s.mailboxes.entrySet().stream()
+                .sorted(Comparator.comparingLong((Map.Entry<String, long[]> e) -> e.getValue()[0]).reversed())
+                .limit(MAX_SITES)
+                .forEach(e -> {
+                    long n = e.getValue()[0];
+                    long empty = e.getValue()[1];
+                    double avg = n == 0 ? 0.0 : (double) e.getValue()[3] / n;
+                    sb.append(String.format(Locale.ROOT, "%n     %-28s x%-7d vacia=%.1f%% avg=%.1f max=%d",
+                            e.getKey(), n, 100.0 * empty / n, avg, e.getValue()[2]));
+                });
+        return sb.toString();
     }
 
     /**
@@ -300,6 +354,7 @@ public final class ChunkJamProbe {
         if (top.isEmpty()) {
             sb.append(String.format(Locale.ROOT, "%n   (sin atascos sobre el umbral)"));
         }
+        sb.append(mailboxReport(s));
         return sb.toString();
     }
 }
