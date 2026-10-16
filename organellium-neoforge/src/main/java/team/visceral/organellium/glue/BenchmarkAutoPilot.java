@@ -458,6 +458,28 @@ public final class BenchmarkAutoPilot {
                 exiting = true;
                 LOGGER.info("Benchmark pregen complete - exiting for harness. {}",
                         OrganelliumPregenDriver.getInstance().report());
+                // [DELTA] (2026-10-17): la sonda de atascos ChunkJamProbe solo se imprimia en el
+                // modo `live` (LiveBenchmark.finish); aca se imprime tambien al terminar el pregen.
+                //
+                // OJO HILO (verificado leyendo el codigo, no supuesto): este metodo corre en el
+                // hilo CLIENTE (ClientTickEvent.Post). ChunkJamProbe.report() lee el bloqueo del
+                // hilo que LLAMA (STATE es un ThreadLocal) -> invocarlo desde aca devolveria el
+                // estado del CLIENTE (Minecraft tambien es un BlockableEventLoop y pasa por el
+                // mismo mixin -> vacio/contaminado), NO el del server. El panel de mailboxes si
+                // es compartido (ConcurrentHashMap) y saldria bien, pero la parte de bloqueo no.
+                // Por eso el reporte se captura DESDE EL HILO SERVER via server.execute: el server
+                // sigue tiqueando (exitClient espera >=3s antes del System.exit), asi que la tarea
+                // corre a tiempo. report() devuelve null con la sonda apagada -> solo se loguea si
+                // no es null. No se toca el modo `live` (ya funciona).
+                var server = mc.getSingleplayerServer();
+                if (server != null) {
+                    server.execute(() -> {
+                        String panel = ChunkJamProbe.report();
+                        if (panel != null) {
+                            LOGGER.info("{}", panel);
+                        }
+                    });
+                }
                 exitClient();
             }
             return;
