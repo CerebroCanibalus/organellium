@@ -620,6 +620,16 @@ public final class BenchmarkAutoPilot {
         }
         this.startNanos = System.nanoTime();
         server.execute(() -> {
+            // F0.6 (2026-10-17): la sonda arranca ACA -- en el HILO SERVER (el lambda corre en el:
+            // ChunkJamProbe.reset() toca el state ThreadLocal del hilo que llama) y ANTES de armar
+            // el driver. Mismo motivo que en LiveBenchmark.start(): `pared` se fijaba en el primer
+            // managedBlock, que es la CARGA DEL MUNDO -> los "nucleos ocupados" del pregen salian
+            // subestimados (0.66 era un PISO, no el valor limpio).
+            // Va aca (glue) y NO en OrganelliumPregenDriver.start(): worldgen NO importa glue en
+            // ningun lado y agregarle esa llamada creaba un CICLO que rompe la frontera medida
+            // (worldgen->glue = 0). El path `/organellium pregen` queda sin este reset, declarado:
+            // su panel nunca se imprime (solo el autopilot llama ChunkJamProbe.report()).
+            ChunkJamProbe.reset();
             var driver = OrganelliumPregenDriver.getInstance();
             if (!driver.start(server.overworld(), radius)) {
                 LOGGER.error("Benchmark pregen driver refused to start (already active).");

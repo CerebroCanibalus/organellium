@@ -357,7 +357,8 @@ public final class ChunkJamProbe {
     }
 
     /**
-     * Resetea TODO el estado del hilo que llama. Lo invoca el harness al ARMARSE.
+     * Resetea TODO el estado de una corrida. Lo invoca el harness al ARMARSE
+     * ({@code LiveBenchmark.start} y el armado del pregen en {@code BenchmarkAutoPilot}).
      *
      * <p><b>Por que hace falta</b>: {@code firstEnter} se fijaba en el primer {@code enter()}, que
      * en la practica es la <b>carga del mundo</b>. La corrida del 2026-10-16 reporto
@@ -366,12 +367,27 @@ public final class ChunkJamProbe {
      * mezclaba carga con medicion.
      *
      * <p>Desde aca, los totales miden SOLO lo que el harness mide.
+     *
+     * <p><b>SON DOS ESTADOS, no uno</b> (bug corregido 2026-10-17): el de bloqueo es
+     * {@link ThreadLocal} y el de mailboxes es COMPARTIDO ({@link #MAILBOX}, porque los
+     * {@code pollTask} corren en worker threads). Resetear solo el del hilo que llama dejaba los
+     * mailboxes acumulando desde el arranque de la JVM: el panel mostraba, mezclado con la corrida,
+     * TODO el worldgen previo -- el de la carga del mundo incluido. O sea <b>el "0.94 nucleos" del
+     * modo {@code live} tambien estaba contaminado</b>, no solo el {@code pared} del pregen.
+     *
+     * <p><b>Carrera benigna</b> (declarada, no escondida): un {@code pollTask} que entro ANTES del
+     * {@code clear()} y sale DESPUES vuelve a crear su entrada via {@link #stat(String)} -- esa
+     * entrada queda con {@code polls > 0} y {@code tells == 0}. El reporte lo tolera (los
+     * porcentajes se calculan con guarda de cero) y el sesgo dura lo que dura ese poll. Ademas el
+     * reset corre en el hilo server mientras que los polls corren en workers, asi que el conjunto
+     * de tareas en vuelo en ese instante es minimo (es el ARMADO, no mitad de corrida).
      */
     public static void reset() {
         if (!ENABLED) {
             return;
         }
         STATE.set(new State());
+        MAILBOX.clear();
     }
 
     /** Reporte acumulado del hilo que llama. {@code null} si la sonda esta apagada. */
