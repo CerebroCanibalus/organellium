@@ -630,6 +630,12 @@ public final class BenchmarkAutoPilot {
             // (worldgen->glue = 0). El path `/organellium pregen` queda sin este reset, declarado:
             // su panel nunca se imprime (solo el autopilot llama ChunkJamProbe.report()).
             ChunkJamProbe.reset();
+            // FASE W (2026-10-17): pase plano de SS POR DELANTE del frente. Cubre radius+8
+            // porque esa es la arista (`SS @ 8`) que declaran 6 pasos consecutivos; sin el +8
+            // el borde del area seguiria esperando su anillo. Default OFF
+            // (-Dorganellium.fastss.enabled=true). Ver docs/plans/fase-w-ss-plano.md.
+            team.visceral.organellium.worldgen.FastStructureStartsPass.run(
+                    server.overworld(), radius + 8);
             var driver = OrganelliumPregenDriver.getInstance();
             if (!driver.start(server.overworld(), radius)) {
                 LOGGER.error("Benchmark pregen driver refused to start (already active).");

@@ -185,6 +185,12 @@ neoForge {
     providers.systemProperty("organellium.chunkjam.thresholdMs").orNull?.let {
         systemProperty("organellium.chunkjam.thresholdMs", it)
     }
+    // [DELTA] FASE W (2026-10-17): pase plano de STRUCTURE_STARTS. Mismo patron orNull:
+    // el default vive en el codigo (FastStructureStartsPass.ENABLED) y pisarlo desde
+    // Gradle seria el bug sistemico de flags.
+    providers.systemProperty("organellium.fastss.enabled").orNull?.let {
+        systemProperty("organellium.fastss.enabled", it)
+    }
             // F8.3b: desvío del doFill al engine (-Dorganellium.engine.fill=true, OPT-IN).
             // Sin esta línea el flag no llegaba al JVM del juego -> el fill nunca se activaba.
             systemProperty("organellium.engine.fill", providers.systemProperty("organellium.engine.fill").getOrElse("false"))
