@@ -254,6 +254,9 @@ public final class OrganelliumPregenDriver {
         if (team.visceral.organellium.worldgen.light.LightUpdateStats.isEnabled()) {
             team.visceral.organellium.worldgen.light.LightUpdateStats.reset();
         }
+        // ORACULO: arma el libro mayor sobre la ventana observada. SOLO observa (no agrega
+        // tickets ni cambia el comportamiento); no-op si el flag esta OFF.
+        ChunkOracle.arm(level, this.targets);
         // Estado de la sonda de ventana adaptativa (E2b).
         windowLimit = MAX_INFLIGHT;
         probeStartNanos = 0L;
@@ -320,6 +323,9 @@ public final class OrganelliumPregenDriver {
 
     private void tick(ServerLevel lvl) {
         long now = System.nanoTime();
+
+        // ORACULO: un censo por tick (no-op si el flag esta OFF). SOLO observa.
+        ChunkOracle.tick();
 
         // 1. Contar los admitidos que llegaron a FULL y LIBERAR su ticket. El chunk
         //    queda sostenido por la propagacion de los vecinos aun en vuelo (justo
@@ -537,6 +543,8 @@ public final class OrganelliumPregenDriver {
             gapStats.disable();
         }
         ChunkDispatchStats.getInstance().disable();
+        // ORACULO: vuelca el libro mayor (no-op si el flag esta OFF). Junto a los otros reportes.
+        ChunkOracle.report();
         // E3: el pregen termino - libera los anillos de prewarm.
         releaseAllPrewarm();
         // E2b: cierra la sonda de ventana adaptativa (mejor medida hasta aqui).

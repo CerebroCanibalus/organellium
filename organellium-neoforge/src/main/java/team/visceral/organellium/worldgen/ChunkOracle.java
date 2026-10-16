@@ -1,0 +1,381 @@
+// [DELTA] ORACULO (2026-10-17) - Module: neoforge
+//
+// Libro mayor de estados: contabilidad que TIENE que cerrar. Cada chunk de la ventana
+// observada esta, en todo momento, en UN estado; la suma de los tiempos por estado es la
+// residencia. `received->ready` (96% del e2e, 1551ms) deja de ser caja negra.
+//
+// POR QUE NO INFIERE: los instrumentos previos (ChunkJamProbe = libro del HILO; E2 =
+// gaps entre eventos, con poblacion sospechosa) atribuyen por eliminacion. Esto OBSERVA
+// el estado de cada chunk.
+//
+// DOS MECANICAS:
+//  - CENSO por tick: clasifica cada chunk de la ventana. Es el libro que CIERRA (la suma
+//    por estado ES la ventana). Granularidad de tick -> los tramos mas cortos son invisibles.
+//  - EVENTOS (paso 2): hooks en `ChunkGenerationTask.runUntilWait` HEAD/RETURN. El RETURN
+//    devuelve el `CompletableFuture` por el que la tarea quedo PARKADA. El HEAD marca que
+//    volvio a ejecutar (RESUME). PARKADA refina CON_TRABAJO (parqueada = "tiene trabajo Y
+//    ademas espera un future"), y su identidad (a que layer espera, cuantos futures
+//    pendientes) sale del hook.
+//
+// LIMITES DECLARADOS EN EL REPORTE (no se esconden):
+//  1. Censo = granularidad de tick: estados mas cortos que un tick son INVISIBLES.
+//  2. La IDENTIDAD del esperado NO se resuelve al vecino concreto: no hay mapa future->holder.
+//     Se reporta el STATUS del layer al parkear + el COUNT de futures pendientes como proxy.
+//
+// Default OFF: -Dorganellium.oracle.enabled=true
+
+package team.visceral.organellium.worldgen;
+
+import net.minecraft.server.level.ChunkGenerationTask;
+import net.minecraft.server.level.ChunkMap;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import team.visceral.organellium.worldgen.mixin.server.ChunkGenerationTaskAccess;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.LongAdder;
+
+public final class ChunkOracle {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/ORACULO");
+
+    /** Se lee UNA vez: el JIT lo pliega -> costo cero cuando esta apagado. */
+    private static final boolean ENABLED = Boolean.getBoolean("organellium.oracle.enabled");
+
+    /** Estados: excluyentes y (con el censo) exhaustivos. */
+    private static final int SIN_HOLDER = 0;
+    private static final int SIN_TAREA = 1;
+    private static final int CON_TRABAJO = 2;
+    private static final int HECHO = 3;
+    private static final int PARKADA = 4;
+    private static final int EN_COLA = 5;
+    private static final int NSTATES = 6;
+    private static final String[] NAME =
+            {"sin-holder", "SIN-TAREA", "CON-TRABAJO", "HECHO", "PARKADA", "EN-COLA"};
+
+    private static volatile ChunkOracle INSTANCE;
+
+    private final ServerLevel level;
+    private final ChunkMap cm;
+    private final List<ChunkPos> watch;
+    private final Set<Long> watchSet = new HashSet<>();  // O(1): este chunk es de la ventana?
+    private final int[] state;          // estado ACTUAL por indice (censo)
+    private final long[] sinceNanos;    // desde cuando esta en ese estado
+    private final long[][] acc;         // [estado][0]=nanos ; [1]=ticks
+    private final int[] closed;         // chunks que llegaron a HECHO
+    private long transitions;
+    private long censuses;
+    private long armedNanos;
+
+    // ---- ledger de EVENTOS (paso 2). Escrito por hilos de worldgen -> concurrente. ----
+    /** chunkKey -> nanos del park actual. Presente <=> la tarea de ese chunk esta PARKADA. */
+    private final ConcurrentHashMap<Long, Long> parkedSince = new ConcurrentHashMap<>();
+    private final LongAdder parkEvents = new LongAdder();
+    private final LongAdder resumedEvents = new LongAdder();
+    private final LongAdder enColaEvents = new LongAdder();
+    private final LongAdder parkPend0 = new LongAdder();
+    private final LongAdder parkPend1 = new LongAdder();
+    private final LongAdder parkPendN = new LongAdder();
+    private final AtomicIntegerArray parkByLayer;   // historgrama por scheduledStatus.getIndex()
+    private final AtomicIntegerArray parkByTarget;  // historgrama por targetStatus.getIndex()
+
+    private ChunkOracle(ServerLevel level, List<ChunkPos> watch) {
+        this.level = level;
+        this.cm = level.getChunkSource().chunkMap;
+        this.watch = watch;
+        int n = watch.size();
+        this.state = new int[n];
+        this.sinceNanos = new long[n];
+        this.acc = new long[NSTATES][2];
+        this.closed = new int[n];
+        for (ChunkPos p : watch) {
+            watchSet.add(p.toLong());
+        }
+        int statuses = ChunkStatus.getStatusList().size();
+        this.parkByLayer = new AtomicIntegerArray(statuses);
+        this.parkByTarget = new AtomicIntegerArray(statuses);
+    }
+
+    public static boolean enabled() {
+        return ENABLED;
+    }
+
+    /** Arma el libro sobre la ventana observada. Idempotente por corrida. */
+    public static void arm(ServerLevel level, List<ChunkPos> watch) {
+        if (!ENABLED) {
+            return;
+        }
+        INSTANCE = new ChunkOracle(level, List.copyOf(watch));
+        long now = System.nanoTime();
+        INSTANCE.armedNanos = now;
+        for (int i = 0; i < INSTANCE.state.length; i++) {
+            INSTANCE.state[i] = classify(INSTANCE, watch.get(i));
+            INSTANCE.sinceNanos[i] = now;
+        }
+        LOGGER.info("[ORACULO] armado: observando {} chunks (censo por tick + hooks runUntilWait)",
+                watch.size());
+    }
+
+    /** Un censo: reclasifica y ACUMULA el tiempo en el estado anterior. Llamar una vez por tick. */
+    public static void tick() {
+        if (!ENABLED || INSTANCE == null) {
+            return;
+        }
+        INSTANCE.census();
+    }
+
+    /** Vuelca el libro mayor. Se llama en el DONE del pregen. */
+    public static void report() {
+        if (!ENABLED || INSTANCE == null) {
+            return;
+        }
+        for (String line : INSTANCE.build().split("\n")) {
+            LOGGER.info(line);
+        }
+        INSTANCE = null;
+    }
+
+    // ---------------------------------------------------------------------
+    // HOOKS (paso 2): llamados desde ChunkGenerationTaskMixin. Hilos de worldgen.
+    // ---------------------------------------------------------------------
+
+    /** HEAD de runUntilWait: la tarea volvio a ejecutar -> deja de estar PARKADA. */
+    public static void resumed(ChunkGenerationTask task) {
+        ChunkOracle o = INSTANCE;
+        if (!ENABLED || o == null) {
+            return;
+        }
+        o.enter(task);
+    }
+
+    /**
+     * RETURN de runUntilWait: el future devuelto (o null) dice si quedo PARKADA.
+     * null -> la tarea libero (HECHA/cancelada). Pendiente -> PARKADA (espera ESE future).
+     * Ya hecho -> EN-COLA (carrera: el siguiente hop ya esta listo).
+     */
+    public static void parked(ChunkGenerationTask task, CompletableFuture<?> future, List<?> layer) {
+        ChunkOracle o = INSTANCE;
+        if (!ENABLED || o == null) {
+            return;
+        }
+        o.exit(task, future, layer);
+    }
+
+    private void enter(ChunkGenerationTask task) {
+        long key = posKey(task);
+        if (!watchSet.contains(key)) {
+            return;
+        }
+        if (parkedSince.remove(key) != null) {
+            resumedEvents.increment();
+        }
+    }
+
+    private void exit(ChunkGenerationTask task, CompletableFuture<?> future, List<?> layer) {
+        long key = posKey(task);
+        if (!watchSet.contains(key)) {
+            return;
+        }
+        if (future != null && !future.isDone()) {
+            // PARKADA: quedo esperando un future pendiente.
+            if (parkedSince.putIfAbsent(key, System.nanoTime()) == null) {
+                parkEvents.increment();
+                ChunkStatus st = ((ChunkGenerationTaskAccess) (Object) task).getScheduledStatus();
+                ChunkStatus tg = ((ChunkGenerationTaskAccess) (Object) task).getTargetStatus();
+                if (st != null) {
+                    int i = st.getIndex();
+                    if (i >= 0 && i < parkByLayer.length()) {
+                        parkByLayer.incrementAndGet(i);
+                    }
+                }
+                if (tg != null) {
+                    int i = tg.getIndex();
+                    if (i >= 0 && i < parkByTarget.length()) {
+                        parkByTarget.incrementAndGet(i);
+                    }
+                }
+                int pend = layer == null ? 0 : layer.size();
+                if (pend <= 0) {
+                    parkPend0.increment();
+                } else if (pend == 1) {
+                    parkPend1.increment();
+                } else {
+                    parkPendN.increment();
+                }
+            }
+        } else if (future != null) {
+            // EN-COLA: el future ya estaba hecho en el RETURN (carrera benigna).
+            enColaEvents.increment();
+            parkedSince.remove(key);
+        } else {
+            // null: la tarea libero (HECHA o cancelada) -> no puede quedar PARKADA.
+            parkedSince.remove(key);
+        }
+    }
+
+    private static long posKey(ChunkGenerationTask task) {
+        return ((ChunkGenerationTaskAccess) (Object) task).getPos().toLong();
+    }
+
+    // ---------------------------------------------------------------------
+    // CENSO
+    // ---------------------------------------------------------------------
+
+    private void census() {
+        long now = System.nanoTime();
+        censuses++;
+        for (int i = 0; i < watch.size(); i++) {
+            if (state[i] == HECHO) {
+                continue;
+            }
+            int s = classify(this, watch.get(i));
+            if (s != state[i]) {
+                long dt = now - sinceNanos[i];
+                acc[state[i]][0] += dt;
+                acc[state[i]][1]++;
+                if (s == HECHO) {
+                    closed[i] = 1;
+                    parkedSince.remove(watch.get(i).toLong());
+                }
+                state[i] = s;
+                sinceNanos[i] = now;
+                transitions++;
+            }
+        }
+    }
+
+    /**
+     * Clasifica SIN mirar el grafo de tareas:
+     * - sin holder                      -> SIN-HOLDER (todavia no hay demanda materializada)
+     * - ya visible (FULL)               -> HECHO
+     * - hay un park activo para su key  -> PARKADA   <- refinamiento (evento, paso 2)
+     * - refCount == 0 y no hecho        -> SIN-TAREA  <- CANDIDATO (a): nadie pidio la tarea
+     * - refCount > 0                    -> CON-TRABAJO <- CANDIDATO (b): hay trabajo/refs en vuelo
+     */
+    private static int classify(ChunkOracle o, ChunkPos p) {
+        var holder = o.cm.getUpdatingChunkIfPresent(p.toLong());
+        if (holder == null) {
+            return SIN_HOLDER;
+        }
+        if (o.level.getChunkSource().getChunkNow(p.x, p.z) != null) {
+            return HECHO;
+        }
+        if (o.parkedSince.containsKey(p.toLong())) {
+            return PARKADA;
+        }
+        return holder.getGenerationRefCount() > 0 ? CON_TRABAJO : SIN_TAREA;
+    }
+
+    private String build() {
+        long now = System.nanoTime();
+        // Cierra el tramo en curso de los abiertos: el ledger cubre hasta AHORA.
+        for (int i = 0; i < watch.size(); i++) {
+            if (state[i] != HECHO) {
+                acc[state[i]][0] += now - sinceNanos[i];
+                acc[state[i]][1]++;
+                sinceNanos[i] = now;
+            }
+        }
+        long total = 0L;
+        for (int s = 0; s < NSTATES; s++) {
+            total += acc[s][0];
+        }
+        int done = 0;
+        for (int c : closed) {
+            done += c;
+        }
+        double wallMs = (now - armedNanos) / 1e6;
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.format(Locale.ROOT,
+                "[ORACULO] libro mayor: %d chunks observados, %d cerrados (HECHO), %d censos, %d transiciones",
+                watch.size(), done, censuses, transitions));
+        sb.append(String.format(Locale.ROOT, "%n   ventana observada = %.0fms", wallMs));
+        for (int s = 0; s < NSTATES; s++) {
+            if (acc[s][0] == 0L && acc[s][1] == 0L) {
+                continue;
+            }
+            sb.append(String.format(Locale.ROOT, "%n   %-13s %8.1fms  (%5.1f%%)  en %d tramo(s)  x%.1f ms/tramo",
+                    NAME[s], acc[s][0] / 1e6, total == 0L ? 0.0 : 100.0 * acc[s][0] / total,
+                    acc[s][1], acc[s][1] == 0L ? 0.0 : acc[s][0] / 1e6 / acc[s][1]));
+        }
+        // GATE: por construccion del censo la suma CIERRA (todo chunk esta en un estado).
+        // EXCEPCION DECLARADA: EN-COLA es un estado SOLO-EVENTO (no lo produce el censo);
+        // su tiempo NO entra en `acc` (ya esta contado como CON-TRABAJO por el censo).
+        sb.append(String.format(Locale.ROOT,
+                "%n   CIERRE: la suma por estado ES la ventana (censo, no inferencia)"
+                        + "%n   LIMITE 1: estados mas cortos que un tick son INVISIBLES (censo = granularidad de tick)"));
+        // ---- ledger de EVENTOS (paso 2) ----
+        long pe = parkEvents.sum();
+        long re = resumedEvents.sum();
+        long enq = enColaEvents.sum();
+        sb.append(String.format(Locale.ROOT,
+                "%n   --- EVENTOS (runUntilWait HEAD/RETURN) ---"));
+        sb.append(String.format(Locale.ROOT,
+                "%n   PARKADA: %d evento(s); RESUME: %d; en vuelo ahora: %d; EN-COLA: %d",
+                pe, re, parkedSince.size(), enq));
+        if (pe > 0L) {
+            sb.append(String.format(Locale.ROOT,
+                    "%n   layer al parkear: %s", hist(parkByLayer, pe)));
+            sb.append(String.format(Locale.ROOT,
+                    "%n   target al parkear: %s", hist(parkByTarget, pe)));
+            long p0 = parkPend0.sum();
+            long p1 = parkPend1.sum();
+            long pn = parkPendN.sum();
+            sb.append(String.format(Locale.ROOT,
+                    "%n   futures pendientes al parkear: 0=%.0f%%  1=%.0f%%  >1=%.0f%%",
+                    100.0 * p0 / pe, 100.0 * p1 / pe, 100.0 * pn / pe));
+        }
+        sb.append(String.format(Locale.ROOT,
+                "%n   LIMITE 2 (identidad del esperado): no hay mapa future->holder; NO se nombra el"
+                        + "%n   vecino esperado. Se reporta el STATUS del layer + el COUNT de futures"
+                        + "%n   pendientes como proxy. Ver docs/plans/oraculo-libro-mayor.md s4."));
+        return sb.toString();
+    }
+
+    /** top-3 del histograma por index de ChunkStatus. */
+    private static String hist(AtomicIntegerArray arr, long total) {
+        List<ChunkStatus> statuses = ChunkStatus.getStatusList();
+        int best1 = -1, best2 = -1, best3 = -1;
+        long v1 = 0, v2 = 0, v3 = 0;
+        for (int i = 0; i < arr.length(); i++) {
+            long v = arr.get(i);
+            if (v > v1) {
+                best3 = best2; v3 = v2;
+                best2 = best1; v2 = v1;
+                best1 = i; v1 = v;
+            } else if (v > v2) {
+                best3 = best2; v3 = v2;
+                best2 = i; v2 = v;
+            } else if (v > v3) {
+                best3 = i; v3 = v;
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(fmtCell(statuses, best1, v1, total));
+        sb.append(fmtCell(statuses, best2, v2, total));
+        sb.append(fmtCell(statuses, best3, v3, total));
+        return sb.toString();
+    }
+
+    private static String fmtCell(List<ChunkStatus> statuses, int idx, long v, long total) {
+        if (idx < 0 || v == 0L) {
+            return "";
+        }
+        String name = idx < statuses.size() ? stripNs(statuses.get(idx).getName()) : ("#" + idx);
+        return String.format(Locale.ROOT, "%s=%d(%.0f%%) ", name, v, 100.0 * v / total);
+    }
+
+    private static String stripNs(String s) {
+        int i = s.indexOf(':');
+        return i < 0 ? s : s.substring(i + 1);
+    }
+}

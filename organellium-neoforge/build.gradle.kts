@@ -191,6 +191,12 @@ neoForge {
     providers.systemProperty("organellium.fastss.enabled").orNull?.let {
         systemProperty("organellium.fastss.enabled", it)
     }
+    // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
+    // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
+    // seria el bug sistemico de flags (ver AGENTS.md).
+    providers.systemProperty("organellium.oracle.enabled").orNull?.let {
+        systemProperty("organellium.oracle.enabled", it)
+    }
             // F8.3b: desvío del doFill al engine (-Dorganellium.engine.fill=true, OPT-IN).
             // Sin esta línea el flag no llegaba al JVM del juego -> el fill nunca se activaba.
             systemProperty("organellium.engine.fill", providers.systemProperty("organellium.engine.fill").getOrElse("false"))

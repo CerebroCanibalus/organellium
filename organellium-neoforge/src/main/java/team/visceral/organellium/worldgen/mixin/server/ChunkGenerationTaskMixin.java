@@ -10,6 +10,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import team.visceral.organellium.worldgen.ChunkDispatchStats;
+import team.visceral.organellium.worldgen.ChunkOracle;
 import team.visceral.organellium.worldgen.GenerationTaskGuard;
 
 import java.util.concurrent.CompletableFuture;
@@ -49,6 +50,8 @@ public abstract class ChunkGenerationTaskMixin {
             return;
         }
         ChunkDispatchStats.getInstance().onTaskServed((Object) this);
+        // ORACULO (paso 2): la tarea volvio a ejecutar -> deja de estar PARKADA.
+        ChunkOracle.resumed((ChunkGenerationTask) (Object) this);
     }
 
     @Inject(method = "runUntilWait", at = @At("RETURN"))
@@ -57,6 +60,9 @@ public abstract class ChunkGenerationTaskMixin {
         // hilo ajeno = no-op). Con syncRelease OFF nunca hubo lock: no-op igual.
         GenerationTaskGuard.endRun((Object) this);
         ChunkDispatchStats.getInstance().onTaskExit();
+        // ORACULO (paso 2): el future devuelto dice si quedo PARKADA (pendiente) o no.
+        ChunkOracle.parked((ChunkGenerationTask) (Object) this, cir.getReturnValue(),
+                ((ChunkGenerationTaskAccess) (Object) this).getScheduledLayer());
     }
 
     // L1: ciclo de vida create/releaseClaim (contadores de tareas vivas).
