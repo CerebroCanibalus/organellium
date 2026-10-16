@@ -89,6 +89,9 @@ public final class LiveBenchmark {
         this.totalTicks = Math.max(20, totalTicks);
         this.tickNanos = new long[this.totalTicks];
         this.jamNanos = new long[this.totalTicks];
+        // [DELTA] Lenin F0.2 fix2: la sonda arranca ACa. Sin esto, su `pared` incluia la carga del
+        // mundo (un bloqueo de 7.18s) y el duty cycle mezclaba carga con medicion.
+        ChunkJamProbe.reset();
         this.levelHistogram = new int[HIST_SIZE];
         this.samples = 0;
         this.loadedAtStart = level.getChunkSource().getLoadedChunksCount();

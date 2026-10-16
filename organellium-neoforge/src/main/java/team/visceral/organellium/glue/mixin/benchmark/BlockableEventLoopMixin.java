@@ -49,4 +49,28 @@ public abstract class BlockableEventLoopMixin {
     private void organellium$chunkJamExit(BooleanSupplier condition, CallbackInfo ci) {
         ChunkJamProbe.exit();
     }
+
+    /**
+     * TERCER punto: la ejecucion de UNA tarea del loop.
+     *
+     * <p>Hace falta porque {@code MinecraftServer.waitUntilNextTick()} es un <b>HIBRIDO</b>:
+     * <pre>
+     *   runAllTasks();                            // drena la cola (TRABAJO)
+     *   managedBlock(() -&gt; !haveTime());          // espera al reloj (OCIOSO)
+     * </pre>
+     * Medido 2026-10-17: ese bloque se llevaba el <b>96.4%</b> del bloqueo (16269ms de 16880ms).
+     * Sin cronometrar las tareas NO se puede decir si eso es un atasco o el server esperando
+     * el siguiente tick -- dos conclusiones opuestas con el mismo numero.
+     *
+     * <p>{@code ocioso = managedBlock_total - doRunTask_total}.
+     */
+    @Inject(method = "doRunTask", at = @At("HEAD"), require = 1)
+    private void organellium$chunkJamTaskEnter(Runnable task, CallbackInfo ci) {
+        ChunkJamProbe.taskEnter();
+    }
+
+    @Inject(method = "doRunTask", at = @At("RETURN"), require = 1)
+    private void organellium$chunkJamTaskExit(Runnable task, CallbackInfo ci) {
+        ChunkJamProbe.taskExit();
+    }
 }

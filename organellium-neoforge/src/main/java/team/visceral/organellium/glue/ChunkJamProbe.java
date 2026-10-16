@@ -78,6 +78,13 @@ public final class ChunkJamProbe {
         long stalls;
         /** sitio -> [llamadas, nanos]; LinkedHashMap para orden estable. */
         final Map<String, long[]> sites = new LinkedHashMap<>();
+
+        // doRunTask DENTRO de un managedBlock = trabajo PRODUCTIVO mientras el loop espera.
+        // ocioso = nanosTotal - taskNanosTotal. Sin esto, "bloqueado" mezcla reloj con trabajo.
+        int taskDepth;
+        long taskStart;
+        long taskNanosTotal;
+        long taskCalls;
     }
 
     private static final ThreadLocal<State> STATE = ThreadLocal.withInitial(State::new);
@@ -110,6 +117,14 @@ public final class ChunkJamProbe {
             return;
         }
         State s = STATE.get();
+        // GUARD (medido 2026-10-17): un exit() SIN enter() -- p.ej. si managedBlock lanzo --
+        // dejaba `depth` en NEGATIVO. Y entonces el guard `--depth > 0` NO dispara, asi que el
+        // bloque se acumulaba con un `outerStart` VIEJO: un tick reporto 2.5e9 ms (12632697% del
+        // wall). El gate de sanidad lo cazo y lo marco INSTRUMENTO INVALIDO en vez de publicarlo.
+        if (s.depth <= 0) {
+            s.depth = 0;
+            return;
+        }
         if (--s.depth > 0) {
             return;
         }
@@ -128,6 +143,43 @@ public final class ChunkJamProbe {
     }
 
     /**
+     * Entra a un {@code doRunTask} (ejecucion de UNA tarea del loop).
+     *
+     * <p>Solo cuenta si ocurre <b>dentro</b> de un {@code managedBlock} ({@code depth > 0}): asi
+     * {@code ocioso = nanosTotal - taskNanosTotal} es exacto. Un task corrido por
+     * {@code runAllTasks()} fuera del bloque no se resta (no esta en el total tampoco).
+     */
+    public static void taskEnter() {
+        if (!ENABLED) {
+            return;
+        }
+        State s = STATE.get();
+        if (s.depth <= 0) {
+            return;
+        }
+        if (s.taskDepth++ == 0) {
+            s.taskStart = System.nanoTime();
+        }
+    }
+
+    /** Sale de un {@code doRunTask}. */
+    public static void taskExit() {
+        if (!ENABLED) {
+            return;
+        }
+        State s = STATE.get();
+        if (s.depth <= 0 || s.taskDepth <= 0) {
+            s.taskDepth = 0;
+            return;
+        }
+        if (--s.taskDepth > 0) {
+            return;
+        }
+        s.taskNanosTotal += System.nanoTime() - s.taskStart;
+        s.taskCalls++;
+    }
+
+    /**
      * Captura BARATA del sitio de un atasco real. Acotada ({@code limit(MAX_FRAMES)}) y solo para
      * bloqueos sobre el umbral -> no contamina la medicion.
      *
@@ -141,13 +193,21 @@ public final class ChunkJamProbe {
         List<StackWalker.StackFrame> frames = WALKER.walk(w -> w.limit(MAX_FRAMES).toList());
         for (StackWalker.StackFrame f : frames) {
             String cls = f.getClassName();
+            String method = f.getMethodName();
             if (cls.startsWith("team.visceral.organellium")
                     || cls.startsWith("java.util.stream")
                     || cls.startsWith("java.lang.Thread")
-                    || "managedBlock".equals(f.getMethodName())) {
+                    || "managedBlock".equals(method)
+                    // Mixin NO inlina: en vez de meter el cuerpo en managedBlock, genera un
+                    // metodo HANDLER. Medido 2026-10-16: el sitio reportado era
+                    // `BlockableEventLoop.handler$zeo000$organellium$chunkJamExit` -- o sea
+                    // NOSOTROS MISMOS. Se CUANTO se bloquea, no DONDE. Estos dos filtros sacan
+                    // tanto el handler como el metodo inyectado.
+                    || method.contains("handler$")
+                    || method.contains("organellium$")) {
                 continue;
             }
-            String site = cls.substring(cls.lastIndexOf('.') + 1) + "." + f.getMethodName();
+            String site = cls.substring(cls.lastIndexOf('.') + 1) + "." + method;
             long[] slot = s.sites.computeIfAbsent(site, k -> new long[2]);
             slot[0]++;
             slot[1] += elapsed;
@@ -172,6 +232,24 @@ public final class ChunkJamProbe {
         State s = STATE.get();
         s.nanosThisTick = 0L;
         s.depth = 0;
+    }
+
+    /**
+     * Resetea TODO el estado del hilo que llama. Lo invoca el harness al ARMARSE.
+     *
+     * <p><b>Por que hace falta</b>: {@code firstEnter} se fijaba en el primer {@code enter()}, que
+     * en la practica es la <b>carga del mundo</b>. La corrida del 2026-10-16 reporto
+     * {@code pared=28329ms} para 400 ticks = 70.8ms/tick -- pero los 400 ticks ocupan ~19.9s: los
+     * 8.4s de diferencia eran la carga (un UNICO bloqueo de 7183ms). O sea el duty cycle 83.7%
+     * mezclaba carga con medicion.
+     *
+     * <p>Desde aca, los totales miden SOLO lo que el harness mide.
+     */
+    public static void reset() {
+        if (!ENABLED) {
+            return;
+        }
+        STATE.set(new State());
     }
 
     /** Reporte acumulado del hilo que llama. {@code null} si la sonda esta apagada. */
@@ -201,6 +279,16 @@ public final class ChunkJamProbe {
                 s.nanosTotal / 1e6, s.calls, s.maxNanos / 1e6,
                 SITE_THRESHOLD_NANOS / 1_000_000L, s.stalls));
         sb.append('\n').append(verdict);
+
+        // El desglose que separa RELOJ de TRABAJO. `waitUntilNextTick` == runAllTasks() +
+        // managedBlock(() -> !haveTime()): es un HIBRIDO, y sin esta resta el total mezcla los dos.
+        long busy = s.taskNanosTotal;
+        long idle = Math.max(0L, s.nanosTotal - busy);
+        double pctOf = s.nanosTotal == 0L ? 0.0 : 100.0;
+        sb.append(String.format(Locale.ROOT,
+                "%n   PRODUCTIVO %.0fms (%.1f%%) en %d tarea(s) | OCIOSO %.0fms (%.1f%%)",
+                busy / 1e6, pctOf * busy / s.nanosTotal, s.taskCalls,
+                idle / 1e6, pctOf * idle / s.nanosTotal));
 
         List<Map.Entry<String, long[]>> top = new ArrayList<>(s.sites.entrySet());
         top.sort(Comparator.comparingLong((Map.Entry<String, long[]> e) -> e.getValue()[1]).reversed());
