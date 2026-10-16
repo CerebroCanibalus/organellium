@@ -7,6 +7,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import team.visceral.organellium.glue.ChunkJamProbe;
 
 /**
@@ -41,5 +42,22 @@ public abstract class ProcessorMailboxMixin {
     @Inject(method = "tell", at = @At("HEAD"), require = 1)
     private void organellium$chunkJamTell(Object task, CallbackInfo ci) {
         ChunkJamProbe.mailboxTell(this.name(), this.size());
+    }
+
+    /**
+     * El lado CONSUMIDOR: cuantas veces se intento sacar una tarea, cuantas veces habia una, y
+     * cuanto duro. {@code workNanos/wall} = cuantos nucleos estuvieron realmente ocupados.
+     *
+     * <p>OJO: estos corren en los WORKER threads. Por eso el acumulador del probe es compartido
+     * (mapa concurrente) y NO el ThreadLocal del hilo server.
+     */
+    @Inject(method = "pollTask", at = @At("HEAD"), require = 1)
+    private void organellium$chunkJamPollEnter(CallbackInfoReturnable<Boolean> cir) {
+        ChunkJamProbe.mailboxPollEnter();
+    }
+
+    @Inject(method = "pollTask", at = @At("RETURN"), require = 1)
+    private void organellium$chunkJamPollExit(CallbackInfoReturnable<Boolean> cir) {
+        ChunkJamProbe.mailboxPollExit(this.name(), cir.getReturnValueZ());
     }
 }

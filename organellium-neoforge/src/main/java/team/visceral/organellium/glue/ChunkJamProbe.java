@@ -85,9 +85,6 @@ public final class ChunkJamProbe {
         long taskStart;
         long taskNanosTotal;
         long taskCalls;
-
-        /** mailbox (por nombre) -> [tells, tellsConColaVacia, maxOcupacion, sumaOcupacion] */
-        final Map<String, long[]> mailboxes = new LinkedHashMap<>();
     }
 
     private static final ThreadLocal<State> STATE = ThreadLocal.withInitial(State::new);
@@ -197,38 +194,109 @@ public final class ChunkJamProbe {
      * {@code StrictQueue} (cola de PRIORIDAD), asi que envolver la tarea con un timestamp daria
      * una correlacion FALSA -- la que se ejecuta no es la que se acaba de encolar.
      */
+    // -----------------------------------------------------------------------------------------
+    // Mailboxes: estado COMPARTIDO. El ThreadLocal de arriba es correcto para el hilo server e
+    // INCORRECTO aca: los `pollTask` del sorter corren en los WORKER threads, y el reporte lee el
+    // hilo server -> con estado por hilo veria un mailbox vacio. Por eso: mapa concurrente.
+    // -----------------------------------------------------------------------------------------
+    private static final class MbStat {
+        final java.util.concurrent.atomic.LongAdder tells = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.LongAdder emptyTells = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.LongAdder sumOcc = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.AtomicLong maxOcc = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.LongAdder polls = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.LongAdder pollsRan = new java.util.concurrent.atomic.LongAdder();
+        final java.util.concurrent.atomic.LongAdder workNanos = new java.util.concurrent.atomic.LongAdder();
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, MbStat> MAILBOX =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Nanos de arranque del poll EN CURSO (por hilo). */
+    private static final ThreadLocal<Long> POLL_START = new ThreadLocal<>();
+
+    private static MbStat stat(String name) {
+        return MAILBOX.computeIfAbsent(name, k -> new MbStat());
+    }
+
+    /**
+     * Mailbox: una tarea ENTRO a la cola, y <b>como estaba la cola al llegar</b>.
+     *
+     * <p>Ocupacion VACIA al llegar casi siempre -&gt; hambriento (el cuello esta aguas arriba).
+     * Cola LLENA -&gt; saturado. Se mide ocupacion y NO tiempo de espera: {@code tell()} mete en
+     * una {@code StrictQueue} (cola de PRIORIDAD), asi que la que se ejecuta no es la que se acaba
+     * de encolar -- un timestamp por tarea daria una correlacion FALSA.
+     */
     public static void mailboxTell(String name, int sizeBefore) {
         if (!ENABLED) {
             return;
         }
-        State s = STATE.get();
-        long[] slot = s.mailboxes.computeIfAbsent(name, k -> new long[4]);
-        slot[0]++;                       // tells
+        MbStat s = stat(name);
+        s.tells.increment();
         if (sizeBefore <= 0) {
-            slot[1]++;                   // tells con cola VACIA
+            s.emptyTells.increment();
         }
-        if (sizeBefore > slot[2]) {
-            slot[2] = sizeBefore;        // max de ocupacion visto
-        }
-        slot[3] += sizeBefore;           // suma (para el promedio)
+        s.sumOcc.add(sizeBefore);
+        s.maxOcc.accumulateAndGet(sizeBefore, Math::max);
     }
 
-    /** Bloque de reporte de mailboxes. Vacio si no se encolo nada. */
-    private static String mailboxReport(State s) {
-        if (s.mailboxes.isEmpty()) {
+    /** HEAD de {@code pollTask}. */
+    public static void mailboxPollEnter() {
+        if (!ENABLED) {
+            return;
+        }
+        POLL_START.set(System.nanoTime());
+    }
+
+    /**
+     * RETURN de {@code pollTask}. {@code ran=false} significa que el mailbox estaba <b>VACIO</b>.
+     *
+     * <p>La cuenta que decide todo: <b>workNanos / pared</b> = "equivalentes de nucleo ocupados".
+     * Con un pool de N hilos, si {@code workMs/wall ~ N} el pool esta ~100% ocupado (cuello =
+     * CAPACIDAD); si {@code workMs/wall << N} con cola profunda, los workers estan ociosos y las
+     * tareas encoladas NO estan listas (cuello = DEPENDENCIA).
+     */
+    public static void mailboxPollExit(String name, boolean ran) {
+        if (!ENABLED) {
+            return;
+        }
+        Long start = POLL_START.get();
+        if (start == null) {
+            return;
+        }
+        MbStat s = stat(name);
+        s.polls.increment();
+        if (ran) {
+            s.pollsRan.increment();
+            s.workNanos.add(System.nanoTime() - start);
+        }
+    }
+
+    /** Bloque de reporte de mailboxes. Vacio si no hubo actividad. */
+    private static String mailboxReport(long wallNanos) {
+        if (MAILBOX.isEmpty()) {
             return "";
         }
+        double wallMs = wallNanos / 1e6;
         StringBuilder sb = new StringBuilder();
-        sb.append(String.format(Locale.ROOT, "%n   [mailbox] ocupacion al encolar (vacia = hambriento):"));
-        s.mailboxes.entrySet().stream()
-                .sorted(Comparator.comparingLong((Map.Entry<String, long[]> e) -> e.getValue()[0]).reversed())
+        sb.append(String.format(Locale.ROOT,
+                "%n   [mailbox] trabajo = equivalentes de nucleo ocupados (workMs/%s=%.0fms)",
+                "pared", wallMs));
+        MAILBOX.entrySet().stream()
+                .sorted(Comparator.comparingLong(
+                        (Map.Entry<String, MbStat> e) -> e.getValue().workNanos.sum()).reversed())
                 .limit(MAX_SITES)
                 .forEach(e -> {
-                    long n = e.getValue()[0];
-                    long empty = e.getValue()[1];
-                    double avg = n == 0 ? 0.0 : (double) e.getValue()[3] / n;
-                    sb.append(String.format(Locale.ROOT, "%n     %-28s x%-7d vacia=%.1f%% avg=%.1f max=%d",
-                            e.getKey(), n, 100.0 * empty / n, avg, e.getValue()[2]));
+                    MbStat s = e.getValue();
+                    long n = s.tells.sum();
+                    long p = s.polls.sum();
+                    double workMs = s.workNanos.sum() / 1e6;
+                    sb.append(String.format(Locale.ROOT,
+                            "%n     %-22s tells=%-7d vacia=%.1f%% avg=%.0f max=%-5d | polls=%-7d ran=%.1f%% | work=%.0fms (%.2f nucleos)",
+                            e.getKey(), n, n == 0 ? 0.0 : 100.0 * s.emptyTells.sum() / n,
+                            n == 0 ? 0.0 : (double) s.sumOcc.sum() / n, s.maxOcc.get(),
+                            p, p == 0 ? 0.0 : 100.0 * s.pollsRan.sum() / p,
+                            workMs, wallMs == 0.0 ? 0.0 : workMs / wallMs));
                 });
         return sb.toString();
     }
@@ -354,7 +422,7 @@ public final class ChunkJamProbe {
         if (top.isEmpty()) {
             sb.append(String.format(Locale.ROOT, "%n   (sin atascos sobre el umbral)"));
         }
-        sb.append(mailboxReport(s));
+        sb.append(mailboxReport(wall));
         return sb.toString();
     }
 }
