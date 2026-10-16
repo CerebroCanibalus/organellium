@@ -17,11 +17,8 @@ import java.util.Map;
  * cuantil: es una ESPERA</b>, y una espera es una cantidad <b>acumulable</b> -> se mide entera en
  * una corrida corta.
  *
- * <p><b>El embudo es UNICO</b>: todo el bloqueo del hilo server pasa por
- * {@code BlockableEventLoop.managedBlock} (verificado: solo 4 llamadores en vanilla --
- * {@code ServerChunkCache:159} getChunk, {@code ServerChunkCache:216} getChunkFuture,
- * {@code ChunkMap:427} isReadyForSaving, y los reloads de recursos). Un solo punto de
- * instrumentacion = la cola entera.
+ * <p><b>El embudo es UNICO</b>: todo el bloqueo de un loop de tareas pasa por
+ * {@code BlockableEventLoop.managedBlock}. Un solo punto de instrumentacion = la cola entera.
  *
  * <p><b>Lo que NO es</b>: no es un artefacto de polling. Se probo la hipotesis de que el
  * {@code parkNanos(100000)} fuera un piso de latencia y quedo <b>refutada</b>: {@code tell()}
@@ -29,9 +26,30 @@ import java.util.Map;
  * ({@code ChunkMap:683} {@code thenAcceptAsync(..., mainThreadExecutor)}). La espera medida es
  * <b>dependencia genuina</b>.
  *
- * <p><b>Concurrencia</b>: solo lo toca el hilo server (un unico escritor) -> cero
- * sincronizacion. <b>Apagado por defecto</b>: {@code -Dorganellium.chunkjam.enabled=true}; con
- * el flag en false el JIT pliega {@link #ENABLED} y el costo es cero.
+ * <h2>Hilos: por que el estado es POR HILO (medido, no supuesto)</h2>
+ *
+ * <p>La primera version tenia UN acumulador estatico, con este comentario:
+ * <i>"solo lo toca el hilo server (un unico escritor) -> cero sincronizacion"</i>. <b>Era falso, y
+ * el dato lo refuto:</b> la corrida reporto <b>21480ms bloqueados en una corrida de 400 ticks
+ * (~20s de pared)</b> -- mas del 100% del tiempo transcurrido, que es IMPOSIBLE. La prueba de que
+ * habia varios escritores vino en la propia lista de sitios: {@code SoundEngineExecutor.run},
+ * un frame que <b>nunca</b> puede estar en el stack del server thread (el sound engine corre en su
+ * propio {@code BlockableEventLoop}, en otro hilo, y pasa por el MISMO {@code managedBlock}).
+ *
+ * <p>Solucion: el estado vive en un {@link ThreadLocal}. Cada hilo acumula el suyo, la
+ * contaminacion es estructuralmente imposible, y el harness lee <b>solo el del server</b>
+ * (reportar/leer ocurre en el hilo server).
+ *
+ * <h2>Gate de sanidad: el instrumento NO puede mentir en silencio</h2>
+ *
+ * <p>{@code nanosTotal} es tiempo bloqueado y <b>tiene que ser menor o igual al tiempo de pared
+ * transcurrido</b>. Si no lo es, el contador esta corrupto y {@link #report()} lo
+ * <b>grita</b> (marca {@code INSTRUMENTO INVALIDO}) en vez de imprimir numeros plausibles. Es la
+ * misma disciplina que el gate G1 del harness ({@code GRADIENTE OK / PLANO -> INSTRUMENTO
+ * INVALIDO}): un instrumento de espera que pasa del 100% del wall time miente.
+ *
+ * <p><b>Apagado por defecto</b>: {@code -Dorganellium.chunkjam.enabled=true}; con el flag en false
+ * el JIT pliega {@link #ENABLED} y el costo es cero.
  */
 public final class ChunkJamProbe {
 
@@ -42,22 +60,27 @@ public final class ChunkJamProbe {
     private static final long SITE_THRESHOLD_NANOS =
             Long.getLong("organellium.chunkjam.thresholdMs", 1L) * 1_000_000L;
 
-    private static final int MAX_FRAMES = 10;
+    private static final int MAX_FRAMES = 12;
     private static final int MAX_SITES = 8;
 
     private static final StackWalker WALKER = StackWalker.getInstance();
 
-    // --- estado: SOLO hilo server ---
-    private static int depth;
-    private static long outerStart;
-    private static long nanosThisTick;
-    private static long nanosTotal;
-    private static long maxNanos;
-    private static long calls;
-    private static long stalls;
+    /** Estado de UN hilo. Sin sincronizacion: cada hilo toca solo el suyo. */
+    private static final class State {
+        int depth;
+        long outerStart;
+        long firstEnter;
+        long lastExit;
+        long nanosThisTick;
+        long nanosTotal;
+        long maxNanos;
+        long calls;
+        long stalls;
+        /** sitio -> [llamadas, nanos]; LinkedHashMap para orden estable. */
+        final Map<String, long[]> sites = new LinkedHashMap<>();
+    }
 
-    /** sitio -> [llamadas, nanos] */
-    private static final Map<String, long[]> SITES = new LinkedHashMap<>();
+    private static final ThreadLocal<State> STATE = ThreadLocal.withInitial(State::new);
 
     private ChunkJamProbe() {
     }
@@ -71,8 +94,13 @@ public final class ChunkJamProbe {
         if (!ENABLED) {
             return;
         }
-        if (depth++ == 0) {
-            outerStart = System.nanoTime();
+        State s = STATE.get();
+        if (s.depth++ == 0) {
+            long now = System.nanoTime();
+            s.outerStart = now;
+            if (s.firstEnter == 0L) {
+                s.firstEnter = now;
+            }
         }
     }
 
@@ -81,75 +109,100 @@ public final class ChunkJamProbe {
         if (!ENABLED) {
             return;
         }
-        if (--depth > 0) {
+        State s = STATE.get();
+        if (--s.depth > 0) {
             return;
         }
-        long elapsed = System.nanoTime() - outerStart;
-        nanosThisTick += elapsed;
-        nanosTotal += elapsed;
-        calls++;
-        if (elapsed > maxNanos) {
-            maxNanos = elapsed;
+        long elapsed = System.nanoTime() - s.outerStart;
+        s.lastExit = System.nanoTime();
+        s.nanosThisTick += elapsed;
+        s.nanosTotal += elapsed;
+        s.calls++;
+        if (elapsed > s.maxNanos) {
+            s.maxNanos = elapsed;
         }
         if (elapsed >= SITE_THRESHOLD_NANOS) {
-            stalls++;
-            recordSite(elapsed);
+            s.stalls++;
+            recordSite(s, elapsed);
         }
     }
 
     /**
-     * Captura BARATA del sitio de un atasco real. Acotada ({@code limit(MAX_FRAMES)}) y solo
-     * para bloqueos sobre el umbral (los reales son raros) -> no contamina la medicion.
+     * Captura BARATA del sitio de un atasco real. Acotada ({@code limit(MAX_FRAMES)}) y solo para
+     * bloqueos sobre el umbral -> no contamina la medicion.
      *
-     * <p>Se descartan los frames propios y los del propio loop, asi que la atribucion NO depende
-     * de cuantos frames meta haya (Mixin inyecta INLINE, pero eso no se asume).
+     * <p><b>Se salta TODO frame cuyo metodo sea {@code managedBlock}.</b> No alcanza con excluir
+     * {@code net.minecraft.util.thread.BlockableEventLoop}: la cadena real tiene overrides
+     * ({@code MinecraftServer.managedBlock} -> {@code super}; el probe midio 16235ms atribuidos a
+     * ESE eslabon intermedio, que no es el caller). Saltar por NOMBRE DE METODO cubre la cadena
+     * entera sin enumerar clases.
      */
-    private static void recordSite(long elapsed) {
-        List<StackWalker.StackFrame> frames = WALKER.walk(s -> s.limit(MAX_FRAMES).toList());
+    private static void recordSite(State s, long elapsed) {
+        List<StackWalker.StackFrame> frames = WALKER.walk(w -> w.limit(MAX_FRAMES).toList());
         for (StackWalker.StackFrame f : frames) {
             String cls = f.getClassName();
             if (cls.startsWith("team.visceral.organellium")
                     || cls.startsWith("java.util.stream")
                     || cls.startsWith("java.lang.Thread")
-                    || cls.equals("net.minecraft.util.thread.BlockableEventLoop")) {
+                    || "managedBlock".equals(f.getMethodName())) {
                 continue;
             }
             String site = cls.substring(cls.lastIndexOf('.') + 1) + "." + f.getMethodName();
-            long[] slot = SITES.computeIfAbsent(site, k -> new long[2]);
+            long[] slot = s.sites.computeIfAbsent(site, k -> new long[2]);
             slot[0]++;
             slot[1] += elapsed;
             return;
         }
     }
 
-    /** Nanos bloqueados en ESTE tick. Lo lee el harness antes de {@link #resetTick()}. */
+    /** Nanos bloqueados en ESTE tick (del hilo que llama). Lo lee el harness antes del reset. */
     public static long nanosThisTick() {
-        return nanosThisTick;
+        return ENABLED ? STATE.get().nanosThisTick : 0L;
     }
 
     /**
-     * Cierra el tick. Ademas sanea {@code depth}: si un {@code managedBlock} lanzo (p.ej. una
-     * excepcion fatal via {@code throwIfFatalException}), el contador quedaria corrido para
-     * siempre. Resetearlo por tick hace que el error se auto-cure.
+     * Cierra el tick del hilo que llama. Ademas sanea {@code depth}: si un {@code managedBlock}
+     * lanzo (p.ej. una excepcion fatal via {@code throwIfFatalException}), el contador quedaria
+     * corrido para siempre. Resetearlo por tick hace que el error se auto-cure.
      */
     public static void resetTick() {
-        nanosThisTick = 0L;
-        depth = 0;
+        if (!ENABLED) {
+            return;
+        }
+        State s = STATE.get();
+        s.nanosThisTick = 0L;
+        s.depth = 0;
     }
 
-    /** Reporte acumulado de toda la corrida. {@code null} si la sonda esta apagada. */
+    /** Reporte acumulado del hilo que llama. {@code null} si la sonda esta apagada. */
     public static String report() {
         if (!ENABLED) {
             return null;
         }
-        StringBuilder sb = new StringBuilder();
+        State s = STATE.get();
         // Locale.ROOT OBLIGATORIO: sin el, un sistema es_* escribe "12,3" y rompe el parser
         // del harness (landmine ya pagado en este proyecto).
+        long wall = s.firstEnter == 0L ? 0L : s.lastExit - s.firstEnter;
+        // GATE DE SANIDAD: bloqueado <= pared. Si no, el contador esta corrupto y NO se reporta
+        // como dato valido.
+        String verdict;
+        if (wall > 0L && s.nanosTotal > wall) {
+            verdict = String.format(Locale.ROOT,
+                    "  !! INSTRUMENTO INVALIDO: bloqueado %.0fms > pared %.0fms (%.0f%%)",
+                    s.nanosTotal / 1e6, wall / 1e6, 100.0 * s.nanosTotal / wall);
+        } else {
+            verdict = String.format(Locale.ROOT, "  (pared %.0fms -> %.1f%% del tiempo bloqueado)",
+                    wall / 1e6, wall == 0L ? 0.0 : 100.0 * s.nanosTotal / wall);
+        }
+
+        StringBuilder sb = new StringBuilder();
         sb.append(String.format(Locale.ROOT,
                 "[ChunkJam] bloqueo total=%.0fms en %d espera(s), max=%.1fms, atascos(>=%dms)=%d",
-                nanosTotal / 1e6, calls, maxNanos / 1e6,
-                SITE_THRESHOLD_NANOS / 1_000_000L, stalls));
-        List<Map.Entry<String, long[]>> top = new ArrayList<>(SITES.entrySet());
+                s.nanosTotal / 1e6, s.calls, s.maxNanos / 1e6,
+                SITE_THRESHOLD_NANOS / 1_000_000L, s.stalls));
+        sb.append('\n').append(verdict);
+
+        List<Map.Entry<String, long[]>> top = new ArrayList<>(s.sites.entrySet());
         top.sort(Comparator.comparingLong((Map.Entry<String, long[]> e) -> e.getValue()[1]).reversed());
         for (int i = 0; i < Math.min(MAX_SITES, top.size()); i++) {
             Map.Entry<String, long[]> e = top.get(i);
