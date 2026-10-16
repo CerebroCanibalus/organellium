@@ -176,6 +176,15 @@ neoForge {
             // el Boolean.getBoolean() del BenchmarkAutoPilot era siempre false -> el cliente
             // se quedaba en el menú (bug encontrado en la validación 2026-08-14).
             systemProperty("organellium.benchmark.file", providers.systemProperty("organellium.benchmark.file").getOrElse("false"))
+    // [DELTA] Lenin F0.2: sonda de atascos del hilo server. OJO el patron: se reenvia SOLO si
+    // el usuario lo paso (orNull), NO se fuerza un default aca -- el default vive en el codigo
+    // (ChunkJamProbe.ENABLED) y pisarlo desde Gradle es exactamente el bug sistemico de flags.
+    providers.systemProperty("organellium.chunkjam.enabled").orNull?.let {
+        systemProperty("organellium.chunkjam.enabled", it)
+    }
+    providers.systemProperty("organellium.chunkjam.thresholdMs").orNull?.let {
+        systemProperty("organellium.chunkjam.thresholdMs", it)
+    }
             // F8.3b: desvío del doFill al engine (-Dorganellium.engine.fill=true, OPT-IN).
             // Sin esta línea el flag no llegaba al JVM del juego -> el fill nunca se activaba.
             systemProperty("organellium.engine.fill", providers.systemProperty("organellium.engine.fill").getOrElse("false"))

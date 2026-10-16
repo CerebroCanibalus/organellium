@@ -101,6 +101,9 @@ public class MixinConfig {
 
     private static final String[] GLUE_RULES = {
             "core",
+            // [DELTA] Lenin F0.2: sonda de atascos del hilo server (glue/mixin/benchmark).
+            // Sin esta regla el mixin NO se aplica, y el error dice "No rules matched mixin".
+            "benchmark",
     };
 
     private void addRules(String[] rules) {

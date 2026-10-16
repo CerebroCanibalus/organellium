@@ -57,6 +57,12 @@ public final class LiveBenchmark {
     private long[] tickNanos;
     private int[] levelHistogram;
     private int samples;
+
+    /**
+     * [DELTA] Lenin F0.2: nanos BLOQUEADOS por tick (la cola medida como cantidad ACUMULABLE en
+     * vez de cuantil). Ver {@link ChunkJamProbe}.
+     */
+    private long[] jamNanos;
     private int loadedAtStart = -1;
     private int loadedAtEnd = -1;
     private int minLevel = Integer.MAX_VALUE;
@@ -82,6 +88,7 @@ public final class LiveBenchmark {
         this.level = level;
         this.totalTicks = Math.max(20, totalTicks);
         this.tickNanos = new long[this.totalTicks];
+        this.jamNanos = new long[this.totalTicks];
         this.levelHistogram = new int[HIST_SIZE];
         this.samples = 0;
         this.loadedAtStart = level.getChunkSource().getLoadedChunksCount();
@@ -123,6 +130,12 @@ public final class LiveBenchmark {
             }
         }
         sampleLevels();
+        // [DELTA] Lenin F0.2: la cola medida como ESPERA ACUMULABLE (no como cuantil de MSPT).
+        // resetTick() SIEMPRE (aunque el probe este apagado): es lo que sanea el depth del probe.
+        if (jamNanos != null && samples < jamNanos.length) {
+            jamNanos[samples] = ChunkJamProbe.nanosThisTick();
+        }
+        ChunkJamProbe.resetTick();
         samples++;
         if (samples >= totalTicks) {
             finish();
@@ -165,6 +178,20 @@ public final class LiveBenchmark {
         armed = false;
         done = true;
         LOGGER.info("[LiveBench] DONE\n{}", report());
+        // [DELTA] Lenin F0.2: la cola del bloqueo y DONDE se produce. Va como linea APARTE a
+        // proposito: la linea de maquina (la que parsea el A/B) queda intacta.
+        if (jamNanos != null) {
+            int jn = Math.min(samples, jamNanos.length);
+            long[] js = Arrays.copyOf(jamNanos, jn);
+            Arrays.sort(js);
+            LOGGER.info(String.format(java.util.Locale.ROOT,
+                    "[LiveBench] jam (bloqueo hilo server, ms): p50=%.2f p95=%.2f p99=%.2f max=%.2f",
+                    pct(js, 50.0), pct(js, 95.0), pct(js, 99.0), maxMs(js)));
+        }
+        String panel = ChunkJamProbe.report();
+        if (panel != null) {
+            LOGGER.info("{}", panel);
+        }
     }
 
     /** Reporte final: percentiles de MSPT, chunks, y el gate G1 del gradiente. */
