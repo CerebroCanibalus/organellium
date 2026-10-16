@@ -466,6 +466,156 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
 
 
 # =============================================================================
+# HARNESS `live` (Lenin F0, 2026-10-16) - generacion NORMAL, runs CORTAS
+# =============================================================================
+# A diferencia del pregen, NO usa el driver server-side: ese agrega N tickets a nivel 33
+# (ChunkLevel.FULL_CHUNK_LEVEL) y APLANA el gradiente de niveles, que es justo la variable que
+# el orden usa (lo encontro el smoke de F1.6: "nivel uniforme 31-38, nunca <31").
+#
+# Aca la demanda la produce el JUGADOR REAL caminando a paso de chunk -> vanilla corre su
+# propio PlayerTicketTracker + ticking tracker + propagacion. Diseno:
+# docs/architecture/lenin-harness.md.
+#
+# Linea que emite el harness (glue/LiveBenchmark.report):
+#   [LiveBench] ticks=400 mspt p50=1.23 p95=4.56 p99=9.87 max=12.34 | chunks 100 -> 250 (+150)
+#             | niveles 31..41 | GRADIENTE OK (11) | hist=31:12 32:48 ...
+
+LIVE_RE = re.compile(
+    r"\[LiveBench\] ticks=(\d+) "
+    r"mspt p50=([\d.]+) p95=([\d.]+) p99=([\d.]+) max=([\d.]+) "
+    r"\| chunks (\d+) -> (\d+) \(\+(-?\d+)\) "
+    r"\| niveles (-?\d+)\.\.(-?\d+) "
+    r"\| ([^|]+?) "
+    r"\| hist=(.*)$",
+    # MULTILINE es OBLIGATORIO: sin el, `$` ancla al fin del TEXTO y no de la LINEA. El reporte
+    # vive en medio de un log de ~100 KB, asi que el match fallaba EN SILENCIO y la corrida se
+    # descartaba como "SIN DONE". Medido: 4 corridas validas excluidas por esto (2026-10-16).
+    re.MULTILINE,
+)
+
+
+def parse_live_log(log_path):
+    """Parsea el bloque [LiveBench] de una corrida `live`.
+
+    Devuelve la MISMA forma que parse_log: {key: {n, mean, median, min, max, stdev, sum}}.
+    Claves: live_ticks, mspt_p50/p95/p99/max, live_chunks_delta, live_level_min/max,
+    live_gradient_levels, live_gradient_ok (GATE G1: 1 = gradiente real, 0 = PLANO).
+    """
+    samples = {}
+    try:
+        text = Path(log_path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    matches = LIVE_RE.findall(text)
+    if matches:
+        # La ULTIMA linea manda (si el log acumulara varias corridas).
+        (ticks, p50, p95, p99, mx, _c0, _c1, dchunks, lmin, lmax, gate, _hist) = matches[-1]
+        samples["live_ticks"] = [float(ticks)]
+        samples["mspt_p50"] = [float(p50)]
+        samples["mspt_p95"] = [float(p95)]
+        samples["mspt_p99"] = [float(p99)]
+        samples["mspt_max"] = [float(mx)]
+        samples["live_chunks_delta"] = [float(dchunks)]
+        samples["live_level_min"] = [float(lmin)]
+        samples["live_level_max"] = [float(lmax)]
+        # El conteo va en "(N niveles)" / "(N nivel)": NO asumir parentesis de cierre
+        # inmediato despues del numero.
+        gm = re.search(r"\((\d+)", gate)
+        samples["live_gradient_levels"] = [float(gm.group(1)) if gm else 0.0]
+        samples["live_gradient_ok"] = [1.0 if "GRADIENTE OK" in gate else 0.0]
+
+    out = {}
+    for k, vals in samples.items():
+        if not vals:
+            out[k] = {"n": 0, "mean": 0, "median": 0, "min": 0, "max": 0, "stdev": 0, "sum": 0}
+        else:
+            out[k] = {
+                "n": len(vals),
+                "mean": round(statistics.mean(vals), 3),
+                "median": round(statistics.median(vals), 3),
+                "min": round(min(vals), 3),
+                "max": round(max(vals), 3),
+                "stdev": round(statistics.stdev(vals), 3) if len(vals) > 1 else 0,
+                "sum": round(sum(vals), 3),
+            }
+    out["__gateflags"] = {}
+    return out
+
+
+def compute_live_timeout(ticks):
+    """Timeout duro para una corrida live: ticks/20 s + margen de arranque."""
+    return max(300, ticks // 20 + 240)
+
+
+def run_live(name, extra_args, ticks, step, view, seed, regen, log_path, timeout_sec):
+    """Ejecuta una corrida del harness `live` (generacion NORMAL) via gradlew runClient.
+
+    Escribe mode=live ticks=N step=K view=V seed=S en benchmark-request.txt. El autopilot
+    abre el mundo, mueve al jugador a paso de chunk y sale al terminar las `ticks` muestreadas.
+    """
+    lines_req = ["mode=live", f"ticks={ticks}", f"step={step}", f"view={view}", f"seed={seed}"]
+    if regen:
+        lines_req.append("regen=true")
+    write_request_file(lines_req)
+
+    print(f"[INFO] live '{name}' ticks={ticks} step={step} view={view} seed={seed} regen={regen}",
+          flush=True)
+    print(f"[INFO] extra: {' '.join(extra_args) if extra_args else '(none)'}", flush=True)
+    print(f"[INFO] timeout: {timeout_sec}s", flush=True)
+    print(f"[INFO] log: {log_path}", flush=True)
+
+    proc = subprocess.Popen(
+        ["gradlew.bat", ":organellium-neoforge:runClient"] + extra_args,
+        cwd=REPO_ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        encoding="utf-8",
+        errors="replace",
+        shell=False,
+    )
+
+    # Mismo guard que el pregen: el ThreadingDetector de vanilla NO crashea limpio (aborto
+    # mutuo con el permiso del semaforo filtrado) -> el PalettedContainer queda envenenado y
+    # todo acceso posterior se bloquea PARA SIEMPRE. Abortar al instante.
+    detector_markers = (
+        "Accessing PalettedContainer from multiple threads",
+        "Accessing LevelChunkSection from multiple threads",
+    )
+    # Sin marcador de progreso: la corrida live es CORTA (ticks/20 s), asi que el timeout
+    # duro y el detector son la red de seguridad suficiente.
+    detected = False
+    with open(log_path, "w", encoding="utf-8", errors="replace") as f:
+        start = time.time()
+        try:
+            for chunk in proc.stdout:
+                f.write(chunk)
+                f.flush()
+                if not detected and any(m in chunk for m in detector_markers):
+                    detected = True
+                    print("[FAIL] ThreadingDetector de vanilla: colision de acceso concurrente", flush=True)
+                    kill_tree(proc)
+                    break
+                if time.time() - start > timeout_sec:
+                    print("[WARN] timeout duro; matando el arbol del proceso", flush=True)
+                    kill_tree(proc)
+                    break
+        except Exception as e:
+            print(f"[WARN] stream error: {e}", flush=True)
+
+    proc.wait(timeout=5)
+    ec = proc.returncode
+    if detected:
+        print("[FAIL] live ABORTADO: huella de concurrencia mal calculada", flush=True)
+        return False
+    # Crash esperado de JVM (-1073740791) = OK: System.exit del autopilot.
+    if ec == -1073740791 or ec == 0:
+        print(f"[INFO] live OK (exit={ec})", flush=True)
+        return True
+    print(f"[WARN] live termino con exit={ec}", flush=True)
+    return False
+
+
+# =============================================================================
 # COMPARACION
 # =============================================================================
 
@@ -499,6 +649,11 @@ def compare(a_metrics, b_metrics, threshold_pct=5.0):
         ("e2e_p50", "ms", "e2e p50"),
         ("e2e_p99", "ms", "e2e p99"),
         ("mspt", "ms", "MSPT avg"),
+        # Lenin F0 (harness `live`): la COLA es la metrica del producto, no el promedio.
+        ("mspt_p50", "ms", "MSPT p50 (live)"),
+        ("mspt_p95", "ms", "MSPT p95 (live)"),
+        ("mspt_p99", "ms", "MSPT p99 (live)"),
+        ("mspt_max", "ms", "MSPT max (live)"),
         ("fastnoise_avg_ms", "ms", "FastNoise avg"),
     ]
     # Metricas donde MAYOR es MEJOR (throughput)
@@ -520,6 +675,13 @@ def compare(a_metrics, b_metrics, threshold_pct=5.0):
         ("fastnoise_applied", "", "FastNoise applied"),
         ("batching_dispatched", "", "Batching dispatched"),
         ("batching_fallbacks", "", "Batching fallbacks"),
+        # Lenin F0 (harness `live`).
+        ("live_ticks", "", "Live ticks muestreadas"),
+        ("live_chunks_delta", "", "Live chunks generados"),
+        ("live_level_min", "", "Live nivel min"),
+        ("live_level_max", "", "Live nivel max"),
+        ("live_gradient_levels", "", "Live niveles distintos (G1)"),
+        ("live_gradient_ok", "", "Live GRADIENTE OK (1=si, 0=PLANO)"),
     ]
 
     def verdict(delta_pct, lower_is_better):
@@ -726,9 +888,19 @@ def main():
                    help="Threshold (porcentaje) para declarar cambio real (default: 5)")
     p.add_argument("--reuse-logs", help="Directorio con logs previos para re-analisis (no re-ejecuta)")
     p.add_argument("--out-dir", dest="out", help="Directorio de salida custom")
+    # Lenin F0 (2026-10-16): instrumento `live` - generacion NORMAL (demanda de jugador real),
+    # runs CORTAS. Ver docs/architecture/lenin-harness.md.
+    p.add_argument("--mode", choices=["pregen", "live"], default="pregen",
+                   help="Instrumento. `pregen` = throughput con driver server-side (default). "
+                        "`live` = generacion NORMAL con demanda de jugador, runs cortas "
+                        "(MSPT p50/p95/p99 + latencia, no ch/s).")
+    p.add_argument("--ticks", type=int, default=400,
+                   help="[mode=live] ticks a muestrear (40..6000, default 400 = ~20 s a 20 TPS).")
+    p.add_argument("--step", type=int, default=10,
+                   help="[mode=live] cada cuantas ticks la caminata avanza un chunk (default 10).")
 
     args = p.parse_args(normalize_argv(sys.argv[1:]))
-    if args.radius < 1 or args.radius > MAX_RADIUS:
+    if args.mode == "pregen" and (args.radius < 1 or args.radius > MAX_RADIUS):
         print(f"[ERROR] --radius debe estar en [1, {MAX_RADIUS}]", file=sys.stderr)
         sys.exit(2)
     if args.view < 2 or args.view > 32:
@@ -787,17 +959,25 @@ def main():
         print(f"[INFO] logs reutilizados desde {reuse}: A={len(found['a'])} B={len(found['b'])} "
               f"(repeats={args.repeats})")
     else:
-        timeout_sec = compute_timeout(args.radius) + HARD_KILL_EXTRA_SEC
+        if args.mode == "live":
+            timeout_sec = compute_live_timeout(args.ticks) + HARD_KILL_EXTRA_SEC
+        else:
+            timeout_sec = compute_timeout(args.radius) + HARD_KILL_EXTRA_SEC
         total_runs = len(run_plan)
-        print(f"[INFO] plan: {total_runs} corridas (repeats={args.repeats})", flush=True)
+        print(f"[INFO] plan: {total_runs} corridas (repeats={args.repeats}) mode={args.mode}", flush=True)
         for idx, (config_key, order_name, rep, log_path) in enumerate(run_plan, start=1):
             flags = config_a if config_key == "a" else config_b
             print(f"\n[INFO] === corrida {idx}/{total_runs} | config {config_key.upper()} | "
                   f"orden {order_name} | rep {rep}/{args.repeats} ===", flush=True)
-            ok = run_pregen(f"{args.name} {config_key.upper()} {order_name} r{rep}", flags,
-                            args.radius, args.view, args.seed, args.regen, log_path, timeout_sec)
+            run_label = f"{args.name} {config_key.upper()} {order_name} r{rep}"
+            if args.mode == "live":
+                ok = run_live(run_label, flags, args.ticks, args.step, args.view,
+                              args.seed, args.regen, log_path, timeout_sec)
+            else:
+                ok = run_pregen(run_label, flags, args.radius, args.view,
+                                args.seed, args.regen, log_path, timeout_sec)
             if not ok:
-                print(f"[WARN] pregen {config_key.upper()} {order_name} r{rep} termino con error; "
+                print(f"[WARN] {args.mode} {config_key.upper()} {order_name} r{rep} termino con error; "
                       f"se usa el log parcial", flush=True)
 
     # --- Parseo + agregacion entre corridas -----------------------------------
@@ -812,8 +992,14 @@ def main():
         for (ck, order_name, rep, log_path) in run_plan:
             if ck != config_key:
                 continue
-            m = parse_log(log_path)
-            if not m or not m.get("pregen_final_rate", {}).get("n"):
+            # Validez mode-aware: una corrida SIN DONE no es un dato (fallo de arranque).
+            if args.mode == "live":
+                m = parse_live_log(log_path)
+                valid = bool(m and m.get("live_ticks", {}).get("n"))
+            else:
+                m = parse_log(log_path)
+                valid = bool(m and m.get("pregen_final_rate", {}).get("n"))
+            if not valid:
                 skipped += 1
                 print(f"[WARN] corrida {config_key.upper()} r{rep} SIN DONE -> EXCLUIDA del analisis",
                       flush=True)

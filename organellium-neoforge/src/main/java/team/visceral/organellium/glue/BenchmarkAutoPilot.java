@@ -84,6 +84,18 @@ public final class BenchmarkAutoPilot {
     /** W4.1 lightstress: ediciones por tick (request edits=). */
     private volatile int pendingEdits = 6;
     /**
+     * Lenin F0 (2026-10-16): harness `live` - cuantas ticks muestrear. RUN CORTA a proposito
+     * (default 400 = ~20 s a 20 TPS): la varianza vive en la COLA (p95/p99), no en el promedio.
+     * Ver {@code docs/architecture/lenin-harness.md}.
+     */
+    private volatile int pendingTicks = 400;
+    /** Lenin F0: cada cuantas ticks la caminata avanza un chunk (controla la tasa de demanda). */
+    private volatile int pendingStep = 10;
+    /** Lenin F0: contador de ticks de la caminata (hilo cliente). */
+    private int liveWalkTick;
+    /** Lenin F0: ultimo chunk X al que se movio al jugador (para no repetir el mismo paso). */
+    private int liveLastChunkX = Integer.MIN_VALUE;
+    /**
      * Render distance del cliente durante el pregen. NO es cosmetico:
      * IntegratedServer fija la view distance del server = max(2, options.renderDistance)
      * y ChunkMap hace clamp(player.requestedViewDistance, 2, serverViewDistance), asi que
@@ -138,6 +150,8 @@ public final class BenchmarkAutoPilot {
             Long seed = null;
             Integer sec = null;
             Integer edits = null;
+            Integer ticks = null;
+            Integer step = null;
             boolean regen = false;
             for (String line : Files.readAllLines(req.toPath(), StandardCharsets.UTF_8)) {
                 String s = line.trim();
@@ -182,6 +196,18 @@ public final class BenchmarkAutoPilot {
                         } catch (NumberFormatException ignored) {
                         }
                     }
+                    case "ticks" -> {
+                        try {
+                            ticks = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    case "step" -> {
+                        try {
+                            step = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
                     case "regen" -> regen = val.equalsIgnoreCase("true");
                     default -> {
                     }
@@ -204,6 +230,24 @@ public final class BenchmarkAutoPilot {
                 consumeRequestFile(req);
                 return true;
             }
+            // Lenin F0 (2026-10-16): modo `live` - generacion NORMAL (demanda de jugador real),
+            // runs CORTAS. NO usa el driver de pregen (que aplana el gradiente de niveles).
+            // Diseno: docs/architecture/lenin-harness.md.
+            if ("live".equalsIgnoreCase(mode)) {
+                this.pendingMode = "live";
+                this.pendingSeed = seed;
+                this.pendingRegen = regen;
+                this.pendingTicks = ticks != null ? Math.max(40, Math.min(6000, ticks)) : 400;
+                this.pendingStep = step != null ? Math.max(1, Math.min(200, step)) : 10;
+                if (view != null) {
+                    this.pendingView = Math.max(2, Math.min(32, view));
+                }
+                this.timeoutSec = this.pendingTicks / 20L + 180L;
+                LOGGER.info("Benchmark live request loaded: ticks={} step={} view={} seed={} timeout={}s",
+                        this.pendingTicks, this.pendingStep, this.pendingView, seed, this.timeoutSec);
+                consumeRequestFile(req);
+                return true;
+            }
             if ("pregen".equalsIgnoreCase(mode) && radius != null) {
                 this.pendingMode = "pregen";
                 this.pendingRadius = radius;
@@ -219,7 +263,7 @@ public final class BenchmarkAutoPilot {
                 return true;
             }
             LOGGER.warn("Benchmark request file {} unsupported (mode={}); supported: mode=pregen, "
-                    + "mode=lightstress (flight/teleport removed 2026-09-19)", req, mode);
+                    + "mode=lightstress, mode=live (flight/teleport removed 2026-09-19)", req, mode);
         } catch (IOException e) {
             LOGGER.error("Could not read benchmark request file {}", req, e);
         }
@@ -330,6 +374,8 @@ public final class BenchmarkAutoPilot {
                     started = true;
                     if ("lightstress".equals(pendingMode)) {
                         armLightStress(mc);
+                    } else if ("live".equals(pendingMode)) {
+                        armLive(mc);
                     } else {
                         armPregen(mc);
                     }
@@ -353,6 +399,56 @@ public final class BenchmarkAutoPilot {
                 LOGGER.warn("Benchmark lightstress TIMEOUT after {}s (loop still armed) - exiting anyway.",
                         timeoutSec);
                 exitClient();
+            }
+            return;
+        }
+
+        // Lenin F0 (2026-10-16): modo `live` - caminata a paso de chunk + muestreo server-side.
+        // La DEMANDA la produce el jugador REAL moviendose: vanilla corre su propio
+        // PlayerTicketTracker (nivel = 31 - simulationDistance, +1 por chunk de distancia) y
+        // la propagacion (runDistanceUpdates) construye el gradiente. NO se sintetizan tickets.
+        // Diseno: docs/architecture/lenin-harness.md.
+        if ("live".equals(pendingMode)) {
+            if (LiveBenchmark.INSTANCE.isDone()) {
+                if (!exiting) {
+                    exiting = true;
+                    LOGGER.info("Benchmark live complete - exiting for harness.");
+                    exitClient();
+                }
+                return;
+            }
+            if (!exiting && (System.nanoTime() - startNanos) / 1_000_000_000L > timeoutSec) {
+                exiting = true;
+                LOGGER.warn("Benchmark live TIMEOUT after {}s (muestras incompletas) - exiting anyway.",
+                        timeoutSec);
+                exitClient();
+                return;
+            }
+            // Guard de confounders (mismo criterio que el pregen): la vista del cliente decide
+            // cuantos chunks le manda el server, y su mesh compite por CPU en el mismo JVM.
+            if (mc.options.renderDistance().get() != pendingView) {
+                mc.options.renderDistance().set(pendingView);
+            }
+            if (mc.options.framerateLimit().get() != PREGEN_FPS) {
+                mc.options.framerateLimit().set(PREGEN_FPS);
+            }
+            if (mc.isPaused() && !pauseDetected) {
+                pauseDetected = true;
+                LOGGER.warn("Benchmark live: PAUSA detectada (cliente pausado) a mitad del run. "
+                        + "ESTA CORRIDA QUEDA INVALIDA - no pausar durante el A/B.");
+            }
+            // La caminata: un chunk en +X cada `pendingStep` ticks.
+            // Paso de UN chunk a proposito: LocalPlayer.tick() solo manda la posicion si
+            // level().hasChunkAt() es true -> el destino tiene que estar dentro de la vista.
+            liveWalkTick++;
+            if (liveWalkTick >= pendingStep && mc.player != null) {
+                liveWalkTick = 0;
+                int targetX = mc.player.chunkPosition().x + 1;
+                if (targetX != liveLastChunkX) {
+                    liveLastChunkX = targetX;
+                    mc.player.setPos(targetX * 16.0 + 8.0, mc.player.getY(), mc.player.getZ());
+                    LOGGER.debug("Benchmark live: paso a chunkX={}", targetX);
+                }
             }
             return;
         }
@@ -427,6 +523,48 @@ public final class BenchmarkAutoPilot {
         if (mc.player != null) {
             mc.player.displayClientMessage(
                     Component.literal("LightStress armed: " + sec + "s x " + edits + " edits/tick"), false);
+        }
+    }
+
+    /**
+     * Lenin F0 (2026-10-16): arma el harness `live` (generacion NORMAL, runs cortas).
+     *
+     * <p>A diferencia de {@link #armPregen}, NO usa el driver de pregen: ese agrega N tickets a
+     * nivel 33 ({@code ChunkLevel.FULL_CHUNK_LEVEL}) y aplana el gradiente de niveles. Aca la
+     * demanda la produce la caminata del jugador (ver {@code onClientTick}), asi que vanilla corre
+     * su propio {@code PlayerTicketTracker} + ticking tracker + propagacion -> fidelidad maxima.
+     *
+     * <p>El muestreo (MSPT por tick, chunks cargados, histograma de niveles) lo hace
+     * {@link LiveBenchmark} en el hilo server.
+     */
+    private void armLive(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        if (server == null) {
+            LOGGER.error("Benchmark live requires an integrated server; aborting.");
+            return;
+        }
+        // Mismos guards que el pregen: la vista del cliente decide cuantos chunks le manda el
+        // server y su mesh compite por CPU en el mismo JVM (ver javadoc de pendingView).
+        mc.options.renderDistance().set(pendingView);
+        mc.options.simulationDistance().set(5);
+        mc.options.framerateLimit().set(PREGEN_FPS);
+        // Posicion inicial fija en el ORIGEN: ambos lados del A/B arrancan del mismo punto.
+        // Spectator: sin dano ni colision; el ticket de jugador se crea igual.
+        if (mc.player != null) {
+            mc.player.connection.sendCommand("gamemode spectator");
+            mc.player.setPos(new net.minecraft.world.phys.Vec3(0.0, 120.0, 0.0));
+        }
+        this.liveWalkTick = 0;
+        this.liveLastChunkX = Integer.MIN_VALUE;
+        this.startNanos = System.nanoTime();
+        int ticks = pendingTicks;
+        server.execute(() -> LiveBenchmark.INSTANCE.start(server.overworld(), ticks));
+        LOGGER.info("Benchmark live armed: ticks={} step={} view={} sim=5 fps={} (generacion NORMAL, no pregen)",
+                ticks, pendingStep, pendingView, PREGEN_FPS);
+        if (mc.player != null) {
+            mc.player.displayClientMessage(
+                    Component.literal("LiveBench armed: " + ticks + " ticks, paso cada " + pendingStep),
+                    false);
         }
     }
 

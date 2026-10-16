@@ -85,6 +85,13 @@ public class Organellium {
         // Solo lee dos volatiles por tick hasta que el modo=lightstress lo arma.
         NeoForge.EVENT_BUS.register(team.visceral.organellium.worldgen.light.LightStress.INSTANCE);
 
+        // Lenin F0 (2026-10-16): harness `live` - generacion NORMAL (demanda de jugador real),
+        // runs CORTAS. NO usa el driver de pregen: ese agrega N tickets a nivel 33
+        // (FULL_CHUNK_LEVEL) y APLANA el gradiente de niveles, que es justo la variable que el
+        // orden usa (lo encontro el smoke de F1.6). Muestrea MSPT por tick + chunks cargados +
+        // histograma de niveles en el hilo server. Diseno: docs/architecture/lenin-harness.md.
+        NeoForge.EVENT_BUS.register(team.visceral.organellium.glue.LiveBenchmark.INSTANCE);
+
         // Engine bridge (F8): observa el worldgen vanilla y alimenta el ChunkScheduler
         // del Engine. Fase 1 (observación) = cero riesgo, habilitado por defecto.
         // Fase 2 (workers paralelos): el pool queda listo para desviar fases
