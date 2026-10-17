@@ -196,6 +196,11 @@ neoForge {
     providers.systemProperty("organellium.front.enabled").orNull?.let {
         systemProperty("organellium.front.enabled", it)
     }
+    // [DELTA] FASE W v4 (2026-10-17): etapas puras SINCRONAS (BIOMES inline en vez de supplyAsync).
+    // Mismo patron orNull: el default vive en el codigo (MixinNoiseBasedChunkGeneratorSync.ENABLED).
+    providers.systemProperty("organellium.syncbiomes.enabled").orNull?.let {
+        systemProperty("organellium.syncbiomes.enabled", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).
