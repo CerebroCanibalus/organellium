@@ -201,6 +201,17 @@ neoForge {
     providers.systemProperty("organellium.syncbiomes.enabled").orNull?.let {
         systemProperty("organellium.syncbiomes.enabled", it)
     }
+    // [DELTA] G0 (2026-10-17): memoiza `NoiseChunk.cachedClimateSampler` (el mapAll x6 se
+    // reconstruia 3.8 veces por chunk = 43% del paso BIOMES, medido). Mismo patron orNull: el
+    // default vive en el codigo (NoiseChunkSamplerCacheMixin.ENABLED).
+    providers.systemProperty("organellium.sampler.memo").orNull?.let {
+        systemProperty("organellium.sampler.memo", it)
+    }
+    // [DELTA] G3 (2026-10-17): modo verificacion del memo (compara el sampler memoizado contra el
+    // fresco, en vivo). Necesario porque `compare-parity.ps1` tiene 62% de ruido en su CONTROL.
+    providers.systemProperty("organellium.sampler.memo.verify").orNull?.let {
+        systemProperty("organellium.sampler.memo.verify", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).

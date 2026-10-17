@@ -148,7 +148,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
             "team.visceral.organellium.worldgen.mixin.light.LightProvenanceContextMixin",
             "organellium.lux.skyProbe",
             "team.visceral.organellium.worldgen.mixin.light.LightProvenanceCountMixin",
-            "organellium.lux.skyProbe");
+            "organellium.lux.skyProbe",
+            // G0 (2026-10-17): memo del climate sampler del NoiseChunk (43% del paso BIOMES medido).
+            "team.visceral.organellium.worldgen.mixin.server.NoiseChunkSamplerCacheMixin",
+            "organellium.sampler.memo");
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un
