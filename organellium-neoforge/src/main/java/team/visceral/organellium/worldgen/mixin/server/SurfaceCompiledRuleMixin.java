@@ -165,6 +165,23 @@ public class SurfaceCompiledRuleMixin {
                         String.format(L, "%.0f", SW_UPDATE_Y_N.sum() / (double) n));
             }
         }
+        if (SW_TUPLES) {
+            java.util.HashSet<Long> set = SW_KEYSET.get();
+            SW_KEYS_TOTAL.add(set.size());
+            set.clear();
+            long chunks = SW_CHUNKS.sum();
+            if (chunks > 0 && (chunks & 63L) == 0L) {
+                double evals = SW_UPDATE_Y_N.sum();
+                double keys = SW_KEYS_TOTAL.sum();
+                org.slf4j.LoggerFactory.getLogger("Organellium-Surface").info(
+                        "[SurfaceTuples] {} chunks | {} tuplas distintas (total) | {} evals | hit-rate de tabla ~{}%  (COTA OPTIMISTA: no incluye el bioma)",
+                        chunks,
+                        String.format(java.util.Locale.ROOT, "%.0f", keys),
+                        String.format(java.util.Locale.ROOT, "%.0f", evals),
+                        String.format(java.util.Locale.ROOT, "%.1f",
+                                100.0 * (1.0 - keys / Math.max(evals, 1.0))));
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -193,6 +210,22 @@ public class SurfaceCompiledRuleMixin {
     private static final java.util.concurrent.atomic.LongAdder SW_UPDATE_Y_N =
             new java.util.concurrent.atomic.LongAdder();
     private static final java.util.concurrent.atomic.LongAdder SW_CHUNKS =
+            new java.util.concurrent.atomic.LongAdder();
+
+    // ---- ESPACIO DE ENTRADAS (2026-10-17): la tabla es viable? ----
+    // El arbol de reglas es una cadena de 137 condiciones con 100 resultados (prof 14), y lee
+    // entradas DISCRETAS: bioma, profundidad de superficie (int), secundario (double), stoneDepth
+    // above/below, altura de agua, Y. Si las tuplas DISTINTAS por chunk son pocas contra las
+    // ~33.400 evaluaciones, una tabla/memo las colapsa.
+    // El bioma NO se captura (chocaria con otro redirect): el numero es una COTA INFERIOR.
+    private static final boolean SW_TUPLES =
+            Boolean.getBoolean("organellium.stepwork.surface.tuples");
+    @Unique
+    private static final ThreadLocal<java.util.HashSet<Long>> SW_KEYSET =
+            ThreadLocal.withInitial(java.util.HashSet::new);
+    @Unique
+    private static final ThreadLocal<long[]> SW_COL = ThreadLocal.withInitial(() -> new long[2]);
+    private static final java.util.concurrent.atomic.LongAdder SW_KEYS_TOTAL =
             new java.util.concurrent.atomic.LongAdder();
 
     // ------------------------------------------------------------------
@@ -283,6 +316,12 @@ public class SurfaceCompiledRuleMixin {
             SW_UPDATE_XZ_NS.add(System.nanoTime() - t);
             SW_UPDATE_XZ_N.increment();
         }
+        if (SW_TUPLES) {
+            SurfaceSystem sys = (SurfaceSystem) (Object) this;
+            long[] col = SW_COL.get();
+            col[0] = sys.getSurfaceDepth(x, z);
+            col[1] = Double.doubleToRawLongBits(sys.getSurfaceSecondary(x, z));
+        }
     }
 
     @Redirect(
@@ -306,6 +345,15 @@ public class SurfaceCompiledRuleMixin {
         if (ORGANELLIUM_SURFACE_STATS) {
             SW_UPDATE_Y_NS.add(System.nanoTime() - t);
             SW_UPDATE_Y_N.increment();
+        }
+        if (SW_TUPLES) {
+            long[] col = SW_COL.get();
+            long h = col[0] * 0x9E3779B97F4A7C15L;
+            h ^= col[1] * 0xC2B2AE3D27D4EB4FL;
+            h ^= stoneDepthAbove * 0x165667B19E3779F9L;
+            h ^= waterHeight * 0x27D4EB2F165667C5L;
+            h ^= y * 0x9E3779B185EBCA87L;
+            SW_KEYSET.get().add(h);
         }
     }
 }

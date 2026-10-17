@@ -225,6 +225,10 @@ neoForge {
     providers.systemProperty("organellium.stepwork.surface").orNull?.let {
         systemProperty("organellium.stepwork.surface", it)
     }
+    // [DELTA] Espacio de entradas del arbol de reglas (2026-10-17): tuplas distintas por chunk.
+    providers.systemProperty("organellium.stepwork.surface.tuples").orNull?.let {
+        systemProperty("organellium.stepwork.surface.tuples", it)
+    }
     // [DELTA] G3 (2026-10-17): modo verificacion del memo (compara el sampler memoizado contra el
     // fresco, en vivo). Necesario porque `compare-parity.ps1` tiene 62% de ruido en su CONTROL.
     providers.systemProperty("organellium.sampler.memo.verify").orNull?.let {
