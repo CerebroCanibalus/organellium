@@ -543,6 +543,35 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // Requiere motor ON. Default OFF: el lock evita corrupcion, pero el ORDEN entre
             // escrituras solapadas de chunks vecinos queda a merced del scheduler.
             systemProperty("organellium.threading.features", providers.systemProperty("organellium.threading.features").getOrElse("false"))
+        // [DELTA] (2026-10-18) MEDICION: FEATURES con area lock pero SIN FeaturesOrderGate.
+        // Separa "FEATURES se puede paralelizar" de "el gate lo mata". Patron orNull: el
+        // default (false) vive en el codigo.
+        providers.systemProperty("organellium.threading.features.lock").orNull?.let {
+            systemProperty("organellium.threading.features.lock", it)
+        }
+        // [DELTA] (2026-10-18): tamano del pool de offload. Default en el codigo (min(6, cores-2)).
+        providers.systemProperty("organellium.threading.pool").orNull?.let {
+            systemProperty("organellium.threading.pool", it)
+        }
+        // [DELTA] (2026-10-18): SS+SR (fases sincronicas de vanilla) al pool.
+        providers.systemProperty("organellium.threading.mailbox").orNull?.let {
+            systemProperty("organellium.threading.mailbox", it)
+        }
+        // [DELTA] (2026-10-18): caminata server-side del harness live + su lookahead.
+        providers.systemProperty("organellium.live.serverwalk").orNull?.let {
+            systemProperty("organellium.live.serverwalk", it)
+        }
+        providers.systemProperty("organellium.live.lookahead").orNull?.let {
+            systemProperty("organellium.live.lookahead", it)
+        }
+        // [DELTA] (2026-10-18): relajacion de la barrera de capa de ChunkGenerationTask.
+        providers.systemProperty("organellium.barrier.relax").orNull?.let {
+            systemProperty("organellium.barrier.relax", it)
+        }
+        // [DELTA] (2026-10-18): vectorizacion del fill de densidad.
+        providers.systemProperty("organellium.fill.vector").orNull?.let {
+            systemProperty("organellium.fill.vector", it)
+        }
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))
             systemProperty("organellium.engine.force", providers.systemProperty("organellium.engine.force").getOrElse("false"))
             // F8.4.C: parallel NOISE phase — submit EngineChunkFiller.fill() to worker pool.

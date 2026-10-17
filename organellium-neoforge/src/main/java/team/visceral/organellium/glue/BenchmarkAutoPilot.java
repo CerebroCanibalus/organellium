@@ -93,6 +93,26 @@ public final class BenchmarkAutoPilot {
     private volatile int pendingStep = 10;
     /** Lenin F0: contador de ticks de la caminata (hilo cliente). */
     private int liveWalkTick;
+    /**
+     * Lenin F0 (2026-10-18): margen de la guarda de flujo, medido contra la vista del server.
+     * El jugador solo avanza si el chunk {@code playerX + 1 + LIVE_LOOKAHEAD_CHUNKS} ya esta
+     * cargado EN EL CLIENTE. Con 2 NO muerde: el chunk +2 esta dentro de la vista del server
+     * (radio 8) y siempre esta cargado => el cliente se teletransporta 1 chunk/tick, el server
+     * no puede seguirlo y COLAPSA (`Can't keep up! 41 ticks behind` a los 3s; medido a step=1 y
+     * step=2 -> TIMEOUT de 200s). Con el margen en el BORDE de la vista (6) el cliente no puede
+     * ir mas alla de lo que el server ya genero => la velocidad de la caminata = la velocidad
+     * real de generacion.
+     */
+    private static final int LIVE_LOOKAHEAD_CHUNKS = 6;
+    /**
+     * La caminata la conduce el SERVER (LiveBenchmark) cuando esto es true: mover al jugador
+     * CLIENTE no puede autolimitarse (la vista de tracking del server sigue al jugador, asi que
+     * el cliente siempre tiene el chunk de mas adelante). Ver LiveBenchmark.serverWalk().
+     */
+    private static final boolean LIVE_SERVER_WALK =
+            !"false".equals(System.getProperty("organellium.live.serverwalk", "true"));
+    /** Ticks en los que la caminata quedo ESPERANDO al mundo (el mundo es el limite). */
+    private volatile int liveWalkBlockedTicks;
     /** Lenin F0: ultimo chunk X al que se movio al jugador (para no repetir el mismo paso). */
     private int liveLastChunkX = Integer.MIN_VALUE;
     /**
@@ -128,6 +148,14 @@ public final class BenchmarkAutoPilot {
 
     public boolean isStarted() {
         return started;
+    }
+
+    /**
+     * Ticks en los que la caminata quedo esperando al mundo (guarda de flujo del modo live).
+     * Es la senal directa de que la GENERACION es el limite del movimiento.
+     */
+    public int liveWalkBlockedTicks() {
+        return liveWalkBlockedTicks;
     }
 
     /**
@@ -440,14 +468,29 @@ public final class BenchmarkAutoPilot {
             // La caminata: un chunk en +X cada `pendingStep` ticks.
             // Paso de UN chunk a proposito: LocalPlayer.tick() solo manda la posicion si
             // level().hasChunkAt() es true -> el destino tiene que estar dentro de la vista.
+            //
+            // GUARDA DE FLUJO (2026-10-18, MEDIDO): avanzar SOLO si el chunk con LOOKAHEAD de
+            // margen ya esta cargado en el cliente. Sin esto, a paso chico el cliente se
+            // teletransporta a terreno NO cargado, el server no puede seguirlo y el run
+            // COLAPSA: medido `--step 2` -> TIMEOUT de 200s sin completar 400 ticks (TPS
+            // derrumbado, MSPT por las nubes). Con la guarda la velocidad de la caminata =
+            // la velocidad REAL de generacion => el harness mide la tasa MAXIMA SOSTENIDA en
+            // movimiento, no una demanda artificial que el sistema no puede servir.
             liveWalkTick++;
-            if (liveWalkTick >= pendingStep && mc.player != null) {
+            if (!LIVE_SERVER_WALK && liveWalkTick >= pendingStep && mc.player != null && mc.level != null) {
                 liveWalkTick = 0;
                 int targetX = mc.player.chunkPosition().x + 1;
-                if (targetX != liveLastChunkX) {
+                int lookaheadX = targetX + LIVE_LOOKAHEAD_CHUNKS;
+                boolean destinoListo = mc.level.hasChunkAt(new net.minecraft.core.BlockPos(
+                        lookaheadX * 16 + 8, mc.player.getBlockY(), mc.player.getBlockZ()));
+                if (targetX != liveLastChunkX && destinoListo) {
                     liveLastChunkX = targetX;
                     mc.player.setPos(targetX * 16.0 + 8.0, mc.player.getY(), mc.player.getZ());
                     LOGGER.debug("Benchmark live: paso a chunkX={}", targetX);
+                } else {
+                    // La caminata queda ESPERANDO al mundo. Es la senal de que la generacion
+                    // es el limite (y cuanto: liveWalkBlockedTicks / ticks totales).
+                    liveWalkBlockedTicks++;
                 }
             }
             return;
@@ -577,6 +620,7 @@ public final class BenchmarkAutoPilot {
             mc.player.setPos(new net.minecraft.world.phys.Vec3(0.0, 120.0, 0.0));
         }
         this.liveWalkTick = 0;
+        this.liveWalkBlockedTicks = 0;
         this.liveLastChunkX = Integer.MIN_VALUE;
         this.startNanos = System.nanoTime();
         int ticks = pendingTicks;

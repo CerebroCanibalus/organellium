@@ -80,6 +80,60 @@ public abstract class ChunkStepOffloadMixin {
     private static final boolean FEATURES_PARALLEL =
             Boolean.getBoolean("organellium.threading.features");
 
+    /**
+     * [DELTA] (2026-10-18) MEDICION: offload de FEATURES con SOLO el area lock, SIN
+     * {@link FeaturesOrderGate}. Existe para separar dos cosas que el A/B del 2026-09-21
+     * midio juntas:
+     *   (a) "FEATURES se puede paralelizar" (el area lock basta para la SEGURIDAD de datos)
+     *   (b) "el gate lo mata" (el gate agrega una dependencia que el chunk system no conoce)
+     * Con este flag el throughput mide (a) pura. NO es determinista por si solo: el ORDEN
+     * de dos escrituras al MISMO bloque desde chunks vecinos queda al azar del scheduler.
+     * Por eso es un instrumento de MEDICION, no una feature de producto.
+     *
+     * <p>Motivo (medido 2026-10-18, DISSECTION del pregen radio 14): el hilo `worldgen`
+     * (mailbox de ChunkMap) ejecuta EN SERIE FEATURES (5.05s) + STRUCTURE_STARTS (1.92s) +
+     * el resto = 7.33s de los 11.3s de pared. FEATURES solo = 45% de la pared.</p>
+     */
+    @Unique
+    private static final boolean FEATURES_LOCK_ONLY =
+            Boolean.getBoolean("organellium.threading.features.lock");
+
+    /**
+     * [DELTA] (2026-10-18) FASES DEL MAILBOX al pool: STRUCTURE_STARTS + STRUCTURE_REFERENCES.
+     *
+     * <p>Son SINCRONAS en vanilla (`ChunkStatusTasks.generateStructureStarts` /
+     * `generateStructureReferences` devuelven `completedFuture`) => corren EN SERIE en el hilo
+     * `worldgen`. Medido (DISSECTION radio 14): SS = 1.92s de los 11.3s de pared, y su radio
+     * acumulado es 8 (SR/BIOMES/NOISE/SURFACE/CARVERS/FEATURES lo requieren a 8) => la ola de
+     * SS es la BARRERA que impide a un chunk pasar de BIOMES:
+     * `D(BIOMES->NOISE) = 1423 ms` = espera de deps.</p>
+     *
+     * <p>SS escribe a su PROPIO chunk: `ChunkPyramid` no le pone `blockStateWriteRadius` (-1),
+     * asi que `WorldGenRegion.ensureCanWrite` RECHAZA todo `setBlock` (|k| &lt;= -1 es falso).
+     * El unico estado compartido es `StructureCheck.loadedChunks` / `featureChecks`, que son
+     * `Long2ObjectOpenHashMap` / `HashMap` PLANOS (no thread-safe) y se tocan SOLO desde
+     * `checkStart` (llamado exclusivamente por `ChunkGenerator:295`, dentro de createStructures).
+     * => un lock global alrededor de SS alcanza para hacerlo seguro.</p>
+     */
+    @Unique
+    private static final boolean MAILBOX_PHASES = Boolean.getBoolean("organellium.threading.mailbox");
+
+    @Unique
+    private static final Object STRUCTURE_CHECK_LOCK = new Object();
+
+    /**
+     * Executor SERIAL propio para las fases que necesitan exclusion global (SS toca
+     * {@code StructureCheck}, cuyos mapas son planos). Un solo hilo => serializado por
+     * construccion, sin consumir el pool de 6 ni bloquearlo con esperas.
+     */
+    @Unique
+    private static final java.util.concurrent.ExecutorService SERIAL_MAILBOX =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "organellium-mailbox-phases");
+                t.setDaemon(true);
+                return t;
+            });
+
     @Unique
     private static final int FEATURES_WRITE_RADIUS = 1;
 
@@ -110,8 +164,8 @@ public abstract class ChunkStepOffloadMixin {
             // "seguras": escriben solo a si mismas (writeRadius 0).
             boolean isFeatures = "features".equals(phase);
             if (isFeatures) {
-                if (!FEATURES_PARALLEL) {
-                    return; // default: FEATURES queda vanilla (serial)
+                if (!FEATURES_PARALLEL && !FEATURES_LOCK_ONLY) {
+                    return; // default: FEATURES queda vanilla (serial, en el hilo worldgen)
                 }
             } else if (!PARALLELIZABLE_PHASES.contains(phase.toUpperCase(Locale.ROOT))) {
                 return;
@@ -134,6 +188,20 @@ public abstract class ChunkStepOffloadMixin {
                             FEATURES_PARALLEL);
                 }
                 final ChunkStep selfFeatures = (ChunkStep) (Object) this;
+                if (FEATURES_LOCK_ONLY && !FEATURES_PARALLEL) {
+                    // MEDICION: area lock, SIN gate. Mide el techo de paralelismo de FEATURES
+                    // separado del costo del orden.
+                    cir.setReturnValue(offloader.offload(phase, () -> {
+                        long areaKey = ChunkAreaLock.acquire(chunkX, chunkZ, FEATURES_WRITE_RADIUS);
+                        try {
+                            return selfFeatures.apply(context, region, chunk);
+                        } finally {
+                            ChunkAreaLock.release(areaKey);
+                        }
+                    }));
+                    PARALLELIZED_CHUNKS.increment();
+                    return;
+                }
                 // ORDEN CANONICO: esperar a los 4 vecinos de clave menor, ENCADENANDO
                 // futures (no bloqueando: bloquear deadlockearia el pool de 6 hilos). Sin
                 // esto, dos FEATURES vecinos que escriben el MISMO bloque dejan el resultado
@@ -161,6 +229,29 @@ public abstract class ChunkStepOffloadMixin {
             // + ChunkAreaLock). El path viejo interceptaba apply() y devolvia futures
             // que solo el driver (retirado junto con MixinChunkMapRunGeneration)
             // completaba -> deadlock si quedaba activo.
+
+            // [DELTA] (2026-10-18) FASES DEL MAILBOX al pool: SS + SR. Ver MAILBOX_PHASES.
+            // SS va a un executor SERIAL PROPIO (no al pool de 6): si fuera al pool compartido,
+            // las tareas de SS esperando el lock de StructureCheck CONSUMIRIAN los 6 hilos y
+            // SURFACE/CARVERS/FEATURES se quedarian sin worker => el pipeline se clava. Con un
+            // hilo propio, SS corre en serie SIN tocar el pool, y el mailbox queda libre.
+            if (MAILBOX_PHASES
+                    && ("structure_starts".equals(phase) || "structure_references".equals(phase))) {
+                final ChunkStep selfMb = (ChunkStep) (Object) this;
+                final WorldgenPhaseOffloader off = offloader;
+                final boolean isSs = "structure_starts".equals(phase);
+                final java.util.concurrent.ExecutorService exec = isSs ? SERIAL_MAILBOX : off.getPool();
+                cir.setReturnValue(CompletableFuture.supplyAsync(() -> {
+                    off.setOnPoolWorker(true);
+                    try {
+                        return selfMb.apply(context, region, chunk);
+                    } finally {
+                        off.setOnPoolWorker(false);
+                    }
+                }, exec).thenCompose(f -> f));
+                PARALLELIZED_CHUNKS.increment();
+                return;
+            }
 
             // Multi-chunk batching: BIOMES, NOISE, SURFACE, CARVERS all use the
             // generic BatchingPhaseScheduler (2x2 grid, 4 chunks per batch).

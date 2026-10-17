@@ -84,7 +84,20 @@ public final class WorldgenPhaseOffloader {
         this.phases = parsed;
 
         int cores = Runtime.getRuntime().availableProcessors();
+        // [DELTA] (2026-10-18): override del tamano del pool. El default (min(6, cores-2)) deja
+        // 6 hilos en una maquina de 12 logicos (6 fisicos + HT) => el HT sin usar. Medido:
+        // el pool esta al 21% de ocupacion y el mailbox al 65% con trabajo SERIAL, asi que el
+        // pool NO es el cuello -- pero cuando FEATURES entre al pool (5.05s mas de trabajo) el
+        // tamano pasa a importar. Patron orNull: el default vive aca.
         int threads = Math.max(2, Math.min(6, cores - 2));
+        String poolProp = System.getProperty("organellium.threading.pool");
+        if (poolProp != null && !poolProp.isBlank()) {
+            try {
+                threads = Math.max(1, Math.min(32, Integer.parseInt(poolProp.trim())));
+            } catch (NumberFormatException e) {
+                LOGGER.warn("[Threading] organellium.threading.pool='{}' invalido; uso {}", poolProp, threads);
+            }
+        }
         AtomicInteger idx = new AtomicInteger();
         ThreadFactory factory = r -> {
             Thread t = new Thread(r, "organellium-worldgen-" + idx.incrementAndGet());

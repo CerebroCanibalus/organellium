@@ -65,6 +65,34 @@ public final class LiveBenchmark {
     private long[] jamNanos;
     private int loadedAtStart = -1;
     private int loadedAtEnd = -1;
+    /**
+     * Lenin F0 (2026-10-18): MOVIMIENTO REAL del jugador. Con la guarda de flujo del autopilot
+     * la caminata se autolimita a la velocidad de generacion, asi que
+     * {@code (lastChunkX-firstChunkX)/elapsed} es "chunks de movimiento por segundo" = la
+     * velocidad SOSTENIDA que el mundo permite. Es la metrica del objetivo (100 ch/s EN
+     * MOVIMIENTO), complementaria a {@code WorldgenRate} (que mide generacion).
+     */
+    private int firstChunkX = Integer.MIN_VALUE;
+    private int lastChunkX = Integer.MIN_VALUE;
+
+    /**
+     * CAMINATA SERVER-SIDE (2026-10-18). Por que: mover al JUGADOR CLIENTE no puede
+     * autolimitarse -- la vista de tracking del server SIGUE al jugador, asi que el cliente
+     * siempre tiene el chunk de mas adelante y la guarda del lado cliente nunca muerde. Medido:
+     * step=1 y step=2 colapsan el server (`Can't keep up! 42 ticks behind` a los 3s, TIMEOUT de
+     * 200s sin completar 400 ticks) incluso con lookahead 6.
+     *
+     * <p>Aca la caminata la conduce el SERVER, con la guarda sobre el ESTADO REAL del mundo: solo
+     * avanza si el chunk {@code playerX + 1 + lookahead} ya tiene LevelChunk (FULL). Asi la
+     * velocidad de la caminata = la velocidad REAL de generacion => el harness mide la tasa
+     * MAXIMA SOSTENIDA en movimiento, sin demanda artificial.
+     */
+    private static final boolean SERVER_WALK =
+            !"false".equals(System.getProperty("organellium.live.serverwalk", "true"));
+    private static final int WALK_LOOKAHEAD = Integer.getInteger("organellium.live.lookahead", 4);
+    private int walkSteps;
+    private int walkBlocked;
+    private int lastWalkChunkX = Integer.MIN_VALUE;
     private int minLevel = Integer.MAX_VALUE;
     private int maxLevel = Integer.MIN_VALUE;
     private int lastDistinctLevels;
@@ -101,6 +129,9 @@ public final class LiveBenchmark {
         this.lastDistinctLevels = 0;
         this.tickStartNanos = 0L;
         this.armed = true;
+        // Instrumento de tasa: el delta de chunks CARGADOS no sirve en regimen estacionario
+        // (carga al frente, descarga atras -> delta ~0). Esto cuenta COMPLETIONS.
+        team.visceral.organellium.worldgen.WorldgenRate.reset();
         LOGGER.info("[LiveBench] ARMED ticks={} chunksCargadosIniciales={}",
                 this.totalTicks, this.loadedAtStart);
     }
@@ -139,9 +170,34 @@ public final class LiveBenchmark {
             jamNanos[samples] = ChunkJamProbe.nanosThisTick();
         }
         ChunkJamProbe.resetTick();
+        serverWalk();
         samples++;
         if (samples >= totalTicks) {
             finish();
+        }
+    }
+
+    /**
+     * Caminata SERVER-SIDE con guarda sobre el ESTADO REAL del mundo: avanza 1 chunk en +X solo
+     * si el chunk a {@code playerX + 1 + lookahead} ya es un {@code LevelChunk} (FULL). Corre en
+     * el hilo server, asi que la velocidad de avance = la velocidad real de generacion.
+     */
+    private void serverWalk() {
+        if (!SERVER_WALK || level == null || level.players().isEmpty()) {
+            return;
+        }
+        var p = level.players().get(0);
+        int cx = p.chunkPosition().x;
+        int cz = p.chunkPosition().z;
+        if (lastWalkChunkX == Integer.MIN_VALUE) {
+            lastWalkChunkX = cx;
+        }
+        int targetX = cx + 1;
+        if (level.getChunkSource().getChunkNow(targetX + WALK_LOOKAHEAD, cz) != null) {
+            p.connection.teleport(targetX * 16.0 + 8.0, p.getY(), p.getZ(), p.getYRot(), p.getXRot());
+            walkSteps++;
+        } else {
+            walkBlocked++;
         }
     }
 
@@ -154,6 +210,10 @@ public final class LiveBenchmark {
             return;
         }
         ChunkPos center = level.players().get(0).chunkPosition();
+        if (firstChunkX == Integer.MIN_VALUE) {
+            firstChunkX = center.x;
+        }
+        lastChunkX = center.x;
         var chunkMap = level.getChunkSource().chunkMap;
         for (int dx = -SAMPLE_RADIUS; dx <= SAMPLE_RADIUS; dx++) {
             for (int dz = -SAMPLE_RADIUS; dz <= SAMPLE_RADIUS; dz++) {
@@ -181,6 +241,26 @@ public final class LiveBenchmark {
         armed = false;
         done = true;
         LOGGER.info("[LiveBench] DONE\n{}", report());
+        // Tasa real de generacion (chunks/s). Linea de MAQUINA, la parsea el A/B.
+        team.visceral.organellium.worldgen.WorldgenRate.stop();
+        LOGGER.info("{}", team.visceral.organellium.worldgen.WorldgenRate.report());
+        // MOVIMIENTO: cuantos chunks avanzo el jugador por segundo (con la guarda de flujo la
+        // caminata se autolimita al mundo, asi que esto ES la velocidad sostenida permitida).
+        if (SERVER_WALK) {
+            double sec = Math.max(team.visceral.organellium.worldgen.WorldgenRate.elapsedSec(), 1e-9);
+            LOGGER.info(String.format(java.util.Locale.ROOT,
+                    "[LiveMove] serverwalk pasos=%d bloqueados=%d en %.2fs = %.2f chunksPerSec de"
+                            + " MOVIMIENTO (lookahead=%d)",
+                    walkSteps, walkBlocked, sec, walkSteps / sec, WALK_LOOKAHEAD));
+        } else if (firstChunkX != Integer.MIN_VALUE && lastChunkX != Integer.MIN_VALUE) {
+            double sec = Math.max(team.visceral.organellium.worldgen.WorldgenRate.elapsedSec(), 1e-9);
+            int moved = lastChunkX - firstChunkX;
+            LOGGER.info(String.format(java.util.Locale.ROOT,
+                    "[LiveMove] chunkX %d -> %d (+%d) en %.2fs = %.2f chunksPerSec de MOVIMIENTO"
+                            + " | caminata bloqueada %d ticks",
+                    firstChunkX, lastChunkX, moved, sec, moved / sec,
+                    team.visceral.organellium.glue.BenchmarkAutoPilot.getInstance().liveWalkBlockedTicks()));
+        }
         // [DELTA] Lenin F0.2: la cola del bloqueo y DONDE se produce. Va como linea APARTE a
         // proposito: la linea de maquina (la que parsea el A/B) queda intacta.
         if (jamNanos != null) {

@@ -16,7 +16,16 @@ public class VertexSerializerFactory {
     public static Bytecode generate(VertexFormatDescription srcFormat, VertexFormatDescription dstFormat, String identifier) {
         var memoryCopies = createMemoryTransferList(srcFormat, dstFormat);
 
-        var name = "team/visceral/organellium/render/vertex/serializers/generated/VertexSerializer$Impl$" + identifier;
+        // [DELTA] (2026-10-18) BUG FIX: el nombre debe caer en el MISMO paquete que el LOOKUP
+        // (linea 14, MethodHandles.lookup() dentro de ...render.vertex.serializers), porque
+        // Lookup.defineClass EXIGE acceso de paquete a la clase definida. Con el subpaquete
+        // `generated` la JVM lanzaba:
+        //   IllegalArgumentException: ...serializers/generated/VertexSerializer$Impl$NNNN not in
+        //   same package as lookup class
+        // => crash del cliente al renderizar (ReportedException: Tesselating block model,
+        // EntityRenderDispatcher.render) en cuanto se generaba el serializer de un formato.
+        // Era FLAKY: dependia de cuando se pedia cada formato.
+        var name = "team/visceral/organellium/render/vertex/serializers/VertexSerializer$Impl$" + identifier;
 
         ClassWriter classWriter = new ClassWriter(0);
         classWriter.visit(Opcodes.V17, Opcodes.ACC_FINAL | Opcodes.ACC_PUBLIC, name, null,

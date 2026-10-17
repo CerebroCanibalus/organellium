@@ -124,34 +124,40 @@ public class MixinPlugin implements IMixinConfigPlugin {
      * reenviaban (ver AGENTS.md, BUG SISTEMICO DE FLAGS). El A/B parsea la linea
      * [MixinGate] para DEMOSTRAR que el tratamiento se aplico (o no).</p>
      */
-    private static final Map<String, String> FLAG_GATED_MIXINS = Map.of(
-            "team.visceral.organellium.worldgen.mixin.server.SurfaceRulesContextMixin",
-            "organellium.surface.noAllocBiome",
-            "team.visceral.organellium.worldgen.mixin.world.chunk.PalettedContainerWriteLockMixin",
-            "organellium.section.lock",
+    private static final Map<String, String> FLAG_GATED_MIXINS = Map.ofEntries(
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.SurfaceRulesContextMixin",
+            "organellium.surface.noAllocBiome"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.world.chunk.PalettedContainerWriteLockMixin",
+            "organellium.section.lock"),
             // W4.0 sonda de luz (2026-10-08): timer del BFS real + su batch.
-            "team.visceral.organellium.worldgen.mixin.light.LightEngineStatsMixin",
-            "organellium.light.stats",
-            "team.visceral.organellium.worldgen.mixin.light.ThreadedLevelLightEngineStatsMixin",
-            "organellium.light.stats",
+            Map.entry("team.visceral.organellium.worldgen.mixin.light.LightEngineStatsMixin",
+            "organellium.light.stats"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.light.ThreadedLevelLightEngineStatsMixin",
+            "organellium.light.stats"),
             // W4.1 ataque 3 (2026-10-08): corte del batch 1000 -> batchSize.
-            "team.visceral.organellium.worldgen.mixin.light.LightEngineBatchSplitMixin",
-            "organellium.light.batchSplit",
+            Map.entry("team.visceral.organellium.worldgen.mixin.light.LightEngineBatchSplitMixin",
+            "organellium.light.batchSplit"),
             // W4.1 gate de diseno 2a (2026-10-08): probe de hit/miss de getLayer.
-            "team.visceral.organellium.worldgen.mixin.light.LightLayerProbeMixin",
-            "organellium.light.layerProbe",
+            Map.entry("team.visceral.organellium.worldgen.mixin.light.LightLayerProbeMixin",
+            "organellium.light.layerProbe"),
             // LUX-1.1 (ADR 0013, 2026-10-08): seeding de cielo columnar.
-            "team.visceral.organellium.worldgen.mixin.light.SkyLightSeedingMixin",
-            "organellium.lux.skySeeding",
+            Map.entry("team.visceral.organellium.worldgen.mixin.light.SkyLightSeedingMixin",
+            "organellium.lux.skySeeding"),
             // LUX-1.G0 (ADR 0013, 2026-10-08): procedencia de enqueues (2 mixins:
             // contexto en SkyLightEngine + counters en LightEngine base).
-            "team.visceral.organellium.worldgen.mixin.light.LightProvenanceContextMixin",
-            "organellium.lux.skyProbe",
-            "team.visceral.organellium.worldgen.mixin.light.LightProvenanceCountMixin",
-            "organellium.lux.skyProbe",
+            Map.entry("team.visceral.organellium.worldgen.mixin.light.LightProvenanceContextMixin",
+            "organellium.lux.skyProbe"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.light.LightProvenanceCountMixin",
+            "organellium.lux.skyProbe"),
             // G0 (2026-10-17): memo del climate sampler del NoiseChunk (43% del paso BIOMES medido).
-            "team.visceral.organellium.worldgen.mixin.server.NoiseChunkSamplerCacheMixin",
-            "organellium.sampler.memo");
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.NoiseChunkSamplerCacheMixin",
+            "organellium.sampler.memo"),
+            // GPU-R noche (2026-10-18): relajacion de la barrera de capa de ChunkGenerationTask.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.ChunkGenerationTaskBarrierMixin",
+            "organellium.barrier.relax"),
+            // GPU-R noche (2026-10-18): vectorizacion del fill de densidad (hot loop per-bloque).
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.NoiseChunkVectorFillMixin",
+            "organellium.fill.vector"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

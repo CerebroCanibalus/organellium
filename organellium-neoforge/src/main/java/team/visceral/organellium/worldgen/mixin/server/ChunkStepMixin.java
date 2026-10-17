@@ -124,6 +124,12 @@ public abstract class ChunkStepMixin {
         int colon = raw.indexOf(':');
         String phase = (colon >= 0 ? raw.substring(colon + 1) : raw).toUpperCase(Locale.ROOT);
 
+        // CONTADOR DE CH/s: una completion por (chunk, status). Este RETURN corre
+        // exactamente una vez por completion (la invocacion externa de una fase offloadeada
+        // NO pasa por aca -- ver cabecera de WorldgenRate). Es el instrumento que faltaba
+        // para poder hablar de "ch/s en movimiento".
+        team.visceral.organellium.worldgen.WorldgenRate.count(this.targetStatus().getIndex());
+
         // Diseccionador del pregen (FASE D): cierra la fase abierta en HEAD.
         team.visceral.organellium.worldgen.PregenPhaseStats.getInstance().end(phase);
 
