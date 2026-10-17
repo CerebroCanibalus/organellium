@@ -94,10 +94,15 @@ public final class OrganelliumNoiseFillDispatcher {
         // getInterpolatedState(). Ahora el label dice el MODO, porque el mismo contador mide cosas
         // distintas segun el modo.
         return String.format("attempts=%d applied=%d(%.1f%%) fbEmpty=%d fbKill=%d | avg=%.2fms/chunk "
-                        + "[medicion=%s par=%.1f%% write=%.1f%% fin=%.1f%% esquinas=%.1f%%(n=%d)]",
+                        + "[medicion=%s par=%.1f%% write=%.1f%% fin=%.1f%% esquinas=%.1f%%(n=%d) "
+                        + "serve=%.1f%%(n=%d)] arboles=[%s]",
                 attempts, applied, attempts > 0 ? 100.0 * applied / attempts : 0,
                 fbEmpty, fbKill, avgMs, FILL_MODE, avgReflPct, avgWritePct, avgFinPct,
-                avgCornerPct, cornerCalls);
+                avgCornerPct, cornerCalls,
+                totalMs > 0 ? 100.0 * (team.visceral.organellium.worldgen.gpu.OrganelliumGpuCornerCache
+                        .serveNanos() / 1_000_000L) / totalMs : 0,
+                team.visceral.organellium.worldgen.gpu.OrganelliumGpuCornerCache.serveCalls(),
+                team.visceral.organellium.worldgen.gpu.OrganelliumGpuCornerCache.topTrees(3));
     }
 
     /** Reset de contadores (para ventanas de medicion). */

@@ -365,10 +365,76 @@ public final class OrganelliumGpuCornerCache {
     private static final AtomicLong CORNER_NANOS = new AtomicLong();
     private static final AtomicLong CORNER_CALLS = new AtomicLong();
 
+    /**
+     * Tiempo de esquinas POR ARBOL. El modelo del 8.10 dice que el ahorro es
+     * `share x hit-rate-EN-TIEMPO`, y hoy servimos el 18% de las LLAMADAS pero solo el 10%
+     * del TIEMPO (se sirven las columnas baratas y se fallan las caras). Sin saber QUE arbol
+     * concentra el tiempo, el unico lever accionable no se puede tocar.
+     */
+    private static final java.util.Map<Object, java.util.concurrent.atomic.LongAdder> CORNER_PER_TREE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Costo de SUSTITUIR: tiempo desde el HEAD del handler hasta el `cancel` cuando servimos.
+     * El contador de esquinas NO lo ve por construccion: cuando el mixin cancela, el RETURN no
+     * corre y esa llamada no entra en `cornerNanos`. Medido 2026-10-18: el fill subia ~6 ms/ch
+     * que no aparecian en ningun lado -- esto es la otra mitad del balance:
+     *   fill = base - esquinas_servidas + serve_cost + (costo del productor, otro hilo).
+     */
+    private static final AtomicLong SERVE_NANOS = new AtomicLong();
+    private static final AtomicLong SERVE_CALLS = new AtomicLong();
+
+    public static void noteServeTime(long nanos) {
+        SERVE_NANOS.addAndGet(nanos);
+        SERVE_CALLS.incrementAndGet();
+    }
+
+    public static long serveNanos() {
+        return SERVE_NANOS.get();
+    }
+
+    public static long serveCalls() {
+        return SERVE_CALLS.get();
+    }
+
+    /** Arboles con kernel listo. El prewarm debe cubrir TODOS, no solo el primero que pide:
+     *  medido 2026-10-18, el primero era el arbol BARATO (13% del tiempo) y el CARO (87%)
+     *  quedaba sin cobertura. */
+    public static java.util.Collection<OrganelliumDfClCompiler.Compiled> allCompiled() {
+        return COMPILED.values();
+    }
+
     /** Llamado por {@code NoiseInterpolatorFillMixin} (un par de nanoTime por columna). */
-    public static void noteCornerTime(long nanos) {
+    public static void noteCornerTime(Object compiled, long nanos) {
         CORNER_NANOS.addAndGet(nanos);
         CORNER_CALLS.incrementAndGet();
+        // LongAdder (no atomic long): el add no pelea entre los 6 workers.
+        CORNER_PER_TREE.computeIfAbsent(compiled == null ? "sin-arbol" : compiled,
+                k -> new java.util.concurrent.atomic.LongAdder()).add(nanos);
+    }
+
+    /**
+     * Top-N arboles por tiempo de esquinas, con su share del total medido. La suma de los
+     * shares es el CONTROL: si no se acerca a 100%, falta algo en la contabilidad.
+     */
+    public static String topTrees(int top) {
+        var list = new java.util.ArrayList<>(CORNER_PER_TREE.entrySet());
+        list.sort((a, b) -> Long.compare(b.getValue().sum(), a.getValue().sum()));
+        long total = CORNER_NANOS.get();
+        StringBuilder sb = new StringBuilder();
+        long acum = 0;
+        for (int i = 0; i < Math.min(top, list.size()); i++) {
+            var e = list.get(i);
+            long ns = e.getValue().sum();
+            acum += ns;
+            String name = e.getKey() instanceof OrganelliumDfClCompiler.Compiled c
+                    ? OrganelliumGpuDfKernels.keyOf(c) : String.valueOf(e.getKey());
+            sb.append(String.format("%s=%.2fms(%.0f%%) ",
+                    name.substring(0, Math.min(10, name.length())),
+                    ns / 1_000_000.0, total > 0 ? 100.0 * ns / total : 0));
+        }
+        sb.append(String.format("| acumTop=%.0f%%", total > 0 ? 100.0 * acum / total : 0));
+        return sb.toString();
     }
 
     public static long cornerNanos() {

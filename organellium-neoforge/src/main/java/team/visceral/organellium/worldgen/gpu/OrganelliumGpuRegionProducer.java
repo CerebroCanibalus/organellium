@@ -254,18 +254,33 @@ public final class OrganelliumGpuRegionProducer {
         // producciones para ~700 pares (arbol,region) necesarios = 240x de trabajo tirado.
         // Motivo: 9 pedidos por miss + working set (36 regiones + anillo) que no entra en el
         // LRU => eviction -> reproceso en cadena. Queda como palanca de A/B, NO por defecto.
-        // SONDEO DE TECHO: la PRIMERA vez que este ARBOL se pide, producir toda la zona.
-        if (PREWARM_BLOCKS > 0 && PREWARMED.add(compiled)) {
-            int span = Math.max(1, PREWARM_BLOCKS / REGION_BLOCKS);
-            LOGGER.info("[W-GPU region] PREWARM arbol={} span={} -> {}x{} regiones alrededor de ({},{})",
-                    OrganelliumGpuDfKernels.keyOf(compiled), span, 2 * span + 1, 2 * span + 1, cx, cz);
-            for (int dx = -span; dx <= span; dx++) {
-                for (int dz = -span; dz <= span; dz++) {
-                    enqueueOne(compiled, cx + dx * REGION_BLOCKS, cz + dz * REGION_BLOCKS,
-                            cellW, cellH, minYCell, countY);
+        // COBERTURA DEL PREWARM: TODOS los arboles conocidos, no solo el primero que pide.
+        // MEDIDO (2026-10-18, `arboles=[...]`): el que pedia primero era el BARATO (13% del
+        // tiempo de esquinas) y el CARO (87%) quedaba sin cobertura => hit rate EN TIEMPO ~10%
+        // en vez de ~100%. La geometria (cellW/cellH/minYCell/countY) es de SETTINGS: vale para
+        // todos los arboles, y `serve()` la valida igual antes de servir.
+        if (PREWARM_BLOCKS > 0) {
+            boolean cualquierPrewarm = false;
+            for (OrganelliumDfClCompiler.Compiled c : OrganelliumGpuCornerCache.allCompiled()) {
+                if (!PREWARMED.add(c)) {
+                    continue; // ese arbol ya tiene su zona producida
                 }
+                int span = Math.max(1, PREWARM_BLOCKS / REGION_BLOCKS);
+                LOGGER.info("[W-GPU region] PREWARM arbol={} span={} -> {}x{} regiones de ({},{})",
+                        OrganelliumGpuDfKernels.keyOf(c), span, 2 * span + 1, 2 * span + 1, cx, cz);
+                for (int dx = -span; dx <= span; dx++) {
+                    for (int dz = -span; dz <= span; dz++) {
+                        enqueueOne(c, cx + dx * REGION_BLOCKS, cz + dz * REGION_BLOCKS,
+                                cellW, cellH, minYCell, countY);
+                    }
+                }
+                cualquierPrewarm = true;
             }
-            return;
+            if (cualquierPrewarm) {
+                return; // la zona pedida ya viene dentro del cuadrado
+            }
+            // Si no habia nada nuevo que prewarmear (todos ya cubiertos) se sigue al pedido
+            // puntual de abajo: asi un arbol que se compila DESPUES se prewarmea en su 1er miss.
         }
 
         int lookahead = Integer.getInteger("organellium.gpu.region.lookahead", 0);

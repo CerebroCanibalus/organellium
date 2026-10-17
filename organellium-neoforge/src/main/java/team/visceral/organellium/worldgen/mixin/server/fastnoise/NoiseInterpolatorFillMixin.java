@@ -72,7 +72,7 @@ public abstract class NoiseInterpolatorFillMixin {
                                              CallbackInfo ci) {
         long[] t = CORNER_T0.get();
         if (t[0] != 0L) {
-            OrganelliumGpuCornerCache.noteCornerTime(System.nanoTime() - t[0]);
+            OrganelliumGpuCornerCache.noteCornerTime(organellium$compiled, System.nanoTime() - t[0]);
             t[0] = 0L;
         }
     }
@@ -93,9 +93,13 @@ public abstract class NoiseInterpolatorFillMixin {
             organellium$compiled = OrganelliumGpuCornerCache.compiledForInterpolator(this);
             organellium$compiledResolved = true;
         }
+        long t0 = System.nanoTime();
         if (organellium$compiled != null
                 && OrganelliumGpuCornerCache.tryFillCorners(this, array, provider,
                         organellium$compiled)) {
+            // Costo de SUSTITUIR (lookup + copia del array). Antes invisible: el cancel
+            // saltea el RETURN y el contador de esquinas no lo ve.
+            OrganelliumGpuCornerCache.noteServeTime(System.nanoTime() - t0);
             ci.cancel();
         }
     }
