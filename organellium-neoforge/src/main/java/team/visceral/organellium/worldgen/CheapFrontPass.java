@@ -136,7 +136,7 @@ public final class CheapFrontPass {
                     stageQueued++;
                 }
             }
-            perStage.append(stage.getName().getPath()).append("=").append(stageQueued).append("(r")
+            perStage.append(stage.getName()).append("=").append(stageQueued).append("(r")
                     .append(cover).append(") ");
         }
         LOGGER.info("[Front] armado radius={} etapas={} queued={} sinHolder={} ({}ms) | por etapa: {}"
