@@ -779,19 +779,56 @@ public final class OrganelliumPregenDriver {
      * acotada, los chunks cercanos se admiten (y completan) primero, asi el frente
      * de onda crece como un disco y la cola se guarda/descarga sola.
      */
+    /**
+     * [DELTA] (2026-10-18) DEMANDA MULTI-OLA: cuantas regiones separadas se generan a la vez.
+     *
+     * <p><b>Por que</b>: el pipeline es WAIT-bound y el paralelismo medido es ~3.2 sobre 6 hilos,
+     * con 128 chunks en vuelo. La hipotesis con mecanismo es que la demanda de UN disco genera
+     * UNA SOLA ola de dependencias (las capas de radio 8 avanzan como un frente unico), asi que
+     * solo hay ~3 chunks listos a la vez. Dos regiones LEJANAS (sin halo compartido) serian DOS
+     * olas independientes => ~2x la concurrencia.</p>
+     *
+     * <p><b>Admision INTERCALADA</b>: los targets se ordenan anillo-a-anillo entre regiones
+     * (no region por region), porque el driver admite en el orden de la lista: si una region
+     * fuera primero, la otra no empezaria hasta terminarla y no habria dos olas.</p>
+     *
+     * <p>Flag {@code organellium.pregen.split} (default 1 = comportamiento de siempre),
+     * separacion {@code organellium.pregen.split.stride} (default 256 chunks, mucho mayor que
+     * el halo de 8 => no comparten vecindario).</p>
+     */
+    private static final int SPLIT =
+            Math.max(1, Math.min(8, Integer.getInteger("organellium.pregen.split", 1)));
+    private static final int SPLIT_STRIDE =
+            Math.max(32, Integer.getInteger("organellium.pregen.split.stride", 256));
+
     private static List<ChunkPos> buildTargets(int r) {
         int side = 2 * r + 1;
-        List<ChunkPos> list = new ArrayList<>(side * side);
-        for (int x = -r; x <= r; x++) {
-            for (int z = -r; z <= r; z++) {
-                list.add(new ChunkPos(x, z));
+        List<ChunkPos> list = new ArrayList<>(side * side * SPLIT);
+        List<List<ChunkPos>> perRegion = new ArrayList<>(SPLIT);
+        for (int s = 0; s < SPLIT; s++) {
+            int ox = s * SPLIT_STRIDE;
+            List<ChunkPos> region = new ArrayList<>(side * side);
+            for (int x = -r; x <= r; x++) {
+                for (int z = -r; z <= r; z++) {
+                    region.add(new ChunkPos(x + ox, z));
+                }
+            }
+            region.sort((a, b) -> {
+                int ax = a.x - ox;
+                int bx = b.x - ox;
+                int da = ax * ax + a.z * a.z;
+                int db = bx * bx + b.z * b.z;
+                return Integer.compare(da, db);
+            });
+            perRegion.add(region);
+        }
+        // Intercalado anillo-a-anillo: el anillo i de TODAS las regiones entra junto.
+        int n = perRegion.get(0).size();
+        for (int i = 0; i < n; i++) {
+            for (int s = 0; s < SPLIT; s++) {
+                list.add(perRegion.get(s).get(i));
             }
         }
-        list.sort((a, b) -> {
-            int da = a.x * a.x + a.z * a.z;
-            int db = b.x * b.x + b.z * b.z;
-            return Integer.compare(da, db);
-        });
         return list;
     }
 

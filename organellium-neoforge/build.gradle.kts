@@ -516,6 +516,13 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // E1 (2026-10-06): ventana de admision del pregen (chunks en vuelo). Default
         // 128 = calibrado; el A/B 128 vs 256 mide si el ancho del frente de onda paga.
         systemProperty("organellium.pregen.window", providers.systemProperty("organellium.pregen.window").getOrElse("128"))
+        // [DELTA] (2026-10-18): demanda MULTI-OLA (regiones separadas admitidas intercaladas).
+        providers.systemProperty("organellium.pregen.split").orNull?.let {
+            systemProperty("organellium.pregen.split", it)
+        }
+        providers.systemProperty("organellium.pregen.split.stride").orNull?.let {
+            systemProperty("organellium.pregen.split.stride", it)
+        }
         // E2b: ventana ADAPTATIVA - sonda de escalera (base*2/base*4/base/2) con veto
         // de heap, deja la mejor medida. Default OFF.
         systemProperty("organellium.pregen.window.auto", providers.systemProperty("organellium.pregen.window.auto").getOrElse("false"))
