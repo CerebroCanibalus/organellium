@@ -602,6 +602,14 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         providers.systemProperty("organellium.aquifer.probe").orNull?.let {
             systemProperty("organellium.aquifer.probe", it)
         }
+        // [DELTA] (2026-10-18) F1b.13: contador de evaluaciones de interpolador (default FALSE).
+        providers.systemProperty("organellium.fill.probe.interp").orNull?.let {
+            systemProperty("organellium.fill.probe.interp", it)
+        }
+        // [DELTA] (2026-10-18) F1b.13: hoisting del lerp3 en el interpolador (default FALSE).
+        providers.systemProperty("organellium.fill.lerp3hoist").orNull?.let {
+            systemProperty("organellium.fill.lerp3hoist", it)
+        }
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))
             systemProperty("organellium.engine.force", providers.systemProperty("organellium.engine.force").getOrElse("false"))
             // F8.4.C: parallel NOISE phase — submit EngineChunkFiller.fill() to worker pool.

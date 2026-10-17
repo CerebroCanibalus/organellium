@@ -45,6 +45,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import team.visceral.organellium.worldgen.fastnoise.OrganelliumNoiseFillDispatcher;
 
 @Mixin(NoiseChunk.class)
 public abstract class NoiseChunkVectorFillMixin {
@@ -107,6 +108,9 @@ public abstract class NoiseChunkVectorFillMixin {
             }
         }
         this.arrayIndex = idx;
+        // F1b.13: contador. Si queda en 0 con interp>0, este mixin NUNCA aplica (la raiz no es un
+        // interpolador) => el flag `fill.vector` no acelera el camino que domina (o_O)
+        OrganelliumNoiseFillDispatcher.noteVectorFill();
         ci.cancel();
     }
 }

@@ -76,6 +76,54 @@ public final class OrganelliumNoiseFillDispatcher {
             new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong OUTER_CELLS =
             new java.util.concurrent.atomic.AtomicLong();
+    /**
+     * [DELTA] (2026-10-18) F1b.13: cantidad de interpoladores del NoiseChunk (se captura una vez).
+     * Decide el ataque sobre `selectCellYZ`: pocos => el costo es el esqueleto del arbol por punto;
+     * muchos => es el fan-out de `Mth.lerp3` (7 lerps + 3 divisiones) por punto e interpolador (^o^)
+     */
+    private static final java.util.concurrent.atomic.AtomicInteger INTERP_COUNT =
+            new java.util.concurrent.atomic.AtomicInteger(-1);
+
+    /**
+     * [DELTA] (2026-10-18) F1b.13: contadores del camino vectorizado vs el vanilla.
+     * `VECTOR_FILLS` = veces que `NoiseChunkVectorFillMixin` CANCELA `fillAllDirectly` (solo pasa si
+     * la raiz es un `NoiseInterpolator`). `INTERP_COMPUTES` = veces que se evalua un interpolador.
+     * Si VECTOR_FILLS queda en 0 mientras INTERP_COMPUTES es ~1M/chunk, el flag `fill.vector` es un
+     * NO-OP y el `Mth.lerp3` (7 lerps + 3 divisiones) sigue vivo en el camino que domina (o_O)
+     * Escritura no atomica a proposito: el fill de UN chunk corre en UN hilo => el conteo alcanza.
+     */
+    public static volatile long VECTOR_FILLS;
+    public static volatile long INTERP_COMPUTES;
+
+    public static void noteVectorFill() {
+        VECTOR_FILLS++;
+    }
+
+    public static void noteInterpCompute() {
+        INTERP_COMPUTES++;
+    }
+
+    /** [DELTA] F1b.13: veces que el hoisting de `Mth.lerp3` sirvio el valor cacheado (A/B). */
+    public static volatile long LERP3_HOISTS;
+
+    public static void noteLerp3Hoist() {
+        LERP3_HOISTS++;
+    }
+
+    /**
+     * [DELTA] F1b.14: `CacheAllInCell` -- total de `compute` por bloque y cuantos caen al FALLBACK
+     * (reevaluar el arbol) en vez de leer el array ya calculado. reads = total - fallbacks.
+     */
+    public static volatile long CACHE_COMPUTES;
+    public static volatile long CACHE_FALLBACKS;
+
+    public static void noteCacheCompute() {
+        CACHE_COMPUTES++;
+    }
+
+    public static void noteCacheFallback() {
+        CACHE_FALLBACKS++;
+    }
     private static final java.util.concurrent.atomic.AtomicLong TOTAL_NS = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong REFLECTION_NS = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong WRITE_NS = new java.util.concurrent.atomic.AtomicLong();
@@ -118,6 +166,9 @@ public final class OrganelliumNoiseFillDispatcher {
                         .serveNanos() / 1_000_000L) / totalMs : 0,
                 team.visceral.organellium.worldgen.gpu.OrganelliumGpuCornerCache.serveCalls(),
                 team.visceral.organellium.worldgen.gpu.OrganelliumGpuCornerCache.topTrees(3))
+                + " interp=" + INTERP_COUNT.get()
+                + " vec=" + VECTOR_FILLS + " ic=" + INTERP_COMPUTES + " hoist=" + LERP3_HOISTS
+                + " cache=" + CACHE_COMPUTES + " fb=" + CACHE_FALLBACKS
                 + aquiferProbeLine()
                 + outerProbeLine();
     }
@@ -236,6 +287,15 @@ public final class OrganelliumNoiseFillDispatcher {
 
         ATTEMPTS.incrementAndGet();
         long t0 = System.nanoTime();
+
+        // F1b.13: captura UNICA del numero de interpoladores (lectura via AT, costo cero).
+        if (INTERP_COUNT.get() < 0) {
+            try {
+                INTERP_COUNT.set(noiseChunk.interpolators.size());
+            } catch (Throwable t) {
+                INTERP_COUNT.set(-2);
+            }
+        }
 
         ChunkPos chunkPos = chunk.getPos();
         int chunkStartX = chunkPos.getMinBlockX();

@@ -166,7 +166,19 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // F1b.9 (2026-10-18): sonda del acuifero (2 nanoTime por LLAMADA, no por bloque). El
             // acuifero estaba identificado como el costo del eval POR ELIMINACION; esto lo mide.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.AquiferProbeMixin",
-            "organellium.aquifer.probe"));
+            "organellium.aquifer.probe"),
+            // F1b.13 (2026-10-18): contador de evaluaciones de interpolador. Decide si
+            // `fill.vector` cubre el camino del CacheAllInCell o si el lerp3 sigue vivo.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.NoiseInterpolatorComputeCountMixin",
+            "organellium.fill.probe.interp"),
+            // F1b.13 (2026-10-18): hoisting del lerp3 en el interpolador. El segundo CacheAllInCell
+            // (raiz = arbol completo) no lo cubre `fill.vector` y deja 7 lerps + 3 divisiones POR
+            // BLOQUE. A/B dependen solo de (fx, fy) => bit-exacto.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.NoiseInterpolatorLerp3HoistMixin",
+            "organellium.fill.lerp3hoist"),
+            // F1b.14 (2026-10-18): sonda del CacheAllInCell (lectura de array vs fallback).
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.CacheAllInCellProbeMixin",
+            "organellium.fill.probe.interp"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un
