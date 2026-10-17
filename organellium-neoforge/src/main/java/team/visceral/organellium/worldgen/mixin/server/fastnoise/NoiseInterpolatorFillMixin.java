@@ -23,6 +23,44 @@ import team.visceral.organellium.worldgen.gpu.OrganelliumGpuCornerCache;
 @Mixin(targets = "net.minecraft.world.level.levelgen.NoiseChunk$NoiseInterpolator")
 public abstract class NoiseInterpolatorFillMixin {
 
+    // =========================================================================
+    // TECHO (2026-10-18): costo BRUTO de las esquinas = tiempo DENTRO de fillArray,
+    // que es la evaluacion de las density functions del arbol. Es el TECHO REAL del
+    // offload a GPU: por bien implementada que este, no se puede ahorrar mas que este
+    // compartir del fill. NO depende de nuestra implementacion (lo que si media el A/B
+    // del productor era el efecto NETO, contaminado por 2 hilos + GPU compartida).
+    //
+    // Un par de nanoTime por COLUMNA (~50 por chunk), no por bloque (~98k): eso era el
+    // landmine que actuaba de barrera del JIT. Costo despreciable.
+    // El estado vive en la cache (OrganelliumGpuCornerCache.noteCornerTime) para no
+    // referenciar una clase-mixin desde codigo de produccion.
+    // =========================================================================
+    private static final ThreadLocal<long[]> CORNER_T0 = ThreadLocal.withInitial(() -> new long[1]);
+
+    @Inject(
+            method = "fillArray([DLnet/minecraft/world/level/levelgen/DensityFunction$ContextProvider;)V",
+            at = @At("HEAD")
+    )
+    private void organellium$cornerTimerStart(double[] array,
+                                              DensityFunction.ContextProvider provider,
+                                              CallbackInfo ci) {
+        CORNER_T0.get()[0] = System.nanoTime();
+    }
+
+    @Inject(
+            method = "fillArray([DLnet/minecraft/world/level/levelgen/DensityFunction$ContextProvider;)V",
+            at = @At("RETURN")
+    )
+    private void organellium$cornerTimerStop(double[] array,
+                                             DensityFunction.ContextProvider provider,
+                                             CallbackInfo ci) {
+        long[] t = CORNER_T0.get();
+        if (t[0] != 0L) {
+            OrganelliumGpuCornerCache.noteCornerTime(System.nanoTime() - t[0]);
+            t[0] = 0L;
+        }
+    }
+
     @Inject(
             method = "fillArray([DLnet/minecraft/world/level/levelgen/DensityFunction$ContextProvider;)V",
             at = @At("HEAD"),

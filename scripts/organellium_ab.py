@@ -201,6 +201,7 @@ def parse_log(log_path):
     samples = {
         # [Pregen] throughput (MAYOR es mejor)
         "pregen_rate": [],            # chunksPerSec por ventana
+        "fill_ms": [],                # ms/chunk del fill de ruido (metrica de DECISION de GPU-R)
         "pregen_final_rate": [],      # chunksPerSec de la linea DONE
         "pregen_elapsed": [],         # segundos de la linea DONE (MENOR mejor)
         "pregen_total": [],           # chunks objetivo
@@ -251,6 +252,12 @@ def parse_log(log_path):
 
     for line in lines:
         # --- [Pregen] START / DONE / progress / tickets ---
+        # [W3.10 FastNoise] attempts=N applied=N(..%) ... | avg=NN.NNms/chunk [medicion=...]
+        # El FILL es la metrica con ruido BAJO (+-4% medido 2026-10-18) y es lo unico que el
+        # camino GPU toca: el rate tiene +-30-57% y NO sirve para decidir esta linea.
+        m = re.search(r"\[W3\.10 FastNoise\].*?avg=([0-9.]+)ms/chunk", line)
+        if m:
+            samples["fill_ms"].append(float(m.group(1)))
         m = re.search(r"\[Pregen\] START radius=(\d+) total=(\d+)", line)
         if m:
             samples["pregen_total"].append(int(m.group(2)))

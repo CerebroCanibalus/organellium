@@ -68,7 +68,7 @@ public final class OrganelliumGpuRegionProducer {
      */
     private static final int PREWARM_BLOCKS =
             Integer.getInteger("organellium.gpu.region.prewarm", 0);
-    private static final Set<DensityFunction> PREWARMED =
+    private static final Set<OrganelliumDfClCompiler.Compiled> PREWARMED =
             Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
     /** Producciones en vuelo: techo anti-inundacion (un pregen pide muchas regiones).
      *  Ajustable: el sondeo de techo necesita un valor que cubra su prewarm. */
@@ -130,11 +130,21 @@ public final class OrganelliumGpuRegionProducer {
         }
     }
 
-    /** filler (identidad del objeto de settings) -> regiones cacheadas (LRU por acceso). */
-    private static final Map<DensityFunction, Map<Long, Lattice>> REGIONS =
+    /**
+     * filler -> regiones cacheadas (LRU por acceso).
+     *
+     * <p><b>OJO, LA CLAVE ES EL `Compiled`, NO EL FILLER.</b> Medido 2026-10-18: el objeto
+     * `filler` (el `wrapped()` del interpolador) se crea **POR CHUNK** (4817 triggers de
+     * prewarm para 441 chunks = ~11 por chunk = los mismos 11 interpoladores), asi que una
+     * cache por IDENTIDAD de filler jamas puede servir a otro chunk: `sin-lattice=106.205`,
+     * hit rate 0,17%. El `Compiled` SI es estable: hay uno por firma estructural
+     * (`COMPILED` en la cache) y todos los chunks del mismo arbol lo comparten. Dos fillers
+     * distintos con la MISMA firma valen lo mismo => compartir es correcto.
+     */
+    private static final Map<OrganelliumDfClCompiler.Compiled, Map<Long, Lattice>> REGIONS =
             Collections.synchronizedMap(new IdentityHashMap<>());
     /** Regiones en vuelo, para no encolar dos veces lo mismo. */
-    private static final Map<DensityFunction, Set<Long>> INFLIGHT =
+    private static final Map<OrganelliumDfClCompiler.Compiled, Set<Long>> INFLIGHT =
             Collections.synchronizedMap(new IdentityHashMap<>());
 
     private static final ExecutorService POOL = Executors.newFixedThreadPool(2, r -> {
@@ -163,16 +173,23 @@ public final class OrganelliumGpuRegionProducer {
      *
      * @return true si el array quedo completo.
      */
-    public static boolean serve(DensityFunction filler, double[] array,
+    public static boolean serve(OrganelliumDfClCompiler.Compiled compiled, double[] array,
                                int startX, int startZ, int minYCell, int cellH, int cellW) {
-        Map<Long, Lattice> perFiller = REGIONS.get(filler);
-        if (perFiller == null) {
+        if (compiled == null) {
+            miss(0);
+            return false;
+        }
+        Map<Long, Lattice> perTree = REGIONS.get(compiled);
+        if (perTree == null) {
             miss(0);
             return false;
         }
         Lattice lat;
-        synchronized (perFiller) {
-            lat = perFiller.get(regionKey(startX, startZ));
+        synchronized (perTree) {
+            // LA CLAVE ES EL ORIGEN DE LA REGION, no la columna cruda: `x >> 4` solo coincide
+            // con `origin >> 4` dentro de los primeros 16 bloques de la region (techo 6,25%,
+            // medido 0,17%). Bug encontrado con el sondeo de prewarm 2026-10-18.
+            lat = perTree.get(regionKey(originOf(startX), originOf(startZ)));
         }
         if (lat == null) {
             miss(1);
@@ -218,10 +235,10 @@ public final class OrganelliumGpuRegionProducer {
      *
      * <p>NO bloquea jamas.
      */
-    public static void request(DensityFunction filler, OrganelliumDfClCompiler.Compiled compiled,
+    public static void request(OrganelliumDfClCompiler.Compiled compiled,
                                int startX, int startZ, int cellW, int cellH,
                                int minYCell, int countY) {
-        if (disabled || filler == null || compiled == null || cellW <= 0 || cellH <= 0 || countY <= 0) {
+        if (disabled || compiled == null || cellW <= 0 || cellH <= 0 || countY <= 0) {
             return;
         }
         // GUARDA: el col-cache es por chunk; una region no puede usarlo (ver cabecera).
@@ -232,17 +249,17 @@ public final class OrganelliumGpuRegionProducer {
         int cz = originOf(startZ);
         // LOOKAHEAD: medido 2026-10-18 (radius 10) => el lookahead de las 8 vecinas EMPEORA:
         // 1.8x mas lento que la CPU (67.8 -> 37.9 ch/s), fill 91.6 -> 192.8 ms/chunk, ~9100
-        // producciones para ~700 pares (filler,region) necesarios = 240x de trabajo tirado.
+        // producciones para ~700 pares (arbol,region) necesarios = 240x de trabajo tirado.
         // Motivo: 9 pedidos por miss + working set (36 regiones + anillo) que no entra en el
         // LRU => eviction -> reproceso en cadena. Queda como palanca de A/B, NO por defecto.
-        // SONDEO DE TECHO: la PRIMERA vez que este filler se pide, producir toda la zona.
-        if (PREWARM_BLOCKS > 0 && PREWARMED.add(filler)) {
+        // SONDEO DE TECHO: la PRIMERA vez que este ARBOL se pide, producir toda la zona.
+        if (PREWARM_BLOCKS > 0 && PREWARMED.add(compiled)) {
             int span = Math.max(1, PREWARM_BLOCKS / REGION_BLOCKS);
-            LOGGER.info("[W-GPU region] PREWARM filler={} span={} -> {}x{} regiones alrededor de ({},{})",
-                    filler.getClass().getSimpleName(), span, 2 * span + 1, 2 * span + 1, cx, cz);
+            LOGGER.info("[W-GPU region] PREWARM arbol={} span={} -> {}x{} regiones alrededor de ({},{})",
+                    OrganelliumGpuDfKernels.keyOf(compiled), span, 2 * span + 1, 2 * span + 1, cx, cz);
             for (int dx = -span; dx <= span; dx++) {
                 for (int dz = -span; dz <= span; dz++) {
-                    enqueueOne(filler, compiled, cx + dx * REGION_BLOCKS, cz + dz * REGION_BLOCKS,
+                    enqueueOne(compiled, cx + dx * REGION_BLOCKS, cz + dz * REGION_BLOCKS,
                             cellW, cellH, minYCell, countY);
                 }
             }
@@ -251,37 +268,37 @@ public final class OrganelliumGpuRegionProducer {
 
         int lookahead = Integer.getInteger("organellium.gpu.region.lookahead", 0);
         if (lookahead <= 0) {
-            enqueueOne(filler, compiled, cx, cz, cellW, cellH, minYCell, countY);
+            enqueueOne(compiled, cx, cz, cellW, cellH, minYCell, countY);
             return;
         }
         for (int dx = -lookahead; dx <= lookahead; dx++) {
             for (int dz = -lookahead; dz <= lookahead; dz++) {
-                enqueueOne(filler, compiled, cx + dx * REGION_BLOCKS, cz + dz * REGION_BLOCKS,
+                enqueueOne(compiled, cx + dx * REGION_BLOCKS, cz + dz * REGION_BLOCKS,
                         cellW, cellH, minYCell, countY);
             }
         }
     }
 
-    private static void enqueueOne(DensityFunction filler, OrganelliumDfClCompiler.Compiled compiled,
+    private static void enqueueOne(OrganelliumDfClCompiler.Compiled compiled,
                                    int originX, int originZ, int cellW, int cellH,
                                    int minYCell, int countY) {
         long key = regionKey(originX, originZ);
 
-        Map<Long, Lattice> perFiller = REGIONS.get(filler);
-        if (perFiller == null) {
-            perFiller = Collections.synchronizedMap(new LinkedHashMap<>(8, 0.75f, true) {
+        Map<Long, Lattice> perTree = REGIONS.get(compiled);
+        if (perTree == null) {
+            perTree = Collections.synchronizedMap(new LinkedHashMap<>(8, 0.75f, true) {
                 @Override
                 protected boolean removeEldestEntry(Map.Entry<Long, Lattice> eldest) {
                     return size() > MAX_REGIONS_PER_FILLER;
                 }
             });
-            REGIONS.put(filler, perFiller);
+            REGIONS.put(compiled, perTree);
         }
-        if (perFiller.containsKey(key)) {
+        if (perTree.containsKey(key)) {
             return; // ya servido: nada que producir
         }
 
-        Set<Long> inflight = INFLIGHT.computeIfAbsent(filler, f -> ConcurrentHashMap.newKeySet());
+        Set<Long> inflight = INFLIGHT.computeIfAbsent(compiled, f -> ConcurrentHashMap.newKeySet());
         int totalInflight = inflightCount();
         if (totalInflight >= MAX_INFLIGHT) {
             requestsDropped.incrementAndGet();
@@ -291,17 +308,16 @@ public final class OrganelliumGpuRegionProducer {
             return; // ya esta en vuelo
         }
 
-        final DensityFunction f = filler;
         final int ox = originX, oz = originZ, cw = cellW, ch = cellH;
         final int minY = minYCell, nY = countY + 1;
         POOL.execute(() -> {
             try {
-                produce(f, compiled, ox, oz, cw, ch, minY, nY, key);
+                produce(compiled, ox, oz, cw, ch, minY, nY, key);
             } catch (Throwable t) {
-                LOGGER.warn("[W-GPU region] produccion fallo (region {},{}, {}): {}",
-                        ox, oz, f.getClass().getSimpleName(), t.toString());
+                LOGGER.warn("[W-GPU region] produccion fallo (region {},{}, arbol {}): {}",
+                        ox, oz, OrganelliumGpuDfKernels.keyOf(compiled), t.toString());
             } finally {
-                Set<Long> s = INFLIGHT.get(f);
+                Set<Long> s = INFLIGHT.get(compiled);
                 if (s != null) {
                     s.remove(key);
                 }
@@ -309,8 +325,8 @@ public final class OrganelliumGpuRegionProducer {
         });
     }
 
-    /** Una llamada de kernel por region+filler. Corre SIEMPRE en hilos del POOL. */
-    private static void produce(DensityFunction filler, OrganelliumDfClCompiler.Compiled compiled,
+    /** Una llamada de kernel por region+arbol. Corre SIEMPRE en hilos del POOL. */
+    private static void produce(OrganelliumDfClCompiler.Compiled compiled,
                                 int originX, int originZ, int cellW, int cellH,
                                 int minYCell, int nY, long key) {
         // Lattice: del origen de la region al borde +1 columna (los chunks vecinos COMPARTEN
@@ -347,17 +363,17 @@ public final class OrganelliumGpuRegionProducer {
 
         Lattice lat = new Lattice(out, originX, originZ, y0, cellW, cellH,
                 nX, nZ, nY, minYCell, nY - 1);
-        Map<Long, Lattice> perFiller = REGIONS.get(filler);
-        if (perFiller == null) {
+        Map<Long, Lattice> perTree = REGIONS.get(compiled);
+        if (perTree == null) {
             return; // eviction extrema: no hay donde guardar
         }
-        perFiller.put(key, lat);
+        perTree.put(key, lat);
 
         long total = regionsProduced.incrementAndGet();
         elementsProduced.addAndGet(n);
         if (total <= 8 || total % 50 == 0) {
-            LOGGER.info("[W-GPU region] #{} lattice region({},{}) filler={} n={} en {} ms | {}",
-                    total, originX, originZ, filler.getClass().getSimpleName(), n,
+            LOGGER.info("[W-GPU region] #{} lattice region({},{}) arbol={} n={} en {} ms | {}",
+                    total, originX, originZ, OrganelliumGpuDfKernels.keyOf(compiled), n,
                     (System.nanoTime() - t0) / 1_000_000, report());
         }
     }

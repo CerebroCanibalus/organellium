@@ -353,6 +353,32 @@ public final class OrganelliumGpuCornerCache {
     /** Sirve el array desde la region (sin GPU, sin bloqueo). Telemetria propia. */
     public static final AtomicLong regionServed = new AtomicLong();
 
+    // ================= TECHO (2026-10-18) =================
+    /**
+     * Tiempo BRUTO de la evaluacion de las density functions: lo que el mixin mide DENTRO
+     * de {@code NoiseInterpolator.fillArray}. Es el TECHO REAL de un offload a GPU -- por
+     * bien implementada que este, no puede ahorrar mas que esta fraccion del fill.
+     *
+     * <p>OJO: {#link cornerCalls()} DEBE ser > 0 o el ratio no vale nada (mixin no aplicado
+     * => 0% y conclusion falsa). El reporte SIEMPRE imprime el conteo por eso.
+     */
+    private static final AtomicLong CORNER_NANOS = new AtomicLong();
+    private static final AtomicLong CORNER_CALLS = new AtomicLong();
+
+    /** Llamado por {@code NoiseInterpolatorFillMixin} (un par de nanoTime por columna). */
+    public static void noteCornerTime(long nanos) {
+        CORNER_NANOS.addAndGet(nanos);
+        CORNER_CALLS.incrementAndGet();
+    }
+
+    public static long cornerNanos() {
+        return CORNER_NANOS.get();
+    }
+
+    public static long cornerCalls() {
+        return CORNER_CALLS.get();
+    }
+
     /**
      * Verificacion autentica de un array YA servido por la GPU: compara contra el calculo
      * vanilla real (el provider del NoiseChunk). MUTA estado del NoiseChunk
@@ -442,10 +468,13 @@ public final class OrganelliumGpuCornerCache {
 
             // ===== ETAPA 2: REGION PRIMERO =====
             // Sin GPU en ESTA llamada y sin bloquearse JAMAS. Si el lattice de la region ya
-            // esta (lo produjo un chunk anterior de la misma region), se acabo el costo.
-            // Si no, se ARRANCA la produccion y este chunk paga lo de siempre (vanilla):
-            // el worker no espera nunca -- ESA espera era el 10x medido.
-            if (OrganelliumGpuRegionProducer.serve(filler, array, startX, startZ, minYCell,
+            // esta (lo produjo un chunk anterior o el prewarm), se acabo el costo. Si no, se
+            // ARRANCA la produccion y este chunk paga lo de siempre (vanilla): el worker no
+            // espera nunca -- ESA espera era el 10x medido.
+            // La clave del cache es el COMPILED (estable por arbol), NO el filler: el objeto
+            // filler se crea POR CHUNK (medido 2026-10-18).
+            OrganelliumDfClCompiler.Compiled compiled = compiledFor(filler);
+            if (OrganelliumGpuRegionProducer.serve(compiled, array, startX, startZ, minYCell,
                     cellH, cellW)) {
                 regionServed.incrementAndGet();
                 if (verifyEnabled(verifyAttempts.incrementAndGet())
@@ -456,7 +485,7 @@ public final class OrganelliumGpuCornerCache {
                 return true;
             }
             if (!SYNC_TABLE) {
-                OrganelliumGpuRegionProducer.request(filler, compiledFor(filler), startX, startZ,
+                OrganelliumGpuRegionProducer.request(compiled, startX, startZ,
                         cellW, cellH, minYCell, fCellCountY.getInt(nc));
                 return vanilla();
             }

@@ -81,12 +81,23 @@ public final class OrganelliumNoiseFillDispatcher {
         double avgReflPct = totalMs > 0 ? 100.0 * reflMs / totalMs : 0;
         double avgWritePct = totalMs > 0 ? 100.0 * writeMs / totalMs : 0;
         double avgFinPct = totalMs > 0 ? 100.0 * finMs / totalMs : 0;
+        // TECHO de GPU: fraccion del fill que es la EVALUACION de las density functions
+        // (tiempo dentro de fillArray, medido por el mixin). No depende de nuestra
+        // implementacion GPU: es el maximo ahorrable. Se imprime CON el conteo de llamadas
+        // porque con calls=0 el ratio seria 0 y la conclusion falsa (mixin no aplicado).
+        long cornerMs = team.visceral.organellium.worldgen.gpu.OrganelliumGpuCornerCache
+                .cornerNanos() / 1_000_000L;
+        long cornerCalls = team.visceral.organellium.worldgen.gpu.OrganelliumGpuCornerCache
+                .cornerCalls();
+        double avgCornerPct = totalMs > 0 ? 100.0 * cornerMs / totalMs : 0;
         // OJO con el label (leccion del dia): antes decia `refl=` y NO era reflexion -- era
         // getInterpolatedState(). Ahora el label dice el MODO, porque el mismo contador mide cosas
         // distintas segun el modo.
-        return String.format("attempts=%d applied=%d(%.1f%%) fbEmpty=%d fbKill=%d | avg=%.2fms/chunk [medicion=%s par=%.1f%% write=%.1f%% fin=%.1f%%]",
+        return String.format("attempts=%d applied=%d(%.1f%%) fbEmpty=%d fbKill=%d | avg=%.2fms/chunk "
+                        + "[medicion=%s par=%.1f%% write=%.1f%% fin=%.1f%% esquinas=%.1f%%(n=%d)]",
                 attempts, applied, attempts > 0 ? 100.0 * applied / attempts : 0,
-                fbEmpty, fbKill, avgMs, FILL_MODE, avgReflPct, avgWritePct, avgFinPct);
+                fbEmpty, fbKill, avgMs, FILL_MODE, avgReflPct, avgWritePct, avgFinPct,
+                avgCornerPct, cornerCalls);
     }
 
     /** Reset de contadores (para ventanas de medicion). */
