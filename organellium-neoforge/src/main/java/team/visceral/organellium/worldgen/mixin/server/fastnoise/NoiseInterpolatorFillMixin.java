@@ -37,6 +37,22 @@ public abstract class NoiseInterpolatorFillMixin {
     // =========================================================================
     private static final ThreadLocal<long[]> CORNER_T0 = ThreadLocal.withInitial(() -> new long[1]);
 
+    // =========================================================================
+    // RESOLUCION UNICA POR INTERPOLADOR (2026-10-18, handoff)
+    // =========================================================================
+    // Medido: fillArray se llama ~1.384 VECES POR CHUNK. Resolver el `Compiled` en cada
+    // llamada costaba un lookup sobre `SIGS` (WeakHashMap SINCRONIZADO = monitor global con
+    // 6 threads) 1.384 veces por chunk EN LA RUTA CRITICA. El interpolador vive por
+    // (chunk, arbol) => una resolucion por objeto alcanza: ~11 por chunk.
+    //
+    // `resolved` distingue "no intente" de "intente y no habia" (el kernel se compila
+    // ASINCRONO: los primeros chunks resuelven antes de READY y caen a vanilla; los chunks
+    // siguientes ya tienen su propio interpolador y si aciertan).
+    @org.spongepowered.asm.mixin.Unique
+    private Object organellium$compiled;
+    @org.spongepowered.asm.mixin.Unique
+    private boolean organellium$compiledResolved;
+
     @Inject(
             method = "fillArray([DLnet/minecraft/world/level/levelgen/DensityFunction$ContextProvider;)V",
             at = @At("HEAD")
@@ -69,7 +85,17 @@ public abstract class NoiseInterpolatorFillMixin {
     private void organellium$gpuCornerFill(double[] array,
                                            DensityFunction.ContextProvider provider,
                                            CallbackInfo ci) {
-        if (array != null && OrganelliumGpuCornerCache.tryFillCorners(this, array, provider)) {
+        if (array == null) {
+            return;
+        }
+        // UNA resolucion por interpolador (ver cabecera): NO por columna.
+        if (!organellium$compiledResolved) {
+            organellium$compiled = OrganelliumGpuCornerCache.compiledForInterpolator(this);
+            organellium$compiledResolved = true;
+        }
+        if (organellium$compiled != null
+                && OrganelliumGpuCornerCache.tryFillCorners(this, array, provider,
+                        organellium$compiled)) {
             ci.cancel();
         }
     }

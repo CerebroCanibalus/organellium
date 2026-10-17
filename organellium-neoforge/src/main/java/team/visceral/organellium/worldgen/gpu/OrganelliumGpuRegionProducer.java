@@ -69,7 +69,7 @@ public final class OrganelliumGpuRegionProducer {
     private static final int PREWARM_BLOCKS =
             Integer.getInteger("organellium.gpu.region.prewarm", 0);
     private static final Set<OrganelliumDfClCompiler.Compiled> PREWARMED =
-            Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Producciones en vuelo: techo anti-inundacion (un pregen pide muchas regiones).
      *  Ajustable: el sondeo de techo necesita un valor que cubra su prewarm. */
     private static final int MAX_INFLIGHT =
@@ -141,11 +141,16 @@ public final class OrganelliumGpuRegionProducer {
      * (`COMPILED` en la cache) y todos los chunks del mismo arbol lo comparten. Dos fillers
      * distintos con la MISMA firma valen lo mismo => compartir es correcto.
      */
+    // LOCK-FREE (2026-10-18): `serve()` corre ~1.384 veces por chunk EN LA RUTA CRITICA.
+    // Antes: Collections.synchronizedMap(IdentityHashMap) externo + synchronizedMap(LinkedHashMap)
+    // adentro => DOS monitores por llamada con 6 threads. Ahora ConcurrentHashMap: cero locks.
+    // La semantica sigue siendo por IDENTIDAD: `Compiled` no anula equals/hashCode, asi que el
+    // hash por defecto es el de identidad (Object) => correcto para esta cache.
     private static final Map<OrganelliumDfClCompiler.Compiled, Map<Long, Lattice>> REGIONS =
-            Collections.synchronizedMap(new IdentityHashMap<>());
+            new java.util.concurrent.ConcurrentHashMap<>();
     /** Regiones en vuelo, para no encolar dos veces lo mismo. */
     private static final Map<OrganelliumDfClCompiler.Compiled, Set<Long>> INFLIGHT =
-            Collections.synchronizedMap(new IdentityHashMap<>());
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     private static final ExecutorService POOL = Executors.newFixedThreadPool(2, r -> {
         Thread t = new Thread(r, "organellium-gpu-region");
@@ -184,13 +189,10 @@ public final class OrganelliumGpuRegionProducer {
             miss(0);
             return false;
         }
-        Lattice lat;
-        synchronized (perTree) {
-            // LA CLAVE ES EL ORIGEN DE LA REGION, no la columna cruda: `x >> 4` solo coincide
-            // con `origin >> 4` dentro de los primeros 16 bloques de la region (techo 6,25%,
-            // medido 0,17%). Bug encontrado con el sondeo de prewarm 2026-10-18.
-            lat = perTree.get(regionKey(originOf(startX), originOf(startZ)));
-        }
+        // LA CLAVE ES EL ORIGEN DE LA REGION, no la columna cruda: `x >> 4` solo coincide con
+        // `origin >> 4` dentro de los primeros 16 bloques de la region (techo 6,25%, medido
+        // 0,17%). Bug encontrado con el sondeo de prewarm 2026-10-18. Lock-free: sin monitor.
+        Lattice lat = perTree.get(regionKey(originOf(startX), originOf(startZ)));
         if (lat == null) {
             miss(1);
             return false;
@@ -284,16 +286,8 @@ public final class OrganelliumGpuRegionProducer {
                                    int minYCell, int countY) {
         long key = regionKey(originX, originZ);
 
-        Map<Long, Lattice> perTree = REGIONS.get(compiled);
-        if (perTree == null) {
-            perTree = Collections.synchronizedMap(new LinkedHashMap<>(8, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<Long, Lattice> eldest) {
-                    return size() > MAX_REGIONS_PER_FILLER;
-                }
-            });
-            REGIONS.put(compiled, perTree);
-        }
+        Map<Long, Lattice> perTree = REGIONS.computeIfAbsent(compiled,
+                k -> new java.util.concurrent.ConcurrentHashMap<>());
         if (perTree.containsKey(key)) {
             return; // ya servido: nada que producir
         }
@@ -368,6 +362,17 @@ public final class OrganelliumGpuRegionProducer {
             return; // eviction extrema: no hay donde guardar
         }
         perTree.put(key, lat);
+        // Eviction GRUESA y lock-free (antes: LRU con monitor global). Un descarte solo cuesta
+        // un miss (el consumer cae a vanilla y el productor lo rehace): la precision del LRU
+        // no valia un lock en la ruta critica.
+        if (perTree.size() > MAX_REGIONS_PER_FILLER) {
+            var it = perTree.keySet().iterator();
+            int toDrop = perTree.size() - MAX_REGIONS_PER_FILLER / 2;
+            while (toDrop-- > 0 && it.hasNext()) {
+                it.next();
+                it.remove();
+            }
+        }
 
         long total = regionsProduced.incrementAndGet();
         elementsProduced.addAndGet(n);

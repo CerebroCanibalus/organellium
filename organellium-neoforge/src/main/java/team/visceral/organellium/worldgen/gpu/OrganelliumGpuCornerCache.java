@@ -438,13 +438,31 @@ public final class OrganelliumGpuCornerCache {
     }
 
     /**
+     * Resolucion UNICA por interpolador, llamada por {@code NoiseInterpolatorFillMixin}
+     * (que guarda el resultado en un campo {@code @Unique}). Sin esto, el monitor global de
+     * {@code SIGS} (WeakHashMap sincronizado) se tomaba ~1.384 veces por chunk en la ruta
+     * critica del fill.
+     *
+     * @return el Compiled del arbol, o null si aun no esta compilado (el worker cae a vanilla).
+     */
+    public static Object compiledForInterpolator(Object interpolator) {
+        try {
+            DensityFunction filler = wrapped(interpolator);
+            return filler == null ? null : compiledFor(filler);
+        } catch (Throwable t) {
+            return null; // el mixin no debe romper el fill por esto
+        }
+    }
+
+    /**
      * Intenta servir el array de esquinas desde la tabla GPU.
      *
      * @return true si el array fue llenado (el mixin cancela vanilla);
      *         false para caer al camino vanilla sin costo adicional.
      */
     public static boolean tryFillCorners(Object interpolator, double[] array,
-                                         DensityFunction.ContextProvider provider) {
+                                         DensityFunction.ContextProvider provider,
+                                         Object compiledArg) {
         if (!OrganelliumGpuConfig.fillEnabled()) return false;
         try {
             NoiseChunk nc = outer(interpolator);
@@ -472,8 +490,9 @@ public final class OrganelliumGpuCornerCache {
             // ARRANCA la produccion y este chunk paga lo de siempre (vanilla): el worker no
             // espera nunca -- ESA espera era el 10x medido.
             // La clave del cache es el COMPILED (estable por arbol), NO el filler: el objeto
-            // filler se crea POR CHUNK (medido 2026-10-18).
-            OrganelliumDfClCompiler.Compiled compiled = compiledFor(filler);
+            // filler se crea POR CHUNK (medido 2026-10-18). Y el Compiled lo RESUELVE EL MIXIN
+            // una vez por interpolador: aca no se toca `SIGS` (monitor global) por columna.
+            OrganelliumDfClCompiler.Compiled compiled = (OrganelliumDfClCompiler.Compiled) compiledArg;
             if (OrganelliumGpuRegionProducer.serve(compiled, array, startX, startZ, minYCell,
                     cellH, cellW)) {
                 regionServed.incrementAndGet();
