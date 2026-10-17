@@ -146,7 +146,54 @@ public class SurfaceCompiledRuleMixin {
     @Inject(method = "buildSurface", at = @At("RETURN"))
     private void organellium$clearFrame(CallbackInfo ci) {
         ORGANELLIUM_FRAME.remove();
+        if (ORGANELLIUM_SURFACE_STATS) {
+            SW_CHUNKS.increment();
+            long n = SW_CHUNKS.sum();
+            if ((n & 63L) == 0L) {
+                java.util.Locale L = java.util.Locale.ROOT;
+                org.slf4j.LoggerFactory.getLogger("Organellium-Surface").info(
+                        "[SurfaceRules] {} chunks | por chunk: tryApply VANILLA={}ms ({} ll)  COMPILED={}ms ({} ll)"
+                                + " | updateXZ={}ms ({} ll)  updateY={}ms ({} ll)  <- updateY = loop por bloque de piedra",
+                        n,
+                        String.format(L, "%.2f", SW_TRY_VANILLA_NS.sum() / 1e6 / n),
+                        String.format(L, "%.0f", SW_TRY_VANILLA_N.sum() / (double) n),
+                        String.format(L, "%.2f", SW_TRY_COMPILED_NS.sum() / 1e6 / n),
+                        String.format(L, "%.0f", SW_TRY_COMPILED_N.sum() / (double) n),
+                        String.format(L, "%.2f", SW_UPDATE_XZ_NS.sum() / 1e6 / n),
+                        String.format(L, "%.0f", SW_UPDATE_XZ_N.sum() / (double) n),
+                        String.format(L, "%.2f", SW_UPDATE_Y_NS.sum() / 1e6 / n),
+                        String.format(L, "%.0f", SW_UPDATE_Y_N.sum() / (double) n));
+            }
+        }
     }
+
+    // ------------------------------------------------------------------
+    // MEDICION (2026-10-17): el desglose del loop de SURFACE.
+    // SURFACE cuesta ~32 ms/chunk y NO son los biomas (0.15 ms medido): es este loop. Los tres
+    // call sites ya estan redirecteados por ESTE mixin -> los timers van DENTRO de los handlers,
+    // que es exactamente lo que el juego paga (incluido nuestro propio overhead del mirror).
+    // Gate: -Dorganellium.stepwork.surface=true (default OFF).
+    // ------------------------------------------------------------------
+    private static final boolean ORGANELLIUM_SURFACE_STATS =
+            Boolean.getBoolean("organellium.stepwork.surface");
+    private static final java.util.concurrent.atomic.LongAdder SW_TRY_VANILLA_NS =
+            new java.util.concurrent.atomic.LongAdder();
+    private static final java.util.concurrent.atomic.LongAdder SW_TRY_VANILLA_N =
+            new java.util.concurrent.atomic.LongAdder();
+    private static final java.util.concurrent.atomic.LongAdder SW_TRY_COMPILED_NS =
+            new java.util.concurrent.atomic.LongAdder();
+    private static final java.util.concurrent.atomic.LongAdder SW_TRY_COMPILED_N =
+            new java.util.concurrent.atomic.LongAdder();
+    private static final java.util.concurrent.atomic.LongAdder SW_UPDATE_XZ_NS =
+            new java.util.concurrent.atomic.LongAdder();
+    private static final java.util.concurrent.atomic.LongAdder SW_UPDATE_XZ_N =
+            new java.util.concurrent.atomic.LongAdder();
+    private static final java.util.concurrent.atomic.LongAdder SW_UPDATE_Y_NS =
+            new java.util.concurrent.atomic.LongAdder();
+    private static final java.util.concurrent.atomic.LongAdder SW_UPDATE_Y_N =
+            new java.util.concurrent.atomic.LongAdder();
+    private static final java.util.concurrent.atomic.LongAdder SW_CHUNKS =
+            new java.util.concurrent.atomic.LongAdder();
 
     // ------------------------------------------------------------------
     // EVAL: el unico punto reemplazado.
@@ -163,7 +210,14 @@ public class SurfaceCompiledRuleMixin {
     ) {
         SurfaceRuleFrame frame = ORGANELLIUM_FRAME.get();
         if (frame == null || frame.rule == null) {
-            return self.tryApply(x, y, z);
+            if (!ORGANELLIUM_SURFACE_STATS) {
+                return self.tryApply(x, y, z);
+            }
+            long t = System.nanoTime();
+            BlockState out = self.tryApply(x, y, z);
+            SW_TRY_VANILLA_NS.add(System.nanoTime() - t);
+            SW_TRY_VANILLA_N.increment();
+            return out;
         }
         try {
             if (ORGANELLIUM_PARITY_PROBE) {
@@ -187,7 +241,14 @@ public class SurfaceCompiledRuleMixin {
                 return ours;
             }
             // null = sin match (mismo contrato que vanilla).
-            return frame.rule.tryApply(x, y, z, frame.eval);
+            if (!ORGANELLIUM_SURFACE_STATS) {
+                return frame.rule.tryApply(x, y, z, frame.eval);
+            }
+            long t = System.nanoTime();
+            BlockState out = frame.rule.tryApply(x, y, z, frame.eval);
+            SW_TRY_COMPILED_NS.add(System.nanoTime() - t);
+            SW_TRY_COMPILED_N.increment();
+            return out;
         } catch (Throwable t) {
             // Fail-loud -> log UNA vez y caer al arbol vanilla de ESTA posicion
             // (el flag esta en dev; nunca silencioso).
@@ -210,12 +271,17 @@ public class SurfaceCompiledRuleMixin {
         )
     )
     private void organellium$mirrorUpdateXZ(SurfaceRules.Context self, int x, int z) {
+        long t = ORGANELLIUM_SURFACE_STATS ? System.nanoTime() : 0L;
         self.updateXZ(x, z); // vanilla intacto (frozenOceanExtension lo usa)
         SurfaceRuleFrame frame = ORGANELLIUM_FRAME.get();
         if (frame != null) {
             // Recalcula depth/secondary/minSurfaceLevel con los MISMOS metodos
             // que vanilla (SurfaceSystem AT'd) -> mismo valor, cero AT de campos.
             frame.eval.updateXZ(x, z);
+        }
+        if (ORGANELLIUM_SURFACE_STATS) {
+            SW_UPDATE_XZ_NS.add(System.nanoTime() - t);
+            SW_UPDATE_XZ_N.increment();
         }
     }
 
@@ -229,12 +295,17 @@ public class SurfaceCompiledRuleMixin {
     private void organellium$mirrorUpdateY(SurfaceRules.Context self,
             int stoneDepthAbove, int stoneDepthBelow, int waterHeight,
             int x, int y, int z) {
+        long t = ORGANELLIUM_SURFACE_STATS ? System.nanoTime() : 0L;
         self.updateY(stoneDepthAbove, stoneDepthBelow, waterHeight, x, y, z);
         SurfaceRuleFrame frame = ORGANELLIUM_FRAME.get();
         if (frame != null) {
             // Orden de params de vanilla: updateY(i2=above, k3=below, j2=water,
             // i1=x, i3=y, j1=z) (buildSurface linea 148 del extract).
             frame.eval.updateY(x, y, z, stoneDepthAbove, stoneDepthBelow, waterHeight);
+        }
+        if (ORGANELLIUM_SURFACE_STATS) {
+            SW_UPDATE_Y_NS.add(System.nanoTime() - t);
+            SW_UPDATE_Y_N.increment();
         }
     }
 }

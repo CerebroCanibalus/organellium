@@ -109,13 +109,20 @@ if ($h1.Count -lt 5 -or $h2.Count -lt 5) {
 
 $procCores = ($cpu2 - $cpu1) / $wall
 $byRole = @{}
+$unmatched = 0
+$unmatchedCpuMs = 0.0
 foreach ($nid in $h2.Keys) {
-    if (-not $h1.ContainsKey($nid)) { continue }         # hilo nuevo: sin delta fiable
+    if (-not $h1.ContainsKey($nid)) {                       # nacio dentro de la ventana
+        $unmatched++
+        $unmatchedCpuMs += $h2[$nid].cpu                 # su CPU acumulada: cota inferior de lo perdido
+        continue
+    }
     $d = $h2[$nid].cpu - $h1[$nid].cpu
     if ($d -le 0) { continue }
     $r = Get-Role $h2[$nid].name
     if ($byRole.ContainsKey($r)) { $byRole[$r] += $d } else { $byRole[$r] = $d }
 }
+$died = @($h1.Keys | Where-Object { -not $h2.ContainsKey($_) }).Count
 $sumCpu = ($byRole.Values | Measure-Object -Sum).Sum
 $sumCores = $sumCpu / 1000.0 / $wall
 
@@ -123,6 +130,8 @@ Write-Host ""
 Write-Host "=== ATRIBUCION EN LA VENTANA ==="
 Write-Host ("  PROCESO (SO):   {0,5:N2} cores de {1}  ({2:N1}%)" -f $procCores, $cores, (100.0 * $procCores / $cores))
 Write-Host ("  SUMA DE HILOS:  {0,5:N2} cores" -f $sumCores)
+Write-Host ("  hilos nacidos DENTRO de la ventana: {0}  (CPU acumulada {1:N0} ms = cota de lo que el diff NO ve)" -f $unmatched, $unmatchedCpuMs)
+Write-Host ("  hilos muertos DENTRO de la ventana: {0}" -f $died)
 $gap = $procCores - $sumCores
 if ($procCores -gt 0) {
     Write-Host ("  SIN ATRIBUIR:   {0,5:N2} cores  ({1:N1}% del proceso)  <- se imprime SIEMPRE: un hueco escondido es un instrumento que miente" -f $gap, (100.0 * $gap / $procCores))

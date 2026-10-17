@@ -111,7 +111,83 @@ public abstract class NoiseChunkCtorBreakdownMixin {
         PER_CALLER.merge(caller, 1, Integer::sum);
     }
 
-    /** Reporta el histograma: cuantas posiciones con 1, 2, 3+ creaciones, y quien llama. */
+    // ==== Resto del ctor (2026-10-17): Aquifer.create + el SEGUNDO mapAll ====
+    // Firmas verificadas con javap:
+    //   public static Aquifer Aquifer.create(NoiseChunk, ChunkPos, NoiseRouter, PositionalRandomFactory, int, int, Aquifer$FluidPicker)
+    //   public abstract DensityFunction DensityFunction.mapAll(DensityFunction$Visitor)
+    // OreVeinifier.create NO se mide: es `protected` y un @Redirect tiene que poder llamarlo.
+    private static final java.util.concurrent.atomic.LongAdder AQUIFER_NS =
+            new java.util.concurrent.atomic.LongAdder();
+    private static final java.util.concurrent.atomic.LongAdder DENSITY_MAPALL_NS =
+            new java.util.concurrent.atomic.LongAdder();
+
+    @Redirect(method = "<init>",
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/world/level/levelgen/Aquifer;create("
+                            + "Lnet/minecraft/world/level/levelgen/NoiseChunk;Lnet/minecraft/world/level/ChunkPos;"
+                            + "Lnet/minecraft/world/level/levelgen/NoiseRouter;"
+                            + "Lnet/minecraft/world/level/levelgen/PositionalRandomFactory;II"
+                            + "Lnet/minecraft/world/level/levelgen/Aquifer$FluidPicker;)"
+                            + "Lnet/minecraft/world/level/levelgen/Aquifer;"))
+    private static net.minecraft.world.level.levelgen.Aquifer organellium$timeAquifer(
+            NoiseChunk noiseChunk, net.minecraft.world.level.ChunkPos pos, NoiseRouter router,
+            net.minecraft.world.level.levelgen.PositionalRandomFactory randomFactory,
+            int minY, int height, net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker) {
+        long t0 = System.nanoTime();
+        net.minecraft.world.level.levelgen.Aquifer out =
+                net.minecraft.world.level.levelgen.Aquifer.create(noiseChunk, pos, router, randomFactory, minY, height, picker);
+        if (ENABLED) {
+            AQUIFER_NS.add(System.nanoTime() - t0);
+        }
+        return out;
+    }
+
+    @Redirect(method = "<init>",
+            at = @At(value = "INVOKE",
+                    target = "Lnet/minecraft/world/level/levelgen/DensityFunction;mapAll("
+                            + "Lnet/minecraft/world/level/levelgen/DensityFunction$Visitor;)"
+                            + "Lnet/minecraft/world/level/levelgen/DensityFunction;"))
+    private DensityFunction organellium$timeDensityMapAll(DensityFunction function, DensityFunction.Visitor visitor) {
+        long t0 = System.nanoTime();
+        DensityFunction out = function.mapAll(visitor);
+        if (ENABLED) {
+            DENSITY_MAPALL_NS.add(System.nanoTime() - t0);
+        }
+        return out;
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean TRACE2 =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    @org.spongepowered.asm.mixin.injection.Inject(method = "<init>", at = @At("RETURN"))
+    private void organellium$reportCtor(int cellCount, net.minecraft.world.level.levelgen.RandomState randomState,
+                                        int cellStartBlockX, int cellStartBlockZ,
+                                        net.minecraft.world.level.levelgen.NoiseSettings noiseSettings,
+                                        net.minecraft.world.level.levelgen.DensityFunctions.BeardifierOrMarker beardifier,
+                                        net.minecraft.world.level.levelgen.NoiseGeneratorSettings settings,
+                                        net.minecraft.world.level.levelgen.Aquifer.FluidPicker fluidPicker,
+                                        net.minecraft.world.level.levelgen.blending.Blender blender,
+                                        org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if (!ENABLED) {
+            return;
+        }
+        if (!TRACE2.getAndSet(true)) {
+            LOGGER.info("[NoiseChunkCtor] reporte del ctor activo (stepwork.c=true)");
+        }
+        long n = CREATIONS.sum();
+        if (n == 0 || (n % 256L) != 0L) {
+            return;
+        }
+        double total = MAPALL_NS.sum() / 1e6;
+        double aquif = AQUIFER_NS.sum() / 1e6;
+        double dens = DENSITY_MAPALL_NS.sum() / 1e6;
+        LOGGER.info("[NoiseChunkCtor] {} creaciones | por creacion: router.mapAll={}ms  density.mapAll={}ms"
+                        + "  Aquifer.create={}ms   (el resto del ctor = el residual)",
+                n,
+                String.format(java.util.Locale.ROOT, "%.2f", total / n),
+                String.format(java.util.Locale.ROOT, "%.2f", dens / n),
+                String.format(java.util.Locale.ROOT, "%.2f", aquif / n));
+    }
     @org.spongepowered.asm.mixin.injection.Inject(method = "<init>", at = @At("RETURN"))
     private void organellium$auditReport(int cellCount, net.minecraft.world.level.levelgen.RandomState randomState,
                                          int cellStartBlockX, int cellStartBlockZ,

@@ -217,6 +217,14 @@ neoForge {
     providers.systemProperty("organellium.stepwork.c").orNull?.let {
         systemProperty("organellium.stepwork.c", it)
     }
+    // [DELTA] Modo de medicion del fill (2026-10-17): none|write|eval|iter (un solo par por bloque).
+    providers.systemProperty("organellium.stepwork.fill").orNull?.let {
+        systemProperty("organellium.stepwork.fill", it)
+    }
+    // [DELTA] Trabajo real de SURFACE (2026-10-17): total por chunk + getBiome por columna.
+    providers.systemProperty("organellium.stepwork.surface").orNull?.let {
+        systemProperty("organellium.stepwork.surface", it)
+    }
     // [DELTA] G3 (2026-10-17): modo verificacion del memo (compara el sampler memoizado contra el
     // fresco, en vivo). Necesario porque `compare-parity.ps1` tiene 62% de ruido en su CONTROL.
     providers.systemProperty("organellium.sampler.memo.verify").orNull?.let {

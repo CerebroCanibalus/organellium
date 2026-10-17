@@ -51,6 +51,16 @@ public final class OrganelliumNoiseFillDispatcher {
     private static final java.util.concurrent.atomic.AtomicLong FALLBACK_KILL = new java.util.concurrent.atomic.AtomicLong();
 
     // === Telemetria de timing (para medir overhead del bypass W3.10) ===
+    // REGLA DE MEDICION (2026-10-17): NO instrumentar el loop mas interno con varios pares de
+    // nanoTime. Cada par ~20-25ns x ~98k bloques/chunk = ~5ms/chunk: con dos pares, el fill de
+    // 76ms ya incluye ~10ms de MEDICION, y ese overhead cae en el "residual".
+    // Por eso: UN solo par por bloque, elegido por `organellium.stepwork.fill`:
+    //   "none" (DEFAULT, cero pares) | "write" | "eval" (getInterpolatedState) | "iter" (iteracion
+    //   interna completa: eval + interp + write + aquifer) => "eval" vs "iter" da la resta exacta.
+    public static final String FILL_MODE = System.getProperty("organellium.stepwork.fill", "none");
+    private static final boolean T_WRITE = "write".equals(FILL_MODE);
+    private static final boolean T_EVAL = "eval".equals(FILL_MODE);
+    private static final boolean T_ITER = "iter".equals(FILL_MODE);
     private static final java.util.concurrent.atomic.AtomicLong TOTAL_NS = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong REFLECTION_NS = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong WRITE_NS = new java.util.concurrent.atomic.AtomicLong();
@@ -71,9 +81,12 @@ public final class OrganelliumNoiseFillDispatcher {
         double avgReflPct = totalMs > 0 ? 100.0 * reflMs / totalMs : 0;
         double avgWritePct = totalMs > 0 ? 100.0 * writeMs / totalMs : 0;
         double avgFinPct = totalMs > 0 ? 100.0 * finMs / totalMs : 0;
-        return String.format("attempts=%d applied=%d(%.1f%%) fbEmpty=%d fbKill=%d | avg=%.2fms/chunk [refl=%.1f%% write=%.1f%% fin=%.1f%%]",
+        // OJO con el label (leccion del dia): antes decia `refl=` y NO era reflexion -- era
+        // getInterpolatedState(). Ahora el label dice el MODO, porque el mismo contador mide cosas
+        // distintas segun el modo.
+        return String.format("attempts=%d applied=%d(%.1f%%) fbEmpty=%d fbKill=%d | avg=%.2fms/chunk [medicion=%s par=%.1f%% write=%.1f%% fin=%.1f%%]",
                 attempts, applied, attempts > 0 ? 100.0 * applied / attempts : 0,
-                fbEmpty, fbKill, avgMs, avgReflPct, avgWritePct, avgFinPct);
+                fbEmpty, fbKill, avgMs, FILL_MODE, avgReflPct, avgWritePct, avgFinPct);
     }
 
     /** Reset de contadores (para ventanas de medicion). */
@@ -207,9 +220,12 @@ public final class OrganelliumNoiseFillDispatcher {
                                 double cellZProgress = (double) cellBlockZ / (double) cellWidth;
                                 noiseChunk.updateForZ(blockZ, cellZProgress);
 
-                                long tRefl2 = System.nanoTime();
+                                long tIter = T_ITER ? System.nanoTime() : 0L;
+                                long tEval = T_EVAL ? System.nanoTime() : 0L;
                                 BlockState blockstate = noiseChunk.getInterpolatedState();
-                                REFLECTION_NS.addAndGet(System.nanoTime() - tRefl2);
+                                if (T_EVAL) {
+                                    REFLECTION_NS.addAndGet(System.nanoTime() - tEval);
+                                }
                                 if (blockstate == null) {
                                     blockstate = defaultBlock;
                                 }
@@ -230,19 +246,25 @@ public final class OrganelliumNoiseFillDispatcher {
                                         fastSection = (fastSections[sectionIdx] = new OrganelliumFastChunkSection(levelChunkSection));
                                     }
 
-                                    long tWrite = System.nanoTime();
+                                    long tWrite = T_WRITE ? System.nanoTime() : 0L;
                                     if (blockstate == null) {
                                         fastSection.setDefaultBlockState(blockXInSection, blockYInSection, blockZInSection, defaultBlock);
                                     } else {
                                         fastSection.setBlockState(blockXInSection, blockYInSection, blockZInSection, blockstate);
                                     }
-                                    WRITE_NS.addAndGet(System.nanoTime() - tWrite);
+                                    if (T_WRITE) {
+                                        WRITE_NS.addAndGet(System.nanoTime() - tWrite);
+                                    }
 
                                     // Aquifer fluid tick handling (idéntico a vanilla).
                                     if (aquifer.shouldScheduleFluidUpdate() && !new VanillaBlockStateRef(blockstate).hasFluid()) {
                                         mutable.set(blockX, blockY, blockZ);
                                         chunk.markPosForPostprocessing(mutable);
                                     }
+                                }
+                                if (T_ITER) {
+                                    // Cierra el par de la ITERACION COMPLETA (corre para aire tambien).
+                                    REFLECTION_NS.addAndGet(System.nanoTime() - tIter);
                                 }
                             }
                         }
