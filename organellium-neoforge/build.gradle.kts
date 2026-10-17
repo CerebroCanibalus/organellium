@@ -80,6 +80,12 @@ tasks.withType<Test>().configureEach {
     // FFM API (Ferrumius) es preview en Java 21: las clases marcadas (minor=0xFFFF)
     // exigen este flag en runtime; sin el, UnsupportedClassVersionError al cargar.
     jvmArgs("--enable-preview")
+    // GPU-R: el modo FP32 del compilador de DF debe ser REPRODUCIBLE desde el test.
+    // Default = el del CODIGO (false): el modo fp64 es el que tiene contrato 1:1.
+    // Reproducir la config del JUEGO (que hoy fuerza fp32 -- ver la nota del reforward):
+    //   gradlew.bat :organellium-neoforge:test -Dorganellium.gpu.fp32=true --tests "*GpuReadbackParityTest*"
+    systemProperty("organellium.gpu.fp32",
+        System.getProperty("organellium.gpu.fp32", "false"))
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true
@@ -300,7 +306,15 @@ neoForge {
             systemProperty("organellium.smoothSending", providers.systemProperty("organellium.smoothSending").getOrElse("false"))
             // W-GPU G3c-wire: llenado de esquinas del interpolador via GPU (default OFF).
             systemProperty("organellium.gpu.fill", providers.systemProperty("organellium.gpu.fill").getOrElse("false"))
-            systemProperty("organellium.gpu.fp32", providers.systemProperty("organellium.gpu.fp32").getOrElse("true"))
+            // GPU-R (2026-10-18): `getOrElse("true")` PISABA el default del CODIGO
+            // (OrganelliumDfClCompiler.FP32 lee "false") => el juego corria un modo
+            // experimental que NINGUN test ejecutaba, con el readback roto (host 8 B/entrada
+            // vs kernel float 4 B/entrada) => terreno CORRUPTO in-game (96% mismatches,
+            // denormales constantes 1.587e-314). Reproducir: GpuReadbackParityTest con
+            // -Dorganellium.gpu.fp32=true. Patron correcto (regla de flags de AGENTS.md):
+            // orNull -> sin -D explicito, manda el default del codigo.
+            providers.systemProperty("organellium.gpu.fp32").orNull
+                ?.let { systemProperty("organellium.gpu.fp32", it) }
             systemProperty("organellium.gpu.batch4x4", providers.systemProperty("organellium.gpu.batch4x4").getOrElse("false"))
             systemProperty("organellium.gpu", providers.systemProperty("organellium.gpu").getOrElse("auto"))
             systemProperty("organellium.gpu.surface", providers.systemProperty("organellium.gpu.surface").getOrElse("false"))
@@ -569,6 +583,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.cauce.maxPrefetchDistance",
                 "organellium.gpu.colcache",
                 "organellium.gpu.verify",
+                "organellium.gpu.verify.fix",
+                "organellium.gpu.syncTable",
+                "organellium.gpu.region.prewarm",
+                "organellium.gpu.region.cache",
+                "organellium.gpu.region.inflight",
+                "organellium.gpu.region.lookahead",
                 "organellium.gpu.cacheDir",
                 "organellium.render.programcache",
                 "organellium.render.texture_pipeline",

@@ -342,6 +342,76 @@ public final class OrganelliumGpuCornerCache {
     }
 
     /**
+     * [DELTA] GPU-R etapa 2: el camino SINCRONO viejo (1 round-trip por chunk+filler, con
+     * `awaitResult` bloqueando al worker) queda APAGADO por default. Se enciende solo para
+     * A/B contra la produccion regional: {@code -Dorganellium.gpu.syncTable=true}.
+     * Medido con el viejo: 60.6 -> 6.1 ch/s. El nuevo no bloquea nunca.
+     */
+    private static final boolean SYNC_TABLE =
+            Boolean.parseBoolean(System.getProperty("organellium.gpu.syncTable", "false"));
+
+    /** Sirve el array desde la region (sin GPU, sin bloqueo). Telemetria propia. */
+    public static final AtomicLong regionServed = new AtomicLong();
+
+    /**
+     * Verificacion autentica de un array YA servido por la GPU: compara contra el calculo
+     * vanilla real (el provider del NoiseChunk). MUTA estado del NoiseChunk
+     * (interpolationCounter/cellStartBlockY/inCellY) => solo en sesiones de diagnostico
+     * dedicadas: {@code -Dorganellium.gpu.verify=true}.
+     */
+    private static void verifyServed(double[] array, DensityFunction filler,
+                                     DensityFunction.ContextProvider provider,
+                                     int startX, int startZ) {
+        try {
+            double[] truth = new double[array.length];
+            provider.fillAllDirectly(truth, filler);
+            int diffs = 0;
+            double jv = 0, gv = 0;
+            int yi = 0;
+            for (int i = 0; i < array.length; i++) {
+                if (!team.visceral.cytoplasm.parity.BitExact.equalsBits(array[i], truth[i])) {
+                    if (diffs == 0) { jv = truth[i]; gv = array[i]; yi = i; }
+                    diffs++;
+                }
+            }
+            long c = verifyCalls.incrementAndGet();
+            LOGGER.info("[W-GPU corners] VERIF #{} col@{},{}: entradas={} diffs={}{}",
+                    c, startX, startZ, array.length, diffs,
+                    diffs > 0 ? String.format(" | yIdx=%d vanilla=%.17g gpu=%.17g", yi, jv, gv) : "");
+            // NUNCA corregir por defecto: `fillAllDirectly` corre a mitad de slice del
+            // NoiseChunk, asi que su "truth" NO es confiable (medido 2026-10-18: #1 con
+            // vanilla=0.0 y diffs=49). Sobrescribir con eso INYECTA corrupcion.
+            if (diffs > 0 && Boolean.parseBoolean(System.getProperty("organellium.gpu.verify.fix", "false"))) {
+                System.arraycopy(truth, 0, array, 0, array.length);
+                verifyCorrections.incrementAndGet();
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU corners] verificacion autentica fallo: {}", t.toString());
+        }
+    }
+
+    private static boolean verifyEnabled(long attempt) {
+        // MUESTREO ESPACIADO, no denso: `provider.fillAllDirectly` MUTA el estado del
+        // NoiseChunk, asi que dos verificaciones SEGUIDAS devuelven truth corrupta. Medido
+        // 2026-10-18: con el muestreo denso (attempt <= 30) las llamadas #2 y #3 reportaban
+        // 49/49 diffs que eran artefacto del propio instrumento -- y peor: verifyCorrections
+        // SOBREESCRIBIA valores GPU correctos con esa truth envenenada. Con muestreo
+        // espaciado (1 + cada 4096) no hay solapamiento.
+        return Boolean.parseBoolean(System.getProperty("organellium.gpu.verify", "false"))
+                && (attempt == 1 || attempt % 4096 == 0);
+    }
+
+    /** Compilado listo del filler (o null): la parte de `tableFor` que NO depende del chunk. */
+    private static OrganelliumDfClCompiler.Compiled compiledFor(DensityFunction filler) {
+        String sig = structuralSignature(filler);
+        if (!READY.contains(sig)) {
+            scheduleBuild(filler);
+            return null;
+        }
+        return COMPILED.get(sig);
+    }
+
+    /**
      * Intenta servir el array de esquinas desde la tabla GPU.
      *
      * @return true si el array fue llenado (el mixin cancela vanilla);
@@ -364,13 +434,36 @@ public final class OrganelliumGpuCornerCache {
 
             DensityFunction filler = wrapped(interpolator);
 
-            CornerTable table = tableFor(nc, filler);
-            if (table == null) return vanilla();
-
             int startX = fCellStartX.getInt(nc);
             int startZ = fCellStartZ.getInt(nc);
             int minYCell = fCellNoiseMinY.getInt(nc);
             int cellH = fCellHeight.getInt(nc);
+            int cellW = fCellWidth.getInt(nc);
+
+            // ===== ETAPA 2: REGION PRIMERO =====
+            // Sin GPU en ESTA llamada y sin bloquearse JAMAS. Si el lattice de la region ya
+            // esta (lo produjo un chunk anterior de la misma region), se acabo el costo.
+            // Si no, se ARRANCA la produccion y este chunk paga lo de siempre (vanilla):
+            // el worker no espera nunca -- ESA espera era el 10x medido.
+            if (OrganelliumGpuRegionProducer.serve(filler, array, startX, startZ, minYCell,
+                    cellH, cellW)) {
+                regionServed.incrementAndGet();
+                if (verifyEnabled(verifyAttempts.incrementAndGet())
+                        && provider != null && array.length > 1) {
+                    verifyServed(array, filler, provider, startX, startZ);
+                }
+                arraysServed.incrementAndGet();
+                return true;
+            }
+            if (!SYNC_TABLE) {
+                OrganelliumGpuRegionProducer.request(filler, compiledFor(filler), startX, startZ,
+                        cellW, cellH, minYCell, fCellCountY.getInt(nc));
+                return vanilla();
+            }
+
+            // ===== CAMINO VIEJO (solo A/B: -Dorganellium.gpu.syncTable=true) =====
+            CornerTable table = tableFor(nc, filler);
+            if (table == null) return vanilla();
 
             Long2DoubleOpenHashMap vals = table.values();
             for (int i = 0; i < array.length; i++) {
@@ -388,33 +481,8 @@ public final class OrganelliumGpuCornerCache {
             // (interpolationCounter/cellStartBlockY/inCellY) -> su uso repetido
             // CORROMPE el llenado vanilla posterior. Solo para sesiones de
             // diagnostico dedicadas: -Dorganellium.gpu.verify=true.
-            boolean verifyOn = Boolean.parseBoolean(
-                    System.getProperty("organellium.gpu.verify", "false"));
-            if (verifyOn && provider != null && array.length > 1
-                    && (attempt <= 30 || attempt % 4096 == 0)) {
-                try {
-                    double[] truth = new double[array.length];
-                    provider.fillAllDirectly(truth, filler);
-                    int diffs = 0;
-                    double jv = 0, gv = 0;
-                    int yi = 0;
-                    for (int i = 0; i < array.length; i++) {
-                        if (!team.visceral.cytoplasm.parity.BitExact.equalsBits(array[i], truth[i])) {
-                            if (diffs == 0) { jv = truth[i]; gv = array[i]; yi = i; }
-                            diffs++;
-                        }
-                    }
-                    long c = verifyCalls.incrementAndGet();
-                    LOGGER.info("[W-GPU corners] VERIF-autentica #{} col@{},{}: entradas={} diffs={}{}",
-                            c, startX, startZ, array.length, diffs,
-                            diffs > 0 ? String.format(" | yIdx=%d vanilla=%.17g gpu=%.17g", yi, jv, gv) : "");
-                    if (diffs > 0) {
-                        System.arraycopy(truth, 0, array, 0, array.length);
-                        verifyCorrections.incrementAndGet();
-                    }
-                } catch (Throwable t) {
-                    LOGGER.warn("[W-GPU corners] verificacion autentica fallo: {}", t.toString());
-                }
+            if (verifyEnabled(attempt) && provider != null && array.length > 1) {
+                verifyServed(array, filler, provider, startX, startZ);
             }
 
             arraysServed.incrementAndGet();
@@ -439,12 +507,7 @@ public final class OrganelliumGpuCornerCache {
 
         // GATE anti-bloqueo: sin compilacion+warm completos, caer a vanilla JAMAS
         // bloquea el worker (la compilacion del arbol overworld tarda minutos).
-        String sig = structuralSignature(filler);
-        if (!READY.contains(sig)) {
-            scheduleBuild(filler);
-            return null;
-        }
-        OrganelliumDfClCompiler.Compiled compiled = COMPILED.get(sig);
+        OrganelliumDfClCompiler.Compiled compiled = compiledFor(filler);
         if (compiled == null) return null;
 
         int firstCellX = fFirstCellX.getInt(nc);

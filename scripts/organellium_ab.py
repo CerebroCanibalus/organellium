@@ -52,6 +52,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -68,6 +69,50 @@ REPO_ROOT = Path(__file__).parent.parent.resolve()
 RUN_DIR = REPO_ROOT / "organellium-neoforge" / "run"
 REQUEST_FILE = RUN_DIR / "benchmark-request.txt"
 OPTIONS_FILE = REPO_ROOT / "scripts" / "benchmark-options.txt"
+
+# ---------------------------------------------------------------------------
+# MUNDOS DEL BENCH: NO SE CONSERVAN (2026-10-17)
+# ---------------------------------------------------------------------------
+# El autopilot crea organellium-bench-<seed> en organellium-neoforge/run/saves y
+# lo borra al EMPEZAR (regen=true) si ya existe. Eso deja SIEMPRE el mundo del
+# ULTIMO run en disco (hasta cientos de MB de region files que nadie analiza).
+# Aca se purga al TERMINAR cada corrida (el JVM ya salio -> archivos libres).
+# Escape para inspeccionar el terreno: ORGANELLIUM_KEEP_WORLD=1
+# SOLO se borra el prefijo del bench: jamas un mundo ajeno (New World, etc.).
+BENCH_WORLD_PREFIX = "organellium-bench-"
+# Politica del proyecto (General, 2026-10-18): los mundos NO se conservan. Se purga
+# TODO mundo que viva dentro del proyecto (incluido un "New World" creado a mano en
+# run/saves): son artefactos de corrida, no datos. Los bench se purgan siempre; el
+# resto queda cubierto por la misma pasada. Escape: ORGANELLIUM_KEEP_WORLD=1.
+SAVES_DIRS = (
+    RUN_DIR / "saves",
+    REPO_ROOT / "run" / "saves",
+    REPO_ROOT / "vanilla-baseline" / "run" / "saves",
+)
+KEEP_WORLD = os.environ.get("ORGANELLIUM_KEEP_WORLD", "").strip() not in ("", "0", "false")
+
+
+def purge_bench_worlds(why=""):
+    """Borra los mundos del proyecto (los del bench SIEMPRE; el resto tambien).
+
+    Solo mira DENTRO del proyecto (SAVES_DIRS): jamas toca una ruta ajena.
+    """
+    if KEEP_WORLD:
+        print("[INFO] mundos CONSERVADOS (ORGANELLIUM_KEEP_WORLD=1)", flush=True)
+        return
+    for root in SAVES_DIRS:
+        if not root.is_dir():
+            continue
+        for d in sorted(root.iterdir()):
+            if not d.is_dir():
+                continue
+            mb = sum(p.stat().st_size for p in d.rglob("*") if p.is_file()) / 1e6
+            try:
+                shutil.rmtree(d)
+                tag = "bench" if d.name.startswith(BENCH_WORLD_PREFIX) else "proyecto"
+                print(f"[INFO] mundo ({tag}) borrado: {d.name} ({mb:.1f} MB) {why}", flush=True)
+            except OSError as e:
+                print(f"[WARN] no pude borrar {d.name} (archivo en uso?): {e}", flush=True)
 AB_BASE = REPO_ROOT / "build" / "ab"
 
 MAX_RADIUS = 128
@@ -511,6 +556,7 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
             print(f"[WARN] stream error: {e}", flush=True)
 
     proc.wait(timeout=5)
+    purge_bench_worlds("(pregen)")
     ec = proc.returncode
     if detected:
         print("[FAIL] pregen ABORTADO: huella de concurrencia mal calculada", flush=True)
@@ -664,6 +710,7 @@ def run_live(name, extra_args, ticks, step, view, seed, regen, log_path, timeout
             print(f"[WARN] stream error: {e}", flush=True)
 
     proc.wait(timeout=5)
+    purge_bench_worlds("(live)")
     ec = proc.returncode
     if detected:
         print("[FAIL] live ABORTADO: huella de concurrencia mal calculada", flush=True)

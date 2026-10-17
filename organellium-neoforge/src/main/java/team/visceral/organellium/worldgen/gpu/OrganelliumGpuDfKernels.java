@@ -7,6 +7,7 @@ import org.lwjgl.PointerBuffer;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
+import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,6 +28,42 @@ public final class OrganelliumGpuDfKernels {
 
     private static final org.slf4j.Logger LOGGER =
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU");
+
+    /**
+     * [DELTA] GPU-R (2026-10-18): bytes por entrada de la SALIDA del kernel.
+     *
+     * <p><b>FUENTE UNICA DE VERDAD.</b> El compilador reemplaza {@code double}-&gt;{@code float}
+     * en TODO el fuente cuando FP32 ({@code OrganelliumDfClCompiler:841}), incluido el puntero
+     * de salida. Ese tipo decide DOS cosas que deben coincidir SIEMPRE: el tamano del buffer
+     * ({@code clCreateBuffer}) y la vista de lectura del host.
+     *
+     * <p>Antes esto estaba duplicado como {@code n * 8L} + {@code asDoubleBuffer()}: en FP32 el
+     * kernel escribia 4 B/entrada y el host leia 8 =&gt; los primeros valores eran pares de
+     * floats reinterpretados y el resto la mitad virgen del buffer (ceros). Servia TERRENO
+     * CORRUPTO in-game (96% mismatches). Gate: {@code GpuReadbackParityTest}.
+     */
+    public static int outputElementBytes() {
+        return OrganelliumDfClCompiler.FP32 ? 4 : 8;
+    }
+
+    /** Tamano de buffer de salida para {@code n} entradas, segun el modo del proceso. */
+    private static ByteBuffer allocOutput(int n) {
+        return BufferUtils.createByteBuffer(n * outputElementBytes());
+    }
+
+    /** Lee la salida segun el tipo que el kernel ESCRIBIO (no el que suponemos). */
+    public static double[] readOutput(ByteBuffer outBuf, int n) {
+        double[] r = new double[n];
+        if (OrganelliumDfClCompiler.FP32) {
+            FloatBuffer f = outBuf.asFloatBuffer();
+            for (int i = 0; i < n; i++) {
+                r[i] = f.get(i);
+            }
+        } else {
+            outBuf.asDoubleBuffer().get(r);
+        }
+        return r;
+    }
 
     // FIX crash nativo (hs_err pid8576): el cache de un solo slot liberaba el
     // programa mientras otro worker aun lo usaba -> clCreateKernel sobre handle
@@ -171,11 +208,11 @@ public final class OrganelliumGpuDfKernels {
         long bufP = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
                 BufferUtils.createByteBuffer(Math.max(256, tree.perms.length)).put(tree.perms).flip(), bErr);
         long bufO = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                toDoubleBuffer(tree.oxys), bErr);
+                toParamBuffer(tree.oxys), bErr);
         long bufA = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                toDoubleBuffer(tree.amps), bErr);
+                toParamBuffer(tree.amps), bErr);
         long bufL = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                toDoubleBuffer(tree.leafParams), bErr);
+                toParamBuffer(tree.leafParams), bErr);
         // Scratch de caches de columna: nSlots*25 doubles (contenido reescrito
         // por col_fill en cada dispatch; el buffer persiste). Centinela -7777:
         // si una lectura lo devuelve, col_fill no escribio esa celda.
@@ -183,7 +220,7 @@ public final class OrganelliumGpuDfKernels {
         double[] sentinel = new double[slots * 25];
         java.util.Arrays.fill(sentinel, -7777.0);
         long bufScratch = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE | (long) CL_MEM_COPY_HOST_PTR,
-                toDoubleBuffer(sentinel), bErr);
+                toParamBuffer(sentinel), bErr);
         if (bufP == 0 || bufO == 0 || bufA == 0 || bufL == 0 || bufScratch == 0
                 || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] buffers estaticos fallo (err={})", bErr.get(0));
@@ -240,7 +277,8 @@ public final class OrganelliumGpuDfKernels {
         long bufX = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, xBuf, bErr);
         long bufY = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr);
         long bufZ = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr);
-        long bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY, (long) n * 8L, bErr);
+        long bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
+                (long) n * outputElementBytes(), bErr);
         if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] createBuffer dinamico fallo (err={})", bErr.get(0));
             releaseAll(bufX, bufY, bufZ, bufOut);
@@ -311,12 +349,10 @@ public final class OrganelliumGpuDfKernels {
                 }
                 LOGGER.warn(sb2.toString());
             }
-            ByteBuffer outBuf = BufferUtils.createByteBuffer(n * 8);
+            ByteBuffer outBuf = allocOutput(n);
             check(clEnqueueReadBuffer(dev.queue(), bufOut, true, 0, outBuf,
                     (PointerBuffer) null, (PointerBuffer) null), "read");
-            DoubleBuffer fb = outBuf.asDoubleBuffer();
-            double[] result = new double[n];
-            fb.get(result);
+            double[] result = readOutput(outBuf, n);
 
             evalCalls.incrementAndGet();
             evalSamples.addAndGet(n);
@@ -396,7 +432,8 @@ public final class OrganelliumGpuDfKernels {
         long bufX = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, xBuf, bErr);
         long bufY = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr);
         long bufZ = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr);
-        long bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY, (long) n * 8L, bErr);
+        long bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
+                (long) n * outputElementBytes(), bErr);
         if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] batch createBuffer fallo (err={})", bErr.get(0));
             releaseAll(bufX, bufY, bufZ, bufOut);
@@ -467,16 +504,15 @@ public final class OrganelliumGpuDfKernels {
             memFree(gws);
             check(clFinish(dev.queue()), "batch finish");
 
-            ByteBuffer outBuf = BufferUtils.createByteBuffer(n * 8);
+            ByteBuffer outBuf = allocOutput(n);
             check(clEnqueueReadBuffer(dev.queue(), bufOut, true, 0, outBuf,
                     (PointerBuffer) null, (PointerBuffer) null), "batch read");
-            DoubleBuffer fb = outBuf.asDoubleBuffer();
+            double[] flat = readOutput(outBuf, n);
 
             java.util.List<double[]> results = new java.util.ArrayList<>(nBatches);
             for (int b = 0; b < nBatches; b++) {
                 double[] r = new double[lengths[b]];
-                fb.position(xOff[b]);
-                fb.get(r, 0, lengths[b]);
+                System.arraycopy(flat, xOff[b], r, 0, lengths[b]);
                 results.add(r);
             }
 
@@ -513,9 +549,26 @@ public final class OrganelliumGpuDfKernels {
         }
     }
 
-    private static ByteBuffer toDoubleBuffer(double[] arr) {
-        ByteBuffer bb = BufferUtils.createByteBuffer(arr.length * 8);
-        bb.asDoubleBuffer().put(arr);
+    /**
+     * [DELTA] GPU-R: sube un array de parametros/valores con el tipo ESCALAR que el kernel lee.
+     *
+     * <p>El `double`-&gt;`float` de FP32 (OrganelliumDfClCompiler:841) NO afecta solo a la salida:
+     * reescribe tambien las hojas de ruido, las splines y los punteros de parametros
+     * (`allOxys`, `allAmps`, `leafParams`, `colScratch`). Si el host sube esos buffers como
+     * `double` mientras el kernel los lee como `float*`, el ruido entero sale MAL (mismo valor
+     * para coordenadas distintas: medido, 15/16 entradas identicas). Esta funcion es el unico
+     * lugar donde se decide el ancho de esos arrays.
+     */
+    private static ByteBuffer toParamBuffer(double[] arr) {
+        ByteBuffer bb = BufferUtils.createByteBuffer(arr.length * outputElementBytes());
+        if (OrganelliumDfClCompiler.FP32) {
+            FloatBuffer fb = bb.asFloatBuffer();
+            for (int i = 0; i < arr.length; i++) {
+                fb.put(i, (float) arr[i]);
+            }
+        } else {
+            bb.asDoubleBuffer().put(arr);
+        }
         return bb;
     }
 
