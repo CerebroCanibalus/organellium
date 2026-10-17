@@ -598,6 +598,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         providers.systemProperty("organellium.df.cpuprogram").orNull?.let {
             systemProperty("organellium.df.cpuprogram", it)
         }
+        // [DELTA] (2026-10-18) F1b.9: sonda del acuifero (default FALSE en el codigo del mixin).
+        providers.systemProperty("organellium.aquifer.probe").orNull?.let {
+            systemProperty("organellium.aquifer.probe", it)
+        }
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))
             systemProperty("organellium.engine.force", providers.systemProperty("organellium.engine.force").getOrElse("false"))
             // F8.4.C: parallel NOISE phase — submit EngineChunkFiller.fill() to worker pool.

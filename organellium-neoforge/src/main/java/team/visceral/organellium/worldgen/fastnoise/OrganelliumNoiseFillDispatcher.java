@@ -61,6 +61,21 @@ public final class OrganelliumNoiseFillDispatcher {
     private static final boolean T_WRITE = "write".equals(FILL_MODE);
     private static final boolean T_EVAL = "eval".equals(FILL_MODE);
     private static final boolean T_ITER = "iter".equals(FILL_MODE);
+    /**
+     * [DELTA] (2026-10-18) F1b.10: modo `outer` = atribuye la ESTRUCTURA EXTERNA del fill
+     * (`advanceCellX`, `selectCellYZ`, `updateForY/X`), que es el bloque mas grande sin dueno:
+     * 768 celdas por chunk. A diferencia de `iter` (un par de nanoTime por BLOQUE, que infla el
+     * fill ~33%), esto son 768 x 3 pares por CHUNK => ~0,1 ms => instrumento LIMPIO.
+     */
+    private static final boolean T_OUTER = "outer".equals(FILL_MODE);
+    private static final java.util.concurrent.atomic.AtomicLong OUTER_SELECT_NS =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong OUTER_UPDATE_NS =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong OUTER_ADVANCE_NS =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong OUTER_CELLS =
+            new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong TOTAL_NS = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong REFLECTION_NS = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong WRITE_NS = new java.util.concurrent.atomic.AtomicLong();
@@ -102,13 +117,53 @@ public final class OrganelliumNoiseFillDispatcher {
                 totalMs > 0 ? 100.0 * (team.visceral.organellium.worldgen.gpu.OrganelliumGpuCornerCache
                         .serveNanos() / 1_000_000L) / totalMs : 0,
                 team.visceral.organellium.worldgen.gpu.OrganelliumGpuCornerCache.serveCalls(),
-                team.visceral.organellium.worldgen.gpu.OrganelliumGpuCornerCache.topTrees(3));
+                team.visceral.organellium.worldgen.gpu.OrganelliumGpuCornerCache.topTrees(3))
+                + aquiferProbeLine()
+                + outerProbeLine();
+    }
+
+    /**
+     * [DELTA] (2026-10-18) F1b.10: linea del modo `outer` (vacia si el modo no esta activo).
+     * Atribuye la ESTRUCTURA EXTERNA del fill (768 celdas/chunk): `selectCellYZ` (que incluye las
+     * slices de las celdas = las "esquinas"), `updateForY/X` y `advanceCellX`. Es el bloque mas
+     * grande sin dueno y este instrumento es LIMPIO (768x3 pares por chunk, no por bloque).
+     */
+    private static String outerProbeLine() {
+        if (!T_OUTER) {
+            return "";
+        }
+        long total = TOTAL_NS.get();
+        long sel = OUTER_SELECT_NS.get();
+        long upd = OUTER_UPDATE_NS.get();
+        long adv = OUTER_ADVANCE_NS.get();
+        long cells = OUTER_CELLS.get();
+        java.util.function.BiFunction<Long, String, String> f = (ns, label) -> String.format(
+                java.util.Locale.ROOT, " %s=%.2fms(%.1f%%)", label, ns / 1e6,
+                total > 0 ? 100.0 * ns / total : 0.0);
+        return "\n  [OuterProbe] celdas=" + cells
+                + f.apply(sel, "selectCellYZ") + f.apply(upd, "updateForY/X") + f.apply(adv, "advanceCellX")
+                + String.format(java.util.Locale.ROOT, " | select=%.0f ns/celda", cells > 0 ? (double) sel / cells : 0.0)
+                + "  (instrumento limpio: pares de nanoTime por CELDA, no por bloque)";
+    }
+
+    /**
+     * [DELTA] (2026-10-18) F1b.9: linea de la sonda del acuifero (vacia si la sonda esta apagada).
+     * Existe porque el acuifero estaba identificado como el costo del eval **por eliminacion**:
+     * el instrumento de fases infla el fill ~33% (un addAndGet por bloque) y sus shares no son
+     * confiables. La sonda cuesta 2 nanoTime POR LLAMADA => ~2% de inflacion.
+     */
+    private static String aquiferProbeLine() {
+        if (!Boolean.parseBoolean(System.getProperty("organellium.aquifer.probe", "false"))) {
+            return "";
+        }
+        return "\n  " + AquiferProbeState.report(TOTAL_NS.get());
     }
 
     /** Reset de contadores (para ventanas de medicion). */
     public static void resetTelemetry() {
         ATTEMPTS.set(0); APPLIED.set(0); FALLBACK_EMPTY.set(0); FALLBACK_KILL.set(0);
         TOTAL_NS.set(0); REFLECTION_NS.set(0); WRITE_NS.set(0); FINALIZE_NS.set(0);
+        AquiferProbeState.reset();
     }
 
     public static void recordFallbackNonEmpty() {
@@ -204,14 +259,23 @@ public final class OrganelliumNoiseFillDispatcher {
         LevelChunkSection[] sections = chunk.getSections();
 
         for (int cellX = 0; cellX < i1; cellX++) {
+            long tAdv = T_OUTER ? System.nanoTime() : 0L;
             noiseChunk.advanceCellX(cellX);
+            if (T_OUTER) {
+                OUTER_ADVANCE_NS.addAndGet(System.nanoTime() - tAdv);
+            }
 
             for (int cellZ = 0; cellZ < j1; cellZ++) {
                 int i2 = chunk.getSectionsCount() - 1;
                 LevelChunkSection levelChunkSection = chunk.getSection(i2);
 
                 for (int cellY = cellHeight - 1; cellY >= 0; cellY--) {
+                    long tSel = T_OUTER ? System.nanoTime() : 0L;
                     noiseChunk.selectCellYZ(cellY, cellZ);
+                    if (T_OUTER) {
+                        OUTER_SELECT_NS.addAndGet(System.nanoTime() - tSel);
+                        OUTER_CELLS.incrementAndGet();
+                    }
 
                     for (int verticalCellBlock = verticalCellBlockCount - 1;
                          verticalCellBlock >= 0;
@@ -220,7 +284,11 @@ public final class OrganelliumNoiseFillDispatcher {
                         int blockYInSection = blockY & 15;
                         double verticalCellProgress =
                                 (double) verticalCellBlock / (double) verticalCellBlockCount;
+                        long tY = T_OUTER ? System.nanoTime() : 0L;
                         noiseChunk.updateForY(blockY, verticalCellProgress);
+                        if (T_OUTER) {
+                            OUTER_UPDATE_NS.addAndGet(System.nanoTime() - tY);
+                        }
 
                         int sectionIdx = (blockY - minimumY) >> 4;
 
@@ -228,7 +296,11 @@ public final class OrganelliumNoiseFillDispatcher {
                             int blockX = chunkStartX + cellX * cellWidth + cellBlockX;
                             int blockXInSection = blockX & 15;
                             double cellXProgress = (double) cellBlockX / (double) cellWidth;
+                            long tX = T_OUTER ? System.nanoTime() : 0L;
                             noiseChunk.updateForX(blockX, cellXProgress);
+                            if (T_OUTER) {
+                                OUTER_UPDATE_NS.addAndGet(System.nanoTime() - tX);
+                            }
 
                             for (int cellBlockZ = 0; cellBlockZ < cellWidth; cellBlockZ++) {
                                 int blockZ = chunkStartZ + cellZ * cellWidth + cellBlockZ;

@@ -162,7 +162,11 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // 36,4% del fill y el fill ~80% de la CPU del pregen (medido con [ProcessCpu] +
             // organellium.stepwork.fill). Default FALSE: es una reescritura del camino caliente.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionAp2ProgramMixin",
-            "organellium.df.cpuprogram"));
+            "organellium.df.cpuprogram"),
+            // F1b.9 (2026-10-18): sonda del acuifero (2 nanoTime por LLAMADA, no por bloque). El
+            // acuifero estaba identificado como el costo del eval POR ELIMINACION; esto lo mide.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.AquiferProbeMixin",
+            "organellium.aquifer.probe"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un
