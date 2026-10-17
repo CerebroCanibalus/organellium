@@ -51,15 +51,29 @@ public final class CheapFrontPass {
     private static final boolean ENABLED = Boolean.getBoolean("organellium.front.enabled");
 
     /**
-     * El FRENTE BARATO, en orden. Cada etapa exige la anterior: EMPTY (carga) -> SS (sin deps) ->
-     * SR (necesita SS@8) -> BIOMES (necesita SR, propio) -> NOISE (necesita SS@8 + BIOMES@1).
+     * EL FRENTE BARATO. v3 (2026-10-17): **solo los DOS EXTREMOS dependency-free de la cadena**.
+     *
+     * <p><b>Por que solo dos etapas</b> (aprendido del fallo de v2): `SR`/`BIOMES`/`NOISE` arman
+     * `WorldGenRegion` y su validez exige que TODO el radio este al status requerido -> **exigen la
+     * barrera de capa**, y emitir los pasos sin ella viola el invariante
+     * (`WorldGenRegion.getChunk -> "Requested chunk unavailable during world generation"`).
+     * `EMPTY` y `SS` **no tienen dependencias en su propio nivel** -> se pueden producir en cualquier
+     * orden sin garantia de region (y fueron las dos UNICAS que pasaron en el pase fallido).
+     *
+     * <p><b>Por que atacar justo estos dos</b>: para un task con target=FULL, `getRadiusForLayer`
+     * da `EMPTY @ r11` (el fan-out mas grande y el producto mas barato: solo crear/cargar el holder)
+     * y `SS @ r8`. La cadena del cuello medida es `NOISE@r1 -> (su vecino) -> BIOMES -> SR -> SS@8 ->
+     * EMPTY@r11`: **cortar los dos extremos corta la cadena en la raiz**.
      */
     private static final ChunkStatus[] STAGES = {
             ChunkStatus.EMPTY,
             ChunkStatus.STRUCTURE_STARTS,
-            ChunkStatus.STRUCTURE_REFERENCES,
-            ChunkStatus.BIOMES,
-            ChunkStatus.NOISE,
+    };
+
+    /** Cover (en chunks, ademas del radio pedido) por ETAPA: el radio que la capa demanda. */
+    private static final int[] STAGE_COVER = {
+            11,  // EMPTY @ r11 (fan-out maximo; producto trivial)
+            8,   // SS    @ r8
     };
 
     private static final ChunkStep EMPTY_STEP =
@@ -94,14 +108,17 @@ public final class CheapFrontPass {
             return;
         }
         ChunkMap cm = level.getChunkSource().chunkMap;
-        int cover = radius + COVER_EXTRA;
         long t0 = System.nanoTime();
         int queued = 0;
         int noHolder = 0;
-        // Etapa por etapa: se encolan EN ORDEN y el mailbox las sirve a igual prioridad.
-        for (ChunkStatus stage : STAGES) {
+        StringBuilder perStage = new StringBuilder();
+        // Etapa por etapa, cada una con SU cover: el radio que esa capa demanda (no el maximo).
+        for (int si = 0; si < STAGES.length; si++) {
+            ChunkStatus stage = STAGES[si];
+            int cover = radius + STAGE_COVER[si];
             ChunkStep step = ChunkPyramid.GENERATION_PYRAMID.getStepTo(stage);
             int lvl = ChunkLevel.byStatus(stage);
+            int stageQueued = 0;
             for (int x = -cover; x <= cover; x++) {
                 for (int z = -cover; z <= cover; z++) {
                     ChunkPos pos = new ChunkPos(x, z);
@@ -116,13 +133,17 @@ public final class CheapFrontPass {
                             pos.toLong(),
                             () -> PRIORITY));
                     queued++;
+                    stageQueued++;
                 }
             }
+            perStage.append(stage.getName().getPath()).append("=").append(stageQueued).append("(r")
+                    .append(cover).append(") ");
         }
-        LOGGER.info("[Front] armado radius={} cover={} etapas={} queued={} sinHolder={} ({}ms)"
-                        + " -- TICKETS: {} (medir costo de demanda; leccion de v1)",
-                radius, cover, STAGES.length, queued, noHolder,
-                (System.nanoTime() - t0) / 1_000_000L, cm.getDistanceManager().tickets.size());
+        LOGGER.info("[Front] armado radius={} etapas={} queued={} sinHolder={} ({}ms) | por etapa: {}"
+                        + " | TICKETS TOTALES: {} vs 169 del pregen (criterio de demanda)",
+                radius, STAGES.length, queued, noHolder,
+                (System.nanoTime() - t0) / 1_000_000L, perStage.toString().trim(),
+                cm.getDistanceManager().tickets.size());
     }
 
     /**
