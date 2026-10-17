@@ -118,16 +118,25 @@ def build_fingerprint():
                 pass
     h = hashlib.md5()
     h.update(f"{count}|{total}|{newest:.3f}".encode())
+    return h.hexdigest()[:10]
+
+
+def git_state():
+    """Estado de git -- INFORMATIVO, no causal (2026-10-17).
+
+    `git status` cambia con CUALQUIER edicion, incluso de docs, y una edicion de docs no puede
+    cambiar el comportamiento del juego. Meterlo en la huella causaba falsos rojos. El criterio
+    causal es el ARTEFACTO (arriba); esto explica *por que* cambio, si cambio.
+    """
     try:
-        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(REPO_ROOT),
+        head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=str(REPO_ROOT),
                               capture_output=True, text=True).stdout.strip()
         dirty = subprocess.run(["git", "status", "--porcelain"], cwd=str(REPO_ROOT),
-                               capture_output=True, text=True).stdout
-        h.update(head.encode())
-        h.update(dirty.encode())
+                               capture_output=True, text=True).stdout.strip()
+        n = len([l for l in dirty.splitlines() if l.strip()])
+        return f"{head} (sin commitear: {n})"
     except Exception:
-        h.update(b"(git unavailable)")
-    return h.hexdigest()[:10]
+        return "(git unavailable)"
 
 
 # =============================================================================
@@ -1024,7 +1033,8 @@ def main():
             fp = build_fingerprint()
             fingerprints[(config_key, rep)] = fp
             print(f"\n[INFO] === corrida {idx}/{total_runs} | config {config_key.upper()} | "
-                  f"orden {order_name} | rep {rep}/{args.repeats} | build {fp} ===", flush=True)
+                  f"orden {order_name} | rep {rep}/{args.repeats} | build {fp} | git {git_state()} ===",
+                  flush=True)
             run_label = f"{args.name} {config_key.upper()} {order_name} r{rep}"
             if args.mode == "live":
                 ok = run_live(run_label, flags, args.ticks, args.step, args.view,

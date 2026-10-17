@@ -207,6 +207,16 @@ neoForge {
     providers.systemProperty("organellium.sampler.memo").orNull?.let {
         systemProperty("organellium.sampler.memo", it)
     }
+    // [DELTA] STEPWORK (2026-10-17): timers de TRABAJO por paso (NOISE/SURFACE/CARVERS) en el hilo
+    // que los corre. Reemplaza la pared de fase, que es ciega a las fases async (NOISE = 0.049ms
+    // cuando su trabajo es invisible ahi). Default OFF en el codigo.
+    providers.systemProperty("organellium.stepwork").orNull?.let {
+        systemProperty("organellium.stepwork", it)
+    }
+    // [DELTA] Breakdown de la creacion del NoiseChunk (2026-10-17): cronometra el mapAll del ctor.
+    providers.systemProperty("organellium.stepwork.c").orNull?.let {
+        systemProperty("organellium.stepwork.c", it)
+    }
     // [DELTA] G3 (2026-10-17): modo verificacion del memo (compara el sampler memoizado contra el
     // fresco, en vivo). Necesario porque `compare-parity.ps1` tiene 62% de ruido en su CONTROL.
     providers.systemProperty("organellium.sampler.memo.verify").orNull?.let {
