@@ -191,6 +191,11 @@ neoForge {
     providers.systemProperty("organellium.fastss.enabled").orNull?.let {
         systemProperty("organellium.fastss.enabled", it)
     }
+    // [DELTA] FASE W v2 (2026-10-17): frente barato (EMPTY->SS->SR->BIOMES->NOISE). Mismo patron
+    // orNull: el default vive en el codigo (CheapFrontPass.ENABLED).
+    providers.systemProperty("organellium.front.enabled").orNull?.let {
+        systemProperty("organellium.front.enabled", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).
