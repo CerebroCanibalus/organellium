@@ -157,7 +157,12 @@ public class MixinPlugin implements IMixinConfigPlugin {
             "organellium.barrier.relax"),
             // GPU-R noche (2026-10-18): vectorizacion del fill de densidad (hot loop per-bloque).
             Map.entry("team.visceral.organellium.worldgen.mixin.server.NoiseChunkVectorFillMixin",
-            "organellium.fill.vector"));
+            "organellium.fill.vector"),
+            // F1c (2026-10-18): evaluador PLANO (CPU) del arbol de densidad. El eval por bloque es
+            // 36,4% del fill y el fill ~80% de la CPU del pregen (medido con [ProcessCpu] +
+            // organellium.stepwork.fill). Default FALSE: es una reescritura del camino caliente.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionAp2ProgramMixin",
+            "organellium.df.cpuprogram"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

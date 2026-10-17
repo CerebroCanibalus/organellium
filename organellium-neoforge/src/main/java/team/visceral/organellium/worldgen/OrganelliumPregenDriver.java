@@ -181,6 +181,14 @@ public final class OrganelliumPregenDriver {
     private volatile int total;
     private volatile int completed;
     private volatile int admitted;
+
+    /**
+     * [DELTA] (2026-10-18) F1b.4 fix: baseline del CPU del PROCESO al arrancar el pregen.
+     * `getProcessCpuTime()` es ACUMULATIVO desde el arranque del JVM (incluye el boot): sin baseline
+     * la primera medicion dio cores_avg=26.9 sobre 12 nucleos logicos = imposible. El delta es lo
+     * que vale (y es el numero que decide la estrategia: saturado vs ocioso).
+     */
+    private long cpuBaselineNanos = -1L;
     private volatile long startNanos;
     private volatile long endNanos;
     private volatile double chunksPerSec;
@@ -241,6 +249,7 @@ public final class OrganelliumPregenDriver {
         this.admitted = 0;
         this.ticksSinceLog = 0;
         this.startNanos = System.nanoTime();
+        this.cpuBaselineNanos = processCpuNanos();
         this.endNanos = 0L;
         this.chunksPerSec = 0.0;
         this.done = false;
@@ -515,6 +524,19 @@ public final class OrganelliumPregenDriver {
         }
     }
 
+    /**
+     * [DELTA] (2026-10-18) F1b.4: CPU acumulado del PROCESO en nanos (incluye todos los hilos).
+     * Acumulativo desde el arranque del JVM => SIEMPRE usar el delta contra un baseline.
+     */
+    private static long processCpuNanos() {
+        try {
+            return ((com.sun.management.OperatingSystemMXBean) java.lang.management
+                    .ManagementFactory.getOperatingSystemMXBean()).getProcessCpuTime();
+        } catch (Throwable t) {
+            return -1L;
+        }
+    }
+
     private void finish(long now) {
         active = false;
         done = true;
@@ -524,6 +546,24 @@ public final class OrganelliumPregenDriver {
         chunksPerSec = total / Math.max(elapsedSec, 1e-9);
         LOGGER.info("[Pregen] DONE radius={} total={} elapsed={}s chunksPerSec={}",
                 radius, total, fmt(elapsedSec), fmt(chunksPerSec));
+        // [DELTA] (2026-10-18) F1b.4: MEDIDOR GLOBAL DE TRABAJO (inmune a los puntos ciegos).
+        // Por que: la tabla `phases:` mide DESPACHO, no trabajo (BIOMES figura 0,10ms y su trabajo
+        // real es ~10,5ms segun [SyncBiomes]; NOISE=0,049ms es ceguera, no un dato). Con eso,
+        // `parallelism = phaseWork/wall` NO es la ocupacion real del CPU. Esto si lo es:
+        // cpu del PROCESO / pared = cores promedio ocupados. Decide la estrategia entera:
+        //   cores_avg ~= nucleos fisicos (6) => la maquina ESTA saturada => el limite es CPU.
+        //   cores_avg ~= 1-2                => sobra CPU => el limite es dependencia/demanda.
+        try {
+            long cpuNanos = processCpuNanos() - Math.max(cpuBaselineNanos, 0L);
+            double coresAvg = cpuNanos / 1e9 / Math.max(elapsedSec, 1e-9);
+            LOGGER.info("[ProcessCpu] cpu_s={} wall_s={} cores_avg={} cpuPerChunkMs={} nucleos_logicos={}"
+                            + "  <- DELTA desde el arranque del pregen (saturado ~6 => work-limited)",
+                    fmt(cpuNanos / 1e9), fmt(elapsedSec), fmt(coresAvg),
+                    fmt(cpuNanos / 1e6 / Math.max(total, 1)),
+                    Runtime.getRuntime().availableProcessors());
+        } catch (Throwable t) {
+            LOGGER.info("[ProcessCpu] no disponible: {}", t.toString());
+        }
         // Diseccion por proceso: donde se va el tiempo y cuanta concurrencia real hay.
         PregenPhaseStats stats = PregenPhaseStats.getInstance();
         try {

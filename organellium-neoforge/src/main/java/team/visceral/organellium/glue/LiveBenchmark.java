@@ -90,8 +90,24 @@ public final class LiveBenchmark {
     private static final boolean SERVER_WALK =
             !"false".equals(System.getProperty("organellium.live.serverwalk", "true"));
     private static final int WALK_LOOKAHEAD = Integer.getInteger("organellium.live.lookahead", 4);
+
+    /**
+     * [DELTA] (2026-10-18) F1b.2: diseccion de fases (PregenPhaseStats/PhaseGapStats) durante el
+     * run LIVE. Default FALSE porque la sonda CONTIENDE (escribe en CHMs por fase y por hilo, y su
+     * costo crece con los hilos): encenderla cambia el numero que se publica. Es instrumento de
+     * diagnostico - se pasa explicita en el A/B (`-Dorganellium.live.phasedissect=true`).
+     */
+    private static final boolean PHASE_DISSECT =
+            Boolean.parseBoolean(System.getProperty("organellium.live.phasedissect", "false"));
+
     private int walkSteps;
     private int walkBlocked;
+
+    /** [DELTA] (2026-10-18) F1b.3: corredor de pre-generacion por delante del jugador (default OFF). */
+    private final LiveCorridor corridor = new LiveCorridor();
+
+    /** [DELTA] (2026-10-18) F1b.4: baseline del CPU del proceso (es acumulativo desde el JVM). */
+    private long cpuBaselineNanos = -1L;
     private int lastWalkChunkX = Integer.MIN_VALUE;
     private int minLevel = Integer.MAX_VALUE;
     private int maxLevel = Integer.MIN_VALUE;
@@ -132,8 +148,23 @@ public final class LiveBenchmark {
         // Instrumento de tasa: el delta de chunks CARGADOS no sirve en regimen estacionario
         // (carga al frente, descarga atras -> delta ~0). Esto cuenta COMPLETIONS.
         team.visceral.organellium.worldgen.WorldgenRate.reset();
-        LOGGER.info("[LiveBench] ARMED ticks={} chunksCargadosIniciales={}",
-                this.totalTicks, this.loadedAtStart);
+        this.cpuBaselineNanos = processCpuNanos();
+        // [DELTA] (2026-10-18) F1b.2: DISECCION DE FASES TAMBIEN EN LIVE.
+        // Por que: la metrica OBJETIVO es "ch/s en movimiento" y hasta hoy estabamos CIEGOS ahi
+        // (PregenPhaseStats solo lo encendia el pregen driver). Dato que motivo el instrumento:
+        // en live hay ~350 chunks entre SURFACE y FULL (SURFACE=1510, FULL=1156 en 20s) y la tasa
+        // es 58 FULL/s => residencia SURFACE->FULL = 6,05 s por chunk, mientras el jugador espera
+        // 78% de los ticks. El muro esta en ese tramo y no teniamos con que mirarlo.
+        //
+        // GATEADO (default FALSE): la sonda escribe en CHMs por fase y por hilo, o sea CONTIENDE, y
+        // su costo crece con los hilos. Encenderla en la corrida de comparacion final cambiaria el
+        // numero que se publica. Es un instrumento de diagnostico: se pasa explicita en el A/B.
+        if (PHASE_DISSECT) {
+            team.visceral.organellium.worldgen.PregenPhaseStats.getInstance().enable();
+            team.visceral.organellium.worldgen.PhaseGapStats.getInstance().enable();
+        }
+        LOGGER.info("[LiveBench] ARMED ticks={} chunksCargadosIniciales={} phaseDissect={}",
+                this.totalTicks, this.loadedAtStart, PHASE_DISSECT);
     }
 
     public boolean isDone() {
@@ -170,6 +201,9 @@ public final class LiveBenchmark {
             jamNanos[samples] = ChunkJamProbe.nanosThisTick();
         }
         ChunkJamProbe.resetTick();
+        // [DELTA] (2026-10-18) F1b.3: el corredor corre ANTES de la caminata y SIN depender de ella:
+        // justamente cuando la guarda de flujo BLOQUEA al jugador es cuando el pool necesita trabajo.
+        corridorTick();
         serverWalk();
         samples++;
         if (samples >= totalTicks) {
@@ -199,6 +233,31 @@ public final class LiveBenchmark {
         } else {
             walkBlocked++;
         }
+    }
+
+    /**
+     * [DELTA] (2026-10-18) F1b.4: CPU acumulado del PROCESO en nanos (todos los hilos del JVM).
+     * Acumulativo desde el arranque del JVM => usar SIEMPRE el delta contra el baseline de start().
+     */
+    private static long processCpuNanos() {
+        try {
+            return ((com.sun.management.OperatingSystemMXBean) java.lang.management
+                    .ManagementFactory.getOperatingSystemMXBean()).getProcessCpuTime();
+        } catch (Throwable t) {
+            return -1L;
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-18) F1b.3: un paso del corredor de pre-generacion por delante del jugador.
+     * Corre en el hilo del servidor (ticket-safe). No-op si `organellium.live.corridor` esta OFF.
+     */
+    private void corridorTick() {
+        if (!LiveCorridor.enabled() || level == null || level.players().isEmpty()) {
+            return;
+        }
+        var p = level.players().get(0);
+        corridor.tick(level, p.chunkPosition().x, p.chunkPosition().z);
     }
 
     /**
@@ -241,9 +300,49 @@ public final class LiveBenchmark {
         armed = false;
         done = true;
         LOGGER.info("[LiveBench] DONE\n{}", report());
+        // [DELTA] (2026-10-18) F1b.4: medidor GLOBAL de trabajo (inmune a los puntos ciegos del
+        // harness: la tabla `phases:` mide DESPACHO). cores_avg = cpu del proceso / pared.
+        try {
+            long cpuNanos = processCpuNanos() - Math.max(cpuBaselineNanos, 0L);
+            double wall = Math.max(team.visceral.organellium.worldgen.WorldgenRate.elapsedSec(), 1e-9);
+            int full = (int) team.visceral.organellium.worldgen.WorldgenRate.countOf(
+                    net.minecraft.world.level.chunk.status.ChunkStatus.FULL.getIndex());
+            LOGGER.info("[ProcessCpu] cpu_s={} wall_s={} cores_avg={} cpuPerChunkMs={} nucleos_logicos={}"
+                            + "  <- DELTA desde el arranque del run live",
+                    String.format(java.util.Locale.ROOT, "%.1f", cpuNanos / 1e9),
+                    String.format(java.util.Locale.ROOT, "%.2f", wall),
+                    String.format(java.util.Locale.ROOT, "%.2f", cpuNanos / 1e9 / wall),
+                    String.format(java.util.Locale.ROOT, "%.1f", cpuNanos / 1e6 / Math.max(full, 1)),
+                    Runtime.getRuntime().availableProcessors());
+        } catch (Throwable t) {
+            LOGGER.info("[ProcessCpu] no disponible: {}", t.toString());
+        }
+        // [DELTA] (2026-10-18) F1b.3: reporte del corredor + liberacion de sus tickets.
+        corridor.logReport();
+        corridor.clear(level);
         // Tasa real de generacion (chunks/s). Linea de MAQUINA, la parsea el A/B.
         team.visceral.organellium.worldgen.WorldgenRate.stop();
         LOGGER.info("{}", team.visceral.organellium.worldgen.WorldgenRate.report());
+        // [DELTA] (2026-10-18) F1b.2: la diseccion de fases en LIVE (ver el enable() en start()).
+        // `chunks` = completions de FULL (la unidad comparable con el pregen).
+        if (PHASE_DISSECT) {
+            long wallNanos = (long) (team.visceral.organellium.worldgen.WorldgenRate.elapsedSec() * 1e9);
+            int full = (int) team.visceral.organellium.worldgen.WorldgenRate.countOf(
+                    net.minecraft.world.level.chunk.status.ChunkStatus.FULL.getIndex());
+            try {
+                for (String line : team.visceral.organellium.worldgen.PregenPhaseStats.getInstance()
+                        .dissection(wallNanos, full).split("\n")) {
+                    LOGGER.info(line);
+                }
+                for (String line : team.visceral.organellium.worldgen.PhaseGapStats.getInstance()
+                        .report(full).split("\n")) {
+                    LOGGER.info(line);
+                }
+            } finally {
+                team.visceral.organellium.worldgen.PregenPhaseStats.getInstance().disable();
+                team.visceral.organellium.worldgen.PhaseGapStats.getInstance().disable();
+            }
+        }
         // MOVIMIENTO: cuantos chunks avanzo el jugador por segundo (con la guarda de flujo la
         // caminata se autolimita al mundo, asi que esto ES la velocidad sostenida permitida).
         if (SERVER_WALK) {

@@ -130,6 +130,35 @@ public final class BenchmarkAutoPilot {
     /** FPS objetivo durante el pregen (el render thread es CPU del mismo JVM). */
     private static final int PREGEN_FPS = 30;
 
+    /**
+     * [DELTA] (2026-10-18) F1b.1: el costo del CLIENTE (render + mesh) como VARIABLE DE A/B.
+     *
+     * <p>Por que: la contencion esta CUANTIFICADA (parallelism x3,17 cuesta trabajo/chunk x1,72)
+     * pero su CAUSA no estaba identificada. El microbench F0.1
+     * (`scripts/perf/FillPrimitiveScaling.java`) descarto la jerarquia de memoria al footprint
+     * real del chunk (escala 7,99x a 6 hilos) => el sospechoso vivo es SOBRESUSCRIPCION de CPU:
+     * el pregen corre cliente (render + mesh) + server integrado + motor de luz + el pool de
+     * worldgen en el MISMO JVM sobre 6 nucleos fisicos.</p>
+     *
+     * <p>Estos dos flags hacen del costo del cliente una variable del A/B INTERCALADO:
+     * {@code -Dorganellium.bench.view=N} (render distance del cliente: decide cuantos chunks
+     * meshea y dibuja) y {@code -Dorganellium.bench.fps=N} (limite de frames del render thread).
+     * PISAN a proposito el valor del request y la constante: son instrumentos de MEDICION, no
+     * features de producto (mismo criterio que {@code chunkjam}).</p>
+     */
+    private static final int FORCE_VIEW = Integer.getInteger("organellium.bench.view", -1);
+    private static final int FORCE_FPS = Integer.getInteger("organellium.bench.fps", -1);
+
+    /** Vista EFECTIVA del cliente (override de instrumento &gt; request). */
+    private int effectiveView() {
+        return FORCE_VIEW > 0 ? Math.max(2, Math.min(32, FORCE_VIEW)) : pendingView;
+    }
+
+    /** FPS EFECTIVO del cliente (override de instrumento &gt; constante). */
+    private int effectiveFps() {
+        return FORCE_FPS >= 0 ? FORCE_FPS : PREGEN_FPS;
+    }
+
     private volatile boolean worldBootstrapped;
     private volatile boolean started;
     private volatile boolean exiting;
@@ -454,11 +483,11 @@ public final class BenchmarkAutoPilot {
             }
             // Guard de confounders (mismo criterio que el pregen): la vista del cliente decide
             // cuantos chunks le manda el server, y su mesh compite por CPU en el mismo JVM.
-            if (mc.options.renderDistance().get() != pendingView) {
-                mc.options.renderDistance().set(pendingView);
+            if (mc.options.renderDistance().get() != effectiveView()) {
+                mc.options.renderDistance().set(effectiveView());
             }
-            if (mc.options.framerateLimit().get() != PREGEN_FPS) {
-                mc.options.framerateLimit().set(PREGEN_FPS);
+            if (mc.options.framerateLimit().get() != effectiveFps()) {
+                mc.options.framerateLimit().set(effectiveFps());
             }
             if (mc.isPaused() && !pauseDetected) {
                 pauseDetected = true;
@@ -532,17 +561,17 @@ public final class BenchmarkAutoPilot {
         // del pregen le manda el servidor al cliente, y su mesh compite por CPU con el
         // worldgen en el mismo JVM). Si alguien la cambia a mitad del run el numero deja
         // de ser comparable, asi que la re-forzamos cada tick.
-        if (mc.options.renderDistance().get() != pendingView) {
+        if (mc.options.renderDistance().get() != effectiveView()) {
             if (!viewDriftWarned) {
                 viewDriftWarned = true;
                 LOGGER.warn("Benchmark pregen: render distance cambiada a {} a mitad del run "
                                 + "(esperado {}). Se re-fuerza; si no, la medicion queda contaminada.",
-                        mc.options.renderDistance().get(), pendingView);
+                        mc.options.renderDistance().get(), effectiveView());
             }
-            mc.options.renderDistance().set(pendingView);
+            mc.options.renderDistance().set(effectiveView());
         }
-        if (mc.options.framerateLimit().get() != PREGEN_FPS) {
-            mc.options.framerateLimit().set(PREGEN_FPS);
+        if (mc.options.framerateLimit().get() != effectiveFps()) {
+            mc.options.framerateLimit().set(effectiveFps());
         }
         // La pausa (ESC a mitad del run) detiene el servidor integrado: progreso
         // congelado con phaseWork normal (obs. ronda 3 B r2 -> 25.0 ch/s artificiales,
@@ -576,15 +605,15 @@ public final class BenchmarkAutoPilot {
             LOGGER.error("Benchmark lightstress requires an integrated server; aborting.");
             return;
         }
-        mc.options.renderDistance().set(pendingView);
+        mc.options.renderDistance().set(effectiveView());
         mc.options.simulationDistance().set(5);
-        mc.options.framerateLimit().set(PREGEN_FPS);
+        mc.options.framerateLimit().set(effectiveFps());
         this.startNanos = System.nanoTime();
         int sec = pendingSec;
         int edits = pendingEdits;
         server.execute(() -> LightStress.INSTANCE.start(server.overworld(), sec, edits));
         LOGGER.info("Benchmark lightstress armed: sec={} edits/tick={} view={} fps={} (server-side light test)",
-                sec, edits, pendingView, PREGEN_FPS);
+                sec, edits, effectiveView(), effectiveFps());
         if (mc.player != null) {
             mc.player.displayClientMessage(
                     Component.literal("LightStress armed: " + sec + "s x " + edits + " edits/tick"), false);
@@ -610,9 +639,9 @@ public final class BenchmarkAutoPilot {
         }
         // Mismos guards que el pregen: la vista del cliente decide cuantos chunks le manda el
         // server y su mesh compite por CPU en el mismo JVM (ver javadoc de pendingView).
-        mc.options.renderDistance().set(pendingView);
+        mc.options.renderDistance().set(effectiveView());
         mc.options.simulationDistance().set(5);
-        mc.options.framerateLimit().set(PREGEN_FPS);
+        mc.options.framerateLimit().set(effectiveFps());
         // Posicion inicial fija en el ORIGEN: ambos lados del A/B arrancan del mismo punto.
         // Spectator: sin dano ni colision; el ticket de jugador se crea igual.
         if (mc.player != null) {
@@ -626,7 +655,7 @@ public final class BenchmarkAutoPilot {
         int ticks = pendingTicks;
         server.execute(() -> LiveBenchmark.INSTANCE.start(server.overworld(), ticks));
         LOGGER.info("Benchmark live armed: ticks={} step={} view={} sim=5 fps={} (generacion NORMAL, no pregen)",
-                ticks, pendingStep, pendingView, PREGEN_FPS);
+                ticks, pendingStep, effectiveView(), effectiveFps());
         if (mc.player != null) {
             mc.player.displayClientMessage(
                     Component.literal("LiveBench armed: " + ticks + " ticks, paso cada " + pendingStep),
@@ -651,11 +680,11 @@ public final class BenchmarkAutoPilot {
         // cores fisicos y el worldgen se queda sin CPU (observado: la prueba se cuelga).
         // Default 8 = terreno hasta el horizonte con niebla (aspecto normal) y solo
         // ~289 chunks en el cliente. Override con `view=N` en el request.
-        mc.options.renderDistance().set(pendingView);
+        mc.options.renderDistance().set(effectiveView());
         mc.options.simulationDistance().set(5);
-        mc.options.framerateLimit().set(PREGEN_FPS);
+        mc.options.framerateLimit().set(effectiveFps());
         LOGGER.info("Benchmark pregen: client view={} sim=5 fps={} (server-side throughput test)",
-                pendingView, PREGEN_FPS);
+                effectiveView(), effectiveFps());
         // Posicion fija en el ORIGEN (centro del pregen): ambos lados del A/B
         // reciben el MISMO set de chunks y el cliente no introduce varianza.
         if (mc.player != null) {

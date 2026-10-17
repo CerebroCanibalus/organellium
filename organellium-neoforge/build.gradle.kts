@@ -571,6 +571,20 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         providers.systemProperty("organellium.live.lookahead").orNull?.let {
             systemProperty("organellium.live.lookahead", it)
         }
+        // [DELTA] (2026-10-18) F1b.2: diseccion de fases durante el run LIVE (default FALSE:
+        // la sonda contiende, y encenderla cambia el numero publicado).
+        providers.systemProperty("organellium.live.phasedissect").orNull?.let {
+            systemProperty("organellium.live.phasedissect", it)
+        }
+        // [DELTA] (2026-10-18) F1b.3: corredor de pre-generacion por delante del jugador (default OFF).
+        listOf(
+            "organellium.live.corridor",
+            "organellium.live.corridor.ahead",
+            "organellium.live.corridor.width",
+            "organellium.live.corridor.half",
+        ).forEach { name ->
+            providers.systemProperty(name).orNull?.let { value -> systemProperty(name, value) }
+        }
         // [DELTA] (2026-10-18): relajacion de la barrera de capa de ChunkGenerationTask.
         providers.systemProperty("organellium.barrier.relax").orNull?.let {
             systemProperty("organellium.barrier.relax", it)
@@ -578,6 +592,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // [DELTA] (2026-10-18): vectorizacion del fill de densidad.
         providers.systemProperty("organellium.fill.vector").orNull?.let {
             systemProperty("organellium.fill.vector", it)
+        }
+        // [DELTA] (2026-10-18) F1c: evaluador PLANO (CPU) del arbol de densidad. El default (FALSE)
+        // vive en el CODIGO (DensityFunctionAp2ProgramMixin): patron orNull para no pisarlo.
+        providers.systemProperty("organellium.df.cpuprogram").orNull?.let {
+            systemProperty("organellium.df.cpuprogram", it)
         }
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))
             systemProperty("organellium.engine.force", providers.systemProperty("organellium.engine.force").getOrElse("false"))
@@ -639,6 +658,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.mixinTaintEnforceLevel",
                 "organellium.parity.phase",
                 "organellium.benchmark.regen",
+                // [DELTA] (2026-10-18) F1b.1: el costo del CLIENTE (render + mesh) como variable
+                // del A/B intercalado. Sin reforward quedan en el daemon de Gradle (bug de clase).
+                "organellium.bench.view",
+                "organellium.bench.fps",
             ).forEach { name ->
                 providers.systemProperty(name).orNull?.let { value -> systemProperty(name, value) }
             }
