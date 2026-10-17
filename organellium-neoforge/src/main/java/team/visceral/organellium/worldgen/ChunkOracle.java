@@ -42,6 +42,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.LongAdder;
 
 public final class ChunkOracle {
@@ -83,8 +84,15 @@ public final class ChunkOracle {
     private long armedNanos;
 
     // ---- ledger de EVENTOS (paso 2). Escrito por hilos de worldgen -> concurrente. ----
-    /** chunkKey -> nanos del park actual. Presente <=> la tarea de ese chunk esta PARKADA. */
-    private final ConcurrentHashMap<Long, Long> parkedSince = new ConcurrentHashMap<>();
+    /** chunkKey -> park actual (desde cuando + a que status espera). Presente <=> PARKADA. */
+    private final ConcurrentHashMap<Long, Park> parkedSince = new ConcurrentHashMap<>();
+    /**
+     * DURACION DE PARQUEO por STATUS ESPERADO: el ranking de "donde se va la residencia, por arista".
+     * La duracion de un park (resume - park) ES la latencia observada del future esperado -- no hace
+     * falta timestamp de completado ni hook nuevo.
+     */
+    private final AtomicLongArray parkDurByStatus;
+    private final AtomicIntegerArray parkDurCount;
     private final LongAdder parkEvents = new LongAdder();
     private final LongAdder resumedEvents = new LongAdder();
     private final LongAdder enColaEvents = new LongAdder();
@@ -104,11 +112,18 @@ public final class ChunkOracle {
     private final LongAdder awaitRefBusy = new LongAdder();
     private final LongAdder awaitRefIdle = new LongAdder();
     private final LongAdder awaitMiss = new LongAdder();
+    private final LongAdder awaitOverflow = new LongAdder();
+    /** Tope del registro de futures: por encima se dejan de registrar (memoria acotada). */
+    private static final int MAX_AWAIT_REG = 200_000;
     /** 0..RINGS-1 anillos Chebyshev; lo que caiga mas lejos va al ultimo bucket. */
     private static final int RINGS = 17;
 
     /** (pos del holder esperado, indice de su ChunkStatus). */
     private record Await(long pos, int status) {
+    }
+
+    /** Un parkeo en curso: desde cuando y a que status espera (-1 = sin resolver). */
+    private record Park(long since, int awaited) {
     }
 
     private ChunkOracle(ServerLevel level, List<ChunkPos> watch) {
@@ -128,6 +143,8 @@ public final class ChunkOracle {
         this.parkByTarget = new AtomicIntegerArray(statuses);
         this.awaitByStatus = new AtomicIntegerArray(statuses);
         this.awaitByRing = new AtomicIntegerArray(RINGS);
+        this.parkDurByStatus = new AtomicLongArray(statuses);
+        this.parkDurCount = new AtomicIntegerArray(statuses);
     }
 
     public static boolean enabled() {
@@ -200,8 +217,17 @@ public final class ChunkOracle {
         if (!watchSet.contains(key)) {
             return;
         }
-        if (parkedSince.remove(key) != null) {
-            resumedEvents.increment();
+        Park p = parkedSince.remove(key);
+        if (p == null) {
+            return;
+        }
+        resumedEvents.increment();
+        // DURACION DEL PARQUEO = la latencia OBSERVADA del future esperado (el park termina cuando
+        // el future completa). Se atribuye al status esperado del park (el primero resoluble; si la
+        // capa tenia varios, aproximacion DECLARADA).
+        if (p.awaited() >= 0 && p.awaited() < parkDurByStatus.length()) {
+            parkDurByStatus.addAndGet(p.awaited(), System.nanoTime() - p.since());
+            parkDurCount.incrementAndGet(p.awaited());
         }
     }
 
@@ -211,8 +237,13 @@ public final class ChunkOracle {
             return;
         }
         if (future != null && !future.isDone()) {
-            // PARKADA: quedo esperando un future pendiente.
-            if (parkedSince.putIfAbsent(key, System.nanoTime()) == null) {
+            // PARKADA: quedo esperando un future pendiente. Se resuelve PRIMERO a quien espera
+            // (para poder atribuir la DURACION del parkeo a esa arista), y recien despues se registra.
+            int awaited = -1;
+            if (!parkedSince.containsKey(key)) {
+                awaited = attributeAwaited(((ChunkGenerationTaskAccess) (Object) task).getPos(), layer);
+            }
+            if (parkedSince.putIfAbsent(key, new Park(System.nanoTime(), awaited)) == null) {
                 parkEvents.increment();
                 ChunkStatus st = ((ChunkGenerationTaskAccess) (Object) task).getScheduledStatus();
                 ChunkStatus tg = ((ChunkGenerationTaskAccess) (Object) task).getTargetStatus();
@@ -236,8 +267,6 @@ public final class ChunkOracle {
                 } else {
                     parkPendN.increment();
                 }
-                // ORACULO (LIMITE 2 resuelto): NOMBRA al esperado -- status, anillo y si tiene trabajo.
-                attributeAwaited(((ChunkGenerationTaskAccess) (Object) task).getPos(), layer);
             }
         } else if (future != null) {
             // EN-COLA: el future ya estaba hecho en el RETURN (carrera benigna).
@@ -253,20 +282,27 @@ public final class ChunkOracle {
      * Resuelve, para los futures PENDIENTES de la capa, QUE holder y QUE status se esperan.
      * Es el output que decide: si el esperado tiene trabajo en vuelo -> servicio/orden; si no lo
      * tiene -> el trabajo no existe (demanda). Se agrega por status y por ANILLO Chebyshev.
+     *
+     * @return el status del PRIMER future resoluble (-1 si ninguno): es al que se le atribuye la
+     *         duracion del parkeo.
      */
-    private void attributeAwaited(ChunkPos parked, List<?> layer) {
+    private int attributeAwaited(ChunkPos parked, List<?> layer) {
         if (layer == null || layer.isEmpty()) {
-            return;
+            return -1;
         }
+        int first = -1;
         for (Object o : layer) {
             if (!(o instanceof CompletableFuture<?> f) || f.isDone()) {
                 continue;
             }
             Await a = awaitOf.get(f);
             if (a == null) {
-                // El future no vino de un applyStep del watch (o se registro fuera de ventana).
+                // El future no paso por applyStep (o no se registro): raro pero DECLARADO.
                 awaitMiss.increment();
                 continue;
+            }
+            if (first < 0) {
+                first = a.status();
             }
             if (a.status() >= 0 && a.status() < awaitByStatus.length()) {
                 awaitByStatus.incrementAndGet(a.status());
@@ -281,19 +317,27 @@ public final class ChunkOracle {
                 awaitRefIdle.increment();
             }
         }
+        return first;
     }
 
     /**
      * Llamado por `MixinGenerationChunkHolderOracle` en el RETURN de `GenerationChunkHolder.applyStep`.
      * Los futures que una tarea puede llegar a esperar salen de ahi (los caminos: el paso corrio, o el
      * bump lo tenia otro -> getOrCreateFuture). SOLO observa.
+     *
+     * <p><b>OJO sesgo (corregido 2026-10-17)</b>: la primera version filtraba por `watchSet`, y eso
+     * hacia IRRESOLUBLES los futures del anillo +8 (fuera de la ventana observada) -> el bloque
+     * `ESPERADO` describia solo ~16% de los eventos y **sobre-representaba r0** (el propio chunk
+     * siempre esta en la ventana; los vecinos no). Ahora se registra TODO (con tope de tamaño por
+     * memoria) para que la atribucion no dependa de que el esperado caiga en la ventana.
      */
     public static void registerFuture(CompletableFuture<?> future, long holderPos, int statusIndex) {
         ChunkOracle o = INSTANCE;
         if (!ENABLED || o == null || future == null) {
             return;
         }
-        if (!o.watchSet.contains(holderPos)) {
+        if (o.awaitOf.size() >= MAX_AWAIT_REG) {
+            o.awaitOverflow.increment();
             return;
         }
         o.awaitOf.put(future, new Await(holderPos, statusIndex));
@@ -427,10 +471,19 @@ public final class ChunkOracle {
                     "%n   el esperado TENIA trabajo: %.0f%% (sin trabajo: %.0f%%)  <- SERVICIO vs DEMANDA",
                     100.0 * refBusy / (refBusy + refIdle), 100.0 * refIdle / (refBusy + refIdle)));
         }
+        // ---- EL RANKING: duracion del parqueo por status esperado (park -> resume) ----
+        // Esto es la LATENCIA OBSERVADA de cada arista: el parqueo termina cuando el future completa.
+        sb.append(String.format(Locale.ROOT, "%n   --- DURACION POR ARISTA (park -> resume) ---"));
+        sb.append(String.format(Locale.ROOT,
+                "%n   total por status esperado: %s", durHist()));
         if (miss > 0L) {
             sb.append(String.format(Locale.ROOT,
-                    "%n   futures sin resolver a un holder: %d (fuera de ventana o sin registro: DECLARADO)",
-                    miss));
+                    "%n   futures sin resolver a un holder: %d (sin registro: DECLARADO)", miss));
+        }
+        long over = awaitOverflow.sum();
+        if (over > 0L) {
+            sb.append(String.format(Locale.ROOT,
+                    "%n   registro de futures LLENO: %d descartado(s) (tope %d)", over, MAX_AWAIT_REG));
         }
         return sb.toString();
     }
@@ -488,6 +541,42 @@ public final class ChunkOracle {
             sb.append(String.format(Locale.ROOT, "r%d=%d(%.0f%%) ", b3, v3, 100.0 * v3 / total));
         }
         return sb.toString();
+    }
+
+    /** top-3 de la DURACION DE PARQUEO por status esperado: nombre=total(xN, media). */
+    private String durHist() {
+        int b1 = -1, b2 = -1, b3 = -1;
+        long v1 = 0L, v2 = 0L, v3 = 0L;
+        for (int s = 0; s < parkDurByStatus.length(); s++) {
+            long v = parkDurByStatus.get(s);
+            if (v > v1) {
+                b3 = b2; v3 = v2;
+                b2 = b1; v2 = v1;
+                b1 = s; v1 = v;
+            } else if (v > v2) {
+                b3 = b2; v3 = v2;
+                b2 = s; v2 = v;
+            } else if (v > v3) {
+                b3 = s; v3 = v;
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(durCell(b1, v1));
+        sb.append(durCell(b2, v2));
+        sb.append(durCell(b3, v3));
+        return sb.toString();
+    }
+
+    private String durCell(int idx, long totalNanos) {
+        if (idx < 0 || totalNanos <= 0L) {
+            return "";
+        }
+        List<ChunkStatus> statuses = ChunkStatus.getStatusList();
+        String name = idx < statuses.size() ? stripNs(statuses.get(idx).getName()) : ("#" + idx);
+        int n = parkDurCount.get(idx);
+        double meanMs = n == 0 ? 0.0 : totalNanos / 1e6 / n;
+        return String.format(Locale.ROOT, "%s=%.0fms(x%d, media %.0fms) ",
+                name, totalNanos / 1e6, n, meanMs);
     }
 
     private static String fmtCell(List<ChunkStatus> statuses, int idx, long v, long total) {
