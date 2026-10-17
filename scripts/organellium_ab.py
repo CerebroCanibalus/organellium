@@ -48,6 +48,7 @@ agrega via --extra al gradle task.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -76,6 +77,57 @@ DEFAULT_VIEW = 8
 STARTUP_MARGIN_SEC = 90
 # Margen extra sobre el timeout in-game del autopilot (que es la red primaria).
 HARD_KILL_EXTRA_SEC = 120
+
+
+# =============================================================================
+# HUELLA DE BUILD (blindaje 2026-10-17)
+# =============================================================================
+
+
+def build_fingerprint():
+    """Huella del artefacto que el juego carga: `build/classes/java/main` + `resources/main`.
+
+    POR QUE (landmine medido 2026-10-16, el A/B `memo_gate_r22`): el harness RECOMPILA entre
+    repeticiones. Si el fuente cambia durante un A/B, r1 corre un build y r2/r3 otro -> las
+    corridas de "la misma config" dejan de ser comparables y el resultado es humo. Paso
+    literalmente: r1 valido, r2/r3 muertos por un error de compilacion introducido a mitad de
+    vuelo, y el harness igual imprimio "[VEREDICTO VALIDO] 3 repeticiones".
+
+    La huella usa (cantidad, bytes, mtime mas reciente) del arbol compilado: con el fuente
+    quieto Gradle queda "up-to-date", no recompila y la huella NO cambia. Si recompila, cambia
+    -> el A/B se declara invalido en vez de promediar builds distintos.
+    (Conservador a proposito: puede marcar invalido un recompilado inocuo; nunca deja pasar uno
+    real. Preferimos un falso rojo a un falso verde.)
+    """
+    count = 0
+    total = 0
+    newest = 0.0
+    build_dir = REPO_ROOT / "organellium-neoforge" / "build"
+    for sub in ("classes/java/main", "resources/main"):
+        root = build_dir / sub
+        if not root.is_dir():
+            continue
+        for f in root.rglob("*"):
+            try:
+                if f.is_file():
+                    st = f.stat()
+                    count += 1
+                    total += st.st_size
+                    newest = max(newest, st.st_mtime)
+            except OSError:
+                pass
+    h = hashlib.md5()
+    h.update(f"{count}|{total}|{newest:.3f}".encode())
+    try:
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(REPO_ROOT),
+                              capture_output=True, text=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=str(REPO_ROOT),
+                               capture_output=True, text=True).stdout
+        h.update(head.encode())
+        h.update(dirty.encode())
+    except Exception:
+        h.update(b"(git unavailable)")
+    return h.hexdigest()[:10]
 
 
 # =============================================================================
@@ -926,6 +978,7 @@ def main():
     legacy = (args.repeats == 1)
 
     run_plan = []  # (config_key, order_name, repeat_idx, log_path)
+    fingerprints = {}  # (config_key, rep) -> huella del build (blindaje 2)
     # Repes por FUERA y configs por DENTRO -> A y B se INTERCALAN (A,B,A,B,A,B) en vez
     # de correr 3 A seguidos y despues 3 B, que expondria el resultado a drift de la
     # maquina (thermal, JIT, estado del SO).
@@ -965,10 +1018,13 @@ def main():
             timeout_sec = compute_timeout(args.radius) + HARD_KILL_EXTRA_SEC
         total_runs = len(run_plan)
         print(f"[INFO] plan: {total_runs} corridas (repeats={args.repeats}) mode={args.mode}", flush=True)
+        # Blindaje 2: huella del build ANTES de cada corrida (si cambia entre repes, se GRITA).
         for idx, (config_key, order_name, rep, log_path) in enumerate(run_plan, start=1):
             flags = config_a if config_key == "a" else config_b
+            fp = build_fingerprint()
+            fingerprints[(config_key, rep)] = fp
             print(f"\n[INFO] === corrida {idx}/{total_runs} | config {config_key.upper()} | "
-                  f"orden {order_name} | rep {rep}/{args.repeats} ===", flush=True)
+                  f"orden {order_name} | rep {rep}/{args.repeats} | build {fp} ===", flush=True)
             run_label = f"{args.name} {config_key.upper()} {order_name} r{rep}"
             if args.mode == "live":
                 ok = run_live(run_label, flags, args.ticks, args.step, args.view,
@@ -1013,6 +1069,24 @@ def main():
         print("[ERROR] una config no tiene corridas validas; no hay nada que comparar",
               file=sys.stderr)
         sys.exit(1)
+
+    # Blindaje 1 (2026-10-17): la VALIDEZ de las corridas manda sobre lo SOLICITADO.
+    # Antes el veredicto miraba `args.repeats` y firmo "[VEREDICTO VALIDO] 3 repeticiones" con
+    # 4 de 6 corridas muertas por un error de compilacion (n real = 1). Se calcula una vez,
+    # se GRITA temprano, y lo usan el reporte y el veredicto del protocolo.
+    n_a, n_b = len(runs_a), len(runs_b)
+    n_min = min(n_a, n_b)
+    valid_keys = {("a", rep) for (_o, rep, _m) in runs_a} | {("b", rep) for (_o, rep, _m) in runs_b}
+    fps = {fingerprints.get(k, "?") for k in valid_keys}
+    print(f"[INFO] corridas VALIDAS: A={n_a} B={n_b} (pedidas {args.repeats}; "
+          f"descartadas A={skipped_a} B={skipped_b})", flush=True)
+    print(f"[INFO] build(s) de las corridas validas: {sorted(fps)}", flush=True)
+    if n_min < 3:
+        print(f"[WARN] solo {n_min} corrida(s) valida(s) por config -> NO habra veredicto de "
+              f"protocolo (hacen falta 3)", flush=True)
+    if len(fps) > 1:
+        print(f"[ERROR] BUILDS DISTINTOS entre corridas validas: {sorted(fps)} -> el fuente "
+              f"cambio DURANTE el A/B; el resultado NO es comparable", flush=True)
 
     a_metrics = merge_metrics([m for (_o, _r, m) in runs_a])
     b_metrics = merge_metrics([m for (_o, _r, m) in runs_b])
@@ -1070,6 +1144,9 @@ def main():
 
     # --- Repeticiones: min / mediana / max -----------------------------------
     rep_lines = []
+    rep_lines.append("")
+    rep_lines.append(f"**Corridas validas**: A={n_a} B={n_b} (pedidas {args.repeats}; descartadas "
+                     f"A={skipped_a} B={skipped_b}) | build(s) de las validas: {sorted(fps)}")
     if args.repeats > 1:
         rep_lines.append("")
         rep_lines.append("| Config | n | rate min | rate mediana | rate max | stdev | elapsed mediana |")
@@ -1114,19 +1191,29 @@ def main():
     print("  - report.txt                           (resumen legible)")
 
     # --- Veredicto del PROTOCOLO (no del resultado) --------------------------
+    # BLINDAJE 1 (2026-10-17): antes miraba `args.repeats` (las SOLICITADAS). Con 4 de 6 corridas
+    # muertas imprimia "[VEREDICTO VALIDO] 3 repeticiones". Ahora manda `n_min` (las VALIDAS).
+    # BLINDAJE 2 (2026-10-17): si las corridas validas no son del MISMO build (fuente editado a
+    # mitad de vuelo -> el harness recompila entre repes), no hay veredicto posible.
     problems = []
     if args.repeats < 3:
         problems.append(f"--repeats={args.repeats} < 3")
     if args.reuse_logs:
         problems.append("reuse-logs (no hay corridas nuevas)")
+    if n_min < 3:
+        problems.append(f"corridas VALIDAS por config: A={n_a} B={n_b} (<3)")
+    if len(fps) > 1:
+        problems.append(f"BUILDS DISTINTOS entre corridas: {sorted(fps)} (fuente editada durante "
+                        f"el A/B -> el harness recompila entre repes)")
     if problems:
-        print(f"\n[SCREENING, NO VEREDICTO] protocolo incompleto: {', '.join(problems)}.")
-        print("  El ledger (docs/perf/ab-ledger.md) pide 3 repeticiones por config.")
+        print(f"\n[SCREENING, NO VEREDICTO] protocolo incompleto: {'; '.join(problems)}.")
+        print("  El ledger (docs/perf/ab-ledger.md) pide 3 repeticiones por config, mismo build.")
     elif treat_ok is not True:
         print("\n[NO DECLARAR GANADOR] sin senal de tratamiento ([MixinGate] ausente o sin "
               "diferenciar): el A/B NO prueba que el tratamiento se aplicara.")
     else:
-        print("\n[VEREDICTO VALIDO] 3 repeticiones por config, tratamiento diferenciado.")
+        print(f"\n[VEREDICTO VALIDO] {n_min} corridas validas por config (pedidas "
+              f"{args.repeats}), mismo build {sorted(fps)[0]}, tratamiento diferenciado.")
 
 
 if __name__ == "__main__":

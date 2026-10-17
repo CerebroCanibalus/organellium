@@ -161,7 +161,7 @@ public abstract class NoiseChunkSamplerCacheMixin {
             }
         }
         if (diffs > 0) {
-            SAMPLE_DIFFS.increment(diffs);
+            SAMPLE_DIFFS.add(diffs); // LongAdder.add(long); increment() NO toma argumentos
         }
         long n = COMPARISONS.sum();
         if ((n & 63L) == 0L) {
