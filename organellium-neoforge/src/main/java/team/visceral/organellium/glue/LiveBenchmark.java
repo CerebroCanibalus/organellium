@@ -104,7 +104,8 @@ public final class LiveBenchmark {
     private int walkBlocked;
 
     /** [DELTA] (2026-10-18) F1b.3: corredor de pre-generacion por delante del jugador (default OFF). */
-    private final LiveCorridor corridor = new LiveCorridor();
+    // [DELTA] F1b.11: instancia COMPARTIDA con el game bus (dos instancias = doble banda).
+    private final LiveCorridor corridor = LiveCorridor.INSTANCE;
 
     /** [DELTA] (2026-10-18) F1b.4: baseline del CPU del proceso (es acumulativo desde el JVM). */
     private long cpuBaselineNanos = -1L;
@@ -203,7 +204,8 @@ public final class LiveBenchmark {
         ChunkJamProbe.resetTick();
         // [DELTA] (2026-10-18) F1b.3: el corredor corre ANTES de la caminata y SIN depender de ella:
         // justamente cuando la guarda de flujo BLOQUEA al jugador es cuando el pool necesita trabajo.
-        corridorTick();
+        // F1b.11: lo tickea el GAME BUS (LiveCorridor.INSTANCE, registrado antes que este harness)
+        // => el mismo codigo sirve en un juego real, no solo aca. El orden se conserva (^o^)
         serverWalk();
         samples++;
         if (samples >= totalTicks) {
@@ -246,18 +248,6 @@ public final class LiveBenchmark {
         } catch (Throwable t) {
             return -1L;
         }
-    }
-
-    /**
-     * [DELTA] (2026-10-18) F1b.3: un paso del corredor de pre-generacion por delante del jugador.
-     * Corre en el hilo del servidor (ticket-safe). No-op si `organellium.live.corridor` esta OFF.
-     */
-    private void corridorTick() {
-        if (!LiveCorridor.enabled() || level == null || level.players().isEmpty()) {
-            return;
-        }
-        var p = level.players().get(0);
-        corridor.tick(level, p.chunkPosition().x, p.chunkPosition().z);
     }
 
     /**

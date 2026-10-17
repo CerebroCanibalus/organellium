@@ -90,6 +90,12 @@ public class Organellium {
         // (FULL_CHUNK_LEVEL) y APLANA el gradiente de niveles, que es justo la variable que el
         // orden usa (lo encontro el smoke de F1.6). Muestrea MSPT por tick + chunks cargados +
         // histograma de niveles en el hilo server. Diseno: docs/architecture/lenin-harness.md.
+        // F1b.11 (2026-10-18): corredor de pre-generacion por delante del jugador. Es FEATURE
+        // (flag `organellium.live.corridor`, default OFF) => corre en el game bus para todos los
+        // niveles y jugadores. Registrado ANTES del harness live para conservar el orden
+        // corredor -> caminata que la medicion asumia.
+        NeoForge.EVENT_BUS.register(team.visceral.organellium.glue.LiveCorridor.INSTANCE);
+
         NeoForge.EVENT_BUS.register(team.visceral.organellium.glue.LiveBenchmark.INSTANCE);
 
         // Engine bridge (F8): observa el worldgen vanilla y alimenta el ChunkScheduler
