@@ -96,7 +96,7 @@ public abstract class ChunkStepOffloadMixin {
      */
     @Unique
     private static final boolean FEATURES_LOCK_ONLY =
-            Boolean.getBoolean("organellium.threading.features.lock");
+            Boolean.parseBoolean(System.getProperty("organellium.threading.features.lock", "true"));
 
     /**
      * [DELTA] (2026-10-18) FASES DEL MAILBOX al pool: STRUCTURE_STARTS + STRUCTURE_REFERENCES.

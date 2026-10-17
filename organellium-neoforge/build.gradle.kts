@@ -591,8 +591,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             systemProperty("organellium.motor.enabled",
                 providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
             // P6b/G2: kill-switch de Ferrumius (requisito para el gate end-to-end).
-            systemProperty("ferrumius.enabled",
-                providers.systemProperty("ferrumius.enabled").getOrElse("false"))
+            // [DELTA] (2026-10-18) patron orNull: el default (TRUE) vive en el CODIGO
+            // (FerrumiusConfig.init); el getOrElse("false") de antes PISABA ese default.
+            providers.systemProperty("ferrumius.enabled").orNull?.let {
+                systemProperty("ferrumius.enabled", it)
+            }
             systemProperty("organellium.cyt.schedulerDriven",
                 providers.systemProperty("organellium.cyt.schedulerDriven").getOrElse("false"))
             systemProperty("organellium.cyt.playerPriority",
@@ -654,7 +657,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             systemProperty("organellium.motor.enabled", providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
             // P6b/G2: kill-switch de Ferrumius (bug de clase 23 flags: sin esto
             // el A/B y el gametest nunca podrian encender el motor real).
-            systemProperty("ferrumius.enabled", providers.systemProperty("ferrumius.enabled").getOrElse("false"))
+            providers.systemProperty("ferrumius.enabled").orNull?.let {
+                systemProperty("ferrumius.enabled", it)
+            }
             programArgument("--gametest")
             // [DELTA v10] Los gametests corren sobre el renderer NUEVO (Vulkan), no gl/Embeddium.
             systemProperty("organellium.render.backend",
@@ -681,7 +686,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
         systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
             systemProperty("organellium.motor.enabled", providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
-            systemProperty("ferrumius.enabled", providers.systemProperty("ferrumius.enabled").getOrElse("false"))
+            providers.systemProperty("ferrumius.enabled").orNull?.let {
+                systemProperty("ferrumius.enabled", it)
+            }
             // F8.4.D.1: pass through the DFC profile flag via JVM -D so we don't depend
             // on Gradle property propagation (which doesn't reach the child JVM).
             systemProperty("organellium.dfc.profile",

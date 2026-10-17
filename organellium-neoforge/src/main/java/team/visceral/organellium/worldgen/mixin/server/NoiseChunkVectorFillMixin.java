@@ -33,7 +33,7 @@
 // (double)cellWidth`) y `Mth.lerp` es `e + d*(f-e)` => mismo orden de operaciones =>
 // **resultado bit-exacto** (verificado con `compare-parity.ps1`).
 //
-// Flag: `organellium.fill.vector` (default false) + senal [MixinGate].
+// Flag: `organellium.fill.vector` (default TRUE desde 2026-10-18) + senal [MixinGate].
 package team.visceral.organellium.worldgen.mixin.server;
 
 import net.minecraft.util.Mth;
@@ -50,7 +50,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class NoiseChunkVectorFillMixin {
 
     @Unique
-    private static final boolean ORG_VEC = Boolean.getBoolean("organellium.fill.vector");
+    private static final boolean ORG_VEC =
+            Boolean.parseBoolean(System.getProperty("organellium.fill.vector", "true"));
 
     @Shadow
     private int cellWidth;
