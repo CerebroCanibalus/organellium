@@ -58,9 +58,15 @@ public final class ChunkOracle {
     private static final int HECHO = 3;
     private static final int PARKADA = 4;
     private static final int EN_COLA = 5;
-    private static final int NSTATES = 6;
+    /**
+     * CANCELADA (caveat 1 resuelto 2026-10-17, SIN hook nuevo): hay un park activo para su key
+     * PERO el holder ya no tiene refs de generacion -> la tarea que lo parkeo murio (cancelacion o
+     * downgrade de ticket) y el chunk quedo huerfano. Antes esto se contaba como PARKADA permanente.
+     */
+    private static final int CANCELADA = 6;
+    private static final int NSTATES = 7;
     private static final String[] NAME =
-            {"sin-holder", "SIN-TAREA", "CON-TRABAJO", "HECHO", "PARKADA", "EN-COLA"};
+            {"sin-holder", "SIN-TAREA", "CON-TRABAJO", "HECHO", "PARKADA", "EN-COLA", "CANCELADA"};
 
     private static volatile ChunkOracle INSTANCE;
 
@@ -88,6 +94,23 @@ public final class ChunkOracle {
     private final AtomicIntegerArray parkByLayer;   // historgrama por scheduledStatus.getIndex()
     private final AtomicIntegerArray parkByTarget;  // historgrama por targetStatus.getIndex()
 
+    // ---- LIMITE 2 RESUELTO: registro future -> (pos, status) del holder que lo produjo ----
+    // Lo llena el mixin en el RETURN de GenerationChunkHolder.applyStep (los futures que una tarea
+    // puede llegar a esperar salen de ahi). Con esto, al parkear se NOMBRA el esperado: status,
+    // anillo y si el esperado tiene trabajo en vuelo. Sin esto no se puede atribuir la espera.
+    private final ConcurrentHashMap<CompletableFuture<?>, Await> awaitOf = new ConcurrentHashMap<>();
+    private final AtomicIntegerArray awaitByStatus;
+    private final AtomicIntegerArray awaitByRing;
+    private final LongAdder awaitRefBusy = new LongAdder();
+    private final LongAdder awaitRefIdle = new LongAdder();
+    private final LongAdder awaitMiss = new LongAdder();
+    /** 0..RINGS-1 anillos Chebyshev; lo que caiga mas lejos va al ultimo bucket. */
+    private static final int RINGS = 17;
+
+    /** (pos del holder esperado, indice de su ChunkStatus). */
+    private record Await(long pos, int status) {
+    }
+
     private ChunkOracle(ServerLevel level, List<ChunkPos> watch) {
         this.level = level;
         this.cm = level.getChunkSource().chunkMap;
@@ -103,6 +126,8 @@ public final class ChunkOracle {
         int statuses = ChunkStatus.getStatusList().size();
         this.parkByLayer = new AtomicIntegerArray(statuses);
         this.parkByTarget = new AtomicIntegerArray(statuses);
+        this.awaitByStatus = new AtomicIntegerArray(statuses);
+        this.awaitByRing = new AtomicIntegerArray(RINGS);
     }
 
     public static boolean enabled() {
@@ -211,6 +236,8 @@ public final class ChunkOracle {
                 } else {
                     parkPendN.increment();
                 }
+                // ORACULO (LIMITE 2 resuelto): NOMBRA al esperado -- status, anillo y si tiene trabajo.
+                attributeAwaited(((ChunkGenerationTaskAccess) (Object) task).getPos(), layer);
             }
         } else if (future != null) {
             // EN-COLA: el future ya estaba hecho en el RETURN (carrera benigna).
@@ -220,6 +247,56 @@ public final class ChunkOracle {
             // null: la tarea libero (HECHA o cancelada) -> no puede quedar PARKADA.
             parkedSince.remove(key);
         }
+    }
+
+    /**
+     * Resuelve, para los futures PENDIENTES de la capa, QUE holder y QUE status se esperan.
+     * Es el output que decide: si el esperado tiene trabajo en vuelo -> servicio/orden; si no lo
+     * tiene -> el trabajo no existe (demanda). Se agrega por status y por ANILLO Chebyshev.
+     */
+    private void attributeAwaited(ChunkPos parked, List<?> layer) {
+        if (layer == null || layer.isEmpty()) {
+            return;
+        }
+        for (Object o : layer) {
+            if (!(o instanceof CompletableFuture<?> f) || f.isDone()) {
+                continue;
+            }
+            Await a = awaitOf.get(f);
+            if (a == null) {
+                // El future no vino de un applyStep del watch (o se registro fuera de ventana).
+                awaitMiss.increment();
+                continue;
+            }
+            if (a.status() >= 0 && a.status() < awaitByStatus.length()) {
+                awaitByStatus.incrementAndGet(a.status());
+            }
+            ChunkPos ap = new ChunkPos(a.pos());
+            int ring = Math.max(Math.abs(ap.x - parked.x), Math.abs(ap.z - parked.z));
+            awaitByRing.incrementAndGet(Math.min(ring, RINGS - 1));
+            var h = cm.getUpdatingChunkIfPresent(a.pos());
+            if (h != null && h.getGenerationRefCount() > 0) {
+                awaitRefBusy.increment();
+            } else {
+                awaitRefIdle.increment();
+            }
+        }
+    }
+
+    /**
+     * Llamado por `MixinGenerationChunkHolderOracle` en el RETURN de `GenerationChunkHolder.applyStep`.
+     * Los futures que una tarea puede llegar a esperar salen de ahi (los caminos: el paso corrio, o el
+     * bump lo tenia otro -> getOrCreateFuture). SOLO observa.
+     */
+    public static void registerFuture(CompletableFuture<?> future, long holderPos, int statusIndex) {
+        ChunkOracle o = INSTANCE;
+        if (!ENABLED || o == null || future == null) {
+            return;
+        }
+        if (!o.watchSet.contains(holderPos)) {
+            return;
+        }
+        o.awaitOf.put(future, new Await(holderPos, statusIndex));
     }
 
     private static long posKey(ChunkGenerationTask task) {
@@ -270,7 +347,9 @@ public final class ChunkOracle {
             return HECHO;
         }
         if (o.parkedSince.containsKey(p.toLong())) {
-            return PARKADA;
+            // Parkeado: si ADEMAS no tiene refs de generacion, la tarea que lo parkeo murio
+            // (cancelacion o downgrade de ticket) -> CANCELADA. Caveat 1 resuelto SIN hook nuevo.
+            return holder.getGenerationRefCount() > 0 ? PARKADA : CANCELADA;
         }
         return holder.getGenerationRefCount() > 0 ? CON_TRABAJO : SIN_TAREA;
     }
@@ -334,10 +413,25 @@ public final class ChunkOracle {
                     "%n   futures pendientes al parkear: 0=%.0f%%  1=%.0f%%  >1=%.0f%%",
                     100.0 * p0 / pe, 100.0 * p1 / pe, 100.0 * pn / pe));
         }
-        sb.append(String.format(Locale.ROOT,
-                "%n   LIMITE 2 (identidad del esperado): no hay mapa future->holder; NO se nombra el"
-                        + "%n   vecino esperado. Se reporta el STATUS del layer + el COUNT de futures"
-                        + "%n   pendientes como proxy. Ver docs/plans/oraculo-libro-mayor.md s4."));
+        // ---- LIMITE 2 RESUELTO: a QUIEN se espera (status + anillo + si el esperado tiene trabajo) ----
+        long refBusy = awaitRefBusy.sum();
+        long refIdle = awaitRefIdle.sum();
+        long miss = awaitMiss.sum();
+        if (refBusy + refIdle > 0L) {
+            sb.append(String.format(Locale.ROOT, "%n   --- ESPERADO (via mixin de applyStep) ---"));
+            sb.append(String.format(Locale.ROOT,
+                    "%n   status esperado: %s", hist(awaitByStatus, refBusy + refIdle)));
+            sb.append(String.format(Locale.ROOT,
+                    "%n   anillo del esperado: %s", ringHist(refBusy + refIdle)));
+            sb.append(String.format(Locale.ROOT,
+                    "%n   el esperado TENIA trabajo: %.0f%% (sin trabajo: %.0f%%)  <- SERVICIO vs DEMANDA",
+                    100.0 * refBusy / (refBusy + refIdle), 100.0 * refIdle / (refBusy + refIdle)));
+        }
+        if (miss > 0L) {
+            sb.append(String.format(Locale.ROOT,
+                    "%n   futures sin resolver a un holder: %d (fuera de ventana o sin registro: DECLARADO)",
+                    miss));
+        }
         return sb.toString();
     }
 
@@ -363,6 +457,36 @@ public final class ChunkOracle {
         sb.append(fmtCell(statuses, best1, v1, total));
         sb.append(fmtCell(statuses, best2, v2, total));
         sb.append(fmtCell(statuses, best3, v3, total));
+        return sb.toString();
+    }
+
+    /** top-3 de anillos Chebyshev (mismo criterio que hist, sin nombres de status). */
+    private String ringHist(long total) {
+        int b1 = -1, b2 = -1, b3 = -1;
+        long v1 = 0L, v2 = 0L, v3 = 0L;
+        for (int r = 0; r < awaitByRing.length(); r++) {
+            long v = awaitByRing.get(r);
+            if (v > v1) {
+                b3 = b2; v3 = v2;
+                b2 = b1; v2 = v1;
+                b1 = r; v1 = v;
+            } else if (v > v2) {
+                b3 = b2; v3 = v2;
+                b2 = r; v2 = v;
+            } else if (v > v3) {
+                b3 = r; v3 = v;
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        if (b1 >= 0 && v1 > 0L) {
+            sb.append(String.format(Locale.ROOT, "r%d=%d(%.0f%%) ", b1, v1, 100.0 * v1 / total));
+        }
+        if (b2 >= 0 && v2 > 0L) {
+            sb.append(String.format(Locale.ROOT, "r%d=%d(%.0f%%) ", b2, v2, 100.0 * v2 / total));
+        }
+        if (b3 >= 0 && v3 > 0L) {
+            sb.append(String.format(Locale.ROOT, "r%d=%d(%.0f%%) ", b3, v3, 100.0 * v3 / total));
+        }
         return sb.toString();
     }
 
