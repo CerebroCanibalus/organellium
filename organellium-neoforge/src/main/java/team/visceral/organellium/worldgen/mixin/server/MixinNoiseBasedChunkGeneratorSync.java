@@ -39,6 +39,18 @@ public abstract class MixinNoiseBasedChunkGeneratorSync {
     /** Se lee UNA vez: el JIT lo pliega -> costo cero cuando esta apagado. */
     private static final boolean ENABLED = Boolean.getBoolean("organellium.syncbiomes.enabled");
 
+    // ---- MEDICION (2026-10-17): cuanto cuesta REALMENTE el trabajo inline? ----
+    // La hipotesis "el inline serializa y por eso la tasa cayo -16%" exige que el trabajo explique el
+    // +300ms. La aritmetica dice ~11ms (0.065ms/chunk x 169). Esta sonda lo resuelve en una corrida:
+    // si el total da ~11ms la hipotesis MUERE (el costo es la estructura de turnos, no el computo) y
+    // el arreglo NO es el mapa, es el yield.
+    private static final java.util.concurrent.atomic.LongAdder INLINE_NANOS =
+            new java.util.concurrent.atomic.LongAdder();
+    private static final java.util.concurrent.atomic.LongAdder INLINE_CALLS =
+            new java.util.concurrent.atomic.LongAdder();
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger("Organellium/SyncBiomes");
+
     /**
      * El trabajo real de BIOMES (resolver los biomas por celda). `createBiomes` solo lo envuelve en
      * un `supplyAsync` -> sombrearlo permite correrlo en el hilo que llama y devolver un future YA
@@ -59,7 +71,18 @@ public abstract class MixinNoiseBasedChunkGeneratorSync {
         }
         // Inline: se hace el trabajo aca y se devuelve un future COMPLETADO -> el llamador NO se parkea
         // y la capa completa dentro de su mismo turno (el SPIN de runUntilWait avanza sin soltar el hilo).
+        long t0 = System.nanoTime();
         this.doCreateBiomes(blender, randomState, structureManager, chunk);
+        INLINE_NANOS.add(System.nanoTime() - t0);
+        INLINE_CALLS.increment();
+        long calls = INLINE_CALLS.sum();
+        if ((calls & 127L) == 0L) {
+            double totalMs = INLINE_NANOS.sum() / 1e6;
+            LOGGER.info("[SyncBiomes] inline: {} llamada(s), total={}ms, media={}us  <- si el total no"
+                            + " explica la caida de tasa, el costo es el TURNO, no el computo",
+                    calls, String.format(java.util.Locale.ROOT, "%.1f", totalMs),
+                    String.format(java.util.Locale.ROOT, "%.1f", totalMs * 1000.0 / calls));
+        }
         cir.setReturnValue(CompletableFuture.completedFuture(chunk));
     }
 }
