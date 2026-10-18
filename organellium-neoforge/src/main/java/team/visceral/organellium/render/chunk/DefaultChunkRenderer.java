@@ -213,6 +213,9 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
         }
         shader.setDynamicLight(dynX, dynY, dynZ, dynIntensity, ORG_DYN_LIGHT_RADIUS,
                 dynColor[0], dynColor[1], dynColor[2]);
+        // [DELTA] L2c: el MISMO dato va al estado compartido, que alimenta los shaders de VANILLA
+        // (entidad, sombra, particula) desde el mixin de `ShaderInstance#apply`.
+        DynLightState.set(dynX, dynY, dynZ, dynIntensity, dynColor[0], dynColor[1], dynColor[2]);
     }
 
     /** Flag de la luz dinamica. Default OFF (es un cambio de look). */
