@@ -23,6 +23,10 @@ uniform float u_SunStrength; // 0 = termino inerte (identico a vanilla)
 // opuesta al sol, identidad geometrica; sin uniform de direccion propio).
 uniform vec3 u_MoonColor; // color frio y palido
 uniform float u_MoonStrength; // 0 = sin termino lunar
+// [DELTA] L4 (2026-10-19): luz DINAMICA render-only. xyz = posicion de la fuente en ESPACIO DE
+// VISTA (relativa a la camara), w = intensidad 0..1. Con w = 0 el termino es INERTE => vanilla.
+uniform vec4 u_DynLight;
+uniform float u_DynLightRadius;
 #endif
 
 uniform sampler2D u_BlockTex; // The block texture
@@ -87,6 +91,19 @@ void main() {
         float ndotl = max(dot(n, -u_SunDirView), 0.0);
         float term = mix(0.35, 1.0, ndotl);
         diffuseColor.rgb *= mix(vec3(1.0), u_MoonColor * term, u_MoonStrength);
+    }
+
+    // [DELTA] L4 (2026-10-19): aporte de la luz DINAMICA (la fuente en la mano). Falloff lineal
+    // hasta el radio y suma HACIA EL BLANCO (screen-ish): ilumina sin borrar la textura del bloque
+    // y sin volverse un neón. INERTE con u_DynLight.w = 0 => con el flag apagado es vanilla exacto.
+    if (u_DynLight.w > 0.0) {
+        float dynDist = length(v_FragViewPos - u_DynLight.xyz);
+        float dynAtt = max(0.0, 1.0 - dynDist / u_DynLightRadius);
+        // Caida CUADRATICA (mas parecida al decaimiento real y sin lavar la escena a blanco) y
+        // ganancia 0.55: medido en la primera captura nocturna, la lineal con ganancia 1 quemaba
+        // TODO el radio a blanco puro. La textura del bloque tiene que seguir leyendose.
+        dynAtt *= dynAtt;
+        diffuseColor.rgb += (dynAtt * u_DynLight.w * 0.55) * (vec3(1.0) - diffuseColor.rgb);
     }
 #endif
 

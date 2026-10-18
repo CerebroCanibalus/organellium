@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import team.visceral.organellium.render.gl.shader.uniform.GlUniform;
 import team.visceral.organellium.render.gl.shader.uniform.GlUniformFloat;
 import team.visceral.organellium.render.gl.shader.uniform.GlUniformFloat3v;
+import team.visceral.organellium.render.gl.shader.uniform.GlUniformFloat4v;
 import team.visceral.organellium.render.gl.shader.uniform.GlUniformInt;
 import team.visceral.organellium.render.gl.shader.uniform.GlUniformMatrix4f;
 import team.visceral.organellium.common.util.TextureUtil;
@@ -34,6 +35,11 @@ public class ChunkShaderInterface {
     private final GlUniformFloat3v uniformSunDirView;
     private final GlUniformFloat3v uniformSunColor;
     private final GlUniformFloat uniformSunStrength;
+    // [DELTA] L4 (2026-10-19): luz DINAMICA render-only. xyz = posicion de la fuente en ESPACIO DE
+    // VISTA (relativa a la camara), w = intensidad 0..1. Un solo vec4 (K=1: la fuente en la mano);
+    // extensible a array sin cambiar el contrato. Con w=0 el termino es INERTE => vanilla exacto.
+    private final GlUniformFloat4v uniformDynLight;
+    private final GlUniformFloat uniformDynLightRadius;
     // Q-1b: termino lunar (la direccion se reutiliza -u_SunDirView en el shader).
     private final GlUniformFloat3v uniformMoonColor;
     private final GlUniformFloat uniformMoonStrength;
@@ -49,6 +55,10 @@ public class ChunkShaderInterface {
         this.uniformSunDirView = bindUniformOptional(context, "u_SunDirView", GlUniformFloat3v::new);
         this.uniformSunColor = bindUniformOptional(context, "u_SunColor", GlUniformFloat3v::new);
         this.uniformSunStrength = bindUniformOptional(context, "u_SunStrength", GlUniformFloat::new);
+        // [DELTA] L4 (2026-10-19): luz dinamica. `bindUniformOptional` => si el shader no declara los
+        // uniformes (variante sin ellos) queda null y el setter es no-op: cero costo.
+        this.uniformDynLight = bindUniformOptional(context, "u_DynLight", GlUniformFloat4v::new);
+        this.uniformDynLightRadius = bindUniformOptional(context, "u_DynLightRadius", GlUniformFloat::new);
         this.uniformMoonColor = bindUniformOptional(context, "u_MoonColor", GlUniformFloat3v::new);
         this.uniformMoonStrength = bindUniformOptional(context, "u_MoonStrength", GlUniformFloat::new);
 
@@ -134,6 +144,28 @@ public class ChunkShaderInterface {
             this.uniformSunStrength.setFloat(strength);
         }
     }
+
+    /**
+     * [DELTA] L4 (2026-10-19): luz DINAMICA render-only. `posView` va en ESPACIO DE VISTA relativa a
+     * la camara (el shader la compara contra `v_FragViewPos`, que tambien esta en vista). `intensity`
+     * 0..1: con 0 el termino es INERTE => el look es exactamente vanilla.
+     */
+    public void setDynamicLight(float posViewX, float posViewY, float posViewZ,
+            float intensity, float radius) {
+        if (this.uniformDynLight != null && this.uniformDynLight.getLocation() >= 0) {
+            ORG_DYN_LIGHT_TMP[0] = posViewX;
+            ORG_DYN_LIGHT_TMP[1] = posViewY;
+            ORG_DYN_LIGHT_TMP[2] = posViewZ;
+            ORG_DYN_LIGHT_TMP[3] = intensity;
+            this.uniformDynLight.set(ORG_DYN_LIGHT_TMP);
+        }
+        if (this.uniformDynLightRadius != null && this.uniformDynLightRadius.getLocation() >= 0) {
+            this.uniformDynLightRadius.setFloat(radius);
+        }
+    }
+
+    /** Buffer reusado: la luz dinamica se sube por frame y no queremos basura por frame. */
+    private static final float[] ORG_DYN_LIGHT_TMP = new float[4];
 
     /**
      * Q-1b: termino lunar. La direccion NO tiene uniform propio: la luna es

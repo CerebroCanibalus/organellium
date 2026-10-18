@@ -593,6 +593,14 @@ public final class BenchmarkAutoPilot {
                         cam = String.format(java.util.Locale.ROOT, "%d %d %d 45 25", bx, sy + 30, bz);
                     }
                     mc.player.connection.sendCommand("tp @s " + cam);
+                    // [DELTA] 2026-10-19: item en la MANO por propiedad de test. Es lo unico que hace
+                    // VISIBLE la luz dinamica (L4) en una captura: sin fuente en la mano no hay termino.
+                    // Va por -D y no por request para no ensuciar el formato del harness.
+                    String hand = System.getProperty("organellium.shot.hand", "");
+                    if (!hand.isBlank()) {
+                        mc.player.connection.sendCommand(
+                                "item replace entity @s weapon.mainhand with " + hand);
+                    }
                     LOGGER.info("[Shot] armado: hora={} cam={} wait={} shots={} step={} dir={}",
                             pendingDaytime, cam, pendingWait, pendingShots, pendingShotStep,
                             ScreenshotCapture.parentDir().getAbsolutePath());

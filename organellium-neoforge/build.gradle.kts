@@ -268,6 +268,16 @@ neoForge {
     providers.systemProperty("organellium.render.entityShading").orNull?.let {
         systemProperty("organellium.render.entityShading", it)
     }
+    // [DELTA] L4 (2026-10-19): luz dinamica render-only (la fuente en la mano). Default FALSE.
+    providers.systemProperty("organellium.render.dynamicLight").orNull?.let {
+        systemProperty("organellium.render.dynamicLight", it)
+    }
+    // [DELTA] L4 (2026-10-19): item que se pone en la MANO en el modo captura, para que la luz
+    // dinamica tenga fuente y sea VERIFICABLE en una foto. Sin este reforward el -D se queda en el
+    // daemon de Gradle y el comando no se envia (landmine del proyecto: JavaExec no hereda props).
+    providers.systemProperty("organellium.shot.hand").orNull?.let {
+        systemProperty("organellium.shot.hand", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).

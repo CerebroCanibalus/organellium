@@ -178,6 +178,58 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
                 ORG_SUN_COLOR[0], ORG_SUN_COLOR[1], ORG_SUN_COLOR[2], strength);
         shader.setMoonData(ORG_MOON_COLOR[0], ORG_MOON_COLOR[1], ORG_MOON_COLOR[2],
                 moonStrength);
+
+        // [DELTA] L4 (2026-10-19): luz DINAMICA render-only (antoncha/lanterna EN LA MANO).
+        // Fuente GENERICA: si el item en la mano es un BlockItem se lee la emision de su BlockState
+        // => cualquier bloque que emita luz, de CUALQUIER mod, sirve sin tabla de colores ni de ids.
+        // Se manda la posicion en ESPACIO DE VISTA (el shader la compara contra v_FragViewPos).
+        // Con intensidad 0 el termino del shader es INERTE => vanilla exacto.
+        float dynIntensity = 0.0f;
+        float dynX = 0.0f;
+        float dynY = 0.0f;
+        float dynZ = 0.0f;
+        if (ORG_DYN_LIGHT_ENABLED) {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player != null) {
+                float emit = heldLightEmission(mc.player);
+                if (emit > 0.0f) {
+                    var cam = mc.gameRenderer.getMainCamera().getPosition();
+                    // Vector CAMARA -> fuente, transformado por la rotacion de la vista
+                    // (`mulDirection` ignora la traslacion: exactamente lo que se quiere aca).
+                    ORG_SUN_DIR_TMP.set(mc.player.getX() - cam.x,
+                            mc.player.getY() + 0.9 - cam.y,
+                            mc.player.getZ() - cam.z).mulDirection(modelView);
+                    dynX = ORG_SUN_DIR_TMP.x;
+                    dynY = ORG_SUN_DIR_TMP.y;
+                    dynZ = ORG_SUN_DIR_TMP.z;
+                    dynIntensity = emit;
+                }
+            }
+        }
+        shader.setDynamicLight(dynX, dynY, dynZ, dynIntensity, ORG_DYN_LIGHT_RADIUS);
+    }
+
+    /** Flag de la luz dinamica. Default OFF (es un cambio de look). */
+    private static final boolean ORG_DYN_LIGHT_ENABLED =
+            Boolean.getBoolean("organellium.render.dynamicLight");
+
+    /** Radio del aporte, en bloques. 8 alcanza para una antorcha en la mano y no lava la escena. */
+    private static final float ORG_DYN_LIGHT_RADIUS = 8.0f;
+
+    /**
+     * [DELTA] L4: luz que emite lo que el jugador tiene en la mano, normalizada 0..1.
+     * Generico a proposito: se lee la emision del {@code BlockState} del {@code BlockItem}, asi que
+     * funciona con bloques de mods sin ninguna lista hardcodeada.
+     */
+    private static float heldLightEmission(net.minecraft.world.entity.player.Player player) {
+        int best = 0;
+        if (player.getMainHandItem().getItem() instanceof net.minecraft.world.item.BlockItem main) {
+            best = main.getBlock().defaultBlockState().getLightEmission();
+        }
+        if (player.getOffhandItem().getItem() instanceof net.minecraft.world.item.BlockItem off) {
+            best = Math.max(best, off.getBlock().defaultBlockState().getLightEmission());
+        }
+        return best / 15.0f;
     }
 
     @Override
