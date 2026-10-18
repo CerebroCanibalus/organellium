@@ -24,4 +24,13 @@ public interface ICellSortState {
 
     /** Fijado por `selectCellYZ`. */
     void organellium$setCellMode(int mode);
+
+    /**
+     * true si el llamador acepta el modo SOLID. Lo fija `doFill` ANTES de empezar las celdas:
+     * `defaultBlock != AIR && !voidTerrain`. El salteo por celda NO puede saberlo por su cuenta
+     * (depende del `NoiseGeneratorSettings` del generador, no del `NoiseChunk`).
+     */
+    boolean organellium$solidAllowed();
+
+    void organellium$setSolidAllowed(boolean allowed);
 }

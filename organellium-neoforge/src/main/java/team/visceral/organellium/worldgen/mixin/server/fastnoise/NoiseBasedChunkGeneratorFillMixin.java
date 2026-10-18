@@ -86,6 +86,13 @@ public abstract class NoiseBasedChunkGeneratorFillMixin {
         if (sortOk && noiseChunk instanceof ICellSortState state) {
             sort = state;
         }
+        // Hoisteado de vanilla (mismo valor dentro de un chunk): el bloque por defecto y el flag de
+        // void. `solidAllowed` sale de aca y se lo pasamos al salteo por celda, que no puede saberlo.
+        final BlockState defaultBlock = this.settings.value().defaultBlock();
+        final boolean voidTerrain = SharedConstants.debugVoidTerrain(chunkPos);
+        if (sort != null) {
+            sort.organellium$setSolidAllowed(defaultBlock != AIR && !voidTerrain);
+        }
 
         for (int cellX = 0; cellX < cellCountXZ; cellX++) {
             noiseChunk.advanceCellX(cellX);
@@ -97,13 +104,15 @@ public abstract class NoiseBasedChunkGeneratorFillMixin {
                 for (int cellY = cellCountY - 1; cellY >= 0; cellY--) {
                     noiseChunk.selectCellYZ(cellY, cellZ);
 
-                    // ============ EL AHORRO (1 linea) ============
-                    // La celda esta PROBADA aire (cotas + prueba del acuifero). Vanilla recorreria sus
-                    // bloques llamando updateForY/X/Z + getInterpolatedState, y no escribiria nada
-                    // (filtra `state != AIR`). No entrar al loop ahorra todo eso.
-                    if (sort != null && sort.organellium$cellMode() == ICellSortState.AIR) {
+                    // ============ EL AHORRO ============
+                    // Modo de la celda, decidido en selectCellYZ con las COTAS + la prueba del acuifero.
+                    final int mode = sort == null ? ICellSortState.NORMAL : sort.organellium$cellMode();
+                    if (mode == ICellSortState.AIR) {
+                        // PROBADA aire: vanilla recorria sus bloques sin escribir ninguno (filtra
+                        // `state != AIR`), sin heightmaps y sin post-proceso. No entrar = mismo terreno.
                         continue;
                     }
+                    final boolean solidCell = mode == ICellSortState.SOLID;
 
                     for (int yInCell = cellHeight - 1; yInCell >= 0; yInCell--) {
                         int y = (minCellY + cellY) * cellHeight + yInCell;
@@ -112,6 +121,28 @@ public abstract class NoiseBasedChunkGeneratorFillMixin {
                         if (sectionIndex != index) {
                             sectionIndex = index;
                             section = chunk.getSection(index);
+                        }
+
+                        if (solidCell) {
+                            // PROBADA solida Y sin vetas (el salteo verifico `veinsAbsent`): el bloque
+                            // es `defaultBlock` en toda la celda => escribir directo, sin interpolar.
+                            // Es seguro porque `lo > MARGIN` implica densidad > 0 => el acuifero
+                            // devuelve null por bloque (sin override de fluido).
+                            for (int xInCell = 0; xInCell < cellWidth; xInCell++) {
+                                int x = minX + cellX * cellWidth + xInCell;
+                                int localX = x & 15;
+                                for (int zInCell = 0; zInCell < cellWidth; zInCell++) {
+                                    int z = minZ + cellZ * cellWidth + zInCell;
+                                    int localZ = z & 15;
+                                    BlockState solid = this.debugPreliminarySurfaceLevel(noiseChunk, x, y, z, defaultBlock);
+                                    if (solid != AIR && !voidTerrain) {
+                                        section.setBlockState(localX, localY, localZ, solid, false);
+                                        oceanFloor.update(localX, y, localZ, solid);
+                                        worldSurface.update(localX, y, localZ, solid);
+                                    }
+                                }
+                            }
+                            continue;
                         }
 
                         double fy = (double) yInCell / (double) cellHeight;
@@ -130,11 +161,11 @@ public abstract class NoiseBasedChunkGeneratorFillMixin {
                                 noiseChunk.updateForZ(z, fz);
                                 BlockState blockstate = noiseChunk.getInterpolatedState();
                                 if (blockstate == null) {
-                                    blockstate = this.settings.value().defaultBlock();
+                                    blockstate = defaultBlock;
                                 }
 
                                 blockstate = this.debugPreliminarySurfaceLevel(noiseChunk, x, y, z, blockstate);
-                                if (blockstate != AIR && !SharedConstants.debugVoidTerrain(chunkPos)) {
+                                if (blockstate != AIR && !voidTerrain) {
                                     section.setBlockState(localX, localY, localZ, blockstate, false);
                                     oceanFloor.update(localX, y, localZ, blockstate);
                                     worldSurface.update(localX, y, localZ, blockstate);
