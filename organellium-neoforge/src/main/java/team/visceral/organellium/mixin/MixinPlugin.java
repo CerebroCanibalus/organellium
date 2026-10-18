@@ -189,12 +189,15 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // server esperando futuros que su PROPIA cola debe completar.
             // F1b.24 (2026-10-18): CellBounds — contrato de acceso a las esquinas del interpolador.
             // Va con el MISMO flag que la feature: no es una pieza aparte, es su puente.
+            // CONTRATOS PUROS (regla vacia = SIEMPRE encendidos): solo agregan getters que devuelven
+            // campos, no cambian comportamiento. Gatearlos por consumidor se rompe en cuanto aparece
+            // un consumidor nuevo, y el sintoma es un ClassCastException en plena generacion.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.NoiseInterpolatorCornersMixin",
-            "organellium.fill.cellbounds|organellium.fill.cellbounds.probe"),
+            ""),
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.CacheAllInCellAccessorMixin",
-            "organellium.fill.cellbounds|organellium.fill.cellbounds.probe"),
+            ""),
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.CacheOnceAccessorMixin",
-            "organellium.fill.cellbounds|organellium.fill.cellbounds.probe"),
+            ""),
             // LA PIEZA QUE DECIDE: acotar el Beardifier. Sin esto el arbol queda sin veredicto en el
             // 99,4% de las celdas (su infinito se SUMA y contamina todo el arbol).
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.BeardifierBoundsMixin",
@@ -207,6 +210,11 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // item sin atacar). Requiere el mixin del salteo (de ahi lee el modo) => mismo flag.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.NoiseBasedChunkGeneratorFillMixin",
             "organellium.fill.cellbounds"),
+            // F1b.29 (2026-10-18): sharing de slices entre chunks vecinos (10,6% del fill, advanceCellX).
+            // El riesgo no esta aca sino en NoisePurity: el cache solo se toca si la clasificacion lo
+            // aprobo. Default OFF hasta medir.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.NoiseChunkSharedNoiseMixin",
+            "organellium.fill.sharednoise"),
             // F1b.28 (2026-10-18): loops indexados en updateForY/X/Z. Evita la lambda que captura,
             // llamada POR BLOQUE (98.304 x 3 por chunk). Bit-exacto: mismo orden, mismo trabajo.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.NoiseChunkIndexedLoopsMixin",
@@ -235,12 +243,16 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if (flag == null) {
             return true;
         }
-        // OR: `"flagA|flagB"` habilita si CUALQUIERA esta encendida.
-        // POR QUE EXISTE: un mixin de CONTRATO (un accesor que otro mixin necesita para leer un campo)
-        // lo requieren varios consumidores, y el gate es uno a uno. Sin el OR, un consumidor podia
-        // quedar ENCENDIDO SIN SU CONTRATO y medir la nada: paso de verdad (F1b.27, `noLeidos=593/593`
-        // con la sonda de CellBounds encendida y sus accesores apagados). Es la clase de bug mas caras
-        // de este proyecto porque el sintoma es "no mejoro", no "se rompio".
+        // REGLA VACIA = SIEMPRE ENCENDIDO. Se usa para los mixins de CONTRATO PURO (accessors que solo
+        // agregan getters y no cambian comportamiento). Gatearlos por consumidor es fragil: enumerar a
+        // los consumidores se rompe en cuanto aparece uno nuevo, y el sintoma es un ClassCastException
+        // en plena generacion (paso DOS veces: F1b.27 y F1b.30). Un contrato puro no tiene por que
+        // apagarse nunca.
+        if (flag.isEmpty()) {
+            String simple = mixin.substring(mixin.lastIndexOf('.') + 1);
+            this.logger.info("[MixinGate] {} APLICADO (contrato puro, sin gate)", simple);
+            return true;
+        }
         boolean on = evaluateFlag(flag);
         String simple = mixin.substring(mixin.lastIndexOf('.') + 1);
         this.logger.info("[MixinGate] {} {} (flag {}={})",

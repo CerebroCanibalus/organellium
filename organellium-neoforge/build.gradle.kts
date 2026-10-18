@@ -626,6 +626,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         providers.systemProperty("organellium.fill.cellbounds.solid").orNull?.let {
             systemProperty("organellium.fill.cellbounds.solid", it)
         }
+        // F1b.29: sharing de slices entre chunks vecinos.
+        providers.systemProperty("organellium.fill.sharednoise").orNull?.let {
+            systemProperty("organellium.fill.sharednoise", it)
+        }
         // [DELTA] (2026-10-18) F1b.15: salida temprana "high air" del acuifero (default FALSE).
         providers.systemProperty("organellium.aquifer.highair").orNull?.let {
             systemProperty("organellium.aquifer.highair", it)
