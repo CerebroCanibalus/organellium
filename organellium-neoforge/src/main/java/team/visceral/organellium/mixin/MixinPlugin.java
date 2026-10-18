@@ -185,6 +185,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
             "organellium.aquifer.highair"),
             // F1b.16 (2026-10-18): drenaje mid-tick (port MIT de C2ME). Rompe el park del hilo
             // server esperando futuros que su PROPIA cola debe completar.
+            // F1b.24 (2026-10-18): CellBounds — contrato de acceso a las esquinas del interpolador.
+            // Va con el MISMO flag que la feature: no es una pieza aparte, es su puente.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.NoiseInterpolatorCornersMixin",
+            "organellium.fill.cellbounds"),
             Map.entry("team.visceral.organellium.worldgen.mixin.server.MidTickDrainMixin",
             "organellium.midtick.drain"));
 
