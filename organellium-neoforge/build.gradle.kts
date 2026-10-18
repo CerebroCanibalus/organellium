@@ -614,6 +614,21 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         providers.systemProperty("organellium.aquifer.highair").orNull?.let {
             systemProperty("organellium.aquifer.highair", it)
         }
+        // [DELTA] (2026-10-18) F1b.16: drenaje mid-tick (default FALSE) + su intervalo.
+        providers.systemProperty("organellium.midtick.drain").orNull?.let {
+            systemProperty("organellium.midtick.drain", it)
+        }
+        providers.systemProperty("organellium.midtick.interval").orNull?.let {
+            systemProperty("organellium.midtick.interval", it)
+        }
+        // [DELTA] (2026-10-18) F1b.19: area lock no bloqueante para FEATURES (default FALSE).
+        providers.systemProperty("organellium.features.asyncLock").orNull?.let {
+            systemProperty("organellium.features.asyncLock", it)
+        }
+        // [DELTA] (2026-10-18) F1b.20: cap de tareas en vuelo del LayerScheduler (0 = sin cap).
+        providers.systemProperty("organellium.scheduler.maxInFlight").orNull?.let {
+            systemProperty("organellium.scheduler.maxInFlight", it)
+        }
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))
             systemProperty("organellium.engine.force", providers.systemProperty("organellium.engine.force").getOrElse("false"))
             // F8.4.C: parallel NOISE phase — submit EngineChunkFiller.fill() to worker pool.

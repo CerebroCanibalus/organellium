@@ -182,7 +182,11 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // F1b.15 (2026-10-18): salida temprana del acuifero (port MIT de C2ME/FastChunkGen).
             // Ataca el 29,2% del fill: 99.099 llamadas/chunk, 69% al cuerpo caro.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.AquiferHighAirMixin",
-            "organellium.aquifer.highair"));
+            "organellium.aquifer.highair"),
+            // F1b.16 (2026-10-18): drenaje mid-tick (port MIT de C2ME). Rompe el park del hilo
+            // server esperando futuros que su PROPIA cola debe completar.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.MidTickDrainMixin",
+            "organellium.midtick.drain"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

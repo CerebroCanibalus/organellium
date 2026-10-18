@@ -113,6 +113,17 @@ public final class LayerScheduler {
      *  en la siguiente llamada. 4096 x ~100ns ~ 0.4ms < budget. */
     private static final int ADMIT_MAX_PER_CALL = 4096;
 
+    /**
+     * [DELTA] F1b.20: cap de tareas EN VUELO (admisiones sin completar). Patron `maxScheduled` de
+     * C2ME. El General observo que el worldgen "tarda en arrancar y despues vuela" y sospecho
+     * saturacion por demasiados chunks: medido, `cores_avg` llega a 10,3 de 12 y la tasa es
+     * proporcional a los nucleos => pasado cierto punto, mas chunks en vuelo NO dan mas tasa, solo
+     * contencion (ya medido antes: pool 6 vs 2 => las fases cuestan 1,53x mas con 6 hilos).
+     * 0 = sin cap (comportamiento actual). Gate: `organellium.scheduler.maxInFlight`.
+     */
+    private static final int MAX_IN_FLIGHT =
+            Math.max(0, Integer.getInteger("organellium.scheduler.maxInFlight", 0));
+
     /** F1.6.B - espera en cola (residencia Entry: take - enqueue). Buckets
      *  log2: 1..512ms, 1..16s, >16s -> p50/p99 por ventana sin almacenar.
      *  DEBE declararse ANTES de INSTANCE: el constructor new LongAdder[WAIT_BUCKETS]
@@ -310,6 +321,9 @@ public final class LayerScheduler {
             if ((di & 15) == 0 && System.nanoTime() > budgetEnd) {
                 break;
             }
+            if (MAX_IN_FLIGHT > 0 && submitted.sum() - completed.sum() >= MAX_IN_FLIGHT) {
+                break;
+            }
             enqueue(deferredAdmission.get(di));
             submitted.increment();
             admitted++;
@@ -324,6 +338,9 @@ public final class LayerScheduler {
                 break;
             }
             if ((pi & 15) == 0 && System.nanoTime() > budgetEnd) {
+                break;
+            }
+            if (MAX_IN_FLIGHT > 0 && submitted.sum() - completed.sum() >= MAX_IN_FLIGHT) {
                 break;
             }
             enqueue(pending.get(pi));

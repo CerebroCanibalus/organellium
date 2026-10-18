@@ -38,6 +38,7 @@ import net.minecraft.util.StaticCache2D;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.status.ChunkPyramid;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.chunk.status.ChunkStep;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -92,13 +93,38 @@ public abstract class ChunkGenerationTaskBarrierMixin {
         // El radio de la capa SIGUIENTE para este target (misma cuenta que getRadiusForLayer).
         ChunkPyramid pyramid = this.needsGeneration
                 ? ChunkPyramid.GENERATION_PYRAMID : ChunkPyramid.LOADING_PYRAMID;
-        int r = pyramid.getStepTo(this.targetStatus).getAccumulatedRadiusOf(next);
-        for (int j = this.pos.x - r; j <= this.pos.x + r; j++) {
-            for (int k = this.pos.z - r; k <= this.pos.z + r; k++) {
-                GenerationChunkHolder holder = this.cache.get(j, k);
-                if (holder == null || holder.getChunkIfPresentUnchecked(parent) == null) {
-                    // Falta algun padre en el cuadrado de la capa siguiente: comportamiento vanilla.
-                    return;
+        ChunkStep step = pyramid.getStepTo(this.targetStatus);
+        // FIX F1b.21: la dependencia es ACUMULADA, no solo el padre.
+        //
+        // La version 1 chequeaba SOLO el padre dentro del cuadrado de `next`. Eso SUB-VERIFICA: el
+        // requerimiento real son 11 anillos (lo midio el propio ChunkStepGraph: dos derivaciones a
+        // mano dieron 8 y despues 9 contra un real de 11), y por eso crasheaba con
+        // "Requested chunk unavailable during world generation".
+        //
+        // Correcto: para cada status s <= next, el cuadrado de radio `getAccumulatedRadiusOf(s)`
+        // tiene que estar en >= s. Se recorre de MAYOR a MENOR status (radios crecientes) y se
+        // saltean los radios repetidos: con el mismo cuadrado, el status mas alto ya implica al mas
+        // bajo, y al ir de mayor a menor el alto se verifico primero.
+        int lastRadius = -1;
+        for (int si = nextIdx; si >= 0; si--) {
+            ChunkStatus required = statuses.get(si);
+            int r;
+            try {
+                r = step.getAccumulatedRadiusOf(required);
+            } catch (RuntimeException e) {
+                return; // status fuera de la dependencia del step: no relajar
+            }
+            if (r == lastRadius) {
+                continue;
+            }
+            lastRadius = r;
+            for (int j = this.pos.x - r; j <= this.pos.x + r; j++) {
+                for (int k = this.pos.z - r; k <= this.pos.z + r; k++) {
+                    GenerationChunkHolder holder = this.cache.get(j, k);
+                    if (holder == null || holder.getChunkIfPresentUnchecked(required) == null) {
+                        // Falta algo del requisito ACUMULADO: comportamiento vanilla.
+                        return;
+                    }
                 }
             }
         }

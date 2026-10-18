@@ -3,6 +3,7 @@ package team.visceral.organellium.worldgen;
 
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.StampedLock;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * [DELTA] Area lock por chunk - safety para fases que escriben a VECINOS.
@@ -119,8 +120,23 @@ public final class ChunkAreaLock {
         return held.key;
     }
 
-    /** Suelta el area tomada por {@link #acquire}. Ignora claves ajenas o ya soltadas. */
+    /** Suelta el area tomada por {@link #acquire} o por {@link #acquireAsync}. */
     public static void release(long key) {
+        if (key == Long.MIN_VALUE || key == TRY_FAILED) {
+            return;
+        }
+        // Camino ASINCRONO: el agarre vive en el mapa (puede liberarse desde OTRO hilo que el que
+        // lo tomo: `StampedLock.unlockWrite` no esta confinado al hilo, el ThreadLocal si).
+        Held async = ASYNC_HELD.remove(key);
+        if (async != null) {
+            for (int i = async.count - 1; i >= 0; i--) {
+                LOCKS[async.stripes[i]].unlockWrite(async.stamps[i]);
+            }
+            // Notificar DESPUES de soltar: los que esperaban reintentan y toman el area.
+            notifyWaiters(async.stripes, async.count);
+            return;
+        }
+        // Camino SINCRONO: comportamiento original (agarre por ThreadLocal).
         Held held = HELD.get();
         if (held.count == 0 || held.key != key) {
             return;
@@ -128,6 +144,7 @@ public final class ChunkAreaLock {
         for (int i = held.count - 1; i >= 0; i--) {
             LOCKS[held.stripes[i]].unlockWrite(held.stamps[i]);
         }
+        notifyWaiters(held.stripes, held.count);
         held.count = 0;
         held.key = Long.MIN_VALUE;
     }
@@ -135,6 +152,192 @@ public final class ChunkAreaLock {
     /** Telemetria para el harness. */
     public static String telemetry() {
         return String.format(java.util.Locale.ROOT,
-                "[AreaLock] acquired=%d skipped=%d stripes=%d", ACQUIRED.sum(), SKIPPED.sum(), STRIPES);
+                "[AreaLock] acquired=%d skipped=%d stripes=%d | async=%d esperas=%d retenidas=%d",
+                ACQUIRED.sum(), SKIPPED.sum(), STRIPES, ASYNC_ACQUIRED.sum(), ASYNC_WAITED.sum(),
+                ASYNC_HELD.size());
+    }
+
+    // =========================================================================
+    // CAMINO ASINCRONO (NO BLOQUEANTE) - F1b.19
+    // =========================================================================
+    // POR QUE EXISTE: el camino sincrono usa `StampedLock.writeLock()` => el WORKER PARKEA. Con un
+    // pool de 6 hilos, dos FEATURES con areas solapadas pueden consumir los 6 esperando y
+    // deadlockear (medido: F1.6.B). El comentario del propio call site lo dice para el ORDEN
+    // ("encadenando futures, no bloqueando: bloquear deadlockearia el pool") pero el AREA LOCK
+    // seguia bloqueando. C2ME nunca bloquea: intenta, y si no puede se re-encola cuando el lock se
+    // libera. Mismo contrato de exclusion (los MISMOS StampedLock), distinta espera.
+    //
+    // LANDMINE (por que NO un ThreadLocal aca): `release` puede correr en OTRO hilo que el acquire
+    // (la cadena de futuros se completa donde convenga). `StampedLock.unlockWrite(stamp)` SI se
+    // puede llamar desde otro hilo, pero el ThreadLocal no => el agarre vive en un mapa por clave.
+    private static final java.util.concurrent.ConcurrentHashMap<Long, Held> ASYNC_HELD =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<Integer, java.util.Set<Runnable>> WAITERS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static final LongAdder ASYNC_ACQUIRED = new LongAdder();
+    public static final LongAdder ASYNC_WAITED = new LongAdder();
+
+    /** Valor de retorno de {@link #tryAcquire} cuando el area esta ocupada. */
+    private static final long TRY_FAILED = 0L;
+
+    /**
+     * Claves UNICAS para el camino asincrono. LANDMINE: la clave derivada de las coords
+     * (`key(x,z,radius)`) puede valer 0 y colisionar con {@link #TRY_FAILED} (con x=z=radius=0 da
+     * exactamente 0). Un contador monotono elimina la ambiguedad y ademas evita que dos agarres
+     * distintos del mismo chunk compartan clave en el mapa.
+     */
+    private static final java.util.concurrent.atomic.AtomicLong KEY_SEQ =
+            new java.util.concurrent.atomic.AtomicLong(1);
+
+    private static int[] stripeIndexes(int chunkX, int chunkZ, int radius) {
+        int side = 2 * radius + 1;
+        int[] idx = new int[side * side];
+        int n = 0;
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                idx[n++] = stripe(chunkX + dx, chunkZ + dz);
+            }
+        }
+        // Orden canonico + dedupe (misma garantia anti-deadlock que el camino sincrono).
+        java.util.Arrays.sort(idx);
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            if (i == 0 || idx[i] != idx[i - 1]) {
+                idx[m++] = idx[i];
+            }
+        }
+        return m == n ? idx : java.util.Arrays.copyOf(idx, m);
+    }
+
+    /**
+     * Intento NO bloqueante. NO toca el ThreadLocal de reentrancia (de eso se encarga
+     * {@link #runHolding}, que corre en el hilo que ejecuta el trabajo).
+     *
+     * @return la clave; {@link Long#MIN_VALUE} si este hilo YA tiene un area (reentrancia: no
+     *         tomar y no soltar); {@link #TRY_FAILED} si el area esta ocupada.
+     */
+    private static long tryAcquire(int chunkX, int chunkZ, int radius) {
+        if (HELD.get().count > 0) {
+            SKIPPED.increment();
+            return Long.MIN_VALUE;
+        }
+        int[] idx = stripeIndexes(chunkX, chunkZ, radius);
+        long[] stamps = new long[idx.length];
+        int got = 0;
+        for (int i = 0; i < idx.length; i++) {
+            long s = LOCKS[idx[i]].tryWriteLock();
+            if (s == 0L) {
+                for (int j = got - 1; j >= 0; j--) {
+                    LOCKS[idx[j]].unlockWrite(stamps[j]);
+                }
+                return TRY_FAILED;
+            }
+            stamps[got++] = s;
+        }
+        Held h = new Held();
+        h.key = KEY_SEQ.incrementAndGet();
+        h.stripes = idx;
+        h.stamps = stamps;
+        h.count = idx.length;
+        ASYNC_HELD.put(h.key, h);
+        ACQUIRED.increment();
+        ASYNC_ACQUIRED.increment();
+        return h.key;
+    }
+
+    /**
+     * Adquiere el area sin bloquear NINGUN hilo: si esta libre devuelve el futuro ya completo; si
+     * no, se registra en las stripes ocupadas y REINTENTA cuando se liberen (evento, no polling).
+     */
+    public static CompletableFuture<Long> acquireAsync(int chunkX, int chunkZ, int radius) {
+        long k = tryAcquire(chunkX, chunkZ, radius);
+        if (k != TRY_FAILED) {
+            return CompletableFuture.completedFuture(k);
+        }
+        ASYNC_WAITED.increment();
+        CompletableFuture<Long> future = new CompletableFuture<>();
+        waitAndRetry(chunkX, chunkZ, radius, future, 0);
+        return future;
+    }
+
+    private static void waitAndRetry(int chunkX, int chunkZ, int radius,
+                                     CompletableFuture<Long> future, int depth) {
+        if (depth > 64) {
+            // Defensa: no puede pasar (cada nivel espera un release real), pero si pasa se cae
+            // rapido en vez de colgar una corrida entera.
+            future.completeExceptionally(new IllegalStateException("AreaLock: reintentos agotados"));
+            return;
+        }
+        Runnable retry = () -> {
+            long k = tryAcquire(chunkX, chunkZ, radius);
+            if (k == TRY_FAILED) {
+                waitAndRetry(chunkX, chunkZ, radius, future, depth + 1);
+            } else {
+                future.complete(k);
+            }
+        };
+        // Se registra en TODAS las stripes del area: cualquiera que se libere reintenta.
+        for (int s : stripeIndexes(chunkX, chunkZ, radius)) {
+            WAITERS.computeIfAbsent(s, unused -> java.util.concurrent.ConcurrentHashMap.newKeySet())
+                    .add(retry);
+        }
+    }
+
+    /** Notifica a los que esperaban por estas stripes (se llama DESPUES de soltar). */
+    private static void notifyWaiters(int[] stripes, int count) {
+        if (WAITERS.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < count; i++) {
+            java.util.Set<Runnable> set = WAITERS.remove(stripes[i]);
+            if (set == null) {
+                continue;
+            }
+            for (Runnable r : set) {
+                try {
+                    r.run();
+                } catch (Throwable ignored) {
+                    // Un waiter roto no puede tumbar el release.
+                }
+            }
+        }
+    }
+
+    /**
+     * Corre el trabajo con el area YA tomada. Dos alcances DISTINTOS, a proposito:
+     * <ul>
+     *   <li>el marcador de REENTRANCIA (ThreadLocal) cubre solo la llamada SINCRONA a
+     *       {@code work.get()} -- ahi es donde el `apply()` anidado del mismo chunk re-entra. No se
+     *       puede dejar puesto hasta que complete el futuro: el hilo que completa puede ser otro y
+     *       quedaria un marcador huerfano que haria saltear el proximo lock de ese hilo.</li>
+     *   <li>el LOCK (mapa por clave) se retiene hasta que el futuro COMPLETA. Soltarlo al volver de
+     *       `work.get()` seria una regresion: las escrituras de FEATURES ocurren dentro del futuro,
+     *       asi que dos areas solapadas podrian interleavearse igual.</li>
+     * </ul>
+     */
+    public static <T> CompletableFuture<T> runHolding(long acquiredKey,
+                                                      java.util.function.Supplier<CompletableFuture<T>> work) {
+        final Held held = HELD.get();
+        final Held fromMap = (acquiredKey == Long.MIN_VALUE || acquiredKey == TRY_FAILED)
+                ? null : ASYNC_HELD.get(acquiredKey);
+        final CompletableFuture<T> inner;
+        if (fromMap != null) {
+            held.key = fromMap.key;
+            held.stripes = fromMap.stripes;
+            held.stamps = fromMap.stamps;
+            held.count = fromMap.count;
+        }
+        try {
+            inner = work.get();
+        } finally {
+            // El marcador de reentrancia termina con la llamada sincrona.
+            held.count = 0;
+            held.key = Long.MIN_VALUE;
+        }
+        if (fromMap == null) {
+            return inner;
+        }
+        return inner.whenComplete((result, error) -> release(acquiredKey));
     }
 }

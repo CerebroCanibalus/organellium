@@ -137,6 +137,19 @@ public abstract class ChunkStepOffloadMixin {
     @Unique
     private static final int FEATURES_WRITE_RADIUS = 1;
 
+    /**
+     * [DELTA] F1b.19: area lock NO BLOQUEANTE para FEATURES (port MIT de C2ME via FastChunkGen).
+     *
+     * <p>Hoy el worker PARKEA en `ChunkAreaLock.acquire` (StampedLock.writeLock). Con un pool de 6
+     * hilos, dos FEATURES con areas solapadas pueden consumir los 6 esperando => deadlock (medido:
+     * F1.6.B) y MSPT +48% (F1.4). C2ME nunca bloquea: intenta, y si no puede se re-encola cuando el
+     * lock se libera. Mismo contrato de exclusion, distinta espera.</p>
+     *
+     * <p>default FALSE = comportamiento EXACTO de hoy (bloqueante).</p>
+     */
+    @Unique
+    private static final boolean ASYNC_AREA_LOCK = Boolean.getBoolean("organellium.features.asyncLock");
+
     /** Guard para loguear la senal de tratamiento UNA sola vez. */
     @Unique
     private static final java.util.concurrent.atomic.AtomicBoolean FEATURES_LOGGED =
@@ -191,14 +204,8 @@ public abstract class ChunkStepOffloadMixin {
                 if (FEATURES_LOCK_ONLY && !FEATURES_PARALLEL) {
                     // MEDICION: area lock, SIN gate. Mide el techo de paralelismo de FEATURES
                     // separado del costo del orden.
-                    cir.setReturnValue(offloader.offload(phase, () -> {
-                        long areaKey = ChunkAreaLock.acquire(chunkX, chunkZ, FEATURES_WRITE_RADIUS);
-                        try {
-                            return selfFeatures.apply(context, region, chunk);
-                        } finally {
-                            ChunkAreaLock.release(areaKey);
-                        }
-                    }));
+                    cir.setReturnValue(offloader.offload(phase, () -> organellium$featuresApply(
+                            selfFeatures, context, region, chunk, chunkX, chunkZ)));
                     PARALLELIZED_CHUNKS.increment();
                     return;
                 }
@@ -207,14 +214,8 @@ public abstract class ChunkStepOffloadMixin {
                 // esto, dos FEATURES vecinos que escriben el MISMO bloque dejan el resultado
                 // a merced del scheduler y el terreno varia entre corridas del mismo seed.
                 cir.setReturnValue(FeaturesOrderGate.gate(chunkX, chunkZ, region::get)
-                        .thenCompose(ignored -> offloader.offload(phase, () -> {
-                            long areaKey = ChunkAreaLock.acquire(chunkX, chunkZ, FEATURES_WRITE_RADIUS);
-                            try {
-                                return selfFeatures.apply(context, region, chunk);
-                            } finally {
-                                ChunkAreaLock.release(areaKey);
-                            }
-                        }))
+                        .thenCompose(ignored -> offloader.offload(phase, () -> organellium$featuresApply(
+                                selfFeatures, context, region, chunk, chunkX, chunkZ)))
                         // complete() va DESPUES de que vanilla setee el persisted status (el
                         // offload re-entra apply(), asi que el futuro externo completa despues
                         // de completeChunkGeneration). Por eso un sucesor posterior ve el
@@ -302,5 +303,32 @@ public abstract class ChunkStepOffloadMixin {
         String raw = status.getName();
         int colon = raw.indexOf(':');
         return (colon >= 0 ? raw.substring(colon + 1) : raw).toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * [DELTA] F1b.19: aplica la fase FEATURES con el area lock. Dos caminos:
+     * <ul>
+     *   <li><b>ASYNC_AREA_LOCK (nuevo)</b>: NO bloquea ningun hilo. Si el area esta ocupada se
+     *       registra y reintenta cuando se libere (evento, no polling). El lock se retiene hasta
+     *       que el futuro COMPLETA, porque las escrituras de FEATURES viven dentro del futuro.</li>
+     *   <li><b>default</b>: comportamiento original -- `StampedLock.writeLock()` => el worker
+     *       parkea.</li>
+     * </ul>
+     */
+    @Unique
+    private CompletableFuture<ChunkAccess> organellium$featuresApply(
+            ChunkStep self, WorldGenContext context, StaticCache2D<GenerationChunkHolder> region,
+            ChunkAccess chunk, int chunkX, int chunkZ) {
+        if (ASYNC_AREA_LOCK) {
+            return ChunkAreaLock.acquireAsync(chunkX, chunkZ, FEATURES_WRITE_RADIUS)
+                    .thenCompose(areaKey -> ChunkAreaLock.runHolding(areaKey,
+                            () -> self.apply(context, region, chunk)));
+        }
+        final long areaKey = ChunkAreaLock.acquire(chunkX, chunkZ, FEATURES_WRITE_RADIUS);
+        try {
+            return self.apply(context, region, chunk);
+        } finally {
+            ChunkAreaLock.release(areaKey);
+        }
     }
 }
