@@ -76,6 +76,14 @@ public final class OrganelliumGpuDfKernels {
 
     private static final AtomicBoolean buildFailedGlobal = new AtomicBoolean(false);
 
+    /**
+     * [DELTA] 2026-10-19: el `return null` de abajo era MUDO. Costo una sesion entera: D3 culpo al
+     * compilador DF cuando en realidad el programa no estaba en {@code PROGRAMS} porque el llamador
+     * (el self-test G3c) nunca llamo a {@link #prepare}. Un null silencioso convierte "falta
+     * preparar" en "el kernel no sirve". Un aviso one-shot alcanza para que no vuelva a pasar.
+     */
+    private static final AtomicBoolean missingProgramWarned = new AtomicBoolean(false);
+
     private static Method mHolderNoiseParams;
 
     public static final AtomicLong evalCalls = new AtomicLong();
@@ -151,7 +159,13 @@ public final class OrganelliumGpuDfKernels {
             ClProgram cp = PROGRAMS.get(keyOf(tree));
             // FIX colapso worldgen: lookup NO-bloqueante. El build sincrono bajo
             // este lock congelaba TODOS los workers minutos (spawn-chunks-only bug).
-            if (cp == null) return null;
+            if (cp == null) {
+                if (missingProgramWarned.compareAndSet(false, true)) {
+                    LOGGER.warn("[W-GPU dfcl] evalTree SIN programa preparado (¿falta prepare()?): "
+                            + "se devuelve null y el llamador cae a CPU. key={}", keyOf(tree));
+                }
+                return null;
+            }
             return dispatch(dev, cp, tree, xs, ys, zs, gridBaseX, gridBaseZ, cellW, colY);
         }
     }

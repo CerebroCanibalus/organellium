@@ -58,6 +58,11 @@ public class MixinConfig {
             "client",
             "gui",
             "gui.hooks",
+            // [DELTA] 2026-10-19: FALTABA. Las reglas son PREFIJOS DE PAQUETE y sin esta entrada
+            // cualquier mixin en `render.mixin.lighting` (L1, sombreado de modelo) cae fuera de toda
+            // regla => `getEffectiveOptionForMixin` devuelve null => `isMixinEnabled` lo DESCARTA con
+            // "No rules matched ... treating as foreign and disabling". Se descubrio cableando L1.
+            "lighting",
             "model",
             "model.colors",
             "model.quad",

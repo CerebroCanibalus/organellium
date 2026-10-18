@@ -102,6 +102,10 @@ public final class OrganelliumGpuSelfTest_G3c {
             long javaMs = (System.nanoTime() - t0) / 1_000_000;
 
             // GPU.
+            // [DELTA] 2026-10-19: FALTABA `prepare()`. Sin esto `PROGRAMS` no tiene el programa y
+            // `evalTree` devolvia null => el self-test fallaba y parecia un problema del compilador
+            // DF (que en realidad compilaba perfecto). Diagnostico en G3c-diagnostico.md.
+            OrganelliumGpuDfKernels.prepare(compiled);
             t0 = System.nanoTime();
             double[] gpu = OrganelliumGpuDfKernels.evalTree(compiled, xs, ys, zs);
             long gpuMs = (System.nanoTime() - t0) / 1_000_000;
