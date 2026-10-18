@@ -189,6 +189,16 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // Va con el MISMO flag que la feature: no es una pieza aparte, es su puente.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.NoiseInterpolatorCornersMixin",
             "organellium.fill.cellbounds"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.CacheAllInCellAccessorMixin",
+            "organellium.fill.cellbounds"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.CacheOnceAccessorMixin",
+            "organellium.fill.cellbounds"),
+            // Sondeo: NO saltea nada, solo compila las cotas y CUENTA cuantas celdas se saltearian.
+            // Separado de la feature a proposito: primero se mide, despues se actua. Si el arbol
+            // compila a null o las cotas nunca deciden, el salteo daria 0 y un A/B posterior diria
+            // "NEUTRO" cuando en realidad seria "no midio nada".
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.CellBoundsProbeMixin",
+            "organellium.fill.cellbounds.probe"),
             Map.entry("team.visceral.organellium.worldgen.mixin.server.MidTickDrainMixin",
             "organellium.midtick.drain"));
 

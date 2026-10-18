@@ -610,6 +610,14 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         providers.systemProperty("organellium.fill.lerp3hoist").orNull?.let {
             systemProperty("organellium.fill.lerp3hoist", it)
         }
+        // [DELTA] (2026-10-18) F1b.24: salteo de celdas uniformes (CellBounds). El flag de la FEATURE
+        // esta reservado; la sonda es la que se usa primero (mide sin cambiar comportamiento).
+        providers.systemProperty("organellium.fill.cellbounds.probe").orNull?.let {
+            systemProperty("organellium.fill.cellbounds.probe", it)
+        }
+        providers.systemProperty("organellium.fill.cellbounds").orNull?.let {
+            systemProperty("organellium.fill.cellbounds", it)
+        }
         // [DELTA] (2026-10-18) F1b.15: salida temprana "high air" del acuifero (default FALSE).
         providers.systemProperty("organellium.aquifer.highair").orNull?.let {
             systemProperty("organellium.aquifer.highair", it)
