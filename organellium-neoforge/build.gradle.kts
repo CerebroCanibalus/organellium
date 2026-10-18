@@ -713,6 +713,18 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 // del A/B intercalado. Sin reforward quedan en el daemon de Gradle (bug de clase).
                 "organellium.bench.view",
                 "organellium.bench.fps",
+                // (2026-10-18) preservacion de identidad en mapAll ⊕ mapa por identidad del NoiseChunk.
+                // RETIRADOS el mismo dia por techo de llamadas (documentado en MixinPlugin):
+                // `organellium.df.hash` (cache de hashCode) y `organellium.df.wrapmap` (salteo del mapa).
+                "organellium.df.identity",
+                // (2026-10-18) Beardifier por arrays (port MIT de C2ME, adaptado a 1.21.1).
+                "organellium.beardifier.fast",
+                // (2026-10-18) reduccion de alocaciones en SURFACE/features (port MIT de FastChunkGen).
+                "organellium.allocs.reduce",
+                // (2026-10-18) cache de celdas cuartales uniformes para el biome getter del SURFACE.
+                "organellium.surface.uniformBiome",
+                // RETIRADO el mismo dia: `organellium.rng.simple` (los sitios redirigidos son frios:
+                // ~50 creaciones de RNG por chunk => ~0,001% del fill). Ver MixinPlugin.
             ).forEach { name ->
                 providers.systemProperty(name).orNull?.let { value -> systemProperty(name, value) }
             }

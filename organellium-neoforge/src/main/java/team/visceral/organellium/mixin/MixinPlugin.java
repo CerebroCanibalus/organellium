@@ -157,7 +157,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
             "organellium.barrier.relax"),
             // GPU-R noche (2026-10-18): vectorizacion del fill de densidad (hot loop per-bloque).
             Map.entry("team.visceral.organellium.worldgen.mixin.server.NoiseChunkVectorFillMixin",
-            "organellium.fill.vector"),
+            "?organellium.fill.vector"),
             // F1c (2026-10-18): evaluador PLANO (CPU) del arbol de densidad. El eval por bloque es
             // 36,4% del fill y el fill ~80% de la CPU del pregen (medido con [ProcessCpu] +
             // organellium.stepwork.fill). Default FALSE: es una reescritura del camino caliente.
@@ -226,7 +226,98 @@ public class MixinPlugin implements IMixinConfigPlugin {
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.CellBoundsProbeMixin",
             "organellium.fill.cellbounds.probe"),
             Map.entry("team.visceral.organellium.worldgen.mixin.server.MidTickDrainMixin",
-            "organellium.midtick.drain"));
+            "organellium.midtick.drain"),
+            // RETIRADO 2026-10-18: `DensityFunctionHashCacheMixin` (cache de `hashCode` del arbol).
+            // POR QUE NO SIRVE: cacheaba el hash, o sea la MITAD del costo de `computeIfAbsent`
+            // (el `equals` contra los candidatos del bucket tambien recursa el subarbol), y lo pagaba
+            // con un campo por nodo + 15 mixins. Su techo, ademas, era ~0,01-0,05% del fill: `wrap`
+            // se llama una vez por nodo por recorrido y `mapAll` corre ~8 veces por chunk sobre
+            // arboles de ~100-500 nodos => 3N lookups, no 98k bloques. Lo reemplaza
+            // `NoiseChunkIdentityMapMixin`, que elimina AMBOS terminos con un solo punto de inyeccion.
+            // (2026-10-18) Preservacion de IDENTIDAD en `mapAll` (port MIT de FastChunkGen). Devuelve
+            // `this` cuando los hijos mapeados no cambiaron => evita una alocacion por nodo por
+            // recorrido del arbol. NO arregla el mapa `wrapped` (ya acierta por `equals` estructural):
+            // su efecto es SOLO menos basura, y es PEQUENO. Por eso va gateado aparte del hash.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_Clamp",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_BlendDensity",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_Noise",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_Shift",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_ShiftA",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_ShiftB",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_ShiftedNoise",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_RangeChoice",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_Spline",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_WeirdScaledSampler",
+            "?organellium.df.identity"),
+            // (2026-10-18) Los 6 que faltaban. Estaban bloqueados por tipos package-private que el AT
+            // YA exponia: el bloqueo era no haberlo mirado.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_Mapped",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_Ap2",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_MulOrAdd",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_HolderHolder",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_SplineCoordinate",
+            "?organellium.df.identity"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.DensityFunctionIdentityMixin_CubicSplineMultipoint",
+            "?organellium.df.identity"),
+            // (2026-10-18) Busqueda por IDENTIDAD en el mapa `wrapped` del NoiseChunk.
+            // MISMO FLAG que los 16 de identidad a proposito: son UN mecanismo. La identidad garantiza
+            // que el mismo nodo logico es el mismo objeto en cada recorrido; el mapa por identidad
+            // explota eso para no hashear ni comparar el subarbol (HashMap hacia O(subarbol) en
+            // `hashCode` Y en `equals` => O(N^2) por chunk). Con la identidad apagada crearia
+            // envoltorios duplicados: correcto pero con trabajo de mas.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.NoiseChunkIdentityMapMixin",
+            "?organellium.df.identity"),
+            // RETIRADO 2026-10-18: `NoiseChunkWrapMapMixin` (saltear el mapa para nodos no-Marker).
+            // POR QUE NO SIRVE: la logica estaba BIEN (verificado en el extract: `wrapNew` devuelve el
+            // mismo nodo para todo lo que no sea `Marker`, asi que el mapa guardaba `df -> df`), pero
+            // su techo es ~0,01-0,05% del fill: saltea ~3N lookups de HashMap por chunk (N ~100-500
+            // nodos), no 98k bloques. Medido: -5,5% con SEM del contraste ~4,5% => 1,2 SEM, o sea
+            // indistinguible de ruido. Se puede portar de nuevo si algun dia el cuello vuelve a la
+            // CONSTRUCCION del chunk; hoy el cuello es el fill.
+            // (2026-10-18) Beardifier por arrays (port MIT de C2ME, adaptado a 1.21.1). `compute`
+            // corre UNA VEZ POR BLOQUE y vanilla rebobina dos `ObjectListIterator` por llamada.
+            // Coexiste con BeardifierBoundsMixin (ambos HEAD cancelable; las dos respuestas son
+            // correctas en cualquier orden). Default OFF hasta medir.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.BeardifierFastComputeMixin",
+            "organellium.beardifier.fast"),
+            // RETIRADO 2026-10-18: `RandomInstanceRedirectMixin` ⊕ `RandomInstanceRedirectStaticMixin`
+            // (RNG no atomico). POR QUE NO SIRVE: los sitios que redirige son FRIOS. Contados en el
+            // extract: `ChunkGenerator:495` (1/chunk) ⊕ `NoiseBasedChunkGenerator:285,453` (~2/chunk) ⊕
+            // los 4 estaticos de `StructurePlacement` ⊕ `getPotentialStructureChunk` (~decenas/chunk
+            // entre ambos). Total ~50 creaciones por chunk a ~10 ns => ~0,001% del fill. Y el RNG
+            // CALIENTE ya era no atomico: `RandomSource.create()` (82 usos en el extract) devuelve
+            // `SingleThreadedRandomSource` desde 1.21.1. No habia nada que ganar donde duele.
+            // (2026-10-18) Reduccion de alocaciones (port MIT de FastChunkGen opts-allocs, 1.21.1).
+            // Los dos primeros corren POR BLOQUE en SURFACE. El de `Feature.place` reusa el
+            // `FeaturePlaceContext` que vanilla aloca por colocacion. Default OFF hasta medir.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.SequenceRuleArrayMixin",
+            "organellium.allocs.reduce"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.MaterialRuleListArrayMixin",
+            "organellium.allocs.reduce"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.SequenceRuleSourceFastPathMixin",
+            "organellium.allocs.reduce"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.OreFeatureBitSetMixin",
+            "organellium.allocs.reduce"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.FeaturePlaceContextPoolMixin",
+            "organellium.allocs.reduce"),
+            // (2026-10-18) Cache de celdas cuartales uniformes para el biome getter del SURFACE
+            // (port MIT de FastChunkGen). El chequeo mira las MISMAS 8 celdas que `BiomeManager.getBiome`
+            // considera; si son iguales, el resultado no depende de cual gane. Default OFF hasta medir.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.surface.UniformCellBiomeMixin",
+            "organellium.surface.uniformBiome"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un
@@ -268,11 +359,24 @@ public class MixinPlugin implements IMixinConfigPlugin {
     private static boolean evaluateFlag(String flag) {
         if (flag.indexOf('|') >= 0) {
             for (String part : flag.split("\\|")) {
-                if (Boolean.getBoolean(part.trim())) {
+                if (evaluateFlag(part.trim())) {
                     return true;
                 }
             }
             return false;
+        }
+        // [DELTA] (2026-10-18) PREFIJO `?` = KILL-SWITCH (default TRUE).
+        //
+        // POR QUE EXISTE: el gate usa `Boolean.getBoolean` => AUSENTE = FALSE, mientras el codigo
+        // suele leer el flag con `parseBoolean(getProperty(f, "true"))` => AUSENTE = TRUE. Son
+        // defaults OPUESTOS, y el gate decide PRIMERO. Un flag declarado "default ON en el codigo"
+        // cuyo mixin este gateado con `Boolean.getBoolean` queda APAGADO en produccion si nadie lo
+        // pasa a mano. Medido hoy: `organellium.fill.vector` (declarado default-ON, en el STACK) esta
+        // gateado asi => estaba OFF. El patron CORRECTO ya lo usan `ferrumius.enabled` y
+        // `threading.features.lock`: SIN entrada en el gate (el mixin siempre aplica) y el flag se
+        // lee en el codigo. `?flag` da lo mismo sin mover la logica al codigo. (o^_^o)
+        if (flag.startsWith("?")) {
+            return Boolean.parseBoolean(System.getProperty(flag.substring(1), "true"));
         }
         return Boolean.getBoolean(flag);
     }
