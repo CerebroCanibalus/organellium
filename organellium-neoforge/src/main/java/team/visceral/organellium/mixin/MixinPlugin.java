@@ -202,6 +202,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // LA FEATURE: el salteo real. Solo modo AIRE y con la prueba del acuifero.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.CellBoundsSkipMixin",
             "organellium.fill.cellbounds"),
+            // F1b.28 (2026-10-18): loops indexados en updateForY/X/Z. Evita la lambda que captura,
+            // llamada POR BLOQUE (98.304 x 3 por chunk). Bit-exacto: mismo orden, mismo trabajo.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.NoiseChunkIndexedLoopsMixin",
+            "organellium.fill.indexedloops"),
             // Sondeo: NO saltea nada, solo compila las cotas y CUENTA cuantas celdas se saltearian.
             // Separado de la feature a proposito: primero se mide, despues se actua. Si el arbol
             // compila a null o las cotas nunca deciden, el salteo daria 0 y un A/B posterior diria

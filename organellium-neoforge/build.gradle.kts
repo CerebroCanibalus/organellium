@@ -618,6 +618,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         providers.systemProperty("organellium.fill.cellbounds").orNull?.let {
             systemProperty("organellium.fill.cellbounds", it)
         }
+        // [DELTA] (2026-10-18) F1b.28: loops indexados en updateForY/X/Z (bit-exacto).
+        providers.systemProperty("organellium.fill.indexedloops").orNull?.let {
+            systemProperty("organellium.fill.indexedloops", it)
+        }
         // [DELTA] (2026-10-18) F1b.15: salida temprana "high air" del acuifero (default FALSE).
         providers.systemProperty("organellium.aquifer.highair").orNull?.let {
             systemProperty("organellium.aquifer.highair", it)
