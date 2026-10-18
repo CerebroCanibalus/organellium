@@ -633,7 +633,7 @@ public final class BenchmarkAutoPilot {
                 // el General lo sintio como lag (medido en vivo). Una sola vez alcanza: quedan vivas
                 // durante la espera corta que sigue antes del disparo.
                 if (shotTick == 0) {
-                    String particles = System.getProperty("organellium.shot.particles", "").replace('_', ' ');
+                    String particles = System.getProperty("organellium.shot.particles", "").replace('+', ' ');
                     if (!particles.isBlank() && mc.player != null && mc.player.connection != null) {
                         mc.player.connection.sendCommand(particles);
                     }
