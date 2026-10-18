@@ -27,6 +27,9 @@ uniform float u_MoonStrength; // 0 = sin termino lunar
 // VISTA (relativa a la camara), w = intensidad 0..1. Con w = 0 el termino es INERTE => vanilla.
 uniform vec4 u_DynLight;
 uniform float u_DynLightRadius;
+// [DELTA] L2 (2026-10-19): color del emisor, PROMEDIADO de su textura (EmitterColor) y normalizado
+// a 1 en su canal mas fuerte: MODULA la luz, el brillo lo fija u_DynLight.w. (1,1,1) = sin tinte.
+uniform vec3 u_DynLightColor;
 #endif
 
 uniform sampler2D u_BlockTex; // The block texture
@@ -103,7 +106,8 @@ void main() {
         // ganancia 0.55: medido en la primera captura nocturna, la lineal con ganancia 1 quemaba
         // TODO el radio a blanco puro. La textura del bloque tiene que seguir leyendose.
         dynAtt *= dynAtt;
-        diffuseColor.rgb += (dynAtt * u_DynLight.w * 0.55) * (vec3(1.0) - diffuseColor.rgb);
+        diffuseColor.rgb += (dynAtt * u_DynLight.w * 0.55) * u_DynLightColor
+                * (vec3(1.0) - diffuseColor.rgb);
     }
 #endif
 

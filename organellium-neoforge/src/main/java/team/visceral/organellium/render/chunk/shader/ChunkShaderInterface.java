@@ -40,6 +40,9 @@ public class ChunkShaderInterface {
     // extensible a array sin cambiar el contrato. Con w=0 el termino es INERTE => vanilla exacto.
     private final GlUniformFloat4v uniformDynLight;
     private final GlUniformFloat uniformDynLightRadius;
+    // [DELTA] L2 (2026-10-19): color del emisor, promediado de SU textura (EmitterColor). Modula la
+    // luz; el brillo lo fija la intensidad. (1,1,1) = sin tinte = como L4.
+    private final GlUniformFloat3v uniformDynLightColor;
     // Q-1b: termino lunar (la direccion se reutiliza -u_SunDirView en el shader).
     private final GlUniformFloat3v uniformMoonColor;
     private final GlUniformFloat uniformMoonStrength;
@@ -59,6 +62,7 @@ public class ChunkShaderInterface {
         // uniformes (variante sin ellos) queda null y el setter es no-op: cero costo.
         this.uniformDynLight = bindUniformOptional(context, "u_DynLight", GlUniformFloat4v::new);
         this.uniformDynLightRadius = bindUniformOptional(context, "u_DynLightRadius", GlUniformFloat::new);
+        this.uniformDynLightColor = bindUniformOptional(context, "u_DynLightColor", GlUniformFloat3v::new);
         this.uniformMoonColor = bindUniformOptional(context, "u_MoonColor", GlUniformFloat3v::new);
         this.uniformMoonStrength = bindUniformOptional(context, "u_MoonStrength", GlUniformFloat::new);
 
@@ -151,7 +155,7 @@ public class ChunkShaderInterface {
      * 0..1: con 0 el termino es INERTE => el look es exactamente vanilla.
      */
     public void setDynamicLight(float posViewX, float posViewY, float posViewZ,
-            float intensity, float radius) {
+            float intensity, float radius, float colorR, float colorG, float colorB) {
         if (this.uniformDynLight != null && this.uniformDynLight.getLocation() >= 0) {
             ORG_DYN_LIGHT_TMP[0] = posViewX;
             ORG_DYN_LIGHT_TMP[1] = posViewY;
@@ -161,6 +165,9 @@ public class ChunkShaderInterface {
         }
         if (this.uniformDynLightRadius != null && this.uniformDynLightRadius.getLocation() >= 0) {
             this.uniformDynLightRadius.setFloat(radius);
+        }
+        if (this.uniformDynLightColor != null && this.uniformDynLightColor.getLocation() >= 0) {
+            this.uniformDynLightColor.set(colorR, colorG, colorB);
         }
     }
 

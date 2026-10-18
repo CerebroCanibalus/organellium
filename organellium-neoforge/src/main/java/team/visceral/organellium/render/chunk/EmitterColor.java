@@ -1,0 +1,125 @@
+// [DELTA] Organellium (2026-10-19) - Module: neoforge
+package team.visceral.organellium.render.chunk;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import com.mojang.blaze3d.platform.NativeImage;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * [DELTA] L2 color (idea del General, 2026-10-19): <b>el color de un emisor sale de PROMEDIAR los
+ * pixeles de su textura</b>.
+ *
+ * <p><b>Por que asi y no una tabla</b>: un bloque de CUALQUIER mod ya trae su textura ⇒ promediarla
+ * da su color <b>sin registrar nada y sin mantener listas</b>. Una antorcha da naranja, una linterna
+ * de mar da cian, y el bloque de un mod da lo que su autor dibujo. Es la unica forma de que la luz
+ * coloreada sea compatible con mods por construccion.</p>
+ *
+ * <p><b>Tres trampas que resuelve este archivo</b>:</p>
+ * <ol>
+ *   <li><b>Espacio de color</b>: se promedia en <b>LINEAL</b> y no en sRGB. Promediar los bytes
+ *       directos oscurece (sRGB es una curva, no una escala) y ademas el resultado se usa como
+ *       factor de luz, que es lineal por definicion.</li>
+ *   <li><b>Transparencia</b>: los pixeles con alpha bajo se descartan (si no, el aire del recorte
+ *       de una antorcha arrastra el promedio hacia el negro).</li>
+ *   <li><b>Normalizacion</b>: el promedio se normaliza a 1 en su canal mas fuerte ⇒ el <b>color</b>
+ *       modula y el <b>brillo</b> lo fija la intensidad del emisor. Sin esto un emisor oscuro
+ *       atenuaria la luz, que es un error de semantica.</li>
+ * </ol>
+ *
+ * <p>Cache por {@link Block} (la textura de un bloque no cambia en runtime) y a prueba de fallos: si
+ * la textura no se puede leer se devuelve blanco y la luz sigue siendo la de antes. (o^_^o)</p>
+ */
+public final class EmitterColor {
+
+    /** Blanco = "sin tinte": la luz dinamica queda como estaba antes de L2. */
+    public static final float[] WHITE = { 1.0f, 1.0f, 1.0f };
+
+    private static final Map<Block, float[]> CACHE = new ConcurrentHashMap<>();
+
+    private EmitterColor() {
+    }
+
+    /** Color (lineal, normalizado) de la textura del bloque. Nunca null. */
+    public static float[] of(BlockState state) {
+        if (state == null) {
+            return WHITE;
+        }
+        Block block = state.getBlock();
+        float[] cached = CACHE.get(block);
+        if (cached != null) {
+            return cached;
+        }
+        float[] c = average(state);
+        CACHE.put(block, c);
+        return c;
+    }
+
+    private static float[] average(BlockState state) {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null) {
+                return WHITE;
+            }
+            TextureAtlasSprite sprite =
+                    mc.getModelManager().getBlockModelShaper().getParticleIcon(state);
+            if (sprite == null) {
+                return WHITE;
+            }
+            NativeImage img = sprite.contents().getOriginalImage();
+            if (img == null) {
+                return WHITE;
+            }
+            int w = img.getWidth();
+            int h = img.getHeight();
+            if (w <= 0 || h <= 0) {
+                return WHITE;
+            }
+            double sr = 0.0;
+            double sg = 0.0;
+            double sb = 0.0;
+            int n = 0;
+            // Paso 2: la textura es chica y el promedio no necesita todos los pixeles.
+            for (int y = 0; y < h; y += 2) {
+                for (int x = 0; x < w; x += 2) {
+                    int px = img.getPixelRGBA(x, y);
+                    // 1.21.1: `getPixelRGBA` devuelve ABGR empaquetado en un int.
+                    int a = (px >>> 24) & 0xFF;
+                    if (a < 128) {
+                        continue;
+                    }
+                    int r = px & 0xFF;
+                    int g = (px >>> 8) & 0xFF;
+                    int b = (px >>> 16) & 0xFF;
+                    sr += srgbToLinear(r / 255.0);
+                    sg += srgbToLinear(g / 255.0);
+                    sb += srgbToLinear(b / 255.0);
+                    n++;
+                }
+            }
+            if (n == 0) {
+                return WHITE;
+            }
+            float[] out = { (float) (sr / n), (float) (sg / n), (float) (sb / n) };
+            float max = Math.max(out[0], Math.max(out[1], out[2]));
+            if (max > 0.001f) {
+                out[0] /= max;
+                out[1] /= max;
+                out[2] /= max;
+            }
+            return out;
+        } catch (Throwable t) {
+            // Una textura rara (o un modelo sin particula) NO puede tirar el render (mu_mu)
+            return WHITE;
+        }
+    }
+
+    /** sRGB -> lineal, la formula estandar. Promediar en sRGB oscurece. */
+    private static double srgbToLinear(double c) {
+        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+}

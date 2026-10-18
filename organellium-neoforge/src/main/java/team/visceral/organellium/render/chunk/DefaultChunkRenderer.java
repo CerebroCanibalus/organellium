@@ -188,11 +188,15 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
         float dynX = 0.0f;
         float dynY = 0.0f;
         float dynZ = 0.0f;
+        float[] dynColor = EmitterColor.WHITE;
         if (ORG_DYN_LIGHT_ENABLED) {
             Minecraft mc = Minecraft.getInstance();
             if (mc.player != null) {
-                float emit = heldLightEmission(mc.player);
-                if (emit > 0.0f) {
+                // [DELTA] L2: el color sale de PROMEDIAR la textura del bloque que se tiene en la mano
+                // (EmitterColor) => cualquier bloque de cualquier mod emite SU color, sin tablas.
+                net.minecraft.world.level.block.state.BlockState held = heldBlockState(mc.player);
+                int emit = held == null ? 0 : held.getLightEmission();
+                if (emit > 0) {
                     var cam = mc.gameRenderer.getMainCamera().getPosition();
                     // Vector CAMARA -> fuente, transformado por la rotacion de la vista
                     // (`mulDirection` ignora la traslacion: exactamente lo que se quiere aca).
@@ -202,11 +206,13 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
                     dynX = ORG_SUN_DIR_TMP.x;
                     dynY = ORG_SUN_DIR_TMP.y;
                     dynZ = ORG_SUN_DIR_TMP.z;
-                    dynIntensity = emit;
+                    dynIntensity = emit / 15.0f;
+                    dynColor = EmitterColor.of(held);
                 }
             }
         }
-        shader.setDynamicLight(dynX, dynY, dynZ, dynIntensity, ORG_DYN_LIGHT_RADIUS);
+        shader.setDynamicLight(dynX, dynY, dynZ, dynIntensity, ORG_DYN_LIGHT_RADIUS,
+                dynColor[0], dynColor[1], dynColor[2]);
     }
 
     /** Flag de la luz dinamica. Default OFF (es un cambio de look). */
@@ -217,19 +223,27 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
     private static final float ORG_DYN_LIGHT_RADIUS = 8.0f;
 
     /**
-     * [DELTA] L4: luz que emite lo que el jugador tiene en la mano, normalizada 0..1.
-     * Generico a proposito: se lee la emision del {@code BlockState} del {@code BlockItem}, asi que
-     * funciona con bloques de mods sin ninguna lista hardcodeada.
+     * [DELTA] L4/L2: el {@code BlockState} de lo que el jugador tiene en la mano, o {@code null}.
+     * Generico a proposito: de aca salen TANTO la emision (brillo) como el color promedio de la
+     * textura, asi que un bloque de un mod funciona sin ninguna lista hardcodeada.
      */
-    private static float heldLightEmission(net.minecraft.world.entity.player.Player player) {
-        int best = 0;
-        if (player.getMainHandItem().getItem() instanceof net.minecraft.world.item.BlockItem main) {
-            best = main.getBlock().defaultBlockState().getLightEmission();
+    private static net.minecraft.world.level.block.state.BlockState heldBlockState(
+            net.minecraft.world.entity.player.Player player) {
+        net.minecraft.world.level.block.state.BlockState best = null;
+        int bestEmit = 0;
+        for (net.minecraft.world.item.ItemStack stack : new net.minecraft.world.item.ItemStack[] {
+                player.getMainHandItem(), player.getOffhandItem() }) {
+            if (stack.getItem() instanceof net.minecraft.world.item.BlockItem blockItem) {
+                net.minecraft.world.level.block.state.BlockState state =
+                        blockItem.getBlock().defaultBlockState();
+                int emit = state.getLightEmission();
+                if (emit > bestEmit) {
+                    bestEmit = emit;
+                    best = state;
+                }
+            }
         }
-        if (player.getOffhandItem().getItem() instanceof net.minecraft.world.item.BlockItem off) {
-            best = Math.max(best, off.getBlock().defaultBlockState().getLightEmission());
-        }
-        return best / 15.0f;
+        return best;
     }
 
     @Override
