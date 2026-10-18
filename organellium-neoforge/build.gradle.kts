@@ -240,6 +240,29 @@ neoForge {
     providers.systemProperty("organellium.sampler.memo.verify").orNull?.let {
         systemProperty("organellium.sampler.memo.verify", it)
     }
+    // [DELTA] D2 vetas (noche 2026-10-18): filler de VETAS de ruido (`OreVeinifier`). `veinYGate`
+    // es kill-switch con default TRUE en el CODIGO (el early-out por rango Y es BIT-EXACTO) y
+    // `probe` es la sonda de atribucion del ~29% del fill sin dueno (default FALSE en el codigo).
+    // Mismo patron orNull: los defaults viven en el codigo (OreVeinFillerGate/OreVeinProbe) y
+    // forzarlos desde Gradle seria el bug sistemico de flags.
+    providers.systemProperty("organellium.ores.veinYGate").orNull?.let {
+        systemProperty("organellium.ores.veinYGate", it)
+    }
+    providers.systemProperty("organellium.ores.probe").orNull?.let {
+        systemProperty("organellium.ores.probe", it)
+    }
+    // [DELTA] L7 (noche 2026-10-18): luz diferida en pregen (kill-switch `?`, default TRUE en el
+    // gate Y en el codigo). Con esto el A/B puede comparar "luz en el camino critico" vs "diferida"
+    // sin tocar el resto del stack. Mismo patron orNull.
+    providers.systemProperty("organellium.light.deferPregen").orNull?.let {
+        systemProperty("organellium.light.deferPregen", it)
+    }
+    // [DELTA] L1+L2 (noche 2026-10-18): disciplina de drenaje del motor de luz (kill-switch `?`,
+    // default TRUE). L2 saca el BFS del hilo del sorter (correccion de carrera); L1 auto-kickea el
+    // mailbox al terminar cada lote en vez de esperar al tick. Mismo patron orNull.
+    providers.systemProperty("organellium.light.drain").orNull?.let {
+        systemProperty("organellium.light.drain", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).

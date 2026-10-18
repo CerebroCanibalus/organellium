@@ -143,6 +143,18 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // LUX-1.1 (ADR 0013, 2026-10-08): seeding de cielo columnar.
             Map.entry("team.visceral.organellium.worldgen.mixin.light.SkyLightSeedingMixin",
             "organellium.lux.skySeeding"),
+            // L7 (noche 2026-10-18): luz diferida en pregen (autorizado por el General, con
+            // kill-switch). Prefijo `?` = KILL-SWITCH (default TRUE): `-D...=false` hace que el
+            // mixin NI SE APLIQUE (vanilla exacto, cero overhead) y la linea [MixinGate] lo prueba.
+            // Solo actua con un pregen activo (OrganelliumPregenDriver.isActive()).
+            Map.entry("team.visceral.organellium.worldgen.mixin.light.PregenDeferLightMixin",
+            "?organellium.light.deferPregen"),
+            // L1+L2 (noche 2026-10-18): disciplina de drenaje del motor de luz. Prefijo `?` =
+            // KILL-SWITCH (default TRUE): `-Dorganellium.light.drain=false` => el mixin NI SE APLICA.
+            // L2 es ademas CORRECCION: el auto-drenaje inline corria el BFS de luz en el hilo del
+            // SORTER (worldgen) sobre un ObjectArrayList que el hilo `light` tambien toca = carrera.
+            Map.entry("team.visceral.organellium.worldgen.mixin.light.LightEngineDrainMixin",
+            "?organellium.light.drain"),
             // LUX-1.G0 (ADR 0013, 2026-10-08): procedencia de enqueues (2 mixins:
             // contexto en SkyLightEngine + counters en LightEngine base).
             Map.entry("team.visceral.organellium.worldgen.mixin.light.LightProvenanceContextMixin",
