@@ -42,8 +42,22 @@ public final class CellBoundsTelemetry {
     private static final LongAdder SOLID = new LongAdder();
     /** `cellCaches` que NO se pudieron leer como `ICacheAllInCell` (el duck no matcheo). */
     private static final LongAdder CACHES_UNRECOGNIZED = new LongAdder();
+    /** Celdas donde el SALTEO se intento (feature, no sonda). */
+    private static final LongAdder SKIP_ATTEMPTED = new LongAdder();
+    /** Celdas efectivamente SALTEADAS por la feature. */
+    private static final LongAdder SKIP_DONE = new LongAdder();
 
     private static volatile long lastReport;
+
+    /** Una celda donde la feature evaluo si podia saltear. */
+    public static void skipAttempted() {
+        SKIP_ATTEMPTED.increment();
+    }
+
+    /** Una celda efectivamente salteada. */
+    public static void skipDone() {
+        SKIP_DONE.increment();
+    }
 
     private CellBoundsTelemetry() {
     }
@@ -90,7 +104,10 @@ public final class CellBoundsTelemetry {
                 cells, FLOW.sum(), pct(FLOW.sum(), cells),
                 AIR.sum(), pct(AIR.sum(), cells),
                 SOLID.sum(), pct(SOLID.sum(), cells),
-                CellBounds.unknownTotal(), CellBounds.unknownReport(6));
+                CellBounds.unknownTotal(), CellBounds.unknownReport(6))
+                + String.format(java.util.Locale.ROOT,
+                " || SALTEO: salteadas=%d de %d intentos (%.1f%%)",
+                SKIP_DONE.sum(), SKIP_ATTEMPTED.sum(), pct(SKIP_DONE.sum(), SKIP_ATTEMPTED.sum()));
     }
 
     private static double pct(long part, long whole) {

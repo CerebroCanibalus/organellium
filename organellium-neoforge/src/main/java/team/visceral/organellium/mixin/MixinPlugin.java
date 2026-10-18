@@ -181,21 +181,26 @@ public class MixinPlugin implements IMixinConfigPlugin {
             "organellium.fill.probe.interp"),
             // F1b.15 (2026-10-18): salida temprana del acuifero (port MIT de C2ME/FastChunkGen).
             // Ataca el 29,2% del fill: 99.099 llamadas/chunk, 69% al cuerpo caro.
+            // OR: ademas implementa el contrato IHighAir que el SALTEO DE CELDAS necesita
+            // (`allHighAir`), y ese contrato debe existir aunque el atajo por bloque este apagado.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.AquiferHighAirMixin",
-            "organellium.aquifer.highair"),
+            "organellium.aquifer.highair|organellium.fill.cellbounds"),
             // F1b.16 (2026-10-18): drenaje mid-tick (port MIT de C2ME). Rompe el park del hilo
             // server esperando futuros que su PROPIA cola debe completar.
             // F1b.24 (2026-10-18): CellBounds — contrato de acceso a las esquinas del interpolador.
             // Va con el MISMO flag que la feature: no es una pieza aparte, es su puente.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.NoiseInterpolatorCornersMixin",
-            "organellium.fill.cellbounds"),
+            "organellium.fill.cellbounds|organellium.fill.cellbounds.probe"),
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.CacheAllInCellAccessorMixin",
-            "organellium.fill.cellbounds"),
+            "organellium.fill.cellbounds|organellium.fill.cellbounds.probe"),
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.CacheOnceAccessorMixin",
-            "organellium.fill.cellbounds"),
+            "organellium.fill.cellbounds|organellium.fill.cellbounds.probe"),
             // LA PIEZA QUE DECIDE: acotar el Beardifier. Sin esto el arbol queda sin veredicto en el
             // 99,4% de las celdas (su infinito se SUMA y contamina todo el arbol).
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.BeardifierBoundsMixin",
+            "organellium.fill.cellbounds|organellium.fill.cellbounds.probe"),
+            // LA FEATURE: el salteo real. Solo modo AIRE y con la prueba del acuifero.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.CellBoundsSkipMixin",
             "organellium.fill.cellbounds"),
             // Sondeo: NO saltea nada, solo compila las cotas y CUENTA cuantas celdas se saltearian.
             // Separado de la feature a proposito: primero se mide, despues se actua. Si el arbol
@@ -221,11 +226,34 @@ public class MixinPlugin implements IMixinConfigPlugin {
         if (flag == null) {
             return true;
         }
-        boolean on = Boolean.getBoolean(flag);
+        // OR: `"flagA|flagB"` habilita si CUALQUIERA esta encendida.
+        // POR QUE EXISTE: un mixin de CONTRATO (un accesor que otro mixin necesita para leer un campo)
+        // lo requieren varios consumidores, y el gate es uno a uno. Sin el OR, un consumidor podia
+        // quedar ENCENDIDO SIN SU CONTRATO y medir la nada: paso de verdad (F1b.27, `noLeidos=593/593`
+        // con la sonda de CellBounds encendida y sus accesores apagados). Es la clase de bug mas caras
+        // de este proyecto porque el sintoma es "no mejoro", no "se rompio".
+        boolean on = evaluateFlag(flag);
         String simple = mixin.substring(mixin.lastIndexOf('.') + 1);
         this.logger.info("[MixinGate] {} {} (flag {}={})",
                 simple, on ? "APLICADO" : "NO APLICADO", flag, on);
         return on;
+    }
+
+    /**
+     * Evalua UNA regla de flag, con OR por `|`. Compartida por el gate y por el reporte a proposito:
+     * si divergen, el log MIENTE (el gate dice aplicado y el reporte dice false) — y un log que miente
+     * es justo la clase de problema que este proyecto paga caro (^o^)
+     */
+    private static boolean evaluateFlag(String flag) {
+        if (flag.indexOf('|') >= 0) {
+            for (String part : flag.split("\\|")) {
+                if (Boolean.getBoolean(part.trim())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return Boolean.getBoolean(flag);
     }
 
     @Override
@@ -336,7 +364,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
             String simple = fqn.substring(fqn.lastIndexOf('.') + 1);
             this.logger.info("[MixinGate] {} en lista final: {} (flag {}={})",
                     simple, result.contains(relative), e.getValue(),
-                    Boolean.getBoolean(e.getValue()));
+                    evaluateFlag(e.getValue()));
         }
         this.logger.info("Mixin list: {} clase(s) [dominio {}]", result.size(), this.domain);
         return result;

@@ -44,7 +44,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import java.util.Arrays;
 
 @Mixin(Aquifer.NoiseBasedAquifer.class)
-public abstract class AquiferHighAirMixin {
+public abstract class AquiferHighAirMixin implements team.visceral.organellium.worldgen.cellbounds.IHighAir {
 
     @Unique
     private static final boolean ORGANELLIUM$ENABLED =
@@ -75,6 +75,10 @@ public abstract class AquiferHighAirMixin {
     @Unique
     private int[] organellium$maxFluidLevels;
 
+    /** `similarity(nearest, second)` de la ultima llamada a {@link #organellium$computeNearestSim}. */
+    @Unique
+    private double organellium$nearestSim;
+
     @Inject(method = "<init>", at = @At("RETURN"))
     private void organellium$initCache(CallbackInfo ci) {
         this.organellium$maxFluidLevels = new int[this.aquiferLocationCache.length];
@@ -97,10 +101,25 @@ public abstract class AquiferHighAirMixin {
         final int l = Math.floorDiv(x - 5, 16);
         final int m = Math.floorDiv(y + 1, 12);
         final int n = Math.floorDiv(z - 5, 16);
-        if (y - 5 >= fs.fluidLevel && y - 5 >= this.organellium$maxFluidLevel(l, m, n)) {
-            this.shouldScheduleFluidUpdate = this.organellium$highAirFluidUpdate(x, y, z, l, m, n);
-            cir.setReturnValue(Blocks.AIR.defaultBlockState());
+        if (y - 5 < fs.fluidLevel || y - 5 < this.organellium$maxFluidLevel(l, m, n)) {
+            return;
         }
+        if (!this.organellium$computeNearestSim(x, y, z, l, m, n)) {
+            return;
+        }
+        // [v2 - CORRECCION 2026-10-18] vanilla solo devuelve AIRE en SU rama `d1 <= 0.0`. Con `d1 > 0.0`
+        // entra a la cadena de presiones (`calculatePressure`), que con fluidLevel distintos devuelve
+        // una presion POSITIVA => `density + d2 > 0` => `return null` (= PIEDRA). La condicion de
+        // arriba habla de NIVELES DE FLUIDO y `d1` habla de DISTANCIAS: son independientes, asi que
+        // `d1 > 0` es alcanzable. Sin esta guarda el atajo devolvia AIRE donde vanilla devuelve
+        // PIEDRA => terreno distinto (F1b.24). Con la guarda se entra SOLO a la rama exacta de vanilla
+        // => equivalencia por construccion, no por casualidad.
+        if (this.organellium$nearestSim > 0.0) {
+            return;
+        }
+        this.shouldScheduleFluidUpdate =
+                this.organellium$nearestSim >= similarity(Mth.square(10), Mth.square(12));
+        cir.setReturnValue(Blocks.AIR.defaultBlockState());
     }
 
     /** Posicion aleatoria de la celda gruesa (misma que vanilla, con su cache y su sentinel). */
@@ -139,11 +158,14 @@ public abstract class AquiferHighAirMixin {
     }
 
     /**
-     * El flag que vanilla deja en el camino "todo por encima": la similitud de las DOS distancias
-     * mas cercanas. Solo se necesitan las dos, no las tres (^o^)
+     * `d1` de vanilla: la similitud de las DOS distancias mas cercanas de las 12 (no hacen falta las
+     * tres). Deja el valor en {@link #organellium$nearestSim} y devuelve false si no se pudo calcular.
+     *
+     * <p>La seleccion es la MISMA de vanilla (comparaciones `>=`: los empates se los queda el ultimo
+     * visto) => `nearest` = `k1`, `second` = `l1`.
      */
     @Unique
-    private boolean organellium$highAirFluidUpdate(int x, int y, int z, int l, int m, int n) {
+    private boolean organellium$computeNearestSim(int x, int y, int z, int l, int m, int n) {
         int nearest = Integer.MAX_VALUE;
         int second = Integer.MAX_VALUE;
         for (int u = 0; u <= 1; u++) {
@@ -163,6 +185,59 @@ public abstract class AquiferHighAirMixin {
                 }
             }
         }
-        return similarity(nearest, second) >= similarity(Mth.square(10), Mth.square(12));
+        if (second == Integer.MAX_VALUE) {
+            return false;
+        }
+        this.organellium$nearestSim = similarity(nearest, second);
+        return true;
+    }
+
+    /**
+     * El flag que vanilla deja en su rama "todo por encima" (`d1 >= FLOWING_UPDATE_SIMULARITY`).
+     * Reusa el `d1` ya calculado por {@link #organellium$computeNearestSim}.
+     */
+    @Unique
+    private boolean organellium$highAirFluidUpdate(int x, int y, int z, int l, int m, int n) {
+        if (!this.organellium$computeNearestSim(x, y, z, l, m, n)) {
+            return false;
+        }
+        return this.organellium$nearestSim >= similarity(Mth.square(10), Mth.square(12));
+    }
+
+    // =========================================================================
+    // CONTRATO IHighAir (lo que el salteo de celdas necesita)
+    // =========================================================================
+
+    /**
+     * true si TODA la caja esta por encima de todos los niveles de fluido relevantes.
+     * MISMA condicion que el atajo por bloque (`y - 5 >= globalFluidPicker.fluidLevel` y
+     * `y - 5 >= maxFluidLevel`), aplicada a la caja entera. El nivel de fluido maximo sale del mismo
+     * cache por celda gruesa, asi que el costo es una consulta por celda de 12, no por bloque.
+     */
+    @Override
+    public boolean organellium$allHighAir(int minX, int minY, int minZ, int sizeXZ, int sizeY) {
+        for (int y = minY; y < minY + sizeY; y++) {
+            final int m = Math.floorDiv(y + 1, 12);
+            for (int x = minX; x < minX + sizeXZ; x++) {
+                final int l = Math.floorDiv(x - 5, 16);
+                for (int z = minZ; z < minZ + sizeXZ; z++) {
+                    if (y - 5 < this.globalFluidPicker.computeFluid(x, y, z).fluidLevel
+                            || y - 5 < this.organellium$maxFluidLevel(l, m, Math.floorDiv(z - 5, 16))) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Replica el flag de vanilla en el ULTIMO bloque de la celda salteada. Si la celda era SOLIDA el
+     * flag va false; si no, se calcula como lo haria vanilla en ese bloque.
+     */
+    @Override
+    public void organellium$skippedCell(boolean solid, int lastX, int lastY, int lastZ) {
+        this.shouldScheduleFluidUpdate = !solid && this.organellium$highAirFluidUpdate(lastX, lastY, lastZ,
+                Math.floorDiv(lastX - 5, 16), Math.floorDiv(lastY + 1, 12), Math.floorDiv(lastZ - 5, 16));
     }
 }
