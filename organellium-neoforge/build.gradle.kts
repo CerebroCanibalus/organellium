@@ -263,6 +263,11 @@ neoForge {
     providers.systemProperty("organellium.light.drain").orNull?.let {
         systemProperty("organellium.light.drain", it)
     }
+    // [DELTA] L1 (2026-10-19): sombreado direccional de MODELOS/entidades (default FALSE en el codigo).
+    // Mismo patron orNull: el default vive en el codigo y forzarlo desde Gradle seria el bug de flags.
+    providers.systemProperty("organellium.render.entityShading").orNull?.let {
+        systemProperty("organellium.render.entityShading", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).

@@ -45,6 +45,25 @@ public final class OrganelliumClientCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         var root = Commands.literal("organellium");
 
+        // [DELTA] 2026-10-19: captura manual. `/organellium shot [nombre]` escribe en
+        // <padre>/screenshots/ (el padre lo fija el harness por request o el -Dorganellium.shot.dir).
+        // Sirve para el trabajo VISUAL: mirar el antes/despues de Q-1, color de luz, etc.
+        root.then(Commands.literal("shot")
+                .executes(ctx -> {
+                    ScreenshotCapture.grab(null);
+                    ctx.getSource().sendSuccess(() -> Component.literal(
+                            "[Shot] " + ScreenshotCapture.resolve(null).getAbsolutePath()), false);
+                    return 1;
+                })
+                .then(Commands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.word())
+                        .executes(ctx -> {
+                            String name = com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name");
+                            ScreenshotCapture.grab(name);
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "[Shot] " + ScreenshotCapture.resolve(name).getAbsolutePath()), false);
+                            return 1;
+                        })));
+
         // -- Cauce subcommands --
         root.then(Commands.literal("cauce")
                 .then(Commands.literal("status")

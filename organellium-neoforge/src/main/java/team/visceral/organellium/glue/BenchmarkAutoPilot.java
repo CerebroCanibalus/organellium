@@ -89,6 +89,24 @@ public final class BenchmarkAutoPilot {
      * Ver {@code docs/architecture/lenin-harness.md}.
      */
     private volatile int pendingTicks = 400;
+
+    // [DELTA] 2026-10-19: modo `screenshot` - captura COMPARABLE para el trabajo visual.
+    // La hora y la camara se fijan con comandos vanilla ANTES de disparar (misma seed + misma hora +
+    // misma camara => las capturas de dos configs distintas se pueden comparar de verdad).
+    private volatile java.io.File pendingShotDir;
+    private volatile String pendingShotName = "shot";
+    private volatile long pendingDaytime = 6000L;
+    private volatile String pendingCam;
+    private volatile int pendingWait = 120;
+    private volatile int pendingShots = 3;
+    private volatile int pendingShotStep = 20;
+    private int shotState;
+    private int shotTick;
+    private int shotIndex;
+    // [DELTA] 2026-10-19: 1 = primera persona (default), 3 = tercera persona atras. La tercera es
+    // OBLIGATORIA para que el sombreado de MODELO (L1) sea visible en la foto: en primera persona el
+    // jugador no se ve.
+    private volatile int pendingPerson = 1;
     /** Lenin F0: cada cuantas ticks la caminata avanza un chunk (controla la tasa de demanda). */
     private volatile int pendingStep = 10;
     /** Lenin F0: contador de ticks de la caminata (hilo cliente). */
@@ -228,6 +246,15 @@ public final class BenchmarkAutoPilot {
             Integer ticks = null;
             Integer step = null;
             boolean regen = false;
+            // [DELTA] 2026-10-19: claves del modo `screenshot`.
+            String outdir = null;
+            String shot = null;
+            Long daytime = null;
+            String cam = null;
+            Integer wait = null;
+            Integer shots = null;
+            Integer shotstep = null;
+            Integer person = null;
             for (String line : Files.readAllLines(req.toPath(), StandardCharsets.UTF_8)) {
                 String s = line.trim();
                 if (s.isEmpty() || s.startsWith("#")) {
@@ -284,6 +311,40 @@ public final class BenchmarkAutoPilot {
                         }
                     }
                     case "regen" -> regen = val.equalsIgnoreCase("true");
+                    // [DELTA] 2026-10-19: modo `screenshot`.
+                    case "outdir" -> outdir = val;
+                    case "shot" -> shot = val;
+                    case "cam" -> cam = val;
+                    case "daytime" -> {
+                        try {
+                            daytime = Long.parseLong(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    case "wait" -> {
+                        try {
+                            wait = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    case "shots" -> {
+                        try {
+                            shots = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    case "shotstep" -> {
+                        try {
+                            shotstep = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    case "person" -> {
+                        try {
+                            person = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
                     default -> {
                     }
                 }
@@ -323,6 +384,41 @@ public final class BenchmarkAutoPilot {
                 consumeRequestFile(req);
                 return true;
             }
+            // [DELTA] 2026-10-19: modo `screenshot` - captura COMPARABLE para el trabajo visual.
+            // Fija HORA y CAMARA con comandos vanilla (el mundo del harness tiene allowCommands=true)
+            // => misma seed + misma hora + misma camara: dos configs distintas se pueden comparar.
+            if ("screenshot".equalsIgnoreCase(mode)) {
+                this.pendingMode = "screenshot";
+                this.pendingSeed = seed;
+                this.pendingRegen = regen;
+                if (outdir != null && !outdir.isBlank()) {
+                    this.pendingShotDir = new java.io.File(outdir);
+                }
+                if (shot != null && !shot.isBlank()) {
+                    this.pendingShotName = shot;
+                }
+                if (daytime != null) {
+                    this.pendingDaytime = ((daytime % 24000L) + 24000L) % 24000L;
+                }
+                if (cam != null && !cam.isBlank()) {
+                    this.pendingCam = cam;
+                }
+                this.pendingWait = wait != null ? Math.max(20, Math.min(1200, wait)) : 120;
+                this.pendingShots = shots != null ? Math.max(1, Math.min(24, shots)) : 3;
+                this.pendingShotStep = shotstep != null ? Math.max(1, Math.min(600, shotstep)) : 20;
+                this.pendingPerson = person != null ? (person == 3 ? 3 : 1) : 1;
+                // Vista por defecto MAS GRANDE que en el pregen: aca la vista no es un confounder de
+                // tasa, es lo que se VE en la foto. 12 chunks dan paisaje sin matar el mesh.
+                this.pendingView = view != null ? Math.max(2, Math.min(32, view)) : 12;
+                this.timeoutSec = (this.pendingWait + (long) this.pendingShots * this.pendingShotStep) / 20L + 180L;
+                LOGGER.info("Benchmark screenshot request loaded: name={} dir={} daytime={} cam={} "
+                                + "wait={} shots={} step={} view={} seed={} timeout={}s",
+                        this.pendingShotName, this.pendingShotDir, this.pendingDaytime, this.pendingCam,
+                        this.pendingWait, this.pendingShots, this.pendingShotStep, this.pendingView,
+                        seed, this.timeoutSec);
+                consumeRequestFile(req);
+                return true;
+            }
             if ("pregen".equalsIgnoreCase(mode) && radius != null) {
                 this.pendingMode = "pregen";
                 this.pendingRadius = radius;
@@ -338,7 +434,8 @@ public final class BenchmarkAutoPilot {
                 return true;
             }
             LOGGER.warn("Benchmark request file {} unsupported (mode={}); supported: mode=pregen, "
-                    + "mode=lightstress, mode=live (flight/teleport removed 2026-09-19)", req, mode);
+                    + "mode=lightstress, mode=live, mode=screenshot (flight/teleport removed 2026-09-19)",
+                    req, mode);
         } catch (IOException e) {
             LOGGER.error("Could not read benchmark request file {}", req, e);
         }
@@ -445,6 +542,92 @@ public final class BenchmarkAutoPilot {
     }
 
     /** Client tick: arm the driver once the world is ready, then poll until DONE. */
+    /**
+     * [DELTA] 2026-10-19: modo {@code screenshot}. Maquina de estados de 4 pasos:
+     * <ol>
+     *   <li><b>armar</b>: fija la hora ({@code time set}) y la camara ({@code tp @s x y z yaw pitch})
+     *       con comandos vanilla - el mundo del harness tiene {@code allowCommands=true} -, y sube la
+     *       vista del cliente (en este modo la vista no es confounder de tasa: es lo que se VE).</li>
+     *   <li><b>esperar</b>: {@code wait} ticks. No es ceremonia: el mesh de los chunks se sube por
+     *       frames y una foto antes de eso sale con agujeros.</li>
+     *   <li><b>disparar</b>: {@code shots} capturas, una cada {@code shotstep} ticks.</li>
+     *   <li><b>salir</b>: corta el cliente como los otros modos del harness.</li>
+     * </ol>
+     *
+     * <p><b>Camara por defecto</b>: si no se pasa {@code cam}, se usa la posicion del jugador
+     * elevada sobre la SUPERFICIE real del terreno (heightmap WORLD_SURFACE) mirando con un poco de
+     * picado. Como la seed es fija, el spawn es el mismo en las dos configs => la camara tambien.</p>
+     */
+    private void runScreenshotMode(Minecraft mc) {
+        if (exiting) {
+            return;
+        }
+        if ((System.nanoTime() - startNanos) / 1_000_000_000L > timeoutSec) {
+            exiting = true;
+            LOGGER.warn("Benchmark screenshot TIMEOUT after {}s - exiting anyway.", timeoutSec);
+            exitClient();
+            return;
+        }
+        switch (shotState) {
+            case 0 -> {
+                if (pendingShotDir != null) {
+                    ScreenshotCapture.setParentDir(pendingShotDir);
+                }
+                if (mc.options.renderDistance().get() != effectiveView()) {
+                    mc.options.renderDistance().set(effectiveView());
+                }
+                if (mc.player != null && mc.player.connection != null && mc.level != null) {
+                    // Persona: la tercera es lo que hace VISIBLE el sombreado de modelo (L1).
+                    mc.options.setCameraType(pendingPerson == 3
+                            ? net.minecraft.client.CameraType.THIRD_PERSON_BACK
+                            : net.minecraft.client.CameraType.FIRST_PERSON);
+                    mc.player.connection.sendCommand("time set " + pendingDaytime);
+                    String cam = pendingCam;
+                    if (cam == null || cam.isBlank()) {
+                        // Superficie REAL en la columna del spawn + 30: medido en la primera captura
+                        // que +8 dejaba la camara DENTRO del bosque (no se veia ni el terreno ni el
+                        // cielo). +30 queda por encima del dosel => paisaje legible.
+                        int bx = mc.player.getBlockX();
+                        int bz = mc.player.getBlockZ();
+                        int sy = mc.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, bx, bz);
+                        cam = String.format(java.util.Locale.ROOT, "%d %d %d 45 25", bx, sy + 30, bz);
+                    }
+                    mc.player.connection.sendCommand("tp @s " + cam);
+                    LOGGER.info("[Shot] armado: hora={} cam={} wait={} shots={} step={} dir={}",
+                            pendingDaytime, cam, pendingWait, pendingShots, pendingShotStep,
+                            ScreenshotCapture.parentDir().getAbsolutePath());
+                } else {
+                    LOGGER.warn("[Shot] sin jugador/nivel todavia: se espera un tick mas");
+                    return;
+                }
+                shotTick = 0;
+                shotIndex = 0;
+                shotState = 1;
+            }
+            case 1 -> {
+                if (++shotTick >= pendingWait) {
+                    shotTick = 0;
+                    shotState = 2;
+                }
+            }
+            case 2 -> {
+                if (++shotTick >= pendingShotStep) {
+                    shotTick = 0;
+                    String name = pendingShots > 1 ? pendingShotName + "-" + shotIndex : pendingShotName;
+                    ScreenshotCapture.grab(name);
+                    if (++shotIndex >= pendingShots) {
+                        shotState = 3;
+                    }
+                }
+            }
+            default -> {
+                exiting = true;
+                LOGGER.info("Benchmark screenshot complete - exiting for harness.");
+                exitClient();
+            }
+        }
+    }
+
     @SubscribeEvent
     public void onClientTick(ClientTickEvent.Post event) {
         if (pendingMode == null) {
@@ -466,6 +649,14 @@ public final class BenchmarkAutoPilot {
                         armLightStress(mc);
                     } else if ("live".equals(pendingMode)) {
                         armLive(mc);
+                    } else if ("screenshot".equals(pendingMode)) {
+                        // [DELTA] 2026-10-19: el modo captura NO arma pregen. Sin esta rama caia en el
+                        // `else` => armaba un pregen de radio 128 (187 s) que se comia la corrida y
+                        // las capturas salian tarde (o nunca). La camara la fija el propio modo.
+                        // startNanos se fija ACA: el chequeo de timeout corre ANTES del switch del
+                        // modo, y con el campo en 0 disparaba "TIMEOUT" en el primer tick (medido).
+                        startNanos = System.nanoTime();
+                        LOGGER.info("Benchmark screenshot armed: no pregen, camara fija por comando.");
                     } else {
                         armPregen(mc);
                     }
@@ -490,6 +681,12 @@ public final class BenchmarkAutoPilot {
                         timeoutSec);
                 exitClient();
             }
+            return;
+        }
+
+        // [DELTA] 2026-10-19: modo `screenshot` - captura comparable (hora + camara fijas).
+        if ("screenshot".equals(pendingMode)) {
+            runScreenshotMode(mc);
             return;
         }
 

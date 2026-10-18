@@ -155,6 +155,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // SORTER (worldgen) sobre un ObjectArrayList que el hilo `light` tambien toca = carrera.
             Map.entry("team.visceral.organellium.worldgen.mixin.light.LightEngineDrainMixin",
             "?organellium.light.drain"),
+            // L1 (2026-10-19): sombreado direccional de MODELOS/entidades. Default OFF (el look cambia
+            // la cara visual de MC => opt-in + preset, nunca default silencioso).
+            Map.entry("team.visceral.organellium.render.mixin.lighting.EntityShadingMixin",
+            "organellium.render.entityShading"),
             // LUX-1.G0 (ADR 0013, 2026-10-08): procedencia de enqueues (2 mixins:
             // contexto en SkyLightEngine + counters en LightEngine base).
             Map.entry("team.visceral.organellium.worldgen.mixin.light.LightProvenanceContextMixin",
