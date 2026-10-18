@@ -21,7 +21,10 @@ param(
     # 1 = primera persona; 3 = tercera persona atras (necesaria para VER el sombreado de modelo L1).
     [int]$Person = 1,
     [string]$Extra = "",
-    [switch]$KeepWorld
+    # El mundo del test se REUSA por defecto: regenerarlo cada vez es lento y ademas hace que las
+    # capturas no sean comparables (otro terreno, otra altura de camara). -Regen solo cuando haga
+    # falta terreno nuevo de verdad.
+    [switch]$Regen
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,7 +47,9 @@ $lines = @(
     "view=$View",
     "person=$Person",
     'seed=1024',
-    'regen=true'
+    # [DELTA] 2026-10-19: el mundo se reusa por defecto (el General lo pidio: un mundo unico para los
+    # tests de luz). -Regen lo regenera cuando de verdad se necesita terreno nuevo.
+    "regen=$($Regen.IsPresent.ToString().ToLower())"
 )
 if ($Cam -ne '') { $lines += "cam=$Cam" }
 # [DELTA] encoding: ASCII sin BOM. El autopilot lee con StandardCharsets.UTF_8 y estas claves son
