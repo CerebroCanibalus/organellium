@@ -2,12 +2,20 @@
 //
 // HOOK DEL DRENAJE MID-TICK (gate `organellium.midtick.drain`, default FALSE).
 //
-// Punto de inyeccion = el MISMO que usa C2ME: el loop de chunks dentro de `ServerChunkCache.tickChunks`,
-// antes de cada `ServerLevel.tickChunk(LevelChunk, int)`. El tick visita ~289 chunks, asi que este
-// hook se llama ~289 veces por tick y el intervalo de 100 us decide cuando pollear de verdad.
+// PUNTO DE INYECCION: el HEAD de `ServerChunkCache.tickChunks`.
 //
-// Por que ahi y no en ServerTickEvent: el evento corre UNA vez por tick (50 ms) => granularidad
-// demasiado gruesa para un intervalo de 100 us. La gracia es usar los HUECOS dentro del tick (^o^)
+// HISTORIA (importante): la primera version enganchaba ANTES de
+// `ServerLevel.tickChunk(LevelChunk, int)` dentro del loop de chunks -- el mismo punto que usa C2ME,
+// que da granularidad por chunk. **Ese punto NO se alcanza en las corridas del harness**: medido,
+// el hook disparaba ~300 veces en 1,5 s durante la CARGA del mundo y despues nunca mas, asi que el
+// poll no corria, no habia reporte, y el A/B del drenaje midio un NO-OP (neutro, -2,1%).
+// El HEAD de `tickChunks` garantiza UNA llamada por tick y es VERIFICABLE: si el reporte no sale,
+// se sabe que el problema es otro, no el enganche.
+//
+// Granularidad: una llamada por tick, y el intervalo (100 us) deja pasar una sola por tick en la
+// practica => drena ~1 tarea por tick. Es menos fino que C2ME (que pollea dentro del loop de
+// chunks), pero es medible y honesto. Subir la granularidad exige encontrar un punto que SI se
+// alcance por chunk en regimen (pendiente, con evidencia del reporte).
 package team.visceral.organellium.worldgen.mixin.server;
 
 import net.minecraft.server.level.ServerChunkCache;
@@ -26,12 +34,7 @@ public class MidTickDrainMixin {
 
     @Shadow @Final private ServerLevel level;
 
-    @Inject(
-            method = "tickChunks",
-            at = @At(value = "INVOKE",
-                    target = "Lnet/minecraft/server/level/ServerLevel;tickChunk"
-                            + "(Lnet/minecraft/world/level/chunk/LevelChunk;I)V")
-    )
+    @Inject(method = "tickChunks", at = @At("HEAD"))
     private void organellium$drainMidTick(CallbackInfo ci) {
         MidTickDrain.drain(this.level);
     }

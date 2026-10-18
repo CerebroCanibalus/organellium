@@ -737,22 +737,32 @@ public final class BenchmarkAutoPilot {
             // tickets drena (transiciones de nivel); salir a la primera aborta ese
             // drenaje y el storm de swapSectionMap revienta el heap (medido: OOM
             // 5s tras DONE en radio 64). Espera hasta drenar (o 120s de tope).
-            long drainStart = System.currentTimeMillis();
-            long pend = team.visceral.organellium.worldgen.OrganelliumPregenDriver
-                    .getInstance().drainPending();
-            while (pend > 8 && System.currentTimeMillis() - drainStart < 120_000L) {
-                LOGGER.info("[Pregen] DRAIN pend={} elapsed={}s", pend,
-                        (System.currentTimeMillis() - drainStart) / 1000L);
-                try {
-                    Thread.sleep(2000);
-                } catch (InterruptedException ignored) {
-                    break;
-                }
-                pend = team.visceral.organellium.worldgen.OrganelliumPregenDriver
+            //
+            // FIX 2026-10-18 (cuelgue reportado por el General: el cliente quedaba en "server no
+            // longer available" y habia que matarlo a mano). Esto es un parche del PREGEN: en
+            // `live`/`lightstress` el driver esta INACTIVO, `drainPending()` no baja del umbral y
+            // el bucle se comia los 120 SEGUNDOS ENTEROS en cada corrida. Ahora solo corre donde
+            // corresponde (el parche de radio 64 sigue intacto).
+            if ("pregen".equals(pendingMode)) {
+                long drainStart = System.currentTimeMillis();
+                long pend = team.visceral.organellium.worldgen.OrganelliumPregenDriver
                         .getInstance().drainPending();
+                while (pend > 8 && System.currentTimeMillis() - drainStart < 120_000L) {
+                    LOGGER.info("[Pregen] DRAIN pend={} elapsed={}s", pend,
+                            (System.currentTimeMillis() - drainStart) / 1000L);
+                    try {
+                        Thread.sleep(2000);
+                    } catch (InterruptedException ignored) {
+                        break;
+                    }
+                    pend = team.visceral.organellium.worldgen.OrganelliumPregenDriver
+                            .getInstance().drainPending();
+                }
+                LOGGER.info("[Pregen] DRAIN fin pend={} en {}s", pend,
+                        (System.currentTimeMillis() - drainStart) / 1000L);
+            } else {
+                LOGGER.info("DRAIN omitido: modo={} (el parche de drenaje es del pregen)", pendingMode);
             }
-            LOGGER.info("[Pregen] DRAIN fin pend={} en {}s", pend,
-                    (System.currentTimeMillis() - drainStart) / 1000L);
             // LUX-0: paridad de luz post-drain (settle del hilo de luz incluido;
             // solo actua con -Dorganellium.light.parity=<label>).
             team.visceral.organellium.worldgen.OrganelliumPregenDriver
@@ -765,7 +775,23 @@ public final class BenchmarkAutoPilot {
                 team.visceral.organellium.worldgen.SurfaceParityDumper.getInstance().close();
             }
             LOGGER.info("Benchmark complete - exiting for harness.");
-            System.exit(0);
+            // FIX 2026-10-18 (cuelgue reportado por el General; diagnosticado con thread dump):
+            // `System.exit(0)` dispara los SHUTDOWN HOOKS, y uno de ellos (limpieza de GLFW/LWJGL
+            // o de logging) espera al RENDER THREAD -- que a esa altura esta atrapado renderizando
+            // la pantalla de desconexion. El jstack lo muestra textual:
+            //
+            //   "Render thread" RUNNABLE
+            //     at org.lwjgl.opengl.GL20C.glUseProgram(Native Method)
+            //     at ...EffectInstance.clear -> PostPass.process -> PostChain.process
+            //     at ...GameRenderer.processBlurEffect -> Screen.renderBlurredBackground
+            //     at ...Minecraft.disconnect(Minecraft.java:2177)
+            //
+            // => deadlock de salida: el JVM nunca termina y el cliente se queda en "server closed"
+            // hasta que se lo mata a mano.
+            //
+            // `Runtime.halt` NO corre hooks: termina inmediatamente. Es seguro aca porque los dumps
+            // que necesitan flush (paridad de superficie y de luz) se cierran EXPLICITAMENTE arriba.
+            Runtime.getRuntime().halt(0);
         }, "benchmark-exit").start();
     }
 }
