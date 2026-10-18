@@ -424,6 +424,26 @@ public final class LayerScheduler {
      */
     private void drainLoop() {
         int myEpoch = epoch.get();
+        try {
+            drainLoopBody(myEpoch);
+        } finally {
+            // [FIX ROBUSTEZ] El flag DEBE soltarse al salir del bucle, por CUALQUIER camino.
+            // El `setUncaughtExceptionHandler` (arriba) solo cubre la muerte por excepcion NO
+            // capturada: la salida por `InterruptedException` del cuerpo es un `return` NORMAL, no
+            // dispara el handler, y dejaba `threadStarted = true` PARA SIEMPRE => `ensureThread`
+            // no volvia a arrancar el drain => worldgen CONGELADO, sin un solo error en el log.
+            // Es el mismo bug que FastChunkGen arreglo con un `finally` ("an exception doesn't
+            // permanently freeze chunk loading"). (￣ε￣＠)
+            threadStarted.set(false);
+        }
+    }
+
+    /**
+     * Cuerpo del drain. Separado para poder soltar {@code threadStarted} en un {@code finally}:
+     * el bucle sale por dos caminos (interrupcion y excepcion no capturada) y ambos tienen que
+     * dejar el scheduler re-arrancable.
+     */
+    private void drainLoopBody(int myEpoch) {
         while (true) {
             Entry first;
             try {

@@ -211,8 +211,8 @@ public final class ChunkAreaLock {
     }
 
     /**
-     * Intento NO bloqueante. NO toca el ThreadLocal de reentrancia (de eso se encarga
-     * {@link #runHolding}, que corre en el hilo que ejecuta el trabajo).
+     * Intento NO bloqueante CON el chequeo de reentrancia. SOLO es valido en el hilo que va a
+     * EJECUTAR el trabajo: el ThreadLocal mide el estado de ESE hilo y de ningun otro.
      *
      * @return la clave; {@link Long#MIN_VALUE} si este hilo YA tiene un area (reentrancia: no
      *         tomar y no soltar); {@link #TRY_FAILED} si el area esta ocupada.
@@ -222,6 +222,23 @@ public final class ChunkAreaLock {
             SKIPPED.increment();
             return Long.MIN_VALUE;
         }
+        return tryAcquireRaw(chunkX, chunkZ, radius);
+    }
+
+    /**
+     * [FIX ROBUSTEZ] Toma el area SIN mirar el ThreadLocal de reentrancia.
+     *
+     * <p><b>LANDMINE (por que existe esta separacion)</b>: es OBLIGATORIO para el waiter.
+     * {@code waitAndRetry} corre su {@code retry} en el hilo que LIBERA el lock
+     * ({@code notifyWaiters} -> {@code r.run()}), que es un hilo cualquiera: consultar {@code HELD}
+     * ahi mide el estado de ESE hilo, no el de la tarea que espera. Consecuencia del bug: si el
+     * hilo liberador tenia un area propia, la tarea recibia {@code Long.MIN_VALUE}, {@code
+     * runHolding} dejaba {@code fromMap = null} y el trabajo de FEATURES corria DESPROTEGIDO
+     * creyendo que era reentrante. (mu_μ)
+     *
+     * @return la clave; {@link #TRY_FAILED} si el area esta ocupada.
+     */
+    private static long tryAcquireRaw(int chunkX, int chunkZ, int radius) {
         int[] idx = stripeIndexes(chunkX, chunkZ, radius);
         long[] stamps = new long[idx.length];
         int got = 0;
@@ -230,6 +247,13 @@ public final class ChunkAreaLock {
             if (s == 0L) {
                 for (int j = got - 1; j >= 0; j--) {
                     LOCKS[idx[j]].unlockWrite(stamps[j]);
+                }
+                // [FIX ROBUSTEZ] Soltamos stripes: hay que despertar a quien esperaba por ellas.
+                // Sin esto el waiter queda DORMIDO con el area LIBRE (wakeup perdido) hasta que
+                // OTRO release toque esas mismas stripes -- lo que puede no pasar nunca. La firma
+                // del bug es un cuelgue silencioso, no un error. (￣ε￣＠)
+                if (got > 0) {
+                    notifyWaiters(idx, got);
                 }
                 return TRY_FAILED;
             }
@@ -270,11 +294,22 @@ public final class ChunkAreaLock {
             return;
         }
         Runnable retry = () -> {
-            long k = tryAcquire(chunkX, chunkZ, radius);
+            // [FIX ROBUSTEZ] Si otro retry ya completo el futuro, NO volver a tomar el area: el
+            // agarre quedaria en ASYNC_HELD sin nadie que lo suelte = fuga permanente, y esa zona
+            // no se puede volver a generar NUNCA mas. El caso OCURRE de verdad: un waiter sigue
+            // registrado en las OTRAS stripes de su area despues de ganar, asi que un release
+            // posterior lo vuelve a disparar. (mu_μ)
+            if (future.isDone()) {
+                return;
+            }
+            // [FIX ROBUSTEZ] tryAcquireRaw, NO tryAcquire: este runnable corre en el hilo que
+            // LIBERA el lock, donde el ThreadLocal de reentrancia mide el estado equivocado.
+            long k = tryAcquireRaw(chunkX, chunkZ, radius);
             if (k == TRY_FAILED) {
                 waitAndRetry(chunkX, chunkZ, radius, future, depth + 1);
-            } else {
-                future.complete(k);
+            } else if (!future.complete(k)) {
+                // Carrera perdida contra otro retry: soltamos lo que tomamos, o queda en fuga.
+                release(k);
             }
         };
         // Se registra en TODAS las stripes del area: cualquiera que se libere reintenta.
@@ -330,6 +365,20 @@ public final class ChunkAreaLock {
         }
         try {
             inner = work.get();
+        } catch (Throwable t) {
+            // [FIX ROBUSTEZ] `work.get()` LANZO: no hay futuro al que engancharle el release, asi
+            // que sin esto el agarre queda en ASYNC_HELD PARA SIEMPRE y esa zona no se puede
+            // volver a tomar. Es la firma textual de FastChunkGen: "that area of the map could
+            // never generate again". OJO: soltar en el `finally` NO alcanza -- el `finally` corre
+            // cuando `work.get()` RETORNA, no cuando el trabajo TERMINA.
+            // El llamador es un `thenCompose`, asi que una future fallida y un throw son
+            // equivalentes para el; la future es mas limpia (no corta el chaining). (mu_μ)
+            if (fromMap != null) {
+                release(acquiredKey);
+            }
+            CompletableFuture<T> failed = new CompletableFuture<>();
+            failed.completeExceptionally(t);
+            return failed;
         } finally {
             // El marcador de reentrancia termina con la llamada sincrona.
             held.count = 0;
