@@ -278,6 +278,12 @@ neoForge {
     providers.systemProperty("organellium.shot.hand").orNull?.let {
         systemProperty("organellium.shot.hand", it)
     }
+    // [DELTA] L2b (2026-10-19): ganancia de la luz dinamica. Perilla de brillo FUERA del build: la
+    // iteracion visual cuesta una corrida por captura, asi que ajustarla por -D es lo que permite
+    // calibrarla sin recompilar.
+    providers.systemProperty("organellium.render.dynamicLight.gain").orNull?.let {
+        systemProperty("organellium.render.dynamicLight.gain", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).

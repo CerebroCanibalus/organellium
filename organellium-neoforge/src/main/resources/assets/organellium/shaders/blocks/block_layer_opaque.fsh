@@ -102,12 +102,21 @@ void main() {
     if (u_DynLight.w > 0.0) {
         float dynDist = length(v_FragViewPos - u_DynLight.xyz);
         float dynAtt = max(0.0, 1.0 - dynDist / u_DynLightRadius);
-        // Caida CUADRATICA (mas parecida al decaimiento real y sin lavar la escena a blanco) y
-        // ganancia 0.55: medido en la primera captura nocturna, la lineal con ganancia 1 quemaba
-        // TODO el radio a blanco puro. La textura del bloque tiene que seguir leyendose.
+        // Caida CUADRATICA (mas parecida al decaimiento real y sin lavar la escena a blanco).
         dynAtt *= dynAtt;
-        diffuseColor.rgb += (dynAtt * u_DynLight.w * 0.55) * u_DynLightColor
-                * (vec3(1.0) - diffuseColor.rgb);
+        float dynK = dynAtt * u_DynLight.w;
+        // Luminancia de la luz: normalizarla hace que su color aporte TINTE y no brillo (una luz
+        // blanquecina como la prismarina tine casi nada, que es lo correcto).
+        float dynLum = max(dot(u_DynLightColor, vec3(0.2126, 0.7152, 0.0722)), 0.35);
+        vec3 dynTint = u_DynLightColor / dynLum;
+        // 1) tinte SUAVE: la luz colorea la superficie, no la pinta.
+        diffuseColor.rgb *= mix(vec3(1.0), dynTint, clamp(dynK * 0.35, 0.0, 1.0));
+        // 2) brillo ADITIVO con el color de la luz. Aditivo y NO screen: sumar una cantidad fija
+        // satura mucho menos que llenar el hueco hasta el blanco (eso era lo que lavaba las
+        // texturas), y a diferencia del multiplicativo SI levanta un suelo oscuro (de noche el
+        // pasto vale ~0.05: multiplicarlo por 1.9 lo deja negro igual).
+        // La INTENSIDAD ya trae la ganancia configurable => se ajusta por -D sin recompilar.
+        diffuseColor.rgb += dynK * dynTint;
     }
 #endif
 

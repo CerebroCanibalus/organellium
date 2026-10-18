@@ -206,7 +206,7 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
                     dynX = ORG_SUN_DIR_TMP.x;
                     dynY = ORG_SUN_DIR_TMP.y;
                     dynZ = ORG_SUN_DIR_TMP.z;
-                    dynIntensity = emit / 15.0f;
+                    dynIntensity = (emit / 15.0f) * ORG_DYN_LIGHT_GAIN;
                     dynColor = EmitterColor.of(held);
                 }
             }
@@ -221,6 +221,14 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
 
     /** Radio del aporte, en bloques. 8 alcanza para una antorcha en la mano y no lava la escena. */
     private static final float ORG_DYN_LIGHT_RADIUS = 8.0f;
+
+    /**
+     * [DELTA] L2b: GANANCIA de la luz dinamica. Es el unico perilla de brillo y se lee de una
+     * propiedad para poder ajustarla SIN recompilar (la iteracion visual cuesta una corrida entera
+     * por captura, asi que la perilla tiene que estar fuera del build).
+     */
+    private static final float ORG_DYN_LIGHT_GAIN =
+            Float.parseFloat(System.getProperty("organellium.render.dynamicLight.gain", "0.45"));
 
     /**
      * [DELTA] L4/L2: el {@code BlockState} de lo que el jugador tiene en la mano, o {@code null}.
@@ -456,7 +464,7 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
                     // Sorted passes store byte offsets in SectionRenderDataUnsafe; convert here.
                     int firstIndex;
                     if (renderPass.isSorted()) {
-                        firstIndex = rawIndexOffset / 4;  // byte offset → index count (4 bytes per GL_UNSIGNED_INT)
+                        firstIndex = rawIndexOffset / 4;  // byte offset -> index count (4 bytes per GL_UNSIGNED_INT)
                     } else {
                         firstIndex = 0;  // shared quad index buffer starts at 0
                     }
