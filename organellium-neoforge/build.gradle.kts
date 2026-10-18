@@ -278,6 +278,10 @@ neoForge {
     providers.systemProperty("organellium.shot.hand").orNull?.let {
         systemProperty("organellium.shot.hand", it)
     }
+    // [DELTA] 2026-10-19: comando de particulas del modo captura (verificacion del shader de particula).
+    providers.systemProperty("organellium.shot.particles").orNull?.let {
+        systemProperty("organellium.shot.particles", it)
+    }
     // [DELTA] L2b (2026-10-19): ganancia de la luz dinamica. Perilla de brillo FUERA del build: la
     // iteracion visual cuesta una corrida por captura, asi que ajustarla por -D es lo que permite
     // calibrarla sin recompilar.

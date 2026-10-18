@@ -601,6 +601,15 @@ public final class BenchmarkAutoPilot {
                         mc.player.connection.sendCommand(
                                 "item replace entity @s weapon.mainhand with " + hand);
                     }
+                    // [DELTA] 2026-10-19: comando de PARTICULAS por propiedad de test. Sin particulas
+                    // en la escena no hay nada que mirar para verificar el shader de particula.
+                    // OJO: se pasa con `_` en lugar de espacios porque un `-D` con espacios lo parte
+                    // el pase de argumentos de Gradle (medido: "Cannot locate tasks that match
+                    // 'minecraft:flame' as project 'minecraft' not found").
+                    String particles = System.getProperty("organellium.shot.particles", "").replace('_', ' ');
+                    if (!particles.isBlank()) {
+                        mc.player.connection.sendCommand(particles);
+                    }
                     LOGGER.info("[Shot] armado: hora={} cam={} wait={} shots={} step={} dir={}",
                             pendingDaytime, cam, pendingWait, pendingShots, pendingShotStep,
                             ScreenshotCapture.parentDir().getAbsolutePath());
@@ -619,6 +628,16 @@ public final class BenchmarkAutoPilot {
                 }
             }
             case 2 -> {
+                // [DELTA] 2026-10-19: las particulas se mandan UNA SOLA VEZ por foto, al empezar el
+                // estado. Antes las mandaba cada tick: con count alto eso es un FLOOD de particulas y
+                // el General lo sintio como lag (medido en vivo). Una sola vez alcanza: quedan vivas
+                // durante la espera corta que sigue antes del disparo.
+                if (shotTick == 0) {
+                    String particles = System.getProperty("organellium.shot.particles", "").replace('_', ' ');
+                    if (!particles.isBlank() && mc.player != null && mc.player.connection != null) {
+                        mc.player.connection.sendCommand(particles);
+                    }
+                }
                 if (++shotTick >= pendingShotStep) {
                     shotTick = 0;
                     String name = pendingShots > 1 ? pendingShotName + "-" + shotIndex : pendingShotName;
