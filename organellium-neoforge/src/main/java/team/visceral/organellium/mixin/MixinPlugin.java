@@ -193,6 +193,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
             "organellium.fill.cellbounds"),
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.CacheOnceAccessorMixin",
             "organellium.fill.cellbounds"),
+            // LA PIEZA QUE DECIDE: acotar el Beardifier. Sin esto el arbol queda sin veredicto en el
+            // 99,4% de las celdas (su infinito se SUMA y contamina todo el arbol).
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.BeardifierBoundsMixin",
+            "organellium.fill.cellbounds"),
             // Sondeo: NO saltea nada, solo compila las cotas y CUENTA cuantas celdas se saltearian.
             // Separado de la feature a proposito: primero se mide, despues se actua. Si el arbol
             // compila a null o las cotas nunca deciden, el salteo daria 0 y un A/B posterior diria

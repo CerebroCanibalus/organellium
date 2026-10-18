@@ -92,14 +92,14 @@ public final class CellBounds {
         if (root == null || cellWidth <= 0 || cellHeight <= 0) {
             return null;
         }
-        final Node node = node(root, cellHeight, emptyBlender, 0);
+        final Node node = node(root, cellWidth, cellHeight, emptyBlender, 0);
         // Si el resultado es "desconocido en todos lados" no sirve: mejor null explicito (el llamador
         // distingue "no aplica" de "aplico y no saltee nada").
         return node instanceof Fixed fixed && Double.isInfinite(fixed.lo) && Double.isInfinite(fixed.hi)
                 ? null : node;
     }
 
-    private static Node node(DensityFunction function, int cellHeight, boolean emptyBlender, int depth) {
+    private static Node node(DensityFunction function, int cellWidth, int cellHeight, boolean emptyBlender, int depth) {
         // Profundidad acotada: un arbol patologico (o un ciclo via un mod) no puede colgar el worldgen.
         if (depth > 32) {
             return Fixed.unknown();
@@ -109,10 +109,10 @@ public final class CellBounds {
             return new Corners((INoiseInterpolator) interpolator);
         }
         if (function instanceof ICacheAllInCell cache) {
-            return node(cache.organellium$noiseFiller(), cellHeight, emptyBlender, depth + 1);
+            return node(cache.organellium$noiseFiller(), cellWidth, cellHeight, emptyBlender, depth + 1);
         }
         if (function instanceof ICacheOnce cache) {
-            return node(cache.organellium$function(), cellHeight, emptyBlender, depth + 1);
+            return node(cache.organellium$function(), cellWidth, cellHeight, emptyBlender, depth + 1);
         }
         // ⊘ `FlatCache` / `Cache2D`: son package-private (no se pueden nombrar ni testear desde aca) y
         // su valor no se puede acotar desde este lado. Caen al `unknown` conservador, que es lo correcto.
@@ -124,7 +124,7 @@ public final class CellBounds {
             return new YGradient(g.fromY(), g.toY(), g.fromValue(), g.toValue(), cellHeight);
         }
         if (function instanceof DensityFunctions.HolderHolder h) {
-            return node(h.function().value(), cellHeight, emptyBlender, depth + 1);
+            return node(h.function().value(), cellWidth, cellHeight, emptyBlender, depth + 1);
         }
         if (function instanceof DensityFunctions.BlendDensity b) {
             // Solo se puede atravesar si NO hay blending: si lo hay, el valor del blend depende del
@@ -134,32 +134,37 @@ public final class CellBounds {
                 noteUnknown(b.getClass());
                 return Fixed.unknown();
             }
-            return node(b.input(), cellHeight, emptyBlender, depth + 1);
+            return node(b.input(), cellWidth, cellHeight, emptyBlender, depth + 1);
         }
         if (function instanceof DensityFunctions.Ap2 a) {
             return new Binary(a.type().ordinal(),
-                    node(a.argument1(), cellHeight, emptyBlender, depth + 1),
-                    node(a.argument2(), cellHeight, emptyBlender, depth + 1));
+                    node(a.argument1(), cellWidth, cellHeight, emptyBlender, depth + 1),
+                    node(a.argument2(), cellWidth, cellHeight, emptyBlender, depth + 1));
         }
         if (function instanceof DensityFunctions.MulOrAdd m) {
             return new MulOrAdd(m.specificType().ordinal() == 0, m.argument(),
-                    node(m.input(), cellHeight, emptyBlender, depth + 1));
+                    node(m.input(), cellWidth, cellHeight, emptyBlender, depth + 1));
         }
         if (function instanceof DensityFunctions.Mapped m) {
-            return new Mapped(m.type().ordinal(), node(m.input(), cellHeight, emptyBlender, depth + 1));
+            return new Mapped(m.type().ordinal(), node(m.input(), cellWidth, cellHeight, emptyBlender, depth + 1));
         }
         if (function instanceof DensityFunctions.Clamp c) {
-            return new Clamp(c.minValue(), c.maxValue(), node(c.input(), cellHeight, emptyBlender, depth + 1));
+            return new Clamp(c.minValue(), c.maxValue(), node(c.input(), cellWidth, cellHeight, emptyBlender, depth + 1));
         }
         if (function instanceof DensityFunctions.RangeChoice r) {
             return new Choice(r.minInclusive(), r.maxExclusive(),
-                    node(r.input(), cellHeight, emptyBlender, depth + 1),
-                    node(r.whenInRange(), cellHeight, emptyBlender, depth + 1),
-                    node(r.whenOutOfRange(), cellHeight, emptyBlender, depth + 1));
+                    node(r.input(), cellWidth, cellHeight, emptyBlender, depth + 1),
+                    node(r.whenInRange(), cellWidth, cellHeight, emptyBlender, depth + 1),
+                    node(r.whenOutOfRange(), cellWidth, cellHeight, emptyBlender, depth + 1));
         }
         if (function instanceof DensityFunctions.BeardifierMarker) {
             // El marcador significa "no hay beardifier": aporta 0 exacto.
             return new Fixed(0.0D, 0.0D);
+        }
+        if (function instanceof net.minecraft.world.level.levelgen.Beardifier beardifier) {
+            // El beardifier REAL: 0 EXACTO si la celda cae fuera del AABB de sus piezas, desconocido
+            // si no. Sin este caso el arbol entero queda sin veredicto (medido: 99,4% flujo).
+            return new Beard((IBeardBounds) beardifier, cellWidth, cellHeight);
         }
         // Beardifier REAL, Noise, Spline, Shift*, WeirdScaledSampler, Cache2D/FlatCache, mods...
         // => desconocido. El Beardifier real se podria acotar (su prueba es "ninguna pieza toca esta
@@ -233,6 +238,32 @@ public final class CellBounds {
             }
             this.lo = lo;
             this.hi = hi;
+        }
+    }
+
+    /**
+     * BEARDIFIER: 0 EXACTO si la celda cae fuera del AABB de sus piezas; si no, desconocido.
+     * El AABB lo calcula `BeardifierBoundsMixin` una vez por chunk (las piezas no cambian dentro de
+     * un chunk) y se consulta por celda.
+     */
+    private static final class Beard extends Node {
+        private final IBeardBounds beard;
+        private final int width;
+        private final int height;
+
+        Beard(IBeardBounds beard, int width, int height) {
+            this.beard = beard;
+            this.width = width;
+            this.height = height;
+        }
+
+        @Override
+        public void eval(int cellY, int cellZ, int minX, int minY, int minZ) {
+            // La celda es width x height x width (XZ cuadrados, Y distinto).
+            final boolean zero = this.beard.organellium$zeroIn(minX, minY, minZ,
+                    minX + this.width - 1, minY + this.height - 1, minZ + this.width - 1);
+            this.lo = zero ? 0.0D : Double.NEGATIVE_INFINITY;
+            this.hi = zero ? 0.0D : Double.POSITIVE_INFINITY;
         }
     }
 
