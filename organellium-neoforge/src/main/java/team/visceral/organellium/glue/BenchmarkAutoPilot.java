@@ -160,6 +160,24 @@ public final class BenchmarkAutoPilot {
     }
 
     private volatile boolean worldBootstrapped;
+
+    // [FIX 2026-10-18] REQUEST AUSENTE = ERROR, NO ESPERA INFINITA.
+    // SINTOMA (medido): una corrida se quedo en la pantalla de titulo para siempre. El log no tenia
+    // NI UNA mencion del request (ni "request loaded" ni "consumed") y el jstack mostraba al Render
+    // thread en `limitDisplayFPS` con el servidor integrado SIN ARRANCAR: `onScreenInit` no armaba
+    // nada porque `pendingMode` seguia null.
+    // CAUSA: `benchmark-request.txt` es UN archivo compartido y el harness lo lee en la pantalla de
+    // titulo. Cualquier otra instancia del cliente que quede viva (un kill que no reapeo bien) se
+    // sienta en el titulo y se COME el request del run siguiente, que entonces no arma nunca.
+    // El runner ya sabe leer esta situacion ("una corrida SIN DONE no es un dato: es un fallo de
+    // arranque"), pero no la alcanzaba porque el cliente no moria: se quedaba esperando.
+    // => Un request ausente es un ERROR DE CONFIGURACION: se grita y se sale con codigo != 0.
+    // Se da una ventana de gracia (no un contador puro) por si el archivo tarda en aparecer: si
+    // armamos al instante en el caso normal, la gracia no cuesta nada (^o^)
+    private static final long ARM_GRACE_NS = 30_000_000_000L;
+    private static final int ARM_MIN_ATTEMPTS = 3;
+    private int armAttempts;
+    private long armDeadlineNs;
     private volatile boolean started;
     private volatile boolean exiting;
     private volatile boolean viewDriftWarned;
@@ -363,6 +381,21 @@ public final class BenchmarkAutoPilot {
             loadRequestFile();
         }
         if (pendingMode == null) {
+            // [FIX 2026-10-18] Sin request NO se espera infinito: se grita y se sale.
+            // Antes: `return;` a secas => el cliente se quedaba en el titulo para siempre, el run
+            // consumia el timeout entero y el log no decia NADA (la peor combinacion: silencio).
+            armAttempts++;
+            if (armAttempts == 1) {
+                armDeadlineNs = System.nanoTime() + ARM_GRACE_NS;
+            }
+            if (armAttempts >= ARM_MIN_ATTEMPTS && System.nanoTime() >= armDeadlineNs) {
+                LOGGER.error("BENCHMARK SIN REQUEST: no hay benchmark-request.txt en {} tras {} intentos "
+                                + "de pantalla de titulo. NO se espera mas (antes esto colgaba para siempre). "
+                                + "Causa tipica: OTRA instancia del cliente estaba viva y consumio el archivo "
+                                + "(un kill que no reapeo bien). Revisar procesos del juego antes de re-lanzar.",
+                        Minecraft.getInstance().gameDirectory, armAttempts);
+                Runtime.getRuntime().halt(2);
+            }
             return;
         }
         worldBootstrapped = true;
