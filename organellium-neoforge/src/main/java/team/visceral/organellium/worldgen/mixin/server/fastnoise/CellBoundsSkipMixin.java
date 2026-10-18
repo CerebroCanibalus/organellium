@@ -47,7 +47,7 @@ import team.visceral.organellium.worldgen.cellbounds.IHighAir;
 import java.util.List;
 
 @Mixin(NoiseChunk.class)
-public abstract class CellBoundsSkipMixin {
+public abstract class CellBoundsSkipMixin implements team.visceral.organellium.worldgen.cellbounds.ICellSortState {
 
     @Unique
     private static final boolean ORGANELLIUM$ENABLED =
@@ -72,6 +72,18 @@ public abstract class CellBoundsSkipMixin {
     @Unique private CellBounds.Node[] organellium$bounds;
     /** true mientras se recorre una celda salteada: `getInterpolatedState` devuelve AIRE. */
     @Unique private boolean organellium$skipping;
+    /** Modo de la celda actual: NORMAL / AIR / SOLID. Lo consume `doFill` (mixin aparte). */
+    @Unique private int organellium$cellMode = team.visceral.organellium.worldgen.cellbounds.ICellSortState.NORMAL;
+
+    @Override
+    public int organellium$cellMode() {
+        return this.organellium$cellMode;
+    }
+
+    @Override
+    public void organellium$setCellMode(int mode) {
+        this.organellium$cellMode = mode;
+    }
 
     @Inject(method = "initializeForFirstCellX", at = @At("HEAD"))
     private void organellium$compile(CallbackInfo ci) {
@@ -102,6 +114,7 @@ public abstract class CellBoundsSkipMixin {
     @Inject(method = "selectCellYZ", at = @At("HEAD"), cancellable = true)
     private void organellium$skipCell(int cellY, int cellZ, CallbackInfo ci) {
         this.organellium$skipping = false;
+        this.organellium$cellMode = team.visceral.organellium.worldgen.cellbounds.ICellSortState.NORMAL;
         final CellBounds.Node[] nodes = this.organellium$bounds;
         if (nodes == null || nodes.length == 0) {
             return;
@@ -144,6 +157,7 @@ public abstract class CellBoundsSkipMixin {
         high.organellium$skippedCell(false, minX + this.cellWidth - 1, minY, minZ + this.cellWidth - 1);
 
         this.organellium$skipping = true;
+        this.organellium$cellMode = team.visceral.organellium.worldgen.cellbounds.ICellSortState.AIR;
         CellBoundsTelemetry.skipDone();
         ci.cancel();
     }
