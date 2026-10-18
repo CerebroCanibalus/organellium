@@ -178,7 +178,11 @@ public class MixinPlugin implements IMixinConfigPlugin {
             "organellium.fill.lerp3hoist"),
             // F1b.14 (2026-10-18): sonda del CacheAllInCell (lectura de array vs fallback).
             Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.CacheAllInCellProbeMixin",
-            "organellium.fill.probe.interp"));
+            "organellium.fill.probe.interp"),
+            // F1b.15 (2026-10-18): salida temprana del acuifero (port MIT de C2ME/FastChunkGen).
+            // Ataca el 29,2% del fill: 99.099 llamadas/chunk, 69% al cuerpo caro.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.fastnoise.AquiferHighAirMixin",
+            "organellium.aquifer.highair"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

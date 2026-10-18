@@ -610,6 +610,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         providers.systemProperty("organellium.fill.lerp3hoist").orNull?.let {
             systemProperty("organellium.fill.lerp3hoist", it)
         }
+        // [DELTA] (2026-10-18) F1b.15: salida temprana "high air" del acuifero (default FALSE).
+        providers.systemProperty("organellium.aquifer.highair").orNull?.let {
+            systemProperty("organellium.aquifer.highair", it)
+        }
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))
             systemProperty("organellium.engine.force", providers.systemProperty("organellium.engine.force").getOrElse("false"))
             // F8.4.C: parallel NOISE phase — submit EngineChunkFiller.fill() to worker pool.
