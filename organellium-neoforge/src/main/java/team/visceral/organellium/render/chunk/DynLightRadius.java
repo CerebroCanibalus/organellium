@@ -19,14 +19,31 @@ package team.visceral.organellium.render.chunk;
 
 public final class DynLightRadius {
 
-    /** Minimo (default). Antes el radio era 8 fijo; el piso sube a 32. */
-    public static final int MIN = 32;
+    /**
+     * [DELTA] 2026-10-19: EL MINIMO (y la escalera) - EL "GRISACEO FEO" QUE REPORTO EL GENERAL.
+     *
+     * <p><b>EL NUMERO</b>: el radio es el alcance del termino por fragmento y la caida es
+     * CUADRATICA (`att = (1 - d/r)^2`): con radio 32, a la mitad del radio (16 bloques) todavia queda
+     * el 25 % de la luz, y a 24 bloques el 6 %. Vanilla: una antorcha alcanza ~14 bloques y ahi muere.
+     * Con radio 32 el charco de luz tiene ~17 bloques de radio visible => la zona brightly iluminada
+     * (donde `k` satura a 1 y el brillo se va al techo 0.98) es ENORME => el suelo se lava a blanco
+     * y, como la saturacion se pierde al blanquear, se lee GRIS ("un efecto grisaceo feo", con
+     * "circulos cortados" alrededor de las antorchas: el circulo es el borde del charco).
+     *
+     * <p><b>LO QUE NO SE PODIA HACER</b>: con el piso en 32, el usuario NO PODIA bajar el radio (el
+     * slider empieza en el minimo) => el problema no tenia salida desde el menu. Por eso el piso
+     * baja a 8 (el valor de antes de que el piso subiera) y la escalera incluye 16.
+     */
+    public static final int MIN = 8;
 
     /** Maximo. */
     public static final int MAX = 512;
 
-    /** Los 9 escalones, razon ~sqrt(2). Indice 0 = MIN (default), ultimo = MAX. */
-    public static final int[] STEPS = { 32, 45, 64, 91, 128, 181, 256, 362, 512 };
+    /**
+     * [DELTA] 2026-10-19: la escalera, de 8 a 512, razon ~sqrt(2) (13 escalones). Antes: 9 escalones
+     * de 32 a 512 (el minimo era 32 => sin salida para el usuario).
+     */
+    public static final int[] STEPS = { 8, 12, 16, 24, 32, 45, 64, 91, 128, 181, 256, 362, 512 };
 
     private DynLightRadius() {
     }

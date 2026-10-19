@@ -75,7 +75,14 @@ public class OrganelliumOptions {
         // [DELTA] L2-Vulkan (2026-10-19): RADIO de la luz dinamica/coloreada. Es una perilla de
         // JUGADOR (menu de opciones), no un system property. Default = minimo (32). La escalera
         // valida y el mapeo NO lineal del slider viven en `DynLightRadius`.
-        public int dynamicLightRadius = 32;
+        // [DELTA] 2026-10-19: el default BAJA de 32 a 16. Con 32 y la caida cuadratica
+        // (`att = (1-d/r)^2`), a 16 bloques todavia queda el 25% de la luz => el charco de una
+        // antorcha tiene ~17 bloques de radio, la zona saturada (brillo al techo) es enorme y el
+        // suelo se lava a blanco => se lee GRIS ("efecto grisaceo feo" reportado con capturas).
+        // En vanilla una antorcha alcanza ~14 bloques. Con 16 el charco es el de una antorcha y,
+        // ademas, el slider ahora puede bajar a 8 (antes el minimo era 32: el usuario no tenia
+        // salida). Ver `DynLightRadius`.
+        public int dynamicLightRadius = 16;
     /**
      * [DELTA] C2b (2026-10-19): escalon de luz de NOCHE (0..3). 0 = vanilla, 3 = negro puro.
      *
