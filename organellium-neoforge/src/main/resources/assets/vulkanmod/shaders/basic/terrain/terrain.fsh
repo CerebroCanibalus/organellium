@@ -99,12 +99,41 @@ bool orgOccluded(vec3 from, vec3 to, float step) {
 
 // [DELTA] C2 (2026-10-19): EL CAMPO DE IRRADIACIA -- el reemplazo del nivel de bloque.
 //
-// POR QUE UN FETCH Y NO UN MARCH: el costo. El horneado (field_bake.csh) ya resolvio emisores, oclusion y
-// color POR MUESTRA Y POR CAMBIO; el fragment solo lee el resultado. Mismo reparto que el DDA: el trabajo
-// pesado no se hace por pixel.
+// POR QUE UN FETCH (BUENO, OCHO) Y NO UN MARCH: el costo. El horneado (field_bake.csh) ya resolvio
+// emisores, oclusion y color POR MUESTRA Y POR CAMBIO; el fragment solo lee el resultado.
 //
-// MEDIA RESOLUCION (1 muestra cada 2 bloques) con `texelFetch`, SIN interpolacion: el atlas haria sangrar
-// un tile con el vecino, que es otra zona del mundo.
+// POR QUE TRILINEAL MANUAL Y NO EL FILTRADO DEL HARDWARE: el atlas hace que un texel del borde del tile
+// tenga por vecino a OTRA zona del mundo => el filtrado del hardware SANGRA. Pero interpolar hace falta:
+// con `texelFetch` a secas la luz queda en escalones de 2 bloques y se ven CORTES BRUSCOS entre dos
+// fuentes de color distinto (reportado con captura). => se interpolan las 8 muestras vecinas PIDIENDOLAS
+// EN ESPACIO DE MUNDO: los vecinos de una muestra son contiguos de verdad (cruzan de seccion sin
+// problema) y el resultado es suave. Sigue siendo mas barato que el DDA + el loop de K fuentes.
+//
+// Las constantes del atlas van a nivel de archivo y ANTES de las funciones: GLSL exige declaracion antes
+// de uso y el error apunta a la constante, no a la funcion (landmine medida, 1 corrida).
+const int TILE_W = 64;
+const int TILE_H = 8;
+const int TILES_PER_ROW = 16;
+const int FIELD_LATTICE = 8;         // muestras por eje de seccion (1 cada 2 bloques)
+
+/** Una muestra del campo, por INDICE DE MUESTRA en el espacio de la caja (no del tile).
+ *  OJO: el parametro NO se puede llamar `sample` -- es palabra RESERVADA en GLSL y el error que da es
+ *  `unexpected SAMPLE, expecting RIGHT_PAREN` (medido, costo 1 corrida: yo mismo escribi la lista de
+ *  reservadas en el plan y despues use una). */
+vec3 fieldSample(ivec3 smp) {
+    ivec3 maxSample = ivec3(ORG_BOX_X * FIELD_LATTICE - 1, ORG_BOX_Y * FIELD_LATTICE - 1,
+                            ORG_BOX_Z * FIELD_LATTICE - 1);
+    smp = clamp(smp, ivec3(0), maxSample);
+    ivec3 sec = smp >> 3;                          // 8 muestras por eje de seccion
+    ivec3 ls = smp & 7;
+    int slot = ((sec.y * ORG_BOX_Z) + sec.z) * ORG_BOX_X + sec.x;
+    int tileX = slot % TILES_PER_ROW;
+    int tileY = slot / TILES_PER_ROW;
+    ivec2 texel = ivec2(tileX * TILE_W + ls.y * 8 + ls.x, tileY * TILE_H + ls.z);
+    uvec4 t = texelFetch(Sampler6, texel, 0);
+    return vec3(t.rgb) / 255.0;
+}
+
 vec3 orgField(vec3 blockWorld) {
     if (u_OrgField.w <= 0.0) {
         return vec3(0.0);
@@ -117,20 +146,21 @@ vec3 orgField(vec3 blockWorld) {
             || local.z >= float(ORG_BOX_Z * 16)) {
         return vec3(0.0);              // fuera de la caja: sin dato => sin aporte (mejor que inventar luz)
     }
-    // Las constantes van DENTRO de la funcion a proposito: GLSL exige declaracion antes de uso y el error
-    // apunta a la constante, no a la funcion (landmine medida, 1 corrida).
-    const int TILE_W = 64;
-    const int TILE_H = 8;
-    const int TILES_PER_ROW = 16;
     ivec3 l = ivec3(local);
-    ivec3 sec = l >> 4;                // division entera por 16 (l >= 0, garantizado arriba)
-    ivec3 ls = (l & 15) >> 1;          // media resolucion: 1 muestra cada 2 bloques
-    int slot = ((sec.y * ORG_BOX_Z) + sec.z) * ORG_BOX_X + sec.x;
-    int tileX = slot % TILES_PER_ROW;
-    int tileY = slot / TILES_PER_ROW;
-    ivec2 texel = ivec2(tileX * TILE_W + ls.y * 8 + ls.x, tileY * TILE_H + ls.z);
-    uvec4 t = texelFetch(Sampler6, texel, 0);
-    return vec3(t.rgb) / 255.0;
+    ivec3 s0 = l >> 1;                             // indice de la muestra (2 bloques cada una)
+    vec3 fr = vec3(l - (s0 << 1)) * 0.5;           // fraccion dentro de la celda: 0 o 0.5
+    vec3 light = vec3(0.0);
+    for (int dz = 0; dz <= 1; dz++) {
+        for (int dy = 0; dy <= 1; dy++) {
+            for (int dx = 0; dx <= 1; dx++) {
+                float w = (dx == 0 ? 1.0 - fr.x : fr.x)
+                        * (dy == 0 ? 1.0 - fr.y : fr.y)
+                        * (dz == 0 ? 1.0 - fr.z : fr.z);
+                light += w * fieldSample(s0 + ivec3(dx, dy, dz));
+            }
+        }
+    }
+    return light;
 }
 
 layout(binding = 2) uniform sampler2D Sampler0;
@@ -192,6 +222,17 @@ vec3 slopeNormal(vec2 inTile, float traceZ, vec3 viewDir, vec2 dcdx, vec2 dcdy) 
 }
 
 void main() {
+    // [DELTA] C2-fix (2026-10-19): MODO DEBUG del campo (u_OrgField.w = 2, lo pone
+    // `-Dorganellium.light.field.debug=true`). Pinta la luz del campo CRUDA: separa "el campo NO LLEGA
+    // al shader" de "llega y la composicion lo tapa". Los dos se ven IDENTICO (pantalla negra) y mandan
+    // a buscar el bug al lugar equivocado -- costo 1 corrida aprenderlo.
+    if (u_OrgField.w > 1.5) {
+        // El tinte AZUL constante es el marcador de "este shader SI se esta dibujando": sin el, una
+        // pantalla negra es indistinguible de "el terreno no se dibuja" (y manda a buscar el bug al
+        // lugar equivocado). Si se ve azul oscuro => el terreno dibuja y `orgField` devuelve 0.
+        fragColor = vec4(orgField(worldPos) * 3.0 + vec3(0.0, 0.0, 0.2), 1.0);
+        return;
+    }
     if (CamilleActive < 0.5) {
         vec4 texelColor = texture(Sampler0, texCoord0);
     vec4 vanillaColor = texelColor * vertexColor;
@@ -259,16 +300,25 @@ void main() {
                 vanillaColor.rgb = organellium_apply_light(vanillaColor.rgb, lightColor, min(kSum, 1.0), emitterHit);
             }
         }
-        // [DELTA] C2 (2026-10-19): EL CAMPO ENTRA COMO LUZ Y SE SUMA, no se multiplica.
+    // [DELTA] C2-fix (2026-10-19): EL CAMPO ENTRA COMO LUZ, CON PRESUPUESTO.
     //
-    // POR QUE SUMAR Y NO MULTIPLICAR (decision medida en el diseno): en una CUEVA el termino de cielo es 0
-    // => multiplicar daria CERO aporte del campo justo donde mas se necesita. Sumado, el campo ilumina la
-    // cueva y en el exterior se suma a la luz del sol.
+    // POR QUE SUMAR Y NO MULTIPLICAR: en una CUEVA el termino de cielo es 0 => multiplicar daria CERO
+    // aporte del campo justo donde mas se necesita. Sumado, el campo ilumina la cueva y en el exterior
+    // se suma a la luz del sol.
+    //
+    // POR QUE CON PRESUPUESTO (`min(propia, 1 - vertexColor)`) Y NO A SECAS: la irradiancia SUMA, pero
+    // un pixel no puede pasar de blanco. Sumar a secas LAVABA el terreno cerca de un emisor de dia
+    // (donde el sol ya llena el pixel) -- y esa es la mitad del reporte del General ("no se mezcla con
+    // la luz ambiental del sol o la noche"). Con el presupuesto la luz propia LLENA lo que la ambiente
+    // dejo libre: de noche aporta entera, de dia no aporta (el sol ya esta ahi) y al atardecer entra de
+    // a poco. Y MEZCLA COLOR por construccion: son dos terminos RGB que se suman.
     //
     // POR QUE MULTIPLICA AL COLOR CRUDO DE LA TEXTURA y no a `vanillaColor`: el tinte de bioma y el AO
     // viven DENTRO de `vertexColor` mezclados con la luz => no se pueden separar (mejora declarada: C6).
     vec3 fieldLight = orgField(worldPos);
-    vanillaColor.rgb += texelColor.rgb * fieldLight;
+    vec3 ownLight = fieldLight;
+    vec3 room = max(vec3(0.0), vec3(1.0) - vertexColor.rgb);
+    vanillaColor.rgb += texelColor.rgb * min(ownLight, room);
 
     fragColor = linear_fog(vanillaColor, vertexDistance, FogStart, FogEnd, FogColor);
         return;
@@ -325,10 +375,25 @@ void main() {
         traceZ = rayHeight;
     }
 
-    vec4 color = textureLod(Sampler0, uv, 0.0) * vertexColor;
+    vec4 texel = textureLod(Sampler0, uv, 0.0);
+    vec4 color = texel * vertexColor;
     if (color.a < AlphaCutout) {
         discard;
     }
+    // [DELTA] C2-fix (2026-10-19): EL CAMPO EN EL CAMINO CAMILLE.
+    //
+    // POR QUE ESTE BLOQUE EXISTE (landmine medida, costo 1 corrida): `terrain.fsh` tiene DOS caminos
+    // (`CamilleActive`) y el campo estaba SOLO en el de `CamilleActive < 0.5`. Con Camille activo el
+    // terreno que se DIBUJA es el de ESTA rama => la luz del campo no se veia, y el sintoma era "un
+    // cuarto a oscuras queda NEGRO", que es indistinguible de "el campo no funciona" (el peor sintoma
+    // posible: manda a buscar el bug al lugar equivocado). Es la MISMA familia de error que la luz
+    // implementada en el camino GL -- se escribe en el camino que NO se dibuja.
+    // => TODO shader que dibuje terreno tiene que aplicar la luz. (o_O)
+    //
+    // Va ANTES del sombreado de relieve/POM a proposito: esos multiplicadores son de la SUPERFICIE, no
+    // de la luz, asi que la luz propia tambien tiene que recibirlos.
+    vec3 fieldRoom = max(vec3(0.0), vec3(1.0) - vertexColor.rgb);
+    color.rgb += texel.rgb * min(orgField(worldPos), fieldRoom);
 
     vec4 nSample = textureLod(Sampler4, uv, 0.0);
     vec2 nxy = nSample.rg * 2.0 - 1.0;

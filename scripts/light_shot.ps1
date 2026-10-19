@@ -1,0 +1,92 @@
+# light_shot.ps1 - UNA CORRIDA = UNA ESCENA + CAPTURAS. El instrumento del trabajo visual.
+#
+# POR QUE EXISTE (2026-10-19, pedido del General: "como no voy a estar, toma screenshots para
+# comprobar las cosas visualmente"): una mejora de RENDER no se verifica con un log. Se verifica
+# MIRANDO. Pero "mirar" sin control no sirve: hay que poder comparar antes/despues, y para eso la
+# escena tiene que ser la MISMA (misma seed, misma hora, misma camara, mismos bloques).
+#
+# QUE HACE: escribe `organellium-neoforge/run/benchmark-request.txt` con mode=screenshot y la ESCENA
+# (comandos vanilla separados por `;`, uno por tick), lanza el cliente y deja los PNG en
+# build/light-shots/screenshots/.
+#
+# USO:
+#   .\scripts\light_shot.ps1 -Name cueva -Cmds "tp @s 0 203 0 0 0;fill -10 200 -10 10 210 10 stone;..."
+#
+# OJO con las comillas: los comandos llevan espacios. En PowerShell, `-Cmds` toma UNA cadena.
+
+param(
+    [Parameter(Mandatory = $true)][string]$Name,
+    [string]$Cmds = '',
+    [string]$Cam = '',
+    [long]$Daytime = 18000,
+    [int]$Wait = 60,
+    [int]$Settle = 120,
+    [int]$Shots = 2,
+    [int]$ShotStep = 20,
+    [int]$View = 8,
+    [int]$Person = 1,
+    [string]$Seed = '1024',
+    [switch]$Regen,
+    # Flags del juego. Por defecto: el backend canonico + la luz dinamica (el estado que se quiere
+    # fotografiar). Se puede pisar con -Extra.
+    [string[]]$Extra = @('-Dorganellium.render.backend=vulkan', '-Dorganellium.render.dynamicLight=true')
+)
+
+$ErrorActionPreference = 'Stop'
+
+$ScriptRoot = $PSScriptRoot
+$RepoRoot   = Split-Path -Parent $ScriptRoot
+$RunDir     = Join-Path $RepoRoot 'organellium-neoforge\run'
+$ShotDir    = Join-Path $RepoRoot 'build\light-shots'
+$ReqPath    = Join-Path $RunDir 'benchmark-request.txt'
+
+if (-not (Test-Path $RunDir))  { New-Item -ItemType Directory -Path $RunDir  -Force | Out-Null }
+if (-not (Test-Path $ShotDir)) { New-Item -ItemType Directory -Path $ShotDir -Force | Out-Null }
+
+# Un cliente vivo se COME el request (bug medido 2026-10-18: el run queda mudo y sin salida).
+# El filtro es ESPECIFICO a proposito: el daemon de Gradle tambien es un java.exe y matarlo (o
+# abortar por el) seria el error opuesto.
+$alive = Get-CimInstance Win32_Process -Filter "Name='java.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -match 'devlaunch|net\.minecraft\.client\.main|MinecraftLauncher' }
+if ($alive) {
+    Write-Host "[FAIL] hay un cliente del juego VIVO (PID $($alive.ProcessId -join ', '))."
+    Write-Host "       Ese proceso se comeria el request. Cerrarlo ANTES (taskkill /T /F /PID <pid>)."
+    exit 1
+}
+
+$lines = @(
+    'mode=screenshot',
+    "seed=$Seed",
+    "regen=$($Regen.IsPresent.ToString().ToLower())",
+    "outdir=$ShotDir",
+    "shot=$Name",
+    "daytime=$Daytime",
+    "wait=$Wait",
+    "settle=$Settle",
+    "shots=$Shots",
+    "shotstep=$ShotStep",
+    "view=$View",
+    "person=$Person"
+)
+if ($Cam -ne '')  { $lines += "cam=$Cam" }
+if ($Cmds -ne '') { $lines += "cmds=$Cmds" }
+
+# ASCII explicito: el request es un archivo de datos simple (regla del proyecto: ASCII puro).
+Set-Content -Path $ReqPath -Value $lines -Encoding ASCII
+
+# Timeout: el mismo presupuesto que usa el autopilot, mas margen de arranque de JVM/Gradle.
+$inGame = [Math]::Max(180, [int](($Wait + $Cmds.Split(';').Count + $Settle + $Shots * $ShotStep) / 20) + 180)
+$timeoutSec = $inGame + 240
+
+Write-Host "[INFO] light_shot: name=$Name daytime=$Daytime person=$Person view=$View shots=$Shots"
+Write-Host "[INFO] escena: $($Cmds.Split(';').Count) comandos, settle=$Settle"
+Write-Host "[INFO] capturas => $ShotDir\screenshots"
+if ($Extra.Count -gt 0) { Write-Host "[INFO] flags: $($Extra -join ' ')" }
+
+& "$ScriptRoot\lib\run_gradle_task.ps1" -Task runClient -TimeoutSec $timeoutSec -ExtraArgs $Extra
+
+Write-Host "[INFO] PNGs:"
+Get-ChildItem (Join-Path $ShotDir 'screenshots') -Filter "$Name*.png" -ErrorAction SilentlyContinue |
+    ForEach-Object { Write-Host ("  " + $_.FullName + "  " + $_.Length + " B") }
+
+exit $LASTEXITCODE

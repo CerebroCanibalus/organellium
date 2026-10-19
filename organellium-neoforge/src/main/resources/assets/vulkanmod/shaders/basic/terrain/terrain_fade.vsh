@@ -9,6 +9,9 @@ layout (binding = 0) uniform UniformBufferObject {
     float WindTime;
     float WindStrength;
     vec3 CameraWorldPos;
+    // [DELTA] C2-fix (2026-10-19): ver terrain.vsh -- 1 = el CAMPO es dueno del nivel de bloque (se
+    // muestrea la COLUMNA DE CIELO), 0 = lectura de vanilla. Mismo layout y mismo espejo Java.
+    float u_FieldSky;
 };
 
 layout (push_constant) uniform pushConstant {
@@ -45,7 +48,8 @@ void main() {
     gl_Position = MVP * pos;
 
     vertexDistance = fog_distance(pos.xyz, 0);
-    vertexColor = Color * sample_lightmap2(Sampler2, Position.a);
+    vertexColor = Color * (u_FieldSky > 0.5 ? sample_lightmap_sky(Sampler2, Position.a)
+                                            : sample_lightmap2(Sampler2, Position.a));
     texCoord0 = UV0 * UV_INV;
     worldPos = pos.xyz;
     fadeAlpha = float((gl_InstanceIndex >> 24) & 127) / 127.0;

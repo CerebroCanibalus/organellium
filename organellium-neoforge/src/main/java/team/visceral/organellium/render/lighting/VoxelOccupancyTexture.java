@@ -73,7 +73,7 @@ public final class VoxelOccupancyTexture {
                         .createVulkanImage();
             }
             image.uploadSubTextureAsync(0, WIDTH, HEIGHT, 0, 0, 0, 0, WIDTH, staging);
-            VTextureSelector.bindTexture(SLOT, image);
+            VTextureSelector.bindOwnedTexture(SLOT, image);
             register();
         } catch (Throwable t) {
             failed = true;
@@ -90,10 +90,19 @@ public final class VoxelOccupancyTexture {
      */
     public static void setOrigin(double originBlockX, double originBlockY, double originBlockZ,
                                  double camX, double camY, double camZ, boolean enabled) {
+        // OJO: `MappedBuffer.putFloat(idx, f)` toma `idx` como OFFSET EN BYTES (hace
+        // `UNSAFE.putFloat(ptr + idx, f)`), NO como indice de float. Con 0/1/2/3 las escrituras 2..4
+        // quedan DESALINEADAS y se pisan => el vec4 queda con basura.
+        //
+        // MEDIDO (2026-10-19): con el bug, `u_OrgGrid` llegaba con denormales => `orgSolid` caia
+        // fuera de la caja SIEMPRE y devolvia false ("sin dato = no ocluye") => las SOMBRAS DEL DDA
+        // nunca existieron, sin ningun error en el log. El mismo bug estaba en el origen del CAMPO
+        // (OrganelliumField), que es por lo que la luz horneada tampoco se veia.
+        // => Todo `putFloat` de un vec4 en este arbol va 0, 4, 8, 12. (o_O)
         ORG.putFloat(0, (float) (originBlockX - camX));
-        ORG.putFloat(1, (float) (originBlockY - camY));
-        ORG.putFloat(2, (float) (originBlockZ - camZ));
-        ORG.putFloat(3, enabled ? 1.0f : 0.0f);
+        ORG.putFloat(4, (float) (originBlockY - camY));
+        ORG.putFloat(8, (float) (originBlockZ - camZ));
+        ORG.putFloat(12, enabled ? 1.0f : 0.0f);
     }
 
     private static void register() {

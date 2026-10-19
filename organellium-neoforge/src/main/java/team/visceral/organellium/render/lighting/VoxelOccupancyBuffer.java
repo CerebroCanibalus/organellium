@@ -144,8 +144,22 @@ public final class VoxelOccupancyBuffer {
             missingSections++;
             Arrays.fill(SCRATCH, 0);
         }
-        STAGING.position(slot * INTS_PER_SLOT);
+        // [DELTA] C3 (2026-10-19): DETECCION DE CAMBIO -> el CAMPO se re-hornea SOLO si la solidez
+        // cambio. Importa aunque no haya ningun emisor nuevo: una pared nueva cambia las SOMBRAS (es el
+        // termino de oclusion del horneado). Se compara contra el staging, que ES el estado anterior.
+        int base = slot * INTS_PER_SLOT;
+        boolean changed = false;
+        for (int i = 0; i < INTS_PER_SLOT; i++) {
+            if (STAGING.get(base + i) != SCRATCH[i]) {
+                changed = true;
+                break;
+            }
+        }
+        STAGING.position(base);
         STAGING.put(SCRATCH);
+        if (changed) {
+            OrganelliumField.markDirtyAround(slot);
+        }
     }
 
     /**

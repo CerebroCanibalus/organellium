@@ -82,6 +82,7 @@ public final class SectionEmitters {
     public static void writeSlot(LevelReader level, int slot, int sx, int sy, int sz) {
         int base = slot * UINTS_PER_SECTION;
         int count = 0;
+        boolean changed = false;
         if (level != null) {
             int bx0 = sx * 16;
             int by0 = sy * 16;
@@ -99,8 +100,21 @@ public final class SectionEmitters {
                         int r = clamp255(Math.round(c[0] * 255.0f));
                         int g = clamp255(Math.round(c[1] * 255.0f));
                         int b = clamp255(Math.round(c[2] * 255.0f));
-                        STAGING_I.put(base + 1 + count * 2, x | (y << 4) | (z << 8) | (emission << 12));
-                        STAGING_I.put(base + 2 + count * 2, r | (g << 8) | (b << 16));
+                        int p0 = x | (y << 4) | (z << 8) | (emission << 12);
+                        int p1 = r | (g << 8) | (b << 16);
+                        // [DELTA] C3 (2026-10-19): DETECCION DE CAMBIO. Es lo que hace que el horneado
+                        // sea "por cambio" y no "por frame". Se compara ANTES de escribir: el staging ES
+                        // el estado anterior, asi que la comparacion es gratis (dos lecturas de int).
+                        // POR QUE ACA Y NO EN UN MIXIN DE setBlock: este barrido YA lee todos los
+                        // bloques de la seccion (no agrega ni una lectura) y cubre TODAS las causas de
+                        // cambio (colocacion, ruptura, explosion, piston, crecimiento), no solo las que
+                        // pasan por una funcion concreta.
+                        if (STAGING_I.get(base + 1 + count * 2) != p0
+                                || STAGING_I.get(base + 2 + count * 2) != p1) {
+                            changed = true;
+                        }
+                        STAGING_I.put(base + 1 + count * 2, p0);
+                        STAGING_I.put(base + 2 + count * 2, p1);
                         count++;
                     }
                 }
@@ -108,7 +122,13 @@ public final class SectionEmitters {
         } else {
             missingSections++;
         }
+        if (STAGING_I.get(base) != count) {
+            changed = true;
+        }
         STAGING_I.put(base, count);
+        if (changed) {
+            OrganelliumField.markDirtyAround(slot);
+        }
         writtenSinceReset++;
         if (count > 0) {
             sectionsWithEmitters++;

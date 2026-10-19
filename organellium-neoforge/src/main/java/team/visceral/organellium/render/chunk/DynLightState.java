@@ -80,6 +80,15 @@ public final class DynLightState {
         return DynLightRadius.snap(Organellium.options().quality.dynamicLightRadius);
     }
 
+    /**
+     * [DELTA] C3 (2026-10-19): el mismo radio, en ENTERO. Existe porque el CAMPO DE IRRADIANCIA tiene
+     * que usar EL MISMO alcance: es el mismo termino fisico (la luz de un emisor) y una antorcha
+     * colocada y una en la mano tienen que llegar igual, o el jugador ve DOS luces distintas.
+     */
+    public static int radiusBlocks() {
+        return (int) radius();
+    }
+
     /** La llama el renderer de chunks una vez por frame. Intensidad 0 = apagado. */
     public static void set(float x, float y, float z, float intensity, float r, float g, float b) {
         if (intensity <= 0.0f) {

@@ -82,6 +82,7 @@ public final class EmitterColor {
             double sr = 0.0;
             double sg = 0.0;
             double sb = 0.0;
+            double sw = 0.0;
             int n = 0;
             // Paso 2: la textura es chica y el promedio no necesita todos los pixeles.
             for (int y = 0; y < h; y += 2) {
@@ -95,16 +96,33 @@ public final class EmitterColor {
                     int r = px & 0xFF;
                     int g = (px >>> 8) & 0xFF;
                     int b = (px >>> 16) & 0xFF;
-                    sr += srgbToLinear(r / 255.0);
-                    sg += srgbToLinear(g / 255.0);
-                    sb += srgbToLinear(b / 255.0);
+                    double lr = srgbToLinear(r / 255.0);
+                    double lg = srgbToLinear(g / 255.0);
+                    double lb = srgbToLinear(b / 255.0);
+                    // [DELTA] C2-fix (2026-10-19): PESO POR SATURACION.
+                    //
+                    // MEDIDO con captura del General: la obsidiana llorosa salia muy DESATURADA cuando su
+                    // luz tiene que ser azul fuerte tendiendo a morado. Causa: el promedio PLANO de su
+                    // textura (azul + morado + motas oscuras) da un gris violaceo y las motas de color se
+                    // diluyen. El plan ya lo habia advertido ("un bloque multicolor da un promedio barro =>
+                    // sesgar hacia los pixeles con mas saturacion") y no estaba implementado.
+                    // Pesar por (max - min) hace que las motas manden; el piso 0.05 evita que un bloque
+                    // gris quede sin color.
+                    double wpx = Math.max(lr, Math.max(lg, lb)) - Math.min(lr, Math.min(lg, lb));
+                    if (wpx < 0.05) {
+                        wpx = 0.05;
+                    }
+                    sr += wpx * lr;
+                    sg += wpx * lg;
+                    sb += wpx * lb;
+                    sw += wpx;
                     n++;
                 }
             }
-            if (n == 0) {
+            if (n == 0 || sw <= 0.0) {
                 return WHITE;
             }
-            float[] out = { (float) (sr / n), (float) (sg / n), (float) (sb / n) };
+            float[] out = { (float) (sr / sw), (float) (sg / sw), (float) (sb / sw) };
             float max = Math.max(out[0], Math.max(out[1], out[2]));
             if (max > 0.001f) {
                 out[0] /= max;

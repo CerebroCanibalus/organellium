@@ -96,6 +96,11 @@ public class Uniforms {
         // se construyan los pipelines (`Renderer.init` llama a esto antes de `pipelineManager.initialize`)
         // o el supplier llega tarde y el uniform queda en null (crash medido: "this.values is null").
         vec4f_uniformMap.put("u_OrgField", team.visceral.organellium.render.lighting.OrganelliumField::org);
+        // [DELTA] C2-fix (2026-10-19): 1 = el campo es dueno del nivel de bloque => el VERTEX del
+        // terreno muestrea la COLUMNA DE CIELO de la tabla. Sin este flag el kill-switch del campo
+        // dejaria el mundo sin luz de bloque (el terreno ya no la lee).
+        vec1f_uniformMap.put("u_FieldSky",
+                () -> team.visceral.organellium.render.lighting.OrganelliumField.SAMPLE ? 1.0f : 0.0f);
         vec4f_uniformMap.put("FogColor", VRenderSystem::getShaderFogColor);
         vec4f_uniformMap.put("ExternalLodModelOffsetAndYOffset", ExternalTerrainRenderBridge::getModelOffsetAndYOffset);
         vec4f_uniformMap.put("ExternalLodRenderParams", ExternalTerrainRenderBridge::getRenderParams);

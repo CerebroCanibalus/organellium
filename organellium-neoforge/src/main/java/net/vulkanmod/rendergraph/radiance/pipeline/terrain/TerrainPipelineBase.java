@@ -22,6 +22,15 @@ abstract class TerrainPipelineBase {
         float WindTime;
         float WindStrength;
         Vector3f CameraWorldPos;
+        // [DELTA] C2-fix (2026-10-19): 1 = el CAMPO es dueno del nivel de bloque => el VERTEX muestrea
+        // la COLUMNA DE CIELO de la tabla (si no, la misma luz entraria dos veces). 0 = el campo no
+        // corre => lectura de vanilla (bloque + cielo), que es lo que hace que el kill-switch
+        // `organellium.light.field=false` deje el mundo como estaba.
+        // std140: `vec3 CameraWorldPos` cae en la ranura 80..92 y este float en 92 => el bloque pasa de
+        // 92 a 96 bytes. El GLSL de terrain.vsh / terrain_fade.vsh lo declara IGUAL y AL FINAL.
+        // (Es el unico consumidor de este VertexUbo: los pipelines de SOMBRA tienen el suyo,
+        // ShadowTerrainPipelineBase.VertexUbo, y usan shadow_terrain.vsh.)
+        float u_FieldSky;
     }
 
     @Ubo(stage = Stage.FRAGMENT, binding = 1)

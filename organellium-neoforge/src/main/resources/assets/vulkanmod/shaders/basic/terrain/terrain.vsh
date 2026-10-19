@@ -9,6 +9,14 @@ layout (binding = 0) uniform UniformBufferObject {
     float WindTime;
     float WindStrength;
     vec3 CameraWorldPos;
+    // [DELTA] C2-fix (2026-10-19): 1 = el CAMPO es dueno del nivel de bloque => este shader muestrea
+    // la COLUMNA DE CIELO (si no, la misma luz entraria dos veces). 0 = el campo no corre => se vuelve
+    // a la lectura de vanilla (bloque + cielo) para que el kill-switch `organellium.light.field=false`
+    // deje el mundo como estaba.
+    // std140: `vec3 CameraWorldPos` va en la ranura 80..92 y este `float` cae en 92 (el bloque pasa de
+    // 92 a 96 bytes) => el espejo Java (`TerrainPipelineBase.VertexUbo`) tiene que declararlo IGUAL y
+    // AL FINAL. Los DOS lados o ninguno.
+    float u_FieldSky;
 };
 
 layout (push_constant) uniform pushConstant {
@@ -44,7 +52,8 @@ void main() {
     gl_Position = MVP * pos;
 
     vertexDistance = fog_distance(pos.xyz, 0);
-    vertexColor = Color * sample_lightmap2(Sampler2, Position.a);
+    vertexColor = Color * (u_FieldSky > 0.5 ? sample_lightmap_sky(Sampler2, Position.a)
+                                            : sample_lightmap2(Sampler2, Position.a));
     texCoord0 = UV0 * UV_INV;
     worldPos = pos.xyz;
 

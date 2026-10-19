@@ -100,6 +100,23 @@ public final class BenchmarkAutoPilot {
     private volatile int pendingWait = 120;
     private volatile int pendingShots = 3;
     private volatile int pendingShotStep = 20;
+    /**
+     * [DELTA] 2026-10-19: LA ESCENA DEL TEST -- comandos vanilla (uno por tick) antes de disparar.
+     *
+     * <p><b>Por que hizo falta</b>: el modo `screenshot` solo sabia fijar hora y camara. Un test de
+     * LUZ necesita un MUNDO CONOCIDO (una sala sellada, bloques emisores de colores distintos, una
+     * pared para ver la sombra) y construirla a mano en cada corrida es imposible cuando el que mira
+     * no esta. Los comandos llegan por el request (`cmds=a;b;c`, separados por `;`) y se mandan UNO
+     * POR TICK: `fill` de un volumen grande en el mismo tick que un `setblock` deja el orden al azar
+     * del pipeline de comandos, y entonces la escena no es determinista. (o_O)</p>
+     */
+    private volatile String[] pendingCmds = new String[0];
+    /**
+     * Ticks de ASENTAMIENTO despues de la escena. No es ceremonia: la recoleccion de emisores es
+     * AMORTIZADA (4 slots por frame de 256 => ~64 frames para dar una vuelta) y una foto antes de eso
+     * sale con la luz a medio hornear. El valor por defecto (80) cubre una vuelta completa a 60 fps.
+     */
+    private volatile int pendingSettle = 80;
     private int shotState;
     private int shotTick;
     private int shotIndex;
@@ -255,6 +272,8 @@ public final class BenchmarkAutoPilot {
             Integer shots = null;
             Integer shotstep = null;
             Integer person = null;
+            Integer settle = null;
+            String[] cmds = null;
             for (String line : Files.readAllLines(req.toPath(), StandardCharsets.UTF_8)) {
                 String s = line.trim();
                 if (s.isEmpty() || s.startsWith("#")) {
@@ -345,6 +364,18 @@ public final class BenchmarkAutoPilot {
                         } catch (NumberFormatException ignored) {
                         }
                     }
+                    // [DELTA] 2026-10-19: la escena del test (ver pendingCmds).
+                    case "cmds" -> {
+                        if (!val.isBlank()) {
+                            cmds = val.split(";");
+                        }
+                    }
+                    case "settle" -> {
+                        try {
+                            settle = Integer.parseInt(val);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
                     default -> {
                     }
                 }
@@ -407,14 +438,21 @@ public final class BenchmarkAutoPilot {
                 this.pendingShots = shots != null ? Math.max(1, Math.min(24, shots)) : 3;
                 this.pendingShotStep = shotstep != null ? Math.max(1, Math.min(600, shotstep)) : 20;
                 this.pendingPerson = person != null ? (person == 3 ? 3 : 1) : 1;
+                // [DELTA] 2026-10-19: la escena + su asentamiento (ver pendingCmds / pendingSettle).
+                if (cmds != null) {
+                    this.pendingCmds = cmds;
+                }
+                this.pendingSettle = settle != null ? Math.max(0, Math.min(1200, settle)) : 80;
                 // Vista por defecto MAS GRANDE que en el pregen: aca la vista no es un confounder de
                 // tasa, es lo que se VE en la foto. 12 chunks dan paisaje sin matar el mesh.
                 this.pendingView = view != null ? Math.max(2, Math.min(32, view)) : 12;
-                this.timeoutSec = (this.pendingWait + (long) this.pendingShots * this.pendingShotStep) / 20L + 180L;
+                this.timeoutSec = (this.pendingWait + this.pendingCmds.length + this.pendingSettle
+                        + (long) this.pendingShots * this.pendingShotStep) / 20L + 180L;
                 LOGGER.info("Benchmark screenshot request loaded: name={} dir={} daytime={} cam={} "
-                                + "wait={} shots={} step={} view={} seed={} timeout={}s",
+                                + "wait={} cmds={} settle={} shots={} step={} view={} seed={} timeout={}s",
                         this.pendingShotName, this.pendingShotDir, this.pendingDaytime, this.pendingCam,
-                        this.pendingWait, this.pendingShots, this.pendingShotStep, this.pendingView,
+                        this.pendingWait, this.pendingCmds.length, this.pendingSettle,
+                        this.pendingShots, this.pendingShotStep, this.pendingView,
                         seed, this.timeoutSec);
                 consumeRequestFile(req);
                 return true;
@@ -623,7 +661,28 @@ public final class BenchmarkAutoPilot {
                     shotState = 2;
                 }
             }
+            // [DELTA] 2026-10-19: LA ESCENA -- un comando vanilla por tick, en orden.
             case 2 -> {
+                if (shotTick < pendingCmds.length) {
+                    String cmd = pendingCmds[shotTick].trim();
+                    if (!cmd.isEmpty() && mc.player != null && mc.player.connection != null) {
+                        mc.player.connection.sendCommand(cmd);
+                    }
+                    shotTick++;
+                } else {
+                    LOGGER.info("[Shot] escena aplicada: {} comandos", pendingCmds.length);
+                    shotTick = 0;
+                    shotState = 3;
+                }
+            }
+            // [DELTA] 2026-10-19: ASENTAMIENTO -- la recoleccion de emisores es amortizada.
+            case 3 -> {
+                if (++shotTick >= pendingSettle) {
+                    shotTick = 0;
+                    shotState = 4;
+                }
+            }
+            case 4 -> {
                 // [DELTA] 2026-10-19: las particulas se mandan UNA SOLA VEZ por foto, al empezar el
                 // estado. Antes las mandaba cada tick: con count alto eso es un FLOOD de particulas y
                 // el General lo sintio como lag (medido en vivo). Una sola vez alcanza: quedan vivas
@@ -639,7 +698,7 @@ public final class BenchmarkAutoPilot {
                     String name = pendingShots > 1 ? pendingShotName + "-" + shotIndex : pendingShotName;
                     ScreenshotCapture.grab(name);
                     if (++shotIndex >= pendingShots) {
-                        shotState = 3;
+                        shotState = 5;
                     }
                 }
             }

@@ -65,6 +65,8 @@ public final class OrganelliumFieldProbe {
     private static long mismatches;
     private static boolean tracedGate;
     private static boolean tracedWaiting;
+    /** [DELTA] C3: traza one-shot de "esperando a que el horneado amortizado termine". */
+    private static boolean tracedWaitingBake;
     /** El estado de los datos EN EL DISPARO (no en la lectura: el staging cambia entre los dos). */
     private static String dispatchStats;
 
@@ -129,6 +131,19 @@ public final class OrganelliumFieldProbe {
                 tracedWaiting = true;
                 Initializer.LOGGER.info("[FieldProbe] esperando a que la recoleccion de emisores de una "
                         + "vuelta completa (si no, la comparacion seria cero contra cero)");
+            }
+            return;
+        }
+        // [DELTA] C3 (2026-10-19): Y ESPERAR A QUE EL HORNEADO TERMINE. Con el horneado AMORTIZADO
+        // (una seccion por dispatch) el campo puede estar a medio hacer cuando la sonda dispara, y
+        // entonces compararia un CPU COMPLETO contra un GPU A MEDIAS => un DESAJUSTE que no es un bug
+        // de transporte. Es la misma leccion del gate vacuo, del otro lado: el instrumento tiene que
+        // esperar a que el dato este ASENTADO, no solo a que exista.
+        if (OrganelliumField.pending() > 0) {
+            if (!tracedWaitingBake) {
+                tracedWaitingBake = true;
+                Initializer.LOGGER.info("[FieldProbe] esperando a que el horneado amortizado termine "
+                        + "(pendientes={})", OrganelliumField.pending());
             }
             return;
         }

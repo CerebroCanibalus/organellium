@@ -19,6 +19,33 @@ public abstract class VTextureSelector {
 
     private static final VulkanImage whiteTexture = VulkanImage.createWhiteTexture();
 
+    /**
+     * [DELTA] C2-fix (2026-10-19): slots que ORGANELLIUM bindea a proposito.
+     *
+     * <p><b>Por que existe</b>: {@link #bindShaderTextures} recorre los samplers declarados por el
+     * pipeline y, cuando NO hay textura GL en ese indice, los PISA con {@code whiteTexture}. Los slots
+     * 5 (grilla de ocupacion) y 6 (campo de irradiancia) no tienen textura GL: la grilla y el campo
+     * son imagenes ENTERAS ({@code R8G8B8A8_UINT}) que bindea Organellium una vez por frame. Con el
+     * fallback a blanco, el shader del terreno leia una textura {@code UNORM} por un {@code usampler2D}
+     * => lectura indefinida (0) => **el campo y la grilla llegaban como CERO**, sin ningun error.
+     * Y se llama antes de CADA dibujo del terreno ({@code WorldRenderer:349,388,458,604,690}), asi que
+     * el rebind de un frame no alcanzaba.
+     *
+     * <p><b>Por que el fallback condicional y no saltar por indice</b>: saltar "los slots >= 5" romperia
+     * los pases de post que usan esos bindings para SUS texturas (sombras, radiance), que las bindean a
+     * mano justo antes del dibujo: con la marca, esas siguen ganando (que es lo que quieren) y el
+     * fallback solo actua cuando NO hay nada bindeado. (⌒‿⌒)
+     */
+    private static final boolean[] ORGANELLIUM_OWNED = new boolean[SIZE];
+
+    /** Binds a slot whose owner is Organellium: `bindShaderTextures` no lo pisa con blanco. */
+    public static void bindOwnedTexture(int i, VulkanImage texture) {
+        bindTexture(i, texture);
+        if (i >= 0 && i < SIZE) {
+            ORGANELLIUM_OWNED[i] = true;
+        }
+    }
+
     private static int activeTexture = 0;
 
     public static void bindTexture(VulkanImage texture) {
@@ -70,7 +97,9 @@ public abstract class VTextureSelector {
             if (texture != null && texture.getVulkanImage() != null) {
                 VTextureSelector.bindTexture(state.imageIdx, texture.getVulkanImage());
             }
-            else {
+            else if (state.imageIdx < 0 || state.imageIdx >= SIZE || !ORGANELLIUM_OWNED[state.imageIdx]) {
+                // [DELTA] C2-fix: el fallback a blanco SOLO si el slot no tiene dueno explicito. Ver
+                // ORGANELLIUM_OWNED: pisar el campo/la grilla con una textura UNORM los volvia CERO.
                 VTextureSelector.bindTexture(state.imageIdx, whiteTexture);
             }
         }

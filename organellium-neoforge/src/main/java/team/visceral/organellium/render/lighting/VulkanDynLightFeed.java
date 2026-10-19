@@ -70,6 +70,11 @@ public final class VulkanDynLightFeed {
         // (la escena de la verificacion); el emisor real y el muestreo entran en C2/C3.
         OrganelliumField.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
         OrganelliumFieldProbe.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
+        // [DELTA] C2-fix (2026-10-19): y AHORA si se deja la imagen lista para el FRAGMENT. El horneado
+        // la deja en GENERAL (lo necesita tambien la sonda, que es otro compute) y el fragment la lee
+        // como sampler => tiene que estar en SHADER_READ_ONLY_OPTIMAL, que es lo que el vendor espera
+        // cuando la bindea (`Pipeline.DescriptorSets.needsUpdate` -> `image.readOnlyLayout()`).
+        OrganelliumField.publishToShaders(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
 
         // [DELTA] C2 (2026-10-19): el ORIGEN de la caja del campo, RELATIVO A LA CAMARA. Mismo patron y
         // mismo motivo que la grilla: `worldPos` del fragment ya es relativo a la camara, asi que la resta

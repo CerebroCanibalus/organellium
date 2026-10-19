@@ -14,8 +14,11 @@ import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 
 import team.visceral.organellium.render.lighting.DynLightCandidates;
+import team.visceral.organellium.render.lighting.OrganelliumField;
 
 import java.util.Arrays;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * [DELTA] L2-Vulkan (2026-10-19): el calculo de la luz dinamica, en UN SOLO lugar.
@@ -45,6 +48,12 @@ import java.util.Arrays;
  * {@code organellium.render.dynamicLight.gain} (perilla de brillo sin recompilar). (o^_^o)</p>
  */
 public final class DynLightSource {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("Organellium");
+
+    /** Traza one-shot de la POLITICA (que fuentes entran): sin esto, "el campo las lleva" y "no hay
+     * ninguna fuente" se ven IDENTICO en el log (cero fuentes). */
+    private static boolean tracedPolicy;
 
     /** Resultado reusado: 7 floats, sin allocaciones por frame. Indices = {x,y,z,int,r,g,b}. */
     private static final float[] OUT = new float[7];
@@ -200,21 +209,44 @@ public final class DynLightSource {
         DynLightCandidates.reset();
 
         // (a) emisores COLOCADOS. Se piden MAS que K para que la puntuacion tenga de donde elegir.
-        BlockPos[] near = WorldLightSource.nearestK(mc.level, mc.player, DynLightCandidates.MAX_CANDIDATES);
-        for (BlockPos p : near) {
-            if (p == null) {
-                continue;
+        //
+        // [DELTA] C2-fix (2026-10-19): LOS COLOCADOS SOLO ENTRAN SI EL CAMPO NO LOS LLEVA.
+        //
+        // MEDIDO (con captura, y es la causa de los 3 reportes mas graves del General): los emisores
+        // colocados entraban por DOS lados -- el CAMPO (horneado, con color y oclusion) Y este camino
+        // (por fragmento, con `organellium_apply_light`). La consecuencia no era "un poco mas de luz":
+        //   (1) `kSum` sumaba las 8 fuentes y SATURABA en 1,0 sobre TODO el cuarto (radio 32 + 4a
+        //       potencia no alcanza cuando hay 5 emisores juntos) => el modelo HSV subia el VALOR a
+        //       0,98 en toda la superficie => una NIEBLA GRIS pareja sin color ni falloff (el "fog raro
+        //       que no se quita ni iluminando");
+        //   (2) el mismo termino bajaba la SATURACION (ver el fix de `hsv.y` en organellium_light.glsl)
+        //       => los colores salian lavados;
+        //   (3) al saturar el valor, las SOMBRAS del campo (que si existen) quedaban tapadas.
+        // => UNA AUTORIDAD POR TERMINO: los emisores COLOCADOS los lleva el CAMPO; este camino se queda
+        // con las fuentes que NO pueden estar horneadas (la MANO y las ENTIDADES: un mob con antorcha,
+        // un item tirado, un mob ardiendo) => ya no hay doble cuenta y lo que se suma es LEGITIMO.
+        if (!OrganelliumField.SAMPLE) {
+            BlockPos[] near = WorldLightSource.nearestK(mc.level, mc.player, DynLightCandidates.MAX_CANDIDATES);
+            for (BlockPos p : near) {
+                if (p == null) {
+                    continue;
+                }
+                BlockState state = mc.level.getBlockState(p);
+                int e = state.getLightEmission();
+                if (e <= 0) {
+                    continue;
+                }
+                float[] c = EmitterColor.of(state);
+                // Centro del bloque: la luz sale de donde esta la fogata, no del jugador.
+                DynLightCandidates.offer(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5,
+                        (e / 15.0f) * GAIN, c[0], c[1], c[2],
+                        radius, cam.x, cam.y, cam.z, (float) look.x, (float) look.y, (float) look.z);
             }
-            BlockState state = mc.level.getBlockState(p);
-            int e = state.getLightEmission();
-            if (e <= 0) {
-                continue;
-            }
-            float[] c = EmitterColor.of(state);
-            // Centro del bloque: la luz sale de donde esta la fogata, no del jugador.
-            DynLightCandidates.offer(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5,
-                    (e / 15.0f) * GAIN, c[0], c[1], c[2],
-                    radius, cam.x, cam.y, cam.z, (float) look.x, (float) look.y, (float) look.z);
+        } else if (!tracedPolicy) {
+            tracedPolicy = true;
+            LOGGER.info("[DynLight] politica: los emisores COLOCADOS los lleva el CAMPO "
+                    + "(organellium.light.field.sample=true) => este camino solo aporta MANO y ENTIDADES "
+                    + "(sin doble cuenta). Con el muestreo apagado, vuelven a entrar aca.");
         }
 
         // (b) emisores en ENTIDADES. Este scan SI corre por frame (las entidades se mueven) => el

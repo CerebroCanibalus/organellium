@@ -27,6 +27,21 @@ vec4 sample_lightmap2(sampler2D lightMap, uint uv) {
     return texelFetch(lightMap, lm, 0);
 }
 
+// [DELTA] C2-fix (2026-10-19): LA COLUMNA DE CIELO -- el TERRENO no lee el eje de BLOQUE.
+//
+// POR QUE EXISTE: el nivel de bloque lo lleva el CAMPO DE IRRADIANCIA (que ademas tiene color,
+// oclusion y un fade largo) => si el terreno leyera los dos, la MISMA luz entraria DOS VECES (la
+// doble cuenta que costo el crossfade).
+//
+// POR QUE NO SE PUSO EL EJE DE BLOQUE EN CERO EN LA TABLA (que era lo que se hacia antes): la tabla
+// es UN objeto compartido, y su texel (bloque 15, cielo 15) es el que usan la UI (`FULL_BRIGHT`) y
+// los ITEMS en la mano => ponerlo en cero dejaba la UI NEGRA de noche (MEDIDO con captura del
+// General: "de noche toda la UI se oscurece"). Ignorando el eje ACA, el terreno no lee el bloque y
+// el texel de la UI queda intacto. (⌒‿⌒)
+vec4 sample_lightmap_sky(sampler2D lightMap, uint uv) {
+    return texelFetch(lightMap, ivec2(0, bitfieldExtract(uv, 12, 4)), 0);
+}
+
 float block_brightness(vec3 normal) {
     vec3 n = abs(normal);
     if (n.y >= n.x && n.y >= n.z) {

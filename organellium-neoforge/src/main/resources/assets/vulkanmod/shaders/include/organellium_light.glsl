@@ -102,7 +102,16 @@ vec3 organellium_apply_light(vec3 texRgb, vec3 lightColor, float k, bool isEmitt
     // colores a mala manera". El color tiene que VENIR DEL TONO, no de inflar la saturacion.
     hsv.y = mix(hsv.y, clamp(hsv.y + (1.0 - hsv.y) * ORG_SAT_PUSH, 0.0, 1.0), k);
     // una luz "sucia" (poca saturacion) empuja menos: no inventa color donde la fuente no lo tiene.
-    hsv.y *= (0.6 + 0.4 * lhsv.y);
+    //
+    // [DELTA] C2-fix (2026-10-19): ESTA LINEA ESTABA SIN `k` Y DESATURABA EL MUNDO ENTERO.
+    //
+    // MEDIDO con captura del General ("los bloques de colores salen muy desaturados... la misma niebla
+    // gris podria estar causando la desaturacion"): era INCONDICIONAL, asi que un pixel con k = 0,01 y
+    // una fuente blanquecina (lhsv.y ~ 0) ya bajaba su saturacion un 40% -- y como el termino dinamico
+    // cubria TODA la escena (los emisores colocados entraban DOS VECES: por el campo y por aca, ver el
+    // fix en DynLightSource), la desaturacion era global. Con `mix(..., k)` el efecto es proporcional
+    // al aporte: donde no hay luz, el color de la textura queda INTACTO.
+    hsv.y = mix(hsv.y, hsv.y * (0.6 + 0.4 * lhsv.y), k);
 
     // 2) BRILLO: SI se aporta, con PRESUPUESTO. La correccion de un error de diseno: el LIGHTMAP NO
     // PUEDE SABER DE UNA LUZ DINAMICA (una antorcha EN LA MANO no es un bloque => no genera luz de

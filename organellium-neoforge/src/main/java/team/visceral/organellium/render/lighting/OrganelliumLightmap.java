@@ -48,15 +48,24 @@ public final class OrganelliumLightmap {
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.lightmap", "true"));
 
     /**
-     * CUANTO PESA EL NIVEL DE BLOQUE. Es la perilla que elimina la doble cuenta.
+     * CUANTO PESA EL NIVEL DE BLOQUE <b>PARA LOS CONSUMIDORES QUE NO SON EL TERRENO</b>.
      *
-     * <p>1.0 = el nivel de bloque de vanilla manda igual que en vanilla => una antorcha colocada
-     * aporta por el lightmap Y por nuestro modelo (doble). 0.35 = el nivel de vanilla queda de FONDO y
-     * la luz real la dan nuestras fuentes, que si tienen color. Bajarlo mas oscurece los emisores que
-     * NO tenemos como fuente (mas alla de las K = 8 cercanas).
+     * <p><b>MEDIDO 2026-10-19 (reportado por el General con captura: "de noche toda la UI — bloques del
+     * inventario, texto — se oscurece")</b>: la tabla tiene un consumidor que NO es el mundo — la
+     * <b>UI</b> y los <b>items en la mano</b> — y lo usa con el texel <b>(bloque 15, cielo 15)</b>
+     * ({@code LightTexture.FULL_BRIGHT} = {@code 0xF000F0}). Vanilla lo deja <b>BLANCO</b> porque su
+     * eje de bloque <b>satura</b> en el nivel 15 ({@code getBrightness(15) = 1.0}, y encima lo multiplica
+     * por el parpadeo 1.5 ⇒ clamp a 1). Con el eje de bloque en CERO (la particion de C2) ese texel
+     * quedaba valiendo solo el CIELO ⇒ de noche valia ~0.2 ⇒ <b>la UI entera se oscurecia</b>.</p>
+     *
+     * <p><b>El arreglo es de raiz, no un parche al texel</b>: el TERRENO deja de leer el eje de bloque
+     * (muestrea la COLUMNA DE CIELO, ver {@code sample_lightmap_sky} en {@code terrain.vsh}) porque el
+     * CAMPO es quien lleva los emisores ⇒ no hay doble cuenta, y el eje de bloque queda LIBRE para
+     * quien si lo necesita (la UI y las ENTIDADES, que no pueden muestrear el campo todavia = C5).
+     * ⇒ peso <b>1.0</b> = como vanilla. (⌒‿⌒)</p>
      */
     private static final float BLOCK_WEIGHT =
-            Float.parseFloat(System.getProperty("organellium.light.lightmap.blockWeight", "0.35"));
+            Float.parseFloat(System.getProperty("organellium.light.lightmap.blockWeight", "1.0"));
 
     /** Peso del CIELO (sol/luna). Es la luz de fondo de la escena; 1.0 = como vanilla. */
     private static final float SKY_WEIGHT =
@@ -80,6 +89,8 @@ public final class OrganelliumLightmap {
     /** Traza del primer frame: "el mixin no se aplico" y "se aplico pero las escaleras estan en vanilla"
      * se ven IDENTICO en el log (nada). */
     private static boolean traced;
+    /** Ultimo valor logueado del texel de FULL_BRIGHT (-1 = todavia no se logueo ninguno). */
+    private static int lastFullBright = -1;
 
     private OrganelliumLightmap() {
     }
@@ -100,18 +111,16 @@ public final class OrganelliumLightmap {
             return;
         }
 
-        // El UNICO dato que se toma del lightmap anterior: el factor de DIA. El texel (bloque 0, cielo
-        // 15) es "cielo lleno sin luz de bloque" => su luminancia ES el brillo del sol/luna.
+        // El UNICO dato que se toma de vanilla: el factor de DIA. Y sale de la CURVA DE VANILLA
+        // (`ClientLevel.getSkyDarken`, la misma que usa `LightTexture.updateLightTexture` en su linea 85),
+        // NO de nuestra propia tabla.
         //
-        // Se lee del contenido ANTERIOR (una tabla ya escrita) y no de vanilla, porque vanilla ya no
-        // corre: el mixin cancela su computo. Es autoconsistente -- nuestro propio texel (0,15) vale
-        // exactamente el factor de dia que escribimos -- asi que se realimenta con UN frame de atraso,
-        // que a 60 fps es invisible.
-        //
-        // El fallback NO es cosmetico: en el primer frame la tabla puede estar en cero, y sin el
-        // factor quedaria 0 => mundo a oscuras hasta el segundo frame.
-        int probe = luminance(img.getPixelRGBA(0, 15));
-        float dayFactor = probe <= 0 ? 1.0f : probe / 255.0f;
+        // POR QUE NO DE NUESTRA TABLA -- error de diseno corregido el 2026-10-19 (reportado por el General
+        // con captura: "la noche se ve totalmente iluminada del suelo, no se oscurece en absoluto"): escribir
+        // el factor en el texel (0,15) y volver a leerlo al frame siguiente crea un PUNTO FIJO => el valor
+        // NUNCA cambia, y la noche queda congelada en el que habia cuando arranco el mod. En el plan quedo
+        // escrito como "autoconsistente con un frame de atraso" y era un bug. (o_O)
+        float dayFactor = skyDarken();
         float skyMul = skyMultiplier(dayFactor);
         if (!traced) {
             traced = true;
@@ -120,7 +129,7 @@ public final class OrganelliumLightmap {
             // escaleras estan en vanilla" se ven IDENTICO en el log: nada. (o_o)
             Initializer.LOGGER.info("[Lightmap] lightmap PROPIO activo: factorDeDia={} mulCielo={} "
                             + "pesoBloque={} pesoCielo={} noche={} dia={}",
-                    dayFactor, skyMul, OrganelliumField.SAMPLE ? 0.0f : blockWeightFromLadder(skyMul),
+                    dayFactor, skyMul, BLOCK_WEIGHT,
                     SKY_WEIGHT,
                     Organellium.options().quality.nightLuminosity,
                     Organellium.options().quality.dayLuminosity);
@@ -135,20 +144,16 @@ public final class OrganelliumLightmap {
                 // [DELTA] C2b (2026-10-19): el multiplicador de CIELO sale de las dos escaleras de
                 // jugador (noche hasta "negro puro", dia hasta "sol eterno"), MEZCLADAS por el factor
                 // de dia => al atardecer el aporte pasa de una a otra sin escalon visible.
-                // Y EL ACOPLE DECLARADO (docs/plans/luz-vigente.md 3.6): con la noche en negro puro el
-                // unico aporte son los EMISORES, asi que el peso del nivel de bloque SUBE con la
-                // oscuridad. Sin esto, bajar la noche al extremo deja el mundo injugable: no es una
-                // perilla aparte, es la consecuencia de bajar el cielo.
-                // [DELTA] C2 (2026-10-19): EL EJE DE BLOQUE VA EN CERO. El nivel de bloque de esta tabla
-                // lo reemplaza el CAMPO (que tiene color, oclusion y rebotes). Si los dos aportaran
-                // seria la MISMA luz contada DOS VECES -- la doble cuenta que costo el crossfade.
-                // => UNA AUTORIDAD POR TERMINO: el campo lleva los EMISORES, esta tabla lleva el CIELO.
-                // El acople con la escalera (que subia el peso de bloque al oscurecer) ya no aplica aca:
-                // la legibilidad nocturna la da el CAMPO, no esta tabla. Se conserva el valor del
-                // ladder para cuando el muestreo esta apagado (A/B: sin campo, el mundo no puede quedar
-                // a oscuras).
-                float blockWeight = OrganelliumField.SAMPLE ? 0.0f : blockWeightFromLadder(skyMul);
-                float b = curve(block, GAMMA_BLOCK) * blockWeight;
+                // [DELTA] C2-fix (2026-10-19): EL EJE DE BLOQUE VUELVE, y con el se arregla la UI. La
+                // particion de autoridades es la MISMA (el CAMPO lleva los emisores, esta tabla el
+                // CIELO) pero cambio QUIEN la aplica: antes se ponia en CERO aca, y como la tabla es UN
+                // objeto compartido eso tambien apagaba el texel que usa la UI (`FULL_BRIGHT` = (15,15))
+                // => MEDIDO con captura del General: "de noche toda la UI (bloques del inventario,
+                // texto) se oscurece". Ahora el TERRENO es quien ignora el eje de bloque (muestrea la
+                // COLUMNA DE CIELO, ver `sample_lightmap_sky` en terrain.vsh) => el eje puede valer
+                // como en vanilla y la UI queda BLANCA por construccion, sin ningun caso especial.
+                // (⌒‿⌒)
+                float b = curve(block, GAMMA_BLOCK) * BLOCK_WEIGHT;
                 float s = curve(sky, GAMMA_SKY) * SKY_WEIGHT * dayFactor * skyMul;
                 float v = Math.min(MAX, Math.max(b, s) + AMBIENT);
                 int i = Math.max(0, Math.min(255, Math.round(v * 255.0f)));
@@ -163,6 +168,19 @@ public final class OrganelliumLightmap {
 
         dynamic.upload();
         applied++;
+
+        // [DELTA] C2-fix: GATE NUMERICO de la UI. El sintoma ("de noche la UI se oscurece") se VE, pero
+        // verlo cuesta una corrida; el VALOR del texel que usa la UI (`FULL_BRIGHT` = (15,15)) se puede
+        // afirmar en el log: tiene que ser 255 SIEMPRE, a cualquier hora. Se loguea cuando CAMBIA (no
+        // por frame: la tabla se reescribe 60 veces por segundo) => una linea por cambio de dia/noche.
+        int fullBright = img.getPixelRGBA(15, 15) & 0xFF;
+        if (fullBright != lastFullBright) {
+            lastFullBright = fullBright;
+            Initializer.LOGGER.info("[Lightmap] texel FULL_BRIGHT (bloque 15, cielo 15) = {} / 255 "
+                            + "(lo usan la UI y los items; 255 = correcto) | factorDeDia={} mulCielo={} "
+                            + "pesoBloque={}",
+                    fullBright, dayFactor, skyMul, BLOCK_WEIGHT);
+        }
     }
 
     /** Nuestra curva de nivel: normalizado a 0..1 y elevado a gamma. */
@@ -171,12 +189,23 @@ public final class OrganelliumLightmap {
         return gamma == 1.0f ? norm : (float) Math.pow(norm, gamma);
     }
 
-    private static int luminance(int abgr) {
-        // OJO: `getPixelRGBA` de NativeImage devuelve ABGR (nombre historico en vanilla).
-        int b = (abgr >>> 16) & 0xFF;
-        int g = (abgr >>> 8) & 0xFF;
-        int r = abgr & 0xFF;
-        return Math.round(0.2126f * r + 0.7152f * g + 0.0722f * b);
+    /**
+     * El factor de dia REAL, de la curva de vanilla: {@code ClientLevel.getSkyDarken} (la misma que usa
+     * {@code LightTexture.updateLightTexture}). 1 = dia pleno, ~0,2 = noche, 0 = noche cerrada.
+     *
+     * <p>Sin nivel (pantalla de menu) devuelve 1: es el maximo, y es lo que hacia vanilla con la tabla
+     * recien creada.
+     */
+    private static float skyDarken() {
+        try {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc != null && mc.level != null) {
+                return net.minecraft.util.Mth.clamp(mc.level.getSkyDarken(1.0F), 0.0F, 1.0F);
+            }
+        } catch (Throwable ignored) {
+            // sin nivel: se cae al maximo
+        }
+        return 1.0f;
     }
 
     /** El multiplicador de CIELO de este frame: las dos escaleras de jugador, mezcladas por el dia. */
@@ -193,16 +222,6 @@ public final class OrganelliumLightmap {
             // multiplicador queda en 1.0, que es el paso 0 de las DOS escaleras.
         }
         return SkyLuminosity.mix(night, day, dayFactor);
-    }
-
-    /**
-     * EL ACOPLE DECLARADO (docs/plans/luz-vigente.md 3.6): con la noche en negro puro el unico aporte
-     * que queda son los EMISORES, asi que el peso del nivel de bloque SUBE con la oscuridad. Sin esto,
-     * bajar la noche al extremo deja el mundo injugable. No es una perilla aparte: es la consecuencia
-     * de bajar el cielo.
-     */
-    private static float blockWeightFromLadder(float skyMul) {
-        return BLOCK_WEIGHT + (1.0f - BLOCK_WEIGHT) * (1.0f - skyMul);
     }
 
     public static String stats() {

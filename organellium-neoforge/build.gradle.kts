@@ -344,6 +344,18 @@ neoForge {
     providers.systemProperty("organellium.light.field.sample").orNull?.let {
         systemProperty("organellium.light.field.sample", it)
     }
+    // [DELTA] C3 (2026-10-19): alcance del campo y cuantas secciones sucias se hornean por frame.
+    // Los dos con `orNull`: el default vive en el CODIGO (sigue el radio del jugador / 8).
+    providers.systemProperty("organellium.light.field.range").orNull?.let {
+        systemProperty("organellium.light.field.range", it)
+    }
+    providers.systemProperty("organellium.light.field.bakesPerFrame").orNull?.let {
+        systemProperty("organellium.light.field.bakesPerFrame", it)
+    }
+    // [DELTA] C2-fix: modo debug del campo (pinta su luz cruda). Instrumento, default OFF.
+    providers.systemProperty("organellium.light.field.debug").orNull?.let {
+        systemProperty("organellium.light.field.debug", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).
