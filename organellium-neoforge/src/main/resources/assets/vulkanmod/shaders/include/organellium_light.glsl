@@ -40,7 +40,16 @@ const float ORG_SAT_PUSH = 0.15;
 // brillo bajaba tanto que el BLOOM perdia sus zonas mas brillantes (reportado con capturas).
 const float ORG_MAX_VALUE = 0.98;
 // El bloque que EMITE se afecta un 25% menos.
-const float ORG_EMITTER_DAMP = 0.75;
+//
+// [DELTA] 2026-10-19: RETIRADO (1.0 = sin efecto). Era uno de los 3 pedidos originales, y con una
+// fuente que ES UN BLOQUE (antorcha colocada) tiene sentido: "el bloque emisor" significa algo.
+// Pero desde L3 la fuente puede ser un MOB o un ITEM -- que no son bloques => el test
+// `floor(worldPos) == floor(src.xyz)` amortiguaba el BLOQUE DE DEBAJO del mob, y eso se ve como un
+// CUADRADO de luz distinta en el suelo, desde ciertos angulos. Reportado con captura y localizado:
+// terrain.fsh:142. Con fuentes que no son bloques el termino es ARBITRARIO, no un detalle de estilo.
+// Se deja la constante (y no se borra el bloque en 19 shaders) porque es el kill-switch de una linea:
+// volver a 0.75 lo reactiva si algun dia se distingue el TIPO de fuente (bloque vs entidad).
+const float ORG_EMITTER_DAMP = 1.0;
 
 // HSV <-> RGB (version clasica, sin ramas; GLSL 450).
 vec3 org_rgb2hsv(vec3 c) {
