@@ -22,8 +22,9 @@
 // hubiera dos luces cerca, que es justo lo que no queremos.
 //
 // QUE NO HACE TODAVIA (declarado, para que nadie crea que esta):
-//   - NO OCLUYE: el march sobre la grilla de L1 entra en C1b. Hoy la luz ATRAVIESA las paredes.
 //   - NO REBOTA (GI = C4) y NO ESCRIBE EL CANAL DE CIELO (C2). El canal A va en 0.
+//   - NO conoce las fuentes DINAMICAS (antorcha en mano, proyectiles): esas van aparte (D1), porque no
+//     estan en el mundo y por lo tanto no pueden estar en un horneado.
 
 layout (local_size_x = 64) in;
 
@@ -36,6 +37,16 @@ layout (std430, binding = 1) readonly buffer EmitterData {
     uint emitters[];
 };
 
+// La grilla de ocupacion (VoxelOccupancyBuffer): la MISMA que lee el DDA del terrain.fsh, leida del
+// SSBO. Mismo contenido, dos vistas (el fragment no puede leer storage buffers; el compute si).
+layout (std430, binding = 2) readonly buffer OccupancyData {
+    uint words[];
+};
+
+const int ORG_SLOT_WORDS = 128;
+
+// Las constantes van ANTES de las funciones que las usan: GLSL exige declaracion antes de uso y el error
+// que da es `undeclared identifier` sobre la constante, no sobre la funcion. (Medido: costo 1 corrida.)
 const uint SLOTS = 256u;
 const uint SAMPLES_PER_SECTION = 512u;
 const uint TOTAL_SAMPLES = SLOTS * SAMPLES_PER_SECTION;
@@ -56,6 +67,81 @@ const int LATTICE = 8;
 const int TILE_W = 64;
 const int TILE_H = 8;
 const int TILES_PER_ROW = 16;
+
+/**
+ * Solidez de un bloque, en coordenadas RELATIVAS AL ORIGEN DE LA CAJA. ESPEJO EXACTO de `orgSolid` del
+ * terrain.fsh (mismo orden de bits: idx = (y << 8) | (z << 4) | x) y de `VoxelOccupancyBuffer.solidRel`.
+ * Fuera de la caja = sin dato = NO ocluye (mejor que ocluir de mas).
+ */
+bool solidRel(int bx, int by, int bz) {
+    if (bx < 0 || by < 0 || bz < 0) {
+        return false;
+    }
+    if (bx >= BOX_X * 16 || by >= BOX_Y * 16 || bz >= BOX_Z * 16) {
+        return false;
+    }
+    int slot = ((((by >> 4) * BOX_Z) + (bz >> 4)) * BOX_X) + (bx >> 4);
+    int idx = (((by & 15) << 8) | ((bz & 15) << 4) | (bx & 15));
+    uint w = words[slot * ORG_SLOT_WORDS + (idx >> 5)];
+    return (w & (1u << (idx & 31))) != 0u;
+}
+
+/**
+ * March de oclusion de A a B, TODO EN ENTEROS.
+ *
+ * <p>POR QUE ENTERO Y NO EL MARCH EN FLOATS DEL terrain.fsh: la sonda compara este horneado contra una
+ * referencia de CPU y con floats la comparacion seria una TOLERANCIA. La leccion #3 de L1 fue exactamente
+ * esa: aritmetica distinta en los dos lados => la verificacion miente con el transporte perfecto.
+ *
+ * <p>POR QUE NO SE MUESTREAN LOS EXTREMOS: arranca a 1 bloque del origen y termina a 1 del destino =>
+ * un bloque solido no se sombrea a si mismo (mismo criterio que el DDA del terreno).
+ *
+ * <p>QUE NO GARANTIZA: es un walk por ejes (avanza el eje cuyo acumulador cruzo), no un supercover
+ * exacto => puede pasar por una esquina diagonal. Es DETERMINISTA (no parpadea: se hornea una vez), y
+ * ese es el intercambio que se acepta a proposito.
+ */
+bool occluded(ivec3 a, ivec3 b) {
+    int dx = b.x - a.x;
+    int dy = b.y - a.y;
+    int dz = b.z - a.z;
+    int adx = abs(dx);
+    int ady = abs(dy);
+    int adz = abs(dz);
+    int steps = max(adx, max(ady, adz));
+    if (steps <= 1) {
+        return false;                 // demasiado cerca para que algo se interponga
+    }
+    int px = a.x;
+    int py = a.y;
+    int pz = a.z;
+    int sx = (dx > 0) ? 1 : ((dx < 0) ? -1 : 0);
+    int sy = (dy > 0) ? 1 : ((dy < 0) ? -1 : 0);
+    int sz = (dz > 0) ? 1 : ((dz < 0) ? -1 : 0);
+    int accx = 0;
+    int accy = 0;
+    int accz = 0;
+    for (int i = 1; i < steps; i++) {
+        accx += adx;
+        accy += ady;
+        accz += adz;
+        if (accx >= steps) {
+            px += sx;
+            accx -= steps;
+        }
+        if (accy >= steps) {
+            py += sy;
+            accy -= steps;
+        }
+        if (accz >= steps) {
+            pz += sz;
+            accz -= steps;
+        }
+        if (solidRel(px, py, pz)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 void main() {
     uint gid = gl_GlobalInvocationID.x;
@@ -112,6 +198,12 @@ void main() {
                     int dist = abs(blk.x - ep.x) + abs(blk.y - ep.y) + abs(blk.z - ep.z);
                     int lvl = max(0, level - dist);
                     if (lvl == 0) {
+                        continue;
+                    }
+                    // [DELTA] C1b: OCLUSION. Se prueba DESPUES del falloff: si el nivel ya es 0, el
+                    // march seria trabajo tirado. Es lo que hace que una antorcha NO ilumine a traves de
+                    // la pared.
+                    if (occluded(blk, ep)) {
                         continue;
                     }
                     sumLvl += uint(lvl);

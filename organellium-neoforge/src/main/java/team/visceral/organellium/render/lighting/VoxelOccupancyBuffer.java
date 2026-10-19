@@ -183,6 +183,28 @@ public final class VoxelOccupancyBuffer {
         return buffer;
     }
 
+    /**
+     * [DELTA] C1b (2026-10-19): solidez de un bloque del box, leyendo el STAGING.
+     *
+     * <p>Es el ESPEJO de {@code orgSolid} del {@code terrain.fsh} y del {@code solidRel} del
+     * {@code field_bake.csh}: mismo orden de bits ({@code idx = (y << 8) | (z << 4) | x}), misma formula
+     * de slot y misma politica para lo que cae FUERA de la caja (sin dato = no ocluye, que es mejor que
+     * ocluir de mas).
+     *
+     * <p>Existe para la REFERENCIA de CPU del horneado: si el march de la oclusion difiere un solo
+     * bloque entre los dos lados, la sonda reporta un DESAJUSTE que no es un bug de transporte.
+     */
+    public static boolean solidRel(int bx, int by, int bz) {
+        if (bx < 0 || by < 0 || bz < 0
+                || bx >= BOX_X * 16 || by >= BOX_Y * 16 || bz >= BOX_Z * 16) {
+            return false;
+        }
+        int slot = ((((by >> 4) * BOX_Z) + (bz >> 4)) * BOX_X) + (bx >> 4);
+        int idx = (((by & 15) << 8) | ((bz & 15) << 4) | (bx & 15));
+        int w = STAGING.get(slot * INTS_PER_SLOT + (idx >> 5));
+        return (w & (1 << (idx & 31))) != 0;
+    }
+
     /** El ByteBuffer listo para {@code recordCopyCmd} (posicion 0, limite = BYTES). */
     public static ByteBuffer staging() {
         STAGING_BYTES.position(0).limit(BYTES);

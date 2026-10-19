@@ -159,7 +159,8 @@ public final class OrganelliumField {
             throw new IllegalStateException("SLOTS=" + SLOTS + " pero field_bake.csh hardcodea 256");
         }
         bakePipeline = new ComputePipeline("basic/field_bake/field_bake",
-                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}, PUSH_SIZE);
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}, PUSH_SIZE);
         return true;
     }
 
@@ -177,13 +178,17 @@ public final class OrganelliumField {
                 layoutReady = true;
             }
 
-            // [DELTA] C1c: LA BARRERA QUE L1 YA PAGO. El SSBO de emisores se sube por TRANSFERENCIA
-            // (vkCmdCopyBuffer) y este compute lo LEE. Sin barrera, la GPU lee CEROS: no es un detalle
-            // de rendimiento, es requisito de Vulkan, y su ausencia se ve como "no hay luz", no como
-            // error (medido en L1: gpu=(sum=0,...) con el dato a un memcpy de distancia).
+            // [DELTA] C1c: LA BARRERA QUE L1 YA PAGO. Los DOS SSBO (emisores + grilla de ocupacion) se
+            // suben por TRANSFERENCIA (vkCmdCopyBuffer) y este compute los LEE. Sin barrera, la GPU lee
+            // CEROS: no es un detalle de rendimiento, es requisito de Vulkan, y su ausencia se ve como
+            // "no hay luz" o "no hay sombras", nunca como error (medido en L1: gpu=(sum=0,...) con el
+            // dato a un memcpy de distancia).
             StorageBuffer emitterBuffer = SectionEmitters.buffer();
-            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            StorageBuffer occupancyBuffer = VoxelOccupancyBuffer.buffer();
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(2, stack);
             fillBarrier(inBarrier.get(0), emitterBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            fillBarrier(inBarrier.get(1), occupancyBuffer.getId(), 0L, VK_WHOLE_SIZE,
                     VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
@@ -191,7 +196,8 @@ public final class OrganelliumField {
             bakePipeline.bind(cb);
             bakePipeline.bindResources(cb,
                     new ComputePipeline.StorageImageResource(image.getImageView()),
-                    new ComputePipeline.BufferResource(emitterBuffer.getId(), 0, VK_WHOLE_SIZE));
+                    new ComputePipeline.BufferResource(emitterBuffer.getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(occupancyBuffer.getId(), 0, VK_WHOLE_SIZE));
             bakePipeline.dispatch(cb, TOTAL_SAMPLES / WORKGROUP, 1, 1);
 
             // Y la simetrica: lo que el horneado ESCRIBIO tiene que ser visible al shader que LEE
@@ -232,6 +238,58 @@ public final class OrganelliumField {
         barrier.size(size);
         barrier.srcAccessMask(srcAccess);
         barrier.dstAccessMask(dstAccess);
+    }
+
+    /**
+     * EL MARCH DE OCLUSION, en enteros. ESPEJO EXACTO de {@code occluded} del {@code field_bake.csh}.
+     *
+     * <p>Con floats la sonda compararia con TOLERANCIA, y una tolerancia esconde el bug que hay que
+     * encontrar (leccion #3 de L1). Con enteros es exacto.
+     *
+     * <p>Los extremos NO se muestrean: arranca a 1 bloque del origen y termina a 1 del destino, asi un
+     * bloque solido no se sombrea a si mismo.
+     */
+    private static boolean occluded(int ax, int ay, int az, int bx, int by, int bz) {
+        int dx = bx - ax;
+        int dy = by - ay;
+        int dz = bz - az;
+        int adx = Math.abs(dx);
+        int ady = Math.abs(dy);
+        int adz = Math.abs(dz);
+        int steps = Math.max(adx, Math.max(ady, adz));
+        if (steps <= 1) {
+            return false;
+        }
+        int px = ax;
+        int py = ay;
+        int pz = az;
+        int sx = Integer.signum(dx);
+        int sy = Integer.signum(dy);
+        int sz = Integer.signum(dz);
+        int accx = 0;
+        int accy = 0;
+        int accz = 0;
+        for (int i = 1; i < steps; i++) {
+            accx += adx;
+            accy += ady;
+            accz += adz;
+            if (accx >= steps) {
+                px += sx;
+                accx -= steps;
+            }
+            if (accy >= steps) {
+                py += sy;
+                accy -= steps;
+            }
+            if (accz >= steps) {
+                pz += sz;
+                accz -= steps;
+            }
+            if (VoxelOccupancyBuffer.solidRel(px, py, pz)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -289,6 +347,11 @@ public final class OrganelliumField {
                                 int dist = Math.abs(bx - ex) + Math.abs(by - ey) + Math.abs(bz - ez);
                                 int lvl = Math.max(0, level - dist);
                                 if (lvl == 0) {
+                                    continue;
+                                }
+                                // [DELTA] C1b: ESPEJO del `occluded` del shader. Mismo walk por ejes,
+                                // mismos enteros, mismos extremos NO muestreados.
+                                if (occluded(bx, by, bz, ex, ey, ez)) {
                                     continue;
                                 }
                                 sumLvl += lvl;
