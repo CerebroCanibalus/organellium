@@ -33,6 +33,13 @@ const float ORG_HUE_STRENGTH = 0.5;
 const float ORG_HUE_DIRECTION = 1.0;
 // Cuanto sube el brillo por unidad de k.
 const float ORG_GAIN = 0.55;
+
+// [DELTA] 2026-10-19: PISO del valor de la fuente. El brillo NO puede multiplicarse por el VALOR de la
+// textura de la fuente: medido, una crying obsidian (textura OSCURA) tiene lhsv.z ~0.3 => el aporte
+// quedaba a un tercio y NO se veia nada de azul. Que la textura de la fuente sea oscura significa que
+// SU COLOR es oscuro, no que ilumine menos: la intensidad ya la lleva `k` (sale de la emision del
+// bloque). => se usa el valor del color, pero nunca por debajo de este piso.
+const float ORG_SRC_MIN_VALUE = 0.55;
 // Cuanto empuja la SATURACION hacia el color de la luz. Es lo que hace VISIBLE el color en
 // superficies poco saturadas (arena, piedra): un hue shift solo casi no se nota ahi.
 const float ORG_SAT_PUSH = 0.15;
@@ -102,46 +109,21 @@ vec3 organellium_apply_light(vec3 texRgb, vec3 lightColor, float k, bool isEmitt
     // bloque => el lightmap esta oscuro ahi). Con la autoridad 100% del lightmap, una antorcha en la
     // oscuridad NO iluminaba (reportado: "increiblemente baja"). Aca NO hay competencia: vanilla
     // aporta CERO por esta fuente. El techo evita el blanco puro.
-    hsv.z = min(hsv.z + k * lhsv.z * ORG_GAIN, ORG_MAX_VALUE);
+    float srcValue = max(lhsv.z, ORG_SRC_MIN_VALUE);
+    hsv.z = min(hsv.z + k * srcValue * ORG_GAIN, ORG_MAX_VALUE);
 
     return org_hsv2rgb(hsv);
 }
 
-// [DELTA] L4 (2026-10-19): CROSSFADE -- "una sola luz" en vez de dos superpuestas.
+// [DELTA] L4 (2026-10-19): CROSSFADE RETIRADO. Estuvo aca y se saco a proposito.
 //
-// EL PROBLEMA (reportado, con captura): vanilla aporta SU luz y nuestro modelo AGREGA la suya ENCIMA
-// => se ven DOS luces, con formas distintas (los escalones discretos de vanilla + nuestro blob suave) y
-// SUMADAS en el borde. El General lo describio exacto: "cuando me alejo es la vanilla, cuando me
-// acerco la nuestra ... debe ser SOLO UNA".
+// Hacia mix(vanillaRgb, ourLit, w) para que nuestra luz reemplazara a la de vanilla. Era un WORKAROUND
+// contra la DOBLE CUENTA: una antorcha colocada ya esta en el nivel de bloque de vanilla Y ADEMAS es una
+// de nuestras fuentes. El General lo identifico como error de diseno y tenia razon.
 //
-// LA SOLUCION: donde nuestra fuente manda (w), la contribucion de vanilla se DESCUENTA en vez de
-// sumarse. w = 0 => vanilla exacto; w = 1 => solo nuestro modelo; en el medio, una transicion. Es un
-// REEMPLAZO, no una suma: por eso desaparece la superposicion.
+// LA SOLUCION DE VERDAD es del otro lado: si el lightmap es NUESTRO (OrganelliumLightmap), elegimos
+// CUANTO pesa el nivel de bloque (BLOCK_WEIGHT). Con el peso bajo, el nivel de vanilla queda de FONDO y
+// la luz real la dan nuestras fuentes, que si tienen color. => el modelo se aplica DIRECTO, sin cruce.
 //
-// POR QUE CON UNA PERILLA (ORG_CROSSFADE) Y NO AL 100%: nuestro modelo trabaja sobre la TEXTURA y NO
-// sabe de la luz del SOL. Al 100%, un fragmento cerca de una antorcha en un area soleada quedaria a
-// plena textura (mas brillante que el suelo iluminado por el sol). La perilla acota cuanto manda
-// nuestro modelo; se calibra mirando, como ORG_GAIN y ORG_SAT_PUSH.
-//
-// MEDIDO (2026-10-19, reportado): con 0.6 la luz seguia viendose "totalmente superpuesta". La causa NO
-// era el valor sino la FORMA de w: `w = k * 0.6` con un falloff de 4a potencia hace que k sea chico
-// casi en todas partes => w nunca satura => vanilla sobrevive SIEMPRE (40%) y a media distancia se ven
-// las dos. => w tiene que SATURAR: a partir de una rodilla, reemplazo total.
-const float ORG_CROSSFADE = 1.0;
-
-// Rodilla: a partir de este aporte, nuestra luz MANDA POR COMPLETO (w = 1). 0.10 es "la fuente aporta
-// algo que se nota"; por debajo, vanilla sigue siendo la dueña del fragmento. Es lo que convierte el
-// cruce en "una sola luz" en vez de un promedio de las dos.
-const float ORG_XFADE_KNEE = 0.10;
-
-// Aplica el crossfade de UNA fuente.
-//   texRgb     : color de la TEXTURA (SIN luz) -- lo que necesita el modelo de arriba
-//   vanillaRgb : el color CON la luz de vanilla ya aplicada (tex x lightmap x tinte)
-vec3 organellium_crossfade(vec3 texRgb, vec3 vanillaRgb, vec3 lightColor, float k, bool isEmitterBlock) {
-    if (k <= 0.0) {
-        return vanillaRgb;                  // inerte: identico a vanilla
-    }
-    vec3 ourLit = organellium_apply_light(texRgb, lightColor, k, isEmitterBlock);
-    float w = clamp(k / ORG_XFADE_KNEE, 0.0, 1.0) * ORG_CROSSFADE;
-    return mix(vanillaRgb, ourLit, w);
-}
+// Se conserva esta lapida en vez de borrar el archivo en silencio: la proxima persona que piense
+// "hagamos un blend" tiene que ver que ya se hizo y por que no funciono.

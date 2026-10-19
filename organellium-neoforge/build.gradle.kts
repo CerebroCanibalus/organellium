@@ -312,11 +312,26 @@ neoForge {
     providers.systemProperty("organellium.light.shadow").orNull?.let {
         systemProperty("organellium.light.shadow", it)
     }
-    providers.systemProperty("organellium.light.neutralLightmap").orNull?.let {
-        systemProperty("organellium.light.neutralLightmap", it)
+    providers.systemProperty("organellium.light.lightmap").orNull?.let {
+        systemProperty("organellium.light.lightmap", it)
     }
-    providers.systemProperty("organellium.light.neutralLightmap.strength").orNull?.let {
-        systemProperty("organellium.light.neutralLightmap.strength", it)
+    providers.systemProperty("organellium.light.lightmap.blockWeight").orNull?.let {
+        systemProperty("organellium.light.lightmap.blockWeight", it)
+    }
+    providers.systemProperty("organellium.light.lightmap.skyWeight").orNull?.let {
+        systemProperty("organellium.light.lightmap.skyWeight", it)
+    }
+    providers.systemProperty("organellium.light.lightmap.gammaBlock").orNull?.let {
+        systemProperty("organellium.light.lightmap.gammaBlock", it)
+    }
+    providers.systemProperty("organellium.light.lightmap.gammaSky").orNull?.let {
+        systemProperty("organellium.light.lightmap.gammaSky", it)
+    }
+    providers.systemProperty("organellium.light.lightmap.ambient").orNull?.let {
+        systemProperty("organellium.light.lightmap.ambient", it)
+    }
+    providers.systemProperty("organellium.light.lightmap.max").orNull?.let {
+        systemProperty("organellium.light.lightmap.max", it)
     }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle

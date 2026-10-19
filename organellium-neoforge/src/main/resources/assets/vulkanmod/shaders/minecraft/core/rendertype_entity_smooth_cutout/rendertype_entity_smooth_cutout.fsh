@@ -87,7 +87,7 @@ void main() {
         }
         if (kSum > 0.0) {
             vec3 lightColor = bestColor;
-            color.rgb = organellium_crossfade(texture(Sampler0, texCoord0).rgb, color.rgb, lightColor, min(kSum, 1.0), emitterHit);
+            color.rgb = organellium_apply_light(color.rgb, lightColor, min(kSum, 1.0), emitterHit);
         }
     }
 
