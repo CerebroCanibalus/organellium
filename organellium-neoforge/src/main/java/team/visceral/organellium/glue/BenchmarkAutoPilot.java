@@ -601,15 +601,11 @@ public final class BenchmarkAutoPilot {
                         mc.player.connection.sendCommand(
                                 "item replace entity @s weapon.mainhand with " + hand);
                     }
-                    // [DELTA] 2026-10-19: comando de PARTICULAS por propiedad de test. Sin particulas
-                    // en la escena no hay nada que mirar para verificar el shader de particula.
-                    // OJO: se pasa con `_` en lugar de espacios porque un `-D` con espacios lo parte
-                    // el pase de argumentos de Gradle (medido: "Cannot locate tasks that match
-                    // 'minecraft:flame' as project 'minecraft' not found").
-                    String particles = System.getProperty("organellium.shot.particles", "").replace('_', ' ');
-                    if (!particles.isBlank()) {
-                        mc.player.connection.sendCommand(particles);
-                    }
+                    // [DELTA] 2026-10-19: el comando de test (`organellium.shot.particles`, que
+                    // ejecuta CUALQUIER comando: setblock, summon, particle, fill...) se manda UNA
+                    // sola vez, en el estado 2 (ver abajo), justo antes del disparo. Se saco el envio
+                    // de aca porque ocurria ANTES de la espera larga (120 ticks): las particulas
+                    // morian mucho antes de la foto, y con el separador `_` el comando salia roto.
                     LOGGER.info("[Shot] armado: hora={} cam={} wait={} shots={} step={} dir={}",
                             pendingDaytime, cam, pendingWait, pendingShots, pendingShotStep,
                             ScreenshotCapture.parentDir().getAbsolutePath());

@@ -196,13 +196,31 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
                 // (EmitterColor) => cualquier bloque de cualquier mod emite SU color, sin tablas.
                 net.minecraft.world.level.block.state.BlockState held = heldBlockState(mc.player);
                 int emit = held == null ? 0 : held.getLightEmission();
+                // [DELTA] L2d: ORIGEN de la fuente. Por defecto el pecho del jugador (item en la mano);
+                // si la fuente resulta ser un bloque COLOCADO, se reemplaza por el CENTRO de ese bloque
+                // -- la luz tiene que salir de donde esta la fogata, no de donde esta el jugador.
+                double srcX = mc.player.getX();
+                double srcY = mc.player.getY() + 0.9;
+                double srcZ = mc.player.getZ();
+                if (emit <= 0 && mc.level != null) {
+                    // La mano no emite => el emisor COLOCADO mas cercano (fogata, linterna de mar,
+                    // glowstone en el suelo). Escaneo acotado, re-hecho SOLO al cambiar de bloque.
+                    net.minecraft.core.BlockPos src = WorldLightSource.nearest(mc.level, mc.player);
+                    if (src != null) {
+                        held = mc.level.getBlockState(src);
+                        emit = held.getLightEmission();
+                        srcX = src.getX() + 0.5;
+                        srcY = src.getY() + 0.5;
+                        srcZ = src.getZ() + 0.5;
+                    }
+                }
                 if (emit > 0) {
                     var cam = mc.gameRenderer.getMainCamera().getPosition();
                     // Vector CAMARA -> fuente, transformado por la rotacion de la vista
                     // (`mulDirection` ignora la traslacion: exactamente lo que se quiere aca).
-                    ORG_SUN_DIR_TMP.set(mc.player.getX() - cam.x,
-                            mc.player.getY() + 0.9 - cam.y,
-                            mc.player.getZ() - cam.z).mulDirection(modelView);
+                    ORG_SUN_DIR_TMP.set(srcX - cam.x,
+                            srcY - cam.y,
+                            srcZ - cam.z).mulDirection(modelView);
                     dynX = ORG_SUN_DIR_TMP.x;
                     dynY = ORG_SUN_DIR_TMP.y;
                     dynZ = ORG_SUN_DIR_TMP.z;
