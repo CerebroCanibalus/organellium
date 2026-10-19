@@ -279,11 +279,18 @@ bool occluded(ivec3 a, ivec3 b, ivec3 org) {
             if (mz) {
                 gz = solidRel(ivec3(ox, oy, pz), org);
             }
+            // [DELTA] 2026-10-19: LA ESQUINA, POR DIAGONAL (la regla de vanilla). ESPEJO EXACTO de
+            // `VoxelOcclusion.occluded` (Java): si uno de los dos cambia, la sonda [FieldProbe] da
+            // desajustes. Ver alli el POR QUE de "por diagonal" y no "cualquier par".
             bool blocked = false;
-            if (gx) {
-                blocked = gy || gz;
-            } else if (gy) {
-                blocked = gz;
+            if (mx && my) {
+                blocked = gx && gy;               // la diagonal XY
+            }
+            if (mx && mz) {
+                blocked = blocked || (gx && gz);  // la diagonal XZ
+            }
+            if (my && mz) {
+                blocked = blocked || (gy && gz);  // la diagonal YZ
             }
             if (blocked) {
                 return true;

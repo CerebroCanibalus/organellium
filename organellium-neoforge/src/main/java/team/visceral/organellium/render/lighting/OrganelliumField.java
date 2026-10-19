@@ -345,7 +345,12 @@ public final class OrganelliumField {
             // a la GPU; esta llamada es el CAMINO DE RESERVA (si la grilla no corrio este frame, el
             // cambio se aplica ahora y la GPU lo ve en el siguiente: un frame de diferencia, no un
             // segundo).
-            applyPendingBlockChanges(Minecraft.getInstance().level);
+            // [DELTA] 2026-10-19: LA SEGUNDA LLAMADA A `applyPendingBlockChanges` SE QUITA.
+            // Escribe los emisores en el staging DESPUES de que `SectionEmitters.tick` los subiera a
+            // la GPU => el staging y la GPU quedan con distinto contenido, y el compute puede hornear
+            // con los emisores VIEJOS (la sonda [FieldProbe] lo delata: la GPU con menos luz que el
+            // espejo de CPU). El camino correcto es el de `VoxelOccupancyProbe.tick`, que corre
+            // ANTES de las dos subidas.
             bake(cb, range);
             // El fragment lo lee como sampler: el binding tiene que estar puesto CADA frame (el
             // selector puede rebindearse, y `bindShaderTextures` corre antes de cada dibujo del

@@ -116,11 +116,27 @@ public final class VoxelOcclusion {
                 if (mz) {
                     gz = solid.solid(ox, oy, pz);
                 }
+                // [DELTA] 2026-10-19: LA ESQUINA, POR DIAGONAL (la regla de vanilla).
+                //
+                // POR QUE POR DIAGONAL Y NO "CUALQUIER PAR": cuando el paso avanza DOS ejes, la
+                // recta pasa por la ARISTA que separa la celda de salida de la de entrada y roza
+                // DOS celdas mas (la rozada en X y la rozada en Y). Vanilla tapa esa diagonal si SUS
+                // dos celdas de lado estan opacas. La version anterior ("si CUALQUIER par de rozadas
+                // esta solido => tapa") MEZCLA diagonales: la rozada en X y la rozada en Z no son la
+                // misma diagonal, asi que no pueden taparse entre si. Con la regla nueva, una
+                // antorcha sobre el suelo (que roza el suelo en X y en Z) NO se apaga: su diagonal
+                // XY tiene una celda de lado aire => la luz pasa.
+                //
+                // ESPEJO: `field_bake.csh`, funcion `occluded` (misma aritmetica, mismo orden).
                 boolean blocked = false;
-                if (gx) {
-                    blocked = gy || gz;
-                } else if (gy) {
-                    blocked = gz;
+                if (mx && my) {
+                    blocked = gx && gy;               // la diagonal XY
+                }
+                if (mx && mz) {
+                    blocked = blocked || (gx && gz);  // la diagonal XZ
+                }
+                if (my && mz) {
+                    blocked = blocked || (gy && gz);  // la diagonal YZ
                 }
                 if (blocked) {
                     return true;
