@@ -75,6 +75,11 @@ abstract class TerrainPipelineBase {
         // Mismo motivo que `u_OrgGrid`: `worldPos` es relativo a la camara y el origen es una posicion
         // de mundo => la resta se hace en la CPU.
         Vector4f u_OrgField;
+        // [DELTA] 2026-10-19: ESCALA DEL POM (paralaje) del terreno. Un float DESPUES del ultimo vec4:
+        // std140 deja `u_OrgField` en 368..384 y este cae en 384 (el bloque pasa de 384 a 400). El GLSL
+        // de terrain.fsh / terrain_fade.fsh lo declara IGUAL y AL FINAL del `uniform UBO`.
+        // 0 = sin paralaje, 1 = historico. Ver `PomScale` (kill-switch `-Dorganellium.render.pom=`).
+        float u_OrgPom;
     }
 
     @PushConstantBlock

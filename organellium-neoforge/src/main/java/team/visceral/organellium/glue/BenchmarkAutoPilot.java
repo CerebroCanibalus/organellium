@@ -194,7 +194,16 @@ public final class BenchmarkAutoPilot {
         return FORCE_FPS >= 0 ? FORCE_FPS : PREGEN_FPS;
     }
 
-    private volatile boolean worldBootstrapped;
+    private boolean worldBootstrapped;
+    /** [DELTA] 2026-10-19: traza one-shot de "el autopilot esta inerte" (no spamear por pantalla). */
+    private boolean inertLogged;
+
+    /**
+     * [DELTA] 2026-10-19: el halt por "sin request" es OPT-IN. Ver {@code onScreenInit}.
+     * El harness lo pasa; una corrida de JUEGO NORMAL no (y el juego no se cierra).
+     */
+    private static final boolean EXPECT_BENCHMARK =
+            Boolean.getBoolean("organellium.benchmark.expected");
 
     // [FIX 2026-10-18] REQUEST AUSENTE = ERROR, NO ESPERA INFINITA.
     // SINTOMA (medido): una corrida se quedo en la pantalla de titulo para siempre. El log no tenia
@@ -523,13 +532,28 @@ public final class BenchmarkAutoPilot {
             if (armAttempts == 1) {
                 armDeadlineNs = System.nanoTime() + ARM_GRACE_NS;
             }
-            if (armAttempts >= ARM_MIN_ATTEMPTS && System.nanoTime() >= armDeadlineNs) {
+            // [DELTA] 2026-10-19: EL HALT ES OPT-IN (`-Dorganellium.benchmark.expected=true`).
+            //
+            // MEDIDO, y es un bug de PRODUCTO: el halt incondicional mataba el juego a los ~30 s de
+            // pantalla de titulo cuando NO habia request. O sea: **abrir el mod para jugar normal
+            // cerraba el juego solo**, con un ERROR que hablaba de "otra instancia del cliente" (un
+            // diagnostico de harness) en la cara de un jugador. El halt existia para que el harness
+            // fallara RAPIDO en vez de esperar el timeout: eso es utilidad del INSTRUMENTO, asi que
+            // ahora la pide el instrumento (lo pasa `scripts/light_shot.ps1` y los scripts de A/B).
+            if (EXPECT_BENCHMARK && armAttempts >= ARM_MIN_ATTEMPTS && System.nanoTime() >= armDeadlineNs) {
                 LOGGER.error("BENCHMARK SIN REQUEST: no hay benchmark-request.txt en {} tras {} intentos "
                                 + "de pantalla de titulo. NO se espera mas (antes esto colgaba para siempre). "
                                 + "Causa tipica: OTRA instancia del cliente estaba viva y consumio el archivo "
                                 + "(un kill que no reapeo bien). Revisar procesos del juego antes de re-lanzar.",
                         Minecraft.getInstance().gameDirectory, armAttempts);
                 Runtime.getRuntime().halt(2);
+            }
+            if (!inertLogged) {
+                inertLogged = true;
+                LOGGER.info("Benchmark autopilot INERTE: no hay benchmark-request.txt en {} => corrida de "
+                                + "JUEGO NORMAL (el juego NO se cierra; el autopilot no toca nada). "
+                                + "Para un run de harness: crear el request o pasar -Dorganellium.benchmark.expected=true.",
+                        Minecraft.getInstance().gameDirectory);
             }
             return;
         }

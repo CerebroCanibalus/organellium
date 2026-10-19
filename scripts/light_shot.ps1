@@ -29,7 +29,7 @@ param(
     [switch]$Regen,
     # Flags del juego. Por defecto: el backend canonico + la luz dinamica (el estado que se quiere
     # fotografiar). Se puede pisar con -Extra.
-    [string[]]$Extra = @('-Dorganellium.render.backend=vulkan', '-Dorganellium.render.dynamicLight=true')
+    [string[]]$Extra = @('-Dorganellium.render.backend=vulkan', '-Dorganellium.render.dynamicLight=true', '-Dorganellium.benchmark.expected=true')
 )
 
 $ErrorActionPreference = 'Stop'

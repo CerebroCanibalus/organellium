@@ -31,6 +31,8 @@ layout(binding = 1) uniform UBO {
     // CAMARA (xyz) + flag de habilitado (w). AL FINAL y DESPUES de u_OrgGrid: std140 lo deja en 368 y el
     // espejo Java es `TerrainPipelineBase.FragmentUbo` (los DOS lados o ninguno).
     vec4 u_OrgField;
+    // [DELTA] 2026-10-19: ESCALA DEL POM (paralaje), igual que terrain.fsh: float al FINAL del bloque.
+    float u_OrgPom;
 };
 
 // [DELTA] L2 (2026-10-19): GRILLA DE OCUPACION + MARCH DE VOXELES => SOMBRA REAL de bloques.
@@ -355,7 +357,7 @@ void main() {
     float pomDepth = 0.0;
     float traceZ = 1.0;
     bool axisAligned = max(max(abs(geoN.x), abs(geoN.y)), abs(geoN.z)) > 0.95;
-    float pomActive = axisAligned ? (1.0 - smoothstep(24.0, 44.0, vertexDistance)) : 0.0;
+    float pomActive = axisAligned ? (1.0 - smoothstep(24.0, 44.0, vertexDistance)) * u_OrgPom : 0.0;
     float heightStart = texture(Sampler4, texCoord0).a;
     float pomStrength = pomActive * (1.0 - pow(heightStart, 32.0));
 

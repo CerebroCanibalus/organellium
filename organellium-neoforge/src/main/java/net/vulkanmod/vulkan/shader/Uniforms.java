@@ -101,6 +101,10 @@ public class Uniforms {
         // dejaria el mundo sin luz de bloque (el terreno ya no la lee).
         vec1f_uniformMap.put("u_FieldSky",
                 () -> team.visceral.organellium.render.lighting.OrganelliumField.SAMPLE ? 1.0f : 0.0f);
+        // [DELTA] 2026-10-19: escala del POM (paralaje) del terreno. Mismo mecanismo que `u_FieldSky`:
+        // un float del FragmentUbo. Va en ESTE mapa (no en el de vec4) porque el espejo Java lo declara
+        // como `float` y std140 lo deja en un solo slot. Ver `PomScale`.
+        vec1f_uniformMap.put("u_OrgPom", team.visceral.organellium.render.chunk.PomScale::value);
         vec4f_uniformMap.put("FogColor", VRenderSystem::getShaderFogColor);
         vec4f_uniformMap.put("ExternalLodModelOffsetAndYOffset", ExternalTerrainRenderBridge::getModelOffsetAndYOffset);
         vec4f_uniformMap.put("ExternalLodRenderParams", ExternalTerrainRenderBridge::getRenderParams);

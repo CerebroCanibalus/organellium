@@ -65,6 +65,32 @@ public final class VoxelOccupancyProbe {
     private static final int SLOTS_PER_FRAME =
             Integer.getInteger("organellium.light.occupancy.slotsPerFrame", 4);
 
+    /**
+     * [DELTA] 2026-10-19 (reportado por el General: "formas de bloques raras que fluctuan
+     * constantemente"): MUERTE DEL BORDE DE SECCION -- cuantos bloques tiene que entrar el jugador en
+     * la seccion nueva antes de mover la caja.
+     *
+     * <p><b>El bug que arregla, medido en el codigo</b>: el ancla eran las coordenadas del jugador
+     * (`SectionPos.blockToSectionCoord(getBlockX())`), asi que pararse cerca de un borde de seccion
+     * (x = 15,9 / 16,1) la hacia CAMBIAR DE SECCION con cada paso minimo. Y mover la caja NO es gratis:
+     * `OrganelliumField.tick` detecta origen nuevo y llama a `markDirtyAll()` => <b>256 secciones sucias
+     * por flip</b>, a 8 por frame = 0,53 s rehorneando. Con el jugador oscilando en el borde, la caja se
+     * movia TODOS los frames => el atlas quedaba permanentemente a medio rehornear y cada tile mostraba
+     * la luz de la seccion equivocada: eso ES el mosaico que fluctua.
+     *
+     * <p>Con la muerte de 6 bloques, un paso de 1 bloque no puede mover la caja: para cambiar hace falta
+     * estar 6 bloques ADENTRO de la seccion nueva (y para volver, 6 adentro de la anterior) => 12 bloques
+     * de zona muerta y cero oscilacion. El costo es que la caja queda descentrada hasta 6 bloques, que a
+     * +-64 no se nota. (⌒‿⌒)
+     */
+    private static final int ANCHOR_STICKY_BLOCKS =
+            Math.max(0, Math.min(12, Integer.getInteger("organellium.light.box.sticky", 6)));
+
+    /** Ultimas anclas elegidas (por eje): la histeresis necesita saber donde estaba la caja. */
+    private static int anchorSx = Integer.MIN_VALUE;
+    private static int anchorSy = Integer.MIN_VALUE;
+    private static int anchorSz = Integer.MIN_VALUE;
+
     private static ComputePipeline pipeline;
     private static boolean pipelineFailed;
     private static StorageBuffer result;
@@ -99,6 +125,40 @@ public final class VoxelOccupancyProbe {
     private static boolean tracedGate;
 
     private VoxelOccupancyProbe() {
+    }
+
+    /**
+     * [DELTA] 2026-10-19: SECCION CON HISTERESIS. Devuelve la seccion natural del bloque SALVO que la
+     * caja ya este en una seccion vecina y el jugador todavia no haya entrado {@link #ANCHOR_STICKY_BLOCKS}
+     * bloques en la nueva. Ver el comentario del campo: sin esto, pararse en un borde de seccion movia
+     * la caja cada frame y el campo quedaba en mosaico.
+     *
+     * <p>`block >> 4` es division con piso, asi que funciona igual en coordenadas negativas; `block &
+     * 15` es la posicion dentro de la seccion (0..15) tambien en negativos, porque el complemento a dos
+     * y el AND con 15 dan el resto positivo. (⌒‿⌒)
+     *
+     * @param natural seccion que le tocaria al bloque
+     * @param block   coordenada de bloque (para saber que tan adentro esta)
+     * @param current seccion actual de la caja, o {@link Integer#MIN_VALUE} si aun no hay
+     */
+    private static int stickySection(int natural, int block, int current) {
+        if (current == Integer.MIN_VALUE || natural == current || ANCHOR_STICKY_BLOCKS == 0) {
+            return natural;
+        }
+        int delta = natural - current;
+        if (delta != 1 && delta != -1) {
+            return natural;                       // salto grande (teletransporte): sin histeresis
+        }
+        int local = block & 15;                   // 0..15 dentro de la seccion nueva
+        // Avanzando: exige entrar STICK bloques. Retrocediendo: exige salir del borde del mismo modo
+        // (local > 15 - STICK), o volver a cruzar el borde apenas se toca moveria la caja otra vez.
+        if (delta > 0 && local < ANCHOR_STICKY_BLOCKS) {
+            return current;
+        }
+        if (delta < 0 && local > 15 - ANCHOR_STICKY_BLOCKS) {
+            return current;
+        }
+        return natural;
     }
 
     /**
@@ -141,9 +201,15 @@ public final class VoxelOccupancyProbe {
                     readback();
                 }
             }
-            int sx = SectionPos.blockToSectionCoord(mc.player.getBlockX());
-            int sy = SectionPos.blockToSectionCoord(mc.player.getBlockY());
-            int sz = SectionPos.blockToSectionCoord(mc.player.getBlockZ());
+            int sx = stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockX()),
+                    mc.player.getBlockX(), anchorSx);
+            int sy = stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockY()),
+                    mc.player.getBlockY(), anchorSy);
+            int sz = stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockZ()),
+                    mc.player.getBlockZ(), anchorSz);
+            anchorSx = sx;
+            anchorSy = sy;
+            anchorSz = sz;
             VoxelOccupancyBuffer.tick(mc.level, sx, sy, sz, cb, SLOTS_PER_FRAME);
             // [DELTA] C1c (2026-10-19): los EMISORES por seccion, en el MISMO tick y DESPUES: comparten
             // el recorrido por seccion y el origen de la caja lo acaba de fijar `ensureAnchor`. El orden

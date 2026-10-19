@@ -356,6 +356,21 @@ neoForge {
     providers.systemProperty("organellium.light.field.debug").orNull?.let {
         systemProperty("organellium.light.field.debug", it)
     }
+    // [DELTA] 2026-10-19: "este run ES de harness" => el autopilot falla RAPIDO si no hay request.
+    // Sin esto (juego normal) el autopilot queda INERTE y el juego NO se cierra (ver BenchmarkAutoPilot).
+    providers.systemProperty("organellium.benchmark.expected").orNull?.let {
+        systemProperty("organellium.benchmark.expected", it)
+    }
+    // [DELTA] 2026-10-19: escala del POM (paralaje) del terreno. Mismo patron orNull: el default (1.0)
+    // vive en `PomScale`; pisarlo desde Gradle seria el bug sistemico de flags.
+    providers.systemProperty("organellium.render.pom").orNull?.let {
+        systemProperty("organellium.render.pom", it)
+    }
+    // [DELTA] 2026-10-19: zona muerta del ancla de la caja de luz (bloques dentro de la seccion nueva
+    // antes de mover la caja). Default 6 en `VoxelOccupancyProbe`.
+    providers.systemProperty("organellium.light.box.sticky").orNull?.let {
+        systemProperty("organellium.light.box.sticky", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).

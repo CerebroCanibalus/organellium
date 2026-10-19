@@ -163,6 +163,8 @@ public final class OrganelliumField {
     private static int queueCount;
     private static long bakesTotal;
     private static long bakesSkippedFrames;
+    /** [DELTA] 2026-10-19: cuantas veces se movio la caja (telemetria del ancla; ver `tick`). */
+    private static long boxMoves;
 
     /** Ultimo origen visto: si la caja se movio, el mapeo slot -> seccion es OTRO => todo sucio. */
     private static int lastOriginSx = Integer.MIN_VALUE;
@@ -248,6 +250,18 @@ public final class OrganelliumField {
                 lastOriginSz = sz;
                 lastRange = range;
                 markDirtyAll();
+                // [DELTA] 2026-10-19: TELEMETRIA del movimiento de caja. Es el instrumento del bug
+                // "formas de bloques que fluctuan": el ancla (VoxelOccupancyProbe) puede OSCILAR en un
+                // borde de seccion y esto se dispara por frame (256 secciones sucias cada vez). Sin esta
+                // linea, "se mueve cada 16 bloques" y "se mueve cada frame" se ven IDENTICO desde afuera
+                // (las dos son "el campo se ve raro"). Bounded: 20 lineas + 1 cada 50.
+                boxMoves++;
+                if (boxMoves <= 20 || boxMoves % 50 == 0) {
+                    Initializer.LOGGER.info("[OrganelliumField] caja movida #{}: origen=({},{},{}) "
+                                    + "alcance={} => {} secciones sucias (si esto aparece muchas veces por "
+                                    + "segundo, el ANCLA esta oscilando: -Dorganellium.light.box.sticky)",
+                            boxMoves, sx, sy, sz, range, SLOTS);
+                }
             }
             drainBlockChanges();
             bake(cb, range);
