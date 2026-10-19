@@ -64,6 +64,12 @@ void main() {
             float att = max(0.0, 1.0 - d / prm.x);
             att *= att;
             float k = att * src.w;
+            // [DELTA] L2-Vulkan OCLUSION nivel 0 (2026-10-19): la luz deja de ATRAVESAR PAREDES.
+            // El lightmap de vanilla YA sabe si hay un muro entre la fuente y este punto => se usa como
+            // proxy de oclusion. Costo CERO (el dato viene interpolado del vertice). Piso 0.35: un rincon
+            // oscuro se atenua pero no queda negro. Calibrable.
+            k *= mix(0.35, 1.0, clamp(dot(lightMapColor.rgb, vec3(0.2126, 0.7152, 0.0722)) * 1.5, 0.0, 1.0));
+
             kSum += k;
             colSum += prm.yzw * k;
             // el bloque EMISOR se afecta un 25% menos (se distingue y no se satura).
