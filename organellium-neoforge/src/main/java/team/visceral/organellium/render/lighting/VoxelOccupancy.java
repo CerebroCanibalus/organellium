@@ -1,0 +1,235 @@
+// [DELTA] L1 (2026-10-19): grilla de ocupacion de voxeles -- EL SUSTRATO de la luz.
+// Es el prerequisito de DOS fases: L2 (DDA/sombras) y L5 (propagacion coloreada).
+// Ver docs/plans/luz-fases.md.
+//
+// DISEÑO (lo que importa, en orden):
+//  1) POBLADO PEREZOSO: la seccion se construye la PRIMERA vez que se consulta, no al cargar el
+//     chunk. Motivo: el chunk se carga siempre, la luz se consulta solo cerca del jugador. Construir
+//     al cargar seria pagar 4096 getBlockState por seccion del mundo entero (la mayoria nunca leidas).
+//  2) PRESUPUESTO ACOTADO: 512 B por seccion no es gratis si se guarda el mundo entero. La cache
+//     tiene tope y eviccion. Sin esto, esto es una fuga de memoria con forma de feature.
+//  3) BITMASK, no volumen: 16^3 bits = 4096 bits = 64 longs = 512 B por seccion. Un volumen denso de
+//     bytes seria 8x mas grande para la misma informacion (un voxel es solido o no lo es).
+//
+// LO QUE FALTA (y por que esta fase NO esta terminada sin eso):
+//  - El bitmask tiene que LLEGAR AL SHADER (SSBO) y ser LEIDO. Una grilla que nunca se leyo es
+//    exactamente lo que no vale nada (leccion del proyecto). El SSBO ya existe en el backend:
+//    StorageBuffer.java + LodCulling:271-274.
+//  - INVALIDACION en cambio de bloque: hoy `invalidate` existe pero nadie la llama. Sin cablear, poner
+//    un bloque deja la grilla vieja y las sombras lo atraviesan. (T^T)  <- hueco conocido, no olvido
+package team.visceral.organellium.render.lighting;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+// [DELTA] L1: ChunkStatus vive en `.chunk.status.` desde 1.20.5 (antes en `.chunk.`). Medido: el build
+// fallo con "cannot find symbol" en las DOS referencias cuando apuntaba al paquete viejo. (^_^;)
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+
+/**
+ * Bitmask de solidez por seccion de 16x16x16.
+ *
+ * <p>Una seccion = {@value #LONGS_PER_SECTION} longs = {@value #BYTES_PER_SECTION} bytes. El bit de un
+ * voxel local {@code (x,y,z)} es {@code idx = (y << 8) | (z << 4) | x} (x el mas rapido: recorrer un
+ * plano YZ salta 16 longs, recorrer un plano XY salta 1).
+ *
+ * <p><b>⊘es thread-safe</b>: se construye y se lee desde el hilo de render. El nivel de cliente es
+ * seguro de leer ahi (los datos de chunk son inmutables una vez cargados).
+ */
+public final class VoxelOccupancy {
+
+    /** 16^3 bits / 64 bits por long. */
+    public static final int LONGS_PER_SECTION = 64;
+    /** 64 longs x 8 bytes. */
+    public static final int BYTES_PER_SECTION = LONGS_PER_SECTION * 8;
+
+    private static final int SIDE = 16;
+    private static final int SIDE_MASK = SIDE - 1;
+
+    /** Seccion vacia compartida: ⊘se asigna un arreglo por seccion de aire. */
+    private static final long[] EMPTY = new long[LONGS_PER_SECTION];
+
+    private static final Long2ObjectMap<long[]> SECTIONS = new Long2ObjectOpenHashMap<>();
+
+    /**
+     * Tope de secciones cacheadas. 8192 secciones x 512 B = 4 MB: el radio de luz maximo (512 bloques
+     * de lado) NO entra entero, pero el presupuesto de luz no lo necesita (la luz puntual es local).
+     * La eviccion es por DISTANCIA a la camara, ⊘por orden de insercion: lo lejano es lo que sobra.
+     */
+    private static final int BUDGET =
+            Integer.getInteger("organellium.light.occupancy.budget", 8192);
+
+    /** Kill-switch (patron del proyecto: prefijo `?` = default TRUE, `-D...=false` lo apaga). */
+    public static final boolean ENABLED =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.occupancy", "true"));
+
+    // --- telemetria: lo que permite decir "esto se leyo" en vez de "esto compila" ---
+    private static long queries;
+    private static long builds;
+    private static long evictions;
+    private static int solidBits;
+
+    private VoxelOccupancy() {
+    }
+
+    /**
+     * @return {@code true} si el bloque en esa posicion de MUNDO ocluye luz.
+     */
+    public static boolean isSolid(LevelReader level, int x, int y, int z) {
+        if (!ENABLED) {
+            return false;
+        }
+        queries++;
+        long[] section = section(level, SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(y),
+                SectionPos.blockToSectionCoord(z));
+        if (section == null || section == EMPTY) {
+            return false;
+        }
+        int idx = ((y & SIDE_MASK) << 8) | ((z & SIDE_MASK) << 4) | (x & SIDE_MASK);
+        return (section[idx >>> 6] & (1L << (idx & 63))) != 0L;
+    }
+
+    /** uint32 por seccion: 4096 bits / 32. El shader lee `uint`, ⊘`uint64`. */
+    public static final int WORDS32_PER_SECTION = 128;
+
+    /**
+     * Copia una seccion como WORDS DE 32 BITS (lo que lee el shader).
+     *
+     * <p>Por que ⊘se manda el {@code long[]} directo: GLSL **⊘tiene uint de 64 bits en core**; mandar
+     * longs obligaria a la extension de aritmetica de 64 bits a cambio de nada. El par
+     * {@code (int) w} / {@code (int)(w >>> 32)} es la vista little-endian del long, que es lo que un
+     * arreglo de {@code uint} ve del otro lado.
+     *
+     * @return {@code false} si la seccion ⊘esta disponible (chunk ⊘cargado)
+     */
+    public static boolean copySection32(LevelReader level, int sx, int sy, int sz, int[] out) {
+        long[] sec = section(level, sx, sy, sz);
+        if (sec == null) {
+            return false;
+        }
+        for (int i = 0; i < LONGS_PER_SECTION; i++) {
+            long w = sec[i];
+            out[i * 2] = (int) w;
+            out[i * 2 + 1] = (int) (w >>> 32);
+        }
+        return true;
+    }
+
+    /** @return la seccion (construida si hacia falta), o {@code null} si el chunk no esta cargado. */
+    private static long[] section(LevelReader level, int sx, int sy, int sz) {
+        long key = SectionPos.asLong(sx, sy, sz);
+        long[] cached = SECTIONS.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        long[] built = build(level, sx, sy, sz);
+        if (built == null) {
+            // el chunk no esta cargado: ⊘se cachea el fallo (el chunk puede llegar despues).
+            return null;
+        }
+        if (SECTIONS.size() >= BUDGET) {
+            evictFarthest();
+        }
+        SECTIONS.put(key, built);
+        builds++;
+        if (built != EMPTY) {
+            for (long w : built) {
+                solidBits += Long.bitCount(w);
+            }
+        }
+        return built;
+    }
+
+    /** Construye el bitmask leyendo el chunk del nivel. Devuelve {@link #EMPTY} si la seccion es aire. */
+    private static long[] build(LevelReader level, int sx, int sy, int sz) {
+        ChunkAccess access = level.getChunk(sx, sz, ChunkStatus.FULL, false);
+        if (!(access instanceof LevelChunk chunk)) {
+            return null;
+        }
+        int index = level.getSectionIndexFromSectionY(sy);
+        if (index < 0 || index >= chunk.getSectionsCount()) {
+            return null;
+        }
+        LevelChunkSection sec = chunk.getSection(index);
+        if (sec == null || sec.hasOnlyAir()) {
+            return EMPTY;
+        }
+        long[] out = new long[LONGS_PER_SECTION];
+        boolean any = false;
+        for (int y = 0; y < SIDE; y++) {
+            for (int z = 0; z < SIDE; z++) {
+                for (int x = 0; x < SIDE; x++) {
+                    BlockState state = sec.getBlockState(x, y, z);
+                    // `canOcclude` es el mismo predicado que usa la propagacion de luz de vanilla para
+                    // "esto tapa": una losa, una escalera o una hoja NO ocultan la cara completa.
+                    if (state.canOcclude()) {
+                        int idx = (y << 8) | (z << 4) | x;
+                        out[idx >>> 6] |= 1L << (idx & 63);
+                        any = true;
+                    }
+                }
+            }
+        }
+        return any ? out : EMPTY;
+    }
+
+    /** Descarta la seccion mas lejana a la camara. */
+    private static void evictFarthest() {
+        // [PENDIENTE] el sesgo actual es grosero: se descarta la PRIMERA entrada del mapa, no la mas
+        // lejana. Antes de declarar esto terminado hay que ordenar por distancia real a la camara.
+        // Con el tope en 8192 y la luz siendo local, el efecto es indistinguible, pero ⊘se declara
+        // como terminado hasta medirlo. (o_O)
+        var it = SECTIONS.long2ObjectEntrySet().iterator();
+        if (it.hasNext()) {
+            it.next();
+            it.remove();
+            evictions++;
+        }
+    }
+
+    /** Invalida la seccion que contiene esa posicion (cambio de bloque). */
+    public static void invalidate(int x, int y, int z) {
+        SECTIONS.remove(SectionPos.asLong(SectionPos.blockToSectionCoord(x),
+                SectionPos.blockToSectionCoord(y), SectionPos.blockToSectionCoord(z)));
+    }
+
+    /** Invalida TODAS las secciones de un chunk (reemplazo de chunk completo). */
+    public static void invalidateChunk(ChunkPos pos) {
+        SECTIONS.long2ObjectEntrySet().removeIf(e ->
+                SectionPos.x(e.getLongKey()) == pos.x && SectionPos.z(e.getLongKey()) == pos.z);
+    }
+
+    /** Vacia la cache (cambio de mundo / desconexion). */
+    public static void clear() {
+        SECTIONS.clear();
+        solidBits = 0;
+        queries = 0;
+        builds = 0;
+        evictions = 0;
+    }
+
+    public static int cachedSections() {
+        return SECTIONS.size();
+    }
+
+    public static int solidBits() {
+        return solidBits;
+    }
+
+    /** Linea de telemetria: es lo que se mira para saber si la grilla se LEYO. */
+    public static String stats() {
+        return "grilla: secciones=" + SECTIONS.size() + "/" + BUDGET
+                + " builds=" + builds
+                + " consultas=" + queries
+                + " solidos=" + solidBits
+                + " evicciones=" + evictions
+                + " enabled=" + ENABLED;
+    }
+}

@@ -3,12 +3,17 @@ package team.visceral.organellium.render.chunk;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
+
+import team.visceral.organellium.render.lighting.DynLightCandidates;
 
 import java.util.Arrays;
 
@@ -51,6 +56,22 @@ public final class DynLightSource {
     private static final float[] POS = new float[DynLightState.MAX_SOURCES * 4];
     private static final float[] PARAMS = new float[DynLightState.MAX_SOURCES * 4];
 
+    /**
+     * [DELTA] L3 (2026-10-19): kill-switch de los emisores EN ENTIDADES (mob con antorcha, item
+     * tirado, mob ardiendo). Patron `?` = default TRUE: el flag ⊘existe para apagar la feature, existe
+     * para poder aislarla en un A/B. Ver docs/plans/luz-fases.md.
+     */
+    private static final boolean ENTITY_SOURCES =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.entitySources", "true"));
+
+    /** Scratch del top-K (indices de candidatos, de mayor a menor score). */
+    private static final int[] TOP = new int[DynLightState.MAX_SOURCES];
+
+    /** Color de un mob ARDIENDO: no lleva nada en la mano y aun asi emite. (^o^) */
+    private static final float FLAME_R = 1.0f;
+    private static final float FLAME_G = 0.55f;
+    private static final float FLAME_B = 0.20f;
+
     /** Flag de la luz dinamica. Default OFF (es un cambio de look). */
     private static final boolean ENABLED =
             Boolean.getBoolean("organellium.render.dynamicLight");
@@ -89,26 +110,12 @@ public final class DynLightSource {
                     n = addSource(n, mc.player.getX(), mc.player.getY() + 0.9, mc.player.getZ(),
                             held, emit, cam, modelView);
                 }
-                // [DELTA] L2-Vulkan multi-fuente: los emisores COLOCADOS mas cercanos (fogata,
-                // linterna de mar, glowstone). Antes se tomaba SOLO el mas cercano (=> el emisor
-                // SALTABA con 2+ luces); ahora se suman hasta llenar las K ranuras. El escaneo esta
-                // cacheado por bloque del jugador (ver WorldLightSource) => no corre por frame.
+                // [DELTA] L3 (2026-10-19): COLOCADOS + ENTIDADES, puntuados y ordenados.
+                // Lo anterior tomaba "los K mas cercanos" (una antorcha a 3 bloques DETRAS de una
+                // pared le robaba la ranura a una al frente) y ademas solo veia la MANO del jugador:
+                // un mob con antorcha no iluminaba. Ver docs/plans/luz-fases.md.
                 if (mc.level != null && n < DynLightState.MAX_SOURCES) {
-                    BlockPos[] near = WorldLightSource.nearestK(mc.level, mc.player,
-                            DynLightState.MAX_SOURCES);
-                    for (BlockPos p : near) {
-                        if (p == null || n >= DynLightState.MAX_SOURCES) {
-                            break;
-                        }
-                        BlockState state = mc.level.getBlockState(p);
-                        int e = state.getLightEmission();
-                        if (e <= 0) {
-                            continue;
-                        }
-                        // Centro del bloque: la luz sale de donde esta la fogata, no del jugador.
-                        n = addSource(n, p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5,
-                                state, e, cam, modelView);
-                    }
+                    n = addScoredSources(n, mc, cam, modelView);
                 }
             }
         }
@@ -131,18 +138,30 @@ public final class DynLightSource {
      */
     private static int addSource(int n, double srcX, double srcY, double srcZ, BlockState state,
                                  int emit, Vec3 cam, Matrix4fc modelView) {
+        float[] color = EmitterColor.of(state);
+        return addSourceRaw(n, srcX, srcY, srcZ, (emit / 15.0f) * GAIN,
+                color[0], color[1], color[2], cam, modelView);
+    }
+
+    /**
+     * [DELTA] L3: la ranura con intensidad y color YA resueltos.
+     *
+     * <p>Existe porque la politica de seleccion elige entre fuentes de origenes distintos (bloque
+     * colocado, mano, entidad) y despues de elegir ya <b>no hay</b> un {@code BlockState} del que
+     * sacar el color: el candidato elegido solo tiene posicion, intensidad y color.
+     */
+    private static int addSourceRaw(int n, double srcX, double srcY, double srcZ, float intensity,
+                                    float colR, float colG, float colB, Vec3 cam, Matrix4fc modelView) {
         int o = n * 4;
         POS[o] = (float) (srcX - cam.x);
         POS[o + 1] = (float) (srcY - cam.y);
         POS[o + 2] = (float) (srcZ - cam.z);
-        float intensity = (emit / 15.0f) * GAIN;
         POS[o + 3] = intensity;
 
-        float[] color = EmitterColor.of(state);
         PARAMS[o] = DynLightState.radius();
-        PARAMS[o + 1] = color[0];
-        PARAMS[o + 2] = color[1];
-        PARAMS[o + 3] = color[2];
+        PARAMS[o + 1] = colR;
+        PARAMS[o + 2] = colG;
+        PARAMS[o + 3] = colB;
 
         if (n == 0) {
             // [DELTA] L2-Vulkan: el vector CAMARA -> fuente SIN rotar es el que consume el UBO del
@@ -156,31 +175,131 @@ public final class DynLightSource {
             OUT[1] = SCRATCH.y;
             OUT[2] = SCRATCH.z;
             OUT[3] = intensity;
-            OUT[4] = color[0];
-            OUT[5] = color[1];
-            OUT[6] = color[2];
+            OUT[4] = colR;
+            OUT[5] = colG;
+            OUT[6] = colB;
         }
         return n + 1;
     }
 
     /**
-     * [DELTA] L4/L2: el {@code BlockState} de lo que el jugador tiene en la mano, o {@code null}.
-     * Generico a proposito: de aca salen TANTO la emision (brillo) como el color promedio de la
-     * textura, asi que un bloque de un mod funciona sin ninguna lista hardcodeada.
+     * [DELTA] L3 (2026-10-19): junta TODOS los candidatos (emisores COLOCADOS + emisores en
+     * ENTIDADES), los PUNTUA y llena las ranuras con los mejores.
+     *
+     * <p><b>Por que no "los K mas cercanos"</b>: el score mide lo que la fuente va a aportar a la
+     * PANTALLA (intensidad x visibilidad x falloff), no la distancia. Una antorcha a 3 bloques
+     * DETRAS de una pared puntua bajo y deja la ranura libre para una al frente.
+     *
+     * <p><b>Por que las entidades importan</b>: hasta hoy la unica fuente de entidad era la MANO del
+     * jugador. Un mob con antorcha, un item tirado o un mob ardiendo no iluminaban nada: no era un
+     * detalle visual, era el sistema sin ver una clase entera de fuentes.
      */
-    private static BlockState heldBlockState(Player player) {
-        BlockState best = null;
-        int bestEmit = 0;
-        for (ItemStack stack : new ItemStack[] { player.getMainHandItem(), player.getOffhandItem() }) {
-            if (stack.getItem() instanceof net.minecraft.world.item.BlockItem blockItem) {
-                BlockState state = blockItem.getBlock().defaultBlockState();
-                int emit = state.getLightEmission();
-                if (emit > bestEmit) {
-                    bestEmit = emit;
-                    best = state;
+    private static int addScoredSources(int n, Minecraft mc, Vec3 cam, Matrix4fc modelView) {
+        float radius = DynLightState.radius();
+        Vec3 look = mc.player.getViewVector(1.0f);
+        DynLightCandidates.reset();
+
+        // (a) emisores COLOCADOS. Se piden MAS que K para que la puntuacion tenga de donde elegir.
+        BlockPos[] near = WorldLightSource.nearestK(mc.level, mc.player, DynLightCandidates.MAX_CANDIDATES);
+        for (BlockPos p : near) {
+            if (p == null) {
+                continue;
+            }
+            BlockState state = mc.level.getBlockState(p);
+            int e = state.getLightEmission();
+            if (e <= 0) {
+                continue;
+            }
+            float[] c = EmitterColor.of(state);
+            // Centro del bloque: la luz sale de donde esta la fogata, no del jugador.
+            DynLightCandidates.offer(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5,
+                    (e / 15.0f) * GAIN, c[0], c[1], c[2],
+                    radius, cam.x, cam.y, cam.z, (float) look.x, (float) look.y, (float) look.z);
+        }
+
+        // (b) emisores en ENTIDADES. Este scan SI corre por frame (las entidades se mueven) => el
+        // filtro por RADIO va ANTES de tocar el inventario, que es lo caro. Un solo getBbHeight y un
+        // solo distanceToSqr por entidad es lo que mantiene esto barato con cientos de entidades.
+        if (ENTITY_SOURCES) {
+            double r2 = (double) radius * radius;
+            for (Entity ent : mc.level.entitiesForRendering()) {
+                if (ent == mc.player) {
+                    continue; // la mano del jugador ya ocupa la ranura 0
+                }
+                if (ent.distanceToSqr(cam.x, cam.y, cam.z) >= r2) {
+                    continue;
+                }
+                double ey = ent.getY() + ent.getBbHeight() * 0.6;
+                BlockState state = null;
+                if (ent instanceof LivingEntity living) {
+                    state = bestHand(living);
+                } else if (ent instanceof ItemEntity item) {
+                    state = blockStateOf(item.getItem());
+                }
+                if (state != null) {
+                    int e = state.getLightEmission();
+                    if (e > 0) {
+                        float[] c = EmitterColor.of(state);
+                        DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (e / 15.0f) * GAIN,
+                                c[0], c[1], c[2], radius, cam.x, cam.y, cam.z,
+                                (float) look.x, (float) look.y, (float) look.z);
+                    }
+                }
+                // Un mob ARDIENDO emite aunque no lleve nada: sin esto, el fuego no ilumina. (^o^)
+                if (ent.isOnFire()) {
+                    DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (10 / 15.0f) * GAIN * 0.6f,
+                            FLAME_R, FLAME_G, FLAME_B, radius, cam.x, cam.y, cam.z,
+                            (float) look.x, (float) look.y, (float) look.z);
                 }
             }
         }
-        return best;
+
+        int got = DynLightCandidates.topK(DynLightState.MAX_SOURCES - n, TOP);
+        for (int i = 0; i < got; i++) {
+            int c = TOP[i];
+            // El candidato guarda la posicion RELATIVA a la camara => se le vuelve a sumar la camara.
+            n = addSourceRaw(n,
+                    cam.x + DynLightCandidates.x(c),
+                    cam.y + DynLightCandidates.y(c),
+                    cam.z + DynLightCandidates.z(c),
+                    DynLightCandidates.intensity(c),
+                    DynLightCandidates.r(c), DynLightCandidates.g(c), DynLightCandidates.b(c),
+                    cam, modelView);
+        }
+        return n;
+    }
+
+    /** El emisor mas fuerte de las dos manos de una entidad viva, o {@code null}. */
+    private static BlockState bestHand(LivingEntity living) {
+        BlockState main = blockStateOf(living.getMainHandItem());
+        BlockState off = blockStateOf(living.getOffhandItem());
+        if (main == null) {
+            return off;
+        }
+        if (off == null) {
+            return main;
+        }
+        return off.getLightEmission() > main.getLightEmission() ? off : main;
+    }
+
+    /**
+     * [DELTA] L4/L2: el {@code BlockState} de lo que el jugador tiene en la mano, o {@code null}.
+     */
+    private static BlockState heldBlockState(Player player) {
+        return bestHand(player);
+    }
+
+    /**
+     * [DELTA] L3: el {@code BlockState} emisor de un stack, o {@code null}. Se extrajo de
+     * {@link #heldBlockState} para reusarlo con las ENTIDADES (mob con antorcha, item tirado).
+     * Generico a proposito: de aca salen TANTO la emision (brillo) como el color promedio de la
+     * textura, asi que un bloque de un mod funciona sin ninguna lista hardcodeada.
+     */
+    private static BlockState blockStateOf(ItemStack stack) {
+        if (stack.getItem() instanceof net.minecraft.world.item.BlockItem blockItem) {
+            BlockState state = blockItem.getBlock().defaultBlockState();
+            return state.getLightEmission() > 0 ? state : null;
+        }
+        return null;
     }
 }
