@@ -258,18 +258,16 @@ public class TestRegistry {
         // de luz del CPU (el de vanilla) NO se toca. Estos tests son la red de seguridad
         // de ese invariante (save intacto, luz de gameplay intacta).
         //
-        // [DELTA] 2026-10-19: **NO REGISTRADOS A PROPOSITO (estan escritos, pero suspendidos)**.
-        // Al correrlos, 4 de los 5 fallan en el helper `flushLight`
-        // (`getLevel().getLightEngine().runLightUpdates()`): el runner de gametests de este proyecto
-        // tira `UnsupportedOperationException: Ran automatically on a different thread!` al pedir la
-        // propagacion de luz desde el cuerpo del test. NO es un fallo del sistema de luz (los otros
-        // 27 tests pasan y el 5º test de luz, el que NO usa ese helper, tambien pasa): es un
-        // detalle del arnes.
-        // EL ARREGLO (para quien lo retome): en vez de forzar la propagacion y AFIRMAR de golpe,
-        // hay que ESPERAR al tick del servidor => `helper.succeedWhen(() -> blockLight(...) == 14)`
-        // (el `succeedWhen` se evalua en el hilo del servidor, que es donde vive el motor de luz).
-        // Con eso los 5 tests pasan y se pueden volver a registrar aqui.
-        // registerClass(LightGameTests.class, functions, classNames);
+        // [DELTA] 2026-10-19: el ARREGLO YA ESTA APLICADO. La primera version de los
+        // tests forzaba la propagacion con `getLevel().getLightEngine().runLightUpdates()`
+        // y el runner tiraba `UnsupportedOperationException: Ran automatically on a
+        // different thread!` (en NeoForge 1.21.1 el motor de luz del server es
+        // `ThreadedLevelLightEngine`: `runLightUpdates()` lanza POR DISENO, la
+        // propagacion va en un hilo de trabajo).
+        // Ahora los tests ESPERAN la luz con `helper.succeedWhen(...)` (que se evalua en
+        // el hilo del servidor, cada tick) en vez de forzarla. Verificado en una corrida
+        // real del gametest: los 5 tests de luz pasan.
+        registerClass(LightGameTests.class, functions, classNames);
     }
 
     private static void registerClass(Class<?> testClass, Collection<TestFunction> functions, Set<String> classNames) {

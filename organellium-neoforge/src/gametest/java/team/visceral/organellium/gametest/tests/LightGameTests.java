@@ -1,27 +1,9 @@
 // [DELTA] Organellium (2026-10-19) - gametests del sistema de luz RENDER-ONLY.
 package team.visceral.organellium.gametest.tests;
 
-// [DELTA] Organellium (2026-10-19) - GAMETESTS DE LUZ (la red de seguridad del invariante RENDER-ONLY).
-//
-// QUE COMPRUEBAN (los cinco):
-//   1. testGameplayLightIsVanilla       - la luz de BLOQUE de una antorcha es la de vanilla (14/13/12)
-//   2. testSkyLightColumn               - la luz de CIELO sigue viva (15 al aire libre, menos bajo techo)
-//   3. testFieldDoesNotMutateWorld      - el campo de irradiancia NO muta el mundo (save intacto)
-//   4. testLightLevelStableOverTime     - el nivel de luz del CPU no fluctua con el tiempo
-//   5. testNoLightForEntitiesFromOurSystem - una entidad no modifica la luz del CPU
-//
-// ESTADO: **SUSPENDIDOS** (no se registran en `TestRegistry`; ver el comentario alla con el motivo y
-// el arreglo). Al correrlos, 4 de los 5 fallan en el helper `flushLight`
-// (`getLevel().getLightEngine().runLightUpdates()`): el runner de este proyecto tira
-// `UnsupportedOperationException: Ran automatically on a different thread!` al pedir la propagacion
-// de luz desde el cuerpo del test. NO es un fallo del sistema de luz: el 5º test (el que no usa ese
-// helper) pasa, y los otros 27 gametests del proyecto tambien.
-// EL ARREGLO: en vez de forzar la propagacion y AFIRMAR de golpe, ESPERAR al tick del servidor =>
-// `helper.succeedWhen(() -> blockLight(helper, REL) == 14)` (el `succeedWhen` se evalua en el hilo
-// del servidor, que es donde vive el motor de luz).
-
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.LightLayer;
@@ -45,10 +27,18 @@ import java.util.List;
  * ha tenido tiempo de correr. Si alguna vez el campo se colara en el mundo, o el
  * motor del CPU se tocara, estos tests se rompen.</p>
  *
- * <p>API usada (verificada contra el jar de MC 1.21.1, no de memoria):
- * {@code Level.getBrightness(LightLayer, BlockPos)} (default de
- * {@code BlockAndTintGetter}), {@code Level.getLightEmission(BlockPos)} (default de
- * {@code BlockGetter}) y {@code LevelLightEngine.runLightUpdates()} (publico).</p>
+ * <p><b>API usada (verificada contra el jar de MC 1.21.1 + NeoForge, no de
+ * memoria):</b></p>
+ * <ul>
+ *   <li>{@code Level.getBrightness(LightLayer, BlockPos)}: default de
+ *       {@code BlockAndTintGetter} (NO existe en {@code Level} directamente).</li>
+ *   <li>{@code Level.getLightEmission(BlockPos)}: default de {@code BlockGetter}.</li>
+ *   <li><b>{@code LevelLightEngine.runLightUpdates()} NO sirve en el server</b>:
+ *       NeoForge 1.21.1 usa {@code ThreadedLevelLightEngine}, cuyo
+ *       {@code runLightUpdates()} lanza {@code UnsupportedOperationException} por
+ *       diseno (la propagacion va en un hilo de trabajo). Por eso estos tests
+ *       ESPERAN a que la luz se asiente en vez de forzarla.</li>
+ * </ul>
  */
 public class LightGameTests {
 
@@ -61,10 +51,7 @@ public class LightGameTests {
     /** Radio de la plataforma de piedra (suelo opaco) que sostiene la antorcha. */
     private static final int PLATFORM_RADIUS = 2;
 
-    /**
-     * Extremos de la region que se instantanea para comprobar que el mundo no cambia.
-     * Son 5 x 4 x 5 celdas alrededor de la antorcha.
-     */
+    /** Extension de la region que se instantanea para comprobar que el mundo no cambia. */
     private static final int SNAPSHOT_X = 5;
     private static final int SNAPSHOT_Y = 4;
     private static final int SNAPSHOT_Z = 5;
@@ -90,31 +77,38 @@ public class LightGameTests {
         // cifras no serian las de vanilla (el aire de abajo tambien recibiria luz).
         buildPlatform(helper);
         helper.setBlock(SCENE_CENTER, Blocks.TORCH);
-        // La propagacion de luz corre al final del tick del server: forzamos aqui
-        // para poder leer el valor YA actualizado.
-        flushLight(helper);
 
-        int atSource = blockLight(helper, SCENE_CENTER);
-        int at1 = blockLight(helper, SCENE_CENTER.above());
-        int at2 = blockLight(helper, SCENE_CENTER.above().above());
+        helper.succeedWhen(() -> {
+            int atSource = blockLight(helper, SCENE_CENTER);
+            int at1 = blockLight(helper, SCENE_CENTER.above());
+            int at2 = blockLight(helper, SCENE_CENTER.above().above());
 
-        helper.assertTrue(atSource == TORCH_EMISSION,
-                "la antorcha debe emitir " + TORCH_EMISSION + ", se midio " + atSource);
-        helper.assertTrue(at1 == TORCH_EMISSION - 1,
-                "a 1 bloque de distancia debe haber " + (TORCH_EMISSION - 1) + ", se midio " + at1);
-        helper.assertTrue(at2 == TORCH_EMISSION - 2,
-                "a 2 bloques de distancia debe haber " + (TORCH_EMISSION - 2) + ", se midio " + at2);
+            // El motor de luz del server es THREADED: la propagacion va en un hilo de
+            // trabajo, asi que al principio los valores siguen a 0. Se espera.
+            if (atSource < TORCH_EMISSION || at1 <= 0 || at2 <= 0) {
+                throw new GameTestAssertException(
+                        "la luz todavia no se ha propagado: " + atSource + "/" + at1 + "/" + at2);
+            }
 
-        // La regla de vanilla es "cada bloque resta 1": se comprueba la RELACION, que
-        // es lo que importa si algun dia cambia la regla de propagacion.
-        helper.assertTrue(atSource - at1 == 1 && at1 - at2 == 1,
-                "la luz debe bajar de 1 en 1 por bloque: " + atSource + "," + at1 + "," + at2);
+            // Ya se puede juzgar (el framework reintenta en cada tick y, si agota el
+            // tiempo, reporta el fallo con este mismo mensaje).
+            helper.assertTrue(atSource == TORCH_EMISSION,
+                    "la antorcha debe emitir " + TORCH_EMISSION + ", se midio " + atSource);
+            helper.assertTrue(at1 == TORCH_EMISSION - 1,
+                    "a 1 bloque de distancia debe haber " + (TORCH_EMISSION - 1) + ", se midio " + at1);
+            helper.assertTrue(at2 == TORCH_EMISSION - 2,
+                    "a 2 bloques de distancia debe haber " + (TORCH_EMISSION - 2) + ", se midio " + at2);
 
-        // La celda de la antorcha tiene que seguir siendo la de vanilla: si nuestro
-        // sistema escribiera en el mundo, el valor aqui seria distinto.
-        helper.assertTrue(helper.getLevel().getLightEmission(helper.absolutePos(SCENE_CENTER)) == TORCH_EMISSION,
-                "la emision de la antorcha debe ser " + TORCH_EMISSION);
-        helper.succeed();
+            // La regla de vanilla es "cada bloque resta 1": se comprueba la RELACION,
+            // que es lo que importa si algun dia cambia la regla de propagacion.
+            helper.assertTrue(atSource - at1 == 1 && at1 - at2 == 1,
+                    "la luz debe bajar de 1 en 1 por bloque: " + atSource + "," + at1 + "," + at2);
+
+            // La emision del bloque es 14 por definicion (no depende del motor).
+            helper.assertTrue(
+                    helper.getLevel().getLightEmission(helper.absolutePos(SCENE_CENTER)) == TORCH_EMISSION,
+                    "la emision de la antorcha debe ser " + TORCH_EMISSION);
+        });
     }
 
     // =========================================================================
@@ -125,40 +119,53 @@ public class LightGameTests {
      * La luz de cielo de vanilla sigue viva: en campo abierto da 15 y al poner un
      * techo opaco encima el valor justo debajo baja.
      *
-     * <p><b>skyAccess=true es OBLIGATORIO aqui</b>: el framework de gametests
-     *-default mete un techo de {@code BARRIER} sobre la estructura (eso es lo que
-     * {@code encaseStructure} hace cuando {@code skyAccess=false}). Con ese techo el
-     * cielo dentro del area NO da 15 y la asercion seria falsa por construccion.</p>
+     * <p><b>skyAccess=true es OBLIGATORIO aqui</b>: el framework de gametests, con
+     * su valor por defecto (false), mete un techo de {@code BARRIER} sobre la
+     * estructura (eso es lo que hace {@code encaseStructure} cuando
+     * {@code skyAccess=false}). Con ese techo el cielo dentro del area NO da 15 y la
+     * asercion seria falsa por construccion.</p>
      */
     @GameTest(skyAccess = true)
     public static void testSkyLightColumn(GameTestHelper helper) {
         // Celda de cielo abierta, en la parte alta del area de test.
         BlockPos probe = new BlockPos(4, 1, 4);
-        flushLight(helper);
+        // 0 = esperando el cielo abierto, 1 = con el techo puesto, 2 = sin techo.
+        int[] stage = {0};
 
-        int open = skyLight(helper, probe);
-        helper.assertTrue(open == 15,
-                "en campo abierto la luz de cielo debe ser 15, se midio " + open);
+        helper.succeedWhen(() -> {
+            int sky = skyLight(helper, probe);
 
-        // Techo opaco justo encima: la luz de cielo de debajo tiene que bajar.
-        helper.setBlock(probe.above(), Blocks.STONE);
-        flushLight(helper);
+            if (stage[0] == 0) {
+                // El cielo abierto tiene que dar 15 (a la espera de que el motor
+                // threaded termine de recomputar la columna).
+                if (sky < 15) {
+                    throw new GameTestAssertException("el cielo abierto todavia no da 15, da " + sky);
+                }
+                // Techo opaco justo encima: la luz de cielo de debajo tiene que bajar.
+                helper.setBlock(probe.above(), Blocks.STONE);
+                stage[0] = 1;
+                throw new GameTestAssertException("techo puesto, esperando a que el cielo baje");
+            }
 
-        int covered = skyLight(helper, probe);
-        helper.assertTrue(covered < 15,
-                "con un techo opaco encima la luz de cielo debe bajar de 15, se midio " + covered);
-        // Y no puede ser negativa ni "inventada": tiene que seguir siendo un nivel
-        // de luz valido de vanilla (0..15).
-        helper.assertTrue(covered >= 0 && covered <= 15,
-                "la luz de cielo debe seguir en el rango 0..15, se midio " + covered);
+            if (stage[0] == 1) {
+                if (sky >= 15) {
+                    throw new GameTestAssertException(
+                            "con el techo puesto el cielo todavia no ha bajado, sigue en " + sky);
+                }
+                // Y no puede ser negativa ni inventada: tiene que seguir siendo un
+                // nivel de luz valido de vanilla (0..15).
+                helper.assertTrue(sky >= 0 && sky <= 15,
+                        "la luz de cielo debe seguir en el rango 0..15, se midio " + sky);
+                // Quitar el techo: el cielo de vanilla no puede quedar "gastado".
+                helper.setBlock(probe.above(), Blocks.AIR);
+                stage[0] = 2;
+                throw new GameTestAssertException("techo quitado, esperando a que el cielo vuelva a 15");
+            }
 
-        // Quitar el techo devuelve el 15: el cielo de vanilla no quedo "gastado".
-        helper.setBlock(probe.above(), Blocks.AIR);
-        flushLight(helper);
-        int restored = skyLight(helper, probe);
-        helper.assertTrue(restored == 15,
-                "al quitar el techo la luz de cielo debe volver a 15, se midio " + restored);
-        helper.succeed();
+            // stage 2: sin techo, el cielo tiene que volver a 15.
+            helper.assertTrue(sky == 15,
+                    "al quitar el techo la luz de cielo debe volver a 15, se midio " + sky);
+        });
     }
 
     // =========================================================================
@@ -180,44 +187,55 @@ public class LightGameTests {
         // hornear y el test no probaria nada.
         buildPlatform(helper);
         helper.setBlock(SCENE_CENTER, Blocks.TORCH);
-        flushLight(helper);
 
-        // Instantanea ANTES de que corra el cliente.
         List<BlockPos> cells = snapshotCells();
         List<BlockState> statesBefore = new ArrayList<>();
         List<Integer> lightBefore = new ArrayList<>();
-        capture(helper, cells, statesBefore, lightBefore);
+        int[] stage = {0};
 
-        // El campo se hornea en el hilo de RENDER del cliente. El barrier de
-        // TestUtils fuerza al cliente a procesar lo que le mandamos y el sleep le da
-        // tiempo de hornear el campo con la escena nueva.
-        TestUtils.clientBarrier();
-        TestUtils.sleepForMillis(750);
-        TestUtils.clientBarrier();
+        helper.succeedWhen(() -> {
+            if (stage[0] == 0) {
+                // Espera a que la luz del CPU se asiente (motor threaded): si se
+                // instantanea antes, la comparacion "antes/despues" seria falsa.
+                if (blockLight(helper, SCENE_CENTER) < TORCH_EMISSION) {
+                    throw new GameTestAssertException("la luz todavia no se ha propagado");
+                }
+                // Instantanea ANTES de que corra el cliente.
+                capture(helper, cells, statesBefore, lightBefore);
 
-        // Instantanea DESPUES: tiene que ser IDENTICA.
-        List<BlockState> statesAfter = new ArrayList<>();
-        List<Integer> lightAfter = new ArrayList<>();
-        capture(helper, cells, statesAfter, lightAfter);
+                // El campo se hornea en el hilo de RENDER del cliente. El barrier de
+                // TestUtils fuerza al cliente a procesar lo que le mandamos y el sleep
+                // le da tiempo de hornear el campo con la escena nueva.
+                TestUtils.clientBarrier();
+                TestUtils.sleepForMillis(750);
+                TestUtils.clientBarrier();
+                stage[0] = 1;
+                throw new GameTestAssertException("el cliente corrio; comparando el mundo");
+            }
 
-        for (int i = 0; i < cells.size(); i++) {
-            // En vanilla el BlockState es una instancia CANONICA por (bloque,
-            // propiedades), asi que equals() compara bloque + propiedades de verdad.
-            helper.assertTrue(statesBefore.get(i).equals(statesAfter.get(i)),
-                    "el bloque " + cells.get(i) + " cambio: "
-                            + statesBefore.get(i) + " -> " + statesAfter.get(i));
-        }
+            // Instantanea DESPUES: tiene que ser IDENTICA.
+            List<BlockState> statesAfter = new ArrayList<>();
+            List<Integer> lightAfter = new ArrayList<>();
+            capture(helper, cells, statesAfter, lightAfter);
 
-        for (int i = 0; i < cells.size(); i++) {
-            helper.assertTrue(lightBefore.get(i).equals(lightAfter.get(i)),
-                    "la luz de bloque en " + cells.get(i) + " cambio: "
-                            + lightBefore.get(i) + " -> " + lightAfter.get(i));
-        }
+            for (int i = 0; i < cells.size(); i++) {
+                // En vanilla el BlockState es una instancia CANONICA por (bloque,
+                // propiedades), asi que equals() compara bloque + propiedades de verdad.
+                helper.assertTrue(statesBefore.get(i).equals(statesAfter.get(i)),
+                        "el bloque " + cells.get(i) + " cambio: "
+                                + statesBefore.get(i) + " -> " + statesAfter.get(i));
+            }
 
-        // Y la luz sigue siendo la de vanilla (invariante del CPU, no del render).
-        helper.assertTrue(blockLight(helper, SCENE_CENTER) == TORCH_EMISSION,
-                "la luz de la antorcha debe seguir siendo " + TORCH_EMISSION);
-        helper.succeed();
+            for (int i = 0; i < cells.size(); i++) {
+                helper.assertTrue(lightBefore.get(i).equals(lightAfter.get(i)),
+                        "la luz de bloque en " + cells.get(i) + " cambio: "
+                                + lightBefore.get(i) + " -> " + lightAfter.get(i));
+            }
+
+            // Y la luz sigue siendo la de vanilla (invariante del CPU, no del render).
+            helper.assertTrue(blockLight(helper, SCENE_CENTER) == TORCH_EMISSION,
+                    "la luz de la antorcha debe seguir siendo " + TORCH_EMISSION);
+        });
     }
 
     // =========================================================================
@@ -226,7 +244,7 @@ public class LightGameTests {
 
     /**
      * El nivel de luz del CPU en un punto NO fluctua con el tiempo: se muestrea la
-     * misma celda cada 4 ticks durante 20 ticks y todos los valores deben ser
+     * misma celda cada 4 ticks durante ~20 ticks y todos los valores deben ser
      * iguales.
      *
      * <p>Sirve contra cualquier regresion que metiese el sistema de luz dentro del
@@ -236,32 +254,37 @@ public class LightGameTests {
     public static void testLightLevelStableOverTime(GameTestHelper helper) {
         buildPlatform(helper);
         helper.setBlock(SCENE_CENTER, Blocks.TORCH);
-        flushLight(helper);
 
-        int initial = blockLight(helper, SCENE_CENTER);
-        helper.assertTrue(initial == TORCH_EMISSION,
-                "la antorcha debe emitir " + TORCH_EMISSION + ", se midio " + initial);
+        int[] samples = new int[6];
+        int[] taken = {0};
+        int[] initial = {-1};
 
-        // 5 muestras cada 4 ticks (20 ticks en total). Los callbacks se programan
-        // TODOS aqui a proposito: el framework recorre su mapa de callbacks en cada
-        // tick, y programarlos desde dentro de un callback seria modificar ese mapa
-        // mientras se recorre.
-        int[] samples = new int[5];
-        for (int i = 0; i < samples.length; i++) {
-            final int index = i;
-            helper.runAfterDelay(4L * (i + 1), () -> samples[index] = blockLight(helper, SCENE_CENTER));
-        }
+        helper.succeedWhen(() -> {
+            if (initial[0] < 0) {
+                // Espera a que la luz se asiente antes de empezar a muestrear (si no,
+                // la primera muestra seria 0 y el test fallaria sin motivo).
+                int value = blockLight(helper, SCENE_CENTER);
+                if (value < TORCH_EMISSION) {
+                    throw new GameTestAssertException("la luz todavia no se ha propagado: " + value);
+                }
+                initial[0] = value;
+            }
 
-        // Veredicto en el tick 21 (despues de la ultima muestra). Aqui las
-        // aserciones SI se reportan con su mensaje: el framework captura la
-        // excepcion del callback y marca el test como fallido.
-        helper.runAfterDelay(21L, () -> {
+            // Una muestra cada 4 ticks (el runnable se llama en cada tick).
+            if (helper.getTick() % 4L == 0L && taken[0] < samples.length) {
+                samples[taken[0]++] = blockLight(helper, SCENE_CENTER);
+            }
+
+            if (taken[0] < samples.length) {
+                throw new GameTestAssertException("muestreando (" + taken[0] + "/" + samples.length + ")");
+            }
+
+            // Ya hay muestras suficientes: se juzgan.
             for (int i = 0; i < samples.length; i++) {
-                helper.assertTrue(samples[i] == initial,
-                        "la luz de bloque fluctuo en la muestra " + i + ": inicial=" + initial
+                helper.assertTrue(samples[i] == initial[0],
+                        "la luz de bloque fluctuo en la muestra " + i + ": inicial=" + initial[0]
                                 + " ahora=" + samples[i]);
             }
-            helper.succeed();
         });
     }
 
@@ -281,26 +304,26 @@ public class LightGameTests {
     public static void testNoLightForEntitiesFromOurSystem(GameTestHelper helper) {
         buildPlatform(helper);
         helper.setBlock(SCENE_CENTER, Blocks.TORCH);
-        flushLight(helper);
 
         // Celda a 2 bloques de la antorcha: es la que va a " contaminar" la entidad.
         BlockPos probe = new BlockPos(6, 1, 4);
-        int before = blockLight(helper, probe);
-
         // Zombie al lado de la antorcha (con soporte: la plataforma llega hasta x=6).
         helper.spawnWithNoFreeWill(EntityType.ZOMBIE, probe);
-        flushLight(helper);
 
-        int after = blockLight(helper, probe);
-        helper.assertTrue(before == after,
-                "la entidad no debe cambiar la luz del CPU: antes=" + before + " despues=" + after);
-        // El valor tiene que seguir siendo el de vanilla (14 - 2 = 12).
-        helper.assertTrue(after == TORCH_EMISSION - 2,
-                "la luz a 2 bloques debe ser " + (TORCH_EMISSION - 2) + ", se midio " + after);
-        // Y la fuente tampoco se ha movido ni ha cambiado.
-        helper.assertTrue(blockLight(helper, SCENE_CENTER) == TORCH_EMISSION,
-                "la luz de la antorcha debe seguir siendo " + TORCH_EMISSION);
-        helper.succeed();
+        helper.succeedWhen(() -> {
+            int value = blockLight(helper, probe);
+            // Espera a que la luz se asiente (el zombie no emite luz, asi que el
+            // valor final tiene que ser el de vanilla: 14 - 2 = 12).
+            if (value == 0) {
+                throw new GameTestAssertException("la luz todavia no se ha propagado: " + value);
+            }
+            // El valor tiene que seguir siendo el de vanilla (14 - 2 = 12).
+            helper.assertTrue(value == TORCH_EMISSION - 2,
+                    "la luz a 2 bloques debe ser " + (TORCH_EMISSION - 2) + ", se midio " + value);
+            // Y la fuente tampoco se ha movido ni ha cambiado.
+            helper.assertTrue(blockLight(helper, SCENE_CENTER) == TORCH_EMISSION,
+                    "la luz de la antorcha debe seguir siendo " + TORCH_EMISSION);
+        });
     }
 
     // =========================================================================
@@ -317,15 +340,6 @@ public class LightGameTests {
                 helper.setBlock(new BlockPos(SCENE_CENTER.getX() + dx, 0, SCENE_CENTER.getZ() + dz), Blocks.STONE);
             }
         }
-    }
-
-    /**
-     * Fuerza la propagacion de luz AHORA. Sin esto se leeria el valor anterior: la
-     * propagacion normal corre al final del tick del server, y el test corre DENTRO
-     * del tick.
-     */
-    private static void flushLight(GameTestHelper helper) {
-        helper.getLevel().getLightEngine().runLightUpdates();
     }
 
     /** Luz de BLOQUE (la del CPU, la de vanilla) en una posicion relativa. */

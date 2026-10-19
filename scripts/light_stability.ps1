@@ -42,7 +42,10 @@ param(
     [double]$MaxPct = 0.5,
     # [DELTA] 2026-10-19: region de interes ("x,y,w,h"). Vacia = el frame entero. Sirve para medir
     # la luz sin que la distraiga lo que se ANIMA en los bordes (hojas, nubes, el chat).
-    [string]$Rect = '',
+    # EL DEFAULT (medido 2026-10-19, 1920x1080): la region de la ESCENA sin el chat (abajo-izq) ni
+    # el HUD (abajo). Con el frame entero el par de la misma camara daba 1,3 % (TODO el chat: el
+    # `gamerule sendCommandFeedback false` no impidio el feedback) y con esta region da 0,00 %.
+    [string]$Rect = '700,150,1200,600',
     # [DELTA] 2026-10-19: solo comparar (las PNG ya estan) => no relanza el cliente.
     [switch]$NoRun,
     [string[]]$Extra = @('-Dorganellium.render.backend=vulkan', '-Dorganellium.render.dynamicLight=true', '-Dorganellium.benchmark.expected=true')
@@ -124,7 +127,10 @@ if (-not $NoRun) {
     Set-Content -Path $ReqPath -Value $lines -Encoding ASCII
 
     $inGame = [Math]::Max(180, [int](($Wait + $Cmds.Split(';').Count + $Settle + $n * $ShotStep) / 20) + 180)
-    $timeoutSec = $inGame + 240
+    # OJO: el margen tiene que cubrir el BUILD entero (compilar + test + jar = ~3 min cuando hay
+    # cambios) + el arranque del cliente. Con 240 s el run se mataba ANTES de que el cliente
+    # llegara al final (medido 2026-10-19: sin PNG y sin 'Benchmark screenshot complete').
+    $timeoutSec = $inGame + 540
 
     Write-Host "[INFO] light_stability: name=$Name cams=$n settle=$Settle step=$ShotStep"
     Write-Host "[INFO] flags: $($Extra -join ' ')"
