@@ -65,6 +65,12 @@ public final class VulkanDynLightFeed {
         // el feed de luz dinamica porque ya esta resuelto: una vez por frame, antes del terreno.
         VoxelOccupancyProbe.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
 
+        // [DELTA] C1 (2026-10-19): EL CAMPO DE IRRADIANCIA (el reemplazo del lightmap). Va aca por lo
+        // mismo: una vez por frame, antes de dibujar el terreno. Hoy hornea con un emisor sintetico
+        // (la escena de la verificacion); el emisor real y el muestreo entran en C2/C3.
+        OrganelliumField.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
+        OrganelliumFieldProbe.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
+
         if (!tracedActive && dyn[3] > 0.0f) {
             tracedActive = true;
             Minecraft mc = Minecraft.getInstance();

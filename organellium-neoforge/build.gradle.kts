@@ -333,6 +333,14 @@ neoForge {
     providers.systemProperty("organellium.light.lightmap.max").orNull?.let {
         systemProperty("organellium.light.lightmap.max", it)
     }
+    // [DELTA] C1 (2026-10-19): el campo de irradiancia. Kill-switch `?` (default TRUE) => `orNull`
+    // para no pisar el default que vive en el CODIGO (el bug de los 23 flags).
+    providers.systemProperty("organellium.light.field").orNull?.let {
+        systemProperty("organellium.light.field", it)
+    }
+    providers.systemProperty("organellium.light.field.probe").orNull?.let {
+        systemProperty("organellium.light.field.probe", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).
