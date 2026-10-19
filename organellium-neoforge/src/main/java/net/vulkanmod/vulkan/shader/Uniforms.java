@@ -105,6 +105,9 @@ public class Uniforms {
         // un float del FragmentUbo. Va en ESTE mapa (no en el de vec4) porque el espejo Java lo declara
         // como `float` y std140 lo deja en un solo slot. Ver `PomScale`.
         vec1f_uniformMap.put("u_OrgPom", team.visceral.organellium.render.chunk.PomScale::value);
+    // [DELTA] F-SUN (2026-10-19): 1 = la sombra del sol/luna (el CSM del vendor) se aplica en el
+    // terreno; 0 = apagado. Lo lee el fragment (los dos shaders del terreno).
+    vec1f_uniformMap.put("u_OrgSunShadow", team.visceral.organellium.render.lighting.SunShadow::value);
         vec4f_uniformMap.put("FogColor", VRenderSystem::getShaderFogColor);
         vec4f_uniformMap.put("ExternalLodModelOffsetAndYOffset", ExternalTerrainRenderBridge::getModelOffsetAndYOffset);
         vec4f_uniformMap.put("ExternalLodRenderParams", ExternalTerrainRenderBridge::getRenderParams);

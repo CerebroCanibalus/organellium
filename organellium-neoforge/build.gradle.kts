@@ -371,6 +371,12 @@ neoForge {
     providers.systemProperty("organellium.light.box.sticky").orNull?.let {
         systemProperty("organellium.light.box.sticky", it)
     }
+    // [DELTA] F-SUN (2026-10-19): sombra del sol/luna (el CSM del vendor) proyectada en el terreno.
+    // Mismo patron orNull: el default vive en `SunShadow` (por ahora APAGADO) y forzarlo desde Gradle
+    // seria el bug sistemico de flags.
+    providers.systemProperty("organellium.render.sunShadow").orNull?.let {
+        systemProperty("organellium.render.sunShadow", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).
@@ -946,6 +952,13 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // sin que los tests heredados frágiles aborten el batch).
             providers.gradleProperty("organellium.testPrefix").orNull?.let { prefix ->
                 programArgument("--gameTestPrefix=$prefix")
+            }
+            // [DELTA] 2026-10-19: EL FILTRO NO FILTRABA NADA. El runner custom (TestRegistry) lee la
+            // SYSTEM PROPERTY `organellium.testPrefix`, no el `--gameTestPrefix` de vanilla: el
+            // argumento se pasaba pero nadie lo leia => `gametest --filter X` corria los 20 tests.
+            // Se reenvia la property (patron orNull: el default vive en el codigo).
+            providers.systemProperty("organellium.testPrefix").orNull?.let {
+                systemProperty("organellium.testPrefix", it)
             }
             // F8.4.D.1: JFR profiling — activado con -Porganellium.jfr.enabled=true.
             // Los flags se pasan via systemProperty porque el DSL de gameTest no expone jvmArgs.

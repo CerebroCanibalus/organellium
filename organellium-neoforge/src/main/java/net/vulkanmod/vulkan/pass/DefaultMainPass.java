@@ -543,7 +543,15 @@ public class DefaultMainPass implements MainPass {
 
     public void renderShadowMap(VkCommandBuffer commandBuffer, MemoryStack stack) {
         Minecraft mc = Minecraft.getInstance();
-        if (!Initializer.CONFIG.shadowsEnabled || !postShaderActive() || mc.level == null) {
+        // [DELTA] F-SUN (2026-10-19): el gate original era `shadowsEnabled && postShaderActive()`.
+        // `postShaderActive()` es el camino de POST-PROCESO DEL VENDOR (Camille/radiance), que en la
+        // config de Organellium esta APAGADO => el pase de sombras del sol nunca corria. Ahora el
+        // camino de Organellium (el terreno con su propio campo de luz) puede pedirlo con su propio
+        // flag, y el camino del vendor se queda EXACTAMENTE igual.
+        if (!Initializer.CONFIG.shadowsEnabled || mc.level == null) {
+            return;
+        }
+        if (!postShaderActive() && !team.visceral.organellium.render.lighting.SunShadow.ENABLED) {
             return;
         }
         float a = net.vulkanmod.vulkan.VRenderSystem.smoothTimeOfDay(mc) * ((float) Math.PI * 2.0f);
@@ -581,6 +589,11 @@ public class DefaultMainPass implements MainPass {
         boolean changed = !this.shadowRenderedOnce
                 || Initializer.CONFIG.windEnabled
                 || Initializer.CONFIG.entityShadows
+                // [DELTA] F-SUN (2026-10-19): con nuestro flag, el mapa se refresca SIEMPRE. Las
+                // imagenes de las cascadas son POR FRAME (`cascadeFb[i][Renderer.getCurrentFrame()]`):
+                // si el pase se salta, el slot del frame actual guarda el contenido de un frame viejo
+                // mientras el MVP capturado es el nuevo => sombra corrida (un frame de retraso).
+                || team.visceral.organellium.render.lighting.SunShadow.ENABLED
                 || drift > driftThreshold
                 || movedSq > SHADOW_MOVE_THRESHOLD_SQ
                 || geometryVersion != this.lastShadowGeometryVersion
@@ -605,6 +618,14 @@ public class DefaultMainPass implements MainPass {
         this.lastShadowQuality = shadowQuality;
         this.lastShadowDistance = shadowDistance;
         this.shadowRenderedOnce = true;
+    }
+
+    // [DELTA] F-SUN (2026-10-19): acceso a la imagen de PROFUNDIDAD de una cascada del CSM del sol.
+    // El vendor las usaba solo en su camino de radiancia (y las bindeaba a mano a los slots 4/5/6);
+    // Organellium las lee en su propio pipeline del terreno (slots 7/8/9). Son POR FRAME
+    // (`Renderer.getCurrentFrame()`) => hay que re-bindearlas cada frame.
+    public net.vulkanmod.vulkan.texture.VulkanImage getCascadeDepthImage(int i) {
+        return this.shadowMap.getCascadeDepthImage(i);
     }
 
     @Override

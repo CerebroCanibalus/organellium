@@ -81,7 +81,13 @@ public abstract class LevelRendererMixin {
     @Unique
     private void volcanic$renderEntityShadows(Camera camera, DeltaTracker deltaTracker) {
         net.vulkanmod.config.Config cfg = net.vulkanmod.Initializer.CONFIG;
-        if (!cfg.shadersEnabled || !cfg.isCamille() || !cfg.shadowsEnabled)
+        if (!cfg.shadowsEnabled)
+            return;
+        // [DELTA] F-SUN (2026-10-19): las ENTIDADES tienen que entrar en el shadow map del sol
+        // (=> silueta real de los mobs). El gate original exigia el camino de radiancia del vendor
+        // (`isCamille()`), que en nuestra config esta apagado. Ahora Organellium puede pedirlo con su
+        // propio flag y el camino del vendor se queda igual.
+        if (!cfg.isCamille() && !team.visceral.organellium.render.lighting.SunShadow.ENABLED)
             return;
 
         Vec3 pos = camera.getPosition();

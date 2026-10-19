@@ -16,7 +16,14 @@ param(
     [Parameter(Mandatory = $true)][string]$A,
     [Parameter(Mandatory = $true)][string]$B,
     [int]$Threshold = 8,
-    [string]$DiffOut = ''
+    [string]$DiffOut = '',
+    # [DELTA] 2026-10-19: salida MAQUINA (una linea JSON) para que otros scripts puedan decidir sin
+    # parsear texto humano. Con -Json se imprime SOLO el JSON (y el codigo de salida sigue siendo 0).
+    [switch]$Json,
+    # [DELTA] 2026-10-19: REGION DE INTERES. "x,y,w,h" en pixeles (origen arriba-izquierda). Sirve para
+    # medir la ESTABILIDAD DE LA LUZ sin que la distraiga lo que se ANIMA en los bordes (hojas con
+    # viento, nubes, el chat de la esquina): se compara solo la region que nos importa.
+    [string]$Rect = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,8 +59,20 @@ try {
             $diffBitmap = New-Object System.Drawing.Bitmap $w, $h, $fmt
         }
         $p = 0
-        for ($y = 0; $y -lt $h; $y++) {
-            for ($x = 0; $x -lt $w; $x++) {
+        # [DELTA] 2026-10-19: REGION DE INTERES (opcional). "x,y,w,h" => solo se comparan esos
+        # pixeles (el total y el porcentaje se calculan sobre la region, no sobre el frame entero).
+        $rx = 0; $ry = 0; $rw = $w; $rh = $h
+        if ($Rect -ne '') {
+            $parts = $Rect.Split(',')
+            if ($parts.Count -eq 4) {
+                $rx = [Math]::Max(0, [int]$parts[0])
+                $ry = [Math]::Max(0, [int]$parts[1])
+                $rw = [Math]::Min($w - $rx, [int]$parts[2])
+                $rh = [Math]::Min($h - $ry, [int]$parts[3])
+            }
+        }
+        for ($y = $ry; $y -lt ($ry + $rh); $y++) {
+            for ($x = $rx; $x -lt ($rx + $rw); $x++) {
                 $i = $y * $stride + $x * 4
                 # B,G,R (el orden en memoria es BGRA)
                 $db = [Math]::Abs([int]$bufA[$i] - [int]$bufB[$i])
@@ -70,23 +89,45 @@ try {
                 $p++
             }
         }
-        $total = [long]$w * $h
+        $total = [long]$rw * $rh
         $mean = [Math]::Round($sum / (3.0 * $total), 3)
         $pct = [Math]::Round(100.0 * $changed / $total, 2)
-        Write-Host ("A: {0}" -f $A)
-        Write-Host ("B: {0}" -f $B)
-        Write-Host ("tamano      : {0}x{1}" -f $w, $h)
-        Write-Host ("magnitud    : {0} / 255 (media de los 3 canales)" -f $mean)
-        Write-Host ("pixeles >{0}  : {1}% ({2} de {3})" -f $Threshold, $pct, $changed, $total)
-        Write-Host ("delta max   : {0}" -f $maxDelta)
         if ($diffBitmap -ne $null) {
             $diffBitmap.Save($DiffOut, [System.Drawing.Imaging.ImageFormat]::Png)
-            Write-Host ("diferencias : {0} (x8 para que se vea)" -f $DiffOut)
         }
-        if ($pct -lt 0.5) {
-            Write-Host "[OK] practicamente IDENTICAS (no hay animacion ni churn en esta escena)"
+        if ($Json) {
+            # [DELTA] 2026-10-19: la linea de verdad para los scripts (el test multi-angulo decide
+            # con estos numeros, no con el texto de arriba).
+            $obj = [ordered]@{
+                a           = $A
+                b           = $B
+                width       = $w
+                height      = $h
+                rect        = "$rx,$ry,$rw,$rh"
+                threshold   = $Threshold
+                mean        = $mean
+                pctChanged  = $pct
+                changed     = $changed
+                total       = $total
+                maxDelta    = $maxDelta
+                diffOut     = $DiffOut
+            }
+            Write-Output ($obj | ConvertTo-Json -Compress)
         } else {
-            Write-Host "[OJO] cambian: revisar si la escena tiene animacion (lava/agua/viento) o si hay churn"
+            Write-Host ("A: {0}" -f $A)
+            Write-Host ("B: {0}" -f $B)
+            Write-Host ("tamano      : {0}x{1}  region: {2}" -f $w, $h, "$rx,$ry,$rw,$rh")
+            Write-Host ("magnitud    : {0} / 255 (media de los 3 canales)" -f $mean)
+            Write-Host ("pixeles >{0}  : {1}% ({2} de {3})" -f $Threshold, $pct, $changed, $total)
+            Write-Host ("delta max   : {0}" -f $maxDelta)
+            if ($diffBitmap -ne $null) {
+                Write-Host ("diferencias : {0} (x8 para que se vea)" -f $DiffOut)
+            }
+            if ($pct -lt 0.5) {
+                Write-Host "[OK] practicamente IDENTICAS (no hay animacion ni churn en esta escena)"
+            } else {
+                Write-Host "[OJO] cambian: revisar si la escena tiene animacion (lava/agua/viento) o si hay churn"
+            }
         }
         if ($diffBitmap -ne $null) { $diffBitmap.Dispose() }
     } finally {

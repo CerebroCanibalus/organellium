@@ -18,6 +18,9 @@ param(
     [Parameter(Mandatory = $true)][string]$Name,
     [string]$Cmds = '',
     [string]$Cam = '',
+    # [DELTA] 2026-10-19: secuencia de camaras (una por foto), separadas por ';'. Si viene, MANDA
+    # sobre -Cam. Es lo que usa el test multi-angulo (`light_stability.ps1`).
+    [string]$CamSeq = '',
     [long]$Daytime = 18000,
     [int]$Wait = 60,
     [int]$Settle = 120,
@@ -69,6 +72,11 @@ $lines = @(
     "person=$Person"
 )
 if ($Cam -ne '')  { $lines += "cam=$Cam" }
+if ($CamSeq -ne '') {
+    # [DELTA] 2026-10-19: una camara por foto => el numero de fotos lo manda la secuencia.
+    $lines += "camseq=$CamSeq"
+    $lines += "shots=$($CamSeq.Split(';').Count)"
+}
 if ($Cmds -ne '') { $lines += "cmds=$Cmds" }
 
 # ASCII explicito: el request es un archivo de datos simple (regla del proyecto: ASCII puro).

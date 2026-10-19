@@ -36,6 +36,10 @@ layout (location = 2) out vec2 texCoord0;
 layout (location = 3) out vec3 worldPos;
 layout (location = 4) flat out vec4 tileAM;
 layout (location = 5) flat out float fadeAlpha;
+// [DELTA] F-SUN (2026-10-19): la parte de CIELO de la luz, para que el FRAGMENT pueda multiplicarla
+// por la sombra del sol (POR PIXEL). OJO: aqui va en el location 6 (el 5 ya es `fadeAlpha`) => tiene
+// que coincidir EXACTAMENTE con el `in` del fragment (terrain_fade.fsh).
+layout (location = 6) out vec3 vSkyPart;
 
 layout (location = 0) in ivec4 Position;
 layout (location = 1) in vec4 Color;
@@ -61,6 +65,7 @@ void main() {
     // General "la luz se ve cuadrada como en bloques" venia de muestrear el campo por fragmento y de
     // recortar su presupuesto con el AO por vertice).
     vec3 lightCol;
+    vSkyPart = vec3(0.0);
     if (u_FieldSky > 0.5) {
         vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
         vec4 fld = orgFieldMask(pos.xyz);
@@ -69,6 +74,8 @@ void main() {
         vec3 room = max(vec3(0.0), vec3(1.0) - skyTerm);
         vec3 own = min(fld.rgb, room);
         lightCol = Color.rgb * skyTerm + mix(Color.rgb * blockTerm, own, fld.a);
+        // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment (ver terrain.vsh).
+        vSkyPart = Color.rgb * skyTerm;
     } else {
         lightCol = Color.rgb * sample_lightmap2(Sampler2, Position.a).rgb;
     }

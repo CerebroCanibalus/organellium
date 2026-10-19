@@ -76,6 +76,12 @@ public final class VulkanDynLightFeed {
         // cuando la bindea (`Pipeline.DescriptorSets.needsUpdate` -> `image.readOnlyLayout()`).
         OrganelliumField.publishToShaders(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
 
+        // [DELTA] F-SUN (2026-10-19): las 3 CASCADAS del CSM del sol/luna -> slots 7/8/9. Va ACÁ
+        // (una vez por frame, antes de dibujar el terreno) y NO en el pase de sombras: el pase corre
+        // en FRAME_START (antes del render pass principal) y anidar render passes es ilegal en Vulkan.
+        // Las imagenes son POR FRAME (`Renderer.getCurrentFrame()`) => hay que re-bindearlas aqui.
+        SunShadow.bindCascades();
+
         // [DELTA] C2 (2026-10-19): el ORIGEN de la caja del campo, RELATIVO A LA CAMARA. Mismo patron y
         // mismo motivo que la grilla: `worldPos` del fragment ya es relativo a la camara, asi que la resta
         // contra el origen de mundo se hace en la CPU (una resta por frame) y no en el shader.

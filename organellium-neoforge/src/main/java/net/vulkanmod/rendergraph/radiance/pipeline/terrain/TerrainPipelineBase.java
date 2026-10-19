@@ -91,6 +91,26 @@ abstract class TerrainPipelineBase {
         // de terrain.fsh / terrain_fade.fsh lo declara IGUAL y AL FINAL del `uniform UBO`.
         // 0 = sin paralaje, 1 = historico. Ver `PomScale` (kill-switch `-Dorganellium.render.pom=`).
         float u_OrgPom;
+        // [DELTA] F-SUN (2026-10-19): SOMBRA DEL SOL/LUNA (el CSM del vendor, que ya existe: 3
+        // cascadas, y las ENTIDADES ya entran => la silueta de los mobs sale gratis). Los 9 miembros
+        // van AL FINAL, en este orden (layout FIJO, no reordenar): despues de `u_OrgPom` (float en 96)
+        // cae `u_OrgSunShadow` en 97, y a partir de ahi los mat4 exigen alineacion de 16 B:
+        //   u_OrgSunShadow 97 | FogShadowMVP0 100 | FogShadowMVP1 116 | FogShadowMVP2 132
+        //   FogCameraPos 148 | FogShadowIntensity 151 | FogShadowResolution 152
+        //   FogShadowCameraPos 156 | FogShadowSplits 160  => el bloque pasa de 388 a 652 bytes.
+        // El GLSL de terrain.fsh / terrain_fade.fsh tiene que declararlos IGUAL y AL FINAL del
+        // `uniform UBO` (los DOS o ninguno). Los valores se resuelven por NOMBRE contra
+        // `Uniforms.mat4f/vec3f/vec1f_uniformMap` (los 8 del sol YA estan ahi; `u_OrgSunShadow` lo
+        // registra Organellium). OJO: `FogSunDir` YA existe en este bloque (offset 48) => no duplicarlo.
+        float u_OrgSunShadow;
+        Matrix4f FogShadowMVP0;
+        Matrix4f FogShadowMVP1;
+        Matrix4f FogShadowMVP2;
+        Vector3f FogCameraPos;
+        float FogShadowIntensity;
+        float FogShadowResolution;
+        Vector3f FogShadowCameraPos;
+        Vector3f FogShadowSplits;
     }
 
     @PushConstantBlock
@@ -110,4 +130,11 @@ abstract class TerrainPipelineBase {
     // Mismo motivo que el slot 5 (el camino grafico no lee storage buffers) y mismo mecanismo: la textura
     // la escribe un COMPUTE (field_bake.csh) y el fragment solo la lee.
     @Sampler(binding = 6) int Sampler6;
+    // [DELTA] F-SUN (2026-10-19): LAS 3 CASCADAS DEL CSM DEL SOL (el vendor las tiene en
+    // `ShadowMap.getCascadeDepthImage(i)`; son POR FRAME => se re-bindean cada frame). Los slots 7/8/9
+    // estaban libres (el selector de texturas tiene 12). OJO: el SLOT lo resuelve el NOMBRE del campo
+    // (`SamplerTextureSlot`), no el binding => los nombres tienen que ser Sampler7/8/9.
+    @Sampler(binding = 7) int Sampler7;
+    @Sampler(binding = 8) int Sampler8;
+    @Sampler(binding = 9) int Sampler9;
 }

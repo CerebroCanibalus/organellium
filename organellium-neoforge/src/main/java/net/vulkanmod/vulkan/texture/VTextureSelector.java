@@ -90,6 +90,14 @@ public abstract class VTextureSelector {
         var imageDescriptors = pipeline.getImageDescriptors();
 
         for (ImageDescriptor state : imageDescriptors) {
+            // [DELTA] F-SUN (2026-10-19): un slot de Organellium NO se pisa con la textura GL. Antes
+            // solo se protegia la rama `else` (el fallback a blanco): si en ese slot habia una textura
+            // GL, esta la machacaba. Las CASCADAS del CSM (slots 7/8/9) son imagenes de profundidad
+            // del vendor y las bindea Organellium a proposito => si el rebind las pisa, el shader lee
+            // otra cosa (o una textura UNORM) => sombra rota o negra.
+            if (state.imageIdx >= 0 && state.imageIdx < SIZE && ORGANELLIUM_OWNED[state.imageIdx]) {
+                continue;
+            }
             final int shaderTexture = RenderSystem.getShaderTexture(state.imageIdx);
 
             GlTexture texture = GlTexture.getTexture(shaderTexture);

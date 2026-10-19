@@ -33,6 +33,20 @@ layout(binding = 1) uniform UBO {
     vec4 u_OrgField;
     // [DELTA] 2026-10-19: ESCALA DEL POM (paralaje), igual que terrain.fsh: float al FINAL del bloque.
     float u_OrgPom;
+    // [DELTA] F-SUN (2026-10-19): SOMBRA DEL SOL/LUNA. Los 9 miembros van AL FINAL, en el MISMO orden
+    // que el espejo Java (`TerrainPipelineBase.FragmentUbo`, los DOS o ninguno) y que en
+    // `terrain.fsh`: u_OrgSunShadow 97 | FogShadowMVP0 100 | FogShadowMVP1 116 | FogShadowMVP2 132 |
+    // FogCameraPos 148 | FogShadowIntensity 151 | FogShadowResolution 152 | FogShadowCameraPos 156 |
+    // FogShadowSplits 160  => el bloque pasa de 388 a 652 bytes. `FogSunDir` ya esta declarado arriba.
+    float u_OrgSunShadow;
+    mat4 FogShadowMVP0;
+    mat4 FogShadowMVP1;
+    mat4 FogShadowMVP2;
+    vec3 FogCameraPos;
+    float FogShadowIntensity;
+    float FogShadowResolution;
+    vec3 FogShadowCameraPos;
+    vec3 FogShadowSplits;
 };
 
 // [DELTA] L2 (2026-10-19): GRILLA DE OCUPACION + MARCH DE VOXELES => SOMBRA REAL de bloques.
@@ -53,6 +67,14 @@ layout(binding = 5) uniform usampler2D Sampler5;
 // el fragment solo la LEE -- el camino grafico del vendor no declara storage buffers, asi que el SSBO del
 // horneado no sirve aca.
 layout(binding = 6) uniform usampler2D Sampler6;
+// [DELTA] F-SUN (2026-10-19): LAS 3 CASCADAS del CSM del sol/luna (profundidad en `.r`, comparada a
+// mano: el sampler del vendor tiene `compareEnable(false)`).
+layout(binding = 7) uniform sampler2D Sampler7;
+layout(binding = 8) uniform sampler2D Sampler8;
+layout(binding = 9) uniform sampler2D Sampler9;
+
+// [DELTA] F-SUN (2026-10-19): el muestreo del CSM (compartido con `terrain.fsh`).
+#include "organellium_sun.glsl"
 
 // [DELTA] C2c (2026-10-19): el muestreo del CAMPO vive en `organellium_field.glsl` (compartido con el
 // vertex). El include va DESPUES del UBO porque usa `u_OrgField` y `Sampler6`.
@@ -123,6 +145,9 @@ layout(location = 2) in vec2 texCoord0;
 layout(location = 3) in vec3 worldPos;
 layout(location = 4) flat in vec4 tileAM;
 layout(location = 5) flat in float fadeAlpha;
+// [DELTA] F-SUN (2026-10-19): la parte de CIELO de la luz. OJO: aqui va en el location 6 (el 5 es
+// `fadeAlpha`) => tiene que coincidir con el `out` del vertex (terrain_fade.vsh).
+layout(location = 6) in vec3 vSkyPart;
 
 layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 outNormal;
@@ -211,6 +236,14 @@ void main() {
         float planeL = length(planeN);
         planeN = planeL > 1.0e-20 ? planeN / planeL : vec3(0.0);
         outNormal = vec4(planeN, dot(worldPos, planeN));
+    // [DELTA] F-SUN (2026-10-19): LA SOMBRA DEL SOL/LUNA, SOLO SOBRE EL TERMINO DE CIELO (el termino
+    // de bloque son las antorchas y la luz por pixel de las entidades es otra autoridad). Va ANTES del
+    // termino de luz dinamica: la luz de una entidad no se ve afectada por la sombra del sol.
+    if (u_OrgSunShadow > 0.5 && max(vSkyPart.r, max(vSkyPart.g, vSkyPart.b)) > 0.002) {
+        float sunVis = orgSunVisibility(worldPos, planeN);
+        vec3 skyPart = min(vSkyPart, vertexColor.rgb);
+        vanillaColor.rgb = texelColor.rgb * (max(vertexColor.rgb - skyPart, vec3(0.0)) + skyPart * sunVis);
+    }
         // [DELTA] L2-Vulkan multi-fuente: ACUMULA las K fuentes mas cercanas (antes: UNA sola => el
         // emisor SALTABA de una a otra con 2+ luces). Las ranuras no usadas tienen w = 0 => `break`
         // => INERTE (vanilla exacto). El falloff sigue siendo cuadratico (`att *= att`): subir el
@@ -355,6 +388,13 @@ void main() {
     }
     vec3 worldN = normalize(Tn * tN.x + Bn * tN.y + geoN * tN.z);
     outNormal = vec4(worldN, 1.0);
+    // [DELTA] F-SUN (2026-10-19): la sombra del sol/luna en el camino CAMILLE (ver terrain.fsh: la
+    // feature va en los DOS caminos). Misma regla: SOLO el termino de CIELO.
+    if (u_OrgSunShadow > 0.5 && max(vSkyPart.r, max(vSkyPart.g, vSkyPart.b)) > 0.002) {
+        float sunVis = orgSunVisibility(worldPos, worldN);
+        vec3 skyPart = min(vSkyPart, vertexColor.rgb);
+        color.rgb = texel.rgb * (max(vertexColor.rgb - skyPart, vec3(0.0)) + skyPart * sunVis);
+    }
 
     if (PbrDebug > 0.5) {
         fragColor = vec4(worldN * 0.5 + 0.5, 1.0);

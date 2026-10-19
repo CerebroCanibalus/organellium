@@ -44,6 +44,10 @@ layout (location = 1) out vec4 vertexColor;
 layout (location = 2) out vec2 texCoord0;
 layout (location = 3) out vec3 worldPos;
 layout (location = 4) flat out vec4 tileAM;
+// [DELTA] F-SUN (2026-10-19): la parte de CIELO de la luz (ya multiplicada por el tinte del vertice),
+// para que el FRAGMENT pueda multiplicarla por la sombra del sol (que es POR PIXEL) sin tocar el
+// termino de bloque. OJO: en `terrain_fade.vsh` esta varying va en el location 6 (el 5 es `fadeAlpha`).
+layout (location = 5) out vec3 vSkyPart;
 
 layout (location = 0) in ivec4 Position;
 layout (location = 1) in vec4 Color;
@@ -77,6 +81,7 @@ void main() {
     // como el smooth lighting de vanilla), el AO NO recorta la luz del campo, y FUERA de la caja se usa
     // el eje de bloque de vanilla (fallback) => no hay agujeros ni cortes.
     vec3 lightCol;
+    vSkyPart = vec3(0.0);
     if (u_FieldSky > 0.5) {
         vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
         vec4 fld = orgFieldMask(pos.xyz);
@@ -90,6 +95,11 @@ void main() {
         // Dentro de la caja el campo REEMPLAZA al termino de bloque de vanilla (si se sumaran, la misma
         // luz entraria dos veces); fuera entra el de vanilla; en el borde, el fade del campo mezcla.
         lightCol = Color.rgb * skyTerm + mix(Color.rgb * blockTerm, own, fld.a);
+        // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment. Es la UNICA parte
+        // de la luz que la sombra del sol puede apagar (el termino de bloque es de las antorchas y no
+        // le importa el sol). Con el campo apagado (`u_FieldSky <= 0.5`) no hay separacion => 0 =>
+        // la sombra del sol no se aplica (el kill-switch deja el mundo como estaba).
+        vSkyPart = Color.rgb * skyTerm;
     } else {
         lightCol = Color.rgb * sample_lightmap2(Sampler2, Position.a).rgb;
     }

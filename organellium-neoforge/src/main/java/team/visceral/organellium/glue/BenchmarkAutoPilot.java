@@ -117,6 +117,14 @@ public final class BenchmarkAutoPilot {
      * sale con la luz a medio hornear. El valor por defecto (80) cubre una vuelta completa a 60 fps.
      */
     private volatile int pendingSettle = 80;
+    /**
+     * [DELTA] 2026-10-19: SECUENCIA DE CAMARAS (una por foto). Con `cam` solo habia UNA camara fija
+     * => no se podia (a) fotografiar el mundo desde varios angulos en la MISMA corrida ni (b) medir
+     * la FLUCTUACION (la misma camara dos veces, separadas en el tiempo: si la luz fluctua, las dos
+     * PNG no son iguales). La camara de la foto i es la i de la lista; si sobran fotos, se repite la
+     * ultima. Formato del request: `camseq=x y z yaw pitch;x y z yaw pitch;...`
+     */
+    private volatile String[] pendingCamSeq = new String[0];
     private int shotState;
     private int shotTick;
     private int shotIndex;
@@ -283,6 +291,7 @@ public final class BenchmarkAutoPilot {
             Integer person = null;
             Integer settle = null;
             String[] cmds = null;
+            String[] camseq = null;
             for (String line : Files.readAllLines(req.toPath(), StandardCharsets.UTF_8)) {
                 String s = line.trim();
                 if (s.isEmpty() || s.startsWith("#")) {
@@ -379,6 +388,18 @@ public final class BenchmarkAutoPilot {
                             cmds = val.split(";");
                         }
                     }
+                    // [DELTA] 2026-10-19: SECUENCIA DE CAMARAS (una por foto). El pedido del General:
+                    // "toma fotos de distintos angulos en un mismo test para ver que se mantengan y no
+                    // haya fluctuacion". Con `cam` solo se podia fijar UNA camara => todas las fotos
+                    // eran del mismo punto y no se podia (a) mirar el mundo desde varios angulos ni
+                    // (b) medir la FLUCTUACION (la misma camara dos veces, separadas en el tiempo).
+                    // Formato: `camseq=x1 y1 z1 yaw pitch;x2 y2 z2 yaw pitch;...` (la camara de la foto i
+                    // es la i de la lista; si sobran fotos, se repite la ultima).
+                    case "camseq" -> {
+                        if (!val.isBlank()) {
+                            camseq = val.split(";");
+                        }
+                    }
                     case "settle" -> {
                         try {
                             settle = Integer.parseInt(val);
@@ -443,6 +464,9 @@ public final class BenchmarkAutoPilot {
                 if (cam != null && !cam.isBlank()) {
                     this.pendingCam = cam;
                 }
+                // [DELTA] 2026-10-19: la secuencia de camaras (una por foto). Si viene, MANDA sobre
+                // `cam`: la foto i se toma desde la camara i de la lista.
+                this.pendingCamSeq = camseq != null ? camseq : new String[0];
                 this.pendingWait = wait != null ? Math.max(20, Math.min(1200, wait)) : 120;
                 this.pendingShots = shots != null ? Math.max(1, Math.min(24, shots)) : 3;
                 this.pendingShotStep = shotstep != null ? Math.max(1, Math.min(600, shotstep)) : 20;
@@ -707,6 +731,26 @@ public final class BenchmarkAutoPilot {
                 }
             }
             case 4 -> {
+                // [DELTA] 2026-10-19: la CAMARA DE ESTA FOTO. Con `camseq` la camara se cambia en
+                // CADA foto (una por foto de la lista) => el test puede (a) mirar el mundo desde
+                // varios angulos en la MISMA corrida y (b) repetir la misma camara dos veces para
+                // medir la FLUCTUACION (si la luz fluctua, las dos PNG no coinciden).
+                // El `tp` se manda al PRINCIPIO del paso y la foto se toma al FINAL => la camara tiene
+                // `pendingShotStep` ticks para asentarse (si no, la foto sale con la camara en
+                // movimiento => el diff mide el movimiento, no la luz).
+                if (shotTick == 0 && pendingCamSeq.length > 0 && mc.player != null
+                        && mc.player.connection != null) {
+                    int ci = Math.min(shotIndex, pendingCamSeq.length - 1);
+                    String c = pendingCamSeq[ci].trim();
+                    if (!c.isEmpty()) {
+                        // [DELTA] 2026-10-19: se RE-FIJA LA HORA en cada foto. Sin esto, el sol se mueve
+                        // entre las fotos => la sombra del sol se desplaza => el diff entre dos fotos de
+                        // la MISMA camara mide el movimiento del sol, no la fluctuacion de la luz.
+                        mc.player.connection.sendCommand("time set " + pendingDaytime);
+                        mc.player.connection.sendCommand("tp @s " + c);
+                        LOGGER.info("[Shot] camara {} -> {}", shotIndex, c);
+                    }
+                }
                 // [DELTA] 2026-10-19: las particulas se mandan UNA SOLA VEZ por foto, al empezar el
                 // estado. Antes las mandaba cada tick: con count alto eso es un FLOOD de particulas y
                 // el General lo sintio como lag (medido en vivo). Una sola vez alcanza: quedan vivas

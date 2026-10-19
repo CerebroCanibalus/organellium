@@ -1,0 +1,94 @@
+// [DELTA] Organellium (2026-10-19) - F-SUN: LA SOMBRA DEL SOL/LUNA (CSM del vendor) en el terreno.
+//
+// QUE ES ESTO: el vendor YA TIENE un cascaded shadow map del sol/luna (`net.vulkanmod.vulkan.pass.
+// ShadowMap`: 3 cascadas, radios 24/48/48 bloques, resolucion 1024..2560, y las ENTIDADES YA ENTRAN
+// => la silueta de los mobs sale GRATIS). El pase se renderiza en FRAME_START (antes del terreno) pero
+// con un gate (`postShaderActive()`) que en nuestra config esta APAGADO (el camino de post-proceso del
+// vendor). Esta clase:
+//
+//   1) expone el flag `-Dorganellium.render.sunShadow` que abre ese gate (el camino del vendor queda
+//      EXACTAMENTE igual),
+//   2) bindea las 3 imagenes de profundidad de las cascadas a los slots 7/8/9 (SON POR FRAME),
+//   3) da el valor del uniform `u_OrgSunShadow` (0/1) que lee el shader.
+//
+// POR QUE UN CSM Y NO EL CAMPO (voxel-lite): el campo se HORNEA (2.07 ms por seccion => 256 secciones =
+// 0.53 s) y su resolucion es de 1 bloque => la silueta de una entidad saldria como una escalera de
+// bloques, habria que re-hornear 30-60 secciones POR FRAME (4-8x el presupuesto) y la sombra iria con
+// retraso de frames (=> el sintoma de "fluctua", causado por diseno). El CSM ya esta escrito, es por
+// pixel y no invalida nada. Ver `docs/plans/luz-f-sun.md` y `docs/plans/luz-arquitectura-final.md` §7.
+//
+// REGLAS FIJAS (requisitos del General, 2026-10-19):
+//   - la sombra del sol se aplica SOLO al termino de CIELO => nunca al termino por pixel de la entidad
+//     => un mob NO se oscurece con su propia silueta (el "self-shadow" tipico),
+//   - el DDA por pixel recorre la grilla de BLOQUES => las entidades no estan en ella => un mob ya no
+//     se sombrea a si mismo con su propia antorcha.
+//
+// LANDMINE: las imagenes de las cascadas son POR FRAME (`Renderer.getCurrentFrame()`) => hay que
+// re-bindearlas cada frame o la sombra arrastra un frame (visible al girar la camara).
+// LANDMINE: `bindShaderTextures` (del vendor) pisa los slots con la textura BLANCA cuando no hay una
+// textura GL => los slots 7/8/9 se marcan como "de Organellium" (`bindOwnedTexture`) para que no los
+// pise (mismo mecanismo que los slots 5/6 del campo y de la grilla).
+
+package team.visceral.organellium.render.lighting;
+
+import net.vulkanmod.vulkan.Renderer;
+import net.vulkanmod.vulkan.pass.DefaultMainPass;
+import net.vulkanmod.vulkan.pass.MainPass;
+import net.vulkanmod.vulkan.texture.VulkanImage;
+import net.vulkanmod.vulkan.texture.VTextureSelector;
+
+public final class SunShadow {
+
+    /** Flag de sesion (reenviado en build.gradle.kts). Apagado = el terreno no recibe sombra del sol. */
+    public static final boolean ENABLED = "true".equalsIgnoreCase(
+            System.getProperty("organellium.render.sunShadow", "false"));
+
+    /** Slot del selector de texturas = binding del `@Sampler` en TerrainPipelineBase. */
+    public static final int SLOT_CASCADE0 = 7;
+    public static final int SLOT_CASCADE1 = 8;
+    public static final int SLOT_CASCADE2 = 9;
+
+    /** El valor del uniform `u_OrgSunShadow` (0 = apagado, 1 = la sombra se aplica). */
+    public static float value() {
+        return ENABLED ? 1.0f : 0.0f;
+    }
+
+    /**
+     * Bindea las 3 cascadas del CSM a los slots 7/8/9. UNA VEZ POR FRAME, antes de dibujar el terreno
+     * (lo mismo que el feed de luz dinamica).
+     */
+    public static void bindCascades() {
+        if (!ENABLED) {
+            return;
+        }
+        MainPass mainPass = Renderer.getInstance().getMainPass();
+        if (!(mainPass instanceof DefaultMainPass pass)) {
+            return;
+        }
+        VulkanImage c0 = pass.getCascadeDepthImage(0);
+        bind(SLOT_CASCADE0, c0);
+        bind(SLOT_CASCADE1, pass.getCascadeDepthImage(1));
+        bind(SLOT_CASCADE2, pass.getCascadeDepthImage(2));
+        // Traza one-shot: sin esto, "el flag no llego" y "llego pero el mapa de sombras no esta" se
+        // ven igual (pantalla sin sombra) y mandan a buscar el bug al lugar equivocado.
+        if (!traced) {
+            traced = true;
+            net.vulkanmod.Initializer.LOGGER.info(
+                    "[F-SUN] sombra del sol/luna ON: cascada0={} (null = el pase de sombras no ha "
+                            + "corrido todavia: el gate del vendor o `shadowsEnabled` de la config)",
+                    c0 == null ? "null" : "ok");
+        }
+    }
+
+    private static boolean traced;
+
+    private static void bind(int slot, VulkanImage image) {
+        if (image == null) {
+            return;                       // el shadow map todavia no esta listo => el shader no muestrea
+        }
+        VTextureSelector.bindOwnedTexture(slot, image);
+    }
+
+    private SunShadow() {
+    }
+}
