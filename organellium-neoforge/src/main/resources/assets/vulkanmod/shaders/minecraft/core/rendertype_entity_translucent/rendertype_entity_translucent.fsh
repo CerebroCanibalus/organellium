@@ -66,11 +66,11 @@ void main() {
             float att = max(0.0, 1.0 - d / prm.x);
             att *= att;
             float k = att * src.w;
-            // [DELTA] L2-Vulkan OCLUSION nivel 0 (2026-10-19): la luz deja de ATRAVESAR PAREDES.
-            // El lightmap de vanilla YA sabe si hay un muro entre la fuente y este punto => se usa como
-            // proxy de oclusion. Costo CERO (el dato viene interpolado del vertice). Piso 0.35: un rincon
-            // oscuro se atenua pero no queda negro. Calibrable.
-            k *= mix(0.5, 1.0, smoothstep(0.0, 1.0, dot(lightMapColor.rgb, vec3(0.2126, 0.7152, 0.0722))));
+            // [DELTA] L2-Vulkan: OCLUSION RETIRADA (nivel 0 descartado). El proxy salia del
+            // LIGHTMAP, y el lightmap INCLUYE LA HORA DEL DIA => de noche apagaba nuestra luz
+            // (reportado: se corta cuando pasa la luz de la noche o el dia, y se corta muy
+            // rapido). Confundia hay-un-muro con es-de-noche. La oclusion REAL necesita el
+            // nivel 1 (march de voxeles), NO un proxy.
 
             kSum += k;
             // AUTORIDAD DEL COLOR: manda la fuente DOMINANTE (k maximo), NO un promedio.

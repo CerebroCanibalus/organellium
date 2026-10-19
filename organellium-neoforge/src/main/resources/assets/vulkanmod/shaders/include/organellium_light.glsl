@@ -26,8 +26,11 @@
 // --- Perillas (constantes nombradas a proposito: se calibran mirando, no por opinion) ---
 // Cuanto mueve el tono. 0 = no toca el tono (solo brillo); 1 = lo lleva entero al destino.
 const float ORG_HUE_STRENGTH = 0.5;
-// +1 = hacia el tono de la luz; -1 = hacia su complemento (reproduce el ejemplo del General).
-const float ORG_HUE_DIRECTION = -1.0;
+// +1 = hacia el tono de la luz (el color de la fuente); -1 = hacia su complemento.
+// SE PROBO -1 (reproducia el ejemplo "verde bajo rojo => azulado") y el resultado en juego fue
+// EXTRAÑO: una antorcha NARANJA mandaba el suelo al MORADO (el complemento), reportado con capturas.
+// Para una luz de color, el complemento se lee como "otro color", no como "esa luz". => +1.
+const float ORG_HUE_DIRECTION = 1.0;
 // Cuanto sube el brillo por unidad de k.
 const float ORG_GAIN = 0.55;
 // Cuanto empuja la SATURACION hacia el color de la luz. Es lo que hace VISIBLE el color en
