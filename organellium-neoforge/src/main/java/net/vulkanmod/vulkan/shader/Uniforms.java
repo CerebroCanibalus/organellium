@@ -85,6 +85,13 @@ public class Uniforms {
         vec3f_uniformMap.put("ChunkOffset", () -> VRenderSystem.ChunkOffset);
 
         vec4f_uniformMap.put("ColorModulator", VRenderSystem::getShaderColor);
+        // [DELTA] L2 (2026-10-19): origen de la caja de ocupacion (grilla de L1) para el DDA del
+        // fragment. TIENE que registrarse ACA y no en la primera subida: `AlignedStruct` resuelve el
+        // supplier cuando se CONSTRUYE el pipeline (al arrancar), asi que registrarlo en el primer frame
+        // llega tarde. Medido con crash report:
+        //   NullPointerException: "this.values" is null
+        //     at layout.Uniform.update(Uniform.java:47) <- AlignedStruct.update <- bindSets
+        vec4f_uniformMap.put("u_OrgGrid", team.visceral.organellium.render.lighting.VoxelOccupancyTexture::org);
         vec4f_uniformMap.put("FogColor", VRenderSystem::getShaderFogColor);
         vec4f_uniformMap.put("ExternalLodModelOffsetAndYOffset", ExternalTerrainRenderBridge::getModelOffsetAndYOffset);
         vec4f_uniformMap.put("ExternalLodRenderParams", ExternalTerrainRenderBridge::getRenderParams);

@@ -149,12 +149,27 @@ public abstract class Pipeline implements RenderPipeline {
 
     protected void createDescriptorSetLayout() {
         try (MemoryStack stack = stackPush()) {
-            int bindingsSize = this.buffers.size() + imageDescriptors.size();
+            // [DELTA] (2026-10-19): el buffer se dimensionaba por CANTIDAD
+            // (`buffers.size() + imageDescriptors.size()`) y despues se INDEXABA POR NUMERO DE BINDING
+            // (`bindings.get(ubo.getBinding())`). Eso funciona SOLO mientras los bindings son contiguos
+            // desde 0 -- el terreno tenia 0,1 (UBOs) + 2,3 (samplers) y entraba justo. Al agregar un
+            // sampler en el binding 5 (la grilla de ocupacion de L2), `bindings.get(5)` sobre un buffer
+            // de 5 => IndexOutOfBoundsException AL ARRANCAR. Medido con crash report:
+            //   at Pipeline.createDescriptorSetLayout(Pipeline.java:167)
+            //   at RadiancePipeline.createBasicPipelines(RadiancePipeline.java:39)
+            //
+            // FIX: se indexa por POSICION (un contador), que es lo que ya hace el camino de ESCRITURA
+            // (`descriptorWrites.get(i)` con i corriendo) => los dos lados vuelven a coincidir. Y NO se
+            // dimensiona por maxBinding+1: un hueco quedaria con descriptorType 0, que es
+            // VK_DESCRIPTOR_TYPE_SAMPLER, o sea el binding 0 DUPLICADO => layout invalido.
+            int bindingCount = this.buffers.size() + this.imageDescriptors.size();
 
-            VkDescriptorSetLayoutBinding.Buffer bindings = VkDescriptorSetLayoutBinding.calloc(bindingsSize, stack);
+            VkDescriptorSetLayoutBinding.Buffer bindings =
+                    VkDescriptorSetLayoutBinding.calloc(bindingCount, stack);
 
+            int index = 0;
             for (UBO ubo : this.buffers) {
-                VkDescriptorSetLayoutBinding uboLayoutBinding = bindings.get(ubo.getBinding());
+                VkDescriptorSetLayoutBinding uboLayoutBinding = bindings.get(index++);
 
                 uboLayoutBinding.binding(ubo.getBinding());
                 uboLayoutBinding.descriptorCount(1);
@@ -164,7 +179,7 @@ public abstract class Pipeline implements RenderPipeline {
             }
 
             for (ImageDescriptor imageDescriptor : this.imageDescriptors) {
-                VkDescriptorSetLayoutBinding samplerLayoutBinding = bindings.get(imageDescriptor.getBinding());
+                VkDescriptorSetLayoutBinding samplerLayoutBinding = bindings.get(index++);
 
                 samplerLayoutBinding.binding(imageDescriptor.getBinding());
                 samplerLayoutBinding.descriptorCount(1);

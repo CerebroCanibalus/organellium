@@ -101,7 +101,10 @@ public final class VoxelOccupancyTexture {
             return;
         }
         registered = true;
-        Uniforms.vec4f_uniformMap.put(UNIFORM, () -> ORG);
+        // OJO: el `vec4f_uniformMap.put` NO va aca. Se registra en `Uniforms.init()`, porque
+        // `AlignedStruct` resuelve el supplier al CONSTRUIR el pipeline (arranque) y esta subida ocurre
+        // en el primer frame => llegaria tarde y el uniform quedaria en null (crash medido:
+        // "this.values is null" en layout.Uniform.update). Aca solo queda la traza.
         Initializer.LOGGER.info("[OccupancyTexture] textura {}x{} lista (R8G8B8A8_UINT, slot {}, "
                         + "uniform {})", WIDTH, HEIGHT, SLOT, UNIFORM);
     }
