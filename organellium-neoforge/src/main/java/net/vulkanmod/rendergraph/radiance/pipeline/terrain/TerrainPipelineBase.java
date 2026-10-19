@@ -1,3 +1,7 @@
+// [DELTA] Organellium (2026-10-19) - vendor Volcanic: LUZ DINAMICA/COLOREADA en el UBO del terreno.
+// Los 2 vec4 nuevos van AL FINAL del FragmentUbo (offsets 64/80; el bloque pasa de 64 a 96 bytes) y
+// el GLSL de terrain.fsh / terrain_fade.fsh tiene que declararlos IGUAL y AL FINAL. El marcador va en
+// la CABECERA a proposito: el detector de MODULES.md lo busca en el header, no en el cuerpo.
 package net.vulkanmod.rendergraph.radiance.pipeline.terrain;
 
 import net.vulkanmod.vulkan.shader.pipeline.PushConstantBlock;

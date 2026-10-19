@@ -1,3 +1,7 @@
+// [DELTA] Organellium (2026-10-19) - vendor Volcanic: espejo Java del UBO de la luz.
+// Los 2 Vector4f (u_DynLight / u_DynLightParams) van AL FINAL del FragmentUbo, en el MISMO orden
+// que el GLSL, y el valor entra POR NOMBRE desde Uniforms.vec4f_uniformMap. Marcador en la
+// CABECERA a proposito: gen_modules.py lo busca en el header, no en el cuerpo del archivo.
 package net.vulkanmod.rendergraph.core.pipeline;
 
 import net.vulkanmod.vulkan.shader.pipeline.CoreGfxPipeline;

@@ -1,3 +1,7 @@
+// [DELTA] Organellium (2026-10-19) - vendor Volcanic: LUZ DINAMICA/COLOREADA en el UBO de la sombra.
+// Mismo par y mismo layout FIJO que el terreno: al final, offsets 32/48 (bloque 40 -> 64 bytes). Lo
+// lee shadow_terrain_tint.fsh. Marcador en la CABECERA: el detector de MODULES.md lo busca en el
+// header, no en el cuerpo.
 package net.vulkanmod.rendergraph.radiance.pipeline.shadow;
 
 import net.vulkanmod.vulkan.shader.pipeline.PushConstantBlock;
