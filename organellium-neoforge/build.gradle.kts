@@ -341,6 +341,9 @@ neoForge {
     providers.systemProperty("organellium.light.field.probe").orNull?.let {
         systemProperty("organellium.light.field.probe", it)
     }
+    providers.systemProperty("organellium.light.field.sample").orNull?.let {
+        systemProperty("organellium.light.field.sample", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).

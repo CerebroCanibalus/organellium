@@ -92,6 +92,10 @@ public class Uniforms {
         //   NullPointerException: "this.values" is null
         //     at layout.Uniform.update(Uniform.java:47) <- AlignedStruct.update <- bindSets
         vec4f_uniformMap.put("u_OrgGrid", team.visceral.organellium.render.lighting.VoxelOccupancyTexture::org);
+        // [DELTA] C2 (2026-10-19): el origen de la caja del CAMPO. Tiene que estar en el mapa ANTES de que
+        // se construyan los pipelines (`Renderer.init` llama a esto antes de `pipelineManager.initialize`)
+        // o el supplier llega tarde y el uniform queda en null (crash medido: "this.values is null").
+        vec4f_uniformMap.put("u_OrgField", team.visceral.organellium.render.lighting.OrganelliumField::org);
         vec4f_uniformMap.put("FogColor", VRenderSystem::getShaderFogColor);
         vec4f_uniformMap.put("ExternalLodModelOffsetAndYOffset", ExternalTerrainRenderBridge::getModelOffsetAndYOffset);
         vec4f_uniformMap.put("ExternalLodRenderParams", ExternalTerrainRenderBridge::getRenderParams);

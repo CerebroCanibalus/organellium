@@ -25,7 +25,9 @@ package team.visceral.organellium.render.lighting;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.vulkan.memory.StorageBuffer;
 import net.vulkanmod.vulkan.shader.ComputePipeline;
+import net.vulkanmod.vulkan.texture.VTextureSelector;
 import net.vulkanmod.vulkan.texture.VulkanImage;
+import net.vulkanmod.vulkan.util.MappedBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkBufferMemoryBarrier;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -63,6 +65,17 @@ public final class OrganelliumField {
     public static final boolean ENABLED =
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.field", "true"));
 
+    /**
+     * Kill-switch del MUESTREO (no del horneado): {@code -Dorganellium.light.field.sample=false} deja el
+     * horneado corriendo pero el fragment vuelve a leer el lightmap de vanilla.
+     *
+     * <p>Existe para poder A/B el efecto VISUAL sin apagar el compute. Y esta ACOPLADO con el peso de
+     * bloque de {@code OrganelliumLightmap}: apagado el muestreo, el lightmap tiene que volver a aportar
+     * el nivel de bloque, o el mundo queda a oscuras (ver C2 en el plan).
+     */
+    public static final boolean SAMPLE =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.sample", "true"));
+
     public static final int BOX_X = VoxelOccupancyBuffer.BOX_X;
     public static final int BOX_Y = VoxelOccupancyBuffer.BOX_Y;
     public static final int BOX_Z = VoxelOccupancyBuffer.BOX_Z;
@@ -83,6 +96,14 @@ public final class OrganelliumField {
 
     /** 131.072 muestras x 4 B = 512 KB. Es calderilla al lado de la geometria. */
     public static final int BYTES = TEXELS * Integer.BYTES;
+
+    /** Slot del selector de texturas = binding del `@Sampler` en TerrainPipelineBase. */
+    public static final int SLOT = 6;
+    /** Nombre del uniform por el que se resuelve el origen (vec4f_uniformMap). */
+    public static final String UNIFORM = "u_OrgField";
+
+    /** xyz = origen de la caja en bloques RELATIVO A CAMARA; w = habilitado. */
+    private static final MappedBuffer ORG = new MappedBuffer(4 * Float.BYTES);
 
     private static final int WORKGROUP = 64;
     /** Ya NO hay push constants: los emisores llegan por SSBO (SectionEmitters), indexados por slot. */
@@ -119,6 +140,9 @@ public final class OrganelliumField {
         try {
             if (ensureImage() && ensurePipeline()) {
                 bake(cb);
+                // El fragment lo lee como sampler: el binding tiene que estar puesto CADA frame (el
+                // selector puede rebindearse). Mismo patron que VoxelOccupancyTexture.upload.
+                VTextureSelector.bindTexture(SLOT, image);
             }
         } catch (Throwable t) {
             pipelineFailed = true;
@@ -141,9 +165,30 @@ public final class OrganelliumField {
                 .setLinearFiltering(false)
                 .setClamp(false)
                 .createVulkanImage();
-        Initializer.LOGGER.info("[OrganelliumField] campo {}x{} ({}) listo: {} muestras, {} B",
-                ATLAS_W, ATLAS_H, "R8G8B8A8_UINT", TOTAL_SAMPLES, BYTES);
+        Initializer.LOGGER.info("[OrganelliumField] campo {}x{} ({}) listo: {} muestras, {} B, slot {}",
+                ATLAS_W, ATLAS_H, "R8G8B8A8_UINT", TOTAL_SAMPLES, BYTES, SLOT);
         return true;
+    }
+
+    /** El MappedBuffer del origen. Lo resuelve `Uniforms` por NOMBRE al construir el pipeline. */
+    public static MappedBuffer org() {
+        return ORG;
+    }
+
+    /**
+     * Publica el origen de la caja (en BLOQUES, relativo a la camara) + el flag de habilitado.
+     *
+     * <p>La conversion a relativo-a-camara se hace ACA y no en el shader porque {@code worldPos} del
+     * fragment ya es relativo a la camara: restar el origen de mundo en la CPU es una resta por frame, y
+     * hacerlo en el shader exigiria pasar tambien la posicion de la camara (mismo criterio que
+     * {@link VoxelOccupancyTexture#setOrigin}).
+     */
+    public static void setOrigin(double originBlockX, double originBlockY, double originBlockZ,
+                                 double camX, double camY, double camZ, boolean enabled) {
+        ORG.putFloat(0, (float) (originBlockX - camX));
+        ORG.putFloat(1, (float) (originBlockY - camY));
+        ORG.putFloat(2, (float) (originBlockZ - camZ));
+        ORG.putFloat(3, enabled ? 1.0f : 0.0f);
     }
 
     private static boolean ensurePipeline() {

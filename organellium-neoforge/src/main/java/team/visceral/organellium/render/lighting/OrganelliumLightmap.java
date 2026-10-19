@@ -120,7 +120,8 @@ public final class OrganelliumLightmap {
             // escaleras estan en vanilla" se ven IDENTICO en el log: nada. (o_o)
             Initializer.LOGGER.info("[Lightmap] lightmap PROPIO activo: factorDeDia={} mulCielo={} "
                             + "pesoBloque={} pesoCielo={} noche={} dia={}",
-                    dayFactor, skyMul, blockWeight(skyMul), SKY_WEIGHT,
+                    dayFactor, skyMul, OrganelliumField.SAMPLE ? 0.0f : blockWeightFromLadder(skyMul),
+                    SKY_WEIGHT,
                     Organellium.options().quality.nightLuminosity,
                     Organellium.options().quality.dayLuminosity);
         }
@@ -138,7 +139,16 @@ public final class OrganelliumLightmap {
                 // unico aporte son los EMISORES, asi que el peso del nivel de bloque SUBE con la
                 // oscuridad. Sin esto, bajar la noche al extremo deja el mundo injugable: no es una
                 // perilla aparte, es la consecuencia de bajar el cielo.
-                float b = curve(block, GAMMA_BLOCK) * blockWeight(skyMul);
+                // [DELTA] C2 (2026-10-19): EL EJE DE BLOQUE VA EN CERO. El nivel de bloque de esta tabla
+                // lo reemplaza el CAMPO (que tiene color, oclusion y rebotes). Si los dos aportaran
+                // seria la MISMA luz contada DOS VECES -- la doble cuenta que costo el crossfade.
+                // => UNA AUTORIDAD POR TERMINO: el campo lleva los EMISORES, esta tabla lleva el CIELO.
+                // El acople con la escalera (que subia el peso de bloque al oscurecer) ya no aplica aca:
+                // la legibilidad nocturna la da el CAMPO, no esta tabla. Se conserva el valor del
+                // ladder para cuando el muestreo esta apagado (A/B: sin campo, el mundo no puede quedar
+                // a oscuras).
+                float blockWeight = OrganelliumField.SAMPLE ? 0.0f : blockWeightFromLadder(skyMul);
+                float b = curve(block, GAMMA_BLOCK) * blockWeight;
                 float s = curve(sky, GAMMA_SKY) * SKY_WEIGHT * dayFactor * skyMul;
                 float v = Math.min(MAX, Math.max(b, s) + AMBIENT);
                 int i = Math.max(0, Math.min(255, Math.round(v * 255.0f)));
@@ -191,7 +201,7 @@ public final class OrganelliumLightmap {
      * bajar la noche al extremo deja el mundo injugable. No es una perilla aparte: es la consecuencia
      * de bajar el cielo.
      */
-    private static float blockWeight(float skyMul) {
+    private static float blockWeightFromLadder(float skyMul) {
         return BLOCK_WEIGHT + (1.0f - BLOCK_WEIGHT) * (1.0f - skyMul);
     }
 

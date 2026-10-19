@@ -27,6 +27,10 @@ layout(binding = 1) uniform UBO {
     vec4 u_DynLightArray[8];        // xyz = posicion de la fuente (mundo relativo a camara), w = intensidad
     vec4 u_DynLightParamsArray[8];
     vec4 u_OrgGrid;  // x = radio en bloques, yzw = color rgb de la luz
+    // [DELTA] C2 (2026-10-19): ORIGEN de la caja del CAMPO DE IRRADIACIA, en BLOQUES y RELATIVO A LA
+    // CAMARA (xyz) + flag de habilitado (w). AL FINAL y DESPUES de u_OrgGrid: std140 lo deja en 368 y el
+    // espejo Java es `TerrainPipelineBase.FragmentUbo` (los DOS lados o ninguno).
+    vec4 u_OrgField;
 };
 
 // [DELTA] L2 (2026-10-19): GRILLA DE OCUPACION + MARCH DE VOXELES => SOMBRA REAL de bloques.
@@ -43,6 +47,10 @@ layout(binding = 1) uniform UBO {
 // COSTO: 1 texelFetch por bloque de distancia, solo para las fuentes con k > 0. Se apaga solo: con
 // u_OrgGrid.w = 0 (grilla no disponible / sombra apagada) el termino no corre.
 layout(binding = 5) uniform usampler2D Sampler5;
+// [DELTA] C2 (2026-10-19): EL CAMPO DE IRRADIACIA como textura. La escribe un COMPUTE (field_bake.csh) y
+// el fragment solo la LEE -- el camino grafico del vendor no declara storage buffers, asi que el SSBO del
+// horneado no sirve aca.
+layout(binding = 6) uniform usampler2D Sampler6;
 
 const int ORG_BOX_X = 8;
 const int ORG_BOX_Y = 4;
@@ -87,6 +95,42 @@ bool orgOccluded(vec3 from, vec3 to, float step) {
         }
     }
     return false;
+}
+
+// [DELTA] C2 (2026-10-19): EL CAMPO DE IRRADIACIA -- el reemplazo del nivel de bloque.
+//
+// POR QUE UN FETCH Y NO UN MARCH: el costo. El horneado (field_bake.csh) ya resolvio emisores, oclusion y
+// color POR MUESTRA Y POR CAMBIO; el fragment solo lee el resultado. Mismo reparto que el DDA: el trabajo
+// pesado no se hace por pixel.
+//
+// MEDIA RESOLUCION (1 muestra cada 2 bloques) con `texelFetch`, SIN interpolacion: el atlas haria sangrar
+// un tile con el vecino, que es otra zona del mundo.
+vec3 orgField(vec3 blockWorld) {
+    if (u_OrgField.w <= 0.0) {
+        return vec3(0.0);
+    }
+    vec3 local = floor(blockWorld) - u_OrgField.xyz;
+    if (local.x < 0.0 || local.y < 0.0 || local.z < 0.0) {
+        return vec3(0.0);
+    }
+    if (local.x >= float(ORG_BOX_X * 16) || local.y >= float(ORG_BOX_Y * 16)
+            || local.z >= float(ORG_BOX_Z * 16)) {
+        return vec3(0.0);              // fuera de la caja: sin dato => sin aporte (mejor que inventar luz)
+    }
+    // Las constantes van DENTRO de la funcion a proposito: GLSL exige declaracion antes de uso y el error
+    // apunta a la constante, no a la funcion (landmine medida, 1 corrida).
+    const int TILE_W = 64;
+    const int TILE_H = 8;
+    const int TILES_PER_ROW = 16;
+    ivec3 l = ivec3(local);
+    ivec3 sec = l >> 4;                // division entera por 16 (l >= 0, garantizado arriba)
+    ivec3 ls = (l & 15) >> 1;          // media resolucion: 1 muestra cada 2 bloques
+    int slot = ((sec.y * ORG_BOX_Z) + sec.z) * ORG_BOX_X + sec.x;
+    int tileX = slot % TILES_PER_ROW;
+    int tileY = slot / TILES_PER_ROW;
+    ivec2 texel = ivec2(tileX * TILE_W + ls.y * 8 + ls.x, tileY * TILE_H + ls.z);
+    uvec4 t = texelFetch(Sampler6, texel, 0);
+    return vec3(t.rgb) / 255.0;
 }
 
 layout(binding = 2) uniform sampler2D Sampler0;
@@ -168,7 +212,8 @@ void main() {
     }
 
     if (CamilleActive < 0.5) {
-        vec4 vanillaColor = texture(Sampler0, texCoord0) * vertexColor;
+        vec4 texelColor = texture(Sampler0, texCoord0);
+        vec4 vanillaColor = texelColor * vertexColor;
         if (vanillaColor.a < AlphaCutout) {
             discard;
         }
@@ -228,6 +273,17 @@ void main() {
                 vanillaColor.rgb = organellium_apply_light(vanillaColor.rgb, lightColor, min(kSum, 1.0), emitterHit);
             }
         }
+        // [DELTA] C2 (2026-10-19): EL CAMPO ENTRA COMO LUZ Y SE SUMA, no se multiplica.
+        //
+        // POR QUE SUMAR Y NO MULTIPLICAR (decision medida en el diseno): en una CUEVA el termino de cielo
+        // es 0 => multiplicar daria CERO aporte del campo justo donde mas se necesita. Sumado, el campo
+        // ilumina la cueva y en el exterior se suma a la luz del sol.
+        //
+        // POR QUE MULTIPLICA AL COLOR CRUDO DE LA TEXTURA y no a `vanillaColor`: el tinte de bioma y el AO
+        // viven DENTRO de `vertexColor` mezclados con la luz => no se pueden separar (mejora declarada: C6).
+        vec3 fieldLight = orgField(worldPos);
+        vanillaColor.rgb += texelColor.rgb * fieldLight;
+
         fragColor = linear_fog(vanillaColor, vertexDistance, FogStart, FogEnd, FogColor);
         return;
     }

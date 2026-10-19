@@ -71,6 +71,19 @@ public final class VulkanDynLightFeed {
         OrganelliumField.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
         OrganelliumFieldProbe.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
 
+        // [DELTA] C2 (2026-10-19): el ORIGEN de la caja del campo, RELATIVO A LA CAMARA. Mismo patron y
+        // mismo motivo que la grilla: `worldPos` del fragment ya es relativo a la camara, asi que la resta
+        // contra el origen de mundo se hace en la CPU (una resta por frame) y no en el shader.
+        Minecraft mcField = Minecraft.getInstance();
+        if (mcField != null && mcField.gameRenderer != null) {
+            net.minecraft.world.phys.Vec3 cam = mcField.gameRenderer.getMainCamera().getPosition();
+            OrganelliumField.setOrigin(
+                    VoxelOccupancyBuffer.originSx() * 16.0,
+                    VoxelOccupancyBuffer.originSy() * 16.0,
+                    VoxelOccupancyBuffer.originSz() * 16.0,
+                    cam.x, cam.y, cam.z, OrganelliumField.SAMPLE);
+        }
+
         if (!tracedActive && dyn[3] > 0.0f) {
             tracedActive = true;
             Minecraft mc = Minecraft.getInstance();

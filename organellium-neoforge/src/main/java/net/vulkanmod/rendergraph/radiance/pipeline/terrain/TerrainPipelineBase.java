@@ -59,6 +59,13 @@ abstract class TerrainPipelineBase {
         // El shader NO puede derivar el origen solo: `worldPos` es relativo a la camara y el origen de
         // la caja es una posicion de mundo => hay que restarlos en la CPU y mandar el resultado.
         Vector4f u_OrgGrid;
+        // [DELTA] C2 (2026-10-19): ORIGEN de la caja del CAMPO DE IRRADIANCIA, en BLOQUES y RELATIVO A LA
+        // CAMARA (xyz) + flag de habilitado (w). Va AL FINAL, despues de `u_OrgGrid`: std140 deja ese en
+        // 352 y este vec4 cae en 368 (el bloque pasa de 368 a 384 bytes). El GLSL de terrain.fsh /
+        // terrain_fade.fsh tiene que declararlo IGUAL y AL FINAL del `uniform UBO`.
+        // Mismo motivo que `u_OrgGrid`: `worldPos` es relativo a la camara y el origen es una posicion
+        // de mundo => la resta se hace en la CPU.
+        Vector4f u_OrgField;
     }
 
     @PushConstantBlock
@@ -74,4 +81,8 @@ abstract class TerrainPipelineBase {
     // SSBO de L1 sirve para el compute y NO para aca. El slot 5 estaba libre (1 = overlay, 2 = lightmap,
     // 0/2/3 = samplers del terreno). El nombre del campo es el que resuelve el slot en el selector.
     @Sampler(binding = 5) int Sampler5;
+    // [DELTA] C2 (2026-10-19): EL CAMPO DE IRRADIANCIA como textura, para que el fragment lo MUESTREE.
+    // Mismo motivo que el slot 5 (el camino grafico no lee storage buffers) y mismo mecanismo: la textura
+    // la escribe un COMPUTE (field_bake.csh) y el fragment solo la lee.
+    @Sampler(binding = 6) int Sampler6;
 }
