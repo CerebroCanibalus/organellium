@@ -42,16 +42,19 @@ public final class SunShadow {
     /**
      * Flag de sesion (reenviado en build.gradle.kts).
      *
-     * <p>[DELTA] 2026-10-19: **ON por defecto** (el General: "lo debo ver en gameplay normal de
-     * todas formas"). El kill-switch sigue viva: {@code -Dorganellium.render.sunShadow=false} lo
-     * apaga (util para medir el coste del pase de sombras y para comparar A/B con y sin).
+     * <p>[DELTA] 2026-10-19: **OFF por defecto (REVERTIDO)**. Se puso ON para que el General lo viera
+     * en juego normal y el reporte fue: *"las sombras producidas por el sol y noche estan muy
+     * bugeadas, a veces se ven bien, a veces muy mal"*. Con capturas: un corte diagonal gigante
+     * cruzando el paisaje (el borde de la cascada 0 del CSM aplicado como si fuera una sombra) y
+     * manchas oscuras en el agua. O sea: el CSM del vendor, tal cual, NO es integrable tal cual en
+     * nuestro terreno (el extent/depth de la cascada y el reparto de cascadas hay que ajustarlo).
+     * ⇒ **El mundo NO puede quedar peor que antes**: apagado por defecto, con kill-switch para
+     * experimentally.
      *
-     * <p>NOTA: con el flag ON, el vendor renderiza el mapa de sombras del sol en cada frame (3
-     * cascadas de geometria) => eso es el coste que se paga por la sombra solar y por la silueta de
-     * los mobs.
+     * <p>Para reactivarlo: {@code -Dorganellium.render.sunShadow=true}.
      */
-    public static final boolean ENABLED = !"false".equalsIgnoreCase(
-            System.getProperty("organellium.render.sunShadow", "true"));
+    public static final boolean ENABLED = "true".equalsIgnoreCase(
+            System.getProperty("organellium.render.sunShadow", "false"));
 
     /** Slot del selector de texturas = binding del `@Sampler` en TerrainPipelineBase. */
     public static final int SLOT_CASCADE0 = 7;

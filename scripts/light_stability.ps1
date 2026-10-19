@@ -22,7 +22,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Name,
     [string]$Cmds = '',
     # [DELTA] 2026-10-19: la lista de camaras, separadas por ';'. La foto i se toma desde la camara i.
-    [Parameter(Mandatory = $true)][string]$Cams,
+    # Si se deja vacia y la escena es predefinida, se usa la camara por defecto de esa escena.
+    [string]$Cams = '',
     # [DELTA] 2026-10-19: ESCENAS PREDEFINIDAS (reproducibles). "custom" = la que venga en -Cmds.
     # La escena 'sol' es la que hace visible la sombra del sol/luna (F-SUN): al aire libre, con un
     # pilar, un mob (silueta) y una antorcha (el campo de irradiancia). OJO: hay que ABRIR el volumen
@@ -65,7 +66,22 @@ if (-not (Test-Path $RunDir))  { New-Item -ItemType Directory -Path $RunDir  -Fo
 if (-not (Test-Path $ShotDir)) { New-Item -ItemType Directory -Path $ShotDir -Force | Out-Null }
 if (-not (Test-Path $DiffDir)) { New-Item -ItemType Directory -Path $DiffDir -Force | Out-Null }
 
-$camList = @($Cams.Split(';') | Where-Object { $_.Trim() -ne '' } | ForEach-Object { $_.Trim() })
+$camList = @()
+if ($Cams -ne '') {
+    $camList = @($Cams.Split(';') | Where-Object { $_.Trim() -ne '' } | ForEach-Object { $_.Trim() })
+}
+if ($camList.Count -eq 0) {
+    # [DELTA] 2026-10-19: la camara por defecto de cada escena.
+    # POR QUE NO "pitch 50" (el que usaba antes): con la camara mirando tan hacia abajo, el pig y el
+    # pilar quedaban FUERA del encuadre (el techo del frame a 15 grados bajo el horizonte y el pilar
+    # estaba 30 grados por encima) => la foto no mostraba NADA y parecia que no habia sombra.
+    # Con pitch 15-20 y 12 bloques de distancia, el bicho y su sombra quedan en el centro.
+    $camList = switch ($Scene) {
+        'sol'   { @('0 98 12 0 15', '6 98 10 25 12', '0 98 12 0 15') }
+        'cueva' { @('0 201 6 0 25', '4 201 4 20 20', '0 201 6 0 25') }
+        default { @('0 98 12 0 15', '0 98 12 0 15') }
+    }
+}
 $n = $camList.Count
 if ($n -lt 1) {
     Write-Host "[FAIL] no hay camaras en -Cams"
