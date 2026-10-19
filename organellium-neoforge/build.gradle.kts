@@ -481,7 +481,14 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // Q-1 (ADR 0013 / light-quality s.1): termino direccional del sol en los
             // shaders de chunks (USE_SUN_DIRECTIONAL; sesion constante, RESTART).
             systemProperty("organellium.render.sunDirectional", providers.systemProperty("organellium.render.sunDirectional").getOrElse("false"))
-            systemProperty("organellium.render.backend", providers.systemProperty("organellium.render.backend").getOrElse("gl"))
+                          // [DELTA] 2026-10-19: el backend CANONICO es VULKAN (declarado por el General). El
+              // default de esta tarea era `gl` => una corrida de desarrollo normal (sin -D) NO mostraba
+              // NADA de la luz nueva: el campo de irradiancia, la grilla de ocupacion y los shaders del
+              // terreno viven en el arbol de Vulkan, y con `gl` el MixinPlugin apaga sus mixins. El
+              // sintoma habria sido "el sistema de luz no hace nada", que es el peor sintoma posible.
+              // Se puede volver atras con -Dorganellium.render.backend=gl (el camino GL queda como
+              // legacy, no se borra).
+              systemProperty("organellium.render.backend", providers.systemProperty("organellium.render.backend").getOrElse("vulkan"))
             systemProperty("organellium.render.gaussianAA", providers.systemProperty("organellium.render.gaussianAA").getOrElse("false"))
             // [DELTA] D-3 -> BASE (2026-10-12): dynamic rendering (VK_KHR_dynamic_rendering) es
             // la BASE del renderer; DEFAULT ON. La property es ahora KILL-SWITCH:
