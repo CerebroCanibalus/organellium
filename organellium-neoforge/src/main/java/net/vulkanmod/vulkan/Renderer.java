@@ -419,7 +419,13 @@ public class Renderer {
     }
 
     public void endRenderPass(VkCommandBuffer commandBuffer) {
-        if (skipRendering || this.boundFramebuffer == null)
+        // [DELTA] F-SUN (2026-10-19): el `boundRenderPass` puede ser NULL mientras el framebuffer SI
+        // esta puesto (estado normal en FRAME_START: el framebuffer principal es el destino pero su
+        // render pass todavia no se ha abierto). Antes esto reventaba con NPE
+        // ("Cannot invoke RenderPass.endRendering because this.boundRenderPass is null") cuando se
+        // llamaba desde ahi => el pase de entidades al shadow map (la silueta de los mobs) NUNCA
+        // corria. Sin pass abierto no hay nada que cerrar => se sale igual.
+        if (skipRendering || this.boundFramebuffer == null || this.boundRenderPass == null)
             return;
 
         // [DELTA] dynamic-as-base: un solo dispatch (el cierre KHR + la contabilidad de

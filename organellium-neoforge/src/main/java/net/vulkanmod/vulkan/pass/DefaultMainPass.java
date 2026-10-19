@@ -667,10 +667,18 @@ public class DefaultMainPass implements MainPass {
             // El tint (sombras coloreadas) es del camino de post-proceso del vendor: aqui no hace falta.
             renderEntityShadows(casters, null);
         } catch (RuntimeException e) {
-            net.vulkanmod.Initializer.LOGGER.warn(
-                    "[F-SUN] no se pudieron meter las entidades en el shadow map: {}", e.toString());
+            // [DELTA] 2026-10-19: el aviso sale UNA VEZ. Con 60 frames por segundo llenaba el log
+            // entero y tapaba todo lo demas (y hacia el fallo invisible).
+            if (!entityCasterWarned) {
+                entityCasterWarned = true;
+                net.vulkanmod.Initializer.LOGGER.warn(
+                        "[F-SUN] no se pudieron meter las entidades en el shadow map (la silueta de "
+                                + "los mobs NO saldra): {}", e.toString());
+            }
         }
     }
+
+    private static boolean entityCasterWarned;
 
     @Override
     public void renderEntityShadows(Runnable casters, java.util.function.IntConsumer tintCascade) {
