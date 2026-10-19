@@ -32,6 +32,8 @@ package team.visceral.organellium.render.lighting;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.vulkanmod.Initializer;
+import team.visceral.organellium.Organellium;
 
 /**
  * Genera el lightmap entero con nuestra propia funcion de respuesta.
@@ -75,6 +77,9 @@ public final class OrganelliumLightmap {
             Float.parseFloat(System.getProperty("organellium.light.lightmap.max", "1.0"));
 
     private static long applied;
+    /** Traza del primer frame: "el mixin no se aplico" y "se aplico pero las escaleras estan en vanilla"
+     * se ven IDENTICO en el log (nada). */
+    private static boolean traced;
 
     private OrganelliumLightmap() {
     }
@@ -107,14 +112,34 @@ public final class OrganelliumLightmap {
         // factor quedaria 0 => mundo a oscuras hasta el segundo frame.
         int probe = luminance(img.getPixelRGBA(0, 15));
         float dayFactor = probe <= 0 ? 1.0f : probe / 255.0f;
+        float skyMul = skyMultiplier(dayFactor);
+        if (!traced) {
+            traced = true;
+            // Traza del primer frame CON el estado de las perillas. Sin esto, "el mixin no se aplico"
+            // (raiz del paquete => descartado en silencio, ver LightTextureMixin) y "se aplico pero las
+            // escaleras estan en vanilla" se ven IDENTICO en el log: nada. (o_o)
+            Initializer.LOGGER.info("[Lightmap] lightmap PROPIO activo: factorDeDia={} mulCielo={} "
+                            + "pesoBloque={} pesoCielo={} noche={} dia={}",
+                    dayFactor, skyMul, blockWeight(skyMul), SKY_WEIGHT,
+                    Organellium.options().quality.nightLuminosity,
+                    Organellium.options().quality.dayLuminosity);
+        }
 
         for (int sky = 0; sky < 16; sky++) {
             for (int block = 0; block < 16; block++) {
                 // Nuestra respuesta: el cielo es la luz de FONDO, el nivel de bloque es luz LOCAL.
                 // Se combinan con max (no suma): una zona al sol no se sobre-ilumina por tener un
                 // bloque emisor lejano, y una cueva con antorcha no hereda el sol.
-                float b = curve(block, GAMMA_BLOCK) * BLOCK_WEIGHT;
-                float s = curve(sky, GAMMA_SKY) * SKY_WEIGHT * dayFactor;
+                //
+                // [DELTA] C2b (2026-10-19): el multiplicador de CIELO sale de las dos escaleras de
+                // jugador (noche hasta "negro puro", dia hasta "sol eterno"), MEZCLADAS por el factor
+                // de dia => al atardecer el aporte pasa de una a otra sin escalon visible.
+                // Y EL ACOPLE DECLARADO (docs/plans/luz-vigente.md 3.6): con la noche en negro puro el
+                // unico aporte son los EMISORES, asi que el peso del nivel de bloque SUBE con la
+                // oscuridad. Sin esto, bajar la noche al extremo deja el mundo injugable: no es una
+                // perilla aparte, es la consecuencia de bajar el cielo.
+                float b = curve(block, GAMMA_BLOCK) * blockWeight(skyMul);
+                float s = curve(sky, GAMMA_SKY) * SKY_WEIGHT * dayFactor * skyMul;
                 float v = Math.min(MAX, Math.max(b, s) + AMBIENT);
                 int i = Math.max(0, Math.min(255, Math.round(v * 255.0f)));
 
@@ -142,6 +167,32 @@ public final class OrganelliumLightmap {
         int g = (abgr >>> 8) & 0xFF;
         int r = abgr & 0xFF;
         return Math.round(0.2126f * r + 0.7152f * g + 0.0722f * b);
+    }
+
+    /** El multiplicador de CIELO de este frame: las dos escaleras de jugador, mezcladas por el dia. */
+    private static float skyMultiplier(float dayFactor) {
+        int night = 0;
+        int day = 0;
+        try {
+            if (Organellium.options() != null) {
+                night = Organellium.options().quality.nightLuminosity;
+                day = Organellium.options().quality.dayLuminosity;
+            }
+        } catch (Throwable ignored) {
+            // Antes de que las opciones esten cargadas (o en un entorno sin ellas) se usa vanilla: el
+            // multiplicador queda en 1.0, que es el paso 0 de las DOS escaleras.
+        }
+        return SkyLuminosity.mix(night, day, dayFactor);
+    }
+
+    /**
+     * EL ACOPLE DECLARADO (docs/plans/luz-vigente.md 3.6): con la noche en negro puro el unico aporte
+     * que queda son los EMISORES, asi que el peso del nivel de bloque SUBE con la oscuridad. Sin esto,
+     * bajar la noche al extremo deja el mundo injugable. No es una perilla aparte: es la consecuencia
+     * de bajar el cielo.
+     */
+    private static float blockWeight(float skyMul) {
+        return BLOCK_WEIGHT + (1.0f - BLOCK_WEIGHT) * (1.0f - skyMul);
     }
 
     public static String stats() {

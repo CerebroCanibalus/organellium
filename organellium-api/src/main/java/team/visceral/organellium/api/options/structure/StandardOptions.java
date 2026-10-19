@@ -67,6 +67,11 @@ public final class StandardOptions {
         public static final ResourceLocation RENDER_PASS_OPTIMIZATION = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "render_pass_optimization");
         // [DELTA] L2-Vulkan (2026-10-19): radio de la luz dinamica/coloreada (perilla de jugador).
         public static final ResourceLocation DYNAMIC_LIGHT_RADIUS = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "dynamic_light_radius");
+        // [DELTA] C2b (2026-10-19): las DOS escaleras de luz de CIELO (perillas de jugador, 4 pasos
+        // cada una). Son UNA sola cosa: dia y noche son las dos mitades del mismo termino. La escalera
+        // concreta vive en `SkyLuminosity` (neoforge) porque este modulo no puede importar de alla.
+        public static final ResourceLocation NIGHT_LUMINOSITY = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "night_luminosity");
+        public static final ResourceLocation DAY_LUMINOSITY = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "day_luminosity");
         // Seccion Worldgen del menu de opciones (2026-10-08) - opciones de motor.
         public static final ResourceLocation WORLDGEN_ENGINE_MOTOR = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_engine_motor");
         public static final ResourceLocation WORLDGEN_RUST_SURFACE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_rust_surface");

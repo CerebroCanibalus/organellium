@@ -26,6 +26,7 @@ import team.visceral.organellium.api.options.structure.OptionStorage;
 import team.visceral.organellium.render.gui.options.FullscreenResolutionHelper;
 import team.visceral.organellium.render.gui.options.storage.OrganelliumOptionsStorage;
 import team.visceral.organellium.render.chunk.DynLightRadius;
+import team.visceral.organellium.render.lighting.SkyLuminosity;
 import team.visceral.organellium.render.chunk.compile.executor.ChunkBuilder;
 import net.minecraft.client.*;
 import net.minecraft.network.chat.Component;
@@ -331,6 +332,30 @@ public class OrganelliumGameOptionPages {
                         .setImpact(OptionImpact.LOW)
                         .setBinding((opts, index) -> opts.quality.dynamicLightRadius = DynLightRadius.step(index),
                                 opts -> DynLightRadius.indexOf(opts.quality.dynamicLightRadius))
+                        .build())
+                // [DELTA] C2b (2026-10-19): las DOS escaleras de luz de CIELO. Son una sola cosa (dia y
+                // noche son las dos mitades del mismo termino), y por eso van juntas y con la MISMA
+                // forma: el slider recorre 4 indices y el formatter traduce indice -> etiqueta. Sin
+                // flags: se leen por frame (como el radio), asi que no hay reload ni restart.
+                .add(OptionImpl.createBuilder(int.class, sodiumOpts)
+                        .setId(StandardOptions.Option.NIGHT_LUMINOSITY)
+                        .setName(Component.translatable("organellium.options.night_luminosity.name"))
+                        .setTooltip(Component.translatable("organellium.options.night_luminosity.tooltip"))
+                        .setControl(o -> new SliderControl(o, 0, SkyLuminosity.count() - 1, 1,
+                                index -> Component.translatable(SkyLuminosity.labelKey("night_luminosity", index))))
+                        .setImpact(OptionImpact.LOW)
+                        .setBinding((opts, index) -> opts.quality.nightLuminosity = index,
+                                opts -> SkyLuminosity.clampIndex(opts.quality.nightLuminosity))
+                        .build())
+                .add(OptionImpl.createBuilder(int.class, sodiumOpts)
+                        .setId(StandardOptions.Option.DAY_LUMINOSITY)
+                        .setName(Component.translatable("organellium.options.day_luminosity.name"))
+                        .setTooltip(Component.translatable("organellium.options.day_luminosity.tooltip"))
+                        .setControl(o -> new SliderControl(o, 0, SkyLuminosity.count() - 1, 1,
+                                index -> Component.translatable(SkyLuminosity.labelKey("day_luminosity", index))))
+                        .setImpact(OptionImpact.LOW)
+                        .setBinding((opts, index) -> opts.quality.dayLuminosity = index,
+                                opts -> SkyLuminosity.clampIndex(opts.quality.dayLuminosity))
                         .build())
                 .build());
 

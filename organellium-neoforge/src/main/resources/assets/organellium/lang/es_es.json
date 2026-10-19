@@ -13,5 +13,17 @@
   "organellium.options.worldgen.smooth_sending.tooltip": "Reparte el envío de los chunks a lo largo de varios ticks mientras exploras, en lugar de mandarlos todos de golpe. Reduce los tirones al moverte rápido. Se aplica al reiniciar el juego.",
   "organellium.options.dynamic_light_radius.name": "Radio de la luz dinámica",
   "organellium.options.dynamic_light_radius.tooltip": "Cuánto alcanza la luz coloreada del objeto en la mano o de las fuentes cercanas colocadas (antorchas, linternas, hogueras y cualquier bloque de luz de un mod), en bloques. Valores más altos esparcen un resplandor más suave y más lejos; los escalones del deslizador son geométricos, así que cada paso casi duplica el área iluminada. Es un ajuste de jugador y se guarda con el resto de las opciones del mod.",
-  "organellium.options.dynamic_light_radius.value": "%s bloques"
+  "organellium.options.dynamic_light_radius.value": "%s bloques",
+  "organellium.options.night_luminosity.name": "Brillo de la noche",
+  "organellium.options.night_luminosity.tooltip": "Cuánto brilla la noche. El paso 0 es vanilla; el último es negro puro, y ahí solo iluminan los emisores (antorchas, lava, bloques de luz y cualquier fuente de un mod). Se combina con el brillo del día: al atardecer los dos se mezclan de forma continua.",
+  "organellium.options.night_luminosity.value.0": "Vanilla",
+  "organellium.options.night_luminosity.value.1": "Tenue",
+  "organellium.options.night_luminosity.value.2": "Muy oscura",
+  "organellium.options.night_luminosity.value.3": "Negro puro",
+  "organellium.options.day_luminosity.name": "Brillo del día",
+  "organellium.options.day_luminosity.tooltip": "Cuánto brilla el día. El paso 0 es vanilla; el último es el máximo. Escala la luz del cielo: no congela el reloj.",
+  "organellium.options.day_luminosity.value.0": "Vanilla",
+  "organellium.options.day_luminosity.value.1": "Brillante",
+  "organellium.options.day_luminosity.value.2": "Muy brillante",
+  "organellium.options.day_luminosity.value.3": "Sol eterno"
 }

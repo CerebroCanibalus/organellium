@@ -76,6 +76,15 @@ public class OrganelliumOptions {
         // JUGADOR (menu de opciones), no un system property. Default = minimo (32). La escalera
         // valida y el mapeo NO lineal del slider viven en `DynLightRadius`.
         public int dynamicLightRadius = 32;
+    /**
+     * [DELTA] C2b (2026-10-19): escalon de luz de NOCHE (0..3). 0 = vanilla, 3 = negro puro.
+     *
+     * <p>Es un INDICE de escalera, no un multiplicador: la escalera vive en {@code SkyLuminosity}
+     * (neoforge) porque `organellium-api` no puede importar de `organellium-neoforge` (regla 4).
+     */
+    public int nightLuminosity = 0;
+    /** [DELTA] C2b (2026-10-19): escalon de luz de DIA (0..3). 0 = vanilla, 3 = sol eterno. */
+    public int dayLuminosity = 0;
     }
 
     public static class NotificationSettings {

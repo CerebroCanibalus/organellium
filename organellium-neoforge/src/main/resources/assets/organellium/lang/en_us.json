@@ -84,5 +84,17 @@
   "organellium.options.use_render_pass_optimization.tooltip": "When enabled, Organellium will detect block model faces that are marked as transparent (or translucent) when the texture is actually opaque (or transparent) and automatically use a more optimal render pass for them.\n\nThis optimization has no effect when a shader pack is active.",
   "organellium.options.dynamic_light_radius.name": "Dynamic Light Radius",
   "organellium.options.dynamic_light_radius.tooltip": "How far the colored light of the held item or of nearby placed light sources (torches, lanterns, campfires, and any modded light block) reaches, in blocks. Larger values spread a softer glow further; the slider steps are geometric, so each step roughly doubles the lit area. This is a player setting and it is saved with the rest of the mod options.",
-  "organellium.options.dynamic_light_radius.value": "%s blocks"
+  "organellium.options.dynamic_light_radius.value": "%s blocks",
+  "organellium.options.night_luminosity.name": "Night Brightness",
+  "organellium.options.night_luminosity.tooltip": "How bright the night is. Step 0 is vanilla; the last step is pitch black, where only emitters (torches, lava, glowing blocks, mod light sources) light anything. Combined with Day Brightness: at dusk the two blend smoothly.",
+  "organellium.options.night_luminosity.value.0": "Vanilla",
+  "organellium.options.night_luminosity.value.1": "Dim",
+  "organellium.options.night_luminosity.value.2": "Very dark",
+  "organellium.options.night_luminosity.value.3": "Pitch black",
+  "organellium.options.day_luminosity.name": "Day Brightness",
+  "organellium.options.day_luminosity.tooltip": "How bright the day is. Step 0 is vanilla; the last step is the brightest. It scales the sky light, it does not freeze the clock.",
+  "organellium.options.day_luminosity.value.0": "Vanilla",
+  "organellium.options.day_luminosity.value.1": "Bright",
+  "organellium.options.day_luminosity.value.2": "Very bright",
+  "organellium.options.day_luminosity.value.3": "Eternal sun"
 }
