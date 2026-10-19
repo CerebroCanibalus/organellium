@@ -79,7 +79,7 @@ public final class OrganelliumLightmap {
     private OrganelliumLightmap() {
     }
 
-    public static void apply(LightTexture lightTexture) {
+    public static void apply(LightTexture lightTexture, float partialTick) {
         if (!ENABLED || lightTexture == null) {
             return;
         }
@@ -95,10 +95,18 @@ public final class OrganelliumLightmap {
             return;
         }
 
-        // El UNICO dato que se toma de vanilla: el factor de DIA. El texel (bloque 0, cielo 15) es
-        // "cielo lleno sin luz de bloque" => su luminancia ES el brillo del sol/luna de este frame. Es
-        // un ESCALAR, no una curva: la forma de la curva es nuestra.
-        float dayFactor = luminance(img.getPixelRGBA(0, 15)) / 255.0f;
+        // El UNICO dato que se toma del lightmap anterior: el factor de DIA. El texel (bloque 0, cielo
+        // 15) es "cielo lleno sin luz de bloque" => su luminancia ES el brillo del sol/luna.
+        //
+        // Se lee del contenido ANTERIOR (una tabla ya escrita) y no de vanilla, porque vanilla ya no
+        // corre: el mixin cancela su computo. Es autoconsistente -- nuestro propio texel (0,15) vale
+        // exactamente el factor de dia que escribimos -- asi que se realimenta con UN frame de atraso,
+        // que a 60 fps es invisible.
+        //
+        // El fallback NO es cosmetico: en el primer frame la tabla puede estar en cero, y sin el
+        // factor quedaria 0 => mundo a oscuras hasta el segundo frame.
+        int probe = luminance(img.getPixelRGBA(0, 15));
+        float dayFactor = probe <= 0 ? 1.0f : probe / 255.0f;
 
         for (int sky = 0; sky < 16; sky++) {
             for (int block = 0; block < 16; block++) {

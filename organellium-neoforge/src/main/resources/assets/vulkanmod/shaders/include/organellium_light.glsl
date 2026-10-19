@@ -18,7 +18,7 @@
 // REQUISITO DURO DEL PROYECTO: con k = 0 (sin fuente) esto devuelve el color TAL CUAL => el kill-switch
 // sigue siendo vanilla exacto. Los mix(..., k) son lineales en k, asi que la identidad se cumple.
 //
-// NOTA DE INTEGRACION: esto es la MISMA pasada que el coloreado del lightmap (roadmap Â§7): el lightmap
+// NOTA DE INTEGRACION: esto es la MISMA pasada que el coloreado del lightmap (roadmap sec 7): el lightmap
 // aporta CUANTA luz hay, este modelo aporta QUE LE HACE esa luz a la textura. Comparten k.
 // Este archivo NO se llama todavia desde ningun shader: se engancha con `#include "organellium_light.glsl"`
 // + una llamada en el .fsh (2 lineas por shader de la familia).
@@ -28,7 +28,7 @@
 const float ORG_HUE_STRENGTH = 0.5;
 // +1 = hacia el tono de la luz (el color de la fuente); -1 = hacia su complemento.
 // SE PROBO -1 (reproducia el ejemplo "verde bajo rojo => azulado") y el resultado en juego fue
-// EXTRAÃ‘O: una antorcha NARANJA mandaba el suelo al MORADO (el complemento), reportado con capturas.
+// EXTRANO: una antorcha NARANJA mandaba el suelo al MORADO (el complemento), reportado con capturas.
 // Para una luz de color, el complemento se lee como "otro color", no como "esa luz". => +1.
 const float ORG_HUE_DIRECTION = 1.0;
 // Cuanto sube el brillo por unidad de k.

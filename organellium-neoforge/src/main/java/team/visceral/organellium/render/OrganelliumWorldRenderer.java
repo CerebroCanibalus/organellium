@@ -195,12 +195,12 @@ public class OrganelliumWorldRenderer {
         // guarantee it before any chunk layer is drawn.
         LightTexture lightTexture = this.client.gameRenderer.lightTexture();
         if (lightTexture != null) {
+            // [DELTA] L4 (2026-10-19): el contenido del lightmap lo escribe `LightTextureMixin`, que
+            // intercepta esta misma llamada, cancela el computo de vanilla y pone el NUESTRO
+            // (OrganelliumLightmap). Aca solo queda garantizar que este actualizado y encendido.
+            // Se deja la llamada a proposito: es el punto de entrada del mixin y el que mantiene el
+            // contrato de "el lightmap esta fresco antes de dibujar capas".
             lightTexture.updateLightTexture(this.client.getTimer().getGameTimeDeltaPartialTick(true));
-            // [DELTA] L4 (2026-10-19): NUESTRO lightmap. Va justo aca: despues de que vanilla reescriba
-            // los 256 texeles y antes de dibujar cualquier capa. No es un retoque del de vanilla: los
-            // texeles se GENERAN con nuestra formula (peso de bloque, peso de cielo, gammas, ambiente y
-            // techo propios) y sin temperatura de color. Ver OrganelliumLightmap.
-            team.visceral.organellium.render.lighting.OrganelliumLightmap.apply(lightTexture);
             lightTexture.turnOnLightLayer();
         }
 

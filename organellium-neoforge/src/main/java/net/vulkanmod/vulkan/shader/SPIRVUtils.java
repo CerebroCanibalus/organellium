@@ -1,3 +1,5 @@
+// [DELTA] 2026-10-19: fix del TERMINADOR NUL del include de shaderc (crasheaba el juego). Ver
+// docs/plans/luz-vigente.md (F0). El marcador va en la CABECERA por convencion del vendor.
 package net.vulkanmod.vulkan.shader;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -320,8 +322,36 @@ public class SPIRVUtils {
 
         private static long createIncludeResult(String sourceName, byte[] content, long userData) {
             ByteBuffer sourceNameBuffer = encodeIncludeSourceName(sourceName);
-            ByteBuffer contentBuffer = memAlloc(content.length);
-            contentBuffer.put(content).flip();
+            // [DELTA] 2026-10-19: TERMINADOR NUL.
+            //
+            // `memAlloc(content.length)` asigna EXACTAMENTE el largo del contenido y el setter
+            // `.content(...)` de LWJGL VALIDA que la cadena termine en cero: recorre el buffer buscando
+            // el NUL y se va del buffer => EXCEPTION_ACCESS_VIOLATION en `MemoryUtil.strlen64NT1`.
+            //
+            // MEDIDO (hs_err_pid23960.log, Render thread): R9 = Class
+            // `org.lwjgl.util.shaderc.ShadercIncludeResult`; RDX apuntando al contenido del include
+            // (`// [DELT...`); RDI = RDX + 0x2000 (el bucket de 8192 B que dio el allocator) SIN NUL
+            // dentro => leyo la pagina siguiente, no mapeada.
+            //
+            // POR QUE ES TRAICIONERO: depende del TAMANO del archivo (bucket del allocator + que el byte
+            // vecino de casualidad sea cero) => el mismo codigo funciona o crashea segun el largo del
+            // include, y el sintoma no dice nada. Reprodujo identico 3 veces con el mismo tamano.
+            //
+            // El 0 se escribe EXPLICITO: `memAlloc` NO ceroea la memoria (eso es `memCalloc`).
+            //
+            // Y EL 0 QUEDA **FUERA DEL `limit`** (de ahi el `limit(...)` al final): el
+            // `content_length` del struct sale del `remaining`, asi que con el NUL adentro el conteo
+            // quedaria en `length + 1` y shaderc recibiria la fuente CON un NUL al final =>
+            // `error: '' : unexpected token` en la ULTIMA linea de TODOS los includes (medido: light.glsl:40,
+            // fog.glsl:24, wave.glsl:13 -- los tres a la vez, porque el camino es compartido).
+            //
+            // Con el NUL justo despues del contenido pasan las DOS cosas: el escaneo de LWJGL (que va por
+            // DIRECCION, y por eso el crash original se fue del buffer) lo encuentra a un byte del final, y
+            // `content_length` queda EXACTO.
+            ByteBuffer contentBuffer = memAlloc(content.length + 1);
+            contentBuffer.put(content);
+            contentBuffer.put((byte) 0).flip();
+            contentBuffer.limit(content.length);
 
             return ShadercIncludeResult.malloc()
                     .source_name(sourceNameBuffer)
