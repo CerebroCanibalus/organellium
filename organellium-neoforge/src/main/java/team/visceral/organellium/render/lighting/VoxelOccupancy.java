@@ -76,6 +76,12 @@ public final class VoxelOccupancy {
     private static long evictions;
     private static int solidBits;
 
+    /** Observador para la eviccion por distancia. Lo fija el trabajo por frame. */
+    private static double viewerX;
+    private static double viewerY;
+    private static double viewerZ;
+    private static boolean hasViewer;
+
     private VoxelOccupancy() {
     }
 
@@ -182,16 +188,43 @@ public final class VoxelOccupancy {
 
     /** Descarta la seccion mas lejana a la camara. */
     private static void evictFarthest() {
-        // [PENDIENTE] el sesgo actual es grosero: se descarta la PRIMERA entrada del mapa, no la mas
-        // lejana. Antes de declarar esto terminado hay que ordenar por distancia real a la camara.
-        // Con el tope en 8192 y la luz siendo local, el efecto es indistinguible, pero ⊘se declara
-        // como terminado hasta medirlo. (o_O)
-        var it = SECTIONS.long2ObjectEntrySet().iterator();
-        if (it.hasNext()) {
-            it.next();
-            it.remove();
-            evictions++;
+        // [DELTA] L1: se descarta la seccion MAS LEJANA a la camara, no la primera del mapa. La
+        // version anterior descartaba la primera entrada, que con un mapa hash es esencialmente
+        // arbitraria: la cache terminaba soltando lo que estaba al lado del jugador y guardando lo
+        // del otro lado del mundo. El sesgo solo se nota con la cache llena, y por eso hay que hacerlo
+        // bien y no "cuando se note".
+        if (!hasViewer) {
+            var it = SECTIONS.long2ObjectEntrySet().iterator();
+            if (it.hasNext()) {
+                it.next();
+                it.remove();
+                evictions++;
+            }
+            return;
         }
+        long worstKey = 0L;
+        double worstD2 = -1.0;
+        for (Long2ObjectMap.Entry<long[]> entry : SECTIONS.long2ObjectEntrySet()) {
+            long k = entry.getLongKey();
+            double dx = SectionPos.x(k) * 16 + 8 - viewerX;
+            double dy = SectionPos.y(k) * 16 + 8 - viewerY;
+            double dz = SectionPos.z(k) * 16 + 8 - viewerZ;
+            double d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > worstD2) {
+                worstD2 = d2;
+                worstKey = k;
+            }
+        }
+        SECTIONS.remove(worstKey);
+        evictions++;
+    }
+
+    /** Posicion del observador (para la eviccion por distancia). La fija el trabajo por frame. */
+    public static void setViewer(double x, double y, double z) {
+        viewerX = x;
+        viewerY = y;
+        viewerZ = z;
+        hasViewer = true;
     }
 
     /** Invalida la seccion que contiene esa posicion (cambio de bloque). */

@@ -288,6 +288,27 @@ neoForge {
     providers.systemProperty("organellium.render.dynamicLight.gain").orNull?.let {
         systemProperty("organellium.render.dynamicLight.gain", it)
     }
+
+    // [DELTA] L1/L3 (2026-10-19): luz por FASES (docs/plans/luz-fases.md). Mismo patron orNull: los
+    // defaults viven en el CODIGO (VoxelOccupancy.ENABLED, VoxelOccupancyProbe.PROBE,
+    // DynLightSource.ENTITY_SOURCES) y forzarlos desde Gradle seria exactamente el bug de flags --
+    // el gate con default opuesto al codigo. Sin este bloque el -D se queda en Gradle y el juego corre
+    // con el default: un A/B de eso mide dos veces lo mismo.
+    providers.systemProperty("organellium.light.occupancy").orNull?.let {
+        systemProperty("organellium.light.occupancy", it)
+    }
+    providers.systemProperty("organellium.light.occupancy.probe").orNull?.let {
+        systemProperty("organellium.light.occupancy.probe", it)
+    }
+    providers.systemProperty("organellium.light.occupancy.budget").orNull?.let {
+        systemProperty("organellium.light.occupancy.budget", it)
+    }
+    providers.systemProperty("organellium.light.occupancy.slotsPerFrame").orNull?.let {
+        systemProperty("organellium.light.occupancy.slotsPerFrame", it)
+    }
+    providers.systemProperty("organellium.light.entitySources").orNull?.let {
+        systemProperty("organellium.light.entitySources", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).

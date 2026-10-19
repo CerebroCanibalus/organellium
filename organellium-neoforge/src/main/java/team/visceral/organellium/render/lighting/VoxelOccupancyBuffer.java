@@ -24,6 +24,7 @@ import java.util.Arrays;
 import net.minecraft.world.level.LevelReader;
 import net.vulkanmod.vulkan.memory.MemoryTypes;
 import net.vulkanmod.vulkan.memory.StorageBuffer;
+import org.lwjgl.vulkan.VkCommandBuffer;
 
 /**
  * La {@link VoxelOccupancy} empaquetada en un {@link StorageBuffer} para que el shader la lea.
@@ -61,6 +62,8 @@ public final class VoxelOccupancyBuffer {
     private static int originSy;
     private static int originSz;
     private static boolean dirty = true;
+    /** Slot por el que va el refresco incremental. -1 = la caja cambio y hay que rehacerla. */
+    private static int rebuildCursor;
 
     private static long uploads;
     private static long missingSections;
@@ -82,6 +85,7 @@ public final class VoxelOccupancyBuffer {
             originSy = oy;
             originSz = oz;
             dirty = true;
+            rebuildCursor = 0;
             return true;
         }
         return false;
@@ -100,38 +104,70 @@ public final class VoxelOccupancyBuffer {
     }
 
     /**
-     * Rellena el staging desde la grilla de CPU. ⊘toca la GPU: el que sube es el llamador, con
-     * {@code recordCopyCmd} en el command buffer del frame.
+     * El trabajo por frame: refresca {@code slotsPerFrame} slots (round-robin) y sube el buffer.
      *
-     * @return {@code true} si hay contenido nuevo (y por lo tanto hay que subir)
+     * <p><b>Por que incremental y ⊘"por evento"</b>: la version anterior subia la caja solo cuando el
+     * jugador cambiaba de seccion, y eso deja la grilla VIEJA cuando cambia el mundo (poner un bloque,
+     * romperlo, una explosion). Rehacerla entera de golpe son 256 x 4096 = 1,05M lecturas de bloque
+     * (~7 ms): ⊘se puede por frame. Repartida en 4 slots/frame son ~16k lecturas (~0,1 ms), y la caja
+     * entera se refresca en ~1 segundo a 60 fps. El mundo ⊘cambia mas rapido que eso.
+     *
+     * <p><b>Por que la subida SIEMPRE</b>: {@code recordCopyCmd} APPENDEA ({@code usedBytes += size}),
+     * asi que sin {@code reset()} el buffer crece sin techo. 128 KB de memcpy son ~10 us contra un
+     * frame de 16 ms = 0,06%. Es el mismo patron que el vendor en {@code LodCulling.prepareAabbFrame}.
      */
-    public static boolean refill(LevelReader level) {
-        if (!dirty) {
-            return false;
+    public static void tick(LevelReader level, int anchorSx, int anchorSy, int anchorSz,
+                            VkCommandBuffer cb, int slotsPerFrame) {
+        ensureAnchor(anchorSx, anchorSy, anchorSz);
+        int n = Math.max(1, Math.min(slotsPerFrame, SLOTS));
+        for (int i = 0; i < n; i++) {
+            writeSlot(level, rebuildCursor);
+            rebuildCursor = (rebuildCursor + 1) % SLOTS;
         }
-        STAGING.clear();
-        int slot = 0;
-        for (int y = 0; y < BOX_Y; y++) {
-            for (int z = 0; z < BOX_Z; z++) {
-                for (int x = 0; x < BOX_X; x++) {
-                    if (!VoxelOccupancy.copySection32(level, originSx + x, originSy + y, originSz + z,
-                            SCRATCH)) {
-                        // Chunk ⊘cargado: se manda la seccion VACIA, ⊘se deja el contenido anterior.
-                        // Motivo: dejar lo anterior pone bloques fantasma de otro lado del mundo; el
-                        // vacio solo pierde sombra, que es el error que se ve y se puede diagnosticar.
-                        missingSections++;
-                        Arrays.fill(SCRATCH, 0);
-                    }
-                    STAGING.position(slot * INTS_PER_SLOT);
-                    STAGING.put(SCRATCH);
-                    slot++;
-                }
+        if (cb != null) {
+            buffer().reset();
+            buffer().recordCopyCmd(staging());
+            uploads++;
+        }
+    }
+
+    /** Escribe un slot del staging desde la grilla de CPU. El mapeo slot -> (x,y,z) es el del shader. */
+    private static void writeSlot(LevelReader level, int slot) {
+        int x = slot % BOX_X;
+        int rest = slot / BOX_X;
+        int z = rest % BOX_Z;
+        int y = rest / BOX_Z;
+        if (!VoxelOccupancy.copySection32(level, originSx + x, originSy + y, originSz + z, SCRATCH)) {
+            // Chunk ⊘cargado: se manda la seccion VACIA, ⊘se deja el contenido anterior. Motivo: dejar
+            // lo anterior pone bloques fantasma de otro lado del mundo; el vacio solo pierde sombra,
+            // que es el error que se ve y se puede diagnosticar.
+            missingSections++;
+            Arrays.fill(SCRATCH, 0);
+        }
+        STAGING.position(slot * INTS_PER_SLOT);
+        STAGING.put(SCRATCH);
+    }
+
+    /**
+     * Checksum del contenido ACTUAL del staging: {@code {suma de palabras, bits solidos, palabras no
+     * cero}}. Es contra lo que se compara lo que la GPU leyo.
+     *
+     * <p>Se calcula sobre el STAGING y no sobre la grilla de CPU a proposito: lo que hay que verificar
+     * es lo que <b>se subio</b>, no lo que hay en la cache.
+     */
+    public static long[] checksum() {
+        long sum = 0L;
+        long bits = 0L;
+        long nonZero = 0L;
+        for (int i = 0; i < SLOTS * INTS_PER_SLOT; i++) {
+            int w = STAGING.get(i);
+            sum += Integer.toUnsignedLong(w);
+            bits += Integer.bitCount(w);
+            if (w != 0) {
+                nonZero++;
             }
         }
-        STAGING.rewind();
-        dirty = false;
-        uploads++;
-        return true;
+        return new long[]{sum, bits, nonZero};
     }
 
     public static StorageBuffer buffer() {

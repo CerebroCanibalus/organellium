@@ -60,6 +60,11 @@ public final class VulkanDynLightFeed {
         float[] dyn = DynLightSource.update(event.getModelViewMatrix());
         DynLightUniforms.update();
 
+        // [DELTA] L1 (2026-10-19): la grilla de ocupacion -> GPU (refresco incremental + subida), y
+        // con el flag de sonda, el compute que la LEE y compara el checksum. Va en el MISMO hook que
+        // el feed de luz dinamica porque ya esta resuelto: una vez por frame, antes del terreno.
+        VoxelOccupancyProbe.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
+
         if (!tracedActive && dyn[3] > 0.0f) {
             tracedActive = true;
             Minecraft mc = Minecraft.getInstance();

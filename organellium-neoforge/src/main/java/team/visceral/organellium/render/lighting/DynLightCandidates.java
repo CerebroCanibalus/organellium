@@ -147,12 +147,15 @@ public final class DynLightCandidates {
     public static int topK(int k, int[] out) {
         int n = Math.min(k, count);
         int written = 0;
-        // seleccion por insercion: para cada ranura, busca el mejor que todavia no se haya elegido.
+        int chosen = 0;
+        // [DELTA] L3: el marcado de "ya elegido" es un BITMASK, no mutar el score. La version anterior
+        // negaba el score para excluirlo y eso rompia la telemetria: el candidato descartado quedaba
+        // con un valor basura y no se podia reportar "N candidatos, K elegidos". (u_u)
         for (int slot = 0; slot < n; slot++) {
             int best = -1;
             float bestScore = -1.0f;
             for (int i = 0; i < count; i++) {
-                if (SCORE[i] <= 0.0f) {
+                if ((chosen & (1 << i)) != 0) {
                     continue;
                 }
                 if (best == -1 || SCORE[i] > bestScore) {
@@ -164,10 +167,7 @@ public final class DynLightCandidates {
                 break;
             }
             out[written++] = best;
-            // [PENDIENTE] el marcado de "ya elegido" usa score = 0, que pierde la telemetria del
-            // descartado. Antes de declarar esto terminado conviene un bitmask de elegidos para poder
-            // reportar "N candidatos, K elegidos, M descartados por cono". (u_u)
-            SCORE[best] = -SCORE[best] - 1.0f;
+            chosen |= 1 << best;
         }
         return written;
     }
