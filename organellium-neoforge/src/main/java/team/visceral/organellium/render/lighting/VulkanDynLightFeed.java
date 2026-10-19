@@ -63,9 +63,13 @@ public final class VulkanDynLightFeed {
         if (!tracedActive && dyn[3] > 0.0f) {
             tracedActive = true;
             Minecraft mc = Minecraft.getInstance();
+            // [DELTA] L2-Vulkan multi-fuente: se traza TAMBIEN `fuentes` (cuantas ranuras del array
+            // tienen w > 0). Sin ese numero, "el array llego" y "llego solo la primaria" se ven igual
+            // en el log => con 2+ luces cerca el contador tiene que ser >= 2.
             LOGGER.info("[DynLight/Vulkan] feed activo: posVista=({}, {}, {}) intensidad={} color=({}, {}, {}) "
-                            + "(radio={}, dim={})",
-                    dyn[0], dyn[1], dyn[2], dyn[3], dyn[4], dyn[5], dyn[6], DynLightState.RADIUS,
+                            + "(radio={}, fuentes={}/{}, dim={})",
+                    dyn[0], dyn[1], dyn[2], dyn[3], dyn[4], dyn[5], dyn[6], DynLightState.radius(),
+                    DynLightState.sourceCount(), DynLightState.MAX_SOURCES,
                     mc.level == null ? "?" : mc.level.dimension().location());
         }
     }

@@ -5,29 +5,38 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Player;
 
+import java.util.Arrays;
+
 /**
- * [DELTA] L2d: la POSICION del <b>emisor COLOCADO</b> mas cercano alrededor del jugador.
+ * [DELTA] L2d: los emisores COLOCADOS mas cercanos alrededor del jugador (fogata, linterna de mar,
+ * glowstone en el suelo).
  *
- * <p><b>Por que</b>: hasta ahora la unica fuente de luz coloreada era el item EN LA MANO. Una fogata
- * o una linterna de mar puestas en el suelo iluminaban por el motor de vanilla (blanca) pero no
- * teñian nada => el resultado "queda mal" en cuanto el jugador mira una fuente colocada. Esto cierra
- * esa brecha con la MISMA maquinaria (color por textura + {@link DynLightState} + el termino que ya
- * esta en los 4 shaders).</p>
+ * <p><b>Por que</b>: la unica fuente de luz coloreada era el item EN LA MANO. Una fogata puesta en
+ * el suelo iluminaba por el motor de vanilla (blanca) pero no tenia color propio => el resultado
+ * "queda mal" en cuanto el jugador mira una fuente colocada. Esto cierra esa brecha con la MISMA
+ * maquinaria (color por textura + {@link DynLightState} + el termino que ya esta en los shaders).</p>
+ *
+ * <p>[DELTA] L2-Vulkan MULTI-FUENTE (2026-10-19): antes devolvia <b>UN</b> emisor y con 2+ luces el
+ * emisor <b>SALTABA</b> de una a otra (parpadeo / apagado: el bug que reporto el General). Ahora
+ * devuelve las <b>K mas cercanas</b> (hasta {@link DynLightState#MAX_SOURCES}) ordenadas por
+ * distancia, y el shader ACUMULA sus aportes en vez de competir.</p>
  *
  * <p><b>Costo</b>: el escaneo se hace SOLO cuando el jugador cambia de BLOQUE (no por frame, no por
- * tick) sobre una caja de {@code (2*8+1) x (2*4+1) x (2*8+1) = 2601} posiciones. Caminando a
- * ~5 bloques/s eso es un escaneo cada ~200 ms => despreciable. Fuera de chunks cargados no se mira
- * nada (y no se fuerza carga).</p>
+ * tick) y el alcance esta TOPEADO (ver {@link #SCAN_HORIZONTAL_CAP}) => ~18,5k posiciones, ~0,5 ms
+ * cada ~200 ms caminando (5 bloques/s). Fuera de chunks cargados no se mira nada (y no se fuerza
+ * carga). El alcance del ESCANEO (donde se BUSCAN fuentes) es independiente del RADIO de la luz
+ * (cuanto ILUMINA cada fuente): escanear el radio entero (hasta 512) es imposible, y una fuente
+ * dentro del alcance igual ilumina hasta su radio.</p>
  *
  * <p><b>Prioridad</b>: esto NO decide contra la mano; el llamador consulta la mano primero y solo
  * cae aca si la mano no emite. Es la conducta predecible: tu luz manda sobre la del entorno.</p>
  */
 public final class WorldLightSource {
 
-    /** Alcance horizontal en bloques: el radio de la luz (8) redondeado a la caja. */
-    private static final int HORIZONTAL = 8;
-    /** Alcance vertical. Menor que el horizontal a proposito: el terreno es ancho, no alto. */
-    private static final int VERTICAL = 4;
+    /** Tope horizontal del escaneo (bloques). El alcance pedido es `min(radio, esto)`. */
+    private static final int SCAN_HORIZONTAL_CAP = 16;
+    /** Tope vertical. Menor que el horizontal a proposito: el terreno es ancho, no alto. */
+    private static final int SCAN_VERTICAL_CAP = 8;
 
     private static final BlockPos.MutableBlockPos CURSOR = new BlockPos.MutableBlockPos();
 
@@ -35,20 +44,26 @@ public final class WorldLightSource {
     private static int lastY = Integer.MIN_VALUE;
     private static int lastZ = Integer.MIN_VALUE;
     private static boolean cached = false;
-    private static BlockPos nearest = null;
+
+    /** Resultado reusado: hasta `k` posiciones; las ranuras no usadas quedan en {@code null}. */
+    private static BlockPos[] nearest = new BlockPos[0];
+    /** Distancia al cuadrado paralela a {@link #nearest} (mantiene el orden ascendente). */
+    private static float[] nearestDist = new float[0];
 
     private WorldLightSource() {
     }
 
     /**
-     * La posicion del emisor colocado mas cercano (por distancia euclidea al jugador), o {@code null}
-     * si no hay ninguno. Cacheada por posicion de BLOQUE del jugador.
+     * Las posiciones de los hasta {@code k} emisores colocados mas cercanos (por distancia euclidea
+     * al jugador), ordenadas de mas cerca a mas lejos. El arreglo devuelto se reusa y sus ranuras no
+     * usadas son {@code null}. Cacheada por posicion de BLOQUE del jugador.
      */
-    public static BlockPos nearest(ClientLevel level, Player player) {
+    public static BlockPos[] nearestK(ClientLevel level, Player player, int k) {
         int px = player.getBlockX();
         int py = player.getBlockY();
         int pz = player.getBlockZ();
-        if (cached && px == lastX && py == lastY && pz == lastZ) {
+        if (cached && px == lastX && py == lastY && pz == lastZ
+                && nearest.length == k && nearestDist.length == k) {
             return nearest;
         }
         lastX = px;
@@ -56,11 +71,19 @@ public final class WorldLightSource {
         lastZ = pz;
         cached = true;
 
-        BlockPos best = null;
-        double bestDist = Double.MAX_VALUE;
-        for (int dy = -VERTICAL; dy <= VERTICAL; dy++) {
-            for (int dx = -HORIZONTAL; dx <= HORIZONTAL; dx++) {
-                for (int dz = -HORIZONTAL; dz <= HORIZONTAL; dz++) {
+        if (nearest.length != k) {
+            nearest = new BlockPos[k];
+            nearestDist = new float[k];
+        }
+        Arrays.fill(nearestDist, Float.MAX_VALUE);
+        Arrays.fill(nearest, null);
+        int count = 0;
+
+        int horiz = horizontalReach();
+        int vert = verticalReach();
+        for (int dy = -vert; dy <= vert; dy++) {
+            for (int dx = -horiz; dx <= horiz; dx++) {
+                for (int dz = -horiz; dz <= horiz; dz++) {
                     CURSOR.set(px + dx, py + dy, pz + dz);
                     if (!level.hasChunkAt(CURSOR)) {
                         continue;
@@ -70,16 +93,40 @@ public final class WorldLightSource {
                     if (level.getBlockState(CURSOR).getLightEmission() <= 0) {
                         continue;
                     }
-                    double d = (double) dx * dx + (double) dy * dy + (double) dz * dz;
-                    if (d < bestDist) {
-                        bestDist = d;
-                        // immutable(): el CURSOR se reusa, la posicion elegida tiene que sobrevivir.
-                        best = CURSOR.immutable();
+                    float d2 = (float) (dx * dx + dy * dy + dz * dz);
+                    // El array esta lleno y este candidato es peor que el ultimo: no entra.
+                    if (count == k && d2 >= nearestDist[k - 1]) {
+                        continue;
+                    }
+                    // Insercion ordenada: desplaza hacia atras los que estan mas lejos.
+                    int i = (count < k) ? count : k - 1;
+                    while (i > 0 && nearestDist[i - 1] > d2) {
+                        nearestDist[i] = nearestDist[i - 1];
+                        nearest[i] = nearest[i - 1];
+                        i--;
+                    }
+                    nearestDist[i] = d2;
+                    // immutable(): el CURSOR se reusa, la posicion elegida tiene que sobrevivir.
+                    nearest[i] = CURSOR.immutable();
+                    if (count < k) {
+                        count++;
                     }
                 }
             }
         }
-        nearest = best;
-        return best;
+        return nearest;
+    }
+
+    /**
+     * Alcance horizontal del escaneo: sigue al radio configurado pero TOPEADO por COSTO. El radio
+     * minimo ya es 32, asi que en la practica queda en {@link #SCAN_HORIZONTAL_CAP}.
+     */
+    private static int horizontalReach() {
+        return Math.min((int) DynLightState.radius(), SCAN_HORIZONTAL_CAP);
+    }
+
+    /** Alcance vertical: la mitad del horizontal, con su propio tope. */
+    private static int verticalReach() {
+        return Math.min((int) (DynLightState.radius() * 0.5f), SCAN_VERTICAL_CAP);
     }
 }

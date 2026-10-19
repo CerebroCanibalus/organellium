@@ -65,6 +65,8 @@ public final class StandardOptions {
         public static final ResourceLocation TRANSLUCENT_FACE_SORTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "translucent_face_sorting");
         public static final ResourceLocation USE_QUAD_NORMALS_FOR_LIGHTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "use_quad_normals_for_lighting");
         public static final ResourceLocation RENDER_PASS_OPTIMIZATION = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "render_pass_optimization");
+        // [DELTA] L2-Vulkan (2026-10-19): radio de la luz dinamica/coloreada (perilla de jugador).
+        public static final ResourceLocation DYNAMIC_LIGHT_RADIUS = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "dynamic_light_radius");
         // Seccion Worldgen del menu de opciones (2026-10-08) - opciones de motor.
         public static final ResourceLocation WORLDGEN_ENGINE_MOTOR = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_engine_motor");
         public static final ResourceLocation WORLDGEN_RUST_SURFACE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_rust_surface");

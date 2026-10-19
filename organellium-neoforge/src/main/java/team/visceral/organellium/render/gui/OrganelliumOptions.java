@@ -71,6 +71,11 @@ public class OrganelliumOptions {
         public boolean enableVignette = true;
 
         public boolean useQuadNormalsForShading = false;
+
+        // [DELTA] L2-Vulkan (2026-10-19): RADIO de la luz dinamica/coloreada. Es una perilla de
+        // JUGADOR (menu de opciones), no un system property. Default = minimo (32). La escalera
+        // valida y el mapeo NO lineal del slider viven en `DynLightRadius`.
+        public int dynamicLightRadius = 32;
     }
 
     public static class NotificationSettings {

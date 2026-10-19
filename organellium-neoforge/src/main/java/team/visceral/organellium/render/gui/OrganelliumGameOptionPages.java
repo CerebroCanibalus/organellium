@@ -25,6 +25,7 @@ import team.visceral.organellium.api.options.storage.MinecraftOptionsStorage;
 import team.visceral.organellium.api.options.structure.OptionStorage;
 import team.visceral.organellium.render.gui.options.FullscreenResolutionHelper;
 import team.visceral.organellium.render.gui.options.storage.OrganelliumOptionsStorage;
+import team.visceral.organellium.render.chunk.DynLightRadius;
 import team.visceral.organellium.render.chunk.compile.executor.ChunkBuilder;
 import net.minecraft.client.*;
 import net.minecraft.network.chat.Component;
@@ -308,6 +309,28 @@ public class OrganelliumGameOptionPages {
                         .setBinding((opts, value) -> opts.quality.useQuadNormalsForShading = value, opts -> opts.quality.useQuadNormalsForShading)
                         .setEnabled(!NeoForgeConfig.CLIENT.experimentalForgeLightPipelineEnabled.get())
                         .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
+                        .build())
+                // [DELTA] L2-Vulkan (2026-10-19): RADIO de la luz dinamica/coloreada. Es una perilla de
+                // JUGADOR (persistida en organellium-options.json como el resto), no un system property.
+                // El slider recorre INDICES de la escalera geometrica (DynLightRadius.STEPS): indice 0 =
+                // 32 bloques (default/minimo) y el ultimo = 512. El mapeo radio<->thumb es NO lineal
+                // (cada escalon ~duplica el area iluminada); el formatter traduce indice -> radio.
+                // No lleva flags: el radio se lee por frame (DynLightState.radius), no en el build.
+                .add(OptionImpl.createBuilder(int.class, sodiumOpts)
+                        .setId(StandardOptions.Option.DYNAMIC_LIGHT_RADIUS)
+                        .setName(Component.translatable("organellium.options.dynamic_light_radius.name"))
+                        .setTooltip(Component.translatable("organellium.options.dynamic_light_radius.tooltip"))
+                        // El formatter traduce INDICE -> radio: la posicion del thumb es lineal en el
+                        // indice y el RADIO resultante es NO lineal (32, 45, 64, ... 512). Se inlinea
+                        // a proposito: `ControlValueFormatter` es un archivo [UPSTREAM via rebrand] y
+                        // tocarlo dispararia UPSTREAM_DRIFTED en `gen_modules.py --check`.
+                        .setControl(o -> new SliderControl(o, 0, DynLightRadius.count() - 1, 1,
+                                index -> Component.translatable(
+                                        "organellium.options.dynamic_light_radius.value",
+                                        DynLightRadius.step(index))))
+                        .setImpact(OptionImpact.LOW)
+                        .setBinding((opts, index) -> opts.quality.dynamicLightRadius = DynLightRadius.step(index),
+                                opts -> DynLightRadius.indexOf(opts.quality.dynamicLightRadius))
                         .build())
                 .build());
 

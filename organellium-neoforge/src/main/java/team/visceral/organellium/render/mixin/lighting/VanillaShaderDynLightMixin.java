@@ -45,7 +45,7 @@ public abstract class VanillaShaderDynLightMixin {
         }
         Uniform radius = self.getUniform("u_DynLightRadius");
         if (radius != null) {
-            radius.set(DynLightState.RADIUS);
+            radius.set(DynLightState.radius());
         }
         Uniform color = self.getUniform("u_DynLightColor");
         if (color != null) {

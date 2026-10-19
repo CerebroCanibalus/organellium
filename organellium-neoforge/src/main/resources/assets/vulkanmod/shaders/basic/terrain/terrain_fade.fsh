@@ -2,6 +2,7 @@
 
 #include "light.glsl"
 #include "fog.glsl"
+#include "organellium_light.glsl"
 
 layout(binding = 2) uniform sampler2D Sampler0;
 layout(binding = 4) uniform sampler2D Sampler4;
@@ -22,6 +23,13 @@ layout(binding = 1) uniform UBO {
     // SIN rotar (mulDirection romperia la distancia). w = 0 => termino INERTE.
     vec4 u_DynLight;        // xyz = posicion de la fuente, w = intensidad
     vec4 u_DynLightParams;  // x = radio en bloques, yzw = color rgb de la luz
+    // [DELTA] L2-Vulkan multi-fuente (2026-10-19): las K = 8 fuentes mas cercanas como DOS arrays
+    // paralelos de vec4, AL FINAL y DESPUES del par. std140: cada elemento es un vec4 (16 B) =>
+    // stride 16 y offset 16-alineado, que es EXACTAMENTE lo que arma `@Uniform(count = 32) float[]`
+    // en el espejo Java (AlignedStruct: align 4 floats = 16 B, size 32 floats = 128 B). Las ranuras
+    // no usadas van en CERO => w = 0 => INERTES (el shader las saltea por `break`) => vanilla exacto.
+    vec4 u_DynLightArray[8];        // xyz = posicion de la fuente (mundo relativo a camara), w = intensidad
+    vec4 u_DynLightParamsArray[8];  // x = radio en bloques, yzw = color rgb de la luz
 };
 
 layout(location = 0) in float vertexDistance;
@@ -111,18 +119,40 @@ void main() {
         float planeL = length(planeN);
         planeN = planeL > 1.0e-20 ? planeN / planeL : vec3(0.0);
         outNormal = vec4(planeN, dot(worldPos, planeN));
-        // [DELTA] L2-Vulkan: aporte de la luz dinamica/coloreada (mismo blending que el camino GL).
-        // Va DESPUES del color y ANTES del fog. INERTE con u_DynLight.w = 0.
+        // [DELTA] L2-Vulkan multi-fuente: ACUMULA las K fuentes mas cercanas (antes: UNA sola => el
+        // emisor SALTABA de una a otra con 2+ luces). Las ranuras no usadas tienen w = 0 => `break`
+        // => INERTE (vanilla exacto). El falloff sigue siendo cuadratico (`att *= att`): subir el
+        // radio NO agrega trabajo por fragmento.
+        // [DELTA] L2-Vulkan LIGHTMAP PROPIO (2026-10-19): la luz MODELA el color de la
+        // textura (hue shift + brillo con TECHO) en vez de SUMARSE encima. Antes habia DOS
+        // luces superpuestas (la blanca de vanilla + la coloreada nuestra) que nunca
+        // coincidian en borde, intensidad ni desvanecido; ahora es UN solo termino.
+        // kSum = aporte total (topado a 1 => no se sobre-ilumina); color = promedio ponderado
+        // por aporte. El modelo se aplica UNA vez, NO por fuente (si no, el hue shift se
+        // compondria y el brillo se multiplicaria).
         if (u_DynLight.w > 0.0) {
-            float d = length(worldPos - u_DynLight.xyz);
-            float att = max(0.0, 1.0 - d / u_DynLightParams.x);
-            att *= att;
-            float k = att * u_DynLight.w;
-            vec3 lightColor = u_DynLightParams.yzw;
-            float lum = max(dot(lightColor, vec3(0.2126, 0.7152, 0.0722)), 0.35);
-            vec3 tint = lightColor / lum;
-            vanillaColor.rgb *= mix(vec3(1.0), tint, clamp(k * 0.35, 0.0, 1.0));
-            vanillaColor.rgb += k * tint;
+            float kSum = 0.0;
+            vec3 colSum = vec3(0.0);
+            bool emitterHit = false;
+            for (int i = 0; i < 8; i++) {
+                vec4 src = u_DynLightArray[i];
+                if (src.w <= 0.0) break;
+                vec4 prm = u_DynLightParamsArray[i];
+                float d = length(worldPos - src.xyz);
+                float att = max(0.0, 1.0 - d / prm.x);
+                att *= att;
+                float k = att * src.w;
+                kSum += k;
+                colSum += prm.yzw * k;
+                // el bloque EMISOR se afecta un 25% menos (se distingue y no se satura).
+                if (distance(floor(worldPos), floor(src.xyz)) < 0.5) {
+                    emitterHit = true;
+                }
+            }
+            if (kSum > 0.0) {
+                vec3 lightColor = colSum / kSum;
+                vanillaColor.rgb = organellium_apply_light(vanillaColor.rgb, lightColor, min(kSum, 1.0), emitterHit);
+            }
         }
         fragColor = linear_fog(vanillaColor, vertexDistance, FogStart, FogEnd, FogColor);
         return;
@@ -224,18 +254,38 @@ void main() {
         }
     }
 
-    // [DELTA] L2-Vulkan: aporte de la luz dinamica/coloreada (mismo blending que el camino GL).
-    // Va DESPUES del color y ANTES del fog. INERTE con u_DynLight.w = 0.
+    // [DELTA] L2-Vulkan multi-fuente: ACUMULA las K fuentes mas cercanas (antes: UNA sola => el
+    // emisor SALTABA de una a otra con 2+ luces). w = 0 en una ranura => `break` => INERTE.
+    // [DELTA] L2-Vulkan LIGHTMAP PROPIO (2026-10-19): la luz MODELA el color de la
+    // textura (hue shift + brillo con TECHO) en vez de SUMARSE encima. Antes habia DOS
+    // luces superpuestas (la blanca de vanilla + la coloreada nuestra) que nunca
+    // coincidian en borde, intensidad ni desvanecido; ahora es UN solo termino.
+    // kSum = aporte total (topado a 1 => no se sobre-ilumina); color = promedio ponderado
+    // por aporte. El modelo se aplica UNA vez, NO por fuente (si no, el hue shift se
+    // compondria y el brillo se multiplicaria).
     if (u_DynLight.w > 0.0) {
-        float d = length(worldPos - u_DynLight.xyz);
-        float att = max(0.0, 1.0 - d / u_DynLightParams.x);
-        att *= att;
-        float k = att * u_DynLight.w;
-        vec3 lightColor = u_DynLightParams.yzw;
-        float lum = max(dot(lightColor, vec3(0.2126, 0.7152, 0.0722)), 0.35);
-        vec3 tint = lightColor / lum;
-        color.rgb *= mix(vec3(1.0), tint, clamp(k * 0.35, 0.0, 1.0));
-        color.rgb += k * tint;
+        float kSum = 0.0;
+        vec3 colSum = vec3(0.0);
+        bool emitterHit = false;
+        for (int i = 0; i < 8; i++) {
+            vec4 src = u_DynLightArray[i];
+            if (src.w <= 0.0) break;
+            vec4 prm = u_DynLightParamsArray[i];
+            float d = length(worldPos - src.xyz);
+            float att = max(0.0, 1.0 - d / prm.x);
+            att *= att;
+            float k = att * src.w;
+            kSum += k;
+            colSum += prm.yzw * k;
+            // el bloque EMISOR se afecta un 25% menos (se distingue y no se satura).
+            if (distance(floor(worldPos), floor(src.xyz)) < 0.5) {
+                emitterHit = true;
+            }
+        }
+        if (kSum > 0.0) {
+            vec3 lightColor = colSum / kSum;
+            color.rgb = organellium_apply_light(color.rgb, lightColor, min(kSum, 1.0), emitterHit);
+        }
     }
 
     fragColor = linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor);

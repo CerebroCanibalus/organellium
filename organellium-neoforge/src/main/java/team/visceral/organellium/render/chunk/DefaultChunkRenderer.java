@@ -186,7 +186,7 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
         // resultado en `DynLightState` y devuelve el mismo arreglo reusado
         // {x,y,z,intensidad,r,g,b} (posicion en ESPACIO DE VISTA; intensidad 0 = INERTE = vanilla).
         float[] dyn = DynLightSource.update(modelView);
-        shader.setDynamicLight(dyn[0], dyn[1], dyn[2], dyn[3], DynLightState.RADIUS,
+        shader.setDynamicLight(dyn[0], dyn[1], dyn[2], dyn[3], DynLightState.radius(),
                 dyn[4], dyn[5], dyn[6]);
     }
 

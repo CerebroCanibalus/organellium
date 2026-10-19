@@ -9,6 +9,7 @@ import net.vulkanmod.vulkan.shader.pipeline.PipelineDefinition;
 import net.vulkanmod.vulkan.shader.pipeline.Sampler;
 import net.vulkanmod.vulkan.shader.pipeline.Stage;
 import net.vulkanmod.vulkan.shader.pipeline.Ubo;
+import net.vulkanmod.vulkan.shader.pipeline.Uniform;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 
@@ -33,6 +34,14 @@ public final class LeashPipeline implements PipelineDefinition {
         // desde `Uniforms.vec4f_uniformMap` (no hace falta nada mas).
         Vector4f u_DynLight;
         Vector4f u_DynLightParams;
+        // [DELTA] L2-Vulkan multi-fuente (2026-10-19): K = 8 fuentes mas cercanas como DOS arrays
+        // paralelos de vec4, AL FINAL y DESPUES del par. `float[]` + `@Uniform(count = 32)` =>
+        // `AlignedStruct` los ve como un bloque `float_array` (align 16 B, 128 B) = `vec4[8]` std140.
+        // El valor entra por NOMBRE desde `Uniforms.floatArr_uniformMap` (no hace falta nada mas).
+        @Uniform(count = 32)
+        float[] u_DynLightArray;
+        @Uniform(count = 32)
+        float[] u_DynLightParamsArray;
     }
 
     @Sampler(binding = 2) int Sampler2;

@@ -2,11 +2,15 @@
 package team.visceral.organellium.render.chunk;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
+
+import java.util.Arrays;
 
 /**
  * [DELTA] L2-Vulkan (2026-10-19): el calculo de la luz dinamica, en UN SOLO lugar.
@@ -15,16 +19,21 @@ import org.joml.Vector3f;
  * {@code DefaultChunkRenderer.setupSunUniforms}, que es el renderer de chunks del camino <b>OpenGL</b>
  * (Embeddium). El backend <b>Vulkan</b> (canonico) NO pasa por ahi: dibuja el terreno con
  * {@code net.vulkanmod.render.chunk.WorldRenderer} y ademas el {@code MixinPlugin} apaga los mixins
- * del camino GL con {@code organellium.render.backend=vulkan} ⇒ {@code DynLightState} quedaba
+ * del camino GL con {@code organellium.render.backend=vulkan} => {@code DynLightState} quedaba
  * <b>vacio para siempre</b> y cualquier uniform que lo leyera habria escrito ceros en silencio.
- * Dos copias del calculo serian dos fuentes de verdad ⇒ este archivo es la unica.</p>
+ * Dos copias del calculo serian dos fuentes de verdad => este archivo es la unica.</p>
  *
- * <p><b>Contrato de salida</b>: el arreglo devuelto es {@code {x, y, z, intensidad, r, g, b}} con la
- * posicion en <b>ESPACIO DE VISTA</b> (rotada: es contra lo que la comparan los shaders del camino GL)
- * e intensidad {@code 0} = INERTE (look exactamente vanilla). Ademas publica en {@link DynLightState}
- * las DOS formas del mismo dato: la rotada ({@code data()}, camino GL) y la de <b>mundo relativo a
- * camara sin rotar</b> ({@code worldData()}, la que consumen los fragment shaders del backend VULKAN,
- * que no tienen ModelViewMat).</p>
+ * <p>[DELTA] L2-Vulkan MULTI-FUENTE (2026-10-19): calcula hasta {@link DynLightState#MAX_SOURCES}
+ * fuentes (K = 8) - la de la MANO si emite, mas los emisores COLOCADOS mas cercanos - y publica en
+ * {@link DynLightState} DOS cosas: el <b>par primario</b> (la fuente mas cercana, para el camino GL
+ * y para el par `u_DynLight`/`u_DynLightParams`) y los <b>K arrays</b> que el shader ACUMULA. Antes
+ * era UNA sola fuente y con 2+ luces el emisor SALTABA de una a otra (parpadeo / apagado).</p>
+ *
+ * <p><b>Contrato de salida</b>: el arreglo devuelto es {@code {x, y, z, intensidad, r, g, b}} de la
+ * fuente PRIMARIA con la posicion en <b>ESPACIO DE VISTA</b> (rotada: es contra lo que la comparan
+ * los shaders del camino GL) e intensidad {@code 0} = INERTE (look exactamente vanilla). Los K
+ * arrays de {@link DynLightState} van en <b>mundo relativo a camara SIN rotar</b>, que es el espacio
+ * de los fragment shaders del backend VULKAN (no tienen ModelViewMat).</p>
  *
  * <p><b>Flags</b> (los mismos de siempre, ya reenviados en {@code build.gradle.kts}):
  * {@code organellium.render.dynamicLight} (default OFF: es un cambio de look) y
@@ -37,6 +46,10 @@ public final class DynLightSource {
 
     /** Scratch de la direccion camara->fuente antes de rotarla a espacio de vista. */
     private static final Vector3f SCRATCH = new Vector3f();
+
+    /** Empaquetado de las K fuentes (4 floats c/u) para {@link DynLightState#setSources}. */
+    private static final float[] POS = new float[DynLightState.MAX_SOURCES * 4];
+    private static final float[] PARAMS = new float[DynLightState.MAX_SOURCES * 4];
 
     /** Flag de la luz dinamica. Default OFF (es un cambio de look). */
     private static final boolean ENABLED =
@@ -54,77 +67,100 @@ public final class DynLightSource {
     }
 
     /**
-     * Calcula la fuente de este frame y la publica en {@link DynLightState}. Devuelve el MISMO
+     * Calcula las fuentes de este frame y las publica en {@link DynLightState}. Devuelve el MISMO
      * arreglo reusado (nunca {@code null}; con el flag OFF o sin fuente queda en ceros).
      *
      * @param modelView matriz model-view del frame (se usa SOLO su rotacion: {@code mulDirection}).
      */
     public static float[] update(Matrix4fc modelView) {
-        float dynIntensity = 0.0f;
-        float dynX = 0.0f;
-        float dynY = 0.0f;
-        float dynZ = 0.0f;
-        float[] dynColor = EmitterColor.WHITE;
+        Arrays.fill(OUT, 0.0f);
+        int n = 0;
+
         if (ENABLED) {
             Minecraft mc = Minecraft.getInstance();
             if (mc.player != null) {
+                Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
                 // [DELTA] L2: el color sale de PROMEDIAR la textura del bloque que se tiene en la mano
                 // (EmitterColor) => cualquier bloque de cualquier mod emite SU color, sin tablas.
                 BlockState held = heldBlockState(mc.player);
                 int emit = held == null ? 0 : held.getLightEmission();
-                // [DELTA] L2d: ORIGEN de la fuente. Por defecto el pecho del jugador (item en la mano);
-                // si la fuente resulta ser un bloque COLOCADO, se reemplaza por el CENTRO de ese bloque
-                // -- la luz tiene que salir de donde esta la fogata, no de donde esta el jugador.
-                double srcX = mc.player.getX();
-                double srcY = mc.player.getY() + 0.9;
-                double srcZ = mc.player.getZ();
-                if (emit <= 0 && mc.level != null) {
-                    // La mano no emite => el emisor COLOCADO mas cercano (fogata, linterna de mar,
-                    // glowstone en el suelo). Escaneo acotado, re-hecho SOLO al cambiar de bloque.
-                    net.minecraft.core.BlockPos src = WorldLightSource.nearest(mc.level, mc.player);
-                    if (src != null) {
-                        held = mc.level.getBlockState(src);
-                        emit = held.getLightEmission();
-                        srcX = src.getX() + 0.5;
-                        srcY = src.getY() + 0.5;
-                        srcZ = src.getZ() + 0.5;
-                    }
-                }
+                // [DELTA] L2d: ORIGEN de la fuente de la mano: el pecho del jugador.
                 if (emit > 0) {
-                    var cam = mc.gameRenderer.getMainCamera().getPosition();
-                    // [DELTA] L2-Vulkan: el vector CAMARA -> fuente SIN rotar es el que consume el
-                    // UBO del backend Vulkan (sus fragmentos estan en mundo relativo a camara, sin
-                    // rotar: `worldPos`/`v_FragViewPos`) => se publica ANTES de rotarlo. El camino
-                    // GL sigue leyendo la forma rotada (view space) de DynLightState.data().
-                    DynLightState.setWorld((float) (srcX - cam.x),
-                            (float) (srcY - cam.y),
-                            (float) (srcZ - cam.z));
-                    // Vector CAMARA -> fuente, transformado por la rotacion de la vista
-                    // (`mulDirection` ignora la traslacion: exactamente lo que se quiere aca).
-                    SCRATCH.set(srcX - cam.x,
-                            srcY - cam.y,
-                            srcZ - cam.z).mulDirection(modelView);
-                    dynX = SCRATCH.x;
-                    dynY = SCRATCH.y;
-                    dynZ = SCRATCH.z;
-                    dynIntensity = (emit / 15.0f) * GAIN;
-                    dynColor = EmitterColor.of(held);
+                    n = addSource(n, mc.player.getX(), mc.player.getY() + 0.9, mc.player.getZ(),
+                            held, emit, cam, modelView);
+                }
+                // [DELTA] L2-Vulkan multi-fuente: los emisores COLOCADOS mas cercanos (fogata,
+                // linterna de mar, glowstone). Antes se tomaba SOLO el mas cercano (=> el emisor
+                // SALTABA con 2+ luces); ahora se suman hasta llenar las K ranuras. El escaneo esta
+                // cacheado por bloque del jugador (ver WorldLightSource) => no corre por frame.
+                if (mc.level != null && n < DynLightState.MAX_SOURCES) {
+                    BlockPos[] near = WorldLightSource.nearestK(mc.level, mc.player,
+                            DynLightState.MAX_SOURCES);
+                    for (BlockPos p : near) {
+                        if (p == null || n >= DynLightState.MAX_SOURCES) {
+                            break;
+                        }
+                        BlockState state = mc.level.getBlockState(p);
+                        int e = state.getLightEmission();
+                        if (e <= 0) {
+                            continue;
+                        }
+                        // Centro del bloque: la luz sale de donde esta la fogata, no del jugador.
+                        n = addSource(n, p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5,
+                                state, e, cam, modelView);
+                    }
                 }
             }
         }
 
-        OUT[0] = dynX;
-        OUT[1] = dynY;
-        OUT[2] = dynZ;
-        OUT[3] = dynIntensity;
-        OUT[4] = dynColor[0];
-        OUT[5] = dynColor[1];
-        OUT[6] = dynColor[2];
-        // [DELTA] L2c: el MISMO dato va al estado compartido, que alimenta los shaders de VANILLA
-        // (entidad, sombra, particula) desde el mixin de `ShaderInstance#apply` y ahora tambien el
-        // UBO de Vulkan (DynLightUniforms). Una sola fuente para los dos backends.
+        // [DELTA] L2-Vulkan multi-fuente: publica SIEMPRE (tambien con n = 0) para que no quede el
+        // frame anterior pegado; las ranuras no usadas quedan en CERO (w = 0 => INERTE).
+        DynLightState.setSources(n, POS, PARAMS);
+        // [DELTA] L2c: el MISMO dato primario va al estado compartido, que alimenta los shaders de
+        // VANILLA (entidad, sombra, particula) desde el mixin de `ShaderInstance#apply` y ahora
+        // tambien el par `u_DynLight`/`u_DynLightParams` del UBO de Vulkan. Una sola fuente para los
+        // dos backends. Intensidad 0 => apagado (vanilla exacto).
         DynLightState.set(OUT[0], OUT[1], OUT[2], OUT[3], OUT[4], OUT[5], OUT[6]);
         return OUT;
+    }
+
+    /**
+     * Agrega una fuente a la ranura {@code n} de {@link #POS}/{@link #PARAMS} (mundo relativo a
+     * camara, SIN rotar) y, si es la PRIMARIA (n = 0), llena {@link #OUT} en espacio de VISTA y el
+     * estado del par. Devuelve {@code n + 1}.
+     */
+    private static int addSource(int n, double srcX, double srcY, double srcZ, BlockState state,
+                                 int emit, Vec3 cam, Matrix4fc modelView) {
+        int o = n * 4;
+        POS[o] = (float) (srcX - cam.x);
+        POS[o + 1] = (float) (srcY - cam.y);
+        POS[o + 2] = (float) (srcZ - cam.z);
+        float intensity = (emit / 15.0f) * GAIN;
+        POS[o + 3] = intensity;
+
+        float[] color = EmitterColor.of(state);
+        PARAMS[o] = DynLightState.radius();
+        PARAMS[o + 1] = color[0];
+        PARAMS[o + 2] = color[1];
+        PARAMS[o + 3] = color[2];
+
+        if (n == 0) {
+            // [DELTA] L2-Vulkan: el vector CAMARA -> fuente SIN rotar es el que consume el UBO del
+            // backend Vulkan (sus fragmentos estan en mundo relativo a camara, sin rotar). El camino
+            // GL sigue leyendo la forma ROTADA (view space) de DynLightState.data().
+            DynLightState.setWorld(POS[o], POS[o + 1], POS[o + 2]);
+            // Vector CAMARA -> fuente transformado por la rotacion de la vista
+            // (`mulDirection` ignora la traslacion: exactamente lo que se quiere aca).
+            SCRATCH.set(POS[o], POS[o + 1], POS[o + 2]).mulDirection(modelView);
+            OUT[0] = SCRATCH.x;
+            OUT[1] = SCRATCH.y;
+            OUT[2] = SCRATCH.z;
+            OUT[3] = intensity;
+            OUT[4] = color[0];
+            OUT[5] = color[1];
+            OUT[6] = color[2];
+        }
+        return n + 1;
     }
 
     /**

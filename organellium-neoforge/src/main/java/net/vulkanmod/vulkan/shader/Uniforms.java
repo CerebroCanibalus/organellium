@@ -122,6 +122,12 @@ public class Uniforms {
         // OJO: el espacio lo fija el shader que lo consume (ver DynLightUniforms); NO es view space.
         vec4f_uniformMap.put("u_DynLight", net.vulkanmod.render.lighting.DynLightUniforms::dynLight);
         vec4f_uniformMap.put("u_DynLightParams", net.vulkanmod.render.lighting.DynLightUniforms::dynLightParams);
+        // [DELTA] L2-Vulkan multi-fuente (2026-10-19): los DOS arrays paralelos de las K = 8 fuentes
+        // mas cercanas. Se registran en `floatArr_uniformMap` (NO en vec4f): un array de vec4 en
+        // std140 se espeja como `float[]` + `@Uniform(count = 32)` (ver ExternalLodCellOrigins), y
+        // `AlignedStruct` lo trata como un bloque `float_array` (align 16 B, 128 B) = `vec4[8]`.
+        floatArr_uniformMap.put("u_DynLightArray", net.vulkanmod.render.lighting.DynLightUniforms::dynLightArray);
+        floatArr_uniformMap.put("u_DynLightParamsArray", net.vulkanmod.render.lighting.DynLightUniforms::dynLightParamsArray);
 
         // [DELTA] L3-Vulkan: UBOs del post-proceso Dual-Kawase (glow/bloom). Los leen
         // kawase_down.fsh (umbral de brillo) y kawase_composite.fsh (ganancias + ON/OFF).

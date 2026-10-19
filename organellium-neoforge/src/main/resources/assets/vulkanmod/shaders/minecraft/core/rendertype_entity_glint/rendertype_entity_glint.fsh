@@ -8,6 +8,15 @@ layout(binding = 1) uniform UBO{
     float FogStart;
     float FogEnd;
     float GlintAlpha;
+    // [DELTA] L2-Vulkan (2026-10-19): interfaz de la luz dinamica, IGUAL al resto de la familia de
+    // entidades y al espejo Java `EntityGlintPipeline.FragmentUbo`. El GLINT es un OVERLAY: no se
+    // ilumina, asi que estos miembros quedan DECLARADOS pero sin uso (el compilador puede eliminarlos;
+    // lo que importa es que el `range` del descriptor no quede MENOR que el bloque del shader).
+    // std140: el par cae en los offsets 32/48 y los DOS arrays en 64..192 y 192..320.
+    vec4 u_DynLight;        // xyz = posicion de la fuente, w = intensidad
+    vec4 u_DynLightParams;  // x = radio en bloques, yzw = color rgb de la luz
+    vec4 u_DynLightArray[8];        // xyz = posicion de la fuente (mundo relativo a camara), w = intensidad
+    vec4 u_DynLightParamsArray[8];  // x = radio en bloques, yzw = color rgb de la luz
 };
 
 layout(location = 0) in float vertexDistance;

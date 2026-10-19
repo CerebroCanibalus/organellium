@@ -13,6 +13,11 @@ layout(binding = 1) uniform UBO {
     // quedan listos para el trabajo de la SOMBRA 2D. Sin uso, el compilador puede eliminarlos.
     vec4 u_DynLight;        // xyz = posicion de la fuente, w = intensidad
     vec4 u_DynLightParams;  // x = radio en bloques, yzw = color rgb de la luz
+    // [DELTA] L2-Vulkan multi-fuente (2026-10-19): mismos DOS arrays que el resto del arbol y que
+    // `ShadowTerrainPipelineBase.FragmentUbo` (align 16 B / 128 B = `vec4[8]` std140). Este pase es
+    // SOLO PROFUNDIDAD => no hay color que tintar todavia; sin uso, el compilador puede eliminarlos.
+    vec4 u_DynLightArray[8];        // xyz = posicion de la fuente, w = intensidad
+    vec4 u_DynLightParamsArray[8];  // x = radio en bloques, yzw = color rgb de la luz
 };
 
 layout(location = 0) in vec4 vertexColor;

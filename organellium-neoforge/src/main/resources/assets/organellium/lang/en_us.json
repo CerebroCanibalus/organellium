@@ -81,5 +81,8 @@
   "organellium.options.use_quad_normals_for_lighting.name": "Use Accurate Quad Shading",
   "organellium.options.use_quad_normals_for_lighting.tooltip": "When enabled, Organellium will apply shading to non-vanilla block faces based on the true direction they are facing, not their axis-aligned direction. This can improve lighting quality when the Forge experimental light pipeline is disabled (which is recommended for best performance).\n\nIt has no effect if the experimental light pipeline is enabled.",
   "organellium.options.use_render_pass_optimization.name": "Use Render Pass Optimization",
-  "organellium.options.use_render_pass_optimization.tooltip": "When enabled, Organellium will detect block model faces that are marked as transparent (or translucent) when the texture is actually opaque (or transparent) and automatically use a more optimal render pass for them.\n\nThis optimization has no effect when a shader pack is active."
+  "organellium.options.use_render_pass_optimization.tooltip": "When enabled, Organellium will detect block model faces that are marked as transparent (or translucent) when the texture is actually opaque (or transparent) and automatically use a more optimal render pass for them.\n\nThis optimization has no effect when a shader pack is active.",
+  "organellium.options.dynamic_light_radius.name": "Dynamic Light Radius",
+  "organellium.options.dynamic_light_radius.tooltip": "How far the colored light of the held item or of nearby placed light sources (torches, lanterns, campfires, and any modded light block) reaches, in blocks. Larger values spread a softer glow further; the slider steps are geometric, so each step roughly doubles the lit area. This is a player setting and it is saved with the rest of the mod options.",
+  "organellium.options.dynamic_light_radius.value": "%s blocks"
 }

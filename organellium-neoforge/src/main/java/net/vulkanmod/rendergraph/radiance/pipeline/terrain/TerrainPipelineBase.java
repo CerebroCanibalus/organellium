@@ -8,6 +8,7 @@ import net.vulkanmod.vulkan.shader.pipeline.PushConstantBlock;
 import net.vulkanmod.vulkan.shader.pipeline.Sampler;
 import net.vulkanmod.vulkan.shader.pipeline.Stage;
 import net.vulkanmod.vulkan.shader.pipeline.Ubo;
+import net.vulkanmod.vulkan.shader.pipeline.Uniform;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
@@ -42,6 +43,15 @@ abstract class TerrainPipelineBase {
         // `Uniforms.vec4f_uniformMap` (Uniforms.java, entradas "u_DynLight"/"u_DynLightParams").
         Vector4f u_DynLight;
         Vector4f u_DynLightParams;
+        // [DELTA] L2-Vulkan multi-fuente (2026-10-19): K = 8 fuentes mas cercanas como DOS arrays
+        // paralelos de vec4, AL FINAL y DESPUES del par. `float[]` + `@Uniform(count = 32)` =>
+        // `AlignedStruct` los ve como un bloque `float_array` (align 16 B, 128 B) = `vec4[8]` std140
+        // (offsets 96..224 y 224..352; el bloque pasa de 96 a 352 bytes). El GLSL de terrain.fsh y
+        // terrain_fade.fsh declara los DOS arrays IGUAL y AL FINAL del `uniform UBO`.
+        @Uniform(count = 32)
+        float[] u_DynLightArray;
+        @Uniform(count = 32)
+        float[] u_DynLightParamsArray;
     }
 
     @PushConstantBlock
