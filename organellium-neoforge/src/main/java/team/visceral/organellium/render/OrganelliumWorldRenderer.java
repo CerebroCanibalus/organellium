@@ -196,6 +196,11 @@ public class OrganelliumWorldRenderer {
         LightTexture lightTexture = this.client.gameRenderer.lightTexture();
         if (lightTexture != null) {
             lightTexture.updateLightTexture(this.client.getTimer().getGameTimeDeltaPartialTick(true));
+            // [DELTA] L4 (2026-10-19): quitar la TEMPERATURA del lightmap. Va justo aca: despues de que
+            // vanilla reescriba los 256 texeles y antes de dibujar cualquier capa. Motivo medido: con el
+            // lightmap tenido, la luz de color se veia "del tono del lightmap" (una crying obsidian no
+            // salia azul) porque el tinte multiplica la textura ANTES de que nuestro modelo la module.
+            team.visceral.organellium.render.lighting.LightmapNeutralizer.apply(lightTexture);
             lightTexture.turnOnLightLayer();
         }
 

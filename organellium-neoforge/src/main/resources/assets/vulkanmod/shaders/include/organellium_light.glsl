@@ -122,7 +122,17 @@ vec3 organellium_apply_light(vec3 texRgb, vec3 lightColor, float k, bool isEmitt
 // sabe de la luz del SOL. Al 100%, un fragmento cerca de una antorcha en un area soleada quedaria a
 // plena textura (mas brillante que el suelo iluminado por el sol). La perilla acota cuanto manda
 // nuestro modelo; se calibra mirando, como ORG_GAIN y ORG_SAT_PUSH.
-const float ORG_CROSSFADE = 0.6;
+//
+// MEDIDO (2026-10-19, reportado): con 0.6 la luz seguia viendose "totalmente superpuesta". La causa NO
+// era el valor sino la FORMA de w: `w = k * 0.6` con un falloff de 4a potencia hace que k sea chico
+// casi en todas partes => w nunca satura => vanilla sobrevive SIEMPRE (40%) y a media distancia se ven
+// las dos. => w tiene que SATURAR: a partir de una rodilla, reemplazo total.
+const float ORG_CROSSFADE = 1.0;
+
+// Rodilla: a partir de este aporte, nuestra luz MANDA POR COMPLETO (w = 1). 0.10 es "la fuente aporta
+// algo que se nota"; por debajo, vanilla sigue siendo la dueña del fragmento. Es lo que convierte el
+// cruce en "una sola luz" en vez de un promedio de las dos.
+const float ORG_XFADE_KNEE = 0.10;
 
 // Aplica el crossfade de UNA fuente.
 //   texRgb     : color de la TEXTURA (SIN luz) -- lo que necesita el modelo de arriba
@@ -132,5 +142,6 @@ vec3 organellium_crossfade(vec3 texRgb, vec3 vanillaRgb, vec3 lightColor, float 
         return vanillaRgb;                  // inerte: identico a vanilla
     }
     vec3 ourLit = organellium_apply_light(texRgb, lightColor, k, isEmitterBlock);
-    return mix(vanillaRgb, ourLit, min(k, 1.0) * ORG_CROSSFADE);
+    float w = clamp(k / ORG_XFADE_KNEE, 0.0, 1.0) * ORG_CROSSFADE;
+    return mix(vanillaRgb, ourLit, w);
 }
