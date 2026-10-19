@@ -145,6 +145,11 @@ public final class VoxelOccupancyProbe {
             int sy = SectionPos.blockToSectionCoord(mc.player.getBlockY());
             int sz = SectionPos.blockToSectionCoord(mc.player.getBlockZ());
             VoxelOccupancyBuffer.tick(mc.level, sx, sy, sz, cb, SLOTS_PER_FRAME);
+            // [DELTA] C1c (2026-10-19): los EMISORES por seccion, en el MISMO tick y DESPUES: comparten
+            // el recorrido por seccion y el origen de la caja lo acaba de fijar `ensureAnchor`. El orden
+            // importa -- antes del tick, la caja podria ser la vieja y los emisores quedarian corridos.
+            SectionEmitters.tick(mc.level, VoxelOccupancyBuffer.originSx(), VoxelOccupancyBuffer.originSy(),
+                    VoxelOccupancyBuffer.originSz(), cb, SLOTS_PER_FRAME);
             // [DELTA] L2 (2026-10-19): la MISMA grilla, ahora tambien como TEXTURA para el DDA del
             // fragment. No hay conversion: el staging (4 bytes por palabra) ES el contenido de la
             // textura R8G8B8A8_UINT (4 bytes por texel). El SSBO sirve al compute; el fragment del

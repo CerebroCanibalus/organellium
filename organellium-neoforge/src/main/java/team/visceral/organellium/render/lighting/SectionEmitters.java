@@ -1,0 +1,236 @@
+// [DELTA] C1c (2026-10-19): LOS EMISORES REALES de cada seccion -- la ENTRADA del horneado.
+// Ver docs/plans/luz-vigente.md (Batch 1, C1c).
+//
+// QUE ES: para cada seccion de la caja, la lista de bloques que EMITEN (posicion, nivel y color). Es
+// lo que reemplaza al emisor sintetico de C1: el campo pasa de "una antorcha en el centro de una caja"
+// a "las antorchas que el jugador realmente puso".
+//
+// EL COLOR SALE DE EmitterColor (promedio de los pixeles de la textura del bloque), que ya existia para
+// el termino por fragmento. Es el MISMO dato usado mejor: ahi era un tinte, aca es la entrada fisica del
+// horneado. Y por eso es compatible con mods POR CONSTRUCCION: no hay tabla de colores que mantener.
+//
+// POR QUE SE EMPAQUETA EN uint Y NO EN BYTES SUELTOS: el shader lo lee como `uint[]` (std430). Dos
+// uint por emisor alcanzan:
+//   u0 = x | (y << 4) | (z << 8) | (nivel << 12)     (x,y,z en 0..15 => 4 bits cada uno)
+//   u1 = r | (g << 8) | (b << 16)                    (los 3 canales del color)
+//
+// POR QUE HAY TOPE POR SECCION: el bucle del shader tiene que tener un fin COMPILABLE, y una lista sin
+// tope obliga a leerla entera. Con 8 alcanza y sobra (una seccion de 16^3 bloques con mas de 8 emisores
+// es una granja de lamparas, y ahi lo que importa es que HAY luz, no cual de las 20 la puso).
+//
+// COSTO: 4096 lecturas de bloque por seccion, repartidas como la grilla (pocos slots por frame). El
+// mundo no cambia mas rapido que eso.
+package team.visceral.organellium.render.lighting;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.block.state.BlockState;
+import net.vulkanmod.Initializer;
+import net.vulkanmod.vulkan.memory.MemoryTypes;
+import net.vulkanmod.vulkan.memory.StorageBuffer;
+import org.lwjgl.vulkan.VkCommandBuffer;
+import team.visceral.organellium.render.chunk.EmitterColor;
+
+public final class SectionEmitters {
+
+    /** Tope por seccion. Ver el encabezado: es lo que hace el bucle del shader compilable y acotado. */
+    public static final int MAX_PER_SECTION = 8;
+
+    /** 1 (count) + 2 (u0,u1) x MAX. El shader hardcodea este 17: los dos lados o ninguno. */
+    public static final int UINTS_PER_SECTION = 1 + 2 * MAX_PER_SECTION;
+
+    public static final int SECTIONS = VoxelOccupancyBuffer.SLOTS;
+    public static final int BYTES = SECTIONS * UINTS_PER_SECTION * Integer.BYTES;
+
+    private static StorageBuffer buffer;
+
+    private static final ByteBuffer STAGING =
+            ByteBuffer.allocateDirect(BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    private static final IntBuffer STAGING_I = STAGING.asIntBuffer();
+
+    /** Posicion mutable REUSADA: un `new BlockPos` por bloque serian 4096 allocaciones por seccion. */
+    private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
+
+    private static long collected;
+    private static long sectionsWithEmitters;
+    private static long missingSections;
+    private static boolean traced;
+
+    /** Cursor del refresco incremental + ultimo origen visto (si cambia, el mapeo slot->seccion es viejo). */
+    private static int cursor;
+    private static int lastOriginSx = Integer.MIN_VALUE;
+    private static int lastOriginSy;
+    private static int lastOriginSz;
+    private static long uploads;
+    private static long emittersTotal;
+    private static boolean tracedFirst;
+
+    private SectionEmitters() {
+    }
+
+    /**
+     * Recolecta los emisores de UNA seccion de la caja y los deja en el staging.
+     *
+     * <p>El orden de recorrido es y -> z -> x para que coincida con el empaquetado de bits de
+     * {@link VoxelOccupancy} ({@code idx = (y << 8) | (z << 4) | x}): no hace falta que coincida para
+     * que funcione, pero si para poder leer las dos cosas en paralelo cuando algo no cierra.
+     */
+    public static void writeSlot(LevelReader level, int slot, int sx, int sy, int sz) {
+        int base = slot * UINTS_PER_SECTION;
+        int count = 0;
+        if (level != null) {
+            int bx0 = sx * 16;
+            int by0 = sy * 16;
+            int bz0 = sz * 16;
+            for (int y = 0; y < 16 && count < MAX_PER_SECTION; y++) {
+                for (int z = 0; z < 16 && count < MAX_PER_SECTION; z++) {
+                    for (int x = 0; x < 16 && count < MAX_PER_SECTION; x++) {
+                        POS.set(bx0 + x, by0 + y, bz0 + z);
+                        BlockState state = level.getBlockState(POS);
+                        int emission = state.getLightEmission();
+                        if (emission <= 0) {
+                            continue;
+                        }
+                        float[] c = EmitterColor.of(state);
+                        int r = clamp255(Math.round(c[0] * 255.0f));
+                        int g = clamp255(Math.round(c[1] * 255.0f));
+                        int b = clamp255(Math.round(c[2] * 255.0f));
+                        STAGING_I.put(base + 1 + count * 2, x | (y << 4) | (z << 8) | (emission << 12));
+                        STAGING_I.put(base + 2 + count * 2, r | (g << 8) | (b << 16));
+                        count++;
+                    }
+                }
+            }
+        } else {
+            missingSections++;
+        }
+        STAGING_I.put(base, count);
+        writtenSinceReset++;
+        if (count > 0) {
+            sectionsWithEmitters++;
+            emittersTotal += count;
+        }
+        collected++;
+    }
+
+    /** El trabajo por frame: recolecta unos slots (round-robin) y sube el buffer. */
+    public static void tick(LevelReader level, int originSx, int originSy, int originSz,
+                            VkCommandBuffer cb, int slotsPerFrame) {
+        traceOnce();
+        // La caja se MUEVE con el jugador: si el origen cambio, el mapeo slot -> seccion quedo viejo y
+        // hay que rehacerlo. Se reinicia el cursor (amortizado: la caja entera tarda ~1 s a 60 fps) en
+        // vez de rehacerla de golpe, que serian 256 x 4096 lecturas de bloque en un frame.
+        if (originSx != lastOriginSx || originSy != lastOriginSy || originSz != lastOriginSz) {
+            lastOriginSx = originSx;
+            lastOriginSy = originSy;
+            lastOriginSz = originSz;
+            cursor = 0;
+            // La caja se movio: el mapeo slot -> seccion es OTRO, asi que el buffer deja de estar
+            // asentado hasta que se rehaga entero.
+            writtenSinceReset = 0;
+        }
+        int n = Math.max(1, Math.min(slotsPerFrame, SECTIONS));
+        for (int i = 0; i < n; i++) {
+            int slot = cursor;
+            cursor = (cursor + 1) % SECTIONS;
+            int x = slot % VoxelOccupancyBuffer.BOX_X;
+            int rest = slot / VoxelOccupancyBuffer.BOX_X;
+            int z = rest % VoxelOccupancyBuffer.BOX_Z;
+            int y = rest / VoxelOccupancyBuffer.BOX_Z;
+            writeSlot(level, slot, originSx + x, originSy + y, originSz + z);
+        }
+        if (cb != null) {
+            buffer().reset();
+            buffer().recordCopyCmd(staging());
+            uploads++;
+        }
+    }
+
+    private static int clamp255(int v) {
+        return v < 0 ? 0 : (v > 255 ? 255 : v);
+    }
+
+    /** Lo que el shader va a leer, empaquetado. Es la MISMA fuente que usa la referencia de CPU. */
+    public static int packed(int slot, int index) {
+        return STAGING_I.get(slot * UINTS_PER_SECTION + index);
+    }
+
+    public static int count(int slot) {
+        return STAGING_I.get(slot * UINTS_PER_SECTION);
+    }
+
+    public static StorageBuffer buffer() {
+        if (buffer == null) {
+            buffer = new StorageBuffer(BYTES, MemoryTypes.HOST_MEM);
+        }
+        return buffer;
+    }
+
+    /** El ByteBuffer listo para `recordCopyCmd` (posicion 0, limite = BYTES). */
+    public static ByteBuffer staging() {
+        STAGING.position(0).limit(BYTES);
+        return STAGING;
+    }
+
+    public static void traceOnce() {
+        if (traced) {
+            return;
+        }
+        traced = true;
+        Initializer.LOGGER.info("[SectionEmitters] emisores por seccion: tope={} uints/seccion={} bytes={}",
+                MAX_PER_SECTION, UINTS_PER_SECTION, BYTES);
+    }
+
+    /**
+     * Traza del PRIMER emisor empaquetado, con sus valores crudos.
+     *
+     * <p>Existe por una razon medida: la primera corrida de C1c dio {@code conEmisores=3} y el campo
+     * TODO EN CERO. O sea: la recoleccion encontraba emisores y la lectura no los veia, y "el dato no
+     * llego" y "el dato llego con otro empaquetado" se ven IDENTICO (cero). Con u0/u1 en el log se
+     * distingue de una: si u0 tiene el nivel en los bits 12..15, el empaquetado esta bien.
+     */
+    public static void traceFirstEmitter() {
+        if (tracedFirst) {
+            return;
+        }
+        tracedFirst = true;
+        for (int slot = 0; slot < SECTIONS; slot++) {
+            int c = count(slot);
+            if (c > 0) {
+                int u0 = packed(slot, 1);
+                int u1 = packed(slot, 2);
+                Initializer.LOGGER.info("[SectionEmitters] primer slot con emisores: slot={} count={} "
+                                + "u0=0x{} (x={} y={} z={} nivel={}) u1=0x{} (r={} g={} b={})",
+                        slot, c, Integer.toHexString(u0),
+                        u0 & 15, (u0 >> 4) & 15, (u0 >> 8) & 15, (u0 >> 12) & 15,
+                        Integer.toHexString(u1), u1 & 255, (u1 >> 8) & 255, (u1 >> 16) & 255);
+                return;
+            }
+        }
+        Initializer.LOGGER.info("[SectionEmitters] NINGUN slot con emisores todavia (slots={})", collected);
+    }
+
+    /** Slots escritos desde el ultimo cambio de caja: cuando llega a SECTIONS, TODO el buffer tiene datos. */
+    private static int writtenSinceReset;
+
+    /**
+     * true cuando la recoleccion dio al menos una vuelta completa (los 256 slots tienen datos).
+     *
+     * <p>Existe por una razon MEDIDA: la recoleccion es amortizada (~1 s) y la sonda disparaba a los
+     * ~3 frames => comparaba CERO CONTRA CERO y decia OK. Un gate trivialmente verdadero es peor que no
+     * tener gate, porque se cita como prueba. El consumidor que necesite datos reales espera a esto.
+     */
+    public static boolean settled() {
+        return writtenSinceReset >= SECTIONS;
+    }
+
+    public static String stats() {
+        return "emisores: slots=" + collected + " conEmisores=" + sectionsWithEmitters
+                + " emisoresTotales=" + emittersTotal
+                + " seccionesFaltantes=" + missingSections + " bytes=" + BYTES;
+    }
+}

@@ -64,6 +64,9 @@ public final class OrganelliumFieldProbe {
     private static long probes;
     private static long mismatches;
     private static boolean tracedGate;
+    private static boolean tracedWaiting;
+    /** El estado de los datos EN EL DISPARO (no en la lectura: el staging cambia entre los dos). */
+    private static String dispatchStats;
 
     private OrganelliumFieldProbe() {
     }
@@ -114,6 +117,24 @@ public final class OrganelliumFieldProbe {
         if (!ensurePipeline()) {
             return;
         }
+        // LA RECOLECCION ES AMORTIZADA (256 slots, ~1 s) Y ESTO TIENE QUE ESPERARLA.
+        //
+        // MEDIDO (C1c, 1 corrida): disparar antes de que termine compara CERO CONTRA CERO y la sonda
+        // dice OK -- un gate trivialmente verdadero, que es peor que no tener gate porque se cita como
+        // prueba. Y el log lo tapaba: la linea OK se escribe en el READBACK (3 frames despues) y ahi la
+        // recoleccion ya habia avanzado => mostraba "conEmisores=3" junto a "sum=0". El log parecia
+        // bien y la comparacion era vacia. (o_O)
+        if (!SectionEmitters.settled()) {
+            if (!tracedWaiting) {
+                tracedWaiting = true;
+                Initializer.LOGGER.info("[FieldProbe] esperando a que la recoleccion de emisores de una "
+                        + "vuelta completa (si no, la comparacion seria cero contra cero)");
+            }
+            return;
+        }
+        // Traza del primer emisor empaquetado: la corrida anterior dio "conEmisores=3" y el campo TODO
+        // EN CERO, y "el dato no llego" y "llego con otro empaquetado" se ven IDENTICO (cero).
+        SectionEmitters.traceFirstEmitter();
         int groups = OrganelliumField.probeGroups();
         resultBytes = groups * VALUES_PER_GROUP * Integer.BYTES;
         if (result == null || resultBytes > RESULT_BYTES_MAX) {
@@ -148,6 +169,9 @@ public final class OrganelliumFieldProbe {
         // La referencia se toma ACA: el emisor es fijo en C1, pero el dia que se mueva, comparar
         // contra la de "ahora" daria un desajuste FALSO con el transporte perfecto.
         expected = OrganelliumField.referenceChecksum();
+        // Y el ESTADO tambien se toma ACA. Loguearlo en el readback muestra el staging 3 frames
+        // despues, que es OTRO estado: asi fue como el log tapo un gate vacio.
+        dispatchStats = OrganelliumField.stats();
     }
 
     private static void readback() {
@@ -179,7 +203,8 @@ public final class OrganelliumFieldProbe {
         } else if (probes == 1 || probes % 600 == 0) {
             Initializer.LOGGER.info("[FieldProbe] OK: la GPU horneo el campo y coincide con la CPU. "
                             + "sum={} bits={} texelesNoCero={} sondas={} {}",
-                    gpuSum, gpuBits, gpuNonZero, probes, OrganelliumField.stats());
+                    gpuSum, gpuBits, gpuNonZero, probes,
+                    dispatchStats != null ? dispatchStats : OrganelliumField.stats());
         }
     }
 
