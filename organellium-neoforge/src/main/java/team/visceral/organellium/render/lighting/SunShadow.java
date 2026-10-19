@@ -51,6 +51,26 @@ public final class SunShadow {
      * ⇒ **El mundo NO puede quedar peor que antes**: apagado por defecto, con kill-switch para
      * experimentally.
      *
+     * <p>[DELTA] 2026-10-19 (tarde): **EL DIAGNOSTICO Y EL ARREGLO**. Las tres causas, con numeros
+     * (el detalle en `docs/plans/luz-f-sun.md`):
+     * <ol>
+     *   <li>**La posicion de la busqueda**: el mapa de sombras esta en el espacio RELATIVO A LA
+     *       CAMARA DE SOMBRA y el fragmento llega relativo a la camara de PANTALLA. El paso de uno al
+     *       otro es `rel + (FogCameraPos - FogShadowCameraPos)`, pero `FogCameraPos` NO se capturaba
+     *       nunca con nuestra config (`captureWorldViewMatrix` del vendor solo corre con su
+     *       post-proceso o el TAA) =&gt; `FogCameraPos = (0,0,0)` =&gt; se buscaba en `rel - camara`
+     *       =&gt; la sombra salia desplazada y el corte de la cascada caia en cualquier parte.</li>
+     *   <li>**El borde de la cascada**: la ortho de cada cascada es un CUADRADO de lado `2R`
+     *       (R = 24/48/48) centrado en la camara =&gt; su borde son 4 rectas =&gt; en el mundo se ven
+     *       como LINEAS. ARREGLO: la sombra se apaga de forma progresiva en la franja exterior del
+     *       mapa (`ORG_SUN_EDGE_FADE` en `organellium_sun.glsl`).</li>
+     *   <li>**El sesgo y el offset por normal**: dependian de `FogSunDir` (= 0, misma causa que 1)
+     *       =&gt; `ndl` caia al minimo (0.05) =&gt; el sesgo era el maximo (0.001 en ndc = 0.48
+     *       bloques con el rango de profundidad del vendor) =&gt; la sombra se despega.</li>
+     * </ol>
+     * El extent (la ortho cubre el radio exacto) y el rango de profundidad (+/-120 bloques en el eje
+     * del sol, que sobran para los oclusores de una cascada de 48) NO hubo que tocarlos: MEDIDOS.
+     *
      * <p>Para reactivarlo: {@code -Dorganellium.render.sunShadow=true}.
      */
     public static final boolean ENABLED = "true".equalsIgnoreCase(

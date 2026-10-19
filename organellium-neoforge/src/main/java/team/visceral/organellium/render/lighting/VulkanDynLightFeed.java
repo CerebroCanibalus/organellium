@@ -82,6 +82,21 @@ public final class VulkanDynLightFeed {
         // Las imagenes son POR FRAME (`Renderer.getCurrentFrame()`) => hay que re-bindearlas aqui.
         SunShadow.bindCascades();
 
+        // [DELTA] F-SUN (2026-10-19): la CASCADA del sol necesita la POSICION DE LA CAMARA y la
+        // DIRECCION DEL SOL (`FogCameraPos` y `FogSunDir`). Los dos los captura el vendor en
+        // `captureWorldViewMatrix`, que SOLO se llama con su post-proceso o el TAA encendidos
+        // (`LevelRendererMixin`) => con nuestra config NUNCA se llenan (se quedan en (0,0,0)).
+        // Con `FogCameraPos = 0`, el fragmento se busca en `rel - camara` (la posicion ABSOLUTA de la
+        // camara de distancia) => la sombra sale desplazada y el corte de la cascada aparece en
+        // cualquier parte del mundo. Con `FogSunDir = 0`, el sesgo del PCF sale al maximo.
+        // => Se capturan aqui, TODOS los frames, antes de dibujar el terreno.
+        Minecraft mcSun = Minecraft.getInstance();
+        if (mcSun != null && mcSun.gameRenderer != null) {
+            net.minecraft.world.phys.Vec3 camSun = mcSun.gameRenderer.getMainCamera().getPosition();
+            net.vulkanmod.vulkan.VRenderSystem.captureCameraPos(camSun.x, camSun.y, camSun.z);
+            net.vulkanmod.vulkan.VRenderSystem.captureSunDir();
+        }
+
         // [DELTA] C2 (2026-10-19): el ORIGEN de la caja del campo, RELATIVO A LA CAMARA. Mismo patron y
         // mismo motivo que la grilla: `worldPos` del fragment ya es relativo a la camara, asi que la resta
         // contra el origen de mundo se hace en la CPU (una resta por frame) y no en el shader.

@@ -29,9 +29,16 @@ param(
     # pilar, un mob (silueta) y una antorcha (el campo de irradiancia). OJO: hay que ABRIR el volumen
     # sobre la plataforma (fill ... air), si no la camara queda DENTRO del terreno y no hay cielo =>
     # el termino de cielo es 0 y no se ve ni la sombra del sol ni la luz del dia.
-    [ValidateSet('custom', 'sol', 'cueva')]
+    # [DELTA] 2026-10-19 (tarde): la escena 'colina' = CON RELIEVE. La 'sol' es una PLATAFORMA PLANA
+    # y con ella el corte de la cascada NO SE VE (el borde de la cascada es una recta en el suelo: en
+    # una plataforma plana no hay nada que la delate). La 'colina' tiene un escalonado de 3 niveles,
+    # dos arboles y un lago => hay sombras proyectadas de distinta longitud: si aparece el corte de la
+    # cascada, se ve.
+    [ValidateSet('custom', 'sol', 'cueva', 'colina')]
     [string]$Scene = 'custom',
-    [long]$Daytime = 18000,
+    # [DELTA] 2026-10-19 (tarde): -1 = la hora de la ESCENA (la 'colina' usa 2000 = sol bajo =>
+    # las sombras son largas y el corte se ve; las otras usan 18000 = medianoche => la luna).
+    [int]$Daytime = -1,
     [int]$Wait = 60,
     [int]$Settle = 150,
     [int]$ShotStep = 30,
@@ -76,10 +83,15 @@ if ($camList.Count -eq 0) {
     # pilar quedaban FUERA del encuadre (el techo del frame a 15 grados bajo el horizonte y el pilar
     # estaba 30 grados por encima) => la foto no mostraba NADA y parecia que no habia sombra.
     # Con pitch 15-20 y 12 bloques de distancia, el bicho y su sombra quedan en el centro.
+    # [DELTA] 2026-10-19 (tarde): OJO con el YAW. El `tp` del harness pone la ROTACION de la entidad,
+    # pero la CAMARA del vendor gira 180 mas (`Camera.rotation()` = `getYRot() + 180`) => con yaw 0 la
+    # camara mira hacia -Z (NORTE), no hacia +Z. Medido con la foto de la cueva: la antorcha (z=0)
+    # sale en el centro desde la camara (z=6) con yaw 0.
     $camList = switch ($Scene) {
-        'sol'   { @('0 98 12 0 15', '6 98 10 25 12', '0 98 12 0 15') }
-        'cueva' { @('0 201 6 0 25', '4 201 4 20 20', '0 201 6 0 25') }
-        default { @('0 98 12 0 15', '0 98 12 0 15') }
+        'sol'    { @('0 98 12 0 15', '6 98 10 25 12', '0 98 12 0 15') }
+        'cueva'  { @('0 201 6 0 25', '4 201 4 20 20', '0 201 6 0 25') }
+        'colina' { @('0 100 18 0 18', '-14 96 -6 120 15', '0 100 18 0 18') }
+        default  { @('0 98 12 0 15', '0 98 12 0 15') }
     }
 }
 $n = $camList.Count
@@ -92,25 +104,82 @@ if ($n -lt 1) {
 # primero: sin el, el chat de la esquina (que cambia con cada comando) ensucia la comparacion y el
 # test mide el chat, no la luz.
 if ($Scene -eq 'sol') {
+    # [DELTA] 2026-10-19 (tarde): el `tp` va PRIMERO. Antes los `fill` iban antes del `tp` => se
+    # ejecutaban en una zona SIN CHUNKS CARGADOS (el jugador estaba en el spawn, lejos del origen) =>
+    # "No blocks were filled" => la plataforma NO existia en las fotos (medido en la foto 'sol-mob-0').
     $Cmds = 'gamerule sendCommandFeedback false;' +
+            'gamerule doDaylightCycle false;' +
+            'forceload add -2 -2 2 2;' +
+            'tp @s 0 99 10 0 30;' +
+            'time set 18000;' +
             'fill -14 95 -14 14 95 14 stone;' +
             'fill -14 96 -14 14 112 14 air;' +
             'fill -2 96 0 -2 104 0 stone;' +
             'summon minecraft:pig 2 96 2 {Tags:["orgtest"]};' +
             'data merge entity @e[tag=orgtest,limit=1] {NoAI:1b};' +
-            'setblock -6 96 4 minecraft:torch;' +
-            'tp @s 0 99 10 0 50'
+            'setblock -6 96 4 minecraft:torch;'
 } elseif ($Scene -eq 'cueva') {
     $Cmds = 'gamerule sendCommandFeedback false;' +
+            'gamerule doDaylightCycle false;' +
+            'forceload add -2 -2 2 2;' +
+            'tp @s 0 201 6 0 30;' +
             'fill -10 200 -10 10 200 10 stone;' +
             'fill -10 201 -10 10 210 10 air;' +
             'fill -10 201 -10 10 210 -10 stone;' +
             'fill 2 201 0 2 206 0 stone;' +
-            'setblock 0 201 0 minecraft:torch;' +
-            'tp @s 0 201 6 0 30'
+            'setblock 0 201 0 minecraft:torch;'
+} elseif ($Scene -eq 'colina') {
+    # [DELTA] 2026-10-19 (tarde): LA ESCENA CON RELIEVE (F-SUN). Por que hace falta: el corte de la
+    # cascada del CSM es el BORDE del cuadrado de la ortho => en el mundo es una RECTA. Sobre una
+    # plataforma PLANA no hay nada que la delate (y con la 'sol' la plataforma ni se construia).
+    # Aqui: 3 escalones (91/92/93), un lago al este y dos arboles => hay sombras proyectadas de
+    # distinta longitud y el corte se ve SI aparece.
+    $Cmds = 'gamerule sendCommandFeedback false;' +
+            'gamerule doDaylightCycle false;' +
+            'forceload add -4 -4 4 4;' +
+            'tp @s 0 100 18 0 20;' +
+            'time set 2000;' +
+            'time set 2000;' +
+            'fill -22 88 -22 22 88 22 stone;' +
+            'fill -22 89 -22 22 89 22 grass_block;' +
+            'fill -22 90 -22 2 91 -14 dirt;' +
+            'fill -22 92 -14 2 92 -8 dirt;' +
+            'fill -22 90 -8 2 93 -2 dirt;' +
+            'fill -22 91 -22 2 91 -14 grass_block;' +
+            'fill -22 92 -14 2 92 -8 grass_block;' +
+            'fill -22 93 -8 2 93 -2 grass_block;' +
+            'fill 6 89 2 18 89 14 water;' +
+            'fill -3 90 -4 -3 96 -4 stone;' +
+            'setblock -6 94 -5 minecraft:oak_log;' +
+            'setblock -6 95 -5 minecraft:oak_log;' +
+            'setblock -6 96 -5 minecraft:oak_log;' +
+            'setblock -6 97 -5 minecraft:oak_log;' +
+            'setblock -6 98 -5 minecraft:oak_leaves;' +
+            'setblock -7 98 -5 minecraft:oak_leaves;' +
+            'setblock -5 98 -5 minecraft:oak_leaves;' +
+            'setblock -6 98 -6 minecraft:oak_leaves;' +
+            'setblock -6 98 -4 minecraft:oak_leaves;' +
+            'setblock -12 93 -11 minecraft:oak_log;' +
+            'setblock -12 94 -11 minecraft:oak_log;' +
+            'setblock -12 95 -11 minecraft:oak_log;' +
+            'setblock -12 96 -11 minecraft:oak_log;' +
+            'setblock -12 97 -11 minecraft:oak_leaves;' +
+            'setblock -13 97 -11 minecraft:oak_leaves;' +
+            'setblock -11 97 -11 minecraft:oak_leaves;' +
+            'setblock -12 97 -12 minecraft:oak_leaves;' +
+            'setblock -12 97 -10 minecraft:oak_leaves;'
 } else {
     # 'custom': la escena que venga. Se antepone el corte del feedback del chat.
     $Cmds = 'gamerule sendCommandFeedback false;' + $Cmds
+}
+
+# [DELTA] 2026-10-19 (tarde): la HORA de la escena (-1 = la de la escena). La 'colina' usa 2000
+# (sol bajo => las sombras son largas y el corte se ve); las demas, 18000 (medianoche => la luna).
+if ($Daytime -lt 0) {
+    $Daytime = switch ($Scene) {
+        'colina' { 2000 }
+        default  { 18000 }
+    }
 }
 
 if (-not $NoRun) {

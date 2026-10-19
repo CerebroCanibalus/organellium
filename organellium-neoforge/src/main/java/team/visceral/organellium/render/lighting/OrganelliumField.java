@@ -1,6 +1,7 @@
 // [DELTA] C1 (2026-10-19): EL CAMPO DE IRRADIANCIA en la GPU -- horneado + referencia de CPU.
 // [DELTA] C3 (2026-10-19): AMORTIZADO POR SECCION + FALLOFF LARGO.
 // [DELTA] F0 (2026-10-19): EL ATLAS COMO ANILLO -- el slot lo decide la SECCION DE MUNDO.
+// [DELTA] 2026-10-19: LA ESQUINA DE LA OCLUSION + EL CAMBIO DE BLOQUE AL INSTANTE (latencia).
 // Ver docs/plans/luz-vigente.md (C1, C3, F0).
 //
 // QUE ES: el reemplazo del lightmap. En vez de una tabla 2D (nivelBloque, nivelCielo) que NO PUEDE
@@ -25,6 +26,8 @@
 // lo que cambio, que casi siempre es nada.
 package team.visceral.organellium.render.lighting;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.level.LevelReader;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.vulkan.memory.StorageBuffer;
 import net.vulkanmod.vulkan.shader.ComputePipeline;
@@ -232,6 +235,27 @@ public final class OrganelliumField {
     private static final int[] PENDING_BLOCKS = new int[256 * 3];
     private static int pendingBlocks;
 
+    // ---- [DELTA] 2026-10-19: LATENCIA (el instrumento) ----
+    /**
+     * [DELTA] 2026-10-19: contador de FRAMES. Sirve para medir la latencia entre "el cambio de bloque
+     * se aplico" y "su seccion se horneo" (que es lo que el General ve como "la luz tarda un
+     * segundo"). No es un invento: es el unico numero que responde la pregunta.
+     */
+    private static long frame;
+    /** [DELTA] 2026-10-19: cambios de bloque aplicados AL INSTANTE (por el drenado). */
+    private static long changesInstant;
+    /** [DELTA] 2026-10-19: frame en el que se aplico el ULTIMO cambio de bloque. */
+    private static long changeFrame = -1;
+    /** [DELTA] 2026-10-19: seccion del ultimo cambio (para poder medir cuando se horneo). */
+    private static int changeSecX = Integer.MIN_VALUE;
+    private static int changeSecY;
+    private static int changeSecZ;
+    /** [DELTA] 2026-10-19: latencia medida (en frames) del ultimo cambio: -1 = todavia no se horneo. */
+    private static long changeLatencyFrames = -1;
+    /** [DELTA] 2026-10-19: cuantas latencias se han medido (y cuantas salieron en el mismo frame). */
+    private static long latencySamples;
+    private static long latencySameFrame;
+
     private static boolean traced;
     /** Traza de `u_OrgField`: se loguea cuando CAMBIA (bounded), para poder verificarlo en el momento
      * de la foto y no solo en el primer frame. */
@@ -316,7 +340,12 @@ public final class OrganelliumField {
                             boxMoves, sx, sy, sz, range, marked);
                 }
             }
-            drainBlockChanges();
+            // [DELTA] 2026-10-19: EL CAMBIO DE BLOQUE, AL INSTANTE. El camino normal es el tick de la
+            // grilla (`VoxelOccupancyProbe.tick`), que corre ANTES que este y deja el dato ya subido
+            // a la GPU; esta llamada es el CAMINO DE RESERVA (si la grilla no corrio este frame, el
+            // cambio se aplica ahora y la GPU lo ve en el siguiente: un frame de diferencia, no un
+            // segundo).
+            applyPendingBlockChanges(Minecraft.getInstance().level);
             bake(cb, range);
             // El fragment lo lee como sampler: el binding tiene que estar puesto CADA frame (el
             // selector puede rebindearse, y `bindShaderTextures` corre antes de cada dibujo del
@@ -325,14 +354,31 @@ public final class OrganelliumField {
         } catch (Throwable t) {
             pipelineFailed = true;
             Initializer.LOGGER.error("[OrganelliumField] el horneado fallo", t);
+        } finally {
+            // [DELTA] 2026-10-19: EL FRAME SE CUENTA AL FINAL, no al principio. Motivo: el drenado
+            // de los cambios de bloque corre ANTES de este metodo (en el tick de la grilla) y el
+            // horneado corre aqui => si el contador subiera al principio, el drenado y el horneado
+            // verian numeros distintos y la latencia mediria 1 frame de mas. Con el contador al
+            // final, "latencia=0" significa exactamente "el cambio se ve en el MISMO frame".
+            frame++;
         }
     }
 
     /**
-     * Anota un bloque que cambio (lo llaman los eventos de colocacion/ruptura). NO marca sucio todavia:
-     * ver {@link #PENDING_BLOCKS}.
+     * Anota un bloque que cambio. NO marca sucio todavia: ver {@link #PENDING_BLOCKS}.
+     *
+     * <p>[DELTA] 2026-10-19: QUIEN LLAMA ESTO. El camino real es el cliente: el mixin
+     * {@code render/mixin/lighting/MixinClientLevelBlockChange} engancha
+     * {@code ClientLevel.setServerVerifiedBlockState} (la unica escritura de bloque verificada por el
+     * servidor que llega al cliente). Los eventos de bloque de NeoForge ({@code BlockEvent.BreakEvent}
+     * y {@code BlockEvent.EntityPlaceEvent}) NO sirven para esto: se disparan en el SERVIDOR
+     * (comprobado en las fuentes de NeoForge 21.1.250) y el subscriber era {@code Dist.CLIENT} =&gt;
+     * nunca se ejecutaban en el cliente (codigo muerto).
      */
     public static void noteBlockChange(int x, int y, int z) {
+        if (!ENABLED) {
+            return;                           // el sistema de luz esta apagado: no encolar nada
+        }
         synchronized (DIRTY_LOCK) {
             if (pendingBlocks + 3 <= PENDING_BLOCKS.length) {
                 PENDING_BLOCKS[pendingBlocks++] = x;
@@ -342,9 +388,39 @@ public final class OrganelliumField {
         }
     }
 
-    /** Traduce los cambios anotados a secciones sucias. Corre en el tick del render. */
-    private static void drainBlockChanges() {
+    /**
+     * [DELTA] 2026-10-19: APLICA LOS CAMBIOS DE BLOQUE AL INSTANTE. Es el arreglo de la LATENCIA
+     * ("al colocar un bloque, la luz tarda un segundo en aparecer").
+     *
+     * <p>POR QUE ESTO Y NO SOLO MARCAR SUCIO: el horneado lee DOS datos que vivian en un barrido
+     * AMORTIZADO de 4 secciones por frame (=> 256/4 = 64 frames = ~1 s a 60 fps):
+     * <ul>
+     *   <li>la GRILLA de ocupacion (que bloque ocluye): si el muro que pone el jugador no esta en la
+     *       grilla, la luz lo ATRAVIESA (el reporte "sigue iluminando a traves");</li>
+     *   <li>los EMISORES de la seccion: si la antorcha que acaba de poner no esta en la lista, el
+     *       shader no la ve y la luz tarda ~1 s en aparecer.</li>
+     * </ul>
+     * Marcar la seccion como sucia solo hace que se RE-HORNEE, pero con el dato viejo => el mismo
+     * resultado. Por eso el cambio se aplica aqui, en el tick de la grilla, ANTES de subirla a la GPU.
+     *
+     * <p>POR QUE SE LLAMA DESDE EL TICK DE LA GRILLA ({@code VoxelOccupancyProbe.tick}) Y NO DESDE
+     * ESTE: el orden del frame es grilla -> emisores -> horneado. Si el cambio se aplicara aqui (en el
+     * horneado), la grilla y los emisores se{subieron} con el dato viejo y el efecto tardaria UN frame
+     * mas. Con este orden, el cambio se ve en el MISMO frame en que se aplica.
+     *
+     * <p>EL COSTO: un cambio de bloque cuesta DOS refrescos de seccion (la grilla y los emisores:
+     * 2 x 4096 lecturas de bloque, ~0,2 ms) y SOLO si la seccion es nueva en esta pasada. Los
+     * eventos de bloque son raros (el jugador coloca/rompe), asi que no hay presupuesto que repartir.
+     * Un muro de 20 bloques en la misma seccion = 1 refresco, no 20.
+     */
+    public static void applyPendingBlockChanges(LevelReader level) {
+        if (level == null) {
+            return;                           // sin mundo: no hay nada que leer (se intenta luego)
+        }
         int[] scratch = new int[3 * 64];
+        // Las secciones ya barreadas en esta pasada (un muro de 20 bloques = 1 barrido, no 20).
+        long[] doneSections = new long[64];
+        int doneCount = 0;
         while (true) {
             int n;
             synchronized (DIRTY_LOCK) {
@@ -358,9 +434,65 @@ public final class OrganelliumField {
                 pendingBlocks = rest;
             }
             for (int i = 0; i < n; i++) {
-                markDirtyAtBlock(scratch[i * 3], scratch[i * 3 + 1], scratch[i * 3 + 2]);
+                int x = scratch[i * 3];
+                int y = scratch[i * 3 + 1];
+                int z = scratch[i * 3 + 2];
+                int sx = x >> 4;
+                int sy = y >> 4;
+                int sz = z >> 4;
+                // Una seccion se trabaja UNA SOLA VEZ por pasada (un muro de 20 bloques en la misma
+                // seccion = 1 refresco, no 20).
+                long key = sectionKey(sx, sy, sz);
+                boolean already = false;
+                for (int k = 0; k < doneCount; k++) {
+                    if (doneSections[k] == key) {
+                        already = true;
+                        break;
+                    }
+                }
+                if (!already) {
+                    if (doneCount < doneSections.length) {
+                        doneSections[doneCount++] = key;
+                    }
+                    // (1) LA GRILLA: la seccion entera del bloque, YA. Antes esto tardaba hasta 1 s
+                    // (el barrido de 4 secciones por frame) y, peor, NUNCA reflejaba el cambio (la
+                    // cache por seccion no se invalidaba). `refreshSection` invalida la cache y
+                    // reescribe la seccion en el staging (que es lo que se sube a la GPU y lo que lee
+                    // el espejo de CPU).
+                    VoxelOccupancyBuffer.refreshSection(level, sx, sy, sz);
+                    // (2) LOS EMISORES de la seccion, ya: si no, la antorcha recien puesta no existe
+                    // para el shader hasta el siguiente barrido (~1 s).
+                    SectionEmitters.writeSlot(level, VoxelOccupancyBuffer.ringSlot(sx, sy, sz), sx, sy, sz);
+                }
+                // (3) EL CAMPO: la seccion cambiada y su halo. `markDirtyAroundWorld` los empuja del
+                // mas lejos al mas cerca => la seccion cambiada se hornea PRIMERO (en este frame).
+                markDirtyAroundWorld(sx, sy, sz);
+                changesInstant++;
+                changeFrame = frame;
+                changeSecX = sx;
+                changeSecY = sy;
+                changeSecZ = sz;
+                changeLatencyFrames = -1;
             }
         }
+    }
+
+    /**
+     * Clave de seccion para deduplicar los barridos de emisores de una misma pasada.
+     *
+     * <p>[DELTA] 2026-10-19: NO SE PUEDE EMPAQUETAR CON SHIFTS. La version anterior
+     * ({@code (sx << 42) | (sy << 21) | sz}) rompe con coordenadas NEGATIVAS: el signo de {@code sx}
+     * llena los bits altos y el OR se come los de {@code sy} y {@code sz} =&gt; dos secciones
+     * distintas podem dar la MISMA clave =&gt; se saltaria el barrido de emisores de una seccion
+     * =&gt; la antorcha recien puesta no aparece hasta el barrido (la latencia que se queria
+     * arreglar). Aqui se mezcla con multiplicadores impares (un hash): lo unico que hace falta es
+     * que dos secciones distintas NO den la misma clave.
+     */
+    private static long sectionKey(int sx, int sy, int sz) {
+        long h = (long) sx * 0x9E3779B97F4A7C15L;
+        h ^= (long) sy * 0xC2B2AE3D27D4EB4FL;
+        h ^= (long) sz * 0x165667B19E3779F9L;
+        return h;
     }
 
     /**
@@ -370,6 +502,14 @@ public final class OrganelliumField {
      * <p>La seccion es de MUNDO (no la posicion dentro de la caja) y la bandera va por el ANILLO (una
      * bandera por slot del atlas). El halo se recorta a la CAJA: fuera de la caja no hay dato (ni de
      * emisores ni de solidez) => hornearlo seria trabajo tirado.
+     *
+     * <p>[DELTA] 2026-10-19: ORDEN POR DISTANCIA (del halo mas LEJOS al mas cerca). La cola se
+     * consume del FONDO (LIFO) => lo ULTIMO que se empuja es lo PRIMERO que se hornea. Con este
+     * orden, la seccion que cambio (la que el jugador esta mirando) se hornea en el PRIMER frame y
+     * sus vecinas en los siguientes. Antes el orden era el del bucle (dx,dy,dz) y la seccion
+     * cambiada podia quedar en medio de la cola => el cambio se notaba ~0,3 s tarde (que es lo que
+     * el General ve como "la luz tarda un segundo": el halo son cientos de secciones y el
+     * presupuesto por frame son 8).
      */
     public static void markDirtyAroundWorld(int wx, int wy, int wz) {
         int ox = VoxelOccupancyBuffer.originSx();
@@ -379,19 +519,30 @@ public final class OrganelliumField {
             return;                       // la caja todavia no existe
         }
         int nb = halo();
-        for (int dy = -nb; dy <= nb; dy++) {
-            for (int dz = -nb; dz <= nb; dz++) {
-                for (int dx = -nb; dx <= nb; dx++) {
-                    int nx = wx + dx;
-                    int ny = wy + dy;
-                    int nz = wz + dz;
-                    int rx = nx - ox;
-                    int ry = ny - oy;
-                    int rz = nz - oz;
-                    if (rx < 0 || rx >= BOX_X || ry < 0 || ry >= BOX_Y || rz < 0 || rz >= BOX_Z) {
-                        continue;           // fuera de la caja: sin dato
+        // [DELTA] 2026-10-19: una CORTEZA por iteracion (de lejos a cerca). La distancia es la de
+        // CHEBYSHEV (la de las secciones: el halo son anillos de secciones, no una esfera).
+        for (int shell = nb; shell >= 0; shell--) {
+            for (int dy = -shell; dy <= shell; dy++) {
+                for (int dz = -shell; dz <= shell; dz++) {
+                    for (int dx = -shell; dx <= shell; dx++) {
+                        int adx = dx < 0 ? -dx : dx;
+                        int ady = dy < 0 ? -dy : dy;
+                        int adz = dz < 0 ? -dz : dz;
+                        int d = adx > ady ? (adx > adz ? adx : adz) : (ady > adz ? ady : adz);
+                        if (d != shell) {
+                            continue;       // solo la corteza de este radio
+                        }
+                        int nx = wx + dx;
+                        int ny = wy + dy;
+                        int nz = wz + dz;
+                        int rx = nx - ox;
+                        int ry = ny - oy;
+                        int rz = nz - oz;
+                        if (rx < 0 || rx >= BOX_X || ry < 0 || ry >= BOX_Y || rz < 0 || rz >= BOX_Z) {
+                            continue;       // fuera de la caja: sin dato
+                        }
+                        pushDirty(nx, ny, nz);
                     }
-                    pushDirty(nx, ny, nz);
                 }
             }
         }
@@ -894,6 +1045,23 @@ public final class OrganelliumField {
                         new ComputePipeline.BufferResource(occupancyBuffer.getId(), 0, VK_WHOLE_SIZE));
                 bakePipeline.dispatch(cb, 1, 1, 1);
                 bakesTotal++;
+                // [DELTA] 2026-10-19: LA LATENCIA, MEDIDA. Cuando se hornea la seccion que cambio,
+                // se mide cuantos frames tardo el cambio en verse. Es el numero que responde
+                // "la luz tarda un segundo en aparecer": si es 0, el cambio se ve en el frame
+                // siguiente al del cambio de bloque.
+                if (changeLatencyFrames < 0 && wx == changeSecX && wy == changeSecY && wz == changeSecZ) {
+                    changeLatencyFrames = frame - changeFrame;
+                    latencySamples++;
+                    if (changeLatencyFrames == 0) {
+                        latencySameFrame++;
+                    }
+                    if (latencySamples <= 20 || latencySamples % 50 == 0) {
+                        Initializer.LOGGER.info("[OrganelliumField] cambio de bloque en ({},{},{}) "
+                                        + "horneado en {} frame(s) (mismoFrame={}/{})",
+                                changeSecX, changeSecY, changeSecZ, changeLatencyFrames,
+                                latencySameFrame, latencySamples);
+                    }
+                }
             }
 
             // OJO: NO se deja la imagen lista para el fragment aca. La deja `publishToShaders`, que
@@ -939,6 +1107,10 @@ public final class OrganelliumField {
     /**
      * EL MARCH DE OCLUSION, en enteros. ESPEJO EXACTO de {@code occluded} del {@code field_bake.csh}.
      *
+     * <p>EL ALGORITMO VIVE EN {@link VoxelOcclusion} (que es lo que el test ejercita con una rejilla
+     * de mentira); aqui solo se le pasa la grilla real. El ESPEJO EN GLSL es
+     * {@code field_bake.csh}: los tres tienen que decir EXACTAMENTE lo mismo.
+     *
      * <p>Con floats la sonda compararia con TOLERANCIA, y una tolerancia esconde el bug que hay que
      * encontrar (leccion #3 de L1). Con enteros es exacto.
      *
@@ -947,49 +1119,19 @@ public final class OrganelliumField {
      *
      * <p>[DELTA] F0 (2026-10-19): las coordenadas son BLOQUES DE MUNDO (no relativos a la caja): el
      * `solidRel` que consulta es el espejo del compute y ahora trabaja en mundo.
+     *
+     * <p>[DELTA] 2026-10-19: LA ESQUINA. El walk por ejes es "sparse": cuando DOS ejes cruzan en el
+     * mismo paso, la recta pasa por la arista y las dos celdas que SOLO roza no se visitan => la luz
+     * se colaba entre dos paredes que se encuentran en una esquina ("sigue iluminando a traves" del
+     * General). Se comprueban esas celdas ROZADAS y, si DOS de ellas estan solidas, la luz no pasa
+     * (la regla de vanilla para la diagonal: hacen falta DOS vecinos opacos para taparla).
      */
     private static boolean occluded(int ax, int ay, int az, int bx, int by, int bz) {
-        int dx = bx - ax;
-        int dy = by - ay;
-        int dz = bz - az;
-        int adx = Math.abs(dx);
-        int ady = Math.abs(dy);
-        int adz = Math.abs(dz);
-        int steps = Math.max(adx, Math.max(ady, adz));
-        if (steps <= 1) {
-            return false;
-        }
-        int px = ax;
-        int py = ay;
-        int pz = az;
-        int sx = Integer.signum(dx);
-        int sy = Integer.signum(dy);
-        int sz = Integer.signum(dz);
-        int accx = 0;
-        int accy = 0;
-        int accz = 0;
-        for (int i = 1; i < steps; i++) {
-            accx += adx;
-            accy += ady;
-            accz += adz;
-            if (accx >= steps) {
-                px += sx;
-                accx -= steps;
-            }
-            if (accy >= steps) {
-                py += sy;
-                accy -= steps;
-            }
-            if (accz >= steps) {
-                pz += sz;
-                accz -= steps;
-            }
-            if (VoxelOccupancyBuffer.solidRel(px, py, pz)) {
-                return true;
-            }
-        }
-        return false;
+        return VoxelOcclusion.occluded(GRID, ax, ay, az, bx, by, bz);
     }
+
+    /** La grilla real como predicado de solidez (el mismo que usa el espejo de CPU). */
+    private static final VoxelOcclusion.Solid GRID = VoxelOccupancyBuffer::solidRel;
 
     /**
      * LA REFERENCIA DE CPU del horneado: la MISMA formula que {@code field_bake.csh}, en enteros.
@@ -1123,6 +1265,12 @@ public final class OrganelliumField {
                 + " horneados=" + bakes + " seccionesHorneadas=" + bakesTotal
                 + " pendientes=" + queueCount + " framesSinSucios=" + bakesSkippedFrames
                 + " imagen=" + (image != null) + " layout=" + layoutReady
+                // [DELTA] 2026-10-19: LA LATENCIA. `cambiosInstantaneos` = cambios de bloque
+                // aplicados sin esperar al barrido; `latencia` = frames entre el cambio y su
+                // horneado (0 = en el mismo frame); `enElMismoFrame` = cuantos de esos salieron a 0.
+                + " cambiosInstantaneos=" + changesInstant
+                + " latencia=" + changeLatencyFrames + " enElMismoFrame=" + latencySameFrame
+                + "/" + latencySamples
                 // El conteo de emisores va ACA y no en otra traza: sin el, un mundo sin antorchas cerca
                 // da texelesNoCero=0 y la sonda compara CERO CONTRA CERO => un gate trivialmente
                 // verdadero, que es peor que no tener gate. (o_o)

@@ -3,6 +3,7 @@
 // [DELTA] C1c (2026-10-19): EL HORNEADO DEL CAMPO DE IRRADIANCIA, con los EMISORES REALES.
 // [DELTA] C3 (2026-10-19): AMORTIZADO POR SECCION + FALLOFF LARGO CON FADE SUAVE.
 // [DELTA] F0 (2026-10-19): EL ATLAS COMO ANILLO (la seccion de MUNDO manda, no la posicion en la caja).
+// [DELTA] 2026-10-19: LA ESQUINA DE LA OCLUSION (supercover): la luz ya no se cuela por las aristas.
 // Ver docs/plans/luz-vigente.md (Batch 1 C1c / Batch 2 C3 / F0).
 //
 // QUE HACE: escribe, para cada muestra del campo, la luz que llega de los bloques que emiten. Es el
@@ -193,9 +194,26 @@ bool solidRel(ivec3 blk, ivec3 org) {
  * <p>POR QUE NO SE MUESTREAN LOS EXTREMOS: arranca a 1 bloque del origen y termina a 1 del destino =>
  * un bloque solido no se sombrea a si mismo (mismo criterio que el DDA del terreno).
  *
- * <p>QUE NO GARANTIZA: es un walk por ejes (avanza el eje cuyo acumulador cruzo), no un supercover
- * exacto => puede pasar por una esquina diagonal. Es DETERMINISTA (no parpadea: se hornea una vez), y
- * ese es el intercambio que se acepta a proposito.
+ * <p>[DELTA] 2026-10-19: EL HUECO DE LA ESQUINA (CERRADO). El walk por ejes es un "sparse" (visita
+ * una celda por paso): cuando DOS ejes cruzan en el MISMO paso, la recta pasa EXACTAMENTE por la
+ * arista y las DOS celdas que la recta solo roza (la de al lado en X y la de al lado en Y) NO se
+ * visitan. Con dos paredes que se encuentran en una esquina, la luz se colaba por ese hueco diagonal
+ * y el bloque de al otro lado quedaba iluminado (el reporte del General: "no produce sombra incluso
+ * si la encierro en bloques").
+ *
+ * <p>EL ARREGLO (supercover con la regla de Minecraft): cuando el paso avanza DOS o TRES ejes, se
+ * comprueban tambien las celdas ROZADAS (la celda de salida con UN eje avanzado). Si DOS de ellas
+ * estan solidas, la luz NO pasa: es la regla de vanilla ("la luz no se cuela en diagonal entre dos
+ * bloques opacos"). Con UNA sola rozada solida la luz SI pasa (si no, un cuerpo sobre el suelo
+ * bloquearia toda la luz diagonal y la escena quedaria a oscuras).
+ *
+ * <p>POR QUE ESTA REGLA Y NO "CUALQUIER ROZADA SOLIDA BLOQUEA": con esa regla, una antorcha sobre el
+ * suelo no iluminaria en diagonal (las celdas del suelo se rozarian) => la luz dying en las cuatro
+ * direcciones. Es la misma razon por la que vanilla exige DOS vecinos opacos para tapar la diagonal.
+ *
+ * <p>ESPEJO OBLIGATORIO: `VoxelOcclusion.occluded` (Java, que es el que usa `OrganelliumField` como
+ * referencia de CPU) hace EXACTAMENTE esto, en el MISMO orden. Si divergen, la sonda [FieldProbe] da
+ * DESAJUSTES y el transporte pareceria roto cuando lo que esta mal es el espejo.
  */
 bool occluded(ivec3 a, ivec3 b, ivec3 org) {
     int dx = b.x - a.x;
@@ -218,23 +236,58 @@ bool occluded(ivec3 a, ivec3 b, ivec3 org) {
     int accy = 0;
     int accz = 0;
     for (int i = 1; i < steps; i++) {
+        // [DELTA] 2026-10-19: la celda DE LA QUE SE SALE. Se necesita para las celdas rozadas
+        // (la de salida con UN eje avanzado) cuando el paso avanza dos o tres ejes a la vez.
+        int ox = px;
+        int oy = py;
+        int oz = pz;
         accx += adx;
         accy += ady;
         accz += adz;
-        if (accx >= steps) {
+        bool mx = accx >= steps;
+        bool my = accy >= steps;
+        bool mz = accz >= steps;
+        if (mx) {
             px += sx;
             accx -= steps;
         }
-        if (accy >= steps) {
+        if (my) {
             py += sy;
             accy -= steps;
         }
-        if (accz >= steps) {
+        if (mz) {
             pz += sz;
             accz -= steps;
         }
         if (solidRel(ivec3(px, py, pz), org)) {
             return true;
+        }
+        // [DELTA] 2026-10-19: LA ESQUINA. Si el paso avanzo dos o tres ejes, la recta paso por una
+        // arista (o por un punto) y hay celdas que SOLO rozó. Con dos de ellas solidas, la luz no
+        // pasa (la regla de vanilla para la diagonal).
+        int mov = (mx ? 1 : 0) + (my ? 1 : 0) + (mz ? 1 : 0);
+        if (mov >= 2) {
+            bool gx = false;
+            bool gy = false;
+            bool gz = false;
+            if (mx) {
+                gx = solidRel(ivec3(px, oy, oz), org);
+            }
+            if (my) {
+                gy = solidRel(ivec3(ox, py, oz), org);
+            }
+            if (mz) {
+                gz = solidRel(ivec3(ox, oy, pz), org);
+            }
+            bool blocked = false;
+            if (gx) {
+                blocked = gy || gz;
+            } else if (gy) {
+                blocked = gz;
+            }
+            if (blocked) {
+                return true;
+            }
         }
     }
     return false;

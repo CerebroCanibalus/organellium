@@ -1,4 +1,6 @@
 // [DELTA] L1 (2026-10-19): LA VERIFICACION de L1 -- sube la grilla y la hace LEER por un compute.
+// [DELTA] 2026-10-19: los cambios de bloque se aplican AQUI (antes de subir la grilla) => la luz
+// del muro que se pone o de la antorcha que se coloca se ve en el frame siguiente.
 // Ver docs/plans/luz-fases.md.
 //
 // QUE HACE, EN ORDEN:
@@ -183,6 +185,18 @@ public final class VoxelOccupancyProbe {
         if (mc.level == null || mc.player == null) {
             return;
         }
+        // [DELTA] 2026-10-19: LOS CAMBIOS DE BLOQUE, AL INSTANTE, y ANTES de subir la grilla.
+        //
+        // POR QUE AQUI Y NO EN EL HORNEADO: el orden del frame es grilla -> emisores -> horneado. Si
+        // el cambio se aplicara en el horneado, la grilla y los emisores se{subirian} con el dato
+        // VIEJO y el efecto tardaria un frame mas (y el cambio de una antorcha tardaria el barrido
+        // entero: ~1 s). Aqui la seccion nueva (grilla) y sus emisores ya estan en el staging
+        // cuando se sube => el horneado de este frame ya los ve.
+        //
+        // POR QUE NO SE PISA CON EL BARRIDO: el barrido (4 secciones por frame) sigue siendo la red
+        // de seguridad para lo que NO pasa por un evento (explosiones, pistones, fluidos) y ahora
+        // DETECTA los cambios de verdad (antes comparaba contra una cache que nunca se invalidaba).
+        OrganelliumField.applyPendingBlockChanges(mc.level);
         VoxelOccupancy.setViewer(mc.player.getX(), mc.player.getY(), mc.player.getZ());
         Renderer renderer = Renderer.getInstance();
         if (renderer == null || !Renderer.isRecording()) {

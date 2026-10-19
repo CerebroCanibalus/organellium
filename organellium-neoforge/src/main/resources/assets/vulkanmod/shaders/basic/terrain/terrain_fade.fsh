@@ -59,12 +59,20 @@ layout(binding = 1) uniform UBO {
 // LA CAMARA, asi que su proyeccion screen-space es DEGENERADA y un screen-space shadow no puede
 // funcionar. El march sobre una grilla de ocupacion si.
 //
-// POR QUE NO UN DDA EXACTO (Amanatides-Woo): el DDA tiene casos de borde en cada eje (celdas que se
-// cruzan justo por una esquina) y un error ahi se ve como sombras que aparecen y desaparecen. Un paso
-// FIJO de 1 bloque no puede saltear una celda entera, y los extremos NO se muestrean (arranca a 1
-// bloque del fragmento y termina a 1 de la fuente) => un bloque solido no se sombrea a si mismo.
+// [DELTA] 2026-10-19: EL MARCH PASO A SER UN DDA EXACTO (Amanatides-Woo) CON PENUMBRA, y el
+// comentario de antes ("POR QUE NO UN DDA EXACTO") quedo OBSOLETO. Era un MIEDO, no una medicion:
+// decia que el DDA tiene casos de borde y "sombras que aparecen y desaparecen". El General lo
+// reporto con capturas: "circulos cortados", "sombras radiales duras" y "proyecta una sombra hacia
+// fuera muy pronunciada" (y el grisaceo). El paso FIJO de 1 bloque era la causa: las muestras caen a
+// 1 bloque de distancia, la arista de la sombra caia en la REJILLA DE BLOQUES y un bloqueador podia
+// sombrear un fragmento un bloque mas alla del rayo (la sombra se EXPANDE). El DDA visita
+// EXACTAMENTE las celdas que el rayo atraviesa => la arista es por pixel, y con la PENUMBRA no hay
+// arista dura (el borde es un gradiente) => el caso de borde deja de verse.
+// El codigo esta en `organellium_shadow.glsl`, COMPARTIDO con `terrain.fsh`: los DOS shaders
+// del terreno tienen que hacer EXACTAMENTE la misma sombra (la landmine de "la feature
+// implementada en el camino que NO se dibuja" costo una corrida entera del General).
 //
-// COSTO: 1 texelFetch por bloque de distancia, solo para las fuentes con k > 0. Se apaga solo: con
+// COSTO: 1 texelFetch por celda de distancia, solo para las fuentes con k > 0. Se apaga solo: con
 // u_OrgGrid.w = 0 (grilla no disponible / sombra apagada) el termino no corre.
 layout(binding = 5) uniform usampler2D Sampler5;
 // [DELTA] C2 (2026-10-19): EL CAMPO DE IRRADIACIA como textura. La escribe un COMPUTE (field_bake.csh) y
@@ -114,21 +122,10 @@ bool orgSolid(vec3 blockWorld) {
     return (w & (1u << (idx & 31))) != 0u;
 }
 
-// March de voxeles con paso fijo. Devuelve true si algo OCLUYE entre `from` y `to`.
-bool orgOccluded(vec3 from, vec3 to, float step) {
-    vec3 dir = to - from;
-    float len = length(dir);
-    if (len <= step * 2.0) {
-        return false;                       // demasiado cerca para que algo se interponga
-    }
-    dir /= len;
-    for (float t = step; t < len - step; t += step) {
-        if (orgSolid(from + dir * t)) {
-            return true;
-        }
-    }
-    return false;
-}
+// [DELTA] 2026-10-19: LA SOMBRA DE LA LUZ DINAMICA. Va en un include COMPARTIDO porque los DOS
+// shaders del terreno (este y `terrain.fsh`) tienen que hacer EXACTAMENTE la misma sombra:
+// si divergen, la luz se ve distinta segun el camino que se dibuja.
+#include "organellium_shadow.glsl"
 
 // [DELTA] C2 (2026-10-19): EL CAMPO DE IRRADIACIA -- el reemplazo del nivel de bloque.
 //
@@ -281,10 +278,13 @@ void main() {
                                 // pantalla" al acercarse (reportado). El radio es el ALCANCE; esto
                                 // es la CONCENTRACION.
                 float k = att * src.w;
-                // [DELTA] L2: SOMBRA REAL. Si hay algo solido entre el fragmento y la fuente, esa
-                // fuente no aporta a este fragmento. Los extremos NO se muestrean (ver orgOccluded).
-                if (k > 0.0 && u_OrgGrid.w > 0.5 && orgOccluded(worldPos, src.xyz, 1.0)) {
-                    k = 0.0;
+                // [DELTA] 2026-10-19: SOMBRA REAL CON PENUMBRA. Antes era BINARIA ("ocluido => k = 0"):
+                // el borde de la sombra era un escalon (el "grisaceo feo" y los "radios duros"
+                // reportados) y la arista caia en la rejilla de bloques (los "circulos cortados").
+                // Ahora el DDA es EXACTO (la arista es por pixel) y la visibilidad es un GRADIENTE
+                // (smoothstep de la distancia al bloqueador). Ver `organellium_shadow.glsl`.
+                if (k > 0.0 && u_OrgGrid.w > 0.5) {
+                    k *= orgShadowVisibility(worldPos, src.xyz);
                 }
                 kSum += k;
                 // AUTORIDAD DEL COLOR: manda la fuente DOMINANTE (k maximo), NO un promedio.
@@ -456,10 +456,13 @@ void main() {
                             // pantalla" al acercarse (reportado). El radio es el ALCANCE; esto
                             // es la CONCENTRACION.
             float k = att * src.w;
-                // [DELTA] L2: SOMBRA REAL. Si hay algo solido entre el fragmento y la fuente, esa
-                // fuente no aporta a este fragmento. Los extremos NO se muestrean (ver orgOccluded).
-                if (k > 0.0 && u_OrgGrid.w > 0.5 && orgOccluded(worldPos, src.xyz, 1.0)) {
-                    k = 0.0;
+                // [DELTA] 2026-10-19: SOMBRA REAL CON PENUMBRA. Antes era BINARIA ("ocluido => k = 0"):
+                // el borde de la sombra era un escalon (el "grisaceo feo" y los "radios duros"
+                // reportados) y la arista caia en la rejilla de bloques (los "circulos cortados").
+                // Ahora el DDA es EXACTO (la arista es por pixel) y la visibilidad es un GRADIENTE
+                // (smoothstep de la distancia al bloqueador). Ver `organellium_shadow.glsl`.
+                if (k > 0.0 && u_OrgGrid.w > 0.5) {
+                    k *= orgShadowVisibility(worldPos, src.xyz);
                 }
             kSum += k;
             // AUTORIDAD DEL COLOR: manda la fuente DOMINANTE (k maximo), NO un promedio.

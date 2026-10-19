@@ -1,4 +1,6 @@
 // [DELTA] L1 (2026-10-19): la grilla de ocupacion EN LA GPU. Ver docs/plans/luz-fases.md.
+// [DELTA] 2026-10-19: LA GRILLA REFLEJA LOS CAMBIOS DE BLOQUE (antes se congelaba: la cache por
+// seccion no se invalidaba NUNCA) y hay un refresco instantaneo de una seccion (`refreshSection`).
 //
 // POR QUE UNA CAJA FIJA Y NO UN HASH:
 //   El shader tiene que encontrar la seccion que contiene una posicion de MUNDO. Con un hash habria
@@ -171,20 +173,57 @@ public final class VoxelOccupancyBuffer {
         int rest = slot / BOX_X;
         int z = rest % BOX_Z;
         int y = rest / BOX_Z;
-        int wx = originSx + x;
-        int wy = originSy + y;
-        int wz = originSz + z;
+        // [DELTA] 2026-10-19: el trabajo real esta en `refreshSection` (que invalida la cache antes de
+        // copiar: sin eso el barrido comparaba contra una copia VIEJA y NUNCA detectaba un cambio del
+        // mundo => la grilla se congelaba => "la luz atraviesa las paredes", no un segundo: para
+        // siempre). El costo es el que ya estaba PRESUPUESTADO en el encabezado de `tick` (16k
+        // lecturas de bloque por frame, ~0,1 ms).
+        refreshSection(level, originSx + x, originSy + y, originSz + z);
+    }
+
+    /**
+     * [DELTA] 2026-10-19: REFRESCA UNA SECCION DE MUNDO EN EL STAGING, AL INSTANTE.
+     *
+     * <p>POR QUE HACE FALTA (el bug de "la luz atraviesa las paredes"): la grilla se refrescaba con
+     * un barrido de 4 secciones por frame (=> ~1 s para dar la vuelta) y, ADEMAS, la copia venia de
+     * una CACHE por seccion que NUNCA se invalidaba => la grilla no reflejaba un cambio de bloque
+     * NUNCA (ni en un segundo, ni en un minuto). Con este metodo, el cambio de bloque se refleja en
+     * el MISMO frame.
+     *
+     * <p>POR QUE LA SECCION ENTERA Y NO UN BIT: el staging esta indexado por el ANILLO de la seccion
+     * de mundo, y el anillo tiene periodo BOX => un slot del anillo lo ocupa UNA seccion de la caja.
+     * Cuando la caja se mueve, el slot del anillo de la seccion que entra todavia tiene los datos de
+     * la que sale => parchear UN bit ahi mezclaria dos secciones. La seccion entera no tiene ese
+     * problema (y son 4096 lecturas, ~0,1 ms: un cambio de bloque es un evento RARO).
+     *
+     * <p>EL ESPEJO: el staging es lo que lee el shader (subida por `vkCmdCopyBuffer`) Y lo que lee el
+     * espejo de CPU (`solidRel`) => los dos lados ven el mismo dato sin ningun paso intermedio.
+     */
+    public static void refreshSection(LevelReader level, int wx, int wy, int wz) {
+        if (originSx == Integer.MIN_VALUE) {
+            return;                           // la caja todavia no existe
+        }
+        int rx = wx - originSx;
+        int ry = wy - originSy;
+        int rz = wz - originSz;
+        if (rx < 0 || rx >= BOX_X || ry < 0 || ry >= BOX_Y || rz < 0 || rz >= BOX_Z) {
+            return;                           // fuera de la caja: sin dato (y la luz no la cubre)
+        }
+        // [DELTA] 2026-10-19: SE INVALIDA LA CACHE ANTES DE COPIAR. Sin esto la copia venia de una
+        // version VIEJA de la seccion (la cache por seccion no se invalidaba nunca) => la grilla se
+        // congelaba con lo que habia la primera vez que se vio cada seccion.
+        VoxelOccupancy.invalidate(wx, wy, wz);
         if (!VoxelOccupancy.copySection32(level, wx, wy, wz, SCRATCH)) {
-            // Chunk ⊘cargado: se manda la seccion VACIA, ⊘se deja el contenido anterior. Motivo: dejar
-            // lo anterior pone bloques fantasma de otro lado del mundo; el vacio solo pierde sombra,
-            // que es el error que se ve y se puede diagnosticar.
+            // Chunk ⊘cargado: se manda la seccion VACIA, ⊘se deja el contenido anterior. Motivo:
+            // dejar lo anterior pone bloques fantasma de otro lado del mundo; el vacio solo pierde
+            // sombra, que es el error que se ve y se puede diagnosticar.
             missingSections++;
             Arrays.fill(SCRATCH, 0);
         }
         // [DELTA] C3 (2026-10-19): DETECCION DE CAMBIO -> el CAMPO se re-hornea SOLO si la solidez
-        // cambio. Importa aunque no haya ningun emisor nuevo: una pared nueva cambia las SOMBRAS (es el
-        // termino de oclusion del horneado). Se compara contra el staging, que ES el estado anterior.
-        // [DELTA] F0: la comparacion es contra el slot del ANILLO (que es donde queda el dato).
+        // cambio. Importa aunque no haya ningun emisor nuevo: una pared nueva cambia las SOMBRAS (es
+        // el termino de oclusion del horneado). Se compara contra el staging, que ES el estado
+        // anterior. [DELTA] F0: la comparacion es contra el slot del ANILLO.
         int base = ringSlot(wx, wy, wz) * INTS_PER_SLOT;
         boolean changed = false;
         for (int i = 0; i < INTS_PER_SLOT; i++) {

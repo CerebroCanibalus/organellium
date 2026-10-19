@@ -1,3 +1,9 @@
+// [DELTA] Organellium (2026-10-19) - F-SUN: la captura de la CAMARA y la DIRECCION DEL SOL por
+// separado (`captureCameraPos` / `captureSunDir`). Motivo: `captureWorldViewMatrix` (que los llenaba)
+// SOLO corre con el post-proceso del vendor o el TAA => con nuestra config `FogCameraPos` y
+// `FogSunDir` se quedaban en (0,0,0) => el CSM del sol buscaba el fragmento en `rel - camara`
+// (la sombra salia desplazada y el corte de la cascada caia en cualquier parte del mundo).
+// Ver el comentario de cada metodo y `docs/plans/luz-f-sun.md`.
 package net.vulkanmod.vulkan;
 
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -12,6 +18,7 @@ import net.vulkanmod.vulkan.util.ColorUtil;
 import net.vulkanmod.vulkan.util.MappedBuffer;
 import net.vulkanmod.vulkan.util.VUtil;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryUtil;
@@ -108,6 +115,8 @@ public abstract class VRenderSystem {
     public static float capturedDayTime = 0.0f;
     public static float capturedSunVisible = 0.0f;
     private static final Vector4f scratchSun = new Vector4f();
+    // [DELTA] F-SUN (2026-10-19): el scratch de `captureSunDir` (el vector que devuelve).
+    private static final Vector3f scratchSunDir = new Vector3f();
 
     public static float smoothTimeOfDay(Minecraft mc) {
         float partial = mc.getTimer().getGameTimeDeltaPartialTick(false);
@@ -137,24 +146,15 @@ public abstract class VRenderSystem {
         scratchCapMVP.invert(scratchCapInvMVP);
         scratchCapInvMVP.get(capturedInvMVPView);
 
-        long cp = capturedCameraPos.ptr;
-        VUtil.UNSAFE.putFloat(cp, (float) cx);
-        VUtil.UNSAFE.putFloat(cp + 4, (float) cy);
-        VUtil.UNSAFE.putFloat(cp + 8, (float) cz);
+        captureCameraPos(cx, cy, cz);
 
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc.level != null) {
-                capturedDayTime = smoothTimeOfDay(mc);
-                float a = capturedDayTime * ((float) Math.PI * 2.0f);
-                float sx = -(float) Math.sin(a);
-                float sh = (float) Math.cos(a);
-                float sy = sh * SUN_TILT_COS;
-                float sz = sh * SUN_TILT_SIN;
-                long sp = capturedSunDir.ptr;
-                VUtil.UNSAFE.putFloat(sp, sx);
-                VUtil.UNSAFE.putFloat(sp + 4, sy);
-                VUtil.UNSAFE.putFloat(sp + 8, sz);
+                Vector3f sd = captureSunDir();
+                float sx = sd.x;
+                float sy = sd.y;
+                float sz = sd.z;
 
                 float horizon = smoothstep(-0.15f, 0.15f, sy);
                 float uvx = 0.5f, uvy = 0.5f, visible = 0.0f;
@@ -190,6 +190,57 @@ public abstract class VRenderSystem {
     public static float getCapturedShadowIntensity() {
         if (!net.vulkanmod.Initializer.CONFIG.shadowsEnabled) return 0.0f;
         return capturedShadowIntensity;
+    }
+
+    // [DELTA] F-SUN (2026-10-19): la POSICION DE LA CAMARA, por separado.
+    //
+    // POR QUE EXISTE: `captureWorldViewMatrix` (que llena `capturedCameraPos` = el uniform
+    // `FogCameraPos`) SOLO se llama con el post-proceso del vendor o el TAA encendidos
+    // (`LevelRendererMixin`: "if (postShader || taaActive())"). Con la config de Organellium
+    // (`shadersEnabled=false`, `aaLevel=0`) NO se llama NUNCA => `FogCameraPos` se queda en (0,0,0).
+    //
+    // POR QUE ROMPIA LA SOMBRA DEL SOL: el mapa de sombras del CSM esta en el espacio RELATIVO A LA
+    // CAMARA DE SOMBRA (el terreno se dibuja con `ChunkOffset = origen - camara` y la MVP del sol), y
+    // el fragmento llega como `rel` (relativo a la camara de PANTALLA). Para pasar de uno al otro:
+    //     shadowRel = rel + (FogCameraPos - FogShadowCameraPos)
+    // Con `FogCameraPos = (0,0,0)`, `shadowRel = rel - camara` => el fragmento se busca en el lugar
+    // equivocado (la posicion ABSOLUTA de la camara de distancia) => la sombra sale desplazada y el
+    // borde de la cascada aparece en cualquier parte del mundo (el "corte diagonal gigante" del
+    // reporte del General). Con este metodo, la camara se captura TODOS los frames.
+    public static void captureCameraPos(double cx, double cy, double cz) {
+        long cp = capturedCameraPos.ptr;
+        VUtil.UNSAFE.putFloat(cp, (float) cx);
+        VUtil.UNSAFE.putFloat(cp + 4, (float) cy);
+        VUtil.UNSAFE.putFloat(cp + 8, (float) cz);
+    }
+
+    // [DELTA] F-SUN (2026-10-19): la DIRECCION DEL SOL (el uniform `FogSunDir`), por separado.
+    //
+    // POR QUE EXISTE: la MISMA causa que arriba (`FogSunDir` se llenaba dentro de
+    // `captureWorldViewMatrix`, que no corre con nuestra config) => `FogSunDir = (0,0,0)`.
+    // El PCF del sol usa la direccion de la luz para (a) elegir el lado de la normal y (b) el sesgo
+    // por inclinacion: con la direccion en cero, `ndl` cae al minimo (0.05) => el sesgo sale al
+    // maximo (0.001 en ndc = 0.48 bloques con el rango de profundidad del vendor) y el offset por
+    // normal se va 4.35 texeles en vez de ~1.5 => la sombra se despega de la superficie.
+    //
+    // La FORMULA es la del vendor (una sola, aqui): el `smoothTimeOfDay` + la inclinacion del sol.
+    // Devuelve el vector para que el que llama no tenga que recalcularlo.
+    public static Vector3f captureSunDir() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            return scratchSunDir.set(0.0f, 0.0f, 0.0f);
+        }
+        capturedDayTime = smoothTimeOfDay(mc);
+        float a = capturedDayTime * ((float) Math.PI * 2.0f);
+        float sx = -(float) Math.sin(a);
+        float sh = (float) Math.cos(a);
+        float sy = sh * SUN_TILT_COS;
+        float sz = sh * SUN_TILT_SIN;
+        long sp = capturedSunDir.ptr;
+        VUtil.UNSAFE.putFloat(sp, sx);
+        VUtil.UNSAFE.putFloat(sp + 4, sy);
+        VUtil.UNSAFE.putFloat(sp + 8, sz);
+        return scratchSunDir.set(sx, sy, sz);
     }
 
     public static void captureWorldReconstruction() {

@@ -1,3 +1,8 @@
+// [DELTA] Organellium (2026-10-19) - F-SUN / C2: `bindOwnedTexture` y la marca `ORGANELLIUM_OWNED`.
+// Motivo: `bindShaderTextures` pisa los slots sin textura GL con la textura BLANCA, y en un slot con
+// una imagen ENTERA (la grilla de ocupacion, el campo de irradiancia) o con una imagen de PROFUNDIDAD
+// (las cascadas del CSM del sol) eso llega como 0 o como otra cosa => la luz (o la sombra) se leia mal
+// en silencio. Con la marca, esos slots no se pisan. Ver `SunShadow` y `OrganelliumField`.
 package net.vulkanmod.vulkan.texture;
 
 import com.mojang.blaze3d.systems.RenderSystem;
