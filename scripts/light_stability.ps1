@@ -94,7 +94,7 @@ if ($camList.Count -eq 0) {
         #   delante => se ve la sombra del pilar en el suelo.
         #   cam 1 = el otro lado del MURO => tiene que estar OSCURO.
         'cueva'  { @('2 202 11 0 20', '12 202 6 90 15', '2 202 11 0 20') }
-        'colina' { @('0 100 18 0 18', '-14 96 -6 120 15', '0 100 18 0 18') }
+        'colina' { @('8 97 13 0 18', '4 95 12 25 12', '8 97 13 0 18') }
         default  { @('0 98 12 0 15', '0 98 12 0 15') }
     }
 }
@@ -157,46 +157,28 @@ if ($Scene -eq 'sol') {
     # [DELTA] 2026-10-19 (tarde): LA ESCENA CON RELIEVE (F-SUN). Por que hace falta: el corte de la
     # cascada del CSM es el BORDE del cuadrado de la ortho => en el mundo es una RECTA. Sobre una
     # plataforma PLANA no hay nada que la delate (y con la 'sol' la plataforma ni se construia).
-    # Aqui: 3 escalones (91/92/93), un lago al este y dos arboles => hay sombras proyectadas de
-    # distinta longitud y el corte se ve SI aparece.
+    # Aqui: 3 escalones (90/91/92), un lago y un arbol => hay sombras proyectadas de distinta
+    # longitud: si aparece el corte de la cascada, se ve.
+    # [DELTA] 2026-10-19 (tarde): el volumen va DENTRO del chunk del jugador (x 1..14, z 1..14) =>
+    # un `fill` falla ENTERO si cualquier parte esta en un chunk que el servidor no tiene cargado
+    # (medido: "No blocks were filled" con la escena vieja, que iba de -22 a 22).
     $Cmds = 'gamerule sendCommandFeedback false;' +
             'gamerule doDaylightCycle false;' +
-            # [DELTA] 2026-10-19 (tarde): el forceload tiene que cubrir LOS CHUNKS DE LA ESCENA.
-            # La escena va de -22 a 22 => chunks -2..1 en los dos ejes => `add -2 -2 2 1` (el
-            # `add -2 -2 2 2` de antes dejaba fuera el chunk z=1, que es donde esta el jugador).
-            'forceload add -2 -2 2 1;' +
-            'tp @s 0 100 18 0 20;' +
-            # Y el wait tiene que cubrir la GENERACION de esos chunks (~16 chunks a 7,6 ch/s => >2 s).
-            'wait 200;' +
+            'tp @s 8 100 8 0 20;' +
+            'wait 60;' +
             'time set 2000;' +
-            'fill -22 88 -22 22 88 22 stone;' +
-            'fill -22 89 -22 22 89 22 grass_block;' +
-            'fill -22 90 -22 2 91 -14 dirt;' +
-            'fill -22 92 -14 2 92 -8 dirt;' +
-            'fill -22 90 -8 2 93 -2 dirt;' +
-            'fill -22 91 -22 2 91 -14 grass_block;' +
-            'fill -22 92 -14 2 92 -8 grass_block;' +
-            'fill -22 93 -8 2 93 -2 grass_block;' +
-            'fill 6 89 2 18 89 14 water;' +
-            'fill -3 90 -4 -3 96 -4 stone;' +
-            'setblock -6 94 -5 minecraft:oak_log;' +
-            'setblock -6 95 -5 minecraft:oak_log;' +
-            'setblock -6 96 -5 minecraft:oak_log;' +
-            'setblock -6 97 -5 minecraft:oak_log;' +
-            'setblock -6 98 -5 minecraft:oak_leaves;' +
-            'setblock -7 98 -5 minecraft:oak_leaves;' +
-            'setblock -5 98 -5 minecraft:oak_leaves;' +
-            'setblock -6 98 -6 minecraft:oak_leaves;' +
-            'setblock -6 98 -4 minecraft:oak_leaves;' +
-            'setblock -12 93 -11 minecraft:oak_log;' +
-            'setblock -12 94 -11 minecraft:oak_log;' +
-            'setblock -12 95 -11 minecraft:oak_log;' +
-            'setblock -12 96 -11 minecraft:oak_log;' +
-            'setblock -12 97 -11 minecraft:oak_leaves;' +
-            'setblock -13 97 -11 minecraft:oak_leaves;' +
-            'setblock -11 97 -11 minecraft:oak_leaves;' +
-            'setblock -12 97 -12 minecraft:oak_leaves;' +
-            'setblock -12 97 -10 minecraft:oak_leaves;'
+            'fill 1 88 1 14 88 14 stone;' +
+            'fill 1 89 1 14 89 14 grass_block;' +
+            'fill 1 90 1 14 90 4 dirt;' +
+            'fill 1 90 1 14 90 4 grass_block;' +
+            'fill 1 91 5 14 91 8 dirt;' +
+            'fill 1 91 5 14 91 8 grass_block;' +
+            'fill 1 92 9 14 92 12 dirt;' +
+            'fill 1 92 9 14 92 12 grass_block;' +
+            'fill 10 89 10 13 89 13 water;' +
+            'fill 3 93 10 3 95 10 oak_log;' +
+            'fill 2 96 9 4 96 11 oak_leaves;' +
+            'fill 3 96 8 3 96 12 oak_leaves;'
 } else {
     # 'custom': la escena que venga. Se antepone el corte del feedback del chat.
     $Cmds = 'gamerule sendCommandFeedback false;' + $Cmds
