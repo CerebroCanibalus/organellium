@@ -3,9 +3,16 @@ package team.visceral.organellium.render.chunk;
 
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 import java.util.Arrays;
+import java.util.function.Predicate;
 
 /**
  * [DELTA] L2d: los emisores COLOCADOS mas cercanos alrededor del jugador (fogata, linterna de mar,
@@ -33,10 +40,28 @@ import java.util.Arrays;
  */
 public final class WorldLightSource {
 
-    /** Tope horizontal del escaneo (bloques). El alcance pedido es `min(radio, esto)`. */
-    private static final int SCAN_HORIZONTAL_CAP = 16;
+    /**
+     * Tope horizontal del escaneo (bloques). El alcance pedido es `min(radio, esto)`.
+     *
+     * <p>[DELTA] L3 (2026-10-19): era 16 y se SUBIO a 64 al cambiar el escaneo a por-SECCION con
+     * {@link #HAS_EMITTER}. Motivo medido: con 16, una antorcha colocada a 17 bloques NO era candidata
+     * y su luz CORTABA EN SECO (reportado: "la luz tiene un rango en el que desaparece"). Con el
+     * filtro por seccion el costo pasa de por-bloque (~139k posiciones a radio 32 => ~3,7 ms de tiron
+     * al cruzar un bloque) a por-seccion (~125 secciones, la mayoria descartadas por `maybeHas`).
+     * ⊘se puede seguir al radio hasta 512: a 512 son ~274k secciones (~27 ms) => hay techo, y 64 lo
+     * declara en vez de mentir.
+     */
+    private static final int SCAN_HORIZONTAL_CAP = 64;
     /** Tope vertical. Menor que el horizontal a proposito: el terreno es ancho, no alto. */
-    private static final int SCAN_VERTICAL_CAP = 8;
+    private static final int SCAN_VERTICAL_CAP = 32;
+
+    /**
+     * [DELTA] L3: filtro barato de SECCION. {@code maybeHas} recorre la PALETA del contenedor
+     * paletizado (unas pocas entradas), ⊘los 4096 bloques: una seccion sin emisores se descarta
+     * ENTERA. Es el mismo test que usa el motor de luz de vanilla, y es lo que hace pagable un
+     * escaneo grande.
+     */
+    private static final Predicate<BlockState> HAS_EMITTER = state -> state.getLightEmission() > 0;
 
     private static final BlockPos.MutableBlockPos CURSOR = new BlockPos.MutableBlockPos();
 
@@ -81,18 +106,61 @@ public final class WorldLightSource {
 
         int horiz = horizontalReach();
         int vert = verticalReach();
-        for (int dy = -vert; dy <= vert; dy++) {
-            for (int dx = -horiz; dx <= horiz; dx++) {
-                for (int dz = -horiz; dz <= horiz; dz++) {
-                    CURSOR.set(px + dx, py + dy, pz + dz);
-                    if (!level.hasChunkAt(CURSOR)) {
+        // [DELTA] L3: escaneo POR SECCION. Antes era por bloque (dx,dy,dz) => el costo crecia cubico
+        // y el tope tenia que quedarse en 16 (=> la luz CORTABA EN SECO a 17 bloques, reportado).
+        // Ahora se recorre la rejilla de SECCIONES y se descarta entera cada una sin emisores con
+        // `maybeHas`; los 4096 bloques solo se tocan en las secciones que SI tienen alguno.
+        int minSx = SectionPos.blockToSectionCoord(px - horiz);
+        int maxSx = SectionPos.blockToSectionCoord(px + horiz);
+        int minSy = SectionPos.blockToSectionCoord(py - vert);
+        int maxSy = SectionPos.blockToSectionCoord(py + vert);
+        int minSz = SectionPos.blockToSectionCoord(pz - horiz);
+        int maxSz = SectionPos.blockToSectionCoord(pz + horiz);
+        for (int sx = minSx; sx <= maxSx; sx++) {
+            for (int sz = minSz; sz <= maxSz; sz++) {
+                // requireChunk = false: NUNCA se fuerza la carga de un chunk (misma regla que antes).
+                ChunkAccess access = level.getChunk(sx, sz, ChunkStatus.FULL, false);
+                if (!(access instanceof LevelChunk chunk)) {
+                    continue;
+                }
+                for (int sy = minSy; sy <= maxSy; sy++) {
+                    int index = level.getSectionIndexFromSectionY(sy);
+                    if (index < 0 || index >= chunk.getSectionsCount()) {
                         continue;
                     }
+                    LevelChunkSection section = chunk.getSection(index);
+                    if (section == null || section.hasOnlyAir() || !section.maybeHas(HAS_EMITTER)) {
+                        continue;
+                    }
+                    count = scanSection(section, sx, sy, sz, px, py, pz, k, count);
+                }
+            }
+        }
+        return nearest;
+    }
+
+    /**
+     * Escanea los 16^3 bloques de UNA seccion que ya paso el filtro {@link #HAS_EMITTER} e inserta sus
+     * emisores en el top-k ordenado por distancia.
+     *
+     * @return el nuevo {@code count}
+     */
+    private static int scanSection(LevelChunkSection section, int sx, int sy, int sz,
+                                   int px, int py, int pz, int k, int count) {
+        int baseX = SectionPos.sectionToBlockCoord(sx);
+        int baseY = SectionPos.sectionToBlockCoord(sy);
+        int baseZ = SectionPos.sectionToBlockCoord(sz);
+        for (int ly = 0; ly < 16; ly++) {
+            for (int lx = 0; lx < 16; lx++) {
+                for (int lz = 0; lz < 16; lz++) {
                     // getLightEmission() es una propiedad del BlockState => funciona con CUALQUIER
                     // bloque de CUALQUIER mod sin ninguna lista hardcodeada (mismo criterio que la mano).
-                    if (level.getBlockState(CURSOR).getLightEmission() <= 0) {
+                    if (section.getBlockState(lx, ly, lz).getLightEmission() <= 0) {
                         continue;
                     }
+                    int dx = baseX + lx - px;
+                    int dy = baseY + ly - py;
+                    int dz = baseZ + lz - pz;
                     float d2 = (float) (dx * dx + dy * dy + dz * dz);
                     // El array esta lleno y este candidato es peor que el ultimo: no entra.
                     if (count == k && d2 >= nearestDist[k - 1]) {
@@ -106,7 +174,8 @@ public final class WorldLightSource {
                         i--;
                     }
                     nearestDist[i] = d2;
-                    // immutable(): el CURSOR se reusa, la posicion elegida tiene que sobrevivir.
+                    // immutable(): CURSOR se reusa, la posicion elegida tiene que sobrevivir.
+                    CURSOR.set(baseX + lx, baseY + ly, baseZ + lz);
                     nearest[i] = CURSOR.immutable();
                     if (count < k) {
                         count++;
@@ -114,7 +183,7 @@ public final class WorldLightSource {
                 }
             }
         }
-        return nearest;
+        return count;
     }
 
     /**

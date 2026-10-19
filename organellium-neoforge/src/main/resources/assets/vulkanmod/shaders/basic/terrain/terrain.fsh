@@ -3,10 +3,6 @@
 #include "light.glsl"
 #include "fog.glsl"
 #include "organellium_light.glsl"
-
-layout(binding = 2) uniform sampler2D Sampler0;
-layout(binding = 4) uniform sampler2D Sampler4;
-
 layout(binding = 1) uniform UBO {
     vec4 FogColor;
     float FogStart;
@@ -29,8 +25,73 @@ layout(binding = 1) uniform UBO {
     // en el espejo Java (AlignedStruct: align 4 floats = 16 B, size 32 floats = 128 B). Las ranuras
     // no usadas van en CERO => w = 0 => INERTES (el shader las saltea por `break`) => vanilla exacto.
     vec4 u_DynLightArray[8];        // xyz = posicion de la fuente (mundo relativo a camara), w = intensidad
-    vec4 u_DynLightParamsArray[8];  // x = radio en bloques, yzw = color rgb de la luz
+    vec4 u_DynLightParamsArray[8];
+    vec4 u_OrgGrid;  // x = radio en bloques, yzw = color rgb de la luz
 };
+
+// [DELTA] L2 (2026-10-19): GRILLA DE OCUPACION + MARCH DE VOXELES => SOMBRA REAL de bloques.
+//
+// POR QUE HACE FALTA: es la UNICA via para la luz EN LA MANO. La antorcha que el jugador lleva esta EN
+// LA CAMARA, asi que su proyeccion screen-space es DEGENERADA y un screen-space shadow no puede
+// funcionar. El march sobre una grilla de ocupacion si.
+//
+// POR QUE NO UN DDA EXACTO (Amanatides-Woo): el DDA tiene casos de borde en cada eje (celdas que se
+// cruzan justo por una esquina) y un error ahi se ve como sombras que aparecen y desaparecen. Un paso
+// FIJO de 1 bloque no puede saltear una celda entera, y los extremos NO se muestrean (arranca a 1
+// bloque del fragmento y termina a 1 de la fuente) => un bloque solido no se sombrea a si mismo.
+//
+// COSTO: 1 texelFetch por bloque de distancia, solo para las fuentes con k > 0. Se apaga solo: con
+// u_OrgGrid.w = 0 (grilla no disponible / sombra apagada) el termino no corre.
+layout(binding = 5) uniform usampler2D Sampler5;
+
+const int ORG_BOX_X = 8;
+const int ORG_BOX_Y = 4;
+const int ORG_BOX_Z = 8;
+const int ORG_SLOT_WORDS = 128;
+
+// Una palabra de 32 bits de la grilla. Un texel = un uint32 (4 bytes) => se rearma desde uvec4.
+uint orgWord(int slot, int word) {
+    int index = slot * ORG_SLOT_WORDS + word;
+    ivec2 uv = ivec2(index % 512, index / 512);
+    uvec4 t = texelFetch(Sampler5, uv, 0);
+    return t.r | (t.g << 8) | (t.b << 16) | (t.a << 24);
+}
+
+// Solidez de un bloque, en el MISMO espacio que worldPos (mundo relativo a la camara).
+bool orgSolid(vec3 blockWorld) {
+    vec3 local = floor(blockWorld) - u_OrgGrid.xyz;
+    vec3 sec = floor(local / 16.0);
+    if (any(lessThan(sec, vec3(0.0)))
+            || any(greaterThanEqual(sec, vec3(float(ORG_BOX_X), float(ORG_BOX_Y), float(ORG_BOX_Z))))) {
+        return false;                       // fuera de la caja: sin dato => NO ocluye (mejor que ocluir de mas)
+    }
+    ivec3 s = ivec3(sec);
+    ivec3 l = ivec3(local - sec * 16.0);
+    int idx = (l.y << 8) | (l.z << 4) | l.x;
+    int slot = ((s.y * ORG_BOX_Z) + s.z) * ORG_BOX_X + s.x;
+    uint w = orgWord(slot, idx >> 5);
+    return (w & (1u << (idx & 31))) != 0u;
+}
+
+// March de voxeles con paso fijo. Devuelve true si algo OCLUYE entre `from` y `to`.
+bool orgOccluded(vec3 from, vec3 to, float step) {
+    vec3 dir = to - from;
+    float len = length(dir);
+    if (len <= step * 2.0) {
+        return false;                       // demasiado cerca para que algo se interponga
+    }
+    dir /= len;
+    for (float t = step; t < len - step; t += step) {
+        if (orgSolid(from + dir * t)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+layout(binding = 2) uniform sampler2D Sampler0;
+layout(binding = 4) uniform sampler2D Sampler4;
+
 
 layout(location = 0) in float vertexDistance;
 layout(location = 1) in vec4 vertexColor;
@@ -134,6 +195,11 @@ void main() {
                                 // pantalla" al acercarse (reportado). El radio es el ALCANCE; esto
                                 // es la CONCENTRACION.
                 float k = att * src.w;
+                // [DELTA] L2: SOMBRA REAL. Si hay algo solido entre el fragmento y la fuente, esa
+                // fuente no aporta a este fragmento. Los extremos NO se muestrean (ver orgOccluded).
+                if (k > 0.0 && u_OrgGrid.w > 0.5 && orgOccluded(worldPos, src.xyz, 1.0)) {
+                    k = 0.0;
+                }
                 kSum += k;
                 // AUTORIDAD DEL COLOR: manda la fuente DOMINANTE (k maximo), NO un promedio.
                 // El promedio variaba con la posicion => la luz se veia FLUCTUAR al acercarse.
@@ -145,7 +211,7 @@ void main() {
             }
             if (kSum > 0.0) {
                 vec3 lightColor = bestColor;
-                vanillaColor.rgb = organellium_apply_light(vanillaColor.rgb, lightColor, min(kSum, 1.0), emitterHit);
+                vanillaColor.rgb = organellium_crossfade(texture(Sampler0, texCoord0).rgb, vanillaColor.rgb, lightColor, min(kSum, 1.0), emitterHit);
             }
         }
         fragColor = linear_fog(vanillaColor, vertexDistance, FogStart, FogEnd, FogColor);
@@ -275,6 +341,11 @@ void main() {
                             // pantalla" al acercarse (reportado). El radio es el ALCANCE; esto
                             // es la CONCENTRACION.
             float k = att * src.w;
+                // [DELTA] L2: SOMBRA REAL. Si hay algo solido entre el fragmento y la fuente, esa
+                // fuente no aporta a este fragmento. Los extremos NO se muestrean (ver orgOccluded).
+                if (k > 0.0 && u_OrgGrid.w > 0.5 && orgOccluded(worldPos, src.xyz, 1.0)) {
+                    k = 0.0;
+                }
             kSum += k;
             // AUTORIDAD DEL COLOR: manda la fuente DOMINANTE (k maximo), NO un promedio.
             // El promedio variaba con la posicion => la luz se veia FLUCTUAR al acercarse.
@@ -286,7 +357,7 @@ void main() {
         }
         if (kSum > 0.0) {
             vec3 lightColor = bestColor;
-            color.rgb = organellium_apply_light(color.rgb, lightColor, min(kSum, 1.0), emitterHit);
+            color.rgb = organellium_crossfade(texture(Sampler0, texCoord0).rgb, color.rgb, lightColor, min(kSum, 1.0), emitterHit);
         }
     }
 

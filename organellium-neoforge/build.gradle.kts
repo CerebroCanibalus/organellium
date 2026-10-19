@@ -309,6 +309,9 @@ neoForge {
     providers.systemProperty("organellium.light.entitySources").orNull?.let {
         systemProperty("organellium.light.entitySources", it)
     }
+    providers.systemProperty("organellium.light.shadow").orNull?.let {
+        systemProperty("organellium.light.shadow", it)
+    }
     // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
     // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
     // seria el bug sistemico de flags (ver AGENTS.md).

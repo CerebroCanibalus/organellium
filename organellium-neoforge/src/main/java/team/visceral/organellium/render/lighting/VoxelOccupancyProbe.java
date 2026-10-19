@@ -19,6 +19,7 @@ import java.nio.ByteOrder;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.phys.Vec3;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.memory.StorageBuffer;
@@ -48,6 +49,17 @@ public final class VoxelOccupancyProbe {
 
     /** Sonda de verificacion: default OFF (es una comprobacion, no una feature de produccion). */
     public static final boolean PROBE = Boolean.getBoolean("organellium.light.occupancy.probe");
+
+    /**
+     * [DELTA] L2 (2026-10-19): SOMBRA REAL (march de voxeles). Kill-switch con el patron `?` del
+     * proyecto: default TRUE (para poder verla) y `-Dorganellium.light.shadow=false` la apaga.
+     *
+     * <p>Encendida cuesta 1 texelFetch por bloque de distancia y por fuente con aporte: es el termino
+     * mas caro de la luz y por eso tiene interruptor propio. Apagada, el fragment queda EXACTAMENTE
+     * como estaba (el guard del shader mira {@code u_OrgGrid.w}).
+     */
+    public static final boolean SHADOW =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.shadow", "true"));
 
     /** Slots refrescados por frame. 256/64 = 4 => la caja entera se refresca en ~1 segundo a 60 fps. */
     private static final int SLOTS_PER_FRAME =
@@ -133,6 +145,17 @@ public final class VoxelOccupancyProbe {
             int sy = SectionPos.blockToSectionCoord(mc.player.getBlockY());
             int sz = SectionPos.blockToSectionCoord(mc.player.getBlockZ());
             VoxelOccupancyBuffer.tick(mc.level, sx, sy, sz, cb, SLOTS_PER_FRAME);
+            // [DELTA] L2 (2026-10-19): la MISMA grilla, ahora tambien como TEXTURA para el DDA del
+            // fragment. No hay conversion: el staging (4 bytes por palabra) ES el contenido de la
+            // textura R8G8B8A8_UINT (4 bytes por texel). El SSBO sirve al compute; el fragment del
+            // terreno NO puede leer storage buffers (el camino grafico no los declara).
+            VoxelOccupancyTexture.upload(VoxelOccupancyBuffer.staging());
+            Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
+            VoxelOccupancyTexture.setOrigin(
+                    VoxelOccupancyBuffer.originSx() * 16.0,
+                    VoxelOccupancyBuffer.originSy() * 16.0,
+                    VoxelOccupancyBuffer.originSz() * 16.0,
+                    cam.x, cam.y, cam.z, SHADOW);
             // 2) DESPUES disparar -- pero SOLO si no hay una lectura pendiente.
             //
             // MEDIDO (costo 2 corridas): disparar cada frame REINICIA el contador a N, asi que va

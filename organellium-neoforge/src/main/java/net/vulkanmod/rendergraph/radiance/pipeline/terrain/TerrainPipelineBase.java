@@ -52,6 +52,13 @@ abstract class TerrainPipelineBase {
         float[] u_DynLightArray;
         @Uniform(count = 32)
         float[] u_DynLightParamsArray;
+        // [DELTA] L2 (2026-10-19): ORIGEN de la caja de ocupacion, en BLOQUES y RELATIVO A LA CAMARA
+        // (xyz) + flag de habilitado (w). Va AL FINAL, despues de los arrays: std140 deja el bloque de
+        // los arrays en 224..352 y este vec4 cae en 352 (el bloque pasa de 352 a 368 bytes). El GLSL de
+        // terrain.fsh / terrain_fade.fsh tiene que declararlo IGUAL y AL FINAL del `uniform UBO`.
+        // El shader NO puede derivar el origen solo: `worldPos` es relativo a la camara y el origen de
+        // la caja es una posicion de mundo => hay que restarlos en la CPU y mandar el resultado.
+        Vector4f u_OrgGrid;
     }
 
     @PushConstantBlock
@@ -61,4 +68,10 @@ abstract class TerrainPipelineBase {
 
     @Sampler(binding = 2) int Sampler0;
     @Sampler(binding = 3) int Sampler2;
+    // [DELTA] L2 (2026-10-19): la GRILLA DE OCUPACION como textura, para el DDA del fragment.
+    // Por que textura y no storage buffer: el camino grafico del vendor NO declara storage buffers
+    // (Pipeline.java solo crea pools de UNIFORM_BUFFER_DYNAMIC y COMBINED_IMAGE_SAMPLER), asi que el
+    // SSBO de L1 sirve para el compute y NO para aca. El slot 5 estaba libre (1 = overlay, 2 = lightmap,
+    // 0/2/3 = samplers del terreno). El nombre del campo es el que resuelve el slot en el selector.
+    @Sampler(binding = 5) int Sampler5;
 }

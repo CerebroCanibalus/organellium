@@ -106,3 +106,31 @@ vec3 organellium_apply_light(vec3 texRgb, vec3 lightColor, float k, bool isEmitt
 
     return org_hsv2rgb(hsv);
 }
+
+// [DELTA] L4 (2026-10-19): CROSSFADE -- "una sola luz" en vez de dos superpuestas.
+//
+// EL PROBLEMA (reportado, con captura): vanilla aporta SU luz y nuestro modelo AGREGA la suya ENCIMA
+// => se ven DOS luces, con formas distintas (los escalones discretos de vanilla + nuestro blob suave) y
+// SUMADAS en el borde. El General lo describio exacto: "cuando me alejo es la vanilla, cuando me
+// acerco la nuestra ... debe ser SOLO UNA".
+//
+// LA SOLUCION: donde nuestra fuente manda (w), la contribucion de vanilla se DESCUENTA en vez de
+// sumarse. w = 0 => vanilla exacto; w = 1 => solo nuestro modelo; en el medio, una transicion. Es un
+// REEMPLAZO, no una suma: por eso desaparece la superposicion.
+//
+// POR QUE CON UNA PERILLA (ORG_CROSSFADE) Y NO AL 100%: nuestro modelo trabaja sobre la TEXTURA y NO
+// sabe de la luz del SOL. Al 100%, un fragmento cerca de una antorcha en un area soleada quedaria a
+// plena textura (mas brillante que el suelo iluminado por el sol). La perilla acota cuanto manda
+// nuestro modelo; se calibra mirando, como ORG_GAIN y ORG_SAT_PUSH.
+const float ORG_CROSSFADE = 0.6;
+
+// Aplica el crossfade de UNA fuente.
+//   texRgb     : color de la TEXTURA (SIN luz) -- lo que necesita el modelo de arriba
+//   vanillaRgb : el color CON la luz de vanilla ya aplicada (tex x lightmap x tinte)
+vec3 organellium_crossfade(vec3 texRgb, vec3 vanillaRgb, vec3 lightColor, float k, bool isEmitterBlock) {
+    if (k <= 0.0) {
+        return vanillaRgb;                  // inerte: identico a vanilla
+    }
+    vec3 ourLit = organellium_apply_light(texRgb, lightColor, k, isEmitterBlock);
+    return mix(vanillaRgb, ourLit, min(k, 1.0) * ORG_CROSSFADE);
+}
