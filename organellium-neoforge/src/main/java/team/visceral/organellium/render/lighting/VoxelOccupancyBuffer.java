@@ -156,18 +156,24 @@ public final class VoxelOccupancyBuffer {
      * es lo que <b>se subio</b>, no lo que hay en la cache.
      */
     public static long[] checksum() {
-        long sum = 0L;
+        // [DELTA] L1: la suma se acumula en 32 BITS (int, con vuelta), NO en 64.
+        //
+        // MEDIDO (costo 1 corrida): el shader suma en `uint` (32 bits, con vuelta) y la CPU sumaba en
+        // 64 => los dos numeros NO PUEDEN coincidir. El sintoma fue exactamente ese y es diagnostico
+        // por si solo: `bits` y `nonZero` coincidian EXACTO (no tienen vuelta) y `sum` no. O sea: la
+        // verificacion estaba mal, el transporte estaba bien. (o_O)
+        int sum32 = 0;
         long bits = 0L;
         long nonZero = 0L;
         for (int i = 0; i < SLOTS * INTS_PER_SLOT; i++) {
             int w = STAGING.get(i);
-            sum += Integer.toUnsignedLong(w);
+            sum32 += w;
             bits += Integer.bitCount(w);
             if (w != 0) {
                 nonZero++;
             }
         }
-        return new long[]{sum, bits, nonZero};
+        return new long[]{Integer.toUnsignedLong(sum32), bits, nonZero};
     }
 
     public static StorageBuffer buffer() {

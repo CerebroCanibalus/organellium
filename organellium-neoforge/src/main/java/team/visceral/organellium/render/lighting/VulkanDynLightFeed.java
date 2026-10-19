@@ -71,10 +71,12 @@ public final class VulkanDynLightFeed {
             // [DELTA] L2-Vulkan multi-fuente: se traza TAMBIEN `fuentes` (cuantas ranuras del array
             // tienen w > 0). Sin ese numero, "el array llego" y "llego solo la primaria" se ven igual
             // en el log => con 2+ luces cerca el contador tiene que ser >= 2.
+            // [DELTA] L3 (2026-10-19): y `candidatos`, que es lo que verifica la POLITICA: con solo
+            // emisores colocados + la mano el numero seria chico; si sube, las ENTIDADES aportaron.
             LOGGER.info("[DynLight/Vulkan] feed activo: posVista=({}, {}, {}) intensidad={} color=({}, {}, {}) "
-                            + "(radio={}, fuentes={}/{}, dim={})",
+                            + "(radio={}, fuentes={}/{}, candidatos={}, dim={})",
                     dyn[0], dyn[1], dyn[2], dyn[3], dyn[4], dyn[5], dyn[6], DynLightState.radius(),
-                    DynLightState.sourceCount(), DynLightState.MAX_SOURCES,
+                    DynLightState.sourceCount(), DynLightState.MAX_SOURCES, DynLightCandidates.count(),
                     mc.level == null ? "?" : mc.level.dimension().location());
         }
     }
