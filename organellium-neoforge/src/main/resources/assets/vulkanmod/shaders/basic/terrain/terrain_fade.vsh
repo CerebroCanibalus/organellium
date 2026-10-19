@@ -12,6 +12,9 @@ layout (binding = 0) uniform UniformBufferObject {
     // [DELTA] C2-fix (2026-10-19): ver terrain.vsh -- 1 = el CAMPO es dueno del nivel de bloque (se
     // muestrea la COLUMNA DE CIELO), 0 = lectura de vanilla. Mismo layout y mismo espejo Java.
     float u_FieldSky;
+    // [DELTA] C2c (2026-10-19): ORIGEN de la caja del CAMPO (xyz, relativo a la camara) + flag (w).
+    // AL FINAL del bloque: std140 lo deja en 96 (el bloque pasa de 96 a 112). Mismo espejo Java.
+    vec4 u_OrgField;
 };
 
 layout (push_constant) uniform pushConstant {
@@ -19,6 +22,12 @@ layout (push_constant) uniform pushConstant {
 };
 
 layout (binding = 3) uniform sampler2D Sampler2;
+// [DELTA] C2c (2026-10-19): el CAMPO, en la etapa VERTEX (mismo binding 6: el descriptor es visible
+// en todas las etapas graficas).
+layout (binding = 6) uniform usampler2D Sampler6;
+
+// [DELTA] C2c (2026-10-19): muestreo del campo (despues del UBO: usa `u_OrgField` y `Sampler6`).
+#include "organellium_field.glsl"
 
 
 layout (location = 0) out float vertexDistance;
@@ -48,8 +57,22 @@ void main() {
     gl_Position = MVP * pos;
 
     vertexDistance = fog_distance(pos.xyz, 0);
-    vertexColor = Color * (u_FieldSky > 0.5 ? sample_lightmap_sky(Sampler2, Position.a)
-                                            : sample_lightmap2(Sampler2, Position.a));
+    // [DELTA] C2c (2026-10-19): la luz se compone en el VERTICE (ver terrain.vsh: el reporte del
+    // General "la luz se ve cuadrada como en bloques" venia de muestrear el campo por fragmento y de
+    // recortar su presupuesto con el AO por vertice).
+    vec3 lightCol;
+    if (u_FieldSky > 0.5) {
+        vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
+        vec4 fld = orgFieldMask(pos.xyz);
+        vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
+        vec3 blockTerm = max(vec3(0.0), full - skyTerm);
+        vec3 room = max(vec3(0.0), vec3(1.0) - skyTerm);
+        vec3 own = min(fld.rgb, room);
+        lightCol = Color.rgb * skyTerm + mix(Color.rgb * blockTerm, own, fld.a);
+    } else {
+        lightCol = Color.rgb * sample_lightmap2(Sampler2, Position.a).rgb;
+    }
+    vertexColor = vec4(lightCol, Color.a);
     texCoord0 = UV0 * UV_INV;
     worldPos = pos.xyz;
     fadeAlpha = float((gl_InstanceIndex >> 24) & 127) / 127.0;

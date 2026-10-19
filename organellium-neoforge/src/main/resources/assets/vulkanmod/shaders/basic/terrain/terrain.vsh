@@ -17,6 +17,11 @@ layout (binding = 0) uniform UniformBufferObject {
     // 92 a 96 bytes) => el espejo Java (`TerrainPipelineBase.VertexUbo`) tiene que declararlo IGUAL y
     // AL FINAL. Los DOS lados o ninguno.
     float u_FieldSky;
+    // [DELTA] C2c (2026-10-19): ORIGEN de la caja del CAMPO, en bloques y RELATIVO A LA CAMARA (xyz) +
+    // flag (w). Va AL FINAL: std140 deja `u_FieldSky` en 92 y este vec4 cae en 96 (el bloque pasa de 96
+    // a 112 bytes). El GLSL tiene que declararlo IGUAL y AL FINAL, y el espejo Java es
+    // `TerrainPipelineBase.VertexUbo` (los DOS lados o ninguno).
+    vec4 u_OrgField;
 };
 
 layout (push_constant) uniform pushConstant {
@@ -24,6 +29,14 @@ layout (push_constant) uniform pushConstant {
 };
 
 layout (binding = 3) uniform sampler2D Sampler2;
+// [DELTA] C2c (2026-10-19): el CAMPO, en la etapa VERTEX. El descriptor del sampler es visible en
+// TODAS las etapas graficas (`ImageDescriptor.getStages` = ALL_GRAPHICS) => el mismo binding 6 sirve
+// para el vertex y para el fragment.
+layout (binding = 6) uniform usampler2D Sampler6;
+
+// [DELTA] C2c (2026-10-19): el muestreo del campo (compartido con el fragment). Va DESPUES del UBO
+// porque usa `u_OrgField` y `Sampler6`.
+#include "organellium_field.glsl"
 
 
 layout (location = 0) out float vertexDistance;
@@ -52,8 +65,35 @@ void main() {
     gl_Position = MVP * pos;
 
     vertexDistance = fog_distance(pos.xyz, 0);
-    vertexColor = Color * (u_FieldSky > 0.5 ? sample_lightmap_sky(Sampler2, Position.a)
-                                            : sample_lightmap2(Sampler2, Position.a));
+    // [DELTA] C2c (2026-10-19): LA LUZ SE COMPONE EN EL VERTICE (como el smooth lighting de vanilla).
+    //
+    // POR QUE (el reporte del General: "la luz se ve cuadrada como en bloques" + "fluctua"):
+    //  - Antes el campo se muestreaba POR FRAGMENT: el valor del campo (grilla de 2 bloques, oclusion
+    //    binaria) se veía entero en la pantalla => los bordes de sombra quantizados a 2 bloques.
+    //  - Y la composicion era `min(campo, 1 - vertexColor)`, con `vertexColor` = AO x cielo POR VERTICE:
+    //    el presupuesto de luz se recortaba en escalones de 1 bloque => parches con forma de bloque.
+    //
+    // AHORA: el campo se muestrea en el vertice (una vez por vertice, interpolado en la cara => suave,
+    // como el smooth lighting de vanilla), el AO NO recorta la luz del campo, y FUERA de la caja se usa
+    // el eje de bloque de vanilla (fallback) => no hay agujeros ni cortes.
+    vec3 lightCol;
+    if (u_FieldSky > 0.5) {
+        vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
+        vec4 fld = orgFieldMask(pos.xyz);
+        // El termino de BLOQUE de vanilla (el fallback fuera de la caja): `full - sky` es exactamente la
+        // parte de bloque (la tabla es max(bloque, cielo) + ambiente => la diferencia es la de bloque).
+        vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
+        vec3 blockTerm = max(vec3(0.0), full - skyTerm);
+        // El presupuesto que deja el CIELO (sin AO: el AO es por vertice y producia los parches).
+        vec3 room = max(vec3(0.0), vec3(1.0) - skyTerm);
+        vec3 own = min(fld.rgb, room);
+        // Dentro de la caja el campo REEMPLAZA al termino de bloque de vanilla (si se sumaran, la misma
+        // luz entraria dos veces); fuera entra el de vanilla; en el borde, el fade del campo mezcla.
+        lightCol = Color.rgb * skyTerm + mix(Color.rgb * blockTerm, own, fld.a);
+    } else {
+        lightCol = Color.rgb * sample_lightmap2(Sampler2, Position.a).rgb;
+    }
+    vertexColor = vec4(lightCol, Color.a);
     texCoord0 = UV0 * UV_INV;
     worldPos = pos.xyz;
 

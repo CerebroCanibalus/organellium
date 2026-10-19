@@ -31,6 +31,17 @@ abstract class TerrainPipelineBase {
         // (Es el unico consumidor de este VertexUbo: los pipelines de SOMBRA tienen el suyo,
         // ShadowTerrainPipelineBase.VertexUbo, y usan shadow_terrain.vsh.)
         float u_FieldSky;
+        // [DELTA] C2c (2026-10-19): ORIGEN de la caja del CAMPO, en bloques y RELATIVO A LA CAMARA
+        // (xyz) + flag de habilitado (w). Va AL FINAL: std140 deja `u_FieldSky` en 92 y este vec4 cae
+        // en 96 (el bloque pasa de 96 a 112 bytes). El GLSL tiene que declararlo IGUAL y AL FINAL.
+        //
+        // POR QUE EL VERTICE LO NECESITA: el campo se aplica POR VERTICE (smooth lighting de vanilla:
+        // la luz se promedia en las esquinas de cada cara => suave, sin los escalones de 2 bloques que
+        // se veian al muestrearlo por fragmento). El fragment solo lo lee en el modo debug.
+        //
+        // El VALOR es el mismo que el del fragment (se resuelve por nombre contra
+        // `Uniforms.vec4f_uniformMap`): los dos lados o ninguno.
+        Vector4f u_OrgField;
     }
 
     @Ubo(stage = Stage.FRAGMENT, binding = 1)

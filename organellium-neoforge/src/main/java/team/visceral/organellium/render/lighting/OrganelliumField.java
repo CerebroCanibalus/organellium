@@ -355,15 +355,56 @@ public final class OrganelliumField {
         markDirtyAround(((sy * BOX_Z) + sz) * BOX_X + sx);
     }
 
-    /** Todo el atlas. Se usa al mover la caja y al cambiar el alcance. */
+    /**
+     * Todo el atlas. Se usa al mover la caja y al cambiar el alcance.
+     *
+     * <p>[DELTA] 2026-10-19: ORDEN POR DISTANCIA AL JUGADOR. La cola se consume del FONDO (LIFO), asi
+     * que para que lo PRIMERO que se hornee sea lo que el jugador esta mirando, se empuja del mas LEJOS
+     * al mas cerca. Sin esto, al mover la caja (que marca las 256 secciones) el areaVisible tardaba
+     * 0,53 s en corregirse => el General veia "luz que se filtra cerca mio" y "fluctua".
+     *
+     * <p>El centro de la caja ES el jugador (el ancla es su seccion) => no hace falta Minecraft aca.
+     */
     public static void markDirtyAll() {
+        int cx = VoxelOccupancyBuffer.originSx() + BOX_X / 2;
+        int cy = VoxelOccupancyBuffer.originSy() + BOX_Y / 2;
+        int cz = VoxelOccupancyBuffer.originSz() + BOX_Z / 2;
+        // Selection sort por distancia DESCENDENTE (n = 256 => 32K comparaciones por movimiento: una
+        // vez cada varios segundos, 0,1 ms: irrelevante al lado del re-horneado que dispara).
+        Integer[] order = new Integer[SLOTS];
+        for (int i = 0; i < SLOTS; i++) {
+            order[i] = i;
+        }
+        for (int i = 0; i < SLOTS; i++) {
+            int best = i;
+            int bestD = -1;
+            for (int j = i; j < SLOTS; j++) {
+                int s = order[j];
+                int x = s % BOX_X;
+                int rest = s / BOX_X;
+                int z = rest % BOX_Z;
+                int y = rest / BOX_Z;
+                int dx = x - cx;
+                int dy = y - cy;
+                int dz = z - cz;
+                int d = dx * dx + dy * dy + dz * dz;
+                if (d > bestD) {
+                    bestD = d;
+                    best = j;
+                }
+            }
+            Integer tmp = order[i];
+            order[i] = order[best];
+            order[best] = tmp;
+        }
         synchronized (DIRTY_LOCK) {
             queueCount = 0;
             for (int i = 0; i < SLOTS; i++) {
                 DIRTY[i] = false;
             }
+            // Del mas lejos al mas cerca => el LIFO saca primero lo mas cerca del jugador.
             for (int i = 0; i < SLOTS; i++) {
-                pushDirty(i);
+                pushDirty(order[i]);
             }
         }
     }
@@ -512,7 +553,17 @@ public final class OrganelliumField {
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
 
             bakePipeline.bind(cb);
-            for (int i = 0; i < BAKES_PER_FRAME; i++) {
+            // [DELTA] 2026-10-19: PRESUPUESTO ADAPTATIVO. Cuando la caja se movio hay 256 secciones
+            // sucias; a 8 por frame el areaVisible tardaba 0,53 s en corregirse. Con la cola ORDENADA
+            // POR CERCANIA (markDirtyAll) lo que el jugador esta mirando ya esta bien en los primeros
+            // frames; el resto se rellena en segundo plano. Se sube el presupuesto a 2x SOLO con la
+            // cola larga (tormenta) y se vuelve al normal cuando se vacia: el trabajo TOTAL es el mismo
+            // (solo se reparte en menos frames), asi que el costo promedio no sube.
+            int budget = BAKES_PER_FRAME;
+            if (pending() > BAKES_PER_FRAME * 4) {
+                budget = BAKES_PER_FRAME * 2;
+            }
+            for (int i = 0; i < budget; i++) {
                 int slot;
                 synchronized (DIRTY_LOCK) {
                     if (queueCount == 0) {

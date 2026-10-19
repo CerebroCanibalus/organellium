@@ -57,9 +57,11 @@ layout(binding = 5) uniform usampler2D Sampler5;
 // horneado no sirve aca.
 layout(binding = 6) uniform usampler2D Sampler6;
 
-const int ORG_BOX_X = 8;
-const int ORG_BOX_Y = 4;
-const int ORG_BOX_Z = 8;
+// [DELTA] C2c (2026-10-19): el muestreo del CAMPO vive en `organellium_field.glsl` (compartido con
+// el vertex: el campo se aplica POR VERTICE y aqui solo queda el modo debug). El include va DESPUES
+// del UBO porque usa `u_OrgField` y `Sampler6`.
+#include "organellium_field.glsl"
+
 const int ORG_SLOT_WORDS = 128;
 
 // Una palabra de 32 bits de la grilla. Un texel = un uint32 (4 bytes) => se rearma desde uvec4.
@@ -114,59 +116,9 @@ bool orgOccluded(vec3 from, vec3 to, float step) {
 // EN ESPACIO DE MUNDO: los vecinos de una muestra son contiguos de verdad (cruzan de seccion sin
 // problema) y el resultado es suave. Sigue siendo mas barato que el DDA + el loop de K fuentes.
 //
-// Las constantes del atlas van a nivel de archivo y ANTES de las funciones: GLSL exige declaracion antes
-// de uso y el error apunta a la constante, no a la funcion (landmine medida, 1 corrida).
-const int TILE_W = 64;
-const int TILE_H = 8;
-const int TILES_PER_ROW = 16;
-const int FIELD_LATTICE = 8;         // muestras por eje de seccion (1 cada 2 bloques)
-
-/** Una muestra del campo, por INDICE DE MUESTRA en el espacio de la caja (no del tile).
- *  OJO: el parametro NO se puede llamar `sample` -- es palabra RESERVADA en GLSL y el error que da es
- *  `unexpected SAMPLE, expecting RIGHT_PAREN` (medido, costo 1 corrida: yo mismo escribi la lista de
- *  reservadas en el plan y despues use una). */
-vec3 fieldSample(ivec3 smp) {
-    ivec3 maxSample = ivec3(ORG_BOX_X * FIELD_LATTICE - 1, ORG_BOX_Y * FIELD_LATTICE - 1,
-                            ORG_BOX_Z * FIELD_LATTICE - 1);
-    smp = clamp(smp, ivec3(0), maxSample);
-    ivec3 sec = smp >> 3;                          // 8 muestras por eje de seccion
-    ivec3 ls = smp & 7;
-    int slot = ((sec.y * ORG_BOX_Z) + sec.z) * ORG_BOX_X + sec.x;
-    int tileX = slot % TILES_PER_ROW;
-    int tileY = slot / TILES_PER_ROW;
-    ivec2 texel = ivec2(tileX * TILE_W + ls.y * 8 + ls.x, tileY * TILE_H + ls.z);
-    uvec4 t = texelFetch(Sampler6, texel, 0);
-    return vec3(t.rgb) / 255.0;
-}
-
-vec3 orgField(vec3 blockWorld) {
-    if (u_OrgField.w <= 0.0) {
-        return vec3(0.0);
-    }
-    vec3 local = floor(blockWorld) - u_OrgField.xyz;
-    if (local.x < 0.0 || local.y < 0.0 || local.z < 0.0) {
-        return vec3(0.0);
-    }
-    if (local.x >= float(ORG_BOX_X * 16) || local.y >= float(ORG_BOX_Y * 16)
-            || local.z >= float(ORG_BOX_Z * 16)) {
-        return vec3(0.0);              // fuera de la caja: sin dato => sin aporte (mejor que inventar luz)
-    }
-    ivec3 l = ivec3(local);
-    ivec3 s0 = l >> 1;                             // indice de la muestra (2 bloques cada una)
-    vec3 fr = vec3(l - (s0 << 1)) * 0.5;           // fraccion dentro de la celda: 0 o 0.5
-    vec3 light = vec3(0.0);
-    for (int dz = 0; dz <= 1; dz++) {
-        for (int dy = 0; dy <= 1; dy++) {
-            for (int dx = 0; dx <= 1; dx++) {
-                float w = (dx == 0 ? 1.0 - fr.x : fr.x)
-                        * (dy == 0 ? 1.0 - fr.y : fr.y)
-                        * (dz == 0 ? 1.0 - fr.z : fr.z);
-                light += w * fieldSample(s0 + ivec3(dx, dy, dz));
-            }
-        }
-    }
-    return light;
-}
+// [DELTA] C2c (2026-10-19): `fieldSample` y `orgFieldMask` viven AHORA en `organellium_field.glsl`,
+// porque el campo se muestrea en el VERTICE (smooth lighting de vanilla) y el fragment solo lo usa en
+// el modo debug. Ver el include: ahi esta el codigo y el por que del fade del borde.
 
 layout(binding = 2) uniform sampler2D Sampler0;
 layout(binding = 4) uniform sampler2D Sampler4;
@@ -235,7 +187,7 @@ void main() {
         // El tinte AZUL constante es el marcador de "este shader SI se esta dibujando": sin el, una
         // pantalla negra es indistinguible de "el terreno no se dibuja" (y manda a buscar el bug al
         // lugar equivocado). Si se ve azul oscuro => el terreno dibuja y `orgField` devuelve 0.
-        fragColor = vec4(orgField(worldPos) * 3.0 + vec3(0.0, 0.0, 0.2), 1.0);
+        fragColor = vec4(orgFieldMask(worldPos).rgb * 3.0 + vec3(0.0, 0.0, 0.2), 1.0);
         return;
     }
     if (CamilleActive < 0.5) {
@@ -305,25 +257,11 @@ void main() {
                 vanillaColor.rgb = organellium_apply_light(vanillaColor.rgb, lightColor, min(kSum, 1.0), emitterHit);
             }
         }
-    // [DELTA] C2-fix (2026-10-19): EL CAMPO ENTRA COMO LUZ, CON PRESUPUESTO.
-    //
-    // POR QUE SUMAR Y NO MULTIPLICAR: en una CUEVA el termino de cielo es 0 => multiplicar daria CERO
-    // aporte del campo justo donde mas se necesita. Sumado, el campo ilumina la cueva y en el exterior
-    // se suma a la luz del sol.
-    //
-    // POR QUE CON PRESUPUESTO (`min(propia, 1 - vertexColor)`) Y NO A SECAS: la irradiancia SUMA, pero
-    // un pixel no puede pasar de blanco. Sumar a secas LAVABA el terreno cerca de un emisor de dia
-    // (donde el sol ya llena el pixel) -- y esa es la mitad del reporte del General ("no se mezcla con
-    // la luz ambiental del sol o la noche"). Con el presupuesto la luz propia LLENA lo que la ambiente
-    // dejo libre: de noche aporta entera, de dia no aporta (el sol ya esta ahi) y al atardecer entra de
-    // a poco. Y MEZCLA COLOR por construccion: son dos terminos RGB que se suman.
-    //
-    // POR QUE MULTIPLICA AL COLOR CRUDO DE LA TEXTURA y no a `vanillaColor`: el tinte de bioma y el AO
-    // viven DENTRO de `vertexColor` mezclados con la luz => no se pueden separar (mejora declarada: C6).
-    vec3 fieldLight = orgField(worldPos);
-    vec3 ownLight = fieldLight;
-    vec3 room = max(vec3(0.0), vec3(1.0) - vertexColor.rgb);
-    vanillaColor.rgb += texelColor.rgb * min(ownLight, room);
+    // [DELTA] C2c (2026-10-19): EL CAMPO YA NO SE APLICA ACA. Entra por el VERTICE (smooth lighting
+    // de vanilla): el valor del campo se interpola en la cara y no se ve a 2 bloques ni recortado por el
+    // AO. Y la composicion con el CIELO y con el termino de bloque de vanilla se hace en el vertex, donde
+    // estan las DOS fuentes (el lightmap y el campo) => una sola autoridad por pixel y sin doble cuenta.
+    // Ver terrain.vsh y `organellium_field.glsl`.
 
     fragColor = linear_fog(vanillaColor, vertexDistance, FogStart, FogEnd, FogColor);
         return;
@@ -397,8 +335,10 @@ void main() {
     //
     // Va ANTES del sombreado de relieve/POM a proposito: esos multiplicadores son de la SUPERFICIE, no
     // de la luz, asi que la luz propia tambien tiene que recibirlos.
-    vec3 fieldRoom = max(vec3(0.0), vec3(1.0) - vertexColor.rgb);
-    color.rgb += texel.rgb * min(orgField(worldPos), fieldRoom);
+    //
+    // [DELTA] C2c (2026-10-19): EL CAMPO NO SE APLICA ACA: entra por el VERTICE (ver terrain.vsh). El
+    // termino de luz propia ya viene dentro de `vertexColor`, con el presupuesto y el fallback de
+    // vanilla resueltos alla => aca solo queda la superficie (POM/relieve/normal).
 
     vec4 nSample = textureLod(Sampler4, uv, 0.0);
     vec2 nxy = nSample.rg * 2.0 - 1.0;
