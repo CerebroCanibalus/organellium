@@ -50,6 +50,8 @@ void main() {
     // compondria y el brillo se multiplicaria).
     if (u_DynLight.w > 0.0) {
         float kSum = 0.0;
+        float bestK = 0.0;
+        vec3 bestColor = vec3(0.0);
         vec3 colSum = vec3(0.0);
         bool emitterHit = false;
         for (int i = 0; i < 8; i++) {
@@ -64,17 +66,19 @@ void main() {
             // El lightmap de vanilla YA sabe si hay un muro entre la fuente y este punto => se usa como
             // proxy de oclusion. Costo CERO (el dato viene interpolado del vertice). Piso 0.35: un rincon
             // oscuro se atenua pero no queda negro. Calibrable.
-            k *= mix(0.35, 1.0, clamp(dot(lightMapColor.rgb, vec3(0.2126, 0.7152, 0.0722)) * 1.5, 0.0, 1.0));
+            k *= mix(0.5, 1.0, smoothstep(0.0, 1.0, dot(lightMapColor.rgb, vec3(0.2126, 0.7152, 0.0722))));
 
             kSum += k;
-            colSum += prm.yzw * k;
+            // AUTORIDAD DEL COLOR: manda la fuente DOMINANTE (k maximo), NO un promedio.
+            // El promedio variaba con la posicion => la luz se veia FLUCTUAR al acercarse.
+            if (k > bestK) { bestK = k; bestColor = prm.yzw; }
             // el bloque EMISOR se afecta un 25% menos (se distingue y no se satura).
             if (distance(floor(v_FragViewPos), floor(src.xyz)) < 0.5) {
                 emitterHit = true;
             }
         }
         if (kSum > 0.0) {
-            vec3 lightColor = colSum / kSum;
+            vec3 lightColor = bestColor;
             color.rgb = organellium_apply_light(color.rgb, lightColor, min(kSum, 1.0), emitterHit);
         }
     }

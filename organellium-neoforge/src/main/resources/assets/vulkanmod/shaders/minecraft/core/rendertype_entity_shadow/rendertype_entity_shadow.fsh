@@ -42,6 +42,8 @@ void main() {
     // compondria y el brillo se multiplicaria).
     if (u_DynLight.w > 0.0) {
         float kSum = 0.0;
+        float bestK = 0.0;
+        vec3 bestColor = vec3(0.0);
         vec3 colSum = vec3(0.0);
         bool emitterHit = false;
         for (int i = 0; i < 8; i++) {
@@ -53,14 +55,16 @@ void main() {
             att *= att;
             float k = att * src.w;
             kSum += k;
-            colSum += prm.yzw * k;
+            // AUTORIDAD DEL COLOR: manda la fuente DOMINANTE (k maximo), NO un promedio.
+            // El promedio variaba con la posicion => la luz se veia FLUCTUAR al acercarse.
+            if (k > bestK) { bestK = k; bestColor = prm.yzw; }
             // el bloque EMISOR se afecta un 25% menos (se distingue y no se satura).
             if (distance(floor(v_FragViewPos), floor(src.xyz)) < 0.5) {
                 emitterHit = true;
             }
         }
         if (kSum > 0.0) {
-            vec3 lightColor = colSum / kSum;
+            vec3 lightColor = bestColor;
             color.rgb = organellium_apply_light(color.rgb, lightColor, min(kSum, 1.0), emitterHit);
         }
     }

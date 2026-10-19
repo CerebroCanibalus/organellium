@@ -30,8 +30,9 @@ const float ORG_HUE_STRENGTH = 0.5;
 const float ORG_HUE_DIRECTION = -1.0;
 // Cuanto sube el brillo por unidad de k.
 const float ORG_GAIN = 0.55;
-// TECHO del valor: no se pasa de aca, para no saturar a blanco puro.
-const float ORG_MAX_VALUE = 0.92;
+// TECHO del valor: no se pasa de aca, para no saturar a blanco puro. 0.98 (y no 0.92): con 0.92 el
+// brillo bajaba tanto que el BLOOM perdia sus zonas mas brillantes (reportado con capturas).
+const float ORG_MAX_VALUE = 0.98;
 // El bloque que EMITE se afecta un 25% menos.
 const float ORG_EMITTER_DAMP = 0.75;
 
@@ -77,8 +78,12 @@ vec3 organellium_apply_light(vec3 texRgb, vec3 lightColor, float k, bool isEmitt
     // 1b) una luz "sucia" (poca saturacion) desatura menos: se mezcla la saturacion, no se reemplaza.
     hsv.y = mix(hsv.y, hsv.y * (0.6 + 0.4 * lhsv.y), k);
 
-    // 2) BRILLO con TECHO: sube V pero satura => un bloque muy iluminado NO se lava a blanco.
-    hsv.z = min(hsv.z + k * lhsv.z * ORG_GAIN, ORG_MAX_VALUE);
+    // 2) BRILLO: NO se toca. La AUTORIDAD del brillo es el LIGHTMAP de vanilla -- UNA sola fuente de
+    // verdad. Si nosotros tambien subieramos el brillo habria DOS sistemas compitiendo: el resultado
+    // no coincide con el de Minecraft, el bloom pierde sus zonas brillantes, y el mismo bloque se ve
+    // distinto segun cuantas luces haya. Nuestro aporte es SOLO el color (el tono), que es justo lo
+    // que vanilla no hace.
+    // (ORG_GAIN / ORG_MAX_VALUE quedan sin uso a proposito: son la perilla del brillo viejo.)
 
     return org_hsv2rgb(hsv);
 }
