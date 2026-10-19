@@ -23,6 +23,13 @@ param(
     [string]$Cmds = '',
     # [DELTA] 2026-10-19: la lista de camaras, separadas por ';'. La foto i se toma desde la camara i.
     [Parameter(Mandatory = $true)][string]$Cams,
+    # [DELTA] 2026-10-19: ESCENAS PREDEFINIDAS (reproducibles). "custom" = la que venga en -Cmds.
+    # La escena 'sol' es la que hace visible la sombra del sol/luna (F-SUN): al aire libre, con un
+    # pilar, un mob (silueta) y una antorcha (el campo de irradiancia). OJO: hay que ABRIR el volumen
+    # sobre la plataforma (fill ... air), si no la camara queda DENTRO del terreno y no hay cielo =>
+    # el termino de cielo es 0 y no se ve ni la sombra del sol ni la luz del dia.
+    [ValidateSet('custom', 'sol', 'cueva')]
+    [string]$Scene = 'custom',
     [long]$Daytime = 18000,
     [int]$Wait = 60,
     [int]$Settle = 150,
@@ -60,6 +67,31 @@ $n = $camList.Count
 if ($n -lt 1) {
     Write-Host "[FAIL] no hay camaras en -Cams"
     exit 1
+}
+
+# [DELTA] 2026-10-19: las escenas predefinidas. `gamerule sendCommandFeedback false` va SIEMPRE
+# primero: sin el, el chat de la esquina (que cambia con cada comando) ensucia la comparacion y el
+# test mide el chat, no la luz.
+if ($Scene -eq 'sol') {
+    $Cmds = 'gamerule sendCommandFeedback false;' +
+            'fill -14 95 -14 14 95 14 stone;' +
+            'fill -14 96 -14 14 112 14 air;' +
+            'fill -2 96 0 -2 104 0 stone;' +
+            'summon minecraft:pig 2 96 2 {Tags:["orgtest"]};' +
+            'data merge entity @e[tag=orgtest,limit=1] {NoAI:1b};' +
+            'setblock -6 96 4 minecraft:torch;' +
+            'tp @s 0 99 10 0 50'
+} elseif ($Scene -eq 'cueva') {
+    $Cmds = 'gamerule sendCommandFeedback false;' +
+            'fill -10 200 -10 10 200 10 stone;' +
+            'fill -10 201 -10 10 210 10 air;' +
+            'fill -10 201 -10 10 210 -10 stone;' +
+            'fill 2 201 0 2 206 0 stone;' +
+            'setblock 0 201 0 minecraft:torch;' +
+            'tp @s 0 201 6 0 30'
+} else {
+    # 'custom': la escena que venga. Se antepone el corte del feedback del chat.
+    $Cmds = 'gamerule sendCommandFeedback false;' + $Cmds
 }
 
 if (-not $NoRun) {

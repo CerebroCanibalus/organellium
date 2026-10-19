@@ -15,6 +15,11 @@ layout (binding = 0) uniform UniformBufferObject {
     // [DELTA] C2c (2026-10-19): ORIGEN de la caja del CAMPO (xyz, relativo a la camara) + flag (w).
     // AL FINAL del bloque: std140 lo deja en 96 (el bloque pasa de 96 a 112). Mismo espejo Java.
     vec4 u_OrgField;
+    // [DELTA] F0 (2026-10-19): la MISMA origen de la caja, en SECCIONES DE MUNDO (xyz) + 0 (w). AL
+    // FINAL del bloque (112 -> 128 bytes). Mismo espejo Java (`TerrainPipelineBase.VertexUbo`).
+    // Ver terrain.vsh: el muestreo del campo usa el ANILLO del atlas y la seccion de MUNDO tiene que
+    // ser EXACTA (sin camara) para que la luz no se corra un bloque en el borde de seccion.
+    vec4 u_OrgFieldSec;
 };
 
 layout (push_constant) uniform pushConstant {

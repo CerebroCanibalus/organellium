@@ -356,6 +356,13 @@ neoForge {
     providers.systemProperty("organellium.light.field.debug").orNull?.let {
         systemProperty("organellium.light.field.debug", it)
     }
+    // [DELTA] F0 (2026-10-19): el halo de la columna que SALE (ver `OrganelliumField.RING_TRAILING`).
+    // Kill-switch `?` (default TRUE): con `false` solo se re-hornea la columna que entra (32-64
+    // secciones) => mas rapido, pero la sonda [FieldProbe] puede dar DESAJUSTES. Con `orNull` (el
+    // default vive en el CODIGO).
+    providers.systemProperty("organellium.light.field.ring.trailing").orNull?.let {
+        systemProperty("organellium.light.field.ring.trailing", it)
+    }
     // [DELTA] 2026-10-19: "este run ES de harness" => el autopilot falla RAPIDO si no hay request.
     // Sin esto (juego normal) el autopilot queda INERTE y el juego NO se cierra (ver BenchmarkAutoPilot).
     providers.systemProperty("organellium.benchmark.expected").orNull?.let {
@@ -958,6 +965,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // argumento se pasaba pero nadie lo leia => `gametest --filter X` corria los 20 tests.
             // Se reenvia la property (patron orNull: el default vive en el codigo).
             providers.systemProperty("organellium.testPrefix").orNull?.let {
+                systemProperty("organellium.testPrefix", it)
+            }
+            // Y el puente desde la propiedad de GRADLE: el dispatcher (`organellium.ps1`) pasa
+            // `-Porganellium.testPrefix=<prefijo>` => sin este puente el `--filter` sigue sin filtrar.
+            providers.gradleProperty("organellium.testPrefix").orNull?.let {
                 systemProperty("organellium.testPrefix", it)
             }
             // F8.4.D.1: JFR profiling — activado con -Porganellium.jfr.enabled=true.

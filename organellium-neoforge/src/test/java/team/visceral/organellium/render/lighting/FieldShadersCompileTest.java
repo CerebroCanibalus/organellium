@@ -1,0 +1,60 @@
+// [DELTA] F0 (2026-10-19): gate OFFLINE de los shaders del CAMPO DE IRRADIANCIA y del terreno.
+// El compute `field_bake.csh` y los shaders del terreno se compilan SOLO en runtime (shaderc via
+// LWJGL), asi que un error de GLSL aparece al lanzar el cliente (y el cliente no se puede lanzar en
+// el flujo de verificacion). Este test los compila con el MISMO compilador que usa `PipelineFactory`
+// y `ComputePipeline` en runtime.
+// Mismo patron que `DepthEdgePresentShaderTest` (los natives de shaderc solo existen en Windows:
+// fuera de ahi el test se omite con `Assumptions`).
+package team.visceral.organellium.render.lighting;
+
+import net.vulkanmod.vulkan.shader.SPIRVUtils;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class FieldShadersCompileTest {
+
+    private static final String BAKE = "/assets/vulkanmod/shaders/basic/field_bake/field_bake";
+    private static final String TERRAIN = "/assets/vulkanmod/shaders/basic/terrain/terrain";
+    private static final String TERRAIN_FADE = "/assets/vulkanmod/shaders/basic/terrain/terrain_fade";
+
+    @Test
+    void fieldBakeComputesToSpirv() {
+        assumeWindows();
+        compile(BAKE + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
+    }
+
+    @Test
+    void terrainShadersCompileToSpirv() {
+        assumeWindows();
+        compile(TERRAIN + ".vsh", SPIRVUtils.ShaderKind.VERTEX_SHADER);
+        compile(TERRAIN + ".fsh", SPIRVUtils.ShaderKind.FRAGMENT_SHADER);
+    }
+
+    @Test
+    void terrainFadeShadersCompileToSpirv() {
+        assumeWindows();
+        compile(TERRAIN_FADE + ".vsh", SPIRVUtils.ShaderKind.VERTEX_SHADER);
+        compile(TERRAIN_FADE + ".fsh", SPIRVUtils.ShaderKind.FRAGMENT_SHADER);
+    }
+
+    private static void assumeWindows() {
+        Assumptions.assumeTrue(
+                System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win"),
+                "natives de shaderc solo en Windows (contrato .bat del repo)");
+    }
+
+    /**
+     * Compila como lo hace `ComputePipeline`/`PipelineFactory` en runtime: una falla de GLSL ahi
+     * lanza RuntimeException con el mensaje de shaderc -> el test falla con ese texto.
+     */
+    private static void compile(String path, SPIRVUtils.ShaderKind kind) {
+        SPIRVUtils.SPIRV spirv = SPIRVUtils.compileShaderAbsoluteFile(path, kind);
+        assertNotNull(spirv, "sin SPIR-V: " + path);
+        assertNotNull(spirv.bytecode(), "bytecode nulo: " + path);
+        assertTrue(spirv.bytecode().remaining() > 0, "SPIR-V vacio: " + path);
+        spirv.free();
+    }
+}

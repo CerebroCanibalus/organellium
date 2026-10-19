@@ -89,6 +89,12 @@ public abstract class LevelRendererMixin {
         // propio flag y el camino del vendor se queda igual.
         if (!cfg.isCamille() && !team.visceral.organellium.render.lighting.SunShadow.ENABLED)
             return;
+        // [DELTA] F-SUN (2026-10-19): con nuestro flag, las entidades ya se metieron en el shadow map
+        // ANTES de dibujar el terreno (`DefaultMainPass.renderEntityCasters`, en FRAME_START): si se
+        // metieran aqui, llegarian TARDE => el terreno se dibujaria sin su silueta.
+        if (team.visceral.organellium.render.lighting.SunShadow.ENABLED) {
+            return;
+        }
 
         Vec3 pos = camera.getPosition();
         float partialTick = deltaTracker.getGameTimeDeltaPartialTick(false);

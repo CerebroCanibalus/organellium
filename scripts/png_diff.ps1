@@ -38,11 +38,13 @@ try {
     }
     $w = $imgA.Width
     $h = $imgA.Height
-    $rect = New-Object System.Drawing.Rectangle 0, 0, $w, $h
+    # OJO: el nombre NO puede ser `$rect`: PowerShell no distingue mayusculas y colisionaria con el
+    # parametro `-Rect` (la region de interes) => LockBits recibia una cadena y reventaba.
+    $fullRect = New-Object System.Drawing.Rectangle 0, 0, $w, $h
     # LockBits: leer pixel a pixel con GetPixel es ~100x mas lento y con 1920x1080 se nota.
     $fmt = [System.Drawing.Imaging.PixelFormat]::Format32bppArgb
-    $bitsA = $imgA.LockBits($rect, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, $fmt)
-    $bitsB = $imgB.LockBits($rect, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, $fmt)
+    $bitsA = $imgA.LockBits($fullRect, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, $fmt)
+    $bitsB = $imgB.LockBits($fullRect, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, $fmt)
     try {
         $stride = $bitsA.Stride
         $bytes = $stride * $h

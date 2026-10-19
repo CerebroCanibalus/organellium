@@ -608,6 +608,20 @@ public class DefaultMainPass implements MainPass {
         this.shadowRefreshFrames--;
 
         this.shadowMap.render(commandBuffer, stack, lx, ly, lz);
+        // [DELTA] F-SUN (2026-10-19): las ENTIDADES en el shadow map, ANTES de que se dibuje el
+        // terreno. El vendor las mete al FINAL del render del nivel (para su camino de post-proceso,
+        // que se dibuja despues) => en nuestro camino (el terreno se dibuja con el mapa) llegarian
+        // TARDE y la SILUETA de un mob no se veria en el suelo. Aqui van justo detras del terreno del
+        // mapa => el terreno ya las ve.
+        //
+        // POR QUE ES SEGURO AQUI: en FRAME_START no hay ningun render pass abierto (el principal se
+        // abre despues) => `endRenderPass` (que llama `renderEntityShadows`) no hace nada.
+        //
+        // NOTA: las entidades solo entran en la CASCADA 0 (la de cerca, 24 bloques) => su silueta se
+        // ve cerca del jugador y no mas lejos. Es el diseno del vendor.
+        if (team.visceral.organellium.render.lighting.SunShadow.ENABLED) {
+            renderEntityCasters(camPos);
+        }
         this.lastShadowCamX = camPos.x;
         this.lastShadowCamY = camPos.y;
         this.lastShadowCamZ = camPos.z;
@@ -626,6 +640,36 @@ public class DefaultMainPass implements MainPass {
     // (`Renderer.getCurrentFrame()`) => hay que re-bindearlas cada frame.
     public net.vulkanmod.vulkan.texture.VulkanImage getCascadeDepthImage(int i) {
         return this.shadowMap.getCascadeDepthImage(i);
+    }
+
+    /**
+     * [DELTA] F-SUN (2026-10-19): mete las ENTIDADES en el shadow map del sol.
+     *
+     * <p>El vendor lo hace al final del render del nivel (para su camino de post-proceso). En nuestro
+     * camino el terreno se dibuja ANTES, con el mapa => las entidades tienen que estar antes.
+     *
+     * <p>La lista sale de `level.entitiesForRendering()` (el nivel la mantiene siempre) => se puede
+     * en cualquier momento del frame. Los buffers de la entidad son los del frame anterior => la
+     * silueta va un frame tarde (imperceptible: el mob se mueve centimetros por frame).
+     */
+    private void renderEntityCasters(Vec3 camPos) {
+        try {
+            net.vulkanmod.render.chunk.WorldRenderer worldRenderer =
+                    net.vulkanmod.render.chunk.WorldRenderer.getInstance();
+            if (worldRenderer == null || Minecraft.getInstance().level == null) {
+                return;
+            }
+            final com.mojang.blaze3d.vertex.PoseStack pose = new com.mojang.blaze3d.vertex.PoseStack();
+            final float partialTick =
+                    Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
+            Runnable casters = () -> worldRenderer.renderShadowCasters(
+                    pose, camPos.x, camPos.y, camPos.z, partialTick);
+            // El tint (sombras coloreadas) es del camino de post-proceso del vendor: aqui no hace falta.
+            renderEntityShadows(casters, null);
+        } catch (RuntimeException e) {
+            net.vulkanmod.Initializer.LOGGER.warn(
+                    "[F-SUN] no se pudieron meter las entidades en el shadow map: {}", e.toString());
+        }
     }
 
     @Override

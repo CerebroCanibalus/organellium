@@ -96,6 +96,12 @@ public class Uniforms {
         // se construyan los pipelines (`Renderer.init` llama a esto antes de `pipelineManager.initialize`)
         // o el supplier llega tarde y el uniform queda en null (crash medido: "this.values is null").
         vec4f_uniformMap.put("u_OrgField", team.visceral.organellium.render.lighting.OrganelliumField::org);
+        // [DELTA] F0 (2026-10-19): la MISMA origen de la caja, en SECCIONES DE MUNDO. El shader
+        // muestrea el campo por posicion de mundo y el indice del ANILLO depende de la seccion de
+        // mundo: con esta origen (entera y exacta) no hace falta la camara => la luz no se corre un
+        // bloque en el borde de seccion. Mismo patron que `u_OrgField`: los TRES lugares (campo Java +
+        // esta entrada + miembro GLSL) o ninguno.
+        vec4f_uniformMap.put("u_OrgFieldSec", team.visceral.organellium.render.lighting.OrganelliumField::orgSec);
         // [DELTA] C2-fix (2026-10-19): 1 = el campo es dueno del nivel de bloque => el VERTEX del
         // terreno muestrea la COLUMNA DE CIELO de la tabla. Sin este flag el kill-switch del campo
         // dejaria el mundo sin luz de bloque (el terreno ya no la lee).

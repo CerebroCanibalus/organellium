@@ -22,6 +22,13 @@ layout (binding = 0) uniform UniformBufferObject {
     // a 112 bytes). El GLSL tiene que declararlo IGUAL y AL FINAL, y el espejo Java es
     // `TerrainPipelineBase.VertexUbo` (los DOS lados o ninguno).
     vec4 u_OrgField;
+    // [DELTA] F0 (2026-10-19): la MISMA origen de la caja, en SECCIONES DE MUNDO (xyz) + 0 (w). Va AL
+    // FINAL: el bloque pasa de 112 a 128 bytes (el vec4 cae en la ranura 28). El espejo Java es
+    // `TerrainPipelineBase.VertexUbo` (los DOS lados o ninguno).
+    // POR QUE: el muestreo del campo usa el ANILLO del atlas (el slot depende de la seccion de MUNDO
+    // de la muestra). Con esta origen (entera y exacta) no hace falta la camara => la luz no se corre un
+    // bloque en el borde de seccion.
+    vec4 u_OrgFieldSec;
 };
 
 layout (push_constant) uniform pushConstant {

@@ -78,9 +78,14 @@ public final class SectionEmitters {
      * <p>El orden de recorrido es y -> z -> x para que coincida con el empaquetado de bits de
      * {@link VoxelOccupancy} ({@code idx = (y << 8) | (z << 4) | x}): no hace falta que coincida para
      * que funcione, pero si para poder leer las dos cosas en paralelo cuando algo no cierra.
+     *
+     * <p>[DELTA] F0 (2026-10-19): {@code sx, sy, sz} son la seccion de MUNDO (el recorrido sigue
+     * siendo sobre las secciones de la caja) y el dato se escribe en el slot del ANILLO de esa seccion
+     * ({@link VoxelOccupancyBuffer#ringSlot}). Antes se escribia en el slot de la posicion en la caja:
+     * al mover la caja, todas las secciones cambiaban de slot y habia que re-hornear las 256.
      */
     public static void writeSlot(LevelReader level, int slot, int sx, int sy, int sz) {
-        int base = slot * UINTS_PER_SECTION;
+        int base = VoxelOccupancyBuffer.ringSlot(sx, sy, sz) * UINTS_PER_SECTION;
         int count = 0;
         boolean changed = false;
         if (level != null) {
@@ -127,7 +132,7 @@ public final class SectionEmitters {
         }
         STAGING_I.put(base, count);
         if (changed) {
-            OrganelliumField.markDirtyAround(slot);
+            OrganelliumField.markDirtyAroundWorld(sx, sy, sz);
         }
         writtenSinceReset++;
         if (count > 0) {
@@ -174,11 +179,17 @@ public final class SectionEmitters {
         return v < 0 ? 0 : (v > 255 ? 255 : v);
     }
 
-    /** Lo que el shader va a leer, empaquetado. Es la MISMA fuente que usa la referencia de CPU. */
+    /**
+     * Lo que el shader va a leer, empaquetado. Es la MISMA fuente que usa la referencia de CPU.
+     *
+     * <p>[DELTA] F0 (2026-10-19): {@code slot} es el slot del ANILLO de la seccion de MUNDO
+     * ({@link VoxelOccupancyBuffer#ringSlot}), no la posicion dentro de la caja.
+     */
     public static int packed(int slot, int index) {
         return STAGING_I.get(slot * UINTS_PER_SECTION + index);
     }
 
+    /** [DELTA] F0 (2026-10-19): {@code slot} es el slot del ANILLO (ver {@link #packed}). */
     public static int count(int slot) {
         return STAGING_I.get(slot * UINTS_PER_SECTION);
     }

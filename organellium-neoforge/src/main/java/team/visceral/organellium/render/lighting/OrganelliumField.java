@@ -1,6 +1,7 @@
 // [DELTA] C1 (2026-10-19): EL CAMPO DE IRRADIANCIA en la GPU -- horneado + referencia de CPU.
 // [DELTA] C3 (2026-10-19): AMORTIZADO POR SECCION + FALLOFF LARGO.
-// Ver docs/plans/luz-vigente.md (C1, C3).
+// [DELTA] F0 (2026-10-19): EL ATLAS COMO ANILLO -- el slot lo decide la SECCION DE MUNDO.
+// Ver docs/plans/luz-vigente.md (C1, C3, F0).
 //
 // QUE ES: el reemplazo del lightmap. En vez de una tabla 2D (nivelBloque, nivelCielo) que NO PUEDE
 // llevar color (la tabla es 2D: aplica el mismo color a todas las posiciones con ese nivel), un
@@ -65,6 +66,11 @@ import static org.lwjgl.vulkan.VK10.vkCmdPipelineBarrier;
  * de 8x8 de una seccion, puestos en fila. La seccion de un slot sale de la MISMA formula que
  * {@link VoxelOccupancyBuffer} y que {@code orgSolid} del {@code terrain.fsh}: si divergen, la luz cae
  * en la seccion equivocada.
+ *
+ * <p>[DELTA] F0 (2026-10-19): el slot de un tile es el ANILLO de la seccion de MUNDO
+ * ({@link VoxelOccupancyBuffer#ringSlot}), no la posicion de la seccion dentro de la caja. El anillo
+ * tiene periodo BOX =&gt; cada seccion del mundo cae SIEMPRE en el mismo slot =&gt; al mover la caja
+ * (que sigue al jugador) NO hay que re-hornear las 256 secciones: solo lo que cambio de verdad.
  */
 public final class OrganelliumField {
 
@@ -110,7 +116,7 @@ public final class OrganelliumField {
 
     /**
      * Cuantas secciones sucias se hornean por frame. El trabajo total de un cambio (el halo, ver
-     * {@link #markDirtyAround}) es de decenas de secciones => se termina en decimas de segundo.
+     * {@link #markDirtyAroundWorld}) es de decenas de secciones => se termina en decimas de segundo.
      */
     private static final int BAKES_PER_FRAME =
             Integer.getInteger("organellium.light.field.bakesPerFrame", 8);
@@ -144,9 +150,32 @@ public final class OrganelliumField {
     /** xyz = origen de la caja en bloques RELATIVO A CAMARA; w = habilitado. */
     private static final MappedBuffer ORG = new MappedBuffer(4 * Float.BYTES);
 
+    /**
+     * [DELTA] F0 (2026-10-19): xyz = origen de la caja en SECCIONES DE MUNDO (exacta, entera); w = 0.
+     *
+     * <p>POR QUE OTRO UNIFORM Y NO REUSAR {@code u_OrgField}: el shader muestrea por posicion de
+     * MUNDO y el indice del anillo depende de la SECCION DE MUNDO. Si el shader dedujera la seccion a
+     * partir de la camara (que es lo que hay en {@code u_OrgField}), la luz se correria un bloque en el
+     * borde de seccion cuando la camara de la CPU y la de la GPU difieren un instante. Con la origen
+     * en secciones EXACTAS, la cuenta es entera y no hay coma flotante en el medio.
+     *
+     * <p>Es el tercer lugar coordinado (campo Java + entrada en {@code Uniforms} + miembro GLSL): los
+     * tres o ninguno.
+     */
+    private static final MappedBuffer ORG_SEC = new MappedBuffer(4 * Float.BYTES);
+
     private static final int WORKGROUP = 64;
-    /** Push constant del horneado: {slot, range} = 8 bytes. Un dispatch = una seccion. */
-    private static final int PUSH_SIZE = 2 * Integer.BYTES;
+    /**
+     * [DELTA] F0 (2026-10-19): push constant del horneado = 8 ints = 32 bytes:
+     * {@code secX, secY, secZ} (la seccion de MUNDO que se hornea), {@code range} (el alcance en
+     * bloques), {@code orgX, orgY, orgZ} (la origen de la CAJA en secciones de mundo) y el relleno.
+     *
+     * <p>POR QUE LA CAJA VIAJA EN EL PUSH CONSTANT: la caja se mueve con el jugador y puede moverse
+     * entre el frame que encola el horneado y el dispatch. Si el shader la dedujera, hornearia la
+     * seccion equivocada. Con la caja explicita, el compute DESCARTA (return) la seccion que ya no
+     * esta en la caja.
+     */
+    private static final int PUSH_SIZE = 8 * Integer.BYTES;
     private static final ByteBuffer PUSH = ByteBuffer.allocateDirect(PUSH_SIZE).order(ByteOrder.nativeOrder());
 
     private static VulkanImage image;
@@ -156,10 +185,21 @@ public final class OrganelliumField {
     private static long bakes;
 
     // ---- [DELTA] C3: la lista de secciones sucias ----
-    /** Una bandera por slot. La cola es la lista compacta (el barrido de 256 es gratis, pero la cola
-     * evita recorrer las 256 por frame solo para encontrar las pocas sucias). */
+    /**
+     * [DELTA] F0 (2026-10-19): una bandera por slot del ATLAS (o sea, por anillo). La cola es la lista
+     * compacta (el barrido de 256 es gratis, pero la cola evita recorrer las 256 por frame solo para
+     * encontrar las pocas sucias).
+     */
     private static final boolean[] DIRTY = new boolean[SLOTS];
-    private static final int[] QUEUE = new int[SLOTS];
+    /**
+     * [DELTA] F0 (2026-10-19): la cola guarda la SECCION DE MUNDO de cada entrada (3 ints), no el slot.
+     *
+     * <p>POR QUE LA SECCION Y NO EL SLOT: si la caja se mueve entre el marcado y el horneado, un slot
+     * relativo a la caja apuntaria a otra seccion (la luz caeria en el lugar equivocado). Con la
+     * seccion de mundo, el horneado usa la seccion que se marco, y el compute la descarta si ya no esta
+     * dentro de la caja.
+     */
+    private static final int[] QUEUE = new int[SLOTS * 3];
     private static int queueCount;
     private static long bakesTotal;
     private static long bakesSkippedFrames;
@@ -242,14 +282,27 @@ public final class OrganelliumField {
             int sy = VoxelOccupancyBuffer.originSy();
             int sz = VoxelOccupancyBuffer.originSz();
             int range = range();
-            if (sx != lastOriginSx || sy != lastOriginSy || sz != lastOriginSz || range != lastRange) {
-                // La caja se movio (el mapeo slot -> seccion es otro) o cambio el alcance (todos los
-                // valores guardados son de otro falloff) => TODO el campo quedo viejo.
+            boolean firstTime = (lastOriginSx == Integer.MIN_VALUE);
+            boolean originMoved = (sx != lastOriginSx || sy != lastOriginSy || sz != lastOriginSz);
+            boolean rangeMoved = (range != lastRange);
+            if (originMoved || rangeMoved) {
+                int oldX = lastOriginSx;
+                int oldY = lastOriginSy;
+                int oldZ = lastOriginSz;
                 lastOriginSx = sx;
                 lastOriginSy = sy;
                 lastOriginSz = sz;
                 lastRange = range;
-                markDirtyAll();
+                // [DELTA] F0 (2026-10-19): QUE HAY QUE RE-HORNear. El alcance cambia => TODOS los
+                // valores guardados son de otro falloff. La caja se mueve => con el ANILLO las
+                // secciones que siguen dentro conservan su luz: solo hay que re-hornear la columna que
+                // entra (y el halo de la que sale, que es la que pierde a su vecino).
+                int marked;
+                if (firstTime || rangeMoved) {
+                    marked = markDirtyAllSections();
+                } else {
+                    marked = markDirtyOnBoxMove(oldX, oldY, oldZ);
+                }
                 // [DELTA] 2026-10-19: TELEMETRIA del movimiento de caja. Es el instrumento del bug
                 // "formas de bloques que fluctuan": el ancla (VoxelOccupancyProbe) puede OSCILAR en un
                 // borde de seccion y esto se dispara por frame (256 secciones sucias cada vez). Sin esta
@@ -260,7 +313,7 @@ public final class OrganelliumField {
                     Initializer.LOGGER.info("[OrganelliumField] caja movida #{}: origen=({},{},{}) "
                                     + "alcance={} => {} secciones sucias (si esto aparece muchas veces por "
                                     + "segundo, el ANCLA esta oscilando: -Dorganellium.light.box.sticky)",
-                            boxMoves, sx, sy, sz, range, SLOTS);
+                            boxMoves, sx, sy, sz, range, marked);
                 }
             }
             drainBlockChanges();
@@ -310,26 +363,35 @@ public final class OrganelliumField {
         }
     }
 
-    /** Marca una seccion (y su halo) como sucia: su luz y su oclusion cambiaron. */
-    public static void markDirtyAround(int slot) {
-        if (slot < 0 || slot >= SLOTS) {
-            return;
+    /**
+     * [DELTA] F0 (2026-10-19): marca una seccion de MUNDO (y su halo) como sucia: su luz y su
+     * oclusion cambiaron.
+     *
+     * <p>La seccion es de MUNDO (no la posicion dentro de la caja) y la bandera va por el ANILLO (una
+     * bandera por slot del atlas). El halo se recorta a la CAJA: fuera de la caja no hay dato (ni de
+     * emisores ni de solidez) => hornearlo seria trabajo tirado.
+     */
+    public static void markDirtyAroundWorld(int wx, int wy, int wz) {
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return;                       // la caja todavia no existe
         }
-        int x = slot % BOX_X;
-        int rest = slot / BOX_X;
-        int z = rest % BOX_Z;
-        int y = rest / BOX_Z;
         int nb = halo();
         for (int dy = -nb; dy <= nb; dy++) {
             for (int dz = -nb; dz <= nb; dz++) {
                 for (int dx = -nb; dx <= nb; dx++) {
-                    int nx = x + dx;
-                    int ny = y + dy;
-                    int nz = z + dz;
-                    if (nx < 0 || nx >= BOX_X || ny < 0 || ny >= BOX_Y || nz < 0 || nz >= BOX_Z) {
-                        continue;
+                    int nx = wx + dx;
+                    int ny = wy + dy;
+                    int nz = wz + dz;
+                    int rx = nx - ox;
+                    int ry = ny - oy;
+                    int rz = nz - oz;
+                    if (rx < 0 || rx >= BOX_X || ry < 0 || ry >= BOX_Y || rz < 0 || rz >= BOX_Z) {
+                        continue;           // fuera de la caja: sin dato
                     }
-                    pushDirty(((ny * BOX_Z) + nz) * BOX_X + nx);
+                    pushDirty(nx, ny, nz);
                 }
             }
         }
@@ -352,29 +414,35 @@ public final class OrganelliumField {
         if (sx < 0 || sx >= BOX_X || sy < 0 || sy >= BOX_Y || sz < 0 || sz >= BOX_Z) {
             return;                       // fuera de la caja: el campo no la cubre
         }
-        markDirtyAround(((sy * BOX_Z) + sz) * BOX_X + sx);
+        markDirtyAroundWorld(worldX >> 4, worldY >> 4, worldZ >> 4);
     }
 
     /**
-     * Todo el atlas. Se usa al mover la caja y al cambiar el alcance.
+     * [DELTA] F0 (2026-10-19): TODAS las secciones de la caja. Se usa solo cuando el ALCANCE de la luz
+     * cambia (el falloff guardado es de otro) y en la PRIMERA vez (no hay nada horneado todavia).
      *
-     * <p>[DELTA] 2026-10-19: ORDEN POR DISTANCIA AL JUGADOR. La cola se consume del FONDO (LIFO), asi
-     * que para que lo PRIMERO que se hornee sea lo que el jugador esta mirando, se empuja del mas LEJOS
-     * al mas cerca. Sin esto, al mover la caja (que marca las 256 secciones) el areaVisible tardaba
-     * 0,53 s en corregirse => el General veia "luz que se filtra cerca mio" y "fluctua".
+     * <p>ORDEN POR DISTANCIA AL JUGADOR. La cola se consume del FONDO (LIFO), asi que para que lo
+     * PRIMERO que se hornee sea lo que el jugador esta mirando, se empuja del mas LEJOS al mas cerca.
+     * El centro de la caja ES el jugador (el ancla es su seccion) => no hace falta Minecraft aca.
      *
-     * <p>El centro de la caja ES el jugador (el ancla es su seccion) => no hace falta Minecraft aca.
+     * @return cuantas secciones quedaron marcadas
      */
-    public static void markDirtyAll() {
-        int cx = VoxelOccupancyBuffer.originSx() + BOX_X / 2;
-        int cy = VoxelOccupancyBuffer.originSy() + BOX_Y / 2;
-        int cz = VoxelOccupancyBuffer.originSz() + BOX_Z / 2;
-        // Selection sort por distancia DESCENDENTE (n = 256 => 32K comparaciones por movimiento: una
-        // vez cada varios segundos, 0,1 ms: irrelevante al lado del re-horneado que dispara).
-        Integer[] order = new Integer[SLOTS];
+    public static int markDirtyAllSections() {
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return 0;
+        }
+        int cx = ox + BOX_X / 2;
+        int cy = oy + BOX_Y / 2;
+        int cz = oz + BOX_Z / 2;
+        int[] order = new int[SLOTS];
         for (int i = 0; i < SLOTS; i++) {
             order[i] = i;
         }
+        // Selection sort por distancia DESCENDENTE (n = 256 => 32K comparaciones: una vez cada
+        // varios segundos, 0,1 ms: irrelevante al lado del re-horneado que dispara).
         for (int i = 0; i < SLOTS; i++) {
             int best = i;
             int bestD = -1;
@@ -393,7 +461,7 @@ public final class OrganelliumField {
                     best = j;
                 }
             }
-            Integer tmp = order[i];
+            int tmp = order[i];
             order[i] = order[best];
             order[best] = tmp;
         }
@@ -404,17 +472,221 @@ public final class OrganelliumField {
             }
             // Del mas lejos al mas cerca => el LIFO saca primero lo mas cerca del jugador.
             for (int i = 0; i < SLOTS; i++) {
-                pushDirty(order[i]);
+                int s = order[i];
+                int bx = s % BOX_X;
+                int rest = s / BOX_X;
+                int bz = rest % BOX_Z;
+                int by = rest / BOX_Z;
+                pushDirty(ox + bx, oy + by, oz + bz);
             }
+        }
+        return SLOTS;
+    }
+
+    /**
+     * [DELTA] F0 (2026-10-19): el halo de la COLUMNA QUE SALE (las secciones que pierden a su
+     * vecino) es parte del arreglo.
+     *
+     * <p>POR QUE: el compute solo mira vecinos DENTRO de la caja. Al mover la caja, la seccion que
+     * SALE ya no es vecina de nadie =&gt; las secciones que quedan (y que estaban a su alcance)
+     * PIERDEN su luz =&gt; su valor cambia y hay que re-hornearlas. Sin re-hornearlas, el atlas queda
+     * con la luz de la ventana anterior y la sonda [FieldProbe] reporta un DESAJUSTE (la suma del
+     * atlas no es la de la referencia). El costo: el halo son `2*halo()+1` columnas en vez de una.
+     *
+     * <p>El kill-switch {@code -Dorganellium.light.field.ring.trailing=false} apaga ese halo (solo se
+     * re-hornea la columna que entra: 32-64 secciones). Es mas rapido, pero la sonda PUEDE dar
+     * DESAJUSTES =&gt; es un instrumento de MEDIDA, no un modo de produccion.
+     */
+    private static final boolean RING_TRAILING =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.ring.trailing", "true"));
+
+    /**
+     * [DELTA] F0 (2026-10-19): LA CAJA SE MOVIO. Que hay que re-hornear (y que NO).
+     *
+     * <p>Con el ANILLO, el slot de una seccion de MUNDO no depende de la caja => las secciones que
+     * SIGUEN dentro de la caja conservan su luz (no hay que re-hornear las 256: eso era el 0,53 s
+     * medido, y durante ese tiempo el atlas describia OTRA seccion =&gt; "la luz fluctua" y "se filtra
+     * luz cerca mio", los dos reportes del General).
+     *
+     * <p>Lo que SI hay que re-hornear:
+     * <ul>
+     *   <li>La COLUMNA QUE ENTRA: son las secciones nuevas de la caja. Su dato (emisores y solidez)
+     *       no estaba, y ademas aporta a sus vecinas (de ahi el halo).</li>
+     *   <li>El HALO DE LA COLUMNA QUE SALE: las secciones que quedan dentro de la caja pero que
+     *       TENIAN en cuenta a la seccion que sale cambian de valor, porque el compute solo mira
+     *       vecinos DENTRO de la caja (fuera no hay dato). Sin re-hornearlas, el atlas queda con la
+     *       luz de la ventana anterior y la sonda [FieldProbe] reportaria un DESAJUSTE.</li>
+     * </ul>
+     *
+     * <p>Devuelve cuantas secciones quedan marcadas (telemetria: "se movio la caja" y "se marcaron
+     * 32" es el dato que dice si el arreglo funciona).
+     */
+    private static int markDirtyOnBoxMove(int oldX, int oldY, int oldZ) {
+        // (el halo de la columna que SALE se puede apagar: ver RING_TRAILING)
+        int nx = VoxelOccupancyBuffer.originSx();
+        int ny = VoxelOccupancyBuffer.originSy();
+        int nz = VoxelOccupancyBuffer.originSz();
+        if (nx == Integer.MIN_VALUE) {
+            return 0;
+        }
+        int nb = halo();
+        boolean[] ax = axisAffected(oldX, nx, BOX_X, nb, RING_TRAILING);
+        boolean[] ay = axisAffected(oldY, ny, BOX_Y, nb, RING_TRAILING);
+        boolean[] az = axisAffected(oldZ, nz, BOX_Z, nb, RING_TRAILING);
+        int[] marks = new int[SLOTS * 3];
+        int[] dist = new int[SLOTS];
+        int n = 0;
+        for (int bx = 0; bx < BOX_X; bx++) {
+            for (int by = 0; by < BOX_Y; by++) {
+                for (int bz = 0; bz < BOX_Z; bz++) {
+                    // La seccion esta afectada si el cambio de la ventana la toca en ALGUN eje.
+                    if (!ax[bx] && !ay[by] && !az[bz]) {
+                        continue;
+                    }
+                    int dx = bx - BOX_X / 2;
+                    int dy = by - BOX_Y / 2;
+                    int dz = bz - BOX_Z / 2;
+                    dist[n] = dx * dx + dy * dy + dz * dz;
+                    marks[n * 3] = nx + bx;
+                    marks[n * 3 + 1] = ny + by;
+                    marks[n * 3 + 2] = nz + bz;
+                    n++;
+                }
+            }
+        }
+        // Selection sort por distancia DESCENDENTE (el LIFO saca primero lo mas cerca del jugador).
+        for (int i = 0; i < n; i++) {
+            int best = i;
+            int bestD = -1;
+            for (int j = i; j < n; j++) {
+                if (dist[j] > bestD) {
+                    bestD = dist[j];
+                    best = j;
+                }
+            }
+            if (best != i) {
+                int t0 = marks[i * 3];
+                int t1 = marks[i * 3 + 1];
+                int t2 = marks[i * 3 + 2];
+                marks[i * 3] = marks[best * 3];
+                marks[i * 3 + 1] = marks[best * 3 + 1];
+                marks[i * 3 + 2] = marks[best * 3 + 2];
+                marks[best * 3] = t0;
+                marks[best * 3 + 1] = t1;
+                marks[best * 3 + 2] = t2;
+                int td = dist[i];
+                dist[i] = dist[best];
+                dist[best] = td;
+            }
+        }
+        synchronized (DIRTY_LOCK) {
+            // Primero se sacan las entradas que ya no estan en la caja: hornearlas es trabajo tirado
+            // (el compute las descarta) y ocupan el slot del anillo de la seccion que ENTRO.
+            dropStaleQueue(nx, ny, nz);
+            for (int i = 0; i < n; i++) {
+                pushDirty(marks[i * 3], marks[i * 3 + 1], marks[i * 3 + 2]);
+            }
+        }
+        return n;
+    }
+
+    /**
+     * [DELTA] F0 (2026-10-19): los valores de UN eje que quedan afectados por el movimiento de la
+     * caja en ese eje. El array es de posiciones RELATIVAS a la caja nueva.
+     *
+     * <p>Se marcan los valores que ENTRAN (no estaban en la caja vieja: su dato es nuevo) y, solo si
+     * {@code markLeaving} esta puesto, los valores que SALEN (estaban en la vieja y ya no: sus vecinas
+     * pierden a su vecino). El halo (los {@code nb} anillos de secciones de alcance) se aplica a los
+     * dos.
+     */
+    private static boolean[] axisAffected(int oldOrigin, int newOrigin, int size, int nb,
+                                          boolean markLeaving) {
+        boolean[] flags = new boolean[size];
+        if (oldOrigin == newOrigin) {
+            return flags;
+        }
+        int enterLo;
+        int enterHi;
+        int leaveLo;
+        int leaveHi;
+        if (newOrigin > oldOrigin) {
+            enterLo = oldOrigin + size;      // el primero que entra
+            enterHi = newOrigin + size - 1;  // el ultimo
+            leaveLo = oldOrigin;             // el primero que sale
+            leaveHi = newOrigin - 1;         // el ultimo
+        } else {
+            enterLo = newOrigin;
+            enterHi = oldOrigin - 1;
+            leaveLo = newOrigin + size;
+            leaveHi = oldOrigin + size - 1;
+        }
+        // ENTRA: se recorta al rango de la caja nueva.
+        for (int v = Math.max(enterLo, newOrigin); v <= Math.min(enterHi, newOrigin + size - 1); v++) {
+            markAxisRange(flags, newOrigin, v, nb, size);
+        }
+        // SALE: se recorta al rango de la caja vieja.
+        if (markLeaving) {
+            for (int v = Math.max(leaveLo, oldOrigin); v <= Math.min(leaveHi, oldOrigin + size - 1); v++) {
+                markAxisRange(flags, newOrigin, v, nb, size);
+            }
+        }
+        return flags;
+    }
+
+    /** Marca las posiciones de la caja nueva que estan a `nb` secciones (o menos) de `worldValue`. */
+    private static void markAxisRange(boolean[] flags, int newOrigin, int worldValue, int nb, int size) {
+        int rlo = worldValue - nb - newOrigin;
+        int rhi = worldValue + nb - newOrigin;
+        for (int r = Math.max(0, rlo); r <= Math.min(size - 1, rhi); r++) {
+            flags[r] = true;
         }
     }
 
-    private static void pushDirty(int slot) {
-        synchronized (DIRTY_LOCK) {
-            if (!DIRTY[slot]) {
-                DIRTY[slot] = true;
-                QUEUE[queueCount++] = slot;
+    /**
+     * Saca de la cola las secciones que ya no estan en la caja (la caja se movio entre el marcado y el
+     * horneado) y libera su bandera.
+     *
+     * <p>POR QUE IMPORTA: una entrada vieja ocupa el slot del ANILLO de la seccion que ENTRO (el
+     * anillo tiene periodo BOX). Si se dejara, la seccion nueva no se podria encolar (la bandera
+     * sigue levantada) y su luz nunca se calcularia.
+     */
+    private static void dropStaleQueue(int ox, int oy, int oz) {
+        int w = 0;
+        for (int i = 0; i < queueCount; i++) {
+            int wx = QUEUE[i * 3];
+            int wy = QUEUE[i * 3 + 1];
+            int wz = QUEUE[i * 3 + 2];
+            int rx = wx - ox;
+            int ry = wy - oy;
+            int rz = wz - oz;
+            if (rx < 0 || rx >= BOX_X || ry < 0 || ry >= BOX_Y || rz < 0 || rz >= BOX_Z) {
+                DIRTY[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = false;
+                continue;
             }
+            if (w != i) {
+                QUEUE[w * 3] = wx;
+                QUEUE[w * 3 + 1] = wy;
+                QUEUE[w * 3 + 2] = wz;
+            }
+            w++;
+        }
+        queueCount = w;
+    }
+
+    private static void pushDirty(int wx, int wy, int wz) {
+        synchronized (DIRTY_LOCK) {
+            int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+            if (DIRTY[slot]) {
+                return;                       // ya esta en la cola
+            }
+            if (queueCount >= SLOTS) {
+                return;                       // cola llena (no deberia pasar): no se pisa nada
+            }
+            DIRTY[slot] = true;
+            QUEUE[queueCount * 3] = wx;
+            QUEUE[queueCount * 3 + 1] = wy;
+            QUEUE[queueCount * 3 + 2] = wz;
+            queueCount++;
         }
     }
 
@@ -452,6 +724,14 @@ public final class OrganelliumField {
     }
 
     /**
+     * [DELTA] F0 (2026-10-19): el MappedBuffer de la origen de la caja en SECCIONES DE MUNDO. Lo
+     * resuelve `Uniforms` por NOMBRE (`u_OrgFieldSec`) al construir el pipeline.
+     */
+    public static MappedBuffer orgSec() {
+        return ORG_SEC;
+    }
+
+    /**
      * Publica el origen de la caja (en BLOQUES, relativo a la camara) + el flag de habilitado.
      *
      * <p>La conversion a relativo-a-camara se hace ACA y no en el shader porque {@code worldPos} del
@@ -476,6 +756,16 @@ public final class OrganelliumField {
         ORG.putFloat(8, (float) (originBlockZ - camZ));
         // w: 0 = sin dato, 1 = normal, 2 = MODO DEBUG (el fragment pinta el campo crudo). Ver DEBUG.
         ORG.putFloat(12, DEBUG ? 2.0f : (enabled ? 1.0f : 0.0f));
+        // [DELTA] F0 (2026-10-19): la MISMA origen, en SECCIONES DE MUNDO (exacta). Es lo que usa el
+        // shader para calcular el ANILLO del atlas. Los offsets van en BYTES (0, 4, 8, 12): el mismo
+        // bug medido que arriba (el `putFloat` toma el offset en bytes, no el indice de float).
+        int secX = VoxelOccupancyBuffer.originSx();
+        int secY = VoxelOccupancyBuffer.originSy();
+        int secZ = VoxelOccupancyBuffer.originSz();
+        ORG_SEC.putFloat(0, secX == Integer.MIN_VALUE ? 0.0f : (float) secX);
+        ORG_SEC.putFloat(4, secY == Integer.MIN_VALUE ? 0.0f : (float) secY);
+        ORG_SEC.putFloat(8, secZ == Integer.MIN_VALUE ? 0.0f : (float) secZ);
+        ORG_SEC.putFloat(12, 0.0f);
         if (originLogs < 30) {
             // Se loguea cuando CAMBIA (no por frame): el valor tiene que ser verificable en el momento
             // de la foto, no solo en el primer frame (donde la camara todavia puede no estar lista).
@@ -553,34 +843,48 @@ public final class OrganelliumField {
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
 
             bakePipeline.bind(cb);
-            // [DELTA] 2026-10-19: PRESUPUESTO ADAPTATIVO. Cuando la caja se movio hay 256 secciones
-            // sucias; a 8 por frame el areaVisible tardaba 0,53 s en corregirse. Con la cola ORDENADA
-            // POR CERCANIA (markDirtyAll) lo que el jugador esta mirando ya esta bien en los primeros
-            // frames; el resto se rellena en segundo plano. Se sube el presupuesto a 2x SOLO con la
-            // cola larga (tormenta) y se vuelve al normal cuando se vacia: el trabajo TOTAL es el mismo
-            // (solo se reparte en menos frames), asi que el costo promedio no sube.
+            // [DELTA] 2026-10-19: PRESUPUESTO ADAPTATIVO. Cuando hay muchas secciones sucias (la
+            // tormenta del primer arranque o un cambio de alcance) el presupuesto se sube a 2x: el
+            // trabajo TOTAL es el mismo (solo se reparte en menos frames), asi que el costo promedio no
+            // sube.
             int budget = BAKES_PER_FRAME;
             if (pending() > BAKES_PER_FRAME * 4) {
                 budget = BAKES_PER_FRAME * 2;
             }
+            // [DELTA] F0 (2026-10-19): la origen de la caja en secciones de MUNDO (para el push constant).
+            int orgX = VoxelOccupancyBuffer.originSx();
+            int orgY = VoxelOccupancyBuffer.originSy();
+            int orgZ = VoxelOccupancyBuffer.originSz();
             for (int i = 0; i < budget; i++) {
-                int slot;
+                int wx;
+                int wy;
+                int wz;
                 synchronized (DIRTY_LOCK) {
                     if (queueCount == 0) {
                         break;
                     }
                     // La cola se consume del FONDO: si una seccion se vuelve a marcar mientras se
                     // hornea, entra de nuevo y se re-hornea (no se pierde).
-                    slot = QUEUE[--queueCount];
-                    DIRTY[slot] = false;
+                    queueCount--;
+                    wx = QUEUE[queueCount * 3];
+                    wy = QUEUE[queueCount * 3 + 1];
+                    wz = QUEUE[queueCount * 3 + 2];
+                    DIRTY[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = false;
                 }
 
                 // [DELTA] C3: UN dispatch = UNA seccion (512 muestras / 64 hilos = 8 iteraciones).
-                // El `slot` y el `range` van en un push constant: asi el mismo pipeline sirve para
-                // cualquier seccion sin tocar descriptores ni buffers auxiliares.
+                // [DELTA] F0: el push constant lleva la SECCION DE MUNDO que se hornea y la ORIGEN DE
+                // LA CAJA en secciones de mundo (8 ints = 32 bytes). El compute usa el ANILLO para el
+                // slot del atlas y descarta la seccion si ya no esta en la caja.
                 PUSH.clear();
-                PUSH.putInt(slot);
+                PUSH.putInt(wx);
+                PUSH.putInt(wy);
+                PUSH.putInt(wz);
                 PUSH.putInt(range);
+                PUSH.putInt(orgX);
+                PUSH.putInt(orgY);
+                PUSH.putInt(orgZ);
+                PUSH.putInt(0);
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 
@@ -640,6 +944,9 @@ public final class OrganelliumField {
      *
      * <p>Los extremos NO se muestrean: arranca a 1 bloque del origen y termina a 1 del destino, asi un
      * bloque solido no se sombrea a si mismo.
+     *
+     * <p>[DELTA] F0 (2026-10-19): las coordenadas son BLOQUES DE MUNDO (no relativos a la caja): el
+     * `solidRel` que consulta es el espejo del compute y ahora trabaja en mundo.
      */
     private static boolean occluded(int ax, int ay, int az, int bx, int by, int bz) {
         int dx = bx - ax;
@@ -690,6 +997,10 @@ public final class OrganelliumField {
      * <p>El checksum no agrupa igual que el shader (el shader suma de a 64 texeles por grupo y despues
      * se suman los grupos), y esta bien: la suma en {@code uint} es conmutativa y asociativa modulo
      * 2^32, asi que el resultado es el mismo numero. Lo que NO se puede cambiar es la aritmetica.
+     *
+     * <p>[DELTA] F0 (2026-10-19): se recorre la caja por SECCION DE MUNDO (no por posicion en la caja)
+     * y los emisores se leen por el ANILLO (`VoxelOccupancyBuffer.ringSlot`): el mismo slot para la
+     * misma seccion de mundo, exactamente como hace el compute.
      */
     public static long[] referenceChecksum() {
         int range = range();
@@ -698,86 +1009,103 @@ public final class OrganelliumField {
         int sum32 = 0;
         long bits = 0L;
         long nonZero = 0L;
-        for (int slot = 0; slot < SLOTS; slot++) {
-            int sx = slot % BOX_X;
-            int rest = slot / BOX_X;
-            int sz = rest % BOX_Z;
-            int sy = rest / BOX_Z;
-            for (int s = 0; s < SAMPLES_PER_SECTION; s++) {
-                int lx = s & 7;
-                int lz = (s >> 3) & 7;
-                int ly = (s >> 6) & 7;
-                int bx = sx * 16 + lx * 2;
-                int by = sy * 16 + ly * 2;
-                int bz = sz * 16 + lz * 2;
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return new long[]{0L, 0L, 0L};
+        }
+        for (int by = 0; by < BOX_Y; by++) {
+            for (int bz = 0; bz < BOX_Z; bz++) {
+                for (int bx = 0; bx < BOX_X; bx++) {
+                    // La seccion de MUNDO que se hornea (el atlas guarda, en su slot del anillo, la luz
+                    // de EXACTAMENTE esta seccion).
+                    int sx = ox + bx;
+                    int sy = oy + by;
+                    int sz = oz + bz;
+                    for (int s = 0; s < SAMPLES_PER_SECTION; s++) {
+                        int lx = s & 7;
+                        int lz = (s >> 3) & 7;
+                        int ly = (s >> 6) & 7;
+                        // TODO EN MUNDO (el compute tambien): la muestra es un bloque del mundo.
+                        int blkX = sx * 16 + lx * 2;
+                        int blkY = sy * 16 + ly * 2;
+                        int blkZ = sz * 16 + lz * 2;
 
-                // ESPEJO EXACTO de field_bake.csh: los (2nb+1)^3 vecinos, el mismo falloff entero, la
-                // intensidad = MAXIMO y el color = promedio pesado por aporte. Cualquier diferencia aca
-                // no es "un poco distinta": es un DESAJUSTE, y la sonda lo reporta como fallo.
-                long sumW = 0L;
-                long sumR = 0L;
-                long sumG = 0L;
-                long sumB = 0L;
-                long maxW = 0L;
-                for (int dy = -nb; dy <= nb; dy++) {
-                    for (int dz = -nb; dz <= nb; dz++) {
-                        for (int dx = -nb; dx <= nb; dx++) {
-                            int nsx = sx + dx;
-                            int nsy = sy + dy;
-                            int nsz = sz + dz;
-                            if (nsx < 0 || nsx >= BOX_X || nsy < 0 || nsy >= BOX_Y
-                                    || nsz < 0 || nsz >= BOX_Z) {
-                                continue;
-                            }
-                            int nslot = ((nsy * BOX_Z) + nsz) * BOX_X + nsx;
-                            int count = Math.min(SectionEmitters.count(nslot),
-                                    SectionEmitters.MAX_PER_SECTION);
-                            for (int e = 0; e < count; e++) {
-                                int u0 = SectionEmitters.packed(nslot, 1 + e * 2);
-                                int u1 = SectionEmitters.packed(nslot, 2 + e * 2);
-                                int ex = nsx * 16 + (u0 & 15);
-                                int ey = nsy * 16 + ((u0 >> 4) & 15);
-                                int ez = nsz * 16 + ((u0 >> 8) & 15);
-                                int level = (u0 >> 12) & 15;
-                                int dist = Math.abs(bx - ex) + Math.abs(by - ey) + Math.abs(bz - ez);
-                                if (dist >= range) {
-                                    continue;
+                        // ESPEJO EXACTO de field_bake.csh: los (2nb+1)^3 vecinos, el mismo falloff
+                        // entero, la intensidad = MAXIMO y el color = promedio pesado por aporte.
+                        // Cualquier diferencia aca no es "un poco distinta": es un DESAJUSTE, y la
+                        // sonda lo reporta como fallo.
+                        long sumW = 0L;
+                        long sumR = 0L;
+                        long sumG = 0L;
+                        long sumB = 0L;
+                        long maxW = 0L;
+                        for (int dy = -nb; dy <= nb; dy++) {
+                            for (int dz = -nb; dz <= nb; dz++) {
+                                for (int dx = -nb; dx <= nb; dx++) {
+                                    int nsx = sx + dx;
+                                    int nsy = sy + dy;
+                                    int nsz = sz + dz;
+                                    // La seccion vecina tiene que estar DENTRO de la caja: fuera no hay
+                                    // dato (el compute hace lo mismo).
+                                    if (nsx < ox || nsx >= ox + BOX_X || nsy < oy || nsy >= oy + BOX_Y
+                                            || nsz < oz || nsz >= oz + BOX_Z) {
+                                        continue;
+                                    }
+                                    int nslot = VoxelOccupancyBuffer.ringSlot(nsx, nsy, nsz);
+                                    int count = Math.min(SectionEmitters.count(nslot),
+                                            SectionEmitters.MAX_PER_SECTION);
+                                    for (int e = 0; e < count; e++) {
+                                        int u0 = SectionEmitters.packed(nslot, 1 + e * 2);
+                                        int u1 = SectionEmitters.packed(nslot, 2 + e * 2);
+                                        int ex = nsx * 16 + (u0 & 15);
+                                        int ey = nsy * 16 + ((u0 >> 4) & 15);
+                                        int ez = nsz * 16 + ((u0 >> 8) & 15);
+                                        int level = (u0 >> 12) & 15;
+                                        int dist = Math.abs(blkX - ex) + Math.abs(blkY - ey)
+                                                + Math.abs(blkZ - ez);
+                                        if (dist >= range) {
+                                            continue;
+                                        }
+                                        // [DELTA] C3: el MISMO falloff entero del shader: (1 - d/R)^2
+                                        // escalado por level/15 y llevado a 0..255.
+                                        int w = range - dist;
+                                        long i255 = (long) level * w * w * 255L / den;
+                                        if (i255 == 0L) {
+                                            continue;
+                                        }
+                                        // [DELTA] C1b: ESPEJO del `occluded` del shader. Mismo walk por
+                                        // ejes, mismos enteros, mismos extremos NO muestreados.
+                                        // OJO: `occluded` y `solidRel` trabajan en BLOQUES DE MUNDO.
+                                        if (occluded(blkX, blkY, blkZ, ex, ey, ez)) {
+                                            continue;
+                                        }
+                                        sumW += i255;
+                                        sumR += i255 * (u1 & 255);
+                                        sumG += i255 * ((u1 >> 8) & 255);
+                                        sumB += i255 * ((u1 >> 16) & 255);
+                                        maxW = Math.max(maxW, i255);
+                                    }
                                 }
-                                // [DELTA] C3: el MISMO falloff entero del shader: (1 - d/R)^2 escalado
-                                // por level/15 y llevado a 0..255.
-                                int w = range - dist;
-                                long i255 = (long) level * w * w * 255L / den;
-                                if (i255 == 0L) {
-                                    continue;
-                                }
-                                // [DELTA] C1b: ESPEJO del `occluded` del shader. Mismo walk por ejes,
-                                // mismos enteros, mismos extremos NO muestreados.
-                                if (occluded(bx, by, bz, ex, ey, ez)) {
-                                    continue;
-                                }
-                                sumW += i255;
-                                sumR += i255 * (u1 & 255);
-                                sumG += i255 * ((u1 >> 8) & 255);
-                                sumB += i255 * ((u1 >> 16) & 255);
-                                maxW = Math.max(maxW, i255);
                             }
                         }
-                    }
-                }
 
-                int r = 0;
-                int g = 0;
-                int b = 0;
-                if (sumW > 0) {
-                    r = (int) ((maxW * (sumR / sumW)) / 255L);
-                    g = (int) ((maxW * (sumG / sumW)) / 255L);
-                    b = (int) ((maxW * (sumB / sumW)) / 255L);
-                }
-                int packed = r | (g << 8) | (b << 16);
-                sum32 += packed;
-                bits += Integer.bitCount(packed);
-                if (packed != 0) {
-                    nonZero++;
+                        int r = 0;
+                        int g = 0;
+                        int b = 0;
+                        if (sumW > 0) {
+                            r = (int) ((maxW * (sumR / sumW)) / 255L);
+                            g = (int) ((maxW * (sumG / sumW)) / 255L);
+                            b = (int) ((maxW * (sumB / sumW)) / 255L);
+                        }
+                        int packed = r | (g << 8) | (b << 16);
+                        sum32 += packed;
+                        bits += Integer.bitCount(packed);
+                        if (packed != 0) {
+                            nonZero++;
+                        }
+                    }
                 }
             }
         }

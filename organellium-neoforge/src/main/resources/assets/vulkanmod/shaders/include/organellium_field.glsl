@@ -1,7 +1,7 @@
 // [DELTA] Organellium (2026-10-19) - EL CAMPO DE IRRADIANCIA: muestreo compartido (vertex + fragment).
 //
 // POR QUE ESTE ARCHIVO (y no el codigo duplicado en cada .fsh): a partir de C2c el campo se muestrea
-// en el VERTEX (como el smooth lighting de vanilla) y el fragment solo lo usa para el modo debug. El
+// en el VERTICE (como el smooth lighting de vanilla) y el fragment solo lo usa para el modo debug. El
 // codigo tiene que ser EXACTAMENTE el mismo en los dos shaders: si el vertex y el fragment muestrean
 // distinto, la luz se ve corrida respecto de lo que dice la sonda.
 //
@@ -10,10 +10,30 @@
 //
 // LA REGLA QUE ARREGLA "LA LUZ SE VE CUADRADA": el campo se aplica POR VERTICE (el smooth lighting de
 // vanilla promedia la luz en las esquinas de cada cara; nuestro campo se interpola en el vertice y se
-// interpola en la cara => el mismolooked suave) y NO se modula por el AO por vertice (que es lo que
+// interpola en la cara => el mismo look suave) y NO se modula por el AO por vertice (que es lo que
 // producia los parches con forma de bloque).
 //
-// OJO: `u_OrgField` tiene que estar declarado ANTES de este include (en el UBO de cada etapa).
+// [DELTA] F0 (2026-10-19) - EL ATLAS COMO ANILLO (el arreglo estructural de la fluctuacion).
+//
+// EL PROBLEMA que arregla: el atlas estaba indexado por la posicion RELATIVA A LA CAJA. Al mover la
+// caja (que sigue al jugador) hay que re-hornear las 256 secciones (0.53 s medidos) => durante medio
+// segundo el atlas describe OTRA seccion => "la luz fluctua" y "se filtra luz cerca mio" (los dos
+// reportes del General).
+//
+// EL ARREGLO: el slot del atlas pasa a ser el ANILLO de la seccion de MUNDO:
+//     slot = ((sy & (BOX_Y-1)) * BOX_Z + (sz & (BOX_Z-1))) * BOX_X + (sx & (BOX_X-1))
+// El anillo tiene periodo BOX => cada seccion del mundo cae SIEMPRE en el mismo slot => al mover la
+// caja solo hay que re-hornear la COLUMNA QUE ENTRA (32-64 secciones), no las 256.
+//
+// POR QUE HACE FALTA LA SECCION DE MUNDO (y no la de la caja): el shader muestrea por posicion de
+// mundo, y el indice del atlas depende de ella. La seccion de mundo se reconstruye como
+// `u_OrgFieldSec.xyz (la origen de la caja en SECCIONES DE MUNDO, exacta) + la seccion dentro de la
+// caja` => SIN CAMARA y SIN ERROR DE COMA FLOTANTE (la caja se moveria si el shader y la CPU tuvieran
+// camaras distintas: la luz se correria un bloque en el borde de seccion).
+//
+// OJO: `u_OrgField` y `u_OrgFieldSec` tienen que estar declarados ANTES de este include (en el UBO
+// de cada etapa). `u_OrgField` = la origen de la caja en BLOQUES relativa a la camara (los limites y el
+// fade); `u_OrgFieldSec` = la misma origen en SECCIONES DE MUNDO (el indice del anillo).
 
 const int ORG_BOX_X = 8;
 const int ORG_BOX_Y = 4;
@@ -31,18 +51,26 @@ const int TILE_H = 8;
 const int TILES_PER_ROW = 16;
 
 /**
- * Una muestra del campo, por INDICE DE MUESTRA en el espacio de la caja (no del tile).
+ * El ANILLO: el slot del atlas de una seccion de MUNDO. Es la MISMA formula en Java
+ * (`VoxelOccupancyBuffer.ringSlot` / `SectionEmitters`) y en el compute (`field_bake.csh`): si
+ * divergen, la luz cae en la seccion equivocada y el sintoma es "la luz esta corrida", que se
+ * diagnostica mal. Las mascaras (`& BOX-1`) exigen que las cajas sean POTENCIAS DE 2.
+ */
+int orgRingSlot(ivec3 worldSec) {
+    int sx = worldSec.x & (ORG_BOX_X - 1);
+    int sy = worldSec.y & (ORG_BOX_Y - 1);
+    int sz = worldSec.z & (ORG_BOX_Z - 1);
+    return ((sy * ORG_BOX_Z) + sz) * ORG_BOX_X + sx;
+}
+
+/**
+ * Una muestra del campo, por la seccion de MUNDO y el indice de muestra dentro de ella.
  * OJO: el parametro NO se puede llamar `sample` -- es palabra RESERVADA en GLSL y el error que da es
  * `unexpected SAMPLE, expecting RIGHT_PAREN` (medido, costo 1 corrida: yo mismo escribi la lista de
  * reservadas en el plan y despues use una).
  */
-vec3 fieldSample(ivec3 smp) {
-    ivec3 maxSample = ivec3(ORG_BOX_X * FIELD_LATTICE - 1, ORG_BOX_Y * FIELD_LATTICE - 1,
-                            ORG_BOX_Z * FIELD_LATTICE - 1);
-    smp = clamp(smp, ivec3(0), maxSample);
-    ivec3 sec = smp >> 3;                          // 8 muestras por eje de seccion
-    ivec3 ls = smp & 7;
-    int slot = ((sec.y * ORG_BOX_Z) + sec.z) * ORG_BOX_X + sec.x;
+vec3 fieldSample(ivec3 worldSec, ivec3 ls) {
+    int slot = orgRingSlot(worldSec);
     int tileX = slot % TILES_PER_ROW;
     int tileY = slot / TILES_PER_ROW;
     ivec2 texel = ivec2(tileX * TILE_W + ls.y * 8 + ls.x, tileY * TILE_H + ls.z);
@@ -80,6 +108,8 @@ vec4 orgFieldMask(vec3 blockWorld) {
     ivec3 l = ivec3(local);
     ivec3 s0 = l >> 1;                             // indice de la muestra (2 bloques cada una)
     vec3 fr = vec3(l - (s0 << 1)) * 0.5;           // fraccion dentro de la celda: 0 o 0.5
+    // La seccion de MUNDO de la caja (exacta: la CPU la pasa en secciones, no en bloques).
+    ivec3 originSec = ivec3(u_OrgFieldSec.xyz);
     vec3 light = vec3(0.0);
     for (int dz = 0; dz <= 1; dz++) {
         for (int dy = 0; dy <= 1; dy++) {
@@ -87,7 +117,12 @@ vec4 orgFieldMask(vec3 blockWorld) {
                 float w = (dx == 0 ? 1.0 - fr.x : fr.x)
                         * (dy == 0 ? 1.0 - fr.y : fr.y)
                         * (dz == 0 ? 1.0 - fr.z : fr.z);
-                light += w * fieldSample(s0 + ivec3(dx, dy, dz));
+                // La muestra vecina puede caer en OTRA seccion (y con el anillo, en otro tile del
+                // atlas) => su seccion de mundo se recalcula aqui, no se hereda.
+                ivec3 smp = s0 + ivec3(dx, dy, dz);
+                ivec3 boxSec = smp >> 3;             // la seccion dentro de la caja (0..BOX-1)
+                ivec3 ls = smp & 7;
+                light += w * fieldSample(originSec + boxSec, ls);
             }
         }
     }

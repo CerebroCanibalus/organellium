@@ -2,7 +2,8 @@
 
 // [DELTA] C1c (2026-10-19): EL HORNEADO DEL CAMPO DE IRRADIANCIA, con los EMISORES REALES.
 // [DELTA] C3 (2026-10-19): AMORTIZADO POR SECCION + FALLOFF LARGO CON FADE SUAVE.
-// Ver docs/plans/luz-vigente.md (Batch 1 C1c / Batch 2 C3).
+// [DELTA] F0 (2026-10-19): EL ATLAS COMO ANILLO (la seccion de MUNDO manda, no la posicion en la caja).
+// Ver docs/plans/luz-vigente.md (Batch 1 C1c / Batch 2 C3 / F0).
 //
 // QUE HACE: escribe, para cada muestra del campo, la luz que llega de los bloques que emiten. Es el
 // reemplazo del lightmap: en vez de una tabla 2D (nivelBloque, nivelCielo) que NO PUEDE llevar color (es
@@ -19,8 +20,31 @@
 // por frame para volver a escribir el mismo resultado (la luz cambia poco, y esa es la premisa de todo
 // el plan). Con el falloff largo (ver abajo) ese costo deja de ser despreciable => el trabajo pasa a ser
 // PROPORCIONAL A LO QUE CAMBIO: la CPU mantiene la lista de secciones sucias (un bloque colocado, una
-// seccion nueva, la caja que se movio) y manda UN dispatch por seccion, con el slot en un push
+// seccion nueva, la caja que se movio) y manda UN dispatch por seccion, con la seccion en un push
 // constant. `gl_LocalInvocationID.x` reparte las 512 muestras de ESA seccion entre los 64 hilos.
+//
+// ---------------------------------------------------------------------------------------------
+// [DELTA] F0: EL ATLAS COMO ANILLO (2026-10-19).
+//
+// EL PROBLEMA: el atlas estaba indexado por la posicion RELATIVA A LA CAJA. Al mover la caja (que
+// sigue al jugador) hay que re-hornear las 256 secciones (0.53 s medidos) => durante medio segundo el
+// atlas describe OTRA seccion => "la luz fluctua" y "se filtra luz cerca mio" (los dos reportes del
+// General).
+//
+// EL ARREGLO: el slot del atlas pasa a ser el ANILLO de la seccion de MUNDO:
+//     slot = ((sy & (BOX_Y-1)) * BOX_Z + (sz & (BOX_Z-1))) * BOX_X + (sx & (BOX_X-1))
+// El anillo tiene periodo BOX => cada seccion del mundo cae SIEMPRE en el mismo slot => al mover la
+// caja solo hay que re-hornear lo que cambia de verdad (la columna que entra y su halo), no las 256.
+//
+// POR QUE TOCA ESTE SHADER Y NO SOLO EL FRAGMENT: el bucle de emisores y el march de oclusion
+// trabajan en coordenadas RELATIVAS A LA CAJA. Con el anillo TODAS las coordenadas pasan a ser de
+// MUNDO (seccion de mundo, bloque de mundo) y el indice del atlas sale del ANILLO. La seccion que se
+// hornea llega por el push constant (no se deduce de nada): asi la CPU decide QUE seccion es y el
+// shader solo la hornea.
+//
+// EL ESPEJO EN JAVA (que tiene que ser EXACTO): `VoxelOccupancyBuffer.ringSlot` (el slot),
+// `VoxelOccupancyBuffer.solidRel` (la oclusion) y `OrganelliumField.referenceChecksum` (la referencia
+// de CPU que compara la sonda). Si divergen, la luz cae en la seccion equivocada.
 //
 // ---------------------------------------------------------------------------------------------
 // [DELTA] C3: EL FALLOFF ES UN FADE LARGO, NO UN DIAMANTE DE 15 BLOQUES.
@@ -58,22 +82,34 @@ layout (local_size_x = 64) in;
 layout (binding = 0, rgba8ui) uniform writeonly uimage2D fieldImage;
 
 // Los emisores por seccion (SectionEmitters): [count, u0, u1, u0, u1, ...] con UINTS_PER_SECTION = 17.
+// OJO (F0): el indice de este buffer es el ANILLO de la seccion de MUNDO, no la posicion en la caja.
 layout (std430, binding = 1) readonly buffer EmitterData {
     uint emitters[];
 };
 
 // La grilla de ocupacion (VoxelOccupancyBuffer): la MISMA que lee el DDA del terrain.fsh, leida del
 // SSBO. Mismo contenido, dos vistas (el fragment no puede leer storage buffers; el compute si).
+// OJO (F0): tambien por ANILLO.
 layout (std430, binding = 2) readonly buffer OccupancyData {
     uint words[];
 };
 
-// [DELTA] C3: QUE seccion se hornea en este dispatch + el ALCANCE de la luz (en bloques).
+// [DELTA] C3 + F0: QUE seccion de MUNDO se hornea en este dispatch, el ALCANCE de la luz (en bloques)
+// y la ORIGEN DE LA CAJA en secciones de mundo.
 // OJO: el nombre del bloque (`pc`) es lo que se usa en el cuerpo. No se puede llamar `sample` a nada
 // (palabra reservada de GLSL, costo 1 corrida) ni `out`.
+// POR QUE LA CAJA VIAJA EN EL PUSH CONSTANT (y no se deduce): la caja puede moverse entre el frame que
+// encola el horneado y el dispatch => si el shader la deduciera, hornearia la seccion equivocada. Con
+// la caja explicita, el compute DESCARTA (return) la seccion que ya no esta en la caja.
 layout (push_constant) uniform BakePush {
-    uint slot;
+    uint secX;
+    uint secY;
+    uint secZ;
     uint range;
+    uint orgX;
+    uint orgY;
+    uint orgZ;
+    uint pad;
 } pc;
 
 const int ORG_SLOT_WORDS = 128;
@@ -101,25 +137,54 @@ const int TILE_H = 8;
 const int TILES_PER_ROW = 16;
 
 /**
- * Solidez de un bloque, en coordenadas RELATIVAS AL ORIGEN DE LA CAJA. ESPEJO EXACTO de `orgSolid` del
- * terrain.fsh (mismo orden de bits: idx = (y << 8) | (z << 4) | x) y de `VoxelOccupancyBuffer.solidRel`.
- * Fuera de la caja = sin dato = NO ocluye (mejor que ocluir de mas).
+ * EL ANILLO: el slot del atlas de una seccion de MUNDO.
+ *
+ * <p>ESPEJO EXACTO de `VoxelOccupancyBuffer.ringSlot` (Java) y de `orgRingSlot` del include
+ * `organellium_field.glsl` (que usa el fragment y el vertex). La mascara exige que las cajas sean
+ * POTENCIAS DE 2 (hoy 8/4/8). Si los tres lados divergen, la luz cae en la seccion equivocada: el
+ * sintoma es "la luz esta corrida", que se diagnostica mal.
  */
-bool solidRel(int bx, int by, int bz) {
-    if (bx < 0 || by < 0 || bz < 0) {
-        return false;
+int orgRingSlot(ivec3 worldSec) {
+    int sx = worldSec.x & (BOX_X - 1);
+    int sy = worldSec.y & (BOX_Y - 1);
+    int sz = worldSec.z & (BOX_Z - 1);
+    return ((sy * BOX_Z) + sz) * BOX_X + sx;
+}
+
+/**
+ * La seccion de mundo de un bloque de mundo (division por 16 con redondeo hacia -inf).
+ *
+ * <p>POR QUE NO UN `>>` A SECAS: el desplazamiento a la derecha de un entero con signo depende de la
+ * implementacion en GLSL, y en Java es aritmetico (floor). El mundo tiene coordenadas NEGATIVAS (el
+ * Y bajo 0, el X/Z al oeste del origen) => los dos lados tienen que dar la MISMA seccion o la
+ * oclusion lee la seccion de al lado (y la luz se corre un bloque).
+ */
+int orgSectionOf(int blockCoord) {
+    return (blockCoord >= 0) ? (blockCoord >> 4) : -(((-blockCoord) + 15) >> 4);
+}
+
+/**
+ * Solidez de un bloque, en coordenadas DE MUNDO. ESPEJO EXACTO de `orgSolid` del terrain.fsh (mismo
+ * orden de bits: idx = (y << 8) | (z << 4) | x) y de `VoxelOccupancyBuffer.solidRel`.
+ * Fuera de la caja = sin dato = NO ocluye (mejor que ocluir de mas).
+ *
+ * <p>`org` es la origen de la CAJA en secciones de mundo: sin ella no se puede saber si el bloque cae
+ * dentro de la caja (y el slot del anillo tampoco se puede calcular).
+ */
+bool solidRel(ivec3 blk, ivec3 org) {
+    ivec3 wsec = ivec3(orgSectionOf(blk.x), orgSectionOf(blk.y), orgSectionOf(blk.z));
+    ivec3 rel = wsec - org;
+    if (rel.x < 0 || rel.x >= BOX_X || rel.y < 0 || rel.y >= BOX_Y || rel.z < 0 || rel.z >= BOX_Z) {
+        return false;                 // fuera de la caja: sin dato => NO ocluye
     }
-    if (bx >= BOX_X * 16 || by >= BOX_Y * 16 || bz >= BOX_Z * 16) {
-        return false;
-    }
-    int slot = ((((by >> 4) * BOX_Z) + (bz >> 4)) * BOX_X) + (bx >> 4);
-    int idx = (((by & 15) << 8) | ((bz & 15) << 4) | (bx & 15));
+    int slot = orgRingSlot(wsec);
+    int idx = (((blk.y - wsec.y * 16) << 8) | ((blk.z - wsec.z * 16) << 4) | (blk.x - wsec.x * 16));
     uint w = words[slot * ORG_SLOT_WORDS + (idx >> 5)];
     return (w & (1u << (idx & 31))) != 0u;
 }
 
 /**
- * March de oclusion de A a B, TODO EN ENTEROS.
+ * March de oclusion de A a B, TODO EN ENTEROS (y en coordenadas DE MUNDO).
  *
  * <p>POR QUE ENTERO Y NO EL MARCH EN FLOATS DEL terrain.fsh: la sonda compara este horneado contra una
  * referencia de CPU y con floats la comparacion seria una TOLERANCIA. La leccion #3 de L1 fue exactamente
@@ -132,7 +197,7 @@ bool solidRel(int bx, int by, int bz) {
  * exacto => puede pasar por una esquina diagonal. Es DETERMINISTA (no parpadea: se hornea una vez), y
  * ese es el intercambio que se acepta a proposito.
  */
-bool occluded(ivec3 a, ivec3 b) {
+bool occluded(ivec3 a, ivec3 b, ivec3 org) {
     int dx = b.x - a.x;
     int dy = b.y - a.y;
     int dz = b.z - a.z;
@@ -168,7 +233,7 @@ bool occluded(ivec3 a, ivec3 b) {
             pz += sz;
             accz -= steps;
         }
-        if (solidRel(px, py, pz)) {
+        if (solidRel(ivec3(px, py, pz), org)) {
             return true;
         }
     }
@@ -176,9 +241,13 @@ bool occluded(ivec3 a, ivec3 b) {
 }
 
 void main() {
-    uint slot = pc.slot;
-    if (slot >= SLOTS) {
-        return;
+    // [DELTA] F0: la seccion de MUNDO que se hornea y la origen de la CAJA (secciones de mundo).
+    ivec3 sec = ivec3(int(pc.secX), int(pc.secY), int(pc.secZ));
+    ivec3 org = ivec3(int(pc.orgX), int(pc.orgY), int(pc.orgZ));
+    ivec3 boxRel = sec - org;
+    if (boxRel.x < 0 || boxRel.x >= BOX_X || boxRel.y < 0 || boxRel.y >= BOX_Y
+            || boxRel.z < 0 || boxRel.z >= BOX_Z) {
+        return;                       // la caja se movio entre el frame y este dispatch: ya no aplica
     }
     int range = int(pc.range);
     if (range < 4) {
@@ -188,8 +257,9 @@ void main() {
         range = 64;
     }
 
-    // Cuantos anillos de secciones hay que mirar para que NINGUN emisor dentro del alcance quede afuera.
-    // Un sample del borde de la seccion + `range` bloques => (range + 15) / 16 secciones de distancia.
+    // Cuantos anillos de secciones hay que mirar (y marcar sucios) para que NINGUN emisor dentro del
+    // alcance quede afuera. Un sample del borde de la seccion + `range` bloques => (range + 15) / 16
+    // secciones de distancia.
     int nb = (range + 15) / 16;
     if (nb < 1) {
         nb = 1;
@@ -201,13 +271,12 @@ void main() {
     // Denominador del falloff, en enteros: `(nivel * (R-d)^2 * 255) / (15 * R^2)` => 0..255.
     uint den = uint(15 * range * range);
 
-    // slot -> seccion: la MISMA formula que VoxelOccupancyBuffer.writeSlot en Java y que orgSolid del
-    // terrain.fsh. Si divergen, la luz cae en la seccion equivocada y el sintoma es "la luz esta
-    // corrida", que se diagnostica mal.
-    int sx = int(slot) % BOX_X;
-    int rest = int(slot) / BOX_X;
-    int sz = rest % BOX_Z;
-    int sy = rest / BOX_Z;
+    // [DELTA] F0: el slot del atlas es el ANILLO de la seccion de MUNDO (mismo slot para la misma
+    // seccion de mundo, siempre). El TILE se sigue calculando igual que antes.
+    uint slot = uint(orgRingSlot(sec));
+    if (slot >= SLOTS) {
+        return;
+    }
 
     // Las 512 muestras de ESTA seccion, repartidas entre los 64 hilos del grupo.
     for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
@@ -215,9 +284,9 @@ void main() {
         int lz = int((s >> 3) & 7u);
         int ly = int((s >> 6) & 7u);
 
-        // La muestra cubre 2x2x2 bloques: se usa la esquina (el bloque de menor coordenada). El espacio es
-        // RELATIVO AL ORIGEN DE LA CAJA, que es el mismo en el que vienen los emisores.
-        ivec3 blk = ivec3(sx * 16 + lx * 2, sy * 16 + ly * 2, sz * 16 + lz * 2);
+        // La muestra cubre 2x2x2 bloques: se usa la esquina (el bloque de menor coordenada). El espacio
+        // es de MUNDO: la seccion que se hornea mas el indice de la muestra dentro de ella.
+        ivec3 blk = sec * 16 + ivec3(lx * 2, ly * 2, lz * 2);
 
         uint sumW = 0u;
         uint sumR = 0u;
@@ -230,20 +299,20 @@ void main() {
         for (int dy = -nb; dy <= nb; dy++) {
             for (int dz = -nb; dz <= nb; dz++) {
                 for (int dx = -nb; dx <= nb; dx++) {
-                    int nsx = sx + dx;
-                    int nsy = sy + dy;
-                    int nsz = sz + dz;
-                    if (nsx < 0 || nsx >= BOX_X || nsy < 0 || nsy >= BOX_Y || nsz < 0 || nsz >= BOX_Z) {
-                        continue;
+                    ivec3 nsec = sec + ivec3(dx, dy, dz);
+                    ivec3 nrel = nsec - org;
+                    if (nrel.x < 0 || nrel.x >= BOX_X || nrel.y < 0 || nrel.y >= BOX_Y
+                            || nrel.z < 0 || nrel.z >= BOX_Z) {
+                        continue;       // la seccion vecina esta FUERA de la caja: no hay dato
                     }
-                    uint nslot = uint(((nsy * BOX_Z) + nsz) * BOX_X + nsx);
+                    uint nslot = uint(orgRingSlot(nsec));
                     uint count = min(emitters[nslot * EMITTER_UINTS], MAX_EMITTERS);
                     for (uint e = 0u; e < count; e++) {
                         uint u0 = emitters[nslot * EMITTER_UINTS + 1u + e * 2u];
                         uint u1 = emitters[nslot * EMITTER_UINTS + 2u + e * 2u];
-                        ivec3 ep = ivec3(nsx * 16 + int(u0 & 15u),
-                                         nsy * 16 + int((u0 >> 4) & 15u),
-                                         nsz * 16 + int((u0 >> 8) & 15u));
+                        ivec3 ep = nsec * 16 + ivec3(int(u0 & 15u),
+                                                    int((u0 >> 4) & 15u),
+                                                    int((u0 >> 8) & 15u));
                         int level = int((u0 >> 12) & 15u);
                         // [DELTA] C3: FALLOFF LARGO. Manhattan (que es la forma de la luz de MC, un
                         // diamante y no una esfera) pero con fade cuadrado hasta `range` en vez del corte
@@ -260,7 +329,7 @@ void main() {
                         // [DELTA] C1b: OCLUSION. Se prueba DESPUES del falloff: si el aporte ya es 0, el
                         // march seria trabajo tirado. Es lo que hace que una antorcha NO ilumine a traves
                         // de la pared.
-                        if (occluded(blk, ep)) {
+                        if (occluded(blk, ep, org)) {
                             continue;
                         }
                         sumW += i255;

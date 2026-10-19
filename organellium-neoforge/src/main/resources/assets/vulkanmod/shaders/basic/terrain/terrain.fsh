@@ -53,6 +53,12 @@ layout(binding = 1) uniform UBO {
     float FogShadowResolution;
     vec3 FogShadowCameraPos;
     vec3 FogShadowSplits;
+    // [DELTA] F0 (2026-10-19): la MISMA origen de la caja, en SECCIONES DE MUNDO (xyz) + 0 (w). AL
+    // FINAL, despues de los 9 miembros de F-SUN (el bloque pasa de 652 a 672 bytes; el vec4 cae en la
+    // ranura 164). Mismo espejo Java (`TerrainPipelineBase.FragmentUbo`): los DOS o ninguno.
+    // POR QUE: `orgSolid` (el DDA de las entidades) lee la grilla de ocupacion, que con el ANILLO esta
+    // indexada por la SECCION DE MUNDO => hay que saber que seccion del mundo es cada bloque.
+    vec4 u_OrgFieldSec;
 };
 
 // [DELTA] L2 (2026-10-19): GRILLA DE OCUPACION + MARCH DE VOXELES => SOMBRA REAL de bloques.
@@ -101,6 +107,10 @@ uint orgWord(int slot, int word) {
 }
 
 // Solidez de un bloque, en el MISMO espacio que worldPos (mundo relativo a la camara).
+// [DELTA] F0 (2026-10-19): el slot de la grilla es el ANILLO de la SECCION DE MUNDO (no la posicion
+// dentro de la caja). La seccion de mundo = la origen de la caja en secciones (`u_OrgFieldSec`, exacta)
+// + la seccion dentro de la caja. `orgRingSlot` vive en `organellium_field.glsl` (el include de
+// arriba) y es el MISMO que usa el compute y que `VoxelOccupancyBuffer.ringSlot` en Java.
 bool orgSolid(vec3 blockWorld) {
     vec3 local = floor(blockWorld) - u_OrgGrid.xyz;
     vec3 sec = floor(local / 16.0);
@@ -111,7 +121,8 @@ bool orgSolid(vec3 blockWorld) {
     ivec3 s = ivec3(sec);
     ivec3 l = ivec3(local - sec * 16.0);
     int idx = (l.y << 8) | (l.z << 4) | l.x;
-    int slot = ((s.y * ORG_BOX_Z) + s.z) * ORG_BOX_X + s.x;
+    ivec3 worldSec = ivec3(u_OrgFieldSec.xyz) + s;
+    int slot = orgRingSlot(worldSec);
     uint w = orgWord(slot, idx >> 5);
     return (w & (1u << (idx & 31))) != 0u;
 }

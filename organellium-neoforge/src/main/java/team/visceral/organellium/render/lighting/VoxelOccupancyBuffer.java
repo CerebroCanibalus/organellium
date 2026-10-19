@@ -14,6 +14,12 @@
 // POR QUE SE SUBE POR EVENTO Y NO POR FRAME: la caja solo cambia cuando el JUGADOR cambia de seccion.
 // Reconstruirla por frame seria pagar 256 x 128 lecturas de chunk 60 veces por segundo para escribir
 // lo mismo. `dirty` es todo el control de flujo que hace falta.
+//
+// [DELTA] F0 (2026-10-19): EL INDICE ES EL ANILLO DE LA SECCION DE MUNDO, NO LA POSICION EN LA CAJA.
+// El slot de una seccion de mundo es una FUNCION de la seccion (periodo BOX en cada eje) => cada
+// seccion del mundo cae SIEMPRE en el mismo slot. Al mover la caja, las secciones que SIGUEN dentro
+// no cambian de slot => su luz no hay que re-hornear (eso era el 0,53 s medido y el "la luz fluctua").
+// Espejo exacto: `orgRingSlot` del include `organellium_field.glsl` y del compute `field_bake.csh`.
 package team.visceral.organellium.render.lighting;
 
 import java.nio.ByteBuffer;
@@ -131,13 +137,44 @@ public final class VoxelOccupancyBuffer {
         }
     }
 
-    /** Escribe un slot del staging desde la grilla de CPU. El mapeo slot -> (x,y,z) es el del shader. */
+    /**
+     * [DELTA] F0 (2026-10-19): EL ANILLO. El slot del atlas (y de esta grilla) de una seccion de MUNDO.
+     *
+     * <p>POR QUE UN ANILLO Y NO LA POSICION EN LA CAJA: con la posicion en la caja, mover la caja
+     * cambiaba el slot de TODAS las secciones =&gt; habia que re-hornear las 256 (0,53 s medidos) y
+     * durante ese tiempo el atlas describia OTRA seccion =&gt; "la luz fluctua" y "se filtra luz cerca
+     * mio" (los dos reportes del General). Con el anillo, el slot es una funcion de la seccion de
+     * MUNDO: al mover la caja, las secciones que siguen dentro conservan su slot (y su luz) y solo
+     * hay que re-hornear la columna que entra.
+     *
+     * <p>LAS MASCARAS EXIGEN QUE LAS CAJAS SEAN POTENCIAS DE 2 (hoy 8/4/8). En Java el {@code &} sobre
+     * int funciona igual para negativos (two's complement) y en GLSL tambien =&gt; las dos formulas
+     * coinciden (espejo: `orgRingSlot` del include y del compute).
+     *
+     * <p>El orden es el mismo que el de la caja (y = el mas significantemente lento): el slot del
+     * atlas es {@code ((sy * BOX_Z) + sz) * BOX_X + sx}, o sea el MISMO numero que antes, solo que
+     * ahora con la seccion de MUNDO en vez de la posicion dentro de la caja.
+     */
+    public static int ringSlot(int sx, int sy, int sz) {
+        return (((sy & (BOX_Y - 1)) * BOX_Z) + (sz & (BOX_Z - 1))) * BOX_X + (sx & (BOX_X - 1));
+    }
+
+    /**
+     * Escribe un slot del staging desde la grilla de CPU.
+     *
+     * <p>[DELTA] F0 (2026-10-19): el `slot` es la POSICION DENTRO DE LA CAJA (la de siempre: el cursor
+     * recorre las 256), pero el dato se ESCRIBE en el slot del ANILLO de la seccion de MUNDO que
+     * corresponde. El mapeo (posicion en la caja -&gt; seccion de mundo -&gt; anillo) es el del shader.
+     */
     private static void writeSlot(LevelReader level, int slot) {
         int x = slot % BOX_X;
         int rest = slot / BOX_X;
         int z = rest % BOX_Z;
         int y = rest / BOX_Z;
-        if (!VoxelOccupancy.copySection32(level, originSx + x, originSy + y, originSz + z, SCRATCH)) {
+        int wx = originSx + x;
+        int wy = originSy + y;
+        int wz = originSz + z;
+        if (!VoxelOccupancy.copySection32(level, wx, wy, wz, SCRATCH)) {
             // Chunk ⊘cargado: se manda la seccion VACIA, ⊘se deja el contenido anterior. Motivo: dejar
             // lo anterior pone bloques fantasma de otro lado del mundo; el vacio solo pierde sombra,
             // que es el error que se ve y se puede diagnosticar.
@@ -147,7 +184,8 @@ public final class VoxelOccupancyBuffer {
         // [DELTA] C3 (2026-10-19): DETECCION DE CAMBIO -> el CAMPO se re-hornea SOLO si la solidez
         // cambio. Importa aunque no haya ningun emisor nuevo: una pared nueva cambia las SOMBRAS (es el
         // termino de oclusion del horneado). Se compara contra el staging, que ES el estado anterior.
-        int base = slot * INTS_PER_SLOT;
+        // [DELTA] F0: la comparacion es contra el slot del ANILLO (que es donde queda el dato).
+        int base = ringSlot(wx, wy, wz) * INTS_PER_SLOT;
         boolean changed = false;
         for (int i = 0; i < INTS_PER_SLOT; i++) {
             if (STAGING.get(base + i) != SCRATCH[i]) {
@@ -158,7 +196,7 @@ public final class VoxelOccupancyBuffer {
         STAGING.position(base);
         STAGING.put(SCRATCH);
         if (changed) {
-            OrganelliumField.markDirtyAround(slot);
+            OrganelliumField.markDirtyAroundWorld(wx, wy, wz);
         }
     }
 
@@ -198,22 +236,34 @@ public final class VoxelOccupancyBuffer {
     }
 
     /**
-     * [DELTA] C1b (2026-10-19): solidez de un bloque del box, leyendo el STAGING.
+     * [DELTA] C1b (2026-10-19): solidez de un bloque, leyendo el STAGING.
      *
      * <p>Es el ESPEJO de {@code orgSolid} del {@code terrain.fsh} y del {@code solidRel} del
      * {@code field_bake.csh}: mismo orden de bits ({@code idx = (y << 8) | (z << 4) | x}), misma formula
-     * de slot y misma politica para lo que cae FUERA de la caja (sin dato = no ocluye, que es mejor que
-     * ocluir de mas).
+     * de slot (el ANILLO) y misma politica para lo que cae FUERA de la caja (sin dato = no ocluye, que
+     * es mejor que ocluir de mas).
+     *
+     * <p>[DELTA] F0 (2026-10-19): las coordenadas son DE MUNDO (no relativas a la caja). Motivo: el
+     * slot del atlas es el anillo de la SECCION DE MUNDO, y para calcularlo hay que saber que seccion
+     * del mundo es. Los tres lados (este, el shader del terreno y el compute) tienen que usar MUNDO.
      *
      * <p>Existe para la REFERENCIA de CPU del horneado: si el march de la oclusion difiere un solo
      * bloque entre los dos lados, la sonda reporta un DESAJUSTE que no es un bug de transporte.
      */
     public static boolean solidRel(int bx, int by, int bz) {
-        if (bx < 0 || by < 0 || bz < 0
-                || bx >= BOX_X * 16 || by >= BOX_Y * 16 || bz >= BOX_Z * 16) {
-            return false;
+        if (originSx == Integer.MIN_VALUE) {
+            return false;                   // la caja todavia no existe: sin dato = no ocluye
         }
-        int slot = ((((by >> 4) * BOX_Z) + (bz >> 4)) * BOX_X) + (bx >> 4);
+        int wx = bx >> 4;                   // >> sobre int es aritmetico (floor) en Java
+        int wy = by >> 4;
+        int wz = bz >> 4;
+        int rx = wx - originSx;
+        int ry = wy - originSy;
+        int rz = wz - originSz;
+        if (rx < 0 || rx >= BOX_X || ry < 0 || ry >= BOX_Y || rz < 0 || rz >= BOX_Z) {
+            return false;                   // fuera de la caja: sin dato = no ocluye
+        }
+        int slot = ringSlot(wx, wy, wz);
         int idx = (((by & 15) << 8) | ((bz & 15) << 4) | (bx & 15));
         int w = STAGING.get(slot * INTS_PER_SLOT + (idx >> 5));
         return (w & (1 << (idx & 31))) != 0;

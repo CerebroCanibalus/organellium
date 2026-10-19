@@ -73,10 +73,12 @@ public final class VoxelOccupancyProbe {
      * <p><b>El bug que arregla, medido en el codigo</b>: el ancla eran las coordenadas del jugador
      * (`SectionPos.blockToSectionCoord(getBlockX())`), asi que pararse cerca de un borde de seccion
      * (x = 15,9 / 16,1) la hacia CAMBIAR DE SECCION con cada paso minimo. Y mover la caja NO es gratis:
-     * `OrganelliumField.tick` detecta origen nuevo y llama a `markDirtyAll()` => <b>256 secciones sucias
-     * por flip</b>, a 8 por frame = 0,53 s rehorneando. Con el jugador oscilando en el borde, la caja se
-     * movia TODOS los frames => el atlas quedaba permanentemente a medio rehornear y cada tile mostraba
-     * la luz de la seccion equivocada: eso ES el mosaico que fluctua.
+     * `OrganelliumField.tick` detecta origen nuevo y marca sucias las secciones afectadas =>
+     * <b>decenas de secciones por flip</b> (antes: las 256, a 8 por frame = 0,53 s rehornando). Con el
+     * jugador oscilando en el borde, la caja se movia TODOS los frames => el atlas quedaba
+     * permanentemente a medio rehornear y cada tile mostraba la luz de la seccion equivocada: eso ES el
+     * mosaico que fluctua. Con el ANILLO (F0) el atlas ya no cambia de seccion al mover la caja => el
+     * mosaico desaparece aunque la caja se mueva.
      *
      * <p>Con la muerte de 6 bloques, un paso de 1 bloque no puede mover la caja: para cambiar hace falta
      * estar 6 bloques ADENTRO de la seccion nueva (y para volver, 6 adentro de la anterior) => 12 bloques

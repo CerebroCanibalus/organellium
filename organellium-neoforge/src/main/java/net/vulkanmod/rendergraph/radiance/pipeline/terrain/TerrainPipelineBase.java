@@ -42,6 +42,15 @@ abstract class TerrainPipelineBase {
         // El VALOR es el mismo que el del fragment (se resuelve por nombre contra
         // `Uniforms.vec4f_uniformMap`): los dos lados o ninguno.
         Vector4f u_OrgField;
+        // [DELTA] F0 (2026-10-19): la MISMA origen de la caja, en SECCIONES DE MUNDO (xyz) + 0 (w).
+        // Va AL FINAL: el bloque pasa de 112 a 128 bytes (el vec4 cae en la ranura 28). El GLSL de
+        // terrain.vsh / terrain_fade.vsh tiene que declararlo IGUAL y AL FINAL.
+        //
+        // POR QUE EL VERTICE LO NECESITA: el campo se aplica POR VERTICE y su muestreo usa el ANILLO
+        // del atlas (el slot depende de la seccion de MUNDO de la muestra). Sin esta origen el vertex
+        // tendria que deducirla de la camara => con dos camaras que difieren un instante, la luz se
+        // correria un bloque en el borde de seccion.
+        Vector4f u_OrgFieldSec;
     }
 
     @Ubo(stage = Stage.FRAGMENT, binding = 1)
@@ -111,6 +120,13 @@ abstract class TerrainPipelineBase {
         float FogShadowResolution;
         Vector3f FogShadowCameraPos;
         Vector3f FogShadowSplits;
+        // [DELTA] F0 (2026-10-19): la MISMA origen de la caja, en SECCIONES DE MUNDO (xyz) + 0 (w).
+        // Va AL FINAL, despues de los 9 miembros de F-SUN: el bloque pasa de 652 a 672 bytes (el vec4
+        // cae en la ranura 164). El GLSL de terrain.fsh / terrain_fade.fsh tiene que declararlo IGUAL y
+        // AL FINAL del `uniform UBO` (los DOS o ninguno).
+        // POR QUE: el DDA de las entidades (`orgSolid`) lee la grilla de ocupacion, que con el ANILLO
+        // esta indexada por la seccion de MUNDO => hay que saber que seccion del mundo es cada bloque.
+        Vector4f u_OrgFieldSec;
     }
 
     @PushConstantBlock
