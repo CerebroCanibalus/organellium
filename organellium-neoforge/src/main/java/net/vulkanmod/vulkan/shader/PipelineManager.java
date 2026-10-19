@@ -36,6 +36,11 @@ public abstract class PipelineManager {
     public static final String PIPELINE_SMAA_EDGE = "core.smaa_edge";
     public static final String PIPELINE_SMAA_WEIGHTS = "core.smaa_weights";
     public static final String PIPELINE_SMAA_BLEND = "core.smaa_blend";
+    // [DELTA] L3-Vulkan: post-proceso Dual-Kawase (glow/bloom). Lazy: sin los flags
+    // organellium.render.glow|bloom encendidos NUNCA se compila el SPIR-V.
+    public static final String PIPELINE_KAWASE_DOWN = "core.kawase_down";
+    public static final String PIPELINE_KAWASE_UP = "core.kawase_up";
+    public static final String PIPELINE_KAWASE_COMPOSITE = "core.kawase_composite";
     public static final String PIPELINE_EXTERNAL_LOD = "core.external_lod";
     public static final String PIPELINE_EXTERNAL_LOD_TEXTURED = "core.external_lod_textured";
     public static final String PIPELINE_EXTERNAL_LOD_WATER = "core.external_lod_water";

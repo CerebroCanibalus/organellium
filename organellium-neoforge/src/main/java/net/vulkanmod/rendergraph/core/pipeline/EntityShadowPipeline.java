@@ -18,6 +18,14 @@ public final class EntityShadowPipeline implements PipelineDefinition {
     @Ubo(stage = Stage.FRAGMENT, binding = 1)
     static class FragmentUbo {
         Vector4f ColorModulator;
+        // [DELTA] L2-Vulkan (2026-10-19): LUZ DINAMICA/COLOREADA. Los DOS vec4 van AL FINAL y en este
+        // orden (layout FIJO, no reordenar): el bloque pasa de 16 a 48 bytes (u_DynLight en el offset
+        // 16 y u_DynLightParams en el 32). El GLSL del fragment (rendertype_entity_shadow.fsh) declara
+        // el par IGUAL y AL FINAL del `layout(binding = 1) uniform UBO`. Sin estos campos el `range`
+        // del descriptor queda MENOR que el bloque del shader => indefinido. El valor entra por
+        // NOMBRE desde `Uniforms.vec4f_uniformMap` (no hace falta nada mas).
+        Vector4f u_DynLight;
+        Vector4f u_DynLightParams;
     }
 
     @Sampler(binding = 2) int Sampler0;

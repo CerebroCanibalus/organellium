@@ -7,6 +7,12 @@ layout(binding = 1) uniform UBO {
     float FogStart;
     float FogEnd;
     float AlphaCutout;
+    // [DELTA] L2-Vulkan: interfaz de la luz dinamica (mismos dos miembros que el resto del arbol y
+    // que ShadowTerrainPipelineBase.FragmentUbo en Java). Este pase es SOLO PROFUNDIDAD (el
+    // fragment shader no escribe color) => el TERMINO no se puede aplicar aca todavia; los miembros
+    // quedan listos para el trabajo de la SOMBRA 2D. Sin uso, el compilador puede eliminarlos.
+    vec4 u_DynLight;        // xyz = posicion de la fuente, w = intensidad
+    vec4 u_DynLightParams;  // x = radio en bloques, yzw = color rgb de la luz
 };
 
 layout(location = 0) in vec4 vertexColor;

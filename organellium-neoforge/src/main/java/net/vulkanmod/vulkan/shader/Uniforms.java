@@ -110,5 +110,23 @@ public class Uniforms {
         // [DELTA 2026-10-14] FxaaFlags: 5o vec4 del UBO de fxaa.fsh (fusion HQAA).
         vec4f_uniformMap.put("FxaaFlags", net.vulkanmod.render.aa.DepthEdgeUniforms::fxaaFlags);
 
+        // [DELTA] L2-Vulkan (2026-10-19): LUZ DINAMICA/COLOREADA en el UBO de Vulkan. Los dos vec4
+        // van AL FINAL del bloque `layout(binding = 1) uniform UBO` del fragment del terreno (y de
+        // cualquier otro shader que los declare con esos nombres):
+        //   u_DynLight       xyz = fuente en MUNDO RELATIVO A CAMARA (SIN rotar), w = intensidad (0 = inerte)
+        //   u_DynLightParams x = radio en bloques, yzw = color rgb
+        // El valor se refresca UNA vez por frame (feed del backend Vulkan); el supplier solo devuelve
+        // el buffer. Nombres EXACTOS: `Uniform.setSupplier` (layout/Uniform.java:23-32) resuelve el
+        // supplier por NOMBRE contra estos mapas, y `PipelineFactory` arma el struct por reflexion de
+        // los campos de la clase @Ubo => nombre aca == nombre del campo Java == nombre en el GLSL.
+        // OJO: el espacio lo fija el shader que lo consume (ver DynLightUniforms); NO es view space.
+        vec4f_uniformMap.put("u_DynLight", net.vulkanmod.render.lighting.DynLightUniforms::dynLight);
+        vec4f_uniformMap.put("u_DynLightParams", net.vulkanmod.render.lighting.DynLightUniforms::dynLightParams);
+
+        // [DELTA] L3-Vulkan: UBOs del post-proceso Dual-Kawase (glow/bloom). Los leen
+        // kawase_down.fsh (umbral de brillo) y kawase_composite.fsh (ganancias + ON/OFF).
+        vec4f_uniformMap.put("KawaseParams", net.vulkanmod.render.post.KawaseUniforms::params);
+        vec4f_uniformMap.put("KawaseComposite", net.vulkanmod.render.post.KawaseUniforms::composite);
+
     }
 }

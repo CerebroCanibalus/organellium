@@ -25,6 +25,12 @@ abstract class ShadowTerrainPipelineBase {
         float FogStart;
         float FogEnd;
         float AlphaCutout;
+        // [DELTA] L2-Vulkan (2026-10-19): LUZ DINAMICA/COLOREADA. Mismo par y mismo layout FIJO que
+        // el terreno (`TerrainPipelineBase.FragmentUbo`): al final, offsets 32 y 48 (bloque 40 -> 64
+        // bytes). Lo lee shadow_terrain_tint.fsh; los otros dos (solid/cutout) NO lo declaran y el
+        // descriptor les queda MAYOR que el bloque, que es legal => cero efecto ahi.
+        Vector4f u_DynLight;
+        Vector4f u_DynLightParams;
     }
 
     @PushConstantBlock

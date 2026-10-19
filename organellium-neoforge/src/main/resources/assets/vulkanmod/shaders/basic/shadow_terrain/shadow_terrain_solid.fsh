@@ -2,5 +2,18 @@
 
 // Depth-only shadow pass, solid terrain: no texture fetch, no colour output.
 
+// [DELTA] L2-Vulkan: bloque UBO de la interfaz de luz dinamica (mismos miembros que el resto del
+// arbol y que ShadowTerrainPipelineBase.FragmentUbo en Java). Este pase es SOLO PROFUNDIDAD (no hay
+// salida de color) => el TERMINO no se puede aplicar todavia; lo consumira el trabajo de la SOMBRA
+// 2D (roadmap-vulkan-y-memoria.md 1.2). Sin uso, el compilador puede eliminarlo (inocuo).
+layout(binding = 1) uniform UBO {
+    vec4 FogColor;
+    float FogStart;
+    float FogEnd;
+    float AlphaCutout;
+    vec4 u_DynLight;        // xyz = posicion de la fuente, w = intensidad
+    vec4 u_DynLightParams;  // x = radio en bloques, yzw = color rgb de la luz
+};
+
 void main() {
 }

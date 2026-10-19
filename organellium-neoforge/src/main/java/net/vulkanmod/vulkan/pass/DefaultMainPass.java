@@ -335,6 +335,13 @@ public class DefaultMainPass implements MainPass {
             return base;
         }
 
+        // [DELTA] L3-Vulkan: glow/bloom (Dual-Kawase) viven en el camino OFFScreen (el present
+        // que lee la escena resuelta). Con renderScale==100 se fuerza el offscreen del MISMO
+        // tamano para que el post corra. Con los flags OFF no se fuerza: camino intacto.
+        if (net.vulkanmod.render.post.KawaseOptions.active()) {
+            return base;
+        }
+
         // [DELTA 2026-10-15] La AA entera (TAA / MorphAA / MSAA) vive DENTRO del camino
         // offscreen: resolveScaledFramebufferToSwapchain() solo corre si
         // isUsingScaledFramebuffer() (scaledFramebuffer != null && mainFramebuffer ==
@@ -918,6 +925,14 @@ public class DefaultMainPass implements MainPass {
     }
 
     private void blitToSwapchain(VulkanImage depthEdgeDepth) {
+        // [DELTA] L3-Vulkan: glow/bloom (post-proceso Dual-Kawase). Precedencia MAXIMA: es el
+        // post mas EXTERNO (se aplica sobre la escena ya resuelta). Con los flags OFF
+        // KawaseOptions.active() es false y este branch NO corre => present byte-identico.
+        if (net.vulkanmod.render.post.KawaseOptions.active()) {
+            blitKawaseGlowBloom();
+            return;
+        }
+
         // [DELTA 2026-10-14] HQAA (tier MEDIA completo): cadena SMAA+FXAA. Precedencia maxima.
         // El caller ya abrio el render pass del swapchain => se CIERRA, corren los 3 pases
         // intermedios, y se REABRE para la mezcla final (mismo patron que resolveTaa).
@@ -1016,6 +1031,53 @@ public class DefaultMainPass implements MainPass {
         VTextureSelector.bindTexture(1, VTextureSelector.getWhiteTexture());
         VTextureSelector.bindTexture(2, VTextureSelector.getWhiteTexture());
         DrawUtil.blitVsrToScreen();
+    }
+
+    /**
+     * [DELTA] L3-Vulkan: corre la cadena Dual-Kawase (glow y/o bloom) sobre la escena y
+     * presenta el composite (escena + glow*gainGlow + bloom*gainBloom) al swapchain. Mismo
+     * patron que la rama HQAA: el caller ya abrio el render pass del swapchain y bindeo el
+     * slot 0 = mundo, asi que se CIERRA, corre la cadena y se REABRE para el composite final.
+     *
+     * Kill-switch suave: si la cadena o el composite no se pudieron construir, se presenta la
+     * escena tal cual (sin romper el frame). El render pass queda ABIERTO (el caller lo cierra
+     * con keepRendering, igual que las otras ramas del present).
+     */
+    private void blitKawaseGlowBloom() {
+        net.vulkanmod.render.post.KawasePostChain chain =
+                net.vulkanmod.render.post.KawasePostChain.instance();
+        VulkanImage worldColor = this.mainFramebuffer.getColorAttachment();
+        VkCommandBuffer cb = Renderer.getCommandBuffer();
+
+        Renderer.getInstance().endRenderPass(cb);
+        boolean ok = chain.run(cb, worldColor);
+
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            this.swapChain.getColorAttachment().transitionImageLayout(stack, cb,
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            this.swapChain.beginRenderPass(cb, this.presentRenderPass, stack);
+            Renderer.clearViewportScale();
+            Renderer.resetViewport();
+            Renderer.resetScissor();
+
+            // Lazy DESPUES del begin: el pipeline de dynamic rendering toma los formatos del
+            // framebuffer BINDEADO (aqui, el swapchain), no de los targets intermedios.
+            GraphicsPipeline composite = ok ? chain.compositePipeline() : null;
+
+            if (composite != null) {
+                VulkanImage glow = chain.glowResult();
+                VulkanImage bloom = chain.bloomResult();
+                VTextureSelector.bindTexture(0, worldColor);
+                VTextureSelector.bindTexture(1, glow != null ? glow : worldColor);
+                VTextureSelector.bindTexture(2, bloom != null ? bloom : worldColor);
+                net.vulkanmod.render.post.KawaseUniforms.updateComposite();
+                DrawUtil.blit(composite);
+            } else {
+                // Fallback: la escena sin post (byte-equivalente al present normal de 1 pase).
+                VTextureSelector.bindTexture(0, worldColor);
+                DrawUtil.blitRenderScaleToScreen();
+            }
+        }
     }
 
     /**

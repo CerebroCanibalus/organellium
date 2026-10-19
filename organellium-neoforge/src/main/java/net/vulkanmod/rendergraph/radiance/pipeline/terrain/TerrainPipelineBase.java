@@ -30,6 +30,14 @@ abstract class TerrainPipelineBase {
         float GameTime;
         float SunAngle;
         Vector3f FogSunDir;
+        // [DELTA] L2-Vulkan (2026-10-19): LUZ DINAMICA/COLOREADA. Los DOS vec4 van AL FINAL y en este
+        // orden (layout FIJO, no reordenar): std140 deja a `vec3 FogSunDir` en la ranura 48..60 y el
+        // primer vec4 cae en 64 (el segundo en 80) => el bloque pasa de 64 a 96 bytes. El GLSL de
+        // terrain.fsh (y terrain_fade.fsh, que comparte este base) tiene que declararlos IGUAL y AL
+        // FINAL del `layout(binding = 1) uniform UBO`. Los valores los resuelve el nombre contra
+        // `Uniforms.vec4f_uniformMap` (Uniforms.java, entradas "u_DynLight"/"u_DynLightParams").
+        Vector4f u_DynLight;
+        Vector4f u_DynLightParams;
     }
 
     @PushConstantBlock

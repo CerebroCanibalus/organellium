@@ -536,6 +536,28 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             providers.systemProperty("organellium.render.planeEdgeAA.debug").orNull?.let {
                 systemProperty("organellium.render.planeEdgeAA.debug", it)
             }
+            // [DELTA] L3-Vulkan: glow/bloom (post-proceso Dual-Kawase, default OFF). Mismo
+            // patron orNull: el default vive en el CODIGO (KawaseOptions) y forzarlo aca lo
+            // pisaria (bug sistemico de flags). Sin el reforward el -D se queda en el build y
+            // el juego corre con el DEFAULT => todo lo medido es humo.
+            providers.systemProperty("organellium.render.glow").orNull?.let {
+                systemProperty("organellium.render.glow", it)
+            }
+            providers.systemProperty("organellium.render.bloom").orNull?.let {
+                systemProperty("organellium.render.bloom", it)
+            }
+            providers.systemProperty("organellium.render.glow.gain").orNull?.let {
+                systemProperty("organellium.render.glow.gain", it)
+            }
+            providers.systemProperty("organellium.render.bloom.gain").orNull?.let {
+                systemProperty("organellium.render.bloom.gain", it)
+            }
+            providers.systemProperty("organellium.render.glow.threshold").orNull?.let {
+                systemProperty("organellium.render.glow.threshold", it)
+            }
+            providers.systemProperty("organellium.render.bloom.threshold").orNull?.let {
+                systemProperty("organellium.render.bloom.threshold", it)
+            }
             systemProperty("organellium.render.depthEdgeAA.debug", providers.systemProperty("organellium.render.depthEdgeAA.debug").getOrElse("off"))
             // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO
             // (fiddle de biomas = paridad imposible por celda; ganancia cero).

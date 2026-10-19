@@ -179,100 +179,15 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
         shader.setMoonData(ORG_MOON_COLOR[0], ORG_MOON_COLOR[1], ORG_MOON_COLOR[2],
                 moonStrength);
 
-        // [DELTA] L4 (2026-10-19): luz DINAMICA render-only (antoncha/lanterna EN LA MANO).
-        // Fuente GENERICA: si el item en la mano es un BlockItem se lee la emision de su BlockState
-        // => cualquier bloque que emita luz, de CUALQUIER mod, sirve sin tabla de colores ni de ids.
-        // Se manda la posicion en ESPACIO DE VISTA (el shader la compara contra v_FragViewPos).
-        // Con intensidad 0 el termino del shader es INERTE => vanilla exacto.
-        float dynIntensity = 0.0f;
-        float dynX = 0.0f;
-        float dynY = 0.0f;
-        float dynZ = 0.0f;
-        float[] dynColor = EmitterColor.WHITE;
-        if (ORG_DYN_LIGHT_ENABLED) {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc.player != null) {
-                // [DELTA] L2: el color sale de PROMEDIAR la textura del bloque que se tiene en la mano
-                // (EmitterColor) => cualquier bloque de cualquier mod emite SU color, sin tablas.
-                net.minecraft.world.level.block.state.BlockState held = heldBlockState(mc.player);
-                int emit = held == null ? 0 : held.getLightEmission();
-                // [DELTA] L2d: ORIGEN de la fuente. Por defecto el pecho del jugador (item en la mano);
-                // si la fuente resulta ser un bloque COLOCADO, se reemplaza por el CENTRO de ese bloque
-                // -- la luz tiene que salir de donde esta la fogata, no de donde esta el jugador.
-                double srcX = mc.player.getX();
-                double srcY = mc.player.getY() + 0.9;
-                double srcZ = mc.player.getZ();
-                if (emit <= 0 && mc.level != null) {
-                    // La mano no emite => el emisor COLOCADO mas cercano (fogata, linterna de mar,
-                    // glowstone en el suelo). Escaneo acotado, re-hecho SOLO al cambiar de bloque.
-                    net.minecraft.core.BlockPos src = WorldLightSource.nearest(mc.level, mc.player);
-                    if (src != null) {
-                        held = mc.level.getBlockState(src);
-                        emit = held.getLightEmission();
-                        srcX = src.getX() + 0.5;
-                        srcY = src.getY() + 0.5;
-                        srcZ = src.getZ() + 0.5;
-                    }
-                }
-                if (emit > 0) {
-                    var cam = mc.gameRenderer.getMainCamera().getPosition();
-                    // Vector CAMARA -> fuente, transformado por la rotacion de la vista
-                    // (`mulDirection` ignora la traslacion: exactamente lo que se quiere aca).
-                    ORG_SUN_DIR_TMP.set(srcX - cam.x,
-                            srcY - cam.y,
-                            srcZ - cam.z).mulDirection(modelView);
-                    dynX = ORG_SUN_DIR_TMP.x;
-                    dynY = ORG_SUN_DIR_TMP.y;
-                    dynZ = ORG_SUN_DIR_TMP.z;
-                    dynIntensity = (emit / 15.0f) * ORG_DYN_LIGHT_GAIN;
-                    dynColor = EmitterColor.of(held);
-                }
-            }
-        }
-        shader.setDynamicLight(dynX, dynY, dynZ, dynIntensity, ORG_DYN_LIGHT_RADIUS,
-                dynColor[0], dynColor[1], dynColor[2]);
-        // [DELTA] L2c: el MISMO dato va al estado compartido, que alimenta los shaders de VANILLA
-        // (entidad, sombra, particula) desde el mixin de `ShaderInstance#apply`.
-        DynLightState.set(dynX, dynY, dynZ, dynIntensity, dynColor[0], dynColor[1], dynColor[2]);
-    }
-
-    /** Flag de la luz dinamica. Default OFF (es un cambio de look). */
-    private static final boolean ORG_DYN_LIGHT_ENABLED =
-            Boolean.getBoolean("organellium.render.dynamicLight");
-
-    /** Radio del aporte, en bloques. 8 alcanza para una antorcha en la mano y no lava la escena. */
-    private static final float ORG_DYN_LIGHT_RADIUS = 8.0f;
-
-    /**
-     * [DELTA] L2b: GANANCIA de la luz dinamica. Es el unico perilla de brillo y se lee de una
-     * propiedad para poder ajustarla SIN recompilar (la iteracion visual cuesta una corrida entera
-     * por captura, asi que la perilla tiene que estar fuera del build).
-     */
-    private static final float ORG_DYN_LIGHT_GAIN =
-            Float.parseFloat(System.getProperty("organellium.render.dynamicLight.gain", "0.45"));
-
-    /**
-     * [DELTA] L4/L2: el {@code BlockState} de lo que el jugador tiene en la mano, o {@code null}.
-     * Generico a proposito: de aca salen TANTO la emision (brillo) como el color promedio de la
-     * textura, asi que un bloque de un mod funciona sin ninguna lista hardcodeada.
-     */
-    private static net.minecraft.world.level.block.state.BlockState heldBlockState(
-            net.minecraft.world.entity.player.Player player) {
-        net.minecraft.world.level.block.state.BlockState best = null;
-        int bestEmit = 0;
-        for (net.minecraft.world.item.ItemStack stack : new net.minecraft.world.item.ItemStack[] {
-                player.getMainHandItem(), player.getOffhandItem() }) {
-            if (stack.getItem() instanceof net.minecraft.world.item.BlockItem blockItem) {
-                net.minecraft.world.level.block.state.BlockState state =
-                        blockItem.getBlock().defaultBlockState();
-                int emit = state.getLightEmission();
-                if (emit > bestEmit) {
-                    bestEmit = emit;
-                    best = state;
-                }
-            }
-        }
-        return best;
+        // [DELTA] L2-Vulkan (2026-10-19): luz DINAMICA render-only (antorcha/lanterna EN LA MANO y
+        // emisor COLOCADO mas cercano). El CALCULO ya no vive aca: se movio a `DynLightSource`
+        // porque el backend Vulkan (canonico) NO pasa por este renderer (es el de GL) y necesita el
+        // MISMO dato => una sola fuente para los dos backends. `DynLightSource.update()` publica el
+        // resultado en `DynLightState` y devuelve el mismo arreglo reusado
+        // {x,y,z,intensidad,r,g,b} (posicion en ESPACIO DE VISTA; intensidad 0 = INERTE = vanilla).
+        float[] dyn = DynLightSource.update(modelView);
+        shader.setDynamicLight(dyn[0], dyn[1], dyn[2], dyn[3], DynLightState.RADIUS,
+                dyn[4], dyn[5], dyn[6]);
     }
 
     @Override

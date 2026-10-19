@@ -1,0 +1,72 @@
+// [DELTA] L2-Vulkan: feed por frame de la luz dinamica al UBO del backend VULKAN.
+package team.visceral.organellium.render.lighting;
+
+import net.minecraft.client.Minecraft;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.vulkanmod.render.lighting.DynLightUniforms;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import team.visceral.organellium.Organellium;
+import team.visceral.organellium.render.chunk.DynLightSource;
+import team.visceral.organellium.render.chunk.DynLightState;
+
+/**
+ * [DELTA] L2-Vulkan (2026-10-19): alimenta la luz dinamica/coloreada en el backend <b>Vulkan</b>.
+ *
+ * <p><b>Por que hace falta</b>: {@code DynLightState} se llenaba SOLO en
+ * {@code DefaultChunkRenderer.setupSunUniforms}, que es el renderer de chunks del camino
+ * <b>OpenGL</b>. Con {@code organellium.render.backend=vulkan} ese renderer no corre (el terreno lo
+ * dibuja {@code net.vulkanmod.render.chunk.WorldRenderer}) y ademas {@code MixinPlugin} apaga los
+ * mixins del camino GL ⇒ sin este feed el UBO de Vulkan habria leido <b>ceros para siempre</b> (la
+ * misma familia de fallo que la luz implementada en el camino que NO se dibuja).</p>
+ *
+ * <p><b>Por que un evento y no un mixin</b> (jerarquia AT &gt; Evento &gt; Mixin &gt; Reflection):
+ * {@code LevelRenderer.renderLevel} despacha {@code RenderLevelStageEvent} en su propio cuerpo
+ * (vanilla + parche NeoForge), asi que el evento dispara IGUAL con Volcanic activo, trae la matriz
+ * model-view del frame (la MISMA que recibe el terreno: {@code renderSectionLayer} la pasa a
+ * {@code ShaderInstance.setDefaultUniforms}) y {@code AFTER_SKY} ocurre <b>una vez por frame</b> y
+ * <b>antes</b> del primer {@code renderSectionLayer} del terreno ⇒ cero mixins, cero parches al
+ * pipeline de Vulkan.</p>
+ *
+ * <p><b>Gate</b>: solo con backend vulkan (con GL el camino GL ya lo llena: alimentar tambien aca
+ * seria trabajo duplicado). El dato en si lo decide el flag de siempre
+ * ({@code organellium.render.dynamicLight}); apagado, se escriben ceros y el termino del shader es
+ * INERTE ⇒ vanilla exacto. (o^_^o)</p>
+ */
+@EventBusSubscriber(modid = Organellium.MODID, value = Dist.CLIENT, bus = EventBusSubscriber.Bus.GAME)
+public final class VulkanDynLightFeed {
+
+    private static final Logger LOGGER = LogManager.getLogger("Organellium");
+
+    /** Backend efectivo (flag de sesion, ya reenviado en build.gradle.kts). */
+    private static final boolean VULKAN =
+            "vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "gl"));
+
+    /** Traza one-shot: sin esto, "llego el uniform" y "nunca llego" se ven igual en el log. */
+    private static boolean tracedActive;
+
+    private VulkanDynLightFeed() {
+    }
+
+    @SubscribeEvent
+    public static void onRenderLevelStage(RenderLevelStageEvent event) {
+        if (!VULKAN || event.getStage() != RenderLevelStageEvent.Stage.AFTER_SKY) {
+            return;
+        }
+
+        float[] dyn = DynLightSource.update(event.getModelViewMatrix());
+        DynLightUniforms.update();
+
+        if (!tracedActive && dyn[3] > 0.0f) {
+            tracedActive = true;
+            Minecraft mc = Minecraft.getInstance();
+            LOGGER.info("[DynLight/Vulkan] feed activo: posVista=({}, {}, {}) intensidad={} color=({}, {}, {}) "
+                            + "(radio={}, dim={})",
+                    dyn[0], dyn[1], dyn[2], dyn[3], dyn[4], dyn[5], dyn[6], DynLightState.RADIUS,
+                    mc.level == null ? "?" : mc.level.dimension().location());
+        }
+    }
+}

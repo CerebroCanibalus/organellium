@@ -15,6 +15,10 @@ layout (push_constant) uniform pushConstant {
 
 layout (location = 0) out vec4 vertexColor;
 layout (location = 1) out vec2 texCoord0;
+// [DELTA] L2-Vulkan: posicion del fragmento relativa a la camara (el shader Vulkan no tiene
+// ModelViewMat; `pos` ya viene relativo a la camara, igual que el fog). Ver nota del UBO en
+// shadow_terrain_tint.fsh sobre el espacio de u_DynLight.
+layout (location = 2) out vec3 v_FragViewPos;
 
 layout (location = 0) in ivec4 Position;
 layout (location = 1) in vec4 Color;
@@ -36,4 +40,5 @@ void main() {
 
     vertexColor = Color;
     texCoord0 = UV0 * UV_INV;
+    v_FragViewPos = pos.xyz;
 }

@@ -22,6 +22,14 @@ public final class ArmorGlintPipeline implements PipelineDefinition {
         float FogStart;
         float FogEnd;
         float GlintAlpha;
+        // [DELTA] L2-Vulkan (2026-10-19): LUZ DINAMICA/COLOREADA. Los DOS vec4 van AL FINAL y en este
+        // orden (layout FIJO, no reordenar): el bloque pasa de 28 a 64 bytes (u_DynLight en el offset
+        // 32 y u_DynLightParams en el 48). El GLSL del fragment (rendertype_armor_glint.fsh) declara
+        // el par IGUAL y AL FINAL del `layout(binding = 1) uniform UBO`. Sin estos campos el `range`
+        // del descriptor queda MENOR que el bloque del shader => indefinido. El valor entra por
+        // NOMBRE desde `Uniforms.vec4f_uniformMap` (no hace falta nada mas).
+        Vector4f u_DynLight;
+        Vector4f u_DynLightParams;
     }
 
     @Sampler(binding = 2) int Sampler0;

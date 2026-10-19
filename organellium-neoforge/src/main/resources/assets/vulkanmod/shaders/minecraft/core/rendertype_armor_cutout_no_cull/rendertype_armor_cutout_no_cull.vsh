@@ -20,6 +20,10 @@ layout(binding = 3) uniform sampler2D Sampler2;
 layout(location = 0) out vec4 vertexColor;
 layout(location = 1) out vec2 texCoord0;
 layout(location = 2) out float vertexDistance;
+// [DELTA] L2-Vulkan: posicion del fragmento relativa a la camara. En este backend `Position` ya
+// viene relativa a la camara (el vertex la transforma con MVP; NO hay ModelViewMat en el UBO)
+// => se pasa tal cual, y el uploader Java sube u_DynLight como (src - cam) SIN rotar.
+layout(location = 3) out vec3 v_FragViewPos;
 
 void main() {
     gl_Position = MVP * vec4(Position, 1.0);
@@ -27,4 +31,5 @@ void main() {
     vertexDistance = fog_distance(Position.xyz, 0);
     vertexColor = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, Color) * texelFetch(Sampler2, UV2 / 16, 0);
     texCoord0 = UV0;
+    v_FragViewPos = Position;
 }

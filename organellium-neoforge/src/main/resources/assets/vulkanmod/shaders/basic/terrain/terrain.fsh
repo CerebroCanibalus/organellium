@@ -16,6 +16,12 @@ layout(binding = 1) uniform UBO {
     float GameTime;
     float SunAngle;
     vec3 FogSunDir;
+    // [DELTA] L2-Vulkan: luz dinamica/coloreada (interfaz fija, identica al camino GL). Los shaders
+    // Vulkan NO tienen ModelViewMat en el UBO, asi que `worldPos` (relativo a la camara) es la
+    // posicion de fragmento disponible => el uploader Java debe subir u_DynLight como (src - cam)
+    // SIN rotar (mulDirection romperia la distancia). w = 0 => termino INERTE.
+    vec4 u_DynLight;        // xyz = posicion de la fuente, w = intensidad
+    vec4 u_DynLightParams;  // x = radio en bloques, yzw = color rgb de la luz
 };
 
 layout(location = 0) in float vertexDistance;
@@ -91,6 +97,19 @@ void main() {
         float planeL = length(planeN);
         planeN = planeL > 1.0e-20 ? planeN / planeL : vec3(0.0);
         outNormal = vec4(planeN, dot(worldPos, planeN));
+        // [DELTA] L2-Vulkan: aporte de la luz dinamica/coloreada (mismo blending que el camino GL).
+        // Va DESPUES del color y ANTES del fog. INERTE con u_DynLight.w = 0.
+        if (u_DynLight.w > 0.0) {
+            float d = length(worldPos - u_DynLight.xyz);
+            float att = max(0.0, 1.0 - d / u_DynLightParams.x);
+            att *= att;
+            float k = att * u_DynLight.w;
+            vec3 lightColor = u_DynLightParams.yzw;
+            float lum = max(dot(lightColor, vec3(0.2126, 0.7152, 0.0722)), 0.35);
+            vec3 tint = lightColor / lum;
+            vanillaColor.rgb *= mix(vec3(1.0), tint, clamp(k * 0.35, 0.0, 1.0));
+            vanillaColor.rgb += k * tint;
+        }
         fragColor = linear_fog(vanillaColor, vertexDistance, FogStart, FogEnd, FogColor);
         return;
     }
@@ -189,6 +208,20 @@ void main() {
             }
             color.rgb *= mix(0.4, 1.0, psh) * pomActive + (1.0 - pomActive);
         }
+    }
+
+    // [DELTA] L2-Vulkan: aporte de la luz dinamica/coloreada (mismo blending que el camino GL).
+    // Va DESPUES del color y ANTES del fog. INERTE con u_DynLight.w = 0.
+    if (u_DynLight.w > 0.0) {
+        float d = length(worldPos - u_DynLight.xyz);
+        float att = max(0.0, 1.0 - d / u_DynLightParams.x);
+        att *= att;
+        float k = att * u_DynLight.w;
+        vec3 lightColor = u_DynLightParams.yzw;
+        float lum = max(dot(lightColor, vec3(0.2126, 0.7152, 0.0722)), 0.35);
+        vec3 tint = lightColor / lum;
+        color.rgb *= mix(vec3(1.0), tint, clamp(k * 0.35, 0.0, 1.0));
+        color.rgb += k * tint;
     }
 
     fragColor = linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor);
