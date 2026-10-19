@@ -39,9 +39,19 @@ import net.vulkanmod.vulkan.texture.VTextureSelector;
 
 public final class SunShadow {
 
-    /** Flag de sesion (reenviado en build.gradle.kts). Apagado = el terreno no recibe sombra del sol. */
-    public static final boolean ENABLED = "true".equalsIgnoreCase(
-            System.getProperty("organellium.render.sunShadow", "false"));
+    /**
+     * Flag de sesion (reenviado en build.gradle.kts).
+     *
+     * <p>[DELTA] 2026-10-19: **ON por defecto** (el General: "lo debo ver en gameplay normal de
+     * todas formas"). El kill-switch sigue viva: {@code -Dorganellium.render.sunShadow=false} lo
+     * apaga (util para medir el coste del pase de sombras y para comparar A/B con y sin).
+     *
+     * <p>NOTA: con el flag ON, el vendor renderiza el mapa de sombras del sol en cada frame (3
+     * cascadas de geometria) => eso es el coste que se paga por la sombra solar y por la silueta de
+     * los mobs.
+     */
+    public static final boolean ENABLED = !"false".equalsIgnoreCase(
+            System.getProperty("organellium.render.sunShadow", "true"));
 
     /** Slot del selector de texturas = binding del `@Sampler` en TerrainPipelineBase. */
     public static final int SLOT_CASCADE0 = 7;
