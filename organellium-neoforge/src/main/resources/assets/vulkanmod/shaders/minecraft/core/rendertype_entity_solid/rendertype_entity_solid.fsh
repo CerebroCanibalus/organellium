@@ -61,6 +61,10 @@ void main() {
             float d = length(v_FragViewPos - src.xyz);
             float att = max(0.0, 1.0 - d / prm.x);
             att *= att;
+            att *= att;   // 4a potencia: concentra el aporte CERCA de la fuente. Con solo 2a
+                            // el aporte seguia siendo 0.25 a 16 bloques => "iluminaba toda la
+                            // pantalla" al acercarse (reportado). El radio es el ALCANCE; esto
+                            // es la CONCENTRACION.
             float k = att * src.w;
             // [DELTA] L2-Vulkan: OCLUSION RETIRADA (nivel 0 descartado). El proxy salia del
             // LIGHTMAP, y el lightmap INCLUYE LA HORA DEL DIA => de noche apagaba nuestra luz

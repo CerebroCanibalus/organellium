@@ -18,7 +18,7 @@
 // REQUISITO DURO DEL PROYECTO: con k = 0 (sin fuente) esto devuelve el color TAL CUAL => el kill-switch
 // sigue siendo vanilla exacto. Los mix(..., k) son lineales en k, asi que la identidad se cumple.
 //
-// NOTA DE INTEGRACION: esto es la MISMA pasada que el coloreado del lightmap (roadmap §7): el lightmap
+// NOTA DE INTEGRACION: esto es la MISMA pasada que el coloreado del lightmap (roadmap Â§7): el lightmap
 // aporta CUANTA luz hay, este modelo aporta QUE LE HACE esa luz a la textura. Comparten k.
 // Este archivo NO se llama todavia desde ningun shader: se engancha con `#include "organellium_light.glsl"`
 // + una llamada en el .fsh (2 lineas por shader de la familia).
@@ -28,14 +28,14 @@
 const float ORG_HUE_STRENGTH = 0.5;
 // +1 = hacia el tono de la luz (el color de la fuente); -1 = hacia su complemento.
 // SE PROBO -1 (reproducia el ejemplo "verde bajo rojo => azulado") y el resultado en juego fue
-// EXTRAÑO: una antorcha NARANJA mandaba el suelo al MORADO (el complemento), reportado con capturas.
+// EXTRAÃ‘O: una antorcha NARANJA mandaba el suelo al MORADO (el complemento), reportado con capturas.
 // Para una luz de color, el complemento se lee como "otro color", no como "esa luz". => +1.
 const float ORG_HUE_DIRECTION = 1.0;
 // Cuanto sube el brillo por unidad de k.
 const float ORG_GAIN = 0.55;
 // Cuanto empuja la SATURACION hacia el color de la luz. Es lo que hace VISIBLE el color en
 // superficies poco saturadas (arena, piedra): un hue shift solo casi no se nota ahi.
-const float ORG_SAT_PUSH = 0.7;
+const float ORG_SAT_PUSH = 0.15;
 // TECHO del valor: no se pasa de aca, para no saturar a blanco puro. 0.98 (y no 0.92): con 0.92 el
 // brillo bajaba tanto que el BLOOM perdia sus zonas mas brillantes (reportado con capturas).
 const float ORG_MAX_VALUE = 0.98;
@@ -81,10 +81,9 @@ vec3 organellium_apply_light(vec3 texRgb, vec3 lightColor, float k, bool isEmitt
     hueDelta = hueDelta - floor(hueDelta + 0.5);            // envuelve a [-0.5, 0.5]
     hsv.x = fract(hsv.x + ORG_HUE_DIRECTION * hueDelta * k * ORG_HUE_STRENGTH);
 
-    // 1b) SATURACION: se empuja hacia el color de la luz. Sin esto el coloreado se ve "muy sutil"
-    // (reportado): un desplazamiento de TONO casi no se nota en superficies POCO SATURADAS (arena,
-    // piedra, troncos), que es la mayoria del terreno. Empujar la saturacion es lo que hace que el
-    // color de la luz SE VEA.
+    // 1b) SATURACION: empuje SUAVE (0.15, no 0.7). Con 0.7 los colores quedaban SOBRESATURADOS y se
+    // leian como otro color (una antorcha naranja daba MORADO) -- reportado como "intensifica los
+    // colores a mala manera". El color tiene que VENIR DEL TONO, no de inflar la saturacion.
     hsv.y = mix(hsv.y, clamp(hsv.y + (1.0 - hsv.y) * ORG_SAT_PUSH, 0.0, 1.0), k);
     // una luz "sucia" (poca saturacion) empuja menos: no inventa color donde la fuente no lo tiene.
     hsv.y *= (0.6 + 0.4 * lhsv.y);
