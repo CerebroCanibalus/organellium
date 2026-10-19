@@ -30,6 +30,9 @@ const float ORG_HUE_STRENGTH = 0.5;
 const float ORG_HUE_DIRECTION = -1.0;
 // Cuanto sube el brillo por unidad de k.
 const float ORG_GAIN = 0.55;
+// Cuanto empuja la SATURACION hacia el color de la luz. Es lo que hace VISIBLE el color en
+// superficies poco saturadas (arena, piedra): un hue shift solo casi no se nota ahi.
+const float ORG_SAT_PUSH = 0.7;
 // TECHO del valor: no se pasa de aca, para no saturar a blanco puro. 0.98 (y no 0.92): con 0.92 el
 // brillo bajaba tanto que el BLOOM perdia sus zonas mas brillantes (reportado con capturas).
 const float ORG_MAX_VALUE = 0.98;
@@ -75,15 +78,20 @@ vec3 organellium_apply_light(vec3 texRgb, vec3 lightColor, float k, bool isEmitt
     hueDelta = hueDelta - floor(hueDelta + 0.5);            // envuelve a [-0.5, 0.5]
     hsv.x = fract(hsv.x + ORG_HUE_DIRECTION * hueDelta * k * ORG_HUE_STRENGTH);
 
-    // 1b) una luz "sucia" (poca saturacion) desatura menos: se mezcla la saturacion, no se reemplaza.
-    hsv.y = mix(hsv.y, hsv.y * (0.6 + 0.4 * lhsv.y), k);
+    // 1b) SATURACION: se empuja hacia el color de la luz. Sin esto el coloreado se ve "muy sutil"
+    // (reportado): un desplazamiento de TONO casi no se nota en superficies POCO SATURADAS (arena,
+    // piedra, troncos), que es la mayoria del terreno. Empujar la saturacion es lo que hace que el
+    // color de la luz SE VEA.
+    hsv.y = mix(hsv.y, clamp(hsv.y + (1.0 - hsv.y) * ORG_SAT_PUSH, 0.0, 1.0), k);
+    // una luz "sucia" (poca saturacion) empuja menos: no inventa color donde la fuente no lo tiene.
+    hsv.y *= (0.6 + 0.4 * lhsv.y);
 
-    // 2) BRILLO: NO se toca. La AUTORIDAD del brillo es el LIGHTMAP de vanilla -- UNA sola fuente de
-    // verdad. Si nosotros tambien subieramos el brillo habria DOS sistemas compitiendo: el resultado
-    // no coincide con el de Minecraft, el bloom pierde sus zonas brillantes, y el mismo bloque se ve
-    // distinto segun cuantas luces haya. Nuestro aporte es SOLO el color (el tono), que es justo lo
-    // que vanilla no hace.
-    // (ORG_GAIN / ORG_MAX_VALUE quedan sin uso a proposito: son la perilla del brillo viejo.)
+    // 2) BRILLO: SI se aporta, con PRESUPUESTO. La correccion de un error de diseno: el LIGHTMAP NO
+    // PUEDE SABER DE UNA LUZ DINAMICA (una antorcha EN LA MANO no es un bloque => no genera luz de
+    // bloque => el lightmap esta oscuro ahi). Con la autoridad 100% del lightmap, una antorcha en la
+    // oscuridad NO iluminaba (reportado: "increiblemente baja"). Aca NO hay competencia: vanilla
+    // aporta CERO por esta fuente. El techo evita el blanco puro.
+    hsv.z = min(hsv.z + k * lhsv.z * ORG_GAIN, ORG_MAX_VALUE);
 
     return org_hsv2rgb(hsv);
 }
