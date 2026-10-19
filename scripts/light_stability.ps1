@@ -89,7 +89,11 @@ if ($camList.Count -eq 0) {
     # sale en el centro desde la camara (z=6) con yaw 0.
     $camList = switch ($Scene) {
         'sol'    { @('0 98 12 0 15', '6 98 10 25 12', '0 98 12 0 15') }
-        'cueva'  { @('0 201 6 0 25', '4 201 4 20 20', '0 201 6 0 25') }
+        # [DELTA] 2026-10-19 (tarde): las camaras de la cueva, dentro de la sala nueva.
+        #   cam 0 y 2 = la MISMA (la pareja de estabilidad): el lado de la antorcha, con el pilar
+        #   delante => se ve la sombra del pilar en el suelo.
+        #   cam 1 = el otro lado del MURO => tiene que estar OSCURO.
+        'cueva'  { @('2 202 11 0 20', '12 202 6 90 15', '2 202 11 0 20') }
         'colina' { @('0 100 18 0 18', '-14 96 -6 120 15', '0 100 18 0 18') }
         default  { @('0 98 12 0 15', '0 98 12 0 15') }
     }
@@ -104,30 +108,51 @@ if ($n -lt 1) {
 # primero: sin el, el chat de la esquina (que cambia con cada comando) ensucia la comparacion y el
 # test mide el chat, no la luz.
 if ($Scene -eq 'sol') {
-    # [DELTA] 2026-10-19 (tarde): el `tp` va PRIMERO. Antes los `fill` iban antes del `tp` => se
+    # [DELTA] 2026-10-19 (tarde): OJO con el YAW. El `tp` del harness pone la ROTACION de la entidad,
+    # pero la CAMARA del vendor gira 180 mas (`Camera.rotation()` = `getYRot() + 180`) => con yaw 0 la
+    # camara mira hacia -Z (NORTE), no hacia +Z. Medido con la foto de la cueva: la antorcha (z=0)
+    # sale en el centro desde la camara (z=6) con yaw 0.
+    # [DELTA] 2026-10-19 (tarde): la `tp` va PRIMERO. Antes los `fill` iban antes del `tp` => se
     # ejecutaban en una zona SIN CHUNKS CARGADOS (el jugador estaba en el spawn, lejos del origen) =>
     # "No blocks were filled" => la plataforma NO existia en las fotos (medido en la foto 'sol-mob-0').
+    # Y el volumen va DENTRO del chunk del jugador (x 1..14, z 1..14): un `fill` falla entero si
+    # cualquier parte esta en un chunk sin cargar (medido 2026-10-19).
     $Cmds = 'gamerule sendCommandFeedback false;' +
             'gamerule doDaylightCycle false;' +
-            'forceload add -2 -2 2 2;' +
             'tp @s 0 99 10 0 30;' +
+            'wait 60;' +
             'time set 18000;' +
-            'fill -14 95 -14 14 95 14 stone;' +
-            'fill -14 96 -14 14 112 14 air;' +
-            'fill -2 96 0 -2 104 0 stone;' +
-            'summon minecraft:pig 2 96 2 {Tags:["orgtest"]};' +
+            'fill 1 95 1 14 95 14 stone;' +
+            'fill 1 96 1 14 112 14 air;' +
+            'fill 4 96 6 4 104 6 stone;' +
+            'summon minecraft:pig 6 96 6 {Tags:["orgtest"]};' +
             'data merge entity @e[tag=orgtest,limit=1] {NoAI:1b};' +
-            'setblock -6 96 4 minecraft:torch;'
+            'setblock 6 96 4 minecraft:torch;'
 } elseif ($Scene -eq 'cueva') {
+    # [DELTA] 2026-10-19 (tarde): LA ESCENA, DENTRO DEL CHUNK DEL JUGADOR.
+    #
+    # POR QUE (medido): un `fill` falla ENTERO si CUALQUIER parte del volumen esta en un chunk que
+    # el servidor no tiene cargado ("No blocks were filled"). La escena vieja iba de -10 a 10 => cruzaba
+    # al chunk vecino (-1) => el servidor no lo tenia => el fill entero fallaba => LA ESCENA NO EXISTIA
+    # y las fotos median el mundo por defecto. Ahora todo el volumen esta dentro del chunk del jugador
+    # (x 1..14, z 1..14) => el servidor SI lo tiene => el fill funciona.
+    #
+    # LA ESCENA (sala partida en dos por un muro en x=8):
+    #   - lado x<8: la antorcha (2,201,6) y un PILAR (3,201,6) => se ve la sombra del pilar en el suelo.
+    #   - lado x>8: NADA => tiene que estar OSCURO (si la luz cruza el muro, el bug sigue vivo).
+    #   - un pig (5,201,10) para la silueta (el DDA de las entidades).
     $Cmds = 'gamerule sendCommandFeedback false;' +
             'gamerule doDaylightCycle false;' +
-            'forceload add -2 -2 2 2;' +
             'tp @s 0 201 6 0 30;' +
-            'fill -10 200 -10 10 200 10 stone;' +
-            'fill -10 201 -10 10 210 10 air;' +
-            'fill -10 201 -10 10 210 -10 stone;' +
-            'fill 2 201 0 2 206 0 stone;' +
-            'setblock 0 201 0 minecraft:torch;'
+            'wait 60;' +
+            'fill 1 200 1 14 200 14 stone;' +
+            'fill 1 201 1 14 210 14 air;' +
+            'fill 1 201 1 14 206 1 stone;' +
+            'fill 8 200 1 8 206 14 stone;' +
+            'fill 3 201 6 3 204 6 stone;' +
+            'setblock 2 201 6 minecraft:torch;' +
+            'summon minecraft:pig 5 201 10 {Tags:["orgtest"]};' +
+            'data merge entity @e[tag=orgtest,limit=1] {NoAI:1b};'
 } elseif ($Scene -eq 'colina') {
     # [DELTA] 2026-10-19 (tarde): LA ESCENA CON RELIEVE (F-SUN). Por que hace falta: el corte de la
     # cascada del CSM es el BORDE del cuadrado de la ortho => en el mundo es una RECTA. Sobre una
@@ -136,9 +161,13 @@ if ($Scene -eq 'sol') {
     # distinta longitud y el corte se ve SI aparece.
     $Cmds = 'gamerule sendCommandFeedback false;' +
             'gamerule doDaylightCycle false;' +
-            'forceload add -4 -4 4 4;' +
+            # [DELTA] 2026-10-19 (tarde): el forceload tiene que cubrir LOS CHUNKS DE LA ESCENA.
+            # La escena va de -22 a 22 => chunks -2..1 en los dos ejes => `add -2 -2 2 1` (el
+            # `add -2 -2 2 2` de antes dejaba fuera el chunk z=1, que es donde esta el jugador).
+            'forceload add -2 -2 2 1;' +
             'tp @s 0 100 18 0 20;' +
-            'time set 2000;' +
+            # Y el wait tiene que cubrir la GENERACION de esos chunks (~16 chunks a 7,6 ch/s => >2 s).
+            'wait 200;' +
             'time set 2000;' +
             'fill -22 88 -22 22 88 22 stone;' +
             'fill -22 89 -22 22 89 22 grass_block;' +
@@ -183,6 +212,9 @@ if ($Daytime -lt 0) {
 }
 
 if (-not $NoRun) {
+    # La marca de arranque: el gate exige que el log sea POSTERIOR a esta (si no, acepta el log
+    # viejo de la corrida anterior y se da por buena una corrida que ni arranco).
+    $runStart = Get-Date
     # Un cliente vivo se COME el request (bug medido 2026-10-18).
     $alive = Get-CimInstance Win32_Process -Filter "Name='java.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -match 'devlaunch|net\.minecraft\.client\.main|MinecraftLauncher' }
@@ -219,21 +251,41 @@ if (-not $NoRun) {
 
     Write-Host "[INFO] light_stability: name=$Name cams=$n settle=$Settle step=$ShotStep"
     Write-Host "[INFO] flags: $($Extra -join ' ')"
-    & "$ScriptRoot\lib\run_gradle_task.ps1" -Task runClient -TimeoutSec $timeoutSec -ExtraArgs $Extra
+    # [DELTA] 2026-10-19 (tarde): `-x test` (y `-x check`): el `runClient` arrastra el task de tests
+    # (el de la GPU, que dura 4 min y puede morir con el teardown de Vulkan) => la corrida visual se
+    # caia ANTES de llegar al cliente (medido: "falta la foto", con el log del juego sin tocar).
+    # Los tests son el gate del BUILD, no de la corrida visual: se corren aparte.
+    $runArgs = @($Extra) + @('-x', 'test', '-x', 'check')
+    & "$ScriptRoot\lib\run_gradle_task.ps1" -Task runClient -TimeoutSec $timeoutSec -ExtraArgs $runArgs
     # OJO: el exit code de `runClient` NO es el gate. El teardown de Vulkan del vendor CRASHEA al
     # salir (exit -1073740791) => `gradlew` devuelve 1 aunque la corrida haya ido bien (medido
     # 2026-10-19: las 3 PNG estaban y el log decia "Benchmark screenshot complete"). El gate de
     # verdad es que las PNG existan (se comprueba abajo) y que el log tenga la linea de fin.
     $logPath = Join-Path $RepoRoot 'build\last-gradle.log'
-    if (Test-Path $logPath) {
-        $logTail = Get-Content $logPath -Tail 200 -ErrorAction SilentlyContinue
-        if ($logTail -notmatch 'Benchmark screenshot complete') {
-            Write-Host "[FAIL] el log no dice 'Benchmark screenshot complete' => la corrida no llego al final"
-            Write-Host "       log: $logPath"
-            exit 1
+    # El gate de verdad: la linea de fin. Se mira PRIMERO el log del JUEGO (el autoritativo: el mod
+    # loguea ahi) y despues el log de GRADLE (el stdout del cliente), ENTERO.
+    # OJO (medido 2026-10-19): el "tail 200" del log de gradle se saltaba la linea => despues del
+    # final salen cientos de lineas del teardown del cliente (y del volcado del crash de Vulkan) =>
+    # la corrida se daba por FALLIDA aunque las 3 PNG estuvieran y el juego hubiera terminado bien.
+    # OJO (medido 2026-10-19, otra vez): el log del juego puede ser VIEJO (de la corrida anterior) =>
+    # si la corrida ni arranco, el gate lo daba por bueno. => el log tiene que ser POSTERIOR al
+    # arranque de esta corrida.
+    $gameLog = Join-Path $RunDir 'logs\latest.log'
+    $found = $false
+    foreach ($lp in @($gameLog, $logPath)) {
+        if (Test-Path $lp) {
+            $item = Get-Item $lp
+            if ($item.LastWriteTime -lt $runStart) {
+                Write-Host "[WARN] $lp es VIEJO ( $($item.LastWriteTime) < arranque $($runStart) ) => no cuenta"
+                continue
+            }
+            $hit = Get-Content $lp -ErrorAction SilentlyContinue | Select-String -Pattern 'Benchmark screenshot complete' -Quiet
+            if ($hit) { $found = $true; Write-Host "[OK] la linea de fin esta en $lp"; break }
         }
-    } else {
-        Write-Host "[FAIL] no hay log en $logPath"
+    }
+    if (-not $found) {
+        Write-Host "[FAIL] ningun log dice 'Benchmark screenshot complete' => la corrida no llego al final"
+        Write-Host "       logs: $gameLog | $logPath"
         exit 1
     }
 }

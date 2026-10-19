@@ -112,6 +112,11 @@ public final class BenchmarkAutoPilot {
      */
     private volatile String[] pendingCmds = new String[0];
     /**
+     * [DELTA] 2026-10-19: ticks que faltan del marcador `wait N` de la escena (el autopiloto NO
+     * manda ese comando: solo espera). Ver el `case 2` de la maquina de estados.
+     */
+    private int waitTicks;
+    /**
      * Ticks de ASENTAMIENTO despues de la escena. No es ceremonia: la recoleccion de emisores es
      * AMORTIZADA (4 slots por frame de 256 => ~64 frames para dar una vuelta) y una foto antes de eso
      * sale con la luz a medio hornear. El valor por defecto (80) cubre una vuelta completa a 60 fps.
@@ -711,12 +716,31 @@ public final class BenchmarkAutoPilot {
             }
             // [DELTA] 2026-10-19: LA ESCENA -- un comando vanilla por tick, en orden.
             case 2 -> {
-                if (shotTick < pendingCmds.length) {
+                // [DELTA] 2026-10-19 (tarde): EL MARCADOR `wait N` (N ticks SIN mandar nada).
+                // POR QUE HACE FALTA: la escena necesita que el mundo EXISTA antes de construirla.
+                // Con un comando por tick, el `tp` y el `fill` van pegados (1 tick = 50 ms) => el
+                // servidor todavia no ha cargado el chunk => `No blocks were filled` => la ESCENA NO
+                // SE CONSTRUYE => la foto mide el mundo por defecto (y el worldgen que sigue
+                // generando durante las fotos => una fluctuacion que NO es de la luz). Con `wait 40`
+                // (2 s) entre el `tp` y los `fill`, el chunk ya esta cargado.
+                if (waitTicks > 0) {
+                    waitTicks--;
+                } else if (shotTick < pendingCmds.length) {
                     String cmd = pendingCmds[shotTick].trim();
-                    if (!cmd.isEmpty() && mc.player != null && mc.player.connection != null) {
-                        mc.player.connection.sendCommand(cmd);
+                    if (cmd.regionMatches(true, 0, "wait ", 0, 5)) {
+                        // El marcador NO se manda: solo consume ticks.
+                        try {
+                            waitTicks = Math.max(0, Integer.parseInt(cmd.substring(5).trim()));
+                        } catch (NumberFormatException ignored) {
+                            waitTicks = 0;
+                        }
+                        shotTick++;
+                    } else {
+                        if (!cmd.isEmpty() && mc.player != null && mc.player.connection != null) {
+                            mc.player.connection.sendCommand(cmd);
+                        }
+                        shotTick++;
                     }
-                    shotTick++;
                 } else {
                     LOGGER.info("[Shot] escena aplicada: {} comandos", pendingCmds.length);
                     shotTick = 0;
