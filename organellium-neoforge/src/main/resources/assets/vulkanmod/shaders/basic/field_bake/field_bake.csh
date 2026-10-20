@@ -328,8 +328,22 @@ void main() {
         nb = 4;
     }
 
-    // Denominador del falloff, en enteros: `(nivel * (R-d)^2 * 255) / (15 * R^2)` => 0..255.
-    uint den = uint(15 * range * range);
+    // [DELTA] P1 (2026-10-20): EL FALLOFF ES EL DE VANILLA (el nivel baja 1 por bloque).
+    //
+    // EL FALLOFF VIEJO era `(nivel/15) * (1 - d/R)^2` con `R` = el radio del jugador (16..48): la luz
+    // vivia hasta 48 bloques con un radio que NO es el de vanilla, y el halo de un cambio de bloque
+    // eran 125 secciones (16 frames de latencia, el reporte "la luz tarda 1 s").
+    //
+    // EL NUEVO: el alcance de un emisor es su NIVEL (una antorcha 14 => 14 bloques, la lava 15 => 15),
+    // y el brillo cae linealmente con la distancia: `i255 = (nivel - d) * 255 / nivel`. Es EXACTAMENTE
+    // la curva de vanilla (nivel 14 en la fuente, 13 a un bloque, 0 a 14) y el tope `range` (15) solo
+    // recorta. Con esto el halo de un cambio cae a 27 secciones (~4 frames).
+    //
+    // `range` (el push constant) es el TOPE del alcance, no el radio: el radio lo pone el nivel.
+    // ESPEJO EN JAVA: `OrganelliumField.referenceChecksum` (la referencia de CPU que compara la
+    // sonda). Si divergen, la sonda [FieldProbe] da DESAJUSTES y el transporte pareceria roto.
+    //
+    // (el falloff viejo necesitaba un denominador `15*R^2`; el de vanilla es lineal y no lo usa).
 
     // [DELTA] F0: el slot del atlas es el ANILLO de la seccion de MUNDO (mismo slot para la misma
     // seccion de mundo, siempre). El TILE se sigue calculando igual que antes.
@@ -374,15 +388,29 @@ void main() {
                                                     int((u0 >> 4) & 15u),
                                                     int((u0 >> 8) & 15u));
                         int level = int((u0 >> 12) & 15u);
-                        // [DELTA] C3: FALLOFF LARGO. Manhattan (que es la forma de la luz de MC, un
-                        // diamante y no una esfera) pero con fade cuadrado hasta `range` en vez del corte
-                        // de vanilla en 15 bloques.
-                        int dist = abs(blk.x - ep.x) + abs(blk.y - ep.y) + abs(blk.z - ep.z);
-                        if (dist >= range) {
+                        // [DELTA] P1 (2026-10-20): EL ALCANCE ES EL NIVEL DEL EMISOR (el de vanilla).
+                        //
+                        // Antes: `dist >= range` (el radio del jugador) y un falloff cuadratico. Ahora:
+                        // el alcance real es `min(nivel, range)`: una antorcha (nivel 14) ilumina 14
+                        // bloques y se apaga; el tope `range` (15) solo recorta (sirve para el A/B).
+                        // OJO: `level == 0` no puede dividir => se descarta (no aporta nada).
+                        int reach = level;
+                        if (reach > range) {
+                            reach = range;
+                        }
+                        if (reach <= 0) {
                             continue;
                         }
-                        uint w = uint(range - dist);
-                        uint i255 = uint(level) * w * w * 255u / den;
+                        // La DISTANCIA es Manhattan (la forma de la luz de MC: un diamante, no una
+                        // esfera) y el alcance es el del emisor (P1).
+                        int dist = abs(blk.x - ep.x) + abs(blk.y - ep.y) + abs(blk.z - ep.z);
+                        if (dist >= reach) {
+                            continue;
+                        }
+                        // [DELTA] P1 (2026-10-20): LA CURVA DE VANILLA: el nivel baja 1 por bloque =>
+                        // `i255 = (nivel - d) * 255 / nivel` (lineal, entera, determinista).
+                        uint w = uint(reach - dist);
+                        uint i255 = w * 255u / uint(reach);
                         if (i255 == 0u) {
                             continue;
                         }

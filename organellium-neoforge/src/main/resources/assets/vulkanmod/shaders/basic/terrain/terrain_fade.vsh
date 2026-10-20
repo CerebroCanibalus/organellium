@@ -77,7 +77,9 @@ void main() {
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
         vec3 room = max(vec3(0.0), vec3(1.0) - skyTerm);
-        vec3 own = min(fld.rgb, room);
+        // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (mismo cambio que terrain.vsh: el recorte por
+        // canal corria el HUE). Ver `orgScaleToBudget` en organellium_field.glsl.
+        vec3 own = orgScaleToBudget(fld.rgb, room);
         lightCol = Color.rgb * skyTerm + mix(Color.rgb * blockTerm, own, fld.a);
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment (ver terrain.vsh).
         vSkyPart = Color.rgb * skyTerm;

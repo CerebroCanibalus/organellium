@@ -122,16 +122,27 @@ public final class OrganelliumField {
     }
 
     /**
-     * ALCANCE de la luz, en bloques. Override de instrumento; por defecto sigue el radio que el JUGADOR
-     * configura para la luz dinamica ({@code DynLightRadius}, 32..512) recortado a la caja.
+     * TOPE del alcance de la luz directa, en bloques. Override de instrumento.
      *
-     * <p>Por que el mismo numero: es el mismo termino fisico (la luz de un emisor) y tiene que llegar
-     * igual desde una antorcha colocada y desde una en la mano, o el jugador ve DOS luces distintas.
+     * <p>[DELTA] P1 (2026-10-20): antes este valor era el RADIO que el jugador configura para la luz
+     * dinamica ({@code DynLightRadius}, 16..512) y el campo usaba un falloff largo con ese radio. Con
+     * la decision D1 (fisico, radio de VANILLA) el alcance de un emisor es su NIVEL (14-15 bloques) y
+     * este valor pasa a ser solo el TOPE (por defecto 15 = el nivel maximo de vanilla).
+     *
+     * <p>POR QUE 15 Y NO 16: el nivel maximo de vanilla es 15 (la lava) y el de una antorcha 14; con
+     * el tope en 15 el alcance de cada emisor es exactamente el suyo y el halo de un cambio de bloque
+     * cae de 125 secciones a **27** (~4 frames de latencia en vez de ~16).
      */
     private static final int RANGE_OVERRIDE = Integer.getInteger("organellium.light.field.range", -1);
 
     /** Tope del alcance: mas alla, la caja (128x64x128) no alcanza a contener la luz. */
     public static final int RANGE_MAX = 48;
+
+    /**
+     * [DELTA] P1 (2026-10-20): el nivel maximo de luz de bloque de vanilla (15). Es el tope por
+     * defecto del alcance de la luz directa: el alcance real de un emisor es SU nivel.
+     */
+    public static final int LIGHT_LEVEL_MAX = 15;
 
     /**
      * Cuantas secciones sucias se hornean por frame. El trabajo total de un cambio (el halo, ver
@@ -291,13 +302,18 @@ public final class OrganelliumField {
         return image != null && layoutReady;
     }
 
-    /** El alcance EFECTIVO de la luz, en bloques. */
+    /**
+     * El TOPE del alcance de la luz directa, en bloques.
+     *
+     * <p>[DELTA] P1 (2026-10-20): antes era el radio de la luz DINAMICA (el slider del jugador). Ahora
+     * es el tope: el alcance real de un emisor es su NIVEL (14-15, el de vanilla) y este valor solo lo
+     * recorta (sirve para el A/B). Con 15 el halo de un cambio son 27 secciones, no 125.
+     */
     public static int range() {
         if (RANGE_OVERRIDE > 0) {
             return Math.max(4, Math.min(RANGE_MAX, RANGE_OVERRIDE));
         }
-        int player = team.visceral.organellium.render.chunk.DynLightState.radiusBlocks();
-        return Math.max(4, Math.min(RANGE_MAX, player));
+        return LIGHT_LEVEL_MAX;
     }
 
     /** Cuantos anillos de secciones hay que mirar (y marcar sucios) para cubrir el alcance. */
@@ -1168,7 +1184,7 @@ public final class OrganelliumField {
     public static long[] referenceChecksum() {
         int range = range();
         int nb = halo();
-        int den = 15 * range * range;
+        // [DELTA] P1 (2026-10-20): `den` ya no existe (el falloff es lineal: el de vanilla).
         int sum32 = 0;
         long bits = 0L;
         long nonZero = 0L;
@@ -1226,15 +1242,24 @@ public final class OrganelliumField {
                                         int ey = nsy * 16 + ((u0 >> 4) & 15);
                                         int ez = nsz * 16 + ((u0 >> 8) & 15);
                                         int level = (u0 >> 12) & 15;
-                                        int dist = Math.abs(blkX - ex) + Math.abs(blkY - ey)
-                                                + Math.abs(blkZ - ez);
-                                        if (dist >= range) {
+                                        // [DELTA] P1 (2026-10-20): EL ALCANCE ES EL NIVEL (el de
+                                        // vanilla) y el tope `range` solo recorta. ESPEJO EXACTO de
+                                        // `field_bake.csh`: si divergen, la sonda [FieldProbe] da
+                                        // DESAJUSTES y el transporte parece roto cuando lo que esta
+                                        // mal es el espejo.
+                                        int reach = Math.min(level, range);
+                                        if (reach <= 0) {
                                             continue;
                                         }
-                                        // [DELTA] C3: el MISMO falloff entero del shader: (1 - d/R)^2
-                                        // escalado por level/15 y llevado a 0..255.
-                                        int w = range - dist;
-                                        long i255 = (long) level * w * w * 255L / den;
+                                        int dist = Math.abs(blkX - ex) + Math.abs(blkY - ey)
+                                                + Math.abs(blkZ - ez);
+                                        if (dist >= reach) {
+                                            continue;
+                                        }
+                                        // [DELTA] P1 (2026-10-20): LA CURVA DE VANILLA: el nivel baja 1
+                                        // por bloque => `i255 = (nivel - d) * 255 / nivel`.
+                                        int w = reach - dist;
+                                        long i255 = (long) w * 255L / reach;
                                         if (i255 == 0L) {
                                             continue;
                                         }

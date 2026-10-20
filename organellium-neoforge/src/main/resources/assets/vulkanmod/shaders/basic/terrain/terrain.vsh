@@ -108,7 +108,10 @@ void main() {
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
         // El presupuesto que deja el CIELO (sin AO: el AO es por vertice y producia los parches).
         vec3 room = max(vec3(0.0), vec3(1.0) - skyTerm);
-        vec3 own = min(fld.rgb, room);
+        // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR. `min(fld.rgb, room)` recortaba POR CANAL: con
+        // cielo de dia el canal mas fuerte se recortaba antes y el HUE se corria (el rojo se volvia
+        // naranja). Escalar el color entero conserva el tono y recorta solo la energia.
+        vec3 own = orgScaleToBudget(fld.rgb, room);
         // Dentro de la caja el campo REEMPLAZA al termino de bloque de vanilla (si se sumaran, la misma
         // luz entraria dos veces); fuera entra el de vanilla; en el borde, el fade del campo mezcla.
         lightCol = Color.rgb * skyTerm + mix(Color.rgb * blockTerm, own, fld.a);

@@ -128,3 +128,28 @@ vec4 orgFieldMask(vec3 blockWorld) {
     }
     return vec4(light, fade);
 }
+
+/**
+ * [DELTA] P0 (2026-10-20): RECORTA LA LUZ AL PRESUPUESTO CONSERVANDO EL HUE.
+ *
+ * EL PROBLEMA que arregla: la composicion hacia `min(fld.rgb, room)`, con `room = 1 - cielo`. El
+ * recorte es POR CANAL: con cielo de dia `room` es pequeno (~0,2) y el canal MAS FUERTE se recorta
+ * antes que los otros => el color se CORRE (el rojo se vuelve naranja, el naranja se vuelve amarillo).
+ * Reportado por el General: "actualmente la luz a la distancia pierde todo color".
+ *
+ * LA FORMA CORRECTA: escalar el color ENTERO por un factor. Se recorta la ENERGIA (que es lo que el
+ * presupuesto puede limitar de verdad) y se conserva el TONO. El factor sale del canal MAS RESTRICTIVO
+ * del presupuesto, asi el resultado lo respeta en los tres canales.
+ *
+ * OJO: esto NO arregla el otro motivo por el que la luz lejana pierde el color (el fallback GRIS del
+ * lightmap de vanilla fuera de la caja). Ese lo arregla el far tier (RGB).
+ */
+vec3 orgScaleToBudget(vec3 v, vec3 budget) {
+    float m = max(v.r, max(v.g, v.b));
+    if (m <= 1.0e-5) {
+        return vec3(0.0);           // sin luz: no hay nada que escalar
+    }
+    float b = min(budget.r, min(budget.g, budget.b));
+    float s = (b >= m) ? 1.0 : (b / m);
+    return v * s;
+}
