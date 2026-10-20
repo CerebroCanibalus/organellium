@@ -36,10 +36,20 @@ import java.util.concurrent.CompletableFuture;
 @Mixin(ChunkGenerationTask.class)
 public abstract class ChunkGenerationTaskMixin {
 
-    /** L1: kill-switch de la liberacion sincrona (mismo flag que el funnel). */
+    /**
+     * L1: kill-switch de la liberacion sincrona (mismo flag que el funnel).
+     *
+     * <p><b>[DELTA] 2026-10-20 - default = TRUE (y tiene que COINCIDIR con el del funnel,
+     * {@code ChunkMapDispatchMixin})</b>: el flag declaraba {@code Boolean.getBoolean(...)}
+     * (ausente = FALSE) mientras el Gradle lo reenviaba con {@code getOrElse("true")} ⇒ en el
+     * JAR INSTALADO (sin Gradle) el muro anti-claims-huerfanos quedaba OFF ⇒ los chunks viejos
+     * no se descargaban nunca (y tras un teletransporte lejos el area nueva no llegaba).
+     * El default vive en el CODIGO; el Gradle solo reenvia con {@code orNull}.
+     * Auditoria: {@code scripts/audit_flag_defaults.py}.</p>
+     */
     @Unique
     private static final boolean SYNC_RELEASE =
-            Boolean.getBoolean("organellium.pregen.syncRelease");
+            Boolean.parseBoolean(System.getProperty("organellium.pregen.syncRelease", "true"));
 
     @Inject(method = "runUntilWait", at = @At("HEAD"), cancellable = true)
     private void organellium$onServed(CallbackInfoReturnable<CompletableFuture<?>> cir) {

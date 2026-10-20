@@ -31,13 +31,24 @@ public final class EngineConfig {
      */
     private static final boolean GPU_ROUTING = Boolean.getBoolean("organellium.cyt.gpuRouting");
     /**
-     * FASE 2.6 — master motor kill-switch. Default OFF. When ON, the FASE 2.6
+     * FASE 2.6 — master motor kill-switch. When ON, the FASE 2.6
      * threading fixes (Mixins in features/worldgen_threading) actively engage:
      * drop prevention, far-tick forgiveness, structure-template thread-safety,
      * generator volatile fields, etc. When OFF, vanilla is the source of truth
      * and no mixin overrides MC behavior. Run /organellium motor on|off to flip.
+     *
+     * <p><b>[DELTA] 2026-10-20 - EL DEFAULT DEL CODIGO TIENE QUE SER EL DEL AUTO-CONFIG.</b>
+     * Decia {@code Boolean.getBoolean(...)} (ausente = FALSE) mientras el auto-config
+     * ({@code config/organellium-engine.properties}) lo pone en <b>true</b> (si hay >= 4 nucleos)
+     * y lo APLICA en runtime. Con el Gradle inyectando {@code getOrElse("false")} el motor
+     * quedaba OFF en DEV y ON en el JAR INSTALADO => <b>el juego que se juega no es el que se
+     * midio</b> (y el area con el motor ON = offload de fases + area lock solo existe en el jar).
+     * El default vive en el CODIGO y el Gradle solo reenvia con {@code orNull}: asi da igual
+     * quien se inicialice primero. Apagarlo: {@code -Dorganellium.motor.enabled=false}.
+     * Auditoria: {@code scripts/audit_flag_defaults.py}.</p>
      */
-    private static final boolean MOTOR = Boolean.getBoolean("organellium.motor.enabled");
+    private static final boolean MOTOR =
+            Boolean.parseBoolean(System.getProperty("organellium.motor.enabled", "true"));
 
     private static volatile boolean runtimeDisabled = false;
     /**

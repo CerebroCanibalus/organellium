@@ -100,10 +100,16 @@ public final class OrganelliumPregenDriver {
      * lo tira de vuelta a <=MAX_LEVEL con los niveles stale de sus vecinos; nadie
      * re-dispara la recomputa -> el chunk queda cargado para siempre -> luz/chunks
      * O(area) -> OOM en radio 64 (medido: 0 descargas mid-run, light 207K secciones).
-     * Default OFF hasta validacion binaria (radio 64 sin OOM).
+     * Default ON desde 2026-10-07 (gate PASSED en el ledger: radio 64 sin OOM).
+     *
+     * <p><b>[DELTA] 2026-10-20 - default = TRUE (el del Gradle)</b>: declaraba
+     * {@code Boolean.getBoolean(...)} (ausente = FALSE) mientras el Gradle lo reenviaba con
+     * {@code getOrElse("true")} ⇒ en el JAR INSTALADO la purga quedaba OFF. El default vive en
+     * el CODIGO; el Gradle solo reenvia con {@code orNull}.
+     * Auditoria: {@code scripts/audit_flag_defaults.py}.</p>
      */
     private static final boolean PURGE =
-            Boolean.getBoolean("organellium.pregen.purge");
+            Boolean.parseBoolean(System.getProperty("organellium.pregen.purge", "true"));
 
     /** Re-disparos de recomputa por tick (cada uno = un checkEdge del grafo de niveles). */
     private static final int PURGE_BUDGET = 4096;

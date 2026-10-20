@@ -16,13 +16,21 @@ import team.visceral.organellium.worldgen.ExponentialMovingAverage;
  * frame drops. Usa EMA del pending count para suavizar la tasa de envío.</p>
  *
  * <p>Adaptado de C2ME smoothChunkSendingRate (Ishland, MIT).
- * Kill switch: -Dorganellium.smoothSending=true (default false).</p>
+ * Kill switch: -Dorganellium.smoothSending=false.</p>
+ *
+ * <p><b>[DELTA] 2026-10-20 - default = TRUE (el del auto-config)</b>: decia
+ * {@code Boolean.getBoolean(...)} (ausente = FALSE) mientras el auto-config
+ * ({@code config/organellium-engine.properties}) lo pone en true y lo aplica en runtime ⇒
+ * en el JAR INSTALADO el suavizado estaba ON y en DEV OFF (=> dev != jar).
+ * El default vive en el CODIGO; el Gradle solo reenvia con {@code orNull}.
+ * Auditoria: {@code scripts/audit_flag_defaults.py}.</p>
  */
 @Mixin(PlayerChunkSender.class)
 public class SmoothChunkSendingMixin {
 
     @Unique
-    private static final boolean ORG_SMOOTH_ENABLED = Boolean.getBoolean("organellium.smoothSending");
+    private static final boolean ORG_SMOOTH_ENABLED =
+            Boolean.parseBoolean(System.getProperty("organellium.smoothSending", "true"));
 
     @Unique
     private ExponentialMovingAverage organellium$ema;

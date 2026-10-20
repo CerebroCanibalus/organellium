@@ -493,13 +493,26 @@ neoForge {
             // LUX-1.G0 (ADR 0013): probe de procedencia de enqueues (corrida diagnostica
             // con light.stats=true; decide el corte de LUX-1.2).
             systemProperty("organellium.lux.skyProbe", providers.systemProperty("organellium.lux.skyProbe").getOrElse("false"))
-            // W3.10: kill switch FastNoise-style bypass (default ON).
-            systemProperty("organellium.fastnoise", providers.systemProperty("organellium.fastnoise").getOrElse("true"))
+            // W3.10: kill switch FastNoise-style bypass (default ON, vive en el CODIGO).
+            // [DELTA] 2026-10-20: reforward con `orNull` (NO getOrElse): el default vive en el
+            // codigo (`OrganelliumNoiseFillDispatcher`), asi el dev y el JAR INSTALADO se
+            // comportan igual. Con getOrElse("true") el jar (sin Gradle) quedaba OFF.
+            providers.systemProperty("organellium.fastnoise").orNull?.let {
+                systemProperty("organellium.fastnoise", it)
+            }
             // SmoothChunkSending (antes SIN reforward -> con EngineAutoConfig el archivo
             // lo pondria ON en dev y cambiaria el baseline de todos los benches).
-            // Default "false" = comportamiento historico de dev intacto; en production
-            // (sin -D) el organellium-engine.properties del jugador lo pone ON.
-            systemProperty("organellium.smoothSending", providers.systemProperty("organellium.smoothSending").getOrElse("false"))
+            //
+            // [DELTA] 2026-10-20 - reforward con `orNull` (NO getOrElse("false")): el default
+            // (ON) vive en el CODIGO (`SmoothChunkSendingMixin`) y en el auto-config. Antes el
+            // Gradle lo forzaba a OFF en DEV mientras el JAR INSTALADO lo dejaba ON =>
+            // **dev != jar** (el bench media un build que el jugador no tiene). Ahora el -D
+            // explicito manda y si no viene manda el codigo => DEV == JAR.
+            // NOTA: el baseline de los benches cambia (smoothSending ahora ON en dev):
+            // los numeros viejos del ledger son de un build que ya no existe.
+            providers.systemProperty("organellium.smoothSending").orNull?.let {
+                systemProperty("organellium.smoothSending", it)
+            }
             // W-GPU G3c-wire: llenado de esquinas del interpolador via GPU (default OFF).
             systemProperty("organellium.gpu.fill", providers.systemProperty("organellium.gpu.fill").getOrElse("false"))
             // GPU-R (2026-10-18): `getOrElse("true")` PISABA el default del CODIGO
@@ -759,12 +772,21 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         systemProperty("organellium.pregen.window.warmupSec", providers.systemProperty("organellium.pregen.window.warmupSec").getOrElse("10"))
         // L1 (muro de luz): purga activa del carril liberado (re-dispara la recomputa
         // de niveles que vanilla congela) para que los chunks atras del frente se
-        // descarguen y la luz viva en O(ventana). Default OFF hasta validar radio 64.
-        systemProperty("organellium.pregen.purge", providers.systemProperty("organellium.pregen.purge").getOrElse("true"))
+        // [DELTA] 2026-10-20: reforward con `orNull` (NO getOrElse): el default (ON) vive en el
+        // codigo (`OrganelliumPregenDriver`), para que dev y JAR INSTALADO coincidan.
+        providers.systemProperty("organellium.pregen.purge").orNull?.let {
+            systemProperty("organellium.pregen.purge", it)
+        }
         // L1: liberacion SINCOLA de tareas canceladas (fuera del sorter, cuyo bucket
         // de queueLevel 42+ se starvea todo el pregen) - desatoca generationRefCount
-        // y permite descargas mid-run. Default OFF hasta validar radio 64.
-        systemProperty("organellium.pregen.syncRelease", providers.systemProperty("organellium.pregen.syncRelease").getOrElse("true"))
+        // y permite descargas mid-run.
+        // [DELTA] 2026-10-20: reforward con `orNull` (NO getOrElse): el default (ON) vive en el
+        // codigo (`ChunkMapDispatchMixin` + `ChunkGenerationTaskMixin`), para que dev y JAR
+        // INSTALADO coincidan. Con getOrElse("true") el muro anti-claims-huerfanos quedaba OFF
+        // en el jar => los chunks viejos no se descargaban => area nueva que no llegaba.
+        providers.systemProperty("organellium.pregen.syncRelease").orNull?.let {
+            systemProperty("organellium.pregen.syncRelease", it)
+        }
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
         systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
@@ -883,22 +905,37 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // CRITICO: sin estos systemProperty los -D se quedan en el daemon de Gradle y
             // el cliente REAL corre con motor OFF -> la inversion de control nunca se
             // ejecuta ni se mide en graficos (solo en gametest, que la activa por runtime).
-            systemProperty("organellium.motor.enabled",
-                providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
+            //
+            // [DELTA] 2026-10-20 - REFORWARD CON `orNull` (NO getOrElse("false")):
+            // el default del MOTOR lo decide `EngineAutoConfig` (config/organellium-engine.properties:
+            // motor ON si cores>=4). Con getOrElse("false") el build de DEV corria con el motor
+            // APAGADO mientras el JAR INSTALADO (sin Gradle) lo corria ENCENDIDO => **el juego
+            // que se juega NO es el que se mide** (y al revés: el area con FEATURES offloaded al
+            // pool con el area lock BLOQUEANTE solo existe en el jar => ahi es donde puede
+            // aparecer el deadlock del pool documentado en `ChunkAreaLock`).
+            // Con `orNull`: el -D explicito manda; si no viene, decide el auto-config => DEV == JAR.
+            // (El motor OFF en dev se sigue pidiendo con -Dorganellium.motor.enabled=false.)
+            providers.systemProperty("organellium.motor.enabled").orNull?.let {
+                systemProperty("organellium.motor.enabled", it)
+            }
             // P6b/G2: kill-switch de Ferrumius (requisito para el gate end-to-end).
             // [DELTA] (2026-10-18) patron orNull: el default (TRUE) vive en el CODIGO
             // (FerrumiusConfig.init); el getOrElse("false") de antes PISABA ese default.
             providers.systemProperty("ferrumius.enabled").orNull?.let {
                 systemProperty("ferrumius.enabled", it)
             }
-            systemProperty("organellium.cyt.schedulerDriven",
-                providers.systemProperty("organellium.cyt.schedulerDriven").getOrElse("false"))
-            systemProperty("organellium.cyt.playerPriority",
-                providers.systemProperty("organellium.cyt.playerPriority").getOrElse("false"))
-            systemProperty("organellium.cyt.ownScheduling",
-                providers.systemProperty("organellium.cyt.ownScheduling").getOrElse("false"))
-            systemProperty("organellium.cyt.gpuRouting",
-                providers.systemProperty("organellium.cyt.gpuRouting").getOrElse("false"))
+            providers.systemProperty("organellium.cyt.schedulerDriven").orNull?.let {
+                systemProperty("organellium.cyt.schedulerDriven", it)
+            }
+            providers.systemProperty("organellium.cyt.playerPriority").orNull?.let {
+                systemProperty("organellium.cyt.playerPriority", it)
+            }
+            providers.systemProperty("organellium.cyt.ownScheduling").orNull?.let {
+                systemProperty("organellium.cyt.ownScheduling", it)
+            }
+            providers.systemProperty("organellium.cyt.gpuRouting").orNull?.let {
+                systemProperty("organellium.cyt.gpuRouting", it)
+            }
             // FIX 2026-09-19 (bug sistemico): flags leidos en Java pero NO reenviados al
             // JVM del juego -> el A/B corria AMBOS lados con el default y reportaba un
             // NEUTRAL espurio. Descubierto con `organellium.cyt.lithiumPalette` (FASE C:

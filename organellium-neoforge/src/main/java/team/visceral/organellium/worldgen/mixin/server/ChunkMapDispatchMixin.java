@@ -38,10 +38,27 @@ import java.util.concurrent.CompletableFuture;
 @Mixin(ChunkMap.class)
 public abstract class ChunkMapDispatchMixin {
 
-    /** L1: kill-switch de la liberacion sincrona (default OFF). */
+    /**
+     * L1: kill-switch de la liberacion sincrona.
+     *
+     * <p><b>[DELTA] 2026-10-20 - EL DEFAULT DEL CODIGO TIENE QUE SER EL DEL GRADLE.</b>
+     * Este flag declaraba {@code Boolean.getBoolean(...)} (ausente = FALSE) mientras el
+     * {@code build.gradle.kts} lo reenviaba con {@code getOrElse("true")}. Consecuencia:
+     * <ul>
+     *   <li>en DEV ({@code gradlew runClient}) el Gradle inyecta la property => L1 ON;</li>
+     *   <li>en el <b>JAR INSTALADO</b> (el juego de verdad) NO hay Gradle => la property no
+     *       existe => L1 <b>OFF</b> => las tareas canceladas NO sueltan sus claims =>
+     *       {@code generationRefCount} huerfano => los chunks viejos no se descargan => tras
+     *       un teletransporte lejos el area nueva no llega (y el heap se llena).</li>
+     * </ul>
+     * O sea: <b>el juego que se juega NO es el que se midio en dev</b>. Por eso el default
+     * vive en el CODIGO (patron canonico del proyecto: {@code parseBoolean(getProperty(f,"true"))})
+     * y el Gradle solo lo REENVIA con {@code orNull} (para no pisar el default del codigo).
+     * Auditoria: {@code scripts/audit_flag_defaults.py} (gate, exit 1 si diverge).</p>
+     */
     @Unique
     private static final boolean SYNC_RELEASE =
-            Boolean.getBoolean("organellium.pregen.syncRelease");
+            Boolean.parseBoolean(System.getProperty("organellium.pregen.syncRelease", "true"));
 
     @Shadow
     private void runGenerationTask(ChunkGenerationTask task) {

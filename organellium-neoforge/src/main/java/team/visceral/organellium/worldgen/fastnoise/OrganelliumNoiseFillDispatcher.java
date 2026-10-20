@@ -41,8 +41,18 @@ public final class OrganelliumNoiseFillDispatcher {
 
     public static final BlockState AIR = Blocks.AIR.defaultBlockState();
 
-    /** Kill switch para el bypass FastNoise-style. Default ON (Boolean.getBoolean). */
-    public static final boolean ENABLED = Boolean.getBoolean("organellium.fastnoise");
+    /**
+     * Kill switch para el bypass FastNoise-style.
+     *
+     * <p><b>[DELTA] 2026-10-20 - EL DEFAULT DEL CODIGO TIENE QUE SER EL DEL GRADLE.</b> Decia
+     * {@code Boolean.getBoolean(...)} (ausente = FALSE) mientras el Gradle lo reenviaba con
+     * {@code getOrElse("true")} ⇒ en el JAR INSTALADO (sin Gradle) el bypass FastNoise quedaba
+     * <b>OFF</b> (y el javadoc de arriba decia "Default ON": el default estaba en el codigo y
+     * en la doc, pero NO en el efecto). El default vive en el CODIGO y el Gradle solo reenvia
+     * con {@code orNull}. Auditoria: {@code scripts/audit_flag_defaults.py}.</p>
+     */
+    public static final boolean ENABLED =
+            Boolean.parseBoolean(System.getProperty("organellium.fastnoise", "true"));
 
     // === Telemetria ===
     private static final java.util.concurrent.atomic.AtomicLong ATTEMPTS = new java.util.concurrent.atomic.AtomicLong();
