@@ -42,6 +42,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 import static org.lwjgl.system.MemoryStack.stackPush;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_HOST_READ_BIT;
 import static org.lwjgl.vulkan.VK10.VK_ACCESS_MEMORY_READ_BIT;
 import static org.lwjgl.vulkan.VK10.VK_ACCESS_MEMORY_WRITE_BIT;
 import static org.lwjgl.vulkan.VK10.VK_ACCESS_SHADER_READ_BIT;
@@ -57,6 +58,7 @@ import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_STORAGE_BIT;
 import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
 import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
 import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_HOST_BIT;
 import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_TRANSFER_BIT;
 import static org.lwjgl.vulkan.VK10.VK_QUEUE_FAMILY_IGNORED;
 import static org.lwjgl.vulkan.VK10.VK_WHOLE_SIZE;
@@ -223,6 +225,34 @@ public final class OrganelliumField {
     private static VulkanImage composite;
     private static ComputePipeline bakePipeline;
     private static ComputePipeline splatPipeline;
+
+    // ---- [DELTA] P4 (2026-10-20): EL CACHE DE LA ILUMINACION ----
+        // [DELTA] P4 (2026-10-20): LA SUBIDA (una seccion del cache al atlas) y el READBACK
+    // guardarlo). Los dos son computes propios: el atlas es una imagen de la GPU, y la CPU no
+    // puede escribir en ella ni leerla directamente.
+    private static ComputePipeline uploadPipeline;
+    private static ComputePipeline readbackPipeline;
+    /** El buffer de la subida: los 512 valores de UNA seccion (2 KB). */
+    private static StorageBuffer uploadBuffer;
+    private static final ByteBuffer UPLOAD_STAGING =
+            ByteBuffer.allocateDirect(512 * Integer.BYTES).order(ByteOrder.nativeOrder());
+    /** El buffer del readback: el atlas entero (131.072 uints = 512 KB), legible por la CPU. */
+    private static StorageBuffer readbackBuffer;
+    private static ByteBuffer readbackStaging;
+    /** Las secciones que se suben desde el cache (no se hornean). */
+    private static final int[] CACHED_QUEUE = new int[SLOTS * 3];
+    private static int cachedCount;
+    /** Las secciones horneadas (con su hash de contenido), para guardarlas en el cache. */
+    private static final int[] SAVE_QUEUE = new int[SLOTS * 3];
+    private static final long[] SAVE_HASH = new long[SLOTS * 3];
+    private static int saveCount;
+    /** [DELTA] P4: los frames que faltan para leer el readback (la GPU necesita tiempo). */
+    private static int readbackFrames = -1;
+    /** [DELTA] P4: cuantas secciones havia en la cola cuando se despacho el readback (las que se
+     * leen son esas: las que se anadieron despues todavia no estan en el buffer). */
+    private static int readbackSaveCount;
+    private static long cacheUploads;
+    private static long cacheSaves;
     private static boolean pipelineFailed;
     private static boolean layoutReady;
     private static long bakes;
@@ -245,6 +275,23 @@ public final class OrganelliumField {
     private static final int SPLAT_PUSH_SIZE = 8 * Integer.BYTES;
     private static final ByteBuffer SPLAT_PUSH =
             ByteBuffer.allocateDirect(SPLAT_PUSH_SIZE).order(ByteOrder.nativeOrder());
+
+    /** [DELTA] P4 (2026-10-20): los push constants de la SUBIDA (la seccion) y del READBACK (el tamano del atlas). */
+    private static final ByteBuffer UPLOAD_PUSH =
+            ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
+    private static final ByteBuffer READBACK_PUSH =
+            ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
+
+    /** Los datos de cada seccion subida (el int[] de 512 muestras). */
+    private static final int[][] CACHED_DATA = new int[SLOTS][];
+
+    /** El hilo que escribe el cache en disco (nunca el del render). */
+    private static final java.util.concurrent.ExecutorService CACHE_WRITER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "OrganelliumCache");
+                t.setDaemon(true);
+                return t;
+            });
 
     // ---- [DELTA] C3: la lista de secciones sucias ----
     /**
@@ -424,6 +471,10 @@ public final class OrganelliumField {
             // espejo de CPU). El camino correcto es el de `VoxelOccupancyProbe.tick`, que corre
             // ANTES de las dos subidas.
             long bakesBefore = bakes;
+            // [DELTA] P4 (2026-10-20): PRIMERO LAS SECCIONES DEL CACHE (aparecen al instante, sin
+            // hornear), y despues el horneado de las que no estan en el cache.
+            int cachedBefore = cachedCount;
+            uploadCached(cb);
             bake(cb, range);
             // [DELTA] P3 (2026-10-20): EL FAR TIER (el grafo de celdas con propagacion).
             //
@@ -434,7 +485,9 @@ public final class OrganelliumField {
             //
             // La fuente se recalcula SOLO cuando el near cambio: el costo son 2048 celdas x 64
             // muestras => 131.000 lecturas (no es gratis, pero tampoco es por frame).
-            boolean nearChanged = (bakes != bakesBefore);
+            // [DELTA] P4: las secciones del cache tambien cambian el near tier (se suben tal cual) => el far
+            // tier tiene que recalcular su fuente.
+            boolean nearChanged = (bakes != bakesBefore) || (cachedBefore > 0);
             if (OrganelliumFarField.ENABLED) {
                 if (nearChanged || originMoved || firstTime) {
                     OrganelliumFarField.updateSource(cb, originMoved || firstTime);
@@ -448,6 +501,10 @@ public final class OrganelliumField {
                 DynLightSplatSources.upload(cb, camX, camY, camZ);
             }
             splat(cb, dynSources);
+            // [DELTA] P4 (2026-10-20): GUARDAR EL CACHE. Solo con la cola de horneado VACIA (el juego
+            // quieto): el readback del atlas es un STALL (la CPU espera a la GPU) y hacerlo mientras
+            // se camina costaria FPS. La escritura al disco va en un hilo aparte.
+            saveToCache(cb);
             // El fragment lo lee como sampler: el binding tiene que estar puesto CADA frame (el
             // selector puede rebindearse, y `bindShaderTextures` corre antes de cada dibujo del
             // terreno). `bindOwnedTexture` marca el slot para que ese rebind NO lo pise con blanco.
@@ -927,6 +984,207 @@ public final class OrganelliumField {
         queueCount = w;
     }
 
+    // ------------------------------------------------------------------ [DELTA] P4: EL CACHE
+
+    /**
+     * [DELTA] P4 (2026-10-20): LA SUBIDA DE LAS SECCIONES QUE VIENEN DEL CACHE.
+     *
+     * <p>Una seccion que se marco sucia puede venir del cache (si su hash de contenido coincide con
+     * el del mundo de ahora). Entonces NO se hornea: se sube tal cual al atlas => la luz aparece AL
+     * INSTANTE en vez de esperar su turno en la cola de horneado.
+     *
+     * <p>La subida es un compute: la CPU pone los 512 valores en un SSBO y el compute los coloca en
+     * el tile de la seccion (el atlas es una imagen de la GPU: la CPU no puede escribir en ella).
+     */
+    private static void uploadCached(VkCommandBuffer cb) {
+        if (cachedCount == 0 || uploadPipeline == null) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            // La imagen a GENERAL (la escribe este compute).
+            VulkanImage.transitionLayout(stack, cb, image, 0,
+                    image.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+
+            for (int i = 0; i < cachedCount; i++) {
+                int wx = CACHED_QUEUE[i * 3];
+                int wy = CACHED_QUEUE[i * 3 + 1];
+                int wz = CACHED_QUEUE[i * 3 + 2];
+                int[] samples = CACHED_DATA[i];
+                if (samples == null) {
+                    continue;
+                }
+                UPLOAD_STAGING.clear();
+                for (int s = 0; s < samples.length && s < SAMPLES_PER_SECTION; s++) {
+                    UPLOAD_STAGING.putInt(s * 4, samples[s]);
+                }
+                UPLOAD_STAGING.flip();
+                if (uploadBuffer == null) {
+                    uploadBuffer = new StorageBuffer(SAMPLES_PER_SECTION * Integer.BYTES,
+                            net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+                }
+                uploadBuffer.reset();
+                uploadBuffer.recordCopyCmd(UPLOAD_STAGING);
+
+                // La barrera de la subida (TRANSFERENCIA -> COMPUTE).
+                VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+                fillBarrier(inBarrier.get(0), uploadBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+                vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+
+                UPLOAD_PUSH.clear();
+                UPLOAD_PUSH.putInt(wx);
+                UPLOAD_PUSH.putInt(wy);
+                UPLOAD_PUSH.putInt(wz);
+                // La origen de la caja: el compute comprueba que la seccion siga siendo de la caja
+                // (si no, el slot del anillo es de otra seccion y se corromperia el atlas).
+                UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSx());
+                UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSy());
+                UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSz());
+                UPLOAD_PUSH.putInt(0);
+                UPLOAD_PUSH.putInt(0);
+                UPLOAD_PUSH.putInt(0);
+                UPLOAD_PUSH.flip();
+                uploadPipeline.pushConstants(cb, UPLOAD_PUSH);
+                uploadPipeline.bindResources(cb,
+                        new ComputePipeline.StorageImageResource(image.getImageView()),
+                        new ComputePipeline.BufferResource(uploadBuffer.getId(), 0, VK_WHOLE_SIZE));
+                // 512 muestras = 8 grupos de 64 hilos.
+                uploadPipeline.dispatch(cb, 8, 1, 1);
+                cacheUploads++;
+            }
+            cachedCount = 0;
+        } catch (Throwable t) {
+            cachedCount = 0;
+            Initializer.LOGGER.error("[OrganelliumField] fallo la subida del cache", t);
+        }
+    }
+
+    /**
+     * [DELTA] P4 (2026-10-20): GUARDAR EL CACHE (el near tier ya horneado, en disco).
+     *
+     * <p>SOLO con la cola de horneado VACIA (el juego quieto): el readback del atlas es un **STALL**
+     * (la CPU espera a la GPU) y hacerlo mientras se camina costaria FPS.
+     *
+     * <p>El readback copia el atlas entero (512 KB) a un buffer legible por la CPU; despues se extraen
+     * los tiles de las secciones horneadas y se guardan (en un hilo aparte: el disco no puede bloquear
+     * el render).
+     */
+    private static void saveToCache(VkCommandBuffer cb) {
+        if (!OrganelliumFieldCache.ENABLED || readbackPipeline == null) {
+            return;
+        }
+        // [DELTA] P4: LA LECTURA VA CON RETRASO. El dispatch del readback se encola AHORA, pero la
+        // GPU puede no haberlo ejecutado todavia => leer en el mismo frame devolveria el dato viejo
+        // (o bloquearia hasta que la GPU llegue). Por eso la lectura se hace 2 frames despues (el
+        // mismo truco que la sonda [FieldProbe], que espera 3 frames).
+        if (readbackFrames > 0) {
+            readbackFrames--;
+            if (readbackFrames == 0) {
+                readReadback();
+            }
+            return;
+        }
+        if (saveCount == 0 || pending() > 0) {
+            return;                     // no hay nada que guardar, o hay trabajo pendiente: se espera
+        }
+        try (MemoryStack stack = stackPush()) {
+            if (readbackBuffer == null) {
+                readbackBuffer = new StorageBuffer(TEXELS * Integer.BYTES,
+                        net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+                readbackStaging = java.nio.ByteBuffer.allocateDirect(TEXELS * Integer.BYTES)
+                        .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            }
+            READBACK_PUSH.clear();
+            READBACK_PUSH.putInt(ATLAS_W);
+            READBACK_PUSH.putInt(ATLAS_H);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.flip();
+            readbackPipeline.pushConstants(cb, READBACK_PUSH);
+            readbackPipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(image.getImageView()),
+                    new ComputePipeline.BufferResource(readbackBuffer.getId(), 0, VK_WHOLE_SIZE));
+            // 131.072 texeles = 2048 grupos de 64 hilos.
+            readbackPipeline.dispatch(cb, TEXELS / 64, 1, 1);
+
+            // LA BARRERA DE LA SALIDA (despues del dispatch, no antes): lo que escriba el compute
+            // tiene que ser visible a la CPU (que la lee con un memcpy del buffer mapeado).
+            VkBufferMemoryBarrier.Buffer outBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            fillBarrier(outBarrier.get(0), readbackBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK_PIPELINE_STAGE_HOST_BIT, 0, null, outBarrier, null);
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[OrganelliumField] fallo el readback del cache", t);
+            return;
+        }
+        // La lectura se hara dentro de 2 frames (cuando la GPU ya termino).
+        readbackSaveCount = saveCount;
+        readbackFrames = 2;
+    }
+
+    /**
+     * [DELTA] P4: LA LECTURA DEL READBACK (el stall) y la escritura al disco (en un hilo aparte).
+     */
+    private static void readReadback() {
+        try {
+            readbackBuffer.readInto(readbackStaging, TEXELS * Integer.BYTES);
+            readbackStaging.rewind();
+            java.nio.IntBuffer ints = readbackStaging.asIntBuffer();
+            for (int i = 0; i < readbackSaveCount; i++) {
+                int wx = SAVE_QUEUE[i * 3];
+                int wy = SAVE_QUEUE[i * 3 + 1];
+                int wz = SAVE_QUEUE[i * 3 + 2];
+                long hash = SAVE_HASH[i];
+                int[] samples = extractTile(ints, wx, wy, wz);
+                if (samples == null) {
+                    continue;
+                }
+                cacheSaves++;
+                final int fx = wx;
+                final int fy = wy;
+                final int fz = wz;
+                final long fhash = hash;
+                CACHE_WRITER.execute(() -> OrganelliumFieldCache.save(fx, fy, fz, fhash, samples));
+            }
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[OrganelliumField] fallo la lectura del cache", t);
+        } finally {
+            saveCount = 0;
+        }
+    }
+
+    /**
+     * [DELTA] P4: el tile de una seccion (sus 512 muestras) del atlas leido, en el orden
+     * (lx, ly, lz) que espera el compute de subida.
+     */
+    private static int[] extractTile(java.nio.IntBuffer ints, int wx, int wy, int wz) {
+        int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+        if (slot < 0 || slot >= SLOTS) {
+            return null;
+        }
+        int tileX = slot % TILES_PER_ROW;
+        int tileY = slot / TILES_PER_ROW;
+        int[] out = new int[SAMPLES_PER_SECTION];
+        for (int s = 0; s < SAMPLES_PER_SECTION; s++) {
+            int lx = s & 7;
+            int lz = (s >> 3) & 7;
+            int ly = (s >> 6) & 7;
+            int texelX = tileX * TILE_W + ly * 8 + lx;
+            int texelY = tileY * TILE_H + lz;
+            out[s] = ints.get(texelY * ATLAS_W + texelX);
+        }
+        return out;
+    }
+
     private static void pushDirty(int wx, int wy, int wz) {
         synchronized (DIRTY_LOCK) {
             int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
@@ -937,6 +1195,22 @@ public final class OrganelliumField {
                 return;                       // cola llena (no deberia pasar): no se pisa nada
             }
             DIRTY[slot] = true;
+            // [DELTA] P4 (2026-10-20): EL CACHE. Si la seccion esta en el cache Y su hash de
+            // contenido coincide con el del mundo de ahora, NO se hornea: se sube tal cual (la luz
+            // aparece al instante). El hash cubre el HALO (geometria + emisores): si alguien
+            // toco un bloque, el hash cambia y la entrada se descarta => se hornea normal.
+            if (OrganelliumFieldCache.ENABLED && cachedCount < SLOTS) {
+                long h = OrganelliumFieldCache.hash(wx, wy, wz);
+                int[] samples = OrganelliumFieldCache.load(wx, wy, wz, h);
+                if (samples != null) {
+                    CACHED_QUEUE[cachedCount * 3] = wx;
+                    CACHED_QUEUE[cachedCount * 3 + 1] = wy;
+                    CACHED_QUEUE[cachedCount * 3 + 2] = wz;
+                    CACHED_DATA[cachedCount] = samples;
+                    cachedCount++;
+                    return;                  // no hace falta hornear: ya esta
+                }
+            }
             QUEUE[queueCount * 3] = wx;
             QUEUE[queueCount * 3 + 1] = wy;
             QUEUE[queueCount * 3 + 2] = wz;
@@ -1077,6 +1351,14 @@ public final class OrganelliumField {
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                 SPLAT_PUSH_SIZE);
+        // [DELTA] P4 (2026-10-20): LA SUBIDA (una seccion del cache al atlas) y el READBACK
+        // (el atlas a la CPU, para poder guardarlo). Los dos son computes de una imagen + un buffer.
+        uploadPipeline = new ComputePipeline("basic/field_upload/field_upload",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                8 * Integer.BYTES);
+        readbackPipeline = new ComputePipeline("basic/field_readback/field_readback",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                8 * Integer.BYTES);
         return true;
     }
 
@@ -1179,6 +1461,16 @@ public final class OrganelliumField {
                         new ComputePipeline.BufferResource(occupancyBuffer.getId(), 0, VK_WHOLE_SIZE));
                 bakePipeline.dispatch(cb, 1, 1, 1);
                 bakesTotal++;
+                // [DELTA] P4 (2026-10-20): EL HASH DE CONTENIDO de la seccion horneada. Se calcula
+                // AQUI (despues del horneado) => corresponde al contenido que se horneo => el cache
+                // guarda el dato CON SU HASH, y al cargar se comprueba que el mundo no haya cambiado.
+                if (OrganelliumFieldCache.ENABLED && saveCount < SLOTS) {
+                    SAVE_QUEUE[saveCount * 3] = wx;
+                    SAVE_QUEUE[saveCount * 3 + 1] = wy;
+                    SAVE_QUEUE[saveCount * 3 + 2] = wz;
+                    SAVE_HASH[saveCount] = OrganelliumFieldCache.hash(wx, wy, wz);
+                    saveCount++;
+                }
                 // [DELTA] 2026-10-19: LA LATENCIA, MEDIDA. Cuando se hornea la seccion que cambio,
                 // se mide cuantos frames tardo el cambio en verse. Es el numero que responde
                 // "la luz tarda un segundo en aparecer": si es 0, el cambio se ve en el frame
@@ -1524,6 +1816,7 @@ public final class OrganelliumField {
                 // verdadero, que es peor que no tener gate. (o_o)
                 + " | " + SectionEmitters.stats()
                 // [DELTA] P3 (2026-10-20): el far tier (el grafo de celdas con la propagacion).
-                + " | " + OrganelliumFarField.stats();
+                + " | " + OrganelliumFarField.stats()
+                  + " | " + OrganelliumFieldCache.stats();
     }
 }

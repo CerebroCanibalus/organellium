@@ -205,6 +205,26 @@ public final class SectionEmitters {
         return buffer;
     }
 
+    /**
+     * [DELTA] P4 (2026-10-20): EL HASH DE CONTENIDO DE UNA SECCION (64 bits).
+     *
+     * <p>Es la otra mitad de la invalidacion del cache de la iluminacion: si los emisores de una
+     * seccion (o de su halo) cambian, el valor horneado cambia y la entrada del cache se descarta.
+     * Se calcula sobre el STAGING (lo que se subio a la GPU).
+     */
+    public static long sectionHash(int sx, int sy, int sz) {
+        int slot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
+        if (slot < 0 || slot >= SECTIONS) {
+            return 0L;
+        }
+        long h = 0x9E3779B97F4A7C15L;
+        int n = Math.min(count(slot), MAX_PER_SECTION);
+        for (int i = 0; i <= n * 2; i++) {
+            h = (h ^ (packed(slot, i) & 0xFFFFFFFFL)) * 0x100000001B3L;
+        }
+        return h;
+    }
+
     /** El ByteBuffer listo para `recordCopyCmd` (posicion 0, limite = BYTES). */
     public static ByteBuffer staging() {
         STAGING.position(0).limit(BYTES);

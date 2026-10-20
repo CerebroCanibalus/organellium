@@ -275,6 +275,30 @@ public final class VoxelOccupancyBuffer {
     }
 
     /**
+     * [DELTA] P4 (2026-10-20): EL HASH DE CONTENIDO DE UNA SECCION (64 bits).
+     *
+     * <p>Es lo que hace VALIDO el cache de la iluminacion: el near tier es una funcion pura de
+     * (geometria, emisores), asi que si este hash no cambio, el valor horneado sigue siendo exacto.
+     * Se calcula sobre el STAGING (lo que se subio a la GPU), no sobre la grilla de CPU: lo que hay que
+     * comparar es lo que la GPU tiene.
+     */
+    public static long sectionHash(int sx, int sy, int sz) {
+        if (originSx == Integer.MIN_VALUE) {
+            return 0L;
+        }
+        int slot = ringSlot(sx, sy, sz);
+        if (slot < 0 || slot >= SLOTS) {
+            return 0L;
+        }
+        long h = 0x9E3779B97F4A7C15L;
+        int base = slot * INTS_PER_SLOT;
+        for (int i = 0; i < INTS_PER_SLOT; i++) {
+            h = (h ^ (STAGING.get(base + i) & 0xFFFFFFFFL)) * 0x100000001B3L;
+        }
+        return h;
+    }
+
+    /**
      * [DELTA] C1b (2026-10-19): solidez de un bloque, leyendo el STAGING.
      *
      * <p>Es el ESPEJO de {@code orgSolid} del {@code terrain.fsh} y del {@code solidRel} del

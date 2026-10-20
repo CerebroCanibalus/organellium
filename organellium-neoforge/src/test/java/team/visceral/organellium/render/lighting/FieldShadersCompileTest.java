@@ -23,6 +23,9 @@ class FieldShadersCompileTest {
     private static final String SPLAT = "/assets/vulkanmod/shaders/basic/field_splat/field_splat";
     // [DELTA] P3 (2026-10-20): EL FAR TIER (el compute del grafo de celdas con la propagacion).
     private static final String FAR = "/assets/vulkanmod/shaders/basic/field_far/field_far";
+    // [DELTA] P4 (2026-10-20): los dos computes del CACHE (la subida de una seccion y el readback).
+    private static final String UPLOAD = "/assets/vulkanmod/shaders/basic/field_upload/field_upload";
+    private static final String READBACK = "/assets/vulkanmod/shaders/basic/field_readback/field_readback";
     private static final String TERRAIN = "/assets/vulkanmod/shaders/basic/terrain/terrain";
     private static final String TERRAIN_FADE = "/assets/vulkanmod/shaders/basic/terrain/terrain_fade";
 
@@ -42,6 +45,13 @@ class FieldShadersCompileTest {
     void fieldFarComputesToSpirv() {
         assumeWindows();
         compile(FAR + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
+    }
+
+    @Test
+    void cacheShadersCompileToSpirv() {
+        assumeWindows();
+        compile(UPLOAD + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
+        compile(READBACK + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
     }
 
     @Test
