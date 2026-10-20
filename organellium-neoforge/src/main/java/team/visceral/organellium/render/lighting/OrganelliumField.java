@@ -1390,7 +1390,9 @@ public final class OrganelliumField {
         splatPipeline = new ComputePipeline("basic/field_splat/field_splat",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        // [DELTA] P4-fix: la mascara de tiles validos (binding 6 del shader).
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 SPLAT_PUSH_SIZE);
         // [DELTA] P4 (2026-10-20): LA SUBIDA (una seccion del cache al atlas) y el READBACK
         // (el atlas a la CPU, para poder guardarlo). Los dos son computes de una imagen + un buffer.
@@ -1521,6 +1523,14 @@ public final class OrganelliumField {
             int budget = BAKES_PER_FRAME;
             if (pending() > BAKES_PER_FRAME * 4) {
                 budget = BAKES_PER_FRAME * 2;
+            }
+            // [DELTA] P4-fix (2026-10-20): CON LA CAJA EN MOVIMIENTO (volando) el presupuesto sube
+            // mas: la cola se LLENA de secciones que entran (96-192 por movimiento) y mientras no se
+            // horneen, su tile es oscuro => se ve un parche que aparece y desaparece (el reporte del
+            // General: "en ciertas posiciones da pura sombra, pero justo despues da luz"). El trabajo
+            // TOTAL es el mismo (solo se reparte en menos frames) => el costo promedio no sube.
+            if (pending() > BAKES_PER_FRAME * 8) {
+                budget = BAKES_PER_FRAME * 4;
             }
             // [DELTA] F0 (2026-10-19): la origen de la caja en secciones de MUNDO (para el push constant).
             int orgX = VoxelOccupancyBuffer.originSx();
@@ -1698,7 +1708,9 @@ public final class OrganelliumField {
                     // la diferencia, o sea SOLO lo transportado).
                     new ComputePipeline.StorageImageResource(OrganelliumFarField.displayImage().getImageView()),
                     new ComputePipeline.StorageImageResource(
-                            OrganelliumFarField.sourceImage().getImageView()));
+                            OrganelliumFarField.sourceImage().getImageView()),
+                    // [DELTA] P4-fix: la mascara de tiles validos (binding 6 del shader).
+                    new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del
             // `gl_WorkGroupID` + la origen de la caja.
             splatPipeline.dispatch(cb, BOX_X, BOX_Y, BOX_Z);
