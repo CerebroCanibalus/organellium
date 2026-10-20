@@ -102,8 +102,24 @@ public final class OrganelliumField {
      * nuevo, que en este backend son TRES lugares coordinados (campo Java + entrada en Uniforms +
      * miembro GLSL) y un cuarto lugar es una cuarta forma de romperlo.
      */
-    public static final boolean DEBUG =
+    // [DELTA] 2026-10-19 (noche): MUTABLE y con interruptor EN VIVO (lo enciende el comando
+    // `/organellium light debug on`). Antes era `final` y solo se activaba con
+    // `-Dorganellium.light.field.debug=true` al arrancar => para verlo habia que relanzar el juego
+    // entero cada vez (y el General prueba en juego normal: pedirle un reinicio por cada prueba es
+    // justo lo que hace que el instrumento no se use).
+    private static volatile boolean debug =
             Boolean.getBoolean("organellium.light.field.debug");
+
+    /** Enciende/apaga el modo debug DEL CAMPO en vivo (instrumento de juego). */
+    public static void setDebug(boolean on) {
+        debug = on;
+        Initializer.LOGGER.info("[OrganelliumField] modo debug del campo: {}", on ? "ON" : "OFF");
+    }
+
+    /** ¿El modo debug del campo esta encendido? */
+    public static boolean debug() {
+        return debug;
+    }
 
     /**
      * ALCANCE de la luz, en bloques. Override de instrumento; por defecto sigue el radio que el JUGADOR
@@ -911,7 +927,7 @@ public final class OrganelliumField {
         ORG.putFloat(4, (float) (originBlockY - camY));
         ORG.putFloat(8, (float) (originBlockZ - camZ));
         // w: 0 = sin dato, 1 = normal, 2 = MODO DEBUG (el fragment pinta el campo crudo). Ver DEBUG.
-        ORG.putFloat(12, DEBUG ? 2.0f : (enabled ? 1.0f : 0.0f));
+        ORG.putFloat(12, debug ? 2.0f : (enabled ? 1.0f : 0.0f));
         // [DELTA] F0 (2026-10-19): la MISMA origen, en SECCIONES DE MUNDO (exacta). Es lo que usa el
         // shader para calcular el ANILLO del atlas. Los offsets van en BYTES (0, 4, 8, 12): el mismo
         // bug medido que arriba (el `putFloat` toma el offset en bytes, no el indice de float).

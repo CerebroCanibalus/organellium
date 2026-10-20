@@ -457,6 +457,77 @@ public final class OrganelliumClientCommands {
                             return 1;
                         })));
 
+        // -- Luz (campo de irradiancia): el interruptor del modo debug EN VIVO --
+        // POR QUE UN COMANDO Y NO UN -D: el General prueba en JUEGO NORMAL. Con el flag de arranque
+        // habia que relanzar el juego entero por cada prueba, y eso es exactamente lo que hace que
+        // un instrumento no se use. Ademas el debug ahora pinte el valor que APLICA la luz (el del
+        // vertex), no el que releia el fragment: ver docs/plans/luz-analisis-2026-10-19.md.
+        root.then(Commands.literal("light")
+                .then(Commands.literal("debug")
+                        .then(Commands.literal("on")
+                                .executes(ctx -> {
+                                    team.visceral.organellium.render.lighting.OrganelliumField
+                                            .setDebug(true);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[Luz] modo debug del campo: ON (se ve el valor CRUDO que "
+                                                    + "aplica la luz)"), false);
+                                    return 1;
+                                }))
+                        .then(Commands.literal("off")
+                                .executes(ctx -> {
+                                    team.visceral.organellium.render.lighting.OrganelliumField
+                                            .setDebug(false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[Luz] modo debug del campo: OFF"), false);
+                                    return 1;
+                                })))
+                .then(Commands.literal("info")
+                        .executes(ctx -> {
+                            String s = team.visceral.organellium.render.lighting.OrganelliumField
+                                    .stats();
+                            ctx.getSource().sendSuccess(() -> Component.literal(s), false);
+                            return 1;
+                        }))
+                // ESCENA DE PRUEBA, en juego normal: una sala 15x15 con un muro que la divide,
+                // una antorcha en un lado y un pilar. El otro lado tiene que quedar OSCURO.
+                // Todo va dentro del chunk del jugador (un `fill` que toca un chunk sin cargar
+                // falla entero) y de noche (de dia el campo se recorta con el cielo).
+                .then(Commands.literal("scene")
+                        .executes(ctx -> {
+                            var mc = net.minecraft.client.Minecraft.getInstance();
+                            var pl = mc.player;
+                            if (pl == null || pl.connection == null) {
+                                ctx.getSource().sendSuccess(() -> Component.literal(
+                                        "[Luz] no hay jugador"), false);
+                                return 0;
+                            }
+                            int x = (int) Math.floor(pl.getX());
+                            int y = (int) Math.floor(pl.getY());
+                            int z = (int) Math.floor(pl.getZ());
+                            String[] cmds = {
+                                "fill " + (x - 7) + " " + (y - 1) + " " + (z - 7) + " " + (x + 7) + " "
+                                        + (y - 1) + " " + (z + 7) + " stone",
+                                "fill " + (x - 7) + " " + y + " " + (z - 7) + " " + (x + 7) + " " + (y + 8)
+                                        + " " + (z + 7) + " air",
+                                "fill " + (x + 8) + " " + (y - 1) + " " + (z - 7) + " " + (x + 8) + " "
+                                        + (y + 4) + " " + (z + 7) + " stone",
+                                "fill " + (x - 4) + " " + y + " " + z + " " + (x - 4) + " " + (y + 3) + " "
+                                        + z + " stone",
+                                "setblock " + (x - 5) + " " + y + " " + z + " minecraft:torch",
+                                "time set midnight",
+                                "gamerule doDaylightCycle false",
+                            };
+                            for (String c : cmds) {
+                                pl.connection.sendCommand(c);
+                            }
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "[Luz] sala montada: antorcha en " + (x - 5) + "," + y + "," + z
+                                            + ", muro en x=" + (x + 8) + ", pilar en " + (x - 4) + ","
+                                            + y + "," + z + ". Pon /organellium light debug on para ver"
+                                            + " el campo crudo."), false);
+                            return 1;
+                        })));
+
         dispatcher.register(root);
     }
 

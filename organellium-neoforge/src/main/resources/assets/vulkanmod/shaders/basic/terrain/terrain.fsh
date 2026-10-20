@@ -223,10 +223,15 @@ void main() {
     // al shader" de "llega y la composicion lo tapa". Los dos se ven IDENTICO (pantalla negra) y mandan
     // a buscar el bug al lugar equivocado -- costo 1 corrida aprenderlo.
     if (u_OrgField.w > 1.5) {
-        // El tinte AZUL constante es el marcador de "este shader SI se esta dibujando": sin el, una
-        // pantalla negra es indistinguible de "el terreno no se dibuja" (y manda a buscar el bug al
-        // lugar equivocado). Si se ve azul oscuro => el terreno dibuja y `orgField` devuelve 0.
-        fragColor = vec4(orgFieldMask(worldPos).rgb * 3.0 + vec3(0.0, 0.0, 0.2), 1.0);
+        // [DELTA] 2026-10-19 (noche): el valor del campo YA VINO DEL VERTEX (que es el camino que
+        // aplica la luz) => se pinta tal cual. Antes el fragment VOLVIA a leer el campo por su cuenta
+        // (`orgFieldMask(worldPos)`) => instrumentaba otro camino y el dato mentia.
+        // El tinte AZUL constante (puesto en el vertex) es el marcador de "este shader SI dibuja":
+        // si se ve azul oscuro => el terreno dibuja y el campo devuelve 0.
+        if (texture(Sampler0, texCoord0).a < AlphaCutout) {
+            discard;
+        }
+        fragColor = vec4(vertexColor.rgb, 1.0);
         return;
     }
     if (CamilleActive < 0.5) {

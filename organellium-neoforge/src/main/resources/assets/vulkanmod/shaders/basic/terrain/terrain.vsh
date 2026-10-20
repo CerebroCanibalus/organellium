@@ -89,7 +89,17 @@ void main() {
     // el eje de bloque de vanilla (fallback) => no hay agujeros ni cortes.
     vec3 lightCol;
     vSkyPart = vec3(0.0);
-    if (u_FieldSky > 0.5) {
+    // [DELTA] 2026-10-19 (noche): MODO DEBUG DEL CAMPO, EN EL VERTEX (el camino que CUENTA).
+    // POR QUE: el debug estaba en el FRAGMENT y ahi volvia a leer el campo por su cuenta
+    // (`orgFieldMask(worldPos)`) => instrumentaba un CAMINO DISTINTO al que aplica la luz (este
+    // vertex, con `pos.xyz`). Con eso se podia ver "el campo llega" y "el terreno sale negro" a
+    // la vez, sin poder decir cual de los dos mentia (costo: horas).
+    // AHORA: el vertex pinta el MISMO valor que aplica (el `fld` de la rama normal) y el fragment
+    // lo muestra tal cual => lo que se ve ES la luz que se va a aplicar.
+    if (u_OrgField.w > 1.5) {
+        vec4 fldDbg = orgFieldMask(pos.xyz);
+        lightCol = fldDbg.rgb * 3.0 + vec3(0.0, 0.0, 0.2);
+    } else if (u_FieldSky > 0.5) {
         vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
         vec4 fld = orgFieldMask(pos.xyz);
         // El termino de BLOQUE de vanilla (el fallback fuera de la caja): `full - sky` es exactamente la

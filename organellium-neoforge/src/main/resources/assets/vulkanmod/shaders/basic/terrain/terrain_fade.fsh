@@ -223,7 +223,13 @@ void main() {
 
     // [DELTA] C2-fix (2026-10-19): MODO DEBUG del campo -- ver el comentario largo en terrain.fsh.
     if (u_OrgField.w > 1.5) {
-        fragColor = vec4(orgFieldMask(worldPos).rgb * 3.0 + vec3(0.0, 0.0, 0.2), 1.0);
+        // [DELTA] 2026-10-19 (noche): el valor del campo YA VINO DEL VERTEX (el camino que
+        // aplica la luz) => se pinta tal cual. Antes el fragment volvia a leer el campo por su
+        // cuenta y instrumentaba otro camino. Ver el comentario largo en terrain.fsh.
+        if (texture(Sampler0, texCoord0).a < AlphaCutout) {
+            discard;
+        }
+        fragColor = vec4(vertexColor.rgb, 1.0);
         return;
     }
 
