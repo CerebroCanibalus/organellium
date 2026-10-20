@@ -70,7 +70,7 @@ public final class OrganelliumFarField {
      * directa.
      */
     public static final float GAIN =
-            Float.parseFloat(System.getProperty("organellium.light.far.gain", "25"));
+            Float.parseFloat(System.getProperty("organellium.light.far.gain", "60"));
 
     /** El alcance maximo del gather (en bloques): a mas de esto, la luz transportada no llega. */
     public static final int REACH =
