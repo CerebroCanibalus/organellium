@@ -240,49 +240,70 @@ void main() {
     }
 
     // ------------------------------------------------------------------ LA ITERACION (Jacobi)
+    //
+    // [DELTA] P4-fix (2026-10-20): LA ITERACION DIVIDE POR LA SUMA DE LOS PESOS (un promedio
+    // ponderado) => la suma de la fila del operador es <= att < 1 => CONVERGE.
+    //
+    // POR QUE HACIA FALTA: antes la suma de los 6 vecinos iba CRUDA (multiplicada por att=0.94) =>
+    // el factor por paso era 6*0.94 = 5.6 (>> 1) => LA ITERACION DIVERGIA => en pocos frames TODAS
+    // las celdas del volumen se saturaban a 1 => el "transportado" (total - fuente) valia ~0.45 en
+    // todas partes => el VELO GRIS que seguia al jugador (el volumen del far tier va con el) y las
+    // cuevas iluminadas. Con el promedio ponderado el maximo de L es E/(1-att): con att=0.55 => 2.2
+    // veces la fuente => la luz transportada es comparable a la directa, sin velo.
     vec3 L = imageLoad(farEBlur, texel).rgb;
     vec4 myOpen = imageLoad(farOpen, texel);
     float att = pc.att;
+    vec3 acc = vec3(0.0);        // la suma ponderada de los vecinos
+    float wsum = 0.0;             // la suma de los pesos (para normalizar)
 
     // +X (mi cara +X)
     if (cellPos.x + 1 < FAR_CELL_X) {
         ivec3 nc = worldCell + ivec3(1, 0, 0);
         int ns = farRingSlot(nc);
-        L += myOpen.r * att * imageLoad(farLightIn, farTexel(ns)).rgb;
+        acc += myOpen.r * imageLoad(farLightIn, farTexel(ns)).rgb;
+        wsum += myOpen.r;
     }
     // -X (la cara +X del vecino)
     if (cellPos.x > 0) {
         ivec3 nc = worldCell - ivec3(1, 0, 0);
         int ns = farRingSlot(nc);
         vec4 no = imageLoad(farOpen, farTexel(ns));
-        L += no.r * att * imageLoad(farLightIn, farTexel(ns)).rgb;
+        acc += no.r * imageLoad(farLightIn, farTexel(ns)).rgb;
+        wsum += no.r;
     }
     // +Y
     if (cellPos.y + 1 < FAR_CELL_Y) {
         ivec3 nc = worldCell + ivec3(0, 1, 0);
         int ns = farRingSlot(nc);
-        L += myOpen.g * att * imageLoad(farLightIn, farTexel(ns)).rgb;
+        acc += myOpen.g * imageLoad(farLightIn, farTexel(ns)).rgb;
+        wsum += myOpen.g;
     }
     // -Y
     if (cellPos.y > 0) {
         ivec3 nc = worldCell - ivec3(0, 1, 0);
         int ns = farRingSlot(nc);
         vec4 no = imageLoad(farOpen, farTexel(ns));
-        L += no.g * att * imageLoad(farLightIn, farTexel(ns)).rgb;
+        acc += no.g * imageLoad(farLightIn, farTexel(ns)).rgb;
+        wsum += no.g;
     }
     // +Z
     if (cellPos.z + 1 < FAR_CELL_Z) {
         ivec3 nc = worldCell + ivec3(0, 0, 1);
         int ns = farRingSlot(nc);
-        L += myOpen.b * att * imageLoad(farLightIn, farTexel(ns)).rgb;
+        acc += myOpen.b * imageLoad(farLightIn, farTexel(ns)).rgb;
+        wsum += myOpen.b;
     }
     // -Z
     if (cellPos.z > 0) {
         ivec3 nc = worldCell - ivec3(0, 0, 1);
         int ns = farRingSlot(nc);
         vec4 no = imageLoad(farOpen, farTexel(ns));
-        L += no.b * att * imageLoad(farLightIn, farTexel(ns)).rgb;
+        acc += no.b * imageLoad(farLightIn, farTexel(ns)).rgb;
+        wsum += no.b;
     }
+
+    // El promedio ponderado de los vecinos (con la perdida por celda) => CONVERGE.
+    L += att * acc / max(wsum, 1.0e-4);
 
     imageStore(farLightOut, texel, vec4(clamp(L, 0.0, 1.0), 1.0));
 }

@@ -72,9 +72,17 @@ public final class OrganelliumFarField {
     /**
      * La atenuacion por celda (0..1): el knob de DISTANCIA. Con celdas de 8 bloques y 0,94, la luz
      * transportada viaja ~130 bloques antes de morir; con 0,80, ~35.
+     *
+     * <p>[DELTA] P4-fix (2026-10-20): EL VALOR BAJA A 0,50. Con la iteracion NORMALIZADA (el promedio
+     * ponderado de los vecinos), el punto fijo es L = E/(1-att): con att=0,94 => 16 veces la fuente =>
+     * saturaba a 1 en todo el volumen => el "transportado" valia ~0,45 en todas partes => el VELO GRIS
+     * que seguia al jugador y las cuevas sin oscuridad. Con 0,50 el maximo de L es 2 veces la fuente
+     * (la transportada es comparable a la directa, sin tapar nada) y la luz sigue viajando ~80
+     * bloques. (El 0,94 original venia de una suma de 6 vecinos SIN normalizar: con 6*0,94 = 5,6 la
+     * iteracion DIVERGIA de verdad.)
      */
     public static final float ATT =
-            Float.parseFloat(System.getProperty("organellium.light.far.att", "0.94"));
+            Float.parseFloat(System.getProperty("organellium.light.far.att", "0.50"));
 
     /**
      * El peso de la luz TRANSPORTADA en la composicion final (0..1). Con 0,45 el rebote se nota sin

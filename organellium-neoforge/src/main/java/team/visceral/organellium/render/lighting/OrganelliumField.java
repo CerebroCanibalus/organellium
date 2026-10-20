@@ -327,6 +327,7 @@ public final class OrganelliumField {
     private static StorageBuffer bakedMaskBuffer;
     /** [DELTA] P4-fix: el ultimo numero de tiles validos que se logueo (para no spamear). */
     private static int lastValidosLog = -1;
+    private static long lastValidosLogNs;
     /**
      * [DELTA] F0 (2026-10-19): la cola guarda la SECCION DE MUNDO de cada entrada (3 ints), no el slot.
      *
@@ -1448,8 +1449,13 @@ public final class OrganelliumField {
             }
             if (validos != lastValidosLog) {
                 lastValidosLog = validos;
-                Initializer.LOGGER.info("[OrganelliumField] mascara de tiles: {}/{} validos",
-                        validos, SLOTS);
+                // [DELTA] P4-fix: rate-limit (el numero cambia cada frame => el log se llenaba).
+                long now = System.nanoTime();
+                if (now - lastValidosLogNs > 2_000_000_000L) {
+                    lastValidosLogNs = now;
+                    Initializer.LOGGER.info("[OrganelliumField] mascara de tiles: {}/{} validos",
+                            validos, SLOTS);
+                }
             }
             if (bakedMaskBuffer == null) {
                 bakedMaskBuffer = new StorageBuffer(8 * Integer.BYTES,
