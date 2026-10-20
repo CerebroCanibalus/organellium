@@ -74,10 +74,6 @@ layout (push_constant) uniform SplatPush {
 // [DELTA] P3: la celda gruesa y su anillo (compartido con el compute del far tier).
 #include "organellium_far.glsl"
 
-// [DELTA] P3-fix (2026-10-20): la mascara de tiles validos (el include compartido con el far tier).
-#define ORG_MASK_BINDING 6
-#include "organellium_mask.glsl"
-
 void main() {
     // El workgroup ES una seccion de la caja: dispatch(BOX_X, BOX_Y, BOX_Z).
     ivec3 boxPos = ivec3(gl_WorkGroupID.xyz);
@@ -104,13 +100,12 @@ void main() {
         ivec3 blk = sec * 16 + ivec3(lx * 2, ly * 2, lz * 2);
         ivec2 texel = ivec2(tileX * TILE_W + ly * 8 + lx, tileY * TILE_H + lz);
 
-        uvec4 baked = uvec4(0u);
-        // [DELTA] P3-fix (2026-10-20): si el tile NO esta horneado, su valor es basura (o es la luz
-        // de otra seccion) => no se copia. La luz DINAMICA si se splatea igual (no depende del
-        // horneado): solo se descarta el valor horneado.
-        if (tileValido(int(slot))) {
-            baked = imageLoad(fieldA, texel);
-        }
+        // [DELTA] P3-fix (2026-10-20): se LEE el valor horneado tal cual. La mascara de tiles
+        // validos existe para que el FAR TIER no transporte basura (el velo gris), NO para borrar la
+        // luz del mundo: el near tier solo muestra los tiles de cerca (que estan horneados) y borrar su
+        // valor dejaba la luz colocada INVISIBLE (el reporte del General). La mascara se aplica en el
+        // far tier (que es el que lee todo el atlas).
+        uvec4 baked = imageLoad(fieldA, texel);
         uint bakedMax = max(baked.r, max(baked.g, baked.b));
 
         // El aporte de las fuentes dinamicas: el que MAS aporta manda (el resto se descartan).

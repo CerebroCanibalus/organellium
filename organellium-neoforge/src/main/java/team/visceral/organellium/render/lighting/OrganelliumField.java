@@ -518,9 +518,9 @@ public final class OrganelliumField {
             // la usa siempre.
             uploadBakedMask(cb);
             if (OrganelliumFarField.ENABLED) {
-                if (nearChanged || originMoved || firstTime) {
-                    OrganelliumFarField.updateSource(cb, originMoved || firstTime);
-                }
+                // [DELTA] P4-fix: se llama SIEMPRE (el far tier decide si recalcula la fuente: el
+                // throttle esta dentro, porque si no, el contador de frames no avanzaria).
+                OrganelliumFarField.updateSource(cb, nearChanged, originMoved || firstTime);
                 OrganelliumFarField.iterate(cb);
             }
             // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (despues del horneado: lee el campo
@@ -1390,10 +1390,7 @@ public final class OrganelliumField {
         splatPipeline = new ComputePipeline("basic/field_splat/field_splat",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                        // [DELTA] P3-fix (2026-10-20): la mascara de tiles validos (binding 6 del
-                        // shader): sin ella el composito copiaba al atlas los tiles sin hornear.
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                 SPLAT_PUSH_SIZE);
         // [DELTA] P4 (2026-10-20): LA SUBIDA (una seccion del cache al atlas) y el READBACK
         // (el atlas a la CPU, para poder guardarlo). Los dos son computes de una imagen + un buffer.
@@ -1451,6 +1448,23 @@ public final class OrganelliumField {
     /** El buffer de la mascara (lo lee el far tier). */
     static StorageBuffer bakedMaskBuffer() {
         return bakedMaskBuffer;
+    }
+
+    /**
+     * [DELTA] P3-fix (2026-10-20): TELEMETRIA de la mascara. `tilesValidos` = cuantos de los 256
+     * tiles del anillo tienen dato hornedeado (o sea, el far tier puede usarlos). Si esto es 0, el far
+     * tier no transporta nada; si es 256, todo vale.
+     */
+    static int tilesValidos() {
+        int n = 0;
+        synchronized (DIRTY_LOCK) {
+            for (int i = 0; i < SLOTS; i++) {
+                if (BAKED[i]) {
+                    n++;
+                }
+            }
+        }
+        return n;
     }
 
     private static void bake(VkCommandBuffer cb, int range) {
@@ -1684,9 +1698,7 @@ public final class OrganelliumField {
                     // la diferencia, o sea SOLO lo transportado).
                     new ComputePipeline.StorageImageResource(OrganelliumFarField.displayImage().getImageView()),
                     new ComputePipeline.StorageImageResource(
-                            OrganelliumFarField.sourceImage().getImageView()),
-                    // [DELTA] P3-fix: la mascara de tiles validos (binding 6 del shader).
-                    new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
+                            OrganelliumFarField.sourceImage().getImageView()));
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del
             // `gl_WorkGroupID` + la origen de la caja.
             splatPipeline.dispatch(cb, BOX_X, BOX_Y, BOX_Z);
@@ -1916,6 +1928,8 @@ public final class OrganelliumField {
                 + " horneados=" + bakes + " seccionesHorneadas=" + bakesTotal
                 + " pendientes=" + queueCount + " framesSinSucios=" + bakesSkippedFrames
                 + " imagen=" + (image != null) + " layout=" + layoutReady
+                // [DELTA] P3-fix: los tiles del anillo con dato valido (la mascara del far tier).
+                + " tilesValidos=" + tilesValidos()
                 // [DELTA] P2 (2026-10-20): LA LUZ DINAMICA (el splat). `splats` = quantos splats
                 // corrieron; `fuentesDinamicas` = cuantas havia en el ultimo (0 = la luz
                 // dinamica esta apagada y el composito ES el campo horneado).

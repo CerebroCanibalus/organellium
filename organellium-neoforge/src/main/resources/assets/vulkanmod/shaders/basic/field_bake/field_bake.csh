@@ -131,8 +131,12 @@ layout (push_constant) uniform BakePush {
 // CPU (`VoxelOcclusion.occluded`): son tres copias que tienen que decir lo mismo.
 #include "organellium_occlusion.glsl"
 
-const uint EMITTER_UINTS = 17u;
-const uint MAX_EMITTERS = 8u;
+// [DELTA] P4-fix (2026-10-20): EL TOPE DE EMISORES POR SECCION = 32 (era 8). Con 8, una seccion que
+// ya tenia 8 emisores no admitia mas => una antorcha nueva en esa seccion NUNCA entraba en la lista
+// => su luz no existia. El Java (SectionEmitters.MAX_PER_SECTION) y estas dos constantes tienen que
+// decir lo MISMO: 1 (count) + 2 x 32 = 65 uints por seccion.
+const uint EMITTER_UINTS = 65u;
+const uint MAX_EMITTERS = 32u;
 
 void main() {
     // [DELTA] F0: la seccion de MUNDO que se hornea y la origen de la CAJA (secciones de mundo).

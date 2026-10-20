@@ -115,6 +115,15 @@ public final class OrganelliumFarField {
     private static long iterationsRun;
     private static long sourceRuns;
 
+    /**
+     * [DELTA] P4-fix (2026-10-20): el throttle de la FUENTE (cuantos frames entre recalculos).
+     * La fuente es 131.000 lecturas + 393.000 pruebas de oclusion: recalcularla en cada frame (durante
+     * una tormenta de hornedos) era el mayor consumidor de la GPU.
+     */
+    private static final int SOURCE_MIN_FRAMES = 3;
+    private static long frameNo;
+    private static long lastSourceFrame = -1000;
+
     private OrganelliumFarField() {
     }
 
@@ -214,14 +223,33 @@ public final class OrganelliumFarField {
      * LA FUENTE Y LA APERTURA: se recalculan cuando el near tier cambia (una antorcha nueva, un
      * bloque roto) o cuando la caja se mueve (las celdas del mundo cambiaron de slot).
      *
+     * @param changed si el near tier cambio (un hornedo, una subida del cache).
      * @param reset si hay que resetear la luz (la caja se movio): sin esto, la luz transportada de
      *              las celdas viejas se mezclaria con la de las nuevas (un fogonazo en el sitio
      *              equivocado).
      */
-    public static void updateSource(VkCommandBuffer cb, boolean reset) {
+    public static void updateSource(VkCommandBuffer cb, boolean changed, boolean reset) {
         if (!ENABLED || cb == null || !ensureImages() || !ensurePipeline()) {
             return;
         }
+        // [DELTA] P4-fix (2026-10-20): LA FUENTE NO SE RECALCULA EN CADA FRAME.
+        //
+        // POR QUE: el calculo son 2048 celdas x 64 muestras (131.000 lecturas) + la apertura (192
+        // pruebas de oclusion por celda = 393.000) => cuando hay hornedos (la tormenta al mover la
+        // caja) eso pasaba en CADA frame => el far tier era el mayor consumidor de la GPU => el "lag
+        // tremendo" que reporto el General.
+        //
+        // POR QUE NO SE PIERDE NADA: el far tier es un grafo que CONVERGE (el General acepto que la
+        // luz tarde en llegar) => recalcular la fuente cada 3 frames no cambia lo que se ve, solo
+        // cuanto tarda. El RESET (la caja se movio) si es inmediato (si no, la luz vieja se
+        // mezclaria con la nueva en el sitio equivocado).
+        frameNo++;
+        if (!reset) {
+            if (!changed || (frameNo - lastSourceFrame) < SOURCE_MIN_FRAMES) {
+                return;
+            }
+        }
+        lastSourceFrame = frameNo;
         try (MemoryStack stack = stackPush()) {
             // Las cinco imagenes del far tier a GENERAL (el compute las escribe).
             for (VulkanImage img : new VulkanImage[]{source, sourceBlur, display, openness, lightA, lightB}) {

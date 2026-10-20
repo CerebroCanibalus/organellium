@@ -37,8 +37,21 @@ import team.visceral.organellium.render.chunk.EmitterColor;
 
 public final class SectionEmitters {
 
-    /** Tope por seccion. Ver el encabezado: es lo que hace el bucle del shader compilable y acotado. */
-    public static final int MAX_PER_SECTION = 8;
+    /**
+     * [DELTA] P4-fix (2026-10-20): TOPE POR SECCION = 32 (era 8).
+     *
+     * <p>POR QUE 8 ERA UN BUG (y no una optimizacion): con el tope en 8, una seccion que ya tenia 8
+     * emisores NO ADMITIA mas => una antorcha nueva en esa seccion nunca entraba en la lista => su luz
+     * no existia (el reporte del General: "la luz colocada no se ve en absoluto, la de mi mano si" =>
+     * la que ya estaba puesta era de las 8 primeras; la nueva, la octava nona, no existia). Lo mismo
+     * explicaba la lava "a medias": era el noveno emisor de su seccion.
+     *
+     * <p>El costo: el bucle del horneado recorre los emisores de las 27 secciones vecinas (la prueba de
+     * distancia es barata; el march solo corre para los que estan en alcance) => 32 en vez de 8 sube
+     * el trabajo del horneado en las zonas con muchas luces, y 256 secciones x 65 uints = 66 KB de
+     * buffer (antes 17 KB). El tope sigue existiendo (el shader tiene que ser finito).
+     */
+    public static final int MAX_PER_SECTION = 32;
 
     /** 1 (count) + 2 (u0,u1) x MAX. El shader hardcodea este 17: los dos lados o ninguno. */
     public static final int UINTS_PER_SECTION = 1 + 2 * MAX_PER_SECTION;
