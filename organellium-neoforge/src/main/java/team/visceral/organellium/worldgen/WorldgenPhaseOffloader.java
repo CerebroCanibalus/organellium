@@ -58,7 +58,13 @@ public final class WorldgenPhaseOffloader {
 
     private final Set<String> phases;
     private volatile Set<String> runtimePhasesOverride = null;
-    private final ExecutorService pool;
+    /**
+     * [DELTA] 2026-10-20: tipo concreto para poder leer el estado del pool (activos/cola).
+     * `Executors.newFixedThreadPool` devuelve un `ThreadPoolExecutor`; con el tipo declarado
+     * `ExecutorService` no se podria preguntar "¿hay workers vivos?" que es justo la pregunta
+     * del watchdog cuando el server thread queda bloqueado.
+     */
+    private final java.util.concurrent.ThreadPoolExecutor pool;
     private final ThreadLocal<Boolean> onPoolWorker;
     private final AtomicLong offloadedCount = new AtomicLong();
     private final AtomicLong offloadedNanos = new AtomicLong();
@@ -104,7 +110,8 @@ public final class WorldgenPhaseOffloader {
             t.setDaemon(true);
             return t;
         };
-        this.pool = Executors.newFixedThreadPool(threads, factory);
+        this.pool = (java.util.concurrent.ThreadPoolExecutor)
+                Executors.newFixedThreadPool(threads, factory);
         this.onPoolWorker = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
         if (!this.phases.isEmpty()) {
@@ -141,6 +148,30 @@ public final class WorldgenPhaseOffloader {
     /** Pool de workers para uso externo (BatchingNoiseScheduler). */
     public ExecutorService getPool() {
         return pool;
+    }
+
+    // =====================================================================
+    // [DELTA] 2026-10-20 - DIAGNOSTICO DE ATASCO (watchdog)
+    // =====================================================================
+    // La pregunta que responde: "¿hay alguien trabajando?" Si `activos == 0` y la cola esta
+    // vacia, NADIE esta haciendo el trabajo del chunk que el server thread espera => el
+    // future de la fase no va a completar nunca (firma del cuelgue de setInitialSpawn:
+    // build/_jstack_f3.txt, con TODOS los ejecutores ociosos y el commonPool a 0,00 ms).
+    public int poolActive() {
+        return pool.getActiveCount();
+    }
+
+    public int poolSize() {
+        return pool.getPoolSize();
+    }
+
+    public int poolQueued() {
+        return pool.getQueue().size();
+    }
+
+    public String poolSummary() {
+        return String.format(java.util.Locale.ROOT, "activos=%d cola=%d hilos=%d completados=%d",
+                poolActive(), poolQueued(), poolSize(), pool.getCompletedTaskCount());
     }
 
     /**

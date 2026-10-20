@@ -26,9 +26,12 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.vulkan.memory.MemoryTypes;
 import net.vulkanmod.vulkan.memory.StorageBuffer;
@@ -65,8 +68,8 @@ public final class SectionEmitters {
             ByteBuffer.allocateDirect(BYTES).order(ByteOrder.LITTLE_ENDIAN);
     private static final IntBuffer STAGING_I = STAGING.asIntBuffer();
 
-    /** Posicion mutable REUSADA: un `new BlockPos` por bloque serian 4096 allocaciones por seccion. */
-    private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
+    /** [DELTA] P6 (2026-10-20): la posicion mutable REUSADA se fue con el barrido rapido (el bloque se
+     * lee del `LevelChunkSection`, que ya sabe sus coordenadas locales). */
 
     private static long collected;
     private static long sectionsWithEmitters;
@@ -137,14 +140,51 @@ public final class SectionEmitters {
         int count = 0;
         boolean changed = false;
         if (level != null) {
+            // [DELTA] P6 (2026-10-20): EL BARRIDO USA EL CAMINO RAPIDO (el chunk UNA vez por seccion).
+            //
+            // ANTES: `level.getBlockState(POS)` por bloque => 4096 busquedas de chunk POR SECCION (la
+            // busqueda de chunk es la parte cara: un hash + una comprobacion de limites por bloque).
+            // Con 4 secciones por frame eso son 16.384 busquedas de chunk por frame => el "lag
+            // tremendo" que reporto el General, y (PEOR) el juego a 20 fps => el barrido de 256
+            // secciones (64 frames) NUNCA terminaba => los emisores no llegaban nunca al compute =>
+            // el near tier entero en negro.
+            //
+            // AHORA: el chunk se pide UNA vez por seccion y los bloques se leen del `LevelChunkSection`
+            // (la paleta) => el mismo trabajo que hace `VoxelOccupancy.build` (que ya era rapido).
+            ChunkAccess access = level.getChunk(sx, sz, ChunkStatus.FULL, false);
+            LevelChunkSection section = null;
+            if (access instanceof LevelChunk chunk) {
+                int index = level.getSectionIndexFromSectionY(sy);
+                if (index >= 0 && index < chunk.getSectionsCount()) {
+                    section = chunk.getSection(index);
+                }
+            }
+            if (section == null) {
+                // Sin chunk (no cargado) o sin seccion: no hay emisores. Se escribe una lista VACIA
+                // (no se deja la anterior: un bloque fantasma de otra seccion).
+                //
+                // [DELTA] P6 (2026-10-20): Y SE PONE EN LA COLA DE REINTENTO. El sello se pone igual
+                // (si no, el barrido se quedaria atascado reintentando una seccion sin chunk y las
+                // demas no se leerian nunca), pero la seccion se vuelve a intentar cuando el chunk
+                // llegue: sin esto, una seccion vista antes de que cargara su chunk se quedaba NEGRA
+                // hasta que la caja se moviera.
+                if (STAGING_I.get(base) != 0) {
+                    changed = true;
+                }
+                STAGING_I.put(base, 0);
+                slotStamp[rslot] = sectionStamp(sx, sy, sz);
+                pushRetry(sx, sy, sz);
+                writtenSinceReset++;
+                collected++;
+                return;
+            }
             int bx0 = sx * 16;
             int by0 = sy * 16;
             int bz0 = sz * 16;
             for (int y = 0; y < 16 && count < MAX_PER_SECTION; y++) {
                 for (int z = 0; z < 16 && count < MAX_PER_SECTION; z++) {
                     for (int x = 0; x < 16 && count < MAX_PER_SECTION; x++) {
-                        POS.set(bx0 + x, by0 + y, bz0 + z);
-                        BlockState state = level.getBlockState(POS);
+                        BlockState state = section.getBlockState(x, y, z);
                         int emission = state.getLightEmission();
                         if (emission <= 0) {
                             continue;
@@ -192,6 +232,81 @@ public final class SectionEmitters {
             emittersTotal += count;
         }
         collected++;
+    }
+
+    /**
+     * [DELTA] P6 (2026-10-20): LA COLA DE REINTENTO (las secciones cuyo chunk todavia no estaba
+     * cargado cuando se leyeron).
+     *
+     * <p>Son pocas (el juego ya tiene cargados los chunks alrededor del jugador) y el reintento es
+     * de a dos por frame: si el chunk llega, la seccion se relee y su luz aparece; si no, se queda
+     * en la cola (con un tope, para que no crezca sin fin).
+     */
+    private static final int RETRY_MAX = 128;
+    private static final int[] RETRY = new int[RETRY_MAX * 3];
+    private static int retryCount;
+    private static int retryCursor;
+
+    private static void pushRetry(int sx, int sy, int sz) {
+        if (retryCount >= RETRY_MAX) {
+            // La cola esta llena: se descarta la mas vieja (la mas lejana, casi seguro).
+            System.arraycopy(RETRY, 3, RETRY, 0, (RETRY_MAX - 1) * 3);
+            retryCount = RETRY_MAX - 1;
+        }
+        RETRY[retryCount * 3] = sx;
+        RETRY[retryCount * 3 + 1] = sy;
+        RETRY[retryCount * 3 + 2] = sz;
+        retryCount++;
+    }
+
+    /** Reintenta un par de secciones de la cola (las que no se pudieron leer). */
+    private static void retryPending(LevelReader level) {
+        if (retryCount <= 0) {
+            return;
+        }
+        int n = Math.min(2, retryCount);
+        for (int i = 0; i < n; i++) {
+            int idx = (retryCursor + i) % retryCount;
+            int sx = RETRY[idx * 3];
+            int sy = RETRY[idx * 3 + 1];
+            int sz = RETRY[idx * 3 + 2];
+            // Si la seccion ya no esta en la caja, su dato no importa (lo releera el barrido).
+            int ox = VoxelOccupancyBuffer.originSx();
+            int oy = VoxelOccupancyBuffer.originSy();
+            int oz = VoxelOccupancyBuffer.originSz();
+            if (ox == Integer.MIN_VALUE) {
+                return;
+            }
+            if (sx < ox || sx >= ox + VoxelOccupancyBuffer.BOX_X
+                    || sy < oy || sy >= oy + VoxelOccupancyBuffer.BOX_Y
+                    || sz < oz || sz >= oz + VoxelOccupancyBuffer.BOX_Z) {
+                continue;
+            }
+            ChunkAccess access = level.getChunk(sx, sz, ChunkStatus.FULL, false);
+            if (!(access instanceof LevelChunk chunk)) {
+                continue;
+            }
+            int index = level.getSectionIndexFromSectionY(sy);
+            if (index < 0 || index >= chunk.getSectionsCount() || chunk.getSection(index) == null) {
+                continue;
+            }
+            // El chunk YA esta: se relee (writeSlot vuelve a escribir los emisores y marca el cambio).
+            writeSlot(level, -1, sx, sy, sz);
+            // Y sale de la cola de reintento.
+            removeRetry(idx);
+        }
+        retryCursor = (retryCursor + n) % Math.max(1, retryCount);
+    }
+
+    private static void removeRetry(int idx) {
+        int last = retryCount - 1;
+        if (idx != last) {
+            System.arraycopy(RETRY, (idx + 1) * 3, RETRY, idx * 3, (last - idx) * 3);
+        }
+        retryCount = last;
+        if (retryCursor > retryCount) {
+            retryCursor = 0;
+        }
     }
 
     /** El trabajo por frame: recolecta unos slots (round-robin) y sube el buffer. */
@@ -257,6 +372,8 @@ public final class SectionEmitters {
             buffer().recordCopyCmd(staging());
             uploads++;
         }
+        // [DELTA] P6 (2026-10-20): los reintentos de las secciones cuyo chunk no estaba cargado.
+        retryPending(level);
     }
 
     /**

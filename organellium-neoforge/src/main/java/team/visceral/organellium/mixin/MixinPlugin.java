@@ -333,7 +333,28 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // (port MIT de FastChunkGen). El chequeo mira las MISMAS 8 celdas que `BiomeManager.getBiome`
             // considera; si son iguales, el resultado no depende de cual gane. Default OFF hasta medir.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.surface.UniformCellBiomeMixin",
-            "organellium.surface.uniformBiome"));
+            "organellium.surface.uniformBiome"),
+            // [DELTA] 2026-10-20 - SONDA SERVER-SIDE del pipeline de chunks + WATCHDOG de atasco.
+            //
+            // POR QUE (es la leccion de la semana): el numero que se citaba como "la espera del
+            // worldgen" (`received->ready` p50 242ms / p95 3,6s) es de CAUCE = el pipeline de
+            // MALLADO DEL CLIENTE (ChunkLifecycleMetrics.recordChunkReceived(ClientLevel...)).
+            // Con el se atribuyo al servidor un problema que puede ser del cliente
+            // (docs/architecture/worldgen-cuello-2026-10-17.md s9). Y el cuelgue de
+            // `MinecraftServer.setInitialSpawn` (build/_jstack_f3.txt) se diagnostico a mano con
+            // un jstack: la leccion del propio proyecto es "no gastar corridas cuando la respuesta
+            // esta a UN GREP".
+            //
+            // Estos dos mixins son la version PERMANENTE de esa leccion:
+            //   - `MixinServerChunkCacheWait` mide el intervalo del server thread dentro de
+            //     `getChunk` (o sea, la espera real) y arranca el watchdog.
+            //   - `MixinChunkMapPipelineProbe` cierra la latencia (request -> FULL) en el servidor.
+            // Prefijo `?` = KILL-SWITCH (default TRUE): son instrumentos, no features, asi que van
+            // encendidos; el switch existe para poder comparar contra el build sin ellos.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.MixinServerChunkCacheWait",
+            "?organellium.probe.pipeline"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.MixinChunkMapPipelineProbe",
+            "?organellium.probe.pipeline"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

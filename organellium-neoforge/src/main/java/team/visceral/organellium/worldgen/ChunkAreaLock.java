@@ -43,6 +43,33 @@ public final class ChunkAreaLock {
     /** Cuantas adquisiciones se saltearon por reentrancia/bloqueo previo. */
     public static final LongAdder SKIPPED = new LongAdder();
 
+    /**
+     * [DELTA] 2026-10-20 - DIAGNOSTICO DE ATASCO (watchdog).
+     *
+     * <p>{@code IN_ACQUIRE}: hilos que estan DENTRO de {@link #acquire} (tomando stripes o
+     * PARQUEADOS en el {@code writeLock()} esperando a otro). {@code HOLDERS}: los que ya
+     * tienen los stripes. La diferencia = los que estan ESPERANDO el lock.</p>
+     *
+     * <p>Por que importa: {@code writeLock()} es BLOQUEANTE y el pool es de 6 hilos. Con areas
+     * solapadas, los 6 pueden quedar esperando => el future de la fase no completa nunca => el
+     * chunk no llega => el server thread se queda bloqueado en {@code managedBlock} con TODOS
+     * los ejecutores ociosos (firma medida en {@code build/_jstack_f3.txt}). Con estos dos
+     * contadores el watchdog lo dice en una linea, sin jstack.</p>
+     */
+    public static final LongAdder IN_ACQUIRE = new LongAdder();
+    public static final LongAdder HOLDERS = new LongAdder();
+
+    /** Instantanea del area lock (para el watchdog). */
+    public record Snapshot(long inAcquire, long holders, long waiting, long asyncHeld) {
+    }
+
+    public static Snapshot snapshot() {
+        long in = IN_ACQUIRE.sum();
+        long held = HOLDERS.sum();
+        long waiting = Math.max(0L, in - held);
+        return new Snapshot(in, held, waiting, ASYNC_HELD.size());
+    }
+
     static {
         for (int i = 0; i < STRIPES; i++) {
             LOCKS[i] = new StampedLock();
@@ -108,9 +135,15 @@ public final class ChunkAreaLock {
         }
 
         long[] stamps = new long[m];
-        for (int i = 0; i < m; i++) {
-            stamps[i] = LOCKS[idx[i]].writeLock();
+        IN_ACQUIRE.increment();
+        try {
+            for (int i = 0; i < m; i++) {
+                stamps[i] = LOCKS[idx[i]].writeLock();
+            }
+        } finally {
+            IN_ACQUIRE.decrement();
         }
+        HOLDERS.increment();
 
         held.key = key(chunkX, chunkZ, radius);
         held.stripes = idx;
@@ -144,6 +177,7 @@ public final class ChunkAreaLock {
         for (int i = held.count - 1; i >= 0; i--) {
             LOCKS[held.stripes[i]].unlockWrite(held.stamps[i]);
         }
+        HOLDERS.decrement();
         notifyWaiters(held.stripes, held.count);
         held.count = 0;
         held.key = Long.MIN_VALUE;
@@ -151,10 +185,12 @@ public final class ChunkAreaLock {
 
     /** Telemetria para el harness. */
     public static String telemetry() {
+        Snapshot s = snapshot();
         return String.format(java.util.Locale.ROOT,
-                "[AreaLock] acquired=%d skipped=%d stripes=%d | async=%d esperas=%d retenidas=%d",
+                "[AreaLock] acquired=%d skipped=%d stripes=%d | async=%d esperas=%d retenidas=%d "
+                        + "| sync_in=%d holders=%d esperando=%d",
                 ACQUIRED.sum(), SKIPPED.sum(), STRIPES, ASYNC_ACQUIRED.sum(), ASYNC_WAITED.sum(),
-                ASYNC_HELD.size());
+                ASYNC_HELD.size(), s.inAcquire(), s.holders(), s.waiting());
     }
 
     // =========================================================================
