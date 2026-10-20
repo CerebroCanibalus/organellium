@@ -53,27 +53,17 @@ layout(binding = 1) uniform UBO {
     vec4 u_OrgFieldSec;
 };
 
-// [DELTA] L2 (2026-10-19): GRILLA DE OCUPACION + MARCH DE VOXELES => SOMBRA REAL de bloques.
+// [DELTA] P2 (2026-10-20): LA GRILLA DE OCUPACION SIGUE DECLARADA, PERO EL DDA POR PIXEL MUERE.
 //
-// POR QUE HACE FALTA: es la UNICA via para la luz EN LA MANO. La antorcha que el jugador lleva esta EN
-// LA CAMARA, asi que su proyeccion screen-space es DEGENERADA y un screen-space shadow no puede
-// funcionar. El march sobre una grilla de ocupacion si.
+// ANTES: `Sampler5` (la grilla) + `orgSolid` alimentaban el DDA por pixel (el archivo
+// `organellium_shadow.glsl`), que hacia la sombra de la luz DINAMICA (la antorcha en la mano) por
+// pixel, con penumbra. Ese camino entero desaparece: la luz dinamica ahora entra al MISMO volumen
+// que la del mundo (el splat `basic/field_splat/field_splat.csh`), con la MISMA sombra (la del
+// horneado, a 2 bloques) => se ve igual que el resto del mundo y el fragment se abarata.
 //
-// [DELTA] 2026-10-19: EL MARCH PASO A SER UN DDA EXACTO (Amanatides-Woo) CON PENUMBRA, y el
-// comentario de antes ("POR QUE NO UN DDA EXACTO") quedo OBSOLETO. Era un MIEDO, no una medicion:
-// decia que el DDA tiene casos de borde y "sombras que aparecen y desaparecen". El General lo
-// reporto con capturas: "circulos cortados", "sombras radiales duras" y "proyecta una sombra hacia
-// fuera muy pronunciada" (y el grisaceo). El paso FIJO de 1 bloque era la causa: las muestras caen a
-// 1 bloque de distancia, la arista de la sombra caia en la REJILLA DE BLOQUES y un bloqueador podia
-// sombrear un fragmento un bloque mas alla del rayo (la sombra se EXPANDE). El DDA visita
-// EXACTAMENTE las celdas que el rayo atraviesa => la arista es por pixel, y con la PENUMBRA no hay
-// arista dura (el borde es un gradiente) => el caso de borde deja de verse.
-// El codigo esta en `organellium_shadow.glsl`, COMPARTIDO con `terrain.fsh`: los DOS shaders
-// del terreno tienen que hacer EXACTAMENTE la misma sombra (la landmine de "la feature
-// implementada en el camino que NO se dibuja" costo una corrida entera del General).
-//
-// COSTO: 1 texelFetch por celda de distancia, solo para las fuentes con k > 0. Se apaga solo: con
-// u_OrgGrid.w = 0 (grilla no disponible / sombra apagada) el termino no corre.
+// POR QUE SE DEJA LA DECLARACION: `Sampler5` es un binding del pipeline del terreno (el vendor lo
+// declara en `TerrainPipelineBase`): si el shader no lo declara, el descriptor set y el layout del
+// shader no coinciden. `orgSolid` queda sin usar (GLSL lo permite).
 layout(binding = 5) uniform usampler2D Sampler5;
 // [DELTA] C2 (2026-10-19): EL CAMPO DE IRRADIACIA como textura. La escribe un COMPUTE (field_bake.csh) y
 // el fragment solo la LEE -- el camino grafico del vendor no declara storage buffers, asi que el SSBO del
@@ -125,7 +115,6 @@ bool orgSolid(vec3 blockWorld) {
 // [DELTA] 2026-10-19: LA SOMBRA DE LA LUZ DINAMICA. Va en un include COMPARTIDO porque los DOS
 // shaders del terreno (este y `terrain.fsh`) tienen que hacer EXACTAMENTE la misma sombra:
 // si divergen, la luz se ve distinta segun el camino que se dibuja.
-#include "organellium_shadow.glsl"
 
 // [DELTA] C2 (2026-10-19): EL CAMPO DE IRRADIACIA -- el reemplazo del nivel de bloque.
 //
@@ -266,46 +255,17 @@ void main() {
         // kSum = aporte total (topado a 1 => no se sobre-ilumina); color = promedio ponderado
         // por aporte. El modelo se aplica UNA vez, NO por fuente (si no, el hue shift se
         // compondria y el brillo se multiplicaria).
-        if (u_DynLight.w > 0.0) {
-            float kSum = 0.0;
-        float bestK = 0.0;
-        vec3 bestColor = vec3(0.0);
-            vec3 colSum = vec3(0.0);
-            bool emitterHit = false;
-            for (int i = 0; i < 8; i++) {
-                vec4 src = u_DynLightArray[i];
-                if (src.w <= 0.0) break;
-                vec4 prm = u_DynLightParamsArray[i];
-                float d = length(worldPos - src.xyz);
-                float att = max(0.0, 1.0 - d / prm.x);
-                att *= att;
-                att *= att;   // 4a potencia: concentra el aporte CERCA de la fuente. Con solo 2a
-                                // el aporte seguia siendo 0.25 a 16 bloques => "iluminaba toda la
-                                // pantalla" al acercarse (reportado). El radio es el ALCANCE; esto
-                                // es la CONCENTRACION.
-                float k = att * src.w;
-                // [DELTA] 2026-10-19: SOMBRA REAL CON PENUMBRA. Antes era BINARIA ("ocluido => k = 0"):
-                // el borde de la sombra era un escalon (el "grisaceo feo" y los "radios duros"
-                // reportados) y la arista caia en la rejilla de bloques (los "circulos cortados").
-                // Ahora el DDA es EXACTO (la arista es por pixel) y la visibilidad es un GRADIENTE
-                // (smoothstep de la distancia al bloqueador). Ver `organellium_shadow.glsl`.
-                if (k > 0.0 && u_OrgGrid.w > 0.5) {
-                    k *= orgShadowVisibility(worldPos, src.xyz);
-                }
-                kSum += k;
-                // AUTORIDAD DEL COLOR: manda la fuente DOMINANTE (k maximo), NO un promedio.
-                // El promedio variaba con la posicion => la luz se veia FLUCTUAR al acercarse.
-                if (k > bestK) { bestK = k; bestColor = prm.yzw; }
-                // el bloque EMISOR se afecta un 25% menos (se distingue y no se satura).
-                if (distance(floor(worldPos), floor(src.xyz)) < 0.5) {
-                    emitterHit = true;
-                }
-            }
-            if (kSum > 0.0) {
-                vec3 lightColor = bestColor;
-                vanillaColor.rgb = organellium_apply_light(vanillaColor.rgb, lightColor, min(kSum, 1.0), emitterHit);
-            }
-        }
+        // [DELTA] P2 (2026-10-20): EL TERMINO DE LUZ DINAMICA DEL FRAGMENT DESAPARECE.
+        //
+        // Era un SEGUNDO camino de luz (por fragment, con su propio falloff a la cuarta
+        // potencia, su propio modelo de color HSV y su propia sombra por pixel con DDA) => la
+        // luz de la antorcha EN LA MANO se veia PEPSIMA comparada con la del mundo (el
+        // reporte del General). Ahora la luz dinamica entra al MISMO volumen que la del mundo
+        // (el splat `basic/field_splat/field_splat.csh` la suma al campo horneado) => se ve
+        // igual POR CONSTRUCCION, y el DDA por pixel (el termino mas caro del fragment)
+        // desaparece. Los miembros del UBO (`u_DynLight`, `u_DynLightArray`, ...) NO se tocan:
+        // el bloque del UBO tiene que coincidir EXACTAMENTE con el espejo Java
+        // (`TerrainPipelineBase.FragmentUbo`): los dos o ninguno.
         // [DELTA] C2-fix (2026-10-19): EL CAMPO ENTRA COMO LUZ, CON PRESUPUESTO.
         //
         // POR QUE SUMAR Y NO MULTIPLICAR: en una CUEVA el termino de cielo es 0 => multiplicar daria CERO
@@ -444,46 +404,17 @@ void main() {
     // kSum = aporte total (topado a 1 => no se sobre-ilumina); color = promedio ponderado
     // por aporte. El modelo se aplica UNA vez, NO por fuente (si no, el hue shift se
     // compondria y el brillo se multiplicaria).
-    if (u_DynLight.w > 0.0) {
-        float kSum = 0.0;
-        float bestK = 0.0;
-        vec3 bestColor = vec3(0.0);
-        vec3 colSum = vec3(0.0);
-        bool emitterHit = false;
-        for (int i = 0; i < 8; i++) {
-            vec4 src = u_DynLightArray[i];
-            if (src.w <= 0.0) break;
-            vec4 prm = u_DynLightParamsArray[i];
-            float d = length(worldPos - src.xyz);
-            float att = max(0.0, 1.0 - d / prm.x);
-            att *= att;
-            att *= att;   // 4a potencia: concentra el aporte CERCA de la fuente. Con solo 2a
-                            // el aporte seguia siendo 0.25 a 16 bloques => "iluminaba toda la
-                            // pantalla" al acercarse (reportado). El radio es el ALCANCE; esto
-                            // es la CONCENTRACION.
-            float k = att * src.w;
-                // [DELTA] 2026-10-19: SOMBRA REAL CON PENUMBRA. Antes era BINARIA ("ocluido => k = 0"):
-                // el borde de la sombra era un escalon (el "grisaceo feo" y los "radios duros"
-                // reportados) y la arista caia en la rejilla de bloques (los "circulos cortados").
-                // Ahora el DDA es EXACTO (la arista es por pixel) y la visibilidad es un GRADIENTE
-                // (smoothstep de la distancia al bloqueador). Ver `organellium_shadow.glsl`.
-                if (k > 0.0 && u_OrgGrid.w > 0.5) {
-                    k *= orgShadowVisibility(worldPos, src.xyz);
-                }
-            kSum += k;
-            // AUTORIDAD DEL COLOR: manda la fuente DOMINANTE (k maximo), NO un promedio.
-            // El promedio variaba con la posicion => la luz se veia FLUCTUAR al acercarse.
-            if (k > bestK) { bestK = k; bestColor = prm.yzw; }
-            // el bloque EMISOR se afecta un 25% menos (se distingue y no se satura).
-            if (distance(floor(worldPos), floor(src.xyz)) < 0.5) {
-                emitterHit = true;
-            }
-        }
-        if (kSum > 0.0) {
-            vec3 lightColor = bestColor;
-            color.rgb = organellium_apply_light(color.rgb, lightColor, min(kSum, 1.0), emitterHit);
-        }
-    }
+        // [DELTA] P2 (2026-10-20): EL TERMINO DE LUZ DINAMICA DEL FRAGMENT DESAPARECE.
+        //
+        // Era un SEGUNDO camino de luz (por fragment, con su propio falloff a la cuarta
+        // potencia, su propio modelo de color HSV y su propia sombra por pixel con DDA) => la
+        // luz de la antorcha EN LA MANO se veia PEPSIMA comparada con la del mundo (el
+        // reporte del General). Ahora la luz dinamica entra al MISMO volumen que la del mundo
+        // (el splat `basic/field_splat/field_splat.csh` la suma al campo horneado) => se ve
+        // igual POR CONSTRUCCION, y el DDA por pixel (el termino mas caro del fragment)
+        // desaparece. Los miembros del UBO (`u_DynLight`, `u_DynLightArray`, ...) NO se tocan:
+        // el bloque del UBO tiene que coincidir EXACTAMENTE con el espejo Java
+        // (`TerrainPipelineBase.FragmentUbo`): los dos o ninguno.
 
     fragColor = linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor);
 }

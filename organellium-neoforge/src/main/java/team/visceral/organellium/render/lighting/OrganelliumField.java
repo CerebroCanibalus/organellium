@@ -209,10 +209,40 @@ public final class OrganelliumField {
     private static final ByteBuffer PUSH = ByteBuffer.allocateDirect(PUSH_SIZE).order(ByteOrder.nativeOrder());
 
     private static VulkanImage image;
+    /**
+     * [DELTA] P2 (2026-10-20): EL COMPOSITO (B) = el campo horneado (A) + la luz DINAMICA.
+     *
+     * <p>El VERTEX lee ESTA (es la que se bindea al slot {@link #SLOT}): asi la luz de la antorcha en
+     * la mano pasa por el MISMO volumen, el mismo falloff y la misma oclusion que la de las antorchas
+     * colocadas, y se ve igual POR CONSTRUCCION (antes era un segundo camino por pixel, y se veia
+     * "pesima" comparado con el del mundo: el reporte del General).
+     *
+     * <p>El splat ({@code basic/field_splat/field_splat.csh}) lee A y escribe B, cada frame entero =>
+     * la luz dinamica NO se acumula de un frame a otro.
+     */
+    private static VulkanImage composite;
     private static ComputePipeline bakePipeline;
+    private static ComputePipeline splatPipeline;
     private static boolean pipelineFailed;
     private static boolean layoutReady;
     private static long bakes;
+    /**
+     * [DELTA] P2 (2026-10-20): CUANTOS SPLATS CORRIERON (telemetria) y cuantas fuentes dinamicas
+     * habia en el ULTIMO. El ultimo numero se usa para decidir si hay que correr el splat con CERO
+     * fuentes (para resetear el composito) o si se puede saltar (el caso normal: la luz dinamica esta
+     * apagada por defecto y el composito ya es el campo horneado).
+     */
+    private static long splats;
+    private static int lastSplatSources;
+
+    /**
+     * [DELTA] P2 (2026-10-20): push constant del SPLAT = 8 ints = 32 bytes:
+     * {@code orgX, orgY, orgZ} (la origen de la CAJA en secciones de mundo) y {@code count} (cuantas
+     * fuentes dinamicas hay). Los rellenos sobran (el compute los exige a 4 bytes).
+     */
+    private static final int SPLAT_PUSH_SIZE = 8 * Integer.BYTES;
+    private static final ByteBuffer SPLAT_PUSH =
+            ByteBuffer.allocateDirect(SPLAT_PUSH_SIZE).order(ByteOrder.nativeOrder());
 
     // ---- [DELTA] C3: la lista de secciones sucias ----
     /**
@@ -325,8 +355,16 @@ public final class OrganelliumField {
     /**
      * El trabajo por frame: asegura la textura y hornea las secciones SUCIAS (hasta
      * {@link #BAKES_PER_FRAME}).
+     *
+     * <p>[DELTA] P2 (2026-10-20): ademas del horneado, corre el SPLAT de la luz dinamica (la
+     * antorcha en la mano y los mobs van al MISMO volumen que la luz del mundo). Por eso el metodo
+     * necesita el numero de fuentes dinamicas y la posicion de la camara (las fuentes llegan
+     * RELATIVAS a la camara y el campo trabaja en mundo).
+     *
+     * @param dynSources cuantas fuentes dinamicas hay este frame (0 = ninguna).
+     * @param camX la posicion de la camara en el mundo.
      */
-    public static void tick(VkCommandBuffer cb) {
+    public static void tick(VkCommandBuffer cb, int dynSources, double camX, double camY, double camZ) {
         if (!ENABLED || cb == null) {
             return;
         }
@@ -384,10 +422,19 @@ public final class OrganelliumField {
             // espejo de CPU). El camino correcto es el de `VoxelOccupancyProbe.tick`, que corre
             // ANTES de las dos subidas.
             bake(cb, range);
+            // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (despues del horneado: lee el campo
+            // horneado y escribe el composito). Las fuentes se suben por transferencia y el compute las
+            // lee; la barrera de la subida la pone el propio splat.
+            if (dynSources > 0) {
+                DynLightSplatSources.upload(cb, camX, camY, camZ);
+            }
+            splat(cb, dynSources);
             // El fragment lo lee como sampler: el binding tiene que estar puesto CADA frame (el
             // selector puede rebindearse, y `bindShaderTextures` corre antes de cada dibujo del
             // terreno). `bindOwnedTexture` marca el slot para que ese rebind NO lo pise con blanco.
-            VTextureSelector.bindOwnedTexture(SLOT, image);
+            // [DELTA] P2 (2026-10-20): lo que se bindea es el COMPOSITO (B = campo + luz dinamica),
+            // no el horneado (A). El codigo de muestreo del shader no cambia: es la misma textura.
+            VTextureSelector.bindOwnedTexture(SLOT, composite);
         } catch (Throwable t) {
             pipelineFailed = true;
             Initializer.LOGGER.error("[OrganelliumField] el horneado fallo", t);
@@ -901,9 +948,25 @@ public final class OrganelliumField {
                 .setLinearFiltering(false)
                 .setClamp(false)
                 .createVulkanImage();
+        // [DELTA] P2 (2026-10-20): EL COMPOSITO (B). Mismo formato y mismo tamano que A; la escribe
+        // el horneado (copiando A) y el splat (A + la luz dinamica). LA QUE LEE EL VERTEX.
+        composite = VulkanImage.builder(ATLAS_W, ATLAS_H)
+                .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
+                .setLinearFiltering(false)
+                .setClamp(false)
+                .createVulkanImage();
         Initializer.LOGGER.info("[OrganelliumField] campo {}x{} ({}) listo: {} muestras, {} B, slot {}",
                 ATLAS_W, ATLAS_H, "R8G8B8A8_UINT", TOTAL_SAMPLES, BYTES, SLOT);
         return true;
+    }
+
+    /**
+     * [DELTA] P2 (2026-10-20): EL COMPOSITO (la imagen que lee el vertex: el campo horneado + la luz
+     * dinamica). El campo horneado (A) lo expone {@link #image()} (lo usa la sonda).
+     */
+    public static VulkanImage composite() {
+        return composite;
     }
 
     /** El MappedBuffer del origen. Lo resuelve `Uniforms` por NOMBRE al construir el pipeline. */
@@ -986,8 +1049,14 @@ public final class OrganelliumField {
             throw new IllegalStateException("SLOTS=" + SLOTS + " pero field_bake.csh hardcodea 256");
         }
         bakePipeline = new ComputePipeline("basic/field_bake/field_bake",
-                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}, PUSH_SIZE);
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}, PUSH_SIZE);
+        // [DELTA] P2 (2026-10-20): EL SPLAT (la luz dinamica al mismo volumen). Los mismos 4 tipos:
+        // A (se lee), B (se escribe), las fuentes (SSBO) y la ocupacion (SSBO).
+        splatPipeline = new ComputePipeline("basic/field_splat/field_splat",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                SPLAT_PUSH_SIZE);
         return true;
     }
 
@@ -1010,6 +1079,13 @@ public final class OrganelliumField {
             // `currentLayout` del vendor se mantiene en sincronia porque `transitionLayout` lo asigna.
             VulkanImage.transitionLayout(stack, cb, image, 0,
                     image.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            // [DELTA] P2 (2026-10-20): EL COMPOSITO (B) tambien va a GENERAL (lo escribe este compute
+            // y despues el splat). El layout lo lleva el vendor cuando lo bindea como sampler.
+            VulkanImage.transitionLayout(stack, cb, composite, 0,
+                    composite.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                     VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
@@ -1078,6 +1154,7 @@ public final class OrganelliumField {
 
                 bakePipeline.bindResources(cb,
                         new ComputePipeline.StorageImageResource(image.getImageView()),
+                        new ComputePipeline.StorageImageResource(composite.getImageView()),
                         new ComputePipeline.BufferResource(emitterBuffer.getId(), 0, VK_WHOLE_SIZE),
                         new ComputePipeline.BufferResource(occupancyBuffer.getId(), 0, VK_WHOLE_SIZE));
                 bakePipeline.dispatch(cb, 1, 1, 1);
@@ -1109,19 +1186,107 @@ public final class OrganelliumField {
     }
 
     /**
+     * [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (la antorcha en la mano, los mobs con
+     * antorcha, los items, los mobs ardiendo).
+     *
+     * <p>Lee el campo horneado (A) y escribe el COMPOSITO (B) = A + el aporte de las fuentes
+     * dinamicas, con el MISMO falloff y la MISMA oclusion que el horneado => la luz de la mano se ve
+     * igual que la del mundo (antes era un DDA por pixel: un segundo camino, y se veia "pesima").
+     *
+     * <p>Corre TODOS los frames (la fuente se mueve con el jugador) y reescribe B entero => la luz
+     * dinamica NO se acumula de un frame a otro.
+     *
+     * <p>EL COSTO: un dispatch de 256 workgroups (uno por seccion de la caja) x 512 muestras = 131.072
+     * muestras leidas y escritas; el march de oclusion solo corre para las muestras que estan DENTRO
+     * del alcance de una fuente (~3.400 por fuente) => ~400.000 pasos por frame con 8 fuentes.
+     */
+    private static void splat(VkCommandBuffer cb, int sourceCount) {
+        if (composite == null) {
+            return;
+        }
+        // [DELTA] P2 (2026-10-20): SIN CAJA NO HAY SPLAT. Si la grilla todavia no tiene origen (el
+        // MIN_VALUE del arranque), la seccion de MUNDO seria basura => el anillo llevaria el splat a
+        // una seccion equivocada y CORRUPTRIA el atlas (el sintoma: "la luz aparece corrida" en una
+        // zona que no es de la fuente).
+        if (VoxelOccupancyBuffer.originSx() == Integer.MIN_VALUE) {
+            return;
+        }
+        if (sourceCount <= 0 && lastSplatSources <= 0) {
+            // No hay luz dinamica y el frame anterior tampoco: B ya es A (el horneado escribe los dos)
+            // => no hay nada que hacer (el caso normal: la luz dinamica esta apagada por defecto).
+            return;
+        }
+        lastSplatSources = sourceCount;
+        try (MemoryStack stack = stackPush()) {
+            // [DELTA] 2026-10-19: LA BARRERA ENTRE EL HORNEADO Y EL SPLAT. El horneado escribe A (y B)
+            // y el splat LEE A: sin la barrera, el splat puede leer A a medias => la luz dinamica sale
+            // de otro sitio (el sintoma seria "la luz de la mano parpadea" al caminar).
+            // `transitionLayout` con el MISMO layout emite la barrera de memoria igual (en Vulkan,
+            // oldLayout == newLayout es una barrera pura) => no hace falta un VkImageMemoryBarrier a mano.
+            VulkanImage.transitionLayout(stack, cb, image, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            // El COMPOSITO lo escribe este compute => a GENERAL (el fragment lo lee como sampler).
+            VulkanImage.transitionLayout(stack, cb, composite, 0,
+                    composite.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+
+            // Las fuentes dinamicas se suben por TRANSFERENCIA (vkCmdCopyBuffer) y este compute las LEE.
+            StorageBuffer dynBuffer = DynLightSplatSources.buffer();
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            fillBarrier(inBarrier.get(0), dynBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+
+            SPLAT_PUSH.clear();
+            SPLAT_PUSH.putInt(VoxelOccupancyBuffer.originSx());
+            SPLAT_PUSH.putInt(VoxelOccupancyBuffer.originSy());
+            SPLAT_PUSH.putInt(VoxelOccupancyBuffer.originSz());
+            SPLAT_PUSH.putInt(sourceCount);
+            SPLAT_PUSH.putInt(0);
+            SPLAT_PUSH.putInt(0);
+            SPLAT_PUSH.putInt(0);
+            SPLAT_PUSH.putInt(0);
+            SPLAT_PUSH.flip();
+            splatPipeline.pushConstants(cb, SPLAT_PUSH);
+
+            splatPipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(image.getImageView()),
+                    new ComputePipeline.StorageImageResource(composite.getImageView()),
+                    new ComputePipeline.BufferResource(dynBuffer.getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
+                            VK_WHOLE_SIZE));
+            // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del
+            // `gl_WorkGroupID` + la origen de la caja.
+            splatPipeline.dispatch(cb, BOX_X, BOX_Y, BOX_Z);
+            splats++;
+        }
+    }
+
+    /**
      * Deja la imagen en el layout que el FRAGMENT espera ({@code SHADER_READ_ONLY_OPTIMAL}) y con la
      * escritura del horneado visible. La llama el feed por frame DESPUES de la sonda.
      *
      * <p>Se hace aca y no dentro de {@link #bake} porque entre los dos corre la sonda del campo, que es
      * otro COMPUTE que la lee como storage image (y eso exige GENERAL).
+     *
+     * <p>[DELTA] P2 (2026-10-20): lo que se deja listo es el COMPOSITO (B), que es lo que lee el
+     * vertex. El campo horneado (A) se queda en GENERAL (lo leen la sonda y el splat).
      */
     public static void publishToShaders(VkCommandBuffer cb) {
-        if (!ENABLED || cb == null || image == null) {
+        if (!ENABLED || cb == null || image == null || composite == null) {
             return;
         }
         try (MemoryStack stack = stackPush()) {
-            VulkanImage.transitionLayout(stack, cb, image, 0,
-                    image.getCurrentLayout(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            // [DELTA] P2 (2026-10-20): lo que lee el vertex es el COMPOSITO (B). El campo horneado (A)
+            // NO se transiciona: se queda en GENERAL, que es lo que necesitan la sonda y el splat
+            // (los dos son computes que la leen como storage image).
+            VulkanImage.transitionLayout(stack, cb, composite, 0,
+                    composite.getCurrentLayout(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     VK_ACCESS_SHADER_READ_BIT);
@@ -1317,6 +1482,10 @@ public final class OrganelliumField {
                 + " horneados=" + bakes + " seccionesHorneadas=" + bakesTotal
                 + " pendientes=" + queueCount + " framesSinSucios=" + bakesSkippedFrames
                 + " imagen=" + (image != null) + " layout=" + layoutReady
+                // [DELTA] P2 (2026-10-20): LA LUZ DINAMICA (el splat). `splats` = quantos splats
+                // corrieron; `fuentesDinamicas` = cuantas havia en el ultimo (0 = la luz
+                // dinamica esta apagada y el composito ES el campo horneado).
+                + " splats=" + splats + " fuentesDinamicas=" + lastSplatSources
                 // [DELTA] 2026-10-19: LA LATENCIA. `cambiosInstantaneos` = cambios de bloque
                 // aplicados sin esperar al barrido; `latencia` = frames entre el cambio y su
                 // horneado (0 = en el mismo frame); `enElMismoFrame` = cuantos de esos salieron a 0.

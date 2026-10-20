@@ -60,6 +60,22 @@ public final class VulkanDynLightFeed {
         float[] dyn = DynLightSource.update(event.getModelViewMatrix());
         DynLightUniforms.update();
 
+        // [DELTA] P2 (2026-10-20): LA CAMARA, UNA SOLA VEZ Y AL PRINCIPIO.
+        //
+        // La necesitan DOS cosas: el splat de la luz dinamica (las fuentes llegan RELATIVAS a la camara
+        // y el campo trabaja en mundo) y el origen de la caja del campo (que se pasa relativo a la
+        // camara). Antes se leia al final del metodo; con el splat hace falta antes.
+        Minecraft mc = Minecraft.getInstance();
+        double camX = 0.0;
+        double camY = 0.0;
+        double camZ = 0.0;
+        if (mc != null && mc.gameRenderer != null) {
+            net.minecraft.world.phys.Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
+            camX = cam.x;
+            camY = cam.y;
+            camZ = cam.z;
+        }
+
         // [DELTA] L1 (2026-10-19): la grilla de ocupacion -> GPU (refresco incremental + subida), y
         // con el flag de sonda, el compute que la LEE y compara el checksum. Va en el MISMO hook que
         // el feed de luz dinamica porque ya esta resuelto: una vez por frame, antes del terreno.
@@ -68,7 +84,11 @@ public final class VulkanDynLightFeed {
         // [DELTA] C1 (2026-10-19): EL CAMPO DE IRRADIANCIA (el reemplazo del lightmap). Va aca por lo
         // mismo: una vez por frame, antes de dibujar el terreno. Hoy hornea con un emisor sintetico
         // (la escena de la verificacion); el emisor real y el muestreo entran en C2/C3.
-        OrganelliumField.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
+        // [DELTA] P2 (2026-10-20): el tick ahora tambien hace el SPLAT de la luz dinamica (la antorcha
+        // en la mano y los mobs van al mismo volumen que la luz del mundo), asi que necesita el numero
+        // de fuentes y la posicion de la camara.
+        OrganelliumField.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer(),
+                DynLightState.sourceCount(), camX, camY, camZ);
         OrganelliumFieldProbe.tick(net.vulkanmod.vulkan.Renderer.getCommandBuffer());
         // [DELTA] C2-fix (2026-10-19): y AHORA si se deja la imagen lista para el FRAGMENT. El horneado
         // la deja en GENERAL (lo necesita tambien la sonda, que es otro compute) y el fragment la lee
@@ -90,29 +110,29 @@ public final class VulkanDynLightFeed {
         // camara de distancia) => la sombra sale desplazada y el corte de la cascada aparece en
         // cualquier parte del mundo. Con `FogSunDir = 0`, el sesgo del PCF sale al maximo.
         // => Se capturan aqui, TODOS los frames, antes de dibujar el terreno.
-        Minecraft mcSun = Minecraft.getInstance();
-        if (mcSun != null && mcSun.gameRenderer != null) {
-            net.minecraft.world.phys.Vec3 camSun = mcSun.gameRenderer.getMainCamera().getPosition();
-            net.vulkanmod.vulkan.VRenderSystem.captureCameraPos(camSun.x, camSun.y, camSun.z);
+        // [DELTA] P2 (2026-10-20): se reusa la camara que se leyo AL PRINCIPIO (misma lectura, un
+        // solo camino) => la sombra del sol y el campo usan EXACTAMENTE la misma posicion.
+        if (mc != null && mc.gameRenderer != null) {
+            net.vulkanmod.vulkan.VRenderSystem.captureCameraPos(camX, camY, camZ);
             net.vulkanmod.vulkan.VRenderSystem.captureSunDir();
         }
 
         // [DELTA] C2 (2026-10-19): el ORIGEN de la caja del campo, RELATIVO A LA CAMARA. Mismo patron y
         // mismo motivo que la grilla: `worldPos` del fragment ya es relativo a la camara, asi que la resta
         // contra el origen de mundo se hace en la CPU (una resta por frame) y no en el shader.
-        Minecraft mcField = Minecraft.getInstance();
-        if (mcField != null && mcField.gameRenderer != null) {
-            net.minecraft.world.phys.Vec3 cam = mcField.gameRenderer.getMainCamera().getPosition();
+        // [DELTA] P2: la camara es la misma que se leyo al principio.
+        if (mc != null && mc.gameRenderer != null) {
             OrganelliumField.setOrigin(
                     VoxelOccupancyBuffer.originSx() * 16.0,
                     VoxelOccupancyBuffer.originSy() * 16.0,
                     VoxelOccupancyBuffer.originSz() * 16.0,
-                    cam.x, cam.y, cam.z, OrganelliumField.SAMPLE);
+                    camX, camY, camZ, OrganelliumField.SAMPLE);
         }
 
         if (!tracedActive && dyn[3] > 0.0f) {
             tracedActive = true;
-            Minecraft mc = Minecraft.getInstance();
+            // [DELTA] P2 (2026-10-20): se reusa la camara/`Minecraft` del principio (antes se
+            // redeclaba `mc` aqui y tapaba al de arriba).
             // [DELTA] L2-Vulkan multi-fuente: se traza TAMBIEN `fuentes` (cuantas ranuras del array
             // tienen w > 0). Sin ese numero, "el array llego" y "llego solo la primaria" se ven igual
             // en el log => con 2+ luces cerca el contador tiene que ser >= 2.

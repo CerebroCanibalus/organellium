@@ -89,8 +89,12 @@ public final class DynLightSource {
      * [DELTA] L2b: GANANCIA de la luz dinamica. Es la unica perilla de brillo y se lee de una
      * propiedad para poder ajustarla SIN recompilar (la iteracion visual cuesta una corrida entera
      * por captura, asi que la perilla tiene que estar fuera del build).
+     *
+     * <p>[DELTA] P2 (2026-10-20): PUBLICA. El splat del campo (`DynLightSplatSources`) la necesita
+     * para deshacer la ganancia y recuperar el NIVEL de vanilla de la fuente (la emision del bloque):
+     * `nivel = intensidad * 15 / GAIN`. Sin eso, la luz de la mano tendria un alcance arbitrario.
      */
-    private static final float GAIN =
+    public static final float GAIN =
             Float.parseFloat(System.getProperty("organellium.render.dynamicLight.gain", "0.45"));
 
     private DynLightSource() {

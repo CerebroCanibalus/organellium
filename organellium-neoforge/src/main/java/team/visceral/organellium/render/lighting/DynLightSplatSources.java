@@ -1,0 +1,117 @@
+// [DELTA] P2 (2026-10-20): LAS FUENTES DINAMICAS PARA EL SPLAT DEL CAMPO.
+// Ver docs/plans/luz-diseno-final-2026-10-20.md (P2: la luz dinamica entra al MISMO volumen que la
+// del mundo, y el DDA por pixel desaparece).
+package team.visceral.organellium.render.lighting;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
+
+import net.vulkanmod.vulkan.memory.MemoryTypes;
+import net.vulkanmod.vulkan.memory.StorageBuffer;
+import org.lwjgl.vulkan.VkCommandBuffer;
+import team.visceral.organellium.render.chunk.DynLightSource;
+import team.visceral.organellium.render.chunk.DynLightState;
+
+/**
+ * Las fuentes de luz DINAMICA de este frame, en el formato que lee el splat
+ * ({@code basic/field_splat/field_splat.csh}).
+ *
+ * <p><b>Por que un SSBO y no un uniform</b>: las posiciones son coordenadas de MUNDO y un float no las
+ * aguanta (a 30 millones de bloques, un float tiene precision de 2 bloques => la luz saltaria). Van
+ * como enteros. El uniform tiene el problema de que el bloque del UBO tiene que coincidir con el
+ * espejo Java EXACTAMENTE, y un array de fuentes en un UBO es mas fragil que un SSBO propio.
+ *
+ * <p><b>El formato</b> (8 uints por fuente, el shader lee `dyn[base + 0..7]`):
+ * <ul>
+ *   <li>[0..2] = la posicion en bloques de MUNDO (enteros)</li>
+ *   <li>[3] = nivel (0..15) | factor de intensidad (0..255) &lt;&lt; 8</li>
+ *   <li>[4] = color rgb (8 bits por canal)</li>
+ *   <li>[5..7] = relleno</li>
+ * </ul>
+ *
+ * <p><b>El nivel</b> sale de la intensidad: la intensidad de la fuente dinamica es
+ * {@code (emision/15) * GAIN}, asi que el nivel de vanilla (la emision del bloque) se recupera como
+ * {@code intensidad * 15 / GAIN}. Con eso el alcance de la luz de la mano es el de una antorcha
+ * (14 bloques) y no el del radio del jugador.
+ */
+public final class DynLightSplatSources {
+
+    /** Cuantas fuentes caben (las mismas que el UBO del fragment: `DynLightState.MAX_SOURCES`). */
+    public static final int MAX = DynLightState.MAX_SOURCES;
+
+    /** 8 uints por fuente (el shader los lee con el mismo stride). */
+    public static final int UINTS_PER_SOURCE = 8;
+
+    public static final int BYTES = MAX * UINTS_PER_SOURCE * Integer.BYTES;
+
+    private static StorageBuffer buffer;
+
+    private static final ByteBuffer STAGING =
+            ByteBuffer.allocateDirect(BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    private static final IntBuffer STAGING_I = STAGING.asIntBuffer();
+
+    private DynLightSplatSources() {
+    }
+
+    public static StorageBuffer buffer() {
+        if (buffer == null) {
+            buffer = new StorageBuffer(BYTES, MemoryTypes.HOST_MEM);
+        }
+        return buffer;
+    }
+
+    /**
+     * Llena el staging con las fuentes de este frame (convertidas a MUNDO) y lo sube a la GPU.
+     *
+     * @param camX la posicion de la camara en el mundo: las fuentes llegan RELATIVAS a la camara
+     *             (`DynLightState.sourcePos`), y el campo trabaja en mundo.
+     */
+    public static void upload(VkCommandBuffer cb, double camX, double camY, double camZ) {
+        STAGING_I.clear();
+        int n = Math.min(DynLightState.sourceCount(), MAX);
+        float[] pos = DynLightState.sourcePos();
+        float[] par = DynLightState.sourceParams();
+        for (int i = 0; i < n; i++) {
+            int o = i * 4;
+            float inten = pos[o + 3];
+            if (inten <= 0.0f) {
+                continue;
+            }
+            // El nivel de vanilla de la fuente (la emision del bloque que lleva): la intensidad es
+            // `(emision/15) * GAIN`, asi que se deshace la ganancia.
+            int level = Math.round(inten * 15.0f / DynLightSource.GAIN);
+            if (level <= 0) {
+                continue;
+            }
+            level = Math.min(15, level);
+            int factor = Math.round(inten * 255.0f);
+            if (factor <= 0) {
+                continue;
+            }
+            factor = Math.min(255, factor);
+            int wx = (int) Math.floor(pos[o] + camX);
+            int wy = (int) Math.floor(pos[o + 1] + camY);
+            int wz = (int) Math.floor(pos[o + 2] + camZ);
+            int r = clamp255(Math.round(par[o + 1] * 255.0f));
+            int g = clamp255(Math.round(par[o + 2] * 255.0f));
+            int b = clamp255(Math.round(par[o + 3] * 255.0f));
+            int base = i * UINTS_PER_SOURCE;
+            STAGING_I.put(base, wx);
+            STAGING_I.put(base + 1, wy);
+            STAGING_I.put(base + 2, wz);
+            STAGING_I.put(base + 3, level | (factor << 8));
+            STAGING_I.put(base + 4, r | (g << 8) | (b << 16));
+            STAGING_I.put(base + 5, 0);
+            STAGING_I.put(base + 6, 0);
+            STAGING_I.put(base + 7, 0);
+        }
+        STAGING.position(0).limit(BYTES);
+        buffer().reset();
+        buffer().recordCopyCmd(STAGING);
+    }
+
+    private static int clamp255(int v) {
+        return v < 0 ? 0 : (v > 255 ? 255 : v);
+    }
+}
