@@ -34,8 +34,7 @@ class SurfaceRuleCompilerTest {
      */
     @org.junit.jupiter.api.BeforeAll
     static void bootstrapMinecraft() {
-        net.minecraft.SharedConstants.tryDetectVersion();
-        net.minecraft.server.Bootstrap.bootStrap();
+        team.visceral.organellium.support.TestBootstrap.vanilla();
     }
 
     private static final ResourceKey<Biome> PLAINS =

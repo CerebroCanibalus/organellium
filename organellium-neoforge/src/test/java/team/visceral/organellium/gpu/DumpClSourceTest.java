@@ -24,8 +24,7 @@ class DumpClSourceTest {
     }
 
     private static void run() throws Exception {
-        net.minecraft.SharedConstants.tryDetectVersion();
-        net.minecraft.server.Bootstrap.bootStrap();
+        team.visceral.organellium.support.TestBootstrap.vanilla();
         var bn = BlendedNoise.createUnseeded(0.25, 0.125, 80.0, 160.0, 1.0);
         var compiled = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(bn);
         Path out = Path.of(System.getProperty("java.io.tmpdir"), "dfcl-dump.cl");

@@ -79,10 +79,9 @@ class GpuReadbackParityTest {
         }
     }
 
-    /** Patron datagen de `OverworldTreeBitExactTest`: los registries worldgen son dinámicos. */
+    /** Patron datagen de `OverworldTreeBitExactTest`: los registries worldgen son dinÃ¡micos. */
     private static RandomState overworldState() {
-        net.minecraft.SharedConstants.tryDetectVersion();
-        net.minecraft.server.Bootstrap.bootStrap();
+        team.visceral.organellium.support.TestBootstrap.vanilla();
         var base = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         var clonerFactory = new net.minecraft.core.Cloner.Factory();
         net.neoforged.neoforge.registries.DataPackRegistriesHooks.getDataPackRegistriesWithDimensions()

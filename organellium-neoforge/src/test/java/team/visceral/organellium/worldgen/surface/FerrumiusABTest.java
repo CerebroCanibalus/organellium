@@ -105,8 +105,7 @@ class FerrumiusABTest {
 
     @BeforeAll
     static void setup() {
-        net.minecraft.SharedConstants.tryDetectVersion();
-        net.minecraft.server.Bootstrap.bootStrap();
+        team.visceral.organellium.support.TestBootstrap.vanilla();
 
         assertTrue(FerrumiusFFM.isLoaded(),
             "Native de Ferrumius no cargo (buildRustLib + recursos /natives)");

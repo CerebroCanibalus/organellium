@@ -25,8 +25,7 @@ class GpuDispatchCostTest {
 
 
     private static RandomState overworldState() {
-        net.minecraft.SharedConstants.tryDetectVersion();
-        net.minecraft.server.Bootstrap.bootStrap();
+        team.visceral.organellium.support.TestBootstrap.vanilla();
         var base = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(
                 net.minecraft.core.registries.BuiltInRegistries.REGISTRY);
         var clonerFactory = new net.minecraft.core.Cloner.Factory();

@@ -53,8 +53,7 @@ class BlendedNoiseBitExactTest {
     @Test
     void blendedNoiseGpuMatchesJavaBitExact() throws Exception {
         Assumptions.assumeTrue(gpuAvailable(), "GPU no disponible - test omitido");
-        net.minecraft.SharedConstants.tryDetectVersion();
-        net.minecraft.server.Bootstrap.bootStrap();
+        team.visceral.organellium.support.TestBootstrap.vanilla();
         var dev = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get();
         assertTrue(dev.runSelfTest(), "selftest fallo");
 

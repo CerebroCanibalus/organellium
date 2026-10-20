@@ -46,8 +46,7 @@ class OverworldTreeBitExactTest {
      * igual que hace VanillaRegistries pero solo con lo que RandomState necesita.
      */
     private static RandomState overworldState() {
-        net.minecraft.SharedConstants.tryDetectVersion();
-        net.minecraft.server.Bootstrap.bootStrap();
+        team.visceral.organellium.support.TestBootstrap.vanilla();
         var base = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         // Patron EXACTO de RegistryPatchGenerator (datagen): el Cloner.Factory
         // necesita los codecs de TODOS los registros datapack registrados por NeoForge.

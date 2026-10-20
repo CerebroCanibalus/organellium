@@ -75,6 +75,18 @@ public final class EmitterColor {
             if (sprite == null) {
                 return WHITE;
             }
+            // [DELTA] P7 (2026-10-20): LA TEXTURA AUSENTE. La textura "missing" es un damero MAGENTA
+            // => su promedio es magenta => la luz de ese bloque seria MAGENTA (una de las "fugas de
+            // luz raras sin origen aparente" del General). Se cae a blanco (luz sin tinte, no falsa).
+            if (sprite.contents().name().equals(
+                    net.minecraft.client.renderer.texture.MissingTextureAtlasSprite.getLocation())) {
+                if (LOG_COLORS && logged < 40) {
+                    logged++;
+                    net.vulkanmod.Initializer.LOGGER.info(
+                            "[EmitterColor] {} -> TEXTURA AUSENTE (missing) => blanco", state.getBlock());
+                }
+                return WHITE;
+            }
             NativeImage img = sprite.contents().getOriginalImage();
             if (img == null) {
                 return WHITE;
@@ -89,14 +101,25 @@ public final class EmitterColor {
             double sb = 0.0;
             double sw = 0.0;
             int n = 0;
-            // Paso 2: la textura es chica y el promedio no necesita todos los pixeles.
-            for (int y = 0; y < h; y += 2) {
-                for (int x = 0; x < w; x += 2) {
+            // [DELTA] P7 (2026-10-20): EL PROMEDIO, CON EL ALFA COMO PESO (NO DESCARTANDO).
+            //
+            // EL BUG (medido el 2026-10-20 con la telemetria de abajo): antes se DESCARTABAN los
+            // pixeles con alfa < 128 y se muestreaba 1 de cada 4 => en las texturas que son casi
+            // transparentes (antorcha, lava, glow_lichen) quedaban 1-2 pixeles => el "color" era el
+            // de un pixel suelto (ruido) => la luz salia GRIS o del color equivocado. El reporte del
+            // General: "a ese cumulo de lava solo le veo luz, 0 color".
+            //
+            // AHORA: todos los pixeles cuentan, ponderados por su ALFA (un pixel al 50% pesa la
+            // mitad) y por su SATURACION (el de antes: las motas de color mandan sobre el fondo
+            // apagado). Una textura opaca da su color exacto; una casi transparente da el color de
+            // lo que se ve, no el de un pixel suelto.
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
                     int px = img.getPixelRGBA(x, y);
                     // 1.21.1: `getPixelRGBA` devuelve ABGR empaquetado en un int.
                     int a = (px >>> 24) & 0xFF;
-                    if (a < 128) {
-                        continue;
+                    if (a == 0) {
+                        continue;                       // totalmente transparente: no cuenta
                     }
                     int r = px & 0xFF;
                     int g = (px >>> 8) & 0xFF;
@@ -113,10 +136,11 @@ public final class EmitterColor {
                     // sesgar hacia los pixeles con mas saturacion") y no estaba implementado.
                     // Pesar por (max - min) hace que las motas manden; el piso 0.05 evita que un bloque
                     // gris quede sin color.
-                    double wpx = Math.max(lr, Math.max(lg, lb)) - Math.min(lr, Math.min(lg, lb));
-                    if (wpx < 0.05) {
-                        wpx = 0.05;
+                    double sat = Math.max(lr, Math.max(lg, lb)) - Math.min(lr, Math.min(lg, lb));
+                    if (sat < 0.05) {
+                        sat = 0.05;
                     }
+                    double wpx = sat * (a / 255.0);
                     sr += wpx * lr;
                     sg += wpx * lg;
                     sb += wpx * lb;
@@ -136,18 +160,20 @@ public final class EmitterColor {
             }
             // [DELTA] P7 (2026-10-20): TELEMETRIA DEL COLOR DEL EMISOR.
             //
-            // POR QUE: el General reporto "a ese cumulo de lava solo le veo luz, 0 color" (el 2026-10-20).
-            // El color de la luz sale de PROMEDIAR la textura del bloque => si el promedio sale blanco,
-            // la luz sale blanca (y no hay color que ver). Esta linea dice, POR BLOQUE EMISOR, el color
-            // que se esta usando => se ve de inmediato si la lava (o cualquier bloque) sale blanca.
+            // POR QUE: el General reporto "a ese cumulo de lava solo le veo luz, 0 color" (el
+            // 2026-10-20). El color de la luz sale de PROMEDIAR la textura del bloque => si el
+            // promedio sale blanco, la luz sale blanca (y no hay color que ver). Esta linea dice,
+            // POR BLOQUE EMISOR, el color que se usa, de donde sale (el sprite) y cuantos pixeles
+            // entraron => se ve de inmediato si un bloque sale sin color.
             //
-            // ACOTADO: los primeros 40 bloques emisores distintos (el cache ya deduplica) => no llena
-            // el log. El flag `-Dorganellium.light.emitterColorLog=false` lo apaga.
+            // ACOTADO: los primeros 40 bloques emisores distintos (el cache ya deduplica) => no
+            // llena el log. El flag `-Dorganellium.light.emitterColorLog=false` lo apaga.
             if (LOG_COLORS && logged < 40) {
                 logged++;
                 net.vulkanmod.Initializer.LOGGER.info(
-                        "[EmitterColor] {} -> rgb=({:.3}, {:.3}, {:.3}) ({} pixeles)",
-                        state.getBlock(), out[0], out[1], out[2], n);
+                        "[EmitterColor] {} -> rgb=({}, {}, {}) sprite={} pixeles={} tam={}x{}",
+                        state.getBlock(), out[0], out[1], out[2], sprite.contents().name(),
+                        n, w, h);
             }
             return out;
         } catch (Throwable t) {
