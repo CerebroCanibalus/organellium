@@ -325,6 +325,8 @@ public final class OrganelliumField {
     private static final ByteBuffer BAKED_STAGING =
             ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
     private static StorageBuffer bakedMaskBuffer;
+    /** [DELTA] P4-fix: el ultimo numero de tiles validos que se logueo (para no spamear). */
+    private static int lastValidosLog = -1;
     /**
      * [DELTA] F0 (2026-10-19): la cola guarda la SECCION DE MUNDO de cada entrada (3 ints), no el slot.
      *
@@ -1046,8 +1048,10 @@ public final class OrganelliumField {
                     continue;
                 }
                 UPLOAD_STAGING.clear();
+                // [DELTA] P4-fix (2026-10-20): PUT RELATIVO (el absoluto no avanza la posicion => el
+                // flip dejaba remaining=0 => se subian 0 bytes => el cache no subia nada).
                 for (int s = 0; s < samples.length && s < SAMPLES_PER_SECTION; s++) {
-                    UPLOAD_STAGING.putInt(s * 4, samples[s]);
+                    UPLOAD_STAGING.putInt(samples[s]);
                 }
                 UPLOAD_STAGING.flip();
                 if (uploadBuffer == null) {
@@ -1425,10 +1429,28 @@ public final class OrganelliumField {
                 }
             }
             BAKED_STAGING.clear();
+            // [DELTA] P4-fix (2026-10-20): PUT RELATIVO, NO ABSOLUTO. Este es el bug que hacia que
+            // NO HUBIERA LUZ DE LOS BLOQUES: con `putInt(indice, valor)` la POSICION no avanza => el
+            // `flip()` dejaba `remaining = 0` => `recordCopyCmd` copiaba 0 BYTES => la mascara
+            // llegaba toda a CERO en la GPU => el composito veia "ningun tile es valido" => BORRABA
+            // la luz horneada (la dinamica no depende de la mascara => ahi si se veia).
+            // Con `putInt(valor)` la posicion avanza y el flip deja los 32 bytes.
             for (int i = 0; i < BAKED_MASK.length; i++) {
-                BAKED_STAGING.putInt(i * 4, BAKED_MASK[i]);
+                BAKED_STAGING.putInt(BAKED_MASK[i]);
             }
             BAKED_STAGING.flip();
+            // [DELTA] P4-fix (2026-10-20): TELEMETRIA. Si la mascara no llega a la GPU, el composito
+            // BORRA la luz de los bloques (el sintoma: "no hay luz en absoluto"). Esta linea dice cuantos
+            // tiles son validos => desde el log se ve si el numero es sensato (0 = la mascara no llega).
+            int validos = 0;
+            for (int i = 0; i < BAKED_MASK.length; i++) {
+                validos += Integer.bitCount(BAKED_MASK[i]);
+            }
+            if (validos != lastValidosLog) {
+                lastValidosLog = validos;
+                Initializer.LOGGER.info("[OrganelliumField] mascara de tiles: {}/{} validos",
+                        validos, SLOTS);
+            }
             if (bakedMaskBuffer == null) {
                 bakedMaskBuffer = new StorageBuffer(8 * Integer.BYTES,
                         net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
