@@ -29,6 +29,9 @@ layout (binding = 1, rgba8) uniform image2D farOpen;
 // La luz: la que se lee (la iteracion anterior) y la que se escribe.
 layout (binding = 2, rgba8) readonly uniform image2D farLightIn;
 layout (binding = 3, rgba8) writeonly uniform image2D farLightOut;
+// [DELTA] P5: la fuente SUAVIZADA (la gaussiana de 9 taps). La simulacion usa esta (no la cruda):
+// asi la luz lejana no se ve en cuadrantes de 8 bloques.
+layout (binding = 6, rgba8) writeonly uniform image2D farEBlur;
 // El near tier (R8G8B8A8_UINT), para la fuente.
 layout (binding = 4, rgba8ui) readonly uniform uimage2D nearField;
 // La grilla de ocupacion, para la apertura.
@@ -44,7 +47,7 @@ layout (push_constant) uniform FarPush {
     uint orgSecZ;
     uint mode;
     float att;
-    uint reset;
+    uint extra;   // modo 0 = reset (1/0); modo 2 = el eje del blur (0 = X, 2 = Z)
     uint pad0;
     uint pad1;
 } pc;
@@ -93,9 +96,7 @@ void main() {
         // EL RESET (la caja se movio): la luz arranca en E (la directa) y las iteraciones la van
         // transportando. Sin el reset, la luz de las celdas VIEjas (que estan en los mismos slots)
         // se mezclaria con la de las nuevas => un fogonazo en el sitio equivocado.
-        if (pc.reset != 0u) {
-            imageStore(farLightOut, texel, vec4(sum / 64.0, 1.0));
-        }
+
 
         // ------------------------------------------------------------------ LA APERTURA
         // La fraccion ABIERTA de las caras +X, +Y, +Z de la celda (8x8 bloques cada una). Es el peso
@@ -125,8 +126,43 @@ void main() {
         return;
     }
 
+    // ------------------------------------------------------------------ EL BLUR DE LA FUENTE
+    // (P5) La fuente (E) sale de promediar 64 muestras del near tier en celdas de 8 bloques => se ve
+    // "cuadrada". La gaussiana de 9 taps POR EJE la dispersa. Se aplica UNA VEZ, cuando la fuente se
+    // recalcula (no en cada iteracion: si no, el estado se iria difuminando sin parar).
+    if (pc.mode == 3u) {
+        int axis = int(pc.extra);             // 0 = X, 2 = Z
+        vec3 sum = vec3(0.0);
+        float wsum = 0.0;
+        for (int t = -BLUR_RADIUS; t <= BLUR_RADIUS; t++) {
+            ivec3 nc = cellPos;
+            if (axis == 0) {
+                nc.x += t;
+            } else {
+                nc.z += t;
+            }
+            if (nc.x < 0 || nc.x >= FAR_CELL_X || nc.y < 0 || nc.y >= FAR_CELL_Y
+                    || nc.z < 0 || nc.z >= FAR_CELL_Z) {
+                continue;                   // fuera de la rejilla: no hay dato
+            }
+            float w = BLUR_WEIGHTS[t + BLUR_RADIUS];
+            sum += w * imageLoad(farE, farTexel(farRingSlot(worldCell + (nc - cellPos)))).rgb;
+            wsum += w;
+        }
+        imageStore(farEBlur, texel, vec4(sum / max(wsum, 1.0e-4), 1.0));
+        return;
+    }
+
+    // ------------------------------------------------------------------ EL RESET
+    // (La caja se movio => las celdas del mundo cambiaron de slot => la luz se reinicia en la fuente,
+    // ya suavizada; si no, la luz de las celdas VIEJAS se mezclaria con la de las nuevas.)
+    if (pc.mode == 4u) {
+        imageStore(farLightOut, texel, imageLoad(farEBlur, texel));
+        return;
+    }
+
     // ------------------------------------------------------------------ LA ITERACION (Jacobi)
-    vec3 L = imageLoad(farE, texel).rgb;
+    vec3 L = imageLoad(farEBlur, texel).rgb;
     vec4 myOpen = imageLoad(farOpen, texel);
     float att = pc.att;
 

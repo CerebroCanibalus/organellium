@@ -93,11 +93,14 @@ public final class OrganelliumFarField {
 
     private static final int MODE_SOURCE = 0;
     private static final int MODE_ITERATE = 1;
+    private static final int MODE_BLUR_E = 3;   // la gaussiana de 9 taps sobre la FUENTE
+    private static final int MODE_RESET = 4;     // la luz arranca en la fuente
 
     private static final int PUSH_SIZE = 8 * Integer.BYTES;
     private static final ByteBuffer PUSH = ByteBuffer.allocateDirect(PUSH_SIZE).order(ByteOrder.nativeOrder());
 
     private static VulkanImage source;
+    private static VulkanImage sourceBlur;
     private static VulkanImage openness;
     private static VulkanImage lightA;
     private static VulkanImage lightB;
@@ -120,7 +123,8 @@ public final class OrganelliumFarField {
 
     /** La FUENTE (E) del far tier: lo que se resta al total para quedarse con lo transportado. */
     public static VulkanImage sourceImage() {
-        return source;
+        // La fuente SUAVIZADA (la que usa la simulacion y la que se resta al total).
+        return sourceBlur;
     }
 
     /** La otra (la que se escribe en la proxima iteracion). */
@@ -129,7 +133,8 @@ public final class OrganelliumFarField {
     }
 
     public static boolean ready() {
-        return source != null && openness != null && lightA != null && lightB != null;
+        return source != null && sourceBlur != null && openness != null
+                && lightA != null && lightB != null;
     }
 
     private static boolean ensureImages() {
@@ -138,6 +143,7 @@ public final class OrganelliumFarField {
         }
         try {
             source = newImage();
+            sourceBlur = newImage();
             openness = newImage();
             lightA = newImage();
             lightB = newImage();
@@ -175,7 +181,8 @@ public final class OrganelliumFarField {
             pipeline = new ComputePipeline("basic/field_far/field_far",
                     new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                     PUSH_SIZE);
             return true;
         } catch (Throwable t) {
@@ -198,8 +205,8 @@ public final class OrganelliumFarField {
             return;
         }
         try (MemoryStack stack = stackPush()) {
-            // Las cuatro imagenes del far tier a GENERAL (el compute las escribe).
-            for (VulkanImage img : new VulkanImage[]{source, openness, lightA, lightB}) {
+            // Las cinco imagenes del far tier a GENERAL (el compute las escribe).
+            for (VulkanImage img : new VulkanImage[]{source, sourceBlur, openness, lightA, lightB}) {
                 VulkanImage.transitionLayout(stack, cb, img, 0,
                         img.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
@@ -207,10 +214,20 @@ public final class OrganelliumFarField {
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
             }
             // El near tier (A) lo lee el compute: tiene que estar en GENERAL (lo esta).
-            push(MODE_SOURCE, 0.0f, reset);
+            push(MODE_SOURCE, 0.0f, 0);
+            dispatch(cb);
+            // [DELTA] P5 (2026-10-20): LA GAUSSIANA DE 9 TAPS sobre la FUENTE (separable: X y luego Z).
+            // Se aplica UNA VEZ, cuando la fuente se recalcula: si se aplicara en cada iteracion, el
+            // estado se iria difuminando sin parar (la luz se "derretiria" con el tiempo).
+            push(MODE_BLUR_E, 0.0f, 0);
+            dispatch(cb);
+            push(MODE_BLUR_E, 0.0f, 2);
             dispatch(cb);
             if (reset) {
-                // El reset escribe la luz inicial (= E) en la otra imagen => esa pasa a ser la actual.
+                // El reset escribe la luz inicial (= la fuente suavizada) en la otra imagen => esa pasa
+                // a ser la actual.
+                push(MODE_RESET, 0.0f, 0);
+                dispatch(cb);
                 parity = 1 - parity;
             }
             sourceRuns++;
@@ -236,7 +253,7 @@ public final class OrganelliumFarField {
                         VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-                push(MODE_ITERATE, ATT, false);
+                push(MODE_ITERATE, ATT, 0);
                 dispatch(cb);
                 parity = 1 - parity;
                 iterationsRun++;
@@ -247,14 +264,14 @@ public final class OrganelliumFarField {
         }
     }
 
-    private static void push(int mode, float att, boolean reset) {
+    private static void push(int mode, float att, int extra) {
         PUSH.clear();
         PUSH.putInt(VoxelOccupancyBuffer.originSx());
         PUSH.putInt(VoxelOccupancyBuffer.originSy());
         PUSH.putInt(VoxelOccupancyBuffer.originSz());
         PUSH.putInt(mode);
         PUSH.putFloat(att);
-        PUSH.putInt(reset ? 1 : 0);
+        PUSH.putInt(extra);
         PUSH.putInt(0);
         PUSH.putInt(0);
         PUSH.flip();
@@ -284,7 +301,8 @@ public final class OrganelliumFarField {
                     new ComputePipeline.StorageImageResource(light().getImageView()),
                     new ComputePipeline.StorageImageResource(other().getImageView()),
                     new ComputePipeline.StorageImageResource(OrganelliumField.image().getImageView()),
-                    new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0, VK_WHOLE_SIZE));
+                    new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.StorageImageResource(sourceBlur.getImageView()));
             // 2048 celdas = 32 workgroups de 64 hilos.
             pipeline.dispatch(cb, 32, 1, 1);
         }
