@@ -1048,6 +1048,7 @@ public final class OrganelliumField {
                 UPLOAD_PUSH.putInt(0);
                 UPLOAD_PUSH.putInt(0);
                 UPLOAD_PUSH.flip();
+                uploadPipeline.bind(cb);
                 uploadPipeline.pushConstants(cb, UPLOAD_PUSH);
                 uploadPipeline.bindResources(cb,
                         new ComputePipeline.StorageImageResource(image.getImageView()),
@@ -1108,6 +1109,7 @@ public final class OrganelliumField {
             READBACK_PUSH.putInt(0);
             READBACK_PUSH.putInt(0);
             READBACK_PUSH.flip();
+            readbackPipeline.bind(cb);
             readbackPipeline.pushConstants(cb, READBACK_PUSH);
             readbackPipeline.bindResources(cb,
                     new ComputePipeline.StorageImageResource(image.getImageView()),
@@ -1566,6 +1568,9 @@ public final class OrganelliumField {
             SPLAT_PUSH.putInt(0);
             SPLAT_PUSH.putInt(0);
             SPLAT_PUSH.flip();
+            // [DELTA] P2-fix (2026-10-20): EL PIPELINE TIENE QUE BINDearSE (si no, el dispatch corre
+            // con el pipeline que quedara bindeado antes, con el descriptor set de otro => crash).
+            splatPipeline.bind(cb);
             splatPipeline.pushConstants(cb, SPLAT_PUSH);
 
             splatPipeline.bindResources(cb,

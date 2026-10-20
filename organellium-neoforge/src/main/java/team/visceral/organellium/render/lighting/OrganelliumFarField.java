@@ -315,6 +315,11 @@ public final class OrganelliumFarField {
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
 
+            // [DELTA] P2-fix (2026-10-20): EL PIPELINE TIENE QUE BINDearSE. Sin esto, el dispatch
+            // corria con el pipeline que quedara bindeado antes (el del horneado) y con el DESCRIPTOR
+            // SET de otro pipeline => el driver leia descriptores ajenos => CRASH (medido: access
+            // violation en el driver al entrar al mundo).
+            pipeline.bind(cb);
             pipeline.pushConstants(cb, PUSH);
             pipeline.bindResources(cb,
                     new ComputePipeline.StorageImageResource(source.getImageView()),

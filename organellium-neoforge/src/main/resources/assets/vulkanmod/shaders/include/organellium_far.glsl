@@ -35,7 +35,10 @@ const int FAR_ATLAS_H = 32;
  * 64) y el mapeo es: x = los 4 bits bajos, y = los 3 siguientes, z = los 5 de arriba.
  */
 ivec3 farCellOf(int id) {
-    return ivec3(id & (FAR_CELL_X - 1), (id >> 4) & (FAR_CELL_Y - 1), id >> 8);
+    // OJO con la Z: sin la mascara, `id >> 8` solo daba 0..7 y la mitad Z de la rejilla NUNCA se
+    // computaba (y las celdas de la otra mitad leian el dato de su gemela). Con la mascara, el
+    // mapa id <-> celda es una biyeccion sobre las 2048 celdas.
+    return ivec3(id & (FAR_CELL_X - 1), (id >> 4) & (FAR_CELL_Y - 1), (id >> 8) & (FAR_CELL_Z - 1));
 }
 
 /**
