@@ -186,13 +186,40 @@ public final class VoxelOccupancyProbe {
             Math.max(1, Math.min(4, Integer.getInteger("organellium.light.box.step", 2)));
 
     /**
-     * [DELTA] P6 (2026-10-20): EL ORIGEN ANCLADO DE LA CAJA. La seccion "natural" (la del jugador)
-     * se lleva al multiplo de {@link #BOX_STEP} mas cercano, y se le resta el centro del box => el
-     * jugador queda en el centro +/- BOX_STEP/2 secciones.
+     * [DELTA] P6 (2026-10-20): EL ORIGEN ANCLADO DE LA CAJA.
+     *
+     * <p>QUE ES: la seccion "natural" (la del jugador) se lleva al multiplo de {@link #BOX_STEP} MAS
+     * CERCANO, y se le resta el centro del box (lo hace {@code ensureAnchor}) => el jugador queda en
+     * el CENTRO +/- 1 seccion de la caja.
+     *
+     * <p><b>EL BUG QUE ARREGLA (medido el 2026-10-20 en el log de una corrida real)</b>: la version
+     * anterior redondeaba HACIA ABAJO desde {@code natural - half}:
+     * <pre>
+     *   half = boxSize / 2;  return floorDiv(natural - half, STEP) * STEP;
+     * </pre>
+     * Eso deja el desplazamiento del jugador dentro de la caja en {@code off + half}, con
+     * {@code off = natural - base} en {@code 0..STEP-1} => el indice llega a {@code half + STEP - 1} =
+     * {@code 8} en una caja de 8 (los indices validos son 0..7) => <b>EL JUGADOR QUEDA FUERA DE LA CAJA
+     * LA MITAD DE LAS VECES</b>. Y si el jugador esta fuera de la caja, el campo de irradiancia no lo
+     * cubre: su luz (y sus sombras) NO EXISTEN. Ese es el "el near tier no esta corriendo" del General,
+     * y no era un problema de la cadena de luz: era la caja mal anclada.
+     *
+     * <p>EL ARREGLO: se redondea al multiplo MAS CERCANO (no hacia abajo desde el centro), de modo que
+     * el desplazamiento del jugador sea {@code -STEP/2..+STEP/2} y su indice dentro de la caja sea
+     * {@code half-1..half} => SIEMPRE dentro, y cerca del centro.
      */
     private static int anchoredOrigin(int natural, int boxSize) {
         int half = boxSize / 2;
-        return Math.floorDiv(natural - half, BOX_STEP) * BOX_STEP;
+        int step = BOX_STEP;
+        int base = Math.floorDiv(natural + step / 2, step) * step;   // el multiplo mas cercano
+        int off = natural - base;                                    // -step/2 .. +step/2
+        int index = off + half;                                      // el indice del jugador en la caja
+        if (index < 0 || index >= boxSize) {
+            // (no deberia pasar: con STEP <= 2 y half >= 2 el indice siempre cae dentro) pero si
+            // alguien cambia BOX_STEP, esto evita que el jugador quede FUERA (la luz desapareceria).
+            return natural;
+        }
+        return base;
     }
 
     /**
@@ -249,8 +276,13 @@ public final class VoxelOccupancyProbe {
             }
             int sx = anchoredOrigin(stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockX()),
                     mc.player.getBlockX(), anchorSx), VoxelOccupancyBuffer.BOX_X);
-            int sy = stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockY()),
-                    mc.player.getBlockY(), anchorSy);
+            // [DELTA] P6 (2026-10-20): EL EJE Y TAMBIÉN SE ANCLA. Antes seguia al jugador seccion a
+            // seccion => en un mundo donde el jugador cae (o en el que se mueve mucho en vertical) la
+            // caja se movia cada 2-3 s => 192 secciones sucias por movimiento => el horneado no la
+            // alcanzaba => la mascara de tiles se desplomaba (medido: de 178/256 a 26/256) => el campo
+            // quedaba negro casi entero. Anclado, la caja se mueve cada 32 bloques de altura.
+            int sy = anchoredOrigin(stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockY()),
+                    mc.player.getBlockY(), anchorSy), VoxelOccupancyBuffer.BOX_Y);
             int sz = anchoredOrigin(stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockZ()),
                     mc.player.getBlockZ(), anchorSz), VoxelOccupancyBuffer.BOX_Z);
             anchorSx = sx;

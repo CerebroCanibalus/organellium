@@ -391,8 +391,15 @@ public final class OrganelliumField {
     private static long latencySameFrame;
 
     private static boolean traced;
-    /** [DELTA] P6 (2026-10-20): ultima vez que se imprimio la telemetria periodica (ns). */
-    private static long lastTelemetryNs = Long.MIN_VALUE;
+    /**
+     * [DELTA] P6 (2026-10-20): ultima vez que se imprimio la telemetria periodica (ns).
+     *
+     * <p>EMPIEZA EN 0, NO EN {@code Long.MIN_VALUE}: con {@code Long.MIN_VALUE} la resta
+     * {@code nowNs - lastTelemetryNs} DESBORDA (el resultado es negativo) => la comparacion
+     * {@code > 3e9} nunca es cierta => la telemetria se imprimia UNA vez y jamas mas (medido: el
+     * primer log trajo los numeros del primer tick y despues silencio).
+     */
+    private static long lastTelemetryNs;
     /** Traza de `u_OrgField`: se loguea cuando CAMBIA (bounded), para poder verificarlo en el momento
      * de la foto y no solo en el primer frame. */
     private static int originLogs;
@@ -558,10 +565,21 @@ public final class OrganelliumField {
             long nowNs = System.nanoTime();
             if (nowNs - lastTelemetryNs > 3_000_000_000L) {
                 lastTelemetryNs = nowNs;
+                // [DELTA] P6 (2026-10-20): EL INDICE DEL JUGADOR DENTRO DE LA CAJA. Es EL numero que
+                // demuestra si el campo lo cubre: si sale fuera (o negativo), el campo NO existe para el
+                // jugador (su luz y sus sombras son 0) y el mundo se ve 100% vanilla. La caja es de
+                // 8x4x8 secciones => los indices validos son 0..7, 0..3, 0..7.
+                int pxs = (int) Math.floor(camX / 16.0);
+                int pys = (int) Math.floor(camY / 16.0);
+                int pzs = (int) Math.floor(camZ / 16.0);
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
-                                + "seccionesViejas={} tilesValidos={} hornados={} pendientes={}",
+                                + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
+                                + "jugadorEnLaCaja=({},{},{})",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
-                        staleSections(), tilesValidos(), bakes, queueCount);
+                        staleSections(), tilesValidos(), bakes, queueCount,
+                        pxs - VoxelOccupancyBuffer.originSx(),
+                        pys - VoxelOccupancyBuffer.originSy(),
+                        pzs - VoxelOccupancyBuffer.originSz());
             }
         } catch (Throwable t) {
             pipelineFailed = true;
@@ -1409,20 +1427,23 @@ public final class OrganelliumField {
         ORG_SEC.putFloat(8, secZ == Integer.MIN_VALUE ? 0.0f : (float) secZ);
         ORG_SEC.putFloat(12, 0.0f);
         if (originLogs < 30) {
-            // Se loguea cuando CAMBIA (no por frame): el valor tiene que ser verificable en el momento
-            // de la foto, no solo en el primer frame (donde la camara todavia puede no estar lista).
-            int qx = (int) Math.floor(originBlockX - camX);
-            int qy = (int) Math.floor(originBlockY - camY);
-            int qz = (int) Math.floor(originBlockZ - camZ);
+            // Se loguea cuando CAMBIA la CAJA (en secciones de mundo), no cuando cambia el valor
+            // relativo a la camara: ese cambia en CADA frame en que la camara se mueve (=> 30 lineas
+            // de ruido en el log, que es justo el log que hay que leer). Lo que importa es "la caja
+            // se movio a tales secciones" (el evento), no "la camara se movio un bloque".
+            int qx = secX;
+            int qy = secY;
+            int qz = secZ;
             if (qx != lastLoggedX || qy != lastLoggedY || qz != lastLoggedZ) {
                 originLogs++;
                 lastLoggedX = qx;
                 lastLoggedY = qy;
                 lastLoggedZ = qz;
                 Initializer.LOGGER.info("[OrganelliumField] u_OrgField = ({}, {}, {}) w={} "
-                                + "(origen de mundo ({}, {}, {}) menos camara ({}, {}, {}))",
+                                + "(caja en secciones ({}, {}, {}); origen de mundo ({}, {}, {}) "
+                                + "menos camara ({}, {}, {}))",
                         ORG.getFloat(0), ORG.getFloat(4), ORG.getFloat(8), ORG.getFloat(12),
-                        originBlockX, originBlockY, originBlockZ, camX, camY, camZ);
+                        qx, qy, qz, originBlockX, originBlockY, originBlockZ, camX, camY, camZ);
             }
         }
     }
