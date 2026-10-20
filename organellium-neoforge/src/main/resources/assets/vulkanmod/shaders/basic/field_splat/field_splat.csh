@@ -49,10 +49,11 @@ layout (std430, binding = 3) readonly buffer OccupancyData {
     uint words[];
 };
 
-// [DELTA] P3: el far tier. `farLight` = el TOTAL (directo + transportado) y `farSource` = la fuente
-// (E) => lo que se suma es `farLight - farSource` (SOLO lo transportado).
-layout (binding = 4, rgba8) readonly uniform image2D farLight;
-layout (binding = 5, rgba8) readonly uniform image2D farSource;
+// [DELTA] P5: el far tier. `farGather` = LA LUZ TRANSPORTADA (el gather del paper: solo lo que llega
+// desde mas lejos que el radio del near tier) => lo que se suma es ESO DIRECTO (antes era
+// `farLight - farSource`, porque el far tier era una difusion con una fuente que restar; ahora el
+// gather ya devuelve SOLO la parte transportada => no hay doble cuenta y no hace falta restar).
+layout (binding = 4, rgba8) readonly uniform image2D farGather;
 
 // La caja (en secciones de MUNDO) + cuantas fuentes hay + el peso de la luz transportada.
 layout (push_constant) uniform SplatPush {
@@ -75,7 +76,7 @@ layout (push_constant) uniform SplatPush {
 #include "organellium_far.glsl"
 
 // [DELTA] P4-fix (2026-10-20): la mascara de tiles validos (el include compartido con el far tier).
-#define ORG_MASK_BINDING 6
+#define ORG_MASK_BINDING 5
 #include "organellium_mask.glsl"
 
 void main() {
@@ -169,9 +170,8 @@ void main() {
         ivec3 local = blk - org * 16;                       // la posicion dentro de la caja, en bloques
         ivec3 cell = ivec3(farEighth(local.x), farEighth(local.y), farEighth(local.z));
         int farSlot = farRingSlot(orgCell + cell);
-        vec3 farTot = imageLoad(farLight, farTexel(farSlot)).rgb;
-        vec3 farSrc = imageLoad(farSource, farTexel(farSlot)).rgb;
-        vec3 transported = max(farTot - farSrc, vec3(0.0)) * pc.kFar;
+        vec3 farGather = imageLoad(farGather, farTexel(farSlot)).rgb;
+        vec3 transported = farGather * pc.kFar;
         outv.r = min(outv.r + uint(transported.r * 255.0 + 0.5), 255u);
         outv.g = min(outv.g + uint(transported.g * 255.0 + 0.5), 255u);
         outv.b = min(outv.b + uint(transported.b * 255.0 + 0.5), 255u);

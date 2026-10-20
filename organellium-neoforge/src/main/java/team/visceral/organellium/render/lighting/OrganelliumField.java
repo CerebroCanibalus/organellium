@@ -521,10 +521,9 @@ public final class OrganelliumField {
             // la usa siempre.
             uploadBakedMask(cb);
             if (OrganelliumFarField.ENABLED) {
-                // [DELTA] P4-fix: se llama SIEMPRE (el far tier decide si recalcula la fuente: el
-                // throttle esta dentro, porque si no, el contador de frames no avanzaria).
-                OrganelliumFarField.updateSource(cb, nearChanged, originMoved || firstTime);
-                OrganelliumFarField.iterate(cb);
+                // [DELTA] P5: el far tier ahora es un GATHER (no una difusion): se recalcula cuando
+                // cambia el near tier o la caja (no hace falta reset ni iteraciones).
+                OrganelliumFarField.updateSource(cb, nearChanged || originMoved || firstTime);
             }
             // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (despues del horneado: lee el campo
             // horneado y escribe el composito). Las fuentes se suben por transferencia y el compute las
@@ -1395,8 +1394,8 @@ public final class OrganelliumField {
         splatPipeline = new ComputePipeline("basic/field_splat/field_splat",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                        // [DELTA] P4-fix: la mascara de tiles validos (binding 6 del shader).
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        // [DELTA] P5: la mascara de tiles validos (binding 5 del shader).
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 SPLAT_PUSH_SIZE);
         // [DELTA] P4 (2026-10-20): LA SUBIDA (una seccion del cache al atlas) y el READBACK
@@ -1732,12 +1731,9 @@ public final class OrganelliumField {
                     new ComputePipeline.BufferResource(dynBuffer.getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
                             VK_WHOLE_SIZE),
-                    // [DELTA] P3 (2026-10-20): el far tier (el TOTAL y su FUENTE: lo que se suma es
-                    // la diferencia, o sea SOLO lo transportado).
-                    new ComputePipeline.StorageImageResource(OrganelliumFarField.displayImage().getImageView()),
-                    new ComputePipeline.StorageImageResource(
-                            OrganelliumFarField.sourceImage().getImageView()),
-                    // [DELTA] P4-fix: la mascara de tiles validos (binding 6 del shader).
+                    // [DELTA] P5: el far tier (el GATHER del paper: la luz transportada).
+                    new ComputePipeline.StorageImageResource(OrganelliumFarField.gatherImage().getImageView()),
+                    // [DELTA] P4-fix: la mascara de tiles validos (binding 5 del shader).
                     new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del
             // `gl_WorkGroupID` + la origen de la caja.
