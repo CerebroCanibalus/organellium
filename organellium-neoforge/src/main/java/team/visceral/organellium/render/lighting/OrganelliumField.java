@@ -391,6 +391,8 @@ public final class OrganelliumField {
     private static long latencySameFrame;
 
     private static boolean traced;
+    /** [DELTA] P6 (2026-10-20): ultima vez que se imprimio la telemetria periodica (ns). */
+    private static long lastTelemetryNs = Long.MIN_VALUE;
     /** Traza de `u_OrgField`: se loguea cuando CAMBIA (bounded), para poder verificarlo en el momento
      * de la foto y no solo en el primer frame. */
     private static int originLogs;
@@ -542,6 +544,25 @@ public final class OrganelliumField {
             // [DELTA] P2 (2026-10-20): lo que se bindea es el COMPOSITO (B = campo + luz dinamica),
             // no el horneado (A). El codigo de muestreo del shader no cambia: es la misma textura.
             VTextureSelector.bindOwnedTexture(SLOT, composite);
+            // [DELTA] P6 (2026-10-20): LA TELEMETRIA PERIODICA.
+            //
+            // POR QUE UN LOG Y NO SOLO UN COMANDO: el General prueba en JUEGO NORMAL y no quiere
+            // comandos que recordar. Con esta linea, el log dice SOLO lo que hace falta para saber si
+            // el near tier tiene materia prima:
+            //   emisores=0            => no hay ninguna luz colocada en la caja => el campo esta
+            //                             NECESARIAMENTE negro (no hay luz de bloques ni color).
+            //   seccionesViejas>0     => hay secciones de la caja con el dato de otra => la luz que
+            //                             se ve es de otro sitio (la "filtracion").
+            //   tilesValidos=0        => la mascara no llega a la GPU => el composito BORRA la luz
+            //                             horneada (el sintoma: "no hay luz en absoluto").
+            long nowNs = System.nanoTime();
+            if (nowNs - lastTelemetryNs > 3_000_000_000L) {
+                lastTelemetryNs = nowNs;
+                Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
+                                + "seccionesViejas={} tilesValidos={} hornados={} pendientes={}",
+                        SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
+                        staleSections(), tilesValidos(), bakes, queueCount);
+            }
         } catch (Throwable t) {
             pipelineFailed = true;
             Initializer.LOGGER.error("[OrganelliumField] el horneado fallo", t);
@@ -922,6 +943,38 @@ public final class OrganelliumField {
             }
         }
         synchronized (DIRTY_LOCK) {
+            // [DELTA] P6 (2026-10-20): EL SCROLL DE LA MASCARA (la pieza que faltaba).
+            //
+            // EL ATLAS ES UN ANILLO (el "scroll"): el slot de una seccion es su posicion de MUNDO
+            // modulo el tamano de la caja => cuando la caja se mueve, la seccion que ENTRA recibe el
+            // slot de la que SALIO => SU TILE TIENE LA LUZ DE OTRO SITIO.
+            //
+            // El ANILLO (el scroll) es lo que hace barato el movimiento (las secciones que siguen
+            // dentro conservan su luz, sin re-hornear las 256). Lo que faltaba era el LIBRO DE CUENTAS
+            // del scroll: la MASCARA de tiles validos. Sin invalidarla, el composito leia el tile
+            // ajeno como si fuera el suyo => la luz filtrada de otra seccion (el reporte del General:
+            // "filtraciones de color rojo al sobrevolar, muy esporadicas y sin origen aparente") y los
+            // parches que aparecen y desaparecen.
+            //
+            // EL ARREGLO: al moverse la caja, los tiles de las secciones que ENTRAN se INVALIDAN (la
+            // mascara los pone a 0 => sin luz filtrada) y se re-hornEAN (el horneado los vuelve a
+            // marcar como validos). Es el scroll completo: los datos se mueven con la caja Y el libro
+            // de cuentas se actualiza con ellos.
+            for (int bx = 0; bx < BOX_X; bx++) {
+                for (int by = 0; by < BOX_Y; by++) {
+                    for (int bz = 0; bz < BOX_Z; bz++) {
+                        int wx = nx + bx;
+                        int wy = ny + by;
+                        int wz = nz + bz;
+                        boolean entra = wx < oldX || wx >= oldX + BOX_X
+                                || wy < oldY || wy >= oldY + BOX_Y
+                                || wz < oldZ || wz >= oldZ + BOX_Z;
+                        if (entra) {
+                            BAKED[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = false;
+                        }
+                    }
+                }
+            }
             // Primero se sacan las entradas que ya no estan en la caja: hornearlas es trabajo tirado
             // (el compute las descarta) y ocupan el slot del anillo de la seccion que ENTRO.
             dropStaleQueue(nx, ny, nz);
@@ -1958,8 +2011,24 @@ public final class OrganelliumField {
         return (TEXELS + WORKGROUP - 1) / WORKGROUP;
     }
 
-    public static String stats() {
-        return "campo: atlas=" + ATLAS_W + "x" + ATLAS_H + " muestras=" + TOTAL_SAMPLES
+    /**
+     * [DELTA] P6 (2026-10-20): CUANTAS SECCIONES DE LA CAJA TIENEN EL DATO DE OTRA SECCION.
+     *
+     * <p>Es el numero que hace falta para distinguir "el near tier no tiene los datos del mundo" de
+     * "el near tier los tiene y aun asi no se ve". Con el anillo (el scroll), los datos se conservan
+     * para las secciones que siguen dentro; las que entran se refrescan por el sello. Si este numero
+     * no baja a 0, la luz que se ve es de secciones que ya no estan ahi.
+     */
+    private static int staleSections() {
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox == Integer.MIN_VALUE) {
+            return -1;
+        }
+        return SectionEmitters.staleInBox(ox, VoxelOccupancyBuffer.originSy(),
+                VoxelOccupancyBuffer.originSz());
+    }
+
+    public static String stats() {        return "campo: atlas=" + ATLAS_W + "x" + ATLAS_H + " muestras=" + TOTAL_SAMPLES
                 + " bytes=" + BYTES + " alcance=" + range() + " halo=" + halo()
                 + " horneados=" + bakes + " seccionesHorneadas=" + bakesTotal
                 + " pendientes=" + queueCount + " framesSinSucios=" + bakesSkippedFrames
@@ -1980,6 +2049,14 @@ public final class OrganelliumField {
                 // da texelesNoCero=0 y la sonda compara CERO CONTRA CERO => un gate trivialmente
                 // verdadero, que es peor que no tener gate. (o_o)
                 + " | " + SectionEmitters.stats()
+                // [DELTA] P6 (2026-10-20): EL ESTADO ACTUAL de los emisores (no el acumulado). Son los
+                // numeros que dicen si el near tier TIENE materia prima: sin emisores, el campo esta
+                // necesariamente negro (y con el, no hay luz de bloques, ni sombras de bloques, ni color).
+                // `seccionesViejas` = las secciones de la caja cuyo dato es de otra seccion (el anillo
+                // todavia no las ha refrescado): si no baja a 0, el near tier va con datos viejos.
+                + " | emisoresAhora=" + SectionEmitters.totalInBox()
+                + " seccionesConEmisores=" + SectionEmitters.sectionsWithEmittersInBox()
+                + " seccionesViejas=" + staleSections()
                 // [DELTA] P3 (2026-10-20): el far tier (el grafo de celdas con la propagacion).
                 + " | " + OrganelliumFarField.stats()
                   + " | " + OrganelliumFieldCache.stats();

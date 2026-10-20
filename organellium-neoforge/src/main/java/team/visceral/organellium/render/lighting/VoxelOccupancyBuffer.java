@@ -73,6 +73,23 @@ public final class VoxelOccupancyBuffer {
     /** Slot por el que va el refresco incremental. -1 = la caja cambio y hay que rehacerla. */
     private static int rebuildCursor;
 
+    /**
+     * [DELTA] P6 (2026-10-20): EL SELLO DE CADA SECCION EN SU SLOT DEL ANILLO.
+     *
+     * <p>Mismo mecanismo que en {@link SectionEmitters}: el anillo conserva, en cada slot, los datos de
+     * la seccion de MUNDO que le toca por el modulo. Cuando la caja se mueve, las secciones que SIGUEN
+     * dentro conservan su grilla (no hay que releer 4096 bloques) y las que ENTRAN tienen la grilla de
+     * la que SALE (VIEJA: la luz se cuela por las paredes de la seccion nueva hasta que se refresca).
+     *
+     * <p>POR QUE EL SELLO Y NO UN CURSOR QUE SE REINICIE: el barrido entero son 256 secciones y el
+     * presupuesto son 4 por frame; si la caja se mueve cada pocos segundos, reiniciar el cursor hacia
+     * que el barrido no terminase nunca =&gt; la grilla se quedaba con los datos de secciones viejas
+     * (y de secciones que ya no existian) =&gt; la luz atravesaba las paredes.
+     */
+    private static final long[] slotStamp = new long[SLOTS];
+    /** Cursor de la busqueda de secciones viejas (recorre las 256 posiciones de la caja). */
+    private static int staleCursor;
+
     private static long uploads;
     private static long missingSections;
 
@@ -128,15 +145,57 @@ public final class VoxelOccupancyBuffer {
                             VkCommandBuffer cb, int slotsPerFrame) {
         ensureAnchor(anchorSx, anchorSy, anchorSz);
         int n = Math.max(1, Math.min(slotsPerFrame, SLOTS));
-        for (int i = 0; i < n; i++) {
+        int done = 0;
+        // [DELTA] P6 (2026-10-20): LAS SECCIONES VIEJAS PRIMERO (las que ENTRARON en la caja: su slot
+        // del anillo tiene la grilla de la seccion que salio). Es lo que hace que la grilla (y por
+        // tanto la SOMBRA de bloques) sea correcta en las secciones nuevas sin releer las 256.
+        // El presupuesto DOBLE es solo durante la recuperacion (el regimen normal sigue en 4/frame).
+        while (done < n * 2) {
+            int pos = nextStaleSlot();
+            if (pos < 0) {
+                break;
+            }
+            writeSlot(level, pos);
+            done++;
+        }
+        // El barrido de seguridad (los cambios del mundo que no pasan por un evento).
+        while (done < n) {
             writeSlot(level, rebuildCursor);
             rebuildCursor = (rebuildCursor + 1) % SLOTS;
+            done++;
         }
         if (cb != null) {
             buffer().reset();
             buffer().recordCopyCmd(staging());
             uploads++;
         }
+    }
+
+    /**
+     * [DELTA] P6 (2026-10-20): LA SIGUIENTE SECCION VIEJA de la caja (-1 si no hay).
+     *
+     * <p>"Vieja" = su slot del anillo tiene la grilla de otra seccion de mundo.
+     */
+    private static int nextStaleSlot() {
+        if (originSx == Integer.MIN_VALUE) {
+            return -1;
+        }
+        for (int i = 0; i < SLOTS; i++) {
+            int pos = (staleCursor + i) % SLOTS;
+            int x = pos % BOX_X;
+            int rest = pos / BOX_X;
+            int z = rest % BOX_Z;
+            int y = rest / BOX_Z;
+            int sx = originSx + x;
+            int sy = originSy + y;
+            int sz = originSz + z;
+            int rslot = ringSlot(sx, sy, sz);
+            if (slotStamp[rslot] != SectionEmitters.sectionStamp(sx, sy, sz)) {
+                staleCursor = (pos + 1) % SLOTS;
+                return pos;
+            }
+        }
+        return -1;
     }
 
     /**
@@ -234,6 +293,10 @@ public final class VoxelOccupancyBuffer {
         }
         STAGING.position(base);
         STAGING.put(SCRATCH);
+        // [DELTA] P6 (2026-10-20): EL SELLO. Este slot del anillo tiene ahora la grilla de ESTA
+        // seccion de mundo => el barrido no la tiene que volver a leer (hasta que la caja se mueva y
+        // otra seccion le robe el slot).
+        slotStamp[ringSlot(wx, wy, wz)] = SectionEmitters.sectionStamp(wx, wy, wz);
         if (changed) {
             OrganelliumField.markDirtyAroundWorld(wx, wy, wz);
         }

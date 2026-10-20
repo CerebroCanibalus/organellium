@@ -75,6 +75,36 @@ public final class SectionEmitters {
 
     /** Cursor del refresco incremental + ultimo origen visto (si cambia, el mapeo slot->seccion es viejo). */
     private static int cursor;
+    /**
+     * [DELTA] P6 (2026-10-20): EL SELLO DE CADA SECCION EN SU SLOT DEL ANILLO.
+     *
+     * <p>QUE ES: para cada slot del anillo, que seccion de MUNDO tiene AHORA los datos. Con el anillo
+     * (el "scroll" del atlas), las secciones que SIGUEN dentro de la caja conservan sus datos cuando
+     * la caja se mueve (no hay que releerlas: eso es lo que hace el anillo barato) y las que ENTRAN
+     * reciben el slot de la que SALE (datos VIEJOS de otra seccion).
+     *
+     * <p>POR QUE HACE FALTA (el bug que dejo el near tier MUERTO): antes, cuando la caja se movia,
+     * el barrido VOLVIA A EMPEZAR POR EL PRINCIPIO (cursor = 0). El barrido son 256 secciones y el
+     * presupuesto son 4 por frame: si la caja se mueve cada pocos segundos, el barrido NUNCA
+     * terminaba =&gt; los emisores de las secciones nuevas no llegaban NUNCA al compute =&gt; el campo
+     * de irradiancia quedaba NEGRO (sin luz de bloques, sin sombras y sin color: exactamente lo que
+     * reporto el General). Con el sello, el barrido NO se reinicia: primero refresca las secciones
+     * VIEJAS (las que entraron) y despues sigue con el resto.
+     */
+    private static final long[] slotStamp = new long[SECTIONS];
+    /** Cursor de la busqueda de secciones viejas (recorre las 256 posiciones de la caja). */
+    private static int staleCursor;
+
+    /**
+     * [DELTA] P6 (2026-10-20): Empaqueta una seccion de mundo en 63 bits (21 por eje).
+     *
+     * <p>POR QUE SIN SIGNO: los negativos tambien tienen que tener sello propio (con el signo, el
+     * bit alto se contaminaria entre ejes y dos secciones distintas podrian dar el mismo sello).
+     */
+    public static long sectionStamp(int sx, int sy, int sz) {
+        return ((long) (sx & 0x1FFFFF) << 42) | ((long) (sy & 0x1FFFFF) << 21) | (sz & 0x1FFFFF);
+    }
+
     private static int lastOriginSx = Integer.MIN_VALUE;
     private static int lastOriginSy;
     private static int lastOriginSz;
@@ -102,7 +132,8 @@ public final class SectionEmitters {
      * al mover la caja, todas las secciones cambiaban de slot y habia que re-hornear las 256.
      */
     public static void writeSlot(LevelReader level, int slot, int sx, int sy, int sz) {
-        int base = VoxelOccupancyBuffer.ringSlot(sx, sy, sz) * UINTS_PER_SECTION;
+        int rslot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
+        int base = rslot * UINTS_PER_SECTION;
         int count = 0;
         boolean changed = false;
         if (level != null) {
@@ -148,6 +179,10 @@ public final class SectionEmitters {
             changed = true;
         }
         STAGING_I.put(base, count);
+        // [DELTA] P6 (2026-10-20): EL SELLO. A partir de aqui, este slot tiene los datos de ESTA
+        // seccion de mundo => el barrido ya no lo tiene que refrescar (hasta que la caja se mueva y
+        // otra seccion le robe el slot).
+        slotStamp[rslot] = sectionStamp(sx, sy, sz);
         if (changed) {
             OrganelliumField.markDirtyAroundWorld(sx, sy, sz);
         }
@@ -170,13 +205,44 @@ public final class SectionEmitters {
             lastOriginSx = originSx;
             lastOriginSy = originSy;
             lastOriginSz = originSz;
-            cursor = 0;
-            // La caja se movio: el mapeo slot -> seccion es OTRO, asi que el buffer deja de estar
-            // asentado hasta que se rehaga entero.
-            writtenSinceReset = 0;
+            // [DELTA] P6 (2026-10-20): EL BARRIDO NO SE REINICIA.
+            //
+            // ANTES: `cursor = 0` => el barrido entero (256 secciones, 4 por frame = 64 frames)
+            // volvia a empezar con cada movimiento de la caja. Con la caja moviendose cada 3-10 s y
+            // el juego a 20-30 fps, el barrido NUNCA terminaba => los emisores de las secciones nuevas
+            // NO LLEGABAN NUNCA al compute => el campo de irradiancia quedaba NEGRO: sin luz de
+            // bloques, sin sombras de bloques y sin color. Era el near tier entero, muerto.
+            //
+            // AHORA: el cursor sigue (las secciones que siguen dentro conservan sus emisores: para eso
+            // es el anillo) y las secciones VIEJAS (las que entraron en la caja) se refrescan PRIMERO
+            // (ver `nextStaleSlot`), que es lo que hace falta para que la luz exista.
+            staleCursor = 0;
         }
         int n = Math.max(1, Math.min(slotsPerFrame, SECTIONS));
-        for (int i = 0; i < n; i++) {
+        int done = 0;
+        // (1) LAS VIEJAS PRIMERO: las secciones que ENTRARON en la caja (su slot del anillo tiene los
+        // datos de la seccion que salio). Sin esto, su luz seria la de otro sitio (la "filtracion").
+        //
+        // EL PRESUPUESTO DOBLE (y el barrido de seguridad en pausa): durante la recuperacion hay que
+        // catchar hasta 192 secciones (las que entran cuando la caja se mueve 2 secciones) y con 4 por
+        // frame serian 48 frames (~0,8 s de luz faltante en el borde de la caja). Con 8 por frame son
+        // 24 frames. En el regimen normal (nada viejo) el trabajo es el de siempre: 4 por frame.
+        while (done < n * 2) {
+            int pos = nextStaleSlot(originSx, originSy, originSz);
+            if (pos < 0) {
+                break;
+            }
+            int x = pos % VoxelOccupancyBuffer.BOX_X;
+            int rest = pos / VoxelOccupancyBuffer.BOX_X;
+            int z = rest % VoxelOccupancyBuffer.BOX_Z;
+            int y = rest / VoxelOccupancyBuffer.BOX_Z;
+            writeSlot(level, pos, originSx + x, originSy + y, originSz + z);
+            done++;
+        }
+        // (2) El barrido de seguridad: los cambios del mundo que NO pasan por un evento (explosiones,
+        // pistones, fluidos). Es el round-robin de siempre (y NO corre mientras hay secciones viejas:
+        // esas tienen prioridad, su luz es la que falta).
+        while (done < n) {
             int slot = cursor;
             cursor = (cursor + 1) % SECTIONS;
             int x = slot % VoxelOccupancyBuffer.BOX_X;
@@ -184,12 +250,94 @@ public final class SectionEmitters {
             int z = rest % VoxelOccupancyBuffer.BOX_Z;
             int y = rest / VoxelOccupancyBuffer.BOX_Z;
             writeSlot(level, slot, originSx + x, originSy + y, originSz + z);
+            done++;
         }
         if (cb != null) {
             buffer().reset();
             buffer().recordCopyCmd(staging());
             uploads++;
         }
+    }
+
+    /**
+     * [DELTA] P6 (2026-10-20): LA SIGUIENTE SECCION VIEJA de la caja.
+     *
+     * <p>Devuelve la POSICION dentro de la caja (-1 si no hay ninguna). "Vieja" = su slot del anillo
+     * tiene los datos de otra seccion de mundo (la que salio de la caja).
+     *
+     * <p>POR QUE UN CURSOR Y NO UN BARRIDO COMPLETO: recorrer las 256 posiciones por frame es
+     * barato (256 comparaciones) y el cursor hace que el caso normal (nada viejo) cueste 256
+     * comparaciones, no 256 lecturas de seccion.
+     */
+    private static int nextStaleSlot(int ox, int oy, int oz) {
+        for (int i = 0; i < SECTIONS; i++) {
+            int pos = (staleCursor + i) % SECTIONS;
+            int x = pos % VoxelOccupancyBuffer.BOX_X;
+            int rest = pos / VoxelOccupancyBuffer.BOX_X;
+            int z = rest % VoxelOccupancyBuffer.BOX_Z;
+            int y = rest / VoxelOccupancyBuffer.BOX_Z;
+            int sx = ox + x;
+            int sy = oy + y;
+            int sz = oz + z;
+            int rslot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
+            if (slotStamp[rslot] != sectionStamp(sx, sy, sz)) {
+                staleCursor = (pos + 1) % SECTIONS;
+                return pos;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * [DELTA] P6 (2026-10-20): CUANTOS EMISORES HAY AHORA en la caja (el estado ACTUAL, no el
+     * acumulado desde el arranque).
+     *
+     * <p>Es el numero que dice si el near tier tiene materia prima: si es 0, el campo de
+     * irradiancia esta NECESARIAMENTE negro (y con el, no hay luz de bloques, ni sombras de bloques,
+     * ni color).
+     */
+    public static int totalInBox() {
+        int n = 0;
+        for (int slot = 0; slot < SECTIONS; slot++) {
+            n += count(slot);
+        }
+        return n;
+    }
+
+    /** [DELTA] P6 (2026-10-20): cuantas secciones de la caja tienen AL MENOS un emisor. */
+    public static int sectionsWithEmittersInBox() {
+        int n = 0;
+        for (int slot = 0; slot < SECTIONS; slot++) {
+            if (count(slot) > 0) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /**
+     * [DELTA] P6 (2026-10-20): CUANTAS SECCIONES ESTAN VIEJAS (su slot tiene datos de otra seccion).
+     *
+     * <p>Si este numero no baja a 0, el near tier no tiene los datos del mundo => su luz no puede
+     * existir. Es el numero que hace falta para distinguir "no hay antorchas cerca" de "el barrido
+     * no llega".
+     */
+    public static int staleInBox(int ox, int oy, int oz) {
+        int n = 0;
+        for (int pos = 0; pos < SECTIONS; pos++) {
+            int x = pos % VoxelOccupancyBuffer.BOX_X;
+            int rest = pos / VoxelOccupancyBuffer.BOX_X;
+            int z = rest % VoxelOccupancyBuffer.BOX_Z;
+            int y = rest / VoxelOccupancyBuffer.BOX_Z;
+            int sx = ox + x;
+            int sy = oy + y;
+            int sz = oz + z;
+            int rslot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
+            if (slotStamp[rslot] != sectionStamp(sx, sy, sz)) {
+                n++;
+            }
+        }
+        return n;
     }
 
     private static int clamp255(int v) {
@@ -343,9 +491,18 @@ public final class SectionEmitters {
      * <p>Existe por una razon MEDIDA: la recoleccion es amortizada (~1 s) y la sonda disparaba a los
      * ~3 frames => comparaba CERO CONTRA CERO y decia OK. Un gate trivialmente verdadero es peor que no
      * tener gate, porque se cita como prueba. El consumidor que necesite datos reales espera a esto.
+     *
+     * <p>[DELTA] P6 (2026-10-20): el criterio ya NO es "dimos una vuelta" sino "NO HAY SECCIONES
+     * VIEJAS": con el anillo, los datos de las secciones que siguen dentro se conservan, y las que
+     * entran se refrescan por el sello. Comparar contra el contador de escrituras daba "settled"
+     * cuando en realidad faltaba la mitad de la caja.
      */
     public static boolean settled() {
-        return writtenSinceReset >= SECTIONS;
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox == Integer.MIN_VALUE) {
+            return false;
+        }
+        return staleInBox(ox, VoxelOccupancyBuffer.originSy(), VoxelOccupancyBuffer.originSz()) == 0;
     }
 
     public static String stats() {
