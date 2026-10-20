@@ -241,6 +241,14 @@ def parse_log(log_path):
         "phase_work": [],
         "parallelism": [],
         "wall_per_chunk": [],
+        # [Pipeline] SONDA SERVER-SIDE (2026-10-20): request->FULL del SERVIDOR.
+        # (La de Cauce es del CLIENTE; esta es la del server.) El histograma es ACUMULATIVO,
+        # asi que el valor FINAL de la corrida es el que se usa (las claves _final).
+        "pipeline_p50_final": [],
+        "pipeline_p95_final": [],
+        "pipeline_p99_final": [],
+        "pipeline_completed_final": [],
+        "pipeline_inflight_final": [],
     }
 
     with open(log_path, "r", encoding="utf-8", errors="replace") as f:
@@ -249,6 +257,9 @@ def parse_log(log_path):
     last_offloads = 0
     last_worker_time = 0.0
     gate_flags = {}
+    # [Pipeline] server-side: el histograma es ACUMULATIVO => guardamos el ULTIMO valor
+    # (el de la corrida completa), no el promedio de las ventanas.
+    last_pipeline = {"p50": None, "p95": None, "p99": None, "completed": None, "inflight": None}
 
     for line in lines:
         # --- [Pregen] START / DONE / progress / tickets ---
@@ -287,6 +298,23 @@ def parse_log(log_path):
         m = re.search(r"\[Throughput\].*chunksPerSec=([0-9.]+)", line)
         if m:
             samples["harness_chunks_per_sec"].append(float(m.group(1)))
+
+        # --- [Pipeline] sonda server-side (request -> FULL) ---
+        # Formato: [Pipeline] server request->ready n=225 p50=4095ms p95=5791ms p99=8191ms
+        #          max=9575ms fail=0 | vuelo=303 (Little: ...)
+        m = re.search(r"\[Pipeline\] server request->ready n=(\d+)", line)
+        if m:
+            last_pipeline["completed"] = int(m.group(1))
+        m = re.search(
+            r"\[Pipeline\].*?p50=([0-9.]+)ms.*?p95=([0-9.]+)ms.*?p99=([0-9.]+)ms", line
+        )
+        if m:
+            last_pipeline["p50"] = float(m.group(1))
+            last_pipeline["p95"] = float(m.group(2))
+            last_pipeline["p99"] = float(m.group(3))
+        m = re.search(r"\[Pipeline\].*?vuelo=(\d+)", line)
+        if m:
+            last_pipeline["inflight"] = int(m.group(1))
 
         # --- Chunk total + phases ---
         m = re.search(r"chunk total p50=([0-9.]+)ms", line)
@@ -385,6 +413,11 @@ def parse_log(log_path):
         mm = re.search(r"fallbacks=(\d+)", line)
         if mm and "Batching" in line:
             samples["batching_fallbacks"].append(int(mm.group(1)))
+
+    # Volcar la ULTIMA lectura de la sonda server-side (histograma acumulativo).
+    for key, val in last_pipeline.items():
+        if val is not None:
+            samples[f"pipeline_{key}_final"].append(val)
 
     # Calcular estadisticas
     out = {}
@@ -770,6 +803,11 @@ def compare(a_metrics, b_metrics, threshold_pct=5.0):
         ("mspt_p99", "ms", "MSPT p99 (live)"),
         ("mspt_max", "ms", "MSPT max (live)"),
         ("fastnoise_avg_ms", "ms", "FastNoise avg"),
+        # [Pipeline] SONDA SERVER-SIDE (2026-10-20): la latencia REAL del servidor.
+        # (Las de Cauce son del cliente: no sirven para decidir sobre el server.)
+        ("pipeline_p50_final", "ms", "SERVER request->ready p50"),
+        ("pipeline_p95_final", "ms", "SERVER request->ready p95"),
+        ("pipeline_p99_final", "ms", "SERVER request->ready p99"),
     ]
     # Metricas donde MAYOR es MEJOR (throughput)
     throughput_keys = [
@@ -778,6 +816,9 @@ def compare(a_metrics, b_metrics, threshold_pct=5.0):
         ("harness_chunks_per_sec", " ch/s", "Harness chunksPerSec"),
         ("tps", "", "TPS avg"),
         ("parallelism", "", "parallelism (fases concurrentes)"),
+        # [Pipeline] server-side: chunks que llegaron a FULL y los que estaban en vuelo.
+        ("pipeline_completed_final", "", "SERVER chunks FULL (n)"),
+        ("pipeline_inflight_final", "", "SERVER chunks en vuelo"),
     ]
     # Contadores (informativo)
     counter_keys = [

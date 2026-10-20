@@ -20,7 +20,24 @@ public class ClientPlayNetworkHandlerMixin {
     @Shadow
     private ClientLevel level;
 
-    @Inject(method = "handleLevelChunkWithLight", at = @At("RETURN"))
+    /**
+     * [DELTA] 2026-10-20 - LA MARCA "RECIBIDO" VA EN EL HEAD, NO EN EL RETURN.
+     *
+     * <p><b>El bug que esto arregla (medido, no supuesto)</b>: con la marca en el RETURN, la
+     * cadena quedaba INVERTIDA. `handleLevelChunkWithLight` procesa el paquete y dentro llama a
+     * `ClientLevel.onChunkLoaded` => ese es el momento en que el chunk "esta listo" (la marca
+     * "ready"). O sea: la marca "ready" ocurre DURANTE el procesamiento del paquete, y la marca
+     * "recibido" (en el RETURN) ocurre DESPUES. Resultado: el snapshot lo crea el hook "ready"
+     * con `received = 0` => la latencia NUNCA se mide => la linea [Cauce] no se loguea.
+     *
+     * <p>Evidencia (corrida con el backend canonico Vulkan, 2026-10-20):
+     * {@code ESLABONES: paquete=242 ready=242 (conReceived=0)} => los dos hooks disparan, pero
+     * nunca se cruzan => 0 muestras.</p>
+     *
+     * <p>Con la marca en el HEAD, el orden es "paquete recibido -> chunk cargado" (que es la
+     * latencia que el jugador siente) en los DOS backends.</p>
+     */
+    @Inject(method = "handleLevelChunkWithLight", at = @At("HEAD"))
     private void onChunkDataReceived(ClientboundLevelChunkWithLightPacket packet, CallbackInfo ci) {
         ChunkLifecycleMetrics.getInstance().recordChunkReceived(this.level, packet.getX(), packet.getZ());
     }

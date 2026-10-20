@@ -16,6 +16,7 @@ import team.visceral.organellium.render.bridge.cauce.CauceGameTestSession;
 import team.visceral.organellium.render.bridge.cauce.scheduler.CauceLane;
 
 import java.util.Locale;
+import java.util.concurrent.atomic.LongAdder;
 
 // Registra scheduled→built→rendered y expone las latencias que /organellium cauce
 // status muestra al jugador.
@@ -41,7 +42,31 @@ public class ChunkLifecycleMetrics {
     private int submitAccepted = 0;
     private int submitRejected = 0;
 
+    // [DELTA] 2026-10-20 - CONTADORES DE ESLABONES (diagnostico de la cadena muda).
+    //
+    // La cadena del cliente es: PAQUETE (received) -> EVENTO DEL TRACKER (status ready) ->
+    // schedule -> build -> upload -> visible. La latencia `received->ready` solo se mide si
+    // los DOS primeros eslabones disparan: si el evento del tracker nunca llega, la linea
+    // [Cauce] no se loguea NUNCA y el silencio es AMBIGUO (no se sabe que eslabon falta).
+    // Con estos contadores, el silencio DICE cual es.
+    //
+    // Hallazgo 2026-10-20: la linea [Cauce] NO aparecia en ninguna corrida reciente (0 de N
+    // logs) mientras el proyecto citaba sus numeros => la metrica del cliente llevaba tiempo
+    // MUERTA y las cifras venidas de ahi eran de corridas viejas.
+    private final LongAdder hookReceived = new LongAdder();
+    private final LongAdder hookStatusReady = new LongAdder();
+    private final LongAdder hookBuildScheduled = new LongAdder();
+    private final LongAdder hookBuilt = new LongAdder();
+    private final LongAdder hookUploaded = new LongAdder();
+    private final LongAdder hookVisible = new LongAdder();
+    /** "status ready" que encontro un snapshot con `received != 0` (o sea, muestra utilizable). */
+    private final LongAdder readyWithReceived = new LongAdder();
+
     private long lastLogTime = System.currentTimeMillis();
+    /** Ventanas sin actividad consecutivas (se loguea 1 de cada IDLE_LOG_EVERY). */
+    private int idleWindows;
+    /** Cada cuantas ventanas sin actividad se registra el "SIN ACTIVIDAD" (12 = 1 min). */
+    private static final int IDLE_LOG_EVERY = 12;
 
     private ChunkLifecycleMetrics() {
     }
@@ -52,6 +77,7 @@ public class ChunkLifecycleMetrics {
 
     public synchronized void recordChunkReceived(ClientLevel world, int chunkX, int chunkZ) {
         long now = System.nanoTime();
+        hookReceived.increment();
 
         for (int y = world.getMinSection(); y < world.getMaxSection(); y++) {
             long key = SectionPos.asLong(chunkX, y, chunkZ);
@@ -64,6 +90,7 @@ public class ChunkLifecycleMetrics {
 
     public synchronized void recordChunkStatusReady(ClientLevel world, int chunkX, int chunkZ) {
         long now = System.nanoTime();
+        hookStatusReady.increment();
 
         for (int y = world.getMinSection(); y < world.getMaxSection(); y++) {
             long key = SectionPos.asLong(chunkX, y, chunkZ);
@@ -74,10 +101,15 @@ public class ChunkLifecycleMetrics {
                 pending.put(key, snapshot);
             }
 
+            // [DELTA] 2026-10-20: el PRIMER "ready" gana. La marca se llama desde DOS sitios
+            // (el camino GL: el evento del tracker; y el camino agnostico: el chunk cargado en
+            // el nivel) => sin este guardia la latencia se contaria DOS veces.
+            long prevReady = snapshot.statusReady;
             snapshot.statusReady = now;
 
-            if (snapshot.received != 0) {
+            if (snapshot.received != 0 && prevReady == 0L) {
                 addLatency(receivedToReady, snapshot.received, now);
+                readyWithReceived.increment();
             }
         }
 
@@ -86,6 +118,7 @@ public class ChunkLifecycleMetrics {
 
     public synchronized void recordBuildScheduled(long sectionKey) {
         long now = System.nanoTime();
+        hookBuildScheduled.increment();
         Snapshot snapshot = pending.computeIfAbsent(sectionKey, k -> new Snapshot());
 
         // Avoid counting the same scheduling attempt multiple times if the section is
@@ -120,6 +153,7 @@ public class ChunkLifecycleMetrics {
 
     public synchronized void recordBuilt(long sectionKey) {
         long now = System.nanoTime();
+        hookBuilt.increment();
         Snapshot snapshot = pending.get(sectionKey);
 
         if (snapshot == null) {
@@ -137,6 +171,7 @@ public class ChunkLifecycleMetrics {
 
     public synchronized void recordUploaded(long sectionKey) {
         long now = System.nanoTime();
+        hookUploaded.increment();
         Snapshot snapshot = pending.get(sectionKey);
 
         if (snapshot == null) {
@@ -154,6 +189,7 @@ public class ChunkLifecycleMetrics {
 
     public synchronized void recordVisible(long sectionKey) {
         long now = System.nanoTime();
+        hookVisible.increment();
         Snapshot snapshot = pending.remove(sectionKey);
 
         if (snapshot == null) {
@@ -184,9 +220,24 @@ public class ChunkLifecycleMetrics {
 
         cleanupStaleSnapshots();
 
-        if (endToEnd.isEmpty() && receivedToReady.isEmpty()) {
+        // [DELTA] 2026-10-20: el silencio DEBE SER INFORMATIVO.
+        //
+        // Antes: si no habia muestras, NO se logueaba nada => "no hay linea [Cauce]" era
+        // ambiguo (no se sabia si el instrumento estaba muerto, si la cadena no se movia, o
+        // si el log se perdia). Con los contadores de eslabones, la ventana se registra
+        // siempre que hubo actividad, y una vez por minuto cuando no la hubo (marcado
+        // "SIN ACTIVIDAD"), que es el estado normal con el jugador quieto.
+        long hooks = hookReceived.sum() + hookStatusReady.sum() + hookVisible.sum();
+        boolean hayMuestras = !(endToEnd.isEmpty() && receivedToReady.isEmpty());
+        if (!hayMuestras && hooks == 0) {
+            idleWindows++;
+            if (idleWindows % IDLE_LOG_EVERY != 0) {
+                return;
+            }
+            LOGGER.info("[Cauce] SIN ACTIVIDAD (paquete=0 ready=0 vis=0) | " + eslabones());
             return;
         }
+        idleWindows = 0;
 
         LOGGER.info(buildReport());
         // W2.5: telemetría VERTIGO en la misma ventana (auto-log para A/B automatizados).
@@ -197,6 +248,15 @@ public class ChunkLifecycleMetrics {
                 + team.visceral.organellium.render.bridge.cauce.metrics.VertigoMetrics.getInstance().report());
 
         clearLatencies();
+    }
+
+    /** Los contadores de eslabones (para el log de "SIN ACTIVIDAD" y para diagnostico). */
+    private String eslabones() {
+        return String.format(Locale.ROOT,
+                "ESLABONES: paquete=%d ready=%d (conReceived=%d) sched=%d built=%d up=%d vis=%d pend=%d",
+                hookReceived.sum(), hookStatusReady.sum(), readyWithReceived.sum(),
+                hookBuildScheduled.sum(), hookBuilt.sum(), hookUploaded.sum(), hookVisible.sum(),
+                pending.size());
     }
 
     public synchronized Component currentReport() {
@@ -222,7 +282,8 @@ public class ChunkLifecycleMetrics {
                 "[Cauce] chunk lifecycle latencies (ms) over last ~5s | " +
                         "received->ready: %s | ready->scheduled: %s | scheduled->built: %s | " +
                         "built->uploaded: %s | uploaded->visible: %s | e2e: %s | " +
-                        "ADMIT accepted=%d rejected=%d ratio=%.1f%%",
+                        "ADMIT accepted=%d rejected=%d ratio=%.1f%% | " +
+                        "ESLABONES: paquete=%d ready=%d (conReceived=%d) sched=%d built=%d up=%d vis=%d pend=%d",
                 formatLatency(receivedToReady),
                 formatLatency(readyToScheduled),
                 formatLatency(scheduledToBuilt),
@@ -232,7 +293,15 @@ public class ChunkLifecycleMetrics {
                 this.submitAccepted,
                 this.submitRejected,
                 this.submitAccepted + this.submitRejected == 0 ? 0.0
-                        : 100.0 * this.submitRejected / (this.submitAccepted + this.submitRejected)
+                        : 100.0 * this.submitRejected / (this.submitAccepted + this.submitRejected),
+                hookReceived.sum(),
+                hookStatusReady.sum(),
+                readyWithReceived.sum(),
+                hookBuildScheduled.sum(),
+                hookBuilt.sum(),
+                hookUploaded.sum(),
+                hookVisible.sum(),
+                pending.size()
         );
     }
 
