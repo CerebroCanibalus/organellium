@@ -245,11 +245,10 @@ void main() {
                         // (la propagacion va a los 6 vecinos de cara y a las diagonales, con la regla de
                         // las celdas rozadas) => la luz de una antorcha es un CUBO, no un diamante.
                         // Con Manhattan (un diamante) la luz solo llegaba en los ejes: la lava alumbra
-                        // el suelo de abajo pero las paredes de al lado quedaban a oscuras => el
+                        // el suelo de abajo pero las paredes de al lado quedan a oscuras => el
                         // reporte del General "la lava ilumina parcialmente".
                         // ESPEJO EN JAVA: `OrganelliumField.referenceChecksum` (mismo max).
-                        int dist = max(abs(blk.x - ep.x), max(abs(blk.y - ep.y), abs(blk.z - ep.z)));
-                        if (dist >= reach) {
+                        int dist = max(abs(blk.x - ep.x), max(abs(blk.y - ep.y), abs(blk.z - ep.z)));                        if (dist >= reach) {
                             continue;
                         }
                         // [DELTA] P1 (2026-10-20): LA CURVA DE VANILLA: el nivel baja 1 por bloque =>

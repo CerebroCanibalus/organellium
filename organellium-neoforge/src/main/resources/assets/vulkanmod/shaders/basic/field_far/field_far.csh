@@ -130,7 +130,11 @@ void main() {
     }
 
     // La INTENSIDAD es la suma (la luz que llega de verdad) y el COLOR es el promedio ponderado.
-    float inten = min(wsum, 1.0);
+    // [DELTA] P5-fix (2026-10-20): LA SUMA SE TOPA. En un campo de lava hay cientos de emisores
+    // dentro del alcance => la suma se saturaba a 1 => el gather pintaba el color del emisor (rojo)
+    // a plena intensidad por toda la zona => "el velo rojo" que reporto el General. El tope es
+    // pequeno: la luz transportada es un Relleno de las sombras, no un foco.
+    float inten = min(wsum, 0.30);
     vec3 col = (wsum > 1.0e-5) ? (sum / wsum) : vec3(0.0);
     imageStore(farGather, texel, vec4(col * inten, 1.0));
 }
