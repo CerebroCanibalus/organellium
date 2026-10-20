@@ -62,7 +62,8 @@ layout (push_constant) uniform SplatPush {
     uint orgZ;
     uint count;
     float kFar;
-    uint pad0;
+    // [DELTA] P7.4: el peso del REBOTE (float, no uint: el rebote es una fraccion).
+    float pad0;
     uint pad1;
     uint pad2;
 } pc;
@@ -189,9 +190,13 @@ void main() {
         vec3 nearVal = vec3(float(outv.r), float(outv.g), float(outv.b)) / 255.0;
         const vec3 LUMA = vec3(0.299, 0.587, 0.114);
         vec3 chosen = (dot(farVal, LUMA) > dot(nearVal, LUMA)) ? farVal : nearVal;
-        outv.r = uint(clamp(chosen.r, 0.0, 1.0) * 255.0 + 0.5);
-        outv.g = uint(clamp(chosen.g, 0.0, 1.0) * 255.0 + 0.5);
-        outv.b = uint(clamp(chosen.b, 0.0, 1.0) * 255.0 + 0.5);
+        // [DELTA] P7.4: EL REBOTE se SUMA (es la misma luz, la que bounced: no es una segunda luz).
+        // `pc.pad0` es el peso del rebote (0 = sin rebote).
+        vec3 bounce = imageLoad(farBounce, farTexel(farSlot)).rgb * pc.pad0;
+        vec3 total = chosen + bounce;
+        outv.r = uint(clamp(total.r, 0.0, 1.0) * 255.0 + 0.5);
+        outv.g = uint(clamp(total.g, 0.0, 1.0) * 255.0 + 0.5);
+        outv.b = uint(clamp(total.b, 0.0, 1.0) * 255.0 + 0.5);
 
         imageStore(fieldB, texel, outv);
     }

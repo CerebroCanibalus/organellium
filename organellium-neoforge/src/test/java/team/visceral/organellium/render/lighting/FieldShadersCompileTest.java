@@ -23,6 +23,10 @@ class FieldShadersCompileTest {
     private static final String SPLAT = "/assets/vulkanmod/shaders/basic/field_splat/field_splat";
     // [DELTA] P3 (2026-10-20): EL FAR TIER (el compute del grafo de celdas con la propagacion).
     private static final String FAR = "/assets/vulkanmod/shaders/basic/field_far/field_far";
+    // [DELTA] P7.4 (2026-10-20): EL REBOTE (el compute que junta la luz de las celdas vecinas: la que
+    // dobla una esquina). Se compila aqui por lo mismo que los demas: un error de GLSL en un .csh
+    // solo aparece al lanzar el cliente.
+    private static final String BOUNCE = "/assets/vulkanmod/shaders/basic/field_bounce/field_bounce";
     // [DELTA] P4 (2026-10-20): los dos computes del CACHE (la subida de una seccion y el readback).
     private static final String UPLOAD = "/assets/vulkanmod/shaders/basic/field_upload/field_upload";
     private static final String READBACK = "/assets/vulkanmod/shaders/basic/field_readback/field_readback";
@@ -45,6 +49,12 @@ class FieldShadersCompileTest {
     void fieldFarComputesToSpirv() {
         assumeWindows();
         compile(FAR + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
+    }
+
+    @Test
+    void fieldBounceComputesToSpirv() {
+        assumeWindows();
+        compile(BOUNCE + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
     }
 
     @Test

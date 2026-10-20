@@ -554,6 +554,10 @@ public final class OrganelliumField {
                 // cambia el near tier o la caja (no hace falta reset ni iteraciones).
                 OrganelliumFarField.updateSource(cb, worldChanged || originMoved || firstTime);
                 lastFarVersion = worldVersion;
+                // [DELTA] P7.4 (2026-10-20): EL REBOTE corre TODOS los frames (es lo que acumula los
+                // saltos: cada frame la luz recorre una celda mas => los rebotes de 2, 3 y 4 saltos
+                // salen gratis, con un frame de retardo por salto, que es el retardo que aceptamos).
+                OrganelliumFarField.updateBounce(cb);
             }
             // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (despues del horneado: lee el campo
             // horneado y escribe el composito). Las fuentes se suben por transferencia y el compute las
@@ -1495,7 +1499,9 @@ public final class OrganelliumField {
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                         // [DELTA] P5: la mascara de tiles validos (binding 5 del shader).
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        // [DELTA] P7.4 (2026-10-20): EL REBOTE (binding 6 del shader).
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                 SPLAT_PUSH_SIZE);
         // [DELTA] P4 (2026-10-20): LA SUBIDA (una seccion del cache al atlas) y el READBACK
         // (el atlas a la CPU, para poder guardarlo). Los dos son computes de una imagen + un buffer.
@@ -1815,7 +1821,9 @@ public final class OrganelliumField {
             // [DELTA] P3 (2026-10-20): el peso de la luz TRANSPORTADA (el far tier). Con 0, el far tier
             // no aporta (kill-switch real).
             SPLAT_PUSH.putFloat(OrganelliumFarField.K_FAR);
-            SPLAT_PUSH.putInt(0);
+            // [DELTA] P7.4 (2026-10-20): el peso del REBOTE en la composicion (float). 1.0 = tal cual
+            // (el rebote ya trae su propia atenuacion por salto, que es el knob del compute).
+            SPLAT_PUSH.putFloat(1.0f);
             SPLAT_PUSH.putInt(0);
             SPLAT_PUSH.putInt(0);
             SPLAT_PUSH.flip();
@@ -1833,7 +1841,9 @@ public final class OrganelliumField {
                     // [DELTA] P5: el far tier (el GATHER del paper: la luz transportada).
                     new ComputePipeline.StorageImageResource(OrganelliumFarField.gatherImage().getImageView()),
                     // [DELTA] P4-fix: la mascara de tiles validos (binding 5 del shader).
-                    new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
+                    new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE),
+                    // [DELTA] P7.4 (2026-10-20): EL REBOTE (binding 6 del shader).
+                    new ComputePipeline.StorageImageResource(OrganelliumFarField.bounceImage().getImageView()));
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del
             // `gl_WorkGroupID` + la origen de la caja.
             splatPipeline.dispatch(cb, BOX_X, BOX_Y, BOX_Z);
