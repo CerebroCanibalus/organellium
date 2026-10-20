@@ -38,10 +38,11 @@ import com.mojang.datafixers.util.Pair;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkMap;
+import net.minecraft.server.level.ChunkResult;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.ChunkResult;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -118,6 +119,13 @@ public final class ServerStallWatchdog {
         if (waitMs < THRESHOLD_MS) {
             return;
         }
+        // COMPROBACION: el server thread tiene que estar REALMENTE dentro de getChunk. Si no lo
+        // esta, el estado quedo desfasado (excepcion en getChunk => el hook de RETURN no
+        // corrio) => se resetea y no se reporta un atasco fantasma.
+        if (!serverThreadIsInsideGetChunk(st)) {
+            st.reset();
+            return;
+        }
         // Rate limit: una linea cada 30 s mientras el atasco sigue.
         long now = System.nanoTime();
         long sinceLast = now - lastDumpNanos;
@@ -128,6 +136,25 @@ public final class ServerStallWatchdog {
         lastDumpWaitMs = waitMs;
         st.countTimeout();
         dump(st, waitMs);
+    }
+
+    /** ¿El server thread esta dentro de `getChunk` (o del `managedBlock` que cuelga de el)? */
+    private static boolean serverThreadIsInsideGetChunk(ServerChunkWaitState st) {
+        MinecraftServer server = st.server();
+        if (server == null) {
+            return false;
+        }
+        Thread serverThread = server.getRunningThread();
+        if (serverThread == null) {
+            return false;
+        }
+        for (StackTraceElement f : serverThread.getStackTrace()) {
+            String cn = f.getClassName();
+            if (cn.endsWith("ServerChunkCache") || cn.endsWith("BlockableEventLoop")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void dump(ServerChunkWaitState st, long waitMs) {
@@ -219,7 +246,7 @@ public final class ServerStallWatchdog {
         WorldgenPhaseOffloader pool = WorldgenPhaseOffloader.getInstance();
         int poolActive = pool.poolActive();
         int poolSize = pool.poolSize();
-        int areaWaiting = area.waiting();
+        int areaWaiting = (int) area.waiting();
         if (poolSize > 0 && areaWaiting >= poolSize) {
             return "DEADLOCK DEL AREA LOCK: los " + poolSize + " workers esperan el area lock "
                     + "(areaWaiting=" + areaWaiting + ") => el future de la fase nunca completa";

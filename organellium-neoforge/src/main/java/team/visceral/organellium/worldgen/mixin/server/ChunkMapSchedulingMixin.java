@@ -14,7 +14,6 @@ import team.visceral.cytoplasm.scheduler.async.AsyncScheduler;
 import team.visceral.organellium.engine.scheduler.ChunkPosition;
 import team.visceral.organellium.worldgen.OrganelliumEngineBridge;
 import team.visceral.organellium.worldgen.PhaseRouter;
-import team.visceral.organellium.worldgen.ServerChunkPipeline;
 import team.visceral.organellium.worldgen.VanillaChunkSystemImpl;
 
 import java.util.List;
@@ -48,11 +47,12 @@ public abstract class ChunkMapSchedulingMixin {
             at = @At("HEAD"), cancellable = false)
     private void organellium$onChunkScheduled(ChunkStatus status, ChunkPos pos,
                                               CallbackInfoReturnable<ChunkGenerationTask> cir) {
-        // [DELTA] 2026-10-20 - SONDA SERVER-SIDE (request). Va PRIMERO, antes del corte del
-        // bridge: el instante "el servidor se compromete a generar este chunk" es la otra punta
-        // de la latencia real del servidor (la que el jugador siente). El `received->ready` que
-        // se cita en los docs es de CAUCE (el cliente) y por eso no servia para esto.
-        ServerChunkPipeline.getInstance().request(pos, status);
+        // [DELTA] 2026-10-20: el "request" de la sonda server-side NO va aqui.
+        // `scheduleGenerationTask` se llama UNA VEZ POR CAPA (al generar un chunk, vanilla
+        // programa el status SS de un cuadrado de radio 8 = 289 chunks) => anclar la latencia
+        // ahi mezclaba poblaciones y la Ley de Little daba DESCUADRE (medido: vuelo=241 vs L=27).
+        // El ancla correcta es `GenerationChunkHolder.scheduleChunkGenerationTask` con status
+        // FULL (una vez por chunk pedido) => ver `MixinGenerationChunkHolderPipeline`.
 
         OrganelliumEngineBridge bridge = OrganelliumEngineBridge.getInstance();
         if (!bridge.isEnabled()) {

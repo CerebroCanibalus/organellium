@@ -56,8 +56,13 @@ public final class ServerChunkPipeline {
     private static final boolean ENABLED =
             Boolean.parseBoolean(System.getProperty("organellium.probe.pipeline", "true"));
 
-    /** 1 ms por bucket hasta 2047 ms + 1 de overflow. */
-    private static final int BUCKETS = 2048;
+    /**
+     * Buckets LOG-ESPACIADOS (2 por octava): la resolucion de 1 ms solo servia hasta 2 s y
+     * el caso interesante (la latencia server-side medida) cae en 2-30 s, o sea en overflow.
+     * Con 2 buckets por octava, el bucket i cubre [2^(i/2), 2^((i+1)/2)) ms => ~40% de error
+     * relativo, que es suficiente para un percentil y MUCHO mas util que ">2047".
+     */
+    private static final int BUCKETS = 48;
     private static final int OVERFLOW = BUCKETS;
 
     /** Tope de chunks en vuelo observados (vista 32 => ~4.000; 8x de margen). */
@@ -75,7 +80,8 @@ public final class ServerChunkPipeline {
     private final LongAdder totalCount = new LongAdder();
     private final LongAdder totalSumNs = new LongAdder();
     private final LongAdder failedCount = new LongAdder();
-    private final LongAdder maxNs = new LongAdder();
+    /** Maximo de latencia (LongAdder no tiene accumulateAndGet: es un AtomicLong). */
+    private final java.util.concurrent.atomic.AtomicLong maxNs = new java.util.concurrent.atomic.AtomicLong();
     private final LongAdder purgedCount = new LongAdder();
 
     /** Ventana para la tasa (Little). */
@@ -94,9 +100,15 @@ public final class ServerChunkPipeline {
         return ENABLED;
     }
 
-    /** El servidor se compromete a generar este chunk. */
+    /**
+     * El servidor se compromete a dejar este chunk en el status pedido.
+     *
+     * <p>Solo se cuenta el status FULL: es el que el jugador espera (el chunk que le mandan).
+     * Los status menores son trabajo INTERMEDIO (la capa SS de un vecino) y contarlos mezclaba
+     * poblaciones (=> la Ley de Little no cerraba).</p>
+     */
     public void request(ChunkPos pos, ChunkStatus status) {
-        if (!ENABLED) {
+        if (!ENABLED || status != ChunkStatus.FULL) {
             return;
         }
         long key = pos.toLong();
@@ -121,8 +133,7 @@ public final class ServerChunkPipeline {
     }
 
     private void record(long ns, boolean success) {
-        int ms = (int) (ns / 1_000_000L);
-        int bucket = ms >= BUCKETS ? OVERFLOW : Math.max(0, ms);
+        int bucket = bucketOf(ns / 1_000_000L);
         histCount.incrementAndGet(bucket);
         histSumNs.addAndGet(bucket, ns);
         totalCount.increment();
@@ -133,6 +144,30 @@ public final class ServerChunkPipeline {
             failedCount.increment();
         }
         maxNs.accumulateAndGet(ns, Math::max);
+    }
+
+    /** Indice del bucket log-espaciado (2 por octava) para una latencia en ms. */
+    private static int bucketOf(long ms) {
+        if (ms <= 0) {
+            return 0;
+        }
+        // floor(2 * log2(ms+1)) sin math: el bit mas alto da la octava y el bit siguiente
+        // decide el sub-bucket (2 buckets por octava).
+        long v = ms + 1;
+        int oct = 63 - Long.numberOfLeadingZeros(v);
+        int idx = oct * 2;
+        if (oct > 0 && ((v >>> (oct - 1)) & 1L) != 0L) {
+            idx += 1;
+        }
+        return idx >= BUCKETS ? OVERFLOW : idx;
+    }
+
+    /** Limite inferior del bucket en ms (para el reporte). */
+    private static double bucketLowerMs(int idx) {
+        if (idx <= 0) {
+            return 0.0;
+        }
+        return Math.pow(2.0, idx / 2.0) - 1.0;
     }
 
     /** Purga las entradas en vuelo mas viejas que `maxAgeNs` (fuga, no caso normal). */
@@ -150,7 +185,10 @@ public final class ServerChunkPipeline {
         }
     }
 
-    /** Latencia p50/p95/p99 (ms) de la ventana TOTAL (no se resetea: el histograma es global). */
+    /**
+     * Percentil (ms). Devuelve el LIMITE INFERIOR del bucket (log-espaciado) => es una
+     * underestimate con error de ~40% (declarado). -1 = overflow.
+     */
     public long percentileMs(double p) {
         long total = totalCount.sum();
         if (total <= 0) {
@@ -161,7 +199,10 @@ public final class ServerChunkPipeline {
         for (int i = 0; i < histCount.length(); i++) {
             acc += histCount.get(i);
             if (acc >= target) {
-                return i >= BUCKETS ? -1L : i; // -1 = overflow (> 2047 ms)
+                if (i >= BUCKETS) {
+                    return -1L;
+                }
+                return (long) bucketLowerMs(i);
             }
         }
         return -1L;
@@ -171,9 +212,9 @@ public final class ServerChunkPipeline {
     public String report() {
         long n = totalCount.sum();
         long sumNs = totalSumNs.sum();
-        long max = maxNs.sum();
+        long max = maxNs.get();
         long inflightNow = inflight.size();
-        // Ventana de Little (10 s).
+        // Ventana de Little.
         long now = System.nanoTime();
         long windowNs = now - windowStartNanos;
         double windowSec = windowNs / 1e9;
@@ -184,8 +225,9 @@ public final class ServerChunkPipeline {
         double lPred = x * w / 1000.0;                                     // en chunks
         double lObs = inflightNow;
         return String.format(Locale.ROOT,
-                "[Pipeline] server request->ready n=%d p50=%sms p95=%sms p99=%sms max=%.0fms "
-                        + "fail=%d | vuelo=%d (Little: X=%.2f ch/s W=%.1fms => L=%.0f%s) purgados=%d",
+                "[Pipeline] server request->ready n=%d p50=%s p95=%s p99=%s max=%.0fms "
+                        + "fail=%d | vuelo=%d (Little: X=%.2f ch/s W=%.0fms => L=%.0f%s; "
+                        + "Little SOLO vale en regimen permanente, el pregen es una rafaga) purgados=%d",
                 n, fmtPct(percentileMs(0.50)), fmtPct(percentileMs(0.95)),
                 fmtPct(percentileMs(0.99)), max / 1e6, failedCount.sum(),
                 inflightNow, x, w, lPred, (lObs > 0 && lPred > 0 && Math.abs(lPred - lObs) / lObs > 0.5)
@@ -194,9 +236,9 @@ public final class ServerChunkPipeline {
 
     private static String fmtPct(long ms) {
         if (ms < 0) {
-            return ">2047";
+            return ">4.6e6ms";
         }
-        return Long.toString(ms);
+        return ms + "ms";
     }
 
     /** Resetea la ventana de Little (para medir por tramos). */

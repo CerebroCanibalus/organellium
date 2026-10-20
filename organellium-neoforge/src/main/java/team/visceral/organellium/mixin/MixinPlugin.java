@@ -354,6 +354,13 @@ public class MixinPlugin implements IMixinConfigPlugin {
             Map.entry("team.visceral.organellium.worldgen.mixin.server.MixinServerChunkCacheWait",
             "?organellium.probe.pipeline"),
             Map.entry("team.visceral.organellium.worldgen.mixin.server.MixinChunkMapPipelineProbe",
+            "?organellium.probe.pipeline"),
+            // El "request" de la sonda: `GenerationChunkHolder.scheduleChunkGenerationTask` con
+            // status FULL (UNA vez por chunk pedido). La primera version uso
+            // `ChunkMap.scheduleGenerationTask`, que se llama una vez POR CAPA (el status SS de
+            // un cuadrado de radio 8 = 289 chunks) => mezclaba poblaciones y la Ley de Little
+            // daba DESCUADRE (medido: vuelo=241 vs L=27 predicho).
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.MixinGenerationChunkHolderPipeline",
             "?organellium.probe.pipeline"));
 
     /**

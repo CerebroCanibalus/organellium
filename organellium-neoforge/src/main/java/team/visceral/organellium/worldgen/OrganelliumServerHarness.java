@@ -179,6 +179,12 @@ public class OrganelliumServerHarness {
             // W3.10: telemetría FastNoise bypass — cuenta attempts/applied/fallbacks.
             LOGGER.info("[W3.10 FastNoise] {}", team.visceral.organellium.worldgen.fastnoise
                     .OrganelliumNoiseFillDispatcher.getTelemetry());
+            // [DELTA] 2026-10-20: LATENCIA REAL DEL SERVIDOR (request -> FULL) + watchdog de
+            // atasco. El `received->ready` que se cita en los docs es de CAUCE (el cliente);
+            // esta es la unica linea que mide la espera del SERVIDOR, con la Ley de Little.
+            LOGGER.info("{} | {} | {}", ServerChunkPipeline.getInstance().report(),
+                    ServerStallWatchdog.getInstance().report(),
+                    ServerChunkWaitState.getInstance().report());
             // W2-SURFACE: ventana del micro-profiler (dump interno cada ~6 ventanas).
             SurfaceProfiler.getInstance().tickReportWindow();
             // W-S4: ventana del micro-profiler de FEATURES (dump interno cada ~6 ventanas).

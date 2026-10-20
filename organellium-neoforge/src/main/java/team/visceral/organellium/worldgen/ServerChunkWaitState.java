@@ -48,9 +48,13 @@ public final class ServerChunkWaitState {
     /** El server del que se registro la espera (lo pone el mixin). */
     private volatile MinecraftServer server;
 
-    private final LongAdder waits = new LongAdder();
-    private final LongAdder totalWaitNs = new LongAdder();
-    private final LongAdder maxWaitNs = new LongAdder();
+    private final LongAdder calls = new LongAdder();
+    /** Llamadas que bloquearon de verdad (> 10 ms): las que son "espera". */
+    private final LongAdder slowCalls = new LongAdder();
+    private final LongAdder slowSumNs = new LongAdder();
+    /** Maximo (AtomicLong: LongAdder no tiene accumulateAndGet). */
+    private final java.util.concurrent.atomic.AtomicLong maxWaitNs =
+            new java.util.concurrent.atomic.AtomicLong();
     private final LongAdder timeouts = new LongAdder();
 
     private ServerChunkWaitState() {
@@ -65,13 +69,16 @@ public final class ServerChunkWaitState {
         if (this.server == null && server != null) {
             this.server = server;
         }
-        if (depth.getAndIncrement() == 0) {
-            waitX = x;
-            waitZ = z;
-            waitStatus = status == null ? "?" : status.getName();
-            waitSinceNanos = System.nanoTime();
-            waiting = true;
-        }
+        // SIEMPRE se actualiza el registro (no solo en la entrada mas externa): si una llamada
+        // anterior termino por EXCEPCION (el hook de RETURN no corre) el contador de profundidad
+        // queda desfasado, y con esta regla el siguiente getChunk deja el registro al dia =>
+        // el watchdog no puede reportar un atasco con datos viejos.
+        waitX = x;
+        waitZ = z;
+        waitStatus = status == null ? "?" : status.getName();
+        waitSinceNanos = System.nanoTime();
+        waiting = true;
+        depth.incrementAndGet();
     }
 
     /** El server thread sale de getChunk. */
@@ -82,8 +89,14 @@ public final class ServerChunkWaitState {
             if (waiting) {
                 waiting = false;
                 long ns = System.nanoTime() - waitSinceNanos;
-                waits.increment();
-                totalWaitNs.add(ns);
+                calls.increment();
+                // "Espera" de verdad: bloquear mas de 10 ms. El camino rapido de `getChunk`
+                // (chunk ya en cache) entra y sale en microsegundos: contarlo como espera
+                // inflaria la media y esconderia el numero que importa.
+                if (ns > 10_000_000L) {
+                    slowCalls.increment();
+                    slowSumNs.add(ns);
+                }
                 maxWaitNs.accumulateAndGet(ns, Math::max);
             }
         }
@@ -92,6 +105,23 @@ public final class ServerChunkWaitState {
     /** Contabiliza una espera que supero el umbral (lo llama el watchdog). */
     public void countTimeout() {
         timeouts.increment();
+    }
+
+    /**
+     * Resetea el estado (usado por el watchdog cuando la espera resulto ser un camino de
+     * EXCEPCION).
+     *
+     * <p>POR QUE existe: `ServerChunkCache.getChunk` puede LANZAR
+     * (`IllegalStateException("Chunk not there when requested")`, ServerChunkCache.java:163) y
+     * en ese caso el hook de RETURN NO se ejecuta => el contador de profundidad queda
+     * desfasado y el estado quedaria "esperando" para siempre => el watchdog reportaria un
+     * atasco fantasma. El watchdog comprueba el STACK del server thread antes de volcar: si no
+     * esta dentro de `getChunk`, resetea.</p>
+     */
+    public void reset() {
+        depth.set(0);
+        waiting = false;
+        waitSinceNanos = 0L;
     }
 
     /** El server del que se registro la espera (null si todavia no hubo ninguna). */
@@ -121,11 +151,16 @@ public final class ServerChunkWaitState {
     }
 
     public long waitCount() {
-        return waits.sum();
+        return calls.sum();
+    }
+
+    /** Llamadas que bloquearon mas de 10 ms. */
+    public long slowCount() {
+        return slowCalls.sum();
     }
 
     public long maxWaitMs() {
-        return maxWaitNs.sum() / 1_000_000L;
+        return maxWaitNs.get() / 1_000_000L;
     }
 
     public long timeoutCount() {
@@ -134,9 +169,10 @@ public final class ServerChunkWaitState {
 
     /** Reporte corto para la linea del harness. */
     public String report() {
-        long n = waits.sum();
-        double mean = n > 0 ? (totalWaitNs.sum() / (double) n) / 1e6 : 0.0;
+        long slow = slowCalls.sum();
+        double meanSlow = slow > 0 ? (slowSumNs.sum() / (double) slow) / 1e6 : 0.0;
         return String.format(java.util.Locale.ROOT,
-                "esperas=%d media=%.0fms max=%dms timeouts=%d", n, mean, maxWaitMs(), timeouts.sum());
+                "getChunk llamadas=%d lentas(>10ms)=%d media_lenta=%.0fms max=%dms timeouts=%d",
+                calls.sum(), slow, meanSlow, maxWaitMs(), timeouts.sum());
     }
 }

@@ -191,6 +191,21 @@ neoForge {
     providers.systemProperty("organellium.chunkjam.thresholdMs").orNull?.let {
         systemProperty("organellium.chunkjam.thresholdMs", it)
     }
+    // [DELTA] 2026-10-20: SONDA SERVER-SIDE del pipeline de chunks (request -> FULL) + WATCHDOG
+    // de atasco (el server thread bloqueado esperando un chunk). Mismo patron orNull: el default
+    // vive en el codigo (ServerChunkPipeline / ServerStallWatchdog).
+    providers.systemProperty("organellium.probe.pipeline").orNull?.let {
+        systemProperty("organellium.probe.pipeline", it)
+    }
+    providers.systemProperty("organellium.watchdog.enabled").orNull?.let {
+        systemProperty("organellium.watchdog.enabled", it)
+    }
+    providers.systemProperty("organellium.watchdog.thresholdMs").orNull?.let {
+        systemProperty("organellium.watchdog.thresholdMs", it)
+    }
+    providers.systemProperty("organellium.watchdog.periodMs").orNull?.let {
+        systemProperty("organellium.watchdog.periodMs", it)
+    }
     // [DELTA] FASE W (2026-10-17): pase plano de STRUCTURE_STARTS. Mismo patron orNull:
     // el default vive en el codigo (FastStructureStartsPass.ENABLED) y pisarlo desde
     // Gradle seria el bug sistemico de flags.
