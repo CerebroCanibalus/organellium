@@ -23,7 +23,6 @@ package team.visceral.organellium.worldgen;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -36,8 +35,16 @@ public final class ServerChunkWaitState {
 
     private static final ServerChunkWaitState INSTANCE = new ServerChunkWaitState();
 
-    /** Profundidad de anidamiento (solo el server thread la toca). */
-    private final AtomicInteger depth = new AtomicInteger();
+    /**
+     * Profundidad de anidamiento POR HILO.
+     *
+     * <p>POR QUE un ThreadLocal y no un contador global: `getChunk` se puede llamar desde
+     * varios hilos y un contador compartido mezclaria las entradas y las salidas (un hilo que
+     * sale "de mas" descuenta la profundidad del otro y el conteo de "llamadas" se infla). El
+     * hilo que importa para la espera es el SERVER THREAD, y su espera se mide con el
+     * `waiting` volatil.</p>
+     */
+    private final ThreadLocal<int[]> depth = ThreadLocal.withInitial(() -> new int[1]);
 
     private volatile int waitX;
     private volatile int waitZ;
@@ -78,14 +85,15 @@ public final class ServerChunkWaitState {
         waitStatus = status == null ? "?" : status.getName();
         waitSinceNanos = System.nanoTime();
         waiting = true;
-        depth.incrementAndGet();
+        depth.get()[0]++;
     }
 
     /** El server thread sale de getChunk. */
     public void exit() {
-        int d = depth.decrementAndGet();
-        if (d <= 0) {
-            depth.set(0);
+        int[] d = depth.get();
+        d[0]--;
+        if (d[0] <= 0) {
+            d[0] = 0;
             if (waiting) {
                 waiting = false;
                 long ns = System.nanoTime() - waitSinceNanos;
@@ -119,7 +127,7 @@ public final class ServerChunkWaitState {
      * esta dentro de `getChunk`, resetea.</p>
      */
     public void reset() {
-        depth.set(0);
+        depth.get()[0] = 0;
         waiting = false;
         waitSinceNanos = 0L;
     }
