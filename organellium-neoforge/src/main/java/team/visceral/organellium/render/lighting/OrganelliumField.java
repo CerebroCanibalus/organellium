@@ -277,8 +277,13 @@ public final class OrganelliumField {
             ByteBuffer.allocateDirect(SPLAT_PUSH_SIZE).order(ByteOrder.nativeOrder());
 
     /** [DELTA] P4 (2026-10-20): los push constants de la SUBIDA (la seccion) y del READBACK (el tamano del atlas). */
+    // [DELTA] P4-fix (2026-10-20): el push de la SUBIDA es de 10 ints (40 bytes), NO de 8: el shader
+    // (`field_upload.csh`) declara 10 uints y el codigo escribia 9 en un buffer de 8 => el noveno
+    // putInt reventaba con BufferOverflowException, y como pasaba en CADA frame, el log se llenaba
+    // de stack traces (eso era parte del "lag" que reporto el General).
+    private static final int UPLOAD_PUSH_SIZE = 10 * Integer.BYTES;
     private static final ByteBuffer UPLOAD_PUSH =
-            ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
+            ByteBuffer.allocateDirect(UPLOAD_PUSH_SIZE).order(ByteOrder.nativeOrder());
     private static final ByteBuffer READBACK_PUSH =
             ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
 
@@ -300,6 +305,26 @@ public final class OrganelliumField {
      * encontrar las pocas sucias).
      */
     private static final boolean[] DIRTY = new boolean[SLOTS];
+
+    /**
+     * [DELTA] P3-fix (2026-10-20): QUE TILES DEL ATLAS TIENEN DATO VALIDO (uno por slot del anillo).
+     *
+     * <p>POR QUE ESTE DATO HACE FALTA: el atlas es un ANILLO por seccion de MUNDO, asi que el tile de
+     * un slot lo hereda la seccion que entra en la caja (con la luz que tenia antes, de otro sitio) y
+     * las secciones que todavia no se han horneado tienen lo que hubiera en la imagen (basura). El
+     * NEAR TIER no le importa (solo lee los tiles cerca de la camara, que estan horneados), pero el FAR
+     * TIER lee TODO el atlas (2048 celdas x 64 muestras) => transportaba esa basura por todo el
+     * volumen: el "velo gris fluctuante" en la noche y las cuevas que no estaban oscuras.
+     *
+     * <p>El far tier consulta esta mascara (un bit por slot) y las celdas cuyo tile no es valido no
+     * aportan luz ni abren sus caras => la luz no se cuela por donde no hay dato.
+     */
+    private static final boolean[] BAKED = new boolean[SLOTS];
+    /** La mascara empaquetada (256 bits = 8 uints), que es lo que se sube a la GPU. */
+    private static final int[] BAKED_MASK = new int[8];
+    private static final ByteBuffer BAKED_STAGING =
+            ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
+    private static StorageBuffer bakedMaskBuffer;
     /**
      * [DELTA] F0 (2026-10-19): la cola guarda la SECCION DE MUNDO de cada entrada (3 ints), no el slot.
      *
@@ -488,6 +513,10 @@ public final class OrganelliumField {
             // [DELTA] P4: las secciones del cache tambien cambian el near tier (se suben tal cual) => el far
             // tier tiene que recalcular su fuente.
             boolean nearChanged = (bakes != bakesBefore) || (cachedBefore > 0);
+            // [DELTA] P3-fix: la mascara de tiles validos se sube ANTES de que la lean el far tier y
+            // el composito (los dos la necesitan). Va fuera del `if` del far tier porque el composito
+            // la usa siempre.
+            uploadBakedMask(cb);
             if (OrganelliumFarField.ENABLED) {
                 if (nearChanged || originMoved || firstTime) {
                     OrganelliumFarField.updateSource(cb, originMoved || firstTime);
@@ -1047,6 +1076,10 @@ public final class OrganelliumField {
                 UPLOAD_PUSH.putInt(0);
                 UPLOAD_PUSH.putInt(0);
                 UPLOAD_PUSH.putInt(0);
+                // [DELTA] P4-fix: el shader declara 10 uints (secX, secY, secZ, orgX, orgY, orgZ y
+                // 4 de relleno) => hay que escribir 10, no 9 (con 9 el noveno putInt reventaba el
+                // buffer y la subida NUNCA ocurria).
+                UPLOAD_PUSH.putInt(0);
                 UPLOAD_PUSH.flip();
                 uploadPipeline.bind(cb);
                 uploadPipeline.pushConstants(cb, UPLOAD_PUSH);
@@ -1190,6 +1223,9 @@ public final class OrganelliumField {
     private static void pushDirty(int wx, int wy, int wz) {
         synchronized (DIRTY_LOCK) {
             int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+            // [DELTA] P3-fix (2026-10-20): el tile de este slot pasa a ser INVALIDO (o lo que tiene es
+            // de otra seccion, o es basura) hasta que se hornee de nuevo => el far tier no lo usa.
+            BAKED[slot] = false;
             if (DIRTY[slot]) {
                 return;                       // ya esta en la cola
             }
@@ -1210,6 +1246,9 @@ public final class OrganelliumField {
                     CACHED_QUEUE[cachedCount * 3 + 2] = wz;
                     CACHED_DATA[cachedCount] = samples;
                     cachedCount++;
+                    // [DELTA] P3-fix: la seccion viene DEL CACHE (no se hornea) => su tile va a
+                    // quedar valido (lo sube el compute de subida) => el far tier puede usarlo.
+                    BAKED[slot] = true;
                     return;                  // no hace falta hornear: ya esta
                 }
             }
@@ -1351,17 +1390,67 @@ public final class OrganelliumField {
         splatPipeline = new ComputePipeline("basic/field_splat/field_splat",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        // [DELTA] P3-fix (2026-10-20): la mascara de tiles validos (binding 6 del
+                        // shader): sin ella el composito copiaba al atlas los tiles sin hornear.
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 SPLAT_PUSH_SIZE);
         // [DELTA] P4 (2026-10-20): LA SUBIDA (una seccion del cache al atlas) y el READBACK
         // (el atlas a la CPU, para poder guardarlo). Los dos son computes de una imagen + un buffer.
         uploadPipeline = new ComputePipeline("basic/field_upload/field_upload",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
-                8 * Integer.BYTES);
+                UPLOAD_PUSH_SIZE);
         readbackPipeline = new ComputePipeline("basic/field_readback/field_readback",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 8 * Integer.BYTES);
         return true;
+    }
+
+    /**
+     * [DELTA] P3-fix (2026-10-20): SUBE LA MASCARA DE TILES VALIDOS (un bit por slot del anillo).
+     *
+     * <p>Va ANTES de que el far tier lea el atlas: si no, el compute leeria la mascara del frame
+     * anterior (un frame de luz de mas, no es grave) pero, peor, si el buffer no existiera el far tier
+     * no tendria que leer.
+     */
+    private static void uploadBakedMask(VkCommandBuffer cb) {
+        try (MemoryStack stack = stackPush()) {
+            for (int i = 0; i < BAKED_MASK.length; i++) {
+                BAKED_MASK[i] = 0;
+            }
+            synchronized (DIRTY_LOCK) {
+                for (int i = 0; i < SLOTS; i++) {
+                    if (BAKED[i]) {
+                        BAKED_MASK[i >> 5] |= (1 << (i & 31));
+                    }
+                }
+            }
+            BAKED_STAGING.clear();
+            for (int i = 0; i < BAKED_MASK.length; i++) {
+                BAKED_STAGING.putInt(i * 4, BAKED_MASK[i]);
+            }
+            BAKED_STAGING.flip();
+            if (bakedMaskBuffer == null) {
+                bakedMaskBuffer = new StorageBuffer(8 * Integer.BYTES,
+                        net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+            }
+            bakedMaskBuffer.reset();
+            bakedMaskBuffer.recordCopyCmd(BAKED_STAGING);
+            // La barrera de la subida (TRANSFERENCIA -> COMPUTE). Sin ella la GPU lee ceros => el far
+            // tier creeria que NINGUN tile es valido => no transportaria luz (y el cache tampoco).
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            fillBarrier(inBarrier.get(0), bakedMaskBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[OrganelliumField] fallo la subida de la mascara de tiles", t);
+        }
+    }
+
+    /** El buffer de la mascara (lo lee el far tier). */
+    static StorageBuffer bakedMaskBuffer() {
+        return bakedMaskBuffer;
     }
 
     private static void bake(VkCommandBuffer cb, int range) {
@@ -1463,6 +1552,18 @@ public final class OrganelliumField {
                         new ComputePipeline.BufferResource(occupancyBuffer.getId(), 0, VK_WHOLE_SIZE));
                 bakePipeline.dispatch(cb, 1, 1, 1);
                 bakesTotal++;
+                // [DELTA] P3-fix (2026-10-20): EL TILE DE ESTA SECCION YA ES VALIDO. El far tier solo
+                // usa los tiles horneados (los demas son basura o la luz de otra seccion).
+                // OJO: si la seccion salio de la caja entre el marcado y el horneado, el compute la
+                // DESCARTA (no escribe nada) => el tile sigue sin ser valido y no hay que marcarlo.
+                int bx = wx - orgX;
+                int by = wy - orgY;
+                int bz = wz - orgZ;
+                if (bx >= 0 && bx < BOX_X && by >= 0 && by < BOX_Y && bz >= 0 && bz < BOX_Z) {
+                    synchronized (DIRTY_LOCK) {
+                        BAKED[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = true;
+                    }
+                }
                 // [DELTA] P4 (2026-10-20): EL HASH DE CONTENIDO de la seccion horneada. Se calcula
                 // AQUI (despues del horneado) => corresponde al contenido que se horneo => el cache
                 // guarda el dato CON SU HASH, y al cargar se comprueba que el mundo no haya cambiado.
@@ -1583,7 +1684,9 @@ public final class OrganelliumField {
                     // la diferencia, o sea SOLO lo transportado).
                     new ComputePipeline.StorageImageResource(OrganelliumFarField.displayImage().getImageView()),
                     new ComputePipeline.StorageImageResource(
-                            OrganelliumFarField.sourceImage().getImageView()));
+                            OrganelliumFarField.sourceImage().getImageView()),
+                    // [DELTA] P3-fix: la mascara de tiles validos (binding 6 del shader).
+                    new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE));
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del
             // `gl_WorkGroupID` + la origen de la caja.
             splatPipeline.dispatch(cb, BOX_X, BOX_Y, BOX_Z);
@@ -1740,8 +1843,15 @@ public final class OrganelliumField {
                                         if (reach <= 0) {
                                             continue;
                                         }
-                                        int dist = Math.abs(blkX - ex) + Math.abs(blkY - ey)
-                                                + Math.abs(blkZ - ez);
+                                        // [DELTA] P1-fix (2026-10-20): LA DISTANCIA ES CHEBYSHEV
+                                        // (el maximo de los ejes), NO Manhattan. ESPEJO EXACTO de
+                                        // `field_bake.csh`: con Manhattan la luz era un DIAMANTE (la
+                                        // lava no iluminaba las paredes de al lado) => el reporte del
+                                        // General "la lava ilumina parcialmente". En vanilla el nivel
+                                        // baja 1 por bloque en cualquier direccion => la luz es un
+                                        // cubo.
+                                        int dist = Math.max(Math.abs(blkX - ex),
+                                                Math.max(Math.abs(blkY - ey), Math.abs(blkZ - ez)));
                                         if (dist >= reach) {
                                             continue;
                                         }

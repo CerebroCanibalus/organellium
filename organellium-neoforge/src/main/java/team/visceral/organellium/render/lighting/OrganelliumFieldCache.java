@@ -72,6 +72,8 @@ public final class OrganelliumFieldCache {
     private static long saved;
     private static long loaded;
     private static long rejected;
+    /** [DELTA] P4-fix (2026-10-20): los errores de escritura (para el log rate-limitado). */
+    private static long writeErrors;
 
     private OrganelliumFieldCache() {
     }
@@ -303,7 +305,14 @@ public final class OrganelliumFieldCache {
             writeChunk(f, cx, cz, c);
             saved++;
         } catch (Exception t) {
-            Initializer.LOGGER.warn("[OrganelliumFieldCache] no se pudo guardar la seccion: {}", t.toString());
+            // [DELTA] P4-fix (2026-10-20): el error se rate-limita. Antes se logueaba en cada
+            // intento (y el intento es por frame) => miles de lineas de stack trace por segundo:
+            // eso solo ya era lag. Ahora: el primero, y luego uno cada 200.
+            writeErrors++;
+            if (writeErrors == 1 || (writeErrors % 200) == 0) {
+                Initializer.LOGGER.warn("[OrganelliumFieldCache] no se pudo guardar la seccion ({} veces): {}",
+                        writeErrors, t.toString());
+            }
         }
     }
 
@@ -344,9 +353,15 @@ public final class OrganelliumFieldCache {
                 out.put(e.packed);
             }
         }
+        // [DELTA] P4-fix (2026-10-20): la carpeta se (re)crea en cada escritura. Si alguien borra la
+        // carpeta del cache con el juego corriendo, `dir()` la devuelve cacheada y TODAS las
+        // escrituras fallaban con NoSuchFileException (una por frame => el log Filling up).
+        Path parent = f.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
         Files.write(f, out.array(), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
     }
-
     // ------------------------------------------------------------------ LA COMPRESION
 
     private static byte[] compress(byte[] raw) {

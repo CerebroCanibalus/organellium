@@ -196,7 +196,11 @@ public final class OrganelliumFarField {
                     new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                            // [DELTA] P3-fix (2026-10-20): LA MASCARA DE TILES VALIDOS (un bit por
+                            // slot del anillo). Sin ella el far tier transportaba la basura de los
+                            // tiles sin hornear => el velo gris y las cuevas iluminadas.
+                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                     PUSH_SIZE);
             return true;
         } catch (Throwable t) {
@@ -300,10 +304,17 @@ public final class OrganelliumFarField {
 
     private static void dispatch(VkCommandBuffer cb) {
         try (MemoryStack stack = stackPush()) {
+            // [DELTA] P3-fix (2026-10-20): sin la mascara no se puede calcular la fuente (el compute
+            // la consulta) => el far tier se queda quieto (mejor un far tier apagado que uno que
+            // transporte basura).
+            StorageBuffer mask = OrganelliumField.bakedMaskBuffer();
+            if (mask == null) {
+                return;
+            }
             // La barrera de la GRILLA DE OCUPACION: la sube el tick de la grilla por TRANSFERENCIA y este
             // compute la lee => sin la barrera, la GPU lee ceros (=> la apertura seria 1 en todas partes
             // y la luz se colaria por las paredes). Es la misma barrera que pone el horneado.
-            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(2, stack);
             inBarrier.get(0).sType$Default();
             inBarrier.get(0).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
             inBarrier.get(0).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
@@ -312,6 +323,15 @@ public final class OrganelliumFarField {
             inBarrier.get(0).size(VK_WHOLE_SIZE);
             inBarrier.get(0).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
             inBarrier.get(0).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+            // La barrera de la MASCARA (la sube el campo por TRANSFERENCIA).
+            inBarrier.get(1).sType$Default();
+            inBarrier.get(1).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(1).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(1).buffer(mask.getId());
+            inBarrier.get(1).offset(0L);
+            inBarrier.get(1).size(VK_WHOLE_SIZE);
+            inBarrier.get(1).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
+            inBarrier.get(1).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
 
@@ -329,7 +349,9 @@ public final class OrganelliumFarField {
                     new ComputePipeline.StorageImageResource(OrganelliumField.image().getImageView()),
                     new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.StorageImageResource(sourceBlur.getImageView()),
-                    new ComputePipeline.StorageImageResource(display.getImageView()));
+                    new ComputePipeline.StorageImageResource(display.getImageView()),
+                    // [DELTA] P3-fix: la mascara de tiles validos (binding 8 del shader).
+                    new ComputePipeline.BufferResource(mask.getId(), 0, VK_WHOLE_SIZE));
             // 2048 celdas = 32 workgroups de 64 hilos.
             pipeline.dispatch(cb, 32, 1, 1);
         }

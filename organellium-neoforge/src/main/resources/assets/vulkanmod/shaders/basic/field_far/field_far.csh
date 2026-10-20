@@ -42,6 +42,12 @@ layout (binding = 4, rgba8ui) readonly uniform uimage2D nearField;
 layout (std430, binding = 5) readonly buffer OccupancyData {
     uint words[];
 };
+// [DELTA] P3-fix (2026-10-20): LA MASCARA DE TILES VALIDOS (un bit por slot del anillo del near tier).
+// POR QUE: sin ella el far tier repartia por todo el volumen la basura de los tiles sin hornear (el
+// "velo gris fluctuante" en la noche y las cuevas que no estaban oscuras). Ver
+// `organellium_mask.glsl` (el include compartido con el composito).
+#define ORG_MASK_BINDING 8
+#include "organellium_mask.glsl"
 
 // La caja en SECCIONES de mundo + el modo + la atenuacion por celda (el knob de DISTANCIA) + el
 // flag de reset (la caja se movio => las celdas del mundo cambiaron de slot => la luz se reinicia).
@@ -93,14 +99,20 @@ void main() {
         int tileX = secSlot % TILES_PER_ROW;
         int tileY = secSlot / TILES_PER_ROW;
         ivec3 base = (worldCell - worldSec * 2) * 4;      // el origen de la celda en la grilla de la seccion
+        // [DELTA] P3-fix (2026-10-20): si el tile de esta seccion NO esta horneado, la celda no aporta
+        // nada (ni luz, ni caras abiertas). Sin esto el far tier repartia la basura del atlas por todo
+        // el volumen.
+        bool valido = tileValido(secSlot);
         vec3 sum = vec3(0.0);
-        for (int dz = 0; dz < 4; dz++) {
-            for (int dy = 0; dy < 4; dy++) {
-                for (int dx = 0; dx < 4; dx++) {
-                    ivec3 ls = base + ivec3(dx, dy, dz);
-                    uvec4 t = imageLoad(nearField,
-                            ivec2(tileX * TILE_W + ls.y * 8 + ls.x, tileY * TILE_H + ls.z));
-                    sum += vec3(t.r, t.g, t.b) / 255.0;
+        if (valido) {
+            for (int dz = 0; dz < 4; dz++) {
+                for (int dy = 0; dy < 4; dy++) {
+                    for (int dx = 0; dx < 4; dx++) {
+                        ivec3 ls = base + ivec3(dx, dy, dz);
+                        uvec4 t = imageLoad(nearField,
+                                ivec2(tileX * TILE_W + ls.y * 8 + ls.x, tileY * TILE_H + ls.z));
+                        sum += vec3(t.r, t.g, t.b) / 255.0;
+                    }
                 }
             }
         }
@@ -116,21 +128,30 @@ void main() {
         // del salto: un muro = 0 (la luz no pasa), un pasillo de 1 bloque = 16/64, una sala = 1.
         // El lado NEGATIVO de cada eje usa la cara +X/+Y/+Z del vecino (que es la MISMA cara).
         ivec3 b0 = worldCell * 8;
+        // [DELTA] P3-fix (2026-10-20): LA APERTURA DE UNA CARA NECESITA DATO DE LOS DOS LADOS.
+        // Si la seccion vecina (la de al otro lado de la cara) no esta horneada, no se sabe si hay muro
+        // => la cara se toma CERRADA (es lo seguro: sin dato no se abre la luz).
+        bool validoX = valido && tileValido(orgRingSlot(
+                ivec3(orgSectionOf(b0.x + 8), orgSectionOf(b0.y), orgSectionOf(b0.z))));
+        bool validoY = valido && tileValido(orgRingSlot(
+                ivec3(orgSectionOf(b0.x), orgSectionOf(b0.y + 8), orgSectionOf(b0.z))));
+        bool validoZ = valido && tileValido(orgRingSlot(
+                ivec3(orgSectionOf(b0.x), orgSectionOf(b0.y), orgSectionOf(b0.z + 8))));
         float openX = 0.0;
         float openY = 0.0;
         float openZ = 0.0;
         for (int dz = 0; dz < 8; dz++) {
             for (int dy = 0; dy < 8; dy++) {
                 // +X: la primera columna de la celda siguiente.
-                if (!solidRel(ivec3(b0.x + 8, b0.y + dy, b0.z + dz), orgSec)) {
+                if (validoX && !solidRel(ivec3(b0.x + 8, b0.y + dy, b0.z + dz), orgSec)) {
                     openX += 1.0;
                 }
                 // +Y
-                if (!solidRel(ivec3(b0.x + dz, b0.y + 8, b0.z + dy), orgSec)) {
+                if (validoY && !solidRel(ivec3(b0.x + dz, b0.y + 8, b0.z + dy), orgSec)) {
                     openY += 1.0;
                 }
                 // +Z
-                if (!solidRel(ivec3(b0.x + dy, b0.y + dz, b0.z + 8), orgSec)) {
+                if (validoZ && !solidRel(ivec3(b0.x + dy, b0.y + dz, b0.z + 8), orgSec)) {
                     openZ += 1.0;
                 }
             }
