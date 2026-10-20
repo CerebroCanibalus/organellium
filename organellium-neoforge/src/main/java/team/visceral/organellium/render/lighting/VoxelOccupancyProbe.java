@@ -146,6 +146,18 @@ public final class VoxelOccupancyProbe {
      * @param current seccion actual de la caja, o {@link Integer#MIN_VALUE} si aun no hay
      */
     private static int stickySection(int natural, int block, int current) {
+        // [DELTA] P6 (2026-10-20): LA CAJA SE ANCLA AL MUNDO (el General: "B es mejor porque el
+        // gameplay normal es caminando").
+        //
+        // QUE CAMBIA: la caja ya no sigue al jugador seccion a seccion => se mueve de un TRAMO (el
+        // `BOX_STEP` de secciones) y siempre con el jugador cerca del CENTRO. Dos efectos:
+        // 1. La caja se mueve la MITAD de veces => el horneado tiene el doble de tiempo para
+        //    seguirle el ritmo (volando a 20 bloques/frame, la caja se movia 20 veces por segundo y
+        //    el log llegaba a "mascara de tiles: 0/256" => la luz directa desaparecia).
+        // 2. El hueco que deja el anillo (la mascara pone a 0 los tiles sin hornear) queda a >= 48
+        //    bloques del jugador => FUERA del alcance del far tier (32) => no se ve.
+        //
+        // EL TRAMO: `BOX_STEP` secciones. Con 2, la caja se mueve cada 32 bloques de camino.
         if (current == Integer.MIN_VALUE || natural == current || ANCHOR_STICKY_BLOCKS == 0) {
             return natural;
         }
@@ -163,6 +175,24 @@ public final class VoxelOccupancyProbe {
             return current;
         }
         return natural;
+    }
+
+    /**
+     * [DELTA] P6 (2026-10-20): EL TRAMO DE LA CAJA (en secciones). La caja se ancla al mundo en
+     * multiplos de este numero => el jugador va por el medio del box y la caja se mueve de un
+     * tramo (o sea, la mitad de veces).
+     */
+    private static final int BOX_STEP =
+            Math.max(1, Math.min(4, Integer.getInteger("organellium.light.box.step", 2)));
+
+    /**
+     * [DELTA] P6 (2026-10-20): EL ORIGEN ANCLADO DE LA CAJA. La seccion "natural" (la del jugador)
+     * se lleva al multiplo de {@link #BOX_STEP} mas cercano, y se le resta el centro del box => el
+     * jugador queda en el centro +/- BOX_STEP/2 secciones.
+     */
+    private static int anchoredOrigin(int natural, int boxSize) {
+        int half = boxSize / 2;
+        return Math.floorDiv(natural - half, BOX_STEP) * BOX_STEP;
     }
 
     /**
@@ -217,12 +247,12 @@ public final class VoxelOccupancyProbe {
                     readback();
                 }
             }
-            int sx = stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockX()),
-                    mc.player.getBlockX(), anchorSx);
+            int sx = anchoredOrigin(stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockX()),
+                    mc.player.getBlockX(), anchorSx), VoxelOccupancyBuffer.BOX_X);
             int sy = stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockY()),
                     mc.player.getBlockY(), anchorSy);
-            int sz = stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockZ()),
-                    mc.player.getBlockZ(), anchorSz);
+            int sz = anchoredOrigin(stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockZ()),
+                    mc.player.getBlockZ(), anchorSz), VoxelOccupancyBuffer.BOX_Z);
             anchorSx = sx;
             anchorSy = sy;
             anchorSz = sz;
