@@ -51,3 +51,38 @@ int orgRingSlot(ivec3 worldSec) {
 int orgSectionOf(int blockCoord) {
     return (blockCoord >= 0) ? (blockCoord >> 4) : -(((-blockCoord) + 15) >> 4);
 }
+
+/**
+ * [DELTA] P7 (2026-10-20): LA LEY DE LA LUZ (UNA SOLA, para el near tier y el far tier).
+ *
+ * QUE ES: el peso que aporta un emisor de nivel `level` a una distancia `dist` (BLOQUES, la distancia
+ * CHEBYSHEV, la de vanilla).
+ *
+ * LA RAMA 1 (d < level) es la curva EXACTA de vanilla: el nivel baja 1 por bloque. La usan el near
+ * tier (que hornea por muestra) y el far tier (que junta por celda).
+ *
+ * LA RAMA 2 (d >= level) es LA COLA: la inversa del cuadrado, NORMALIZADA en el borde (en d = level-1
+ * vale 1/nivel, que es el ultimo valor de la rama 1) => las dos capas encajan SIN COSTURA: el near
+ * tier se apaga en su ultimo bloque y el far tier sigue desde el MISMO valor. Sin esa normalizacion el
+ * far tier aparecia de golpe (un anillo) y ademas con otra escala => dos luces superpuestas.
+ *
+ * POR QUE ESTA EN UN INCLUDE Y NO REPETIDA: el near tier (el horneado), el far tier (el gather) y el
+ * espejo de CPU (`OrganelliumField.referenceChecksum`) tienen que decir EXACTAMENTE lo mismo; si
+ * divergen, la sonda [FieldProbe] da desajustes y el transporte parece roto cuando lo que esta mal
+ * es el espejo (la leccion #3 de L1).
+ *
+ * NOTA: el near tier usa la aritmetica ENTERA (la sonda compara enteros exactos, no tolerancias);
+ * esta version es la de coma flotante, para el far tier (que trabaja en float). La diferencia es el
+ * redondeo a 1/255, invisible.
+ */
+float orgEmitterWeight(int level, int dist) {
+    if (level <= 0) {
+        return 0.0;
+    }
+    if (dist < level) {
+        return float(level - dist) / float(level);        // la curva de vanilla
+    }
+    float d = float(max(dist, 1));
+    float n = float(level - 1);
+    return (1.0 / float(level)) * ((n / d) * (n / d));      // la cola (inversa del cuadrado normalizada)
+}

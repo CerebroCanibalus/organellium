@@ -61,27 +61,30 @@ public final class OrganelliumFarField {
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.far", "true"));
 
     /**
-     * [DELTA] P5: LA ESCALA DEL FORM FACTOR (el knob de "cuanta luz transportada se ve").
+     * [DELTA] P7 (2026-10-20): LA ESCALA GLOBAL DEL FAR TIER. Default 1.0.
      *
-     * <p>El paper usa unidades radiometricas (su radiancia de un emisor es grande); aqui el near tier
-     * trabaja en 0..1 (la intensidad del emisor) => el form factor necesita una escala. Con
-     * gain=100, un emisor de nivel 15 a 20 bloques aporta 100/400 = 0,25 (times k_far = 0,45 => 0,11)
-     * y a 40 bloques 0,06 (=> 0,03): un halo tenue que llega lejos, sin ser mas brillante que la luz
-     * directa.
+     * <p>ANTES era 60 (el "gain" del form factor 1/d^2, con el que se compensaba a ojo el hecho de que
+     * el far tier vivia en otra escala que el near tier). AHORA las dos capas usan LA MISMA ley
+     * ({@code orgEmitterWeight}: la curva de vanilla y despues la cola normalizada) y en las MISMAS
+     * unidades => la escala la da la ley, no un numero a ojo. Este knob queda como el multiplicador
+     * global (0 = el far tier no aporta; 1 = tal cual) para el A/B.
      */
     public static final float GAIN =
-            Float.parseFloat(System.getProperty("organellium.light.far.gain", "60"));
+            Float.parseFloat(System.getProperty("organellium.light.far.gain", "1.0"));
 
-    /** El alcance maximo del gather (en bloques): a mas de esto, la luz transportada no llega. */
+    /** El alcance maximo del gather (en bloques): a mas de esto, la luz no llega. */
     public static final int REACH =
             Math.max(16, Math.min(96, Integer.getInteger("organellium.light.far.reach", 32)));
 
     /**
-     * El peso de la luz TRANSPORTADA en la composicion final (0..1). Con 0,45 el rebote se nota sin
-     * competir con la luz directa.
+     * [DELTA] P7 (2026-10-20): EL PESO DEL FAR TIER en la composicion. Default 1.0.
+     *
+     * <p>Antes era 0.45 porque el far tier era un termino ADITIVO con su propia escala. Ahora el
+     * composito toma el MAXIMO de las dos capas (una sola luz) y este valor es la escala global de la
+     * capa del far tier (0 = apagado; 1 = tal cual).
      */
     public static final float K_FAR =
-            Float.parseFloat(System.getProperty("organellium.light.far.weight", "0.45"));
+            Float.parseFloat(System.getProperty("organellium.light.far.weight", "1.0"));
 
     /** El radio del NEAR TIER (el del emisor, 15): a partir de aqui, el gather acta. */
     public static final int NEAR_REACH = 15;

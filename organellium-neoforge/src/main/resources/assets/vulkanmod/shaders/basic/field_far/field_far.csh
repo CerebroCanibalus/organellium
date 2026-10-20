@@ -80,10 +80,32 @@ void main() {
     // El CENTRO de la celda (en bloques de mundo): es el punto donde se evalua la luz que llega.
     ivec3 center = worldCell * 8 + 4;
 
-    vec3 sum = vec3(0.0);          // el color acumulado (ponderado)
-    float wsum = 0.0;              // la suma de los pesos (la intensidad)
+    // [DELTA] P7 (2026-10-20): EL FAR TIER REDISEÑADO (la ley unica + el maximo).
+    //
+    // QUE CAMBIA Y POR QUE (los tres sintomas del General tienen la MISMA causa):
+    //
+    // 1. LA LEY. Antes el far tier usaba el form factor del paper (1/d^2) con un `gain` a ojo, y
+    //    ADEMAS se saltaba los emisores que estaban a menos de `nearReach` (15 bloques) "para no
+    //    hacer doble cuenta" con el near tier. Con eso: (a) el near tier se apagaba en 15 bloques y
+    //    el far tier aparecia de golpe (un anillo = la costura), (b) las dos capas vivian en escalas
+    //    distintas (la del near es 0..1 y la del far era 0..0.30 con un gain de 60) => al sumarlas se
+    //    veian DOS LUCES. AHORA las dos capas usan LA MISMA LEY (`orgEmitterWeight`, en el include
+    //    compartido): la curva de vanilla hasta el nivel del emisor y despues la cola (inversa del
+    //    cuadrado NORMALIZADA en el borde) => el far tier continua exactamente donde el near tier se
+    //    apaga, sin costura y en las MISMAS unidades.
+    //
+    // 2. EL MAXIMO, NO LA SUMA. El near tier toma el MAXIMO de los emisores (la ley de vanilla) y el
+    //    color es el promedio ponderado. El far tier SUMABA => en un campo de lava (cientos de
+    //    emisores) la suma se saturaba y pintaba el color del emisor a plena intensidad por toda la
+    //    zona (la "alfombra roja" del General). Con el maximo, un campo de lava da la luz de UNA lava.
+    //
+    // 3. TODOS LOS EMISORES. Ya no se salta el rango cercano: el far tier calcula la MISMA ley que el
+    //    near tier (toda la ley, no solo la cola) y el composito elige el MAXIMO de las dos capas =>
+    //    la cola aparece donde el near tier ya no llega, y no hay doble cuenta.
+    vec3 sum = vec3(0.0);          // el color acumulado (ponderado, para el promedio)
+    float wsum = 0.0;              // la suma de los pesos (para el promedio)
+    float maxW = 0.0;              // el MAXIMO (la intensidad, como en vanilla)
     float reach = float(pc.reach);
-    float nearReach = float(pc.nearReach);
     // La seccion del centro: el rango de secciones que se mira (las 27 vecinas).
     ivec3 csec = ivec3(orgSectionOf(center.x), orgSectionOf(center.y), orgSectionOf(center.z));
 
@@ -107,15 +129,18 @@ void main() {
                     if (level <= 0) {
                         continue;
                     }
-                    float d = length(vec3(center - ep));
-                    // [DELTA] P5: EL NEAR TIER CUBRE HASTA nearReach (su radio es el del emisor) =>
-                    // lo que esta mas lejos NO lo tiene nadie => el gather lo recoge. Asi no hay
-                    // doble cuenta (el near tier no aporta nada ahi).
-                    if (d <= nearReach || d > reach) {
+                    // [DELTA] P7: LA DISTANCIA ES CHEBYSHEV (la del near tier: la ley tiene que ser la
+                    // misma en las dos capas, si no el valor no encaja en la frontera).
+                    ivec3 d3 = center - ep;
+                    int dist = max(abs(d3.x), max(abs(d3.y), abs(d3.z)));
+                    if (float(dist) > reach) {
+                        continue;               // fuera del alcance
+                    }
+                    // [DELTA] P7: LA LEY UNICA (la del include compartido).
+                    float w = orgEmitterWeight(level, dist);
+                    if (w <= 0.0) {
                         continue;
                     }
-                    // El FORM FACTOR (el del paper: 1/d^2) con la radiancia del emisor.
-                    float w = pc.gain * (float(level) / 15.0) / (d * d);
                     // La VISIBILIDAD: el MISMO march que el near tier => la luz no atraviesa las
                     // paredes y la vision es una sola verdad en todo el sistema.
                     if (occluded(ep, center, orgSec)) {
@@ -124,17 +149,16 @@ void main() {
                     sum += vec3(float(u1 & 255u), float((u1 >> 8) & 255u),
                             float((u1 >> 16) & 255u)) * (w / 255.0);
                     wsum += w;
+                    maxW = max(maxW, w);
                 }
             }
         }
     }
 
-    // La INTENSIDAD es la suma (la luz que llega de verdad) y el COLOR es el promedio ponderado.
-    // [DELTA] P5-fix (2026-10-20): LA SUMA SE TOPA. En un campo de lava hay cientos de emisores
-    // dentro del alcance => la suma se saturaba a 1 => el gather pintaba el color del emisor (rojo)
-    // a plena intensidad por toda la zona => "el velo rojo" que reporto el General. El tope es
-    // pequeno: la luz transportada es un Relleno de las sombras, no un foco.
-    float inten = min(wsum, 0.30);
+    // [DELTA] P7 (2026-10-20): LA INTENSIDAD ES EL MAXIMO (la ley de vanilla) y el COLOR es el
+    // promedio ponderado (idem) => MISMA formula que el near tier (`field_bake.csh`), y por tanto las
+    // MISMAS unidades (0..1). El tope de 0.30 de la version anterior desaparece: con el maximo la
+    // suma ya no se satura (la alfombra roja era la SUMA saturada, no el tope).
     vec3 col = (wsum > 1.0e-5) ? (sum / wsum) : vec3(0.0);
-    imageStore(farGather, texel, vec4(col * inten, 1.0));
+    imageStore(farGather, texel, vec4(col * maxW * pc.gain, 1.0));
 }

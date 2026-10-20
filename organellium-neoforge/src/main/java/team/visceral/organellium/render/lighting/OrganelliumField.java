@@ -392,6 +392,17 @@ public final class OrganelliumField {
 
     private static boolean traced;
     /**
+     * [DELTA] P7 (2026-10-20): LA VERSION DEL MUNDO (los emisores o la geometria cambiaron).
+     *
+     * <p>Se incrementa cada vez que se marca una seccion como sucia (que pasa cuando cambian los
+     * emisores de una seccion, cuando cambia su solidez, o cuando el jugador coloca/rompe un bloque).
+     * El far tier depende SOLO de eso (no de los valores horneados) => con esta version el gather no
+     * se recalcula frame a frame para obtener el mismo resultado.
+     */
+    private static long worldVersion;
+    /** La ultima version del mundo que vio el far tier (para no recalcularlo si no cambio nada). */
+    private static long lastFarVersion = -1;
+    /**
      * [DELTA] P6 (2026-10-20): ultima vez que se imprimio la telemetria periodica (ns).
      *
      * <p>EMPIEZA EN 0, NO EN {@code Long.MIN_VALUE}: con {@code Long.MIN_VALUE} la resta
@@ -525,6 +536,15 @@ public final class OrganelliumField {
             // [DELTA] P4: las secciones del cache tambien cambian el near tier (se suben tal cual) => el far
             // tier tiene que recalcular su fuente.
             boolean nearChanged = (bakes != bakesBefore) || (cachedBefore > 0);
+            // [DELTA] P7 (2026-10-20): EL FAR TIER YA NO SE RECALCULA CADA FRAME.
+            //
+            // QUE DEPENDE EL FAR TIER DE: los EMISORES y la GEOMETRIA (la visibilidad). NO depende de
+            // los valores horneados del near tier (que cambian cada vez que se re-hornea una seccion,
+            // o sea, casi siempre). Antes se recalculaba con cada horneado => 2048 celdas x 27
+            // secciones x la visibilidad, frame a frame, para obtener el MISMO resultado.
+            // AHORA: se recalcula cuando el MUNDO cambia de verdad (un emisor nuevo, un bloque
+            // colocado/roto) o cuando la caja se mueve (las celdas son de mundo).
+            boolean worldChanged = (worldVersion != lastFarVersion);
             // [DELTA] P3-fix: la mascara de tiles validos se sube ANTES de que la lean el far tier y
             // el composito (los dos la necesitan). Va fuera del `if` del far tier porque el composito
             // la usa siempre.
@@ -532,7 +552,8 @@ public final class OrganelliumField {
             if (OrganelliumFarField.ENABLED) {
                 // [DELTA] P5: el far tier ahora es un GATHER (no una difusion): se recalcula cuando
                 // cambia el near tier o la caja (no hace falta reset ni iteraciones).
-                OrganelliumFarField.updateSource(cb, nearChanged || originMoved || firstTime);
+                OrganelliumFarField.updateSource(cb, worldChanged || originMoved || firstTime);
+                lastFarVersion = worldVersion;
             }
             // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (despues del horneado: lee el campo
             // horneado y escribe el composito). Las fuentes se suben por transferencia y el compute las
@@ -742,6 +763,10 @@ public final class OrganelliumField {
      * presupuesto por frame son 8).
      */
     public static void markDirtyAroundWorld(int wx, int wy, int wz) {
+        // [DELTA] P7 (2026-10-20): EL MUNDO CAMBIO (los emisores o la geometria). El far tier depende
+        // de esto => su gather se recalcula. Sin esta señal, el far tier se recalculaba en cada
+        // horneado (frame a frame) para obtener el mismo resultado.
+        worldVersion++;
         int ox = VoxelOccupancyBuffer.originSx();
         int oy = VoxelOccupancyBuffer.originSy();
         int oz = VoxelOccupancyBuffer.originSz();

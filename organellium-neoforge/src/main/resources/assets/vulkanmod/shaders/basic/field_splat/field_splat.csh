@@ -164,17 +164,28 @@ void main() {
             outv = uvec4(best * bestR / 255u, best * bestG / 255u, best * bestB / 255u, 0u);
         }
 
-        // [DELTA] P3: LA LUZ TRANSPORTADA. La celda de esta muestra (la celda gruesa que la
-        // contiene) y lo que llega a ella: `total - fuente` (SOLO lo transportado; el near tier ya
-        // tiene la luz directa de ahi).
+        // [DELTA] P7 (2026-10-20): EL MAXIMO, NO LA SUMA (una sola luz).
+        //
+        // EL FAR TIER ahora calcula la MISMA ley que el near tier (la de vanilla hasta el nivel del
+        // emisor y despues la cola, `orgEmitterWeight`) y en las MISMAS unidades => el composito toma
+        // el MAXIMO de las dos capas: (a) no hay doble cuenta, (b) donde el near tier se apaga (su
+        // ultimo bloque) el far tier vale EXACTAMENTE lo mismo => no hay costura ni anillo, y (c) se
+        // ve UNA sola luz (la de antes: el near + el far con OTRAS unidades = dos luces encimadas).
+        //
+        // EL MAXIMO SE ELIGE POR LUMINOSIDAD, no canal a canal: un rojo cerca y un azul lejos darian
+        // un morado mezclado, que no es ninguna de las dos luces (el color va con SU luz).
+        //
+        // `pc.kFar` es la escala global del far tier (0 = apagado; 1 = el valor tal cual).
         ivec3 local = blk - org * 16;                       // la posicion dentro de la caja, en bloques
         ivec3 cell = ivec3(farEighth(local.x), farEighth(local.y), farEighth(local.z));
         int farSlot = farRingSlot(orgCell + cell);
-        vec3 farGather = imageLoad(farGather, farTexel(farSlot)).rgb;
-        vec3 transported = farGather * pc.kFar;
-        outv.r = min(outv.r + uint(transported.r * 255.0 + 0.5), 255u);
-        outv.g = min(outv.g + uint(transported.g * 255.0 + 0.5), 255u);
-        outv.b = min(outv.b + uint(transported.b * 255.0 + 0.5), 255u);
+        vec3 farVal = imageLoad(farGather, farTexel(farSlot)).rgb * pc.kFar;
+        vec3 nearVal = vec3(float(outv.r), float(outv.g), float(outv.b)) / 255.0;
+        const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+        vec3 chosen = (dot(farVal, LUMA) > dot(nearVal, LUMA)) ? farVal : nearVal;
+        outv.r = uint(clamp(chosen.r, 0.0, 1.0) * 255.0 + 0.5);
+        outv.g = uint(clamp(chosen.g, 0.0, 1.0) * 255.0 + 0.5);
+        outv.b = uint(clamp(chosen.b, 0.0, 1.0) * 255.0 + 0.5);
 
         imageStore(fieldB, texel, outv);
     }
