@@ -185,22 +185,39 @@ class VoxelOcclusionTest {
      * No se puede ejecutar el shader sin GPU, pero se puede COMPROBAR que la regla esta escrita ahi:
      * si alguien cambia el shader y no el espejo, la sonda `[FieldProbe]` daria desajustes (y este
      * test daria la pista de POR QUE).
+     *
+     * <p>[DELTA] P2 (2026-10-20): LA REGLA DE LA ESQUINA VIVE EN EL INCLUDE COMPARTIDO
+     * (`organellium_occlusion.glsl`), que usan el horneado Y el splat de la luz dinamica: si
+     * divergieran, la luz de la antorcha en la mano se veria distinta de la del mundo. El test mira
+     * el include (donde esta la regla) Y que los DOS computes lo INCLUYAN (si alguien lo copia en
+     * vez de incluirlo, aparecen dos copias que pueden divergir).
      */
     @Test
     void elComputeDeVulkanTieneLaMismaReglaDeEsquina() throws Exception {
-        String shader;
-        try (java.io.InputStream in = getClass().getResourceAsStream(
-                "/assets/vulkanmod/shaders/basic/field_bake/field_bake.csh")) {
-            assertTrue(in != null, "no se encuentra el compute del campo");
-            shader = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII);
-        }
-        assertTrue(shader.contains("mov >= 2"), "el compute tiene que comprobar la esquina");
-        assertTrue(shader.contains("ivec3(px, oy, oz)"), "el compute tiene que mirar la celda rozada");
-        assertTrue(shader.contains("ivec3(ox, py, oz)"), "el compute tiene que mirar la celda rozada");
-        assertTrue(shader.contains("ivec3(ox, oy, pz)"), "el compute tiene que mirar la celda rozada");
+        String include = readShader("/assets/vulkanmod/shaders/include/organellium_occlusion.glsl");
+        String bake = readShader("/assets/vulkanmod/shaders/basic/field_bake/field_bake.csh");
+        String splat = readShader("/assets/vulkanmod/shaders/basic/field_splat/field_splat.csh");
+        assertTrue(include.contains("mov >= 2"), "la regla tiene que comprobar la esquina");
+        assertTrue(include.contains("ivec3(px, oy, oz)"), "tiene que mirar la celda rozada");
+        assertTrue(include.contains("ivec3(ox, py, oz)"), "tiene que mirar la celda rozada");
+        assertTrue(include.contains("ivec3(ox, oy, pz)"), "tiene que mirar la celda rozada");
         // [DELTA] 2026-10-19 (noche): el ORDEN del march (emisor -> bloque) es parte de la regla: sin
         // esto el suelo no se ilumina. Si alguien lo da vuelta, este test lo dice.
-        assertTrue(shader.contains("occluded(ep, blk, org)"),
+        assertTrue(bake.contains("occluded(ep, blk, org)"),
                 "el compute tiene que marchar del EMISOR a la muestra");
+        // [DELTA] P2: los DOS computes tienen que usar el MISMO include (una copia cada uno puede
+        // divergir => la luz de la mano se veria distinta de la del mundo).
+        assertTrue(bake.contains("#include \"organellium_occlusion.glsl\""),
+                "el horneado tiene que incluir la oclusion compartida");
+        assertTrue(splat.contains("#include \"organellium_occlusion.glsl\""),
+                "el splat tiene que incluir la oclusion compartida");
+    }
+
+    /** Lee un shader del classpath de recursos (los .csh/.glsl del mod). */
+    private static String readShader(String path) throws Exception {
+        try (java.io.InputStream in = VoxelOcclusionTest.class.getResourceAsStream(path)) {
+            assertTrue(in != null, "no se encuentra el shader: " + path);
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII);
+        }
     }
 }

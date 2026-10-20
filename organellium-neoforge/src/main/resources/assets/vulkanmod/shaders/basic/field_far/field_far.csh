@@ -1,0 +1,174 @@
+#version 450
+
+// [DELTA] P3 (2026-10-20): EL FAR TIER - LA FUENTE, LA APERTURA Y LA PROPAGACION.
+//
+// QUE HACE (tres modos, el mismo pipeline y el mismo compute):
+//   modo 0 = LA FUENTE: promedia las 64 muestras del near tier que caen en cada celda => E[c].
+//            De paso calcula la APERTURA de la celda (la fraccion abierta de sus caras +X, +Y, +Z).
+//   modo 1 = LA ITERACION: L'[c] = clamp( E[c] + SUM_6( w(c,n) * att * L[n] ), 0, 1 ).
+//            Es el "solve" del paper: la luz viaja de celda a celda, y el peso de cada salto es la
+//            apertura de la cara (un muro = 0, un pasillo = poco, una sala = 1).
+//
+// POR QUE UN PING-PONG DE DOS ATLAS: la iteracion de Jacobi escribe en una y lee de la otra (si
+// escribiera y leyera de la misma, seria Gauss-Seidel y el orden de los hilos mandaria).
+//
+// EL COSTO: 2048 celdas x ~13 lecturas por iteracion. Con K = 8 iteraciones por frame son ~210.000
+// lecturas: del orden de 0,05 ms. Es BARATO comparado con el horneado del near tier (que ademas hay
+// que rehacer cada vez que cambia algo).
+//
+// EL COMPONIDO (la suma de esta luz al near tier) lo hace `field_splat.csh` (el mismo que mete la luz
+// dinamica): asi el vertex no necesita un sampler nuevo y las dos luces comparten el presupuesto.
+
+layout (local_size_x = 64) in;
+
+// La fuente (E) y la apertura: se escriben en el modo 0 y se LEEN en el modo 1 (la iteracion) =>
+// por eso NO pueden ser `writeonly` (GLSL: un argumento `writeonly` no puede perder el calificador
+// al pasarlo a un parametro `in`).
+layout (binding = 0, rgba8) uniform image2D farE;
+layout (binding = 1, rgba8) uniform image2D farOpen;
+// La luz: la que se lee (la iteracion anterior) y la que se escribe.
+layout (binding = 2, rgba8) readonly uniform image2D farLightIn;
+layout (binding = 3, rgba8) writeonly uniform image2D farLightOut;
+// El near tier (R8G8B8A8_UINT), para la fuente.
+layout (binding = 4, rgba8ui) readonly uniform uimage2D nearField;
+// La grilla de ocupacion, para la apertura.
+layout (std430, binding = 5) readonly buffer OccupancyData {
+    uint words[];
+};
+
+// La caja en SECCIONES de mundo + el modo + la atenuacion por celda (el knob de DISTANCIA) + el
+// flag de reset (la caja se movio => las celdas del mundo cambiaron de slot => la luz se reinicia).
+layout (push_constant) uniform FarPush {
+    uint orgSecX;
+    uint orgSecY;
+    uint orgSecZ;
+    uint mode;
+    float att;
+    uint reset;
+    uint pad0;
+    uint pad1;
+} pc;
+
+// La celda gruesa, el anillo y el atlas (compartidos con el composito).
+#include "organellium_far.glsl"
+
+// La oclusion, el anillo de las SECCIONES y el layout del atlas del near (compartidos con el
+// horneado: si divergen, la luz del near y la del far no hablan el mismo idioma).
+#include "organellium_occlusion.glsl"
+
+void main() {
+    int id = int(gl_GlobalInvocationID.x);
+    if (id >= FAR_CELLS) {
+        return;
+    }
+    ivec3 cellPos = farCellOf(id);
+    ivec3 orgSec = ivec3(int(pc.orgSecX), int(pc.orgSecY), int(pc.orgSecZ));
+    ivec3 orgCell = orgSec * 2;                  // la caja en celdas (2 celdas por seccion)
+    ivec3 worldCell = orgCell + cellPos;
+    int slot = farRingSlot(worldCell);
+    ivec2 texel = farTexel(slot);
+
+    if (pc.mode == 0u) {
+        // ------------------------------------------------------------------ LA FUENTE (E)
+        // El promedio de las 64 muestras del near tier que caen en la celda (4x4x4: una celda de 8
+        // bloques = 4 muestras del near, que son cada 2 bloques).
+        ivec3 worldSec = ivec3(farHalf(worldCell.x), farHalf(worldCell.y), farHalf(worldCell.z));
+        int secSlot = orgRingSlot(worldSec);
+        int tileX = secSlot % TILES_PER_ROW;
+        int tileY = secSlot / TILES_PER_ROW;
+        ivec3 base = (worldCell - worldSec * 2) * 4;      // el origen de la celda en la grilla de la seccion
+        vec3 sum = vec3(0.0);
+        for (int dz = 0; dz < 4; dz++) {
+            for (int dy = 0; dy < 4; dy++) {
+                for (int dx = 0; dx < 4; dx++) {
+                    ivec3 ls = base + ivec3(dx, dy, dz);
+                    uvec4 t = imageLoad(nearField,
+                            ivec2(tileX * TILE_W + ls.y * 8 + ls.x, tileY * TILE_H + ls.z));
+                    sum += vec3(t.r, t.g, t.b) / 255.0;
+                }
+            }
+        }
+        imageStore(farE, texel, vec4(sum / 64.0, 1.0));
+
+        // EL RESET (la caja se movio): la luz arranca en E (la directa) y las iteraciones la van
+        // transportando. Sin el reset, la luz de las celdas VIEjas (que estan en los mismos slots)
+        // se mezclaria con la de las nuevas => un fogonazo en el sitio equivocado.
+        if (pc.reset != 0u) {
+            imageStore(farLightOut, texel, vec4(sum / 64.0, 1.0));
+        }
+
+        // ------------------------------------------------------------------ LA APERTURA
+        // La fraccion ABIERTA de las caras +X, +Y, +Z de la celda (8x8 bloques cada una). Es el peso
+        // del salto: un muro = 0 (la luz no pasa), un pasillo de 1 bloque = 16/64, una sala = 1.
+        // El lado NEGATIVO de cada eje usa la cara +X/+Y/+Z del vecino (que es la MISMA cara).
+        ivec3 b0 = worldCell * 8;
+        float openX = 0.0;
+        float openY = 0.0;
+        float openZ = 0.0;
+        for (int dz = 0; dz < 8; dz++) {
+            for (int dy = 0; dy < 8; dy++) {
+                // +X: la primera columna de la celda siguiente.
+                if (!solidRel(ivec3(b0.x + 8, b0.y + dy, b0.z + dz), orgSec)) {
+                    openX += 1.0;
+                }
+                // +Y
+                if (!solidRel(ivec3(b0.x + dz, b0.y + 8, b0.z + dy), orgSec)) {
+                    openY += 1.0;
+                }
+                // +Z
+                if (!solidRel(ivec3(b0.x + dy, b0.y + dz, b0.z + 8), orgSec)) {
+                    openZ += 1.0;
+                }
+            }
+        }
+        imageStore(farOpen, texel, vec4(openX / 64.0, openY / 64.0, openZ / 64.0, 1.0));
+        return;
+    }
+
+    // ------------------------------------------------------------------ LA ITERACION (Jacobi)
+    vec3 L = imageLoad(farE, texel).rgb;
+    vec4 myOpen = imageLoad(farOpen, texel);
+    float att = pc.att;
+
+    // +X (mi cara +X)
+    if (cellPos.x + 1 < FAR_CELL_X) {
+        ivec3 nc = worldCell + ivec3(1, 0, 0);
+        int ns = farRingSlot(nc);
+        L += myOpen.r * att * imageLoad(farLightIn, farTexel(ns)).rgb;
+    }
+    // -X (la cara +X del vecino)
+    if (cellPos.x > 0) {
+        ivec3 nc = worldCell - ivec3(1, 0, 0);
+        int ns = farRingSlot(nc);
+        vec4 no = imageLoad(farOpen, farTexel(ns));
+        L += no.r * att * imageLoad(farLightIn, farTexel(ns)).rgb;
+    }
+    // +Y
+    if (cellPos.y + 1 < FAR_CELL_Y) {
+        ivec3 nc = worldCell + ivec3(0, 1, 0);
+        int ns = farRingSlot(nc);
+        L += myOpen.g * att * imageLoad(farLightIn, farTexel(ns)).rgb;
+    }
+    // -Y
+    if (cellPos.y > 0) {
+        ivec3 nc = worldCell - ivec3(0, 1, 0);
+        int ns = farRingSlot(nc);
+        vec4 no = imageLoad(farOpen, farTexel(ns));
+        L += no.g * att * imageLoad(farLightIn, farTexel(ns)).rgb;
+    }
+    // +Z
+    if (cellPos.z + 1 < FAR_CELL_Z) {
+        ivec3 nc = worldCell + ivec3(0, 0, 1);
+        int ns = farRingSlot(nc);
+        L += myOpen.b * att * imageLoad(farLightIn, farTexel(ns)).rgb;
+    }
+    // -Z
+    if (cellPos.z > 0) {
+        ivec3 nc = worldCell - ivec3(0, 0, 1);
+        int ns = farRingSlot(nc);
+        vec4 no = imageLoad(farOpen, farTexel(ns));
+        L += no.b * att * imageLoad(farLightIn, farTexel(ns)).rgb;
+    }
+
+    imageStore(farLightOut, texel, vec4(clamp(L, 0.0, 1.0), 1.0));
+}

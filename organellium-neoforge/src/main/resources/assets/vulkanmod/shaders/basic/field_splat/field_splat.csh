@@ -1,10 +1,12 @@
 #version 450
 
 // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA AL MISMO VOLUMEN QUE LA DEL MUNDO.
+// [DELTA] P3 (2026-10-20): Y EL FAR TIER (la luz TRANSPORTADA) se suma en la MISMA pasada.
 //
-// QUE HACE: escribe, para cada muestra del campo, la luz que llega de las fuentes DINAMICAS (la
-// antorcha EN LA MANO, los mobs con antorcha, los items tirados, los mobs ardiendo). El resultado se
-// suma al campo horneado (A) y se escribe en el composito (B), que es lo que lee el vertex.
+// QUE HACE: escribe, para cada muestra del campo, la luz que llega de (a) las fuentes DINAMICAS (la
+// antorcha EN LA MANO, los mobs con antorcha, los items, los mobs ardiendo) y (b) la luz TRANSPORTADA
+// del far tier (la que ya reboto: dobla esquinas y tiñe de color). El resultado se suma al campo
+// horneado (A) y se escribe en el composito (B), que es lo que lee el vertex.
 //
 // POR QUE ESTO Y NO EL DDA POR PIXEL (que es lo que habia antes):
 //   El DDA era un SEGUNDO camino de luz (por fragment, con su propio modelo de color y su propia
@@ -18,9 +20,13 @@
 // dinamica (con SU color). Es la misma regla que usa el horneado entre emisores ("la intensidad es
 // el MAXIMO y el color es el de la fuente que mas aporta").
 //
-// EL COSTO: un dispatch sobre la CAJA entera (256 secciones x 512 muestras = 131.072) por frame, pero
-// el march de oclusion solo corre para las muestras que estan DENTRO del alcance de una fuente (unos
-// 3.400 por fuente) => ~400.000 pasos de march por frame con 8 fuentes. El resto es una copia.
+// LA LUZ TRANSPORTADA (P3) se suma SIEMPRE (no compite): es la que YA REBOto, y el near tier no la
+// tiene (su march es en linea recta y no dobla esquinas). Lo que se suma es `L - E` (el TOTAL del
+// far tier menos su fuente): si se sumara el total, la luz directa contaria dos veces.
+//
+// EL COSTO: un dispatch sobre la CAJA entera (256 secciones x 512 muestras = 131.072) por frame. El
+// march de oclusion solo corre para las muestras que estan DENTRO del alcance de una fuente (~3.400
+// por fuente) => ~400.000 pasos de march por frame con 8 fuentes. El resto es una copia.
 
 layout (local_size_x = 64) in;
 
@@ -43,22 +49,30 @@ layout (std430, binding = 3) readonly buffer OccupancyData {
     uint words[];
 };
 
-// La caja (en secciones de MUNDO) + cuantas fuentes hay.
+// [DELTA] P3: el far tier. `farLight` = el TOTAL (directo + transportado) y `farSource` = la fuente
+// (E) => lo que se suma es `farLight - farSource` (SOLO lo transportado).
+layout (binding = 4, rgba8) readonly uniform image2D farLight;
+layout (binding = 5, rgba8) readonly uniform image2D farSource;
+
+// La caja (en secciones de MUNDO) + cuantas fuentes hay + el peso de la luz transportada.
 layout (push_constant) uniform SplatPush {
     uint orgX;
     uint orgY;
     uint orgZ;
     uint count;
+    float kFar;
     uint pad0;
     uint pad1;
     uint pad2;
-    uint pad3;
 } pc;
 
 // [DELTA] P2: la oclusion, el anillo y el layout del atlas, en un include COMPARTIDO con el
 // horneado (las dos copias tienen que decir EXACTAMENTE lo mismo, o la luz de la mano se ve distinta
 // de la del mundo).
 #include "organellium_occlusion.glsl"
+
+// [DELTA] P3: la celda gruesa y su anillo (compartido con el compute del far tier).
+#include "organellium_far.glsl"
 
 void main() {
     // El workgroup ES una seccion de la caja: dispatch(BOX_X, BOX_Y, BOX_Z).
@@ -75,6 +89,9 @@ void main() {
     int tileX = int(slot) % TILES_PER_ROW;
     int tileY = int(slot) / TILES_PER_ROW;
 
+    // La celda gruesa de esta seccion (la de la esquina, para el rango de la luz transportada).
+    ivec3 orgCell = org * 2;                  // la caja en celdas (8 bloques por celda)
+
     int count = int(pc.count);
     for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
         int lx = int(s & 7u);
@@ -83,7 +100,7 @@ void main() {
         ivec3 blk = sec * 16 + ivec3(lx * 2, ly * 2, lz * 2);
         ivec2 texel = ivec2(tileX * TILE_W + ly * 8 + lx, tileY * TILE_H + lz);
 
-        uvec4 baked = texelFetch(fieldA, texel, 0);
+        uvec4 baked = imageLoad(fieldA, texel);
         uint bakedMax = max(baked.r, max(baked.g, baked.b));
 
         // El aporte de las fuentes dinamicas: el que MAS aporta manda (el resto se descartan).
@@ -130,6 +147,20 @@ void main() {
         if (best > bakedMax) {
             outv = uvec4(best * bestR / 255u, best * bestG / 255u, best * bestB / 255u, 0u);
         }
+
+        // [DELTA] P3: LA LUZ TRANSPORTADA. La celda de esta muestra (la celda gruesa que la
+        // contiene) y lo que llega a ella: `total - fuente` (SOLO lo transportado; el near tier ya
+        // tiene la luz directa de ahi).
+        ivec3 local = blk - org * 16;                       // la posicion dentro de la caja, en bloques
+        ivec3 cell = ivec3(farEighth(local.x), farEighth(local.y), farEighth(local.z));
+        int farSlot = farRingSlot(orgCell + cell);
+        vec3 farTot = imageLoad(farLight, farTexel(farSlot)).rgb;
+        vec3 farSrc = imageLoad(farSource, farTexel(farSlot)).rgb;
+        vec3 transported = max(farTot - farSrc, vec3(0.0)) * pc.kFar;
+        outv.r = min(outv.r + uint(transported.r * 255.0 + 0.5), 255u);
+        outv.g = min(outv.g + uint(transported.g * 255.0 + 0.5), 255u);
+        outv.b = min(outv.b + uint(transported.b * 255.0 + 0.5), 255u);
+
         imageStore(fieldB, texel, outv);
     }
 }

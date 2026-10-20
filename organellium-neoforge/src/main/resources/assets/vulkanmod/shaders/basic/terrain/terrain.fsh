@@ -263,6 +263,7 @@ void main() {
             float sunVis = orgSunVisibility(worldPos, planeN);
             vec3 skyPart = min(vSkyPart, vertexColor.rgb);
             vanillaColor.rgb = texelColor.rgb * (max(vertexColor.rgb - skyPart, vec3(0.0)) + skyPart * sunVis);
+        }
         // [DELTA] P2 (2026-10-20): EL TERMINO DE LUZ DINAMICA DEL FRAGMENT DESAPARECE.
         //
         // POR QUE: era un SEGUNDO camino de luz (por fragment, con su propio falloff a la cuarta

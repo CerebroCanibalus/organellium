@@ -17,6 +17,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class FieldShadersCompileTest {
 
     private static final String BAKE = "/assets/vulkanmod/shaders/basic/field_bake/field_bake";
+    // [DELTA] P2 (2026-10-20): EL SPLAT de la luz dinamica (el compute que mete la luz de la mano en
+    // el mismo volumen que la del mundo). Se compila aqui por lo mismo que el horneado: un error de
+    // GLSL en un .csh solo aparece al lanzar el cliente.
+    private static final String SPLAT = "/assets/vulkanmod/shaders/basic/field_splat/field_splat";
+    // [DELTA] P3 (2026-10-20): EL FAR TIER (el compute del grafo de celdas con la propagacion).
+    private static final String FAR = "/assets/vulkanmod/shaders/basic/field_far/field_far";
     private static final String TERRAIN = "/assets/vulkanmod/shaders/basic/terrain/terrain";
     private static final String TERRAIN_FADE = "/assets/vulkanmod/shaders/basic/terrain/terrain_fade";
 
@@ -24,6 +30,18 @@ class FieldShadersCompileTest {
     void fieldBakeComputesToSpirv() {
         assumeWindows();
         compile(BAKE + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
+    }
+
+    @Test
+    void fieldSplatComputesToSpirv() {
+        assumeWindows();
+        compile(SPLAT + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
+    }
+
+    @Test
+    void fieldFarComputesToSpirv() {
+        assumeWindows();
+        compile(FAR + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
     }
 
     @Test

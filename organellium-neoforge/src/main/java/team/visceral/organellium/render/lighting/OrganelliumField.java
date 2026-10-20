@@ -236,9 +236,11 @@ public final class OrganelliumField {
     private static int lastSplatSources;
 
     /**
-     * [DELTA] P2 (2026-10-20): push constant del SPLAT = 8 ints = 32 bytes:
+     * [DELTA] P2 (2026-10-19): push constant del SPLAT = 8 ints = 32 bytes:
      * {@code orgX, orgY, orgZ} (la origen de la CAJA en secciones de mundo) y {@code count} (cuantas
      * fuentes dinamicas hay). Los rellenos sobran (el compute los exige a 4 bytes).
+     * [DELTA] P3 (2026-10-20): despues del `count` va `kFar` (el peso de la luz TRANSPORTADA, un
+     * float) => el push pasa a {orgX, orgY, orgZ, count, kFar, pad, pad, pad}.
      */
     private static final int SPLAT_PUSH_SIZE = 8 * Integer.BYTES;
     private static final ByteBuffer SPLAT_PUSH =
@@ -421,7 +423,24 @@ public final class OrganelliumField {
             // con los emisores VIEJOS (la sonda [FieldProbe] lo delata: la GPU con menos luz que el
             // espejo de CPU). El camino correcto es el de `VoxelOccupancyProbe.tick`, que corre
             // ANTES de las dos subidas.
+            long bakesBefore = bakes;
             bake(cb, range);
+            // [DELTA] P3 (2026-10-20): EL FAR TIER (el grafo de celdas con propagacion).
+            //
+            // EL ORDEN importa: (1) el near tier esta al dia (el horneado); (2) el far tier recalcula
+            // su FUENTE y la APERTURA si el near cambio (o si la caja se movio => las celdas del mundo
+            // cambiaron de slot => hay que resetear la luz); (3) las iteraciones de Jacobi (la
+            // propagacion, K por frame); (4) el composito, que suma la luz transportada al near tier.
+            //
+            // La fuente se recalcula SOLO cuando el near cambio: el costo son 2048 celdas x 64
+            // muestras => 131.000 lecturas (no es gratis, pero tampoco es por frame).
+            boolean nearChanged = (bakes != bakesBefore);
+            if (OrganelliumFarField.ENABLED) {
+                if (nearChanged || originMoved || firstTime) {
+                    OrganelliumFarField.updateSource(cb, originMoved || firstTime);
+                }
+                OrganelliumFarField.iterate(cb);
+            }
             // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (despues del horneado: lee el campo
             // horneado y escribe el composito). Las fuentes se suben por transferencia y el compute las
             // lee; la barrera de la subida la pone el propio splat.
@@ -1055,7 +1074,8 @@ public final class OrganelliumField {
         // A (se lee), B (se escribe), las fuentes (SSBO) y la ocupacion (SSBO).
         splatPipeline = new ComputePipeline("basic/field_splat/field_splat",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                 SPLAT_PUSH_SIZE);
         return true;
     }
@@ -1211,9 +1231,9 @@ public final class OrganelliumField {
         if (VoxelOccupancyBuffer.originSx() == Integer.MIN_VALUE) {
             return;
         }
-        if (sourceCount <= 0 && lastSplatSources <= 0) {
-            // No hay luz dinamica y el frame anterior tampoco: B ya es A (el horneado escribe los dos)
-            // => no hay nada que hacer (el caso normal: la luz dinamica esta apagada por defecto).
+        if (sourceCount <= 0 && lastSplatSources <= 0 && !OrganelliumFarField.ENABLED) {
+            // No hay luz dinamica, el frame anterior tampoco, y el far tier esta apagado: B ya es A (el
+            // horneado escribe los dos) => no hay nada que hacer.
             return;
         }
         lastSplatSources = sourceCount;
@@ -1247,7 +1267,9 @@ public final class OrganelliumField {
             SPLAT_PUSH.putInt(VoxelOccupancyBuffer.originSy());
             SPLAT_PUSH.putInt(VoxelOccupancyBuffer.originSz());
             SPLAT_PUSH.putInt(sourceCount);
-            SPLAT_PUSH.putInt(0);
+            // [DELTA] P3 (2026-10-20): el peso de la luz TRANSPORTADA (el far tier). Con 0, el far tier
+            // no aporta (kill-switch real).
+            SPLAT_PUSH.putFloat(OrganelliumFarField.K_FAR);
             SPLAT_PUSH.putInt(0);
             SPLAT_PUSH.putInt(0);
             SPLAT_PUSH.putInt(0);
@@ -1259,7 +1281,12 @@ public final class OrganelliumField {
                     new ComputePipeline.StorageImageResource(composite.getImageView()),
                     new ComputePipeline.BufferResource(dynBuffer.getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
-                            VK_WHOLE_SIZE));
+                            VK_WHOLE_SIZE),
+                    // [DELTA] P3 (2026-10-20): el far tier (el TOTAL y su FUENTE: lo que se suma es
+                    // la diferencia, o sea SOLO lo transportado).
+                    new ComputePipeline.StorageImageResource(OrganelliumFarField.light().getImageView()),
+                    new ComputePipeline.StorageImageResource(
+                            OrganelliumFarField.sourceImage().getImageView()));
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del
             // `gl_WorkGroupID` + la origen de la caja.
             splatPipeline.dispatch(cb, BOX_X, BOX_Y, BOX_Z);
@@ -1496,5 +1523,7 @@ public final class OrganelliumField {
                 // da texelesNoCero=0 y la sonda compara CERO CONTRA CERO => un gate trivialmente
                 // verdadero, que es peor que no tener gate. (o_o)
                 + " | " + SectionEmitters.stats();
+                // [DELTA] P3 (2026-10-20): el far tier (el grafo de celdas con la propagacion).
+                + " | " + OrganelliumFarField.stats();
     }
 }
