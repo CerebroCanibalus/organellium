@@ -31,7 +31,11 @@ layout (binding = 2, rgba8) readonly uniform image2D farLightIn;
 layout (binding = 3, rgba8) writeonly uniform image2D farLightOut;
 // [DELTA] P5: la fuente SUAVIZADA (la gaussiana de 9 taps). La simulacion usa esta (no la cruda):
 // asi la luz lejana no se ve en cuadrantes de 8 bloques.
-layout (binding = 6, rgba8) writeonly uniform image2D farEBlur;
+layout (binding = 6, rgba8) uniform image2D farEBlur;   // sin `writeonly`: la simulacion la LEE
+// [DELTA] P5: la PRESENTACION (la luz ya blurada, que es la que se ve). El composito lee esta.
+// POR QUE UN ATLAS APARTE: el blur NO puede aplicarse al estado (se difuminaria sin parar, frame a
+// frame) => se calcula una COPIA blurada para ver, y la simulacion sigue con el estado crudo.
+layout (binding = 7, rgba8) writeonly uniform image2D farDisplay;
 // El near tier (R8G8B8A8_UINT), para la fuente.
 layout (binding = 4, rgba8ui) readonly uniform uimage2D nearField;
 // La grilla de ocupacion, para la apertura.
@@ -58,6 +62,15 @@ layout (push_constant) uniform FarPush {
 // La oclusion, el anillo de las SECCIONES y el layout del atlas del near (compartidos con el
 // horneado: si divergen, la luz del near y la del far no hablan el mismo idioma).
 #include "organellium_occlusion.glsl"
+
+// LA GAUSSIANA DE 9 TAPS (el binomio de orden 8): el centro pesa 70/256 y los bordes 1/256.
+// Se aplica POR EJE (separable): el compute la corre dos veces (X y luego Z) => 9+9 taps, no 9^3.
+// POR QUE 9 TAPS: el General lo fijo asi (2026-10-20) para que la luz lejana se vea "bien dispersa"
+// en vez de en cuadrantes de 8 bloques. El radio son 4 CELDAS = 32 bloques.
+const int BLUR_RADIUS = 4;
+const float BLUR_WEIGHTS[9] = float[9](
+        1.0 / 256.0, 8.0 / 256.0, 28.0 / 256.0, 56.0 / 256.0, 70.0 / 256.0,
+        56.0 / 256.0, 28.0 / 256.0, 8.0 / 256.0, 1.0 / 256.0);
 
 void main() {
     int id = int(gl_GlobalInvocationID.x);
@@ -123,6 +136,32 @@ void main() {
             }
         }
         imageStore(farOpen, texel, vec4(openX / 64.0, openY / 64.0, openZ / 64.0, 1.0));
+        return;
+    }
+
+    // ------------------------------------------------------------------ EL BLUR DE LA LUZ (P5)
+    // (La presentacion: la luz blurada que es la que se ve. El estado de la simulacion NO se toca =>
+    // si se blureara el estado, se difuminaria sin parar, frame a frame.)
+    if (pc.mode == 2u) {
+        int axis = int(pc.extra);             // 0 = X, 2 = Z
+        vec3 sum = vec3(0.0);
+        float wsum = 0.0;
+        for (int t = -BLUR_RADIUS; t <= BLUR_RADIUS; t++) {
+            ivec3 nc = cellPos;
+            if (axis == 0) {
+                nc.x += t;
+            } else {
+                nc.z += t;
+            }
+            if (nc.x < 0 || nc.x >= FAR_CELL_X || nc.y < 0 || nc.y >= FAR_CELL_Y
+                    || nc.z < 0 || nc.z >= FAR_CELL_Z) {
+                continue;                   // fuera de la rejilla: no hay dato
+            }
+            float w = BLUR_WEIGHTS[t + BLUR_RADIUS];
+            sum += w * imageLoad(farLightIn, farTexel(farRingSlot(worldCell + (nc - cellPos)))).rgb;
+            wsum += w;
+        }
+        imageStore(farDisplay, texel, vec4(sum / max(wsum, 1.0e-4), 1.0));
         return;
     }
 

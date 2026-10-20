@@ -1284,7 +1284,7 @@ public final class OrganelliumField {
                             VK_WHOLE_SIZE),
                     // [DELTA] P3 (2026-10-20): el far tier (el TOTAL y su FUENTE: lo que se suma es
                     // la diferencia, o sea SOLO lo transportado).
-                    new ComputePipeline.StorageImageResource(OrganelliumFarField.light().getImageView()),
+                    new ComputePipeline.StorageImageResource(OrganelliumFarField.displayImage().getImageView()),
                     new ComputePipeline.StorageImageResource(
                             OrganelliumFarField.sourceImage().getImageView()));
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del

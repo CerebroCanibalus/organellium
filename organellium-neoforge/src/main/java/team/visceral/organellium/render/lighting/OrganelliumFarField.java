@@ -93,6 +93,7 @@ public final class OrganelliumFarField {
 
     private static final int MODE_SOURCE = 0;
     private static final int MODE_ITERATE = 1;
+    private static final int MODE_BLUR = 2;     // la gaussiana de 9 taps sobre la LUZ (la presentacion)
     private static final int MODE_BLUR_E = 3;   // la gaussiana de 9 taps sobre la FUENTE
     private static final int MODE_RESET = 4;     // la luz arranca en la fuente
 
@@ -101,6 +102,7 @@ public final class OrganelliumFarField {
 
     private static VulkanImage source;
     private static VulkanImage sourceBlur;
+    private static VulkanImage display;
     private static VulkanImage openness;
     private static VulkanImage lightA;
     private static VulkanImage lightB;
@@ -121,6 +123,17 @@ public final class OrganelliumFarField {
         return parity == 0 ? lightA : lightB;
     }
 
+    /**
+     * LA PRESENTACION: la luz ya blurada (la gaussiana de 9 taps) => la que ve el jugador.
+     *
+     * <p>POR QUE UN ATLAS APARTE: el blur NO puede aplicarse al estado de la simulacion (se difuminaria
+     * sin parar, frame a frame: la luz se "derretiria"). Se calcula una COPIA blurada para ver y la
+     * simulacion sigue con el estado crudo.
+     */
+    public static VulkanImage displayImage() {
+        return display;
+    }
+
     /** La FUENTE (E) del far tier: lo que se resta al total para quedarse con lo transportado. */
     public static VulkanImage sourceImage() {
         // La fuente SUAVIZADA (la que usa la simulacion y la que se resta al total).
@@ -133,7 +146,7 @@ public final class OrganelliumFarField {
     }
 
     public static boolean ready() {
-        return source != null && sourceBlur != null && openness != null
+        return source != null && sourceBlur != null && display != null && openness != null
                 && lightA != null && lightB != null;
     }
 
@@ -144,6 +157,7 @@ public final class OrganelliumFarField {
         try {
             source = newImage();
             sourceBlur = newImage();
+            display = newImage();
             openness = newImage();
             lightA = newImage();
             lightB = newImage();
@@ -182,7 +196,7 @@ public final class OrganelliumFarField {
                     new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                             VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                     PUSH_SIZE);
             return true;
         } catch (Throwable t) {
@@ -206,7 +220,7 @@ public final class OrganelliumFarField {
         }
         try (MemoryStack stack = stackPush()) {
             // Las cinco imagenes del far tier a GENERAL (el compute las escribe).
-            for (VulkanImage img : new VulkanImage[]{source, sourceBlur, openness, lightA, lightB}) {
+            for (VulkanImage img : new VulkanImage[]{source, sourceBlur, display, openness, lightA, lightB}) {
                 VulkanImage.transitionLayout(stack, cb, img, 0,
                         img.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
@@ -258,6 +272,13 @@ public final class OrganelliumFarField {
                 parity = 1 - parity;
                 iterationsRun++;
             }
+            // [DELTA] P5 (2026-10-20): LA PRESENTACION (la gaussiana de 9 taps sobre la luz). Se
+            // calcula DESPUES de las iteraciones y NO toca el estado (si lo tocara, la luz se
+            // difuminaria sin parar). El composito lee esta.
+            push(MODE_BLUR, 0.0f, 0);
+            dispatch(cb);
+            push(MODE_BLUR, 0.0f, 2);
+            dispatch(cb);
         } catch (Throwable t) {
             failed = true;
             Initializer.LOGGER.error("[OrganelliumFarField] fallo la propagacion del far tier", t);
@@ -302,7 +323,8 @@ public final class OrganelliumFarField {
                     new ComputePipeline.StorageImageResource(other().getImageView()),
                     new ComputePipeline.StorageImageResource(OrganelliumField.image().getImageView()),
                     new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0, VK_WHOLE_SIZE),
-                    new ComputePipeline.StorageImageResource(sourceBlur.getImageView()));
+                    new ComputePipeline.StorageImageResource(sourceBlur.getImageView()),
+                    new ComputePipeline.StorageImageResource(display.getImageView()));
             // 2048 celdas = 32 workgroups de 64 hilos.
             pipeline.dispatch(cb, 32, 1, 1);
         }
