@@ -141,6 +141,11 @@ public final class VoxelOccupancyProbe {
      * 15` es la posicion dentro de la seccion (0..15) tambien en negativos, porque el complemento a dos
      * y el AND con 15 dan el resto positivo. (⌒‿⌒)
      *
+     * <p>[DELTA] P7-fix (2026-10-20): ESTE METODO YA NO SE USA (la histeresis se aplica al ORIGEN
+     * ANCLADO, ver {@link #stickyAnchored}: comparar la seccion del JUGADOR con el origen de la caja
+     * no tenia sentido, esas dos cosas difieren en ~4 secciones => la histeresis nunca se aplicaba
+     * y la caja oscillaba). Se deja el codigo como referencia de la regla.
+     *
      * @param natural seccion que le tocaria al bloque
      * @param block   coordenada de bloque (para saber que tan adentro esta)
      * @param current seccion actual de la caja, o {@link Integer#MIN_VALUE} si aun no hay
@@ -178,6 +183,53 @@ public final class VoxelOccupancyProbe {
     }
 
     /**
+     * [DELTA] P7-fix (2026-10-20): LA HISTERESIS DEL ORIGEN ANCLADO.
+     *
+     * <p>Es la misma idea que {@link #stickySection} pero sobre el ORIGEN (la caja) y no sobre la
+     * seccion del jugador: la caja se mueve solo cuando el jugador va AL MENOS
+     * {@link #ANCHOR_STICKY_BLOCKS} bloques adentro de su seccion (hacia el lado del movimiento).
+     *
+     * <p>POR QUE importa: sin esto, el jugador parado en la frontera entre dos tramos de la caja
+     * la hacia oscilar (medido: el origen Y yendo 2 -> 4 -> 2 -> 4 -> 6 -> 4 en 25 s) => cada
+     * oscilacion invalidaba 64-128 secciones => el parpadeo de la luz.
+     *
+     * @param naturalOrg el origen ancla natural (el multiplo de BOX_STEP mas cercano)
+     * @param currentOrg el origen actual de la caja
+     * @param playerBlock la coordenada de bloque del jugador (para saber cuanto esta adentro)
+     */
+    private static int stickyAnchored(int naturalOrg, int currentOrg, int playerBlock, int boxSize) {
+        if (currentOrg == Integer.MIN_VALUE || naturalOrg == currentOrg) {
+            return naturalOrg;
+        }
+        int half = boxSize / 2;
+        int playerSec = playerBlock >> 4;
+        int delta = naturalOrg - currentOrg;
+        if (Math.abs(delta) > BOX_STEP) {
+            return naturalOrg;                   // salto grande (teletransporte): sin histeresis
+        }
+        int local = playerBlock & 15;            // 0..15 dentro de la seccion del jugador
+        if (delta > 0 && local < ANCHOR_STICKY_BLOCKS) {
+            return currentOrg;                   // todavia no entro lo bastante: no se mueve
+        }
+        if (delta < 0 && local > 15 - ANCHOR_STICKY_BLOCKS) {
+            return currentOrg;
+        }
+        // [DELTA] P7-fix (2026-10-20): EL JUGADOR NO PUEDE QUEDAR FUERA DE LA CAJA. Con el retraso de
+        // la histeresis, el indice del jugador dentro de la caja se corre un tramo => en el eje Y (4
+        // secciones, el jugador en el centro = indice 2) el retraso lo sacaba (indice 4 de 0..3) =>
+        // la luz del jugador desaparecia. Si el origen nuevo no lo contiene, se queda el viejo.
+        int index = playerSec - naturalOrg + half;
+        if (index < 0 || index >= boxSize) {
+            int indexCur = playerSec - currentOrg + half;
+            if (indexCur < 0 || indexCur >= boxSize) {
+                return naturalOrg;               // ninguno de los dos lo contiene: el natural
+            }
+            return currentOrg;
+        }
+        return naturalOrg;
+    }
+
+    /**
      * [DELTA] P6 (2026-10-20): EL TRAMO DE LA CAJA (en secciones). La caja se ancla al mundo en
      * multiplos de este numero => el jugador va por el medio del box y la caja se mueve de un
      * tramo (o sea, la mitad de veces).
@@ -209,8 +261,19 @@ public final class VoxelOccupancyProbe {
      * {@code half-1..half} => SIEMPRE dentro, y cerca del centro.
      */
     private static int anchoredOrigin(int natural, int boxSize) {
+        return anchoredOrigin(natural, boxSize, BOX_STEP);
+    }
+
+    /**
+     * [DELTA] P7-fix (2026-10-20): EL ORIGEN ANCLADO CON UN TRAMO DADO.
+     *
+     * <p>EL EJE Y USA TRAMO 1 (no {@link #BOX_STEP}): la caja vertical son 4 secciones y el jugador
+     * va en el centro (indice 2 de 0..3) => con un tramo de 2, el retraso de la histeresis lo sacaba
+     * de la caja (indice 4) y ademas cada movimiento vertical invalidaba DOS capas (128 secciones).
+     * Con tramo 1 la caja vertical se mueve de a una seccion (64) y el jugador nunca sale.
+     */
+    private static int anchoredOrigin(int natural, int boxSize, int step) {
         int half = boxSize / 2;
-        int step = BOX_STEP;
         int base = Math.floorDiv(natural + step / 2, step) * step;   // el multiplo mas cercano
         int off = natural - base;                                    // -step/2 .. +step/2
         int index = off + half;                                      // el indice del jugador en la caja
@@ -274,17 +337,30 @@ public final class VoxelOccupancyProbe {
                     readback();
                 }
             }
-            int sx = anchoredOrigin(stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockX()),
-                    mc.player.getBlockX(), anchorSx), VoxelOccupancyBuffer.BOX_X);
+            // [DELTA] P7-fix (2026-10-20): LA HISTERESIS SE APLICA AL ORIGEN ANCLADO, NO A LA SECCION
+            // DEL JUGADOR.
+            //
+            // EL BUG (medido el 2026-10-20 en el log: "caja movida" con el origen Y yendo 2 -> 4 -> 2
+            // -> 4 -> 6 -> 4, o sea OSCILANDO): `stickySection` comparaba la SECCION DEL JUGADOR con
+            // el ORIGEN de la caja, y esas dos cosas difieren en ~4 secciones (el jugador esta en el
+            // centro de la caja) => `delta` nunca era 1 => la histeresis NUNCA se aplicaba => la caja
+            // se movia en cada frontera de seccion del jugador (cada 16 bloques, y en vertical cada
+            // 16 bloques de caida) => cada movimiento invalidaba 64-128 secciones => el parpadeo.
+            //
+            // AHORA: se calcula primero el origen ANCLADO natural (el multiplo de BOX_STEP mas
+            // cercano) y la histeresis se aplica a ESE (que es el que realmente se mueve). Con eso
+            // la caja se mueve solo cuando el jugador va bien adentro de su seccion.
+            int sx = stickyAnchored(anchoredOrigin(SectionPos.blockToSectionCoord(mc.player.getBlockX()),
+                    VoxelOccupancyBuffer.BOX_X), anchorSx, mc.player.getBlockX(), VoxelOccupancyBuffer.BOX_X);
             // [DELTA] P6 (2026-10-20): EL EJE Y TAMBIÉN SE ANCLA. Antes seguia al jugador seccion a
             // seccion => en un mundo donde el jugador cae (o en el que se mueve mucho en vertical) la
             // caja se movia cada 2-3 s => 192 secciones sucias por movimiento => el horneado no la
             // alcanzaba => la mascara de tiles se desplomaba (medido: de 178/256 a 26/256) => el campo
             // quedaba negro casi entero. Anclado, la caja se mueve cada 32 bloques de altura.
-            int sy = anchoredOrigin(stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockY()),
-                    mc.player.getBlockY(), anchorSy), VoxelOccupancyBuffer.BOX_Y);
-            int sz = anchoredOrigin(stickySection(SectionPos.blockToSectionCoord(mc.player.getBlockZ()),
-                    mc.player.getBlockZ(), anchorSz), VoxelOccupancyBuffer.BOX_Z);
+            int sy = stickyAnchored(anchoredOrigin(SectionPos.blockToSectionCoord(mc.player.getBlockY()),
+                    VoxelOccupancyBuffer.BOX_Y, 1), anchorSy, mc.player.getBlockY(), VoxelOccupancyBuffer.BOX_Y);
+            int sz = stickyAnchored(anchoredOrigin(SectionPos.blockToSectionCoord(mc.player.getBlockZ()),
+                    VoxelOccupancyBuffer.BOX_Z), anchorSz, mc.player.getBlockZ(), VoxelOccupancyBuffer.BOX_Z);
             anchorSx = sx;
             anchorSy = sy;
             anchorSz = sz;

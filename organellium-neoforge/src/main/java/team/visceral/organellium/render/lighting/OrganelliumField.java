@@ -307,6 +307,16 @@ public final class OrganelliumField {
     private static final boolean[] DIRTY = new boolean[SLOTS];
 
     /**
+     * [DELTA] P7-fix (2026-10-20): EL TOPE DE LA COLA DE HORNEADO.
+     *
+     * <p>SON 2 x SLOTS, no SLOTS: la cola puede tener DOS entradas del mismo slot (la de la seccion
+     * que salio y la de la que entro, si el mundo cambio entre medias) => con el tope viejo (256) la
+     * cola se llenaba antes de tiempo y las secciones que sobraban se perdian (con el tile
+     * invalidado => NEGRO PARA SIEMPRE).
+     */
+    private static final int QUEUE_MAX = SLOTS * 2;
+
+    /**
      * [DELTA] P3-fix (2026-10-20): QUE TILES DEL ATLAS TIENEN DATO VALIDO (uno por slot del anillo).
      *
      * <p>POR QUE ESTE DATO HACE FALTA: el atlas es un ANILLO por seccion de MUNDO, asi que el tile de
@@ -336,7 +346,7 @@ public final class OrganelliumField {
      * seccion de mundo, el horneado usa la seccion que se marco, y el compute la descarta si ya no esta
      * dentro de la caja.
      */
-    private static final int[] QUEUE = new int[SLOTS * 3];
+    private static final int[] QUEUE = new int[QUEUE_MAX * 3];
     private static int queueCount;
     private static long bakesTotal;
     private static long bakesSkippedFrames;
@@ -599,9 +609,10 @@ public final class OrganelliumField {
                 int pzs = (int) Math.floor(camZ / 16.0);
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
-                                + "jugadorEnLaCaja=({},{},{})",
+                                + "apagados={} huerfanos={} jugadorEnLaCaja=({},{},{})",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
+                        invalidosEnCaja(), huerfanos(),
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
                         pzs - VoxelOccupancyBuffer.originSz());
@@ -932,34 +943,53 @@ public final class OrganelliumField {
      * 32" es el dato que dice si el arreglo funciona).
      */
     private static int markDirtyOnBoxMove(int oldX, int oldY, int oldZ) {
-        // (el halo de la columna que SALE se puede apagar: ver RING_TRAILING)
         int nx = VoxelOccupancyBuffer.originSx();
         int ny = VoxelOccupancyBuffer.originSy();
         int nz = VoxelOccupancyBuffer.originSz();
         if (nx == Integer.MIN_VALUE) {
             return 0;
         }
-        int nb = halo();
-        boolean[] ax = axisAffected(oldX, nx, BOX_X, nb, RING_TRAILING);
-        boolean[] ay = axisAffected(oldY, ny, BOX_Y, nb, RING_TRAILING);
-        boolean[] az = axisAffected(oldZ, nz, BOX_Z, nb, RING_TRAILING);
         int[] marks = new int[SLOTS * 3];
         int[] dist = new int[SLOTS];
         int n = 0;
         for (int bx = 0; bx < BOX_X; bx++) {
             for (int by = 0; by < BOX_Y; by++) {
                 for (int bz = 0; bz < BOX_Z; bz++) {
-                    // La seccion esta afectada si el cambio de la ventana la toca en ALGUN eje.
-                    if (!ax[bx] && !ay[by] && !az[bz]) {
+                    int wx = nx + bx;
+                    int wy = ny + by;
+                    int wz = nz + bz;
+                    // (1) LA SECCION QUE SIGUE DENTRO DE LA CAJA NO SE TOCA.
+                    //
+                    // POR QUE (el bug del 2026-10-20: "tras poner una antorcha la luz desaparece
+                    // permanentemente tras unos segundos y la luz parpadea cada tanto antes de
+                    // desaparecer, el parpadeo es lento y de oscuridad a luz total"):
+                    // el slot del ANILLO de una seccion es funcion de la seccion de MUNDO => una
+                    // seccion que sigue dentro conserva su slot Y su tile horneado. Y su LUZ no
+                    // cambio: la luz de una seccion es una propiedad del MUNDO (los emisores de su
+                    // halo), no de la caja.
+                    // ANTES se marcaba el "halo del eje que se movio" => en una caja de 8x4x8
+                    // secciones, cualquier movimiento vertical marcaba las 256 => la MASCARA de
+                    // tiles validos se ponia a CERO en toda la caja => el composito (que borra el
+                    // tile invalido) dejaba el mundo SIN LUZ DE BLOQUES => y el horneado (8
+                    // secciones por frame) tardaba 32 frames en volver => con el juego a 5-20 fps
+                    // eran de 1 a 6 SEGUNDOS de oscuridad que volvian DE A POCO (el "parpadeo
+                    // lento de oscuridad a luz total"). Y si la caja se movia otra vez en medio,
+                    // la cola se llenaba y algunas secciones se perdian => su tile quedaba NEGRO
+                    // PARA SIEMPRE ("la luz desaparece y no vuelve").
+                    if (wx >= oldX && wx < oldX + BOX_X
+                            && wy >= oldY && wy < oldY + BOX_Y
+                            && wz >= oldZ && wz < oldZ + BOX_Z) {
                         continue;
                     }
+                    // (2) LA QUE ENTRA: su slot del anillo lo hereda la que salio (datos de otro
+                    // sitio) => hay que re-hornearla. Y SOLO ella.
                     int dx = bx - BOX_X / 2;
                     int dy = by - BOX_Y / 2;
                     int dz = bz - BOX_Z / 2;
                     dist[n] = dx * dx + dy * dy + dz * dz;
-                    marks[n * 3] = nx + bx;
-                    marks[n * 3 + 1] = ny + by;
-                    marks[n * 3 + 2] = nz + bz;
+                    marks[n * 3] = wx;
+                    marks[n * 3 + 1] = wy;
+                    marks[n * 3 + 2] = wz;
                     n++;
                 }
             }
@@ -1007,28 +1037,25 @@ public final class OrganelliumField {
             // mascara los pone a 0 => sin luz filtrada) y se re-hornEAN (el horneado los vuelve a
             // marcar como validos). Es el scroll completo: los datos se mueven con la caja Y el libro
             // de cuentas se actualiza con ellos.
-            for (int bx = 0; bx < BOX_X; bx++) {
-                for (int by = 0; by < BOX_Y; by++) {
-                    for (int bz = 0; bz < BOX_Z; bz++) {
-                        int wx = nx + bx;
-                        int wy = ny + by;
-                        int wz = nz + bz;
-                        boolean entra = wx < oldX || wx >= oldX + BOX_X
-                                || wy < oldY || wy >= oldY + BOX_Y
-                                || wz < oldZ || wz >= oldZ + BOX_Z;
-                        if (entra) {
-                            BAKED[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = false;
-                        }
-                    }
-                }
-            }
+            // [DELTA] P7-fix (2026-10-20): SOLO LAS QUE ENTRAN. Las que siguen dentro conservan su
+            // tile (y su luz) => la mascara NO se toca ahi => el mundo no se apaga cuando la caja se
+            // mueve (el bug: "la luz desaparece y no vuelve", con parpadeo lento).
+            // La mascara de las que ENTRAN se invalida aqui (una vez por seccion, con su slot).
             // Primero se sacan las entradas que ya no estan en la caja: hornearlas es trabajo tirado
             // (el compute las descarta) y ocupan el slot del anillo de la seccion que ENTRO.
             dropStaleQueue(nx, ny, nz);
             for (int i = 0; i < n; i++) {
-                pushDirty(marks[i * 3], marks[i * 3 + 1], marks[i * 3 + 2]);
-            }
-        }
+                int wx = marks[i * 3];
+                int wy = marks[i * 3 + 1];
+                int wz = marks[i * 3 + 2];
+                int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+                // La entrada VIEJA de ese slot (la de la seccion que salio) se saca: si se dejara,
+                // la seccion que entra no se podria encolar (la bandera DIRTY sigue levantada) y su
+                // luz no se calcularia NUNCA (su tile se queda NEGRO PARA SIEMPRE).
+                removeQueueSlot(slot);
+                BAKED[slot] = false;
+                pushDirty(wx, wy, wz);
+            }        }
         return n;
     }
 
@@ -1113,6 +1140,34 @@ public final class OrganelliumField {
             w++;
         }
         queueCount = w;
+    }
+
+    /**
+     * [DELTA] P7-fix (2026-10-20): SACA DE LA COLA TODAS LAS ENTRADAS DE UN SLOT DEL ANILLO.
+     *
+     * <p>POR QUE: el anillo tiene periodo BOX => el slot de la seccion que ENTRA es el mismo que
+     * tenia la seccion que SALIO. Si la entrada vieja se quedara, la seccion nueva no se podria
+     * encolar (la bandera DIRTY sigue levantada) => su tile se queda NEGRO PARA SIEMPRE (el
+     * sintoma "la luz desaparece y no vuelve").
+     */
+    private static void removeQueueSlot(int slot) {
+        int w = 0;
+        for (int i = 0; i < queueCount; i++) {
+            int wx = QUEUE[i * 3];
+            int wy = QUEUE[i * 3 + 1];
+            int wz = QUEUE[i * 3 + 2];
+            if (VoxelOccupancyBuffer.ringSlot(wx, wy, wz) == slot) {
+                continue;                       // la entrada vieja de este slot
+            }
+            if (w != i) {
+                QUEUE[w * 3] = wx;
+                QUEUE[w * 3 + 1] = wy;
+                QUEUE[w * 3 + 2] = wz;
+            }
+            w++;
+        }
+        queueCount = w;
+        DIRTY[slot] = false;
     }
 
     // ------------------------------------------------------------------ [DELTA] P4: EL CACHE
@@ -1327,14 +1382,33 @@ public final class OrganelliumField {
     private static void pushDirty(int wx, int wy, int wz) {
         synchronized (DIRTY_LOCK) {
             int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
-            // [DELTA] P3-fix (2026-10-20): el tile de este slot pasa a ser INVALIDO (o lo que tiene es
-            // de otra seccion, o es basura) hasta que se hornee de nuevo => el far tier no lo usa.
-            BAKED[slot] = false;
+            // [DELTA] P7-fix (2026-10-20): LA MASCARA NO SE TOCA AQUI.
+            //
+            // POR QUE: el tile de esta seccion SIGUE SIENDO SU LUZ (es la luz de ESTA seccion, la
+            // que ya estaba horneada) => no hay que apagarlo. Antes se apagaba (BAKED=false) y el
+            // composito BORRABA la luz de la seccion mientras esperaba su turno en la cola => cada
+            // cambio de bloque (y cada movimiento de caja) dejaba un parche NEGRO que tardaba
+            // frames en volver => el "parpadeo lento de oscuridad a luz total" del General.
+            //
+            // LA MASCARA SOLO SE APAGA CUANDO EL TILE PERTENECE A OTRA SECCION (el scroll del anillo
+            // = el movimiento de la caja), que es `markDirtyOnBoxMove`. Ahi si: el tile es de otro
+            // sitio y hay que apagarlo hasta re-hornearlo.
             if (DIRTY[slot]) {
                 return;                       // ya esta en la cola
             }
-            if (queueCount >= SLOTS) {
-                return;                       // cola llena (no deberia pasar): no se pisa nada
+            // [DELTA] P7-fix (2026-10-20): LA COLA NUNCA PIERDE UNA SECCION.
+            //
+            // ANTES: `if (queueCount >= SLOTS) return;` => la seccion se perdia CON EL TILE INVALIDADO
+            // (BAKED=false) y sin estar en la cola => NADA la iba a hornear nunca mas => su tile
+            // quedaba NEGRO PARA SIEMPRE. Eso es el "la luz desaparece y no vuelve" del General: la
+            // cola se llenaba (256) porque el movimiento de caja marcaba las 256 secciones, y lo que
+            // se marcaba DESPUES se perdia.
+            //
+            // AHORA: si la cola esta llena, la seccion va a una lista de REINTENTO (no se pierde) y
+            // en cuanto hay hueco, se encola normal.
+            if (queueCount >= QUEUE_MAX) {
+                overflowAdd(wx, wy, wz);
+                return;
             }
             DIRTY[slot] = true;
             // [DELTA] P4 (2026-10-20): EL CACHE. Si la seccion esta en el cache Y su hash de
@@ -1353,6 +1427,11 @@ public final class OrganelliumField {
                     // [DELTA] P3-fix: la seccion viene DEL CACHE (no se hornea) => su tile va a
                     // quedar valido (lo sube el compute de subida) => el far tier puede usarlo.
                     BAKED[slot] = true;
+                    // [DELTA] P7-fix (2026-10-20): LA BANDERA SE BAJA. La seccion NO esta esperando un
+                    // horneado (la sube el compute de subida) => si la bandera se quedaba levantada,
+                    // esta seccion NUNCA MAS podria volver a encolarse => su luz se CONGELABA para
+                    // siempre (un cambio de bloque en ella no se veria nunca mas).
+                    DIRTY[slot] = false;
                     return;                  // no hace falta hornear: ya esta
                 }
             }
@@ -1361,6 +1440,83 @@ public final class OrganelliumField {
             QUEUE[queueCount * 3 + 2] = wz;
             queueCount++;
         }
+    }
+
+    /**
+     * [DELTA] P7-fix (2026-10-20): LA LISTA DE REINTENTO (las secciones que no entraron en la cola
+     * porque estaba llena). NO se pierden: en cuanto la cola tiene hueco, entran.
+     */
+    private static final int[] OVERFLOW = new int[SLOTS * 3];
+    private static int overflowCount;
+
+    private static void overflowAdd(int wx, int wy, int wz) {
+        if (overflowCount >= SLOTS) {
+            return;                       // no hay mas lugar (imposible en la practica)
+        }
+        OVERFLOW[overflowCount * 3] = wx;
+        OVERFLOW[overflowCount * 3 + 1] = wy;
+        OVERFLOW[overflowCount * 3 + 2] = wz;
+        overflowCount++;
+    }
+
+    /**
+     * [DELTA] P7-fix (2026-10-20): PASA LA LISTA DE REINTENTO A LA COLA (cuando hay hueco).
+     *
+     * <p>Solo las secciones que SIGUEN en la caja: las demas ya no las necesita nadie (su slot lo
+     * tiene la seccion que entro, que ya esta encolada).
+     */
+    private static void drainOverflow() {
+        if (overflowCount == 0) {
+            return;
+        }
+        synchronized (DIRTY_LOCK) {
+            int ox = VoxelOccupancyBuffer.originSx();
+            int oy = VoxelOccupancyBuffer.originSy();
+            int oz = VoxelOccupancyBuffer.originSz();
+            if (ox == Integer.MIN_VALUE) {
+                return;
+            }
+            int w = 0;
+            for (int i = 0; i < overflowCount; i++) {
+                int wx = OVERFLOW[i * 3];
+                int wy = OVERFLOW[i * 3 + 1];
+                int wz = OVERFLOW[i * 3 + 2];
+                int rx = wx - ox;
+                int ry = wy - oy;
+                int rz = wz - oz;
+                boolean enCaja = rx >= 0 && rx < BOX_X && ry >= 0 && ry < BOX_Y && rz >= 0 && rz < BOX_Z;
+                int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+                boolean encolada = DIRTY[slot] || enCola(wx, wy, wz);
+                if (enCaja && !encolada && queueCount < QUEUE_MAX) {
+                    BAKED[slot] = false;
+                    DIRTY[slot] = true;
+                    QUEUE[queueCount * 3] = wx;
+                    QUEUE[queueCount * 3 + 1] = wy;
+                    QUEUE[queueCount * 3 + 2] = wz;
+                    queueCount++;
+                    continue;               // entro en la cola: no hace falta reintentarlo
+                }
+                if (!enCaja) {
+                    continue;               // salio de la caja: no hace falta
+                }
+                // Se queda en la lista de reintento (la cola sigue llena o ya estaba encolada).
+                OVERFLOW[w * 3] = wx;
+                OVERFLOW[w * 3 + 1] = wy;
+                OVERFLOW[w * 3 + 2] = wz;
+                w++;
+            }
+            overflowCount = w;
+        }
+    }
+
+    /** ¿Esta seccion (de mundo) esta en la cola de horneado? */
+    private static boolean enCola(int wx, int wy, int wz) {
+        for (int i = 0; i < queueCount; i++) {
+            if (QUEUE[i * 3] == wx && QUEUE[i * 3 + 1] == wy && QUEUE[i * 3 + 2] == wz) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Secciones pendientes de hornear (telemetria: sin esto, "no hay luz" y "no se horneo" se ven
@@ -1601,7 +1757,72 @@ public final class OrganelliumField {
         return n;
     }
 
+    /**
+     * [DELTA] P7-fix (2026-10-20): CUANTAS SECCIONES DE LA CAJA TIENEN EL TILE INVALIDO.
+     *
+     * <p>El composito BORRA el tile invalido => esas zonas se ven SIN LUZ DE BLOQUES. Es el numero
+     * que explica "la luz desaparece": si es grande, hay zonas apagadas.
+     */
+    static int invalidosEnCaja() {
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return 0;
+        }
+        int n = 0;
+        synchronized (DIRTY_LOCK) {
+            for (int bx = 0; bx < BOX_X; bx++) {
+                for (int by = 0; by < BOX_Y; by++) {
+                    for (int bz = 0; bz < BOX_Z; bz++) {
+                        if (!BAKED[VoxelOccupancyBuffer.ringSlot(ox + bx, oy + by, oz + bz)]) {
+                            n++;
+                        }
+                    }
+                }
+            }
+        }
+        return n;
+    }
+
+    /**
+     * [DELTA] P7-fix (2026-10-20): LAS SECCIONES "HUERFANAS" = con el tile invalido y NADIE las va a
+     * hornear (no estan en la cola y no estan sucias).
+     *
+     * <p>Este numero DEBE SER 0: si no lo es, hay zonas que quedaron apagadas PARA SIEMPRE (el
+     * "la luz desaparece y no vuelve" del General). Es el instrumento que demuestra el arreglo.
+     */
+    static int huerfanos() {
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return 0;
+        }
+        int n = 0;
+        synchronized (DIRTY_LOCK) {
+            for (int bx = 0; bx < BOX_X; bx++) {
+                for (int by = 0; by < BOX_Y; by++) {
+                    for (int bz = 0; bz < BOX_Z; bz++) {
+                        int wx = ox + bx;
+                        int wy = oy + by;
+                        int wz = oz + bz;
+                        int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+                        if (BAKED[slot] || DIRTY[slot] || enCola(wx, wy, wz)) {
+                            continue;
+                        }
+                        n++;
+                    }
+                }
+            }
+        }
+        return n;
+    }
+
     private static void bake(VkCommandBuffer cb, int range) {
+        // [DELTA] P7-fix (2026-10-20): la lista de REINTENTO entra en la cola antes de hornear (si
+        // quedo una seccion afuera porque la cola estaba llena, ahora tiene su turno).
+        drainOverflow();
         if (pending() == 0) {
             bakesSkippedFrames++;
             return;
@@ -1663,6 +1884,25 @@ public final class OrganelliumField {
             // TOTAL es el mismo (solo se reparte en menos frames) => el costo promedio no sube.
             if (pending() > BAKES_PER_FRAME * 8) {
                 budget = BAKES_PER_FRAME * 4;
+            }
+            // [DELTA] P7-fix (2026-10-20): LA RAFAJA (el movimiento de caja se hornea ENTERO).
+            //
+            // POR QUE: cuando la caja se mueve, la capa que ENTRA tiene el tile de otra seccion =>
+            // su mascara se apaga (hasta que se re-hornea) => el composito la deja NEGRA. Con 8
+            // secciones por frame, esa capa (64-128) tardaba 8-16 frames en volver => con el juego
+            // a 5-20 fps eran de medio segundo a 3 segundos de PARCHE NEGRO alrededor del jugador =>
+            // el "parpadeo lento de oscuridad a luz total" del General.
+            //
+            // ACA NO HAY NINGUN HUECO: la mascara se sube DESPUES del horneado (en el mismo frame)
+            // => si la capa que entra se hornea en este frame, la mascara sale completa => el
+            // jugador NO VE NADA (ni un frame de negro).
+            //
+            // EL TOPE (128) ES POR EL COSTO: 128 dispatches = 65.536 muestras con march en un
+            // frame. Es un pico de GPU de unos pocos ms, UNA vez por movimiento de caja (no cada
+            // frame). Lo que NO entra en la rafaja (la cascada de los vecinos) se drena al ritmo
+            // normal: esas secciones NO se apagan (su tile sigue siendo su luz) => no se ven.
+            if (pending() > 32) {
+                budget = Math.min(pending(), 128);
             }
             // [DELTA] F0 (2026-10-19): la origen de la caja en secciones de MUNDO (para el push constant).
             int orgX = VoxelOccupancyBuffer.originSx();

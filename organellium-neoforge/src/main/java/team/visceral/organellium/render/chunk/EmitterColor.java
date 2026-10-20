@@ -41,6 +41,11 @@ public final class EmitterColor {
 
     private static final Map<Block, float[]> CACHE = new ConcurrentHashMap<>();
 
+    /** [DELTA] P7 (2026-10-20): la telemetria del color (kill-switch). */
+    private static final boolean LOG_COLORS =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.emitterColorLog", "true"));
+    private static int logged;
+
     private EmitterColor() {
     }
 
@@ -128,6 +133,21 @@ public final class EmitterColor {
                 out[0] /= max;
                 out[1] /= max;
                 out[2] /= max;
+            }
+            // [DELTA] P7 (2026-10-20): TELEMETRIA DEL COLOR DEL EMISOR.
+            //
+            // POR QUE: el General reporto "a ese cumulo de lava solo le veo luz, 0 color" (el 2026-10-20).
+            // El color de la luz sale de PROMEDIAR la textura del bloque => si el promedio sale blanco,
+            // la luz sale blanca (y no hay color que ver). Esta linea dice, POR BLOQUE EMISOR, el color
+            // que se esta usando => se ve de inmediato si la lava (o cualquier bloque) sale blanca.
+            //
+            // ACOTADO: los primeros 40 bloques emisores distintos (el cache ya deduplica) => no llena
+            // el log. El flag `-Dorganellium.light.emitterColorLog=false` lo apaga.
+            if (LOG_COLORS && logged < 40) {
+                logged++;
+                net.vulkanmod.Initializer.LOGGER.info(
+                        "[EmitterColor] {} -> rgb=({:.3}, {:.3}, {:.3}) ({} pixeles)",
+                        state.getBlock(), out[0], out[1], out[2], n);
             }
             return out;
         } catch (Throwable t) {

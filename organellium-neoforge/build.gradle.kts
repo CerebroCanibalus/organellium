@@ -151,15 +151,33 @@ neoForge {
         // Con un directorio propio, la prueba de luz no se pisa con el arnés.
         val orgGameDir = providers.systemProperty("org.gameDir").orNull
         gameDirectory = if (orgGameDir != null) project.file(orgGameDir) else project.file("run")
-        // [DELTA] P7 (2026-10-20): EL MUNDO QUE SE CARGA AL ARRANCAR (-Dorg.world=<nombre>).
+        // [DELTA] P7 (2026-10-20): EL MUNDO QUE SE CARGA AL ARRANCAR.
         //
-        // POR QUE: el cliente MOD DEV arranca en el MENU, y el autopiloto del arnés (el modo
-        // `screenshot`) espera a que haya un mundo => sin esto, la corrida se queda esperando en el
-        // menu hasta que se agota el tiempo y no saca ninguna foto (medido el 2026-10-20: la escena se
-        // cargo, pero el mundo no => ningun comando corrio, ninguna foto).
-        providers.systemProperty("org.world").orNull?.let { w ->
-            programArguments.add("--quickPlaySingleplayer")
-            programArguments.add(w)
+        // POR QUE NO: el `--quickPlaySingleplayer` falla con un DIALOGO si el mundo no existe
+        // ("Failed to Quick Play: Could not find world with the provided identifier") y ese dialogo
+        // BLOQUEA el cliente: el `LightTestRunner` (que es quien abre o CREA el mundo) nunca llega a
+        // correr (medido el 2026-10-20: el cliente se quedo en el error y no hizo nada).
+        // Ahora el mundo lo abre/crea el `LightTestRunner` desde la pantalla de titulo.
+        // providers.systemProperty("org.world").orNull?.let { w ->
+        //     programArguments.add("--quickPlaySingleplayer")
+        //     programArguments.add(w)
+        // }
+        // [DELTA] P7 (2026-10-20): REENVIO DE LAS PROPS DE LA PRUEBA DE LUZ.
+        //
+        // POR QUE: `JavaExec` NO hereda las system properties del daemon de Gradle (landmine
+        // general del proyecto). Sin este reenvio, `-Dorg.world=...` y `-Dorg.lightScene=1` se
+        // quedaban en el daemon => el `LightTestRunner` los leia VACIOS => `WORLD.isBlank()` =>
+        // return temprano => el mundo NO se abria, la escena NO se montaba y no habia ni una sola
+        // linea `[LightTest]` en el log (medido el 2026-10-20: 3 minutos de cliente sin hacer nada;
+        // el log solo mostraba `JugadorEnLaCaja=(4,1,4)` de la corrida del arnés de worldgen).
+        //
+        // PATRON: `orNull` (solo se reenvia lo que el usuario paso). El default vive en el codigo
+        // (WORLD = "" / SCENE = false), asi que acá no se fuerza nada.
+        providers.systemProperty("org.world").orNull?.let {
+            systemProperty("org.world", it)
+        }
+        providers.systemProperty("org.lightScene").orNull?.let {
+            systemProperty("org.lightScene", it)
         }
             // Heap del game JVM. Default 4G. FIX 2026-09-19: con 1G (eleccion vieja
             // "dos instancias A/B en paralelo") el pregen se quedaba SIN heap:

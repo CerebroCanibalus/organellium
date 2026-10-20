@@ -550,22 +550,9 @@ public final class BenchmarkAutoPilot {
         if (!(event.getScreen() instanceof TitleScreen || event.getScreen() instanceof AccessibilityOnboardingScreen)) {
             return;
         }
-        // [DELTA] P7 (2026-10-20): EL MUNDO QUE SE ABRE AL ARRANCAR (-Dorg.world=<nombre>).
-        //
-        // POR QUE: sin esto, el cliente MOD DEV arranca en el MENU y hay que.clickear "Jugar" => la
-        // prueba de luz no se puede hacer sola (y el mundo del arnés se abria solo porque el modo
-        // `pregen` lo abria, no porque el cliente lo hiciera). Con esto, la corrida es un script.
-        String worldProp = System.getProperty("org.world");
-        if (worldProp != null && !worldProp.isBlank() && Minecraft.getInstance().level == null) {
-            try {
-                Minecraft.getInstance().createWorldOpenFlows().openWorld(worldProp, () -> {
-                });
-                LOGGER.info("Mundo abierto por -Dorg.world={}", worldProp);
-                return;
-            } catch (Throwable t) {
-                LOGGER.error("No pude abrir el mundo '{}' (-Dorg.world)", worldProp, t);
-            }
-        }
+        // [DELTA] P7 (2026-10-20): EL MUNDO QUE SE ABRE AL ARRANCAR (-Dorg.world=<nombre>) lo abre
+        // ahora `LightTestRunner` (la misma clase que monta la escena de la prueba de luz): aqui
+        // solo se lee el request del arnés. (Dos caminos para abrir el mundo se pisaban.)
         if (pendingMode == null) {
             loadRequestFile();
         }

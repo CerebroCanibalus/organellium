@@ -332,6 +332,18 @@ public final class SectionEmitters {
             // es el anillo) y las secciones VIEJAS (las que entraron en la caja) se refrescan PRIMERO
             // (ver `nextStaleSlot`), que es lo que hace falta para que la luz exista.
             staleCursor = 0;
+            // [DELTA] P7-fix (2026-10-20): LA RAFAJA DE EMISORES (la capa que entra, ENTERA).
+            //
+            // POR QUE: la seccion que ENTRA en la caja necesita SUS emisores ANTES de que se
+            // hornee (si no, se hornea con los de la seccion que salio => su luz sale de otro sitio o
+            // sale NEGRA). Y el horneado de esa capa es una RAFAJA (un solo frame, ver
+            // `OrganelliumField.bake`) => los emisores tienen que estar listas ANTES, en el mismo
+            // frame. El orden del frame lo garantiza: `VulkanDynLightFeed` llama a este tick ANTES
+            // que `OrganelliumField.tick`.
+            //
+            // EL COSTO: 64-128 secciones x 4096 bloques (la paleta) = ~500.000 lecturas en un frame.
+            // Es un pico de CPU de unos pocos ms, UNA vez por movimiento de caja.
+            refreshStaleNow(level, originSx, originSy, originSz);
         }
         int n = Math.max(1, Math.min(slotsPerFrame, SECTIONS));
         int done = 0;
@@ -342,7 +354,15 @@ public final class SectionEmitters {
         // catchar hasta 192 secciones (las que entran cuando la caja se mueve 2 secciones) y con 4 por
         // frame serian 48 frames (~0,8 s de luz faltante en el borde de la caja). Con 8 por frame son
         // 24 frames. En el regimen normal (nada viejo) el trabajo es el de siempre: 4 por frame.
-        while (done < n * 2) {
+        //
+        // [DELTA] P7-fix (2026-10-20): EL PRESUPUESTO SE ADAPTA A CUANTAS HAY. Con el arreglo del
+        // movimiento de caja (solo se re-hornEAN las secciones que ENTRAN) el numero de viejas es
+        // el de la capa que entra (64 en un movimiento vertical) => con 8 por frame tardaban 8 frames
+        // en tener sus emisores => el horneado de esa capa usaba los emisores de la seccion que
+        // habia salido (luz filtrada) durante esos frames. Con el presupuesto adaptable (16) son 4.
+        int stale = countStale(originSx, originSy, originSz);
+        int staleBudget = Math.max(n * 2, Math.min(16, stale));
+        while (done < staleBudget) {
             int pos = nextStaleSlot(originSx, originSy, originSz);
             if (pos < 0) {
                 break;
@@ -374,6 +394,55 @@ public final class SectionEmitters {
         }
         // [DELTA] P6 (2026-10-20): los reintentos de las secciones cuyo chunk no estaba cargado.
         retryPending(level);
+    }
+
+    /**
+     * [DELTA] P7-fix (2026-10-20): REFRESCA AHORA TODAS LAS SECCIONES VIEJAS DE LA CAJA.
+     *
+     * <p>Se llama en el frame en que la caja se mueve: las secciones que ENTRAN necesitan sus
+     * emisores antes de que se horneen (la rafaja de horneado es de un solo frame).
+     */
+    private static void refreshStaleNow(LevelReader level, int ox, int oy, int oz) {
+        for (int pos = 0; pos < SECTIONS; pos++) {
+            int x = pos % VoxelOccupancyBuffer.BOX_X;
+            int rest = pos / VoxelOccupancyBuffer.BOX_X;
+            int z = rest % VoxelOccupancyBuffer.BOX_Z;
+            int y = rest / VoxelOccupancyBuffer.BOX_Z;
+            int sx = ox + x;
+            int sy = oy + y;
+            int sz = oz + z;
+            int rslot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
+            if (slotStamp[rslot] == sectionStamp(sx, sy, sz)) {
+                continue;                   // ya esta al dia (su slot tiene sus datos)
+            }
+            writeSlot(level, pos, sx, sy, sz);
+        }
+    }
+
+    /**
+     * [DELTA] P7-fix (2026-10-20): CUANTAS SECCIONES DE LA CAJA TIENEN EN SU SLOT LOS DATOS DE OTRA
+     * seccion (las "viejas": las que entraron y todavia no se refrescaron).
+     *
+     * <p>Es un recorrido de 256 comparaciones (gratis) y sirve para ajustar el presupuesto del
+     * refresco: si hay muchas, hay que refrescarlas mas rapido (su luz es la de otro sitio hasta
+     * que se refrescan).
+     */
+    private static int countStale(int ox, int oy, int oz) {
+        int n = 0;
+        for (int pos = 0; pos < SECTIONS; pos++) {
+            int x = pos % VoxelOccupancyBuffer.BOX_X;
+            int rest = pos / VoxelOccupancyBuffer.BOX_X;
+            int z = rest % VoxelOccupancyBuffer.BOX_Z;
+            int y = rest / VoxelOccupancyBuffer.BOX_Z;
+            int sx = ox + x;
+            int sy = oy + y;
+            int sz = oz + z;
+            int rslot = VoxelOccupancyBuffer.ringSlot(sx, sy, sz);
+            if (slotStamp[rslot] != sectionStamp(sx, sy, sz)) {
+                n++;
+            }
+        }
+        return n;
     }
 
     /**
