@@ -52,7 +52,11 @@ public final class OrganelliumFieldCache {
     private static final String FOLDER = "organellium-lightcache";
 
     private static final int MAGIC = 0x4C47424F;      // "ORGL" en little-endian
-    private static final int VERSION = 1;
+    // [DELTA] P4-fix (2026-10-20): la version SUBE a 2. La version 1 la escribio una version del
+    // guardado con el layout de offsets roto => los archivos que dejo son basura (al leerlos, el
+    // inflate devolvia menos bytes de los esperados => BufferOverflowException en la subida).
+    // Con la version 2, esos archivos se ignoran (y se reescriben bien).
+    private static final int VERSION = 2;
     private static final int HEADER_BYTES = 20;
     private static final int ENTRY_BYTES = 20;        // secY(4) + hash(8) + offset(4) + len(4)
 
@@ -191,14 +195,20 @@ public final class OrganelliumFieldCache {
             rejected++;
             return null;                   // el mundo cambio: esta seccion ya no vale
         }
-        byte[] raw = decompress(e.packed);
-        if (raw == null) {
-            return null;
-        }
         int[] out = new int[OrganelliumField.SAMPLES_PER_SECTION];
-        ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
-        for (int i = 0; i < out.length; i++) {
-            out[i] = bb.getInt(i * 4);
+        try {
+            byte[] raw = decompress(e.packed);
+            if (raw == null || raw.length < out.length * 4) {
+                // [DELTA] P4-fix: un archivo corrupto (o de otra version) NO puede reventar la subida:
+                // se ignora la entrada y la seccion se hornea normal.
+                return null;
+            }
+            ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < out.length; i++) {
+                out[i] = bb.getInt(i * 4);
+            }
+        } catch (RuntimeException ex) {
+            return null;
         }
         loaded++;
         return out;
