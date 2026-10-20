@@ -1522,7 +1522,7 @@ public final class OrganelliumField {
                 // El conteo de emisores va ACA y no en otra traza: sin el, un mundo sin antorchas cerca
                 // da texelesNoCero=0 y la sonda compara CERO CONTRA CERO => un gate trivialmente
                 // verdadero, que es peor que no tener gate. (o_o)
-                + " | " + SectionEmitters.stats();
+                + " | " + SectionEmitters.stats()
                 // [DELTA] P3 (2026-10-20): el far tier (el grafo de celdas con la propagacion).
                 + " | " + OrganelliumFarField.stats();
     }
