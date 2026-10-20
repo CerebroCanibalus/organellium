@@ -220,3 +220,6 @@ organellium-neoforge/config/
 
 # Memoria viva LOCAL (no va al repo). Snapshots completos -> docs/history/AGENTS-*-full.md
 AGENTS.md
+
+# [DELTA] P7 (2026-10-20): el directorio de juego AISLADO de la prueba de luz (no va al repo)
+organellium-neoforge/run-light/
