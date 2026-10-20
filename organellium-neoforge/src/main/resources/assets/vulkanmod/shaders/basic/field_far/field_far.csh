@@ -165,6 +165,12 @@ void main() {
     // si se blureara el estado, se difuminaria sin parar, frame a frame.)
     if (pc.mode == 2u) {
         int axis = int(pc.extra);             // 0 = X, 2 = Z
+        // [DELTA] P4-fix (2026-10-20): LA MASCARA TAMBIEN EN EL BLUR. El blur promedia los
+        // VECINOS => sin esto, la luz de las celdas con dato se derrama en las celdas sin dato
+        // (que son un "agujero" del mundo) => el far tier transporta luz por ahi => el velo gris y
+        // las cuevas iluminadas. Las celdas sin dato son un SUMIDERO: ni generan ni reciben.
+        int secSlotB = orgRingSlot(ivec3(farHalf(worldCell.x), farHalf(worldCell.y),
+                farHalf(worldCell.z)));
         vec3 sum = vec3(0.0);
         float wsum = 0.0;
         for (int t = -BLUR_RADIUS; t <= BLUR_RADIUS; t++) {
@@ -182,7 +188,11 @@ void main() {
             sum += w * imageLoad(farLightIn, farTexel(farRingSlot(worldCell + (nc - cellPos)))).rgb;
             wsum += w;
         }
-        imageStore(farDisplay, texel, vec4(sum / max(wsum, 1.0e-4), 1.0));
+        vec3 blurred = sum / max(wsum, 1.0e-4);
+        if (!tileValido(secSlotB)) {
+            blurred = vec3(0.0);
+        }
+        imageStore(farDisplay, texel, vec4(blurred, 1.0));
         return;
     }
 
@@ -209,7 +219,15 @@ void main() {
             sum += w * imageLoad(farE, farTexel(farRingSlot(worldCell + (nc - cellPos)))).rgb;
             wsum += w;
         }
-        imageStore(farEBlur, texel, vec4(sum / max(wsum, 1.0e-4), 1.0));
+        // [DELTA] P4-fix: la mascara tambien en el blur de la FUENTE (si no, el blur derrama la
+        // luz de las celdas con dato en las que no lo tienen => el velo gris y las cuevas).
+        int secSlotE = orgRingSlot(ivec3(farHalf(worldCell.x), farHalf(worldCell.y),
+                farHalf(worldCell.z)));
+        vec3 blurredE = sum / max(wsum, 1.0e-4);
+        if (!tileValido(secSlotE)) {
+            blurredE = vec3(0.0);
+        }
+        imageStore(farEBlur, texel, vec4(blurredE, 1.0));
         return;
     }
 
