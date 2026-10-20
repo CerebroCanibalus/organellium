@@ -5,7 +5,6 @@ import net.minecraft.server.level.ChunkGenerationTask;
 import net.minecraft.world.level.ChunkPos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import team.visceral.organellium.worldgen.GenerationTaskGuard;
 
 import java.util.Comparator;
 import java.util.concurrent.PriorityBlockingQueue;
@@ -531,14 +530,12 @@ public final class LayerScheduler {
     /**
      * [DELTA] 2026-10-20: suelta los claims de una tarea DESCARTADA (mundo nuevo).
      *
-     * <p>Idempotente por el guard {@link GenerationTaskGuard#claimRelease} (si ya se libero, no
-     * se vuelve a liberar: `releaseClaim` sin guardia tiraria "More releases than claims").</p>
+     * <p>La idempotencia la aporta el guard del mixin (`ChunkGenerationTaskMixin`): el primer
+     * `releaseClaim` que llega libera, los siguientes son no-op. Por eso aqui NO se pre-toma el
+     * guard (si se pre-tomara, el mixin cancelaria nuestra propia liberacion).</p>
      */
     private void releaseClaims(ChunkGenerationTask task) {
         try {
-            if (!GenerationTaskGuard.claimRelease(task)) {
-                return; // ya liberada
-            }
             task.releaseClaim();
         } catch (Throwable ex) {
             LOGGER.warn("[LayerSched] no se pudo soltar el claim de la tarea: {}", ex.toString());

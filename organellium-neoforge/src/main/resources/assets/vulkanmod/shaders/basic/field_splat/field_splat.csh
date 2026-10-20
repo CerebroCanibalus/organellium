@@ -79,6 +79,12 @@ layout (push_constant) uniform SplatPush {
 #define ORG_MASK_BINDING 5
 #include "organellium_mask.glsl"
 
+// [DELTA] P7.4 (2026-10-20): EL REBOTE (la luz que dobla una esquina, con el color de la fuente).
+// Es el segundo compute del far tier (`field_bounce.csh`): cada celda junta la luz que le llega de
+// sus 26 vecinas (con la visibilidad del march) => la que dobla una esquina. Se SUMA al termino
+// elegido (es luz EXTRA, no una segunda luz: el rebote ES la misma luz, la que bounced).
+layout(binding = 6, rgba8) readonly uniform image2D farBounce;
+
 void main() {
     // El workgroup ES una seccion de la caja: dispatch(BOX_X, BOX_Y, BOX_Z).
     ivec3 boxPos = ivec3(gl_WorkGroupID.xyz);

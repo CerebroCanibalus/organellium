@@ -73,23 +73,28 @@ public abstract class ChunkGenerationTaskMixin {
 
     @Inject(method = "releaseClaim", at = @At("HEAD"), cancellable = true)
     private void organellium$onReleaseHead(CallbackInfo ci) {
-        if (SYNC_RELEASE) {
-            if (!GenerationTaskGuard.claimRelease((Object) this)) {
-                // Ya libero (stale del sorter o cadena doble) -> no-op sin crash
-                // ("More releases than claims") ni doble conteo.
-                ci.cancel();
-                return;
-            }
-            ChunkDispatchStats.getInstance().onTaskReleased((Object) this);
+        // [DELTA] 2026-10-20: EL GUARD DE RELEASE ES **SIEMPRE** ACTIVO (antes solo con
+        // SYNC_RELEASE). Motivo: `releaseClaim` NO es idempotente (decrementa el
+        // `generationRefCount` de los 289 holders de la tarea) y llamarlo dos veces tira
+        // "More releases than claims". Con el scheduler propio hay DOS llamadores posibles (el
+        // de vanilla dentro de `runUntilWait` y el nuestro al descartar una tarea de una epoca
+        // vieja) => el release tiene que ser single-flight SIEMPRE. Con este guard: el primero
+        // que llega libera, el segundo es no-op.
+        if (!GenerationTaskGuard.claimRelease((Object) this)) {
+            // Ya libero (stale del sorter, cadena doble o descarte nuestro) -> no-op sin crash
+            // ("More releases than claims") ni doble conteo.
+            ci.cancel();
+            return;
         }
+        ChunkDispatchStats.getInstance().onTaskReleased((Object) this);
     }
 
     @Inject(method = "releaseClaim", at = @At("RETURN"))
     private void organellium$onRelease(CallbackInfo ci) {
-        // Conteo solo con syncRelease OFF (con ON ya se contó en HEAD, una sola vez).
-        if (!SYNC_RELEASE) {
-            ChunkDispatchStats.getInstance().onTaskReleased((Object) this);
-        }
+        // [DELTA] 2026-10-20: el conteo de release pasa a HEAD (guard single-flight siempre
+        // activo) => el RETURN ya no cuenta (contaria dos veces la misma liberacion).
+        // El caso del release CANCELADO por el guard (HEAD cancela) tampoco cuenta: la tarea
+        // NO se libero de verdad => no es una liberacion.
     }
 
     @Inject(method = "markForCancellation", at = @At("RETURN"))

@@ -110,6 +110,134 @@ public final class OrganelliumFarField {
         return gather;
     }
 
+    // ============================================================================================
+    // [DELTA] P7.4 (2026-10-20): EL REBOTE (la luz que dobla una esquina).
+    //
+    // QUE ES: un SEGUNDO compute (field_bounce.csh) que junta, en cada celda, la luz que llega desde
+    // sus 26 vecinas (la directa de la vecina MAS el rebote de la vecina del frame anterior) =>
+    // (a) la luz que dobla una esquina (la visibilidad del march es lo que decide si pasa), y (b) el
+    // color: la celda fuente aporta su RGB, asi que la luz que llega sigue siendo del color de la
+    // fuente.
+    //
+    // EL PING-PONG: dos imagenes (bounceA y bounceB); este frame lee una y escribe la otra, y se
+    // intercambian. Sin eso, leer y escribir la misma imagen en un dispatch es una carrera.
+    //
+    // POR QUE UN SALTO POR FRAME: el rebote de 2, 3 y 4 saltos sale GRATIS (cada frame se acumula un
+    // salto mas), y el retardo del far tier es justo lo que el General acepto ("el retardo del far
+    // tier es aceptable").
+    // ============================================================================================
+
+    /** La atenuacion por salto y por vecina. Con 26 vecinas, el total por salto es 26*weight. */
+    public static final float BOUNCE_WEIGHT =
+            Float.parseFloat(System.getProperty("organellium.light.far.bounce", "0.01"));
+
+    private static VulkanImage bounceA;
+    private static VulkanImage bounceB;
+    /** true = este frame se escribe en bounceA (y se lee de bounceB). */
+    private static boolean bounceToA = true;
+    private static ComputePipeline bouncePipeline;
+    private static long bounceRuns;
+
+    /** El rebote ACTUAL (el que se suma en el composito). */
+    public static VulkanImage bounceImage() {
+        return bounceToA ? bounceA : bounceB;
+    }
+
+    private static boolean ensureBounceImages() {
+        if (bounceA != null) {
+            return true;
+        }
+        try {
+            bounceA = newImage();
+            bounceB = newImage();
+            return true;
+        } catch (Throwable t) {
+            failed = true;
+            Initializer.LOGGER.error("[OrganelliumFarField] no se pudo crear el atlas del rebote", t);
+            return false;
+        }
+    }
+
+    private static boolean ensureBouncePipeline() {
+        if (bouncePipeline != null) {
+            return true;
+        }
+        if (failed) {
+            return false;
+        }
+        try {
+            // 3 imagenes (la directa, el rebote previo, el rebote de este frame) + la grilla.
+            bouncePipeline = new ComputePipeline("basic/field_bounce/field_bounce",
+                    new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                    8 * Integer.BYTES);
+            return true;
+        } catch (Throwable t) {
+            failed = true;
+            Initializer.LOGGER.error("[OrganelliumFarField] no se pudo crear el pipeline del rebote", t);
+            return false;
+        }
+    }
+
+    /**
+     * [DELTA] P7.4: EL REBOTE de este frame (corre TODOS los frames: es lo que acumula los saltos).
+     */
+    public static void updateBounce(VkCommandBuffer cb) {
+        if (!ENABLED || cb == null || !ensureImages() || !ensureBounceImages() || !ensureBouncePipeline()) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            VulkanImage prev = bounceToA ? bounceB : bounceA;
+            VulkanImage cur = bounceToA ? bounceA : bounceB;
+            VulkanImage.transitionLayout(stack, cb, prev, 0, prev.getCurrentLayout(),
+                    VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            VulkanImage.transitionLayout(stack, cb, cur, 0, cur.getCurrentLayout(),
+                    VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            PUSH.clear();
+            PUSH.putInt(VoxelOccupancyBuffer.originSx());
+            PUSH.putInt(VoxelOccupancyBuffer.originSy());
+            PUSH.putInt(VoxelOccupancyBuffer.originSz());
+            PUSH.putFloat(BOUNCE_WEIGHT);
+            PUSH.putInt(0);
+            PUSH.putInt(0);
+            PUSH.putInt(0);
+            PUSH.flip();
+            // La barrera de la GRILLA (la sube el tick de la grilla por TRANSFERENCIA y este compute la
+            // lee => sin la barrera, la GPU lee ceros y no hay rebote).
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            inBarrier.get(0).sType$Default();
+            inBarrier.get(0).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(0).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(0).buffer(VoxelOccupancyBuffer.buffer().getId());
+            inBarrier.get(0).offset(0L);
+            inBarrier.get(0).size(VK_WHOLE_SIZE);
+            inBarrier.get(0).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
+            inBarrier.get(0).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+
+            bouncePipeline.bind(cb);
+            bouncePipeline.pushConstants(cb, PUSH);
+            bouncePipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(gather.getImageView()),
+                    new ComputePipeline.StorageImageResource(prev.getImageView()),
+                    new ComputePipeline.StorageImageResource(cur.getImageView()),
+                    new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
+                            VK_WHOLE_SIZE));
+            // 2048 celdas = 32 workgroups de 64 hilos.
+            bouncePipeline.dispatch(cb, 32, 1, 1);
+            bounceToA = !bounceToA;
+            bounceRuns++;
+        } catch (Throwable t) {
+            failed = true;
+            Initializer.LOGGER.error("[OrganelliumFarField] fallo el rebote", t);
+        }
+    }
+
     public static boolean ready() {
         return gather != null;
     }
