@@ -22,6 +22,11 @@ param(
     # sobre -Cam. Es lo que usa el test multi-angulo (`light_stability.ps1`).
     [string]$CamSeq = '',
     [long]$Daytime = 18000,
+    # [DELTA] P7 (2026-10-20): EL DIRECTORIO DE JUEGO de la corrida. El de por defecto es el `run`
+    # COMPARTIDO con el arnés de worldgen (que escribe su propio request ahi y arranca el pregen:
+    # measured 2026-10-20, el cliente de la prueba de luz arranco el pregen del arnés y se cerr solo
+    # => la prueba no probaba nada). Con un directorio propio, la prueba de luz no se pisa con el arnés.
+    [string]$GameDir = '',
     [int]$Wait = 60,
     [int]$Settle = 120,
     [int]$Shots = 2,
@@ -39,7 +44,8 @@ $ErrorActionPreference = 'Stop'
 
 $ScriptRoot = $PSScriptRoot
 $RepoRoot   = Split-Path -Parent $ScriptRoot
-$RunDir     = Join-Path $RepoRoot 'organellium-neoforge\run'
+if ($GameDir -eq '') { $GameDir = 'run' }
+$RunDir     = Join-Path $RepoRoot ("organellium-neoforge\" + $GameDir)
 $ShotDir    = Join-Path $RepoRoot 'build\light-shots'
 $ReqPath    = Join-Path $RunDir 'benchmark-request.txt'
 
@@ -90,6 +96,12 @@ Write-Host "[INFO] light_shot: name=$Name daytime=$Daytime person=$Person view=$
 Write-Host "[INFO] escena: $($Cmds.Split(';').Count) comandos, settle=$Settle"
 Write-Host "[INFO] capturas => $ShotDir\screenshots"
 if ($Extra.Count -gt 0) { Write-Host "[INFO] flags: $($Extra -join ' ')" }
+if ($GameDir -ne 'run') {
+    # El cliente tiene que usar EL MISMO directorio que el request (si no, no lo encuentra), y cargar
+    # el mundo solo (el autopiloto del modo `screenshot` espera a que haya un mundo).
+    $Extra = @($Extra) + @("-Dorg.gameDir=$($GameDir -replace '\\','/')", '-Dorg.world=organellium-bench-1024')
+    Write-Host "[INFO] directorio de juego: $GameDir (mundo: organellium-bench-1024)"
+}
 
 & "$ScriptRoot\lib\run_gradle_task.ps1" -Task runClient -TimeoutSec $timeoutSec -ExtraArgs $Extra
 

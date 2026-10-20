@@ -1,0 +1,269 @@
+[20oct2026 14:50:26.691] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running: args [--launchTarget, forgeclientuserdev, --version, 21.1.61, --assetIndex, 17, --assetsDir, <home>\\.gradle\\caches\\neoformruntime\\assets, --gameDir, ., --fml.neoForgeVersion, 21.1.61, --fml.fmlVersion, 4.0.24, --fml.mcVersion, 1.21.1, --fml.neoFormVersion, 20240808.144430, --quickPlaySingleplayer, organellium-bench-1024, --width=1920, --height=1080]
+[20oct2026 14:50:26.695] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: JVM identified as Eclipse Adoptium OpenJDK 64-Bit Server VM 21.0.12.1+1-LTS
+[20oct2026 14:50:26.696] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher 11.0.4+main.d2e20e43 starting: java version 21.0.12.1 by Eclipse Adoptium; OS Windows 10 arch amd64 version 10.0
+[20oct2026 14:50:26.823] [main/INFO] [net.neoforged.fml.loading.ImmediateWindowHandler/]: Loading ImmediateWindowProvider fmlearlywindow
+[20oct2026 14:50:26.930] [main/INFO] [EARLYDISPLAY/]: Trying GL version 4.6
+[20oct2026 14:50:27.143] [main/INFO] [EARLYDISPLAY/]: Requested GL version 4.6 got version 4.6
+[20oct2026 14:50:27.225] [main/INFO] [mixin/]: SpongePowered MIXIN Subsystem Version=0.8.7 Source=union:/<home>/.gradle/caches/modules-2/files-2.1/net.fabricmc/sponge-mixin/0.15.2+mixin.0.8.7/2af2f021d8e02a0220dc27a7a72b4666d66d44ca/sponge-mixin-0.15.2+mixin.0.8.7.jar%23137!/ Service=ModLauncher Env=CLIENT
+[20oct2026 14:50:27.379] [pool-2-thread-1/INFO] [EARLYDISPLAY/]: GL info: NVIDIA GeForce GTX 1060 6GB/PCIe/SSE2 GL version 4.6.0 NVIDIA 582.66, NVIDIA Corporation
+[20oct2026 14:50:27.535] [main/INFO] [net.neoforged.fml.loading.moddiscovery.locators.JarInJarDependencyLocator/]: Found 2 dependencies adding them to mods collection
+[20oct2026 14:50:28.251] [main/INFO] [mixin/]: Compatibility level set to JAVA_21
+[20oct2026 14:50:28.261] [main/INFO] [cpw.mods.modlauncher.LaunchServiceHandler/MODLAUNCHER]: Launching target 'forgeclientuserdev' with arguments [--version, 21.1.61, --gameDir, ., --assetsDir, <home>\.gradle\caches\neoformruntime\assets, --assetIndex, 17, --quickPlaySingleplayer, organellium-bench-1024, --width=1920, --height=1080]
+[20oct2026 14:50:28.313] [main/WARN] [OrganelliumConfig/]: No configuration key exists with name 'mixins.lighting.*', ignoring
+[20oct2026 14:50:28.314] [main/WARN] [OrganelliumConfig/]: No configuration key exists with name 'mixins.lighting.EntityShadingMixin', ignoring
+[20oct2026 14:50:28.314] [main/WARN] [OrganelliumConfig/]: No configuration key exists with name 'mixins.team.visceral.organellium.render.mixin.lighting.EntityShadingMixin', ignoring
+[20oct2026 14:50:28.314] [main/INFO] [Organellium/]: [R3] MixinConfig dominio=render package=team.visceral.organellium.render.mixin
+[20oct2026 14:50:28.315] [main/INFO] [Organellium/]: [VulkanBackend] organellium.render.backend=vulkan (con vulkan se apagan los mixins del camino GL)
+[20oct2026 14:50:28.315] [main/INFO] [Organellium/]: Loaded configuration file for Organellium: 38 options available, 0 override(s) found
+[20oct2026 14:50:28.323] [main/INFO] [Organellium/]: [AutoConfig] 1 aplicadas, 3 omitidas por -D explicito (organellium-engine.properties)
+[20oct2026 14:50:28.325] [main/INFO] [Organellium-GraphicsAdapterProbe/]: Searching for graphics cards...
+[20oct2026 14:50:28.427] [main/INFO] [Organellium-GraphicsAdapterProbe/]: Found graphics card: GraphicsAdapterInfo[vendor=NVIDIA, name=NVIDIA GeForce GTX 1060 6GB, version=32.0.15.8266]
+[20oct2026 14:50:28.433] [main/WARN] [Organellium-Workarounds/]: Organellium has attempted to apply one or more workarounds to prevent crashes or other issues on your system: [NVIDIA_THREADED_OPTIMIZATIONS]
+[20oct2026 14:50:28.433] [main/WARN] [Organellium-Workarounds/]: This is not necessarily an issue, but it may result in certain features or optimizations being disabled. You can sometimes fix these issues by upgrading your graphics driver.
+[20oct2026 14:50:28.445] [main/WARN] [mixin/]: Reference map 'organellium-refmap.json' for organellium-render.mixins.json could not be read. If this is a development environment you can ignore this message
+[20oct2026 14:50:28.447] [main/WARN] [OrganelliumConfig/]: No configuration key exists with name 'mixins.lighting.*', ignoring
+[20oct2026 14:50:28.447] [main/WARN] [OrganelliumConfig/]: No configuration key exists with name 'mixins.lighting.EntityShadingMixin', ignoring
+[20oct2026 14:50:28.447] [main/WARN] [OrganelliumConfig/]: No configuration key exists with name 'mixins.team.visceral.organellium.render.mixin.lighting.EntityShadingMixin', ignoring
+[20oct2026 14:50:28.447] [main/INFO] [Organellium/]: [R3] MixinConfig dominio=worldgen package=team.visceral.organellium.worldgen.mixin
+[20oct2026 14:50:28.448] [main/INFO] [Organellium/]: [VulkanBackend] organellium.render.backend=vulkan (con vulkan se apagan los mixins del camino GL)
+[20oct2026 14:50:28.448] [main/INFO] [Organellium/]: Loaded configuration file for Organellium: 10 options available, 0 override(s) found
+[20oct2026 14:50:28.448] [main/INFO] [Organellium/]: [AutoConfig] 0 aplicadas, 4 omitidas por -D explicito (organellium-engine.properties)
+[20oct2026 14:50:28.449] [main/INFO] [Organellium-GraphicsAdapterProbe/]: Searching for graphics cards...
+[20oct2026 14:50:28.450] [main/INFO] [Organellium-GraphicsAdapterProbe/]: Found graphics card: GraphicsAdapterInfo[vendor=NVIDIA, name=NVIDIA GeForce GTX 1060 6GB, version=32.0.15.8266]
+[20oct2026 14:50:28.451] [main/WARN] [Organellium-Workarounds/]: Organellium has attempted to apply one or more workarounds to prevent crashes or other issues on your system: [NVIDIA_THREADED_OPTIMIZATIONS]
+[20oct2026 14:50:28.451] [main/WARN] [Organellium-Workarounds/]: This is not necessarily an issue, but it may result in certain features or optimizations being disabled. You can sometimes fix these issues by upgrading your graphics driver.
+[20oct2026 14:50:28.452] [main/WARN] [mixin/]: Reference map 'organellium-refmap.json' for organellium-worldgen.mixins.json could not be read. If this is a development environment you can ignore this message
+[20oct2026 14:50:28.453] [main/WARN] [OrganelliumConfig/]: No configuration key exists with name 'mixins.lighting.*', ignoring
+[20oct2026 14:50:28.459] [main/WARN] [OrganelliumConfig/]: No configuration key exists with name 'mixins.lighting.EntityShadingMixin', ignoring
+[20oct2026 14:50:28.460] [main/WARN] [OrganelliumConfig/]: No configuration key exists with name 'mixins.team.visceral.organellium.render.mixin.lighting.EntityShadingMixin', ignoring
+[20oct2026 14:50:28.460] [main/INFO] [Organellium/]: [R3] MixinConfig dominio=glue package=team.visceral.organellium.glue.mixin
+[20oct2026 14:50:28.460] [main/INFO] [Organellium/]: [VulkanBackend] organellium.render.backend=vulkan (con vulkan se apagan los mixins del camino GL)
+[20oct2026 14:50:28.460] [main/INFO] [Organellium/]: Loaded configuration file for Organellium: 6 options available, 0 override(s) found
+[20oct2026 14:50:28.461] [main/INFO] [Organellium/]: [AutoConfig] 0 aplicadas, 4 omitidas por -D explicito (organellium-engine.properties)
+[20oct2026 14:50:28.461] [main/INFO] [Organellium-GraphicsAdapterProbe/]: Searching for graphics cards...
+[20oct2026 14:50:28.463] [main/INFO] [Organellium-GraphicsAdapterProbe/]: Found graphics card: GraphicsAdapterInfo[vendor=NVIDIA, name=NVIDIA GeForce GTX 1060 6GB, version=32.0.15.8266]
+[20oct2026 14:50:28.463] [main/WARN] [Organellium-Workarounds/]: Organellium has attempted to apply one or more workarounds to prevent crashes or other issues on your system: [NVIDIA_THREADED_OPTIMIZATIONS]
+[20oct2026 14:50:28.463] [main/WARN] [Organellium-Workarounds/]: This is not necessarily an issue, but it may result in certain features or optimizations being disabled. You can sometimes fix these issues by upgrading your graphics driver.
+[20oct2026 14:50:28.465] [main/WARN] [mixin/]: Reference map 'organellium-refmap.json' for organellium-glue.mixins.json could not be read. If this is a development environment you can ignore this message
+[20oct2026 14:50:28.468] [main/INFO] [Volcanic/]: [VulkanBackend] vulkanmod.mixins.json cargado con organellium.render.backend=vulkan (con gl estos mixins NO aplican)
+[20oct2026 14:50:28.470] [main/WARN] [mixin/]: Reference map 'vulkanmod.refmap.json' for vulkanmod.mixins.json could not be read. If this is a development environment you can ignore this message
+[20oct2026 14:50:28.747] [main/WARN] [mixin/]: Error loading class: com/simibubi/create/infrastructure/gui/CreateMainMenuScreen (java.lang.ClassNotFoundException: com.simibubi.create.infrastructure.gui.CreateMainMenuScreen)
+[20oct2026 14:50:28.748] [main/WARN] [mixin/]: @Mixin target com.simibubi.create.infrastructure.gui.CreateMainMenuScreen was not found vulkanmod.mixins.json:compatibility.create.CreateMainMenuScreenMixin from mod organellium
+[20oct2026 14:50:28.749] [main/WARN] [mixin/]: Error loading class: dev/emi/emi/screen/StackBatcher (java.lang.ClassNotFoundException: dev.emi.emi.screen.StackBatcher)
+[20oct2026 14:50:28.749] [main/WARN] [mixin/]: @Mixin target dev.emi.emi.screen.StackBatcher was not found vulkanmod.mixins.json:compatibility.emi.StackBatcherMixin from mod organellium
+[20oct2026 14:50:28.750] [main/WARN] [mixin/]: Error loading class: dev/engine_room/flywheel/impl/BackendManagerImpl (java.lang.ClassNotFoundException: dev.engine_room.flywheel.impl.BackendManagerImpl)
+[20oct2026 14:50:28.750] [main/WARN] [mixin/]: @Mixin target dev.engine_room.flywheel.impl.BackendManagerImpl was not found vulkanmod.mixins.json:compatibility.flywheel.BackendManagerImplMixin from mod organellium
+[20oct2026 14:50:28.820] [main/WARN] [mixin/]: Error loading class: dev/ryanhcode/sable/sublevel/render/vanilla/VanillaChunkedSubLevelRenderData (java.lang.ClassNotFoundException: dev.ryanhcode.sable.sublevel.render.vanilla.VanillaChunkedSubLevelRenderData)
+[20oct2026 14:50:28.821] [main/WARN] [mixin/]: @Mixin target dev.ryanhcode.sable.sublevel.render.vanilla.VanillaChunkedSubLevelRenderData was not found vulkanmod.mixins.json:compatibility.sable.VanillaChunkedSubLevelRenderDataMixin from mod organellium
+[20oct2026 14:50:28.821] [main/WARN] [mixin/]: Error loading class: io/github/manasmods/tensura/handler/client/OverlayHandler (java.lang.ClassNotFoundException: io.github.manasmods.tensura.handler.client.OverlayHandler)
+[20oct2026 14:50:28.821] [main/WARN] [mixin/]: @Mixin target io.github.manasmods.tensura.handler.client.OverlayHandler was not found vulkanmod.mixins.json:compatibility.tensura.TensuraOverlayHandlerMixin from mod organellium
+[20oct2026 14:50:28.822] [main/WARN] [mixin/]: Error loading class: io/github/manasmods/tensura/client/screen/widgets/SimpleButton (java.lang.ClassNotFoundException: io.github.manasmods.tensura.client.screen.widgets.SimpleButton)
+[20oct2026 14:50:28.823] [main/WARN] [mixin/]: @Mixin target io.github.manasmods.tensura.client.screen.widgets.SimpleButton was not found vulkanmod.mixins.json:compatibility.tensura.TensuraSimpleButtonMixin from mod organellium
+[20oct2026 14:50:28.823] [main/WARN] [mixin/]: Error loading class: foundry/veil/api/client/render/framebuffer/FramebufferStack (java.lang.ClassNotFoundException: foundry.veil.api.client.render.framebuffer.FramebufferStack)
+[20oct2026 14:50:28.824] [main/WARN] [mixin/]: @Mixin target foundry.veil.api.client.render.framebuffer.FramebufferStack was not found vulkanmod.mixins.json:compatibility.veil.FramebufferStackMixin from mod organellium
+[20oct2026 14:50:28.824] [main/WARN] [mixin/]: Error loading class: foundry/veil/impl/client/render/pipeline/VeilFirstPersonRenderer (java.lang.ClassNotFoundException: foundry.veil.impl.client.render.pipeline.VeilFirstPersonRenderer)
+[20oct2026 14:50:28.825] [main/WARN] [mixin/]: @Mixin target foundry.veil.impl.client.render.pipeline.VeilFirstPersonRenderer was not found vulkanmod.mixins.json:compatibility.veil.VeilFirstPersonRendererMixin from mod organellium
+[20oct2026 14:50:28.825] [main/WARN] [mixin/]: Error loading class: foundry/veil/api/client/render/VeilRenderSystem (java.lang.ClassNotFoundException: foundry.veil.api.client.render.VeilRenderSystem)
+[20oct2026 14:50:28.825] [main/WARN] [mixin/]: @Mixin target foundry.veil.api.client.render.VeilRenderSystem was not found vulkanmod.mixins.json:compatibility.veil.VeilRenderSystemMixin from mod organellium
+[20oct2026 14:50:28.972] [main/INFO] [Organellium/]: [MixinGate] EntityShadingMixin NO APLICADO (flag organellium.render.entityShading=false)
+[20oct2026 14:50:29.001] [main/INFO] [Organellium/]: [MixinGate] EntityShadingMixin en lista final: false (flag organellium.render.entityShading=false)
+[20oct2026 14:50:29.001] [main/INFO] [Organellium/]: Mixin list: 7 clase(s) [dominio render]
+[20oct2026 14:50:29.019] [main/INFO] [Organellium/]: [MixinGate] LightEngineBatchSplitMixin NO APLICADO (flag organellium.light.batchSplit=false)
+[20oct2026 14:50:29.020] [main/INFO] [Organellium/]: [MixinGate] LightEngineDrainMixin APLICADO (flag ?organellium.light.drain=true)
+[20oct2026 14:50:29.020] [main/INFO] [Organellium/]: [MixinGate] LightEngineStatsMixin NO APLICADO (flag organellium.light.stats=false)
+[20oct2026 14:50:29.021] [main/INFO] [Organellium/]: [MixinGate] LightLayerProbeMixin NO APLICADO (flag organellium.light.layerProbe=false)
+[20oct2026 14:50:29.021] [main/INFO] [Organellium/]: [MixinGate] LightProvenanceContextMixin NO APLICADO (flag organellium.lux.skyProbe=false)
+[20oct2026 14:50:29.022] [main/INFO] [Organellium/]: [MixinGate] LightProvenanceCountMixin NO APLICADO (flag organellium.lux.skyProbe=false)
+[20oct2026 14:50:29.028] [main/INFO] [Organellium/]: [MixinGate] PregenDeferLightMixin APLICADO (flag ?organellium.light.deferPregen=true)
+[20oct2026 14:50:29.029] [main/INFO] [Organellium/]: [MixinGate] SkyLightSeedingMixin NO APLICADO (flag organellium.lux.skySeeding=false)
+[20oct2026 14:50:29.029] [main/INFO] [Organellium/]: [MixinGate] ThreadedLevelLightEngineStatsMixin NO APLICADO (flag organellium.light.stats=false)
+[20oct2026 14:50:29.030] [main/INFO] [Organellium/]: [MixinGate] ChunkGenerationTaskBarrierMixin NO APLICADO (flag organellium.barrier.relax=false)
+[20oct2026 14:50:29.032] [main/INFO] [Organellium/]: [MixinGate] AquiferHighAirMixin NO APLICADO (flag organellium.aquifer.highair|organellium.fill.cellbounds=false)
+[20oct2026 14:50:29.033] [main/INFO] [Organellium/]: [MixinGate] AquiferProbeMixin NO APLICADO (flag organellium.aquifer.probe=false)
+[20oct2026 14:50:29.033] [main/INFO] [Organellium/]: [MixinGate] BeardifierBoundsMixin NO APLICADO (flag organellium.fill.cellbounds|organellium.fill.cellbounds.probe=false)
+[20oct2026 14:50:29.034] [main/INFO] [Organellium/]: [MixinGate] BeardifierFastComputeMixin NO APLICADO (flag organellium.beardifier.fast=false)
+[20oct2026 14:50:29.035] [main/INFO] [Organellium/]: [MixinGate] CacheAllInCellAccessorMixin APLICADO (contrato puro, sin gate)
+[20oct2026 14:50:29.036] [main/INFO] [Organellium/]: [MixinGate] CacheAllInCellProbeMixin NO APLICADO (flag organellium.fill.probe.interp=false)
+[20oct2026 14:50:29.036] [main/INFO] [Organellium/]: [MixinGate] CacheOnceAccessorMixin APLICADO (contrato puro, sin gate)
+[20oct2026 14:50:29.036] [main/INFO] [Organellium/]: [MixinGate] CellBoundsProbeMixin NO APLICADO (flag organellium.fill.cellbounds.probe=false)
+[20oct2026 14:50:29.038] [main/INFO] [Organellium/]: [MixinGate] CellBoundsSkipMixin NO APLICADO (flag organellium.fill.cellbounds=false)
+[20oct2026 14:50:29.038] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionAp2ProgramMixin NO APLICADO (flag organellium.df.cpuprogram=false)
+[20oct2026 14:50:29.038] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_Ap2 APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.039] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_BlendDensity APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.039] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_Clamp APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.040] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_CubicSplineMultipoint APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.040] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_HolderHolder APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.041] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_Mapped APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.041] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_MulOrAdd APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.042] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_Noise APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.042] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_RangeChoice APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.042] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_Shift APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.043] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_ShiftA APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.043] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_ShiftB APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.044] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_ShiftedNoise APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.044] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_Spline APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.045] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_SplineCoordinate APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.045] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_WeirdScaledSampler APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.046] [main/INFO] [Organellium/]: [MixinGate] FeaturePlaceContextPoolMixin NO APLICADO (flag organellium.allocs.reduce=false)
+[20oct2026 14:50:29.047] [main/INFO] [Organellium/]: [MixinGate] MaterialRuleListArrayMixin NO APLICADO (flag organellium.allocs.reduce=false)
+[20oct2026 14:50:29.047] [main/INFO] [Organellium/]: [MixinGate] NoiseBasedChunkGeneratorFillMixin NO APLICADO (flag organellium.fill.cellbounds=false)
+[20oct2026 14:50:29.048] [main/INFO] [Organellium/]: [MixinGate] NoiseChunkIdentityMapMixin APLICADO (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.049] [main/INFO] [Organellium/]: [MixinGate] NoiseChunkIndexedLoopsMixin NO APLICADO (flag organellium.fill.indexedloops=false)
+[20oct2026 14:50:29.049] [main/INFO] [Organellium/]: [MixinGate] NoiseChunkSharedNoiseMixin NO APLICADO (flag organellium.fill.sharednoise=false)
+[20oct2026 14:50:29.050] [main/INFO] [Organellium/]: [MixinGate] NoiseInterpolatorComputeCountMixin NO APLICADO (flag organellium.fill.probe.interp=false)
+[20oct2026 14:50:29.050] [main/INFO] [Organellium/]: [MixinGate] NoiseInterpolatorCornersMixin APLICADO (contrato puro, sin gate)
+[20oct2026 14:50:29.051] [main/INFO] [Organellium/]: [MixinGate] NoiseInterpolatorLerp3HoistMixin NO APLICADO (flag organellium.fill.lerp3hoist=false)
+[20oct2026 14:50:29.052] [main/INFO] [Organellium/]: [MixinGate] OreFeatureBitSetMixin NO APLICADO (flag organellium.allocs.reduce=false)
+[20oct2026 14:50:29.052] [main/INFO] [Organellium/]: [MixinGate] SequenceRuleArrayMixin NO APLICADO (flag organellium.allocs.reduce=false)
+[20oct2026 14:50:29.053] [main/INFO] [Organellium/]: [MixinGate] SequenceRuleSourceFastPathMixin NO APLICADO (flag organellium.allocs.reduce=false)
+[20oct2026 14:50:29.053] [main/INFO] [Organellium/]: [MixinGate] MidTickDrainMixin NO APLICADO (flag organellium.midtick.drain=false)
+[20oct2026 14:50:29.054] [main/INFO] [Organellium/]: [MixinGate] MixinChunkMapPipelineProbe APLICADO (flag ?organellium.probe.pipeline=true)
+[20oct2026 14:50:29.055] [main/INFO] [Organellium/]: [MixinGate] MixinGenerationChunkHolderPipeline APLICADO (flag ?organellium.probe.pipeline=true)
+[20oct2026 14:50:29.057] [main/INFO] [Organellium/]: [MixinGate] MixinServerChunkCacheWait APLICADO (flag ?organellium.probe.pipeline=true)
+[20oct2026 14:50:29.058] [main/INFO] [Organellium/]: [MixinGate] NoiseChunkSamplerCacheMixin NO APLICADO (flag organellium.sampler.memo=false)
+[20oct2026 14:50:29.058] [main/INFO] [Organellium/]: [MixinGate] NoiseChunkVectorFillMixin APLICADO (flag ?organellium.fill.vector=true)
+[20oct2026 14:50:29.061] [main/INFO] [Organellium/]: [MixinGate] UniformCellBiomeMixin NO APLICADO (flag organellium.surface.uniformBiome=false)
+[20oct2026 14:50:29.062] [main/INFO] [Organellium/]: [MixinGate] SurfaceRulesContextMixin NO APLICADO (flag organellium.surface.noAllocBiome=false)
+[20oct2026 14:50:29.064] [main/INFO] [Organellium/]: [MixinGate] PalettedContainerWriteLockMixin NO APLICADO (flag organellium.section.lock=false)
+[20oct2026 14:50:29.067] [main/INFO] [Organellium/]: [MixinGate] OreFeatureBitSetMixin en lista final: false (flag organellium.allocs.reduce=false)
+[20oct2026 14:50:29.067] [main/INFO] [Organellium/]: [MixinGate] NoiseInterpolatorLerp3HoistMixin en lista final: false (flag organellium.fill.lerp3hoist=false)
+[20oct2026 14:50:29.067] [main/INFO] [Organellium/]: [MixinGate] SurfaceRulesContextMixin en lista final: false (flag organellium.surface.noAllocBiome=false)
+[20oct2026 14:50:29.067] [main/INFO] [Organellium/]: [MixinGate] LightProvenanceContextMixin en lista final: false (flag organellium.lux.skyProbe=false)
+[20oct2026 14:50:29.067] [main/INFO] [Organellium/]: [MixinGate] BeardifierFastComputeMixin en lista final: false (flag organellium.beardifier.fast=false)
+[20oct2026 14:50:29.067] [main/INFO] [Organellium/]: [MixinGate] SequenceRuleSourceFastPathMixin en lista final: false (flag organellium.allocs.reduce=false)
+[20oct2026 14:50:29.068] [main/INFO] [Organellium/]: [MixinGate] FeaturePlaceContextPoolMixin en lista final: false (flag organellium.allocs.reduce=false)
+[20oct2026 14:50:29.068] [main/INFO] [Organellium/]: [MixinGate] BeardifierBoundsMixin en lista final: false (flag organellium.fill.cellbounds|organellium.fill.cellbounds.probe=false)
+[20oct2026 14:50:29.068] [main/INFO] [Organellium/]: [MixinGate] NoiseInterpolatorComputeCountMixin en lista final: false (flag organellium.fill.probe.interp=false)
+[20oct2026 14:50:29.068] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_Clamp en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.068] [main/INFO] [Organellium/]: [MixinGate] MixinChunkMapPipelineProbe en lista final: true (flag ?organellium.probe.pipeline=true)
+[20oct2026 14:50:29.068] [main/INFO] [Organellium/]: [MixinGate] CacheAllInCellAccessorMixin en lista final: true (flag =false)
+[20oct2026 14:50:29.068] [main/INFO] [Organellium/]: [MixinGate] LightProvenanceCountMixin en lista final: false (flag organellium.lux.skyProbe=false)
+[20oct2026 14:50:29.068] [main/INFO] [Organellium/]: [MixinGate] NoiseChunkSharedNoiseMixin en lista final: false (flag organellium.fill.sharednoise=false)
+[20oct2026 14:50:29.068] [main/INFO] [Organellium/]: [MixinGate] NoiseChunkSamplerCacheMixin en lista final: false (flag organellium.sampler.memo=false)
+[20oct2026 14:50:29.068] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_Ap2 en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.069] [main/INFO] [Organellium/]: [MixinGate] NoiseChunkIndexedLoopsMixin en lista final: false (flag organellium.fill.indexedloops=false)
+[20oct2026 14:50:29.069] [main/INFO] [Organellium/]: [MixinGate] LightLayerProbeMixin en lista final: false (flag organellium.light.layerProbe=false)
+[20oct2026 14:50:29.069] [main/INFO] [Organellium/]: [MixinGate] CellBoundsProbeMixin en lista final: false (flag organellium.fill.cellbounds.probe=false)
+[20oct2026 14:50:29.069] [main/INFO] [Organellium/]: [MixinGate] AquiferProbeMixin en lista final: false (flag organellium.aquifer.probe=false)
+[20oct2026 14:50:29.069] [main/INFO] [Organellium/]: [MixinGate] PregenDeferLightMixin en lista final: true (flag ?organellium.light.deferPregen=true)
+[20oct2026 14:50:29.069] [main/INFO] [Organellium/]: [MixinGate] PalettedContainerWriteLockMixin en lista final: false (flag organellium.section.lock=false)
+[20oct2026 14:50:29.069] [main/INFO] [Organellium/]: [MixinGate] AquiferHighAirMixin en lista final: false (flag organellium.aquifer.highair|organellium.fill.cellbounds=false)
+[20oct2026 14:50:29.069] [main/INFO] [Organellium/]: [MixinGate] NoiseBasedChunkGeneratorFillMixin en lista final: false (flag organellium.fill.cellbounds=false)
+[20oct2026 14:50:29.069] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_ShiftedNoise en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.069] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_HolderHolder en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.069] [main/INFO] [Organellium/]: [MixinGate] MidTickDrainMixin en lista final: false (flag organellium.midtick.drain=false)
+[20oct2026 14:50:29.069] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_Spline en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.070] [main/INFO] [Organellium/]: [MixinGate] SkyLightSeedingMixin en lista final: false (flag organellium.lux.skySeeding=false)
+[20oct2026 14:50:29.070] [main/INFO] [Organellium/]: [MixinGate] CacheOnceAccessorMixin en lista final: true (flag =false)
+[20oct2026 14:50:29.070] [main/INFO] [Organellium/]: [MixinGate] ChunkGenerationTaskBarrierMixin en lista final: false (flag organellium.barrier.relax=false)
+[20oct2026 14:50:29.070] [main/INFO] [Organellium/]: [MixinGate] UniformCellBiomeMixin en lista final: false (flag organellium.surface.uniformBiome=false)
+[20oct2026 14:50:29.070] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_Mapped en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.070] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_ShiftB en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.070] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_Noise en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.070] [main/INFO] [Organellium/]: [MixinGate] LightEngineDrainMixin en lista final: true (flag ?organellium.light.drain=true)
+[20oct2026 14:50:29.070] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_ShiftA en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.070] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionAp2ProgramMixin en lista final: false (flag organellium.df.cpuprogram=false)
+[20oct2026 14:50:29.070] [main/INFO] [Organellium/]: [MixinGate] MaterialRuleListArrayMixin en lista final: false (flag organellium.allocs.reduce=false)
+[20oct2026 14:50:29.070] [main/INFO] [Organellium/]: [MixinGate] ThreadedLevelLightEngineStatsMixin en lista final: false (flag organellium.light.stats=false)
+[20oct2026 14:50:29.071] [main/INFO] [Organellium/]: [MixinGate] NoiseChunkIdentityMapMixin en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.071] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_BlendDensity en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.071] [main/INFO] [Organellium/]: [MixinGate] LightEngineStatsMixin en lista final: false (flag organellium.light.stats=false)
+[20oct2026 14:50:29.071] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_Shift en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.071] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_RangeChoice en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.071] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_CubicSplineMultipoint en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.071] [main/INFO] [Organellium/]: [MixinGate] NoiseInterpolatorCornersMixin en lista final: true (flag =false)
+[20oct2026 14:50:29.071] [main/INFO] [Organellium/]: [MixinGate] MixinServerChunkCacheWait en lista final: true (flag ?organellium.probe.pipeline=true)
+[20oct2026 14:50:29.071] [main/INFO] [Organellium/]: [MixinGate] MixinGenerationChunkHolderPipeline en lista final: true (flag ?organellium.probe.pipeline=true)
+[20oct2026 14:50:29.071] [main/INFO] [Organellium/]: [MixinGate] NoiseChunkVectorFillMixin en lista final: true (flag ?organellium.fill.vector=true)
+[20oct2026 14:50:29.071] [main/INFO] [Organellium/]: [MixinGate] SequenceRuleArrayMixin en lista final: false (flag organellium.allocs.reduce=false)
+[20oct2026 14:50:29.071] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_MulOrAdd en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.072] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_WeirdScaledSampler en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.072] [main/INFO] [Organellium/]: [MixinGate] LightEngineBatchSplitMixin en lista final: false (flag organellium.light.batchSplit=false)
+[20oct2026 14:50:29.072] [main/INFO] [Organellium/]: [MixinGate] DensityFunctionIdentityMixin_SplineCoordinate en lista final: true (flag ?organellium.df.identity=true)
+[20oct2026 14:50:29.072] [main/INFO] [Organellium/]: [MixinGate] CacheAllInCellProbeMixin en lista final: false (flag organellium.fill.probe.interp=false)
+[20oct2026 14:50:29.072] [main/INFO] [Organellium/]: [MixinGate] CellBoundsSkipMixin en lista final: false (flag organellium.fill.cellbounds=false)
+[20oct2026 14:50:29.072] [main/INFO] [Organellium/]: Mixin list: 61 clase(s) [dominio worldgen]
+[20oct2026 14:50:29.197] [main/INFO] [Organellium/]: Mixin list: 3 clase(s) [dominio glue]
+[20oct2026 14:50:29.266] [main/INFO] [MixinExtras|Service/]: Initializing MixinExtras via com.llamalad7.mixinextras.service.MixinExtrasServiceImpl(version=0.4.1).
+[20oct2026 14:50:30.614] [Datafixer Bootstrap/INFO] [com.mojang.datafixers.DataFixerBuilder/]: 229 Datafixer optimizations took 241 milliseconds
+[20oct2026 14:50:35.067] [main/WARN] [net.minecraft.commands.Commands/]: Ambiguity between arguments [teleport, location] and [teleport, destination] with inputs: [0.1 -0.5 .9, 0 0 0]
+[20oct2026 14:50:35.068] [main/WARN] [net.minecraft.commands.Commands/]: Ambiguity between arguments [teleport, location] and [teleport, targets] with inputs: [0.1 -0.5 .9, 0 0 0]
+[20oct2026 14:50:35.071] [main/WARN] [net.minecraft.commands.Commands/]: Ambiguity between arguments [teleport, destination] and [teleport, targets] with inputs: [Player, 0123, @e, dd12be42-52a9-4a91-a8a1-11c01849e498]
+[20oct2026 14:50:35.072] [main/WARN] [net.minecraft.commands.Commands/]: Ambiguity between arguments [teleport, targets] and [teleport, destination] with inputs: [Player, 0123, dd12be42-52a9-4a91-a8a1-11c01849e498]
+[20oct2026 14:50:35.074] [main/WARN] [net.minecraft.commands.Commands/]: Ambiguity between arguments [teleport, targets, location] and [teleport, targets, destination] with inputs: [0.1 -0.5 .9, 0 0 0]
+[20oct2026 14:50:35.241] [Render thread/WARN] [net.minecraft.server.packs.VanillaPackResourcesBuilder/]: Assets URL 'union:/<neoforge-workspace>/organellium/organellium-neoforge/build/moddev/artifacts/neoforge-21.1.61.jar%23196!/assets/.mcassetsroot' uses unexpected schema
+[20oct2026 14:50:35.242] [Render thread/WARN] [net.minecraft.server.packs.VanillaPackResourcesBuilder/]: Assets URL 'union:/<neoforge-workspace>/organellium/organellium-neoforge/build/moddev/artifacts/neoforge-21.1.61.jar%23196!/data/.mcassetsroot' uses unexpected schema
+[20oct2026 14:50:35.264] [Render thread/INFO] [com.mojang.authlib.yggdrasil.YggdrasilAuthenticationService/]: Environment: Environment[sessionHost=https://sessionserver.mojang.com, servicesHost=https://api.minecraftservices.com, name=PROD]
+[20oct2026 14:50:35.273] [Render thread/INFO] [net.minecraft.client.Minecraft/]: Setting user: Dev
+[20oct2026 14:50:35.351] [Render thread/WARN] [net.minecraft.client.Options/]: Skipping bad option: </content>
+[20oct2026 14:50:35.366] [Render thread/INFO] [net.minecraft.client.Minecraft/]: Backend library: LWJGL version 3.3.3+5
+[20oct2026 14:50:35.413] [Render thread/INFO] [Volcanic/]: Selecting Platform: WIN32
+[20oct2026 14:50:35.413] [Render thread/INFO] [Volcanic/]: GLFW: 3.4.0 Win32 WGL Null EGL OSMesa VisualC DLL
+[20oct2026 14:50:35.413] [Render thread/INFO] [Volcanic/]: Actual GLFW platform: WIN32
+[20oct2026 14:50:35.425] [Render thread/INFO] [Volcanic/]: VulkanMod: Intercepted OpenGL early window. Performing Vulkan handoff...
+[20oct2026 14:50:35.450] [Render thread/INFO] [Volcanic/]: VulkanMod: Vulkan handoff complete. Fresh contextless window created.
+[20oct2026 14:50:35.459] [Render thread/INFO] [Volcanic/]: VulkanMod: WindowMixin initialization finished.
+[20oct2026 14:50:35.505] [Render thread/INFO] [Volcanic/]: VulkanMod: RenderSystemMixin.initRenderer called.
+[20oct2026 14:50:35.507] [Render thread/INFO] [Volcanic/]: [DynamicRender] VK_KHR_dynamic_rendering ON (base; kill-switch: -Dorganellium.render.dynamicRendering=false)
+[20oct2026 14:50:35.508] [Render thread/INFO] [Volcanic/]: VulkanMod: initVulkan starting...
+[20oct2026 14:50:35.533] [Render thread/INFO] [Volcanic/]: VulkanMod: Instance created.
+[20oct2026 14:50:35.539] [Render thread/INFO] [Volcanic/]: VulkanMod: created VkSurfaceKHR via VK_KHR_win32_surface
+[20oct2026 14:50:35.540] [Render thread/INFO] [Volcanic/]: VulkanMod: Surface created.
+[20oct2026 14:50:35.572] [Render thread/INFO] [Volcanic/]: Selected Vulkan device: NVIDIA GeForce GTX 1060 6GB (Nvidia) driver 582.66.0.0 Vulkan 1.4.309 indirectDrawSupported=true fastIndirectDraw=true drawIndirectCount=true
+[20oct2026 14:50:35.579] [Render thread/INFO] [Volcanic/]: [GaussianAA] organellium.render.gaussianAA=false (v4: MSAA+sample locations como primario - ver [GaussianAA] MSAA activo; el temporal Equirectangular +/-0.25px con oblicuidad m02/m12 queda SOLO de fallback si el device no soporta sample locations)
+[20oct2026 14:50:35.583] [Render thread/INFO] [Volcanic/]: [GaussianAA] probe VK_EXT_sample_locations: ext=true counts=0x1f maxGrid=1x1 range=[0.0,0.9375] variable=true counts1ppp=true -> supported=true (flag=false)
+[20oct2026 14:50:35.584] [Render thread/INFO] [Volcanic/]: [GaussianAA] depth resolve support: depthModes=0xf stencilModes=0xd AVERAGE_en_depth=true
+[20oct2026 14:50:35.701] [Render thread/INFO] [Volcanic/]: VulkanMod: DeviceManager initialized.
+[20oct2026 14:50:35.711] [Render thread/INFO] [Volcanic/]: VulkanMod: VMA created.
+[20oct2026 14:50:35.757] [Render thread/INFO] [Volcanic/]: VulkanMod: SwapChain created.
+[20oct2026 14:50:36.758] [Render thread/INFO] [Volcanic/]: FrameTimer: GPU timing enabled (2 frames, timestampPeriod=1.0 ns, logging=false)
+[20oct2026 14:50:36.758] [Render thread/INFO] [Volcanic/]: VulkanMod: Renderer initialized.
+[20oct2026 14:50:36.815] [Render thread/INFO] [VulkanMod-GlEmulation/]: Installed emulated GL capabilities: 2376 functions registered, version=3.3.0 VulkanMod Compatibility, GL20=true, GL30=true, GL33=true
+[20oct2026 14:50:36.858] [modloading-worker-0/INFO] [ferrumius/]: Ferrumius mod constructor called
+[20oct2026 14:50:36.868] [modloading-worker-0/INFO] [Organellium/]: [VulkanBackend] backend=vulkan -> bootstrap net.vulkanmod.Initializer
+[20oct2026 14:50:36.874] [modloading-worker-0/INFO] [net.neoforged.neoforge.common.NeoForgeMod/NEOFORGE-MOD]: NeoForge mod loading, version 21.1.61, for MC 1.21.1
+[20oct2026 14:50:36.877] [modloading-worker-0/INFO] [Organellium/]: Indirect draw property: true (isAvailable=true)
+[20oct2026 14:50:36.942] [modloading-worker-0/INFO] [OrganelliumEngineBridge/]: [Engine] puente habilitado - observando worldgen vanilla (Cytoplasm observer ON)
+[20oct2026 14:50:36.943] [modloading-worker-0/INFO] [OrganelliumEngineBridge/]: [Engine] FASE 2.1 ChunkSystem auto-instantiated: VanillaChunkSystemImpl (observation-only)
+[20oct2026 14:50:36.946] [modloading-worker-0/INFO] [OrganelliumEngineBridge/]: [Engine] FASE 2.2 ChunkPhaseRegistry initialized: 2 phases (ChunkPhaseRegistry[2 phases: BIOMES=GPU, NOISE=GPU])
+[20oct2026 14:50:36.950] [modloading-worker-0/INFO] [OrganelliumEngineBridge/]: [Engine] pool de workers listo (11 workers, FASE 2.9 executor real)
+[20oct2026 14:50:36.951] [modloading-worker-0/INFO] [OrganelliumEngineBridge/]: [Engine] flags efectivos: motor=false schedulerDriven=false playerPriority=false gpuRouting=false
+[20oct2026 14:50:37.717] [Render thread/INFO] [net.neoforged.neoforge.gametest.GameTestHooks/]: Enabled Gametest Namespaces: []
+[20oct2026 14:50:37.936] [Render thread/INFO] [net.minecraft.server.packs.resources.ReloadableResourceManager/]: Reloading ResourceManager: vanilla, mod_resources, mod/organellium,ferrumius, mod/neoforge
+[20oct2026 14:50:37.947] [Worker-Main-1/INFO] [ferrumius/]: Ferrumius common setup starting
+[20oct2026 14:50:37.948] [Worker-Main-1/INFO] [ferrumius/]: Ferrumius config: enabled=true, simd=true, cache=true, debug=false
+[20oct2026 14:50:38.037] [Worker-Main-3/INFO] [net.minecraft.client.gui.font.providers.UnihexProvider/]: Found unifont_all_no_pua-15.1.05.hex, loading
+[20oct2026 14:50:38.062] [Worker-Main-4/INFO] [Volcanic/]: CTM: loaded 0 properties, 0 tiles
+[20oct2026 14:50:38.099] [Render thread/INFO] [Volcanic/]: [DepthEdgeAA] activo (nivel menu=3 => Alto / MSAA 8x + MorphAA): respuesta=PROMEDIO (suave) | gate de profundidad=OFF (opt-out) | rampa low=2.0 .. high=3.0 | kernel radio=3.0px sigma=2.1px | debug=0
+[20oct2026 14:50:38.099] [Render thread/INFO] [Volcanic/]: [DepthEdgeAA] path offscreen forzado (renderScale=100 -> scaledFramebuffer + present con depth resuelta)
+[20oct2026 14:50:38.121] [Worker-Main-1/INFO] [ferrumius/]: Ferrumius native library loaded: Hello from Ferrumius! (version 0.1.0)
+[20oct2026 14:50:38.122] [Worker-Main-1/INFO] [ferrumius/]: Ferrumius common setup complete
+[20oct2026 14:50:38.137] [Worker-Main-1/INFO] [net.minecraft.client.gui.font.providers.UnihexProvider/]: Found unifont_jp_patch-15.1.05.hex, loading
+[20oct2026 14:50:38.244] [Worker-Main-8/INFO] [Volcanic/]: == Volcanic ==
+[20oct2026 14:50:38.771] [ForkJoinPool.commonPool-worker-1/INFO] [Volcanic/]: Skipping update check: java.io.FileNotFoundException: https://api.github.com/repos/TrulyRin/VulkanMod-Reforged/releases/latest
+[20oct2026 14:50:38.793] [Worker-Main-2/INFO] [Volcanic/]: CIT: loaded 0 rules, 0 models, 0 renderable
+[20oct2026 14:50:39.407] [Render thread/WARN] [net.minecraft.client.Options/]: Skipping bad option: </content>
+[20oct2026 14:50:39.460] [Render thread/WARN] [net.minecraft.client.sounds.SoundEngine/]: Missing sound for event: minecraft:item.goat_horn.play
+[20oct2026 14:50:39.460] [Render thread/WARN] [net.minecraft.client.sounds.SoundEngine/]: Missing sound for event: minecraft:entity.goat.screaming.horn_break
+[20oct2026 14:50:39.491] [Render thread/INFO] [com.mojang.blaze3d.audio.Library/]: OpenAL initialized on device OpenAL Soft on Speakers (High Definition Audio Device)
+[20oct2026 14:50:39.492] [Render thread/INFO] [net.minecraft.client.sounds.SoundEngine/SOUNDS]: Sound engine started
+[20oct2026 14:50:39.605] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 1024x512x4 minecraft:textures/atlas/blocks.png-atlas
+[20oct2026 14:50:40.083] [Render thread/INFO] [Volcanic/]: [PBR] Normal atlas 'minecraft:textures/atlas/blocks.png': 0/1691 sprites had _n (1024x512)
+[20oct2026 14:50:40.084] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 256x256x4 minecraft:textures/atlas/signs.png-atlas
+[20oct2026 14:50:40.086] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 512x512x4 minecraft:textures/atlas/banner_patterns.png-atlas
+[20oct2026 14:50:40.092] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 512x512x4 minecraft:textures/atlas/shield_patterns.png-atlas
+[20oct2026 14:50:40.103] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 1024x1024x4 minecraft:textures/atlas/armor_trims.png-atlas
+[20oct2026 14:50:40.204] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 256x256x4 minecraft:textures/atlas/chest.png-atlas
+[20oct2026 14:50:40.206] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 128x64x4 minecraft:textures/atlas/decorated_pot.png-atlas
+[20oct2026 14:50:40.212] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 512x256x4 minecraft:textures/atlas/beds.png-atlas
+[20oct2026 14:50:40.217] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 512x256x4 minecraft:textures/atlas/shulker_boxes.png-atlas
+[20oct2026 14:50:40.381] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 512x256x0 minecraft:textures/atlas/particles.png-atlas
+[20oct2026 14:50:40.390] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 512x256x0 minecraft:textures/atlas/paintings.png-atlas
+[20oct2026 14:50:40.392] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 256x128x0 minecraft:textures/atlas/mob_effects.png-atlas
+[20oct2026 14:50:40.394] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 64x64x0 minecraft:textures/atlas/map_decorations.png-atlas
+[20oct2026 14:50:40.399] [Render thread/INFO] [net.minecraft.client.renderer.texture.TextureAtlas/]: Created: 1024x512x0 minecraft:textures/atlas/gui.png-atlas
+[20oct2026 14:50:41.613] [Render thread/INFO] [net.neoforged.neoforge.client.entity.animation.json.AnimationLoader/]: Loaded 0 entity animations
+[20oct2026 14:51:16.452] [Render thread/INFO] [Organellium/Benchmark/]: Benchmark screenshot request loaded: name=p7-luz dir=<neoforge-workspace>\organellium\build\light-shots daytime=18000 cam=0 110 12 180 40 wait=60 cmds=8 settle=120 shots=2 step=30 view=8 seed=1024 timeout=192s
+[20oct2026 14:51:16.452] [Render thread/INFO] [Organellium/Benchmark/]: Benchmark request file consumed (deleted): .\benchmark-request.txt
+[20oct2026 14:51:16.489] [Render thread/INFO] [Organellium/Benchmark/]: Benchmark world opened (existing, reuse): name=organellium-bench-1024 seed=1024
+[20oct2026 14:51:18.189] [Render thread/INFO] [net.minecraft.client.Minecraft/]: Stopping!

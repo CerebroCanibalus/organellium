@@ -5,6 +5,7 @@ import net.minecraft.server.level.ChunkGenerationTask;
 import net.minecraft.world.level.ChunkPos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import team.visceral.organellium.worldgen.GenerationTaskGuard;
 
 import java.util.Comparator;
 import java.util.concurrent.PriorityBlockingQueue;
@@ -476,6 +477,12 @@ public final class LayerScheduler {
     /** Ciclo de una tarea + sonda de ocupacion del drain. */
     private void runOne(ChunkGenerationTask task, int myEpoch) {
         if (epoch.get() != myEpoch) {
+            // [DELTA] 2026-10-20: MUNDO NUEVO => la tarea se descarta. Sus CLAIMS (los holders
+            // que la tarea reservo al crearse) hay que SOLTARLOS: si no, `generationRefCount`
+            // queda > 0 para siempre => los chunks no se pueden descargar => `processUnloads`
+            // no drena => el server thread se queda en la cadena de descarga (medido: 87 s de
+            // atasco con el chunk ya FULL, watchdog `FUTURO HUERFANO`).
+            releaseClaims(task);
             return;
         }
         long t0 = System.nanoTime();
@@ -484,9 +491,29 @@ public final class LayerScheduler {
             if (f == null) {
                 completed.increment();
             } else {
-                // Mismo encadenado que vanilla (thenRun -> runGenerationTask),
-                // solo que NUESTRA cola reanuda en vez del sorter.
-                f.thenRun(() -> resubmit(task));
+                // [DELTA] 2026-10-20 - `whenComplete` Y NO `thenRun` (LECCION MEDIDA).
+                //
+                // `thenRun` SOLO se ejecuta si el future completa NORMALMENTE. Cuando una tarea
+                // se cancela, vanilla falla los futures del holder para los status vieux
+                // (`failAndClearPendingFuturesBetween`) => el future en el que la tarea esta
+                // parkada completa **con EXCEPCION** => `thenRun` NO corre => la tarea se
+                // pierde para siempre => **nadie la reanuda => `releaseClaim` nunca se llama**
+                // => `generationRefCount` huerfano => los chunks no se descargan =>
+                // `processUnloads` gira y el server thread no tickea.
+                //
+                // EVIDENCIA (2026-10-20, corrida con el scheduler): el watchdog del proyecto
+                // atrapo el atasco ABIERTO con este veredicto:
+                //   [Watchdog] ATASCO: server thread esperando 81226ms el chunk (0,-1) status=full
+                //             | server-thread=RUNNABLE <- ChunkMap#lambda$scheduleUnload$12
+                //   [Watchdog]   holder [0,-1]: ... minecraft:full=ok   (el chunk ESTA listo)
+                //   [Watchdog]   tareas: created=3502 alive=13 | fase[... cancelada=13] encoladas=0
+                //   [Watchdog]   VEREDICTO: FUTURO HUERFANO: no hay nadie trabajando ni nada encolado
+                // => 13 tareas VIVAS y todas CANCELADAS = claims huerfanos.
+                //
+                // `whenComplete` corre en los DOS casos (normal y excepcional) => la tarea
+                // siempre vuelve al drain => `runUntilWait` ve `markedForCancellation` y
+                // ejecuta el `releaseClaim` de vanilla.
+                f.whenComplete((r, error) -> resubmit(task));
             }
         } catch (Throwable ex) {
             failures.increment();
@@ -498,6 +525,23 @@ public final class LayerScheduler {
             }
         } finally {
             busyNanos.add(System.nanoTime() - t0);
+        }
+    }
+
+    /**
+     * [DELTA] 2026-10-20: suelta los claims de una tarea DESCARTADA (mundo nuevo).
+     *
+     * <p>Idempotente por el guard {@link GenerationTaskGuard#claimRelease} (si ya se libero, no
+     * se vuelve a liberar: `releaseClaim` sin guardia tiraria "More releases than claims").</p>
+     */
+    private void releaseClaims(ChunkGenerationTask task) {
+        try {
+            if (!GenerationTaskGuard.claimRelease(task)) {
+                return; // ya liberada
+            }
+            task.releaseClaim();
+        } catch (Throwable ex) {
+            LOGGER.warn("[LayerSched] no se pudo soltar el claim de la tarea: {}", ex.toString());
         }
     }
 

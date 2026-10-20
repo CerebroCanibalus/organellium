@@ -141,7 +141,26 @@ neoForge {
             // Ferrumius: clases FFM marcadas como preview (minor=0xFFFF) exigen el
             // flag en runtime; sin el, UnsupportedClassVersionError al cargar.
             jvmArguments.add("--enable-preview")
-            gameDirectory = project.file("run")
+            // [DELTA] P7 (2026-10-20): EL DIRECTORIO DE JUEGO PUEDE CAMBIAR (-Dorg.gameDir=...).
+        //
+        // POR QUE: el directorio `run` es COMPARTIDO con el arnés de worldgen (que escribe el
+        // `benchmark-request.txt` ahi y arranca el pregen). Cuando el arnés esta activo, un cliente
+        // de la PRUEBA DE LUZ arranca el pregen y se cierra solo => la prueba de luz no se puede
+        // hacer (medido el 2026-10-20: el cliente arranco, armo el pregen de radio 22 y salio; la
+        // telemetria de luz salio de un mundo de pregen, sin emisores, y no probaba nada).
+        // Con un directorio propio, la prueba de luz no se pisa con el arnés.
+        val orgGameDir = providers.systemProperty("org.gameDir").orNull
+        gameDirectory = if (orgGameDir != null) project.file(orgGameDir) else project.file("run")
+        // [DELTA] P7 (2026-10-20): EL MUNDO QUE SE CARGA AL ARRANCAR (-Dorg.world=<nombre>).
+        //
+        // POR QUE: el cliente MOD DEV arranca en el MENU, y el autopiloto del arnés (el modo
+        // `screenshot`) espera a que haya un mundo => sin esto, la corrida se queda esperando en el
+        // menu hasta que se agota el tiempo y no saca ninguna foto (medido el 2026-10-20: la escena se
+        // cargo, pero el mundo no => ningun comando corrio, ninguna foto).
+        providers.systemProperty("org.world").orNull?.let { w ->
+            programArguments.add("--quickPlaySingleplayer")
+            programArguments.add(w)
+        }
             // Heap del game JVM. Default 4G. FIX 2026-09-19: con 1G (eleccion vieja
             // "dos instancias A/B en paralelo") el pregen se quedaba SIN heap:
             // medido heap=984/1024MB -> GC thrashing -> 1.5 chunks/s en vez de ~100.
