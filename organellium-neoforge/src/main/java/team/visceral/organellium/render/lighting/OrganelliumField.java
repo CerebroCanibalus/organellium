@@ -1225,7 +1225,13 @@ public final class OrganelliumField {
                                         // [DELTA] C1b: ESPEJO del `occluded` del shader. Mismo walk por
                                         // ejes, mismos enteros, mismos extremos NO muestreados.
                                         // OJO: `occluded` y `solidRel` trabajan en BLOQUES DE MUNDO.
-                                        if (occluded(blkX, blkY, blkZ, ex, ey, ez)) {
+                                        // [DELTA] 2026-10-19 (noche): EL MARCH VA DEL EMISOR A LA
+                                        // MUESTRA (espejo del compute). El DDA por ejes NO es
+                                        // simetrico: desde la muestra (dentro de un bloque solido) la
+                                        // primera celda es la del propio bloque => el bloque se tapa a
+                                        // si mismo => el suelo nunca se ilumina. Desde el emisor la
+                                        // celda es de aire => la superficie recibe la luz.
+                                        if (occluded(ex, ey, ez, blkX, blkY, blkZ)) {
                                             continue;
                                         }
                                         sumW += i255;

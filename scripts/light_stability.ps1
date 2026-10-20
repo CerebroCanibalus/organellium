@@ -56,6 +56,11 @@ param(
     [string]$Rect = '700,150,1200,600',
     # [DELTA] 2026-10-19: solo comparar (las PNG ya estan) => no relanza el cliente.
     [switch]$NoRun,
+    # [DELTA] 2026-10-19: NO suprimir el feedback de los comandos. El `gamerule sendCommandFeedback
+    # false` tapa el "Filled N blocks" / "Could not place the block" => no se puede saber si la escena
+    # se monto. Con este flag se ve TODO (y por eso el chat mete ruido en el diff: se usa solo para
+    # diagnostico).
+    [switch]$ShowFeedback,
     [string[]]$Extra = @('-Dorganellium.render.backend=vulkan', '-Dorganellium.render.dynamicLight=true', '-Dorganellium.benchmark.expected=true')
 )
 
@@ -93,7 +98,10 @@ if ($camList.Count -eq 0) {
         #   cam 0 y 2 = la MISMA (la pareja de estabilidad): el lado de la antorcha, con el pilar
         #   delante => se ve la sombra del pilar en el suelo.
         #   cam 1 = el otro lado del MURO => tiene que estar OSCURO.
-        'cueva'  { @('2 202 11 0 20', '12 202 6 90 15', '2 202 11 0 20') }
+        # [DELTA] 2026-10-19 (noche): el yaw de la camara del lado oscuro es 270 y no 90. La camara del
+        # vendor gira 180 mas (`Camera.rotation()` = `getYRot() + 180`): con 90 miraba hacia AFUERA
+        # (medido: la foto mostraba el cielo, no el muro) => el test del lado oscuro no testaba nada.
+        'cueva'  { @('2 202 11 0 20', '12 202 6 270 15', '2 202 11 0 20') }
         'colina' { @('8 97 13 0 18', '4 95 12 25 12', '8 97 13 0 18') }
         default  { @('0 98 12 0 15', '0 98 12 0 15') }
     }
@@ -117,7 +125,7 @@ if ($Scene -eq 'sol') {
     # "No blocks were filled" => la plataforma NO existia en las fotos (medido en la foto 'sol-mob-0').
     # Y el volumen va DENTRO del chunk del jugador (x 1..14, z 1..14): un `fill` falla entero si
     # cualquier parte esta en un chunk sin cargar (medido 2026-10-19).
-    $Cmds = 'gamerule sendCommandFeedback false;' +
+    $Cmds = $(if ($ShowFeedback) { '' } else { 'gamerule sendCommandFeedback false;' }) +
             'gamerule doDaylightCycle false;' +
             'tp @s 0 99 10 0 30;' +
             'wait 60;' +
@@ -141,7 +149,7 @@ if ($Scene -eq 'sol') {
     #   - lado x<8: la antorcha (2,201,6) y un PILAR (3,201,6) => se ve la sombra del pilar en el suelo.
     #   - lado x>8: NADA => tiene que estar OSCURO (si la luz cruza el muro, el bug sigue vivo).
     #   - un pig (5,201,10) para la silueta (el DDA de las entidades).
-    $Cmds = 'gamerule sendCommandFeedback false;' +
+    $Cmds = $(if ($ShowFeedback) { '' } else { 'gamerule sendCommandFeedback false;' }) +
             'gamerule doDaylightCycle false;' +
             'tp @s 0 201 6 0 30;' +
             'wait 60;' +
@@ -162,7 +170,7 @@ if ($Scene -eq 'sol') {
     # [DELTA] 2026-10-19 (tarde): el volumen va DENTRO del chunk del jugador (x 1..14, z 1..14) =>
     # un `fill` falla ENTERO si cualquier parte esta en un chunk que el servidor no tiene cargado
     # (medido: "No blocks were filled" con la escena vieja, que iba de -22 a 22).
-    $Cmds = 'gamerule sendCommandFeedback false;' +
+    $Cmds = $(if ($ShowFeedback) { '' } else { 'gamerule sendCommandFeedback false;' }) +
             'gamerule doDaylightCycle false;' +
             'tp @s 8 100 8 0 20;' +
             'wait 60;' +

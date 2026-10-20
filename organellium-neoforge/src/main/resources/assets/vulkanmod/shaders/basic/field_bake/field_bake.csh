@@ -389,7 +389,17 @@ void main() {
                         // [DELTA] C1b: OCLUSION. Se prueba DESPUES del falloff: si el aporte ya es 0, el
                         // march seria trabajo tirado. Es lo que hace que una antorcha NO ilumine a traves
                         // de la pared.
-                        if (occluded(blk, ep, org)) {
+                        // [DELTA] 2026-10-19 (noche): EL MARCH VA DEL EMISOR A LA MUESTRA.
+                        // POR QUE (medido en la escena "cueva"): el DDA por ejes NO es simetrico: la
+                        // celda que visita depende de desde donde se arranca. Marchando desde la
+                        // MUESTRA (que esta DENTRO de un bloque solido) la primera celda visitada es
+                        // la del propio bloque => el bloque se tapa a si mismo => el SUELO nunca se
+                        // ilumina (medido: la pared si se ilumina, el suelo sale a 0). Marchando desde
+                        // el EMISOR la celda visitada es la de AIRE => el bloque recibe la luz que le
+                        // llega a su superficie, y un muro de verdad (una celda solida en medio del
+                        // camino) sigue tapando => no se cuela luz por las paredes.
+                        // ESPEJO: `VoxelOcclusion.occluded` (Java) con los MISMOS extremos.
+                        if (occluded(ep, blk, org)) {
                             continue;
                         }
                         sumW += i255;

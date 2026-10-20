@@ -50,8 +50,14 @@ public final class VoxelOcclusion {
      * <p>Los extremos NO se muestrean: arranca a 1 bloque del origen y termina a 1 del destino, asi
      * un bloque solido no se sombrea a si mismo (mismo criterio que el DDA del terreno).
      *
-     * @param ax coordenada de bloque de MUNDO del origen
-     * @param bx coordenada de bloque de MUNDO del destino
+     * <p>[DELTA] 2026-10-19 (noche): A = el EMISOR y B = el bloque que se ilumina. El DDA por ejes NO
+     * es simetrico (la celda que se visita depende de desde donde se arranca) y el orden importa: con
+     * A = el bloque, la primera celda visitada es la del PROPIO bloque => el bloque se tapa a si mismo
+     * => el suelo nunca se ilumina. Con A = el emisor, la celda visitada es la de AIRE y el bloque
+     * recibe la luz que le llega a su superficie.
+     *
+     * @param ax coordenada de bloque de MUNDO del origen (el emisor)
+     * @param bx coordenada de bloque de MUNDO del destino (el bloque que se ilumina)
      */
     public static boolean occluded(Solid solid, int ax, int ay, int az, int bx, int by, int bz) {
         int dx = bx - ax;

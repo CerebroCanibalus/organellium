@@ -150,6 +150,10 @@ public final class OrganelliumFieldProbe {
         // Traza del primer emisor empaquetado: la corrida anterior dio "conEmisores=3" y el campo TODO
         // EN CERO, y "el dato no llego" y "llego con otro empaquetado" se ven IDENTICO (cero).
         SectionEmitters.traceFirstEmitter();
+        // [DELTA] 2026-10-19 (noche): la traza de TODOS los slots con emisores (con la posicion de
+        // mundo): sin esto no se puede decir "la antorcha no se detecto" de "se detecto en otro
+        // lado" (y el campo sale VACIO en los dos casos => la misma pantalla).
+        SectionEmitters.traceEmittersOnce();
         int groups = OrganelliumField.probeGroups();
         resultBytes = groups * VALUES_PER_GROUP * Integer.BYTES;
         if (result == null || resultBytes > RESULT_BYTES_MAX) {

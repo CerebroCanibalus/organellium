@@ -138,6 +138,49 @@ class VoxelOcclusionTest {
     }
 
     /**
+     * CASO 7 (EL BUG DEL SUELO, 2026-10-19 noche): el bloque que se ilumina es SOLIDO y esta dentro
+     * del propio rayo. Con el march arrancando en la MUESTRA, la primera celda visitada es la del
+     * propio bloque => el bloque se tapa a si mismo => el suelo de una sala con antorcha sale a 0
+     * (medido en la escena "cueva": la pared se ilumina, el suelo no). Con el march arrancando en el
+     * EMISOR, la celda visitada es la de AIRE => el bloque recibe la luz de su superficie.
+     *
+     * <p>Este caso es el que fija el ORDEN: {@code occluded(emisor, bloque)}.
+     */
+    @Test
+    void laSuperficieDelSueloRecibeLaLuzDelEmisor() {
+        Grid grid = new Grid();
+        for (int x = -2; x <= 12; x++) {
+            for (int z = -2; z <= 12; z++) {
+                grid.add(x, 0, z);           // el suelo
+            }
+        }
+        // El emisor (antorcha) en (0,1,0), sobre el suelo; la muestra es el bloque de suelo (2,0,2).
+        assertFalse(VoxelOcclusion.occluded(grid, 0, 1, 0, 2, 0, 2),
+                "la superficie del suelo tiene que recibir la luz de la antorcha");
+    }
+
+    /**
+     * CASO 8 (EL CONTRAPESO DEL 7): un MURO de verdad en medio del camino sigue tapando. Con el
+     * orden nuevo (emisor -> bloque) no se cuela luz por las paredes.
+     */
+    @Test
+    void unMuroEnMedioDelCaminoSigueTapando() {
+        Grid grid = new Grid();
+        for (int x = -2; x <= 12; x++) {
+            for (int z = -2; z <= 12; z++) {
+                grid.add(x, 0, z);           // el suelo
+            }
+        }
+        for (int y = 0; y <= 6; y++) {
+            for (int z = -2; z <= 12; z++) {
+                grid.add(5, y, z);          // el muro
+            }
+        }
+        assertTrue(VoxelOcclusion.occluded(grid, 0, 1, 0, 10, 0, 0),
+                "el muro tiene que tapar: la luz no se cuela por las paredes");
+    }
+
+    /**
      * CASO 6 (LA PARIDAD CON EL GLSL, POR TEXTO): el compute de Vulkan tiene que tener la MISMA regla.
      * No se puede ejecutar el shader sin GPU, pero se puede COMPROBAR que la regla esta escrita ahi:
      * si alguien cambia el shader y no el espejo, la sonda `[FieldProbe]` daria desajustes (y este
@@ -155,5 +198,9 @@ class VoxelOcclusionTest {
         assertTrue(shader.contains("ivec3(px, oy, oz)"), "el compute tiene que mirar la celda rozada");
         assertTrue(shader.contains("ivec3(ox, py, oz)"), "el compute tiene que mirar la celda rozada");
         assertTrue(shader.contains("ivec3(ox, oy, pz)"), "el compute tiene que mirar la celda rozada");
+        // [DELTA] 2026-10-19 (noche): el ORDEN del march (emisor -> bloque) es parte de la regla: sin
+        // esto el suelo no se ilumina. Si alguien lo da vuelta, este test lo dice.
+        assertTrue(shader.contains("occluded(ep, blk, org)"),
+                "el compute tiene que marchar del EMISOR a la muestra");
     }
 }

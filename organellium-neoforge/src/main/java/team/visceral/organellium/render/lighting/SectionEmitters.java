@@ -68,6 +68,10 @@ public final class SectionEmitters {
     private static long uploads;
     private static long emittersTotal;
     private static boolean tracedFirst;
+    /** [DELTA] 2026-10-19 (noche): la traza de todos los slots (ver `traceEmittersOnce`). */
+    private static boolean tracedAll;
+    /** [DELTA] 2026-10-19 (noche): el ultimo resumen impreso (para no inundar el log). */
+    private static long ultimoResumen = Long.MIN_VALUE;
 
     private SectionEmitters() {
     }
@@ -224,6 +228,58 @@ public final class SectionEmitters {
      * llego" y "el dato llego con otro empaquetado" se ven IDENTICO (cero). Con u0/u1 en el log se
      * distingue de una: si u0 tiene el nivel en los bits 12..15, el empaquetado esta bien.
      */
+    /**
+     * [DELTA] 2026-10-19 (noche): TRAZA DE TODOS LOS SLOTS CON EMISORES, con la posicion de MUNDO
+     * del primer emisor de cada uno.
+     *
+     * <p>POR QUE (medido): el log anterior solo decia "hay N emisores" y no WHERE. Con eso no se puede
+     * distinguir "la antorcha NO se detecto" de "se detecto pero en otra seccion" (y son fallos
+     * opuestos). Este instrumento dice, por slot, la seccion de MUNDO y la posicion exacta del
+     * emisor: con eso se ve de una sola vez donde esta (o no esta) la luz.
+     */
+    public static void traceEmittersOnce() {
+        // [DELTA] 2026-10-19 (noche): la traza se repite en CADA tick de la sonda (no solo la
+        // primera): la primera vez puede caer ANTES de que la escena este montada => mostraba el
+        // spawn y no la escena (medido: asi se estuvo un rato buscando un emisores que si estaba).
+        // PERO con un tope: sin el, el log se inunda (600 lineas por corrida) y el dato importante
+        // se pierde en el ruido. Solo se imprime si el RESUMEN (la suma de los emisores) cambio.
+        int ox = VoxelOccupancyBuffer.originSx();
+        long resumen = 0L;
+        for (int slot = 0; slot < SECTIONS; slot++) {
+            resumen = resumen * 31L + count(slot);
+        }
+        if (resumen == ultimoResumen) {
+            return;
+        }
+        ultimoResumen = resumen;
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        Initializer.LOGGER.info("[SectionEmitters] TRAZA: origen de la caja (secciones) = ({}, {}, {})",
+                ox, oy, oz);
+        for (int slot = 0; slot < SECTIONS; slot++) {
+            int c = count(slot);
+            if (c <= 0) {
+                continue;
+            }
+            // El INVERSO del anillo: los residuos de la seccion de mundo dentro de la caja.
+            int rx = slot & (VoxelOccupancyBuffer.BOX_X - 1);
+            int rest = slot / VoxelOccupancyBuffer.BOX_X;
+            int rz = rest & (VoxelOccupancyBuffer.BOX_Z - 1);
+            int ry = (rest / VoxelOccupancyBuffer.BOX_Z) & (VoxelOccupancyBuffer.BOX_Y - 1);
+            // La seccion de MUNDO: el residuo + el multiplo de BOX que deja la caja.
+            int wx = ox + ((rx - ox) & (VoxelOccupancyBuffer.BOX_X - 1));
+            int wy = oy + ((ry - oy) & (VoxelOccupancyBuffer.BOX_Y - 1));
+            int wz = oz + ((rz - oz) & (VoxelOccupancyBuffer.BOX_Z - 1));
+            int u0 = packed(slot, 1);
+            int ex = wx * 16 + (u0 & 15);
+            int ey = wy * 16 + ((u0 >> 4) & 15);
+            int ez = wz * 16 + ((u0 >> 8) & 15);
+            int level = (u0 >> 12) & 15;
+            Initializer.LOGGER.info("[SectionEmitters]   slot={} count={} seccion=({}, {}, {}) "
+                    + "emisor0=({}, {}, {}) nivel={}", slot, c, wx, wy, wz, ex, ey, ez, level);
+        }
+    }
+
     public static void traceFirstEmitter() {
         if (tracedFirst) {
             return;
