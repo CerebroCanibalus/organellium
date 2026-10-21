@@ -1,0 +1,151 @@
+package team.visceral.organellium.gpu;
+
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.RandomState;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * C1.4 GATE (el coral): <b>EL ESQUELETO DE LA GPU ES EL DE VANILLA</b>.
+ *
+ * <p>LA PUERTA DE VERDAD DEL CORAL: si las esquinas del lattice que calcula la GPU no son las
+ * que calcula vanilla, el campo no es el de vanilla y todo lo demas (la medula, la corona, la
+ * monda) es fiction. Se compara esquina por esquina:
+ * <ul>
+ *   <li><b>GPU</b>: el productor regional ({@code OrganelliumGpuRegionProducer}), que es el
+ *       camino real del coral (un lattice por region, en una llamada de kernel, en background);</li>
+ *   <li><b>CPU</b>: el {@code DensityFunction} de vanilla evaluado en las mismas coordenadas
+ *       ({@code SinglePointContext}).</li>
+ * </ul>
+ *
+ * <p>Se usa el ARBOL REAL del overworld ({@code router().finalDensity()}) con el estado de
+ * ruido real (la semilla 1024): 5 hojas interpoladas (los fillers) y celdas de 4x8 bloques.
+ */
+class EsqueletoGateTest {
+
+    private static final int SEED = 1024;
+
+    private static boolean gpuAvailable() {
+        try {
+            return team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get().isAvailable();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static RandomState overworldState() {
+        team.visceral.organellium.support.TestBootstrap.vanilla();
+        var base = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        var clonerFactory = new net.minecraft.core.Cloner.Factory();
+        net.neoforged.neoforge.registries.DataPackRegistriesHooks.getDataPackRegistriesWithDimensions()
+                .forEach(entry -> entry.runWithArguments(clonerFactory::addCodec));
+        var patched = new net.minecraft.core.RegistrySetBuilder()
+                .add(Registries.NOISE, net.minecraft.data.worldgen.NoiseData::bootstrap)
+                .add(Registries.DENSITY_FUNCTION, net.minecraft.world.level.levelgen.NoiseRouterData::bootstrap)
+                .add(Registries.NOISE_SETTINGS, NoiseGeneratorSettings::bootstrap)
+                .buildPatch(base, base, clonerFactory);
+        var provider = patched.full();
+        ResourceKey<NoiseGeneratorSettings> key = ResourceKey.create(
+                Registries.NOISE_SETTINGS,
+                ResourceLocation.withDefaultNamespace("overworld"));
+        NoiseGeneratorSettings settings = provider.lookupOrThrow(Registries.NOISE_SETTINGS)
+                .getOrThrow(key).value();
+        return RandomState.create(settings, provider.lookupOrThrow(Registries.NOISE), SEED);
+    }
+
+    @Test
+    void elEsqueletoDeLaGpuEsElDeVanilla() throws InterruptedException {
+        Assumptions.assumeTrue(gpuAvailable(),
+                "GPU OpenCL no disponible - el coral cae a CPU, test omitido");
+
+        RandomState state = overworldState();
+        DensityFunction tree = state.router().finalDensity();
+
+        // La geometria de la celda (la del overworld).
+        final int cellW = 4;
+        final int cellH = 8;
+        final int minY = -64;
+        final int height = 384;
+        final int cellCountY = height / cellH;
+        final int minYCell = minY / cellH;
+        var cell = new team.visceral.organellium.worldgen.gpu.OrganelliumCoral.Cell(
+                0, 0, minYCell, cellW, cellH, cellCountY);
+
+        var compiled = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler
+                .compileSlots(tree, cell.slotParams());
+        assertTrue(compiled.fillerOrder.size() >= 3,
+                "el arbol real deberia tener varias hojas interpoladas (tiene "
+                        + compiled.fillerOrder.size() + ")");
+
+        int latSize = cell.latSize();
+        int fillers = compiled.fillerOrder.size();
+        double[][] gpu = new double[fillers][latSize];
+        double[][] cpu = new double[fillers][latSize];
+
+        for (int f = 0; f < fillers; f++) {
+            DensityFunction filler = compiled.fillerOrder.get(f);
+            // La CPU: el filler de vanilla en cada esquina del lattice.
+            int idx = 0;
+            for (int j = 0; j < cell.ny(); j++) {
+                for (int k = 0; k < cell.nz(); k++) {
+                    for (int i = 0; i < cell.nx(); i++) {
+                        cpu[f][idx++] = filler.compute(new DensityFunction.SinglePointContext(
+                                i * cellW, j * cellH + minY, k * cellW));
+                    }
+                }
+            }
+            // La GPU: el productor regional (el camino real del coral).
+            var fillerTree = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler
+                    .compile(filler);
+            // OJO: sin `prepare()` el productor no tiene el programa CL en el dispositivo
+            // ("evalTree SIN programa preparado") => devuelve null y la region se descarta.
+            team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(fillerTree);
+            team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer.request(
+                    fillerTree, cell.startX(), cell.startZ(), cellW, cellH, minYCell, cellCountY);
+            boolean served = false;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
+            while (System.nanoTime() < deadline) {
+                if (team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer.serveLattice(
+                        fillerTree, gpu[f], latSize, cell.startX(), cell.startZ(),
+                        minYCell, cellH, cellW)) {
+                    served = true;
+                    break;
+                }
+                Thread.sleep(25);
+            }
+            assertTrue(served, "la GPU no sirvio el lattice del filler " + f + " en 90 s");
+        }
+
+        double maxAbs = 0.0;
+        double maxRel = 0.0;
+        int bad = 0;
+        for (int f = 0; f < fillers; f++) {
+            for (int i = 0; i < latSize; i++) {
+                double a = gpu[f][i];
+                double b = cpu[f][i];
+                double abs = Math.abs(a - b);
+                maxAbs = Math.max(maxAbs, abs);
+                double rel = abs / Math.max(1e-9, Math.abs(b));
+                maxRel = Math.max(maxRel, rel);
+                if (rel > 1e-6 && abs > 1e-6) {
+                    bad++;
+                }
+            }
+        }
+        System.out.println("[esqueleto] fillers=" + fillers + " valores=" + latSize
+                + " maxAbs=" + maxAbs + " maxRel=" + maxRel + " desajustes=" + bad);
+        assertTrue(bad == 0,
+                "las esquinas de la GPU no son las de vanilla: " + bad + " de "
+                        + (fillers * latSize) + " valores (maxAbs=" + maxAbs + " maxRel=" + maxRel + ")");
+    }
+}

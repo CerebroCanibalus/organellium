@@ -123,6 +123,21 @@ public class OrganelliumServerHarness {
                 }, "organellium-gpu-g3c");
                 t.setDaemon(true);
                 t.start();
+                // [DELTA] (2026-10-21) EL GATE DEL CORAL (correctitud, NO rendimiento): el arbol
+                // real en modo slots + el ESQUELETO de la GPU contra el de la CPU (las esquinas
+                // del campo) + la medula.
+                // EN SU PROPIO HILO: el G3c tarda MINUTAS en el driver (el kernel del arbol real
+                // son 470K chars) y el gate no puede esperar a ese (medido: con el gate detras
+                // del G3c, el gate no llego a correr).
+                Thread tc = new Thread(() -> {
+                    try {
+                        team.visceral.organellium.worldgen.gpu.OrganelliumGpuSelfTest_Coral.runOnce(srv);
+                    } catch (Throwable tt) {
+                        LOGGER.warn("[W-GPU coral] async FAIL — {}", tt.toString());
+                    }
+                }, "organellium-gpu-coral");
+                tc.setDaemon(true);
+                tc.start();
             }
         } catch (Throwable t) {
             LOGGER.warn("[W-GPU selftest] FAIL (Tier 2 activo) — {}", t.toString());
