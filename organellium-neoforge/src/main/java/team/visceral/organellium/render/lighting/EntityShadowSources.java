@@ -96,6 +96,9 @@ public final class EntityShadowSources {
     /** 6 uints por caja. */
     public static final int CUBE_UINTS = 6;
 
+    /** De grados a radianes. */
+    private static final float DEG2RAD = (float) (Math.PI / 180.0);
+
     public static final int BYTES =
             (MAX * HEADER_UINTS + MAX * MAX_CAJAS * CUBE_UINTS) * Integer.BYTES;
 
@@ -229,13 +232,18 @@ public final class EntityShadowSources {
                         model.getClass().getSimpleName());
                 return hitboxShape(e);
             }
-            // LA CADENA DEL RENDER (copiada de `LivingEntityRenderer.render`):
-            //   `scale(180 - bodyYaw)` y luego `scale(-1,-1,1)` (el espejo: el Y del modelo va hacia
-            //   ABAJO y el render lo invierte).
+            // LA CADENA DEL RENDER (copiada de `LivingEntityRenderer.render`), SIN LA ROTACION:
+            //   `scale(-1,-1,1)` (el espejo: el Y del modelo va hacia ABAJO) y `translate(0,-1.501,0)`.
+            //   La ROTACION se aplica DESPUES, por entidad (ver `rotar`), porque depende del yaw del
+            //   CUERPO, que cambia en cada frame => no se puede cachear por tipo.
+            //
+            // [DELTA] P8 (2026-10-21): EL BUG DE LA "CAJA VOLTEADA" (lo|reporto el General): el pose
+            // del render YA 应用 el yaw del cuerpo (`180 - bodyYaw`) y el shader lo VOLVIA a aplicar
+            // (`-bodyYaw`) => la rotacion total era `180 - 2*bodyYaw` => el mob salia girado al
+            // reves (y su sombra, hacia el lado equivocado). Ahora el yaw se aplica UNA sola vez.
             PoseStack pose = new PoseStack();
-            float bodyYaw = e instanceof LivingEntity le ? le.yBodyRot : e.getYRot();
-            pose.mulPose(Axis.YP.rotationDegrees(180.0F - bodyYaw));
             pose.scale(-1.0F, -1.0F, 1.0F);
+            pose.translate(0.0F, -1.501F, 0.0F);
 
             List<float[]> out = new ArrayList<>();
             final int[] partesVistas = {0};
@@ -339,26 +347,43 @@ public final class EntityShadowSources {
                     continue;                   // sin forma (o un modelo sin cajas)
                 }
                 int base = n * HEADER_UINTS;
-                STAGING_I.put(base, (int) Math.floor(e.getX()));
-                STAGING_I.put(base + 1, (int) Math.floor(e.getY()));
-                STAGING_I.put(base + 2, (int) Math.floor(e.getZ()));
+                float ex = (float) Math.floor(e.getX());
+                float ey = (float) Math.floor(e.getY());
+                float ez = (float) Math.floor(e.getZ());
+                STAGING_I.put(base, (int) ex);
+                STAGING_I.put(base + 1, (int) ey);
+                STAGING_I.put(base + 2, (int) ez);
                 STAGING_I.put(base + 3, 1);      // flags: tiene cajas
                 STAGING_I.put(base + 4, shape.length);
-                // El yaw del CUERPO (con signo, en centesimas de grado). El render usa
-                // `180 - bodyYaw` con el espejo en X => para una silueta simetrica en X, equivale a
-                // `rot(-bodyYaw)` => es lo que se pasa.
+                // El yaw del CUERPO. OJO: las cajas YA van rotadas (abajo), asi que aqui solo se
+                // deja el valor por si hace falta (el compute no lo usa: las cajas estan en el mundo).
                 float bodyYaw = e instanceof LivingEntity le ? le.yBodyRot : e.getYRot();
-                STAGING_I.put(base + 5, (int) Math.round(-bodyYaw * 100.0F));
+                STAGING_I.put(base + 5, (int) Math.round(bodyYaw * 100.0F));
                 STAGING_I.put(base + 6, 0);
                 STAGING_I.put(base + 7, 0);
-                // Las cajas (en el espacio local: el compute las rota por el yaw).
+                // Las cajas (ya espejadas y con el offset del render) se ROTAN por el yaw del cuerpo
+                // (la MISMA rotacion que hace el render: `180 - bodyYaw`) y se llevan al mundo.
+                // OJO: se rotan ALREDEDOR de la entidad (su pivote), que es donde el render gira.
+                float yaw = (180.0F - bodyYaw) * DEG2RAD;
+                float cs = (float) Math.cos(yaw);
+                float sn = (float) Math.sin(yaw);
                 int cubeBase = MAX * HEADER_UINTS + n * MAX_CAJAS * CUBE_UINTS;
                 for (int c = 0; c < shape.length && c < MAX_CAJAS; c++) {
                     float[] box = shape[c];
+                    float lx = box[0];
+                    float ly = box[1];
+                    float lz = box[2];
+                    // La rotacion (la convencion del render: `x' = x*cos + z*sin`).
+                    float rx = lx * cs + lz * sn;
+                    float rz = -lx * sn + lz * cs;
+                    // Alrededor de la entidad.
+                    rx += ex;
+                    rz += ez;
                     int cubeIdx = cubeBase + c * CUBE_UINTS;
-                    STAGING_I.put(cubeIdx, (int) Math.round(box[0] * 16.0F));
-                    STAGING_I.put(cubeIdx + 1, (int) Math.round(box[1] * 16.0F));
-                    STAGING_I.put(cubeIdx + 2, (int) Math.round(box[2] * 16.0F));
+                    STAGING_I.put(cubeIdx, (int) Math.round(rx * 16.0F));
+                    STAGING_I.put(cubeIdx + 1, (int) Math.round((ly + ey) * 16.0F));
+                    STAGING_I.put(cubeIdx + 2, (int) Math.round(rz * 16.0F));
+                    // La semi-extension NO se rota (es una aproximacion de la silueta).
                     STAGING_I.put(cubeIdx + 3, (int) Math.round(box[3] * 16.0F));
                     STAGING_I.put(cubeIdx + 4, (int) Math.round(box[4] * 16.0F));
                     STAGING_I.put(cubeIdx + 5, (int) Math.round(box[5] * 16.0F));

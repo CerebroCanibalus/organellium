@@ -46,6 +46,10 @@ public final class CpuGpuTimelineProfiler {
             {"Render thread", "ms_render"},
             {"Worker-Main", "ms_workers"},
             {"organellium-worldgen", "ms_workers"},
+            // [DELTA] (2026-10-21) El drain del LayerScheduler ("organellium-sched") es el
+            // hilo que EJECUTA las fases del worldgen: sin esta columna la atribucion de CPU
+            // no lo veia (ms_worldgen=0) y no se podia separar el worldgen del render.
+            {"organellium-sched", "ms_sched"},
     };
 
     private final boolean enabled;
@@ -89,7 +93,7 @@ public final class CpuGpuTimelineProfiler {
 
         try (var w = Files.newBufferedWriter(CSV_PATH, StandardCharsets.UTF_8)) {
             LOGGER.info("[Timeline] CSV → {}", CSV_PATH.toAbsolutePath());
-            w.write("t_s,cpu_pct,gpu_pct,gpu_mem_mb,ms_server,ms_worldgen,ms_render,ms_workers\n");
+            w.write("t_s,cpu_pct,gpu_pct,gpu_mem_mb,ms_server,ms_worldgen,ms_render,ms_workers,ms_sched\n");
             long t0 = System.currentTimeMillis();
             // Snapshot previo de CPU-time por grupo (para deltas).
             long[] prev = snapshotThreadCpu(threads);
@@ -115,7 +119,16 @@ public final class CpuGpuTimelineProfiler {
                     if (g > 0 && THREAD_GROUPS[g][1].equals(THREAD_GROUPS[g - 1][1])) {
                         continue; // columna ya escrita (dos prefijos → misma columna)
                     }
-                    long deltaNs = Math.max(0, now[g] - prev[g]); // clamp: hilos que mueren restan
+                    // [DELTA] (2026-10-21) La columna se SUMA entre los prefijos que la
+                    // comparten: antes la columna `ms_workers` solo llevaba el acumulador de
+                    // "Worker-Main" y el pool del worldgen ("organellium-worldgen-N") quedaba
+                    // INVISIBLE (su CPU no aparecia en ninguna columna).
+                    long deltaNs = 0;
+                    for (int k = 0; k < THREAD_GROUPS.length; k++) {
+                        if (THREAD_GROUPS[k][1].equals(THREAD_GROUPS[g][1])) {
+                            deltaNs += Math.max(0, now[k] - prev[k]);
+                        }
+                    }
                     line.append(',').append(deltaNs / 1_000_000);
                 }
                 try {

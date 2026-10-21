@@ -529,6 +529,9 @@ def kill_tree(proc):
 # matan SOLO esos PIDs. NUNCA un kill masivo de java (mata el mundo del General).
 AB_RUN_MARKER = "organellium.abrun="
 
+# [DELTA] (2026-10-21) JFR opcional (--jfr): perfil de CPU exacto por hilo.
+JFR_ENABLED = os.environ.get("ORGANELLIUM_AB_JFR", "0").strip() not in ("0", "", "false")
+
 
 def jvm_args_with_marker(extra_args, run_id):
     """Los args de JVM de la corrida: el tope de CPU (SIN ESPACIOS: `gradlew.bat`
@@ -550,7 +553,16 @@ def jvm_args_with_marker(extra_args, run_id):
             parts.append(f"-XX:ActiveProcessorCount={cap}")
     args = []
     if parts:
+        # OJO: `gradlew.bat` parte los argumentos CON ESPACIOS => este valor no puede
+        # llevar espacios (por eso el JFR va en su propia propiedad, ver abajo).
         args.append("-Dorganellium.jvm.extra=" + " ".join(parts))
+    if JFR_ENABLED:
+        # [DELTA] (2026-10-21) JFR: la atribucion EXACTA de CPU por hilo y pila de
+        # llamadas (el `CpuGpuTimelineProfiler` miente: sus deltas por grupo dan picos
+        # imposibles y no ve a los hilos del cliente).
+        jfr = os.path.join(REPO_ROOT, "build", f"jfr_{run_id}.jfr")
+        args.append("-Dorganellium.jvm.jfr=-XX:StartFlightRecording=settings=profile,"
+                    f"filename={jfr},dumponexit=true")
     args.append(f"-Dorganellium.abrun={run_id}")
     return args
 

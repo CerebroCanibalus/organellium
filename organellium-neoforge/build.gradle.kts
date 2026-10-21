@@ -202,6 +202,12 @@ neoForge {
             // SOLO esos PIDs (nunca un kill masivo de java).
             systemProperty("organellium.abrun",
                 providers.systemProperty("organellium.abrun").orNull ?: "")
+            // [DELTA] 2026-10-21 - Args de JVM extra del arnes A/B (JFR para la atribucion
+            // de CPU por hilo). Va en su PROPIA propiedad porque `gradlew.bat` parte los
+            // argumentos con espacios: un valor con espacios llegaria troceado.
+            providers.systemProperty("organellium.jvm.jfr").orNull?.let {
+                jvmArguments.addAll(it.trim().split(Regex("\\s+")))
+            }
             // Benchmark harness: forzar ventana completa para renderizar píxeles reales.
             // Propiedades propagables por -D (benchmark.bat las pasa si se desea override).
             programArgument("--width=" + System.getProperty("organellium.window.width", "1920"))
@@ -840,10 +846,6 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
         systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
-        // [DELTA] 2026-10-21 - DIAGNOSTICO TEMPORAL del paso de flags al juego.
-        println("[ORG-DEBUG] scheduler(provider)=" + providers.systemProperty("organellium.scheduler").orNull
-            + " abrun(provider)=" + providers.systemProperty("organellium.abrun").orNull
-            + " scheduler(System)=" + System.getProperty("organellium.scheduler"))
         // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
         // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
         systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
