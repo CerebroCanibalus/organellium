@@ -61,6 +61,7 @@ void main() {
     int waveCode = int(Position.a) & 0xF;
     float heightWeight = float((int(Position.a) >> 8) & 0xF) / 15.0;
     vec3 wavePos = pos.xyz + CameraWorldPos;
+    vec3 preWavePos = pos.xyz;   // [DELTA] P8 (2026-10-21): la posicion SIN desplazar por el viento.
     pos.xyz = volcanic_wave(wavePos, pos.xyz, waveCode, heightWeight, WindTime, WindStrength);
 
     gl_Position = MVP * pos;
@@ -73,7 +74,7 @@ void main() {
     vSkyPart = vec3(0.0);
     if (u_FieldSky > 0.5) {
         vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
-        vec4 fld = orgFieldMask(pos.xyz);
+        vec4 fld = orgFieldMask(preWavePos);
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
         vec3 room = max(vec3(0.0), vec3(1.0) - skyTerm);

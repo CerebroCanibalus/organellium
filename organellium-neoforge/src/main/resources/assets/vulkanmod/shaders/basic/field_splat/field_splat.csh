@@ -186,13 +186,32 @@ void main() {
         ivec3 local = blk - org * 16;                       // la posicion dentro de la caja, en bloques
         ivec3 cell = ivec3(farEighth(local.x), farEighth(local.y), farEighth(local.z));
         int farSlot = farRingSlot(orgCell + cell);
-        vec3 farVal = imageLoad(farGather, farTexel(farSlot)).rgb * pc.kFar;
+        // [DELTA] P8 (2026-10-21): el far tier SOLO HABLA DONDE EL NEAR TIER CALLA.
+        // El alfa del atlas del far tier es la marca de autoridad: 0.0 = el near tier manda en esta
+        // celda (el muro tapa) => el far tier calla (farVal = 0); 1.0 = el near tier calla => el
+        // far tier aporta la cola. Antes se tomaba el maximo sin mirar el alfa => la luz atravesaba
+        // los muros (el far tier, con visibilidad de CELDA de 8 bloques, pisaba al near tier, que es
+        // POR MUESTRA de 2 bloques).
+        vec4 farSample = imageLoad(farGather, farTexel(farSlot));
+        vec3 farVal = farSample.rgb * pc.kFar * farSample.a;
         vec3 nearVal = vec3(float(outv.r), float(outv.g), float(outv.b)) / 255.0;
         const vec3 LUMA = vec3(0.299, 0.587, 0.114);
         vec3 chosen = (dot(farVal, LUMA) > dot(nearVal, LUMA)) ? farVal : nearVal;
         // [DELTA] P7.4: EL REBOTE se SUMA (es la misma luz, la que bounced: no es una segunda luz).
         // `pc.pad0` es el peso del rebote (0 = sin rebote).
-        vec3 bounce = imageLoad(farBounce, farTexel(farSlot)).rgb * pc.pad0;
+        //
+        // [DELTA] P8 (2026-10-21): EL REBOTE TAMBIEN RESPETA LA AUTORIDAD DEL NEAR TIER.
+        // EL BUG (el "no se arreglo en absoluto" del General del 2026-10-21): el rebote se sumaba SIN
+        // gate y su SEMILLA era la luz DIRECTA de la celda vecina (la ley completa, no la cola) =>
+        // repartia luz de emisor como si fuera luz lejana, en celdas de 8 BLOQUES, y como el rebote
+        // es un ping-pong que se autoalimenta (cada frame siembra un salto mas) => la luz se
+        // extendia a ~8 bloques POR FRAME => el "todo plano" y la luz a traves de los muros.
+        // EL ARREGLO: (a) aqui el rebote se multiplica por la MISMA marca de autoridad del far
+        // (`farSample.a`: 0 = el near tier manda, 1 = el near tier calla) => el rebote solo habla
+        // donde el near tier no tiene cobertura; y (b) en el compute del rebote la semilla se
+        // multiplica por el alfa del vecino => la luz DIRECTA no entra al pipeline del rebote (solo
+        // la cola, que es lo que el far tier tiene legitimo).
+        vec3 bounce = imageLoad(farBounce, farTexel(farSlot)).rgb * pc.pad0 * farSample.a;
         vec3 total = chosen + bounce;
         outv.r = uint(clamp(total.r, 0.0, 1.0) * 255.0 + 0.5);
         outv.g = uint(clamp(total.g, 0.0, 1.0) * 255.0 + 0.5);

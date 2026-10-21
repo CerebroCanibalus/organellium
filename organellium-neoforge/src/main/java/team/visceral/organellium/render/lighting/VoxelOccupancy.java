@@ -229,8 +229,41 @@ public final class VoxelOccupancy {
 
     /** Invalida la seccion que contiene esa posicion (cambio de bloque). */
     public static void invalidate(int x, int y, int z) {
-        SECTIONS.remove(SectionPos.asLong(SectionPos.blockToSectionCoord(x),
-                SectionPos.blockToSectionCoord(y), SectionPos.blockToSectionCoord(z)));
+        SECTIONS.remove(cacheKeyOfBlock(x, y, z));
+    }
+
+    /**
+     * La clave de la cache para una posicion de BLOQUE (la seccion que la contiene).
+     * Visible para los tests (el contrato "bloque =&gt; seccion" tiene que ser EXACTO).
+     */
+    public static long cacheKeyOfBlock(int x, int y, int z) {
+        return SectionPos.asLong(SectionPos.blockToSectionCoord(x),
+                SectionPos.blockToSectionCoord(y), SectionPos.blockToSectionCoord(z));
+    }
+
+    /** La clave de la cache de una seccion (coordenadas de SECCION, sin conversion). */
+    public static long cacheKeyOfSection(int sx, int sy, int sz) {
+        return SectionPos.asLong(sx, sy, sz);
+    }
+
+    /**
+     * [DELTA] P8 (2026-10-21): invalida la seccion DADA (coordenadas de SECCION, no de bloque).
+     *
+     * <p><b>EL BUG (la pista que dio el General el 2026-10-21)</b>: {@link #invalidate(int,int,int)}
+     * espera coordenadas de BLOQUE (hace {@code blockToSectionCoord} por dentro), pero
+     * {@code VoxelOccupancyBuffer.refreshSection} la llamaba con coordenadas de SECCION =&gt; se
+     * invalidaba la seccion 16x16x16 BLOQUES mas alla de la real =&gt; <b>la cache real nunca se
+     * invalidaba</b> =&gt; {@code copySection32} devolvia la grilla VIEJA =&gt; el bloque nuevo NUNCA
+     * entraba en la grilla =&gt; <b>la luz lo atravesaba</b> (y la dinamica tambien, porque comparte
+     * el mismo march). El terreno GENERADO si funcionaba: su cache se construyo bien y nunca se
+     * toca. Ese era exactamente el reporte: "mapea las sombras del terreno generado, pero no las de
+     * los bloques que coloco yo".</p>
+     *
+     * <p>Esta version toma la seccion tal cual =&gt; no hay conversion implicita que se pueda
+     * equivocar.</p>
+     */
+    public static void invalidateSection(int sx, int sy, int sz) {
+        SECTIONS.remove(cacheKeyOfSection(sx, sy, sz));
     }
 
     /** Invalida TODAS las secciones de un chunk (reemplazo de chunk completo). */

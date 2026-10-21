@@ -230,5 +230,11 @@ void main() {
     // MISMAS unidades (0..1). El tope de 0.30 de la version anterior desaparece: con el maximo la
     // suma ya no se satura (la alfombra roja era la SUMA saturada, no el tope).
     vec3 col = (wsum > 1.0e-5) ? (sum / wsum) : vec3(0.0);
-    imageStore(farGather, texel, vec4(col * maxW * pc.gain, 1.0));
+    // [DELTA] P8 (2026-10-21): LA MARCA DE AUTORIDAD DEL NEAR TIER EN EL ALFA.
+    //   pc.pad1 != 0 (exclusive ON, el fix): el alfa es 0.0 si el near tier manda en esta celda
+    //   (el muro tapa: el far tier NO pisa) y 1.0 si el near tier calla (el far tier aporta la cola).
+    //   pc.pad1 == 0 (exclusive OFF, comportamiento viejo): el alfa siempre es 1.0 => el far tier
+    //   compite con el near tier por el maximo (la luz puede atravesar los muros, como antes).
+    float farAlpha = (pc.pad1 != 0u) ? (nearAuthority ? 0.0 : 1.0) : 1.0;
+    imageStore(farGather, texel, vec4(col * maxW * pc.gain, farAlpha));
 }

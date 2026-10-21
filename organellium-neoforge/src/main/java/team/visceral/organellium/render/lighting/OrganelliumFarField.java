@@ -86,8 +86,26 @@ public final class OrganelliumFarField {
     public static final float K_FAR =
             Float.parseFloat(System.getProperty("organellium.light.far.weight", "1.0"));
 
-    /** El radio del NEAR TIER (el del emisor, 15): a partir de aqui, el gather acta. */
-    public static final int NEAR_REACH = 15;
+    /**
+     * [DELTA] P8 (2026-10-21): el A/B de la autoridad del near tier. Default TRUE (el fix activo):
+     * el far tier solo habla donde el near tier calla (la luz no atraviesa los muros). Con
+     * `-Dorganellium.light.far.exclusive=false` se restaura el comportamiento viejo (el far compite
+     * con el near por el maximo => la luz puede atravesar los muros).
+     */
+    public static final boolean EXCLUSIVE =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.far.exclusive", "true"));
+
+    /**
+     * [DELTA] P8 (2026-10-21): EL PESO DEL REBOTE EN LA COMPOSICION (no el de salto, que es
+     * {@link #BOUNCE_WEIGHT}). Default 1.0. 0 = sin rebote (la luz que dobla una esquina
+     * desaparece y el muro tapa siempre) => es el A/B del rebote.
+     */
+    public static final float BOUNCE_SCALE =
+            Float.parseFloat(System.getProperty("organellium.light.far.bounceScale", "1.0"));
+
+    /** El radio del NEAR TIER (el del emisor): a partir de aqui, el gather actua. Se actualiza con
+     *  `OrganelliumField.range()` (el tope real del near tier) en cada gather. */
+    public static int NEAR_REACH = 15;
 
     /** El atlas: 64 x 32 texeles = 2048 celdas (16 x 8 x 16). */
     public static final int ATLAS_W = 64;
@@ -318,10 +336,18 @@ public final class OrganelliumFarField {
             PUSH.putInt(VoxelOccupancyBuffer.originSz());
             PUSH.putFloat(GAIN);
             PUSH.putInt(REACH);
-            PUSH.putInt(NEAR_REACH);
+            // [DELTA] P8 (2026-10-21): el alcance REAL del near tier (el tope, no el 15 fijo) => la
+            // marca de autoridad coincide con el alcance real del near tier (no pisar donde el near
+            // calla por el tope del A/B).
+            int nearReach = OrganelliumField.range();
+            NEAR_REACH = nearReach;
+            PUSH.putInt(nearReach);
             // [DELTA] P7 (2026-10-20): el flag de oclusion ESTRICTA (pad0). Ver
             // `OrganelliumField.STRICT_OCCLUSION`.
             PUSH.putInt(OrganelliumField.STRICT_OCCLUSION ? 1 : 0);
+            // [DELTA] P8 (2026-10-21): el flag de exclusividad (pad1). 1 = el fix activo (el far
+            // tier solo habla donde el near tier calla); 0 = comportamiento viejo.
+            PUSH.putInt(EXCLUSIVE ? 1 : 0);
             PUSH.flip();
 
             // La barrera de la GRILLA y de los EMISORES (los sube el tick de la grilla por
@@ -364,7 +390,7 @@ public final class OrganelliumFarField {
     /** La telemetria (el "info" del comando del General). */
     public static String stats() {
         return "farTier: gather celdas=" + (ATLAS_W * ATLAS_H) + " gain=" + GAIN + " reach=" + REACH
-                + " near=" + NEAR_REACH + " k_far=" + K_FAR + " gathers=" + sourceRuns
-                + " listo=" + ready();
+                + " near=" + NEAR_REACH + " k_far=" + K_FAR + " exclusive=" + EXCLUSIVE
+                + " gathers=" + sourceRuns + " listo=" + ready();
     }
 }

@@ -420,6 +420,34 @@ neoForge {
     providers.systemProperty("organellium.light.field.ring.trailing").orNull?.let {
         systemProperty("organellium.light.field.ring.trailing", it)
     }
+    // [DELTA] P7/P8 (2026-10-20/21): el far tier (la luz transportada). Mismo patron orNull: los
+    // defaults viven en el codigo (OrganelliumFarField) y forzarlos desde Gradle seria el bug sistemico.
+    providers.systemProperty("organellium.light.far").orNull?.let {
+        systemProperty("organellium.light.far", it)
+    }
+    providers.systemProperty("organellium.light.far.gain").orNull?.let {
+        systemProperty("organellium.light.far.gain", it)
+    }
+    providers.systemProperty("organellium.light.far.reach").orNull?.let {
+        systemProperty("organellium.light.far.reach", it)
+    }
+    providers.systemProperty("organellium.light.far.weight").orNull?.let {
+        systemProperty("organellium.light.far.weight", it)
+    }
+    providers.systemProperty("organellium.light.far.bounce").orNull?.let {
+        systemProperty("organellium.light.far.bounce", it)
+    }
+    providers.systemProperty("organellium.light.far.bounceScale").orNull?.let {
+        systemProperty("organellium.light.far.bounceScale", it)
+    }
+    // [DELTA] P8 (2026-10-21): la luz DINAMICA (la antorcha en la mano). El default vive en el
+    // codigo (`DynLightSource.ENABLED`, OFF) => con `orNull` no se pisa (bug sistemico de flags).
+    providers.systemProperty("organellium.render.dynamicLight.gain").orNull?.let {
+        systemProperty("organellium.render.dynamicLight.gain", it)
+    }
+    providers.systemProperty("organellium.light.far.exclusive").orNull?.let {
+        systemProperty("organellium.light.far.exclusive", it)
+    }
     // [DELTA] 2026-10-19: "este run ES de harness" => el autopilot falla RAPIDO si no hay request.
     // Sin esto (juego normal) el autopilot queda INERTE y el juego NO se cierra (ver BenchmarkAutoPilot).
     providers.systemProperty("organellium.benchmark.expected").orNull?.let {

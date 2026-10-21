@@ -4,6 +4,7 @@ package team.visceral.organellium.worldgen;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
@@ -107,6 +108,18 @@ public final class Valvula {
                 level.structureManager(),
                 chunk,
                 level.getStructureManager());
+        // [DELTA] 2026-10-21 - **EL FIX DE LA V1**: sin esto, la sombra NO ahorraba nada:
+        // `ChunkStep.apply` mira `chunk.getPersistedStatus().isBefore(SS)` y, como el status
+        // seguia en EMPTY, la tarea del vecino VOLVIA A CALCULAR el SS => el trabajo se
+        // duplicaba (y con la cola 289 => x4 de tiempo, medido en el A/B `valvula_3x3`).
+        // Marcando el status, el apply del vecino salta el trabajo (el `createStructures`
+        // tambien saltaria: el chunk ya tiene los starts) => **el SS se calcula UNA vez**.
+        // [DELTA] 2026-10-21 - `setPersistedStatus` solo existe en `ProtoChunk` (no en
+        // `ChunkAccess`). Si el chunk viene del disco (un `LevelChunk`), ya tiene sus starts
+        // (no llegamos aqui) => la guarda es solo por seguridad.
+        if (chunk instanceof net.minecraft.world.level.chunk.ProtoChunk proto) {
+            proto.setPersistedStatus(ChunkStatus.STRUCTURE_STARTS);
+        }
     }
 
     /** Log periodico: el A/B usa esta linea para PROBAR que la sombra se disparo (gate G1). */

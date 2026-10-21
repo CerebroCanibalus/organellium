@@ -750,7 +750,12 @@ public final class OrganelliumField {
                     // cache por seccion no se invalidaba). `refreshSection` invalida la cache y
                     // reescribe la seccion en el staging (que es lo que se sube a la GPU y lo que lee
                     // el espejo de CPU).
-                    VoxelOccupancyBuffer.refreshSection(level, sx, sy, sz);
+                    //
+                    // [DELTA] P8 (2026-10-21): `invalidateCache = true` => la cache de esta seccion
+                    // se invalida y se RELEE EL MUNDO => el bloque nuevo entra en la grilla => el
+                    // march de oclusion lo ve => EL MURO TAPA (era el bug: la cache no se invalidaba
+                    // nunca, asi que la luz atravesaba todo lo que el jugador ponia).
+                    VoxelOccupancyBuffer.refreshSection(level, sx, sy, sz, true);
                     // (2) LOS EMISORES de la seccion, ya: si no, la antorcha recien puesta no existe
                     // para el shader hasta el siguiente barrido (~1 s).
                     SectionEmitters.writeSlot(level, VoxelOccupancyBuffer.ringSlot(sx, sy, sz), sx, sy, sz);
@@ -2088,7 +2093,8 @@ public final class OrganelliumField {
             SPLAT_PUSH.putFloat(OrganelliumFarField.K_FAR);
             // [DELTA] P7.4 (2026-10-20): el peso del REBOTE en la composicion (float). 1.0 = tal cual
             // (el rebote ya trae su propia atenuacion por salto, que es el knob del compute).
-            SPLAT_PUSH.putFloat(1.0f);
+            // [DELTA] P8 (2026-10-21): sale de una PROPIEDAD (el A/B del rebote: 0 = sin rebote).
+            SPLAT_PUSH.putFloat(OrganelliumFarField.BOUNCE_SCALE);
             // [DELTA] P7 (2026-10-20): el flag de oclusion ESTRICTA (pad1). Ver `STRICT_OCCLUSION`.
             SPLAT_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
             SPLAT_PUSH.putInt(0);

@@ -71,6 +71,9 @@ void main() {
     int waveCode = int(Position.a) & 0xF;
     float heightWeight = float((int(Position.a) >> 8) & 0xF) / 15.0;
     vec3 wavePos = pos.xyz + CameraWorldPos;
+    vec3 preWavePos = pos.xyz;   // [DELTA] P8 (2026-10-21): la posicion SIN desplazar por el viento.
+    // El campo se muestrea en la posicion real del bloque; si se muestrea en la posicion desplazada
+    // por el viento, la luz parpadea en los bloques 2D (plantas, antorchas) que se mueven.
     pos.xyz = volcanic_wave(wavePos, pos.xyz, waveCode, heightWeight, WindTime, WindStrength);
 
     gl_Position = MVP * pos;
@@ -97,11 +100,11 @@ void main() {
     // AHORA: el vertex pinta el MISMO valor que aplica (el `fld` de la rama normal) y el fragment
     // lo muestra tal cual => lo que se ve ES la luz que se va a aplicar.
     if (u_OrgField.w > 1.5) {
-        vec4 fldDbg = orgFieldMask(pos.xyz);
+        vec4 fldDbg = orgFieldMask(preWavePos);
         lightCol = fldDbg.rgb * 3.0 + vec3(0.0, 0.0, 0.2);
     } else if (u_FieldSky > 0.5) {
         vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
-        vec4 fld = orgFieldMask(pos.xyz);
+        vec4 fld = orgFieldMask(preWavePos);
         // El termino de BLOQUE de vanilla (el fallback fuera de la caja): `full - sky` es exactamente la
         // parte de bloque (la tabla es max(bloque, cielo) + ambiente => la diferencia es la de bloque).
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;

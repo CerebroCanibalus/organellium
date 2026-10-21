@@ -256,7 +256,11 @@ public final class VoxelOccupancyBuffer {
         // mundo => la grilla se congelaba => "la luz atraviesa las paredes", no un segundo: para
         // siempre). El costo es el que ya estaba PRESUPUESTADO en el encabezado de `tick` (16k
         // lecturas de bloque por frame, ~0,1 ms).
-        refreshSection(level, originSx + x, originSy + y, originSz + z);
+        //
+        // [DELTA] P8 (2026-10-21): el barrido USA LA CACHE (no invalida): la cache esta al dia
+        // (la invalida el cambio de bloque, que es el unico que puede ensuciarla) => el barrido no
+        // relee el mundo => el costo del barrido es el de antes (copiar 128 ints por seccion).
+        refreshSection(level, originSx + x, originSy + y, originSz + z, false);
     }
 
     /**
@@ -276,8 +280,14 @@ public final class VoxelOccupancyBuffer {
      *
      * <p>EL ESPEJO: el staging es lo que lee el shader (subida por `vkCmdCopyBuffer`) Y lo que lee el
      * espejo de CPU (`solidRel`) => los dos lados ven el mismo dato sin ningun paso intermedio.
+     *
+     * @param invalidateCache {@code true} = la cache de CPU de esta seccion se invalida ANTES de
+     *        copiar (=> se relee el mundo: es lo que hace falta cuando el mundo cambio). {@code false}
+     *        = se copia desde la cache (BARATO: no relee el mundo). El barrido de seguridad usa
+     *        {@code false} (la cache esta al dia: la invalida el cambio de bloque) => sin el, el
+     *        barrido releeria 4-8 secciones x 4096 bloques POR FRAME (~1-2 ms) para nada.
      */
-    public static void refreshSection(LevelReader level, int wx, int wy, int wz) {
+    public static void refreshSection(LevelReader level, int wx, int wy, int wz, boolean invalidateCache) {
         refreshCalls++;
         if (originSx == Integer.MIN_VALUE) {
             return;                           // la caja todavia no existe
@@ -291,7 +301,16 @@ public final class VoxelOccupancyBuffer {
         // [DELTA] 2026-10-19: SE INVALIDA LA CACHE ANTES DE COPIAR. Sin esto la copia venia de una
         // version VIEJA de la seccion (la cache por seccion no se invalidaba nunca) => la grilla se
         // congelaba con lo que habia la primera vez que se vio cada seccion.
-        VoxelOccupancy.invalidate(wx, wy, wz);
+        //
+        // [DELTA] P8 (2026-10-21): OJO CON LAS COORDENADAS. `wx,wy,wz` son de SECCION (esta clase
+        // trabaja en secciones) => hay que llamar a `invalidateSection` (que NO convierte). La
+        // version anterior llamaba a `invalidate(x,y,z)` (que espera BLOQUES y hace
+        // `blockToSectionCoord` por dentro) => invalidaba la seccion 16x16x16 bloques mas alla =>
+        // la cache real NUNCA se invalidaba => el bloque nuevo del jugador NUNCA entraba en la
+        // grilla => LA LUZ LO ATRAVESABA (y la dinamica tambien: comparten el march).
+        if (invalidateCache) {
+            VoxelOccupancy.invalidateSection(wx, wy, wz);
+        }
         if (!VoxelOccupancy.copySection32(level, wx, wy, wz, SCRATCH)) {
             // Chunk ⊘cargado: se manda la seccion VACIA, ⊘se deja el contenido anterior. Motivo:
             // dejar lo anterior pone bloques fantasma de otro lado del mundo; el vacio solo pierde

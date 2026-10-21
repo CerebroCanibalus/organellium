@@ -79,7 +79,18 @@ void main() {
                 int nslot = farRingSlot(orgCell + nc);
                 // Lo que la celda vecina tiene: su directa MAS su rebote (asi el rebote se acumula
                 // un salto por frame, y el 2Âº, 3Âº y 4Âº salto salen gratis).
-                vec3 src = imageLoad(farDirect, farTexel(nslot)).rgb
+                //
+                // [DELTA] P8 (2026-10-21): LA SEMILLA DIRECTA SE MULTIPLICA POR EL ALFA.
+                // EL ALFA DEL GATHER = la marca de autoridad del near tier (1 = el near tier calla
+                // aqui, o sea que esta celda solo tiene la COLA del far tier; 0 = el near tier
+                // manda en esta celda, o sea que su luz DIRECTA ya la tiene el near tier, con su
+                // oclusion por bloque). Sin esto, el rebote repartia la luz DIRECTA de un emisor
+                // como si fuera luz lejana => la luz se colaba por los muros y "todo" se veía plano
+                // (y como el rebote se autoalimenta frame a frame, se extendia a 8 bloques por
+                // frame). Con esto, el rebote transporta SOLO la cola (la luz que el near tier no
+                // cubre) => la GI de verdad (la que dobla una esquina) sin romper los muros.
+                vec4 nDirect = imageLoad(farDirect, farTexel(nslot));
+                vec3 src = nDirect.rgb * nDirect.a
                         + imageLoad(farBouncePrev, farTexel(nslot)).rgb;
                 if (max(src.r, max(src.g, src.b)) <= 0.0) {
                     continue;                       // la vecina no tiene luz: no hay nada que traer
