@@ -193,6 +193,15 @@ neoForge {
             if (jvmExtra.isNotBlank()) {
                 jvmArguments.addAll(jvmExtra.trim().split(Regex("\\s+")))
             }
+            // [DELTA] 2026-10-21 - MARCADOR DE CORRIDA del arnes A/B.
+            // El JVM del juego (runClient) lo lanza el DAEMON de Gradle, no el cliente
+            // `gradlew`: `taskkill /T /PID <gradlew>` NO lo mata => el cliente de la corrida
+            // anterior sigue vivo durante la siguiente (CPU compartida + el
+            // benchmark-request.txt compartido "comido" por el cliente rezagado).
+            // El arnes mete este marcador UNICO en el cmdline del JVM y al terminar mata
+            // SOLO esos PIDs (nunca un kill masivo de java).
+            systemProperty("organellium.abrun",
+                providers.systemProperty("organellium.abrun").orNull ?: "")
             // Benchmark harness: forzar ventana completa para renderizar píxeles reales.
             // Propiedades propagables por -D (benchmark.bat las pasa si se desea override).
             programArgument("--width=" + System.getProperty("organellium.window.width", "1920"))
@@ -439,6 +448,14 @@ neoForge {
     }
     providers.systemProperty("organellium.light.far.bounceScale").orNull?.let {
         systemProperty("organellium.light.far.bounceScale", it)
+    }
+    // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES (un mob que proyecta su silueta). Default
+    // OFF (es un A/B) y NO baja FPS por si sola (todo el calculo es de GPU).
+    providers.systemProperty("organellium.light.entityShadow").orNull?.let {
+        systemProperty("organellium.light.entityShadow", it)
+    }
+    providers.systemProperty("organellium.light.entityShadow.strength").orNull?.let {
+        systemProperty("organellium.light.entityShadow.strength", it)
     }
     // [DELTA] P8 (2026-10-21): la luz DINAMICA (la antorcha en la mano). El default vive en el
     // codigo (`DynLightSource.ENABLED`, OFF) => con `orNull` no se pisa (bug sistemico de flags).
@@ -823,6 +840,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
         systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
+        // [DELTA] 2026-10-21 - DIAGNOSTICO TEMPORAL del paso de flags al juego.
+        println("[ORG-DEBUG] scheduler(provider)=" + providers.systemProperty("organellium.scheduler").orNull
+            + " abrun(provider)=" + providers.systemProperty("organellium.abrun").orNull
+            + " scheduler(System)=" + System.getProperty("organellium.scheduler"))
         // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
         // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
         systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))

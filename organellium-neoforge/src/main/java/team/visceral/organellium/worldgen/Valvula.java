@@ -40,8 +40,47 @@ public final class Valvula {
     /** Kill switch (default OFF). */
     public static final boolean ENABLED = Boolean.getBoolean("organellium.corazon.valvula");
 
-    /** Un lock por chunk: dos tareas podrian pedir el mismo vecino en sombra a la vez. */
+    /**
+     * [DELTA] (2026-10-21) v3: UN LOCK POR CHUNK, SIN BORRAR.
+     *
+     * <p><b>BUG v1 (medido: +327,9% de tiempo)</b>: la guarda era
+     * {@code !chunk.getAllStarts().isEmpty()} =&gt; "ya tiene starts" ⇒ en un chunk SIN
+     * estructuras (la mayoria) la guarda NUNCA se cumple =&gt; la sombra se recalcula en cada
+     * peticion (369 por chunk) =&gt; 746.500 sombras = 215 s serial.
+     *
+     * <p><b>FIX v3</b>: el marker es <b>EXPLICITO</b> (la posicion ya se sombreo) en vez de
+     * adivinar por el contenido del chunk. Un calculo de SS por chunk, garantizado.
+     *
+     * <p><b>Y EL LOCK NO SE BORRA</b>: el codigo v1 hacia {@code LOCKS.remove(key, lock)} al
+     * final =&gt; dos hilos podrian tomar <b>locks DISTINTOS</b> para la misma clave =&gt; la
+     * exclusion se rompia. El lock vive para siempre (son ~2000 entradas: 128 bytes c/u).
+     */
     private static final ConcurrentHashMap<Long, Object> LOCKS = new ConcurrentHashMap<>();
+
+    /**
+     * [DELTA] (2026-10-21) v3: MARCADOR DE POSICIONES YA SOMBREADAS.
+     *
+     * <p>Es lo que hace que el trabajo de SS NO se duplique: la sombra calcula el SS del vecino
+     * y lo deja en su chunk; cuando la tarea SS del vecino llegue, {@code createStructures} ve
+     * el marker y NO recalcula (hook en {@code ChunkGeneratorValvulaMixin}).
+     *
+     * <p><b>NO lo pone el apply normal de vanilla</b>: solo la sombra. Asi el apply del vecino
+     * reutiliza la sombra, pero una sombra posterior a un apply normal no duplica trabajo
+     * (el apply normal ya dejo los starts ⇒ la sombra no puede distinguir "vacio porque no hay
+     * estructuras" de "vacio porque no se calculo" ⇒ ahi si recalcula: 1 recalculo por chunk,
+     * resultado IDENTICO, sin riesgo de corrupcion porque el lock por chunk serializa).
+     */
+    private static final java.util.Set<Long> SOMBREADOS = ConcurrentHashMap.newKeySet();
+
+    /** El lock del chunk (reentrante). NUNCA se borra (bug v1: la exclusion se rompia). */
+    public static Object lockDe(long key) {
+        return LOCKS.computeIfAbsent(key, k -> new Object());
+    }
+
+    /** Ya se sombreo esta posicion? (consulta sin lock: el Set es concurrente). */
+    public static boolean sombreado(long key) {
+        return SOMBREADOS.contains(key);
+    }
 
     /** Telemetria: cuantos SS se calcularon en sombra. */
     public static final LongAdder sombras = new LongAdder();
@@ -68,29 +107,36 @@ public final class Valvula {
      */
     public static void asegurarStarts(ServerLevel level, ChunkAccess chunk) {
         long key = chunk.getPos().toLong();
-        Object lock = LOCKS.computeIfAbsent(key, k -> new Object());
-        try {
-            synchronized (lock) {
-                if (!chunk.getAllStarts().isEmpty()) {
-                    // Ya lo tiene: no recalculamos (el trabajo se comparte).
-                    return;
-                }
-                long t0 = System.nanoTime();
-                try {
-                    calcular(level, chunk);
-                    sombras.increment();
-                } catch (Throwable ex) {
-                    errores.increment();
-                } finally {
-                    nanos.add(System.nanoTime() - t0);
-                    maybeLog();
-                }
+        Object lock = lockDe(key);
+        synchronized (lock) {
+            if (SOMBREADOS.contains(key)) {
+                return;
             }
-        } finally {
-            // El lock es por chunk y el mapa vive para siempre => lo soltamos (el chunk ya
-            // tiene los starts, o el fallo ya no se va a repetir).
-            LOCKS.remove(key, lock);
+            long t0 = System.nanoTime();
+            EN_SOMBRA.set(Boolean.TRUE);
+            try {
+                // El marker se pone ANTES de calcular: si la tarea SS del vecino llega
+                // mientras la sombra corre, el hook ve el marker y no recalcula.
+                SOMBREADOS.add(key);
+                calcular(level, chunk);
+                sombras.increment();
+            } catch (Throwable ex) {
+                SOMBREADOS.remove(key);
+                errores.increment();
+            } finally {
+                EN_SOMBRA.remove();
+                nanos.add(System.nanoTime() - t0);
+                maybeLog();
+            }
         }
+    }
+
+    /** Marca el hilo que esta calculando una sombra (para que el hook no se cancele a si mismo). */
+    private static final ThreadLocal<Boolean> EN_SOMBRA = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    /** Este hilo esta calculando una sombra? */
+    public static boolean enSombra() {
+        return EN_SOMBRA.get();
     }
 
     /** La llamada EXACTA que hace la tarea SS de vanilla (`ChunkStatusTasks.generateStructureStarts`). */
@@ -102,24 +148,23 @@ public final class Valvula {
             return;
         }
         ChunkGenerator generator = level.getChunkSource().getGenerator();
+        // [DELTA] (2026-10-21) v3: **SE QUITA `setPersistedStatus`**.
+        //
+        // <p>Era el fix de la v1 (sin el, la sombra no ahorraba nada: el apply del vecino
+        // VOLVIA a calcular el SS) pero provoco el DEADLOCK de la v2: el status persistido del
+        // ProtoChunk se desincroniza de los 3 estados que lleva el holder (futures, startedWork
+        // y queue level) => el holder se queda esperando un status que nunca avanza.
+        //
+        // <p><b>EL REEMPLAZO</b>: el hook en `ChunkGeneratorValvulaMixin#createStructures`
+        // salta el recalculo cuando el marker dice "esta posicion ya se sombreo" => el apply
+        // del vecino NO recalcula, y el estado del chunk lo pone VANILLA (que es quien debe).
+        // Cero trabajo duplicado SIN tocar el estado del holder => sin deadlock.
         generator.createStructures(
                 level.registryAccess(),
                 level.getChunkSource().getGeneratorState(),
                 level.structureManager(),
                 chunk,
                 level.getStructureManager());
-        // [DELTA] 2026-10-21 - **EL FIX DE LA V1**: sin esto, la sombra NO ahorraba nada:
-        // `ChunkStep.apply` mira `chunk.getPersistedStatus().isBefore(SS)` y, como el status
-        // seguia en EMPTY, la tarea del vecino VOLVIA A CALCULAR el SS => el trabajo se
-        // duplicaba (y con la cola 289 => x4 de tiempo, medido en el A/B `valvula_3x3`).
-        // Marcando el status, el apply del vecino salta el trabajo (el `createStructures`
-        // tambien saltaria: el chunk ya tiene los starts) => **el SS se calcula UNA vez**.
-        // [DELTA] 2026-10-21 - `setPersistedStatus` solo existe en `ProtoChunk` (no en
-        // `ChunkAccess`). Si el chunk viene del disco (un `LevelChunk`), ya tiene sus starts
-        // (no llegamos aqui) => la guarda es solo por seguridad.
-        if (chunk instanceof net.minecraft.world.level.chunk.ProtoChunk proto) {
-            proto.setPersistedStatus(ChunkStatus.STRUCTURE_STARTS);
-        }
     }
 
     /** Log periodico: el A/B usa esta linea para PROBAR que la sombra se disparo (gate G1). */

@@ -36,7 +36,9 @@ import net.vulkanmod.vulkan.texture.VulkanImage;
 import net.vulkanmod.vulkan.util.MappedBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkBufferMemoryBarrier;
+import org.lwjgl.vulkan.VkClearColorValue;
 import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkImageSubresourceRange;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -51,10 +53,14 @@ import static org.lwjgl.vulkan.VK10.VK_ACCESS_TRANSFER_WRITE_BIT;
 import static org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 import static org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 import static org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_UINT;
+import static org.lwjgl.vulkan.VK10.VK_FORMAT_R8_UNORM;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT;
 import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL;
 import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_SAMPLED_BIT;
 import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_STORAGE_BIT;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
 import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
 import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
@@ -63,6 +69,7 @@ import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_TRANSFER_BIT;
 import static org.lwjgl.vulkan.VK10.VK_QUEUE_FAMILY_IGNORED;
 import static org.lwjgl.vulkan.VK10.VK_WHOLE_SIZE;
 import static org.lwjgl.vulkan.VK10.vkCmdPipelineBarrier;
+import static org.lwjgl.vulkan.VK10.vkCmdClearColorImage;
 
 /**
  * El campo de irradiancia: la textura que va a reemplazar al lightmap.
@@ -248,6 +255,24 @@ public final class OrganelliumField {
     private static VulkanImage composite;
     private static ComputePipeline bakePipeline;
     private static ComputePipeline splatPipeline;
+
+    // ---- [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES ----
+    //
+    // El atlas de sombra: 1 byte por MUESTRA (la misma grilla que el campo), con lo que la entidad
+    // tapa. Lo escribe el compute `basic/field_shadow/field_shadow` (que proyecta la silueta de cada
+    // entidad a lo largo de la luz que la ilumina) y lo lee el composito (`field_splat.csh`), que
+    // hace `luz *= (1 - sombra * k)`.
+    //
+    // TODO EL CALCULO DE LA SOMBRA ES DE GPU: la CPU solo publica la lista de entidades (un memcpy de
+    // un par de KB; el General lo dijo claro: la luz es para GPU, la CPU esta en el worldgen).
+    private static VulkanImage shadowAtlas;
+    private static ComputePipeline shadowPipeline;
+    // 9 palabras (36 bytes): orgX, orgY, orgZ, range, count, k, strict, mode, pad0. TIENE QUE
+    // COINCIDIR con el bloque de push constant de `field_shadow.csh`.
+    private static final int SHADOW_PUSH_SIZE = 9 * Integer.BYTES;
+    private static final ByteBuffer SHADOW_PUSH =
+            ByteBuffer.allocateDirect(SHADOW_PUSH_SIZE).order(ByteOrder.nativeOrder());
+    private static long shadowRuns;
 
     // ---- [DELTA] P4 (2026-10-20): EL CACHE DE LA ILUMINACION ----
         // [DELTA] P4 (2026-10-20): LA SUBIDA (una seccion del cache al atlas) y el READBACK
@@ -598,6 +623,13 @@ public final class OrganelliumField {
             if (dynSources > 0) {
                 DynLightSplatSources.upload(cb, camX, camY, camZ);
             }
+            // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES (antes del splat, que la lee).
+            // La CPU solo publica la lista de entidades (un memcpy); el calculo de la sombra es TODO
+            // de GPU (el compute `field_shadow`).
+            if (EntityShadowSources.ENABLED) {
+                EntityShadowSources.upload(cb, camX, camY, camZ);
+            }
+            shadowEntities(cb);
             splat(cb, dynSources);
             // [DELTA] P4 (2026-10-20): GUARDAR EL CACHE. Solo con la cola de horneado VACIA (el juego
             // quieto): el readback del atlas es un STALL (la CPU espera a la GPU) y hacerlo mientras
@@ -1580,6 +1612,19 @@ public final class OrganelliumField {
                 .setLinearFiltering(false)
                 .setClamp(false)
                 .createVulkanImage();
+        // [DELTA] P8 (2026-10-21): EL ATLAS DE SOMBRA DE LAS ENTIDADES. 1 byte por muestra, la misma
+        // grilla que el campo. Lo escribe el compute de la sombra y lo lee el composito.
+        // OJO: R8_UNORM y NO R8_UINT: el `VulkanImage.Builder.formatSize()` solo conoce R8_UNORM (1
+        // byte) y cualquier otro cae en `default -> 0` => la imagen se crea con un tamano de 0 => una
+        // image invalida => DEVICE LOST en el primer frame (medido el 2026-10-21, dos veces).
+        // OJO: el usage necesita TRANSFER_DST porque se limpia con `vkCmdClearColorImage` (la spec lo
+        // exige: sin ese usage, el driver tira DEVICE_LOST al primer clear).
+        shadowAtlas = VulkanImage.builder(ATLAS_W, ATLAS_H)
+                .setFormat(VK_FORMAT_R8_UNORM)
+                .setUsage(VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+                .setLinearFiltering(false)
+                .setClamp(false)
+                .createVulkanImage();
         Initializer.LOGGER.info("[OrganelliumField] campo {}x{} ({}) listo: {} muestras, {} B, slot {}",
                 ATLAS_W, ATLAS_H, "R8G8B8A8_UINT", TOTAL_SAMPLES, BYTES, SLOT);
         return true;
@@ -1687,6 +1732,8 @@ public final class OrganelliumField {
                         // [DELTA] P5: la mascara de tiles validos (binding 5 del shader).
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                         // [DELTA] P7.4 (2026-10-20): EL REBOTE (binding 6 del shader).
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES (binding 7 del shader).
                         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                 SPLAT_PUSH_SIZE);
         // [DELTA] P4 (2026-10-20): LA SUBIDA (una seccion del cache al atlas) y el READBACK
@@ -1697,6 +1744,13 @@ public final class OrganelliumField {
         readbackPipeline = new ComputePipeline("basic/field_readback/field_readback",
                 new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                 8 * Integer.BYTES);
+        // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES. Cuatro recursos: el atlas (se escribe),
+        // las entidades (SSBO), los emisores (SSBO) y la ocupacion (SSBO, para la oclusion del emisor
+        // dominante).
+        shadowPipeline = new ComputePipeline("basic/field_shadow/field_shadow",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                SHADOW_PUSH_SIZE);
         return true;
     }
 
@@ -2041,6 +2095,109 @@ public final class OrganelliumField {
      * muestras leidas y escritas; el march de oclusion solo corre para las muestras que estan DENTRO
      * del alcance de una fuente (~3.400 por fuente) => ~400.000 pasos por frame con 8 fuentes.
      */
+    /**
+     * [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES (el compute que la proyecta).
+     *
+     * <p><b>QUE HACE</b>: limpia el atlas de sombra y lanza el compute {@code field_shadow}, que por
+     * cada entidad busca su emisor dominante (en GPU, con el SSBO de emisores) y barre su caja a lo
+     * largo de la luz =&gt; el factor de sombra por muestra.</p>
+     *
+     * <p><b>POR QUE ESTO ES BARATO</b>: no hay ningun rayo por muestra (serian 131.072 por frame):
+     * el barrido lo hace la entidad (unas 30.000 escrituras en total). Y la CPU no calcula NADA de
+     * luz: solo publica la lista de entidades (un memcpy).</p>
+     *
+     * <p><b>EL ORDEN</b>: va ANTES del splat (que es quien lee el atlas) y DESPUES de la subida de las
+     * entidades (que es una copia por transferencia =&gt; necesita su barrera).</p>
+     */
+    private static void shadowEntities(VkCommandBuffer cb) {
+        if (shadowAtlas == null || shadowPipeline == null) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            // [DELTA] P8 (2026-10-21): EL LIMPIE Y LA PROYECCION, LOS DOS EN EL MISMO COMPUTE
+            // (`field_shadow`, con el modo en el push constant).
+            //
+            // POR QUE NO `vkCmdClearColorImage`: con el clear nativo (y sus transiciones de layout)
+            // la GPU muria en el PRIMER frame (VK_ERROR_DEVICE_LOST). El aislaje lo tiene: con el
+            // compute apagado (pero el clear vivo) => sigue crasheando => el culpable es el clear, no
+            // el compute. Ademas, el clear nativo exige el usage TRANSFER_DST y es una API con
+            // transiciones que aqui no hacen falta. El clear DENTRO del compute es un dispatch
+            // trivial (131.072 texeles) y no depende de nada de la API.
+            SHADOW_PUSH.clear();
+            SHADOW_PUSH.putInt(VoxelOccupancyBuffer.originSx());
+            SHADOW_PUSH.putInt(VoxelOccupancyBuffer.originSy());
+            SHADOW_PUSH.putInt(VoxelOccupancyBuffer.originSz());
+            SHADOW_PUSH.putInt(range());
+            SHADOW_PUSH.putInt(0);
+            SHADOW_PUSH.putFloat(EntityShadowSources.STRENGTH);
+            SHADOW_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
+            SHADOW_PUSH.putInt(0);       // mode 0 = limpiar
+            SHADOW_PUSH.putInt(0);
+            SHADOW_PUSH.flip();
+
+            shadowPipeline.bind(cb);
+            shadowPipeline.pushConstants(cb, SHADOW_PUSH);
+            shadowPipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(shadowAtlas.getImageView()),
+                    new ComputePipeline.BufferResource(EntityShadowSources.buffer().getId(), 0,
+                            VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(SectionEmitters.buffer().getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
+                            VK_WHOLE_SIZE));
+            // 1) EL LIMPIE: 131.072 texeles / 64 hilos = 2048 workgroups.
+            shadowPipeline.dispatch(cb, 2048, 1, 1);
+
+            int n = EntityShadowSources.count();
+            if (!EntityShadowSources.ENABLED || n <= 0) {
+                return;                           // sin entidades (o el flag OFF): el atlas queda limpio
+            }
+            // La barrera de la subida de las entidades (transfer) al compute (shader read). Y LA DE
+            // LOS EMISORES Y LA OCUPACION: este compute los lee y su barrera no puede depender de
+            // que el horneado o el far tier hayan corrido este frame (pueden no correr).
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(3, stack);
+            fillBarrier(inBarrier.get(0), EntityShadowSources.buffer().getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            fillBarrier(inBarrier.get(1), SectionEmitters.buffer().getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            fillBarrier(inBarrier.get(2), VoxelOccupancyBuffer.buffer().getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+
+            // 2) LA PROYECCION: 64 entidades = 1 workgroup de 64 hilos. El push se reescribe entero
+            // (es mas claro que parchearlo: el modo va en el mismo bloque).
+            SHADOW_PUSH.clear();
+            SHADOW_PUSH.putInt(VoxelOccupancyBuffer.originSx());
+            SHADOW_PUSH.putInt(VoxelOccupancyBuffer.originSy());
+            SHADOW_PUSH.putInt(VoxelOccupancyBuffer.originSz());
+            SHADOW_PUSH.putInt(range());
+            SHADOW_PUSH.putInt(n);
+            SHADOW_PUSH.putFloat(EntityShadowSources.STRENGTH);
+            SHADOW_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
+            SHADOW_PUSH.putInt(1);       // mode 1 = proyectar
+            SHADOW_PUSH.putInt(0);
+            SHADOW_PUSH.flip();
+            shadowPipeline.pushConstants(cb, SHADOW_PUSH);
+            shadowPipeline.dispatch(cb, 1, 1, 1);
+            shadowRuns++;
+            // [DELTA] P8 (2026-10-21): TELEMETRIA (cada 60 frames). Sin esto no se puede distinguir
+            // "el compute no corrio" de "corrio pero no escribio nada" (medido el 2026-10-21: la sombra
+            // del mob no se veía y no habia ni un numero que dijera por que).
+            if (shadowRuns % 60 == 1) {
+                Initializer.LOGGER.info("[EntityShadow] entidades={} cajas={} (ultimo frame) -> se "
+                        + "proyectan {} silueta(s)", EntityShadowSources.count(),
+                        EntityShadowSources.cubes(), n);
+            }
+            // La barrera del compute (escribe) al splat (lee).
+            VulkanImage.transitionLayout(stack, cb, shadowAtlas, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[OrganelliumField] fallo la sombra de las entidades", t);
+        }
+    }
+
     private static void splat(VkCommandBuffer cb, int sourceCount) {
         if (composite == null) {
             return;
@@ -2097,7 +2254,10 @@ public final class OrganelliumField {
             SPLAT_PUSH.putFloat(OrganelliumFarField.BOUNCE_SCALE);
             // [DELTA] P7 (2026-10-20): el flag de oclusion ESTRICTA (pad1). Ver `STRICT_OCCLUSION`.
             SPLAT_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
-            SPLAT_PUSH.putInt(0);
+            // [DELTA] P8 (2026-10-21): pad2 = la atenuacion de la SOMBRA DE LAS ENTIDADES (los bits
+            // de un float: el shader lo lee con `uintBitsToFloat`). 0 = sin sombra.
+            SPLAT_PUSH.putInt(Float.floatToRawIntBits(
+                    EntityShadowSources.ENABLED ? EntityShadowSources.STRENGTH : 0.0f));
             SPLAT_PUSH.flip();
             // [DELTA] P2-fix (2026-10-20): EL PIPELINE TIENE QUE BINDearSE (si no, el dispatch corre
             // con el pipeline que quedara bindeado antes, con el descriptor set de otro => crash).
@@ -2115,7 +2275,10 @@ public final class OrganelliumField {
                     // [DELTA] P4-fix: la mascara de tiles validos (binding 5 del shader).
                     new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE),
                     // [DELTA] P7.4 (2026-10-20): EL REBOTE (binding 6 del shader).
-                    new ComputePipeline.StorageImageResource(OrganelliumFarField.bounceImage().getImageView()));
+                    new ComputePipeline.StorageImageResource(OrganelliumFarField.bounceImage().getImageView()),
+                    // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES (binding 7 del shader): el
+                    // factor por muestra que el compute `field_shadow` escribio.
+                    new ComputePipeline.StorageImageResource(shadowAtlas.getImageView()));
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del
             // `gl_WorkGroupID` + la origen de la caja.
             splatPipeline.dispatch(cb, BOX_X, BOX_Y, BOX_Z);
@@ -2379,6 +2542,11 @@ public final class OrganelliumField {
                 // corrieron; `fuentesDinamicas` = cuantas havia en el ultimo (0 = la luz
                 // dinamica esta apagada y el composito ES el campo horneado).
                 + " splats=" + splats + " fuentesDinamicas=" + lastSplatSources
+                // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES. `shadowRuns` = quantas veces
+                // se proyectaron las siluetas; `entidadesSombra` = cuantas entidades havia en el
+                // ultimo frame (0 = no hay mobs cerca, o el flag esta OFF).
+                + " sombraRuns=" + shadowRuns + " entidadesSombra=" + EntityShadowSources.count()
+                + " cajasSombra=" + EntityShadowSources.cubes()
                 // [DELTA] 2026-10-19: LA LATENCIA. `cambiosInstantaneos` = cambios de bloque
                 // aplicados sin esperar al barrido; `latencia` = frames entre el cambio y su
                 // horneado (0 = en el mismo frame); `enElMismoFrame` = cuantos de esos salieron a 0.

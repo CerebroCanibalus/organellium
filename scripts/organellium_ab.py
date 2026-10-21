@@ -518,6 +518,102 @@ def kill_tree(proc):
         pass
 
 
+# [DELTA] (2026-10-21) EL HUERFANO DEL CLIENTE (CONTAMINACION DE CPU MEDIDA).
+# El JVM del juego (runClient) lo lanza el DAEMON de Gradle, NO el cliente `gradlew`:
+# `taskkill /T /F /PID <gradlew>` NO lo mata (el arbol del cliente no lo contiene).
+# MEDIDO: el cliente de la corrida A seguia VIVO durante la corrida B => dos clientes
+# renderizando a la vez => `cores_avg=8,1` con un tope de 6 (imposible sin clientes
+# extra) y la tasa de cada corrida medida con la CPU compartida.
+# SOLUCION: cada corrida mete un MARCADOR UNICO en la linea de comandos del JVM
+# (`-Dorg.organellium.abrun=<id>`, via `organellium.jvm.extra`) y al terminar se
+# matan SOLO esos PIDs. NUNCA un kill masivo de java (mata el mundo del General).
+AB_RUN_MARKER = "organellium.abrun="
+
+
+def jvm_args_with_marker(extra_args, run_id):
+    """Los args de JVM de la corrida: el tope de CPU (SIN ESPACIOS: `gradlew.bat`
+    parte los argumentos con espacios y el marcador se perderia) + el MARCADOR
+    UNICO de la corrida.
+
+    El marcador va como un `-Dorganellium.abrun=<id>` aparte (sin espacios) y
+    `build.gradle.kts` lo reenvia al JVM del juego => el arnes puede matar SOLO
+    ese JVM al terminar (ver kill_marked_game_jvms).
+    """
+    user = ""
+    for a in extra_args:
+        if a.startswith("-Dorganellium.jvm.extra="):
+            user = a.split("=", 1)[1].strip()
+    parts = [p for p in user.split() if p]
+    if not any("ActiveProcessorCount" in p for p in parts):
+        cap = os.environ.get("ORGANELLIUM_CPU_CAP", "6").strip()
+        if cap and cap != "0":
+            parts.append(f"-XX:ActiveProcessorCount={cap}")
+    args = []
+    if parts:
+        args.append("-Dorganellium.jvm.extra=" + " ".join(parts))
+    args.append(f"-Dorganellium.abrun={run_id}")
+    return args
+
+
+def _java_pids_with_marker(marker):
+    """PIDs de los JVM del juego cuya configuracion contiene `marker`.
+
+    OJO: los -D del juego NO van en la linea de comandos (Gradle los mete en un
+    ARGFILE: `clientRunVmArgs.txt`, referenciado con `@` al final del cmdline) =>
+    hay que leer ese archivo para ver el marcador.
+    """
+    pids = []
+    ps = ("(Get-CimInstance Win32_Process -Filter \"Name='java.exe'\" | "
+          "Where-Object { $_.CommandLine -like '*fml.modFolders*' }).ProcessId")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                             capture_output=True, text=True, timeout=120)
+        for line in (out.stdout or "").split():
+            if line.strip().isdigit():
+                pids.append(int(line.strip()))
+    except Exception as e:
+        print(f"[WARN] no pude listar los JVM del juego: {e}", flush=True)
+        return pids
+
+    out = []
+    for pid in pids:
+        try:
+            cmd = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "(Get-CimInstance Win32_Process -Filter \"ProcessId=%d\").CommandLine" % pid],
+                capture_output=True, text=True, timeout=60).stdout or ""
+            hit = marker in cmd
+            if not hit:
+                # Los -D viven en el ARGFILE (@...txt): se lee y se busca el marcador.
+                m = re.search(r'@("[^"]+"|\S+)', cmd)
+                if m:
+                    af = m.group(1).strip('"')
+                    if os.path.exists(af):
+                        with open(af, "r", encoding="utf-8", errors="replace") as f:
+                            hit = marker in f.read()
+            if hit:
+                out.append(pid)
+        except Exception as e:
+            print(f"[WARN] no pude inspeccionar el JVM {pid}: {e}", flush=True)
+    return out
+
+
+def kill_marked_game_jvms(run_id):
+    """Mata SOLO el JVM del juego de ESTA corrida (marcador unico)."""
+    marker = AB_RUN_MARKER + run_id
+    killed = []
+    for pid in _java_pids_with_marker(marker):
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)],
+                           capture_output=True)
+            killed.append(pid)
+        except Exception as e:
+            print(f"[WARN] kill del JVM del juego fallo: {e}", flush=True)
+    if killed:
+        print(f"[INFO] JVM del juego de esta corrida terminado(s): {killed}", flush=True)
+    return killed
+
+
 def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_sec):
     """Ejecuta una corrida de pregen via gradlew runClient.
 
@@ -530,14 +626,18 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
     write_request_file(lines_req)
 
     total = (2 * radius + 1) ** 2
+    # El marcador va al cmdline del JVM: SIN ESPACIOS (se parte por espacios en
+    # build.gradle.kts) y sin caracteres raros.
+    run_id = re.sub(r"[^A-Za-z0-9_.-]", "_", f"{name}_{int(time.time())}")
     print(f"[INFO] pregen '{name}' radius={radius} ({total} chunks) view={view} seed={seed} regen={regen}", flush=True)
     print(f"[INFO] extra: {' '.join(extra_args) if extra_args else '(none)'}", flush=True)
-    _cap = cpu_cap_args(extra_args)
-    print(f"[INFO] tope CPU: {' '.join(_cap) if _cap else '(sin tope)'} [ORGANELLIUM_CPU_CAP]", flush=True)
+    _cap = jvm_args_with_marker(extra_args, run_id)
+    print(f"[INFO] JVM args: {' '.join(_cap)} [tope CPU {os.environ.get('ORGANELLIUM_CPU_CAP', '6')} + marcador {run_id}]", flush=True)
     print(f"[INFO] timeout: {timeout_sec}s (in-game {compute_timeout(radius)}s)", flush=True)
     print(f"[INFO] log: {log_path}", flush=True)
 
-    gradle_args = [":organellium-neoforge:runClient"] + cpu_cap_args(extra_args) + extra_args
+    gradle_args = ([":organellium-neoforge:runClient", "--no-configuration-cache"]
+                   + jvm_args_with_marker(extra_args, run_id) + extra_args)
 
     proc = subprocess.Popen(
         ["gradlew.bat"] + gradle_args,
@@ -599,6 +699,10 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
 
     proc.wait(timeout=5)
     purge_bench_worlds("(pregen)")
+    # [DELTA] (2026-10-21) El JVM del juego NO es hijo del cliente `gradlew` (lo lanza el
+    # daemon): sobrevive al kill_tree y sigue renderizando durante la SIGUIENTE corrida
+    # (contaminacion de CPU medida). Se mata por el MARCADOR UNICO de esta corrida.
+    kill_marked_game_jvms(run_id)
     ec = proc.returncode
     if detected:
         print("[FAIL] pregen ABORTADO: huella de concurrencia mal calculada", flush=True)
@@ -710,13 +814,15 @@ def run_live(name, extra_args, ticks, step, view, seed, regen, log_path, timeout
     print(f"[INFO] live '{name}' ticks={ticks} step={step} view={view} seed={seed} regen={regen}",
           flush=True)
     print(f"[INFO] extra: {' '.join(extra_args) if extra_args else '(none)'}", flush=True)
-    _cap = cpu_cap_args(extra_args)
-    print(f"[INFO] tope CPU: {' '.join(_cap) if _cap else '(sin tope)'} [ORGANELLIUM_CPU_CAP]", flush=True)
+    run_id = re.sub(r"[^A-Za-z0-9_.-]", "_", f"{name}_{int(time.time())}")
+    _cap = jvm_args_with_marker(extra_args, run_id)
+    print(f"[INFO] JVM args: {' '.join(_cap)} [tope CPU {os.environ.get('ORGANELLIUM_CPU_CAP', '6')} + marcador {run_id}]", flush=True)
     print(f"[INFO] timeout: {timeout_sec}s", flush=True)
     print(f"[INFO] log: {log_path}", flush=True)
 
     proc = subprocess.Popen(
-        ["gradlew.bat", ":organellium-neoforge:runClient"] + cpu_cap_args(extra_args) + extra_args,
+        ["gradlew.bat", ":organellium-neoforge:runClient", "--no-configuration-cache"]
+        + jvm_args_with_marker(extra_args, run_id) + extra_args,
         cwd=REPO_ROOT,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -755,6 +861,8 @@ def run_live(name, extra_args, ticks, step, view, seed, regen, log_path, timeout
 
     proc.wait(timeout=5)
     purge_bench_worlds("(live)")
+    # [DELTA] (2026-10-21) El JVM del juego sobrevive al kill_tree (lo lanza el daemon).
+    kill_marked_game_jvms(run_id)
     ec = proc.returncode
     if detected:
         print("[FAIL] live ABORTADO: huella de concurrencia mal calculada", flush=True)

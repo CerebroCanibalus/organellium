@@ -1,15 +1,21 @@
 // [DELTA] Organellium (2026-10-21) - Module: neoforge
 package team.visceral.organellium.worldgen.mixin.server;
 
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.server.level.GenerationChunkHolder;
 import net.minecraft.server.level.WorldGenRegion;
+import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import team.visceral.organellium.worldgen.Valvula;
 
 /**
@@ -68,5 +74,43 @@ public abstract class ChunkGeneratorValvulaMixin {
             Valvula.asegurarStarts(access.getServerLevel(), chunk);
         }
         return chunk;
+    }
+
+    /**
+     * [DELTA] (2026-10-21) v3: <b>NO RECALCULAR</b> un SS que ya se sombreo.
+     *
+     * <p>La sombra escribe los structure starts EN el chunk del vecino. Cuando la tarea SS de
+     * ese vecino llegue, vanilla volveria a llamar {@code createStructures} y el trabajo se
+     * duplicaria (esa fue la v1: +327,9% de tiempo).</p>
+     *
+     * <p>La v1 lo tapaba con {@code setPersistedStatus} (y eso provoco el DEADLOCK de la v2:
+     * el status del ProtoChunk se desincroniza de los 3 estados del holder). Aqui no se toca
+     * NINGUN estado: si el marker dice "esta posicion ya se sombreo", los starts ya estan en el
+     * chunk y no hay nada que recalcular.</p>
+     *
+     * <p>El lock por chunk es el MISMO de la sombra: la sombra y la tarea SS del vecino nunca
+     * escriben en el mismo chunk a la vez.</p>
+     */
+    @Inject(method = "createStructures", at = @At("HEAD"), cancellable = true)
+    private void organellium$valvula$noRecalcular(RegistryAccess registryAccess,
+                                                  ChunkGeneratorStructureState state,
+                                                  StructureManager structureManager,
+                                                  ChunkAccess chunk,
+                                                  StructureTemplateManager templateManager,
+                                                  CallbackInfo ci) {
+        if (!Valvula.ENABLED) {
+            return;
+        }
+        long key = chunk.getPos().toLong();
+        if (!Valvula.sombreado(key) || Valvula.enSombra()) {
+            // No esta sombreado (calculo normal) o somos la propia sombra: sigue vanilla.
+            return;
+        }
+        Object lock = Valvula.lockDe(key);
+        synchronized (lock) {
+            if (Valvula.sombreado(key)) {
+                ci.cancel();
+            }
+        }
     }
 }
