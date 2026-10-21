@@ -361,7 +361,16 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // un cuadrado de radio 8 = 289 chunks) => mezclaba poblaciones y la Ley de Little
             // daba DESCUADRE (medido: vuelo=241 vs L=27 predicho).
             Map.entry("team.visceral.organellium.worldgen.mixin.server.MixinGenerationChunkHolderPipeline",
-            "?organellium.probe.pipeline"));
+            "?organellium.probe.pipeline"),
+            // LA VALVULA (F1 del Corazon, 2026-10-21): el SS en sombra. El status
+            // STRUCTURE_REFERENCES exige los STRUCTURE_STARTS de un cuadrado de RADIO 8 (17x17 =
+            // 289 chunks) => cada tarea espera al mas lento => LA OLA (p95 server-side = 11,6 s).
+            // El SS es PURO (no toca el StructureCheck) => se puede calcular EN SOMBRA, en el chunk
+            // del vecino, sin esperar a su holder => el SR del centro deja de depender del status
+            // SS de los vecinos. Default OFF (el gate es el flag, SIN prefijo `?`): la paridad la
+            // decide el volcado de paridad, no el flag.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.ChunkGeneratorValvulaMixin",
+            "organellium.corazon.valvula"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

@@ -798,6 +798,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
         // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
         systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
+        // [DELTA] 2026-10-21 - LA VALVULA (F1 del Corazon): el SS en sombra => el SR ya no
+        // espera al status SS de los 17x17 vecinos => la OLA (radio 8) se rompe.
+        // Default OFF (vive en el codigo) => patron orNull.
+        providers.systemProperty("organellium.corazon.valvula").orNull?.let {
+            systemProperty("organellium.corazon.valvula", it)
+        }
         // [DELTA] 2026-10-21 - EL CORAZON (ADR 0016): la continuacion de la tarea vuelve al
         // SET LOCAL del drain => 0 vueltas a la cola (medido: 8,1 por chunk antes).
         // Default OFF (vive en el codigo) => patron orNull (forzar aqui pisaria el default).
@@ -1013,6 +1019,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
         // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
         systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
+        // [DELTA] 2026-10-21 - LA VALVULA (F1 del Corazon): el SS en sombra => el SR ya no
+        // espera al status SS de los 17x17 vecinos => la OLA (radio 8) se rompe.
+        // Default OFF (vive en el codigo) => patron orNull.
+        providers.systemProperty("organellium.corazon.valvula").orNull?.let {
+            systemProperty("organellium.corazon.valvula", it)
+        }
         // [DELTA] 2026-10-21 - EL CORAZON (ADR 0016): la continuacion de la tarea vuelve al
         // SET LOCAL del drain => 0 vueltas a la cola (medido: 8,1 por chunk antes).
         // Default OFF (vive en el codigo) => patron orNull (forzar aqui pisaria el default).
@@ -1050,6 +1062,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
         // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
         systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
+        // [DELTA] 2026-10-21 - LA VALVULA (F1 del Corazon): el SS en sombra => el SR ya no
+        // espera al status SS de los 17x17 vecinos => la OLA (radio 8) se rompe.
+        // Default OFF (vive en el codigo) => patron orNull.
+        providers.systemProperty("organellium.corazon.valvula").orNull?.let {
+            systemProperty("organellium.corazon.valvula", it)
+        }
         // [DELTA] 2026-10-21 - EL CORAZON (ADR 0016): la continuacion de la tarea vuelve al
         // SET LOCAL del drain => 0 vueltas a la cola (medido: 8,1 por chunk antes).
         // Default OFF (vive en el codigo) => patron orNull (forzar aqui pisaria el default).
