@@ -532,10 +532,12 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
     total = (2 * radius + 1) ** 2
     print(f"[INFO] pregen '{name}' radius={radius} ({total} chunks) view={view} seed={seed} regen={regen}", flush=True)
     print(f"[INFO] extra: {' '.join(extra_args) if extra_args else '(none)'}", flush=True)
+    _cap = cpu_cap_args(extra_args)
+    print(f"[INFO] tope CPU: {' '.join(_cap) if _cap else '(sin tope)'} [ORGANELLIUM_CPU_CAP]", flush=True)
     print(f"[INFO] timeout: {timeout_sec}s (in-game {compute_timeout(radius)}s)", flush=True)
     print(f"[INFO] log: {log_path}", flush=True)
 
-    gradle_args = [":organellium-neoforge:runClient"] + extra_args
+    gradle_args = [":organellium-neoforge:runClient"] + cpu_cap_args(extra_args) + extra_args
 
     proc = subprocess.Popen(
         ["gradlew.bat"] + gradle_args,
@@ -708,11 +710,13 @@ def run_live(name, extra_args, ticks, step, view, seed, regen, log_path, timeout
     print(f"[INFO] live '{name}' ticks={ticks} step={step} view={view} seed={seed} regen={regen}",
           flush=True)
     print(f"[INFO] extra: {' '.join(extra_args) if extra_args else '(none)'}", flush=True)
+    _cap = cpu_cap_args(extra_args)
+    print(f"[INFO] tope CPU: {' '.join(_cap) if _cap else '(sin tope)'} [ORGANELLIUM_CPU_CAP]", flush=True)
     print(f"[INFO] timeout: {timeout_sec}s", flush=True)
     print(f"[INFO] log: {log_path}", flush=True)
 
     proc = subprocess.Popen(
-        ["gradlew.bat", ":organellium-neoforge:runClient"] + extra_args,
+        ["gradlew.bat", ":organellium-neoforge:runClient"] + cpu_cap_args(extra_args) + extra_args,
         cwd=REPO_ROOT,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -992,6 +996,32 @@ def parse_extra_args(extra_str):
         return []
     import shlex
     return shlex.split(extra_str)
+
+
+def cpu_cap_args(extra_args):
+    """TOPE DE CPU de la corrida (decision del General, 2026-10-21).
+
+    POR QUE: el worldgen usa ~2 nucleos (parallelism MEDIDO = 1,99 de 12) porque
+    esta atado a la ESTRUCTURA (la barrera de capa), no a la CPU; el resto de la
+    CPU la se come el CLIENTE (mesh + render Vulkan) y el GC => la corrida
+    saturaba el PC entero (100% de los 12 logicos) mientras el worldgen iba
+    al 90% de su techo de 2 hilos.
+
+    QUE HACE: `-XX:ActiveProcessorCount=N` le dice al JVM "tu CPU son N
+    logicos" => el pool de fases se dimensiona a min(6, N-2) y el GC tambien.
+    El mundo del General queda libre.
+
+    OVERRIDE: `ORGANELLIUM_CPU_CAP=0` lo desactiva; `ORGANELLIUM_CPU_CAP=8`
+    lo cambia. Si el config YA trae `organellium.jvm.extra` o un
+    `ActiveProcessorCount`, no se pisa nada (el explicito manda).
+    """
+    cap = os.environ.get("ORGANELLIUM_CPU_CAP", "6").strip()
+    if not cap or cap == "0":
+        return []
+    for a in extra_args:
+        if "ActiveProcessorCount" in a or "organellium.jvm.extra" in a:
+            return []  # el explicito del experimento manda
+    return [f"-Dorganellium.jvm.extra=-XX:ActiveProcessorCount={cap}"]
 
 
 def normalize_argv(argv):
