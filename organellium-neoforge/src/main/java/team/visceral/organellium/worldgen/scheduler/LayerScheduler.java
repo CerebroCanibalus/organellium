@@ -108,6 +108,14 @@ public final class LayerScheduler {
      *  cap {@link #ADMIT_MAX_PER_CALL} acota el trabajo encolable por llamada. */
     private static final long ADMIT_BUDGET_NS = 2_000_000L;
 
+    /**
+     * [DELTA] 2026-10-20 - Cada cuanto el drain mira el HAND-OFF (el lote que deja el server
+     * thread). Con el take() bloqueante, el drain solo despertaba por la PBQ; ahora el lote
+     * nuevo llega por el hand-off => hay que polearlo. 5 ms: la admision suma <=5 ms de
+     * latencia (la latencia medida es de 2-8 s: irrelevante) y el hilo despierta 200 veces/s.
+     */
+    private static final long POLL_MS = 5L;
+
     /** E - tope de tareas encoladas por accept() (limite constructivo del tick):
      *  el excedente queda en `deferredAdmission` (solo server thread) y se admite
      *  en la siguiente llamada. 4096 x ~100ns ~ 0.4ms < budget. */
@@ -212,6 +220,31 @@ public final class LayerScheduler {
     /** Identidad del ChunkMap dueño: cambio de mundo -> purga (epoca nueva). */
     private volatile Object lastMap;
 
+    /**
+     * [DELTA] 2026-10-20 - EL HAND-OFF (la puerta que se abre sola).
+     *
+     * <p><b>EL PROBLEMA MEDIDO</b>: el A/B formal del scheduler (3+3, radio 22, ledger
+     * 2026-10-20) dio <b>p50 de la latencia server-side -29,3%</b> (la primera mejora de
+     * latencia del proyecto) PERO <b>MSPT x4</b> (7,9 -> 31,4 ms) y el trabajo de fase +36%.
+     * El MSPT x4 tenia una causa CONCRETA: la admision (insertar cada tarea en la PBQ y
+     * decidir el diferido) la pagaba <b>el server thread</b>, dentro del tick
+     * ({@code ChunkMap.runGenerationTasks} -> {@code LayerScheduler.accept}). El General lo
+     * resumio bien: "el productor manda 1 chunk a la vez, en tiempos lentisimos".</p>
+     *
+     * <p><b>EL FIX</b>: el server thread YA NO encola. Solo deja el lote y vuelve
+     * (O(1), sin tocar la PBQ); <b>el hilo del scheduler</b> hace la admision (la PBQ, el
+     * presupuesto de 2 ms, el tope de vuelo y el diferido) => el tick del servidor deja de
+     * pagar el worldgen.</p>
+     *
+     * <p><b>POR QUE NO ROMPE NADA</b>: el lote se entrega tal cual (mismo orden, mismos
+     * objetos); la unica diferencia es <b>QUE</b> hilo lo encola. El dren sigue siendo UNO (la
+     * barrera de capa de vanilla y la regla de una sola escritura por celda se mantienen).</p>
+     */
+    private final java.util.concurrent.ConcurrentLinkedQueue<java.util.List<ChunkGenerationTask>> handoff =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    /** Cuantas tareas quedaron diferidas (lo ONLY el drain lo toca; esto es solo el contador). */
+    private final AtomicInteger deferredCount = new AtomicInteger();
+
     // Telemetria (regla 14: visible, no a ciegas).
     public final LongAdder submitted = new LongAdder();
     public final LongAdder resumes = new LongAdder();
@@ -308,49 +341,15 @@ public final class LayerScheduler {
             }
             lastMap = ownerMap;
         }
-        if (pending.isEmpty() && deferredAdmission.isEmpty()) {
+        if (pending.isEmpty() && deferredCount.get() == 0 && handoff.isEmpty()) {
             return;
         }
         long t0 = System.nanoTime();
-        long budgetEnd = t0 + ADMIT_BUDGET_NS;
-        int admitted = 0;
-        // 1) Lo diferido del tick anterior (FIFO: no retrasar lo ya prometido),
-        //    cortado por presupuesto - lo no admitido queda primero en la lista.
-        int di = 0;
-        for (; di < deferredAdmission.size(); di++) {
-            if ((di & 15) == 0 && System.nanoTime() > budgetEnd) {
-                break;
-            }
-            if (MAX_IN_FLIGHT > 0 && submitted.sum() - completed.sum() >= MAX_IN_FLIGHT) {
-                break;
-            }
-            enqueue(deferredAdmission.get(di));
-            submitted.increment();
-            admitted++;
-        }
-        if (di > 0) {
-            deferredAdmission.subList(0, di).clear();
-        }
-        // 2) pending nuevo, mismo corte (tiempo + tope constructivo).
-        int pi = 0;
-        for (; pi < pending.size(); pi++) {
-            if (admitted >= ADMIT_MAX_PER_CALL) {
-                break;
-            }
-            if ((pi & 15) == 0 && System.nanoTime() > budgetEnd) {
-                break;
-            }
-            if (MAX_IN_FLIGHT > 0 && submitted.sum() - completed.sum() >= MAX_IN_FLIGHT) {
-                break;
-            }
-            enqueue(pending.get(pi));
-            submitted.increment();
-            admitted++;
-        }
-        if (pi < pending.size()) {
-            // La cola diferida conserva el orden de llegada: lo viejo (arriba)
-            // se admite antes que lo nuevo de este tick.
-            deferredAdmission.addAll(pending.subList(pi, pending.size()));
+        // [DELTA] 2026-10-20 - HAND-OFF: aqui NO se encola nada. El server thread deja el
+        // lote y vuelve (O(1)); el drain hace la admision (PBQ + presupuesto + tope). Antes
+        // este metodo insertaba tarea por tarea en la PBQ DENTRO del tick => MSPT x4 (medido).
+        if (!pending.isEmpty()) {
+            handoff.offer(pending);
         }
         long dt = System.nanoTime() - t0;
         admitCalls.increment();
@@ -362,10 +361,73 @@ public final class LayerScheduler {
                 && !admitMaxWindowNs.compareAndSet(prevMax, dtInt)) {
             // reintento CAS
         }
-        if (!pending.isEmpty() || admitted > 0) {
+        if (!pending.isEmpty() || deferredCount.get() > 0) {
             ensureThread();
         }
     }
+
+    /**
+     * [DELTA] 2026-10-20 - LA ADMISION, ahora en el hilo del drain (no en el tick).
+     *
+     * <p>Es exactamente la logica que antes vivia dentro de {@link #accept}: el diferido del
+     * tick anterior primero (FIFO), luego el lote nuevo, con el presupuesto de 2 ms, el tope
+     * de vuelo y el tope por llamada. Lo unico que cambio es el hilo: aqui corre en
+     * {@code organellium-sched}, no en el server thread.</p>
+     */
+    private void drainHandoff(int myEpoch) {
+        admittedThisCall = 0;
+        long budgetEnd = System.nanoTime() + ADMIT_BUDGET_NS;
+        // 1) Lo diferido de antes (FIFO: no retrasar lo ya prometido).
+        int di = 0;
+        for (; di < deferredAdmission.size(); di++) {
+            if ((di & 15) == 0 && System.nanoTime() > budgetEnd) {
+                break;
+            }
+            if (MAX_IN_FLIGHT > 0 && submitted.sum() - completed.sum() >= MAX_IN_FLIGHT) {
+                break;
+            }
+            enqueue(deferredAdmission.get(di));
+            submitted.increment();
+        }
+        if (di > 0) {
+            deferredAdmission.subList(0, di).clear();
+            deferredCount.set(deferredAdmission.size());
+        }
+        // 2) Los lotes nuevos que entrego el server thread.
+        java.util.List<ChunkGenerationTask> batch;
+        while ((batch = handoff.poll()) != null) {
+            if (epoch.get() != myEpoch) {
+                // Mundo nuevo: las tareas de la epoca vieja se descartan (y sueltan sus claims).
+                for (ChunkGenerationTask t : batch) {
+                    releaseClaims(t);
+                }
+                continue;
+            }
+            int pi = 0;
+            for (; pi < batch.size(); pi++) {
+                if (admittedThisCall >= ADMIT_MAX_PER_CALL) {
+                    break;
+                }
+                if ((pi & 15) == 0 && System.nanoTime() > budgetEnd) {
+                    break;
+                }
+                if (MAX_IN_FLIGHT > 0 && submitted.sum() - completed.sum() >= MAX_IN_FLIGHT) {
+                    break;
+                }
+                enqueue(batch.get(pi));
+                submitted.increment();
+                admittedThisCall++;
+            }
+            if (pi < batch.size()) {
+                // El excedente queda diferido (conserva el orden de llegada).
+                deferredAdmission.addAll(batch.subList(pi, batch.size()));
+                deferredCount.set(deferredAdmission.size());
+            }
+        }
+    }
+
+    /** Tareas admitidas en esta llamada de admision (tope por llamada). */
+    private int admittedThisCall;
 
     /** Encola en la PBQ con la clave congelada (solo accept) + sonda de nivel. */
     private void enqueue(ChunkGenerationTask task) {
@@ -447,10 +509,20 @@ public final class LayerScheduler {
         while (true) {
             Entry first;
             try {
-                // Bloqueante: wake instantaneo por add de PBQ (los resubmits
-                // vuelven por aqui; el poll(timeout) de F1.6.B solo existia para
-                // el carril fresco REVERTIDO).
-                first = queue.take();
+                // [DELTA] 2026-10-20 - POLL en vez de TAKE (por el hand-off).
+                // Antes el drain se dormia en `queue.take()` y solo despertaba cuando la PBQ
+                // tenia algo. Con el hand-off, el lote nuevo lo deja el SERVER THREAD (que no
+                // puede tocar la PBQ: eso es justo lo que evita el MSPT x4) => el drain tiene
+                // que POLLEAR el hand-off cada POLL_MS para pickedarlo.
+                // El coste: un despertar cada 5 ms (nada) y <=5 ms de latencia extra en la
+                // admision (la latencia que medimos es de 2-8 s: irrelevante).
+                while (true) {
+                    drainHandoff(myEpoch);
+                    first = queue.poll(POLL_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    if (first != null) {
+                        break;
+                    }
+                }
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 return;
@@ -547,6 +619,8 @@ public final class LayerScheduler {
         epoch.incrementAndGet();
         queue.clear();
         deferredAdmission.clear();
+        deferredCount.set(0);
+        // El handoff lo purga el drain (cada lote se revisa contra la epoca al recogerlo).
         // El hilo drain sigue vivo (chequea epoca en cada ciclo); NO se resetea
         // threadStarted aqui - solo el handler de muerte lo limpia.
     }
