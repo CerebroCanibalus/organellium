@@ -197,6 +197,53 @@ public final class OrganelliumGpuMedula {
             return res;
         }
 
+        /**
+         * [DELTA] La medula con el lattice YA empaquetado (fillerCount lattices de latSize
+         * valores, seguidos). Es la via que usa el coral: evita copiar 1,25 MB por llamada.
+         */
+        public double[] upsample(double[] packed, int fillerCount, int latSize, int nBlocks) {
+            if (packed.length < fillerCount * latSize) {
+                throw new IllegalArgumentException("el lattice empaquetado no llega: "
+                        + packed.length + " < " + (fillerCount * latSize));
+            }
+            if (fillerCount != compiled.fillerOrder.size()) {
+                throw new IllegalArgumentException("faltan fillers: espero "
+                        + compiled.fillerOrder.size() + " y me pasan " + fillerCount);
+            }
+            ensureLatBuffer(packed.length);
+            ensureOutBuffer(nBlocks);
+            upload(bufLat, packed);
+
+            CL10.clSetKernelArg1p(kernel, 0, bufLat);
+            CL10.clSetKernelArg1p(kernel, 1, bufPerms);
+            CL10.clSetKernelArg1p(kernel, 2, bufOxys);
+            CL10.clSetKernelArg1p(kernel, 3, bufAmps);
+            CL10.clSetKernelArg1p(kernel, 4, bufLeafParams);
+            CL10.clSetKernelArg1i(kernel, 5, params.firstX());
+            CL10.clSetKernelArg1i(kernel, 6, params.firstY());
+            CL10.clSetKernelArg1i(kernel, 7, params.firstZ());
+            CL10.clSetKernelArg1i(kernel, 8, params.blocksX());
+            CL10.clSetKernelArg1i(kernel, 9, params.blocksY());
+            CL10.clSetKernelArg1i(kernel, 10, params.blocksZ());
+            CL10.clSetKernelArg1p(kernel, 11, bufOut);
+            CL10.clSetKernelArg1i(kernel, 12, nBlocks);
+
+            PointerBuffer gws = MemoryUtil.memCallocPointer(1);
+            gws.put(0, nBlocks);
+            PointerBuffer lws = MemoryUtil.memCallocPointer(1);
+            lws.put(0, 64);
+            CL10.clEnqueueNDRangeKernel(queue, kernel, 1, null, gws, lws, null, null);
+            CL10.clFinish(queue);
+            MemoryUtil.memFree(gws);
+            MemoryUtil.memFree(lws);
+
+            ByteBuffer out = BufferUtils.createByteBuffer(nBlocks * 8);
+            CL10.clEnqueueReadBuffer(queue, bufOut, true, 0L, out.asDoubleBuffer(), null, null);
+            double[] res = new double[nBlocks];
+            out.asDoubleBuffer().get(res);
+            return res;
+        }
+
         private void ensureLatBuffer(int doubles) {
             if (bufLat != 0 && bufLatDoubles == doubles) {
                 return;

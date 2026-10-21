@@ -226,6 +226,51 @@ public final class OrganelliumGpuRegionProducer {
     }
 
     /**
+     * [DELTA] (2026-10-21) EL LATTICE COMPLETO de la region (la medula del coral).
+     *
+     * <p>{@link #serve} copia la COLUMNA del chunk que pide (el camino viejo, el del cache de
+     * esquinas). La medula necesita el lattice ENTERO de la region (17 x 49 x 17 por filler),
+     * porque interpola cada bloque contra las 8 esquinas de su celda.
+     *
+     * <p>El indice del lattice es {@code i + nx*k + nx*nz*j} (i=X, k=Z, j=Y), el MISMO que usa
+     * el modo "slots" del compilador => la copia es directa, sin reordenar nada.
+     *
+     * @param out     destino (latSize doubles)
+     * @param latSize el numero de valores del lattice (nx*ny*nz)
+     * @return true si la region estaba servida
+     */
+    public static boolean serveLattice(OrganelliumDfClCompiler.Compiled compiled, double[] out,
+                                        int latSize,
+                                        int startX, int startZ, int minYCell, int cellH, int cellW) {
+        if (compiled == null || out == null) {
+            miss(0);
+            return false;
+        }
+        Map<Long, Lattice> perTree = REGIONS.get(compiled);
+        if (perTree == null) {
+            miss(0);
+            return false;
+        }
+        Lattice lat = perTree.get(regionKey(originOf(startX), originOf(startZ)));
+        if (lat == null) {
+            miss(1);
+            return false;
+        }
+        if (lat.cellH != cellH || lat.cellW != cellW || cellW <= 0 || lat.minYCell != minYCell) {
+            miss(2);
+            return false;
+        }
+        int total = lat.nx * lat.ny * lat.nz;
+        if (latSize != total || out.length < total) {
+            miss(2);
+            return false;
+        }
+        System.arraycopy(lat.values, 0, out, 0, total);
+        regionsServed.incrementAndGet();
+        return true;
+    }
+
+    /**
      * Pide (fire-and-forget) la produccion del lattice de la region que contiene
      * {@code startX/startZ} para este filler, **y la de sus 8 vecinas** (lookahead).
      *
