@@ -45,14 +45,21 @@ layout (std430, binding = 2) readonly buffer EmitterData {
 };
 
 // La caja (en secciones de mundo) + la escala del form factor + el alcance maximo (en bloques).
+// OJO: el bloque del push constant tiene que coincidir EXACTAMENTE con el espejo Java
+// (`OrganelliumFarField.PUSH`): 8 palabras = 32 bytes, en este orden.
 layout (push_constant) uniform FarPush {
     uint orgSecX;
     uint orgSecY;
     uint orgSecZ;
     float gain;      // la escala del form factor (el knob de "cuanta luz transportada se ve")
     uint reach;      // el alcance maximo en bloques
-    uint nearReach;  // el radio del near tier (a partir de aqui el gather actua)
-    uint pad0;
+    uint nearReach;  // el alcance REAL del near tier (en bloques): el gather arranca donde el near acaba
+    uint pad0;       // el flag de oclusion ESTRICTA
+    // [DELTA] P8 (2026-10-20): EL FAR TIER SOLO HABLA DE LA COLA.
+    //   pad1 = 1 => el near tier es la UNICA autoridad dentro de su alcance (el muro tapa y la luz
+    //           NO se cuela). 0 => el comportamiento viejo (el far compite con el near por el
+    //           maximo => la luz atraviesa los muros).
+    uint pad1;
 } pc;
 
 // La celda gruesa, el anillo y el atlas (compartidos con el composito).
@@ -106,6 +113,34 @@ void main() {
     float wsum = 0.0;              // la suma de los pesos (para el promedio)
     float maxW = 0.0;              // el MAXIMO (la intensidad, como en vanilla)
     float reach = float(pc.reach);
+    // [DELTA] P8 (2026-10-21): LA AUTORIDAD DEL NEAR TIER EN SU ALCANCE.
+    //
+    // EL BUG (el reporte del General del 2026-10-20: "encierre un cristal de luz y sigue
+    // mostrando luz" y, la PISTA DEFINITIVA, "las ENTIDADES SI se oscurecen cuando bloqueo la luz,
+    // los bloques NO"): el gather evaluaba la MISMA ley que el near tier (rama DIRECTA incluida)
+    // para TODAS las distancias, y el composito elegia el MAXIMO de las dos capas. La del far tier
+    // se evalua en el CENTRO de una celda de 8 bloques => su visibilidad es 8 veces mas gruesa que
+    // la del near tier (que es POR MUESTRA, de 2 bloques) => en un sitio donde el near tier dice
+    // "sombra" (el muro tapa) el far dice "hay luz" y GANA el maximo => LA LUZ ATRAVIESA EL MURO.
+    // Las entidades no se ven afectadas porque usan el LIGHTMAP DE VANILLA (la oclusion la calcula
+    // el servidor) => por eso el General ve "las entidades SI se oscurecen y los bloques NO": no es
+    // que el near tier falle, es que el far tier lo PISA.
+    //
+    // EL ARREGLO: el near tier es la UNICA autoridad dentro de su alcance (su oclusion es de
+    // bloque, la del far tier es de celda de 8) => la celda se marca como "tocada por el near tier"
+    // y el composito IGNORA ahi el valor DIRECTO del far tier. FUERA de ese alcance el near tier
+    // calla (0) => el far tier aporta la cola y el rebote.
+    //
+    // LA MARCA va en el ALFA del atlas (a = 1.0 = "el near tier calla aqui, el far tier manda";
+    // a = 0.0 = "el near tier manda, no le pises"). EL RGB sigue siendo la ley completa: es la
+    // MATERIA PRIMA del rebote (que transporta luz alrededor de una esquina), y ahi si tiene que
+    // estar (el rebote lee el RGB, no el alfa).
+    //
+    // EL CORTE ES POR CELDA ENTERA: si el punto MAS CERCANO de la celda al emisor esta dentro del
+    // alcance del near tier, la celda la manda el near tier. Con el centro, una celda a medio camino
+    // se colaba con su valor (que es de la celda ENTERA) y pisaba al near tier justo en la zona que
+    // este tiene que tapar.
+    bool nearAuthority = false;    // el near tier tiene cobertura en esta celda
     // La seccion del centro: el rango de secciones que se mira (las 27 vecinas).
     ivec3 csec = ivec3(orgSectionOf(center.x), orgSectionOf(center.y), orgSectionOf(center.z));
 
@@ -135,6 +170,41 @@ void main() {
                     int dist = max(abs(d3.x), max(abs(d3.y), abs(d3.z)));
                     if (float(dist) > reach) {
                         continue;               // fuera del alcance
+                    }
+                    // [DELTA] P8 (2026-10-20): LA AUTORIDAD DEL NEAR TIER EN SU RANGO.
+                    //
+                    // EL BUG (el reporte del General del 2026-10-20: "encierre un cristal de luz y
+                    // sigue mostrando luz" y, la PISTA DEFINITIVA, "las ENTIDADES SI se oscurecen
+                    // cuando bloqueo la luz, los bloques NO"): el gather evaluaba la MISMA ley que el
+                    // near tier (rama DIRECTA incluida) para TODAS las distancias, y el composito
+                    // elegia el MAXIMO de las dos capas. La del far tier se evalua en el CENTRO de
+                    // una celda de 8 bloques => su visibilidad es 8 veces mas gruesa que la del near
+                    // tier => en un sitio donde el near tier dice "sombra" (el muro tapa) el far dice
+                    // "hay luz" y GANA el maximo => LA LUZ ATRAVIESA EL MURO. Las entidades no se
+                    // ven afectadas porque usan el LIGHTMAP DE VANILLA (la oclusion la calcula el
+                    // servidor) => por eso el General ve "las entidades SI se oscurecen y los bloques
+                    // NO": no es que el near tier falle, es que el far tier lo PISA.
+                    //
+                    // EL ARREGLO: el near tier es la UNICA autoridad dentro de su alcance (su
+                    // oclusion es de bloque, la del far tier es de celda de 8) => la celda se marca
+                    // como "tocada por el near tier" y el composito IGNORA ahi el valor directo del
+                    // far tier. FUERA de ese alcance el near tier calla (0) => el far tier aporta la
+                    // cola y el rebote.
+                    //
+                    // LA MARCA va en el ALFA del atlas (a = 1.0 = "el near tier calla aqui, el far
+                    // tier manda"; a = 0.0 = "el near tier manda, no le pises"). El RGB sigue
+                    // siendo la ley completa: es la MATERIA PRIMA del rebote (que transporta luz
+                    // alrededor de una esquina), y ahi si tiene que estar.
+                    //
+                    // EL CORTE ES POR CELDA ENTERA: si el punto MAS CERCANO de la celda al emisor
+                    // esta dentro del alcance del near tier, la celda la manda el near tier. Con el
+                    // centro, una celda a medio camino se colaba con su valor (que es de la celda
+                    // ENTERA) y pisaba al near tier justo en la zona que este tiene que tapar.
+                    int nearReachEmitter = min(level, int(pc.nearReach));
+                    int distMin = max(max(abs(d3.x) - 4, 0),
+                                      max(max(abs(d3.y) - 4, 0), abs(d3.z) - 4));
+                    if (distMin < nearReachEmitter) {
+                        nearAuthority = true;      // aqui el near tier manda: no le pises
                     }
                     // [DELTA] P7: LA LEY UNICA (la del include compartido).
                     float w = orgEmitterWeight(level, dist);

@@ -92,22 +92,44 @@ vec4 orgFieldMask(vec3 blockWorld) {
     if (u_OrgField.w <= 0.0) {
         return vec4(0.0);
     }
-    vec3 local = floor(blockWorld) - u_OrgField.xyz;
-    if (local.x < 0.0 || local.y < 0.0 || local.z < 0.0) {
+    // [DELTA] P8 (2026-10-21): EL INDICE DE BLOQUE EXACTO (el arreglo de raiz del "se bugea una
+    // zona" y de la "media sombra" de los bloques 2D).
+    //
+    // EL BUG: la version anterior hacia `floor(blockWorld) - u_OrgField.xyz` y despues
+    // `ivec3(local)`. `u_OrgField.xyz` es la origen de la caja RELATIVA A LA CAMARA => tiene parte
+    // FRACCIONARIA (la de la camara) => `local` NO era un entero y el truncamiento lo corria de
+    // forma SISTEMATICA (un bloque) y ADEMAS cambiaba al cruzar un borde de bloque de la camara =>
+    // un salto de un bloque en TODA la luz de golpe ("a veces se bugea y oscurece una zona que nada
+    // que ver") y las esquinas de los modelos 2D (plantas, antorchas) caian en bloques distintos =>
+    // "media sombra" en los bloques 2D.
+    //
+    // EL ARREGLO: la posicion del vertice RELATIVA A LA CAJA se calcula RESTANDO primero
+    // (`blockWorld - u_OrgField.xyz` = posicionMundo - origen, en bloques) y el floor va DESPUES.
+    // La fraccion de la camara se cancela sola (es la misma en los dos terminos).
+    //
+    // EL EPSILON (1/4096 de bloque): un vertice EXACTAMENTE en un borde de bloque caeria al bloque
+    // de al lado segun el redondeo del float (la posicion del vertice esta cuantizada a 1/2048 de
+    // bloque => el epsilon es la mitad de ese paso y 30x mas grande que el error del float) => el
+    // borde queda SIEMPRE del mismo lado.
+    vec3 rel = blockWorld - u_OrgField.xyz;       // posicion del vertice relativa a la caja
+    vec3 ext = vec3(float(ORG_BOX_X * 16), float(ORG_BOX_Y * 16), float(ORG_BOX_Z * 16));
+    if (rel.x < 0.0 || rel.y < 0.0 || rel.z < 0.0) {
         return vec4(0.0);
     }
-    vec3 ext = vec3(float(ORG_BOX_X * 16), float(ORG_BOX_Y * 16), float(ORG_BOX_Z * 16));
-    if (local.x >= ext.x || local.y >= ext.y || local.z >= ext.z) {
+    if (rel.x >= ext.x || rel.y >= ext.y || rel.z >= ext.z) {
         return vec4(0.0);              // fuera de la caja: sin dato => sin aporte (mejor que inventar luz)
     }
     // Fade del borde: 8 bloques. Es lo que hace que la transicion campo -> vanilla sea continua.
-    float edge = min(min(min(local.x, ext.x - local.x), min(local.y, ext.y - local.y)),
-                      min(local.z, ext.z - local.z));
+    float edge = min(min(min(rel.x, ext.x - rel.x), min(rel.y, ext.y - rel.y)),
+                      min(rel.z, ext.z - rel.z));
     float fade = clamp(edge / 8.0, 0.0, 1.0);
 
-    ivec3 l = ivec3(local);
+    ivec3 l = ivec3(floor(rel + (1.0 / 4096.0)));  // el bloque DENTRO de la caja
     ivec3 s0 = l >> 1;                             // indice de la muestra (2 bloques cada una)
-    vec3 fr = vec3(l - (s0 << 1)) * 0.5;           // fraccion dentro de la celda: 0 o 0.5
+    // La fraccion dentro de la CELDA de 2 muestras: la muestra vive en el bloque PAR de la celda =>
+    // la fraccion es (l & 1) / 2. OJO: la fraccion SUB-bloque del vertice NO se usa (la malla es de
+    // 2 bloques: el campo se interpola entre muestras, no dentro del bloque).
+    vec3 fr = vec3(l - (s0 << 1)) * 0.5;
     // La seccion de MUNDO de la caja (exacta: la CPU la pasa en secciones, no en bloques).
     ivec3 originSec = ivec3(u_OrgFieldSec.xyz);
     vec3 light = vec3(0.0);

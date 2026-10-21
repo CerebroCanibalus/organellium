@@ -548,43 +548,64 @@ public final class LayerScheduler {
      * dejar el scheduler re-arrancable.
      */
     private void drainLoopBody(int myEpoch) {
-        // [DELTA] 2026-10-21 - EL CORAZON: alternancia por ciclo (set local / cola).
-        // El set local es FIFO y las admisiones nuevas nunca pasan hambre: en el ciclo
-        // "local" se sirve lo que ya estaba trabajando, en el ciclo "cola" se admiten las
-        // nuevas. Sin esto, un set local siempre lleno dejaria las admisiones sin servir
-        // (y las admiciones son las que CREAN las dependencias que las locales esperan).
-        boolean localTurn = false;
         while (true) {
             java.util.ArrayList<Entry> wave = new java.util.ArrayList<>(BATCH);
-            if (CORAZON) {
-                localTurn = !localTurn;
-                if (localTurn) {
-                    corazonReady.drainTo(wave, BATCH);
-                }
-            }
-            if (wave.isEmpty()) {
-                Entry first;
+            // (1) EL CORAZON (2026-10-21): las continuaciones que YA TERMINARON su capa.
+            // Van PRIMERO y SIN ESPERAR: son el camino critico (el chunk ya esta en vuelo).
+            corazonReady.drainTo(wave, BATCH);
+            // (2) Las admisiones nuevas: se recogen en el MISMO ciclo (no pasan hambre) y
+            // NUNCA se espera por ellas si ya hay trabajo (el drain no duerme con trabajo).
+            int space = BATCH - wave.size();
+            if (space > 0) {
+                Entry first = null;
                 try {
-                    // [DELTA] 2026-10-20 - POLL en vez de TAKE (por el hand-off).
-                    // Antes el drain se dormia en `queue.take()` y solo despertaba cuando la PBQ
-                    // tenia algo. Con el hand-off, el lote nuevo lo deja el SERVER THREAD (que no
-                    // puede tocar la PBQ: eso es justo lo que evita el MSPT x4) => el drain tiene
-                    // que POLLEAR el hand-off cada POLL_MS para pickedarlo.
-                    // El coste: un despertar cada 5 ms (nada) y <=5 ms de latencia extra en la
-                    // admision (la latencia que medimos es de 2-8 s: irrelevante).
-                    while (true) {
-                        drainHandoff(myEpoch);
-                        first = queue.poll(POLL_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
-                        if (first != null) {
-                            break;
+                    if (wave.isEmpty()) {
+                        // [DELTA] 2026-10-20 - POLL en vez de TAKE (por el hand-off).
+                        // Antes el drain se dormia en `queue.take()` y solo despertaba cuando la PBQ
+                        // tenia algo. Con el hand-off, el lote nuevo lo deja el SERVER THREAD (que no
+                        // puede tocar la PBQ: eso es justo lo que evita el MSPT x4) => el drain tiene
+                        // que POLLEAR el hand-off cada POLL_MS para pickedarlo.
+                        // El coste: un despertar cada 5 ms (nada) y <=5 ms de latencia extra en la
+                        // admision (la latencia que medimos es de 2-8 s: irrelevante).
+                        //
+                        // [DELTA] 2026-10-21 - **EL BUG QUE MATO LA PRIMERA VERSION**: la espera
+                        // por la PBQ era a Ciegas: si la PBQ estaba vacia y el SET LOCAL tenia
+                        // trabajo, el drain se quedaba dormido en `poll` y NUNCA servia las
+                        // continuaciones => el chunk se quedaba en `empty=ok, full=PENDING` y el
+                        // server thread esperaba para siempre (ATASCO: 9 en la corrida B del
+                        // A/B `corazon_cap6`, y el pregen abortado sin progreso a los 92 s).
+                        // El arreglo: la espera DESPIERTA si llega trabajo local.
+                        while (true) {
+                            drainHandoff(myEpoch);
+                            first = queue.poll(POLL_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+                            if (first != null) {
+                                break;
+                            }
+                            if (!corazonReady.isEmpty()) {
+                                // Llego trabajo al CORAZON: cortamos la espera (lo servimos ya).
+                                break;
+                            }
                         }
+                    } else {
+                        // Ya hay trabajo local: la admision nueva NO se espera (no bloqueamos).
+                        drainHandoff(myEpoch);
+                        first = queue.poll();
                     }
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     return;
                 }
-                wave.add(first);
-                queue.drainTo(wave, BATCH);
+                if (first != null) {
+                    wave.add(first);
+                }
+                queue.drainTo(wave, space);
+            } else {
+                // La ola local esta llena: no hay hueco para la cola (esta no pasa hambre:
+                // el proximo ciclo la sirve, y el set local se vacia al correr sus tareas).
+                drainHandoff(myEpoch);
+            }
+            if (wave.isEmpty()) {
+                continue;
             }
             waves.increment();
             waveTasks.add(wave.size());
@@ -594,7 +615,8 @@ public final class LayerScheduler {
                     break;
                 }
                 recordWait(System.nanoTime() - wave.get(i).enqueuedAtNanos);
-                runOne(wave.get(i).task, myEpoch);            }
+                runOne(wave.get(i).task, myEpoch);
+            }
             maybeTelemetry();
         }
     }
