@@ -7,11 +7,17 @@
 // (cada sampler en el descriptor set es un binding mas del pipeline).
 //
 // EL LAYOUT (espejo EXACTO del compute `basic/field_shadow/field_shadow.csh`):
-//   - 256 tiles (el ANILLO: `orgRingSlot`), cada tile = 64x64 texeles;
-//   - cada tile = una seccion de 16^3 BLOQUES: 16 rebanadas de z en una rejilla de 4x4 de 16x16;
-//   - el atlas entero = 1024 x 1024 texeles (1 MB).
+//   - 256 tiles (el ANILLO: `orgRingSlot`), cada tile = GRID*SUB texeles de lado;
+//   - cada tile = una seccion de 16^3 BLOQUES (o de (16N)^3 SUB-bloques, con N = el lattice):
+//     las rebanadas de z (16N) en una rejilla de GRID x GRID de (16N) x (16N), con GRID = ceil(sqrt(16N));
+//   - el atlas entero = 16 * GRID * 16N de lado (N=1 => 1024 x 1024 = 1 MB; N=2 => 3072 = 9,4 MB;
+//     N=4 => 8192 = 67 MB).
 // Si divergen del compute, la sombra sale CORRIDA (un bloque) => el sintoma es "la sombra no cuadra
 // con el mob" => mira primero estas dos formulas.
+//
+// EL LATTICE (N) lo trae el `.w` de `u_OrgFieldSec` (que era un 0 de relleno): lo escribe
+// `OrganelliumField.setOrigin` => los dos lados (el UBO del vertex y el del fragment) o ninguno.
+// Si N valiera 0 (por un descuido), el shader cae a 1 (el layout de antes) en vez de dividir por cero.
 //
 // POR QUE UN TEXELFETCH Y NO UN `texture()`: el atlas es un ATLAS (tiles de zonas distintas del
 // mundo pegados) => el filtrado lineal sangreria entre tiles (la sombra de una seccion se
@@ -32,6 +38,15 @@ float orgEntityShadow(vec3 blockWorld) {
     if (u_OrgField.w <= 0.0) {
         return 1.0;                       // el campo esta apagado => sin sombra
     }
+    // [DELTA] P8-ter (2026-10-21): EL LATTICE (los sub-bloques por bloque: 1, 2 o 4). El `.w` de
+    // `u_OrgFieldSec` lo escribe `OrganelliumField.setOrigin` (era un 0 de relleno).
+    int N = int(u_OrgFieldSec.w + 0.5);
+    if (N < 1) {
+        N = 1;                            // por si el .w no llego (=> el layout de antes)
+    }
+    int SUB = 16 * N;                     // los sub-bloques por eje en una seccion
+    int GRID = int(ceil(sqrt(float(SUB))));   // la rejilla de rebanadas (4, 6, 8)
+    int TILE = GRID * SUB;                // el tile = una seccion de sub-bloques
     vec3 rel = blockWorld - u_OrgField.xyz;       // la posicion relativa a la caja
     vec3 ext = vec3(float(ORG_BOX_X * 16), float(ORG_BOX_Y * 16), float(ORG_BOX_Z * 16));
     if (rel.x < 0.0 || rel.y < 0.0 || rel.z < 0.0) {
@@ -41,18 +56,20 @@ float orgEntityShadow(vec3 blockWorld) {
         return 1.0;                       // fuera de la caja: sin dato => sin sombra
     }
     // El epsilon (1/4096 de bloque): el mismo criterio que `orgFieldMask` (un vertice exactamente en
-    // un borde de bloque tiene que caer SIEMPRE del mismo lado).
-    ivec3 l = ivec3(floor(rel + (1.0 / 4096.0)));
+    // un borde de bloque tiene que caer SIEMPRE del mismo lado). Aqui va en unidades de SUB-BLOQUE
+    // (con N=4 el sub-bloque es de 1/4 de bloque => el epsilon sigue siendo una fraccion minima).
+    ivec3 sb = ivec3(floor(rel * float(N) + (1.0 / 4096.0)));
     // La seccion de la CAJA (0..BOX-1) y la del MUNDO (el anillo depende de la seccion de mundo).
-    ivec3 boxSec = l >> 4;
+    // OJO: en unidades de SUB-BLOQUE => la seccion es `sb / SUB` (no `sb >> 4`).
+    ivec3 boxSec = sb / SUB;
     ivec3 worldSec = ivec3(u_OrgFieldSec.xyz) + boxSec;
-    ivec3 ls = l - (boxSec << 4);         // la posicion dentro de la seccion (0..15)
+    ivec3 ls = sb - boxSec * SUB;         // la posicion dentro de la seccion (0..SUB-1)
     int slot = orgRingSlot(worldSec);
     int tileX = slot % 16;
     int tileY = slot / 16;
     int slice = ls.z;
-    ivec2 texel = ivec2(tileX * 64 + (slice / 4) * 16 + ls.x,
-                        tileY * 64 + (slice % 4) * 16 + ls.y);
+    ivec2 texel = ivec2(tileX * TILE + (slice / GRID) * SUB + ls.x,
+                        tileY * TILE + (slice % GRID) * SUB + ls.y);
     float sh = texelFetch(Sampler10, texel, 0).r;   // 0 = sin sombra; k = la atenuacion
     return 1.0 - sh;
 }

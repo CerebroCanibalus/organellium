@@ -103,7 +103,7 @@ if ($GameDir -ne 'run') {
     Write-Host "[INFO] directorio de juego: $GameDir (mundo: organellium-bench-1024)"
 }
 
-& "$ScriptRoot\lib\run_gradle_task.ps1" -Task runClient -TimeoutSec $timeoutSec -ExtraArgs $Extra
+& "$ScriptRoot\lib\run_gradle_task.ps1" -Task runClient -TimeoutSec $timeoutSec -ExtraArgs $Extra -NoConfigCache
 
 Write-Host "[INFO] PNGs:"
 Get-ChildItem (Join-Path $ShotDir 'screenshots') -Filter "$Name*.png" -ErrorAction SilentlyContinue |

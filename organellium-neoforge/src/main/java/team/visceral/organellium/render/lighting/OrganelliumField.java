@@ -146,9 +146,13 @@ public final class OrganelliumField {
     /**
      * [DELTA] P8-bis (2026-10-21): EL MODO DEBUG DE LA SOMBRA (pinta la mascara de sombra).
      * Instrumento (default OFF). Se enciende con {@code -Dorganellium.light.shadow.debug=true}.
+     *
+     * <p>[DELTA] P8-ter (2026-10-21): se lee con {@link #flagString(String)} => tambien vale la clave
+     * en {@code config/organellium-engine.properties} (el camino que no depende del cache de Gradle:
+     * medido el 2026-10-21, el -D del modo debug se perdia en algunas corridas).</p>
      */
     private static volatile boolean shadowDebug =
-            Boolean.getBoolean("organellium.light.shadow.debug");
+            "true".equalsIgnoreCase(flagString("organellium.light.shadow.debug"));
 
     /** Enciende/apaga el modo debug DEL CAMPO en vivo (instrumento de juego). */
     public static void setDebug(boolean on) {
@@ -227,15 +231,90 @@ public final class OrganelliumField {
      */
     public static final int SLOT_SHADOW = 10;
 
-    // [DELTA] P8-bis (2026-10-21): EL LAYOUT DEL ATLAS DE SOMBRA (1 byte por BLOQUE).
-    // 256 tiles (el anillo) de 64x64 texeles; cada tile = una seccion de 16^3 bloques (16 rebanadas
-    // de z en una rejilla de 4x4 de 16x16) => 1024x1024 texeles = 1 MB.
-    // ESPEJO EXACTO del compute `field_shadow.csh` y del include de lectura `organellium_shadow.glsl`.
-    public static final int SHADOW_TILE_W = 64;
-    public static final int SHADOW_TILE_H = 64;
-    public static final int SHADOW_ATLAS_W = TILES_PER_ROW * SHADOW_TILE_W;
-    public static final int SHADOW_ATLAS_H = TILES_PER_ROW * SHADOW_TILE_H;
-    public static final int SHADOW_TEXELS = SHADOW_ATLAS_W * SHADOW_ATLAS_H;
+    // [DELTA] P8-ter (2026-10-21): LA RESOLUCION DE LA SOMBRA (CONFIGURABLE).
+    //
+    // QUE ES EL "LATTICE" (N): cuantos SUB-BLOQUES tiene cada bloque en el atlas de sombra. El
+    // General (2026-10-21): "la sombra esta algo distanciada del modelo" => porque la silueta se
+    // cuantiza al BLOQUE (hasta 1 bloque de error). Con N=2 la sombra pega al modelo a 1/2 de
+    // bloque; con N=4, a 1/4 (pero el atlas pesa 67 MB).
+    //
+    // EL PRECIO (medido el 2026-10-21 con `scripts/fps_measure.ps1`, 30 mobs): ver `CHANGELOG.md`.
+    // El default (1) es el que salio como "el rendimiento excelente" del General.
+    //
+    // EL LAYOUT (un SOLO layout parametrizado por N, no dos):
+    //   - una seccion = 16^3 bloques = (16N)^3 sub-bloques;
+    //   - el tile = una seccion: las rebanadas de z (16N) en una rejilla de GRID x GRID, cada celda
+    //     de (16N) x (16N) => el tile = (GRID * 16N) de lado, con GRID = ceil(sqrt(16N));
+    //   - el atlas = 16 tiles por fila (el anillo) => 16 * GRID * 16N de lado.
+    //     N=1 => GRID=4 => tile 64  => atlas 1024  (1 MB)
+    //     N=2 => GRID=6 => tile 192 => atlas 3072  (9,4 MB)
+    //     N=4 => GRID=8 => tile 512 => atlas 8192  (67 MB)
+    //
+    // ESPEJO EXACTO del compute `field_shadow.csh` y del include de lectura `organellium_shadow.glsl`:
+    // si divergen, la sombra sale corrida (un bloque).
+    //
+    // POR QUE NO SON `static final`: el nivel se LEЕ al arrancar (el atlas se crea con ese tamano) y
+    // la lectura del archivo del jugador necesita `FMLPaths` (que en el inicializador estatico de
+    // la clase todavia no esta listo) => se calculan en `init()` (ver `initShadowLayout`).
+    public static int SHADOW_LATTICE = 1;
+    /** Los sub-bloques por eje dentro de una seccion (16 bloques * N). */
+    public static int SHADOW_SUB = 16;
+    /** La rejilla de rebanadas de z (ceil(sqrt(SHADOW_SUB)): 4, 6, 8). */
+    public static int SHADOW_GRID = 4;
+    /** El tile = una seccion de sub-bloques (GRID * SUB de lado). */
+    public static int SHADOW_TILE_W = 64;
+    public static int SHADOW_TILE_H = 64;
+    public static int SHADOW_ATLAS_W = TILES_PER_ROW * 64;
+    public static int SHADOW_ATLAS_H = TILES_PER_ROW * 64;
+    public static int SHADOW_TEXELS = SHADOW_ATLAS_W * SHADOW_ATLAS_H;
+
+    /**
+     * [DELTA] P8-ter (2026-10-21): calcula el layout de la sombra con el lattice pedido.
+     *
+     * <p>Se llama UNA vez, al principio de {@link #init()} (antes de crear el atlas).</p>
+     */
+    private static void initShadowLayout() {
+        int n = 1;
+        String raw = flagString("organellium.light.shadow.lattice");
+        if (raw != null) {
+            try {
+                n = Integer.parseInt(raw.trim());
+            } catch (NumberFormatException e) {
+                n = 1;
+            }
+        }
+        if (n != 1 && n != 2 && n != 4) {
+            n = 1;                            // solo potencias de dos => la rejilla sale exacta
+        }
+        SHADOW_LATTICE = n;
+        SHADOW_SUB = 16 * n;
+        SHADOW_GRID = (int) Math.ceil(Math.sqrt(SHADOW_SUB));
+        SHADOW_TILE_W = SHADOW_GRID * SHADOW_SUB;
+        SHADOW_TILE_H = SHADOW_TILE_W;
+        SHADOW_ATLAS_W = TILES_PER_ROW * SHADOW_TILE_W;
+        SHADOW_ATLAS_H = TILES_PER_ROW * SHADOW_TILE_H;
+        SHADOW_TEXELS = SHADOW_ATLAS_W * SHADOW_ATLAS_H;
+        // El modo debug de la sombra (instrumento): el mismo camino de lectura (el -D manda).
+        shadowDebug = "true".equalsIgnoreCase(flagString("organellium.light.shadow.debug"));
+    }
+
+    /**
+     * [DELTA] P8-ter (2026-10-21): lee un flag de la LUZ: -D explicito, luego el archivo del
+     * jugador, luego null.
+     *
+     * <p>POR QUE EL ARCHIVO (ademas del -D): el camino de pruebas (los scripts) pasa los flags por
+     * -D al GRADLE, y el CACHE DE CONFIGURACION de Gradle puede reusar una configuracion vieja =>
+     * el cliente recibe el valor de la corrida que creo la cache (medido el 2026-10-21: el flag del
+     * lattice 2 llego como 1). Escribiendo la clave en {@code config/organellium-engine.properties}
+     * (el archivo que el propio juego escribe) el instrumento queda INMUNE a eso: el cliente lo lee
+     * al arrancar.</p>
+     *
+     * <p>EL ORDEN: el -D explicito MANDA (es el contrato del archivo: "los flags -D explicitos
+     * tienen prioridad sobre este archivo").</p>
+     */
+    private static String flagString(String key) {
+        return team.visceral.organellium.glue.config.OrganelliumFlags.get(key);
+    }
 
     /** Nombre del uniform por el que se resuelve el origen (vec4f_uniformMap). */
     public static final String UNIFORM = "u_OrgField";
@@ -298,9 +377,10 @@ public final class OrganelliumField {
     // un par de KB; el General lo dijo claro: la luz es para GPU, la CPU esta en el worldgen).
     private static VulkanImage shadowAtlas;
     private static ComputePipeline shadowPipeline;
-    // 9 palabras (36 bytes): orgX, orgY, orgZ, range, count, k, strict, mode, pad0. TIENE QUE
-    // COINCIDIR con el bloque de push constant de `field_shadow.csh`.
-    private static final int SHADOW_PUSH_SIZE = 9 * Integer.BYTES;
+    // [DELTA] P8-ter (2026-10-21): 12 palabras (48 bytes): orgX, orgY, orgZ, range, count, k, strict,
+    // mode, lattice, atlasW, atlasH, pad1. TIENE QUE COINCIDIR con el bloque de push constant de
+    // `field_shadow.csh` (los tres o ninguno).
+    private static final int SHADOW_PUSH_SIZE = 12 * Integer.BYTES;
     private static final ByteBuffer SHADOW_PUSH =
             ByteBuffer.allocateDirect(SHADOW_PUSH_SIZE).order(ByteOrder.nativeOrder());
     private static long shadowRuns;
@@ -1630,6 +1710,11 @@ public final class OrganelliumField {
         if (image != null) {
             return true;
         }
+        // [DELTA] P8-ter (2026-10-21): EL LAYOUT DE LA SOMBRA se resuelve AQUI (no en el inicializador
+        // estatico de la clase): el nivel se lee del -D o del archivo del jugador, y el archivo
+        // necesita `FMLPaths` (que todavia no esta listo en el class-init). Esto va ANTES de crear el
+        // atlas de sombra (que se dimensiona con este nivel).
+        initShadowLayout();
         // SAMPLED (lo lee el fragment) | STORAGE (lo escribe el compute). La `usage` va en la
         // IMAGEN, no en el view: por eso alcanza con `getImageView()` para el storage image, sin
         // `setLevelViews` (eso es para imagenes con mips, y esta no tiene).
@@ -1668,6 +1753,13 @@ public final class OrganelliumField {
                 .createVulkanImage();
         Initializer.LOGGER.info("[OrganelliumField] campo {}x{} ({}) listo: {} muestras, {} B, slot {}",
                 ATLAS_W, ATLAS_H, "R8G8B8A8_UINT", TOTAL_SAMPLES, BYTES, SLOT);
+        // [DELTA] P8-ter (2026-10-21): el nivel de la sombra (el flag `organellium.light.shadow.lattice`).
+        // Se loguea SIEMPRE (no es un instrumento): es el valor con el que se creo el atlas, y sin el
+        // no se puede explicar un "la sombra sale corrida" (el sintoma de un layout divergente).
+        Initializer.LOGGER.info("[OrganelliumField] sombra: lattice={} ({} sub-bloques por bloque), "
+                        + "atlas {}x{} ({} MB), tile {}", SHADOW_LATTICE, SHADOW_LATTICE,
+                SHADOW_ATLAS_W, SHADOW_ATLAS_H,
+                (SHADOW_ATLAS_W * (long) SHADOW_ATLAS_H) / (1024 * 1024), SHADOW_TILE_W);
         return true;
     }
 
@@ -1734,7 +1826,12 @@ public final class OrganelliumField {
         ORG_SEC.putFloat(0, secX == Integer.MIN_VALUE ? 0.0f : (float) secX);
         ORG_SEC.putFloat(4, secY == Integer.MIN_VALUE ? 0.0f : (float) secY);
         ORG_SEC.putFloat(8, secZ == Integer.MIN_VALUE ? 0.0f : (float) secZ);
-        ORG_SEC.putFloat(12, 0.0f);
+        // [DELTA] P8-ter (2026-10-21): EL .w = EL LATTICE DE LA SOMBRA (los sub-bloques por bloque).
+        // El .w no lo usaba nadie (era un 0 de relleno) => es el sitio gratis para que el VERTEX
+        // sepa el nivel del atlas de sombra que lee (`organellium_shadow.glsl`).
+        // OJO: el valor es el MISMO para el UBO del vertex y el del fragment (los dos resuelven el
+        // nombre `u_OrgFieldSec` contra este buffer) => los dos lados o ninguno.
+        ORG_SEC.putFloat(12, (float) SHADOW_LATTICE);
         if (originLogs < 30) {
             // Se loguea cuando CAMBIA la CAJA (en secciones de mundo), no cuando cambia el valor
             // relativo a la camara: ese cambia en CADA frame en que la camara se mueve (=> 30 lineas
@@ -2196,6 +2293,9 @@ public final class OrganelliumField {
             SHADOW_PUSH.putFloat(EntityShadowSources.STRENGTH);
             SHADOW_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
             SHADOW_PUSH.putInt(0);       // mode 0 = limpiar
+            SHADOW_PUSH.putInt(SHADOW_LATTICE);
+            SHADOW_PUSH.putInt(SHADOW_ATLAS_W);
+            SHADOW_PUSH.putInt(SHADOW_ATLAS_H);
             SHADOW_PUSH.putInt(0);
             SHADOW_PUSH.flip();
 
@@ -2208,9 +2308,13 @@ public final class OrganelliumField {
                     new ComputePipeline.BufferResource(SectionEmitters.buffer().getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
                             VK_WHOLE_SIZE));
-            // 1) EL LIMPIE: [DELTA] P8-bis (2026-10-21): ahora el atlas es de 1.048.576 texeles
-            // (1 byte por BLOQUE) => 16.384 workgroups de 64 hilos.
-            shadowPipeline.dispatch(cb, SHADOW_TEXELS / 64, 1, 1);
+            // 1) EL LIMPIE: [DELTA] P8-bis (2026-10-21): el atlas es de 1.048.576 texeles (1 byte por
+            // BLOQUE) => 16.384 workgroups de 64 hilos.
+            // [DELTA] P8-ter (2026-10-21): EL DISPATCH ES 2D (x = columnas, y = filas). Con el
+            // lattice 4 el atlas es de 67 MB (67 millones de texeles) => en 1D serian 1.048.576
+            // workgroups, y el limite de `maxComputeWorkGroupCount[0]` es 65535 (el minimo que
+            // garantiza la spec) => en 1D podria fallar en un driver. En 2D son 128x128 = 16.384.
+            shadowPipeline.dispatch(cb, SHADOW_ATLAS_W / 64, SHADOW_ATLAS_H / 64, 1);
 
             int n = EntityShadowSources.count();
             // [DELTA] P8-bis (2026-10-21): LA PROYECCION SOLO SI HAY ENTIDADES, PERO LA
@@ -2249,6 +2353,9 @@ public final class OrganelliumField {
             SHADOW_PUSH.putFloat(EntityShadowSources.STRENGTH);
             SHADOW_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
             SHADOW_PUSH.putInt(1);       // mode 1 = proyectar
+            SHADOW_PUSH.putInt(SHADOW_LATTICE);
+            SHADOW_PUSH.putInt(SHADOW_ATLAS_W);
+            SHADOW_PUSH.putInt(SHADOW_ATLAS_H);
             SHADOW_PUSH.putInt(0);
             SHADOW_PUSH.flip();
             shadowPipeline.pushConstants(cb, SHADOW_PUSH);

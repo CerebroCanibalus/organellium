@@ -41,7 +41,7 @@ if (-not $NoStats) {
 # Timeout = boot (~60-90s) + duracion del stress + margen. El harness sale solo.
 $timeout = 240 + ($Sec * 2)
 Write-Host "[INFO] lightstress sec=$Sec edits/tick=$Edits stats=$(-not $NoStats) timeout=${timeout}s"
-& "$RepoRoot\scripts\lib\run_gradle_task.ps1" -Task "runClient" -TimeoutSec $timeout -ExtraArgs $extraArgs
+& "$RepoRoot\scripts\lib\run_gradle_task.ps1" -Task "runClient" -TimeoutSec $timeout -ExtraArgs $extraArgs -NoConfigCache
 $ec = $LASTEXITCODE
 
 # Limpieza: si el run murio antes de consumirlo, un request huerfano contaminaria la

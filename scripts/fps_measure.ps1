@@ -202,10 +202,64 @@ $flags = @(
     '-Dorg.world=organellium-bench-1024'
 ) + $Extra
 
+# [DELTA] P8-ter (2026-10-21): LAS FLAGS QUE VAN POR EL ARCHIVO DEL JUEGO (no por -D).
+#
+# POR QUE: el -D MANDA sobre el archivo (el contrato del archivo) => si el -D llega con el valor
+# VIEJO (el cache de configuracion de Gradle reusado), PISA el valor nuevo => la medicion mide otra
+# cosa (medido el 2026-10-21: el lattice 2 llego como 1). => las claves que el cliente lee del ARCHIVO
+# (`config/organellium-engine.properties`) se SACAN del -D y van SOLO al archivo => el instrumento es
+# INMUNE al cache. (El -Extra manda sobre el valor de la lista base: es el A/B.)
+$FILE_KEYS = @(
+    'organellium.light.entityShadow',
+    'organellium.light.entityShadow.strength',
+    'organellium.light.shadow.debug',
+    'organellium.light.shadow.lattice',
+    'organellium.render.dynamicLight'
+)
+$fileProps = @{}
+$keepFlags = @()
+foreach ($f in $flags) {
+    if ($f -match '^-D([^=]+)=(.*)$' -and ($FILE_KEYS -contains $Matches[1])) {
+        $fileProps[$Matches[1]] = $Matches[2]
+    } else {
+        $keepFlags += $f
+    }
+}
+$flags = $keepFlags
+# [DELTA] P8-ter (2026-10-21): EL LATTICE SE FIJA SIEMPRE (1 por defecto) y el archivo se RESTAURA
+# al terminar. POR QUE: el archivo del juego es persistente => la corrida anterior dejaba su lattice
+# (medido el 2026-10-21: la corrida "lat1" corrio con N=2 porque el archivo todavia lo tenia =>
+# una medicion que compara N=1 con N=2 y no lo dice).
+if (-not $fileProps.ContainsKey('organellium.light.shadow.lattice')) {
+    $fileProps['organellium.light.shadow.lattice'] = '1'
+}
+$cfgDir = Join-Path $reqDir 'config'
+$cfg = Join-Path $cfgDir 'organellium-engine.properties'
+$origCfg = $null
+if (Test-Path $cfg) { $origCfg = Get-Content $cfg -Raw }
+if ($fileProps.Count -gt 0) {
+    if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
+    $cfgLines = @()
+    if (Test-Path $cfg) { $cfgLines = Get-Content $cfg -ErrorAction SilentlyContinue }
+    foreach ($k in $fileProps.Keys) {
+        $v = $fileProps[$k]
+        $found = $false
+        for ($i = 0; $i -lt $cfgLines.Count; $i++) {
+            if ($cfgLines[$i] -match ('^\s*' + [regex]::Escape($k) + '\s*=')) {
+                $cfgLines[$i] = "$k=$v"; $found = $true; break
+            }
+        }
+        if (-not $found) { $cfgLines += "$k=$v" }
+        Write-Host "[INFO] fps_measure: engine-props $k=$v (archivo del juego)"
+    }
+    Set-Content -Path $cfg -Value $cfgLines -Encoding ASCII
+}
+
 Write-Host "[INFO] fps_measure: la corrida '$Label' (mobs=$Mobs, ventana=${Seconds}s + ${Warmup}s de calentamiento)"
 Write-Host "[INFO] fps_measure: el limite de FPS esta DESCAPADO (framerateLimit:0)"
 
-& "$ScriptRoot\lib\run_gradle_task.ps1" -Task runClient -TimeoutSec $TimeoutSec -ExtraArgs $flags
+& "$ScriptRoot\lib\run_gradle_task.ps1" -Task runClient -TimeoutSec $TimeoutSec -ExtraArgs $flags -NoConfigCache
+
 
 # ============================================================================================
 # 6) RESTAURAR EL `options.txt` (el directorio de juego es compartido).
@@ -218,10 +272,40 @@ if ($null -ne $origFramerate) {
     }
     Set-Content -Path $OptsPath -Value $out2 -Encoding ASCII
 }
+# [DELTA] P8-ter (2026-10-21): RESTAURAR EL ARCHIVO DE FLAGS (el `organellium-engine.properties`).
+# El directorio de juego es compartido: si se deja el lattice de esta corrida, la siguiente mide
+# con el nivel equivocado (medido el 2026-10-21: la corrida "lat1" corrio con N=2).
+if ($null -ne $origCfg) {
+    Set-Content -Path $cfg -Value $origCfg -Encoding ASCII -NoNewline
+    Write-Host "[INFO] fps_measure: organellium-engine.properties restaurado"
+} elseif (Test-Path $cfg) {
+    Remove-Item $cfg -Force -ErrorAction SilentlyContinue
+}
 
 # ============================================================================================
 # 7) LEER EL LOG Y RESUMIR.
 # ============================================================================================
+# [DELTA] P8-ter (2026-10-21): VERIFICAR EL VALOR EFECTIVO DEL FLAG ANTES DE MEDIR.
+# POR QUE: un A/B que no verifica el valor efectivo del flag NO es un A/B (es la medicion de otra
+# cosa). Medido el 2026-10-21: la corrida "N=1" arranco con `lattice=4` (el cache de configuracion
+# de Gradle reenviaba el valor viejo por -D, que PISA al archivo del juego) => su JSON decia
+# "lattice=1" y la medicion era de N=4. AHORA: si el log no dice el nivel pedido, la corrida ABORTA
+# (no se escribe ningun JSON => no hay tabla mentirosa). VA DESPUES del restore del archivo (si no,
+# el abort dejaba el lattice de la corrida en el directorio de juego).
+$wantLattice = $fileProps['organellium.light.shadow.lattice']
+$effLattice = $null
+$logCheck = Join-Path $reqDir 'logs\latest.log'
+if (Test-Path $logCheck) {
+    $m = Get-Content $logCheck | Select-String -Pattern 'sombra: lattice=(\d+)' | Select-Object -Last 1
+    if ($m) { $effLattice = $Matches[1] }
+}
+if ($null -ne $wantLattice -and $effLattice -ne $wantLattice) {
+    Write-Host "[FAIL] el lattice EFECTIVO ($effLattice) NO es el pedido ($wantLattice) => la medicion mediria otra cosa. NO se escribe el JSON." -ForegroundColor Red
+    Write-Host "[FAIL] mira el log: $logCheck (linea 'sombra: lattice=N')" -ForegroundColor Red
+    exit 3
+}
+Write-Host "[INFO] fps_measure: lattice efectivo verificado = $effLattice (el pedido era $wantLattice)"
+
 $logPath = Join-Path $reqDir 'logs\latest.log'
 if (-not (Test-Path $logPath)) { Write-Host "[FAIL] no hay log en $logPath"; exit 2 }
 Copy-Item $logPath (Join-Path $FpsDir "$Label.log") -Force

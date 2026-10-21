@@ -11,7 +11,16 @@ param(
     [Parameter(Mandatory=$true)][string]$Task,
     [string[]]$ExtraArgs = @(),
     [int]$TimeoutSec = 0,  # 0 = sin timeout; >0 = timeout duro
-    [string]$Project = 'organellium-neoforge'  # subproyecto gradle (vanilla-baseline para A/B baseline)
+    [string]$Project = 'organellium-neoforge',  # subproyecto gradle (vanilla-baseline para A/B baseline)
+    # [DELTA] P8-ter (2026-10-21): invalidar el CACHE DE CONFIGURACION de Gradle.
+    # POR QUE (el bug que hacia mentir al A/B): el bloque `runs { }` del build.gradle.kts reenvia
+    # los flags con `providers.systemProperty(...)`. Con el cache de configuracion REUSADO, ese
+    # bloque NO se re-evalua => el `systemProperty` cacheado (el valor de la corrida ANTERIOR) se
+    # aplica al cliente => el flag llega con el valor VIEJO y PISA al archivo del juego (que es la
+    # fuente que el instrumento escribe). Medido el 2026-10-21: la corrida "N=1" arranco con
+    # `lattice=4` (el log lo dice) => la tabla de FPS era de otra cosa.
+    # El precio: unos segundos mas de arranque (el cache se rehace).
+    [switch]$NoConfigCache
 )
 
 $ErrorActionPreference = 'Continue'
@@ -23,6 +32,9 @@ $LogDir     = Split-Path -Parent $LogPath
 if (-not (Test-Path $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }
 
 $gradleArgs = @(":$Project`:$Task") + $ExtraArgs
+# [DELTA] P8-ter (2026-10-21): el flag va ANTES de la tarea (Gradle lo acepta en cualquier orden,
+# pero el cache se invalida igual; lo importante es que este en la MISMA invocacion).
+if ($NoConfigCache) { $gradleArgs = @('--no-configuration-cache') + $gradleArgs }
 
 Write-Host "[INFO] gradlew $($gradleArgs -join ' ')"
 Write-Host "[INFO] log: $LogPath"

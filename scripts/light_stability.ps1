@@ -246,7 +246,7 @@ if (-not $NoRun) {
     # caia ANTES de llegar al cliente (medido: "falta la foto", con el log del juego sin tocar).
     # Los tests son el gate del BUILD, no de la corrida visual: se corren aparte.
     $runArgs = @($Extra) + @('-x', 'test', '-x', 'check')
-    & "$ScriptRoot\lib\run_gradle_task.ps1" -Task runClient -TimeoutSec $timeoutSec -ExtraArgs $runArgs
+    & "$ScriptRoot\lib\run_gradle_task.ps1" -Task runClient -TimeoutSec $timeoutSec -ExtraArgs $runArgs -NoConfigCache
     # OJO: el exit code de `runClient` NO es el gate. El teardown de Vulkan del vendor CRASHEA al
     # salir (exit -1073740791) => `gradlew` devuelve 1 aunque la corrida haya ido bien (medido
     # 2026-10-19: las 3 PNG estaban y el log decia "Benchmark screenshot complete"). El gate de

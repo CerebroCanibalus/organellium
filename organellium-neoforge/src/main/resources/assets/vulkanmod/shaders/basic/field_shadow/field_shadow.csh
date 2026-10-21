@@ -60,7 +60,13 @@ layout (push_constant) uniform ShadowPush {
     float k;          // la atenuacion de la sombra (0 = sin sombra)
     uint strict;      // la oclusion ESTRICTA (el mismo flag que el horneado)
     uint mode;        // 0 = limpiar el atlas; 1 = proyectar las sombras
-    uint pad0;
+    // [DELTA] P8-ter (2026-10-21): EL LATTICE (los sub-bloques por bloque: 1, 2 o 4) y el tamano del
+    // atlas (para el clear). OJO: el bloque tiene que COINCIDIR con `SHADOW_PUSH` de Java (12
+    // palabras). Los tres o ninguno.
+    uint lattice;
+    uint atlasW;
+    uint atlasH;
+    uint pad1;
 } pc;
 
 // [DELTA] P8 (2026-10-21): los limites del SSBO de entidades (el espejo de `EntityShadowSources`).
@@ -80,11 +86,40 @@ const int ENT_CUBE_BASE = ENT_MAX * ENT_HEADER_UINTS;
 // cada tile = una seccion de 16^3 bloques (16 rebanadas de z en una rejilla de 4x4 de 16x16).
 // => 1024 x 1024 texeles = 1 MB (antes 128 KB). ESPEJO EXACTO del include de lectura
 // (`organellium_field.glsl`, funcion `orgEntityShadow`): si divergen, la sombra sale corrida.
-const uint ATLAS_W = 1024u;
-const uint ATLAS_H = 1024u;
-const uint ATLAS_TEXELS = ATLAS_W * ATLAS_H;
-const int SHADOW_TILE_W = 64;
-const int SHADOW_TILE_H = 64;
+// [DELTA] P8-ter (2026-10-21): EL LAYOUT DEL ATLAS, PARAMETRADO POR EL LATTICE.
+//
+// EL LATTICE (N) = cuantos SUB-BLOQUES tiene cada bloque. El General (2026-10-21): "la sombra esta
+// algo distanciada del modelo" => porque la silueta se cuantiza al BLOQUE (hasta 1 bloque de error).
+//
+//   - una seccion = 16^3 bloques = (16N)^3 sub-bloques;
+//   - el tile = una seccion: las rebanadas de z (16N) en una rejilla de GRID x GRID, cada celda de
+//     (16N) x (16N) => el tile = (GRID * 16N) de lado, con GRID = ceil(sqrt(16N));
+//   - el atlas = 16 tiles por fila (el anillo) => 16 * GRID * 16N de lado.
+//     N=1 => GRID=4 => tile 64  => atlas 1024  (1 MB)   [el de antes]
+//     N=2 => GRID=6 => tile 192 => atlas 3072  (9,4 MB)
+//     N=4 => GRID=8 => tile 512 => atlas 8192  (67 MB)
+//
+// ESPEJO EXACTO del include de lectura (`organellium_shadow.glsl`) y de Java
+// (`OrganelliumField.SHADOW_SUB`/`SHADOW_GRID`/`SHADOW_TILE_W`): los tres o ninguno.
+//
+// POR QUE EL LATTICE VA EN EL PUSH CONSTANT (y no como constante del shader): el atlas se CREA al
+// arrancar con el tamano que manda el flag => el shader tiene que conocer el nivel en runtime (el
+// atlas del lattice 2 no tiene el mismo layout que el del 1).
+
+/** Los sub-bloques por eje dentro de una seccion (16 bloques * N). */
+int shadowSub() {
+    return 16 * int(pc.lattice);
+}
+
+/** La rejilla de rebanadas de z (ceil(sqrt(sub)): 4, 6, 8). */
+int shadowGrid() {
+    return int(ceil(sqrt(float(shadowSub()))));
+}
+
+/** El tile = una seccion de sub-bloques (GRID * SUB de lado). */
+int shadowTile() {
+    return shadowGrid() * shadowSub();
+}
 
 // Los rayos por entidad para muestrear la silueta (un disco de Fibonacci).
 const int SILUETTE_RAYS = 16;
@@ -143,6 +178,10 @@ vec3 siluetaCentro(int cubeBase, int n) {
  * terreno no necesita ningun uniforme extra).</p>
  */
 void marcarBloque(vec3 p, float amount) {
+    int N = int(pc.lattice);
+    int SUB = shadowSub();
+    int GRID = shadowGrid();
+    int TILE = shadowTile();
     ivec3 b = ivec3(floor(p));
     ivec3 sec = ivec3(orgSectionOf(b.x), orgSectionOf(b.y), orgSectionOf(b.z));
     ivec3 org = ivec3(int(pc.orgSecX), int(pc.orgSecY), int(pc.orgSecZ));
@@ -151,13 +190,20 @@ void marcarBloque(vec3 p, float amount) {
             || rel.z < 0 || rel.z >= BOX_Z) {
         return;                           // fuera de la caja de luz: sin dato
     }
-    ivec3 l = b - sec * 16;              // la posicion dentro de la seccion (0..15)
+    // [DELTA] P8-ter (2026-10-21): EL SUB-BLOQUE. Con el lattice N, cada bloque tiene N^3
+    // sub-bloques => el indice de sub-bloque de mundo es `floor(p * N)` y su posicion dentro de la
+    // seccion es `sb - sec * (16N)`. Con N=1 esto es EXACTAMENTE el bloque de antes.
+    ivec3 sb = ivec3(floor(p * float(N)));
+    ivec3 l = sb - sec * SUB;             // la posicion dentro de la seccion (0..SUB-1)
+    if (l.x < 0 || l.x >= SUB || l.y < 0 || l.y >= SUB || l.z < 0 || l.z >= SUB) {
+        return;
+    }
     int slot = orgRingSlot(sec);
     int tileX = slot % TILES_PER_ROW;
     int tileY = slot / TILES_PER_ROW;
     int slice = l.z;
-    ivec2 texel = ivec2(tileX * SHADOW_TILE_W + (slice / 4) * 16 + l.x,
-                        tileY * SHADOW_TILE_H + (slice % 4) * 16 + l.y);
+    ivec2 texel = ivec2(tileX * TILE + (slice / GRID) * SUB + l.x,
+                        tileY * TILE + (slice % GRID) * SUB + l.y);
     imageStore(shadowAtlas, texel, vec4(amount));
 }
 
@@ -169,10 +215,13 @@ void main() {
     // `vkCmdClearColorImage`: el clear nativo + sus transiciones de layout mataban la GPU
     // (VK_ERROR_DEVICE_LOST en el primer frame, medido el 2026-10-21).
     if (pc.mode == 0u) {
-        if (id >= int(ATLAS_TEXELS)) {
+        // [DELTA] P8-ter (2026-10-21): EL CLEAR ES 2D. Con el lattice 4 el atlas tiene 67 millones de
+        // texeles => en 1D serian 1.048.576 workgroups (el limite de `maxComputeWorkGroupCount[0]` es
+        // 65535, el minimo que garantiza la spec) => el dispatch es (ATLAS_W/64, ATLAS_H/64, 1).
+        ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+        if (texel.x >= int(pc.atlasW) || texel.y >= int(pc.atlasH)) {
             return;
         }
-        ivec2 texel = ivec2(int(id % int(ATLAS_W)), int(id / int(ATLAS_W)));
         imageStore(shadowAtlas, texel, vec4(0.0));
         return;
     }
@@ -312,7 +361,13 @@ void main() {
         //    es donde se ve la sombra: la cara superior del suelo) y sigue hasta el alcance.
         //
         //    `pc.k` = la atenuacion (se escribe YA APLICADA: el lector hace `1 - sh`).
-        for (float s = 0.0; s <= float(bestReach); s += 0.5) {
+        //
+        //    [DELTA] P8-ter (2026-10-21): EL PASO DEL RAYO = la mitad de un SUB-BLOQUE (0,5 / N).
+        //    Con N=1 es 0,5 (el de antes, dos marcas por bloque); con N=2 son cuatro marcas por
+        //    bloque; con N=4, ocho => el coste de la proyeccion escala con el lattice (es el precio
+        //    de la resolucion, y se mide).
+        float step = 0.5 / float(int(pc.lattice));
+        for (float s = 0.0; s <= float(bestReach); s += step) {
             marcarBloque(q - dir * s, pc.k);
         }
     }

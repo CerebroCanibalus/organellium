@@ -469,6 +469,14 @@ neoForge {
     providers.systemProperty("organellium.light.shadow.debug").orNull?.let {
         systemProperty("organellium.light.shadow.debug", it)
     }
+    // [DELTA] P8-ter (2026-10-21): LA RESOLUCION DE LA SOMBRA (los sub-bloques por bloque: 1, 2 o 4).
+    // El default (1) vive en el codigo (`OrganelliumField.SHADOW_LATTICE`) => patron `orNull` (si se
+    // forzara aqui, el default del codigo quedaria pisado: el bug sistemico de flags del proyecto).
+    // OJO: el atlas se CREA al arrancar con este tamano => el nivel se fija al arrancar (no se puede
+    // cambiar en caliente).
+    providers.systemProperty("organellium.light.shadow.lattice").orNull?.let {
+        systemProperty("organellium.light.shadow.lattice", it)
+    }
     // [DELTA] P8 (2026-10-21): la luz DINAMICA (la antorcha en la mano). El default vive en el
     // codigo (`DynLightSource.ENABLED`, OFF) => con `orNull` no se pisa (bug sistemico de flags).
     providers.systemProperty("organellium.render.dynamicLight.gain").orNull?.let {

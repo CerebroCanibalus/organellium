@@ -67,7 +67,7 @@ $timeoutSec = [int]($Wait / 20) + ($Shots * 20) + 420
 Write-Host "[INFO] runClient con timeout ${timeoutSec}s"
 
 if ($Extra -ne '') {
-    & "$PSScriptRoot\lib\run_gradle_task.ps1" -Task 'runClient' -TimeoutSec $timeoutSec -ExtraArgs $Extra
+    & "$PSScriptRoot\lib\run_gradle_task.ps1" -Task 'runClient' -TimeoutSec $timeoutSec -ExtraArgs $Extra -NoConfigCache
 } else {
     & "$PSScriptRoot\lib\run_gradle_task.ps1" -Task 'runClient' -TimeoutSec $timeoutSec
 }

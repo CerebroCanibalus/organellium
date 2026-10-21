@@ -112,17 +112,48 @@ public final class EntityShadowSources {
     public static final int BYTES =
             (MAX * HEADER_UINTS + MAX * MAX_CAJAS * CUBE_UINTS) * Integer.BYTES;
 
-    /** El flag de la sombra de entidades (default OFF: es un A/B, lo decide el General con sus ojos). */
+    /**
+     * [DELTA] P8-ter (2026-10-21): EL FLAG DE LA SOMBRA DE ENTIDADES (default OFF: es un A/B, lo
+     * decide el General con sus ojos).
+     *
+     * <p>Se lee con {@link team.visceral.organellium.glue.config.OrganelliumFlags#getBoolean} => el
+     * <b>-D explicito manda</b> y, si no hay, el <b>archivo del jugador</b>
+     * ({@code config/organellium-engine.properties}). POR QUE: el camino de pruebas pasa los flags
+     * por Gradle, y el CACHE DE CONFIGURACION de Gradle puede reusar una configuracion vieja => el
+     * cliente recibe el valor de otra corrida => el A/B "sombra OFF" podia no apagar la sombra
+     * (medido el 2026-10-21).</p>
+     */
     public static final boolean ENABLED =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.light.entityShadow", "false"));
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getBoolean("organellium.light.entityShadow", false);
+
+    /**
+     * [DELTA] P8-ter (2026-10-21): la atenuacion de la sombra (0 = sin sombra; 1 = sombra total).
+     * Tambien por las dos fuentes (-D, luego el archivo del jugador).
+     */
+    public static final float STRENGTH = shadowStrength();
+
+    private static float shadowStrength() {
+        String v = team.visceral.organellium.glue.config.OrganelliumFlags
+                .get("organellium.light.entityShadow.strength");
+        if (v == null) {
+            return 0.65f;
+        }
+        try {
+            return Float.parseFloat(v.trim());
+        } catch (NumberFormatException e) {
+            return 0.65f;
+        }
+    }
 
     /**
      * [DELTA] P8 (2026-10-21): CUANTO ATENUA la sombra (0 = nada; 1 = sombra total). Default 0.65: una
      * sombra de entidad no es un bloque opaco (un mob es de flesh y se ve la luz a.traves), asi que
      * atenua en vez de cortar.
+     *
+     * <p>[DELTA] P8-ter (2026-10-21): el valor sale de {@link #STRENGTH} (las dos fuentes: -D y el
+     * archivo del jugador).</p>
      */
-    public static final float STRENGTH =
-            Float.parseFloat(System.getProperty("organellium.light.entityShadow.strength", "0.65"));
 
     /** A partir de esta distancia (en bloques) la entidad no se publica (no hay luz que la proyecte). */
     private static final int MAX_DIST = 64;

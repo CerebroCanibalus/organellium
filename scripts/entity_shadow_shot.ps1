@@ -58,6 +58,38 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# [DELTA] P8-ter (2026-10-21): LOS FLAGS AL ARCHIVO DEL JUEGO (`config/organellium-engine.properties`).
+#
+# POR QUE: el camino de pruebas pasa los flags por -D al GRADLE, y el CACHE DE CONFIGURACION de Gradle
+# puede reusar una configuracion vieja => el cliente recibe el valor de la corrida que creo la cache
+# (medido el 2026-10-21: `-Dorganellium.light.shadow.lattice=2` llego como 1, y el A/B "sombra OFF"
+# podia no apagar la sombra => una medicion que miente). El cliente lee el archivo cuando no hay -D
+# explicito => escribiendo ahi, el instrumento es INMUNE al cache.
+#
+# QUE HACE: traduce cada `-Dclave=valor` del -Extra a una linea `clave=valor` del archivo (crea el
+# archivo si no existe; REEMPLAZA la linea si la clave ya estaba; no toca las demas claves).
+function Set-EngineProps {
+    param([hashtable]$Props, [string]$GameDir)
+    if (-not $Props -or $Props.Count -eq 0) { return }
+    $cfgDir = Join-Path (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'organellium-neoforge') $GameDir) 'config'
+    $cfg = Join-Path $cfgDir 'organellium-engine.properties'
+    if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
+    $lines = @()
+    if (Test-Path $cfg) { $lines = Get-Content $cfg -ErrorAction SilentlyContinue }
+    foreach ($k in $Props.Keys) {
+        $val = $Props[$k]
+        $found = $false
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match ('^\s*' + [regex]::Escape($k) + '\s*=')) {
+                $lines[$i] = "$k=$val"; $found = $true; break
+            }
+        }
+        if (-not $found) { $lines += "$k=$val" }
+        Write-Host "[INFO] engine-props: $k=$val (archivo del juego)"
+    }
+    Set-Content -Path $cfg -Value $lines -Encoding ASCII
+}
+
 # [DELTA] 2026-10-21: el script es el DUEÑO del cliente de pruebas => mata el cliente que haya
 # vivo (si no, ese proceso se COME el `benchmark-request.txt` y la corrida no mide nada: fue lo que
 # paso la primera vez). Con `-KeepAlive` no se mata (para depurar a mano).
@@ -109,6 +141,16 @@ if (-not $KeepAlive) {
     # OJO: el filtro tiene que ser EXACTAMENTE el de `light_shot.ps1` (si no, el cliente vivo se
     # escapa y se come el `benchmark-request.txt` => la corrida no mide nada).
     Stop-AliveClients
+}
+
+# [DELTA] P8-ter (2026-10-21): RESTAURAR EL ARCHIVO DE FLAGS al terminar (el directorio de juego es
+# compartido: si se deja el lattice de esta corrida, la siguiente mide con otro nivel).
+function Restore-EngineProps {
+    if ($null -ne $script:origCfg) {
+        Set-Content -Path $script:cfgPath -Value $script:origCfg -Encoding ASCII -NoNewline
+    } elseif (Test-Path $script:cfgPath) {
+        Remove-Item $script:cfgPath -Force -ErrorAction SilentlyContinue
+    }
 }
 
 $ScriptRoot = $PSScriptRoot
@@ -172,6 +214,41 @@ $flags = @(
     '-Dorg.world=organellium-bench-1024'
 ) + $Extra
 
+# [DELTA] P8-ter (2026-10-21): LAS FLAGS QUE VAN POR EL ARCHIVO DEL JUEGO (no por -D).
+#
+# POR QUE: el -D MANDA sobre el archivo (el contrato del archivo) => si el -D llega con el valor
+# VIEJO (el cache de configuracion de Gradle reusado), PISA el valor nuevo => el A/B mediria otra
+# cosa (medido el 2026-10-21: el lattice 2 llego como 1). => las claves que el cliente lee del ARCHIVO
+# (`config/organellium-engine.properties`) se SACAN del -D y van SOLO al archivo => el instrumento es
+# INMUNE al cache. (El -Extra manda sobre el valor de la lista base: es el A/B.)
+$script:FILE_KEYS = @(
+    'organellium.light.entityShadow',
+    'organellium.light.entityShadow.strength',
+    'organellium.light.shadow.debug',
+    'organellium.light.shadow.lattice',
+    'organellium.render.dynamicLight'
+)
+$script:fileProps = @{}
+$keepFlags = @()
+foreach ($f in $flags) {
+    if ($f -match '^-D([^=]+)=(.*)$' -and ($script:FILE_KEYS -contains $Matches[1])) {
+        $script:fileProps[$Matches[1]] = $Matches[2]
+    } else {
+        $keepFlags += $f
+    }
+}
+$flags = $keepFlags
+# [DELTA] P8-ter (2026-10-21): EL LATTICE SE FIJA SIEMPRE (1 por defecto) y el archivo se RESTAURA al
+# terminar. POR QUE: el archivo del juego es persistente => la corrida anterior dejaba su lattice
+# (medido el 2026-10-21: una corrida creed estar en N=1 y corrio en N=2 => una medicion que miente).
+if (-not $script:fileProps.ContainsKey('organellium.light.shadow.lattice')) {
+    $script:fileProps['organellium.light.shadow.lattice'] = '1'
+}
+# El archivo original (para restaurarlo al terminar).
+$script:origCfg = $null
+$script:cfgPath = Join-Path (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'organellium-neoforge') $GameDir) 'config\organellium-engine.properties'
+if (Test-Path $script:cfgPath) { $script:origCfg = Get-Content $script:cfgPath -Raw }
+
 # EL REQUEST (el mismo formato que escribe `light_shot.ps1`, pero lo escribimos NOSOTROS porque
 # necesitamos un timeout MAYOR: la escena del proyecto es PESADA (el `fill` de la sala son ~9.000
 # bloques y el mundo del arnes tiene que generarlos) => con el presupuesto del `light_shot` (434 s) el
@@ -202,6 +279,15 @@ function Write-Request([string]$name, [string]$cmds) {
 
 function Invoke-Shot([string]$name, [string]$cmds) {
     Write-Host "[INFO] entity_shadow_shot: la escena $name (timeout $TimeoutSec s)"
+    # [DELTA] P8-ter (2026-10-21): ANTES DE CADA DISPARO, LOS FLAGS AL ARCHIVO DEL JUEGO.
+    #
+    # POR QUE (el bug que costo una tarde): los flags que llegan por -D al GRADLE pasan por el
+    # CACHE DE CONFIGURACION de Gradle, que puede reusar una configuracion vieja => el cliente recibe
+    # el valor de la corrida que creo la cache (medido: `-D...shadow.lattice=2` llego como 1, y el
+    # A/B "sombra OFF" podia no apagar la sombra => una medicion que miente).
+    # El cliente lee las flags del ARCHIVO (`config/organellium-engine.properties`) cuando no hay -D
+    # explicito => escribiendolas ahi, el instrumento es inmune al cache.
+    Set-EngineProps -Props $script:fileProps -GameDir $GameDir
     # [DELTA] 2026-10-21: matar al cliente vivo ANTES de cada disparo (si no, dos clientes a la vez
     # se pelean por el log y por el `benchmark-request.txt` => la captura es de la corrida
     # equivocada; medido: el diff dio 0,03% y el FAIL no tenia nada que ver con la sombra).
@@ -210,12 +296,31 @@ function Invoke-Shot([string]$name, [string]$cmds) {
     # El exit code NO se propaga: el cliente CRASHEA al salir (el teardown de Vulkan: -1073740791, el
     # crash conocido del proyecto) => el gradle sale con 1 aunque la captura este hecha. Lo que manda
     # es que el PNG exista.
-    & "$ScriptRoot\lib\run_gradle_task.ps1" -Task runClient -TimeoutSec $TimeoutSec -ExtraArgs $flags
+    & "$ScriptRoot\lib\run_gradle_task.ps1" -Task runClient -TimeoutSec $TimeoutSec -ExtraArgs $flags -NoConfigCache
 }
 
 # OJO: se BORRAN los PNGs viejos ANTES de capturar: si la captura falla, el diff compararia las
 # imagenes de la corrida anterior (medido el 2026-10-21: un "PASS" comparando imagenes de corridas
 # distintas).
+# [DELTA] P8-ter (2026-10-21): VERIFICAR EL VALOR EFECTIVO DEL LATTICE (el log lo dice:
+# "sombra: lattice=N"). POR QUE: un A/B que no verifica el valor efectivo del flag NO es un A/B
+# (medido el 2026-10-21: la corrida "N=1" arranco con `lattice=4` porque el cache de configuracion
+# de Gradle reenviaba el valor viejo por -D, que PISA al archivo del juego).
+$wantLat = $script:fileProps['organellium.light.shadow.lattice']
+$effLat = $null
+$latLog = Join-Path (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'organellium-neoforge') $GameDir) 'logs\latest.log'
+if (Test-Path $latLog) {
+    $m = Get-Content $latLog | Select-String -Pattern 'sombra: lattice=(\d+)' | Select-Object -Last 1
+    if ($m) { $effLat = $Matches[1] }
+}
+if ($null -ne $wantLat -and $effLat -ne $wantLat) {
+    Write-Host "[FAIL] el lattice EFECTIVO ($effLat) NO es el pedido ($wantLat) => las capturas serian de otra resolucion. NO se sigue." -ForegroundColor Red
+    Write-Host "[FAIL] mira el log: $latLog" -ForegroundColor Red
+    Restore-EngineProps
+    exit 3
+}
+Write-Host "[INFO] entity_shadow_shot: lattice efectivo verificado = $effLat (el pedido era $wantLat)"
+
 foreach ($old in @('eshadow-con-mob.png', 'eshadow-sin-mob.png', "$ShotName.png")) {
     $p = Join-Path $ShotDir $old
     if (Test-Path $p) { Remove-Item $p -Force -ErrorAction SilentlyContinue }
@@ -226,6 +331,7 @@ if ($Only -eq 'con') {
     Write-Host "[INFO] capturas => $ShotDir"
     Get-ChildItem $ShotDir -Filter 'eshadow-*.png' -ErrorAction SilentlyContinue |
         ForEach-Object { Write-Host ("  " + $_.FullName + "  " + $_.Length + " B") }
+    Restore-EngineProps
     exit 0
 }
 
@@ -234,13 +340,18 @@ if ($Only -eq 'sin') {
     Write-Host "[INFO] capturas => $ShotDir"
     Get-ChildItem $ShotDir -Filter 'eshadow-*.png' -ErrorAction SilentlyContinue |
         ForEach-Object { Write-Host ("  " + $_.FullName + "  " + $_.Length + " B") }
+    Restore-EngineProps
     exit 0
 }
 
-$a = Join-Path $ShotDir 'eshadow-con-mob.png'
+# [DELTA] 2026-10-21 (P8-ter): la foto "con" es la que se PIDIO con `-ShotName` (si no, el diff
+# buscaba el nombre fijo y no encontraba nada => un FAIL sin que faltara ninguna captura: medido
+# con el lattice 2, el FAIL de "no estan las capturas" era ESTO).
+$a = Join-Path $ShotDir "$ShotName.png"
 $b = Join-Path $ShotDir 'eshadow-sin-mob.png'
 if (-not (Test-Path $a) -or -not (Test-Path $b)) {
     Write-Host "[FAIL] no estan las capturas (mira $ShotDir)"
+    Restore-EngineProps
     exit 2
 }
 
@@ -266,7 +377,9 @@ try {
 
 if ($pct -ge $MinPct) {
     Write-Host ("[PASS] la SOMBRA DE LA ENTIDAD aparece: {0:N3}% de pixeles cambian en el suelo" -f $pct)
+    Restore-EngineProps
     exit 0
 }
 Write-Host ("[FAIL] NO se ve la sombra de la entidad: {0:N3}% de pixeles cambian (minimo {1}%)" -f $pct, $MinPct)
+Restore-EngineProps
 exit 1

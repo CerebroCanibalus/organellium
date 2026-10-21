@@ -81,9 +81,18 @@ public final class DynLightSource {
     private static final float FLAME_G = 0.55f;
     private static final float FLAME_B = 0.20f;
 
-    /** Flag de la luz dinamica. Default OFF (es un cambio de look). */
+    /**
+     * [DELTA] L2b/P8-ter (2026-10-21): Flag de la luz dinamica. Default OFF (es un cambio de look).
+     *
+     * <p>[DELTA] P8-ter (2026-10-21): se lee con {@code OrganelliumFlags} =&gt; el <b>-D explicito
+     * manda</b> y, si no hay, el <b>archivo del jugador</b>
+     * ({@code config/organellium-engine.properties}). POR QUE: el camino de pruebas pasa los flags
+     * por Gradle, y el CACHE DE CONFIGURACION de Gradle puede reusar una configuracion vieja =&gt; el
+     * cliente recibe el valor de otra corrida (medido el 2026-10-21).</p>
+     */
     private static final boolean ENABLED =
-            Boolean.getBoolean("organellium.render.dynamicLight");
+            team.visceral.organellium.glue.config.OrganelliumFlags
+                    .getBoolean("organellium.render.dynamicLight", false);
 
     /**
      * [DELTA] L2b: GANANCIA de la luz dinamica. Es la unica perilla de brillo y se lee de una
