@@ -53,10 +53,21 @@ public final class OrganelliumDfClCompiler {
         /** Referencias vivas de los inners de cada slot (diagnostico in-game). */
         public final java.util.List<DensityFunction> colInnerDfs;
         public final java.util.List<Boolean> colFlatFlags;
+        /**
+         * [DELTA] (2026-10-21) MODO SLOTS (la medula del coral): las hojas
+         * {@code Interpolated} NO se evaluan en el punto, se leen del LATTICE (las esquinas
+         * ya calculadas por la GPU) => el bloque sale de 8 lecturas, no de 8 evaluaciones de
+         * ruido (que es lo que hacia el camino GPU 10x mas lento que la CPU).
+         *
+         * <p>El orden de esta lista es el ORDEN DE LOS SLOTS: el que llena el lattice tiene
+         * que rellenar los fillers en EXACTAMENTE este orden (slot i = lattice i).
+         */
+        public final java.util.List<DensityFunction> fillerOrder;
 
         Compiled(String src, List<NormalNoise> leaves, byte[] perms, double[] oxys,
                  double[] amps, double[] leafParams, int columnSlots,
-                 java.util.List<DensityFunction> colInnerDfs, java.util.List<Boolean> colFlatFlags) {
+                 java.util.List<DensityFunction> colInnerDfs, java.util.List<Boolean> colFlatFlags,
+                 java.util.List<DensityFunction> fillers) {
             this.kernelSource = src;
             this.leafOrder = leaves;
             this.perms = perms;
@@ -66,6 +77,7 @@ public final class OrganelliumDfClCompiler {
             this.columnSlots = columnSlots;
             this.colInnerDfs = colInnerDfs;
             this.colFlatFlags = colFlatFlags;
+            this.fillerOrder = fillers;
         }
     }
 
@@ -103,6 +115,34 @@ public final class OrganelliumDfClCompiler {
     private int funcIdx = 0;
     private CellParams cellParams; // null = interpolated no permitido
 
+    // [DELTA] (2026-10-21) MODO SLOTS (la medula del coral).
+    //
+    // Que es: en vez de evaluar la hoja interpolada EN EL PUNTO (8 evaluaciones del ruido
+    // por bloque => el camino GPU era 10x mas lento que la CPU), se LEE del lattice: las
+    // esquinas ya las calculo la GPU (una llamada de kernel por region) y aqui solo hay que
+    // interpolarlas (8 lecturas por bloque). El algebra de la interpolacion es EXACTAMENTE
+    // el de vanilla (`Mth.lerp3`), verificado bit a bit por `Lerp3BitExactTest`.
+    //
+    // Como se ordena: el indice de slot es el ORDEN DE RECORRIDO del arbol (el primero que
+    // se encuentra es el slot 0) => `fillerOrder` lo expone para que el que llena el
+    // lattice rellene los fillers en ese MISMO orden.
+    private SlotParams slotParams; // null = modo normal
+    private final List<DensityFunction> fillerOrder = new ArrayList<>();
+
+    /**
+     * [DELTA] (2026-10-21) Geometria del lattice para el modo slots.
+     *
+     * <p>El lattice de una region cubre exactamente la celda: celdas de 4 bloques en X/Z y
+     * 8 en Y, con el borde que necesita la interpolacion (+1 celda por eje).
+     * El indice del lattice es {@code i + nx*k + nx*nz*j} (i=X, k=Z, j=Y), el MISMO que usa
+     * `OrganelliumGpuRegionProducer.Lattice`.
+     */
+    public record SlotParams(int firstX, int firstY, int firstZ,
+                             int cellWidth, int cellHeight,
+                             int nx, int ny, int nz, int latSize,
+                             int blocksX, int blocksY, int blocksZ) {
+    }
+
     // ---- Caches de columna (FlatCache/Cache2D in-game): dos pasadas ----
     // Pasa 1 (col_fill): evalua el subarbol de cada slot UNA vez por columna
     // (25 por chunk) -> colScratch[slot*25+col]. Pasa 2 (df_eval): lee scratch.
@@ -121,6 +161,11 @@ public final class OrganelliumDfClCompiler {
         this.cellParams = cp;
     }
 
+    /** [DELTA] (2026-10-21) Constructor del modo SLOTS (la medula del coral). */
+    private OrganelliumDfClCompiler(SlotParams sp) {
+        this.slotParams = sp;
+    }
+
     /** Compila sin modo interpolador (markers = passthrough standalone). */
     public static Compiled compile(DensityFunction root) {
         return compile(root, null);
@@ -128,6 +173,18 @@ public final class OrganelliumDfClCompiler {
 
     public static synchronized Compiled compile(DensityFunction root, CellParams cp) {
         OrganelliumDfClCompiler c = new OrganelliumDfClCompiler(cp);
+        c.initFields();
+        String result = c.emitCall(root, "ix", "iy", "iz");
+        return c.finish(result);
+    }
+
+    /**
+     * [DELTA] (2026-10-21) Compila el arbol en MODO SLOTS (la medula del coral): las hojas
+     * {@code Interpolated} se leen del lattice (no se evaluan en el punto) y el programa
+     * generado lleva el kernel {@code upsample} (que ademas interpola por bloque).
+     */
+    public static synchronized Compiled compileSlots(DensityFunction root, SlotParams sp) {
+        OrganelliumDfClCompiler c = new OrganelliumDfClCompiler(sp);
         c.initFields();
         String result = c.emitCall(root, "ix", "iy", "iz");
         return c.finish(result);
@@ -180,6 +237,11 @@ public final class OrganelliumDfClCompiler {
         if (df instanceof DensityFunctions.Constant c) {
             return lit(c.value());
         }
+        // [DELTA] (2026-10-21) modo SLOTS: las funciones reciben el puntero al lattice.
+        if (slotParams != null) {
+            return ensureFunction(df) + "(" + px + "," + py + "," + pz
+                    + ",lat,allPerms,allOxys,allAmps,leafParams)";
+        }
         return ensureFunction(df) + "(" + px + "," + py + "," + pz
                 + ",allPerms,allOxys,allAmps,leafParams)";
     }
@@ -197,11 +259,16 @@ public final class OrganelliumDfClCompiler {
         StringBuilder fnBody = new StringBuilder();
         String expr = emit(df, "cx", "cy", "cz", fnBody); // puede registrar sub-funciones recursivamente
         LOGGER.info("[dfcl] fn{} body={} chars, expr={}", fname, fnBody.length(), expr);
-        functions.append(String.format(
-                "static double %s(int cx, int cy, int cz, __global const uchar* allPerms,"
+        // [DELTA] (2026-10-21) modo SLOTS: la funcion recibe el puntero al lattice.
+        String sig = slotParams != null
+                ? "static double %s(int cx, int cy, int cz, __global const double* lat,"
+                        + " __global const uchar* allPerms,"
                         + " __global const double* allOxys, __global const double* allAmps,"
-                        + " __global const double* leafParams) {\n%s    return %s;\n}\n",
-                fname, fnBody, expr));
+                        + " __global const double* leafParams) {\n%s    return %s;\n}\n"
+                : "static double %s(int cx, int cy, int cz, __global const uchar* allPerms,"
+                        + " __global const double* allOxys, __global const double* allAmps,"
+                        + " __global const double* leafParams) {\n%s    return %s;\n}\n";
+        functions.append(String.format(sig, fname, fnBody, expr));
         return fname;
     }
 
@@ -295,7 +362,8 @@ public final class OrganelliumDfClCompiler {
         // Markers: FUERA del pase de NoiseChunk los caches delegan directo (vanilla:
         // Cache2D/CacheOnce/FlatCache/Interpolated hacen function.compute(ctx) si ctx != chunk).
         if (df instanceof DensityFunctions.Marker mk) {
-            if (mk.type() == DensityFunctions.Marker.Type.Interpolated && cellParams != null) {
+            if (mk.type() == DensityFunctions.Marker.Type.Interpolated
+                    && (cellParams != null || slotParams != null)) {
                 return emitInterpolated(mk.wrapped(), ix, iy, iz, sb);
             }
             return emit(mk.wrapped(), ix, iy, iz, sb);
@@ -502,6 +570,12 @@ public final class OrganelliumDfClCompiler {
      * y trilerpa con deltas enteros (replica exacta de NoiseChunk.NoiseInterpolator).
      */
     private String emitInterpolated(DensityFunction wrapped, String ix, String iy, String iz, StringBuilder sb) {
+        // [DELTA] (2026-10-21) MODO SLOTS (la medula del coral): las 8 esquinas SE LEEN del
+        // lattice (la GPU ya las calculo) en vez de evaluarse en el punto. El algebra de la
+        // interpolacion es el MISMO que el de vanilla (bit a bit, ver Lerp3BitExactTest).
+        if (slotParams != null) {
+            return emitInterpolatedSlots(wrapped, ix, iy, iz, sb);
+        }
         int cw = cellParams.cellWidth();
         int ch = cellParams.cellHeight();
         // Registrar el wrapped como funcion y obtener SOLO el nombre (los puntos de
@@ -540,6 +614,67 @@ public final class OrganelliumDfClCompiler {
                 "    double z%sb = mth_lerp(dy, mth_lerp(dx, %s, %s), mth_lerp(dx, %s, %s));\n",
                 v, cn[4], cn[5], cn[6], cn[7]));
         sb.append(String.format("    double %s = mth_lerp(dz, z%sa, z%sb);\n", v, v, v));
+        return v;
+    }
+
+    /**
+     * [DELTA] (2026-10-21) MODO SLOTS: la hoja interpolada se lee del LATTICE.
+     *
+     * <p>El lattice de una region tiene la geometria de vanilla: celdas de {@code cellWidth}
+     * bloques en X/Z y {@code cellHeight} en Y, y el indice es
+     * {@code i + nx*k + nx*nz*j} (i=X, k=Z, j=Y) — el MISMO que usa
+     * {@code OrganelliumGpuRegionProducer.Lattice}.
+     *
+     * <p>El orden de las 8 esquinas es el de vanilla ({@code NoiseChunk$NoiseInterpolator}):
+     * n000, n100, n010, n110, n001, n101, n011, n111 => (X, Y, Z) con X variando primero.
+     * Y el algebra del lerp3 es el MISMO que el del "modo esquinas" de arriba (=> bit a bit).
+     */
+    private String emitInterpolatedSlots(DensityFunction wrapped, String ix, String iy, String iz,
+                                         StringBuilder sb) {
+        SlotParams sp = slotParams;
+        int cw = sp.cellWidth();
+        int ch = sp.cellHeight();
+        int slot = fillerOrder.size();
+        fillerOrder.add(wrapped);
+
+        String v = nextVar();
+        // [DELTA] (2026-10-21) TODOS los locales llevan el slot: dos hojas interpoladas en la
+        // MISMA fonction redeclararian ccx/sx/dx (el error del compilador OpenCL: "redefinition
+        // of 'ccx'"). El "modo esquinas" tiene ese mismo bug latente (c0..c7).
+        String p = "s" + slot + "_";
+        sb.append(String.format("    int %sccx = (%s - %d) / %d;\n", p, ix, sp.firstX(), cw));
+        sb.append(String.format("    int %sccy = (%s - %d) / %d;\n", p, iy, sp.firstY(), ch));
+        sb.append(String.format("    int %sccz = (%s - %d) / %d;\n", p, iz, sp.firstZ(), cw));
+        sb.append(String.format("    int %ssx = %d + %sccx * %d;\n", p, sp.firstX(), p, cw));
+        sb.append(String.format("    int %ssy = %d + %sccy * %d;\n", p, sp.firstY(), p, ch));
+        sb.append(String.format("    int %ssz = %d + %sccz * %d;\n", p, sp.firstZ(), p, cw));
+        // deltas EXACTOS de vanilla: (double)(bloque - inicio) / (double)cellSize
+        sb.append(String.format("    double %sdx = (double)(%s - %ssx) / (double)%d;\n", p, ix, p, cw));
+        sb.append(String.format("    double %sdy = (double)(%s - %ssy) / (double)%d;\n", p, iy, p, ch));
+        sb.append(String.format("    double %sdz = (double)(%s - %ssz) / (double)%d;\n", p, iz, p, cw));
+        // las 8 esquinas DEL LATTICE (nombres con el slot: dos interpoladores en la misma
+        // funcion NO pueden declarar c0..c7 dos veces).
+        int[] offX = {0, 1, 0, 1, 0, 1, 0, 1};
+        int[] offY = {0, 0, 1, 1, 0, 0, 1, 1};
+        int[] offZ = {0, 0, 0, 0, 1, 1, 1, 1};
+        String[] cn = new String[8];
+        for (int i = 0; i < 8; i++) {
+            String name = "c" + slot + "_" + i;
+            sb.append(String.format(
+                    "    double %s = lat[%d * %d + (%sccx + %d) + %d * (%sccz + %d) + %d * %d * (%sccy + %d)];\n",
+                    name, slot, sp.latSize(), p, offX[i], sp.nx(), p, offZ[i],
+                    sp.nx(), sp.nz(), p, offY[i]));
+            cn[i] = name;
+        }
+        // Mth.lerp3(dx, dy, dz, n000, n100, n010, n110, n001, n101, n011, n111)
+        // = lerp(dz, lerp2(dx,dy,n000,n100,n010,n110), lerp2(dx,dy,n001,n101,n011,n111))
+        sb.append(String.format(
+                "    double z%sa = mth_lerp(%sdy, mth_lerp(%sdx, %s, %s), mth_lerp(%sdx, %s, %s));\n",
+                v, p, p, cn[0], cn[1], p, cn[2], cn[3]));
+        sb.append(String.format(
+                "    double z%sb = mth_lerp(%sdy, mth_lerp(%sdx, %s, %s), mth_lerp(%sdx, %s, %s));\n",
+                v, p, p, cn[4], cn[5], p, cn[6], cn[7]));
+        sb.append(String.format("    double %s = mth_lerp(%sdz, z%sa, z%sb);\n", v, p, v, v));
         return v;
     }
 
@@ -807,12 +942,34 @@ public final class OrganelliumDfClCompiler {
                     s, colSlotInnerFns.get(s), coordsExpr));
         }
 
+        // [DELTA] (2026-10-21) MODO SLOTS (la medula del coral): el programa es el HEADER
+        // (los helpers: mth_lerp, leaf_eval, ...) + las funciones del arbol (con la firma de
+        // slots) + el kernel `upsample`. NO se aplican los reemplazos de colScratch (son del
+        // otro modo y corromperian la firma de las funciones de aqui).
+        if (slotParams != null) {
+            String header = KERNEL_TEMPLATE.substring(0, KERNEL_TEMPLATE.indexOf("__FUNCS__"));
+            String srcOutSlots = header + functions.toString()
+                    + UPSAMPLE_KERNEL.replace("__RESULT__", resultExpr);
+            LOGGER.info("[W-GPU dfcl] modo SLOTS: fillers={} latSize={} programa={} chars",
+                    fillerOrder.size(), slotParams.latSize(), srcOutSlots.length());
+            java.util.List<DensityFunction> innerDfsSlots = new java.util.ArrayList<>();
+            for (String fn : colSlotInnerFns) {
+                for (var e : funcCache.entrySet()) {
+                    if (e.getValue().equals(fn)) {
+                        innerDfsSlots.add(e.getKey());
+                        break;
+                    }
+                }
+            }
+            return new Compiled(srcOutSlots, leafOrder, perms, oxys, amps, leafParams, nSlots,
+                    innerDfsSlots, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder);
+        }
+
         String srcOut = KERNEL_TEMPLATE
                 .replace("__FUNCS__", functions.toString())
                 .replace("__BODY__", "")
                 .replace("__RESULT__", resultExpr)
                 .replace("__COLFILL_BODY__", colFillBody.toString());
-
         // Reemplazos globales POST-ensamblado (idempotentes: los nuevos tails ya
         // no contienen el patron original). col_fill es inmune por su param
         // renombrado (leafParamsCol).
@@ -861,7 +1018,7 @@ public final class OrganelliumDfClCompiler {
             }
         }
         return new Compiled(srcOut, leafOrder, perms, oxys, amps, leafParams, nSlots,
-                innerDfs, new java.util.ArrayList<>(colSlotIsFlat));
+                innerDfs, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder);
     }
 
     private int levelCount(PerlinNoise noise) throws Exception {
@@ -929,6 +1086,33 @@ public final class OrganelliumDfClCompiler {
     }
 
     // __FUNCS__ = funciones df/spline; __RESULT__ = expresion final del root.
+    //
+    // [DELTA] (2026-10-21) MODO SLOTS (la medula del coral): el kernel que interpola el
+    // lattice por bloque. Un bloque = un work-item; las 8 esquinas se LEEN del lattice (no se
+    // evalua el ruido: ya lo calculo la GPU) y el algebra del lerp3 es el de vanilla.
+    private static final String UPSAMPLE_KERNEL = """
+            __kernel void upsample(__global const double *lat,
+                                   __global const uchar *allPerms,
+                                   __global const double *allOxys,
+                                   __global const double *allAmps,
+                                   __global const double *leafParams,
+                                   const int firstX,
+                                   const int firstY,
+                                   const int firstZ,
+                                   const int blocksX,
+                                   const int blocksY,
+                                   const int blocksZ,
+                                   __global double *out,
+                                   const int n) {
+                int gid = get_global_id(0);
+                if (gid >= n) return;
+                int ix = firstX + (gid % blocksX);
+                int iy = firstY + ((gid / blocksX) % blocksY);
+                int iz = firstZ + (gid / (blocksX * blocksY));
+                out[gid] = __RESULT__;
+            }
+            """;
+
     private static final String KERNEL_TEMPLATE = """
             #pragma OPENCL FP_CONTRACT OFF
 
