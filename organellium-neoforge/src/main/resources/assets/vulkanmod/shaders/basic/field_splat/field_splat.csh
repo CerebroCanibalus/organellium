@@ -5,7 +5,7 @@
 //
 // QUE HACE: escribe, para cada muestra del campo, la luz que llega de (a) las fuentes DINAMICAS (la
 // antorcha EN LA MANO, los mobs con antorcha, los items, los mobs ardiendo) y (b) la luz TRANSPORTADA
-// del far tier (la que ya reboto: dobla esquinas y tiñe de color). El resultado se suma al campo
+// del far tier (la que ya reboto: dobla esquinas y tiÃ±e de color). El resultado se suma al campo
 // horneado (A) y se escribe en el composito (B), que es lo que lee el vertex.
 //
 // POR QUE ESTO Y NO EL DDA POR PIXEL (que es lo que habia antes):
@@ -154,7 +154,7 @@ void main() {
             }
             // La MISMA oclusion que el horneado (el include compartido): la fuente no ilumina a
             // traves de la pared, y la luz llega desde la superficie (no desde dentro del bloque).
-            if (occluded(ep, blk, org)) {
+            if (occluded(ep, blk, org, pc.pad1 != 0u)) {
                 continue;
             }
             if (i255 > best) {

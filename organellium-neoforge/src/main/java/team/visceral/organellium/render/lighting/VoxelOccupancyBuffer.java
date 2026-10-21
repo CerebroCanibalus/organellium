@@ -74,6 +74,26 @@ public final class VoxelOccupancyBuffer {
     private static int rebuildCursor;
 
     /**
+     * [DELTA] P7 (2026-10-20): TELEMETRIA DEL CAMBIO DE BLOQUE.
+     *
+     * <p>`refreshCalls` = cuantas veces se refresco una seccion de la grilla; `solidityChanges` = en
+     * cuantas de esas la solidez CAMBIO de verdad (=> el campo se re-hornea). Es el instrumento del
+     * reporte del General: "la luz atraviesa el muro que construi yo y nunca se actualizan las
+     * sombras" => si `refreshCalls` no sube cuando el jugador construye, el hook no llega; si sube y
+     * `solidityChanges` no, la grilla no se esta invalidando.
+     */
+    private static long refreshCalls;
+    private static long solidityChanges;
+
+    public static long refreshCalls() {
+        return refreshCalls;
+    }
+
+    public static long solidityChanges() {
+        return solidityChanges;
+    }
+
+    /**
      * [DELTA] P6 (2026-10-20): EL SELLO DE CADA SECCION EN SU SLOT DEL ANILLO.
      *
      * <p>Mismo mecanismo que en {@link SectionEmitters}: el anillo conserva, en cada slot, los datos de
@@ -216,8 +236,7 @@ public final class VoxelOccupancyBuffer {
      * atlas es {@code ((sy * BOX_Z) + sz) * BOX_X + sx}, o sea el MISMO numero que antes, solo que
      * ahora con la seccion de MUNDO en vez de la posicion dentro de la caja.
      */
-    public static int ringSlot(int sx, int sy, int sz) {
-        return (((sy & (BOX_Y - 1)) * BOX_Z) + (sz & (BOX_Z - 1))) * BOX_X + (sx & (BOX_X - 1));
+    public static int ringSlot(int sx, int sy, int sz) {        return (((sy & (BOX_Y - 1)) * BOX_Z) + (sz & (BOX_Z - 1))) * BOX_X + (sx & (BOX_X - 1));
     }
 
     /**
@@ -259,6 +278,7 @@ public final class VoxelOccupancyBuffer {
      * espejo de CPU (`solidRel`) => los dos lados ven el mismo dato sin ningun paso intermedio.
      */
     public static void refreshSection(LevelReader level, int wx, int wy, int wz) {
+        refreshCalls++;
         if (originSx == Integer.MIN_VALUE) {
             return;                           // la caja todavia no existe
         }
@@ -298,6 +318,7 @@ public final class VoxelOccupancyBuffer {
         // otra seccion le robe el slot).
         slotStamp[ringSlot(wx, wy, wz)] = SectionEmitters.sectionStamp(wx, wy, wz);
         if (changed) {
+            solidityChanges++;
             OrganelliumField.markDirtyAroundWorld(wx, wy, wz);
         }
     }

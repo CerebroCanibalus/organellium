@@ -4,7 +4,7 @@
 //
 // QUE ES: la segunda mitad del far tier. El gather (`field_far.csh`) calcula la luz DIRECTA de cada
 // celda (la ley unica: la de vanilla y su cola). Este compute calcula la luz que LLEGA a cada celda
-// DESDE SUS VECINAS (la que ya reboto) => la que dobla una esquina, atraviesa un pasillo o tiñe una
+// DESDE SUS VECINAS (la que ya reboto) => la que dobla una esquina, atraviesa un pasillo o tiÃ±e una
 // pared del color de la fuente que esta al otro lado.
 //
 // POR QUE UN PING-PONG (dos imagenes): el rebote de este frame necesita el rebote del frame ANTERIOR
@@ -13,7 +13,7 @@
 //
 // POR QUE LA VISIBILIDAD ES LO IMPORTANTE: el rebote no se propaga por la geometria, sino POR LA
 // VISIBILIDAD (el mismo march `occluded` que usan el near tier y el gather => una sola verdad en todo
-// el sistema). Una celda detrás de un muro no recibe nada; una celda alrededor de una esquina recibe
+// el sistema). Una celda detrÃ¡s de un muro no recibe nada; una celda alrededor de una esquina recibe
 // lo que pasa por la abertura => ESO es "doblar la esquina".
 //
 // LA ATENUACION POR SALTO: el peso `pc.weight` se aplica POR VECINO. Con 26 vecinos, el total por
@@ -78,7 +78,7 @@ void main() {
                 }
                 int nslot = farRingSlot(orgCell + nc);
                 // Lo que la celda vecina tiene: su directa MAS su rebote (asi el rebote se acumula
-                // un salto por frame, y el 2º, 3º y 4º salto salen gratis).
+                // un salto por frame, y el 2Âº, 3Âº y 4Âº salto salen gratis).
                 vec3 src = imageLoad(farDirect, farTexel(nslot)).rgb
                         + imageLoad(farBouncePrev, farTexel(nslot)).rgb;
                 if (max(src.r, max(src.g, src.b)) <= 0.0) {
@@ -87,7 +87,7 @@ void main() {
                 ivec3 ncenter = (orgCell + nc) * 8 + 4;
                 // LA VISIBILIDAD (el march del near tier): la luz no pasa por los muros => la que dobla
                 // una esquina pasa por la abertura.
-                if (occluded(ncenter, center, orgSec)) {
+                if (occluded(ncenter, center, orgSec, pc.pad0 != 0u)) {
                     continue;
                 }
                 sum += src;

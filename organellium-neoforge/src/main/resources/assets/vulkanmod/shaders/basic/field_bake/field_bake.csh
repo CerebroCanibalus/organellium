@@ -271,7 +271,7 @@ void main() {
                         // llega a su superficie, y un muro de verdad (una celda solida en medio del
                         // camino) sigue tapando => no se cuela luz por las paredes.
                         // ESPEJO: `VoxelOcclusion.occluded` (Java) con los MISMOS extremos.
-                        if (occluded(ep, blk, org)) {
+                        if (occluded(ep, blk, org, pc.pad != 0u)) {
                             continue;
                         }
                         sumW += i255;

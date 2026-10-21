@@ -67,7 +67,7 @@ public final class DynLightSource {
 
     /**
      * [DELTA] L3 (2026-10-19): kill-switch de los emisores EN ENTIDADES (mob con antorcha, item
-     * tirado, mob ardiendo). Patron `?` = default TRUE: el flag ⊘existe para apagar la feature, existe
+     * tirado, mob ardiendo). Patron `?` = default TRUE: el flag âŠ˜existe para apagar la feature, existe
      * para poder aislarla en un A/B. Ver docs/plans/luz-fases.md.
      */
     private static final boolean ENTITY_SOURCES =
@@ -151,9 +151,26 @@ public final class DynLightSource {
      */
     private static int addSource(int n, double srcX, double srcY, double srcZ, BlockState state,
                                  int emit, Vec3 cam, Matrix4fc modelView) {
-        float[] color = EmitterColor.of(state);
+        // [DELTA] P7 (2026-10-20): EL COLOR CON TINTE, EN LA POSICION DE LA FUENTE.
+        //
+        // POR QUE: el color de un bloque puede depender de su POSICION (el tinte del bioma, o el
+        // color propio del mod). Con el promedio de la textura (el camino de antes) la luz en la MANO
+        // salia BLANCA (el reporte del General) y el color "se quedaba" en un solo valor.
+        // Con el tinte resuelto en la posicion de la fuente, la luz lleva el color que se VE.
+        float[] color = EmitterColor.of(state, nivel(), (int) Math.floor(srcX), (int) Math.floor(srcY),
+                (int) Math.floor(srcZ));
         return addSourceRaw(n, srcX, srcY, srcZ, (emit / 15.0f) * GAIN,
                 color[0], color[1], color[2], cam, modelView);
+    }
+
+    /** El nivel del cliente (para el tinte del bioma). Null si no hay. */
+    private static net.minecraft.world.level.Level nivel() {
+        try {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            return mc == null ? null : mc.level;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /**
@@ -240,7 +257,7 @@ public final class DynLightSource {
                 if (e <= 0) {
                     continue;
                 }
-                float[] c = EmitterColor.of(state);
+                float[] c = EmitterColor.of(state, mc.level, p.getX(), p.getY(), p.getZ());
                 // Centro del bloque: la luz sale de donde esta la fogata, no del jugador.
                 DynLightCandidates.offer(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5,
                         (e / 15.0f) * GAIN, c[0], c[1], c[2],
@@ -275,7 +292,8 @@ public final class DynLightSource {
                 if (state != null) {
                     int e = state.getLightEmission();
                     if (e > 0) {
-                        float[] c = EmitterColor.of(state);
+                        float[] c = EmitterColor.of(state, mc.level, (int) Math.floor(ent.getX()),
+                                (int) Math.floor(ey), (int) Math.floor(ent.getZ()));
                         DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (e / 15.0f) * GAIN,
                                 c[0], c[1], c[2], radius, cam.x, cam.y, cam.z,
                                 (float) look.x, (float) look.y, (float) look.z);

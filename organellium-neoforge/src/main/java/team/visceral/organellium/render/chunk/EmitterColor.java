@@ -46,6 +46,12 @@ public final class EmitterColor {
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.emitterColorLog", "true"));
     private static int logged;
 
+    /** [DELTA] P7 (2026-10-20): la telemetria del TINTE (acotada). */
+    private static int tintedLogged;
+
+    /** [DELTA] P7 (2026-10-20): el indice de tinte por bloque (no depende de la posicion). */
+    private static final Map<Block, Integer> TINT_INDEX = new ConcurrentHashMap<>();
+
     private EmitterColor() {
     }
 
@@ -62,6 +68,117 @@ public final class EmitterColor {
         float[] c = average(state);
         CACHE.put(block, c);
         return c;
+    }
+
+    /**
+     * [DELTA] P7 (2026-10-20): EL COLOR CON TINTE (el de verdad, con la posicion).
+     *
+     * <p>POR QUE: hay bloques cuyo color NO esta en la textura: el tinte lo pone el codigo del
+     * mod (o el bioma). El caso que reporto el General: el <b>Hanging Prismarite</b> de Regions
+     * Unexplored, que cambia de color segun la posicion (y en el inventario oscila entre colores):
+     * su sprite es BLANCO (como las hojas) y el color lo mete un codigo. Con el promedio del sprite,
+     * nuestra luz de ese bloque salia BLANCA ("se muestra un color blanco").
+     *
+     * <p>LA SOLUCION: <b>{@code BlockColors.getColor}</b> es la MISMA via que usa el render de
+     * vanilla: resuelve el indice de tinte del modelo y le aplica el color del bioma/posicion => el
+     * color que sale es EXACTAMENTE el que se ve en el mundo (y cambia con la posicion, igual que el
+     * bloque).
+     *
+     * <p>Si el mod no tiene el bloque en el {@code BlockColors} (o el color falla), se cae al
+     * promedio de la textura (el camino de antes) => nunca se pierde la luz.
+     *
+     * @param level el nivel (para el color del bioma); {@code null} = sin tinte
+     */
+    public static float[] of(BlockState state, net.minecraft.world.level.LevelReader level,
+            int x, int y, int z) {
+        if (state == null) {
+            return WHITE;
+        }
+        float[] tinted = tinted(state, level, x, y, z);
+        return tinted != null ? tinted : of(state);
+    }
+
+    /**
+     * [DELTA] P7 (2026-10-20): EL INDICE DE TINTE DEL MODELO (0 = ninguno, 1 = hierba, 2 = follaje,
+     * 3 = agua; los mods pueden usar otros).
+     *
+     * <p>POR QUE HAY QUE BUSCARLO: {@code BlockColors.getColor} de 3 args devuelve el COLOR DE MAPA
+     * (constante por tipo de bloque => el "rojo" de la lava, y el color que el General vio "fijado
+     * en un solo color"). La version de 4 args (la que usa el render de vanilla, ver
+     * {@code ModelBlockRenderer}) es la que usa el nivel y la posicion => el color DEPENDE de donde
+     * esta el bloque (el tinte del bioma) => es la que queremos.
+     *
+     * <p>El indice es POR BLOQUE (no depende de la posicion) => se cachea.
+     */
+    private static int tintIndexOf(BlockState state) {
+        Block block = state.getBlock();
+        Integer cached = TINT_INDEX.get(block);
+        if (cached != null) {
+            return cached;
+        }
+        int idx = -1;
+        try {
+            var model = Minecraft.getInstance().getBlockRenderer().getBlockModel(state);
+            for (var dir : net.minecraft.core.Direction.values()) {
+                for (var quad : model.getQuads(state, dir,
+                        net.minecraft.util.RandomSource.create(0L))) {
+                    if (quad.isTinted()) {
+                        idx = quad.getTintIndex();
+                        break;
+                    }
+                }
+                if (idx >= 0) {
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            idx = -1;                           // un mod raro no puede romper la luz (mu_mu)
+        }
+        TINT_INDEX.put(block, idx);
+        return idx;
+    }
+
+    /** El color CON tinte, o {@code null} si no se pudo (=> el del sprite). */
+    private static float[] tinted(BlockState state, net.minecraft.world.level.LevelReader level,
+            int x, int y, int z) {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.getBlockColors() == null) {
+                return null;
+            }
+            // [DELTA] P7 (2026-10-20): EL NIVEL DE VERDAD. `BlockColors.getColor` (1.21.1) pide un
+            // `Level` (el del cliente), no un `LevelReader` => si lo que llega no es un `Level`, se usa
+            // el del cliente (que es el mismo en el cliente) => el tinte del bioma se resuelve bien.
+            net.minecraft.world.level.Level lvl = nivel();
+            int argb = mc.getBlockColors().getColor(state, lvl, new net.minecraft.core.BlockPos(x, y, z),
+                    tintIndexOf(state));
+            if (argb == 0 || argb == -1) {
+                // Sin BlockColor para ese indice de tinte (p.ej. la lava, que no tiene tinte) =>
+                // se usa el promedio de la textura (naranja para la lava).
+                return null;
+            }
+            double r = srgbToLinear(((argb >> 16) & 0xFF) / 255.0);
+            double g = srgbToLinear(((argb >> 8) & 0xFF) / 255.0);
+            double b = srgbToLinear((argb & 0xFF) / 255.0);
+            float max = (float) Math.max(r, Math.max(g, b));
+            if (max <= 0.001f) {
+                return null;                    // negro: no sirve como color de luz
+            }
+            // [DELTA] P7 (2026-10-20): TELEMETRIA DEL TINTE. Dice que color resolvedo el motor de
+            // vanilla para ESE bloque en ESA posicion. Es el instrumento del reporte del General ("el
+            // tinte se mantiene en un solo color"): si esto dice 0xFFFFFFFF, el bloque NO tiene indice
+            // de tinte de modelo => su color lo pone su propio codigo y el motor de vanilla no lo
+            // puede saber (=> hay que leerlo de otro lado).
+            if (LOG_COLORS && tintedLogged < 40) {
+                tintedLogged++;
+                net.vulkanmod.Initializer.LOGGER.info(
+                        "[EmitterColor] tinte {} en ({},{},{}) -> argb=0x{}", state.getBlock(), x, y, z,
+                        Integer.toHexString(argb));
+            }
+            return new float[] { (float) (r / max), (float) (g / max), (float) (b / max) };
+        } catch (Throwable t) {
+            return null;                        // un mod raro no puede romper la luz (mu_mu)
+        }
     }
 
     private static float[] average(BlockState state) {
@@ -179,6 +296,23 @@ public final class EmitterColor {
         } catch (Throwable t) {
             // Una textura rara (o un modelo sin particula) NO puede tirar el render (mu_mu)
             return WHITE;
+        }
+    }
+
+    /** El nivel del cliente (el que tiene el color del bioma). Null si no hay cliente. */
+    private static net.minecraft.world.level.Level nivel() {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null) {
+                return null;
+            }
+            net.minecraft.world.level.Level lvl = mc.level;
+            if (lvl == null) {
+                return null;
+            }
+            return lvl;
+        } catch (Throwable t) {
+            return null;
         }
     }
 

@@ -189,7 +189,14 @@ public final class SectionEmitters {
                         if (emission <= 0) {
                             continue;
                         }
-                        float[] c = EmitterColor.of(state);
+                        // [DELTA] P7 (2026-10-20): EL COLOR CON TINTE (ver `EmitterColor.of`).
+                        //
+                        // POR QUE: hay bloques cuyo color NO esta en la textura (lo pone el codigo del
+                        // mod o el bioma). El caso que reporto el General: el Hanging Prismarite de
+                        // Regions Unexplored (sprite BLANCO, color por posicion) => nuestra luz salia
+                        // BLANCA. `BlockColors.getColor` es la misma via que el render de vanilla =>
+                        // el color es el que se ve en el mundo, y cambia con la posicion.
+                        float[] c = EmitterColor.of(state, level, bx0 + x, by0 + y, bz0 + z);
                         int r = clamp255(Math.round(c[0] * 255.0f));
                         int g = clamp255(Math.round(c[1] * 255.0f));
                         int b = clamp255(Math.round(c[2] * 255.0f));

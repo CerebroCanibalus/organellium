@@ -80,7 +80,7 @@ void main() {
     // El CENTRO de la celda (en bloques de mundo): es el punto donde se evalua la luz que llega.
     ivec3 center = worldCell * 8 + 4;
 
-    // [DELTA] P7 (2026-10-20): EL FAR TIER REDISEÑADO (la ley unica + el maximo).
+    // [DELTA] P7 (2026-10-20): EL FAR TIER REDISEÃ‘ADO (la ley unica + el maximo).
     //
     // QUE CAMBIA Y POR QUE (los tres sintomas del General tienen la MISMA causa):
     //
@@ -143,7 +143,7 @@ void main() {
                     }
                     // La VISIBILIDAD: el MISMO march que el near tier => la luz no atraviesa las
                     // paredes y la vision es una sola verdad en todo el sistema.
-                    if (occluded(ep, center, orgSec)) {
+                    if (occluded(ep, center, orgSec, pc.pad0 != 0u)) {
                         continue;
                     }
                     sum += vec3(float(u1 & 255u), float((u1 >> 8) & 255u),

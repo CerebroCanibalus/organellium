@@ -52,7 +52,7 @@ import static org.lwjgl.vulkan.VK10.vkCmdPipelineBarrier;
  * arrastra los "tiles viejos" del anillo =&gt; no hay fugas ni luces incompletas por culpa del near
  * tier), no necesita la mascara de tiles validos, no tiene apertura por caras (usa visibilidad), no
  * necesita ping-pong ni reset, y no difunde (el blur del paper es un filtro sobre el campo, y se
- * puede añadir aparte).
+ * puede aÃ±adir aparte).
  */
 public final class OrganelliumFarField {
 
@@ -319,7 +319,9 @@ public final class OrganelliumFarField {
             PUSH.putFloat(GAIN);
             PUSH.putInt(REACH);
             PUSH.putInt(NEAR_REACH);
-            PUSH.putInt(0);
+            // [DELTA] P7 (2026-10-20): el flag de oclusion ESTRICTA (pad0). Ver
+            // `OrganelliumField.STRICT_OCCLUSION`.
+            PUSH.putInt(OrganelliumField.STRICT_OCCLUSION ? 1 : 0);
             PUSH.flip();
 
             // La barrera de la GRILLA y de los EMISORES (los sube el tick de la grilla por

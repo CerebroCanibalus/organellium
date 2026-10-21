@@ -36,7 +36,7 @@ import team.visceral.cytoplasm.scheduler.concurrent.CheckedThreadLocalRandom;
  *
  * <p>The old {@code /cauce} root command is deprecated but kept for backwards compatibility.
  */
-// Comando raíz que agrupa todos los subcomandos legacy en una sola interfaz;
+// Comando raÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â­z que agrupa todos los subcomandos legacy en una sola interfaz;
 // los comandos /cauce, /profile se mantienen por retrocompatibilidad.
 public final class OrganelliumClientCommands {
     private OrganelliumClientCommands() {
@@ -95,7 +95,7 @@ public final class OrganelliumClientCommands {
                                     ctx.getSource().sendSuccess(() -> Component.literal(report), false);
                                     return 1;
                                 })))
-                // -- W1 VERTIGO fase 1 (política de Cauce) --
+                // -- W1 VERTIGO fase 1 (polÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â­tica de Cauce) --
                 .then(Commands.literal("vertigo")
                         .then(Commands.literal("status")
                                 .executes(ctx -> {
@@ -113,19 +113,19 @@ public final class OrganelliumClientCommands {
                                 .executes(ctx -> {
                                     VertigoMetrics.getInstance().reset();
                                     ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "VERTIGO metrics reset. Protocolo A/B: off→reset→escenario→report, on→reset→mismo escenario→report."), false);
+                                            "VERTIGO metrics reset. Protocolo A/B: offÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢resetÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢escenarioÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢report, onÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢resetÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢mismo escenarioÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢report."), false);
                                     return 1;
                                 }))
                         .then(Commands.literal("on")
                                 .executes(ctx -> {
                                     VertigoConfig.setRuntimeDisabled(false);
-                                    ctx.getSource().sendSuccess(() -> Component.literal("VERTIGO ACTIVADO — colas de rebuild ordenadas por proximidad vertical."), false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("VERTIGO ACTIVADO ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â colas de rebuild ordenadas por proximidad vertical."), false);
                                     return 1;
                                 }))
                         .then(Commands.literal("off")
                                 .executes(ctx -> {
                                     VertigoConfig.setRuntimeDisabled(true);
-                                    ctx.getSource().sendSuccess(() -> Component.literal("VERTIGO desactivado — orden FIFO de traversal."), false);
+                                    ctx.getSource().sendSuccess(() -> Component.literal("VERTIGO desactivado ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â orden FIFO de traversal."), false);
                                     return 1;
                                 }))));
 
@@ -146,7 +146,7 @@ public final class OrganelliumClientCommands {
                             return 1;
                         })));
 
-        // -- Engine bridge subcommands (plan v3: observación) --
+        // -- Engine bridge subcommands (plan v3: observaciÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â³n) --
         root.then(Commands.literal("engine")
                 .then(Commands.literal("status")
                         .executes(ctx -> {
@@ -159,7 +159,7 @@ public final class OrganelliumClientCommands {
                             var bridge = team.visceral.organellium.worldgen.OrganelliumEngineBridge.getInstance();
                             bridge.enable();
                             bridge.startWorkers();
-                            ctx.getSource().sendSuccess(() -> Component.literal("Engine bridge enabled (modo observación, plan v3)."), false);
+                            ctx.getSource().sendSuccess(() -> Component.literal("Engine bridge enabled (modo observaciÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â³n, plan v3)."), false);
                             return 1;
                         }))
                 .then(Commands.literal("disable")
@@ -488,6 +488,15 @@ public final class OrganelliumClientCommands {
                             ctx.getSource().sendSuccess(() -> Component.literal(s), false);
                             return 1;
                         }))
+                // [DELTA] P7 (2026-10-20): LA CONSULTA DE LA GRILLA DE SOLIDEZ (el instrumento del
+                // bug "la luz atraviesa los muros que construyo yo").
+                //
+                // QUE DICE: en un punto dado, (a) que bloque hay, (b) si el bloque OCLUYE (la regla
+                // de la grilla: `canOcclude`), (c) que dice la GRILLA (la que lee el shader) y
+                // (d) que dice el mundo (la verdad). Si (c) != (d) => la grilla esta vieja: eso es
+                // "la luz no se actualiza" (y por eso la luz atraviesa lo recien construido).
+                .then(Commands.literal("solid")
+                        .executes(ctx -> solidInfo(ctx.getSource())))
                 // ESCENA DE PRUEBA, en juego normal: una sala 15x15 con un muro que la divide,
                 // una antorcha en un lado y un pilar. El otro lado tiene que quedar OSCURO.
                 // Todo va dentro del chunk del jugador (un `fill` que toca un chunk sin cargar
@@ -529,6 +538,40 @@ public final class OrganelliumClientCommands {
                         })));
 
         dispatcher.register(root);
+    }
+
+    /**
+     * [DELTA] P7 (2026-10-20): LA CONSULTA DE LA GRILLA DE SOLIDEZ (el instrumento del bug "la luz
+     * atraviesa los muros que construi yo").
+     *
+     * <p>Dice, en un punto: que bloque hay, si el bloque OCLUYE (la regla de la grilla:
+     * {@code canOcclude}), y que dice la GRILLA (la que lee el shader). Si la grilla no coincide con
+     * el mundo => la grilla esta vieja => la luz atraviesa lo recien construido.
+     */
+    private static int solidInfo(CommandSourceStack source) {
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc.level == null) {
+            source.sendFailure(Component.literal("[Luz] sin mundo"));
+            return 0;
+        }
+        // El bloque al que APUNTA LA MIRA (si no hay mira, el del jugador).
+        net.minecraft.core.BlockPos pos;
+        if (mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult hit) {
+            pos = hit.getBlockPos();
+        } else if (mc.player != null) {
+            pos = new net.minecraft.core.BlockPos(mc.player.getBlockX(), mc.player.getBlockY(), mc.player.getBlockZ());
+        } else {
+            source.sendFailure(Component.literal("[Luz] sin jugador"));
+            return 0;
+        }
+        var state = mc.level.getBlockState(pos);
+        boolean ocluye = state.canOcclude();
+        boolean grilla = team.visceral.organellium.render.lighting.VoxelOccupancyBuffer
+                .solidRel(pos.getX(), pos.getY(), pos.getZ());
+        source.sendSuccess(() -> Component.literal(
+                "[Luz] " + pos.toShortString() + " bloque=" + state.getBlock() + " ocluye=" + ocluye
+                        + " GRILLA=" + grilla + " (mundo=" + ocluye + ")"), false);
+        return 1;
     }
 
     /** Arranca el pregen en el server thread (los tickets deben tocarse ahi). */

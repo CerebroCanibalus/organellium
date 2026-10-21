@@ -58,7 +58,28 @@ bool solidRel(ivec3 blk, ivec3 org) {
  * ESPEJO OBLIGATORIO: `VoxelOcclusion.occluded` (Java, que es el que usa `OrganelliumField` como
  * referencia de CPU) hace EXACTAMENTE esto, en el MISMO orden.
  */
-bool occluded(ivec3 a, ivec3 b, ivec3 org) {
+
+/**
+ * [DELTA] P7 (2026-10-20): EL MARCH CON LA REGLA ESTRICTA DE LA ESQUINA (el flag de A/B).
+ *
+ * <p>EL BUG (el reporte del General del 2026-10-20: "la luz atraviesa el muro que construi yo" y
+ * "la altura hace variar la luminancia"): con la regla de vanilla ("hacen falta DOS vecinos opacos
+ * para tapar la diagonal"), un muro de UN bloque cruzado en DIAGONAL deja pasar la luz: la rozada en
+ * X es el muro (solida) y la rozada en Y es aire => la luz se cuela. Si el torch y la muestra estan
+ * a la MISMA altura, el muro SI tapa => el signo de la fuga depende de la ALTURA (justo lo que
+ * reporto).
+ *
+ * <p>En VANILLA la luz no se propaga en diagonal (solo por caras) => un muro de un bloque tapa
+ * SIEMPRE. La regla estricta se acerca a eso: en un paso de dos ejes, la luz NO pasa si CUALQUIER
+ * rozada esta solida.
+ *
+ * <p>EL RIESGO (el que el General vio hace dias): con la regla estricta, un cuerpo sobre el suelo
+ * bloquea la luz diagonal del suelo => la escena se ve mas oscura. Por eso es un FLAG y no un
+ * cambio fijo: el A/B lo decide con los ojos, no con una teoria.
+ *
+ * <p>ESPEJO OBLIGATORIO: `VoxelOcclusion.occluded` (Java) tiene el mismo parametro.
+ */
+bool occluded(ivec3 a, ivec3 b, ivec3 org, bool strict) {
     int dx = b.x - a.x;
     int dy = b.y - a.y;
     int dz = b.z - a.z;
@@ -120,6 +141,23 @@ bool occluded(ivec3 a, ivec3 b, ivec3 org) {
             }
             if (mz) {
                 gz = solidRel(ivec3(ox, oy, pz), org);
+            }
+            // [DELTA] P7 (2026-10-20): LA REGLA ESTRICTA (el flag del A/B de la fuga).
+            //
+            // EL BUG (el reporte del General: "la luz atraviesa el muro que construi yo" y "la altura
+            // hace variar la luminancia"): con la regla de vanilla ("hacen falta DOS vecinos opacos
+            // para tapar la diagonal"), un muro de UN bloque cruzado en DIAGONAL deja pasar la luz: la
+            // rozada en X es el muro (solida) y la rozada en Y es aire => la luz se cuela. A la misma
+            // altura el muro SI tapa => el signo de la fuga depende de la ALTURA.
+            //
+            // EN VANILLA la luz no se propaga en diagonal (solo por caras) => un muro de un bloque
+            // tapa SIEMPRE. La regla estricta se acerca: en un paso de dos ejes, la luz NO pasa si
+            // CUALQUIER rozada esta solida.
+            if (strict) {
+                if (gx || gy || gz) {
+                    return true;
+                }
+                continue;
             }
             // POR DIAGONAL (la regla de vanilla): si uno de los dos cambia, la sonda [FieldProbe] da
             // desajustes. Ver `VoxelOcclusion.occluded` (Java) para el por que.

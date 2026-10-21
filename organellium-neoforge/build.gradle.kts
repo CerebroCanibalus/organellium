@@ -396,6 +396,11 @@ neoForge {
     providers.systemProperty("organellium.light.field.sample").orNull?.let {
         systemProperty("organellium.light.field.sample", it)
     }
+    // [DELTA] P7 (2026-10-20): la oclusion ESTRICTA (el A/B de la fuga de luz: con ella, un muro de
+    // un bloque tapa siempre, como en vanilla, donde la luz no se propaga en diagonal).
+    providers.systemProperty("organellium.light.field.strictOcclusion").orNull?.let {
+        systemProperty("organellium.light.field.strictOcclusion", it)
+    }
     // [DELTA] C3 (2026-10-19): alcance del campo y cuantas secciones sucias se hornean por frame.
     // Los dos con `orNull`: el default vive en el CODIGO (sigue el radio del jugador / 8).
     providers.systemProperty("organellium.light.field.range").orNull?.let {

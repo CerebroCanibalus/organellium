@@ -203,8 +203,14 @@ class VoxelOcclusionTest {
         assertTrue(include.contains("ivec3(ox, oy, pz)"), "tiene que mirar la celda rozada");
         // [DELTA] 2026-10-19 (noche): el ORDEN del march (emisor -> bloque) es parte de la regla: sin
         // esto el suelo no se ilumina. Si alguien lo da vuelta, este test lo dice.
-        assertTrue(bake.contains("occluded(ep, blk, org)"),
+        // [DELTA] P7 (2026-10-20): el march lleva el flag de la regla ESTRICTA de la esquina
+        // (`strict`), asi que la llamada tiene 4 argumentos (los tres computes y el rebote).
+        assertTrue(bake.contains("occluded(ep, blk, org, pc.pad != 0u)"),
                 "el compute tiene que marchar del EMISOR a la muestra");
+        // [DELTA] P7 (2026-10-20): la regla ESTRICTA tiene que existir en el include (el flag del A/B
+        // de la fuga de luz: un muro de un bloque tiene que tapar siempre, como en vanilla).
+        assertTrue(include.contains("if (strict)"),
+                "el include tiene que tener la regla estricta de la esquina");
         // [DELTA] P2: los DOS computes tienen que usar el MISMO include (una copia cada uno puede
         // divergir => la luz de la mano se veria distinta de la del mundo).
         assertTrue(bake.contains("#include \"organellium_occlusion.glsl\""),

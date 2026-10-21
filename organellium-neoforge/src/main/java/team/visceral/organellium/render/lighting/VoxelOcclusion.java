@@ -60,6 +60,18 @@ public final class VoxelOcclusion {
      * @param bx coordenada de bloque de MUNDO del destino (el bloque que se ilumina)
      */
     public static boolean occluded(Solid solid, int ax, int ay, int az, int bx, int by, int bz) {
+        return occluded(solid, ax, ay, az, bx, by, bz, false);
+    }
+
+    /**
+     * [DELTA] P7 (2026-10-20): EL MARCH CON LA REGLA ESTRICTA DE LA ESQUINA (el flag de A/B).
+     *
+     * <p>ESPEJO EXACTO de `occluded` del include `organellium_occlusion.glsl` (con el parametro
+     * `strict`). El flag es el mismo en los dos lados (`OrganelliumField.STRICT_OCCLUSION`) => la sonda
+     * [FieldProbe] no da desajustes por el flag.
+     */
+    public static boolean occluded(Solid solid, int ax, int ay, int az, int bx, int by, int bz,
+            boolean strict) {
         int dx = bx - ax;
         int dy = by - ay;
         int dz = bz - az;
@@ -121,6 +133,16 @@ public final class VoxelOcclusion {
                 }
                 if (mz) {
                     gz = solid.solid(ox, oy, pz);
+                }
+                // [DELTA] P7 (2026-10-20): LA REGLA ESTRICTA (el flag del A/B de la fuga). Con ella, un
+                // paso de dos ejes NO pasa si CUALQUIER rozada esta solida (un muro de un bloque
+                // tapa siempre, como en vanilla, donde la luz no se propaga en diagonal).
+                // ESPEJO: `organellium_occlusion.glsl`.
+                if (strict) {
+                    if (gx || gy || gz) {
+                        return true;
+                    }
+                    continue;
                 }
                 // [DELTA] 2026-10-19: LA ESQUINA, POR DIAGONAL (la regla de vanilla).
                 //

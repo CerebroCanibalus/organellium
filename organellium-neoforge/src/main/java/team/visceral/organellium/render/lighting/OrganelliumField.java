@@ -79,6 +79,29 @@ import static org.lwjgl.vulkan.VK10.vkCmdPipelineBarrier;
  */
 public final class OrganelliumField {
 
+    /**
+     * [DELTA] P7 (2026-10-20): LA OCLUSION ESTRICTA (el A/B de la fuga de luz).
+     *
+     * <p>EL BUG (el reporte del General del 2026-10-20: "la luz atraviesa el muro que construi yo" y
+     * "la altura hace variar la luminancia"): con la regla de vanilla de la esquina ("hacen falta DOS
+     * vecinos opacos para tapar la diagonal"), un muro de UN bloque cruzado en DIAGONAL deja pasar la
+     * luz (la rozada en X es el muro, la rozada en Y es aire => la luz se cuela). A la misma altura el
+     * muro SI tapa => el signo de la fuga depende de la ALTURA (justo lo que reporto).
+     *
+     * <p>En VANILLA la luz no se propaga en diagonal (solo por caras) => un muro de un bloque tapa
+     * SIEMPRE. La regla estricta se acerca: en un paso de dos ejes, la luz NO pasa si CUALQUIER
+     * rozada esta solida.
+     *
+     * <p>POR QUE ES UN FLAG Y NO UN CAMBIO FIJO: con la regla estricta, un cuerpo sobre el suelo
+     * bloquea la luz diagonal del suelo => la escena se ve mas oscura (el riesgo que el General vio
+     * hace dias). El A/B lo decide con los ojos, no con una teoria.
+     *
+     * <p>COMO VIAJA AL GPU: por el push constant (el relleno del horneado y del splat) => los shaders
+     * leen el flag y el include tiene las DOS reglas (`organellium_occlusion.glsl`).
+     */
+    public static final boolean STRICT_OCCLUSION =
+            Boolean.getBoolean("organellium.light.field.strictOcclusion");
+
     /** Kill-switch con el patron `?` del proyecto: default TRUE, `-D...=false` lo apaga. */
     public static final boolean ENABLED =
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.field", "true"));
@@ -100,7 +123,7 @@ public final class OrganelliumField {
      * ni lightmap. Existe para separar dos fallos que se ven IDENTICO (pantalla negra):
      * <b>"el campo no llega al shader"</b> y <b>"llega y la composicion lo tapa"</b>.
      *
-     * <p>Señaliza por {@code u_OrgField.w} = 2 (el mismo uniform del origen): no agrega ni un uniform
+     * <p>SeÃ±aliza por {@code u_OrgField.w} = 2 (el mismo uniform del origen): no agrega ni un uniform
      * nuevo, que en este backend son TRES lugares coordinados (campo Java + entrada en Uniforms +
      * miembro GLSL) y un cuarto lugar es una cuarta forma de romperlo.
      */
@@ -118,7 +141,7 @@ public final class OrganelliumField {
         Initializer.LOGGER.info("[OrganelliumField] modo debug del campo: {}", on ? "ON" : "OFF");
     }
 
-    /** ¿El modo debug del campo esta encendido? */
+    /** Â¿El modo debug del campo esta encendido? */
     public static boolean debug() {
         return debug;
     }
@@ -609,10 +632,12 @@ public final class OrganelliumField {
                 int pzs = (int) Math.floor(camZ / 16.0);
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
-                                + "apagados={} huerfanos={} jugadorEnLaCaja=({},{},{})",
+                                + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
+                                + "jugadorEnLaCaja=({},{},{})",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
+                        VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
                         pzs - VoxelOccupancyBuffer.originSz());
@@ -779,7 +804,7 @@ public final class OrganelliumField {
      */
     public static void markDirtyAroundWorld(int wx, int wy, int wz) {
         // [DELTA] P7 (2026-10-20): EL MUNDO CAMBIO (los emisores o la geometria). El far tier depende
-        // de esto => su gather se recalcula. Sin esta señal, el far tier se recalculaba en cada
+        // de esto => su gather se recalcula. Sin esta seÃ±al, el far tier se recalculaba en cada
         // horneado (frame a frame) para obtener el mismo resultado.
         worldVersion++;
         int ox = VoxelOccupancyBuffer.originSx();
@@ -1509,7 +1534,7 @@ public final class OrganelliumField {
         }
     }
 
-    /** ¿Esta seccion (de mundo) esta en la cola de horneado? */
+    /** Â¿Esta seccion (de mundo) esta en la cola de horneado? */
     private static boolean enCola(int wx, int wy, int wz) {
         for (int i = 0; i < queueCount; i++) {
             if (QUEUE[i * 3] == wx && QUEUE[i * 3 + 1] == wy && QUEUE[i * 3 + 2] == wz) {
@@ -1937,7 +1962,7 @@ public final class OrganelliumField {
                 PUSH.putInt(orgX);
                 PUSH.putInt(orgY);
                 PUSH.putInt(orgZ);
-                PUSH.putInt(0);
+                PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 
@@ -2064,7 +2089,8 @@ public final class OrganelliumField {
             // [DELTA] P7.4 (2026-10-20): el peso del REBOTE en la composicion (float). 1.0 = tal cual
             // (el rebote ya trae su propia atenuacion por salto, que es el knob del compute).
             SPLAT_PUSH.putFloat(1.0f);
-            SPLAT_PUSH.putInt(0);
+            // [DELTA] P7 (2026-10-20): el flag de oclusion ESTRICTA (pad1). Ver `STRICT_OCCLUSION`.
+            SPLAT_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
             SPLAT_PUSH.putInt(0);
             SPLAT_PUSH.flip();
             // [DELTA] P2-fix (2026-10-20): EL PIPELINE TIENE QUE BINDearSE (si no, el dispatch corre
@@ -2153,7 +2179,7 @@ public final class OrganelliumField {
      * (la regla de vanilla para la diagonal: hacen falta DOS vecinos opacos para taparla).
      */
     private static boolean occluded(int ax, int ay, int az, int bx, int by, int bz) {
-        return VoxelOcclusion.occluded(GRID, ax, ay, az, bx, by, bz);
+        return VoxelOcclusion.occluded(GRID, ax, ay, az, bx, by, bz, STRICT_OCCLUSION);
     }
 
     /** La grilla real como predicado de solidez (el mismo que usa el espejo de CPU). */
