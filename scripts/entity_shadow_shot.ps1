@@ -29,7 +29,9 @@ param(
     # El umbral de "cambio" (0..255) del diff.
     [int]$Threshold = 8,
     # El % minimo de pixeles que tienen que cambiar para dar el PASS.
-    [double]$MinPct = 0.05,
+    # OJO: 5% es el umbral REAL (medido el 2026-10-21): con la sombra ON da 31,96% y con la sombra OFF
+    # da 0,55% (ruido) => un umbral por debajo de 5% daria PASS con la sombra apagada (falso positivo).
+    [double]$MinPct = 5,
     [int]$Wait = 90,
     [int]$Settle = 150,
     # El timeout de cada corrida (la escena del proyecto es pesada: ~9.000 bloques y el mundo del
