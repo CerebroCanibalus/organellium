@@ -70,10 +70,21 @@ const int ENT_MAX_CUBES = 12;
 const int ENT_CUBE_UINTS = 6;
 const int ENT_CUBE_BASE = ENT_MAX * ENT_HEADER_UINTS;
 
-// EL ATLAS: 1024 x 128 texeles (1 byte por muestra, la misma grilla que el campo).
+// [DELTA] P8-bis (2026-10-21): EL ATLAS DE SOMBRA A RESOLUCION DE BLOQUE.
+//
+// EL PROBLEMA que arregla (el "lo que mas duele" del General): el atlas era de 1 byte por MUESTRA
+// (la grilla del campo: 2x2x2 bloques) => la silueta del mob salia QUANTIZADA a 2 bloques (la sombra
+// se veía como una mancha gruesa con los bordes escalonados de 2 en 2).
+//
+// EL ARREGLO: el atlas pasa a 1 byte por BLOQUE. El layout: 256 tiles (el anillo) de 64x64 texeles;
+// cada tile = una seccion de 16^3 bloques (16 rebanadas de z en una rejilla de 4x4 de 16x16).
+// => 1024 x 1024 texeles = 1 MB (antes 128 KB). ESPEJO EXACTO del include de lectura
+// (`organellium_field.glsl`, funcion `orgEntityShadow`): si divergen, la sombra sale corrida.
 const uint ATLAS_W = 1024u;
-const uint ATLAS_H = 128u;
+const uint ATLAS_H = 1024u;
 const uint ATLAS_TEXELS = ATLAS_W * ATLAS_H;
+const int SHADOW_TILE_W = 64;
+const int SHADOW_TILE_H = 64;
 
 // Los rayos por entidad para muestrear la silueta (un disco de Fibonacci).
 const int SILUETTE_RAYS = 16;
@@ -120,8 +131,18 @@ vec3 siluetaCentro(int cubeBase, int n) {
     return (lo + hi) * 0.5;
 }
 
-/** Marca la MUESTRA del campo que contiene el punto `p` (la sombra vive en la grilla del campo). */
-void marcarMuestra(vec3 p) {
+/**
+ * [DELTA] P8-bis (2026-10-21): MARCA UN BLOQUE (la resolucion de la sombra).
+ *
+ * <p>El atlas tiene 1 byte por BLOQUE (no por muestra): el bloque se localiza en su seccion de mundo
+ * y su posicion dentro de la seccion (0..15) se traduce al texel de su tile (16 rebanadas de z en una
+ * rejilla de 4x4 de 16x16 dentro de un tile de 64x64).</p>
+ *
+ * <p>`amount` = la atenuacion YA APLICADA (0 = sin sombra; k = la fuerza de la sombra). Se escribe
+ * el valor FINAL y no un 0/1 para que el lector solo tenga que hacer `1 - sh` (asi el shader del
+ * terreno no necesita ningun uniforme extra).</p>
+ */
+void marcarBloque(vec3 p, float amount) {
     ivec3 b = ivec3(floor(p));
     ivec3 sec = ivec3(orgSectionOf(b.x), orgSectionOf(b.y), orgSectionOf(b.z));
     ivec3 org = ivec3(int(pc.orgSecX), int(pc.orgSecY), int(pc.orgSecZ));
@@ -130,18 +151,14 @@ void marcarMuestra(vec3 p) {
             || rel.z < 0 || rel.z >= BOX_Z) {
         return;                           // fuera de la caja de luz: sin dato
     }
-    // El indice de la MUESTRA dentro de la seccion (cada muestra son 2x2x2 bloques).
-    int mx = (b.x - sec.x * 16) / 2;
-    int my = (b.y - sec.y * 16) / 2;
-    int mz = (b.z - sec.z * 16) / 2;
-    if (mx < 0 || mx > 7 || my < 0 || my > 7 || mz < 0 || mz > 7) {
-        return;
-    }
+    ivec3 l = b - sec * 16;              // la posicion dentro de la seccion (0..15)
     int slot = orgRingSlot(sec);
     int tileX = slot % TILES_PER_ROW;
     int tileY = slot / TILES_PER_ROW;
-    ivec2 texel = ivec2(tileX * TILE_W + my * 8 + mx, tileY * TILE_H + mz);
-    imageStore(shadowAtlas, texel, vec4(1.0));
+    int slice = l.z;
+    ivec2 texel = ivec2(tileX * SHADOW_TILE_W + (slice / 4) * 16 + l.x,
+                        tileY * SHADOW_TILE_H + (slice % 4) * 16 + l.y);
+    imageStore(shadowAtlas, texel, vec4(amount));
 }
 
 void main() {
@@ -276,10 +293,27 @@ void main() {
         if (!ok) {
             continue;
         }
-        // 4) LA PROYECCION: desde el punto de la silueta, siguiendo la LUZ (dir) hasta el alcance
-        //    del emisor => las muestras que quedan en sombra.
+        // 4) LA PROYECCION: desde el punto de la silueta, en CONTRA de la LUZ (dir apunta HACIA el
+        //    emisor => la sombra va hacia `-dir`), hasta el alcance del emisor => los BLOQUES que
+        //    quedan en sombra.
+        //
+        //    [DELTA] P8-bis (2026-10-21): EL SIGNO. `dir` = del emisor HACIA la entidad (o sea, la
+        //    direccion en la que VIAJA la luz) => la sombra se proyecta en la direccion OPUESTA
+        //    (`-dir`), que es donde NO hay luz. Con el signo viejo (`+dir`) la sombra se dibujaba
+        //    ENCIMA del mob, hacia la antorcha (del lado iluminado) => en la practica no se veia
+        //    (la tapaba el propio mob) y el test automatico no lo cazaba (medido el 2026-10-21).
+        //
+        //    [DELTA] P8-bis (2026-10-21): se marca a RESOLUCION DE BLOQUE (no de muestra de 2x2x2):
+        //    la silueta del mob se ve con el detalle real del bloque.
+        //
+        //    OJO: el rayo NO se para en el primer bloque SOLIDO (medido el 2026-10-21: con el corte,
+        //    un mob parado SOBRE una jaula de barriers recibia el rayo en el primer paso => la
+        //    sombra quedaba en UN bloque => invisible). El rayo marca el AIRE que atraviesa (que
+        //    es donde se ve la sombra: la cara superior del suelo) y sigue hasta el alcance.
+        //
+        //    `pc.k` = la atenuacion (se escribe YA APLICADA: el lector hace `1 - sh`).
         for (float s = 0.0; s <= float(bestReach); s += 0.5) {
-            marcarMuestra(q + dir * s);
+            marcarBloque(q - dir * s, pc.k);
         }
     }
 }

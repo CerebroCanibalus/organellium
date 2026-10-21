@@ -153,4 +153,11 @@ abstract class TerrainPipelineBase {
     @Sampler(binding = 7) int Sampler7;
     @Sampler(binding = 8) int Sampler8;
     @Sampler(binding = 9) int Sampler9;
+    // [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES A RESOLUCION DE BLOQUE (1 byte por
+    // bloque), la escribe el compute `field_shadow` y la lee el VERTEX del terreno.
+    // Por que el binding 10: los que ya estaban son 2 (Sampler0), 3 (Sampler2), 5 (la grilla de
+    // ocupacion), 6 (el campo) y 7/8/9 (las cascadas del CSM del sol) => el 10 estaba libre.
+    // OJO: el SLOT lo resuelve el NOMBRE del campo (`SamplerTextureSlot`), no el binding => el
+    // nombre tiene que ser `Sampler10` (y el shader declara `layout (binding = 10) ... Sampler10`).
+    @Sampler(binding = 10) int Sampler10;
 }

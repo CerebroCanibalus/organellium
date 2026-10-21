@@ -30,9 +30,16 @@ layout (binding = 3) uniform sampler2D Sampler2;
 // [DELTA] C2c (2026-10-19): el CAMPO, en la etapa VERTEX (mismo binding 6: el descriptor es visible
 // en todas las etapas graficas).
 layout (binding = 6) uniform usampler2D Sampler6;
+// [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES a resolucion de bloque (mismo sampler y
+// mismo motivo que en terrain.vsh: el binding es el hueco del descriptor set y el indice de textura
+// lo resuelve el NOMBRE `Sampler10`).
+layout (binding = 10) uniform sampler2D Sampler10;
 
 // [DELTA] C2c (2026-10-19): muestreo del campo (despues del UBO: usa `u_OrgField` y `Sampler6`).
 #include "organellium_field.glsl"
+// [DELTA] P8-bis (2026-10-21): la sombra de las entidades (1 byte por bloque). Despues del UBO
+// (usa `u_OrgField`/`u_OrgFieldSec`) y de `Sampler10`.
+#include "organellium_shadow.glsl"
 
 
 layout (location = 0) out float vertexDistance;
@@ -81,6 +88,9 @@ void main() {
         // [DELTA] P0 (2026-10-20): ESCALAR, NO RECORTAR (mismo cambio que terrain.vsh: el recorte por
         // canal corria el HUE). Ver `orgScaleToBudget` en organellium_field.glsl.
         vec3 own = orgScaleToBudget(fld.rgb, room);
+        // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (solo al termino del campo, no al
+        // cielo). Mismo cambio que en terrain.vsh.
+        own *= orgEntityShadow(preWavePos);
         lightCol = Color.rgb * skyTerm + mix(Color.rgb * blockTerm, own, fld.a);
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment (ver terrain.vsh).
         vSkyPart = Color.rgb * skyTerm;

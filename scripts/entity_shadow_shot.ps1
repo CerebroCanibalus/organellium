@@ -23,8 +23,9 @@
 param(
     # [DELTA] 2026-10-21: flags extra del juego (para el A/B).
     [string[]]$Extra = @(),
-    # La region de interes (x,y,w,h en pixeles) donde se mide la sombra. Por defecto: la franja a la
-    # DERECHA del mob (donde cae la sombra) y libre del chat (que ocupa la esquina inferior izquierda).
+    # La region de interes (x,y,w,h en pixeles) donde se mide la sombra. Por defecto: el suelo DEBAJO
+    # del mob (la sombra cae al sur, hacia la camara, con la fuente al norte) y SIN el mob encima
+    # (si el mob esta en la region, el diff mide al mob, no a su sombra: medido el 2026-10-21).
     [string]$Rect = '',
     # El umbral de "cambio" (0..255) del diff.
     [int]$Threshold = 8,
@@ -55,23 +56,54 @@ $ErrorActionPreference = 'Stop'
 # [DELTA] 2026-10-21: el script es el DUEÑO del cliente de pruebas => mata el cliente que haya
 # vivo (si no, ese proceso se COME el `benchmark-request.txt` y la corrida no mide nada: fue lo que
 # paso la primera vez). Con `-KeepAlive` no se mata (para depurar a mano).
-if (-not $KeepAlive) {
-    # OJO: el filtro tiene que ser EXACTAMENTE el de `light_shot.ps1` (si no, el cliente vivo se
-    # escapa y se come el `benchmark-request.txt` => la corrida no mide nada).
+# [DELTA] 2026-10-21: EL ARNES MATABA EL CLIENTE VIVO SOLO AL PRINCIPIO => DOS CLIENTES A LA VEZ.
+#
+# EL SINTOMA (medido el 2026-10-21): el log dice "El proceso no tiene acceso al archivo porque otro
+# proceso tiene bloqueada una parte del archivo" => dos clientes escribiendo el MISMO `latest.log` y
+# peleando por el `benchmark-request.txt` => la captura sale de la corrida equivocada (la foto del
+# "con mob" era la del "sin mob" en otro sitio) => el diff da 0,03% y el test dice FAIL sin que la
+# sombra tenga nada que ver.
+#
+# POR QUE PASABA: el `runClient` del PRIMER disparo deja el cliente vivo un rato (el crash del
+# teardown de Vulkan es al final, y el proceso puede tardar en morir) => el segundo disparo arranca
+# con el primero todavia en pie.
+#
+# EL ARREGLO: matar al cliente vivo ANTES DE CADA disparo (no solo al principio) y ESPERAR a que
+# muera de verdad.
+function Stop-AliveClients {
     $alive = Get-CimInstance Win32_Process -Filter "Name='java.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -match 'devlaunch|net\.minecraft\.client\.main|MinecraftLauncher' }
     foreach ($p in $alive) {
         Write-Host "[INFO] entity_shadow_shot: matando el cliente vivo (PID $($p.ProcessId))"
         Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
     }
-    # Y ESPERAR a que se mueran de verdad: el `light_shot` comprueba al arrancar y si el proceso
-    # sigue ahi (un zombie de 3 s) aborta la corrida (medido el 2026-10-21: fallo dos veces).
+    # Y ESPERAR a que se mueran de verdad (un zombie de 3 s suffitia para corromper la corrida).
     for ($i = 0; $i -lt 15; $i++) {
         $left = Get-CimInstance Win32_Process -Filter "Name='java.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -match 'devlaunch|net\.minecraft\.client\.main|MinecraftLauncher' }
         if (-not $left) { break }
         Start-Sleep -Seconds 1
     }
+    # Y QUE NO QUEDE EL LOG BLOQUEADO: si el cliente anterior sigue con el `latest.log` abierto, el
+    # nuevo falla al escribirlo ("otro proceso tiene bloqueada una parte del archivo") y la captura
+    # se pierde.
+    for ($i = 0; $i -lt 10; $i++) {
+        $log = Join-Path (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'organellium-neoforge') $GameDir) 'logs\latest.log'
+        if (-not (Test-Path $log)) { break }
+        try {
+            $fs = [System.IO.File]::Open($log, 'Open', 'ReadWrite', 'None')
+            $fs.Close()
+            break
+        } catch {
+            Start-Sleep -Seconds 1
+        }
+    }
+}
+
+if (-not $KeepAlive) {
+    # OJO: el filtro tiene que ser EXACTAMENTE el de `light_shot.ps1` (si no, el cliente vivo se
+    # escapa y se come el `benchmark-request.txt` => la corrida no mide nada).
+    Stop-AliveClients
 }
 
 $ScriptRoot = $PSScriptRoot
@@ -90,17 +122,35 @@ if (-not (Test-Path $ShotDir)) { New-Item -ItemType Directory -Path $ShotDir -Fo
 # OJO: `difficulty normal` ANTES de summonar: en modo PACIFICO los mobs hostiles (el zombie)
 # desaparecen al instante => el summon no servia de nada y no habia ningun mob en la lista (ni un log
 # de su modelo): medido el 2026-10-21. Y `doMobSpawning false` para que no llene el mundo de mobs.
-$base = 'tp @s 0 106 18 180 18;gamemode spectator;difficulty normal;gamerule doMobSpawning false;fill -10 99 -10 10 109 10 stone;fill -10 100 -10 10 109 10 air;fill 10 99 -10 10 103 10 stone;fill -5 100 0 -5 103 0 stone;setblock 0 100 2 minecraft:torch;time set midnight;gamerule doDaylightCycle false'
+$base = 'tp @s 0 106 18 180 18;gamemode spectator;difficulty normal;gamerule doMobSpawning false;fill -10 99 -10 10 109 10 stone;fill -10 100 -10 10 109 10 air;fill 10 99 -10 10 103 10 stone;fill -5 100 0 -5 103 0 stone;time set midnight;gamerule doDaylightCycle false'
+# [DELTA] 2026-10-21: LA FUENTE DE LUZ DEL MOB (un glowstone al NORTE, a la altura del pecho) Y
+# **SE BORRA LA ANTORCHA VIEJA** (que se quedaba en el mundo de las corridas anteriores).
+#
+# POR QUE (medido el 2026-10-21, la causa de que la sombra saliera hacia el NORTE): con la antorcha
+# de la escena (en (0,100,2), a la altura de los PIES del mob en (0,101,4)) la luz le llegaba AL MOB
+# DE ABAJO => la sombra se proyectaba HACIA ARRIBA => flotaba en el aire y nunca tocaba el suelo.
+# Y ADEMAS: la antorcha (nivel 14, distancia 2 => i255=218) le GANABA al glowstone (nivel 15,
+# distancia 4 => i255=187) => el "emisor dominante" era la antorcha, no el glowstone => la sombra
+# apuntaba hacia la antorcha (al norte) y no hacia el sur (hacia la camara) => invisible en la region
+# que mide el test. => hay que BORRARLA (`setblock ... air`) para que la unica fuente sea el glowstone.
+$fuente = 'setblock 0 100 2 air;setblock 0 102 0 minecraft:glowstone'
 # EL MOB va en (0,101,4) (a 14 de la camara => se ve de tamano decente), ENCERRADO en un hueco de 1x2
 # con BARRIERS (que son TRANSPARENTES => la jaula no tapa la silueta; con stone el mob se veia
 # "volteado"/tapado) y ABIERTO AL SUR (hacia la camara).
 # OJO 1: el hueco es de y=101..102 => el zombie se spawnea en (0,101,4) (pies en 101); spawneado en
 # 100 quedaba medio enterrado (medido el 2026-10-21: "la caja esta volteada").
-# OJO 2: la ANTORCHA va PEGADA al mob, al NORTE (0,100,2) => la luz va hacia el sur => la sombra del
-# mob cae al sur, en el primer plano, en el centro de la imagen (la region que mide el diff).
+# OJO 2 (medido el 2026-10-21): el `kill @e` AL PRINCIPIO NO MATA a los zombies que ya estan en el
+# MUNDO GUARDADO (si su chunk no esta cargado, el servidor no los tiene en memoria => no hay nada que
+# matar; y cuando el chunk carga, el zombie vuelve). => el `kill` va DESPUES de un `wait` (para que
+# el chunk este cargado) y se repite. Sin esto, la escena "sin mob" salia CON mob => el diff daba
+# 0,000% y el FAIL no tenia nada que ver con la sombra.
 $jaula = 'fill -1 100 3 1 100 5 barrier;fill -1 101 3 -1 102 5 barrier;fill 1 101 3 1 102 5 barrier;fill -1 101 5 1 102 5 barrier'
-$conMob = "kill @e[type=zombie];$base;$jaula;summon minecraft:zombie 0 101 4"
-$sinMob = "kill @e[type=zombie];$base"
+# [DELTA] 2026-10-21: EL MOB CONGELADO (`NoAI`), porque SINLO el test NO ES DETERMINISTA: el zombie
+# camina (la jaula esta abierta por el norte) => su sombra cambia de sitio entre las dos capturas
+# => el diff mide el movement, no la sombra (medido el 2026-10-21: la sombra salia en un sitio y al
+# dia siguiente en otro).
+$conMob = "kill @e[type=zombie];$base;wait 40;kill @e[type=zombie];$fuente;$jaula;summon minecraft:zombie 0 101 4;wait 20;data merge entity @e[type=zombie,limit=1] {NoAI:1b}"
+$sinMob = "kill @e[type=zombie];$base;wait 40;kill @e[type=zombie];$fuente"
 
 # LA CAMARA: al sur, mirando al NORTE (yaw 180: en Minecraft el yaw 0 mira al SUR) y hacia abajo.
 $cam = '0 106 18 180 18'
@@ -144,6 +194,10 @@ function Write-Request([string]$name, [string]$cmds) {
 
 function Invoke-Shot([string]$name, [string]$cmds) {
     Write-Host "[INFO] entity_shadow_shot: la escena $name (timeout $TimeoutSec s)"
+    # [DELTA] 2026-10-21: matar al cliente vivo ANTES de cada disparo (si no, dos clientes a la vez
+    # se pelean por el log y por el `benchmark-request.txt` => la captura es de la corrida
+    # equivocada; medido: el diff dio 0,03% y el FAIL no tenia nada que ver con la sombra).
+    if (-not $KeepAlive) { Stop-AliveClients }
     Write-Request $name $cmds
     # El exit code NO se propaga: el cliente CRASHEA al salir (el teardown de Vulkan: -1073740791, el
     # crash conocido del proyecto) => el gradle sale con 1 aunque la captura este hecha. Lo que manda
@@ -183,7 +237,7 @@ if (-not (Test-Path $a) -or -not (Test-Path $b)) {
 }
 
 # La region por defecto: la franja a la DERECHA del mob (donde cae la sombra) y libre del chat.
-if ($Rect -eq '') { $Rect = '1000,450,500,350' }
+if ($Rect -eq '') { $Rect = '890,580,180,140' }
 
 Write-Host "[INFO] entity_shadow_shot: el diff de la region $Rect (donde cae la sombra)"
 $diffOut = Join-Path $ShotRoot 'eshadow-diff.png'

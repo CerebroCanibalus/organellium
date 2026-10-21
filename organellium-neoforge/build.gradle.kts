@@ -463,6 +463,12 @@ neoForge {
     providers.systemProperty("organellium.light.entityShadow.strength").orNull?.let {
         systemProperty("organellium.light.entityShadow.strength", it)
     }
+    // [DELTA] P8-bis (2026-10-21): EL MODO DEBUG DE LA SOMBRA (pinta la mascara de sombra). Es un
+    // INSTRUMENTO (off por defecto) => lo que lo enciende va en un -D (y hay que reenviarlo, o el
+    // `JavaExec` no lo hereda y el flag se queda en el daemon: landmine del proyecto).
+    providers.systemProperty("organellium.light.shadow.debug").orNull?.let {
+        systemProperty("organellium.light.shadow.debug", it)
+    }
     // [DELTA] P8 (2026-10-21): la luz DINAMICA (la antorcha en la mano). El default vive en el
     // codigo (`DynLightSource.ENABLED`, OFF) => con `orNull` no se pisa (bug sistemico de flags).
     providers.systemProperty("organellium.render.dynamicLight.gain").orNull?.let {

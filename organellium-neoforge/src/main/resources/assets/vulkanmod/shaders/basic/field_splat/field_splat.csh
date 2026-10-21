@@ -86,13 +86,15 @@ layout (push_constant) uniform SplatPush {
 // elegido (es luz EXTRA, no una segunda luz: el rebote ES la misma luz, la que bounced).
 layout(binding = 6, rgba8) readonly uniform image2D farBounce;
 
-// [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES (1 byte por muestra, la misma grilla que el
-// campo). La escribe el compute `basic/field_shadow/field_shadow`: cada entidad proyecta su silueta
-// a lo largo de la luz que la ilumina => aqui solo se RECORTA la luz que ya hay.
-//   0 = sin sombra; 255 = la muestra esta en la sombra de una entidad.
-// ES UN RECORTE, NO UNA LUZ: no se suma nada => no aparece doble luz ni cambia el tono => combina
-// con la luz de bloque por construccion.
-layout(binding = 7, r8) readonly uniform image2D shadowAtlas;
+// [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES YA NO SE APLICA AQUI.
+// Antes este compute multiplicaba el total por `1 - k * sh` (con `sh` = el atlas de sombra, que era
+// de 1 byte por MUESTRA de 2x2x2 => la silueta del mob salia quantizada a 2 bloques: "lo que mas
+// duele"). Ahora el atlas de sombra es de 1 byte por BLOQUE y lo aplica el VERTEX del terreno
+// (`organellium_shadow.glsl`), sobre el mismo termino (el campo) => la misma semantica, el doble de
+// resolucion y el splat sale mas barato (ya no carga el atlas).
+// OJO: la DECLARACION del atlas desaparece de este shader (no solo deja de usarse): los recursos del
+// compute se bindean por POSICION (la lista de `bindResources` = los bindings 0..N-1 del GLSL) => si
+// el shader declarara el binding 7 sin que nadie lo bindee, el descriptor set queda incompleto.
 
 void main() {
     // El workgroup ES una seccion de la caja: dispatch(BOX_X, BOX_Y, BOX_Z).
@@ -232,15 +234,9 @@ void main() {
         // => la luz DIRECTA no entra al pipeline del rebote (solo la cola).
         vec3 bounce = imageLoad(farBounce, farTexel(farSlot)).rgb * pc.pad0 * farAllowed;
         vec3 total = chosen + bounce;
-        // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES. El factor viene del compute que
-        // proyecta la silueta de cada entidad a lo largo de la luz que la ilumina => la sombra cae
-        // del lado correcto (detras del mob) y no alrededor.
-        // `pc.pad2` = la atenuacion (los bits de un float); 0 = sin sombra (el flag OFF).
-        float kShadow = uintBitsToFloat(pc.pad2);
-        if (kShadow > 0.0) {
-            float sh = imageLoad(shadowAtlas, texel).r;   // 0 = sin sombra; 1 = en la sombra
-            total *= (1.0 - kShadow * sh);
-        }
+        // [DELTA] P8-bis (2026-10-21): aqui YA NO se recorta la luz con la sombra de las entidades: la
+        // aplica el VERTEX del terreno, con el atlas de 1 byte por BLOQUE (aqui era por muestra de
+        // 2x2x2 => la silueta del mob salia gruesa). Mismo termino y misma semantica.
         outv.r = uint(clamp(total.r, 0.0, 1.0) * 255.0 + 0.5);
         outv.g = uint(clamp(total.g, 0.0, 1.0) * 255.0 + 0.5);
         outv.b = uint(clamp(total.b, 0.0, 1.0) * 255.0 + 0.5);

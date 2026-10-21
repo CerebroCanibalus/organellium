@@ -40,10 +40,20 @@ layout (binding = 3) uniform sampler2D Sampler2;
 // TODAS las etapas graficas (`ImageDescriptor.getStages` = ALL_GRAPHICS) => el mismo binding 6 sirve
 // para el vertex y para el fragment.
 layout (binding = 6) uniform usampler2D Sampler6;
+// [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES, A RESOLUCION DE BLOQUE (1 byte por
+// bloque). La escribe el compute `basic/field_shadow/field_shadow` y la lee el VERTEX (la sombra se
+// aplica a la luz del CAMPO, que es la que la compone; el cielo no se sombrea).
+// OJO: el binding (10) y el indice de textura (10, por el NOMBRE `Sampler10`) son cosas distintas:
+// el binding es el hueco del descriptor set y el indice lo resuelve `SamplerTextureSlot`.
+// El slot 10 estaba libre (5 = la grilla de ocupacion, 6 = el campo, 7/8/9 = las cascadas del sol).
+layout (binding = 10) uniform sampler2D Sampler10;
 
 // [DELTA] C2c (2026-10-19): el muestreo del campo (compartido con el fragment). Va DESPUES del UBO
 // porque usa `u_OrgField` y `Sampler6`.
 #include "organellium_field.glsl"
+// [DELTA] P8-bis (2026-10-21): la sombra de las entidades (1 byte por BLOQUE). Despues del UBO
+// porque usa `u_OrgField`/`u_OrgFieldSec`, y despues de `Sampler10`.
+#include "organellium_shadow.glsl"
 
 
 layout (location = 0) out float vertexDistance;
@@ -99,7 +109,12 @@ void main() {
     // la vez, sin poder decir cual de los dos mentia (costo: horas).
     // AHORA: el vertex pinta el MISMO valor que aplica (el `fld` de la rama normal) y el fragment
     // lo muestra tal cual => lo que se ve ES la luz que se va a aplicar.
-    if (u_OrgField.w > 1.5) {
+    if (u_OrgField.w > 2.5) {
+        // [DELTA] P8-bis (2026-10-21): EL MODO DEBUG DE LA SOMBRA: la MASCARA (1 = sin sombra;
+        // 0,35 = en la sombra). Es un INSTRUMENTO (off por defecto): dice donde esta la silueta
+        // proyectada sin el ruido de la luz. Lo enciende `-Dorganellium.light.shadow.debug=true`.
+        lightCol = vec3(orgEntityShadow(preWavePos));
+    } else if (u_OrgField.w > 1.5) {
         vec4 fldDbg = orgFieldMask(preWavePos);
         lightCol = fldDbg.rgb * 3.0 + vec3(0.0, 0.0, 0.2);
     } else if (u_FieldSky > 0.5) {
@@ -115,6 +130,11 @@ void main() {
         // cielo de dia el canal mas fuerte se recortaba antes y el HUE se corria (el rojo se volvia
         // naranja). Escalar el color entero conserva el tono y recorta solo la energia.
         vec3 own = orgScaleToBudget(fld.rgb, room);
+        // [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES. Se aplica SOLO al termino del
+        // campo (`own`), NO al cielo: el cielo no lo tapa un mob (y el sol tiene su propia sombra).
+        // ES LO MISMO QUE HACIA EL SPLAT (que multiplicaba el total del composito por `1 - k*sh`),
+        // pero a RESOLUCION DE BLOQUE (el splat era a 2x2x2 => la silueta del mob salia gruesa).
+        own *= orgEntityShadow(preWavePos);
         // Dentro de la caja el campo REEMPLAZA al termino de bloque de vanilla (si se sumaran, la misma
         // luz entraria dos veces); fuera entra el de vanilla; en el borde, el fade del campo mezcla.
         lightCol = Color.rgb * skyTerm + mix(Color.rgb * blockTerm, own, fld.a);

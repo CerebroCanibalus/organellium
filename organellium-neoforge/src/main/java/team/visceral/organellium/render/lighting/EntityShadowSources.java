@@ -99,6 +99,16 @@ public final class EntityShadowSources {
     /** De grados a radianes. */
     private static final float DEG2RAD = (float) (Math.PI / 180.0);
 
+    /** La posicion de la ULTIMA entidad publicada (para la telemetria: donde esta el mob). */
+    private static volatile int lastX;
+    private static volatile int lastY;
+    private static volatile int lastZ;
+
+    /** La posicion de la ultima entidad publicada (la telemetria del log). */
+    public static String lastPos() {
+        return lastX + "," + lastY + "," + lastZ;
+    }
+
     public static final int BYTES =
             (MAX * HEADER_UINTS + MAX * MAX_CAJAS * CUBE_UINTS) * Integer.BYTES;
 
@@ -237,10 +247,19 @@ public final class EntityShadowSources {
             //   La ROTACION se aplica DESPUES, por entidad (ver `rotar`), porque depende del yaw del
             //   CUERPO, que cambia en cada frame => no se puede cachear por tipo.
             //
-            // [DELTA] P8 (2026-10-21): EL BUG DE LA "CAJA VOLTEADA" (lo|reporto el General): el pose
-            // del render YA 应用 el yaw del cuerpo (`180 - bodyYaw`) y el shader lo VOLVIA a aplicar
-            // (`-bodyYaw`) => la rotacion total era `180 - 2*bodyYaw` => el mob salia girado al
-            // reves (y su sombra, hacia el lado equivocado). Ahora el yaw se aplica UNA sola vez.
+            // [DELTA] P8-bis (2026-10-21): LA CADENA DEL RENDER. La de `LivingEntityRenderer.render`
+            // es: `rot(yaw del cuerpo)` (lo pone `setupRotations`) -> `scale(-1,-1,1)` (el espejo)
+            // -> `translate(0,-1.501,0)` -> el modelo. El yaw es el TRANSFORM EXTERNO => se aplica al
+            // final, alrededor de la entidad.
+            //
+            // POR QUE LA CACHE NO LLEVA EL YAW: el yaw del CUERPO cambia en cada frame => no se
+            // puede cachear por tipo. Pero el espejo y el translate SI son fijos => la cache guarda
+            // las cajas YA en ese espacio y por entidad solo se aplica el yaw (alrededor de la
+            // entidad, que es su pivote).
+            //
+            // [DELTA] P8 (2026-10-21): EL BUG DE LA "CAJA VOLTEADA" (lo|reporto el General): el yaw
+            // se aplicaba con el signo equivocado (`-bodyYaw` en vez de `180 - bodyYaw`, que es lo
+            // que hace el render) => la silueta salia girada 180 grados de mas.
             PoseStack pose = new PoseStack();
             pose.scale(-1.0F, -1.0F, 1.0F);
             pose.translate(0.0F, -1.501F, 0.0F);
@@ -353,6 +372,9 @@ public final class EntityShadowSources {
                 STAGING_I.put(base, (int) ex);
                 STAGING_I.put(base + 1, (int) ey);
                 STAGING_I.put(base + 2, (int) ez);
+                lastX = (int) ex;
+                lastY = (int) ey;
+                lastZ = (int) ez;
                 STAGING_I.put(base + 3, 1);      // flags: tiene cajas
                 STAGING_I.put(base + 4, shape.length);
                 // El yaw del CUERPO. OJO: las cajas YA van rotadas (abajo), asi que aqui solo se
@@ -361,28 +383,33 @@ public final class EntityShadowSources {
                 STAGING_I.put(base + 5, (int) Math.round(bodyYaw * 100.0F));
                 STAGING_I.put(base + 6, 0);
                 STAGING_I.put(base + 7, 0);
-                // Las cajas (ya espejadas y con el offset del render) se ROTAN por el yaw del cuerpo
-                // (la MISMA rotacion que hace el render: `180 - bodyYaw`) y se llevan al mundo.
-                // OJO: se rotan ALREDEDOR de la entidad (su pivote), que es donde el render gira.
+                // [DELTA] P8-bis (2026-10-21): EL YAW, Y SOLO EL YAW.
+                //
+                // La cache por tipo ya tiene el ESPEJO y el TRANSLATE del render aplicados (la pose
+                // de arriba) => las cajas estan en el espacio "post-mirror, post-translate", relativo
+                // a la entidad. El yaw del render es el transform EXTERNO (`setupRotations` va antes
+                // que todo) => se aplica AL FINAL, alrededor de la entidad (su pivote).
+                //
+                // EL SIGNO: el render usa `Axis.YP.rotationDegrees(180 - bodyYaw)`; en la convencion
+                // del render (`x' = x*cos + z*sin`, `z' = -x*sin + z*cos`) eso es el angulo
+                // `180 - bodyYaw`. Antes se usaba `-bodyYaw` => la silueta salia girada 180 grados
+                // de mas (el "caja volteada" del General).
                 float yaw = (180.0F - bodyYaw) * DEG2RAD;
                 float cs = (float) Math.cos(yaw);
                 float sn = (float) Math.sin(yaw);
                 int cubeBase = MAX * HEADER_UINTS + n * MAX_CAJAS * CUBE_UINTS;
                 for (int c = 0; c < shape.length && c < MAX_CAJAS; c++) {
                     float[] box = shape[c];
-                    float lx = box[0];
-                    float ly = box[1];
-                    float lz = box[2];
+                    // El centro RELATIVO a la entidad (el yaw se aplica alrededor de ella).
+                    float cx = box[0] - ex;
+                    float cz = box[2] - ez;
                     // La rotacion (la convencion del render: `x' = x*cos + z*sin`).
-                    float rx = lx * cs + lz * sn;
-                    float rz = -lx * sn + lz * cs;
-                    // Alrededor de la entidad.
-                    rx += ex;
-                    rz += ez;
+                    float rx = cx * cs + cz * sn;
+                    float rz = -cx * sn + cz * cs;
                     int cubeIdx = cubeBase + c * CUBE_UINTS;
-                    STAGING_I.put(cubeIdx, (int) Math.round(rx * 16.0F));
-                    STAGING_I.put(cubeIdx + 1, (int) Math.round((ly + ey) * 16.0F));
-                    STAGING_I.put(cubeIdx + 2, (int) Math.round(rz * 16.0F));
+                    STAGING_I.put(cubeIdx, (int) Math.round((rx + ex) * 16.0F));
+                    STAGING_I.put(cubeIdx + 1, (int) Math.round((box[1] + ey) * 16.0F));
+                    STAGING_I.put(cubeIdx + 2, (int) Math.round((rz + ez) * 16.0F));
                     // La semi-extension NO se rota (es una aproximacion de la silueta).
                     STAGING_I.put(cubeIdx + 3, (int) Math.round(box[3] * 16.0F));
                     STAGING_I.put(cubeIdx + 4, (int) Math.round(box[4] * 16.0F));

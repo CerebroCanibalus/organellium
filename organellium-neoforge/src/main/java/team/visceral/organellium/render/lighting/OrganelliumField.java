@@ -66,6 +66,7 @@ import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
 import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
 import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_HOST_BIT;
 import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_TRANSFER_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
 import static org.lwjgl.vulkan.VK10.VK_QUEUE_FAMILY_IGNORED;
 import static org.lwjgl.vulkan.VK10.VK_WHOLE_SIZE;
 import static org.lwjgl.vulkan.VK10.vkCmdPipelineBarrier;
@@ -142,6 +143,13 @@ public final class OrganelliumField {
     private static volatile boolean debug =
             Boolean.getBoolean("organellium.light.field.debug");
 
+    /**
+     * [DELTA] P8-bis (2026-10-21): EL MODO DEBUG DE LA SOMBRA (pinta la mascara de sombra).
+     * Instrumento (default OFF). Se enciende con {@code -Dorganellium.light.shadow.debug=true}.
+     */
+    private static volatile boolean shadowDebug =
+            Boolean.getBoolean("organellium.light.shadow.debug");
+
     /** Enciende/apaga el modo debug DEL CAMPO en vivo (instrumento de juego). */
     public static void setDebug(boolean on) {
         debug = on;
@@ -206,6 +214,29 @@ public final class OrganelliumField {
 
     /** Slot del selector de texturas = binding del `@Sampler` en TerrainPipelineBase. */
     public static final int SLOT = 6;
+
+    /**
+     * [DELTA] P8-bis (2026-10-21): EL SLOT DE LA SOMBRA DE LAS ENTIDADES (1 byte por BLOQUE).
+     *
+     * <p>Es un slot APARTE del campo (6): la sombra tiene su propia resolucion (bloque) y su propio
+     * atlas (1 MB), asi que no puede vivir en el atlas del campo (que es de 2x2x2).</p>
+     *
+     * <p>El binding (10) y el indice de textura (10, por el nombre {@code Sampler10}) son cosas
+     * distintas: el binding es el hueco del descriptor set y el indice lo resuelve
+     * {@code SamplerTextureSlot}. Ver {@code TerrainPipelineBase}.</p>
+     */
+    public static final int SLOT_SHADOW = 10;
+
+    // [DELTA] P8-bis (2026-10-21): EL LAYOUT DEL ATLAS DE SOMBRA (1 byte por BLOQUE).
+    // 256 tiles (el anillo) de 64x64 texeles; cada tile = una seccion de 16^3 bloques (16 rebanadas
+    // de z en una rejilla de 4x4 de 16x16) => 1024x1024 texeles = 1 MB.
+    // ESPEJO EXACTO del compute `field_shadow.csh` y del include de lectura `organellium_shadow.glsl`.
+    public static final int SHADOW_TILE_W = 64;
+    public static final int SHADOW_TILE_H = 64;
+    public static final int SHADOW_ATLAS_W = TILES_PER_ROW * SHADOW_TILE_W;
+    public static final int SHADOW_ATLAS_H = TILES_PER_ROW * SHADOW_TILE_H;
+    public static final int SHADOW_TEXELS = SHADOW_ATLAS_W * SHADOW_ATLAS_H;
+
     /** Nombre del uniform por el que se resuelve el origen (vec4f_uniformMap). */
     public static final String UNIFORM = "u_OrgField";
 
@@ -641,6 +672,12 @@ public final class OrganelliumField {
             // [DELTA] P2 (2026-10-20): lo que se bindea es el COMPOSITO (B = campo + luz dinamica),
             // no el horneado (A). El codigo de muestreo del shader no cambia: es la misma textura.
             VTextureSelector.bindOwnedTexture(SLOT, composite);
+            // [DELTA] P8-bis (2026-10-21): EL ATLAS DE SOMBRA (1 byte por BLOQUE) al slot 10, que es
+            // el que lee el VERTEX del terreno. Mismo mecanismo que el composite: `bindOwnedTexture`
+            // lo marca como "de Organellium" para que el rebind del vendor no lo pise con blanco.
+            if (shadowAtlas != null) {
+                VTextureSelector.bindOwnedTexture(SLOT_SHADOW, shadowAtlas);
+            }
             // [DELTA] P6 (2026-10-20): LA TELEMETRIA PERIODICA.
             //
             // POR QUE UN LOG Y NO SOLO UN COMANDO: el General prueba en JUEGO NORMAL y no quiere
@@ -1612,16 +1649,20 @@ public final class OrganelliumField {
                 .setLinearFiltering(false)
                 .setClamp(false)
                 .createVulkanImage();
-        // [DELTA] P8 (2026-10-21): EL ATLAS DE SOMBRA DE LAS ENTIDADES. 1 byte por muestra, la misma
-        // grilla que el campo. Lo escribe el compute de la sombra y lo lee el composito.
+        // [DELTA] P8 (2026-10-21): EL ATLAS DE SOMBRA DE LAS ENTIDADES.
+        // [DELTA] P8-bis (2026-10-21): A RESOLUCION DE BLOQUE (1 byte por bloque, NO por muestra de
+        // 2x2x2): la silueta del mob se ve con el detalle real (era "lo que mas duele"). 1 MB.
+        // Lo escribe el compute de la sombra y lo lee el VERTEX del terreno (el splat ya no lo lee:
+        // el shadow se aplica al campo en el terreno, a resolucion de bloque).
         // OJO: R8_UNORM y NO R8_UINT: el `VulkanImage.Builder.formatSize()` solo conoce R8_UNORM (1
         // byte) y cualquier otro cae en `default -> 0` => la imagen se crea con un tamano de 0 => una
         // image invalida => DEVICE LOST en el primer frame (medido el 2026-10-21, dos veces).
         // OJO: el usage necesita TRANSFER_DST porque se limpia con `vkCmdClearColorImage` (la spec lo
         // exige: sin ese usage, el driver tira DEVICE_LOST al primer clear).
-        shadowAtlas = VulkanImage.builder(ATLAS_W, ATLAS_H)
+        shadowAtlas = VulkanImage.builder(SHADOW_ATLAS_W, SHADOW_ATLAS_H)
                 .setFormat(VK_FORMAT_R8_UNORM)
-                .setUsage(VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+                .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT
+                        | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
                 .setLinearFiltering(false)
                 .setClamp(false)
                 .createVulkanImage();
@@ -1675,7 +1716,15 @@ public final class OrganelliumField {
         ORG.putFloat(4, (float) (originBlockY - camY));
         ORG.putFloat(8, (float) (originBlockZ - camZ));
         // w: 0 = sin dato, 1 = normal, 2 = MODO DEBUG (el fragment pinta el campo crudo). Ver DEBUG.
-        ORG.putFloat(12, debug ? 2.0f : (enabled ? 1.0f : 0.0f));
+        // [DELTA] P8-bis (2026-10-21): EL MODO DEBUG DE LA SOMBRA (w = 3) es un instrumento
+        // APARTE del debug del campo (w = 2): pinta la MASCARA de sombra (1 = sin sombra; 0,35 = en
+        // la sombra) => se ve DIRECTO donde esta la silueta proyectada, sin el ruido de la luz.
+        // LO ENCONTRO EL BUG DE "la sombra es un punto" (medido el 2026-10-21: con el modo debug
+        // del campo la sombra no se distingue; con la mascara se ve que la sombra se queda PEGADA al
+        // mob => las cajas del modelo estan mal colocadas).
+        // OJO: es un INSTRUMENTO (default OFF) => avisa al General antes de usarlo en una corrida
+        // de juego (no baja el FPS: solo cambia lo que se pinta).
+        ORG.putFloat(12, shadowDebug ? 3.0f : (debug ? 2.0f : (enabled ? 1.0f : 0.0f)));
         // [DELTA] F0 (2026-10-19): la MISMA origen, en SECCIONES DE MUNDO (exacta). Es lo que usa el
         // shader para calcular el ANILLO del atlas. Los offsets van en BYTES (0, 4, 8, 12): el mismo
         // bug medido que arriba (el `putFloat` toma el offset en bytes, no el indice de float).
@@ -1732,10 +1781,13 @@ public final class OrganelliumField {
                         // [DELTA] P5: la mascara de tiles validos (binding 5 del shader).
                         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                         // [DELTA] P7.4 (2026-10-20): EL REBOTE (binding 6 del shader).
-                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                        // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES (binding 7 del shader).
                         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                 SPLAT_PUSH_SIZE);
+        // [DELTA] P8-bis (2026-10-21): el binding 7 (la sombra) YA NO esta en el splat: la sombra la
+        // aplica el VERTEX del terreno (a resolucion de bloque). OJO: los computes declaran su lista
+        // de descriptores A MANO (el `ComputePipeline` los recibe por parametro) => los tres sitios
+        // tienen que coincidir: el GLSL (los bindings), esta lista y el `bindResources`. Si esta
+        // lista tiene un descriptor de mas, el `bindResources` tira "Expected 8 resources, got 7".
         // [DELTA] P4 (2026-10-20): LA SUBIDA (una seccion del cache al atlas) y el READBACK
         // (el atlas a la CPU, para poder guardarlo). Los dos son computes de una imagen + un buffer.
         uploadPipeline = new ComputePipeline("basic/field_upload/field_upload",
@@ -2114,6 +2166,18 @@ public final class OrganelliumField {
             return;
         }
         try (MemoryStack stack = stackPush()) {
+            // [DELTA] P8-bis (2026-10-21): EL ATLAS DE SOMBRA VUELVE A GENERAL ANTES DE ESCRIBIRLO.
+            //
+            // MISMO MOTIVO que el campo (el fix C2-fix): el vendor transiciona a
+            // SHADER_READ_ONLY_OPTIMAL la imagen que se bindea como sampler, y ahora el atlas de
+            // sombra TAMBIÉN se bindea (el terreno lo lee) => sin esta transicion, el `imageStore` del
+            // compute se DESCARTARIA en silencio => la sombra se congelaria en el primer frame (el
+            // sintoma: "no se ve ninguna sombra", sin ningun error).
+            VulkanImage.transitionLayout(stack, cb, shadowAtlas, 0,
+                    shadowAtlas.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
             // [DELTA] P8 (2026-10-21): EL LIMPIE Y LA PROYECCION, LOS DOS EN EL MISMO COMPUTE
             // (`field_shadow`, con el modo en el push constant).
             //
@@ -2144,13 +2208,23 @@ public final class OrganelliumField {
                     new ComputePipeline.BufferResource(SectionEmitters.buffer().getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
                             VK_WHOLE_SIZE));
-            // 1) EL LIMPIE: 131.072 texeles / 64 hilos = 2048 workgroups.
-            shadowPipeline.dispatch(cb, 2048, 1, 1);
+            // 1) EL LIMPIE: [DELTA] P8-bis (2026-10-21): ahora el atlas es de 1.048.576 texeles
+            // (1 byte por BLOQUE) => 16.384 workgroups de 64 hilos.
+            shadowPipeline.dispatch(cb, SHADOW_TEXELS / 64, 1, 1);
 
             int n = EntityShadowSources.count();
-            if (!EntityShadowSources.ENABLED || n <= 0) {
-                return;                           // sin entidades (o el flag OFF): el atlas queda limpio
-            }
+            // [DELTA] P8-bis (2026-10-21): LA PROYECCION SOLO SI HAY ENTIDADES, PERO LA
+            // TRANSICION FINAL (abajo) HACE FALTA SIEMPRE.
+            //
+            // POR QUE: el `VulkanImage.transitionImageLayout` DEL VENDOR **NO CONOCE
+            // VK_IMAGE_LAYOUT_GENERAL** (su switch no tiene ese caso => "Unexpected value:1" =>
+            // CRASH al primer dibujo). O sea: una imagen que se bindea como sampler NO puede
+            // quedarse en GENERAL. Y el compute la deja en GENERAL (para poder escribir) => hay que
+            // devolverla a SHADER_READ_ONLY_OPTIMAL ANTES de que el vendor la bindee.
+            // (medido el 2026-10-21: con el flag de la sombra OFF el `return` temprano dejaba el
+            // atlas en GENERAL => el cliente CRASHEABA al primer frame del terreno => la corrida
+            // del A/B no sacaba ninguna captura.)
+            if (EntityShadowSources.ENABLED && n > 0) {
             // La barrera de la subida de las entidades (transfer) al compute (shader read). Y LA DE
             // LOS EMISORES Y LA OCUPACION: este compute los lee y su barrera no puede depender de
             // que el horneado o el far tier hayan corrido este frame (pueden no correr).
@@ -2185,14 +2259,22 @@ public final class OrganelliumField {
             // del mob no se veía y no habia ni un numero que dijera por que).
             if (shadowRuns % 60 == 1) {
                 Initializer.LOGGER.info("[EntityShadow] entidades={} cajas={} (ultimo frame) -> se "
-                        + "proyectan {} silueta(s)", EntityShadowSources.count(),
-                        EntityShadowSources.cubes(), n);
+                        + "proyectan {} silueta(s) [ultima pos={}]", EntityShadowSources.count(),
+                        EntityShadowSources.cubes(), n, EntityShadowSources.lastPos());
             }
-            // La barrera del compute (escribe) al splat (lee).
+            }   // fin del "si hay entidades"
+            // [DELTA] P8-bis (2026-10-21): LA BARRERA Y EL LAYOUT DE LA SOMBRA. El compute la
+            // escribe (GENERAL) y el VERTEX del terreno la lee (SHADER_READ_ONLY_OPTIMAL) => el ciclo
+            // de layouts es el mismo que el del campo (que lo escribe el bake y lo lee el splat).
+            //
+            // **ESTA TRANSICION HACE FALTA SIEMPRE** (no solo cuando hay entidades): el vendor NO
+            // puede transicionar DESDE GENERAL ("Unexpected value:1" => CRASH), y el compute deja la
+            // imagen en GENERAL => si se queda ahi, el primer dibujo del terreno revienta.
             VulkanImage.transitionLayout(stack, cb, shadowAtlas, 0,
-                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    VK_ACCESS_SHADER_READ_BIT);
         } catch (Throwable t) {
             Initializer.LOGGER.error("[OrganelliumField] fallo la sombra de las entidades", t);
         }
@@ -2254,10 +2336,10 @@ public final class OrganelliumField {
             SPLAT_PUSH.putFloat(OrganelliumFarField.BOUNCE_SCALE);
             // [DELTA] P7 (2026-10-20): el flag de oclusion ESTRICTA (pad1). Ver `STRICT_OCCLUSION`.
             SPLAT_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
-            // [DELTA] P8 (2026-10-21): pad2 = la atenuacion de la SOMBRA DE LAS ENTIDADES (los bits
-            // de un float: el shader lo lee con `uintBitsToFloat`). 0 = sin sombra.
-            SPLAT_PUSH.putInt(Float.floatToRawIntBits(
-                    EntityShadowSources.ENABLED ? EntityShadowSources.STRENGTH : 0.0f));
+            // [DELTA] P8-bis (2026-10-21): YA NO HAY pad2. La sombra de las entidades la aplica ahora
+            // el VERTEX del terreno (a resolucion de BLOQUE, con su propio atlas): el splat ya no la
+            // lee => el atlas de sombra y su binding salen de aqui.
+            SPLAT_PUSH.putInt(0);
             SPLAT_PUSH.flip();
             // [DELTA] P2-fix (2026-10-20): EL PIPELINE TIENE QUE BINDearSE (si no, el dispatch corre
             // con el pipeline que quedara bindeado antes, con el descriptor set de otro => crash).
@@ -2275,10 +2357,9 @@ public final class OrganelliumField {
                     // [DELTA] P4-fix: la mascara de tiles validos (binding 5 del shader).
                     new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE),
                     // [DELTA] P7.4 (2026-10-20): EL REBOTE (binding 6 del shader).
-                    new ComputePipeline.StorageImageResource(OrganelliumFarField.bounceImage().getImageView()),
-                    // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES (binding 7 del shader): el
-                    // factor por muestra que el compute `field_shadow` escribio.
-                    new ComputePipeline.StorageImageResource(shadowAtlas.getImageView()));
+                    new ComputePipeline.StorageImageResource(OrganelliumFarField.bounceImage().getImageView()));
+            // [DELTA] P8-bis (2026-10-21): el atlas de sombra (binding 7) YA NO se bindea aqui: la
+            // sombra la aplica el VERTEX del terreno (a resolucion de bloque), no el splat.
             // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del
             // `gl_WorkGroupID` + la origen de la caja.
             splatPipeline.dispatch(cb, BOX_X, BOX_Y, BOX_Z);
