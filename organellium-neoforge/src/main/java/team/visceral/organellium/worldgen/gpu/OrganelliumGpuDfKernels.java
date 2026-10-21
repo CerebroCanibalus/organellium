@@ -46,15 +46,43 @@ public final class OrganelliumGpuDfKernels {
         return OrganelliumDfClCompiler.FP32 ? 4 : 8;
     }
 
+    /**
+     * [DELTA] (2026-10-21) El tamano del elemento de salida segun la precision DEL ARBOL.
+     *
+     * <p>La precision ahora es un PARAMETRO de la compilacion (el coral es fp32 por regla y el
+     * camino viejo conserva su flag global) => el tipo de la salida lo decide
+     * {@code Compiled.fp32}, NO el flag global: si no, el kernel fp32 escribe 4 B y el host lee
+     * 8 => los valores salen reinterpretados (terreno corrupto; asi se rompio el 2026-08-28).
+     */
+    public static int outputElementBytes(boolean fp32) {
+        return fp32 ? 4 : 8;
+    }
+
     /** Tamano de buffer de salida para {@code n} entradas, segun el modo del proceso. */
     private static ByteBuffer allocOutput(int n) {
         return BufferUtils.createByteBuffer(n * outputElementBytes());
     }
 
+    /**
+     * [DELTA] (2026-10-21) El buffer del HOST con la precision DEL ARBOL.
+     *
+     * <p>TIENE que coincidir con el de la GPU (el `clEnqueueReadBuffer` exige el mismo tamano:
+     * si no, CL_INVALID_VALUE = -30). Con el flag global se dimensionaba en 8 B/entrada
+     * mientras la GPU escribia 4 => el readback fallaba y la region se descartaba.
+     */
+    private static ByteBuffer allocOutput(int n, boolean fp32) {
+        return BufferUtils.createByteBuffer(n * outputElementBytes(fp32));
+    }
+
     /** Lee la salida segun el tipo que el kernel ESCRIBIO (no el que suponemos). */
     public static double[] readOutput(ByteBuffer outBuf, int n) {
+        return readOutput(outBuf, n, OrganelliumDfClCompiler.FP32);
+    }
+
+    /** [DELTA] (2026-10-21) Lee la salida segun la precision DEL ARBOL (ver outputElementBytes). */
+    public static double[] readOutput(ByteBuffer outBuf, int n, boolean fp32) {
         double[] r = new double[n];
-        if (OrganelliumDfClCompiler.FP32) {
+        if (fp32) {
             FloatBuffer f = outBuf.asFloatBuffer();
             for (int i = 0; i < n; i++) {
                 r[i] = f.get(i);
@@ -222,11 +250,11 @@ public final class OrganelliumGpuDfKernels {
         long bufP = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
                 BufferUtils.createByteBuffer(Math.max(256, tree.perms.length)).put(tree.perms).flip(), bErr);
         long bufO = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                toParamBuffer(tree.oxys), bErr);
+                toParamBuffer(tree.oxys, tree.fp32), bErr);
         long bufA = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                toParamBuffer(tree.amps), bErr);
+                toParamBuffer(tree.amps, tree.fp32), bErr);
         long bufL = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                toParamBuffer(tree.leafParams), bErr);
+                toParamBuffer(tree.leafParams, tree.fp32), bErr);
         // Scratch de caches de columna: nSlots*25 doubles (contenido reescrito
         // por col_fill en cada dispatch; el buffer persiste). Centinela -7777:
         // si una lectura lo devuelve, col_fill no escribio esa celda.
@@ -234,7 +262,7 @@ public final class OrganelliumGpuDfKernels {
         double[] sentinel = new double[slots * 25];
         java.util.Arrays.fill(sentinel, -7777.0);
         long bufScratch = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE | (long) CL_MEM_COPY_HOST_PTR,
-                toParamBuffer(sentinel), bErr);
+                toParamBuffer(sentinel, tree.fp32), bErr);
         if (bufP == 0 || bufO == 0 || bufA == 0 || bufL == 0 || bufScratch == 0
                 || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] buffers estaticos fallo (err={})", bErr.get(0));
@@ -292,7 +320,7 @@ public final class OrganelliumGpuDfKernels {
         long bufY = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr);
         long bufZ = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr);
         long bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
-                (long) n * outputElementBytes(), bErr);
+                (long) n * outputElementBytes(tree.fp32), bErr);
         if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] createBuffer dinamico fallo (err={})", bErr.get(0));
             releaseAll(bufX, bufY, bufZ, bufOut);
@@ -363,10 +391,10 @@ public final class OrganelliumGpuDfKernels {
                 }
                 LOGGER.warn(sb2.toString());
             }
-            ByteBuffer outBuf = allocOutput(n);
+            ByteBuffer outBuf = allocOutput(n, tree.fp32);
             check(clEnqueueReadBuffer(dev.queue(), bufOut, true, 0, outBuf,
                     (PointerBuffer) null, (PointerBuffer) null), "read");
-            double[] result = readOutput(outBuf, n);
+            double[] result = readOutput(outBuf, n, tree.fp32);
 
             evalCalls.incrementAndGet();
             evalSamples.addAndGet(n);
@@ -447,7 +475,7 @@ public final class OrganelliumGpuDfKernels {
         long bufY = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr);
         long bufZ = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr);
         long bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
-                (long) n * outputElementBytes(), bErr);
+                (long) n * outputElementBytes(tree.fp32), bErr);
         if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] batch createBuffer fallo (err={})", bErr.get(0));
             releaseAll(bufX, bufY, bufZ, bufOut);
@@ -518,10 +546,10 @@ public final class OrganelliumGpuDfKernels {
             memFree(gws);
             check(clFinish(dev.queue()), "batch finish");
 
-            ByteBuffer outBuf = allocOutput(n);
+            ByteBuffer outBuf = allocOutput(n, tree.fp32);
             check(clEnqueueReadBuffer(dev.queue(), bufOut, true, 0, outBuf,
                     (PointerBuffer) null, (PointerBuffer) null), "batch read");
-            double[] flat = readOutput(outBuf, n);
+            double[] flat = readOutput(outBuf, n, tree.fp32);
 
             java.util.List<double[]> results = new java.util.ArrayList<>(nBatches);
             for (int b = 0; b < nBatches; b++) {
@@ -574,8 +602,20 @@ public final class OrganelliumGpuDfKernels {
      * lugar donde se decide el ancho de esos arrays.
      */
     private static ByteBuffer toParamBuffer(double[] arr) {
-        ByteBuffer bb = BufferUtils.createByteBuffer(arr.length * outputElementBytes());
-        if (OrganelliumDfClCompiler.FP32) {
+        return toParamBuffer(arr, OrganelliumDfClCompiler.FP32);
+    }
+
+    /**
+     * [DELTA] (2026-10-21) El ancho de los PARAMETROS segun la precision DEL ARBOL.
+     *
+     * <p>Este es EL lugar donde se decide el ancho de los arrays de parametros (perms, oxys,
+     * amps, leafParams). Si el kernel es fp32 y el host los sube como double, el kernel lee
+     * parametros basura: "el ruido entero sale MAL (mismo valor para coordenadas distintas:
+     * medido, 15/16 entradas identicas)".
+     */
+    private static ByteBuffer toParamBuffer(double[] arr, boolean fp32) {
+        ByteBuffer bb = BufferUtils.createByteBuffer(arr.length * outputElementBytes(fp32));
+        if (fp32) {
             FloatBuffer fb = bb.asFloatBuffer();
             for (int i = 0; i < arr.length; i++) {
                 fb.put(i, (float) arr[i]);

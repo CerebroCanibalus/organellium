@@ -142,20 +142,18 @@ public final class OrganelliumGpuMedula {
         }
 
         /**
-         * [DELTA] La medula de una celda: mete el lattice (los fillers en el ORDEN de
-         * {@code compiled.fillerOrder()}) y devuelve la densidad por bloque.
+         * [DELTA] La medula de una celda a partir de los lattices sueltos (un array por filler).
          *
-         * @param lattices un array por filler, cada uno con {@code latSize} valores (el orden del
-         *                 lattice: {@code i + nx*k + nx*nz*j})
-         * @param nBlocks  el numero de bloques de la celda (blocksX*blocksY*blocksZ)
+         * @param lattices un array por filler, cada uno con {@code latSize} valores
+         * @param nBlocks  el numero de bloques de la celda
          */
-        public double[] upsample(double[][] lattices, int nBlocks) {
+        public float[] upsample(float[][] lattices, int nBlocks) {
             if (lattices.length != compiled.fillerOrder.size()) {
                 throw new IllegalArgumentException("faltan fillers: espero "
                         + compiled.fillerOrder.size() + " y me pasan " + lattices.length);
             }
             int latSize = params.latSize();
-            double[] packed = new double[lattices.length * latSize];
+            float[] packed = new float[lattices.length * latSize];
             for (int f = 0; f < lattices.length; f++) {
                 if (lattices[f].length != latSize) {
                     throw new IllegalArgumentException("el filler " + f + " tiene "
@@ -163,45 +161,17 @@ public final class OrganelliumGpuMedula {
                 }
                 System.arraycopy(lattices[f], 0, packed, f * latSize, latSize);
             }
-            ensureLatBuffer(packed.length);
-            ensureOutBuffer(nBlocks);
-            upload(bufLat, packed);
-
-            CL10.clSetKernelArg1p(kernel, 0, bufLat);
-            CL10.clSetKernelArg1p(kernel, 1, bufPerms);
-            CL10.clSetKernelArg1p(kernel, 2, bufOxys);
-            CL10.clSetKernelArg1p(kernel, 3, bufAmps);
-            CL10.clSetKernelArg1p(kernel, 4, bufLeafParams);
-            CL10.clSetKernelArg1i(kernel, 5, params.firstX());
-            CL10.clSetKernelArg1i(kernel, 6, params.firstY());
-            CL10.clSetKernelArg1i(kernel, 7, params.firstZ());
-            CL10.clSetKernelArg1i(kernel, 8, params.blocksX());
-            CL10.clSetKernelArg1i(kernel, 9, params.blocksY());
-            CL10.clSetKernelArg1i(kernel, 10, params.blocksZ());
-            CL10.clSetKernelArg1p(kernel, 11, bufOut);
-            CL10.clSetKernelArg1i(kernel, 12, nBlocks);
-
-            PointerBuffer gws = MemoryUtil.memCallocPointer(1);
-            gws.put(0, nBlocks);
-            PointerBuffer lws = MemoryUtil.memCallocPointer(1);
-            lws.put(0, 64);
-            CL10.clEnqueueNDRangeKernel(queue, kernel, 1, null, gws, lws, null, null);
-            CL10.clFinish(queue);
-            MemoryUtil.memFree(gws);
-            MemoryUtil.memFree(lws);
-
-            ByteBuffer out = BufferUtils.createByteBuffer(nBlocks * 8);
-            CL10.clEnqueueReadBuffer(queue, bufOut, true, 0L, out.asDoubleBuffer(), null, null);
-            double[] res = new double[nBlocks];
-            out.asDoubleBuffer().get(res);
-            return res;
+            return upsample(packed, lattices.length, latSize, nBlocks);
         }
 
         /**
          * [DELTA] La medula con el lattice YA empaquetado (fillerCount lattices de latSize
          * valores, seguidos). Es la via que usa el coral: evita copiar 1,25 MB por llamada.
+         *
+         * <p>REGLA: el coral es GPU f32 =&gt; el campo sale en {@code float[]} (el kernel escribe
+         * floats: el programa de slots se compila en fp32).
          */
-        public double[] upsample(double[] packed, int fillerCount, int latSize, int nBlocks) {
+        public float[] upsample(float[] packed, int fillerCount, int latSize, int nBlocks) {
             if (packed.length < fillerCount * latSize) {
                 throw new IllegalArgumentException("el lattice empaquetado no llega: "
                         + packed.length + " < " + (fillerCount * latSize));
@@ -237,39 +207,41 @@ public final class OrganelliumGpuMedula {
             MemoryUtil.memFree(gws);
             MemoryUtil.memFree(lws);
 
-            ByteBuffer out = BufferUtils.createByteBuffer(nBlocks * 8);
-            CL10.clEnqueueReadBuffer(queue, bufOut, true, 0L, out.asDoubleBuffer(), null, null);
-            double[] res = new double[nBlocks];
-            out.asDoubleBuffer().get(res);
+            ByteBuffer out = BufferUtils.createByteBuffer(nBlocks * 4);
+            CL10.clEnqueueReadBuffer(queue, bufOut, true, 0L, out.asFloatBuffer(), null, null);
+            float[] res = new float[nBlocks];
+            out.asFloatBuffer().get(res);
             return res;
         }
 
-        private void ensureLatBuffer(int doubles) {
-            if (bufLat != 0 && bufLatDoubles == doubles) {
+        private void ensureLatBuffer(int floats) {
+            if (bufLat != 0 && bufLatDoubles == floats) {
                 return;
             }
             if (bufLat != 0) {
                 CL10.clReleaseMemObject(bufLat);
             }
-            bufLat = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_ONLY, (long) doubles * 8, null);
-            bufLatDoubles = doubles;
+            // REGLA: el coral es fp32 => el lattice tambien (el puntero del kernel es float*).
+            bufLat = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_ONLY, (long) floats * 4, null);
+            bufLatDoubles = floats;
         }
 
-        private void ensureOutBuffer(int doubles) {
-            if (bufOut != 0 && bufOutDoubles == doubles) {
+        private void ensureOutBuffer(int floats) {
+            if (bufOut != 0 && bufOutDoubles == floats) {
                 return;
             }
             if (bufOut != 0) {
                 CL10.clReleaseMemObject(bufOut);
             }
-            bufOut = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_WRITE_ONLY, (long) doubles * 8, null);
-            bufOutDoubles = doubles;
+            // REGLA: el coral es fp32 => el buffer de salida son floats (4 bytes), no doubles.
+            bufOut = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_WRITE_ONLY, (long) floats * 4, null);
+            bufOutDoubles = floats;
         }
 
-        private void upload(long buf, double[] data) {
-            ByteBuffer bb = BufferUtils.createByteBuffer(data.length * 8);
-            bb.asDoubleBuffer().put(data);
-            CL10.clEnqueueWriteBuffer(queue, buf, true, 0L, bb.asDoubleBuffer(), null, null);
+        private void upload(long buf, float[] data) {
+            ByteBuffer bb = BufferUtils.createByteBuffer(data.length * 4);
+            bb.asFloatBuffer().put(data);
+            CL10.clEnqueueWriteBuffer(queue, buf, true, 0L, bb.asFloatBuffer(), null, null);
         }
     }
 }

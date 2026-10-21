@@ -43,9 +43,9 @@ class CoronaTest {
         final int nCols = blocksX * blocksZ;
 
         Random rng = new Random(0xC0A0_2021L);
-        double[] field = new double[n];
+        float[] field = new float[n];
         for (int i = 0; i < n; i++) {
-            field[i] = (rng.nextDouble() - 0.5) * 4.0;
+            field[i] = (float) ((rng.nextDouble() - 0.5) * 4.0);
         }
         // DOS columnas sin superficie (todo por debajo de 0) y dos con la superficie en el tope.
         for (int z = 0; z < blocksZ; z++) {
@@ -53,12 +53,12 @@ class CoronaTest {
                 int col = x + blocksX * z;
                 if (col == 5 || col == 77) {
                     for (int y = 0; y < blocksY; y++) {
-                        field[x + blocksX * (y + blocksY * z)] = -1.0;
+                        field[x + blocksX * (y + blocksY * z)] = -1.0f;
                     }
                 }
                 if (col == 100) {
                     for (int y = 0; y < blocksY; y++) {
-                        field[x + blocksX * (y + blocksY * z)] = 1.0;
+                        field[x + blocksX * (y + blocksY * z)] = 1.0f;
                     }
                 }
             }
@@ -90,16 +90,16 @@ class CoronaTest {
         final int nCols = blocksX * blocksZ;
 
         // El campo es todo negativo (no hay superficie) y la barba "cava" en un bloque concreto.
-        double[] field = new double[n];
-        double[] beard = new double[n];
+        float[] field = new float[n];
+        float[] beard = new float[n];
         for (int i = 0; i < n; i++) {
-            field[i] = -1.0;
+            field[i] = -1.0f;
         }
         // La columna (x=3, z=2): la barba la hace positiva en Y=9 => la altura debe ser 9.
         int x = 3;
         int z = 2;
         int y = 9;
-        beard[x + blocksX * (y + blocksY * z)] = 3.0;
+        beard[x + blocksX * (y + blocksY * z)] = 3.0f;
 
         int[] heights = new int[nCols];
         team.visceral.organellium.worldgen.gpu.OrganelliumGpuCorona.calcular(

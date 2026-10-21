@@ -63,11 +63,13 @@ public final class OrganelliumDfClCompiler {
          * que rellenar los fillers en EXACTAMENTE este orden (slot i = lattice i).
          */
         public final java.util.List<DensityFunction> fillerOrder;
+        /** [DELTA] (2026-10-21) La precision de ESTA compilacion (el coral: fp32 por regla). */
+        public final boolean fp32;
 
         Compiled(String src, List<NormalNoise> leaves, byte[] perms, double[] oxys,
                  double[] amps, double[] leafParams, int columnSlots,
                  java.util.List<DensityFunction> colInnerDfs, java.util.List<Boolean> colFlatFlags,
-                 java.util.List<DensityFunction> fillers) {
+                 java.util.List<DensityFunction> fillers, boolean fp32) {
             this.kernelSource = src;
             this.leafOrder = leaves;
             this.perms = perms;
@@ -78,6 +80,7 @@ public final class OrganelliumDfClCompiler {
             this.colInnerDfs = colInnerDfs;
             this.colFlatFlags = colFlatFlags;
             this.fillerOrder = fillers;
+            this.fp32 = fp32;
         }
     }
 
@@ -114,6 +117,8 @@ public final class OrganelliumDfClCompiler {
     private int varIdx = 0;
     private int funcIdx = 0;
     private CellParams cellParams; // null = interpolated no permitido
+    /** [DELTA] (2026-10-21) La precision de ESTA compilacion (el coral: fp32 por regla). */
+    private boolean fp32 = false;
 
     // [DELTA] (2026-10-21) MODO SLOTS (la medula del coral).
     //
@@ -172,7 +177,20 @@ public final class OrganelliumDfClCompiler {
     }
 
     public static synchronized Compiled compile(DensityFunction root, CellParams cp) {
+        return compile(root, cp, FP32);
+    }
+
+    /**
+     * [DELTA] (2026-10-21) La precision como PARAMETRO (no solo el flag global).
+     *
+     * <p>REGLA DEL GENERAL: todo lo que es el coral (el fill entero) es <b>GPU f32</b>. El camino
+     * viejo (el del cache de esquinas) conserva su flag global; el coral pide fp32 explicito
+     * (asi los dos caminos pueden convivir sin que la precision se mezcle por accidente: mezclar
+     * precisiones en la misma magnitud es la forma mas sutil de romper la coherencia del campo).
+     */
+    public static synchronized Compiled compile(DensityFunction root, CellParams cp, boolean fp32) {
         OrganelliumDfClCompiler c = new OrganelliumDfClCompiler(cp);
+        c.fp32 = fp32;
         c.initFields();
         String result = c.emitCall(root, "ix", "iy", "iz");
         return c.finish(result);
@@ -182,9 +200,13 @@ public final class OrganelliumDfClCompiler {
      * [DELTA] (2026-10-21) Compila el arbol en MODO SLOTS (la medula del coral): las hojas
      * {@code Interpolated} se leen del lattice (no se evaluan en el punto) y el programa
      * generado lleva el kernel {@code upsample} (que ademas interpola por bloque).
+     *
+     * <p>REGLA: el coral es fp32 => el modo slots sale SIEMPRE en float (el flag global no
+     * aplica aqui: el coral no es el camino viejo).
      */
     public static synchronized Compiled compileSlots(DensityFunction root, SlotParams sp) {
         OrganelliumDfClCompiler c = new OrganelliumDfClCompiler(sp);
+        c.fp32 = true;
         c.initFields();
         String result = c.emitCall(root, "ix", "iy", "iz");
         return c.finish(result);
@@ -950,6 +972,11 @@ public final class OrganelliumDfClCompiler {
             String header = KERNEL_TEMPLATE.substring(0, KERNEL_TEMPLATE.indexOf("__FUNCS__"));
             String srcOutSlots = header + functions.toString()
                     + UPSAMPLE_KERNEL.replace("__RESULT__", resultExpr);
+            // [DELTA] (2026-10-21) REGLA DEL GENERAL: el coral es GPU f32. La conversion se
+            // aplica AQUI TAMBIEN: antes se le escapaba al programa de slots (que se ensambla
+            // aparte) => la medula salia en fp64 mientras el resto del camino era fp32 (mezclar
+            // precisiones en la misma magnitud es la forma mas sutil de romper la coherencia).
+            srcOutSlots = aplicarFp32(srcOutSlots);
             LOGGER.info("[W-GPU dfcl] modo SLOTS: fillers={} latSize={} programa={} chars",
                     fillerOrder.size(), slotParams.latSize(), srcOutSlots.length());
             java.util.List<DensityFunction> innerDfsSlots = new java.util.ArrayList<>();
@@ -962,7 +989,7 @@ public final class OrganelliumDfClCompiler {
                 }
             }
             return new Compiled(srcOutSlots, leafOrder, perms, oxys, amps, leafParams, nSlots,
-                    innerDfsSlots, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder);
+                    innerDfsSlots, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder, true);
         }
 
         String srcOut = KERNEL_TEMPLATE
@@ -994,14 +1021,7 @@ public final class OrganelliumDfClCompiler {
         // WG-A: modo FP32 — conversion global double->float. Los literales
         // hex-float doubles se convierten implicitamente al asignar (redondeo a
         // float = EXACTAMENTE la semantica del modo). Sin paridad por diseño.
-        if (FP32) {
-            srcOut = srcOut.replace("double", "float");
-            // Literales SIN sufijo son double en CL: pasarlos a builtins
-            // sobrecargados (clamp/fmin/mix) con args float = "ambiguous call".
-            // Sufijar TODO literal flotante con f.
-            srcOut = srcOut.replaceAll("(0x[0-9a-fA-F]+\\.[0-9a-fA-F]*p[+-]?[0-9]+)(?![fF\\w])", "$1f");
-            srcOut = srcOut.replaceAll("((?<![\\w.])-?\\d+\\.\\d+(?:[eE][+-]?\\d+)?)(?![fF\\w])", "$1f");
-        }
+        srcOut = fp32 ? aplicarFp32(srcOut) : srcOut;
 
         LOGGER.info("[W-GPU dfcl] arbol compilado: hojas={} niveles={} funcs={} leafEvalCalls={} ceros={} colSlots={}",
                 leafOrder.size(), levelOffset, funcIdx,
@@ -1018,7 +1038,7 @@ public final class OrganelliumDfClCompiler {
             }
         }
         return new Compiled(srcOut, leafOrder, perms, oxys, amps, leafParams, nSlots,
-                innerDfs, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder);
+                innerDfs, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder, fp32);
     }
 
     private int levelCount(PerlinNoise noise) throws Exception {
@@ -1090,6 +1110,63 @@ public final class OrganelliumDfClCompiler {
     // [DELTA] (2026-10-21) MODO SLOTS (la medula del coral): el kernel que interpola el
     // lattice por bloque. Un bloque = un work-item; las 8 esquinas se LEEN del lattice (no se
     // evalua el ruido: ya lo calculo la GPU) y el algebra del lerp3 es el de vanilla.
+    /**
+     * [DELTA] (2026-10-21) La conversion a fp32 del programa (la de "WG-A", reutilizada).
+     *
+     * <p>Conversion textual global {@code double} -&gt; {@code float} + el sufijo {@code f} en los
+     * literales flotantes (sin sufijo son double en CL y las llamadas a los builtins sobrecargados
+     * darian "ambiguous call"). Los literales hex-float se convierten implicitamente al asignar
+     * (el redondeo a float es exactamente la semantica del modo).
+     *
+     * <p>POR QUE ESTA EN UN METODO: el modo SLOTS (la medula del coral) ensambla SU programa
+     * aparte (header + funciones + kernel upsample) => antes se le escapaba la conversion y la
+     * medula salia en fp64 mientras el resto del camino GPU era fp32 (mezclar precisiones en la
+     * MISMA magnitud es la forma mas sutil de romper la paridad).
+     */
+    private static String aplicarFp32SiCorresponde(String src) {
+        if (!FP32) {
+            return src;
+        }
+        String out = src.replace("double", "float");
+        out = out.replaceAll("(0x[0-9a-fA-F]+\\.[0-9a-fA-F]*p[+-]?[0-9]+)(?![fF\\w])", "$1f");
+        out = out.replaceAll("((?<![\\w.])-?\\d+\\.\\d+(?:[eE][+-]?\\d+)?)(?![fF\\w])", "$1f");
+        return out;
+    }
+
+    /**
+     * [DELTA] (2026-10-21) La conversion a fp32 INCONDICIONAL (la del coral, por regla).
+     *
+     * <p>Conversion textual global {@code double} -&gt; {@code float} + el sufijo {@code f} en los
+     * literales flotantes (sin sufijo son double en CL y las llamadas a los builtins sobrecargados
+     * darian "ambiguous call"). Los literales hex-float se convierten implicitamente al asignar
+     * (el redondeo a float es exactamente la semantica del modo).
+     */
+    private static String aplicarFp32(String src) {
+        String out = src.replace("double", "float");
+        out = out.replaceAll("(0x[0-9a-fA-F]+\\.[0-9a-fA-F]*p[+-]?[0-9]+)(?![fF\\w])", "$1f");
+        out = out.replaceAll("((?<![\\w.])-?\\d+\\.\\d+(?:[eE][+-]?\\d+)?)(?![fF\\w])", "$1f");
+        return out;
+    }
+
+    /**
+     * [DELTA] (2026-10-21) El flag de precision del CORAL (decision del General: fp32 total =>
+     * "el terreno es del coral").
+     *
+     * <p>El coral es un motor NUEVO (el terreno es suyo), asi que su precision es suya: no
+     * comparte el flag del camino viejo ({@code organellium.gpu.fp32}, que era "WG-A: terreno
+     * propio" con otra semantica). Con fp32:
+     * <ul>
+     *   <li>la medula, la corona y la monda trabajan en float;</li>
+     *   <li>el lattice conserva valores con precision de float (el kernel los calcula en float;
+     *       el transporte sigue en double[] y se puede pasar a float[] aparte: no es el cuello);</li>
+     *   <li>el terreno NO es bit-exacto con vanilla (por diseno: es el terreno del coral), pero
+     *       es DETERMINISTA (las operaciones float son IEEE estrictas: la misma GPU da siempre el
+     *       mismo mundo).</li>
+     * </ul>
+     */
+    public static final boolean CORAL_FP32 =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.fp32", "true"));
+
     private static final String UPSAMPLE_KERNEL = """
             __kernel void upsample(__global const double *lat,
                                    __global const uchar *allPerms,

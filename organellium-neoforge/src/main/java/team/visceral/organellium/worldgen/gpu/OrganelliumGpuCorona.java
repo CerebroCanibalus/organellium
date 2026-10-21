@@ -39,12 +39,12 @@ public final class OrganelliumGpuCorona {
     /** El kernel: una columna por work-item, el barrido desde arriba. */
     private static final String SRC = """
             #pragma OPENCL FP_CONTRACT OFF
-            __kernel void corona(__global const double *field,
-                                 __global const double *beard,
+            __kernel void corona(__global const float *field,
+                                 __global const float *beard,
                                  const int blocksX,
                                  const int blocksY,
                                  const int blocksZ,
-                                 const double threshold,
+                                 const float threshold,
                                  __global int *heights) {
                 int col = get_global_id(0);
                 if (col >= blocksX * blocksZ) return;
@@ -53,7 +53,7 @@ public final class OrganelliumGpuCorona {
                 int h = -1;                      // -1 = la columna no tiene superficie
                 for (int y = blocksY - 1; y >= 0; y--) {
                     int idx = x + blocksX * (y + blocksY * z);
-                    double v = field[idx];
+                    float v = field[idx];
                     if (beard != 0) {
                         v += beard[idx];
                     }
@@ -78,7 +78,7 @@ public final class OrganelliumGpuCorona {
      * @param heights salida: una altura por columna ({@code x + blocksX*z}), -1 si no hay
      *               superficie
      */
-    public static void calcular(OrganelliumGpuDevice dev, double[] field, double[] beard,
+    public static void calcular(OrganelliumGpuDevice dev, float[] field, float[] beard,
                                  int blocksX, int blocksY, int blocksZ, double threshold,
                                  int[] heights) {
         long ctx = dev.context();
@@ -103,12 +103,12 @@ public final class OrganelliumGpuCorona {
         }
 
         int n = blocksX * blocksZ;
-        ByteBuffer fieldBytes = BufferUtils.createByteBuffer(field.length * 8);
-        fieldBytes.asDoubleBuffer().put(field);
+        ByteBuffer fieldBytes = BufferUtils.createByteBuffer(field.length * 4);
+        fieldBytes.asFloatBuffer().put(field);
         ByteBuffer beardBytes = null;
         if (beard != null) {
-            beardBytes = BufferUtils.createByteBuffer(beard.length * 8);
-            beardBytes.asDoubleBuffer().put(beard);
+            beardBytes = BufferUtils.createByteBuffer(beard.length * 4);
+            beardBytes.asFloatBuffer().put(beard);
         }
         ByteBuffer outBytes = BufferUtils.createByteBuffer(n * 4);
 
@@ -130,7 +130,9 @@ public final class OrganelliumGpuCorona {
         CL10.clSetKernelArg1i(kern, 2, blocksX);
         CL10.clSetKernelArg1i(kern, 3, blocksY);
         CL10.clSetKernelArg1i(kern, 4, blocksZ);
-        CL10.clSetKernelArg1d(kern, 5, threshold);
+        // OJO: el parametro del kernel es const FLOAT => clSetKernelArg1f. Con 1d se escriben
+        // 8 bytes en un hueco de 4 => el umbral es basura (la corona ve superficies por todas partes).
+        CL10.clSetKernelArg1f(kern, 5, (float) threshold);
         CL10.clSetKernelArg1p(kern, 6, bufOut);
         CL10.clSetKernelArg1i(kern, 7, n);
 
@@ -158,7 +160,7 @@ public final class OrganelliumGpuCorona {
      * [DELTA] La referencia de CPU de la corona (el mismo barrido, en Java): sirve de puerta y
      * de verdad para las decisiones que se tomen sobre las alturas.
      */
-    public static int[] calcularEnCpu(double[] field, double[] beard,
+    public static int[] calcularEnCpu(float[] field, float[] beard,
                                       int blocksX, int blocksY, int blocksZ, double threshold) {
         int[] heights = new int[blocksX * blocksZ];
         for (int z = 0; z < blocksZ; z++) {
@@ -166,7 +168,7 @@ public final class OrganelliumGpuCorona {
                 int h = -1;
                 for (int y = blocksY - 1; y >= 0; y--) {
                     int idx = x + blocksX * (y + blocksY * z);
-                    double v = field[idx] + (beard != null ? beard[idx] : 0.0);
+                    float v = field[idx] + (beard != null ? beard[idx] : 0.0f);
                     if (v > threshold) {
                         h = y;
                         break;

@@ -90,14 +90,14 @@ class MedulaRealTreeTest {
         int nx = cell.nx();
         int ny = cell.ny();
         int nz = cell.nz();
-        double[][] lattices = new double[compiled.fillerOrder.size()][cell.latSize()];
+        float[][] lattices = new float[compiled.fillerOrder.size()][cell.latSize()];
         for (int f = 0; f < lattices.length; f++) {
             DensityFunction filler = compiled.fillerOrder.get(f);
             int idx = 0;
             for (int j = 0; j < ny; j++) {
                 for (int k = 0; k < nz; k++) {
                     for (int i = 0; i < nx; i++) {
-                        lattices[f][idx++] = filler.compute(new DensityFunction.SinglePointContext(
+                        lattices[f][idx++] = (float) filler.compute(new DensityFunction.SinglePointContext(
                                 i * cellW, j * cellH, k * cellW));
                     }
                 }
@@ -107,7 +107,7 @@ class MedulaRealTreeTest {
         // LA MEDULA (modo slots) con el esqueleto real.
         var session = new team.visceral.organellium.worldgen.gpu.OrganelliumGpuMedula.Session(
                 compiled, cell.slotParams());
-        double[] medula = session.upsample(lattices, cell.nBlocks());
+        float[] medula = session.upsample(lattices, cell.nBlocks());
 
         // QUE SE PUEDE VERIFICAR AQUI (y es lo que esta puerta caza):
         //  - el arbol real compila en modo slots (si no, el test falla antes);
@@ -118,11 +118,11 @@ class MedulaRealTreeTest {
         int finite = 0;
         double maxAbs = 0.0;
         double sum = 0.0;
-        for (double v : medula) {
-            if (Double.isFinite(v)) {
+        for (float v : medula) {
+            if (Float.isFinite(v)) {
                 finite++;
             }
-            maxAbs = Math.max(maxAbs, Math.abs(v));
+            maxAbs = Math.max(maxAbs, Math.abs((double) v));
             sum += v;
         }
         assertEquals(medula.length, finite,
@@ -145,8 +145,8 @@ class MedulaRealTreeTest {
         double v0 = medula[idx0];
         double minLat = Double.MAX_VALUE;
         double maxLat = -Double.MAX_VALUE;
-        for (double[] lat : lattices) {
-            for (double v : lat) {
+        for (float[] lat : lattices) {
+            for (float v : lat) {
                 minLat = Math.min(minLat, v);
                 maxLat = Math.max(maxLat, v);
             }

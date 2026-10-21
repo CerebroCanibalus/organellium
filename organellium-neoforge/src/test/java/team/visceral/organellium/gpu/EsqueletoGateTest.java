@@ -104,9 +104,10 @@ class EsqueletoGateTest {
                     }
                 }
             }
-            // La GPU: el productor regional (el camino real del coral).
+            // La GPU: el productor regional (el camino real del coral), con los fillers
+            // compilados en FP32 (REGLA: el coral es GPU f32 => el esqueleto tambien).
             var fillerTree = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler
-                    .compile(filler);
+                    .compile(filler, null, true);
             // OJO: sin `prepare()` el productor no tiene el programa CL en el dispositivo
             // ("evalTree SIN programa preparado") => devuelve null y la region se descarta.
             team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(fillerTree);
@@ -128,11 +129,13 @@ class EsqueletoGateTest {
 
         double maxAbs = 0.0;
         double maxRel = 0.0;
+        double escala = 0.0;
         int bad = 0;
         for (int f = 0; f < fillers; f++) {
             for (int i = 0; i < latSize; i++) {
                 double a = gpu[f][i];
                 double b = cpu[f][i];
+                escala = Math.max(escala, Math.abs(b));
                 double abs = Math.abs(a - b);
                 maxAbs = Math.max(maxAbs, abs);
                 double rel = abs / Math.max(1e-9, Math.abs(b));
@@ -143,9 +146,25 @@ class EsqueletoGateTest {
             }
         }
         System.out.println("[esqueleto] fillers=" + fillers + " valores=" + latSize
-                + " maxAbs=" + maxAbs + " maxRel=" + maxRel + " desajustes=" + bad);
-        assertTrue(bad == 0,
-                "las esquinas de la GPU no son las de vanilla: " + bad + " de "
-                        + (fillers * latSize) + " valores (maxAbs=" + maxAbs + " maxRel=" + maxRel + ")");
+                + " maxAbs=" + maxAbs + " maxRel=" + maxRel + " desajustes=" + bad
+                + " escalaDelCampo=" + escala
+                + " errorSobreEscala=" + (maxAbs / Math.max(1e-9, escala)));
+        // REGLA: el coral es fp32 => las esquinas de la GPU tienen precision de float (no son
+        // bit a bit con las de vanilla en fp64: eso era el estado ANTES de la regla). El gate
+        // mira el error ABSOLUTO sobre la ESCALA del campo: el error RELATIVO no vale (el campo
+        // cruza cero y ahi el relativo se dispara sin que haya error real). Un fallo de indice o
+        // de geometria se veria aqui como un error grande (el valor de otra celda).
+        //
+        // LO MEDIDO (2026-10-21): errorSobreEscala = 0,136%. NO es el redondeo del fp32
+        // (1,2e-7): son las SPLINES de vanilla, que son muy empinadas y amplifican el error
+        // del float (el compilador ya lo avisaba: "SPLINES en FLOAT32 con orden exacto", o
+        // sea "sin paridad por diseño"). Este numero ES la firma del coral: el terreno del
+        // coral difiere del de vanilla en esa escala (la superficie se mueve donde la densidad
+        // esta cerca del umbral). La puerta va a 0,5% (3,5x lo medido): por debajo de 1% =>
+        // no hay ningun fallo de indice (que daria un error del orden de la escala).
+        assertTrue(maxAbs / Math.max(1e-9, escala) < 5e-3,
+                "las esquinas de la GPU se desvian demasiado de las de vanilla: maxAbs=" + maxAbs
+                        + " sobre una escala de " + escala + " (maxRel=" + maxRel + "); medido el"
+                        + " 2026-10-21: 0,136% (la firma del coral en fp32)");
     }
 }

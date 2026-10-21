@@ -96,8 +96,10 @@ public final class OrganelliumCoral {
         private final OrganelliumDfClCompiler.Compiled tree;
         private final List<OrganelliumDfClCompiler.Compiled> fillerTrees = new ArrayList<>();
         private final OrganelliumGpuMedula.Session medula;
-        /** El esqueleto: fillerCount lattices de latSize valores, followedos (sin copiar). */
-        private final double[] packed;
+        /** El esqueleto: fillerCount lattices de latSize valores, seguidos (en float: REGLA). */
+        private final float[] packed;
+        /** El lattice del productor (double[]): se sirve ahi y se pasa a float. */
+        private final double[] scratch;
 
         public Session(Cell cell, OrganelliumDfClCompiler.Compiled tree) {
             this.cell = cell;
@@ -105,10 +107,13 @@ public final class OrganelliumCoral {
             for (var filler : tree.fillerOrder) {
                 // Un arbol por filler (el que el productor sabe servir). OJO: el productor
                 // cachea por la IDENTIDAD del Compiled => hay que reusar estos mismos.
-                fillerTrees.add(OrganelliumDfClCompiler.compile(filler));
+                // Y se compilan en FP32 (REGLA: el coral es GPU f32 => el esqueleto tambien:
+                // el lattice tiene precision de float, no solo el bloque).
+                fillerTrees.add(OrganelliumDfClCompiler.compile(filler, null, true));
             }
             this.medula = new OrganelliumGpuMedula.Session(tree, cell.slotParams());
-            this.packed = new double[fillerTrees.size() * cell.latSize()];
+            this.packed = new float[fillerTrees.size() * cell.latSize()];
+            this.scratch = new double[cell.latSize()];
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU")
                     .info("[W-GPU coral] sesion: fillers={} latSize={} bloques={}",
                             fillerTrees.size(), cell.latSize(), cell.nBlocks());
@@ -133,10 +138,10 @@ public final class OrganelliumCoral {
          * ese chunk por el camino de siempre y la celda se sirve en la siguiente ola. El coral
          * <b>nunca</b> bloquea a la CPU (fue el fallo del camino GPU viejo: 10x mas lento).
          */
-        public double[] medula() {
+        public float[] medula() {
             for (int f = 0; f < fillerTrees.size(); f++) {
                 boolean ok = OrganelliumGpuRegionProducer.serveLattice(
-                        fillerTrees.get(f), packed, cell.latSize(),
+                        fillerTrees.get(f), scratch, cell.latSize(),
                         cell.startX(), cell.startZ(), cell.minYCell(),
                         cell.cellH(), cell.cellW());
                 if (!ok) {
@@ -144,6 +149,11 @@ public final class OrganelliumCoral {
                             cell.startX(), cell.startZ(),
                             cell.cellW(), cell.cellH(), cell.minYCell(), cell.cellCountY());
                     return null;
+                }
+                // REGLA: el coral es fp32 => el lattice pasa a float (los valores ya son de
+                // precision float: los fillers se compilan en fp32).
+                for (int i = 0; i < cell.latSize(); i++) {
+                    packed[f * cell.latSize() + i] = (float) scratch[i];
                 }
             }
             return medula.upsample(packed, fillerTrees.size(), cell.latSize(), cell.nBlocks());

@@ -43,13 +43,13 @@ public final class OrganelliumGpuMonda {
     /** El kernel: un bloque por work-item, la mascara de roca (0/1). */
     private static final String SRC = """
             #pragma OPENCL FP_CONTRACT OFF
-            __kernel void monda(__global const double *field,
+            __kernel void monda(__global const float *field,
                                 __global const int *heights,
                                 const int blocksX,
                                 const int blocksY,
                                 const int blocksZ,
                                 const int banda,
-                                const double threshold,
+                                const float threshold,
                                 __global uchar *mascara) {
                 int idx = get_global_id(0);
                 if (idx >= blocksX * blocksY * blocksZ) return;
@@ -82,7 +82,7 @@ public final class OrganelliumGpuMonda {
      * @param banda   los bloques de la banda coherente (0 = la regla exacta de vanilla)
      * @param mascara salida: 1 = roca, 0 = aire (un byte por bloque)
      */
-    public static void calcular(OrganelliumGpuDevice dev, double[] field, int[] heights,
+    public static void calcular(OrganelliumGpuDevice dev, float[] field, int[] heights,
                                  int blocksX, int blocksY, int blocksZ, int banda,
                                  double threshold, byte[] mascara) {
         long ctx = dev.context();
@@ -107,8 +107,8 @@ public final class OrganelliumGpuMonda {
         }
 
         int n = blocksX * blocksY * blocksZ;
-        ByteBuffer fieldBytes = BufferUtils.createByteBuffer(field.length * 8);
-        fieldBytes.asDoubleBuffer().put(field);
+        ByteBuffer fieldBytes = BufferUtils.createByteBuffer(field.length * 4);
+        fieldBytes.asFloatBuffer().put(field);
         ByteBuffer heightsBytes = BufferUtils.createByteBuffer(heights.length * 4);
         heightsBytes.asIntBuffer().put(heights);
         ByteBuffer outBytes = BufferUtils.createByteBuffer(n);
@@ -129,7 +129,8 @@ public final class OrganelliumGpuMonda {
         CL10.clSetKernelArg1i(kern, 3, blocksY);
         CL10.clSetKernelArg1i(kern, 4, blocksZ);
         CL10.clSetKernelArg1i(kern, 5, banda);
-        CL10.clSetKernelArg1d(kern, 6, threshold);
+        // OJO: el parametro del kernel es const FLOAT => clSetKernelArg1f (con 1d el umbral es basura).
+        CL10.clSetKernelArg1f(kern, 6, (float) threshold);
         CL10.clSetKernelArg1p(kern, 7, bufOut);
         CL10.clSetKernelArg1i(kern, 8, n);
 
@@ -155,7 +156,7 @@ public final class OrganelliumGpuMonda {
      * [DELTA] La referencia de CPU de la monda (la misma regla, en Java): la puerta y la verdad
      * para las decisiones que se tomen sobre la mascara.
      */
-    public static byte[] calcularEnCpu(double[] field, int[] heights,
+    public static byte[] calcularEnCpu(float[] field, int[] heights,
                                        int blocksX, int blocksY, int blocksZ, int banda,
                                        double threshold) {
         byte[] mascara = new byte[blocksX * blocksY * blocksZ];

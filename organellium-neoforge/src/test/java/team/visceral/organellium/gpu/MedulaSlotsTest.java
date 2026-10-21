@@ -83,15 +83,15 @@ class MedulaSlotsTest {
         // El lattice: valores sinteticos (magnitud de una densidad) en el orden del lattice
         // (i + nx*k + nx*nz*j, con i=X, k=Z, j=Y).
         Random rng = new Random(0x4EDA_1A0L);
-        double[][] lattices = new double[2][latSize];
+        float[][] lattices = new float[2][latSize];
         for (int f = 0; f < 2; f++) {
             for (int i = 0; i < latSize; i++) {
-                lattices[f][i] = (rng.nextDouble() - 0.5) * 2000.0;
+                lattices[f][i] = (float) ((rng.nextDouble() - 0.5) * 2000.0);
             }
         }
 
         // La referencia de CPU: el algebra de vanilla, con el MISMO lattice.
-        double[] expected = new double[nBlocks];
+        float[] expected = new float[nBlocks];
         for (int b = 0; b < nBlocks; b++) {
             int x = b % blocksX;
             int y = (b / blocksX) % blocksY;
@@ -102,19 +102,19 @@ class MedulaSlotsTest {
             double dx = (double) (x - cx * cellW) / (double) cellW;
             double dy = (double) (y - cy * cellH) / (double) cellH;
             double dz = (double) (z - cz * cellW) / (double) cellW;
-            double lx = lerp3At(lattices[0], nx, ny, nz, cx, cy, cz, dx, dy, dz);
-            double ly = lerp3At(lattices[1], nx, ny, nz, cx, cy, cz, dx, dy, dz);
-            expected[b] = lx + 2.0 * ly;   // el arbol: add(interp(A), mul(interp(B), 2))
+            float lx = lerp3AtF(lattices[0], nx, ny, nz, cx, cy, cz, dx, dy, dz);
+            float ly = lerp3AtF(lattices[1], nx, ny, nz, cx, cy, cz, dx, dy, dz);
+            expected[b] = lx + 2.0f * ly;   // el arbol: add(interp(A), mul(interp(B), 2))
         }
 
         var session = new team.visceral.organellium.worldgen.gpu.OrganelliumGpuMedula.Session(
                 compiled, sp);
-        double[] got = session.upsample(lattices, nBlocks);
+        float[] got = session.upsample(lattices, nBlocks);
 
         long mismatches = 0;
         StringBuilder sample = new StringBuilder();
         for (int i = 0; i < nBlocks; i++) {
-            if (Double.doubleToRawLongBits(got[i]) != Double.doubleToRawLongBits(expected[i])) {
+            if (Float.floatToRawIntBits(got[i]) != Float.floatToRawIntBits(expected[i])) {
                 mismatches++;
                 if (sample.length() < 400) {
                     sample.append(String.format(" [b=%d x=%d y=%d z=%d gpu=%.17g cpu=%.17g]",
@@ -132,17 +132,25 @@ class MedulaSlotsTest {
      * El {@code Mth.lerp3} de vanilla sobre el lattice, con el indice {@code i + nx*k + nx*nz*j}
      * (i=X, k=Z, j=Y) y las esquinas en el orden n000, n100, n010, n110, n001, n101, n011, n111.
      */
-    private static double lerp3At(double[] lat, int nx, int ny, int nz,
+    private static float lerp3AtF(float[] lat, int nx, int ny, int nz,
                                   int cx, int cy, int cz, double dx, double dy, double dz) {
-        double n000 = lat[idx(nx, nz, cx, cy, cz)];
-        double n100 = lat[idx(nx, nz, cx + 1, cy, cz)];
-        double n010 = lat[idx(nx, nz, cx, cy + 1, cz)];
-        double n110 = lat[idx(nx, nz, cx + 1, cy + 1, cz)];
-        double n001 = lat[idx(nx, nz, cx, cy, cz + 1)];
-        double n101 = lat[idx(nx, nz, cx + 1, cy, cz + 1)];
-        double n011 = lat[idx(nx, nz, cx, cy + 1, cz + 1)];
-        double n111 = lat[idx(nx, nz, cx + 1, cy + 1, cz + 1)];
-        return Mth.lerp3(dx, dy, dz, n000, n100, n010, n110, n001, n101, n011, n111);
+        float n000 = lat[idx(nx, nz, cx, cy, cz)];
+        float n100 = lat[idx(nx, nz, cx + 1, cy, cz)];
+        float n010 = lat[idx(nx, nz, cx, cy + 1, cz)];
+        float n110 = lat[idx(nx, nz, cx + 1, cy + 1, cz)];
+        float n001 = lat[idx(nx, nz, cx, cy, cz + 1)];
+        float n101 = lat[idx(nx, nz, cx + 1, cy, cz + 1)];
+        float n011 = lat[idx(nx, nz, cx, cy + 1, cz + 1)];
+        float n111 = lat[idx(nx, nz, cx + 1, cy + 1, cz + 1)];
+        float fdx = (float) dx, fdy = (float) dy, fdz = (float) dz;
+        float zXa = lerpF(fdy, lerpF(fdx, n000, n100), lerpF(fdx, n010, n110));
+        float zXb = lerpF(fdy, lerpF(fdx, n001, n101), lerpF(fdx, n011, n111));
+        return lerpF(fdz, zXa, zXb);
+    }
+
+    /** El MISMO algebra de vanilla, en float (el coral es fp32: REGLA del General). */
+    private static float lerpF(float delta, float start, float end) {
+        return start + delta * (end - start);
     }
 
     private static int idx(int nx, int nz, int i, int j, int k) {

@@ -176,14 +176,14 @@ public final class OrganelliumGpuSelfTest_Coral {
             // La medula necesita TODOS los fillers (los slots del arbol): el esqueleto completo
             // lo calcula la CPU aqui (155.771 evaluaciones de ruido: unos cientos de ms).
             int nFillers = compiled.fillerOrder.size();
-            double[] packed = new double[nFillers * latSize];
+            float[] packed = new float[nFillers * latSize];
             for (int f = 0; f < nFillers; f++) {
                 DensityFunction filler = compiled.fillerOrder.get(f);
                 int idx = 0;
                 for (int j = 0; j < cell.ny(); j++) {
                     for (int k = 0; k < cell.nz(); k++) {
                         for (int i = 0; i < cell.nx(); i++) {
-                            packed[f * latSize + idx++] = filler.compute(
+                            packed[f * latSize + idx++] = (float) filler.compute(
                                     new DensityFunction.SinglePointContext(
                                             i * cellW, j * cellH + minY, k * cellW));
                         }
@@ -191,11 +191,11 @@ public final class OrganelliumGpuSelfTest_Coral {
                 }
             }
             var session = new OrganelliumGpuMedula.Session(compiled, cell.slotParams());
-            double[] medula = session.upsample(packed, nFillers, latSize, cell.nBlocks());
+            float[] medula = session.upsample(packed, nFillers, latSize, cell.nBlocks());
             int finite = 0;
             double maxAbsM = 0.0;
-            for (double v : medula) {
-                if (Double.isFinite(v)) {
+            for (float v : medula) {
+                if (Float.isFinite(v)) {
                     finite++;
                 }
                 maxAbsM = Math.max(maxAbsM, Math.abs(v));

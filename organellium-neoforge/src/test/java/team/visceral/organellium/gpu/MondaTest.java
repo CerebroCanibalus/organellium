@@ -41,9 +41,9 @@ class MondaTest {
         final int nCols = blocksX * blocksZ;
 
         Random rng = new Random(0x30DDA_2021L);
-        double[] field = new double[n];
+        float[] field = new float[n];
         for (int i = 0; i < n; i++) {
-            field[i] = (rng.nextDouble() - 0.5) * 4.0;
+            field[i] = (float) ((rng.nextDouble() - 0.5) * 4.0);
         }
         // La corona: alturas variadas (y una columna sin superficie).
         int[] heights = new int[nCols];
@@ -76,14 +76,14 @@ class MondaTest {
 
         // El campo: positivo SOLO en la corona (h) y negativo en todo lo demas => lo que hay
         // justo debajo de la corona es la BOCA DE UNA CUEVA (el campo negativo).
-        double[] field = new double[n];
+        float[] field = new float[n];
         for (int i = 0; i < n; i++) {
-            field[i] = -1.0;
+            field[i] = -1.0f;
         }
         int x = 1;
         int z = 2;
         int h = 10;
-        field[x + blocksX * (h + blocksY * z)] = 1.0;    // la corona (el unico positivo)
+        field[x + blocksX * (h + blocksY * z)] = 1.0f;    // la corona (el unico positivo)
         int[] heights = new int[nCols];
         heights[x + blocksX * z] = h;
 
