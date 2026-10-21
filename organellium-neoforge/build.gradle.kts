@@ -798,6 +798,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
         // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
         systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
+        // [DELTA] 2026-10-21 - EL CORAZON (ADR 0016): la continuacion de la tarea vuelve al
+        // SET LOCAL del drain => 0 vueltas a la cola (medido: 8,1 por chunk antes).
+        // Default OFF (vive en el codigo) => patron orNull (forzar aqui pisaria el default).
+        providers.systemProperty("organellium.scheduler.corazon").orNull?.let {
+            systemProperty("organellium.scheduler.corazon", it)
+        }
             // FEATURES paralelo (2026-09-21): area lock 3x3 por blockStateWriteRadius(1).
             // Requiere motor ON. Default OFF: el lock evita corrupcion, pero el ORDEN entre
             // escrituras solapadas de chunks vecinos queda a merced del scheduler.
@@ -1007,6 +1013,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
         // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
         systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
+        // [DELTA] 2026-10-21 - EL CORAZON (ADR 0016): la continuacion de la tarea vuelve al
+        // SET LOCAL del drain => 0 vueltas a la cola (medido: 8,1 por chunk antes).
+        // Default OFF (vive en el codigo) => patron orNull (forzar aqui pisaria el default).
+        providers.systemProperty("organellium.scheduler.corazon").orNull?.let {
+            systemProperty("organellium.scheduler.corazon", it)
+        }
             systemProperty("organellium.motor.enabled", providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
             // P6b/G2: kill-switch de Ferrumius (bug de clase 23 flags: sin esto
             // el A/B y el gametest nunca podrian encender el motor real).
@@ -1038,6 +1050,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
         // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
         systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
+        // [DELTA] 2026-10-21 - EL CORAZON (ADR 0016): la continuacion de la tarea vuelve al
+        // SET LOCAL del drain => 0 vueltas a la cola (medido: 8,1 por chunk antes).
+        // Default OFF (vive en el codigo) => patron orNull (forzar aqui pisaria el default).
+        providers.systemProperty("organellium.scheduler.corazon").orNull?.let {
+            systemProperty("organellium.scheduler.corazon", it)
+        }
             systemProperty("organellium.motor.enabled", providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
             providers.systemProperty("ferrumius.enabled").orNull?.let {
                 systemProperty("ferrumius.enabled", it)

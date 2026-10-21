@@ -99,6 +99,32 @@ public final class LayerScheduler {
     public static final boolean CRITICAL_ORDER =
             Boolean.getBoolean("organellium.scheduler.critical");
 
+    /**
+     * [DELTA] 2026-10-21 - EL CORAZON (productor Y consumidor en uno).
+     *
+     * <p><b>EL PREMIO, MEDIDO</b>: el log del scheduler dio
+     * {@code reanudados=6751 / completados=831} = <b>8,1 vueltas a la cola por chunk</b>.
+     * Cada vuelta es: el future completa -&gt; callback -&gt; reencolar en la PBQ -&gt; despertar
+     * al drain -&gt; reordenar por prioridad. O sea, <b>la puerta (1 reencolado por tick) y la
+     * cola son el MISMO problema medido de dos formas</b>.</p>
+     *
+     * <p><b>EL FIX</b>: la tarea que termina su capa NO vuelve a la PBQ: vuelve al <b>set local
+     * del propio drain</b> ({@code corazonReady}) =&gt; <b>0 vueltas a la cola</b>, y el drain la
+     * vuelve a tomar en el acto (autorecursivo). Es la fusion literal de lo que pidio el
+     * General: "el mailbox y el que manda en uno solo".</p>
+     *
+     * <p><b>POR QUE NO ROMPE NADA</b>: (a) el orden dentro del set local es FIFO = orden de
+     * COMPLETION de los futures (la tarea que llevaba mas esperando continua antes: la
+     * criticidad emerge del propio dato); (b) el drain sigue siendo UNO (una sola escritura
+     * por celda, la barrera de capa de vanilla intacta); (c) <b>alternancia</b> local/cola por
+     * ciclo =&gt; las admisiones nuevas nunca pasan hambre.</p>
+     *
+     * <p>Kill switch: {@code organellium.scheduler.corazon} (default OFF = el camino PBQ de
+     * siempre, para el A/B).</p>
+     */
+    public static final boolean CORAZON =
+            Boolean.getBoolean("organellium.scheduler.corazon");
+
     /** A - tamano maximo de ola: drainTo tras el take() de despertar.
      *  1 lock de PBQ por ola en vez de 1 por tarea. */
     private static final int BATCH = 64;
@@ -215,6 +241,15 @@ public final class LayerScheduler {
 
     private final PriorityBlockingQueue<Entry> queue =
             new PriorityBlockingQueue<>(256, ORDER);
+    /**
+     * [DELTA] 2026-10-21 - EL CORAZON: las tareas que TERMINARON su capa (su future completo)
+     * esperan aqui, en el set local del drain. NO pasan por la PBQ =&gt; sin vuelta a la cola.
+     * FIFO = orden de completacion (la que llevaba mas esperando continua antes).
+     */
+    private final java.util.concurrent.LinkedBlockingQueue<Entry> corazonReady =
+            new java.util.concurrent.LinkedBlockingQueue<>();
+    /** Reanudaciones que fueron por el set local (el Corazon) y no por la PBQ. */
+    public final LongAdder corazonResumes = new LongAdder();
     private final AtomicBoolean threadStarted = new AtomicBoolean();
     private final AtomicInteger epoch = new AtomicInteger();
     /** Identidad del ChunkMap dueño: cambio de mundo -> purga (epoca nueva). */
@@ -443,6 +478,13 @@ public final class LayerScheduler {
      *  sin thread dump (JVM matado antes) - ver ledger F1.6.B + PARK ADR 0012.] */
     private void resubmit(ChunkGenerationTask task) {
         resumes.increment();
+        // [DELTA] 2026-10-21 - EL CORAZON: la continuacion NO vuelve a la PBQ, vuelve al set
+        // local del propio drain (0 vueltas a la cola). El camino viejo (PBQ) queda para el A/B.
+        if (CORAZON) {
+            corazonResumes.increment();
+            corazonReady.add(new Entry(task));
+            return;
+        }
         enqueue(task);
     }
 
@@ -506,41 +548,53 @@ public final class LayerScheduler {
      * dejar el scheduler re-arrancable.
      */
     private void drainLoopBody(int myEpoch) {
+        // [DELTA] 2026-10-21 - EL CORAZON: alternancia por ciclo (set local / cola).
+        // El set local es FIFO y las admisiones nuevas nunca pasan hambre: en el ciclo
+        // "local" se sirve lo que ya estaba trabajando, en el ciclo "cola" se admiten las
+        // nuevas. Sin esto, un set local siempre lleno dejaria las admisiones sin servir
+        // (y las admiciones son las que CREAN las dependencias que las locales esperan).
+        boolean localTurn = false;
         while (true) {
-            Entry first;
-            try {
-                // [DELTA] 2026-10-20 - POLL en vez de TAKE (por el hand-off).
-                // Antes el drain se dormia en `queue.take()` y solo despertaba cuando la PBQ
-                // tenia algo. Con el hand-off, el lote nuevo lo deja el SERVER THREAD (que no
-                // puede tocar la PBQ: eso es justo lo que evita el MSPT x4) => el drain tiene
-                // que POLLEAR el hand-off cada POLL_MS para pickedarlo.
-                // El coste: un despertar cada 5 ms (nada) y <=5 ms de latencia extra en la
-                // admision (la latencia que medimos es de 2-8 s: irrelevante).
-                while (true) {
-                    drainHandoff(myEpoch);
-                    first = queue.poll(POLL_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
-                    if (first != null) {
-                        break;
-                    }
-                }
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                return;
-            }
             java.util.ArrayList<Entry> wave = new java.util.ArrayList<>(BATCH);
-            queue.drainTo(wave, BATCH);
+            if (CORAZON) {
+                localTurn = !localTurn;
+                if (localTurn) {
+                    corazonReady.drainTo(wave, BATCH);
+                }
+            }
+            if (wave.isEmpty()) {
+                Entry first;
+                try {
+                    // [DELTA] 2026-10-20 - POLL en vez de TAKE (por el hand-off).
+                    // Antes el drain se dormia en `queue.take()` y solo despertaba cuando la PBQ
+                    // tenia algo. Con el hand-off, el lote nuevo lo deja el SERVER THREAD (que no
+                    // puede tocar la PBQ: eso es justo lo que evita el MSPT x4) => el drain tiene
+                    // que POLLEAR el hand-off cada POLL_MS para pickedarlo.
+                    // El coste: un despertar cada 5 ms (nada) y <=5 ms de latencia extra en la
+                    // admision (la latencia que medimos es de 2-8 s: irrelevante).
+                    while (true) {
+                        drainHandoff(myEpoch);
+                        first = queue.poll(POLL_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+                        if (first != null) {
+                            break;
+                        }
+                    }
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                wave.add(first);
+                queue.drainTo(wave, BATCH);
+            }
             waves.increment();
             waveTasks.add(wave.size());
-            recordWait(System.nanoTime() - first.enqueuedAtNanos);
-            runOne(first.task, myEpoch);
             for (int i = 0; i < wave.size(); i++) {
                 if (epoch.get() != myEpoch) {
                     // Mundo nuevo (o shutdown): descartar tareas de la epoca vieja.
                     break;
                 }
                 recordWait(System.nanoTime() - wave.get(i).enqueuedAtNanos);
-                runOne(wave.get(i).task, myEpoch);
-            }
+                runOne(wave.get(i).task, myEpoch);            }
             maybeTelemetry();
         }
     }
@@ -618,6 +672,13 @@ public final class LayerScheduler {
     private void newEpoch() {
         epoch.incrementAndGet();
         queue.clear();
+        // [DELTA] 2026-10-21 - EL CORAZON: el set local tambien se purga (y sus claims se
+        // sueltan): si no, las tareas de la epoca vieja quedarian reclamando holders.
+        java.util.ArrayList<Entry> local = new java.util.ArrayList<>();
+        corazonReady.drainTo(local);
+        for (int i = 0; i < local.size(); i++) {
+            releaseClaims(local.get(i).task);
+        }
         deferredAdmission.clear();
         deferredCount.set(0);
         // El handoff lo purga el drain (cada lote se revisa contra la epoca al recogerlo).
@@ -699,16 +760,18 @@ public final class LayerScheduler {
                     + " max=" + wMaxNs / 1_000_000L + "ms";
         }
         LOGGER.info("[LayerSched] {} tandas={} tareasOla={} ocupado={}/{}s "
-                        + "admision=avg {}us max {}us {} diferidas={} nivel={} esperaCola={}",
+                        + "admision=avg {}us max {}us {} diferidas={} nivel={} esperaCola={} localPend={}",
                 telemetry(), w, wt,
                 String.format(java.util.Locale.ROOT, "%.1f", busyDelta / 1e9),
                 String.format(java.util.Locale.ROOT, "%.0f", window / 1e9),
-                avgUs, maxNs / 1_000L, budget, deferredAdmission.size(), nivel, cola);
+                avgUs, maxNs / 1_000L, budget, deferredAdmission.size(), nivel, cola,
+                corazonReady.size());
     }
 
     public String telemetry() {
         return String.format(java.util.Locale.ROOT,
-                "[LayerSched] encolados=%d submitidos=%d reanudados=%d completados=%d fallos=%d",
-                queue.size(), submitted.sum(), resumes.sum(), completed.sum(), failures.sum());
+                "[LayerSched] encolados=%d submitidos=%d reanudados=%d (corazon=%d) completados=%d fallos=%d",
+                queue.size(), submitted.sum(), resumes.sum(), corazonResumes.sum(),
+                completed.sum(), failures.sum());
     }
 }
