@@ -82,6 +82,8 @@ public final class ChunkOracle {
     private long transitions;
     private long censuses;
     private long armedNanos;
+    /** Ultimo volcado periodico (para el gate de 10 s). */
+    private long lastReportMillis;
 
     // ---- ledger de EVENTOS (paso 2). Escrito por hilos de worldgen -> concurrente. ----
     /** chunkKey -> park actual (desde cuando + a que status espera). Presente <=> PARKADA. */
@@ -175,7 +177,16 @@ public final class ChunkOracle {
         INSTANCE.census();
     }
 
-    /** Vuelca el libro mayor. Se llama en el DONE del pregen. */
+    /**
+     * Vuelca el libro mayor. Se llama en el DONE del pregen.
+     *
+     * <p>[DELTA] 2026-10-20 - NO se desarma: antes {@code INSTANCE = null} impedia que un
+     * segundo volcado mostrara la evolucion, y (lo que mas importa) el censo solo se veia al
+     * final. Si el cliente muere antes (un shader roto, un crash), el volcado final NUNCA
+     * llegaba y el diagnostico se perdia entero. Ahora {@code report()} imprime el estado
+     * actual y DEJA el oraculo armado, y {@link #reportPeriodic()} lo imprime cada N segundos
+     * (para tener el censo aunque la corrida muera a mitad).</p>
+     */
     public static void report() {
         if (!ENABLED || INSTANCE == null) {
             return;
@@ -183,7 +194,24 @@ public final class ChunkOracle {
         for (String line : INSTANCE.build().split("\n")) {
             LOGGER.info(line);
         }
-        INSTANCE = null;
+    }
+
+    /** Cada cuanto se imprime el censo (ms). 10 s: suficiente para ver la evolucion. */
+    private static final long PERIOD_MS = 10_000L;
+
+    /** Volcado periodico (cada {@code PERIOD_MS}), sin desarmar: sobrevive a un crash. */
+    public static void reportPeriodic() {
+        if (!ENABLED || INSTANCE == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - INSTANCE.lastReportMillis < PERIOD_MS) {
+            return;
+        }
+        INSTANCE.lastReportMillis = now;
+        for (String line : INSTANCE.build().split("\n")) {
+            LOGGER.info(line);
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -372,6 +400,11 @@ public final class ChunkOracle {
                 transitions++;
             }
         }
+        // [DELTA] 2026-10-20: volcado periodico (cada 10 s). Antes el censo solo se veia en el
+        // DONE del pregen: si el cliente moria antes (un shader roto, un crash), el
+        // diagnostico entero se perdia. Con esto el censo queda en el log aunque la corrida
+        // muera a mitad.
+        reportPeriodic();
     }
 
     /**
