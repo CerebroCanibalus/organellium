@@ -56,6 +56,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -560,9 +561,11 @@ def jvm_args_with_marker(extra_args, run_id):
         # [DELTA] (2026-10-21) JFR: la atribucion EXACTA de CPU por hilo y pila de
         # llamadas (el `CpuGpuTimelineProfiler` miente: sus deltas por grupo dan picos
         # imposibles y no ve a los hilos del cliente).
+        # NO se usa `-XX:StartFlightRecording`: el teardown de Vulkan mata el JVM y
+        # `dumponexit` deja el fichero de 0 bytes. Lo arranca y descarga `jcmd`
+        # (ver _jfr_capture), con el juego vivo.
         jfr = os.path.join(REPO_ROOT, "build", f"jfr_{run_id}.jfr")
-        args.append("-Dorganellium.jvm.jfr=-XX:StartFlightRecording=settings=profile,"
-                    f"filename={jfr},dumponexit=true")
+        args.append(f"-Dorganellium.jvm.jfr=-Dorg.organellium.jfr.out={jfr}")
     args.append(f"-Dorganellium.abrun={run_id}")
     return args
 
@@ -626,6 +629,47 @@ def kill_marked_game_jvms(run_id):
     return killed
 
 
+def _jfr_capture(run_id, state):
+    """Arranca el JFR en el JVM del juego y lo descarga con el juego VIVO.
+
+    Motivo: el teardown de Vulkan mata el JVM (0xC0000409) y `dumponexit` deja el
+    fichero de 0 bytes. Con `jcmd` el volcado ocurre mientras el juego sigue vivo.
+    """
+    jcmd = os.path.join(os.environ.get("JAVA_HOME", ""), "bin", "jcmd")
+    if not os.path.exists(jcmd):
+        jcmd += ".exe" if os.name == "nt" else ""
+    if not os.path.exists(jcmd):
+        jcmd = "jcmd"
+    if not os.path.exists(jcmd) and not shutil.which("jcmd"):
+        print("[WARN] jcmd no encontrado; sin captura JFR", flush=True)
+        return
+    pid = None
+    for _ in range(180):
+        pids = _java_pids_with_marker(AB_RUN_MARKER + run_id)
+        if pids:
+            pid = pids[0]
+            break
+        if state.get("stop"):
+            return
+        time.sleep(1)
+    if pid is None:
+        print("[WARN] no encontre el JVM del juego para el JFR", flush=True)
+        return
+    subprocess.run([jcmd, str(pid), "JFR.start", "name=ab", "settings=profile"],
+                   capture_output=True, text=True)
+    print(f"[INFO] JFR arrancado en el JVM {pid}", flush=True)
+    deadline = time.time() + 300
+    while not state.get("stop") and time.time() < deadline:
+        time.sleep(1)
+    out = subprocess.run([jcmd, str(pid), "JFR.dump", "name=ab",
+                          "filename=" + state["path"]], capture_output=True, text=True)
+    if os.path.exists(state["path"]):
+        print(f"[INFO] JFR descargado: {state['path']} "
+              f"({os.path.getsize(state['path'])} bytes)", flush=True)
+    else:
+        print(f"[WARN] el JFR no se pudo descargar: {out.stdout[:200]} {out.stderr[:200]}", flush=True)
+
+
 def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_sec):
     """Ejecuta una corrida de pregen via gradlew runClient.
 
@@ -661,6 +705,15 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
         shell=False,
     )
 
+    # [DELTA] (2026-10-21) Captura del JFR EN VIVO: el JVM del juego CRASHEA al salir
+    # (0xC0000409, el teardown de Vulkan) => `dumponexit` deja el fichero de 0 bytes.
+    # Se arranca el JFR por `jcmd` cuando aparece el JVM y se descarga al acabar el
+    # pregen, con el juego todavia vivo.
+    jfr_state = {"stop": False, "path": None}
+    if JFR_ENABLED:
+        jfr_state["path"] = os.path.join(REPO_ROOT, "build", f"jfr_{run_id}.jfr")
+        threading.Thread(target=_jfr_capture, args=(run_id, jfr_state), daemon=True).start()
+
     # El ThreadingDetector de vanilla NO crashea limpio: hace aborto mutuo y el hilo que
     # "falla en adquirir" se queda con el permiso del semaforo y lo FILTRA al tirar (asi
     # esta escrito en vanilla, que asume que el juego crashea igual). El PalettedContainer
@@ -679,6 +732,7 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
     last_progress_at = time.time()
     stalled = False
     detected = False
+    done_seen = False
     with open(log_path, "w", encoding="utf-8", errors="replace") as f:
         start = time.time()
         try:
@@ -702,6 +756,11 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
                           f"(ultimo progress={last_progress}); abortando", flush=True)
                     kill_tree(proc)
                     break
+                # [DELTA] (2026-10-21) El pregen TERMINO: hay que descargar el JFR con el
+                # juego VIVO (despues el teardown de Vulkan lo mata).
+                if "[Pregen] DONE" in chunk:
+                    done_seen = True
+                    jfr_state["stop"] = True
                 if time.time() - start > timeout_sec:
                     print("[WARN] timeout duro; matando el arbol del proceso", flush=True)
                     kill_tree(proc)
@@ -709,12 +768,16 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
         except Exception as e:
             print(f"[WARN] stream error: {e}", flush=True)
 
+    jfr_state["stop"] = True
     proc.wait(timeout=5)
-    purge_bench_worlds("(pregen)")
     # [DELTA] (2026-10-21) El JVM del juego NO es hijo del cliente `gradlew` (lo lanza el
     # daemon): sobrevive al kill_tree y sigue renderizando durante la SIGUIENTE corrida
     # (contaminacion de CPU medida). Se mata por el MARCADOR UNICO de esta corrida.
+    # ORDEN IMPORTANTE: primero el JVM (suelta el mundo), DESPUES el purge (si no, los
+    # ficheros del mundo quedan bloqueados y la SIGUIENTE corrida no abre el mundo).
     kill_marked_game_jvms(run_id)
+    time.sleep(3)
+    purge_bench_worlds("(pregen)")
     ec = proc.returncode
     if detected:
         print("[FAIL] pregen ABORTADO: huella de concurrencia mal calculada", flush=True)
@@ -722,6 +785,13 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
     if stalled:
         print("[FAIL] pregen ABORTADO: worldgen atascado", flush=True)
         return False
+    # [DELTA] (2026-10-21) CRITERIO DE VALIDEZ = el pregen LLEGO a DONE.
+    # El exit code de Gradle miente: el JVM del juego CRASHEA al salir (0xC0000409, el
+    # teardown de Vulkan) => Gradle ve "BUILD FAILED" aunque el pregen se completara.
+    # (Medido el 2026-10-21: una corrida con DONE completoEra descartada por exit=1.)
+    if done_seen:
+        print(f"[INFO] pregen OK (DONE en el log; exit de gradle={ec})", flush=True)
+        return True
     # Crash esperado de JVM (-1073740791) = OK si dumps existen.
     if ec == -1073740791 or ec == 0:
         print(f"[INFO] pregen OK (exit={ec})", flush=True)
@@ -842,6 +912,15 @@ def run_live(name, extra_args, ticks, step, view, seed, regen, log_path, timeout
         errors="replace",
         shell=False,
     )
+
+    # [DELTA] (2026-10-21) Captura del JFR EN VIVO: el JVM del juego CRASHEA al salir
+    # (0xC0000409, el teardown de Vulkan) => `dumponexit` no llega a escribir nada
+    # (fichero de 0 bytes). Se arranca el JFR por `jcmd` en cuanto aparece el JVM y se
+    # descarga cuando el pregen acaba, con el juego todavia vivo.
+    jfr_state = {"stop": False, "path": None}
+    if JFR_ENABLED:
+        jfr_state["path"] = os.path.join(REPO_ROOT, "build", f"jfr_{run_id}.jfr")
+        threading.Thread(target=_jfr_capture, args=(run_id, jfr_state), daemon=True).start()
 
     # Mismo guard que el pregen: el ThreadingDetector de vanilla NO crashea limpio (aborto
     # mutuo con el permiso del semaforo filtrado) -> el PalettedContainer queda envenenado y
