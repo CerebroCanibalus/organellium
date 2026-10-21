@@ -48,7 +48,12 @@ param(
     [switch]$KeepAlive,
     # [DELTA] 2026-10-21: UNA SOLA captura (para depurar la escena sin correr el diff). Con
     # 'con' = la escena con el mob; con 'sin' = sin el mob.
-    [ValidateSet('', 'con', 'sin')][string]$Only = ''
+    [ValidateSet('', 'con', 'sin')][string]$Only = '',
+    # [DELTA] 2026-10-21: LA CAMARA (x y z yaw pitch). Por defecto, la de siempre (la sala entera).
+    # Con una mas cerca se ve la silueta de la zombi y su sombra en primer plano.
+    [string]$Cam = '0 106 18 180 18',
+    # [DELTA] 2026-10-21: el nombre del PNG (para tener varias capturas de la misma escena).
+    [string]$ShotName = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -153,7 +158,10 @@ $conMob = "kill @e[type=zombie];$base;wait 40;kill @e[type=zombie];$fuente;$jaul
 $sinMob = "kill @e[type=zombie];$base;wait 40;kill @e[type=zombie];$fuente"
 
 # LA CAMARA: al sur, mirando al NORTE (yaw 180: en Minecraft el yaw 0 mira al SUR) y hacia abajo.
-$cam = '0 106 18 180 18'
+# [DELTA] 2026-10-21: es un PARAMETRO (`-Cam`) => se puede pedir una foto con la zombi mas cerca.
+$cam = $Cam
+# [DELTA] 2026-10-21: el nombre del PNG (parametro `-ShotName`; si no, el de siempre).
+if ($ShotName -eq '') { $ShotName = 'eshadow-con-mob' }
 
 $flags = @(
     '-Dorganellium.render.backend=vulkan',
@@ -208,12 +216,12 @@ function Invoke-Shot([string]$name, [string]$cmds) {
 # OJO: se BORRAN los PNGs viejos ANTES de capturar: si la captura falla, el diff compararia las
 # imagenes de la corrida anterior (medido el 2026-10-21: un "PASS" comparando imagenes de corridas
 # distintas).
-foreach ($old in @('eshadow-con-mob.png', 'eshadow-sin-mob.png')) {
+foreach ($old in @('eshadow-con-mob.png', 'eshadow-sin-mob.png', "$ShotName.png")) {
     $p = Join-Path $ShotDir $old
     if (Test-Path $p) { Remove-Item $p -Force -ErrorAction SilentlyContinue }
 }
 
-Invoke-Shot 'eshadow-con-mob' $conMob
+Invoke-Shot $ShotName $conMob
 if ($Only -eq 'con') {
     Write-Host "[INFO] capturas => $ShotDir"
     Get-ChildItem $ShotDir -Filter 'eshadow-*.png' -ErrorAction SilentlyContinue |

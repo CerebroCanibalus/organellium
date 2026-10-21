@@ -58,8 +58,23 @@ public final class LightTestRunner {
 
     /** El mundo que se abre (-Dorg.world). */
     private static final String WORLD = System.getProperty("org.world", "");
+    /**
+     * [DELTA] P8-bis (2026-10-21): EL MODO DE LA ESCENA.
+     *
+     * <p>{@code -Dorg.lightScene=1} = la escena de siempre (la sala con la antorcha, el muro y el
+     * pilar). {@code -Dorg.lightScene=mob} = la escena CON LA ZOMBI (la de la sombra de las
+     * entidades): la misma sala, mas un glowstone al norte (la fuente, POR ENCIMA del mob) y la
+     * zombi encerrada en una jaula de barriers, CONGELADA ({@code NoAI}) para que su sombra no se
+     * mueva.</p>
+     *
+     * <p>POR QUE UN MODO Y NO UN flag: la fuente de la zombi tiene que estar donde la sombra caiga
+     * en el suelo (con la antorcha a la altura de los pies del mob, la luz le llegaba DE ABAJO y la
+     * sombra se proyectaba hacia arriba, flotando: medido el 2026-10-21).</p>
+     */
+    private static final String SCENE_MODE = System.getProperty("org.lightScene", "").trim().toLowerCase();
     /** La escena + la foto (-Dorg.lightScene=1). */
-    private static final boolean SCENE = flag("org.lightScene");
+    private static final boolean SCENE = flag("org.lightScene")
+            || "mob".equals(SCENE_MODE) || "zombi".equals(SCENE_MODE) || "eshadow".equals(SCENE_MODE);
 
     /**
      * [DELTA] P7 (2026-10-20): LEE UN FLAG QUE ACEPTA "1" Y "true".
@@ -184,6 +199,56 @@ public final class LightTestRunner {
      */
     private static void sendScene(Minecraft mc) {
         if (mc.player == null || mc.player.connection == null) {
+            return;
+        }
+        // [DELTA] P8-bis (2026-10-21): LA ESCENA CON LA ZOMBI (la de la sombra de las entidades).
+        //
+        // QUE HAY QUE VER: la zombi (con los brazos extendidos) y SU SOMBRA en el suelo, en el lado
+        // OPUESTO al glowstone (la sombra va en contra de la luz) y con la FORMA del modelo (el
+        // cuerpo, la cabeza y el brazo), no un rectangulo.
+        //
+        // POR QUE ESTA GEOMETRIA (medido el 2026-10-21):
+        //  - el glowstone va en (0,102,0), al NORTE y a la ALTURA DEL PECHO del mob => la luz le
+        //    llega de arriba => la sombra CAE al suelo (hacia el sur, hacia la camara). Con la
+        //    antorcha a la altura de los pies, la luz venia de abajo => la sombra subia y flotaba.
+        //  - la antorcha VIEJA (de las corridas anteriores, que queda en el mundo) le gana al
+        //    glowstone como emisor dominante (nivel 14 a distancia 2 contra nivel 15 a distancia 4)
+        //    => la sombra apuntaria hacia la antorcha => hay que BORRARLA.
+        //  - la jaula de barriers es TRANSPARENTE (la silueta se ve) y abierta por el norte (entra
+        //    la luz) y el mob va CONGELADO (NoAI) para que la sombra no se mueva.
+        if ("mob".equals(SCENE_MODE) || "zombi".equals(SCENE_MODE) || "eshadow".equals(SCENE_MODE)) {
+            String[] mobCmds = {
+                    // La camara: al sur, mirando al norte y hacia abajo => la zombi y su sombra.
+                    "tp @s 0 104 11 180 16",
+                    "gamemode spectator",
+                    "difficulty normal",
+                    "gamerule doMobSpawning false",
+                    // La sala.
+                    "fill -10 99 -10 10 109 10 stone",
+                    "fill -10 100 -10 10 109 10 air",
+                    "fill 10 99 -10 10 103 10 stone",
+                    "fill -5 100 0 -5 103 0 stone",
+                    // LA FUENTE: el glowstone al norte (y se borra la antorcha vieja, que si no gana).
+                    "setblock 0 100 2 air",
+                    "setblock 0 102 0 minecraft:glowstone",
+                    // La jaula de barriers (transparentes) y la zombi congelada.
+                    "kill @e[type=zombie]",
+                    "fill -1 100 3 1 100 5 barrier",
+                    "fill -1 101 3 -1 102 5 barrier",
+                    "fill 1 101 3 1 102 5 barrier",
+                    "fill -1 101 5 1 102 5 barrier",
+                    "summon minecraft:zombie 0 101 4",
+                    "data merge entity @e[type=zombie,limit=1] {NoAI:1b}",
+                    "time set midnight",
+                    "gamerule doDaylightCycle false",
+            };
+            for (String c : mobCmds) {
+                mc.player.connection.sendCommand(c);
+            }
+            Initializer.LOGGER.info("[LightTest] escena de la ZOMBI montada ({} comandos): glowstone en "
+                    + "0,102,0; zombi congelada en 0,101,4; camara en 0,104,11 mirando al norte. "
+                    + "LO QUE HAY QUE VER: la sombra de la zombi en el suelo, hacia el sur, con la "
+                    + "FORMA de su modelo.", mobCmds.length);
             return;
         }
         // La camara: desde arriba y al sur, mirando al norte y hacia abajo => se ve la sala entera:
