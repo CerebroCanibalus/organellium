@@ -205,6 +205,15 @@ void main() {
         uint sumG = 0u;
         uint sumB = 0u;
         uint maxW = 0u;
+        // [DELTA] P8 (2026-10-21): LA COBERTURA DEL NEAR TIER (el alfa del atlas).
+        // 1 = HAY un emisor dentro del alcance de esta MUESTRA (este la gobierna: su sombra es la
+        // verdad, muestra a muestra). 0 = el near tier calla aqui (no hay emisor que alcance) =>
+        // el far tier (y el rebote) pueden hablar (la cola de la luz que viene de lejos).
+        // OJO: la cobertura se marca ANTES del test de oclusion: un emisor tapado por un muro
+        // SIGUE estando dentro del alcance => el near tier sigue siendo la autoridad (=> el muro
+        // tapa). Si se marcara despues, un muro dejaria la muestra "sin cobertura" => el far tier
+        // entraria => LA LUZ ATRAVESARIA EL MURO (el bug que se acaba de arreglar).
+        uint covered = 0u;
 
         // La luz CRUZA los bordes de seccion: una antorcha a un bloque del borde ilumina la seccion vecina.
         // Por eso se recorren los (2nb+1)^3 vecinos. Sin esto quedaria un corte recto de luz en cada borde.
@@ -251,6 +260,9 @@ void main() {
                         int dist = max(abs(blk.x - ep.x), max(abs(blk.y - ep.y), abs(blk.z - ep.z)));                        if (dist >= reach) {
                             continue;
                         }
+                        // [DELTA] P8 (2026-10-21): la cobertura se marca aqui (el emisor esta en
+                        // el alcance de esta muestra) y ANTES de la oclusion (ver la nota de `covered`).
+                        covered = 1u;
                         // [DELTA] P1 (2026-10-20): LA CURVA DE VANILLA: el nivel baja 1 por bloque =>
                         // `i255 = (nivel - d) * 255 / nivel` (lineal, entera, determinista).
                         uint w = uint(reach - dist);
@@ -304,7 +316,13 @@ void main() {
         // compara la sonda); B es el composito que lee el vertex. El splat (`field_splat.csh`) le
         // suma despues la luz dinamica => B = A + dinamica, sin acumular nada de un frame a otro
         // (el splat reescribe B entero cada frame).
-        uvec4 value = uvec4(r, g, b, 0u);
+        //
+        // [DELTA] P8 (2026-10-21): EL ALFA ES LA COBERTURA DEL NEAR TIER (0 o 255). No es "cielo":
+        // es la marca de autoridad POR MUESTRA que el composito respeta (el near tier manda
+        // muestra a muestra; el far tier y el rebote, que son de CELDA de 8 bloques, solo hablan
+        // donde el near tier calla). ESPEJO EXACTO: `OrganelliumField.referenceChecksum` (la sonda
+        // compara el alfa tambien: `t.a << 24`).
+        uvec4 value = uvec4(r, g, b, covered * 255u);
         imageStore(fieldA, texel, value);
         imageStore(fieldB, texel, value);
     }

@@ -52,11 +52,13 @@ public final class OrganelliumFieldCache {
     private static final String FOLDER = "organellium-lightcache";
 
     private static final int MAGIC = 0x4C47424F;      // "ORGL" en little-endian
-    // [DELTA] P4-fix (2026-10-20): la version SUBE a 2. La version 1 la escribio una version del
-    // guardado con el layout de offsets roto => los archivos que dejo son basura (al leerlos, el
-    // inflate devolvia menos bytes de los esperados => BufferOverflowException en la subida).
-    // Con la version 2, esos archivos se ignoran (y se reescriben bien).
-    private static final int VERSION = 2;
+    // [DELTA] P8 (2026-10-21): la version SUBE a 3. El alfa del atlas ahora es la COBERTURA del
+    // near tier (0 = el near tier calla => el far tier habla; 255 = el near tier manda). Los
+    // caches de la version 2 tienen el alfa en 0 (era "la visibilidad de cielo, todavia no
+    // horneada") => al cargarlos, el far tier creeria que el near tier no cubre NADA => la luz
+    // atravesaria los muros en los mundos con cache viejo. Con la version 3 esos archivos se
+    // ignoran y se re-hornEAN (el cache es una optimizacion, no una fuente de verdad).
+    private static final int VERSION = 3;
     private static final int HEADER_BYTES = 20;
     private static final int ENTRY_BYTES = 20;        // secY(4) + hash(8) + offset(4) + len(4)
 

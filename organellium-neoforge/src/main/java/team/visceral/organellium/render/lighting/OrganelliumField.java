@@ -2241,6 +2241,11 @@ public final class OrganelliumField {
                         long sumG = 0L;
                         long sumB = 0L;
                         long maxW = 0L;
+                        // [DELTA] P8 (2026-10-21): LA COBERTURA DEL NEAR TIER (el alfa del atlas).
+                        // ESPEJO EXACTO de `field_bake.csh`: se marca cuando hay un emisor dentro del
+                        // alcance de la muestra y ANTES del test de oclusion (un emisor tapado por
+                        // un muro sigue contando: el near tier manda ahi => el muro tapa).
+                        long covered = 0L;
                         for (int dy = -nb; dy <= nb; dy++) {
                             for (int dz = -nb; dz <= nb; dz++) {
                                 for (int dx = -nb; dx <= nb; dx++) {
@@ -2284,6 +2289,9 @@ public final class OrganelliumField {
                                         if (dist >= reach) {
                                             continue;
                                         }
+                                        // [DELTA] P8 (2026-10-21): la cobertura (el alfa) se marca
+                                        // aqui y ANTES de la oclusion. ESPEJO de `field_bake.csh`.
+                                        covered = 1L;
                                         // [DELTA] P1 (2026-10-20): LA CURVA DE VANILLA: el nivel baja 1
                                         // por bloque => `i255 = (nivel - d) * 255 / nivel`.
                                         int w = reach - dist;
@@ -2321,7 +2329,11 @@ public final class OrganelliumField {
                             g = (int) ((maxW * (sumG / sumW)) / 255L);
                             b = (int) ((maxW * (sumB / sumW)) / 255L);
                         }
-                        int packed = r | (g << 8) | (b << 16);
+                        // [DELTA] P8 (2026-10-21): EL ALFA ENTRA EN EL CHECKSUM (la cobertura del
+                        // near tier). La sonda (GPU) empaqueta `t.r | (t.g << 8) | (t.b << 16) |
+                        // (t.a << 24)` => si aca no se mete el alfa, los dos lados dejan de coincidir
+                        // y la sonda reporta DESAJUSTES que no son de transporte.
+                        int packed = r | (g << 8) | (b << 16) | (int) (covered << 24);
                         sum32 += packed;
                         bits += Integer.bitCount(packed);
                         if (packed != 0) {
