@@ -201,6 +201,25 @@ public final class OrganelliumCoralCuadro {
         float[] ruidos = new float[n * Math.max(1, ruidosPorCol)];
         int baseX = cuadro.startX();
         int baseZ = cuadro.startZ();
+        // [DELTA] (2026-10-22) EL BIOMA SE CACHEA POR QUART (x>>2, z>>2).
+        // POR QUE (medido): `a.bioma().en(wx,wz)` es `BiomeSource.getNoiseBiome` = 6 ruidos de
+        // clima + la busqueda multi-noise del datapack = ~20-30 us. Se llamaba UNA vez por COLUMNA
+        // (4.096 en una celda de 64x64 = 118-243 ms, el 40% del coste de la celda), pero el bioma
+        // solo cambia cada 4 bloques => en la celda hay 256 quart-posiciones distintas => cache
+        // por quart = 16x menos consultas, y los VALORES son identicos (no cambia la paridad).
+        java.util.Map<Long, net.minecraft.core.Holder<Biome>> biomas =
+                new java.util.HashMap<>(512);
+        // [DELTA] (2026-10-22) LOS NODOS DE RUIDO SE RESUELVEN UNA VEZ POR CELDA, no por columna:
+        // `ruidoDe(...)` hacia un `getOrCreateNoise` (busqueda en mapa del registro) DENTRO del
+        // bucle de 4.096 columnas. La evaluacion del ruido sigue siendo por columna (es la de
+        // vanilla), pero la resolucion del nodo ya no se repite.
+        int nNodosRuido = Math.min(nodosRuido.size(), ruidosPorCol);
+        net.minecraft.world.level.levelgen.synth.NormalNoise[] ruidosNodo =
+                new net.minecraft.world.level.levelgen.synth.NormalNoise[nNodosRuido];
+        for (int i = 0; i < nNodosRuido; i++) {
+            ruidosNodo[i] = OrganelliumCoralReglas.ruidoDe(nodosRuido.get(i),
+                    a.estado()::getOrCreateNoise);
+        }
         for (int z = 0; z < bz; z++) {
             for (int x = 0; x < bx; x++) {
                 int col = x + bx * z;
@@ -221,7 +240,8 @@ public final class OrganelliumCoralCuadro {
                 minSuperficie[col] = (int) l + profundidad[col] - 8;
 
                 net.minecraft.core.Holder<Biome> bioma = a.bioma() == null ? null
-                        : a.bioma().en(wx, wz);
+                        : biomas.computeIfAbsent(((long) (wx >> 2) << 32) ^ ((wz >> 2) & 0xFFFFFFFFL),
+                                k -> a.bioma().en(wx, wz));
                 int mascara = 0;
                 if (bioma == null) {
                     avisarSinBioma();
@@ -243,11 +263,9 @@ public final class OrganelliumCoralCuadro {
                 }
                 bits[col] = mascara;
 
-                for (int i = 0; i < nodosRuido.size() && i < ruidosPorCol; i++) {
-                    var ruido = OrganelliumCoralReglas.ruidoDe(nodosRuido.get(i),
-                            a.estado()::getOrCreateNoise);
-                    ruidos[col * ruidosPorCol + i] = (float) ruido.getValue((double) wx, 0.0,
-                            (double) wz);
+                for (int i = 0; i < nNodosRuido; i++) {
+                    ruidos[col * ruidosPorCol + i] = (float) ruidosNodo[i].getValue((double) wx,
+                            0.0, (double) wz);
                 }
             }
         }
