@@ -28,9 +28,55 @@ public final class OrganelliumCoralRuidosGpu {
     private static final org.slf4j.Logger LOGGER =
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU");
 
-    /** Un programa por ruido (identidad del objeto: los NormalNoise del mundo son estables). */
+    /** [DELTA] Un programa por ruido (identidad del objeto: los NormalNoise del mundo son estables). */
     private static final java.util.Map<NormalNoise, Compiled> PROGRAMAS =
             new java.util.IdentityHashMap<>();
+
+    /** [DELTA] P2: un programa por ARBOL DE DENSIDAD (la superficie del acuifero). */
+    private static final java.util.Map<DensityFunction, Compiled> PROGRAMAS_DF =
+            new java.util.IdentityHashMap<>();
+
+    /**
+     * [DELTA] P2 (`docs/plans/p1p2-fill-a-la-gpu.md`): evalua un ARBOL DE DENSIDAD en N puntos
+     * arbitrarios (x,y,z) en UN dispatch.
+     *
+     * <p><b>POR QUE</b>: el acuifero pregunta la superficie de una columna bajando por Y hasta
+     * cruzar el umbral: hasta 48 evaluaciones de `router.initialDensityWithoutJaggedness()` por
+     * columna-quart => ~14.000 por celda (354 ms medidos, el mayor trozo del cuadro).
+     *
+     * @return los N valores, o {@code null} si la GPU no esta (el llamador sigue en CPU)
+     */
+    public static double[] densidad(DensityFunction df, int[] xs, int[] ys, int[] zs) {
+        if (df == null || xs.length == 0 || !disponible()) {
+            return null;
+        }
+        Compiled comp;
+        synchronized (PROGRAMAS_DF) {
+            comp = PROGRAMAS_DF.get(df);
+            if (comp == null) {
+                try {
+                    comp = OrganelliumDfClCompiler.compile(df);
+                } catch (Throwable t) {
+                    LOGGER.warn("[W-GPU coral] P2: no se pudo compilar el arbol de densidad ({})",
+                            t.toString());
+                    return null;
+                }
+                PROGRAMAS_DF.put(df, comp);
+            }
+        }
+        try {
+            OrganelliumGpuDfKernels.prepare(comp);
+            double[] r = OrganelliumGpuDfKernels.evalTree(comp, xs, ys, zs);
+            if (r == null && AVISO_GUARD.compareAndSet(false, true)) {
+                LOGGER.warn("[W-GPU coral] P2: evalTree devolvio null para el lote de densidad;"
+                        + " se cae a CPU");
+            }
+            return r;
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU coral] P2: la GPU fallo en el lote de densidad ({})", t.toString());
+            return null;
+        }
+    }
 
     /** Las dos reflexiones, resueltas una vez (el compilador ya reflexiona en NormalNoise). */
     private static final java.lang.reflect.Constructor<?> CTOR_HOLDER;

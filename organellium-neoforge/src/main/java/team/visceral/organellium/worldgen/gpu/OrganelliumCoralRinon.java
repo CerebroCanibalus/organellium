@@ -20,7 +20,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
- * [DELTA] EL RIÃ‘ON, LA PARTE DE LA CPU: la <b>tabla</b> del acuifero (los centros y los niveles).
+ * [DELTA] EL RIÃƒâ€˜ON, LA PARTE DE LA CPU: la <b>tabla</b> del acuifero (los centros y los niveles).
  *
  * <p>POR QUE EN LA CPU Y NO EN LA GPU: los centros los sortea el <b>hash posicional</b> de
  * vanilla ({@code PositionalRandomFactory.at(gx,gy,gz)} -&gt; LCG -&gt; {@code nextInt}) y el nivel
@@ -39,7 +39,7 @@ import java.util.Map;
  *
  * <p>NOTA DE COSTO: el barrido de superficie es la parte cara (49 evaluaciones exactas de
  * {@code initialDensityWithoutJaggedness} por columna). Con la cache por columna se paga UNA vez
- * por columna de mundo. Si la corrida final lo seÃ±ala, el siguiente paso es un pase de GPU sobre
+ * por columna de mundo. Si la corrida final lo seÃƒÂ±ala, el siguiente paso es un pase de GPU sobre
  * las columnas (la tabla ya es la interfaz: no cambia el kernel).
  */
 public final class OrganelliumCoralRinon {
@@ -68,7 +68,7 @@ public final class OrganelliumCoralRinon {
     }
 
     /**
-     * [DELTA] Las cachÃ©s de la tabla: la superficie por columna (snap a 4 bloques) y el centro +
+     * [DELTA] Las cachÃƒÂ©s de la tabla: la superficie por columna (snap a 4 bloques) y el centro +
      * nivel por celda de rejilla. Caches de funciones puras.
      *
      * <p><b>SE COMPARTE ENTRE HILOS</b> (la lleva el {@code Ajustes} del mundo): el worldgen
@@ -117,13 +117,13 @@ public final class OrganelliumCoralRinon {
     }
 
     /**
-     * [DELTA] Los parametros del riÃ±on que salen de los ajustes de generacion del mundo.
+     * [DELTA] Los parametros del riÃƒÂ±on que salen de los ajustes de generacion del mundo.
      */
     public record Parametros(OrganelliumGpuRinon.AguaGlobal global, int minY, int altura,
                              int cellHeight) {
     }
 
-    /** [DELTA] Los parametros del riÃ±on desde los ajustes del generador (vanilla al pie de la letra). */
+    /** [DELTA] Los parametros del riÃƒÂ±on desde los ajustes del generador (vanilla al pie de la letra). */
     public static Parametros parametros(NoiseGeneratorSettings ajustes) {
         int nivelMar = ajustes.seaLevel();
         boolean aguaEsLava = ajustes.defaultFluid().is(Blocks.LAVA);
@@ -138,6 +138,10 @@ public final class OrganelliumCoralRinon {
      * [DELTA] LA TABLA de la rejilla: cubre la region y sus vecinos (el kernel busca entre los 12
      * alrededores de la celda de cada bloque =&gt; se necesita +1 por arriba en X/Z y +/-1 en Y).
      */
+    /** [DELTA] Un aviso por proceso de la precarga de P2. */
+    private static final java.util.concurrent.atomic.AtomicBoolean SONDA_RINON =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
     public static OrganelliumGpuRinon.Tablas tablas(int bx0, int by0, int bz0,
                                                     int blocksX, int blocksY, int blocksZ,
                                                     NoiseRouter router,
@@ -150,7 +154,14 @@ public final class OrganelliumCoralRinon {
         int minGZ = Math.floorDiv(bz0 - 5, 16);
         int maxGZ = Math.floorDiv(bz0 + blocksZ - 1 - 5, 16) + 1;
         int gsX = maxGX - minGX + 1;
-        int gsY = maxGY - minGY + 1;
+        // [DELTA] (2026-10-22) P2: las superficies de la celda se calculan en UN dispatch de
+        // densidad (antes: hasta 48 evaluaciones por columna-quart en CPU = 354 ms).
+        int precargadas = precargarSuperficies(router, params, mem, bx0, bz0, blocksX, blocksZ);
+        if (precargadas > 0 && SONDA_RINON.compareAndSet(false, true)) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU coral] P2: {} superficies precargadas en GPU ({} columnas-quart)",
+                    precargadas, ((blocksX / 4) + 1) * ((blocksZ / 4) + 1));
+        }        int gsY = maxGY - minGY + 1;
         int gsZ = maxGZ - minGZ + 1;
         int celdas = gsX * gsY * gsZ;
         int[] centros = new int[celdas * 3];
@@ -259,6 +270,83 @@ public final class OrganelliumCoralRinon {
         }
         mem.superficie(clave, nivel);
         return nivel;
+    }
+
+    /** [DELTA] P2: precarga las superficies de una celda en UN dispatch de densidad. */
+    public static int precargarSuperficies(NoiseRouter router, Parametros params, Memoria mem,
+                                            int baseX, int baseZ, int blocksX, int blocksZ) {
+        if (!OrganelliumCoralRuidosGpu.disponible() || router == null) {
+            return 0;
+        }
+        // Las columnas-quart de la celda (+1 por el borde) y, por cada una, los niveles de Y que
+        // puede recorrer el bucle de `superficie` (de arriba abajo, paso cellHeight).
+        int lado = 4;   // QuartPos: el cache de `superficie` es por quart
+        int nx = blocksX / lado + 1;
+        int nz = blocksZ / lado + 1;
+        int qx0 = QuartPos.toBlock(QuartPos.fromBlock(baseX));
+        int qz0 = QuartPos.toBlock(QuartPos.fromBlock(baseZ));
+        int yTop = params.minY() + params.altura();
+        int niveleY = (params.altura() / Math.max(1, params.cellHeight())) + 1;
+        int n = nx * nz * niveleY;
+        int[] xs = new int[n];
+        int[] ys = new int[n];
+        int[] zs = new int[n];
+        int[] colDe = new int[n];
+        int[] colY = new int[n];
+        int i = 0;
+        for (int cz = 0; cz < nz; cz++) {
+            for (int cx = 0; cx < nx; cx++) {
+                int qx = qx0 + cx * lado;
+                int qz = qz0 + cz * lado;
+                long clave = BlockPos.asLong(qx, 0, qz);
+                if (mem.superficie(clave) != Integer.MIN_VALUE) {
+                    continue;   // ya cacheada de otra celda
+                }
+                for (int k = 0; k < niveleY; k++) {
+                    xs[i] = qx;
+                    ys[i] = yTop - k * params.cellHeight();
+                    zs[i] = qz;
+                    colDe[i] = cz * nx + cx;
+                    colY[i] = k;
+                    i++;
+                }
+            }
+        }
+        if (i == 0) {
+            return 0;
+        }
+        int[] px = java.util.Arrays.copyOf(xs, i);
+        int[] py = java.util.Arrays.copyOf(ys, i);
+        int[] pz = java.util.Arrays.copyOf(zs, i);
+        double[] v = OrganelliumCoralRuidosGpu.densidad(
+                router.initialDensityWithoutJaggedness(), px, py, pz);
+        if (v == null) {
+            return 0;
+        }
+        // El bucle de vanilla: el PRIMER y (de arriba abajo) con densidad > UMBRAL.
+        int[] mejor = new int[nx * nz];
+        java.util.Arrays.fill(mejor, Integer.MAX_VALUE);
+        for (int k = 0; k < i; k++) {
+            int col = colDe[k];
+            if (v[k] > UMBRAL_SUPERFICIE && mejor[col] == Integer.MAX_VALUE) {
+                mejor[col] = py[k];
+            }
+        }
+        int cargadas = 0;
+        for (int cz = 0; cz < nz; cz++) {
+            for (int cx = 0; cx < nx; cx++) {
+                int col = cz * nx + cx;
+                int qx = qx0 + cx * lado;
+                int qz = qz0 + cz * lado;
+                long clave = BlockPos.asLong(qx, 0, qz);
+                if (mem.superficie(clave) != Integer.MIN_VALUE) {
+                    continue;
+                }
+                mem.superficie(clave, mejor[col]);
+                cargadas++;
+            }
+        }
+        return cargadas;
     }
 
     /** [DELTA] vanilla: el fluido GLOBAL de la dimension (el picker de
