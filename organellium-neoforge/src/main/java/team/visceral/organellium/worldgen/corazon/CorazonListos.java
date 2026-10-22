@@ -1,0 +1,112 @@
+// [DELTA] Organellium (2026-10-21) - Module: neoforge
+package team.visceral.organellium.worldgen.corazon;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Predicate;
+
+/**
+ * [DELTA] I2: EL LISTOS (el ready-set) con la <b>politica de ruta critica</b> (el eje D).
+ *
+ * <p>QUE ES: las celdas que esperan trabajo, y en que ORDEN se toman. Vanilla (y nuestro
+ * scheduler viejo) es <b>FIFO</b>: la primera que llega se va primero. Eso no es lo que importa:
+ * un chunk de la ruta critica es el que <b>desbloquea a otros</b> (el borde de la ventana que el
+ * jugador ya tiene cargado) =&gt; atenderlo primero baja la latencia del servidor <b>sin bajar la
+ * tasa</b>.
+ *
+ * <p>LA POLITICA (por clave, y el desempate es la coordenada =&gt; determinista):
+ * <ol>
+ *   <li>primero las celdas <b>listas</b> (sus dependencias ya estan: el predicado del llamador);</li>
+ *   <li>entre ellas, la <b>mas cercana</b> al punto de interes (el jugador o el spawn);</li>
+ *   <li>empate: la coordenada de la celda.</li>
+ * </ol>
+ *
+ * <p>EL KILL SWITCH: {@code organellium.corazon.rutaCritica} (ausente = <b>FALSE</b> =&gt; FIFO,
+ * el comportamiento viejo). La regla del proyecto: todo lo nuevo entra apagado.
+ */
+public final class CorazonListos {
+
+    /** Kill switch (ausente = false: FIFO). */
+    public static final boolean RUTA_CRITICA =
+            Boolean.parseBoolean(System.getProperty("organellium.corazon.rutaCritica", "false"));
+
+    private final Set<CorazonCeldas.Celda> listos = new LinkedHashSet<>();
+    private final Predicate<CorazonCeldas.Celda> dependenciasListas;
+    private final boolean rutaCritica;
+    private int interesX;
+    private int interesZ;
+
+    /**
+     * @param dependenciasListas dice si las dependencias de la celda ya estan (con la valvula:
+     *                           las estructuras en sombra); {@code null} =&gt; todas listas
+     */
+    public CorazonListos(Predicate<CorazonCeldas.Celda> dependenciasListas) {
+        this(dependenciasListas, RUTA_CRITICA);
+    }
+
+    /**
+     * @param rutaCritica la politica (verdadero = ruta critica; falso = FIFO, el comportamiento
+     *                    viejo). El constructor de arriba lo toma del kill switch.
+     */
+    public CorazonListos(Predicate<CorazonCeldas.Celda> dependenciasListas, boolean rutaCritica) {
+        this.dependenciasListas = dependenciasListas;
+        this.rutaCritica = rutaCritica;
+    }
+
+    /** [DELTA] El punto de interes (el jugador, o el spawn): la politica es relativa a el. */
+    public void interes(int chunkX, int chunkZ) {
+        this.interesX = chunkX;
+        this.interesZ = chunkZ;
+    }
+
+    /** [DELTA] Anade celdas (idempotente: una celda esta o no esta). */
+    public void anadir(List<CorazonCeldas.Celda> celdas) {
+        this.listos.addAll(celdas);
+    }
+
+    public void anadir(CorazonCeldas.Celda celda) {
+        this.listos.add(celda);
+    }
+
+    public int tamano() {
+        return this.listos.size();
+    }
+
+    public boolean vacio() {
+        return this.listos.isEmpty();
+    }
+
+    /** [DELTA] La celda que toca ahora (o {@code null} si no hay). La saca del set. */
+    public CorazonCeldas.Celda tomar() {
+        if (this.listos.isEmpty()) {
+            return null;
+        }
+        CorazonCeldas.Celda elegida = null;
+        if (this.rutaCritica && this.dependenciasListas != null) {
+            List<CorazonCeldas.Celda> ordenadas = new ArrayList<>(this.listos);
+            ordenadas.sort(Comparator
+                    .comparingInt((CorazonCeldas.Celda c) ->
+                            this.dependenciasListas.test(c) ? 0 : 1)
+                    .thenComparingInt(c -> CorazonCeldas.distancia(c, this.interesX, this.interesZ))
+                    .thenComparing(CorazonCeldas.Celda::chunkX)
+                    .thenComparing(CorazonCeldas.Celda::chunkZ));
+            elegida = ordenadas.get(0);
+        } else {
+            elegida = this.listos.iterator().next();
+        }
+        this.listos.remove(elegida);
+        return elegida;
+    }
+
+    /** [DELTA] Reencola una celda que no se pudo atender (sin perder el orden del resto). */
+    public void devolver(CorazonCeldas.Celda celda) {
+        this.listos.add(celda);
+    }
+
+    public void limpiar() {
+        this.listos.clear();
+    }
+}

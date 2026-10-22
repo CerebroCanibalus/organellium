@@ -1,0 +1,174 @@
+// [DELTA] Organellium (2026-10-21) - Module: neoforge
+package team.visceral.organellium.worldgen.corazon;
+
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+
+/**
+ * [DELTA] I3: EL CORAZON. <b>Ordena y posee; no ejecuta trabajo de fases.</b>
+ *
+ * <p>QUE HACE UN PASO ({@link #paso()}):
+ * <ol>
+ *   <li>mira los <b>pendientes</b> (las celdas que ya se pidieron): si el dueno ya las tiene, se
+ *       ENTREGAN (no vuelven a la cola);</li>
+ *   <li>si no, toma la siguiente del {@link CorazonListos} (la politica del eje D);</li>
+ *   <li>si el dueno no la tiene: se la <b>PIDE</b> y se apunta como pendiente (la CPU NO espera:
+ *       ese es el fallo del camino GPU viejo);</li>
+ *   <li>si la tiene: se <b>ENTREGA</b> (una vez, y nunca dos).</li>
+ * </ol>
+ *
+ * <p>LOS TRES TIEMPOS QUE EL CORAZON NO PAGA (y que el pipeline viejo pagaba): <b>la puerta</b>
+ * (no hay productor: el bucle es el productor), <b>la cola</b> (no se reencola) y <b>la espera</b>
+ * (nunca se bloquea por la GPU).
+ *
+ * <p>EL DUENO es una interfaz (no la GPU directamente) =&gt; el Corazon se puede probar <b>sin
+ * GPU</b>, y con la GPU apagada funciona igual (pide, y las celdas se quedan pendientes).
+ */
+public final class Corazon {
+
+    /** [DELTA] El dueno del trabajo (la GPU en produccion, un doble en las puertas). */
+    public interface Dueno {
+        /** Si la celda ya esta producida (NO bloquea). */
+        boolean tiene(CorazonCeldas.Celda celda);
+
+        /** Pide la produccion (fire-and-forget: NO espera). */
+        void pedir(CorazonCeldas.Celda celda);
+    }
+
+    /** [DELTA] Que paso en un paso del latido. */
+    public enum Resultado {
+        SIN_TRABAJO, PEDIDA, ENTREGADA
+    }
+
+    private final CorazonListos listos;
+    private final Dueno dueno;
+    private final Consumer<CorazonCeldas.Celda> entrega;
+    private final Set<CorazonCeldas.Celda> pendientes = new LinkedHashSet<>();
+    private final Set<CorazonCeldas.Celda> entregadas = new LinkedHashSet<>();
+    private int pedidas;
+    private int entregas;
+
+    public Corazon(CorazonListos listos, Dueno dueno, Consumer<CorazonCeldas.Celda> entrega) {
+        this.listos = listos;
+        this.dueno = dueno;
+        this.entrega = entrega;
+    }
+
+    /** [DELTA] Un paso del latido. */
+    public Resultado paso() {
+        // 1. los pendientes: si el dueno ya los tiene, se entregan.
+        for (Iterator<CorazonCeldas.Celda> it = this.pendientes.iterator(); it.hasNext(); ) {
+            CorazonCeldas.Celda c = it.next();
+            if (this.dueno.tiene(c)) {
+                it.remove();
+                entregar(c);
+                return Resultado.ENTREGADA;
+            }
+        }
+        // 2. la siguiente de la cola (la politica del eje D).
+        CorazonCeldas.Celda celda = this.listos.tomar();
+        if (celda == null) {
+            return Resultado.SIN_TRABAJO;
+        }
+        // 3. o se pide (y queda pendiente) o se entrega.
+        if (!this.dueno.tiene(celda)) {
+            this.dueno.pedir(celda);
+            this.pendientes.add(celda);
+            this.pedidas++;
+            return Resultado.PEDIDA;
+        }
+        entregar(celda);
+        return Resultado.ENTREGADA;
+    }
+
+    private void entregar(CorazonCeldas.Celda celda) {
+        if (!this.entregadas.add(celda)) {
+            return;   // ya se entrego: una celda se entrega UNA vez
+        }
+        this.entregas++;
+        this.entrega.accept(celda);
+    }
+
+    /** [DELTA] La cola (para anadir celdas y para la politica). */
+    public CorazonListos listos() {
+        return this.listos;
+    }
+
+    public int pendientes() {
+        return this.pendientes.size();
+    }
+
+    public int entregadas() {
+        return this.entregas;
+    }
+
+    public int pedidas() {
+        return this.pedidas;
+    }
+
+    public boolean terminado() {
+        return this.listos.vacio() && this.pendientes.isEmpty();
+    }
+
+    /** [DELTA] El numero de rondas (kill switch; ausente = 1 = el comportamiento viejo). */
+    public static int rondas() {
+        int n = Integer.getInteger("organellium.corazon.rondas", 1);
+        return Math.max(1, n);
+    }
+
+    /**
+     * [DELTA] I3: UNA RONDA. Un bucle de trabajo: pide, entrega y duerme cuando no hay nada.
+     * <b>Sin productor y sin cola</b>: si no hay trabajo, no gira (park).
+     */
+    public static final class CorazonRonda implements Runnable {
+
+        private final Corazon corazon;
+        private final long esperaNanos;
+        private volatile boolean vivo = true;
+        private volatile long pasos;
+
+        public CorazonRonda(Corazon corazon, long esperaNanos) {
+            this.corazon = corazon;
+            this.esperaNanos = Math.max(100_000L, esperaNanos);
+        }
+
+        public void parar() {
+            this.vivo = false;
+        }
+
+        public long pasos() {
+            return this.pasos;
+        }
+
+        @Override
+        public void run() {
+            while (this.vivo) {
+                Resultado r = this.corazon.paso();
+                this.pasos++;
+                if (r == Resultado.SIN_TRABAJO) {
+                    // EVENTO, no polling: si no hay nada, el hilo duerme (nunca gira en vacio).
+                    java.util.concurrent.locks.LockSupport.parkNanos(this.esperaNanos);
+                }
+            }
+        }
+
+        /** [DELTA] Las N rondas del Corazon (el eje A): cada una con el MISMO Corazon. */
+        public static List<Thread> lanzar(Corazon corazon, long esperaNanos) {
+            int n = rondas();
+            java.util.List<Thread> hilos = new java.util.ArrayList<>(n);
+            for (int i = 0; i < n; i++) {
+                CorazonRonda ronda = new CorazonRonda(corazon, esperaNanos);
+                Thread t = Thread.ofPlatform()
+                        .name("organellium-corazon-" + i)
+                        .daemon(true)
+                        .unstarted(ronda);
+                hilos.add(t);
+                t.start();
+            }
+            return hilos;
+        }
+    }
+}
