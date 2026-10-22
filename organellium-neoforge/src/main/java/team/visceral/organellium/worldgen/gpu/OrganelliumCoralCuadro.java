@@ -242,6 +242,10 @@ public final class OrganelliumCoralCuadro {
         for (int i = 0; i < nNodosRuido; i++) {
             gNodos[i] = OrganelliumCoralRuidosGpu.columnas(ruidosNodo[i], colX, colZ);
         }
+        // [DELTA] (2026-10-22) DESGLOSE INTERNO de la fase de reglas: cuanto es BIOMA (registro),
+        // cuanto el JITTER (PRNG posicional por columna) y cuanto el resto de la tabla.
+        long nBioma = 0L;
+        long nJitter = 0L;
         if (nCols > 0 && (gSup == null || gSupSec == null)) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
                     "[W-GPU coral] P1: la GPU no dio los ruidos de superficie (disp={} sup={}"
@@ -256,9 +260,11 @@ public final class OrganelliumCoralCuadro {
                 int col = x + bx * z;
                 int wx = baseX + x;
                 int wz = baseZ + z;
+                long tj = System.nanoTime();
+                double jit = azar != null ? azar.at(wx, 0, wz).nextDouble() * 0.25 : 0.0;
+                nJitter += System.nanoTime() - tj;
                 profundidad[col] = gSup != null
-                        ? (int) (gSup[col] * 2.75 + 3.0
-                                + azar.at(wx, 0, wz).nextDouble() * 0.25)
+                        ? (int) (gSup[col] * 2.75 + 3.0 + jit)
                         : sistema.getSurfaceDepth(wx, wz);
                 secundario[col] = gSupSec != null ? (float) gSupSec[col]
                         : (float) sistema.getSurfaceSecondary(wx, wz);
@@ -274,9 +280,11 @@ public final class OrganelliumCoralCuadro {
                         (double) (float) (wz & 15) / 16.0, s00, s10, s01, s11));
                 minSuperficie[col] = (int) l + profundidad[col] - 8;
 
+                long tb = System.nanoTime();
                 net.minecraft.core.Holder<Biome> bioma = a.bioma() == null ? null
                         : biomas.computeIfAbsent(((long) (wx >> 2) << 32) ^ ((wz >> 2) & 0xFFFFFFFFL),
                                 k -> a.bioma().en(wx, wz));
+                nBioma += System.nanoTime() - tb;
                 int mascara = 0;
                 if (bioma == null) {
                     avisarSinBioma();
@@ -304,6 +312,11 @@ public final class OrganelliumCoralCuadro {
                             : (float) ruidosNodo[i].getValue((double) wx, 0.0, (double) wz);
                 }
             }
+        }
+        if (SONDA_CUADRO.get() > 0 && SONDA_CUADRO.get() <= 8) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU coral] reglas/desglose cols={} bioma={} jitter={} (ms)",
+                    nCols, nBioma / 1_000_000L, nJitter / 1_000_000L);
         }
         return new OrganelliumCoralReglas.Tablas(profundidad, secundario, minSuperficie, bits,
                 ruidos, Math.max(1, ruidosPorCol));
