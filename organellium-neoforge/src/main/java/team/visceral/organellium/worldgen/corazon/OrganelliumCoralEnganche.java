@@ -67,6 +67,18 @@ public final class OrganelliumCoralEnganche {
     private static final boolean PREWARM =
             !"false".equalsIgnoreCase(System.getProperty("organellium.corazon.prewarm", "true"));
 
+    /**
+     * [DELTA] (2026-10-22) El LATIDO (el Corazon cableado) es <b>opt-in</b>.
+     *
+     * <p>MEDIDO el 2026-10-22 (radius 8): con el latido, `producidas=1` de 163 pedidas y la tasa
+     * cae a -20,8% (frente a -11,3% del camino a demanda). La causa esta LOCALIZADA y no es el
+     * latido: el productor recibe pedidos de `region(-64,-64)` pero ENCOLA `region(-1024,-1024)`
+     * => la clave con la que se guarda no es la que se consulta, asi que la medula nunca llega.
+     * Hasta arreglar esa clave, el default es el camino a demanda.
+     */
+    private static final boolean LATIDO =
+            Boolean.parseBoolean(System.getProperty("organellium.corazon.latido", "false"));
+
     /** [DELTA] La espera del latido cuando no hay trabajo (2 ms: no gira en vacio). */
     private static final long LATIDO_ESPERA_NS = 2_000_000L;
 
@@ -89,6 +101,7 @@ public final class OrganelliumCoralEnganche {
         final Map<Long, OrganelliumCoralEscritura.Cuadro> cuadros = new java.util.concurrent.ConcurrentHashMap<>();
         final Map<Long, Integer> servidosPorCelda = new java.util.concurrent.ConcurrentHashMap<>();
         final Set<Long> servidos = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        final Map<Long, Object> candados = new java.util.concurrent.ConcurrentHashMap<>();
         volatile int celdaPorCpu;
         volatile int chunksServidos;
 
@@ -151,15 +164,20 @@ public final class OrganelliumCoralEnganche {
             return false;
         }
         CorazonCeldas.Celda celda = CorazonCeldas.de(chunk.getPos().x, chunk.getPos().z);
-        // [DELTA] (2026-10-22) EL CORAZON: se declara el INTERES (la ruta critica ordena por
-        // cercania a el) y se piden la celda Y SUS VECINAS, por DELANTE. El latido las produce en
-        // su hilo; aqui NUNCA se espera (si el cuadro no esta, vanilla rellena este chunk).
-        est.listos.interes(chunk.getPos().x, chunk.getPos().z);
-        pedirCelda(est, celda);
-        if (PREWARM) {
-            pedirVecinas(est, celda);
+        // [DELTA] (2026-10-22) EL CORAZON: si el latido esta encendido, se declara el INTERES (la
+        // ruta critica ordena por cercania a el) y se piden la celda Y SUS VECINAS, por DELANTE.
+        if (LATIDO) {
+            est.listos.interes(chunk.getPos().x, chunk.getPos().z);
+            pedirCelda(est, celda);
+            if (PREWARM) {
+                pedirVecinas(est, celda);
+            }
         }
         OrganelliumCoralEscritura.Cuadro cuadro = est.cuadros.get(celda.clave());
+        if (cuadro == null && !LATIDO) {
+            // Camino A DEMANDA (el default mientras la clave del productor no cuadre).
+            cuadro = producir(est, celda, rs, sm);
+        }
         if (cuadro == null) {
             est.celdaPorCpu++;
             return false;
@@ -262,25 +280,28 @@ public final class OrganelliumCoralEnganche {
                 ajustes.noiseSettings().getCellWidth(), ajustes.noiseSettings().getCellHeight());
         // [DELTA] (2026-10-22) EL CORAZON CABLEADO: el dueno (el coral), la cola con RUTA CRITICA
         // (ordenada por cercania al interes) y el latido en su PROPIO hilo. La ENTREGA del latido
-        // es lo que produce el cuadro (corona, monda, riñon, base y reglas) POR DELANTE del chunk.
-        nuevo.dueno = new CorazonGpuDueno(celda -> sesionDe(nuevo, celda, rs));
-        nuevo.listos = new CorazonListos(null, true);
-        nuevo.corazon = new Corazon(nuevo.listos, nuevo.dueno, celda -> {
-            try {
-                // SIN `sm`: la barba es por chunk (F8); el latido no tiene el region de un chunk.
-                OrganelliumCoralEscritura.Cuadro c = nuevo.dueno.cuadro(celda, null, nuevo.ajustes);
-                if (c != null) {
-                    nuevo.cuadros.put(celda.clave(), c);
-                    nuevo.producidas++;
+        // es lo que produce el cuadro (corona, monda, riÃ±on, base y reglas) POR DELANTE del chunk.
+        if (LATIDO) {
+            nuevo.dueno = new CorazonGpuDueno(celda -> sesionDe(nuevo, celda, rs));
+            nuevo.listos = new CorazonListos(null, true);
+            nuevo.corazon = new Corazon(nuevo.listos, nuevo.dueno, celda -> {
+                try {
+                    // SIN `sm`: la barba es por chunk (F8); el latido no tiene el region de un chunk.
+                    OrganelliumCoralEscritura.Cuadro c = nuevo.dueno.cuadro(celda, null, nuevo.ajustes);
+                    if (c != null) {
+                        nuevo.cuadros.put(celda.clave(), c);
+                        nuevo.producidas++;
+                    }
+                } catch (Throwable t) {
+                    fallo(t);
                 }
-            } catch (Throwable t) {
-                fallo(t);
-            }
-        });
-        nuevo.ronda = new Corazon.CorazonRonda(nuevo.corazon, LATIDO_ESPERA_NS);
-        nuevo.hiloLatido = Thread.ofPlatform().name("organellium-corazon-" + level.dimension().location())
-                .daemon(true).unstarted(nuevo.ronda);
-        nuevo.hiloLatido.start();
+            });
+            nuevo.ronda = new Corazon.CorazonRonda(nuevo.corazon, LATIDO_ESPERA_NS);
+            nuevo.hiloLatido = Thread.ofPlatform()
+                    .name("organellium-corazon-" + level.dimension().location())
+                    .daemon(true).unstarted(nuevo.ronda);
+            nuevo.hiloLatido.start();
+        }
         ESTADOS.put(level, nuevo);
         LOGGER.info("[W-GPU coral] ENGANCHADO en {}: motor={} seed={} paleta={} latido={} prewarm={}",
                 level.dimension().location(), descriptor.motor(), seed, paleta.tamano(),
@@ -310,6 +331,35 @@ public final class OrganelliumCoralEnganche {
         });
         return plantilla.conCelda(new OrganelliumCoral.Cell(celda.minBlockX(), celda.minBlockZ(),
                 minYCell, est.cellW, est.cellH, celdasY));
+    }
+
+    /**
+     * [DELTA] (2026-10-22) La produccion A DEMANDA (el camino medido al 21%): produce el cuadro en
+     * el hilo que lo pide, UNA vez por celda (candado). Es el default mientras el latido no este
+     * validado (ver {@link #LATIDO}).
+     */
+    private static OrganelliumCoralEscritura.Cuadro producir(Estado est, CorazonCeldas.Celda celda,
+                                                             RandomState rs, StructureManager sm) {
+        long clave = celda.clave();
+        OrganelliumCoralEscritura.Cuadro ya = est.cuadros.get(clave);
+        if (ya != null) {
+            return ya;
+        }
+        Object candado = est.candados.computeIfAbsent(clave, k -> new Object());
+        synchronized (candado) {
+            ya = est.cuadros.get(clave);
+            if (ya != null) {
+                return ya;
+            }
+            OrganelliumCoral.Session sesion = est.sesiones.computeIfAbsent(clave,
+                    k -> sesionDe(est, celda, rs));
+            OrganelliumCoralEscritura.Cuadro nuevo = OrganelliumCoralCuadro.producir(sesion, sm,
+                    est.ajustes);
+            if (nuevo != null) {
+                est.cuadros.put(clave, nuevo);
+            }
+            return nuevo;
+        }
     }
 
     /**
