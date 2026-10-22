@@ -223,6 +223,30 @@ public final class OrganelliumCoralEnganche {
         return nuevo;
     }
 
+    /** [DELTA] Las plantillas por GEOMETRIA (una compilacion por mundo, no por celda). */
+    private static final java.util.Map<Long, OrganelliumCoral.Session> PLANTILLAS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** [DELTA] La sesion de una celda: la PLANTILLA de su geometria con el origen de la celda. */
+    private static OrganelliumCoral.Session sesionDe(Estado est, CorazonCeldas.Celda celda,
+                                                     RandomState rs) {
+        int minYCell = est.ajustes.minY() / Math.max(1, est.cellH);
+        int celdasY = Math.max(1, est.ajustes.altura() / Math.max(1, est.cellH));
+        long geometria = ((long) est.cellW << 32) ^ ((long) est.cellH << 16) ^ celdasY
+                ^ ((long) minYCell << 40);
+        var plantilla = PLANTILLAS.computeIfAbsent(geometria, k -> {
+            // El origen NO va en el programa (va como argumento del productor) => una celda
+            // cualquiera de esta geometria sirve de molde.
+            var molde = new OrganelliumCoral.Cell(0, 0, minYCell, est.cellW, est.cellH, celdasY);
+            var compilado = OrganelliumDfClCompiler.compileSlots(rs.router().finalDensity(),
+                    molde.slotParams());
+            OrganelliumGpuDevice.get();   // asegura el dispositivo antes de construir la sesion
+            return new OrganelliumCoral.Session(molde, compilado);
+        });
+        return plantilla.conCelda(new OrganelliumCoral.Cell(celda.minBlockX(), celda.minBlockZ(),
+                minYCell, est.cellW, est.cellH, celdasY));
+    }
+
     /** [DELTA] El cuadro de la celda (produce si el esqueleto ya esta; si no, lo PIDE). */
     private static OrganelliumCoralEscritura.Cuadro cuadro(Estado est, CorazonCeldas.Celda celda,
                                                            RandomState rs, StructureManager sm) {
@@ -240,15 +264,8 @@ public final class OrganelliumCoralEnganche {
             if (ya != null) {
                 return ya;
             }
-            OrganelliumCoral.Session sesion = est.sesiones.computeIfAbsent(clave, k -> {
-                var cell = new OrganelliumCoral.Cell(celda.minBlockX(), celda.minBlockZ(),
-                        est.ajustes.minY() / Math.max(1, est.cellH),
-                        est.cellW, est.cellH,
-                        Math.max(1, est.ajustes.altura() / Math.max(1, est.cellH)));
-                var compilado = OrganelliumDfClCompiler.compileSlots(rs.router().finalDensity(),
-                        cell.slotParams());
-                return new OrganelliumCoral.Session(cell, compilado);
-            });
+            OrganelliumCoral.Session sesion = est.sesiones.computeIfAbsent(clave,
+                    k -> sesionDe(est, celda, rs));
             OrganelliumCoralEscritura.Cuadro nuevo = OrganelliumCoralCuadro.producir(sesion, sm,
                     est.ajustes);
             if (nuevo != null) {
