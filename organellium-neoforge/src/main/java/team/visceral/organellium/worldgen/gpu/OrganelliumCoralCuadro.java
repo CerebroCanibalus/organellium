@@ -24,7 +24,7 @@ import java.util.function.Predicate;
  *     + bigote (la CPU)        la barba de las estructuras (solo dentro de sus cajas)
  *   -&gt; corona (la GPU)         la iso-altura por columna
  *   -&gt; monda (la GPU)          roca / aire
- *   -&gt; riÃ±on (la GPU)          agua / lava / nada
+ *   -&gt; riÃƒÂ±on (la GPU)          agua / lava / nada
  *   -&gt; componer               la base (un id de paleta por bloque)
  *   -&gt; reglas (la GPU)         la piel (hierba, tierra, grava...)
  *   = CUADRO                   la paleta + un id por bloque
@@ -124,7 +124,7 @@ public final class OrganelliumCoralCuadro {
         OrganelliumGpuMonda.calcular(dev, medula, barba, alturas, bx, by, bz, a.banda(),
                 a.threshold(), roca);
 
-        // 3) el riÃ±on (agua / lava / nada): las tablas son de vanilla, memoizadas.
+        // 3) el riÃƒÂ±on (agua / lava / nada): las tablas son de vanilla, memoizadas.
         long t3 = System.nanoTime();
         var tablasRinon = OrganelliumCoralRinon.tablas(bx0, by0, bz0, bx, by, bz, a.router(),
                 a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
@@ -220,13 +220,48 @@ public final class OrganelliumCoralCuadro {
             ruidosNodo[i] = OrganelliumCoralReglas.ruidoDe(nodosRuido.get(i),
                     a.estado()::getOrCreateNoise);
         }
+
+        // [DELTA] (2026-10-22) P1: LOS RUIDOS DE COLUMNA EN LA GPU (un dispatch por ruido).
+        // Tabla por columna; si la GPU no esta (o algo falla) queda null y el bucle usa CPU.
+        int nCols = bx * bz;
+        int[] colX = new int[nCols];
+        int[] colZ = new int[nCols];
+        for (int z = 0, i = 0; z < bz; z++) {
+            for (int x = 0; x < bx; x++, i++) {
+                colX[i] = baseX + x;
+                colZ[i] = baseZ + z;
+            }
+        }
+        Object ss = sistema;
+        double[] gSup = OrganelliumCoralRuidosGpu.columnas(
+                OrganelliumCoralRuidosGpu.superficie(ss), colX, colZ);
+        double[] gSupSec = OrganelliumCoralRuidosGpu.columnas(
+                OrganelliumCoralRuidosGpu.secundaria(ss), colX, colZ);
+        net.minecraft.world.level.levelgen.PositionalRandomFactory azar = OrganelliumCoralRuidosGpu.azar(ss);
+        double[][] gNodos = new double[nNodosRuido][];
+        for (int i = 0; i < nNodosRuido; i++) {
+            gNodos[i] = OrganelliumCoralRuidosGpu.columnas(ruidosNodo[i], colX, colZ);
+        }
+        if (nCols > 0 && (gSup == null || gSupSec == null)) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                    "[W-GPU coral] P1: la GPU no dio los ruidos de superficie (disp={} sup={}"
+                            + " sec={} ss={} cols={} noiseSup={} noiseSec={}); reglas en CPU",
+                    OrganelliumCoralRuidosGpu.disponible(), gSup != null, gSupSec != null,
+                    ss == null ? "null" : ss.getClass().getSimpleName(), colX.length,
+                    OrganelliumCoralRuidosGpu.superficie(ss) != null,
+                    OrganelliumCoralRuidosGpu.secundaria(ss) != null);
+        }
         for (int z = 0; z < bz; z++) {
             for (int x = 0; x < bx; x++) {
                 int col = x + bx * z;
                 int wx = baseX + x;
                 int wz = baseZ + z;
-                profundidad[col] = sistema.getSurfaceDepth(wx, wz);
-                secundario[col] = (float) sistema.getSurfaceSecondary(wx, wz);
+                profundidad[col] = gSup != null
+                        ? (int) (gSup[col] * 2.75 + 3.0
+                                + azar.at(wx, 0, wz).nextDouble() * 0.25)
+                        : sistema.getSurfaceDepth(wx, wz);
+                secundario[col] = gSupSec != null ? (float) gSupSec[col]
+                        : (float) sistema.getSurfaceSecondary(wx, wz);
 
                 // vanilla: Context.getMinSurfaceLevel (4 niveles de la celda de 16 + lerp2)
                 int celdaX = wx >> 4;
@@ -264,8 +299,9 @@ public final class OrganelliumCoralCuadro {
                 bits[col] = mascara;
 
                 for (int i = 0; i < nNodosRuido; i++) {
-                    ruidos[col * ruidosPorCol + i] = (float) ruidosNodo[i].getValue((double) wx,
-                            0.0, (double) wz);
+                    ruidos[col * ruidosPorCol + i] = gNodos[i] != null
+                            ? (float) gNodos[i][col]
+                            : (float) ruidosNodo[i].getValue((double) wx, 0.0, (double) wz);
                 }
             }
         }
@@ -273,7 +309,7 @@ public final class OrganelliumCoralCuadro {
                 ruidos, Math.max(1, ruidosPorCol));
     }
 
-    /** [DELTA] vanilla: el nivel de superficie preliminar de una columna (con la cache del riÃ±on). */
+    /** [DELTA] vanilla: el nivel de superficie preliminar de una columna (con la cache del riÃƒÂ±on). */
     static double superficie(int x, int z, Ajustes a) {
         return OrganelliumCoralRinon.superficie(x, z, a.router(),
                 new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),

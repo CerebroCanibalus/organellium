@@ -1,0 +1,206 @@
+// [DELTA] Organellium (2026-10-22) - Module: neoforge
+package team.visceral.organellium.worldgen.gpu;
+
+import net.minecraft.core.Holder;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.DensityFunctions;
+import net.minecraft.world.level.levelgen.synth.NormalNoise;
+import team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.Compiled;
+
+/**
+ * [DELTA] P1 (`docs/plans/p1p2-fill-a-la-gpu.md`): LOS RUIDOS DE COLUMNA EN LA GPU.
+ *
+ * <p><b>EL PROBLEMA MEDIDO</b>: la fase de REGLAS del cuadro cuesta 79-316 ms por celda y su
+ * coste es, por columna (4.096 por celda): `surfaceNoise` y `surfaceSecondaryNoise` del
+ * `SurfaceSystem` + un ruido por nodo de las reglas de superficie. Todos son
+ * {@link NormalNoise#getValue}, o sea <b>exactamente la hoja que el compilador de densidad ya
+ * empaqueta y evalua</b> (`leaf_eval`, bit-exacta contra Java desde 2026-08).
+ *
+ * <p><b>LA IDEA</b>: no se inventa un kernel nuevo. Se envuelve el {@link NormalNoise} en un
+ * `DensityFunctions.Noise` (el mismo camino que usa el test de paridad) y se compila con
+ * {@link OrganelliumDfClCompiler}. Una llamada = un dispatch de N columnas.
+ *
+ * <p><b>LO QUE NO SE MUEVE</b>: el BIOMA (registro/datapack) y el PRNG posicional del jitter de
+ * `getSurfaceDepth` â€” los dos se quedan en CPU (ver el plan).
+ */
+public final class OrganelliumCoralRuidosGpu {
+
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU");
+
+    /** Un programa por ruido (identidad del objeto: los NormalNoise del mundo son estables). */
+    private static final java.util.Map<NormalNoise, Compiled> PROGRAMAS =
+            new java.util.IdentityHashMap<>();
+
+    /** Las dos reflexiones, resueltas una vez (el compilador ya reflexiona en NormalNoise). */
+    private static final java.lang.reflect.Constructor<?> CTOR_HOLDER;
+    private static final java.lang.reflect.Constructor<?> CTOR_NOISE;
+    private static final java.lang.reflect.Field F_PARAMS;
+
+    static {
+        java.lang.reflect.Constructor<?> h = null;
+        java.lang.reflect.Constructor<?> n = null;
+        java.lang.reflect.Field f = null;
+        try {
+            h = DensityFunction.NoiseHolder.class.getDeclaredConstructor(
+                    Holder.class, NormalNoise.class);
+            h.setAccessible(true);
+            n = DensityFunctions.Noise.class.getDeclaredConstructor(
+                    DensityFunction.NoiseHolder.class, double.class, double.class);
+            n.setAccessible(true);
+            f = NormalNoise.class.getDeclaredField("parameters");
+            f.setAccessible(true);
+        } catch (ReflectiveOperationException e) {
+            LOGGER.error("[W-GPU coral] P1: no se pudo preparar el puente NormalNoise->"
+                    + "DensityFunctions.Noise ({}); los ruidos de columna se quedan en CPU",
+                    e.toString());
+        }
+        CTOR_HOLDER = h;
+        CTOR_NOISE = n;
+        F_PARAMS = f;
+    }
+
+    private OrganelliumCoralRuidosGpu() {
+    }
+
+    /** [DELTA] Si el puente esta disponible (si no, el llamador sigue en CPU). */
+    public static boolean disponible() {
+        return ACTIVO && CTOR_HOLDER != null && CTOR_NOISE != null && F_PARAMS != null;
+    }
+
+    /** [DELTA] Kill-switch de P1 (`-Dorganellium.coral.ruidosGpu=false` lo devuelve a CPU). */
+    private static final boolean ACTIVO =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.ruidosGpu", "true"));
+
+    // [DELTA] Los tres campos de `SurfaceSystem` que hacen el trabajo por columna (privados).
+    private static java.lang.reflect.Field fSup, fSupSec, fRand;
+
+    private static synchronized boolean resolverSurfaceSystem() {
+        if (fSup != null) {
+            return true;
+        }
+        if (intentado) {
+            return false;
+        }
+        intentado = true;
+        try {
+            Class<?> c = net.minecraft.world.level.levelgen.SurfaceSystem.class;
+            fSup = c.getDeclaredField("surfaceNoise");
+            fSupSec = c.getDeclaredField("surfaceSecondaryNoise");
+            fRand = c.getDeclaredField("noiseRandom");
+            fSup.setAccessible(true);
+            fSupSec.setAccessible(true);
+            fRand.setAccessible(true);
+            LOGGER.info("[W-GPU coral] P1: ruidos de columna -> GPU (SurfaceSystem.{} leidos)",
+                    c.getName());
+            return true;
+        } catch (Throwable e) {
+            LOGGER.error("[W-GPU coral] P1: no se pudieron leer los ruidos de SurfaceSystem ({}:"
+                    + " {}); la fase de reglas se queda en CPU", e.getClass().getName(),
+                    e.getMessage());
+            return false;
+        }
+    }
+
+    /** [DELTA] Una sola tentativa: si falla, no se reintenta en cada celda. */
+    private static volatile boolean intentado;
+
+    /** [DELTA] `SurfaceSystem.surfaceNoise` (o null si no se pudo leer). */
+    public static NormalNoise superficie(Object surfaceSystem) {
+        return leer(0, surfaceSystem);
+    }
+
+    /** [DELTA] `SurfaceSystem.surfaceSecondaryNoise`. */
+    public static NormalNoise secundaria(Object surfaceSystem) {
+        return leer(1, surfaceSystem);
+    }
+
+    /**
+     * [DELTA] `SurfaceSystem.noiseRandom`: el PRNG posicional del jitter de `getSurfaceDepth`.
+     * NO es un ruido (es un hash), asi que se queda en CPU (ver el plan).
+     */
+    public static net.minecraft.world.level.levelgen.PositionalRandomFactory azar(Object surfaceSystem) {
+        if (!resolverSurfaceSystem()) {
+            return null;
+        }
+        try {
+            return (net.minecraft.world.level.levelgen.PositionalRandomFactory) fRand.get(surfaceSystem);
+        } catch (ReflectiveOperationException e) {
+            return null;
+        }
+    }
+
+    private static NormalNoise leer(int cual, Object ss) {
+        if (ss == null || !resolverSurfaceSystem()) {
+            return null;
+        }
+        try {
+            java.lang.reflect.Field f = cual == 0 ? fSup : fSupSec;
+            return (NormalNoise) f.get(ss);
+        } catch (Throwable t) {
+            if (AVISO.compareAndSet(false, true)) {
+                LOGGER.warn("[W-GPU coral] P1: no se pudo leer SurfaceSystem.{} de {}: {} ({})",
+                        cual == 0 ? "surfaceNoise" : "surfaceSecondaryNoise",
+                        ss.getClass().getName(), t.toString(), t.getClass().getName());
+            }
+            return null;
+        }
+    }
+
+    /** [DELTA] Un aviso por proceso (el error de reflexion es el mismo en cada celda). */
+    private static final java.util.concurrent.atomic.AtomicBoolean AVISO =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * [DELTA] Evalua UN ruido en N columnas (y = 0, que es donde vanilla muestrea la superficie).
+     *
+     * @return {@code N} valores en el ORDEN de {@code xs}/{@code zs}, o {@code null} si la GPU no
+     *         esta (el llamador cae a CPU: nunca se rompe el worldgen)
+     */
+    public static double[] columnas(NormalNoise ruido, int[] xs, int[] zs) {
+        if (ruido == null || xs.length == 0 || !disponible()) {
+            return null;
+        }
+        Compiled comp;
+        synchronized (PROGRAMAS) {
+            comp = PROGRAMAS.get(ruido);
+            if (comp == null) {
+                DensityFunction df = envolver(ruido);
+                if (df == null) {
+                    return null;
+                }
+                comp = OrganelliumDfClCompiler.compile(df);
+                PROGRAMAS.put(ruido, comp);
+            }
+        }
+        try {
+            OrganelliumGpuDfKernels.prepare(comp);   // idempotente (PREPARADOS): compila una vez
+            // y = 0: es donde vanilla muestrea la superficie (getSurfaceDepth/Secondary usan y=0).
+            double[] r = OrganelliumGpuDfKernels.evalTree(comp, xs, new int[xs.length], zs);
+            if (r == null && AVISO_GUARD.compareAndSet(false, true)) {
+                LOGGER.warn("[W-GPU coral] P1: evalTree devolvio null para los ruidos de columna"
+                        + " (programa de {} chars); se cae a CPU", comp.kernelSource.length());
+            }
+            return r;
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU coral] P1: la GPU fallo en los ruidos de columna ({})",
+                    t.toString());
+            return null;
+        }
+    }
+
+    /** [DELTA] Un aviso por proceso (el fallo es el mismo en cada celda). */
+    private static final java.util.concurrent.atomic.AtomicBoolean AVISO_GUARD =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static DensityFunction envolver(NormalNoise ruido) {
+        try {
+            Object params = F_PARAMS.get(ruido);
+            Object holder = CTOR_HOLDER.newInstance(Holder.direct(params), ruido);
+            return (DensityFunction) CTOR_NOISE.newInstance(holder, 1.0, 0.0);
+        } catch (ReflectiveOperationException e) {
+            LOGGER.warn("[W-GPU coral] P1: no se pudo envolver el ruido ({})", e.toString());
+            return null;
+        }
+    }
+}
