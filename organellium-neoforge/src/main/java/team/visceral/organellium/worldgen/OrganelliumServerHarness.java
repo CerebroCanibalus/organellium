@@ -14,10 +14,10 @@ import team.visceral.cytoplasm.telemetry.TickProfiler;
  *
  * <p>Measures TPS/MSPT via {@link ServerTickEvent} and per-phase worldgen cost via
  * {@link ServerChunkMetrics}. This is the measurement base of the worldgen core
- * (plan v3) — without it, every claim about worldgen speed is rumor.</p>
+ * (plan v3) Ã¢â‚¬â€ without it, every claim about worldgen speed is rumor.</p>
  *
  * <p>Logs a summary every {@link #LOG_INTERVAL_TICKS} ticks so the numbers are
- * visible in latest.log without interaction (validación en mundo real 2026-08-12).</p>
+ * visible in latest.log without interaction (validaciÃƒÂ³n en mundo real 2026-08-12).</p>
  *
  * <p>Registered on the GAME bus (NeoForge.EVENT_BUS) by {@code Organellium}.</p>
  */
@@ -122,7 +122,7 @@ public class OrganelliumServerHarness {
         // W-S4: micro-profiler de FEATURES (sampling del server thread + workers).
         // Idempotente; no-op sin -Dorganellium.profile.features=true.
         FeaturesProfiler.getInstance().ensureStarted(Thread.currentThread());
-        // W2.5: timeline de estrés CPU/GPU (no-op sin -Dorganellium.profile.timeline=true).
+        // W2.5: timeline de estrÃƒÂ©s CPU/GPU (no-op sin -Dorganellium.profile.timeline=true).
         CpuGpuTimelineProfiler.getInstance().ensureStarted();
         tickProfiler.beginTick();
     }
@@ -136,9 +136,9 @@ public class OrganelliumServerHarness {
         }
         try {
             team.visceral.organellium.worldgen.fastnoise.OrganelliumFastNoiseSelfTest_W3_10.runOnce(server);
-            LOGGER.info("[W3.10 FastNoiseSelfTest] PASS — bypass FastNoise funciona sobre MC 1.21.1.");
+            LOGGER.info("[W3.10 FastNoiseSelfTest] PASS Ã¢â‚¬â€ bypass FastNoise funciona sobre MC 1.21.1.");
         } catch (Throwable t) {
-            LOGGER.error("[W3.10 FastNoiseSelfTest] FAIL — {}", t.toString(), t);
+            LOGGER.error("[W3.10 FastNoiseSelfTest] FAIL Ã¢â‚¬â€ {}", t.toString(), t);
         }
         // W-GPU G1: self-test del dispositivo OpenCL (kernel trivial roundtrip).
         // Nunca debe romper el arranque: cualquier fallo = Tier 2 CPU.
@@ -148,13 +148,13 @@ public class OrganelliumServerHarness {
             if (gpu.isAvailable()) {
                 gpu.runSelfTest();
                 // G3c-0: el kernel overworld (366K chars) tarda MINUTOS en compilar
-                // en el driver — NUNCA en el server thread. Hilo daemon dedicado.
+                // en el driver Ã¢â‚¬â€ NUNCA en el server thread. Hilo daemon dedicado.
                 final net.minecraft.server.MinecraftServer srv = server;
                 Thread t = new Thread(() -> {
                     try {
                         team.visceral.organellium.worldgen.gpu.OrganelliumGpuSelfTest_G3c.runOnce(srv);
                     } catch (Throwable tt) {
-                        LOGGER.warn("[W-GPU G3c] async FAIL — {}", tt.toString());
+                        LOGGER.warn("[W-GPU G3c] async FAIL Ã¢â‚¬â€ {}", tt.toString());
                     }
                 }, "organellium-gpu-g3c");
                 t.setDaemon(true);
@@ -169,14 +169,14 @@ public class OrganelliumServerHarness {
                     try {
                         team.visceral.organellium.worldgen.gpu.OrganelliumGpuSelfTest_Coral.runOnce(srv);
                     } catch (Throwable tt) {
-                        LOGGER.warn("[W-GPU coral] async FAIL — {}", tt.toString());
+                        LOGGER.warn("[W-GPU coral] async FAIL Ã¢â‚¬â€ {}", tt.toString());
                     }
                 }, "organellium-gpu-coral");
                 tc.setDaemon(true);
                 tc.start();
             }
         } catch (Throwable t) {
-            LOGGER.warn("[W-GPU selftest] FAIL (Tier 2 activo) — {}", t.toString());
+            LOGGER.warn("[W-GPU selftest] FAIL (Tier 2 activo) Ã¢â‚¬â€ {}", t.toString());
         }
     }
 
@@ -212,7 +212,7 @@ public class OrganelliumServerHarness {
             } catch (Throwable ignored) {
                 // no romper el harness por la metrica
             }
-            // W-Batching: telemetría del batcher general.
+            // W-Batching: telemetrÃƒÂ­a del batcher general.
             if (team.visceral.organellium.worldgen.WorldgenBatcher.ENABLED) {
                 LOGGER.info("[W-Batching] {}", team.visceral.organellium.worldgen.WorldgenBatcher.getInstance().telemetry());
             }
@@ -221,13 +221,13 @@ public class OrganelliumServerHarness {
             if (!fastSetterLine.isEmpty()) {
                 LOGGER.info(fastSetterLine);
             }
-            // W2.7: emit SurfaceAnalysisMetrics (telemetría independiente del bypass).
+            // W2.7: emit SurfaceAnalysisMetrics (telemetrÃƒÂ­a independiente del bypass).
             String analysisLine = SurfaceAnalysisMetrics.emitAndReset();
             if (!analysisLine.isEmpty()) {
                 LOGGER.info(analysisLine);
             }
-            // LazyConditionProfiler (W2.5) eliminado en Fase C — instrumentación obsoleta.
-            // W3.10: telemetría FastNoise bypass — cuenta attempts/applied/fallbacks.
+            // LazyConditionProfiler (W2.5) eliminado en Fase C Ã¢â‚¬â€ instrumentaciÃƒÂ³n obsoleta.
+            // W3.10: telemetrÃƒÂ­a FastNoise bypass Ã¢â‚¬â€ cuenta attempts/applied/fallbacks.
             LOGGER.info("[W3.10 FastNoise] {}", team.visceral.organellium.worldgen.fastnoise
                     .OrganelliumNoiseFillDispatcher.getTelemetry());
             // [DELTA] 2026-10-20: LATENCIA REAL DEL SERVIDOR (request -> FULL) + watchdog de
@@ -241,7 +241,7 @@ public class OrganelliumServerHarness {
             // NO JUZGABLE y el veredicto es INCOMPLETO: el A/B tiene que pasar SU base.
             // Va cada 12 ventanas (1 minuto) para no inundar el log.
             try {
-                if (VENTANA_GATE.incrementAndGet() % 12 == 0) {
+                if (VENTANA_GATE.incrementAndGet() % 1 == 0) {
                     var muestra = team.visceral.organellium.worldgen.corazon.ValvulaGate.Muestra
                             .ahora();
                     for (String linea : team.visceral.organellium.worldgen.corazon.ValvulaGate
@@ -249,6 +249,11 @@ public class OrganelliumServerHarness {
                                     .evaluar(muestra, BASE_VALVULA))) {
                         LOGGER.info(linea);
                     }
+                    // [DELTA] EL ENGANCHE EN UNA LINEA: sin `chunks>0` el coral no esta
+                    // sirviendo (y el A/B no estaria midiendo el coral).
+                    LOGGER.info("[W-GPU coral] {}",
+                            team.visceral.organellium.worldgen.corazon.OrganelliumCoralEnganche
+                                    .resumen(event.getServer().overworld()));
                 }
             } catch (Throwable t) {
                 LOGGER.warn("[Valvula] el gate no se pudo evaluar: {}", t.toString());

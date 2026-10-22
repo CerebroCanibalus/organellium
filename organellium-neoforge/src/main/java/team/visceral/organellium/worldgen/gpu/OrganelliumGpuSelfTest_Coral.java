@@ -45,6 +45,13 @@ public final class OrganelliumGpuSelfTest_Coral {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium-GPU");
 
+    /**
+     * [DELTA] (2026-10-21) EL INSTRUMENTO SE APAGA POR DEFECTO: este gate espera hasta 60 s el
+     * lattice del arbol real y compite con el fill por la GPU. Regla del proyecto: los
+     * instrumentos NUNCA son default. Encender: {@code -Dorganellium.gpu.coralgate=true}.
+     */
+    public static final boolean ENABLED = Boolean.getBoolean("organellium.gpu.coralgate");
+
     private static boolean done;
 
     private OrganelliumGpuSelfTest_Coral() {
@@ -52,6 +59,11 @@ public final class OrganelliumGpuSelfTest_Coral {
 
     /** [DELTA] El punto de entrada (lo llama el harness del servidor, en un hilo daemon). */
     public static void runOnce(MinecraftServer server) {
+        if (!ENABLED) {
+            LOGGER.info("[W-GPU coral] gate apagado (instrumento): -Dorganellium.gpu.coralgate=true "
+                    + "lo enciende");
+            return;
+        }
         if (done) {
             return;
         }

@@ -26,12 +26,25 @@ public final class OrganelliumGpuSelfTest_G3c {
 
     private static final int SAMPLES = 50_000;
 
+    /**
+     * [DELTA] (2026-10-21) EL INSTRUMENTO SE APAGA POR DEFECTO. Este auto-test compila el arbol
+     * REAL (456 K chars) y `prepare`a su programa =&gt; en una corrida de rendimiento compite con
+     * el fill por la GPU y lo deja sin turno (medido: los lattice del arbol real a 5-13 s por
+     * region y el coral sin esqueleto). Regla del proyecto: los instrumentos NUNCA son default.
+     * Encender: {@code -Dorganellium.gpu.g3c=true}.
+     */
+    public static final boolean ENABLED = Boolean.getBoolean("organellium.gpu.g3c");
+
     private static volatile boolean done = false;
 
     private OrganelliumGpuSelfTest_G3c() {
     }
 
     public static void runOnce(MinecraftServer server) {
+        if (!ENABLED) {
+            LOGGER.info("[W-GPU G3c] apagado (instrumento): -Dorganellium.gpu.g3c=true lo enciende");
+            return;
+        }
         if (done) return;
         synchronized (OrganelliumGpuSelfTest_G3c.class) {
             if (done) return;

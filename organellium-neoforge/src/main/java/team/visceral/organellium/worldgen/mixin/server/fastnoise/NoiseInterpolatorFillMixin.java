@@ -88,6 +88,14 @@ public abstract class NoiseInterpolatorFillMixin {
         if (array == null) {
             return;
         }
+        // [DELTA] (2026-10-21) I0: UN SOLO DUENO DEL FILL. Con el coral encendido, este camino
+        // (las esquinas del arbol real por GPU: 1,4-3 s por region, dentro del MISMO pool de 2
+        // hilos que el coral) es el SEGUNDO dueno: pide el arbol real, satura el pool y deja a
+        // los 5 fillers del coral sin turno (medido: `miss: sin-lattice=623`, `coral chunks=0
+        // porCpu=625`). Con el coral apagado (default) esto es exactamente lo de antes.
+        if (team.visceral.organellium.worldgen.corazon.OrganelliumCoralEnganche.ACTIVO) {
+            return;
+        }
         // UNA resolucion por interpolador (ver cabecera): NO por columna.
         if (!organellium$compiledResolved) {
             organellium$compiled = OrganelliumGpuCornerCache.compiledForInterpolator(this);

@@ -152,6 +152,10 @@ public final class OrganelliumGpuRegionProducer {
     private static final Map<OrganelliumDfClCompiler.Compiled, Set<Long>> INFLIGHT =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** [DELTA] Los arboles cuyo programa ya se preparo (prepare bloquea: una vez por arbol). */
+    private static final Set<OrganelliumDfClCompiler.Compiled> PREPARADOS =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private static final ExecutorService POOL = Executors.newFixedThreadPool(2, r -> {
         Thread t = new Thread(r, "organellium-gpu-region");
         t.setDaemon(true);
@@ -321,22 +325,26 @@ public final class OrganelliumGpuRegionProducer {
                 }
                 cualquierPrewarm = true;
             }
-            if (cualquierPrewarm) {
-                return; // la zona pedida ya viene dentro del cuadrado
-            }
+            // [DELTA] (2026-10-21) El PREWARM ya no hace return: el pedido del arbol que se pide
+            // se encola SIEMPRE (abajo). El return dejaba sin encolar a los arboles que no son
+            // del corner-cache (los 5 fillers del coral): medido `miss: sin-lattice=118`.
             // Si no habia nada nuevo que prewarmear (todos ya cubiertos) se sigue al pedido
             // puntual de abajo: asi un arbol que se compila DESPUES se prewarmea en su 1er miss.
         }
 
+        // [DELTA] (2026-10-21) EL PEDIDO VA PRIMERO. Antes, el PREWARM del corner-cache (los
+        // arboles del camino G3 viejo, 1,4-3 s por region) consumia el turno y hacia `return` =>
+        // el arbol PEDIDO (los 5 fillers del coral, 5-511 ms) NO se encolaba nunca: medido
+        // `miss: sin-lattice=118` y `coral chunks=0 porCpu=625`.
         int lookahead = Integer.getInteger("organellium.gpu.region.lookahead", 0);
         if (lookahead <= 0) {
             enqueueOne(compiled, cx, cz, cellW, cellH, minYCell, countY);
-            return;
-        }
-        for (int dx = -lookahead; dx <= lookahead; dx++) {
-            for (int dz = -lookahead; dz <= lookahead; dz++) {
-                enqueueOne(compiled, cx + dx * REGION_BLOCKS, cz + dz * REGION_BLOCKS,
-                        cellW, cellH, minYCell, countY);
+        } else {
+            for (int dx = -lookahead; dx <= lookahead; dx++) {
+                for (int dz = -lookahead; dz <= lookahead; dz++) {
+                    enqueueOne(compiled, cx + dx * REGION_BLOCKS, cz + dz * REGION_BLOCKS,
+                            cellW, cellH, minYCell, countY);
+                }
             }
         }
     }
@@ -383,6 +391,19 @@ public final class OrganelliumGpuRegionProducer {
     private static void produce(OrganelliumDfClCompiler.Compiled compiled,
                                 int originX, int originZ, int cellW, int cellH,
                                 int minYCell, int nY, long key) {
+        // [DELTA] (2026-10-21) PREPARAR EL PROGRAMA. Sin esto `evalTree` devuelve NULL (no hay
+        // programa construido para ese arbol) y la region se descarta EN SILENCIO: el coral
+        // pedia esqueletos que nunca llegaban (medido en el smoke: 289 chunks sin una sola
+        // celda servida). `prepare` BLOQUEA (minutos en el primer build) => va en el hilo del
+        // productor (aqui), NUNCA en el worker del worldgen; despues queda en la cache de disco.
+        if (PREPARADOS.add(compiled)) {
+            try {
+                OrganelliumGpuDfKernels.prepare(compiled);
+            } catch (Throwable t) {
+                LOGGER.warn("[W-GPU region] prepare fallo (arbol {}): {}",
+                        OrganelliumGpuDfKernels.keyOf(compiled), t.toString());
+            }
+        }
         // Lattice: del origen de la region al borde +1 columna (los chunks vecinos COMPARTEN
         // la columna del borde => 17, no 20). x = x0 + i*cellW, y = minYCell*cellH + j*cellH.
         int nX = REGION_BLOCKS / cellW + 1;

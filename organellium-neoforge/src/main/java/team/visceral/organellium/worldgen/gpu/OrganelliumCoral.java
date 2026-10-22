@@ -111,12 +111,37 @@ public final class OrganelliumCoral {
                 // el lattice tiene precision de float, no solo el bloque).
                 fillerTrees.add(OrganelliumDfClCompiler.compile(filler, null, true));
             }
-            this.medula = new OrganelliumGpuMedula.Session(tree, cell.slotParams());
+            this.medula = OrganelliumGpuMedula.compartida(tree, cell.slotParams());
             this.packed = new float[fillerTrees.size() * cell.latSize()];
             this.scratch = new double[cell.latSize()];
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU")
                     .info("[W-GPU coral] sesion: fillers={} latSize={} bloques={}",
                             fillerTrees.size(), cell.latSize(), cell.nBlocks());
+        }
+
+        /**
+         * [DELTA] (2026-10-21) LA MISMA SESION CON OTRA CELDA: reusa los {@code Compiled} (y sus
+         * filler trees) en vez de recompilar.
+         *
+         * <p>POR QUE: el compilador NO cuece el origen de la celda en el programa (el origen va
+         * como argumento del productor), pero el productor cachea por la IDENTIDAD del
+         * {@code Compiled} =&gt; una sesion por celda pedia un programa NUEVO por celda (medido:
+         * 51 compilaciones en una corrida de 289 chunks y 5 ch/s). Con la plantilla, el mundo
+         * entero usa UN programa por filler.
+         */
+        public Session conCelda(Cell otra) {
+            return new Session(otra, this.tree, new ArrayList<>(this.fillerTrees));
+        }
+
+        /** [DELTA] Constructor que NO recompila: recibe los arboles ya compilados. */
+        public Session(Cell cell, OrganelliumDfClCompiler.Compiled tree,
+                       List<OrganelliumDfClCompiler.Compiled> fillers) {
+            this.cell = cell;
+            this.tree = tree;
+            this.fillerTrees.addAll(fillers);
+            this.medula = OrganelliumGpuMedula.compartida(tree, cell.slotParams());
+            this.packed = new float[fillerTrees.size() * cell.latSize()];
+            this.scratch = new double[cell.latSize()];
         }
 
         public int fillerCount() {
@@ -156,7 +181,9 @@ public final class OrganelliumCoral {
                     packed[f * cell.latSize() + i] = (float) scratch[i];
                 }
             }
-            return medula.upsample(packed, fillerTrees.size(), cell.latSize(), cell.nBlocks());
+            // El ORIGEN va como argumento: la sesion de la medula es COMPARTIDA por arbol.
+            return medula.upsample(packed, fillerTrees.size(), cell.latSize(), cell.nBlocks(),
+                    cell.slotParams());
         }
 
         /**

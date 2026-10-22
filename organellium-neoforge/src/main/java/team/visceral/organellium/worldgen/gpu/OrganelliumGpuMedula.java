@@ -41,6 +41,19 @@ public final class OrganelliumGpuMedula {
     }
 
     /**
+     * [DELTA] (2026-10-21) LAS SESIONES COMPARTIDAS: el programa depende SOLO del arbol (el origen
+     * va en los argumentos del kernel) =&gt; una sesion por arbol sirve a todas las celdas.
+     */
+    private static final java.util.Map<OrganelliumDfClCompiler.Compiled, Session> COMPARTIDAS =
+            new java.util.IdentityHashMap<>();
+
+    /** [DELTA] La sesion compartida del arbol (se construye UNA vez: el programa es caro). */
+    public static synchronized Session compartida(OrganelliumDfClCompiler.Compiled compiled,
+                                                  OrganelliumDfClCompiler.SlotParams geometria) {
+        return COMPARTIDAS.computeIfAbsent(compiled, k -> new Session(k, geometria));
+    }
+
+    /**
      * [DELTA] Una sesion de la medula: el programa CL (compilado una vez por arbol), el kernel
      * y los buffers fijos (perms/oxys/amps/leafParams). El lattice se reenvia por llamada (cambia
      * por celda), asi que su buffer se recrea si cambia de tamano.
@@ -172,6 +185,17 @@ public final class OrganelliumGpuMedula {
          * floats: el programa de slots se compila en fp32).
          */
         public float[] upsample(float[] packed, int fillerCount, int latSize, int nBlocks) {
+            return upsample(packed, fillerCount, latSize, nBlocks, this.params);
+        }
+
+        /**
+         * [DELTA] (2026-10-21) CON EL ORIGEN DE OTRA CELDA: el programa NO cuece el origen (va en
+         * los argumentos 5/6/7 del kernel) =&gt; UNA sesion sirve a TODAS las celdas de la misma
+         * geometria. Sin esto se construia un programa CL por celda (medido: el pregen pasaba de
+         * 36,5 a 7,3 ch/s).
+         */
+        public float[] upsample(float[] packed, int fillerCount, int latSize, int nBlocks,
+                                OrganelliumDfClCompiler.SlotParams origen) {
             if (packed.length < fillerCount * latSize) {
                 throw new IllegalArgumentException("el lattice empaquetado no llega: "
                         + packed.length + " < " + (fillerCount * latSize));
@@ -189,12 +213,12 @@ public final class OrganelliumGpuMedula {
             CL10.clSetKernelArg1p(kernel, 2, bufOxys);
             CL10.clSetKernelArg1p(kernel, 3, bufAmps);
             CL10.clSetKernelArg1p(kernel, 4, bufLeafParams);
-            CL10.clSetKernelArg1i(kernel, 5, params.firstX());
-            CL10.clSetKernelArg1i(kernel, 6, params.firstY());
-            CL10.clSetKernelArg1i(kernel, 7, params.firstZ());
-            CL10.clSetKernelArg1i(kernel, 8, params.blocksX());
-            CL10.clSetKernelArg1i(kernel, 9, params.blocksY());
-            CL10.clSetKernelArg1i(kernel, 10, params.blocksZ());
+            CL10.clSetKernelArg1i(kernel, 5, origen.firstX());
+            CL10.clSetKernelArg1i(kernel, 6, origen.firstY());
+            CL10.clSetKernelArg1i(kernel, 7, origen.firstZ());
+            CL10.clSetKernelArg1i(kernel, 8, origen.blocksX());
+            CL10.clSetKernelArg1i(kernel, 9, origen.blocksY());
+            CL10.clSetKernelArg1i(kernel, 10, origen.blocksZ());
             CL10.clSetKernelArg1p(kernel, 11, bufOut);
             CL10.clSetKernelArg1i(kernel, 12, nBlocks);
 
