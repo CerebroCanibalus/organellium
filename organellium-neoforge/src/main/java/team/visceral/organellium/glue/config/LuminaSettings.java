@@ -78,16 +78,16 @@ public final class LuminaSettings {
         if (value == null) {
             value = System.getProperty(KEY_RESOLUTION);
         }
-        int n = 1;
+        int n = LuminaConfig.DEFAULT_RESOLUTION;
         if (value != null) {
             try {
                 n = Integer.parseInt(value.trim());
             } catch (NumberFormatException e) {
-                n = 1;
+                n = LuminaConfig.DEFAULT_RESOLUTION;
             }
         }
         if (n != 1 && n != 2 && n != 4) {
-            n = 1;                    // solo potencias de dos => la rejilla del atlas sale exacta
+            n = LuminaConfig.DEFAULT_RESOLUTION;   // solo potencias de dos => la rejilla del atlas sale exacta
         }
         return n;
     }

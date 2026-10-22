@@ -15,6 +15,7 @@ import org.joml.Vector3f;
 
 import team.visceral.organellium.render.lighting.DynLightCandidates;
 import team.visceral.organellium.render.lighting.OrganelliumField;
+import team.visceral.organellium.render.lighting.TransientLightSources;
 
 import java.util.Arrays;
 import org.slf4j.Logger;
@@ -80,6 +81,27 @@ public final class DynLightSource {
     private static final float FLAME_R = 1.0f;
     private static final float FLAME_G = 0.55f;
     private static final float FLAME_B = 0.20f;
+
+    // [DELTA] LUMINA (2026-10-21): LOS EMISORES DINAMICOS "DE LORE" (los que el General pidio que
+    // iluminen porque tienen sentido en el mundo, aunque vanilla no les de luz). Son FUENTES
+    // MOVILES O TRANSITORIAS => van por el SPLAT (la misma autoridad que la antorcha en la mano).
+    //
+    // EL WARDEN: muy leve (es un sentido, no una lampara), verde.
+    private static final float WARDEN_R = 0.35f;
+    private static final float WARDEN_G = 1.00f;
+    private static final float WARDEN_B = 0.45f;
+    /** El cristal del End (entidad): el haz de luz, violeta. */
+    private static final float CRYSTAL_R = 0.80f;
+    private static final float CRYSTAL_G = 0.62f;
+    private static final float CRYSTAL_B = 1.00f;
+    /** El aliento de dragon: la nube, gris-violeta. */
+    private static final float BREATH_R = 0.62f;
+    private static final float BREATH_G = 0.50f;
+    private static final float BREATH_B = 0.78f;
+    /** La cubeta de lava: magma liquido, naranja. */
+    private static final float LAVA_R = 1.00f;
+    private static final float LAVA_G = 0.45f;
+    private static final float LAVA_B = 0.10f;
 
     /**
      * [DELTA] L2b/P8-ter (2026-10-21): Flag de la luz dinamica. Default OFF (es un cambio de look).
@@ -280,6 +302,34 @@ public final class DynLightSource {
                     + "(sin doble cuenta). Con el muestreo apagado, vuelven a entrar aca.");
         }
 
+        // [DELTA] LUMINA (2026-10-21): LA CUBETA DE LAVA EN LA MANO (lore: lleva magma dentro).
+        // No es un bloque (es un ITEM) => `heldBlockState` no la ve => se ofrece a mano. Cuando se
+        // USA, coloca lava (que ya ilumina como bloque).
+        if (mc.player.getMainHandItem().is(net.minecraft.world.item.Items.LAVA_BUCKET)
+                || mc.player.getOffhandItem().is(net.minecraft.world.item.Items.LAVA_BUCKET)) {
+            DynLightCandidates.offer(mc.player.getX(), mc.player.getY() + 0.9, mc.player.getZ(),
+                    (15 / 15.0f) * GAIN, LAVA_R, LAVA_G, LAVA_B, radius, cam.x, cam.y, cam.z,
+                    (float) look.x, (float) look.y, (float) look.z);
+        }
+
+        // [DELTA] LUMINA (2026-10-21): LAS FUENTES TRANSITORIAS (las EXPLOSIONES: el General las
+        // pidio por lore). No son ni un bloque ni una entidad => viven en su propia lista, con
+        // vida, y se ofrecen al MISMO top-K que las demas => van por el SPLAT (la misma autoridad
+        // que la antorcha en la mano).
+        TransientLightSources.tick();
+        for (int i = 0; i < TransientLightSources.count(); i++) {
+            DynLightCandidates.offer(
+                    TransientLightSources.x(i),
+                    TransientLightSources.y(i),
+                    TransientLightSources.z(i),
+                    TransientLightSources.intensity(i),
+                    TransientLightSources.r(i),
+                    TransientLightSources.g(i),
+                    TransientLightSources.b(i),
+                    TransientLightSources.radius(i),
+                    cam.x, cam.y, cam.z, (float) look.x, (float) look.y, (float) look.z);
+        }
+
         // (b) emisores en ENTIDADES. Este scan SI corre por frame (las entidades se mueven) => el
         // filtro por RADIO va ANTES de tocar el inventario, que es lo caro. Un solo getBbHeight y un
         // solo distanceToSqr por entidad es lo que mantiene esto barato con cientos de entidades.
@@ -313,6 +363,31 @@ public final class DynLightSource {
                 if (ent.isOnFire()) {
                     DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (10 / 15.0f) * GAIN * 0.6f,
                             FLAME_R, FLAME_G, FLAME_B, radius, cam.x, cam.y, cam.z,
+                            (float) look.x, (float) look.y, (float) look.z);
+                }
+                // [DELTA] LUMINA (2026-10-21): LOS EMISORES DE LORE (moviles/transitorios => SPLAT).
+                //
+                // EL WARDEN: "muy leve" (lo pidio el General): es un sentido, no una lampara => un
+                // nivel 3 de 15, y verde (el color de su eco).
+                if (ent instanceof net.minecraft.world.entity.monster.warden.Warden) {
+                    DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (3 / 15.0f) * GAIN,
+                            WARDEN_R, WARDEN_G, WARDEN_B, radius, cam.x, cam.y, cam.z,
+                            (float) look.x, (float) look.y, (float) look.z);
+                }
+                // EL CRISTAL DEL END (la entidad): el haz de luz violeta. OJO: en 1.21.1 el cristal del
+                // End es SOLO la entidad (`net.minecraft.world.entity.boss.enderdragon.EndCrystal`):
+                // NO existe `Blocks.END_CRYSTAL` (el General lo corrigio el 2026-10-21).
+                if (ent instanceof net.minecraft.world.entity.boss.enderdragon.EndCrystal) {
+                    DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (10 / 15.0f) * GAIN,
+                            CRYSTAL_R, CRYSTAL_G, CRYSTAL_B, radius, cam.x, cam.y, cam.z,
+                            (float) look.x, (float) look.y, (float) look.z);
+                }
+                // EL ALIENTO DE DRAGON: la nube (un AreaEffectCloud con la particula de aliento). Es
+                // una ENTIDAD con vida => el bucle de entidades ya la ve, sin ninguna lista de vida.
+                if (ent instanceof net.minecraft.world.entity.AreaEffectCloud cloud
+                        && cloud.getParticle() == net.minecraft.core.particles.ParticleTypes.DRAGON_BREATH) {
+                    DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (7 / 15.0f) * GAIN,
+                            BREATH_R, BREATH_G, BREATH_B, radius, cam.x, cam.y, cam.z,
                             (float) look.x, (float) look.y, (float) look.z);
                 }
             }

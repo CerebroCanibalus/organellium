@@ -36,7 +36,12 @@ layout(location = 0) out vec4 fragColor;
 void main() {
     vec4 color = texture(Sampler0, texCoord0) * vertexColor * ColorModulator;
     color.rgb = mix(overlayColor.rgb, color.rgb, overlayColor.a);
-    color *= lightMapColor;
+    // [DELTA] LUMINA (2026-10-21): LA LUZ DE BLOQUE (2D) SE GUARDA APARTE, porque el modelo de
+    // luz tiene que aplicarse a la TEXTURA CON TONO (si no, la entidad sale gris: el pixel llega al
+    // modelo HSV casi negro y no hay ni tono que mover ni saturacion que empujar).
+    vec3 orgBaseRgb = color.rgb;                 // la textura con su tono
+    vec3 orgBlockLit = orgBaseRgb * lightMapColor.rgb;   // la luz de bloque (2D)
+    color.rgb = orgBlockLit;
 
     // [DELTA] L2-Vulkan multi-fuente (2026-10-19): ACUMULA las K fuentes mas cercanas (antes: UNA
     // sola => el emisor SALTABA de una a otra con 2+ luces). Las ranuras no usadas tienen w = 0 =>
@@ -83,7 +88,22 @@ void main() {
         }
         if (kSum > 0.0) {
             vec3 lightColor = bestColor;
-            color.rgb = organellium_apply_light(color.rgb, lightColor, min(kSum, 1.0), emitterHit);
+            // [DELTA] LUMINA (2026-10-21): EL MODELO SE APLICA A LA TEXTURA **CON TONO**, NO AL
+            // COLOR YA APAGADO POR EL LIGHTMAP (=> la entidad salia GRIS, reportado con captura).
+            //
+            // LA CAUSA: el terreno paso en P2 a leer el CAMPO (que lleva la luz dinamica splateada,
+            // con su color y su alcance) y las ENTIDADES se quedaron en el camino viejo (un termino
+            // PLANO del fragment). Y este termino se aplicaba sobre `color`, que ya venia
+            // multiplicado por el lightmap 2D => en una cueva el pixel llega al modelo HSV casi
+            // NEGRO => sin tono que mover y sin saturacion que empujar => GRIS, y sin el aporte real
+            // de la fuente => menos brillo que el bloque (que va por el campo).
+            //
+            // EL ARREGLO: el modelo se aplica a la textura CON su tono y su resultado se MEZCLA con
+            // la luz de bloque (2D) segun el aporte => la entidad recibe el COLOR de la antorcha y
+            // un brillo comparable al del terreno. (El arreglo de RAIZ seria que la entidad lea el
+            // campo; eso toca 17 pipelines del vendor: UBO + sampler + include. Pendiente.)
+            vec3 dynLit = organellium_apply_light(orgBaseRgb, lightColor, min(kSum, 1.0), emitterHit);
+            color.rgb = mix(orgBlockLit, dynLit, clamp(kSum, 0.0, 1.0));
         }
     }
 

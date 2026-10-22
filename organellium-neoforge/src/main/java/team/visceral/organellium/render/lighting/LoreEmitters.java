@@ -1,0 +1,137 @@
+// [DELTA]
+package team.visceral.organellium.render.lighting;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.RedStoneWireBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+
+/**
+ * [DELTA] LUMINA (2026-10-21): LOS EMISORES "DE LORE" (los que el General pidio que iluminen
+ * porque tienen sentido en el mundo, aunque vanilla no les de luz).
+ *
+ * <p><b>POR QUE EXISTE</b>: el motor descubre los emisores de bloque por
+ * {@code BlockState.getLightEmission()} (generico: cualquier bloque de cualquier mod ilumina sin
+ * registrar nada). Pero hay bloques que <b>deberian</b> iluminar y vanilla no les da luz porque su
+ * estado no cambia (o no tiene "estado encendido"):</p>
+ *
+ * <ul>
+ *   <li><b>el polvo de redstone ENCENDIDO</b> (brilla rojo: es energia);</li>
+ *   <li><b>el cubo de magma ENCENDIDO</b> (el magma lleva su propia luz dentro);</li>
+ *   <li><b>el torchflower</b> (brilla verde, es una flor de la cueva de los arcos).</li>
+ * </ul>
+ *
+ * <p><b>LO QUE YA FUNCIONA Y NO SE TOCA</b> (esta clase no los duplica): el <b>bloque de redstone</b>
+ * (la lampara y la antorcha de redstone) y el <b>cubo de magma</b> sin encender, porque su
+ * blockstate YA cambia con el "encendido" ({@code RedstoneLampBlock.LIT} = 15,
+ * {@code RedstoneTorchBlock.LIT} = 14) =&gt; el motor los hornea solo. Y la <b>cubeta de lava</b> ilumina
+ * cuando se USA (coloca lava, que emite 15); en la mano es una fuente DINAMICA
+ * ({@code DynLightSource}).</p>
+ *
+ * <p><b>EL CRISTAL DEL END NO ESTA AQUI</b> (el General lo corrigio el 2026-10-21, y el registro de
+ * vanilla le da la razon): en 1.21.1 <b>NO existe</b> {@code Blocks.END_CRYSTAL} ni
+ * {@code EndCrystalBlock}: el cristal del End es <b>solo la entidad</b>
+ * ({@code EndCrystalEntity}) =&gt; es una fuente DINAMICA (va por el splat), y esta en
+ * {@code DynLightSource}.</p>
+ *
+ * <p><b>UNA SOLA VERDAD</b>: las reglas viven aqui y las usa {@link SectionEmitters} (el barrido que
+ * hornea el campo). El espejo de CPU (la sonda de paridad) lee el <i>packing</i> de los emisores, no
+ * las reglas =&gt; las hereda sin duplicar nada =&gt; la sonda no puede dar desajustes por esto.</p>
+ *
+ * <p><b>COLORES</b>: normalizados (el canal mas fuerte a 1), como los que devuelve
+ * {@code EmitterColor} (que normaliza igual).</p>
+ */
+public final class LoreEmitters {
+
+    // --- los colores (normalizados: el canal mas fuerte a 1) ---
+    /** El polvo de redstone encendido: rojo de energia. */
+    private static final float[] REDSTONE_RGB = { 1.00f, 0.08f, 0.05f };
+    /** El magma encendido: naranja caliente. */
+    private static final float[] MAGMA_RGB = { 1.00f, 0.38f, 0.06f };
+    /** El torchflower: verde (la flor de la cueva de los arcos). */
+    private static final float[] TORCHFLOWER_RGB = { 0.45f, 0.95f, 0.35f };
+
+    private LoreEmitters() {
+    }
+
+    /**
+     * El bloque es UNO de los que tienen regla de lore (chequeo barato: 4 comparaciones).
+     * <p>Se usa como early-out en el barrido de la seccion (que mira 4096 bloques): el caso comun
+     * es que el bloque NO sea ninguno de estos, y hay que pagar lo minimo.</p>
+     */
+    public static boolean isCandidate(BlockState state) {
+        return state != null && (state.is(Blocks.REDSTONE_WIRE)
+                || state.is(Blocks.TORCHFLOWER) || state.is(Blocks.MAGMA_BLOCK));
+    }
+
+    /**
+     * El nivel de luz (0 = no ilumina) de un bloque, por las reglas de lore.
+     *
+     * @param state   el estado del bloque
+     * @param below   el bloque de DEBAJO (el del magma) o null si no se sabe
+     */
+    public static int level(BlockState state, LevelReader level, BlockState below) {
+        if (state == null) {
+            return 0;
+        }
+        // El polvo de redstone ENCENDIDO (tiene SEÑAL: `POWER` > 0). En 1.21.1 el polvo usa
+        // `RedStoneWireBlock.POWER` (un IntegerProperty con la potencia), no un booleano.
+        if (state.is(Blocks.REDSTONE_WIRE) && state.getValue(RedStoneWireBlock.POWER) > 0) {
+            return 7;
+        }
+        // El torchflower (si vanilla ya le da luz, esta regla no lo empeora: el nivel es el maximo).
+        if (state.is(Blocks.TORCHFLOWER)) {
+            return 2;
+        }
+        // El cubo de magma ENCENDIDO: lo que lo enciende es tener OTRO magma debajo (o un piston).
+        if (state.is(Blocks.MAGMA_BLOCK) && below != null && below.is(Blocks.MAGMA_BLOCK)) {
+            return 8;
+        }
+        return 0;
+    }
+
+    /**
+     * El color de las reglas de lore, o null si el bloque no es uno de ellos (entonces manda el
+     * color de la textura, que es lo de siempre).
+     */
+    public static float[] color(BlockState state) {
+        if (state == null) {
+            return null;
+        }
+        if (state.is(Blocks.REDSTONE_WIRE)) {
+            return REDSTONE_RGB;
+        }
+        if (state.is(Blocks.TORCHFLOWER)) {
+            return TORCHFLOWER_RGB;
+        }
+        if (state.is(Blocks.MAGMA_BLOCK)) {
+            return MAGMA_RGB;
+        }
+        return null;
+    }
+
+    /** El bloque de DEBAJO (para la regla del magma). Null si no se puede saber. */
+    public static BlockState below(LevelReader level, int x, int y, int z) {
+        if (level == null) {
+            return null;
+        }
+        try {
+            return level.getBlockState(new BlockPos(x, y - 1, z));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * El bloque de DEBAJO, usando la seccion que ya tenemos a mano (el caso comun: y > 0) y
+     * cayendo al nivel (y == 0, donde el bloque de abajo esta en la seccion de abajo).
+     */
+    public static BlockState belowOf(LevelChunkSection section, LevelReader level, int x, int y, int z) {
+        if (section != null && y > 0) {
+            return section.getBlockState(x, y - 1, z);
+        }
+        return below(level, x, y, z);
+    }
+}

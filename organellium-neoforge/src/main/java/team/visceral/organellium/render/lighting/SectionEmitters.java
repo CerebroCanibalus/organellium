@@ -186,6 +186,25 @@ public final class SectionEmitters {
                     for (int x = 0; x < 16 && count < MAX_PER_SECTION; x++) {
                         BlockState state = section.getBlockState(x, y, z);
                         int emission = state.getLightEmission();
+                        // [DELTA] LUMINA (2026-10-21): LAS REGLAS DE LORE.
+                        //
+                        // Hay bloques que DEBERIAN iluminar y vanilla no les da luz porque su estado no
+                        // cambia (o no tiene "estado encendido"): el polvo de redstone ENCENDIDO, el
+                        // cubo de magma ENCENDIDO, el cristal del End y el torchflower. El General los
+                        // pidio por lore (2026-10-21).
+                        //
+                        // EL CHEQUEO BARATO: `isCandidate` son 4 comparaciones de bloque, y el caso
+                        // comun es que el bloque no sea ninguno => no se paga ni el `getBlockState` del
+                        // bloque de abajo (que SI es caro: sale de la seccion).
+                        float[] loreColor = null;
+                        if (emission <= 0 && LoreEmitters.isCandidate(state)) {
+                            int loreLevel = LoreEmitters.level(state, level,
+                                    LoreEmitters.belowOf(section, level, bx0 + x, by0 + y, bz0 + z));
+                            if (loreLevel > 0) {
+                                emission = loreLevel;
+                                loreColor = LoreEmitters.color(state);
+                            }
+                        }
                         if (emission <= 0) {
                             continue;
                         }
@@ -196,7 +215,9 @@ public final class SectionEmitters {
                         // Regions Unexplored (sprite BLANCO, color por posicion) => nuestra luz salia
                         // BLANCA. `BlockColors.getColor` es la misma via que el render de vanilla =>
                         // el color es el que se ve en el mundo, y cambia con la posicion.
-                        float[] c = EmitterColor.of(state, level, bx0 + x, by0 + y, bz0 + z);
+                        float[] c = loreColor != null
+                                ? loreColor
+                                : EmitterColor.of(state, level, bx0 + x, by0 + y, bz0 + z);
                         int r = clamp255(Math.round(c[0] * 255.0f));
                         int g = clamp255(Math.round(c[1] * 255.0f));
                         int b = clamp255(Math.round(c[2] * 255.0f));

@@ -63,7 +63,8 @@ public class LuminaConfigTest {
     void defaultsAreTheOnesTheGeneralAskedFor() {
         LuminaSettings s = LuminaSettings.loadFrom(key -> null);
         assertTrue(s.engine, "el motor LUMINA debe estar ON por defecto");
-        assertEquals(1, s.resolution, "la resolucion por defecto es 1 (un byte por bloque)");
+        // [DELTA] 2026-10-21: la resolucion subio de 1 a 2 (media) por decision del General.
+        assertEquals(2, s.resolution, "la resolucion por defecto es 2 (medio bloque)");
         assertFalse(s.entityShadows, "las sombras de entidades son OFF por defecto");
         assertTrue(s.blockShadows, "las sombras de bloques son ON por defecto");
     }
@@ -125,14 +126,15 @@ public class LuminaConfigTest {
 
         LuminaSettings s = LuminaSettings.loadFrom(file);
         assertTrue(s.engine);
-        assertEquals(1, s.resolution);
+        // [DELTA] 2026-10-21: la resolucion por defecto subio a 2 (media).
+        assertEquals(2, s.resolution);
         assertFalse(s.entityShadows);
         assertTrue(s.blockShadows);
 
         // El menu escribe una clave => el archivo la refleja y el resto sigue intacto.
         LuminaConfig.writeUserValue(file, LuminaSettings.KEY_ENGINE, "false");
         assertFalse(LuminaSettings.loadFrom(file).engine);
-        assertEquals(1, LuminaSettings.loadFrom(file).resolution);
+        assertEquals(2, LuminaSettings.loadFrom(file).resolution);
     }
 
     /** El nombre del motor y su acronimo. */

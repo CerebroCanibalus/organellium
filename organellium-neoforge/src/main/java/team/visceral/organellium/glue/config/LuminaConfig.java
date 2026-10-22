@@ -74,6 +74,13 @@ public final class LuminaConfig {
     public static final String KEY_ENTITY_SHADOWS = "organellium.lumina.entityShadows";
     public static final String KEY_BLOCK_SHADOWS = "organellium.lumina.blockShadows";
 
+    /**
+     * [DELTA] 2026-10-21: la resolucion por defecto. El General la subio a <b>2</b> (media) tras
+     * ver en juego que con 1 la GPU va sobrada ("apenas usa la GPU, es muy ligero") y la silueta
+     * se veia gorda. 2 = medio bloque por muestra del atlas de sombras.
+     */
+    public static final int DEFAULT_RESOLUTION = 2;
+
     // --- las claves viejas (compatibilidad: siguen mandando si el -D es explicito) ---
     static final String LEGACY_RESOLUTION = "organellium.light.shadow.lattice";
     static final String LEGACY_ENTITY_SHADOWS = "organellium.light.entityShadow";
@@ -190,7 +197,7 @@ public final class LuminaConfig {
     static void resetForTests() {
         resolved = false;
         enabled = true;
-        resolution = 1;
+        resolution = DEFAULT_RESOLUTION;
         entityShadows = false;
         blockShadows = true;
     }
@@ -214,21 +221,25 @@ public final class LuminaConfig {
     }
 
     /**
-     * El valor de la resolucion: la clave nueva, la vieja, o 1. Solo potencias de dos (1, 2, 4):
-     * la rejilla del atlas tiene que salir EXACTA (si no, el borde del tile sangra).
+     * El valor de la resolucion: la clave nueva, la vieja, o {@link #DEFAULT_RESOLUTION}. Solo
+     * potencias de dos (1, 2, 4): la rejilla del atlas tiene que salir EXACTA (si no, el borde del
+     * tile sangra).
+     *
+     * <p>[DELTA] 2026-10-21: el default paso de 1 a <b>2</b> por decision del General (mediada en
+     * juego: con 1 la GPU va sobrada y la silueta se ve gorda).</p>
      */
     static int resolution() {
         String v = value(new String[] { KEY_RESOLUTION, LEGACY_RESOLUTION });
-        int n = 1;
+        int n = DEFAULT_RESOLUTION;
         if (v != null) {
             try {
                 n = Integer.parseInt(v.trim());
             } catch (NumberFormatException e) {
-                n = 1;
+                n = DEFAULT_RESOLUTION;
             }
         }
         if (n != 1 && n != 2 && n != 4) {
-            n = 1;
+            n = DEFAULT_RESOLUTION;
         }
         return n;
     }
@@ -357,8 +368,8 @@ public final class LuminaConfig {
         sb.append("# ").append(KEY_RESOLUTION).append(" = 1 | 2 | 4  ->  sub-bloques por bloque del\n");
         sb.append("#     atlas de sombras: 1 = 1 byte por bloque, 2 = por medio bloque, 4 = por\n");
         sb.append("#     cuarto de bloque. Mas nitido = mas VRAM (1 MB / 9 MB / 64 MB) y mas coste\n");
-        sb.append("#     de proyeccion. Afecta a las sombras de entidades.\n");
-        sb.append(KEY_RESOLUTION).append("=1\n");
+        sb.append("#     de proyeccion. Afecta a las sombras de entidades. Default: 2 (media).\n");
+        sb.append(KEY_RESOLUTION).append("=2\n");
         sb.append("\n");
         sb.append("# ").append(KEY_ENTITY_SHADOWS).append(" = ON ->  los mobs proyectan su silueta\n");
         sb.append("#     sobre la luz que los ilumina (default OFF: es lo nuevo).\n");
