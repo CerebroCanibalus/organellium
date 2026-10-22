@@ -1082,6 +1082,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.gpu.splines",
                 // [DELTA] (2026-10-22) MEMOIZACION POR PUNTO (default true en el CODIGO).
                 "organellium.gpu.memo",
+                // [DELTA] (2026-10-22) EL CORAZON cableado al enganche (default false; ver
+                // docs/plans/pipeline-atascos-2026-10-22.md).
+                "organellium.corazon.latido",
+                "organellium.corazon.prewarm",
                 "organellium.gpu.verify",
                 "organellium.gpu.verify.fix",
                 "organellium.gpu.syncTable",
