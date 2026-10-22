@@ -77,7 +77,9 @@ public final class CorazonGpuDueno implements Corazon.Dueno {
         if (sesion == null) {
             return null;
         }
-        return OrganelliumCoralCuadro.ensamblar(sesion.cell(), medula, sesion.bigote(sm), ajustes);
+        // [DELTA] (2026-10-22) SIN BARBA por celda (ver OrganelliumCoralCuadro.producir): la barba
+        // es POR CHUNK; pedirla para los 16 con el region de uno fuerza a generar los vecinos.
+        return OrganelliumCoralCuadro.ensamblar(sesion.cell(), medula, null, ajustes);
     }
 
     /** [DELTA] Olvida una celda (cuando su chunk ya se entrego y no hay que retener la medula). */

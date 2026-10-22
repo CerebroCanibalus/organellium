@@ -115,6 +115,18 @@ public final class OrganelliumCoralEnganche {
         if (est == null) {
             return false;
         }
+        // [DELTA] (2026-10-22) EL CHUNK CON BARBA LO RELLENA VANILLA ENTERO.
+        // POR QUE: la barba de las estructuras se pide POR CHUNK con SU WorldGenRegion; pedirla
+        // para los 16 chunks de la celda con el region de uno fuerza a generar los vecinos
+        // (`ReportedException` en WorldGenRegion.getChunk, medido en la corrida del 2026-10-22).
+        // Aqui SI es legal: es exactamente la llamada que vanilla hace en su propio
+        // fillFromNoise para ESTE chunk. Fuera del soporte de la barba esta es cero, asi que el
+        // borde coral/vanilla queda continuo (sin costura).
+        if (team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
+                .barbaDelChunk(sm, chunk.getPos()) != null) {
+            est.celdaPorCpu++;
+            return false;
+        }
         CorazonCeldas.Celda celda = CorazonCeldas.de(chunk.getPos().x, chunk.getPos().z);
         OrganelliumCoralEscritura.Cuadro cuadro = cuadro(est, celda, rs, sm);
         if (cuadro == null) {

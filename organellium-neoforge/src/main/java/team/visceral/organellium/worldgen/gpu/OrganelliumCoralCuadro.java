@@ -83,7 +83,12 @@ public final class OrganelliumCoralCuadro {
         if (medula == null) {
             return null;
         }
-        return ensamblar(sesion.cell(), medula, sesion.bigote(sm), a);
+        // [DELTA] (2026-10-22) EL CUADRO VA SIN BARBA. La barba (el ajuste de las estructuras) es
+        // POR CHUNK: pedirla para los 16 chunks de la celda con el WorldGenRegion de UNO fuerza a
+        // generar los vecinos => `ReportedException: Exception generating new chunk` (MEDIDO en la
+        // corrida del 2026-10-22: 6 fallos, 411 chunks a vanilla, 0 servidos). El enganche ahora
+        // deja el chunk con barba a VANILLA entero (politica "todo o nada", ver servir()).
+        return ensamblar(sesion.cell(), medula, null, a);
     }
 
     /**
