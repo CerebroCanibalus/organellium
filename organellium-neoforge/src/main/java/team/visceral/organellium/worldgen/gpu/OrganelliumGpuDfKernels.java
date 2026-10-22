@@ -21,8 +21,8 @@ import static org.lwjgl.opencl.CL12.*;
 import static org.lwjgl.system.MemoryUtil.*;
 
 /**
- * [DELTA] W-GPU G3b-0: driver de Ã¡rboles DF compilados a CL.
- * EvalÃºa el MISMO Ã¡rbol compilado sobre arrays de coordenadas de bloque (int).
+ * [DELTA] W-GPU G3b-0: driver de ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¡rboles DF compilados a CL.
+ * EvalÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Âºa el MISMO ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¡rbol compilado sobre arrays de coordenadas de bloque (int).
  */
 public final class OrganelliumGpuDfKernels {
 
@@ -118,16 +118,33 @@ public final class OrganelliumGpuDfKernels {
     public static final AtomicLong evalSamples = new AtomicLong();
     private static final AtomicLong debugScratchDumps = new AtomicLong();
 
-    private OrganelliumGpuDfKernels() {
+    /**
+     * [DELTA] (2026-10-21) PUNTOS POR WORK-ITEM del kernel `df_eval`.
+     *
+     * <p><b>MEDIDO Y DESCARTADO: 8 es 2,8x PEOR</b> (3,8 s por region frente a 1,35 s con 1).
+     * El cuello del arbol grande NO es la latencia de memoria (no hay ILP que ganar): es el
+     * CODIGO (1.965 ramas de spline por punto). El default se queda en 1 = el de antes.
+     */
+    public static final int PUNTOS_POR_HILO =
+            Math.max(1, Integer.getInteger("organellium.gpu.puntosPorHilo", 1));
+
+    /** [DELTA] Los work-items que necesita un lote de {@code n} puntos con K por hilo. */
+    public static long workItems(int n) {
+        return ((long) n + PUNTOS_POR_HILO - 1) / PUNTOS_POR_HILO;
+    }
+
+    /** [DELTA] La cabecera del `#define` que el kernel necesita (va delante de la fuente). */
+    public static String definePuntos() {
+        return "#define PUNTOS_POR_HILO " + PUNTOS_POR_HILO + "\n";
     }
 
     /**
-     * EvalÃºa un Ã¡rbol compilado. Retorna null si la GPU no estÃ¡ disponible o falla
+     * EvalÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Âºa un ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¡rbol compilado. Retorna null si la GPU no estÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¡ disponible o falla
      * (el llamador cae al path Java).
      */
     /**
      * Pre-construye programa+kernel+buffers persistentes para un arbol.
-     * BLOQUEA (minutos en primer build) — llamar SOLO desde hilos builder/test,
+     * BLOQUEA (minutos en primer build) ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â llamar SOLO desde hilos builder/test,
      * NUNCA desde workers de worldgen.
      */
     public static void prepare(OrganelliumDfClCompiler.Compiled tree) {
@@ -189,7 +206,7 @@ public final class OrganelliumGpuDfKernels {
             // este lock congelaba TODOS los workers minutos (spawn-chunks-only bug).
             if (cp == null) {
                 if (missingProgramWarned.compareAndSet(false, true)) {
-                    LOGGER.warn("[W-GPU dfcl] evalTree SIN programa preparado (¿falta prepare()?): "
+                    LOGGER.warn("[W-GPU dfcl] evalTree SIN programa preparado (Ãƒâ€šÃ‚Â¿falta prepare()?): "
                             + "se devuelve null y el llamador cae a CPU. key={}", keyOf(tree));
                 }
                 return null;
@@ -213,7 +230,7 @@ public final class OrganelliumGpuDfKernels {
      * (colision BlendedNoise[overworld] vs [alt] - leccion regla 14).
      */
     /**
-     * Clave pública para uso externo (CornerCache speculative cache).
+     * Clave pÃƒÆ’Ã‚Âºblica para uso externo (CornerCache speculative cache).
      */
     public static String keyOf(OrganelliumDfClCompiler.Compiled t) {
         long h = t.kernelSource.hashCode();
@@ -374,7 +391,8 @@ public final class OrganelliumGpuDfKernels {
             clSetKernelArg1i(kern, 12, n);
 
             PointerBuffer gws = memCallocPointer(1);
-            gws.put(0, nextPow2(n));
+            // [DELTA] PUNTOS_POR_HILO puntos por work-item => un work-item por cada K puntos.
+        gws.put(0, nextPow2((int) Math.min(Integer.MAX_VALUE, workItems(n))));
             check(clEnqueueNDRangeKernel(dev.queue(), kern, 1, (PointerBuffer) null,
                     gws, (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null), "NDRange");
             memFree(gws);
@@ -540,7 +558,8 @@ public final class OrganelliumGpuDfKernels {
             clSetKernelArg1i(kern, 12, n);
 
             PointerBuffer gws = memCallocPointer(1);
-            gws.put(0, nextPow2(n));
+            // [DELTA] PUNTOS_POR_HILO puntos por work-item => un work-item por cada K puntos.
+        gws.put(0, nextPow2((int) Math.min(Integer.MAX_VALUE, workItems(n))));
             check(clEnqueueNDRangeKernel(dev.queue(), kern, 1, (PointerBuffer) null,
                     gws, (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null), "batch NDRange");
             memFree(gws);
@@ -817,7 +836,7 @@ public final class OrganelliumGpuDfKernels {
      * Evaluate surface rules on the GPU.
      * 
      * @param cp The compiled kernel program
-     * @param biomes Biome IDs per column (16×16)
+     * @param biomes Biome IDs per column (16ÃƒÆ’Ã¢â‚¬â€16)
      * @param stoneDepth Stone depth below per column
      * @param waterHeight Water height per column
      * @param surfaceDepth Surface depth noise per column
@@ -868,7 +887,7 @@ public final class OrganelliumGpuDfKernels {
                     clSetKernelArg1i(kern, 10, deepslateId);
                     clSetKernelArg1i(kern, 11, waterId);
                     
-                    // Dispatch: 256 work items (16×16 columns)
+                    // Dispatch: 256 work items (16ÃƒÆ’Ã¢â‚¬â€16 columns)
                     PointerBuffer gws = memCallocPointer(1);
                     gws.put(0, 256);
                     check(clEnqueueNDRangeKernel(dev.queue(), kern, 1,

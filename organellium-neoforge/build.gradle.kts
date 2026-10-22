@@ -35,10 +35,10 @@ sourceSets {
 dependencies {
     implementation(project(":organellium-api"))
     implementation(project(":cytoplasm"))
-    // Organellium Engine (F8): worldgen server-side. LÃƒÂ³gica pura en subproyecto,
-    // puente fino en worldgen/ (patrÃƒÂ³n Cytoplasm Ã¢â‚¬â€ el engine no importa NeoForge).
+    // Organellium Engine (F8): worldgen server-side. LÃƒÆ’Ã‚Â³gica pura en subproyecto,
+    // puente fino en worldgen/ (patrÃƒÆ’Ã‚Â³n Cytoplasm ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â el engine no importa NeoForge).
     implementation(project(":organellium-engine"))
-    // W-GPU (G1): bindings OpenCL para aceleraciÃƒÂ³n worldgen. MISMA versiÃƒÂ³n que MC.
+    // W-GPU (G1): bindings OpenCL para aceleraciÃƒÆ’Ã‚Â³n worldgen. MISMA versiÃƒÆ’Ã‚Â³n que MC.
     // NO necesita natives: bindea contra el OpenCL.dll del sistema (ICD loader del driver).
     implementation("org.lwjgl:lwjgl-opencl:3.3.3")
     // FASE 1 VULKAN: Flywheel backend SPI para el mixin de compat (vendor jar, LGPL del fork).
@@ -50,8 +50,8 @@ dependencies {
     implementation("org.lwjgl:lwjgl-shaderc:3.3.3")
     implementation("org.lwjgl:lwjgl-vma:3.3.3")
     // ModDevGradle: los runs usan legacyClasspath generado de additionalRuntimeClasspath
-    // (NO hereda de runtimeClasspath). Sin esta lÃƒÂ­nea, NoClassDefFoundError en runtime.
-    // Declarada DESPUÃƒâ€°S del bloque neoForge: la configuraciÃƒÂ³n la crea el plugin lazy.
+    // (NO hereda de runtimeClasspath). Sin esta lÃƒÆ’Ã‚Â­nea, NoClassDefFoundError en runtime.
+    // Declarada DESPUÃƒÆ’Ã¢â‚¬Â°S del bloque neoForge: la configuraciÃƒÆ’Ã‚Â³n la crea el plugin lazy.
 }
 
 // W-GPU G2: tests JUnit (gate bit-exacto ImprovedNoise GPU vs Java).
@@ -92,9 +92,9 @@ tasks.withType<Test>().configureEach {
     }
 }
 
-// W-GPU (G1): lwjgl-opencl en el classpath de los runs. La configuraciÃƒÂ³n
+// W-GPU (G1): lwjgl-opencl en el classpath de los runs. La configuraciÃƒÆ’Ã‚Â³n
 // 'additionalRuntimeClasspath' es creada por ModDevGradle al configurar runs,
-// por eso se referencia aquÃƒÂ­ (lazy) y no en el bloque dependencies.
+// por eso se referencia aquÃƒÆ’Ã‚Â­ (lazy) y no en el bloque dependencies.
 configurations.matching { it.name == "additionalRuntimeClasspath" }.configureEach {
     dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-opencl:3.3.3"))
     dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-vulkan:3.3.3"))
@@ -143,12 +143,12 @@ neoForge {
             jvmArguments.add("--enable-preview")
             // [DELTA] P7 (2026-10-20): EL DIRECTORIO DE JUEGO PUEDE CAMBIAR (-Dorg.gameDir=...).
         //
-        // POR QUE: el directorio `run` es COMPARTIDO con el arnÃƒÂ©s de worldgen (que escribe el
-        // `benchmark-request.txt` ahi y arranca el pregen). Cuando el arnÃƒÂ©s esta activo, un cliente
+        // POR QUE: el directorio `run` es COMPARTIDO con el arnÃƒÆ’Ã‚Â©s de worldgen (que escribe el
+        // `benchmark-request.txt` ahi y arranca el pregen). Cuando el arnÃƒÆ’Ã‚Â©s esta activo, un cliente
         // de la PRUEBA DE LUZ arranca el pregen y se cierra solo => la prueba de luz no se puede
         // hacer (medido el 2026-10-20: el cliente arranco, armo el pregen de radio 22 y salio; la
         // telemetria de luz salio de un mundo de pregen, sin emisores, y no probaba nada).
-        // Con un directorio propio, la prueba de luz no se pisa con el arnÃƒÂ©s.
+        // Con un directorio propio, la prueba de luz no se pisa con el arnÃƒÆ’Ã‚Â©s.
         val orgGameDir = providers.systemProperty("org.gameDir").orNull
         gameDirectory = if (orgGameDir != null) project.file(orgGameDir) else project.file("run")
         // [DELTA] P7 (2026-10-20): EL MUNDO QUE SE CARGA AL ARRANCAR.
@@ -169,10 +169,10 @@ neoForge {
         // quedaban en el daemon => el `LightTestRunner` los leia VACIOS => `WORLD.isBlank()` =>
         // return temprano => el mundo NO se abria, la escena NO se montaba y no habia ni una sola
         // linea `[LightTest]` en el log (medido el 2026-10-20: 3 minutos de cliente sin hacer nada;
-        // el log solo mostraba `JugadorEnLaCaja=(4,1,4)` de la corrida del arnÃƒÂ©s de worldgen).
+        // el log solo mostraba `JugadorEnLaCaja=(4,1,4)` de la corrida del arnÃƒÆ’Ã‚Â©s de worldgen).
         //
         // PATRON: `orNull` (solo se reenvia lo que el usuario paso). El default vive en el codigo
-        // (WORLD = "" / SCENE = false), asi que acÃƒÂ¡ no se fuerza nada.
+        // (WORLD = "" / SCENE = false), asi que acÃƒÆ’Ã‚Â¡ no se fuerza nada.
         providers.systemProperty("org.world").orNull?.let {
             systemProperty("org.world", it)
         }
@@ -208,7 +208,7 @@ neoForge {
             providers.systemProperty("organellium.jvm.jfr").orNull?.let {
                 jvmArguments.addAll(it.trim().split(Regex("\\s+")))
             }
-            // Benchmark harness: forzar ventana completa para renderizar pÃƒÂ­xeles reales.
+            // Benchmark harness: forzar ventana completa para renderizar pÃƒÆ’Ã‚Â­xeles reales.
             // Propiedades propagables por -D (benchmark.bat las pasa si se desea override).
             programArgument("--width=" + System.getProperty("organellium.window.width", "1920"))
             programArgument("--height=" + System.getProperty("organellium.window.height", "1080"))
@@ -229,10 +229,10 @@ neoForge {
             // configuration cache cuando la propiedad cambia entre invocaciones.
             systemProperty("organellium.benchmark", providers.systemProperty("organellium.benchmark").getOrElse(""))
             systemProperty("organellium.benchmark.seed", providers.systemProperty("organellium.benchmark.seed").getOrElse("1024"))
-            // F8.3b: activaciÃƒÂ³n del autopilot vÃƒÂ­a request file (-Dorganellium.benchmark.file=true,
-            // benchmark.bat la pasa). Sin esta lÃƒÂ­nea el -D quedaba en el daemon de Gradle y
+            // F8.3b: activaciÃƒÆ’Ã‚Â³n del autopilot vÃƒÆ’Ã‚Â­a request file (-Dorganellium.benchmark.file=true,
+            // benchmark.bat la pasa). Sin esta lÃƒÆ’Ã‚Â­nea el -D quedaba en el daemon de Gradle y
             // el Boolean.getBoolean() del BenchmarkAutoPilot era siempre false -> el cliente
-            // se quedaba en el menÃƒÂº (bug encontrado en la validaciÃƒÂ³n 2026-08-14).
+            // se quedaba en el menÃƒÆ’Ã‚Âº (bug encontrado en la validaciÃƒÆ’Ã‚Â³n 2026-08-14).
             systemProperty("organellium.benchmark.file", providers.systemProperty("organellium.benchmark.file").getOrElse("false"))
     // [DELTA] Lenin F0.2: sonda de atascos del hilo server. OJO el patron: se reenvia SOLO si
     // el usuario lo paso (orNull), NO se fuerza un default aca -- el default vive en el codigo
@@ -267,6 +267,7 @@ neoForge {
         "organellium.coral.enabled",
         "organellium.gpu.g3c",
         "organellium.gpu.coralgate",
+        "organellium.gpu.puntosPorHilo",
         "organellium.gpu.region.prewarm",
         "organellium.gpu.region.inflight",
         "organellium.gpu.region.lookahead",
@@ -547,20 +548,20 @@ neoForge {
     providers.systemProperty("organellium.oracle.enabled").orNull?.let {
         systemProperty("organellium.oracle.enabled", it)
     }
-            // F8.3b: desvÃƒÂ­o del doFill al engine (-Dorganellium.engine.fill=true, OPT-IN).
-            // Sin esta lÃƒÂ­nea el flag no llegaba al JVM del juego -> el fill nunca se activaba.
+            // F8.3b: desvÃƒÆ’Ã‚Â­o del doFill al engine (-Dorganellium.engine.fill=true, OPT-IN).
+            // Sin esta lÃƒÆ’Ã‚Â­nea el flag no llegaba al JVM del juego -> el fill nunca se activaba.
             systemProperty("organellium.engine.fill", providers.systemProperty("organellium.engine.fill").getOrElse("false"))
             systemProperty("organellium.engine.parallel", providers.systemProperty("organellium.engine.parallel").getOrElse("false"))
             // W2-SURFACE: micro-profiler de buildSurface (sampling del server thread).
             systemProperty("organellium.profile.surface", providers.systemProperty("organellium.profile.surface").getOrElse("false"))
-            // LazyCondition profiler Ã¢â‚¬â€ mide constancia por columna Y.
+            // LazyCondition profiler ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â mide constancia por columna Y.
             systemProperty("organellium.profile.lazycondition", providers.systemProperty("organellium.profile.lazycondition").getOrElse("false"))
-            // LazyCondition memoizer Ã¢â‚¬â€ skip llamadas redundantes (threshold=3).
+            // LazyCondition memoizer ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â skip llamadas redundantes (threshold=3).
             systemProperty("organellium.memoize.lazycondition", providers.systemProperty("organellium.memoize.lazycondition").getOrElse("false"))
-            // W2.6/W2.7: kill switches de telemetrÃƒÂ­a y bypass (SÃƒÂ llega al JVM forked).
-            // Sin systemProperty el flag se perdÃƒÂ­a en el fork (lecciÃƒÂ³n B15).
-            // W3.11+: fastsetter DEFAULT OFF Ã¢â‚¬â€ veredicto W2.9: DESCARTADO (+3% SURFACE,
-            // ganancia cero) y causÃƒÂ³ 2 bugs de producciÃƒÂ³n (setUnsaved perdido -> pasto
+            // W2.6/W2.7: kill switches de telemetrÃƒÆ’Ã‚Â­a y bypass (SÃƒÆ’Ã‚Â llega al JVM forked).
+            // Sin systemProperty el flag se perdÃƒÆ’Ã‚Â­a en el fork (lecciÃƒÆ’Ã‚Â³n B15).
+            // W3.11+: fastsetter DEFAULT OFF ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â veredicto W2.9: DESCARTADO (+3% SURFACE,
+            // ganancia cero) y causÃƒÆ’Ã‚Â³ 2 bugs de producciÃƒÆ’Ã‚Â³n (setUnsaved perdido -> pasto
             // perdido en saves; stale storage tras resize de paleta -> piedra en superficie).
             // Re-activable solo experimental: -Dorganellium.fastsetter=true.
             systemProperty("organellium.fastsetter", providers.systemProperty("organellium.fastsetter").getOrElse("false"))
@@ -771,7 +772,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // [DELTA] AA: estos dos NO fuerzan default -> el default vive en el CODIGO
             // (DepthEdgeAA.DEFAULT_EDGE_BLOCKS_*). Forzar "1.5"/"3.0" aca SIEMPRE seteaba
             // la property y pisaba el default del codigo (bug sistemico de flags: el A/B
-            // medÃƒÂ­a humo). Ahora solo se reenvia si la sesion la setea explicitamente.
+            // medÃƒÆ’Ã‚Â­a humo). Ahora solo se reenvia si la sesion la setea explicitamente.
             providers.systemProperty("organellium.render.depthEdgeAA.edgeBlocksLow").orNull?.let {
                 systemProperty("organellium.render.depthEdgeAA.edgeBlocksLow", it)
             }
@@ -835,7 +836,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO
             // (fiddle de biomas = paridad imposible por celda; ganancia cero).
             // W2 threading: fases desviadas del hilo worldgen a pool propio (default OFF desde 2026-08-27).
-            // A/B final mostrÃƒÂ³ +36.7% tiempo por chunk individual con threading ON Ã¢â‚¬â€ la contenciÃƒÂ³n del pool
+            // A/B final mostrÃƒÆ’Ã‚Â³ +36.7% tiempo por chunk individual con threading ON ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â la contenciÃƒÆ’Ã‚Â³n del pool
             // supera la ganancia de paralelismo para singleplayer. Para multiplayer, usar:
             // -Dorganellium.threading.phases=surface,carvers
             systemProperty("organellium.threading.phases", providers.systemProperty("organellium.threading.phases").getOrElse("off"))
@@ -1015,7 +1016,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         }
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))
             systemProperty("organellium.engine.force", providers.systemProperty("organellium.engine.force").getOrElse("false"))
-            // F8.4.C: parallel NOISE phase Ã¢â‚¬â€ submit EngineChunkFiller.fill() to worker pool.
+            // F8.4.C: parallel NOISE phase ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â submit EngineChunkFiller.fill() to worker pool.
             systemProperty("organellium.engine.noiseParallel", providers.systemProperty("organellium.engine.noiseParallel").getOrElse("false"))
             systemProperty("organellium.engine.parity.dimensions", providers.systemProperty("organellium.engine.parity.dimensions").getOrElse(""))
             // FASE 2.9: motor de worldgen (scheduler-driven) + prioridad por jugador.
@@ -1027,7 +1028,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // el default del MOTOR lo decide `EngineAutoConfig` (config/organellium-engine.properties:
             // motor ON si cores>=4). Con getOrElse("false") el build de DEV corria con el motor
             // APAGADO mientras el JAR INSTALADO (sin Gradle) lo corria ENCENDIDO => **el juego
-            // que se juega NO es el que se mide** (y al revÃƒÂ©s: el area con FEATURES offloaded al
+            // que se juega NO es el que se mide** (y al revÃƒÆ’Ã‚Â©s: el area con FEATURES offloaded al
             // pool con el area lock BLOQUEANTE solo existe en el jar => ahi es donde puede
             // aparecer el deadlock del pool documentado en `ChunkAreaLock`).
             // Con `orNull`: el -D explicito manda; si no viene, decide el auto-config => DEV == JAR.
@@ -1073,7 +1074,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.gpu.verify",
                 "organellium.gpu.verify.fix",
                 "organellium.gpu.syncTable",
-                "organellium.gpu.region.prewarm",
+                "organellium.gpu.puntosPorHilo",
+        "organellium.gpu.region.prewarm",
                 "organellium.gpu.region.cache",
                 "organellium.gpu.region.inflight",
                 "organellium.gpu.region.lookahead",
@@ -1092,7 +1094,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 // del A/B intercalado. Sin reforward quedan en el daemon de Gradle (bug de clase).
                 "organellium.bench.view",
                 "organellium.bench.fps",
-                // (2026-10-18) preservacion de identidad en mapAll Ã¢Å â€¢ mapa por identidad del NoiseChunk.
+                // (2026-10-18) preservacion de identidad en mapAll ÃƒÂ¢Ã…Â Ã¢â‚¬Â¢ mapa por identidad del NoiseChunk.
                 // RETIRADOS el mismo dia por techo de llamadas (documentado en MixinPlugin):
                 // `organellium.df.hash` (cache de hashCode) y `organellium.df.wrapmap` (salteo del mapa).
                 "organellium.df.identity",
@@ -1157,7 +1159,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 providers.systemProperty("organellium.debug.clearTrace").getOrElse("false"))
             systemProperty("organellium.debug.transitionTrace",
                 providers.systemProperty("organellium.debug.transitionTrace").getOrElse("false"))
-            // P6 (2026-10-05): mismos flags que gameTestClient Ã¢â‚¬â€ el CI es donde corre P6.
+            // P6 (2026-10-05): mismos flags que gameTestClient ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â el CI es donde corre P6.
             systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
         // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
         // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
@@ -1185,8 +1187,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 ?: providers.systemProperty("organellium.dfc.profile").getOrElse("false"))
             programArgument("--gametest")
             // Filtro opcional: -Porganellium.testPrefix=<prefix> corre solo los
-            // tests cuyo nombre empiece por el prefijo (ÃƒÂºtil para validar un test
-            // sin que los tests heredados frÃƒÂ¡giles aborten el batch).
+            // tests cuyo nombre empiece por el prefijo (ÃƒÆ’Ã‚Âºtil para validar un test
+            // sin que los tests heredados frÃƒÆ’Ã‚Â¡giles aborten el batch).
             providers.gradleProperty("organellium.testPrefix").orNull?.let { prefix ->
                 programArgument("--gameTestPrefix=$prefix")
             }
@@ -1202,7 +1204,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             providers.gradleProperty("organellium.testPrefix").orNull?.let {
                 systemProperty("organellium.testPrefix", it)
             }
-            // F8.4.D.1: JFR profiling Ã¢â‚¬â€ activado con -Porganellium.jfr.enabled=true.
+            // F8.4.D.1: JFR profiling ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â activado con -Porganellium.jfr.enabled=true.
             // Los flags se pasan via systemProperty porque el DSL de gameTest no expone jvmArgs.
             providers.gradleProperty("organellium.jfr.enabled").orNull?.let { _ ->
                 val jfrFile = project.findProperty("organellium.jfr.file")?.toString() ?: "build/gametest-profile.jfr"
@@ -1211,7 +1213,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 // Activar JFR via system properties (los flags -XX: funcionan como properties en NeoForge)
                 systemProperty("jdk.jfr.filename", jfrFileAbs)
                 systemProperty("jdk.jfr.duration", jfrDuration)
-                // Pasamos los flags JVM via GRADLE_OPTS al daemon Ã¢â‚¬â€ los -XX: se heredan
+                // Pasamos los flags JVM via GRADLE_OPTS al daemon ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â los -XX: se heredan
                 environment("GRADLE_OPTS",
                     "-XX:+UnlockCommercialFeatures -XX:+FlightRecorder " +
                     "-XX:StartFlightRecording=duration=$jfrDuration,filename=$jfrFileAbs,settings=profile " +
@@ -1243,14 +1245,14 @@ publishing {
     }
 }
 
-// Ferrumius Fase 8: compilar librerÃƒÂ­a Rust nativa
+// Ferrumius Fase 8: compilar librerÃƒÆ’Ã‚Â­a Rust nativa
 // FIX P6b (2026-10-06): la version anterior capturaba `Project`/`rootProject`
 // dentro de doLast -> INCOMPATIBLE con el configuration cache de Gradle 8.10
 // ("Cannot invoke Build_gradle.file(Object)") y la copia del DLL nunca corria.
 // Ahora todo lo que captura la accion son Strings absolutos + java.io.File.
 tasks.register<Exec>("buildRustLib") {
     group = "build"
-    description = "Compila la librerÃƒÂ­a Rust de Ferrumius"
+    description = "Compila la librerÃƒÆ’Ã‚Â­a Rust de Ferrumius"
 
     val rustDir = rootProject.file("ferrumius/ferrumius-rust").absolutePath
     val releaseDir = "$rustDir${File.separator}target${File.separator}release"
@@ -1265,7 +1267,7 @@ tasks.register<Exec>("buildRustLib") {
         commandLine("./gradlew", "--version") // placeholder, no funciona en Unix
     }
 
-    // Copiar librerÃƒÂ­a nativa a resources/natives/
+    // Copiar librerÃƒÆ’Ã‚Â­a nativa a resources/natives/
     doLast {
         val osName = System.getProperty("os.name").lowercase()
         val libFile = when {
@@ -1288,7 +1290,7 @@ tasks.register<Exec>("buildRustLib") {
 
 // Compilar Rust antes de compilar Java si hay natives
 tasks.named("compileJava") {
-    // Solo si el usuario lo pide explÃƒÂ­citamente
+    // Solo si el usuario lo pide explÃƒÆ’Ã‚Â­citamente
     if (project.hasProperty("ferrumius.rust")) {
         dependsOn("buildRustLib")
     }

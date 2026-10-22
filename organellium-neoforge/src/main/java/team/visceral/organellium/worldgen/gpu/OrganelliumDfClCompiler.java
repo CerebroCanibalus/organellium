@@ -23,7 +23,7 @@ import java.util.Map;
  * G3b-1: Markers como passthrough standalone (los caches solo activan DENTRO del pase
  * de NoiseChunk; fuera delegan directo), SPLINES en FLOAT32 con orden exacto, e
  * INTERPOLATED en modo esquinas (evalua el wrapped en las 8 esquinas de la celda +
- * trilerp con deltas enteros â€” equivalente al cache de corners de NoiseInterpolator
+ * trilerp con deltas enteros Ã¢â‚¬â€ equivalente al cache de corners de NoiseInterpolator
  * porque el wrapped es puro).
  *
  * <p>REGLA DE PARIDAD: cada emision replica el orden de operaciones Java exacto,
@@ -70,7 +70,10 @@ public final class OrganelliumDfClCompiler {
                  double[] amps, double[] leafParams, int columnSlots,
                  java.util.List<DensityFunction> colInnerDfs, java.util.List<Boolean> colFlatFlags,
                  java.util.List<DensityFunction> fillers, boolean fp32) {
-            this.kernelSource = src;
+            // [DELTA] PUNTOS POR HILO: el kernel df_eval evalua K puntos por work-item (ILP).
+            // El #define va AQUI (un solo sitio) para que la fuente y el host no se separen:
+            // el host calcula gws con el MISMO valor (OrganelliumGpuDfKernels.workItems).
+            this.kernelSource = OrganelliumGpuDfKernels.definePuntos() + src;
             this.leafOrder = leaves;
             this.perms = perms;
             this.oxys = oxys;
@@ -105,7 +108,7 @@ public final class OrganelliumDfClCompiler {
     private static Field fBNSmear;
     private static boolean fieldsInit;
 
-    // EmisiÃ³n actual (funciones separadas vs kernel body).
+    // EmisiÃƒÂ³n actual (funciones separadas vs kernel body).
     private final StringBuilder functions = new StringBuilder();
     private final List<NormalNoise> leafOrder = new ArrayList<>();
     private final List<byte[]> permBlobs = new ArrayList<>();
@@ -135,7 +138,7 @@ public final class OrganelliumDfClCompiler {
     private final List<DensityFunction> fillerOrder = new ArrayList<>();
 
     /**
-     * [DELTA] (2026-10-21) Modo FUNCION DE DISPOSITIVO (el riÃ±on): el programa que se emite no
+     * [DELTA] (2026-10-21) Modo FUNCION DE DISPOSITIVO (el riÃƒÂ±on): el programa que se emite no
      * lleva kernel, lleva UNA funcion con este nombre (para inlinarla en otro kernel).
      */
     private String deviceName; // null = modo kernel
@@ -222,7 +225,7 @@ public final class OrganelliumDfClCompiler {
      * [DELTA] (2026-10-21) LA FUNCION DE DISPOSITIVO: un arbol compilado como UNA FUNCION
      * (no como kernel) para INLINARLO en otro kernel.
      *
-     * <p>PARA QUE: el riÃ±on necesita el {@code barrierNoise} POR BLOQUE dentro de su propio
+     * <p>PARA QUE: el riÃƒÂ±on necesita el {@code barrierNoise} POR BLOQUE dentro de su propio
      * kernel (ese ruido decide el borde entre dos acuiferos: la "presion"). Sin esto habria
      * que evaluarlo en un pase aparte y pasar 6 MB de buffer por celda =&gt; con esto el kernel
      * lo calcula en el punto donde hace falta, sin buffer ni pase extra.
@@ -439,7 +442,7 @@ public final class OrganelliumDfClCompiler {
             return "0.0";
         }
         // BlendDensity standalone: IDENTIDAD. Vanilla delega a ctx.getBlender()
-        // .blendDensity(ctx, input) â€” con Blender.EMPTY (contexto plano) es passthrough.
+        // .blendDensity(ctx, input) Ã¢â‚¬â€ con Blender.EMPTY (contexto plano) es passthrough.
         // (El 'return 0.0' que se ve en DensityFunctions.java es de BlendOffset.)
         if (df instanceof DensityFunctions.BlendDensity bd) {
             return emit(bd.input(), ix, iy, iz, sb);
@@ -544,7 +547,7 @@ public final class OrganelliumDfClCompiler {
         // Wrappers INTERNOS de NoiseChunk (aparecen solo in-game: mapAll(this::wrap)
         // reemplaza los markers del arbol por estas clases). Son memoizacion pura:
         // soltar el cache no cambia valores.
-        //  - FlatCache: wrapped evaluado en (quart(X), Y=0, quart(Z)) â€” pin vanilla.
+        //  - FlatCache: wrapped evaluado en (quart(X), Y=0, quart(Z)) Ã¢â‚¬â€ pin vanilla.
         //  - Cache2D / CacheOnce: wrapped directo (funciones ya independientes de Y).
         if (isNoiseChunkWrapper(df)) {
             DensityFunction inner = noiseChunkWrapped(df);
@@ -642,7 +645,7 @@ public final class OrganelliumDfClCompiler {
         String innerFn = ensureFunction(wrapped);
 
         String v = nextVar();
-        // SIN llaves: los vars deben quedar en scope del kernel (nombres Ãºnicos).
+        // SIN llaves: los vars deben quedar en scope del kernel (nombres ÃƒÂºnicos).
         // celda actual (division entera como vanilla: (block - start)/cellSize)
         sb.append(String.format("    int ccx = (%s - %d) / %d;\n", ix, cellParams.firstX(), cw));
         sb.append(String.format("    int ccy = (%s - %d) / %d;\n", iy, cellParams.firstY(), ch));
@@ -681,7 +684,7 @@ public final class OrganelliumDfClCompiler {
      *
      * <p>El lattice de una region tiene la geometria de vanilla: celdas de {@code cellWidth}
      * bloques en X/Z y {@code cellHeight} en Y, y el indice es
-     * {@code i + nx*k + nx*nz*j} (i=X, k=Z, j=Y) â€” el MISMO que usa
+     * {@code i + nx*k + nx*nz*j} (i=X, k=Z, j=Y) Ã¢â‚¬â€ el MISMO que usa
      * {@code OrganelliumGpuRegionProducer.Lattice}.
      *
      * <p>El orden de las 8 esquinas es el de vanilla ({@code NoiseChunk$NoiseInterpolator}):
@@ -1029,7 +1032,7 @@ public final class OrganelliumDfClCompiler {
                     innerDfsSlots, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder, true);
         }
 
-        // [DELTA] (2026-10-21) MODO FUNCION DE DISPOSITIVO (el riÃ±on): el preludio + las
+        // [DELTA] (2026-10-21) MODO FUNCION DE DISPOSITIVO (el riÃƒÂ±on): el preludio + las
         // funciones del arbol + UNA funcion con el nombre pedido (sin kernel) => el kernel
         // que la llame se concatena DESPUES y puede llamarla por bloque.
         if (deviceName != null) {
@@ -1062,9 +1065,9 @@ public final class OrganelliumDfClCompiler {
         // y sin espacios (emitCall/raiz). Y las DEFS deben conservar su ')' final.
         srcOut = arreglarFirmas(srcOut);
 
-        // WG-A: modo FP32 â€” conversion global double->float. Los literales
+        // WG-A: modo FP32 Ã¢â‚¬â€ conversion global double->float. Los literales
         // hex-float doubles se convierten implicitamente al asignar (redondeo a
-        // float = EXACTAMENTE la semantica del modo). Sin paridad por diseÃ±o.
+        // float = EXACTAMENTE la semantica del modo). Sin paridad por diseÃƒÂ±o.
         srcOut = fp32 ? aplicarFp32(srcOut) : srcOut;
 
         LOGGER.info("[W-GPU dfcl] arbol compilado: hojas={} niveles={} funcs={} leafEvalCalls={} ceros={} colSlots={}",
@@ -1490,13 +1493,22 @@ static double perlin_core(__global const uchar *permBase,
                                   const int cellW,
                                   __global double *out,
                                   const int n) {
-                int gid = get_global_id(0);
-                if (gid >= n) return;
-                int ix = ixs[gid];
-                int iy = iys[gid];
-                int iz = izs[gid];
+                // [DELTA] (2026-10-21) PUNTOS POR WORK-ITEM (ILP): con UN punto por hilo, cada
+                // hilo se pasa la vida esperando los buffers de las hojas (perms/oxys/amps =
+                // ~100 KB, no caben en L1) => 0,33 us por hoja y punto en el arbol grande
+                // frente a 0,006 en el pequeno. Aqui cada hilo encadena PUNTOS evaluaciones:
+                // mientras una espera memoria, las otras siguen (no hay dependencia entre
+                // puntos) => el mismo truco que el "unroll" de los benchmarks de memoria.
+                int base = get_global_id(0) * PUNTOS_POR_HILO;
+                for (int t = 0; t < PUNTOS_POR_HILO; t++) {
+                    int gid = base + t;
+                    if (gid >= n) return;
+                    int ix = ixs[gid];
+                    int iy = iys[gid];
+                    int iz = izs[gid];
 
-                out[gid] = __RESULT__;
+                    out[gid] = __RESULT__;
+                }
             }
             """;
 }
