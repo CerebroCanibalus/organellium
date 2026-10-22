@@ -12,6 +12,7 @@ import net.minecraft.util.Mth;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -146,11 +147,24 @@ public final class OrganelliumDfClCompiler {
         public final java.util.List<DensityFunction> fillerOrder;
         /** [DELTA] (2026-10-21) La precision de ESTA compilacion (el coral: fp32 por regla). */
         public final boolean fp32;
+        /**
+         * [DELTA] (2026-10-22) Slots de MEMOIZACION por punto (0 = sin memoizacion). El kernel
+         * reserva {@code memoSlots} valores por punto en un buffer que el HOST tiene que crear.
+         */
+        public final int memoSlots;
 
         Compiled(String src, List<NormalNoise> leaves, byte[] perms, double[] oxys,
                  double[] amps, double[] leafParams, int columnSlots,
                  java.util.List<DensityFunction> colInnerDfs, java.util.List<Boolean> colFlatFlags,
                  java.util.List<DensityFunction> fillers, boolean fp32) {
+            this(src, leaves, perms, oxys, amps, leafParams, columnSlots, colInnerDfs,
+                    colFlatFlags, fillers, fp32, 0);
+        }
+
+        Compiled(String src, List<NormalNoise> leaves, byte[] perms, double[] oxys,
+                 double[] amps, double[] leafParams, int columnSlots,
+                 java.util.List<DensityFunction> colInnerDfs, java.util.List<Boolean> colFlatFlags,
+                 java.util.List<DensityFunction> fillers, boolean fp32, int memoSlots) {
             this.kernelSource = src;
             this.leafOrder = leaves;
             this.perms = perms;
@@ -162,6 +176,7 @@ public final class OrganelliumDfClCompiler {
             this.colFlatFlags = colFlatFlags;
             this.fillerOrder = fillers;
             this.fp32 = fp32;
+            this.memoSlots = memoSlots;
         }
     }
 
@@ -223,6 +238,30 @@ public final class OrganelliumDfClCompiler {
     private boolean splineUsado;
     /** [DELTA] Guarda de reentrada: una coordenada que contiene splines se emite como codigo. */
     private boolean registrando;
+
+    // [DELTA] (2026-10-22) MEMOIZACION POR PUNTO (E1-E4 del estudio `esqueleto-coste-2026-10-22`).
+    // POR QUE: el programa emitido NO evalua el arbol, evalua TODOS SUS CAMINOS: 27 sitios de
+    // `leaf_eval` en el fuente y 73.834 evaluaciones de ruido POR PUNTO (2.734x). Vanilla no hace
+    // eso (`NoiseChunk.forChunk` mete `cacheAllInCell` en cada nodo compartido). Aqui se hace lo
+    // mismo pero midiendo la multiplicidad REAL del codigo emitido.
+    private static final boolean MEMO =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.gpu.memo", "true"));
+    /** Aristas del grafo de llamadas: funcion -> (hijo -> sitios de llamada). */
+    private final Map<String, Map<String, Integer>> aristas = new HashMap<>();
+    /** Sentencias propias de cada funcion (proxy del coste). */
+    private final Map<String, Integer> costePropio = new HashMap<>();
+    /** Funcion que se esta emitiendo (para atribuir las aristas). */
+    private String fnActual;
+    /** La funcion de la raiz (la primera llamada de nivel superior). */
+    private String fnRaiz;
+    /** Nodos memoizados: funcion -> indice del slot. */
+    private final Map<String, Integer> memoSubs = new HashMap<>();
+    /**
+     * [DELTA] Funciones que NO se pueden memoizar: reciben llamadas en coordenadas que NO son el
+     * punto (las 8 ESQUINAS del nodo `Interpolated` y el `FlatCache` CUANTIZADO). Memoizarlas
+     * devolveria el valor de otra posicion.
+     */
+    private final java.util.Set<String> noMemo = new java.util.HashSet<>();
 
     /**
      * [DELTA] (2026-10-22) SPLINES COMO DATOS: <b>default `code`</b> (`-Dorganellium.gpu.splines=data`
@@ -418,13 +457,31 @@ public final class OrganelliumDfClCompiler {
         if (df instanceof DensityFunctions.Constant c) {
             return lit(c.value());
         }
+        String fname = ensureFunction(df);
         // [DELTA] (2026-10-21) modo SLOTS: las funciones reciben el puntero al lattice.
         if (slotParams != null) {
-            return ensureFunction(df) + "(" + px + "," + py + "," + pz
+            return fname + "(" + px + "," + py + "," + pz
                     + ",lat,allPerms,allOxys,allAmps,leafParams)";
         }
-        return ensureFunction(df) + "(" + px + "," + py + "," + pz
-                + ",allPerms,allOxys,allAmps,leafParams)";
+        return llamada(fname, px, py, pz);
+    }
+
+    /**
+     * [DELTA] (2026-10-22) E1: la llamada a una funcion, registrando la ARISTA (para la
+     * multiplicidad por punto) y marcando las que no se pueden memoizar (coordenadas != punto).
+     */
+    private String llamada(String fname, String px, String py, String pz) {
+        if (fnActual != null) {
+            aristas.computeIfAbsent(fnActual, k -> new HashMap<>()).merge(fname, 1, Integer::sum);
+        } else if (fnRaiz == null) {
+            fnRaiz = fname;
+        }
+        boolean plano = (px.equals("cx") && py.equals("cy") && pz.equals("cz"))
+                || (px.equals("ix") && py.equals("iy") && pz.equals("iz"));
+        if (!plano) {
+            noMemo.add(fname);
+        }
+        return fname + "(" + px + "," + py + "," + pz + ",allPerms,allOxys,allAmps,leafParams)";
     }
 
     /** Registra df como funcion standalone y retorna SOLO su nombre. */
@@ -438,7 +495,19 @@ public final class OrganelliumDfClCompiler {
         LOGGER.info("[dfcl] fn{} <= {}", fname, df.getClass().getSimpleName());
 
         StringBuilder fnBody = new StringBuilder();
-        String expr = emit(df, "cx", "cy", "cz", fnBody); // puede registrar sub-funciones recursivamente
+        String previo = fnActual;
+        fnActual = fname;   // [DELTA] E1: las llamadas dentro de este cuerpo son aristas SUYAS
+        String expr;
+        try {
+            expr = emit(df, "cx", "cy", "cz", fnBody); // puede registrar sub-funciones recursivamente
+        } finally {
+            fnActual = previo;
+        }
+        int stmts = 1;
+        for (int i = 0; i < fnBody.length(); i++) {
+            if (fnBody.charAt(i) == ';') stmts++;
+        }
+        costePropio.put(fname, stmts);
         LOGGER.info("[dfcl] fn{} body={} chars, expr={}", fname, fnBody.length(), expr);
         // [DELTA] (2026-10-21) modo SLOTS: la funcion recibe el puntero al lattice.
         // [DELTA] (2026-10-21) MEDIDO Y DESCARTADO: `__attribute__((noinline))` en las funciones
@@ -715,13 +784,19 @@ public final class OrganelliumDfClCompiler {
             String innerFn = ensureFunction(inner);
             if (cFlatCache.isInstance(df)) {
                 String v = nextVar();
+                // [DELTA] E1: se llama en coordenadas CUANTIZADAS (no el punto) => no memoizable,
+                // pero la arista SI cuenta (es una ejecucion mas de esa funcion por punto).
+                noMemo.add(innerFn);
+                if (fnActual != null) {
+                    aristas.computeIfAbsent(fnActual, k -> new HashMap<>())
+                            .merge(innerFn, 1, Integer::sum);
+                }
                 sb.append(String.format(
                         "    double %s = %s(((int)%s >> 2) << 2, 0.0, ((int)%s >> 2) << 2, allPerms, allOxys, allAmps, leafParams);%n",
                         v, innerFn, ix, iz));
                 return v;
             }
-            return innerFn + "(" + ix + "," + iy + "," + iz
-                    + ",allPerms,allOxys,allAmps,leafParams)";
+            return llamada(innerFn, ix, iy, iz);
         }
         throw new UnsupportedOperationException(
                 "G3b: nodo no soportado: " + df.getClass().getName());
@@ -780,6 +855,12 @@ public final class OrganelliumDfClCompiler {
         // Registrar el wrapped como funcion y obtener SOLO el nombre (los puntos de
         // llamada reales son las esquinas de la celda, no cx/cy/cz literales).
         String innerFn = ensureFunction(wrapped);
+        // [DELTA] (2026-10-22) E1: OCHO llamadas en las ESQUINAS => no memoizable (memoizar
+        // devolveria el valor del punto, no el de la esquina); las aristas si cuentan.
+        noMemo.add(innerFn);
+        if (fnActual != null) {
+            aristas.computeIfAbsent(fnActual, k -> new HashMap<>()).merge(innerFn, 8, Integer::sum);
+        }
 
         String v = nextVar();
         // SIN llaves: los vars deben quedar en scope del kernel (nombres Ãºnicos).
@@ -1125,8 +1206,7 @@ public final class OrganelliumDfClCompiler {
     }
 
     /** [DELTA] La definicion de {@code coord_eval}: un {@code if} por coordenada registrada. */
-    private void emitirCoordEval() {
-        if (coordExprs.isEmpty()) return;
+    private void emitirCoordEval() {        if (coordExprs.isEmpty()) return;
         StringBuilder ce = new StringBuilder();
         ce.append("static float coord_eval(int cid, int ix, int iy, int iz,\n")
                 .append("                        __global const uchar *allPerms,\n")
@@ -1202,6 +1282,118 @@ public final class OrganelliumDfClCompiler {
         LOGGER.info("[dfcl] splines como datos: nodos={} base={} orden={} leafParams={}",
                 n, this.splineBase, this.splineNOrden, lp.length);
         return lp;
+    }
+
+    // ---------- memoizacion por punto (E1-E4 del estudio del coste) ----------
+
+    /** [DELTA] Topes del scratch de memoizacion: 32 slots x 4 B (fp32) = 128 B por work-item. */
+    private static final int MAX_MEMO = 32;
+
+    /** [DELTA] Donde la memoizacion tiene sitio (el cuerpo del kernel; NO en modo slots ni dev). */
+    private boolean memoizable() {
+        return MEMO && slotParams == null && deviceName == null && fnRaiz != null && !aristas.isEmpty();
+    }
+
+    /** [DELTA] E1: post-orden del grafo de llamadas (hijos antes que el padre). */
+    private void topo(String n, java.util.Set<String> visto, List<String> orden) {
+        if (!visto.add(n)) return;
+        for (String h : aristas.getOrDefault(n, Map.of()).keySet()) {
+            if (h.startsWith("fn")) topo(h, visto, orden);
+        }
+        orden.add(n);
+    }
+
+    /** [DELTA] Coste del subarbol de una funcion (memoizado: el grafo es aciclico). */
+    private double costoSubarbol(String n, Map<String, Double> costo) {
+        Double ya = costo.get(n);
+        if (ya != null) return ya;
+        double c = costePropio.getOrDefault(n, 1);
+        costo.put(n, c);
+        for (String h : aristas.getOrDefault(n, Map.of()).keySet()) {
+            if (h.startsWith("fn")) c += costoSubarbol(h, costo);
+        }
+        costo.put(n, c);
+        return c;
+    }
+
+    /**
+     * [DELTA] (2026-10-22) E1-E3: elige los nodos a memoizar y devuelve el bloque de LLENADO.
+     *
+     * <p>LA CUENTA (E1): multiplicidad por punto = suma de los caminos que llegan al nodo. Se
+     * calcula en orden topologico (cada nodo UNA vez: re-correr el BFS por camino da numeros
+     * astronomicos — el mismo error que tuvo el instrumento en Python).
+     *
+     * <p>LA ELECCION (E2): {@code score = (multiplicidad - 1) x coste del subarbol} — lo que se
+     * ahorra es re-evaluar ese subarbol en cada camino.
+     *
+     * <p>EL LLENADO (E3): en POST-ORDEN (los hijos ya estan en {@code memo[]}), con el scratch
+     * {@code __private double memo[N]} por work-item. En fp32 la conversion textual lo deja en
+     * {@code float}.
+     */
+    private String prepararMemo() {
+        List<String> orden = new ArrayList<>();
+        topo(fnRaiz, new java.util.HashSet<>(), orden);
+        Map<String, Double> mult = new HashMap<>();
+        mult.put(fnRaiz, 1.0);
+        for (int i = orden.size() - 1; i >= 0; i--) {      // padres primero
+            String n = orden.get(i);
+            double w = mult.getOrDefault(n, 0.0);
+            if (w <= 0.0) continue;
+            for (Map.Entry<String, Integer> e : aristas.getOrDefault(n, Map.of()).entrySet()) {
+                if (!e.getKey().startsWith("fn")) continue;
+                mult.merge(e.getKey(), w * e.getValue(), (a, b) -> Math.min(1e12, a + b));
+            }
+        }
+        Map<String, Double> costo = new HashMap<>();
+        List<String> cand = new ArrayList<>();
+        for (String n : orden) {
+            if (!n.startsWith("fn")) continue;
+            if (mult.getOrDefault(n, 0.0) < 2.0) continue;
+            if (noMemo.contains(n)) continue;   // esquinas / coords cuantizadas
+            cand.add(n);
+        }
+        cand.sort((a, b) -> Double.compare(
+                (mult.getOrDefault(b, 1.0) - 1) * costoSubarbol(b, costo),
+                (mult.getOrDefault(a, 1.0) - 1) * costoSubarbol(a, costo)));
+        int k = Math.min(MAX_MEMO, cand.size());
+        for (int i = 0; i < k; i++) {
+            memoSubs.put(cand.get(i), i);
+        }
+        if (memoSubs.isEmpty()) {
+            return "";
+        }
+        StringBuilder fill = new StringBuilder();
+        double ahorro = 0;
+        for (String n : orden) {                            // POST-ORDEN: hijos antes
+            Integer slot = memoSubs.get(n);
+            if (slot == null) continue;
+            ahorro += (mult.getOrDefault(n, 1.0) - 1) * costoSubarbol(n, costo);
+            fill.append("    memoBuf[mbase + ").append(slot).append("] = ").append(n)
+                    .append("(ix, iy, iz, allPerms, allOxys, allAmps, leafParams, memoBuf, mbase);\n");
+        }
+        StringBuilder top = new StringBuilder();
+        for (Map.Entry<String, Integer> e : memoSubs.entrySet()) {
+            top.append(String.format(" %s x%.0f (slot %d)", e.getKey(),
+                    mult.getOrDefault(e.getKey(), 1.0), e.getValue()));
+        }
+        LOGGER.info("[dfcl] MEMO: {} slots, ahorro estimado {} sentencias/punto |{}",
+                k, String.format("%.0f", ahorro), top);
+        return fill.toString();
+    }
+
+    /** [DELTA] Sustituye las llamadas a los nodos memoizados por la lectura del slot. */
+    private String aplicarMemo(String txt) {
+        if (memoSubs.isEmpty()) return txt;
+        String out = txt;
+        for (Map.Entry<String, Integer> e : memoSubs.entrySet()) {
+            // OJO: hay que NO tocar las DEFINICIONES (`static float fn11(...)`). Sin los
+            // lookbehinds, la definicion se convierte en `static float memo[11] { ... }` y el
+            // driver dice "expected ';' after top level declarator" (medido).
+            out = out.replaceAll(
+                    "(?<!static float )(?<!static double )\\b" + e.getKey() + "\\([^()]*\\)",
+                    "memoBuf[mbase + " + e.getValue() + "]");
+        }
+        return out;
     }
 
     // ---------- empaquetado hojas ----------
@@ -1296,6 +1488,15 @@ public final class OrganelliumDfClCompiler {
         // `functions` (llama a las funciones del arbol, que ya existen) y se emite ANTES de
         // ensamblar el programa.
         if (splineUsado) emitirCoordEval();
+        // [DELTA] (2026-10-22) E1-E4: memoizacion por punto de los nodos compartidos. Se hace
+        // AQUI (con todas las aristas ya registradas) y ANTES de ensamblar.
+        String memoFill = "";
+        String funcsTxt = functions.toString();
+        if (memoizable()) {
+            memoFill = prepararMemo();
+            funcsTxt = aplicarMemo(funcsTxt);
+            resultExpr = aplicarMemo(resultExpr);
+        }
         double[] leafParams = new double[Math.max(1, leafOrder.size() * LEAF_STRIDE)];
         int cursor = 0;
         try {
@@ -1386,7 +1587,7 @@ public final class OrganelliumDfClCompiler {
         // otro modo y corromperian la firma de las funciones de aqui).
         if (slotParams != null) {
             String header = KERNEL_TEMPLATE.substring(0, KERNEL_TEMPLATE.indexOf("__FUNCS__"));
-            String srcOutSlots = header + functions.toString()
+            String srcOutSlots = header + funcsTxt
                     + UPSAMPLE_KERNEL.replace("__RESULT__", resultExpr);
             // [DELTA] (2026-10-22) El placeholder de los helpers se BLANQUEA siempre: en modo
             // slots el camino de datos no aplica (splineData devuelve -1) pero el texto del
@@ -1417,12 +1618,13 @@ public final class OrganelliumDfClCompiler {
         // que la llame se concatena DESPUES y puede llamarla por bloque.
         if (deviceName != null) {
             String header = KERNEL_TEMPLATE.substring(0, KERNEL_TEMPLATE.indexOf("__FUNCS__"));
-            String srcDev = header + functions.toString()
+            String srcDev = header + funcsTxt
                     + "static double " + deviceName + "(int ix, int iy, int iz,"
                     + " __global const uchar *allPerms, __global const double *allOxys,"
                     + " __global const double *allAmps, __global const double *leafParams,"
                     + " __global const double *colScratch,"
                     + " const int gBaseX, const int gBaseZ, const int cellW) {\n"
+                    + memoFill
                     + "    return " + resultExpr + ";\n"
                     + "}\n";
             srcDev = srcDev.replace("__SPLINE_HELPERS__", helpersSplines());
@@ -1438,8 +1640,10 @@ public final class OrganelliumDfClCompiler {
         }
 
         String srcOut = KERNEL_TEMPLATE
-                .replace("__FUNCS__", functions.toString())
+                .replace("__FUNCS__", funcsTxt)
                 .replace("__BODY__", "")
+                .replace("__MEMO_FILL__", memoFill)
+                .replace("__MEMO_K__", String.valueOf(memoSubs.size()))
                 .replace("__RESULT__", resultExpr)
                 .replace("__SPLINE_HELPERS__", helpersSplines())
                 .replace("%SPLINE_BASE%", String.valueOf(splineBase))
@@ -1471,7 +1675,8 @@ public final class OrganelliumDfClCompiler {
             }
         }
         return new Compiled(srcOut, leafOrder, perms, oxys, amps, leafParams, nSlots,
-                innerDfs, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder, fp32);
+                innerDfs, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder, fp32,
+                memoSubs.size());
     }
 
     /**
@@ -1485,25 +1690,42 @@ public final class OrganelliumDfClCompiler {
      * {@code df_eval} conserva sus parametros (la firma del host no cambia: solo las funciones
      * INTERNAS dejan de arrastrarlos).
      */
-    private static String arreglarFirmas(String src, boolean cols) {
-        if (!cols) {
+    private String arreglarFirmas(String src, boolean cols) {
+        // [DELTA] (2026-10-22) El sufijo se arma ENTERO y se aplica UNA vez: si se aplicara en
+        // cadena, el primer reemplazo rompe los patrones del segundo (las firmas ya no acaban en
+        // `leafParams)`).
+        // OJO: la DEFINICION lleva tipos (`__global double *memoBuf`) y la LLAMADA solo los
+        // nombres (`memoBuf, mbase`). Usar el texto de la definicion en la llamada genera
+        // `fn1(..., __global float *memoBuf, const int mbase)` = no compila (medido).
+        String defs = "";
+        String calls = "";
+        if (cols) {
+            defs += ", __global const double *colScratch,"
+                    + " const int gBaseX, const int gBaseZ, const int cellW";
+            calls += ", colScratch, gBaseX, gBaseZ, cellW";
+        }
+        // [DELTA] (2026-10-22) E4: el scratch de la MEMOIZACION viaja como parametro (una funcion
+        // C no ve el array local del kernel).
+        if (!memoSubs.isEmpty()) {
+            defs += ", __global double *memoBuf, const int mbase";
+            calls += ", memoBuf, mbase";
+        }
+        if (defs.isEmpty()) {
             return src;
         }
-        String out = src.replace(
-                ", allPerms, allOxys, allAmps, leafParams)",
-                ", allPerms, allOxys, allAmps, leafParams, colScratch, gBaseX, gBaseZ, cellW)");
-        out = out.replace(
-                ",allPerms,allOxys,allAmps,leafParams)",
-                ",allPerms,allOxys,allAmps,leafParams,colScratch,gBaseX,gBaseZ,cellW)");
-        out = out.replace(
-                "__global const double *leafParams)",
-                "__global const double *leafParams, __global const double *colScratch,"
-                        + " const int gBaseX, const int gBaseZ, const int cellW)");
-        // Variante de funciones generadas (ensureFunction): estrella pegada al tipo.
-        out = out.replace(
-                "__global const double* leafParams)",
-                "__global const double* leafParams, __global const double* colScratch,"
-                        + " const int gBaseX, const int gBaseZ, const int cellW)");
+        return extender(src, defs, calls);
+    }
+
+    /** [DELTA] Anade el parametro a TODAS las firmas (con tipos) y llamadas (solo nombres). */
+    private static String extender(String src, String defs, String calls) {
+        String out = src.replace(", allPerms, allOxys, allAmps, leafParams)",
+                ", allPerms, allOxys, allAmps, leafParams" + calls + ")");
+        out = out.replace(",allPerms,allOxys,allAmps,leafParams)",
+                ",allPerms,allOxys,allAmps,leafParams" + calls + ")");
+        out = out.replace("__global const double *leafParams)",
+                "__global const double *leafParams" + defs + ")");
+        out = out.replace("__global const double* leafParams)",
+                "__global const double* leafParams" + defs + ")");
         return out;
     }
 
@@ -1889,13 +2111,19 @@ static double perlin_core(__global const uchar *permBase,
                                   const int gBaseZ,
                                   const int cellW,
                                   __global double *out,
-                                  const int n) {
+                                  const int n,
+                                  __global double *memoBuf) {
                 int gid = get_global_id(0);
                 if (gid >= n) return;
                 int ix = ixs[gid];
                 int iy = iys[gid];
                 int iz = izs[gid];
+                // [DELTA] (2026-10-22) E4: la memoizacion por punto vive en un BUFFER (una
+                // funcion C no ve el array local del kernel y el tamano local lo elige el
+                // driver => __local no vale). Cada punto tiene su franja de __MEMO_K__ valores.
+                const int mbase = gid * __MEMO_K__;
 
+                __MEMO_FILL__
                 out[gid] = __RESULT__;
             }
             """;

@@ -1080,6 +1080,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 // [DELTA] (2026-10-22) SPLINES COMO DATOS (default en el CODIGO = "data";
                 // `-Dorganellium.gpu.splines=code` vuelve al arbol emitido como codigo).
                 "organellium.gpu.splines",
+                // [DELTA] (2026-10-22) MEMOIZACION POR PUNTO (default true en el CODIGO).
+                "organellium.gpu.memo",
                 "organellium.gpu.verify",
                 "organellium.gpu.verify.fix",
                 "organellium.gpu.syncTable",

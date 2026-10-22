@@ -338,9 +338,15 @@ public final class OrganelliumGpuDfKernels {
         long bufZ = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr);
         long bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
                 (long) n * outputElementBytes(tree.fp32), bErr);
-        if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bErr.get(0) != CL_SUCCESS) {
+        // [DELTA] (2026-10-22) E4: el scratch de la MEMOIZACION por punto (memoSlots valores por
+        // punto). Es un __global mas, como leafParams: una funcion C no ve el array del kernel.
+        long bufMemo = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE,
+                memoBytes(tree, n), bErr);
+        if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bufMemo == 0
+                || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] createBuffer dinamico fallo (err={})", bErr.get(0));
             releaseAll(bufX, bufY, bufZ, bufOut);
+            if (bufMemo != 0) clReleaseMemObject(bufMemo);
             return null;
         }
 
@@ -389,6 +395,7 @@ public final class OrganelliumGpuDfKernels {
             clSetKernelArg1i(kern, 10, cellW);
             clSetKernelArg1p(kern, 11, bufOut);
             clSetKernelArg1i(kern, 12, n);
+            clSetKernelArg1p(kern, 13, bufMemo);
 
             PointerBuffer gws = memCallocPointer(1);
             // [DELTA] PUNTOS_POR_HILO puntos por work-item => un work-item por cada K puntos.
@@ -428,6 +435,7 @@ public final class OrganelliumGpuDfKernels {
             return null;
         } finally {
             releaseAll(bufX, bufY, bufZ, bufOut);
+            if (bufMemo != 0) clReleaseMemObject(bufMemo);
         }
     }
 
@@ -494,9 +502,14 @@ public final class OrganelliumGpuDfKernels {
         long bufZ = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr);
         long bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
                 (long) n * outputElementBytes(tree.fp32), bErr);
-        if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bErr.get(0) != CL_SUCCESS) {
+        // [DELTA] (2026-10-22) E4: scratch de memoizacion (ver dispatch()).
+        long bufMemo = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE,
+                memoBytes(tree, n), bErr);
+        if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bufMemo == 0
+                || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] batch createBuffer fallo (err={})", bErr.get(0));
             releaseAll(bufX, bufY, bufZ, bufOut);
+            if (bufMemo != 0) clReleaseMemObject(bufMemo);
             return null;
         }
 
@@ -556,6 +569,7 @@ public final class OrganelliumGpuDfKernels {
             clSetKernelArg1i(kern, 10, grid0[2]);
             clSetKernelArg1p(kern, 11, bufOut);
             clSetKernelArg1i(kern, 12, n);
+            clSetKernelArg1p(kern, 13, bufMemo);
 
             PointerBuffer gws = memCallocPointer(1);
             // [DELTA] PUNTOS_POR_HILO puntos por work-item => un work-item por cada K puntos.
@@ -589,7 +603,17 @@ public final class OrganelliumGpuDfKernels {
             return null;
         } finally {
             releaseAll(bufX, bufY, bufZ, bufOut);
+            if (bufMemo != 0) clReleaseMemObject(bufMemo);
         }
+    }
+
+    /** [DELTA] (2026-10-22) Bytes del scratch de memoizacion por punto (minimo 8: nunca 0). */
+    private static long memoBytes(OrganelliumDfClCompiler.Compiled tree, int n) {
+        int k = tree.memoSlots;
+        if (k <= 0) {
+            return 8L;
+        }
+        return (long) n * k * (tree.fp32 ? 4 : 8);
     }
 
     /** Extrae los NoiseParameters de un NoiseHolder (para construir hojas en tests). */
