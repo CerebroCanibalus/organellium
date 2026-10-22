@@ -198,8 +198,13 @@ public final class SectionEmitters {
                         // bloque de abajo (que SI es caro: sale de la seccion).
                         float[] loreColor = null;
                         if (emission <= 0 && LoreEmitters.isCandidate(state)) {
+                            // OJO: a `belowOf` se le pasan las RELATIVAS a la seccion (x, y, z) y las
+                            // ABSOLUTAS (bx0+x, ...): `LevelChunkSection.getBlockState` pide las
+                            // relativas (con las absolutas reventaba el paletado: crash medido el
+                            // 2026-10-21 al encender el redstone).
                             int loreLevel = LoreEmitters.level(state, level,
-                                    LoreEmitters.belowOf(section, level, bx0 + x, by0 + y, bz0 + z));
+                                    LoreEmitters.belowOf(section, level, x, y, z,
+                                            bx0 + x, by0 + y, bz0 + z));
                             if (loreLevel > 0) {
                                 emission = loreLevel;
                                 loreColor = LoreEmitters.color(state);

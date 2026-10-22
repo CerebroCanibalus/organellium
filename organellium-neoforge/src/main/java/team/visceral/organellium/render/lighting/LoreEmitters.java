@@ -63,6 +63,7 @@ public final class LoreEmitters {
      */
     public static boolean isCandidate(BlockState state) {
         return state != null && (state.is(Blocks.REDSTONE_WIRE)
+                || state.is(Blocks.REDSTONE_BLOCK)
                 || state.is(Blocks.TORCHFLOWER) || state.is(Blocks.MAGMA_BLOCK));
     }
 
@@ -80,6 +81,12 @@ public final class LoreEmitters {
         // `RedStoneWireBlock.POWER` (un IntegerProperty con la potencia), no un booleano.
         if (state.is(Blocks.REDSTONE_WIRE) && state.getValue(RedStoneWireBlock.POWER) > 0) {
             return 7;
+        }
+        // El BLOQUE de redstone (el que guarda la redstone): el General lo pidio el 2026-10-21
+        // ("faltó el bloque de redstone que siempre debe emitir poquito") => SIEMPRE emite, y poco
+        // (nivel 3 de 15): es un bloque lleno de energia, no una lampara.
+        if (state.is(Blocks.REDSTONE_BLOCK)) {
+            return 3;
         }
         // El torchflower (si vanilla ya le da luz, esta regla no lo empeora: el nivel es el maximo).
         if (state.is(Blocks.TORCHFLOWER)) {
@@ -100,7 +107,7 @@ public final class LoreEmitters {
         if (state == null) {
             return null;
         }
-        if (state.is(Blocks.REDSTONE_WIRE)) {
+        if (state.is(Blocks.REDSTONE_WIRE) || state.is(Blocks.REDSTONE_BLOCK)) {
             return REDSTONE_RGB;
         }
         if (state.is(Blocks.TORCHFLOWER)) {
@@ -127,11 +134,29 @@ public final class LoreEmitters {
     /**
      * El bloque de DEBAJO, usando la seccion que ya tenemos a mano (el caso comun: y > 0) y
      * cayendo al nivel (y == 0, donde el bloque de abajo esta en la seccion de abajo).
+     *
+     * <p><b>LA TRAMPA (medida el 2026-10-21: CRASH AL ENCENDER EL REDSTONE)</b>:
+     * {@code LevelChunkSection.getBlockState} espera las coordenadas <b>RELATIVAS A LA SECCION</b>
+     * (0..15). Pasarle las absolutas (seccion*16 + x) lee fuera del paletado y revienta con
+     * {@code IllegalArgumentException: The value -233 is not in the specified inclusive range of
+     * 0 to 4095} (el indice del {@code SimpleBitStorage}). Por eso aqui van SEPARADAS las dos
+     * coordenadas: las relativas para la seccion y las absolutas para el nivel.</p>
+     *
+     * @param x, y, z       RELATIVAS a la seccion (0..15)
+     * @param absX, absY, absZ ABSOLUTAS en el mundo (para el nivel)
      */
-    public static BlockState belowOf(LevelChunkSection section, LevelReader level, int x, int y, int z) {
+    public static BlockState belowOf(LevelChunkSection section, LevelReader level,
+            int x, int y, int z, int absX, int absY, int absZ) {
+        // La validacion convierte un crash OPACO (el del SimpleBitStorage: "The value -233 is not
+        // in the specified inclusive range of 0 to 4095") en un error que se lee en un segundo.
+        if (x < 0 || x > 15 || z < 0 || z > 15 || y < 0 || y > 15) {
+            throw new IllegalArgumentException("LoreEmitters.belowOf: las coordenadas deben ser RELATIVAS "
+                    + "a la seccion (0..15), y llegaron " + x + "," + y + "," + z
+                    + " (absolutas " + absX + "," + absY + "," + absZ + ")");
+        }
         if (section != null && y > 0) {
             return section.getBlockState(x, y - 1, z);
         }
-        return below(level, x, y, z);
+        return below(level, absX, absY, absZ);
     }
 }
