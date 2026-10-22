@@ -20,7 +20,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
- * [DELTA] EL RIÑON, LA PARTE DE LA CPU: la <b>tabla</b> del acuifero (los centros y los niveles).
+ * [DELTA] EL RIÃ‘ON, LA PARTE DE LA CPU: la <b>tabla</b> del acuifero (los centros y los niveles).
  *
  * <p>POR QUE EN LA CPU Y NO EN LA GPU: los centros los sortea el <b>hash posicional</b> de
  * vanilla ({@code PositionalRandomFactory.at(gx,gy,gz)} -&gt; LCG -&gt; {@code nextInt}) y el nivel
@@ -39,7 +39,7 @@ import java.util.Map;
  *
  * <p>NOTA DE COSTO: el barrido de superficie es la parte cara (49 evaluaciones exactas de
  * {@code initialDensityWithoutJaggedness} por columna). Con la cache por columna se paga UNA vez
- * por columna de mundo. Si la corrida final lo señala, el siguiente paso es un pase de GPU sobre
+ * por columna de mundo. Si la corrida final lo seÃ±ala, el siguiente paso es un pase de GPU sobre
  * las columnas (la tabla ya es la interfaz: no cambia el kernel).
  */
 public final class OrganelliumCoralRinon {
@@ -68,8 +68,14 @@ public final class OrganelliumCoralRinon {
     }
 
     /**
-     * [DELTA] Las cachés de la tabla: la superficie por columna (snap a 4 bloques) y el centro +
+     * [DELTA] Las cachÃ©s de la tabla: la superficie por columna (snap a 4 bloques) y el centro +
      * nivel por celda de rejilla. Caches de funciones puras.
+     *
+     * <p><b>SE COMPARTE ENTRE HILOS</b> (la lleva el {@code Ajustes} del mundo): el worldgen
+     * produce varias celdas a la vez => los accesos van sincronizados. Sin esto, dos hilos
+     * insertando a la vez corrompen el {@code Long2ObjectOpenHashMap} y salta
+     * {@code ArrayIndexOutOfBoundsException} dentro de su propio {@code rehash} (MEDIDO el
+     * 2026-10-22: 5 celdas perdidas por esa excepcion en la corrida del coral).
      */
     public static final class Memoria {
         private final Long2IntOpenHashMap superficies = new Long2IntOpenHashMap();
@@ -77,6 +83,23 @@ public final class OrganelliumCoralRinon {
 
         public Memoria() {
             this.superficies.defaultReturnValue(Integer.MIN_VALUE);
+        }
+
+        /** [DELTA] Lectura/escritura sincronizadas (la Memoria es compartida entre hilos). */
+        public synchronized int superficie(long clave) {
+            return this.superficies.get(clave);
+        }
+
+        public synchronized void superficie(long clave, int valor) {
+            this.superficies.put(clave, valor);
+        }
+
+        public synchronized int[] rejilla(long clave) {
+            return this.rejilla.get(clave);
+        }
+
+        public synchronized void rejilla(long clave, int[] valor) {
+            this.rejilla.put(clave, valor);
         }
 
         public int columnas() {
@@ -94,13 +117,13 @@ public final class OrganelliumCoralRinon {
     }
 
     /**
-     * [DELTA] Los parametros del riñon que salen de los ajustes de generacion del mundo.
+     * [DELTA] Los parametros del riÃ±on que salen de los ajustes de generacion del mundo.
      */
     public record Parametros(OrganelliumGpuRinon.AguaGlobal global, int minY, int altura,
                              int cellHeight) {
     }
 
-    /** [DELTA] Los parametros del riñon desde los ajustes del generador (vanilla al pie de la letra). */
+    /** [DELTA] Los parametros del riÃ±on desde los ajustes del generador (vanilla al pie de la letra). */
     public static Parametros parametros(NoiseGeneratorSettings ajustes) {
         int nivelMar = ajustes.seaLevel();
         boolean aguaEsLava = ajustes.defaultFluid().is(Blocks.LAVA);
@@ -161,7 +184,7 @@ public final class OrganelliumCoralRinon {
                                  PositionalRandomFactory random, Parametros params,
                                  Memoria mem) {
         long clave = BlockPos.asLong(gx, gy, gz);
-        int[] guardado = mem.rejilla.get(clave);
+        int[] guardado = mem.rejilla(clave);
         if (guardado != null) {
             return guardado;
         }
@@ -171,7 +194,7 @@ public final class OrganelliumCoralRinon {
         int cz = gz * 16 + rs.nextInt(10);
         Fluido fluido = fluidoDe(cx, cy, cz, router, params, mem);
         int[] estado = new int[]{cx, cy, cz, fluido.nivel(), fluido.tipo()};
-        mem.rejilla.put(clave, estado);
+        mem.rejilla(clave, estado);
         return estado;
     }
 
@@ -221,7 +244,7 @@ public final class OrganelliumCoralRinon {
         int qx = QuartPos.toBlock(QuartPos.fromBlock(x));
         int qz = QuartPos.toBlock(QuartPos.fromBlock(z));
         long clave = BlockPos.asLong(qx, 0, qz);
-        int guardado = mem.superficies.get(clave);
+        int guardado = mem.superficie(clave);
         if (guardado != Integer.MIN_VALUE) {
             return guardado;
         }
@@ -234,7 +257,7 @@ public final class OrganelliumCoralRinon {
                 break;
             }
         }
-        mem.superficies.put(clave, nivel);
+        mem.superficie(clave, nivel);
         return nivel;
     }
 
