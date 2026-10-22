@@ -223,3 +223,6 @@ AGENTS.md
 
 # [DELTA] P7 (2026-10-20): el directorio de juego AISLADO de la prueba de luz (no va al repo)
 organellium-neoforge/run-light/
+
+# [DELTA] logs de ejecucion (rotados por el servidor de dev)
+logs/
