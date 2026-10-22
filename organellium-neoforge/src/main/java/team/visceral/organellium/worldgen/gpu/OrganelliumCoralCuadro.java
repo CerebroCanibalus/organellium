@@ -97,11 +97,15 @@ public final class OrganelliumCoralCuadro {
      * @param medula la sustancia por bloque (la medula)
      * @param barba  la correccion de la barba (o {@code null})
      */
+    /** [DELTA] (2026-10-22) El contador del desglose de coste (throttled: las 8 primeras celdas). */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_CUADRO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
     public static OrganelliumCoralEscritura.Cuadro ensamblar(OrganelliumCoral.Cell celda,
                                                              float[] medula, float[] barba,
                                                              Ajustes a) {
-        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
-        int bx = celda.blocksX();
+        long tIni = System.nanoTime();
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();        int bx = celda.blocksX();
         int by = celda.blocksY();
         int bz = celda.blocksZ();
         int bx0 = celda.startX();
@@ -110,15 +114,18 @@ public final class OrganelliumCoralCuadro {
         int n = bx * by * bz;
 
         // 1) la corona (la iso-altura por columna).
+        long t1 = System.nanoTime();
         int[] alturas = new int[bx * bz];
         OrganelliumGpuCorona.calcular(dev, medula, barba, bx, by, bz, a.threshold(), alturas);
 
+        long t2 = System.nanoTime();
         // 2) la monda (roca / aire).
         byte[] roca = new byte[n];
         OrganelliumGpuMonda.calcular(dev, medula, barba, alturas, bx, by, bz, a.banda(),
                 a.threshold(), roca);
 
         // 3) el riÃ±on (agua / lava / nada): las tablas son de vanilla, memoizadas.
+        long t3 = System.nanoTime();
         var tablasRinon = OrganelliumCoralRinon.tablas(bx0, by0, bz0, bx, by, bz, a.router(),
                 a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
                         a.cellHeight()), a.memoria());
@@ -128,6 +135,7 @@ public final class OrganelliumCoralCuadro {
                 fluido);
 
         // 4) la base: un id de paleta por bloque.
+        long t4 = System.nanoTime();
         OrganelliumCoralEscritura.Paleta paleta = a.paleta();
         int idAire = paleta.id(net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
         int idRoca = paleta.id(net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
@@ -138,12 +146,24 @@ public final class OrganelliumCoralCuadro {
         var cuadro = new OrganelliumCoralEscritura.Cuadro(bx0, by0, bz0, bx, by, bz, paleta, ids);
 
         // 5) las reglas de superficie (la piel), sobre la base ya compuesta.
+        long t5 = System.nanoTime();
         var programa = OrganelliumCoralReglas.compilar(a.reglas(), paleta.idPorEstado(),
                 a.minGenY(), a.genDepth());
         var tablasReglas = tablasDeReglas(cuadro, alturas, a, programa.ruidosPorColumna());
         int[] topes = topesDelMundo(cuadro, idAire);
         OrganelliumCoralReglas.aplicar(dev, programa, tablasReglas, ids, topes, bx, by, bz,
                 bx0, by0, bz0, idRoca, idAgua, idLava, idAire);
+        // [DELTA] (2026-10-22) EL DESGLOSE del coste de una celda: el instrumento que faltaba (el
+        // volcado de hilos mostro' QUIEN espera, no QUIEN se gasta el tiempo). Throttled a 8.
+        if (SONDA_CUADRO.incrementAndGet() <= 8) {
+            long t6 = System.nanoTime();
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU coral] cuadro celda({},{}): corona={} monda={} rinon={}"
+                            + " tabla={} reglas={} total={} (ms)",
+                    celda.startX(), celda.startZ(),
+                    (t2 - t1) / 1_000_000L, (t3 - t2) / 1_000_000L, (t4 - t3) / 1_000_000L,
+                    (t5 - t4) / 1_000_000L, (t6 - t5) / 1_000_000L, (t6 - tIni) / 1_000_000L);
+        }
         return cuadro;
     }
 
