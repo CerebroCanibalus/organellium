@@ -55,7 +55,10 @@ public final class OrganelliumCoralRuidosGpu {
             comp = PROGRAMAS_DF.get(df);
             if (comp == null) {
                 try {
-                    comp = OrganelliumDfClCompiler.compile(df);
+                    // [DELTA] (2026-10-22) EN FP32: el coral es f32 por regla del General, y el
+                    // build del driver es mucho mas rapido (el arbol de la superficie del
+                    // acuifero tardaba 5,4 s en fp64). La precision ya es la declarada del coral.
+                    comp = OrganelliumDfClCompiler.compile(df, null, true);
                 } catch (Throwable t) {
                     LOGGER.warn("[W-GPU coral] P2: no se pudo compilar el arbol de densidad ({})",
                             t.toString());
@@ -173,6 +176,43 @@ public final class OrganelliumCoralRuidosGpu {
             return (net.minecraft.world.level.levelgen.PositionalRandomFactory) fRand.get(surfaceSystem);
         } catch (ReflectiveOperationException e) {
             return null;
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-22) A3: COMPILA Y PREPARA un arbol de densidad FUERA del camino critico.
+     *
+     * <p>POR QUE: el primer `densidad(...)` de un arbol grande (el del acuifero,
+     * `initialDensityWithoutJaggedness`) costaba <b>5,4 s</b> de build del driver y caia en la
+     * PRIMERA celda (el primer chunk de un mundo nuevo). Se llama al cargar el mundo en su propio
+     * hilo; cuando la primera celda llega, el programa ya esta.
+     *
+     * @return los ms que costo (0 = ya estaba, -1 = no se pudo)
+     */
+    public static long precargar(DensityFunction df) {
+        if (df == null || !disponible()) {
+            return -1L;
+        }
+        synchronized (PROGRAMAS_DF) {
+            if (PROGRAMAS_DF.containsKey(df)) {
+                return 0L;
+            }
+        }
+        long t0 = System.nanoTime();
+        try {
+            Compiled comp = OrganelliumDfClCompiler.compile(df, null, true);
+            OrganelliumGpuDfKernels.prepare(comp);
+            long ms = (System.nanoTime() - t0) / 1_000_000L;
+            synchronized (PROGRAMAS_DF) {
+                PROGRAMAS_DF.put(df, comp);
+            }
+            LOGGER.info("[W-GPU coral] A3: arbol de densidad precargado en {} ms ({} chars)",
+                    ms, comp.kernelSource.length());
+            return ms;
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU coral] A3: no se pudo precargar el arbol ({}); se compilara en la"
+                    + " primera celda", t.toString());
+            return -1L;
         }
     }
 

@@ -309,6 +309,16 @@ public final class OrganelliumCoralEnganche {
             nuevo.hiloLatido.start();
         }
         ESTADOS.put(level, nuevo);
+        // [DELTA] (2026-10-22) A3: el arbol del acuifero se compila AHORA, en su hilo (5,4 s en
+        // fp64): si no, ese build cae en la PRIMERA celda de un mundo nuevo.
+        Thread.ofPlatform().daemon(true).name("organellium-coral-prewarm").start(() -> {
+            try {
+                team.visceral.organellium.worldgen.gpu.OrganelliumCoralRuidosGpu.precargar(
+                        rs.router().initialDensityWithoutJaggedness());
+            } catch (Throwable t) {
+                LOGGER.warn("[W-GPU coral] A3: la precarga async fallo ({})", t.toString());
+            }
+        });
         LOGGER.info("[W-GPU coral] ENGANCHADO en {}: motor={} seed={} paleta={} latido={} prewarm={}",
                 level.dimension().location(), descriptor.motor(), seed, paleta.tamano(),
                 Corazon.rondas(), PREWARM);
