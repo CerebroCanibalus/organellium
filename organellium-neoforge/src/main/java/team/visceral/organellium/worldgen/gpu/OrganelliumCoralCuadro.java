@@ -149,20 +149,27 @@ public final class OrganelliumCoralCuadro {
         long t5 = System.nanoTime();
         var programa = OrganelliumCoralReglas.compilar(a.reglas(), paleta.idPorEstado(),
                 a.minGenY(), a.genDepth());
+        long t5a = System.nanoTime();
         var tablasReglas = tablasDeReglas(cuadro, alturas, a, programa.ruidosPorColumna());
+        long t5b = System.nanoTime();
         int[] topes = topesDelMundo(cuadro, idAire);
+        long t5c = System.nanoTime();
         OrganelliumCoralReglas.aplicar(dev, programa, tablasReglas, ids, topes, bx, by, bz,
                 bx0, by0, bz0, idRoca, idAgua, idLava, idAire);
+        long t5d = System.nanoTime();
         // [DELTA] (2026-10-22) EL DESGLOSE del coste de una celda: el instrumento que faltaba (el
         // volcado de hilos mostro' QUIEN espera, no QUIEN se gasta el tiempo). Throttled a 8.
         if (SONDA_CUADRO.incrementAndGet() <= 8) {
             long t6 = System.nanoTime();
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU coral] cuadro celda({},{}): corona={} monda={} rinon={}"
-                            + " tabla={} reglas={} total={} (ms)",
+                            + " tabla={} reglas={} total={} (ms) | reglas: compilar={} tablas={}"
+                            + " topes={} kernel={}",
                     celda.startX(), celda.startZ(),
                     (t2 - t1) / 1_000_000L, (t3 - t2) / 1_000_000L, (t4 - t3) / 1_000_000L,
-                    (t5 - t4) / 1_000_000L, (t6 - t5) / 1_000_000L, (t6 - tIni) / 1_000_000L);
+                    (t5 - t4) / 1_000_000L, (t6 - t5) / 1_000_000L, (t6 - tIni) / 1_000_000L,
+                    (t5a - t5) / 1_000_000L, (t5b - t5a) / 1_000_000L,
+                    (t5c - t5b) / 1_000_000L, (t5d - t5c) / 1_000_000L);
         }
         return cuadro;
     }
@@ -233,6 +240,22 @@ public final class OrganelliumCoralCuadro {
             }
         }
         Object ss = sistema;
+        // [DELTA] (2026-10-22) B2: LAS ESQUINAS DE `minSurfaceLevel` SE CALCULAN UNA VEZ.
+        // POR QUE (medido): el bucle pedia 4 `superficie(...)` por COLUMNA = 16.384 llamadas por
+        // celda, cuando las esquinas son de 16x16 y la celda de 64x64 => solo 5x5 = 25 distintas.
+        // Cada llamada hace QuartPos + asLong + un acceso SINCRONIZADO a la Memoria (compartida
+        // entre hilos): era el grueso de los 44-177 ms de esta fase (el kernel GPU son 12-19).
+        int celdasX = bx / 16 + 1;
+        int celdasZ = bz / 16 + 1;
+        int celdaBaseX = baseX >> 4;
+        int celdaBaseZ = baseZ >> 4;
+        double[] esquinas = new double[celdasX * celdasZ];
+        for (int cz = 0; cz < celdasZ; cz++) {
+            for (int cx = 0; cx < celdasX; cx++) {
+                esquinas[cz * celdasX + cx] = superficie((celdaBaseX + cx) << 4,
+                        (celdaBaseZ + cz) << 4, a);
+            }
+        }
         double[] gSup = OrganelliumCoralRuidosGpu.columnas(
                 OrganelliumCoralRuidosGpu.superficie(ss), colX, colZ);
         double[] gSupSec = OrganelliumCoralRuidosGpu.columnas(
@@ -270,12 +293,12 @@ public final class OrganelliumCoralCuadro {
                         : (float) sistema.getSurfaceSecondary(wx, wz);
 
                 // vanilla: Context.getMinSurfaceLevel (4 niveles de la celda de 16 + lerp2)
-                int celdaX = wx >> 4;
-                int celdaZ = wz >> 4;
-                double s00 = superficie(celdaX << 4, celdaZ << 4, a);
-                double s10 = superficie((celdaX + 1) << 4, celdaZ << 4, a);
-                double s01 = superficie(celdaX << 4, (celdaZ + 1) << 4, a);
-                double s11 = superficie((celdaX + 1) << 4, (celdaZ + 1) << 4, a);
+                int celdaX = (wx >> 4) - celdaBaseX;
+                int celdaZ = (wz >> 4) - celdaBaseZ;
+                double s00 = esquinas[celdaZ * celdasX + celdaX];
+                double s10 = esquinas[celdaZ * celdasX + celdaX + 1];
+                double s01 = esquinas[(celdaZ + 1) * celdasX + celdaX];
+                double s11 = esquinas[(celdaZ + 1) * celdasX + celdaX + 1];
                 double l = Mth.floor(Mth.lerp2((double) (float) (wx & 15) / 16.0,
                         (double) (float) (wz & 15) / 16.0, s00, s10, s01, s11));
                 minSuperficie[col] = (int) l + profundidad[col] - 8;

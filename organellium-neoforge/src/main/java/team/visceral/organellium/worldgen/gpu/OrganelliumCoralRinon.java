@@ -78,27 +78,34 @@ public final class OrganelliumCoralRinon {
      * 2026-10-22: 5 celdas perdidas por esa excepcion en la corrida del coral).
      */
     public static final class Memoria {
-        private final Long2IntOpenHashMap superficies = new Long2IntOpenHashMap();
-        private final Long2ObjectOpenHashMap<int[]> rejilla = new Long2ObjectOpenHashMap<>();
+        // [DELTA] (2026-10-22) B2: CONCURRENTES, no sincronizadas.
+        // POR QUE (medido): la Memoria viaja en los Ajustes = es UNA para todo el worldgen, y el
+        // bucle de columnas le hace 16.384+ accesos por celda; con 4 celdas en vuelo, los
+        // `synchronized` serializaban a los 4 hilos (`tablas` 41-231 ms segun cuantas celdas
+        // coincidian). Un ConcurrentHashMap lee SIN cerrojo.
+        private final java.util.concurrent.ConcurrentHashMap<Long, Integer> superficies =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        private final java.util.concurrent.ConcurrentHashMap<Long, int[]> rejilla =
+                new java.util.concurrent.ConcurrentHashMap<>();
 
         public Memoria() {
-            this.superficies.defaultReturnValue(Integer.MIN_VALUE);
         }
 
-        /** [DELTA] Lectura/escritura sincronizadas (la Memoria es compartida entre hilos). */
-        public synchronized int superficie(long clave) {
-            return this.superficies.get(clave);
+        /** [DELTA] Lectura/escritura lock-free (la Memoria es compartida entre hilos). */
+        public int superficie(long clave) {
+            Integer v = this.superficies.get(clave);
+            return v == null ? Integer.MIN_VALUE : v;
         }
 
-        public synchronized void superficie(long clave, int valor) {
+        public void superficie(long clave, int valor) {
             this.superficies.put(clave, valor);
         }
 
-        public synchronized int[] rejilla(long clave) {
+        public int[] rejilla(long clave) {
             return this.rejilla.get(clave);
         }
 
-        public synchronized void rejilla(long clave, int[] valor) {
+        public void rejilla(long clave, int[] valor) {
             this.rejilla.put(clave, valor);
         }
 
