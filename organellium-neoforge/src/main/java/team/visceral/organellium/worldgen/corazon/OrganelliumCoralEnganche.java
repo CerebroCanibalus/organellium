@@ -102,6 +102,12 @@ public final class OrganelliumCoralEnganche {
         final Map<Long, Integer> servidosPorCelda = new java.util.concurrent.ConcurrentHashMap<>();
         final Set<Long> servidos = java.util.concurrent.ConcurrentHashMap.newKeySet();
         final Map<Long, Object> candados = new java.util.concurrent.ConcurrentHashMap<>();
+        /**
+         * [DELTA] (2026-10-22) Las celdas ya PEDIDAS al latido. Sin esto, `pedirCelda` se llamaba
+         * en CADA chunk y la celda volvia a la cola tras haberla tomado => `listos` crecia sin
+         * freno (MEDIDO: 42 -> 62 -> 82 en una corrida) y el latido re-pedia en bucle.
+         */
+        final Set<Long> pedidas = java.util.concurrent.ConcurrentHashMap.newKeySet();
         volatile int celdaPorCpu;
         volatile int chunksServidos;
 
@@ -368,6 +374,11 @@ public final class OrganelliumCoralEnganche {
      */
     private static void pedirCelda(Estado est, CorazonCeldas.Celda celda) {
         if (est.listos == null || est.cuadros.containsKey(celda.clave())) {
+            return;
+        }
+        // [DELTA] (2026-10-22) UNA vez por celda: sin esto la misma celda vuelve a la cola en cada
+        // chunk (churn medido: listos 42 -> 62 -> 82).
+        if (!est.pedidas.add(celda.clave())) {
             return;
         }
         est.listos.anadir(celda);
