@@ -1,3 +1,6 @@
+// [DELTA] Organellium (2026-10-14): campo `aaLevel` (la escalera de AA del renderer unificado).
+// El marcador faltaba en la CABECERA (estaba solo en el cuerpo) => invisibles para gen_modules.py
+// hasta que el gate paso a comparacion EXACTA (2026-10-22). (o_O)
 package net.vulkanmod.config;
 
 import com.google.gson.Gson;

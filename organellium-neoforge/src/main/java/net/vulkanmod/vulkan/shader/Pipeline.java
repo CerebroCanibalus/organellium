@@ -1,3 +1,7 @@
+// [DELTA] Organellium (2026-10-19): `createDescriptorSetLayout` indexa por POSICION (contador) y no
+// por numero de binding (con un sampler en el binding 5 y un buffer de 5 => IndexOutOfBounds al
+// arrancar). El marcador faltaba en la CABECERA (estaba solo en el cuerpo) => invisible para
+// gen_modules.py hasta que el gate paso a comparacion EXACTA (2026-10-22). (x_x)
 package net.vulkanmod.vulkan.shader;
 
 import com.google.gson.JsonArray;

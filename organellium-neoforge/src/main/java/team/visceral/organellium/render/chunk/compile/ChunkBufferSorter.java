@@ -2,6 +2,7 @@
 package team.visceral.organellium.render.chunk.compile;
 
 import com.google.common.primitives.Floats;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import it.unimi.dsi.fastutil.ints.IntArrays;
 import team.visceral.organellium.common.util.NativeBuffer;
 import team.visceral.organellium.render.chunk.TranslucentQuadAnalyzer;
@@ -97,21 +98,39 @@ public class ChunkBufferSorter {
         }
     }
 
-    public static NativeBuffer sort(NativeBuffer indexBuffer, @Nullable TranslucentQuadAnalyzer.SortState chunkData, float x, float y, float z) {
-        if (chunkData == null || chunkData.level() == TranslucentQuadAnalyzer.Level.NONE || chunkData.centers().length < 3) {
-            return indexBuffer;
-        }
-
-        float[] centers = chunkData.centers();
-        int quadCount = centers.length / 3;
+    /**
+     * [DELTA] Organellium (2026-10-22) - LA POLITICA DE ORDEN EN UN SOLO SITIO.
+     *
+     * <p>Devuelve el PLAN DE ORDEN (indices de quad, de lejos a cerca) a partir del estado que
+     * produce {@link TranslucentQuadAnalyzer}. Lo usan los DOS caminos: el GL/Embeddium
+     * ({@link #sort}) y el de Vulkan ({@code net.vulkanmod.render.vertex.QuadSorter}).
+     * Una sola definicion => los dos backends no pueden divergir. (o_O)
+     *
+     * <p>Sin estado, {@code NONE} o datos incoherentes: orden IDENTIDAD (el que ya trae el
+     * buffer secuencial). Nunca lanza: en el camino caliente un fallo de datos no puede
+     * tumbar el mallado. (^-^)
+     */
+    public static int[] computeOrder(@Nullable TranslucentQuadAnalyzer.SortState chunkData, int quadCount,
+                                     float x, float y, float z) {
         int[] indicesArray = new int[quadCount];
-        float[] distanceArray = new float[quadCount];
-        boolean isStatic = chunkData.level() == TranslucentQuadAnalyzer.Level.STATIC;
         for (int quadIdx = 0; quadIdx < quadCount; ++quadIdx) {
             indicesArray[quadIdx] = quadIdx;
         }
 
-        if (isStatic) {
+        if (chunkData == null || quadCount == 0 || chunkData.level() == TranslucentQuadAnalyzer.Level.NONE) {
+            return indicesArray;
+        }
+
+        // Un estado COMPACTADO (STATIC sin centros, ver compactForStorage) ya tiene su orden
+        // escrito en el buffer => identidad, sin tocar nada. (o_o)
+        float[] centers = chunkData.centers();
+        if (centers == null || centers.length / 3 < quadCount) {
+            return indicesArray;
+        }
+
+        float[] distanceArray = new float[quadCount];
+
+        if (chunkData.level() == TranslucentQuadAnalyzer.Level.STATIC) {
             buildStaticDistanceArray(centers, distanceArray,
                     centers[0] + chunkData.sharedNormal().x * FAKE_STATIC_CAMERA_OFFSET,
                     centers[1] + chunkData.sharedNormal().y * FAKE_STATIC_CAMERA_OFFSET,
@@ -125,8 +144,47 @@ public class ChunkBufferSorter {
             buildDynamicDistanceArray(centers, distanceArray, quadCount, x, y, z);
         }
 
+        // Descendente por distancia: el primero que se dibuja es el mas LEJANO. (^o^)
         IntArrays.mergeSort(indicesArray, (a, b) -> Floats.compare(distanceArray[b], distanceArray[a]));
 
-        return generateIndexBuffer(indexBuffer, indicesArray);
+        return indicesArray;
+    }
+
+    /**
+     * [DELTA] Organellium (2026-10-22) - escribe el plan de orden como INDICES de triangulos
+     * (6 por quad) en un puntero nativo. Mismo contrato que
+     * {@code QuadSorter.putSortedQuadIndices}: se avanza {@code indexType.bytes} por indice, pero
+     * se escribe un {@code int} (con indexType SHORT solo sobreviven los 2 bytes bajos: es el
+     * comportamiento que el terreno UINT16 espera; NO cambiar a memPutShort sin medir). (o_O)
+     */
+    public static void writeOrder(long ptr, int[] order, VertexFormat.IndexType indexType) {
+        final int size = indexType.bytes;
+
+        for (int i = 0; i < order.length; ++i) {
+            final int baseVertex = order[i] * VERTICES_PER_PRIMITIVE;
+
+            MemoryUtil.memPutInt(ptr + (size * 0L), baseVertex + 0);
+            MemoryUtil.memPutInt(ptr + (size * 1L), baseVertex + 1);
+            MemoryUtil.memPutInt(ptr + (size * 2L), baseVertex + 2);
+            MemoryUtil.memPutInt(ptr + (size * 3L), baseVertex + 2);
+            MemoryUtil.memPutInt(ptr + (size * 4L), baseVertex + 3);
+            MemoryUtil.memPutInt(ptr + (size * 5L), baseVertex + 0);
+
+            ptr += (long) size * ELEMENTS_PER_PRIMITIVE;
+        }
+    }
+
+    public static NativeBuffer sort(NativeBuffer indexBuffer, @Nullable TranslucentQuadAnalyzer.SortState chunkData, float x, float y, float z) {
+        // Camino GL (legacy): intacto. Solo delega la POLITICA en computeOrder. (^-^)
+        if (chunkData == null || chunkData.level() == TranslucentQuadAnalyzer.Level.NONE || chunkData.centers() == null) {
+            return indexBuffer;
+        }
+
+        int quadCount = chunkData.centers().length / 3;
+        if (quadCount < 1) {
+            return indexBuffer;
+        }
+
+        return generateIndexBuffer(indexBuffer, computeOrder(chunkData, quadCount, x, y, z));
     }
 }

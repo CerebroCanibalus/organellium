@@ -1,3 +1,6 @@
+// [DELTA] Organellium (2026-10-22): el estado de transparencia se guarda COMPACTADO
+// (compactForStorage: NONE/STATIC sueltan sus centros; el orden STATIC ya esta en el index buffer).
+// (o_O)
 package net.vulkanmod.render.chunk.build.task;
 
 import net.minecraft.client.Minecraft;
@@ -61,7 +64,11 @@ public class BuildTask extends ChunkTask {
 
             CompiledSection compiledSection = new CompiledSection();
             compiledSection.blockEntities.addAll(compileResult.blockEntities);
-            compiledSection.transparencyState = compileResult.transparencyState;
+            // [DELTA] (2026-10-22) NONE/STATIC sueltan sus centros: el estado retenido por seccion
+            // baja a cero para esos niveles (el orden STATIC ya esta escrito en el index buffer). (^-^)
+            compiledSection.transparencyState = compileResult.transparencyState == null
+                    ? null
+                    : compileResult.transparencyState.compactForStorage();
             compiledSection.isCompletelyEmpty = compileResult.renderedLayers.isEmpty();
             compileResult.compiledSection = compiledSection;
 

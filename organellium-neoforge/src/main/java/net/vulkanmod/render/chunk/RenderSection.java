@@ -1,3 +1,5 @@
+// [DELTA] Organellium (2026-10-22): resortTransparency() filtra por requiresDynamicSorting(): solo
+// las secciones DYNAMIC gastan un slot de los 15 por frame. (^-^)
 package net.vulkanmod.render.chunk;
 
 import com.google.common.collect.Sets;
@@ -223,11 +225,19 @@ public class RenderSection {
 
         if (!compiledSection.hasTransparencyState()) {
             return false;
-        } else {
-            this.compileStatus.sortTask = new SortTransparencyTask(this);
-            taskDispatcher.schedule(this.compileStatus.sortTask);
-            return true;
         }
+
+        // [DELTA] (2026-10-22) EL AHORRO: solo las secciones DYNAMIC (agua + cristal en la misma
+        // seccion: normales distintas) cambian de orden con la camara. NONE y STATIC salen de la
+        // cola para siempre => los 15 slots/frame de WorldRenderer.sortTranslucentSections se
+        // gastan SOLO donde importa (antes se gastaban en agua de un solo plano). (^-^)
+        if (!compiledSection.requiresDynamicSorting()) {
+            return false;
+        }
+
+        this.compileStatus.sortTask = new SortTransparencyTask(this);
+        taskDispatcher.schedule(this.compileStatus.sortTask);
+        return true;
     }
 
     public boolean rebuildChunkAsync(TaskDispatcher dispatcher, RenderRegionBuilder renderRegionCache) {

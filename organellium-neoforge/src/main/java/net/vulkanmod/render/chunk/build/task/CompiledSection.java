@@ -1,3 +1,5 @@
+// [DELTA] Organellium (2026-10-22): requiresDynamicSorting() = el estado no es nulo y su nivel es
+// DYNAMIC (lo lee RenderSection.resortTransparency). (^-^)
 package net.vulkanmod.render.chunk.build.task;
 
 import com.google.common.collect.Lists;
@@ -17,6 +19,15 @@ public class CompiledSection {
 
     public boolean hasTransparencyState() {
         return this.transparencyState != null;
+    }
+
+    /**
+     * [DELTA] (2026-10-22) true SOLO si el orden cambia con la camara (nivel DYNAMIC). Las NONE (un
+     * solo plano: un vaso de agua, un panel de cristal) no necesitan orden y las STATIC ya se
+     * ordenaron en el mallado => esas no deben gastar un slot de los 15 por frame. (o_O)
+     */
+    public boolean requiresDynamicSorting() {
+        return this.transparencyState != null && this.transparencyState.requiresDynamicSorting();
     }
 
     public List<BlockEntity> getBlockEntities() {

@@ -1,20 +1,29 @@
+// [DELTA] Organellium (2026-10-22): fachada del ordenador de translucidos. El ALGORITMO (analizador
+// NONE/STATIC/DYNAMIC + la politica de orden) vive en nuestro arbol
+// (team.visceral.organellium.render.chunk.sorting.TranslucentSortVulkan) y la politica de orden es
+// COMPARTIDA con el camino GL (ChunkBufferSorter.computeOrder) para que los dos backends no puedan
+// divergir. Este archivo se queda como puente para que el vendor se pueda re-mergear desde
+// volcanic-upstream sin conflicto de algoritmo. (o_O)
 package net.vulkanmod.render.vertex;
 
 import com.mojang.blaze3d.vertex.VertexFormat;
-import net.vulkanmod.render.util.SortUtil;
-import org.joml.Vector3f;
-import org.lwjgl.system.MemoryUtil;
+import org.jetbrains.annotations.Nullable;
+import team.visceral.organellium.render.chunk.TranslucentQuadAnalyzer;
+import team.visceral.organellium.render.chunk.compile.ChunkBufferSorter;
+import team.visceral.organellium.render.chunk.sorting.TranslucentSortVulkan;
 
 public class QuadSorter {
 
-    private Vector3f[] sortingPoints;
+    private final TranslucentSortVulkan impl = new TranslucentSortVulkan();
+
     private float sortX = Float.NaN;
     private float sortY = Float.NaN;
     private float sortZ = Float.NaN;
-    private boolean indexOnly;
-
-    private VertexFormat format;
     private int vertexCount;
+
+    /** Estado ya cerrado: la captura del analizador se CONSUME al cerrarla (devuelve y limpia). */
+    @Nullable
+    private SortState state;
 
     public void setQuadSortOrigin(float x, float y, float z) {
         this.sortX = x;
@@ -22,106 +31,68 @@ public class QuadSorter {
         this.sortZ = z;
     }
 
+    /**
+     * Captura los quads del batch (post-paso sobre la memoria del builder: mismo puntero y mismo
+     * conteo que antes, sin allocar un objeto por quad). (^-^)
+     */
+    public void setupQuadSortingPoints(long bufferPtr, int vertexCount, VertexFormat format) {
+        this.vertexCount = vertexCount;
+        this.impl.captureFromBuffer(bufferPtr, vertexCount, format);
+        this.state = null;
+    }
+
     public SortState getSortState() {
-        return new SortState(this.vertexCount, this.sortingPoints);
+        if (this.state == null) {
+            this.state = new SortState(this.vertexCount, this.impl.finish());
+        }
+
+        return this.state;
     }
 
     public void restoreSortState(QuadSorter.SortState sortState) {
         this.vertexCount = sortState.vertexCount;
-        this.sortingPoints = sortState.sortingPoints;
-
-        this.indexOnly = true;
+        this.state = sortState;
+        this.impl.reset();
     }
 
-    public void setupQuadSortingPoints(long bufferPtr, int vertexCount, VertexFormat format) {
-        this.vertexCount = vertexCount;
-        int pointCount = vertexCount / 4;
-        Vector3f[] sortingPoints = new Vector3f[pointCount];
-
-        int vertexSize = format.getVertexSize();
-        int quadStride = vertexSize * 4;
-        int offset = vertexSize * 2;
-
-        if (format == CustomVertexFormat.COMPRESSED_TERRAIN) {
-            final float invConv = 1.0f / VertexBuilder.CompressedVertexBuilder.POS_CONV_MUL;
-            final float convOffset = -VertexBuilder.CompressedVertexBuilder.POS_OFFSET;
-
-            for (int m = 0; m < pointCount; ++m) {
-                long ptr = bufferPtr + (long) m * quadStride;
-
-                short x0 = MemoryUtil.memGetShort(ptr + 0);
-                short y0 = MemoryUtil.memGetShort(ptr + 2);
-                short z0 = MemoryUtil.memGetShort(ptr + 4);
-                short x2 = MemoryUtil.memGetShort(ptr + offset + 0);
-                short y2 = MemoryUtil.memGetShort(ptr + offset + 2);
-                short z2 = MemoryUtil.memGetShort(ptr + offset + 4);
-
-                float xa = (x0 + x2) * invConv * 0.5f + convOffset;
-                float ya = (y0 + y2) * invConv * 0.5f + convOffset;
-                float za = (z0 + z2) * invConv * 0.5f + convOffset;
-                sortingPoints[m] = new Vector3f(xa, ya, za);
-            }
-        } else {
-            for (int m = 0; m < pointCount; ++m) {
-                long ptr = bufferPtr + (long) m * quadStride;
-
-                float x0 = MemoryUtil.memGetFloat(ptr + 0);
-                float y0 = MemoryUtil.memGetFloat(ptr + 4);
-                float z0 = MemoryUtil.memGetFloat(ptr + 8);
-                float x2 = MemoryUtil.memGetFloat(ptr + offset + 0);
-                float y2 = MemoryUtil.memGetFloat(ptr + offset + 4);
-                float z2 = MemoryUtil.memGetFloat(ptr + offset + 8);
-
-                float q = (x0 + x2) * 0.5f;
-                float r = (y0 + y2) * 0.5f;
-                float s = (z0 + z2) * 0.5f;
-                sortingPoints[m] = new Vector3f(q, r, s);
-            }
-        }
-
-        this.sortingPoints = sortingPoints;
-    }
-
+    /**
+     * NUNCA se puede saltar el index buffer en TRANSLUCENT: el dibujo bindea el index buffer del
+     * ChunkArea (DrawBuffers.bindBuffers) y un firstIndex == -1 leeria indices ajenos. Lo que NONE
+     * ahorra es el REORDENADO por frame, no el buffer. (o_O)
+     *
+     * <p>Queda el plan de orden: lo escribe putSortedQuadIndices con la politica compartida.
+     */
     public void putSortedQuadIndices(TerrainBufferBuilder bufferBuilder, VertexFormat.IndexType indexType) {
-        float[] distances = new float[this.sortingPoints.length];
-        int[] sortingPoints = new int[this.sortingPoints.length];
+        final int quadCount = this.vertexCount >> 2;
 
-        for (int i = 0; i < this.sortingPoints.length; sortingPoints[i] = i++) {
-            float dx = this.sortingPoints[i].x() - this.sortX;
-            float dy = this.sortingPoints[i].y() - this.sortY;
-            float dz = this.sortingPoints[i].z() - this.sortZ;
-            distances[i] = dx * dx + dy * dy + dz * dz;
-        }
+        final int[] order = ChunkBufferSorter.computeOrder(
+                this.state == null ? null : this.state.impl, quadCount, this.sortX, this.sortY, this.sortZ);
 
-        SortUtil.mergeSort(sortingPoints, distances);
-
-        long ptr = bufferBuilder.getPtr();
-
-        final int size = indexType.bytes;
-        final int stride = 4; // 4 vertices in a quad
-        for (int i = 0; i < sortingPoints.length; ++i) {
-            final int quadIndex = sortingPoints[i];
-            final int baseVertex = quadIndex * stride;
-
-            MemoryUtil.memPutInt(ptr + (size * 0L), baseVertex + 0);
-            MemoryUtil.memPutInt(ptr + (size * 1L), baseVertex + 1);
-            MemoryUtil.memPutInt(ptr + (size * 2L), baseVertex + 2);
-            MemoryUtil.memPutInt(ptr + (size * 3L), baseVertex + 2);
-            MemoryUtil.memPutInt(ptr + (size * 4L), baseVertex + 3);
-            MemoryUtil.memPutInt(ptr + (size * 5L), baseVertex + 0);
-
-            ptr += size * 6L;
-        }
+        ChunkBufferSorter.writeOrder(bufferBuilder.getPtr(), order, indexType);
     }
 
     public static class SortState {
         final int vertexCount;
-        final Vector3f[] sortingPoints;
 
-        SortState(int vertexCount, Vector3f[] sortingPoints) {
+        /** [DELTA] el estado del analizador (NONE/STATIC/DYNAMIC + centros + normal compartida). */
+        final TranslucentQuadAnalyzer.SortState impl;
+
+        SortState(int vertexCount, TranslucentQuadAnalyzer.SortState impl) {
             this.vertexCount = vertexCount;
-            this.sortingPoints = sortingPoints;
+            this.impl = impl;
+        }
 
+        /** true solo si el orden CAMBIA con la camara => lo unico que se reordena por frame. */
+        public boolean requiresDynamicSorting() {
+            return this.impl.requiresDynamicSorting();
+        }
+
+        /**
+         * Suelta los centros que ya no hacen falta (NONE/STATIC): el estado retenido por seccion
+         * baja a cero para esos niveles. El orden STATIC ya esta escrito en el index buffer. (^-^)
+         */
+        public SortState compactForStorage() {
+            return new SortState(this.vertexCount, this.impl.compactForStorage());
         }
     }
 }

@@ -1,3 +1,5 @@
+// [DELTA] Organellium (2026-10-22): early-out defensivo: si el estado no es DYNAMIC no se reordena
+// (un STATIC reordenado con needsSorting pisaria su orden bueno con indices secuenciales). (o_O)
 package net.vulkanmod.render.chunk.build.task;
 
 import net.minecraft.world.phys.Vec3;
@@ -34,6 +36,13 @@ public class SortTransparencyTask extends ChunkTask {
 
         CompiledSection compiledSection = this.section.getCompiledSection();
         QuadSorter.SortState transparencyState = compiledSection.transparencyState;
+
+        // [DELTA] (2026-10-22) defensivo: si el estado no es DYNAMIC se sale SIN tocar nada. Si un
+        // STATIC llegara hasta aca, storeRenderedBuffer emitiria indices SECUENCIALES y PISARIA el
+        // orden bueno escrito en el mallado (el bug que el diseno evita en RenderSection). (o_O)
+        if (transparencyState == null || !transparencyState.requiresDynamicSorting()) {
+            return Result.SUCCESSFUL;
+        }
 
         TerrainBufferBuilder bufferBuilder = builderPack.builder(TerrainRenderType.TRANSLUCENT);
         bufferBuilder.begin();

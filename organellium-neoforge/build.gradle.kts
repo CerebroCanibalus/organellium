@@ -264,6 +264,16 @@ neoForge {
     providers.systemProperty("organellium.watchdog.periodMs").orNull?.let {
         systemProperty("organellium.watchdog.periodMs", it)
     }
+    // [DELTA] TRANSPARENCIA EN VULKAN (2026-10-22): el analizador NONE/STATIC/DYNAMIC y su
+    // instrumento (`stats` cuenta builds por nivel, APAGADO por defecto). Mismo patron orNull:
+    // el default vive en el CODIGO (TranslucentSortVulkan.ANALYZER = true) y forzarlo desde
+    // Gradle seria el bug sistemico de flags. Sin estas lineas el -D muere en el daemon.
+    providers.systemProperty("organellium.render.translucency.analyzer").orNull?.let {
+        systemProperty("organellium.render.translucency.analyzer", it)
+    }
+    providers.systemProperty("organellium.render.translucency.stats").orNull?.let {
+        systemProperty("organellium.render.translucency.stats", it)
+    }
     // [DELTA] CORAL + CORAZON (2026-10-21): EL ENGANCHE Y SUS GATES. Mismo patron orNull: el
     // default vive en el CODIGO (OrganelliumCoralEnganche.ACTIVO = false, OrganelliumPoolUnico
     // .UN_POOL = false, CorazonListos.RUTA_CRITICA = false) y forzarlo desde Gradle seria el
