@@ -195,7 +195,7 @@ public final class OrganelliumCoralEscritura {
      * 16 chunks enteros y cada chunk recibe su trozo. Las posiciones con fluido se devuelven para
      * que el llamador las marque ({@code chunk.markPosForPostprocessing}).
      */
-    public static List<BlockPos> volcar(Cuadro cuadro, LevelChunk chunk) {
+    public static List<BlockPos> volcar(Cuadro cuadro, net.minecraft.world.level.chunk.ChunkAccess chunk) {
         List<BlockPos> fluidos = new ArrayList<>();
         int baseX = chunk.getPos().getMinBlockX();
         int baseZ = chunk.getPos().getMinBlockZ();
@@ -224,5 +224,25 @@ public final class OrganelliumCoralEscritura {
     public static int idDeBloque(PalettedContainer<BlockState> contenedor, int x, int y, int z,
                                  Paleta paleta) {
         return paleta.buscar(contenedor.get(x, y, z));
+    }
+
+    /**
+     * [DELTA] La PALETA de un mundo: los bloques base del coral + TODOS los que las reglas de
+     * superficie pueden colocar (sembrarla con los dos evita que una regla quede sin id y la
+     * superficie salga generica sin que nadie lo note).
+     */
+    public static Paleta paletaDeMundo(Object reglas) {
+        Paleta p = new Paleta();
+        p.id(net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+        p.id(net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+        p.id(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState());
+        p.id(net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState());
+        p.id(net.minecraft.world.level.block.Blocks.DEEPSLATE.defaultBlockState());
+        for (BlockState estado : OrganelliumCoralReglas.estadosDeLasReglas(reglas)) {
+            if (p.tamano() <= 255) {
+                p.id(estado);
+            }
+        }
+        return p;
     }
 }

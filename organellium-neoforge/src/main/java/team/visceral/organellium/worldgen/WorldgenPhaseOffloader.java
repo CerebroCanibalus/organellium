@@ -110,8 +110,18 @@ public final class WorldgenPhaseOffloader {
             t.setDaemon(true);
             return t;
         };
-        this.pool = (java.util.concurrent.ThreadPoolExecutor)
-                Executors.newFixedThreadPool(threads, factory);
+        // [DELTA] I0 (2026-10-21): UN SOLO DUENO DEL FILL. Con el flag
+        // `organellium.corazon.poolUnico` el offloader y el fill comparten UNA instancia con el
+        // tope acordado; sin el flag se queda el pool de siempre (comportamiento viejo).
+        ExecutorService propio = Executors.newFixedThreadPool(threads, factory);
+        ExecutorService elegido = null;
+        try {
+            elegido = team.visceral.organellium.worldgen.corazon.OrganelliumPoolUnico
+                    .ejecutorDelOffloader(propio);
+        } catch (Throwable t) {
+            elegido = propio;
+        }
+        this.pool = (java.util.concurrent.ThreadPoolExecutor) elegido;
         this.onPoolWorker = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
         if (!this.phases.isEmpty()) {

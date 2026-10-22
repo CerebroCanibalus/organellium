@@ -885,6 +885,39 @@ public final class OrganelliumCoralReglas {
         return out;
     }
 
+    /**
+     * [DELTA] TODOS los bloques que las reglas pueden colocar (para que la paleta del cuadro los
+     * tenga ANTES de compilar: un estado que no esta en la paleta no se puede emitir y la
+     * superficie saldria generica =&gt; la paleta se siembra con esta lista).
+     */
+    public static List<BlockState> estadosDeLasReglas(Object reglas) {
+        List<BlockState> out = new ArrayList<>();
+        recogerEstados(reglas, out);
+        return out;
+    }
+
+    private static void recogerEstados(Object nodo, List<BlockState> out) {
+        if (nodo == null) {
+            return;
+        }
+        switch (nodo.getClass().getSimpleName()) {
+            case "SequenceRuleSource" -> {
+                for (Object hijo : (List<?>) Ref.llamar(nodo, "sequence")) {
+                    recogerEstados(hijo, out);
+                }
+            }
+            case "TestRuleSource" -> recogerEstados(Ref.llamar(nodo, "thenRun"), out);
+            case "BlockRuleSource" -> {
+                Object estado = Ref.llamar(nodo, "resultState");
+                if (estado instanceof BlockState bs && !out.contains(bs)) {
+                    out.add(bs);
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
     /** [DELTA] El predicado de bioma de una condicion (el que usa vanilla para decidir). */
     public static Predicate<ResourceKey<Biome>> predicadoDeBioma(Object nodo) {
         return Ref.predicadoBioma(nodo);

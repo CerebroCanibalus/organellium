@@ -24,7 +24,7 @@ import java.util.function.Predicate;
  *     + bigote (la CPU)        la barba de las estructuras (solo dentro de sus cajas)
  *   -&gt; corona (la GPU)         la iso-altura por columna
  *   -&gt; monda (la GPU)          roca / aire
- *   -&gt; riñon (la GPU)          agua / lava / nada
+ *   -&gt; riÃ±on (la GPU)          agua / lava / nada
  *   -&gt; componer               la base (un id de paleta por bloque)
  *   -&gt; reglas (la GPU)         la piel (hierba, tierra, grava...)
  *   = CUADRO                   la paleta + un id por bloque
@@ -113,7 +113,7 @@ public final class OrganelliumCoralCuadro {
         OrganelliumGpuMonda.calcular(dev, medula, barba, alturas, bx, by, bz, a.banda(),
                 a.threshold(), roca);
 
-        // 3) el riñon (agua / lava / nada): las tablas son de vanilla, memoizadas.
+        // 3) el riÃ±on (agua / lava / nada): las tablas son de vanilla, memoizadas.
         var tablasRinon = OrganelliumCoralRinon.tablas(bx0, by0, bz0, bx, by, bz, a.router(),
                 a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
                         a.cellHeight()), a.memoria());
@@ -143,7 +143,7 @@ public final class OrganelliumCoralCuadro {
     }
 
     /** [DELTA] La altura del bloque mas alto no-aire por columna (el {@code WORLD_SURFACE_WG}). */
-    private static int[] topesDelMundo(OrganelliumCoralEscritura.Cuadro cuadro, int idAire) {
+    static int[] topesDelMundo(OrganelliumCoralEscritura.Cuadro cuadro, int idAire) {
         int[] topes = new int[cuadro.blocksX() * cuadro.blocksZ()];
         for (int z = 0; z < cuadro.blocksZ(); z++) {
             for (int x = 0; x < cuadro.blocksX(); x++) {
@@ -161,7 +161,7 @@ public final class OrganelliumCoralCuadro {
     }
 
     /** [DELTA] Las tablas POR COLUMNA de las reglas (vanilla al pie de la letra). */
-    private static OrganelliumCoralReglas.Tablas tablasDeReglas(
+    static OrganelliumCoralReglas.Tablas tablasDeReglas(
             OrganelliumCoralEscritura.Cuadro cuadro, int[] alturas, Ajustes a, int ruidosPorCol) {
         var sistema = a.estado().surfaceSystem();
         List<Object> nodosBioma = OrganelliumCoralReglas.nodosDeBioma(a.reglas());
@@ -230,8 +230,8 @@ public final class OrganelliumCoralCuadro {
                 ruidos, Math.max(1, ruidosPorCol));
     }
 
-    /** [DELTA] vanilla: el nivel de superficie preliminar de una columna (con la cache del riñon). */
-    private static double superficie(int x, int z, Ajustes a) {
+    /** [DELTA] vanilla: el nivel de superficie preliminar de una columna (con la cache del riÃ±on). */
+    static double superficie(int x, int z, Ajustes a) {
         return OrganelliumCoralRinon.superficie(x, z, a.router(),
                 new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
                         a.cellHeight()), a.memoria());

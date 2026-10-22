@@ -1,0 +1,307 @@
+// [DELTA] Organellium (2026-10-21) - Module: neoforge
+package team.visceral.organellium.worldgen.corazon;
+
+import net.minecraft.core.QuartPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.WorldGenRegion;
+import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.StructureManager;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.storage.LevelResource;
+import team.visceral.organellium.worldgen.gpu.OrganelliumCoral;
+import team.visceral.organellium.worldgen.gpu.OrganelliumCoralCuadro;
+import team.visceral.organellium.worldgen.gpu.OrganelliumCoralEscritura;
+import team.visceral.organellium.worldgen.gpu.OrganelliumCoralMotor;
+import team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler;
+import team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice;
+
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
+
+/**
+ * [DELTA] EL ENGANCHE: el coral dentro del pipeline del chunk.
+ *
+ * <p><b>DONDE ENTRA</b>: en {@code NoiseBasedChunkGenerator.fillFromNoise} (el paso NOISE, que es
+ * el fill = el 100% de la CPU medida) y en {@code buildSurface} (el paso SURFACE). Si el mundo
+ * declaro su motor <b>coral</b> y el cuadro de la celda esta, el fill es el del coral y la
+ * superficie <b>tambien</b> (el cuadro ya trae la piel) =&gt; vanilla no vuelve a aplicarla.
+ *
+ * <p><b>LA REGLA DE ORO</b>: la CPU <b>NUNCA</b> espera a la GPU. Si el esqueleto de la celda no
+ * esta, {@code servir()} devuelve {@code false}, la celda se PIDE y ese chunk lo rellena vanilla
+ * (la costura del fallo, declarada: <b>todo o nada</b>, nunca a medias). El contador
+ * {@code celdaPorCpu} lo dice en el log para que no se confunda con una regresion.
+ *
+ * <p><b>EL NIVEL</b>: {@code fillFromNoise} no recibe el nivel; lo tiene el {@code StructureManager}
+ * en un campo privado ({@code level}) =&gt; se lee por reflexion (AT cuando el archivo se libere;
+ * ya hay precedente en las reglas). Si el nivel no es un {@code ServerLevel} (o no se puede leer),
+ * el enganche <b>no hace nada</b> (vanilla).
+ *
+ * <p><b>LO QUE NO HACE (declarado)</b>: no siembra el esqueleto por adelantado (eso es del Corazon
+ * y su ruta critica: el prewarm llega despues) y no toca las features, los carvers ni la luz
+ * (siguen siendo de vanilla).
+ */
+public final class OrganelliumCoralEnganche {
+
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU");
+
+    /** El interruptor del enganche (ausente = false: el coral NO toca el pipeline). */
+    public static final boolean ACTIVO =
+            Boolean.parseBoolean(System.getProperty("organellium.coral.enabled", "false"));
+
+    private static final Map<ServerLevel, Estado> ESTADOS = new WeakHashMap<>();
+
+    private OrganelliumCoralEnganche() {
+    }
+
+    /**
+     * [DELTA] El estado del coral en un mundo: el descriptor (el motor declarado), las sesiones
+     * por celda, los cuadros ya producidos y los chunks servidos (para callar la superficie de
+     * vanilla).
+     */
+    private static final class Estado {
+        final OrganelliumCoralMotor.Descriptor descriptor;
+        final OrganelliumCoralCuadro.Ajustes ajustes;
+        final int cellW;
+        final int cellH;
+        final Map<Long, OrganelliumCoral.Session> sesiones = new java.util.concurrent.ConcurrentHashMap<>();
+        final Map<Long, OrganelliumCoralEscritura.Cuadro> cuadros = new java.util.concurrent.ConcurrentHashMap<>();
+        final Map<Long, Integer> servidosPorCelda = new java.util.concurrent.ConcurrentHashMap<>();
+        final Set<Long> servidos = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        final Map<Long, Object> candados = new java.util.concurrent.ConcurrentHashMap<>();
+        volatile int celdaPorCpu;
+        volatile int chunksServidos;
+
+        Estado(OrganelliumCoralMotor.Descriptor descriptor,
+               OrganelliumCoralCuadro.Ajustes ajustes, int cellW, int cellH) {
+            this.descriptor = descriptor;
+            this.ajustes = ajustes;
+            this.cellW = cellW;
+            this.cellH = cellH;
+        }
+    }
+
+    /** [DELTA] Si el enganche esta encendido y el mundo declaro el motor coral. */
+    public static boolean activo(ServerLevel level) {
+        return ACTIVO && estado(level) != null;
+    }
+
+    /**
+     * [DELTA] SIRVE el chunk desde el cuadro de su celda.
+     *
+     * @return {@code true} si el chunk se relleno (y su superficie no hay que hacerla);
+     *         {@code false} =&gt; vanilla rellena (no hay GPU, no hay motor coral, o el esqueleto
+     *         de la celda aun no esta: se pide y se sigue)
+     */
+    public static boolean servir(ChunkAccess chunk, StructureManager sm, RandomState rs) {
+        if (!ACTIVO) {
+            return false;
+        }
+        ServerLevel level = nivel(sm);
+        if (level == null) {
+            return false;
+        }
+        Estado est = estado(level);
+        if (est == null) {
+            return false;
+        }
+        CorazonCeldas.Celda celda = CorazonCeldas.de(chunk.getPos().x, chunk.getPos().z);
+        OrganelliumCoralEscritura.Cuadro cuadro = cuadro(est, celda, rs, sm);
+        if (cuadro == null) {
+            est.celdaPorCpu++;
+            return false;
+        }
+        List<net.minecraft.core.BlockPos> fluidos = OrganelliumCoralEscritura.volcar(cuadro, chunk);
+        for (net.minecraft.core.BlockPos p : fluidos) {
+            chunk.markPosForPostprocessing(p);
+        }
+        chunk.setUnsaved(true);
+        est.servidos.add(clave(chunk.getPos()));
+        est.chunksServidos++;
+        int n = est.servidosPorCelda.merge(celda.clave(), 1, Integer::sum);
+        if (n >= CorazonCeldas.LADO * CorazonCeldas.LADO) {
+            // La celda ya entrego sus 16 chunks: se suelta la medula y el cuadro (memoria acotada).
+            est.cuadros.remove(celda.clave());
+            est.sesiones.remove(celda.clave());
+            est.servidosPorCelda.remove(celda.clave());
+        }
+        return true;
+    }
+
+    /**
+     * [DELTA] Si la superficie de vanilla tiene que CALLARSE en este chunk (el coral ya puso la
+     * piel). Se consume: cada chunk se sirve una vez.
+     */
+    public static boolean silenciarSuperficie(ServerLevel level, ChunkAccess chunk) {
+        if (!ACTIVO || level == null) {
+            return false;
+        }
+        Estado est = estado(level);
+        return est != null && est.servidos.remove(clave(chunk.getPos()));
+    }
+
+    /** [DELTA] El nivel de un {@code StructureManager} (campo privado: no hay accesor). */
+    private static ServerLevel nivel(StructureManager sm) {
+        try {
+            LevelAccessor la = (LevelAccessor) CAMPO_NIVEL.get(sm);
+            if (la instanceof ServerLevel s) {
+                return s;
+            }
+            if (la instanceof WorldGenRegion r) {
+                return r.getLevel();
+            }
+            return null;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static final Field CAMPO_NIVEL;
+
+    static {
+        Field f = null;
+        try {
+            f = StructureManager.class.getDeclaredField("level");
+            f.setAccessible(true);
+        } catch (ReflectiveOperationException e) {
+            LOGGER.error("[W-GPU coral] no se pudo leer StructureManager.level: el enganche no "
+                    + "puede saber el nivel y se queda en vanilla ({})", e.toString());
+        }
+        CAMPO_NIVEL = f;
+    }
+
+    /** [DELTA] El estado del mundo (o {@code null} si el motor no es coral o no hay GPU). */
+    private static synchronized Estado estado(ServerLevel level) {
+        if (level == null) {
+            return null;
+        }
+        Estado ya = ESTADOS.get(level);
+        if (ya != null) {
+            return ya;
+        }
+        ChunkGenerator generador = level.getChunkSource().getGenerator();
+        if (!(generador instanceof NoiseBasedChunkGenerator noise)) {
+            return null;
+        }
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        if (!dev.isAvailable()) {
+            return null;
+        }
+        long seed = level.getServer().getWorldData().worldGenOptions().seed();
+        var descriptor = OrganelliumCoralMotor.decidir(
+                level.getServer().getWorldPath(LevelResource.ROOT), seed, true,
+                CorazonCeldas.LADO);
+        if (!descriptor.esCoral()) {
+            return null;
+        }
+        NoiseGeneratorSettings ajustes = noise.generatorSettings().value();
+        RandomState rs = level.getChunkSource().randomState();
+        Object reglas = ajustes.surfaceRule();
+        var paleta = OrganelliumCoralEscritura.paletaDeMundo(reglas);
+        var fuente = noise.getBiomeSource();
+        var sampler = rs.sampler();
+        int nivelMar = ajustes.seaLevel();
+        OrganelliumCoralCuadro.BiomaDeColumna bioma = (x, z) -> fuente.getNoiseBiome(
+                QuartPos.fromBlock(x), QuartPos.fromBlock(nivelMar), QuartPos.fromBlock(z), sampler);
+        var cuadroAjustes = OrganelliumCoralCuadro.Ajustes.de(rs, ajustes, reglas, paleta,
+                0.0, 0, bioma);
+        Estado nuevo = new Estado(descriptor, cuadroAjustes,
+                ajustes.noiseSettings().getCellWidth(), ajustes.noiseSettings().getCellHeight());
+        ESTADOS.put(level, nuevo);
+        LOGGER.info("[W-GPU coral] ENGANCHADO en {}: motor={} seed={} paleta={}",
+                level.dimension().location(), descriptor.motor(), seed, paleta.tamano());
+        return nuevo;
+    }
+
+    /** [DELTA] El cuadro de la celda (produce si el esqueleto ya esta; si no, lo PIDE). */
+    private static OrganelliumCoralEscritura.Cuadro cuadro(Estado est, CorazonCeldas.Celda celda,
+                                                           RandomState rs, StructureManager sm) {
+        long clave = celda.clave();
+        OrganelliumCoralEscritura.Cuadro ya = est.cuadros.get(clave);
+        if (ya != null) {
+            return ya;
+        }
+        // UN candado por celda: dos chunks de la misma celda se generan en paralelo y la
+        // produccion del cuadro son 6 pases de GPU => se produce UNA vez y el otro espera a ese
+        // (que no es esperar a la GPU: si el esqueleto no esta, produce null y sigue).
+        Object candado = est.candados.computeIfAbsent(clave, k -> new Object());
+        synchronized (candado) {
+            ya = est.cuadros.get(clave);
+            if (ya != null) {
+                return ya;
+            }
+            OrganelliumCoral.Session sesion = est.sesiones.computeIfAbsent(clave, k -> {
+                var cell = new OrganelliumCoral.Cell(celda.minBlockX(), celda.minBlockZ(),
+                        est.ajustes.minY() / Math.max(1, est.cellH),
+                        est.cellW, est.cellH,
+                        Math.max(1, est.ajustes.altura() / Math.max(1, est.cellH)));
+                var compilado = OrganelliumDfClCompiler.compileSlots(rs.router().finalDensity(),
+                        cell.slotParams());
+                return new OrganelliumCoral.Session(cell, compilado);
+            });
+            OrganelliumCoralEscritura.Cuadro nuevo = OrganelliumCoralCuadro.producir(sesion, sm,
+                    est.ajustes);
+            if (nuevo != null) {
+                est.cuadros.put(clave, nuevo);
+            }
+            return nuevo;
+        }
+    }
+
+    private static long clave(net.minecraft.world.level.ChunkPos pos) {
+        return ((long) pos.x << 32) ^ (pos.z & 0xFFFFFFFFL);
+    }
+
+    /** [DELTA] Un fallo del enganche: NUNCA rompe el worldgen (se cuenta y se cae a vanilla). */
+    public static void fallo(Throwable t) {
+        int n = FALLOS.incrementAndGet();
+        if (n <= 5) {
+            LOGGER.error("[W-GPU coral] el enganche fallo ({}); el chunk va por vanilla. {}",
+                    n, t.toString(), t);
+        } else if (n == 6) {
+            LOGGER.error("[W-GPU coral] mas fallos del enganche: no se vuelve a loguear (van "
+                    + "por vanilla)");
+        }
+    }
+
+    private static final java.util.concurrent.atomic.AtomicInteger FALLOS =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** [DELTA] El resumen para el log y la sonda (0 chunks =&gt; el enganche no esta sirviendo). */
+    public static String resumen(ServerLevel level) {
+        Estado est = estado(level);
+        if (est == null) {
+            return "coral=off";
+        }
+        return "coral=" + est.descriptor.motor() + " chunks=" + est.chunksServidos
+                + " celdas=" + est.cuadros.size() + " porCpu=" + est.celdaPorCpu;
+    }
+
+    /** [DELTA] Olvida el estado de un mundo (al cerrarlo). */
+    public static synchronized void olvidar(ServerLevel level) {
+        ESTADOS.remove(level);
+    }
+
+    /** [DELTA] Las celdas que el enganche tiene en vuelo (diagnostico). */
+    public static List<CorazonCeldas.Celda> enVuelo(ServerLevel level) {
+        Estado est = estado(level);
+        List<CorazonCeldas.Celda> out = new ArrayList<>();
+        if (est == null) {
+            return out;
+        }
+        for (long clave : est.cuadros.keySet()) {
+            out.add(new CorazonCeldas.Celda((int) (clave >> 32), (int) clave));
+        }
+        return out;
+    }
+}
