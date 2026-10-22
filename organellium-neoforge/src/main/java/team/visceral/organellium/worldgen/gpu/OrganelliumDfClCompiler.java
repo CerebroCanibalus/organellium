@@ -785,9 +785,46 @@ public final class OrganelliumDfClCompiler {
         Object coordRaiz = spline instanceof CubicSpline.Multipoint<?, ?> mp ? mp.coordinate() : null;
         if (!(coordRaiz instanceof DensityFunctions.Spline.Coordinate)
                 || !coordUnica(spline, coordRaiz)) {
+            // [DELTA] SONDA: POR QUE no entra el arbol de splines en el camino de datos. Sin
+            // esto, "no entro" y "entro y no cambio nada" son indistinguibles.
+            if (SONDA_SPLINES.compareAndSet(false, true)) {
+                String motivo;
+                if (!(spline instanceof CubicSpline.Multipoint<?, ?>)) {
+                    motivo = "la raiz NO es Multipoint (" + spline.getClass().getSimpleName() + ")";
+                } else if (!(coordRaiz instanceof DensityFunctions.Spline.Coordinate)) {
+                    motivo = "la coordenada NO es Spline.Coordinate ("
+                            + (coordRaiz == null ? "null" : coordRaiz.getClass().getName()) + ")";
+                } else {
+                    motivo = "nodos anidados con coordenada DISTINTA: " + primerCoordenadaDistinta(
+                            spline, coordRaiz);
+                }
+                LOGGER.warn("[W-GPU dfcl] splines como DATOS: NO entra -> {}. Se usa el camino "
+                        + "viejo (if-chain).", motivo);
+            }
             return -1;
         }
         return registrar(spline);
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean SONDA_SPLINES =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /** [DELTA] Describe el primer nodo cuya coordenada difiere de la raiz (diagnostico). */
+    private String primerCoordenadaDistinta(CubicSpline<?, ?> s, Object coordRaiz) {
+        if (s instanceof CubicSpline.Multipoint<?, ?> mp) {
+            if (mp.coordinate() != coordRaiz) {
+                return "nodo " + mp.coordinate().getClass().getSimpleName() + " (n="
+                        + mp.locations().length + ") frente a "
+                        + coordRaiz.getClass().getSimpleName();
+            }
+            for (Object hijo : mp.values()) {
+                String dentro = primerCoordenadaDistinta((CubicSpline<?, ?>) hijo, coordRaiz);
+                if (dentro != null) {
+                    return dentro;
+                }
+            }
+        }
+        return null;
     }
 
     /** [DELTA] Toda coordenada del arbol es la MISMA que la de la raiz? */
