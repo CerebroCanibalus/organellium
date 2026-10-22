@@ -77,10 +77,19 @@ public final class OrganelliumCoralEnganche {
      * Hasta arreglar esa clave, el default es el camino a demanda.
      */
     private static final boolean LATIDO =
-            Boolean.parseBoolean(System.getProperty("organellium.corazon.latido", "false"));
+            !"false".equalsIgnoreCase(System.getProperty("organellium.corazon.latido", "true"));
 
     /** [DELTA] La espera del latido cuando no hay trabajo (2 ms: no gira en vacio). */
     private static final long LATIDO_ESPERA_NS = 2_000_000L;
+
+    /**
+     * [DELTA] (2026-10-22) La ESPERA MAXIMA del chunk por el cuadro de su celda. Es el contrato
+     * de la via unica: el productor tiene este presupuesto para servir; si no llega, vanilla.
+     * 250 ms: por debajo del coste de un fill de 16 chunks (~700 ms de CPU) y muy por encima de
+     * un acierto de cache. `-Dorganellium.corazon.espera=ms`.
+     */
+    private static final long ESPERA_CELDA_NS =
+            Math.max(0L, Long.getLong("organellium.corazon.espera", 250L)) * 1_000_000L;
 
     private static final Map<ServerLevel, Estado> ESTADOS = new WeakHashMap<>();
 
@@ -182,19 +191,32 @@ public final class OrganelliumCoralEnganche {
         // sirven. Sin esto no se distingue "el cuadro cuesta demasiado" (CPU por celda) de "la
         // puerta deja pasar 4 de 16" (amortizacion). (o_O)
         est.preguntadasPorCelda.merge(celda.clave(), 1, Integer::sum);
-        // [DELTA] (2026-10-22) EL CORAZON: si el latido esta encendido, se declara el INTERES (la
-        // ruta critica ordena por cercania a el) y se piden la celda Y SUS VECINAS, por DELANTE.
-        if (LATIDO) {
+        // [DELTA] (2026-10-22) UNA SOLA VIA: EL CORAZON ES EL UNICO PRODUCTOR.
+        // POR QUE (medido): habia DOS productores compitiendo por el mismo recurso. El de
+        // demanda producia el cuadro en el hilo del chunk (una carrera contra el reloj) y el
+        // latido lo producia por delante; juntos daban `servidas=3 de 13` por celda y `regiones=5
+        // o 190` segun el dia. Ahora el enganche SOLO PIDE (declara interes) y ESPERA un tiempo
+        // acotado: si el cuadro no llega, el chunk va por vanilla y se cuenta. Nunca se produce
+        // aqui, y nunca se cuelga. (Î¼_Î¼)
+        if (est.listos != null) {
             est.listos.interes(chunk.getPos().x, chunk.getPos().z);
-            pedirCelda(est, celda);
-            if (PREWARM) {
-                pedirVecinas(est, celda);
-            }
+        }
+        pedirCelda(est, celda);
+        if (PREWARM) {
+            pedirVecinas(est, celda);
         }
         OrganelliumCoralEscritura.Cuadro cuadro = est.cuadros.get(celda.clave());
-        if (cuadro == null && !LATIDO) {
-            // Camino A DEMANDA (el default mientras la clave del productor no cuadre).
-            cuadro = producir(est, celda, rs, sm);
+        if (cuadro == null) {
+            long limite = System.nanoTime() + ESPERA_CELDA_NS;
+            while (cuadro == null && System.nanoTime() < limite) {
+                try {
+                    Thread.sleep(1L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                cuadro = est.cuadros.get(celda.clave());
+            }
         }
         if (cuadro == null) {
             est.celdaPorCpu++;
@@ -300,7 +322,7 @@ public final class OrganelliumCoralEnganche {
                 ajustes.noiseSettings().getCellWidth(), ajustes.noiseSettings().getCellHeight());
         // [DELTA] (2026-10-22) EL CORAZON CABLEADO: el dueno (el coral), la cola con RUTA CRITICA
         // (ordenada por cercania al interes) y el latido en su PROPIO hilo. La ENTREGA del latido
-        // es lo que produce el cuadro (corona, monda, riÃƒÆ’Ã‚Â±on, base y reglas) POR DELANTE del chunk.
+        // es lo que produce el cuadro (corona, monda, riÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±on, base y reglas) POR DELANTE del chunk.
         if (LATIDO) {
             nuevo.dueno = new CorazonGpuDueno(celda -> sesionDe(nuevo, celda, rs));
             nuevo.listos = new CorazonListos(null, true);
