@@ -1,0 +1,223 @@
+// [DELTA] Organellium (2026-10-21) - Module: neoforge
+package team.visceral.organellium.worldgen.gpu;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * [DELTA] C5: LA ESCRITURA (el coral): el <b>cuadro</b> de una celda (la paleta + un indice por
+ * bloque) y su volcado a las secciones del chunk.
+ *
+ * <p>LA CADENA COMPLETA (quien produce que):
+ * <ol>
+ *   <li>la <b>monda</b> dice roca o aire (un bit por bloque);</li>
+ *   <li>el <b>riñon</b> dice agua, lava o nada;</li>
+ *   <li>las <b>reglas de superficie</b> reemplazan la piel (hierba, tierra, grava...);</li>
+ *   <li>la <b>escritura</b> junta los tres en un id de paleta y lo vuelca.</li>
+ * </ol>
+ *
+ * <p><b>POR QUE UN ID Y UNA PALETA</b>: un chunk son 98.304 bloques y casi todos son 3 o 4
+ * estados distintos =&gt; un byte por bloque con la lista aparte (la "paleta") es 12 veces menos
+ * memoria que un array de referencias, y el volcado es un recorrido contiguo (el orden de la
+ * paleta lo decide quien produce). <b>SIN `level.setBlockState` POR BLOQUE</b>: el volcado entra
+ * por la SECCION ({@code LevelChunkSection.setBlockState}), que no toca luz, ni vecinos, ni
+ * altura: es el mismo camino que usa el fill de vanilla.
+ *
+ * <p>LO QUE LA SECCION NO HACE: marcar el agua para el post-proceso (vanilla lo hace en su
+ * {@code BlockColumn}) =&gt; el volcado DEVUELVE las posiciones con fluido para que el llamador
+ * las marque (una lista corta, no un recorrido extra por bloque).
+ */
+public final class OrganelliumCoralEscritura {
+
+    /** [DELTA] La paleta del cuadro: los estados (por id) y su inversa. */
+    public static final class Paleta {
+        private final List<BlockState> estados = new ArrayList<>();
+        private final Map<BlockState, Integer> ids = new LinkedHashMap<>();
+
+        public Paleta() {
+        }
+
+        /** [DELTA] El id de un estado (se anade si es nuevo). */
+        public int id(BlockState estado) {
+            Integer id = this.ids.get(estado);
+            if (id != null) {
+                return id;
+            }
+            int nuevo = this.estados.size();
+            if (nuevo > 255) {
+                throw new IllegalStateException("la paleta de la celda pasa de 256 estados: el "
+                        + "cuadro es de un byte por bloque (o_O)");
+            }
+            this.estados.add(estado);
+            this.ids.put(estado, nuevo);
+            return nuevo;
+        }
+
+        /** [DELTA] El id de un estado SIN anadirlo (-1 si no esta). */
+        public int buscar(BlockState estado) {
+            Integer id = this.ids.get(estado);
+            return id == null ? -1 : id;
+        }
+
+        public BlockState estado(int id) {
+            return this.estados.get(id & 0xFF);
+        }
+
+        public int tamano() {
+            return this.estados.size();
+        }
+
+        public List<BlockState> estados() {
+            return List.copyOf(this.estados);
+        }
+    }
+
+    /**
+     * [DELTA] El cuadro de una celda: la geometria, la paleta y un id por bloque (orden
+     * {@code x + blocksX * (y + blocksY * z)}, el MISMO que el resto del coral).
+     */
+    public record Cuadro(int startX, int startY, int startZ,
+                         int blocksX, int blocksY, int blocksZ,
+                         Paleta paleta, byte[] ids) {
+
+        public int indice(int x, int y, int z) {
+            return x + this.blocksX * (y + this.blocksY * z);
+        }
+
+        public BlockState en(int x, int y, int z) {
+            return this.paleta.estado(this.ids[indice(x, y, z)]);
+        }
+    }
+
+    private OrganelliumCoralEscritura() {
+    }
+
+    /**
+     * [DELTA] La COMPOSICION de la base: la monda (roca/aire) y el riñon (agua/lava) =&gt; un id
+     * de paleta por bloque. Es el paso que convierte los dos mapas en bloques.
+     *
+     * @param idAire el id de la paleta del aire (0 casi siempre)
+     */
+    public static byte[] componer(byte[] roca, byte[] fluido, int idAire, int idRoca,
+                                  int idAgua, int idLava) {
+        if (roca.length != fluido.length) {
+            throw new IllegalArgumentException("la mascara de roca (" + roca.length + ") y la de "
+                    + "fluido (" + fluido.length + ") no miden lo mismo (o_O)");
+        }
+        byte[] ids = new byte[roca.length];
+        for (int i = 0; i < ids.length; i++) {
+            if (roca[i] != 0) {
+                ids[i] = (byte) idRoca;
+            } else {
+                byte f = fluido[i];
+                ids[i] = (byte) (f == OrganelliumGpuRinon.AGUA ? idAgua
+                        : f == OrganelliumGpuRinon.LAVA ? idLava : idAire);
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * [DELTA] El VOLCADO de una franja de 16 bloques de alto del cuadro a UNA seccion: es el
+     * contenedor de estados de la seccion (el "memcpy") + el recuento de bloques de vanilla.
+     *
+     * @param xBase    el X local del cuadro que corresponde al (0,0) de la seccion
+     * @param zBase    el Z local del cuadro que corresponde al (0,0) de la seccion
+     * @param ySeccion el Y del MUNDO del primer bloque de la seccion
+     * @param fluidos  aqui se apuntan las posiciones con fluido (para el post-proceso de vanilla)
+     * @return cuantos bloques se escribieron ({@code 0} =&gt; la franja no toca esa seccion)
+     */
+    public static int enSeccion(Cuadro cuadro, LevelChunkSection seccion,
+                                int xBase, int ySeccion, int zBase, List<BlockPos> fluidos) {
+        int escritos = enContenedor(cuadro, seccion.states, xBase, ySeccion, zBase, fluidos);
+        if (escritos > 0) {
+            // El contenedor es el memcpy; los recuentos (hasOnlyAir/ticking) son de la seccion y
+            // vanilla los usa para las decisiones de luz y de render => se recalculan UNA vez.
+            seccion.recalcBlockCounts();
+        }
+        return escritos;
+    }
+
+    /**
+     * [DELTA] El volcado a un CONTENEDOR de estados (una seccion): un {@code set} por bloque, sin
+     * mundo, sin luz, sin vecinos. Es la parte que se paga 4.096 veces por seccion.
+     */
+    public static int enContenedor(Cuadro cuadro, PalettedContainer<BlockState> contenedor,
+                                   int xBase, int ySeccion, int zBase,
+                                   List<BlockPos> fluidos) {
+        int escritos = 0;
+        for (int y = 0; y < 16; y++) {
+            int mundoY = ySeccion + y;
+            int localY = mundoY - cuadro.startY();
+            if (localY < 0 || localY >= cuadro.blocksY()) {
+                continue;
+            }
+            for (int z = 0; z < 16; z++) {
+                int localZ = zBase + z;
+                if (localZ < 0 || localZ >= cuadro.blocksZ()) {
+                    continue;
+                }
+                for (int x = 0; x < 16; x++) {
+                    int localX = xBase + x;
+                    if (localX < 0 || localX >= cuadro.blocksX()) {
+                        continue;
+                    }
+                    BlockState estado = cuadro.en(localX, localY, localZ);
+                    contenedor.set(x, y, z, estado);
+                    escritos++;
+                    if (fluidos != null && !estado.getFluidState().isEmpty()) {
+                        fluidos.add(new BlockPos(cuadro.startX() + localX, mundoY,
+                                cuadro.startZ() + localZ));
+                    }
+                }
+            }
+        }
+        return escritos;
+    }
+
+    /**
+     * [DELTA] El volcado real: la celda (4x4 chunks) a las secciones del chunk.
+     *
+     * <p>La celda ES la region del lattice (4x4 chunks alineados a 64) =&gt; el cuadro cubre los
+     * 16 chunks enteros y cada chunk recibe su trozo. Las posiciones con fluido se devuelven para
+     * que el llamador las marque ({@code chunk.markPosForPostprocessing}).
+     */
+    public static List<BlockPos> volcar(Cuadro cuadro, LevelChunk chunk) {
+        List<BlockPos> fluidos = new ArrayList<>();
+        int baseX = chunk.getPos().getMinBlockX();
+        int baseZ = chunk.getPos().getMinBlockZ();
+        if (baseX < cuadro.startX() || baseX + 15 >= cuadro.startX() + cuadro.blocksX()
+                || baseZ < cuadro.startZ() || baseZ + 15 >= cuadro.startZ() + cuadro.blocksZ()) {
+            throw new IllegalArgumentException("el chunk " + chunk.getPos() + " no cae dentro del "
+                    + "cuadro de la celda [" + cuadro.startX() + ".."
+                    + (cuadro.startX() + cuadro.blocksX() - 1) + "] x [" + cuadro.startZ() + ".."
+                    + (cuadro.startZ() + cuadro.blocksZ() - 1) + "] (o_O)");
+        }
+        int xBase = baseX - cuadro.startX();
+        int zBase = baseZ - cuadro.startZ();
+        for (int ySeccion = chunk.getMinSection() * 16;
+                ySeccion <= (chunk.getMaxSection() - 1) * 16; ySeccion += 16) {
+            if (ySeccion + 15 < cuadro.startY()
+                    || ySeccion > cuadro.startY() + cuadro.blocksY() - 1) {
+                continue;
+            }
+            LevelChunkSection seccion = chunk.getSection(chunk.getSectionIndex(ySeccion));
+            enSeccion(cuadro, seccion, xBase, ySeccion, zBase, fluidos);
+        }
+        return fluidos;
+    }
+
+    /** [DELTA] El id de un estado dentro de una seccion (para las puertas y el diagnostico). */
+    public static int idDeBloque(PalettedContainer<BlockState> contenedor, int x, int y, int z,
+                                 Paleta paleta) {
+        return paleta.buscar(contenedor.get(x, y, z));
+    }
+}
