@@ -59,6 +59,17 @@ public final class OrganelliumCoralEnganche {
     public static final boolean ACTIVO =
             Boolean.parseBoolean(System.getProperty("organellium.coral.enabled", "false"));
 
+    /**
+     * [DELTA] (2026-10-22) El PREWARM del Corazon: pedir tambien las 8 celdas vecinas.
+     * Default SI; `-Dorganellium.corazon.prewarm=false` lo apaga (sin el, el cuadro vuelve a
+     * producirse solo cuando el chunk lo pide: MEDIDO 120/558 servidos).
+     */
+    private static final boolean PREWARM =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.corazon.prewarm", "true"));
+
+    /** [DELTA] La espera del latido cuando no hay trabajo (2 ms: no gira en vacio). */
+    private static final long LATIDO_ESPERA_NS = 2_000_000L;
+
     private static final Map<ServerLevel, Estado> ESTADOS = new WeakHashMap<>();
 
     private OrganelliumCoralEnganche() {
@@ -78,9 +89,21 @@ public final class OrganelliumCoralEnganche {
         final Map<Long, OrganelliumCoralEscritura.Cuadro> cuadros = new java.util.concurrent.ConcurrentHashMap<>();
         final Map<Long, Integer> servidosPorCelda = new java.util.concurrent.ConcurrentHashMap<>();
         final Set<Long> servidos = java.util.concurrent.ConcurrentHashMap.newKeySet();
-        final Map<Long, Object> candados = new java.util.concurrent.ConcurrentHashMap<>();
         volatile int celdaPorCpu;
         volatile int chunksServidos;
+
+        // [DELTA] (2026-10-22) EL CORAZON CABLEADO (I0-I6 -> el enganche). El latido PRODUCE los
+        // cuadros POR DELANTE, en su hilo: cuando el chunk de una celda llega, el cuadro ya esta.
+        // ANTES se producia a demanda (el primer chunk de cada celda pagaba los 6 pases y los otros
+        // 15 se iban a vanilla: MEDIDO, 120/558 servidos y -11,3% de tasa).
+        CorazonListos listos;
+        CorazonGpuDueno dueno;
+        Corazon corazon;
+        Corazon.CorazonRonda ronda;
+        Thread hiloLatido;
+
+        /** [DELTA] Celdas producidas por el latido (para el resumen; no es lo mismo que servidas). */
+        volatile int producidas;
 
         Estado(OrganelliumCoralMotor.Descriptor descriptor,
                OrganelliumCoralCuadro.Ajustes ajustes, int cellW, int cellH) {
@@ -128,7 +151,15 @@ public final class OrganelliumCoralEnganche {
             return false;
         }
         CorazonCeldas.Celda celda = CorazonCeldas.de(chunk.getPos().x, chunk.getPos().z);
-        OrganelliumCoralEscritura.Cuadro cuadro = cuadro(est, celda, rs, sm);
+        // [DELTA] (2026-10-22) EL CORAZON: se declara el INTERES (la ruta critica ordena por
+        // cercania a el) y se piden la celda Y SUS VECINAS, por DELANTE. El latido las produce en
+        // su hilo; aqui NUNCA se espera (si el cuadro no esta, vanilla rellena este chunk).
+        est.listos.interes(chunk.getPos().x, chunk.getPos().z);
+        pedirCelda(est, celda);
+        if (PREWARM) {
+            pedirVecinas(est, celda);
+        }
+        OrganelliumCoralEscritura.Cuadro cuadro = est.cuadros.get(celda.clave());
         if (cuadro == null) {
             est.celdaPorCpu++;
             return false;
@@ -229,9 +260,31 @@ public final class OrganelliumCoralEnganche {
                 0.0, 0, bioma);
         Estado nuevo = new Estado(descriptor, cuadroAjustes,
                 ajustes.noiseSettings().getCellWidth(), ajustes.noiseSettings().getCellHeight());
+        // [DELTA] (2026-10-22) EL CORAZON CABLEADO: el dueno (el coral), la cola con RUTA CRITICA
+        // (ordenada por cercania al interes) y el latido en su PROPIO hilo. La ENTREGA del latido
+        // es lo que produce el cuadro (corona, monda, riñon, base y reglas) POR DELANTE del chunk.
+        nuevo.dueno = new CorazonGpuDueno(celda -> sesionDe(nuevo, celda, rs));
+        nuevo.listos = new CorazonListos(null, true);
+        nuevo.corazon = new Corazon(nuevo.listos, nuevo.dueno, celda -> {
+            try {
+                // SIN `sm`: la barba es por chunk (F8); el latido no tiene el region de un chunk.
+                OrganelliumCoralEscritura.Cuadro c = nuevo.dueno.cuadro(celda, null, nuevo.ajustes);
+                if (c != null) {
+                    nuevo.cuadros.put(celda.clave(), c);
+                    nuevo.producidas++;
+                }
+            } catch (Throwable t) {
+                fallo(t);
+            }
+        });
+        nuevo.ronda = new Corazon.CorazonRonda(nuevo.corazon, LATIDO_ESPERA_NS);
+        nuevo.hiloLatido = Thread.ofPlatform().name("organellium-corazon-" + level.dimension().location())
+                .daemon(true).unstarted(nuevo.ronda);
+        nuevo.hiloLatido.start();
         ESTADOS.put(level, nuevo);
-        LOGGER.info("[W-GPU coral] ENGANCHADO en {}: motor={} seed={} paleta={}",
-                level.dimension().location(), descriptor.motor(), seed, paleta.tamano());
+        LOGGER.info("[W-GPU coral] ENGANCHADO en {}: motor={} seed={} paleta={} latido={} prewarm={}",
+                level.dimension().location(), descriptor.motor(), seed, paleta.tamano(),
+                Corazon.rondas(), PREWARM);
         return nuevo;
     }
 
@@ -259,31 +312,32 @@ public final class OrganelliumCoralEnganche {
                 minYCell, est.cellW, est.cellH, celdasY));
     }
 
-    /** [DELTA] El cuadro de la celda (produce si el esqueleto ya esta; si no, lo PIDE). */
-    private static OrganelliumCoralEscritura.Cuadro cuadro(Estado est, CorazonCeldas.Celda celda,
-                                                           RandomState rs, StructureManager sm) {
-        long clave = celda.clave();
-        OrganelliumCoralEscritura.Cuadro ya = est.cuadros.get(clave);
-        if (ya != null) {
-            return ya;
+    /**
+     * [DELTA] (2026-10-22) PIDE una celda al Corazon. Es fire-and-forget: NO produce y NO espera
+     * (el latido la produce en su hilo). Si el cuadro ya esta, no se vuelve a pedir.
+     */
+    private static void pedirCelda(Estado est, CorazonCeldas.Celda celda) {
+        if (est.listos == null || est.cuadros.containsKey(celda.clave())) {
+            return;
         }
-        // UN candado por celda: dos chunks de la misma celda se generan en paralelo y la
-        // produccion del cuadro son 6 pases de GPU => se produce UNA vez y el otro espera a ese
-        // (que no es esperar a la GPU: si el esqueleto no esta, produce null y sigue).
-        Object candado = est.candados.computeIfAbsent(clave, k -> new Object());
-        synchronized (candado) {
-            ya = est.cuadros.get(clave);
-            if (ya != null) {
-                return ya;
+        est.listos.anadir(celda);
+    }
+
+    /**
+     * [DELTA] (2026-10-22) El PREWARM: las 8 celdas vecinas. Sus chunks se piden enseguida (el
+     * pregen recorre la zona), asi que producirlas por delante es lo que convierte el "120 de 558"
+     * en "casi todos": el cuello del coral no era el motor, era el ORDEN (ver ledger 2026-10-22).
+     */
+    private static void pedirVecinas(Estado est, CorazonCeldas.Celda celda) {
+        int lado = CorazonCeldas.LADO;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                pedirCelda(est, CorazonCeldas.de(celda.chunkX() + dx * lado,
+                        celda.chunkZ() + dz * lado));
             }
-            OrganelliumCoral.Session sesion = est.sesiones.computeIfAbsent(clave,
-                    k -> sesionDe(est, celda, rs));
-            OrganelliumCoralEscritura.Cuadro nuevo = OrganelliumCoralCuadro.producir(sesion, sm,
-                    est.ajustes);
-            if (nuevo != null) {
-                est.cuadros.put(clave, nuevo);
-            }
-            return nuevo;
         }
     }
 
@@ -313,12 +367,23 @@ public final class OrganelliumCoralEnganche {
             return "coral=off";
         }
         return "coral=" + est.descriptor.motor() + " chunks=" + est.chunksServidos
-                + " celdas=" + est.cuadros.size() + " porCpu=" + est.celdaPorCpu;
+                + " celdas=" + est.cuadros.size() + " producidas=" + est.producidas
+                + " listos=" + (est.listos == null ? 0 : est.listos.tamano())
+                + " latido=" + (est.corazon == null ? 0 : est.corazon.pedidas())
+                + " porCpu=" + est.celdaPorCpu;
     }
 
-    /** [DELTA] Olvida el estado de un mundo (al cerrarlo). */
+    /** [DELTA] Olvida el estado de un mundo (al cerrarlo). Para el latido. */
     public static synchronized void olvidar(ServerLevel level) {
-        ESTADOS.remove(level);
+        Estado est = ESTADOS.remove(level);
+        if (est != null) {
+            if (est.ronda != null) {
+                est.ronda.parar();
+            }
+            if (est.hiloLatido != null) {
+                est.hiloLatido.interrupt();
+            }
+        }
     }
 
     /** [DELTA] Las celdas que el enganche tiene en vuelo (diagnostico). */
