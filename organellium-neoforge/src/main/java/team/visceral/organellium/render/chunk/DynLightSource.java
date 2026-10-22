@@ -87,9 +87,11 @@ public final class DynLightSource {
     // MOVILES O TRANSITORIAS => van por el SPLAT (la misma autoridad que la antorcha en la mano).
     //
     // EL WARDEN: muy leve (es un sentido, no una lampara), verde.
-    private static final float WARDEN_R = 0.35f;
-    private static final float WARDEN_G = 1.00f;
-    private static final float WARDEN_B = 0.45f;
+    // [DELTA] LUMINA (2026-10-21, tarde): el General lo cambio: "deberia ser azul 'alma' como la soul
+    // lantern" => AZUL ALMA (no verde).
+    private static final float WARDEN_R = 0.30f;
+    private static final float WARDEN_G = 0.55f;
+    private static final float WARDEN_B = 1.00f;
     /** El cristal del End (entidad): el haz de luz, violeta. */
     private static final float CRYSTAL_R = 0.80f;
     private static final float CRYSTAL_G = 0.62f;
@@ -148,12 +150,17 @@ public final class DynLightSource {
                 Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
                 // [DELTA] L2: el color sale de PROMEDIAR la textura del bloque que se tiene en la mano
                 // (EmitterColor) => cualquier bloque de cualquier mod emite SU color, sin tablas.
-                BlockState held = heldBlockState(mc.player);
-                int emit = held == null ? 0 : held.getLightEmission();
+                // [DELTA] LUMINA (2026-10-21): el ITEM de la mano (no solo su BlockState) => la
+                // CUBETA DE LAVA (que no es un bloque) ilumina tambien.
+                ItemStack heldStack = bestHandItem(mc.player);
+                int emit = handLevel(heldStack);
                 // [DELTA] L2d: ORIGEN de la fuente de la mano: el pecho del jugador.
                 if (emit > 0) {
-                    n = addSource(n, mc.player.getX(), mc.player.getY() + 0.9, mc.player.getZ(),
-                            held, emit, cam, modelView);
+                    double hx = mc.player.getX();
+                    double hy = mc.player.getY() + 0.9;
+                    double hz = mc.player.getZ();
+                    n = addSourceColored(n, hx, hy, hz, (emit / 15.0f) * GAIN,
+                            handColor(heldStack, hx, hy, hz), cam, modelView);
                 }
                 // [DELTA] L3 (2026-10-19): COLOCADOS + ENTIDADES, puntuados y ordenados.
                 // Lo anterior tomaba "los K mas cercanos" (una antorcha a 3 bloques DETRAS de una
@@ -193,6 +200,15 @@ public final class DynLightSource {
                 (int) Math.floor(srcZ));
         return addSourceRaw(n, srcX, srcY, srcZ, (emit / 15.0f) * GAIN,
                 color[0], color[1], color[2], cam, modelView);
+    }
+
+    /**
+     * [DELTA] LUMINA (2026-10-21): la ranura con el color YA resuelto (para las fuentes que no son
+     * un bloque: la cubeta de lava, que no tiene BlockState).
+     */
+    private static int addSourceColored(int n, double srcX, double srcY, double srcZ, float intensity,
+                                        float[] color, Vec3 cam, Matrix4fc modelView) {
+        return addSourceRaw(n, srcX, srcY, srcZ, intensity, color[0], color[1], color[2], cam, modelView);
     }
 
     /** El nivel del cliente (para el tinte del bioma). Null si no hay. */
@@ -343,17 +359,18 @@ public final class DynLightSource {
                     continue;
                 }
                 double ey = ent.getY() + ent.getBbHeight() * 0.6;
-                BlockState state = null;
+                // [DELTA] LUMINA (2026-10-21): el ITEM (no solo su BlockState) => la CUBETA DE
+                // LAVA ilumina tambien cuando la TIRAS (el General: "cuando la tiro no ilumina").
+                ItemStack heldStack = null;
                 if (ent instanceof LivingEntity living) {
-                    state = bestHand(living);
+                    heldStack = bestHandItem(living);
                 } else if (ent instanceof ItemEntity item) {
-                    state = blockStateOf(item.getItem());
+                    heldStack = item.getItem();
                 }
-                if (state != null) {
-                    int e = state.getLightEmission();
+                if (heldStack != null) {
+                    int e = handLevel(heldStack);
                     if (e > 0) {
-                        float[] c = EmitterColor.of(state, mc.level, (int) Math.floor(ent.getX()),
-                                (int) Math.floor(ey), (int) Math.floor(ent.getZ()));
+                        float[] c = handColor(heldStack, ent.getX(), ey, ent.getZ());
                         DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (e / 15.0f) * GAIN,
                                 c[0], c[1], c[2], radius, cam.x, cam.y, cam.z,
                                 (float) look.x, (float) look.y, (float) look.z);
@@ -367,10 +384,11 @@ public final class DynLightSource {
                 }
                 // [DELTA] LUMINA (2026-10-21): LOS EMISORES DE LORE (moviles/transitorios => SPLAT).
                 //
-                // EL WARDEN: "muy leve" (lo pidio el General): es un sentido, no una lampara => un
-                // nivel 3 de 15, y verde (el color de su eco).
+                // EL WARDEN: "muy leve" (lo pidio el General), pero el 2026-10-21 (tarde) dijo que
+                // "ilumina demasiado poquito" => subio de nivel 3 a 6 (sigue siendo la fuente mas
+                // tenue de todas, pero se ve). Verde (el color de su eco).
                 if (ent instanceof net.minecraft.world.entity.monster.warden.Warden) {
-                    DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (3 / 15.0f) * GAIN,
+                    DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (6 / 15.0f) * GAIN,
                             WARDEN_R, WARDEN_G, WARDEN_B, radius, cam.x, cam.y, cam.z,
                             (float) look.x, (float) look.y, (float) look.z);
                 }
@@ -388,6 +406,14 @@ public final class DynLightSource {
                         && cloud.getParticle() == net.minecraft.core.particles.ParticleTypes.DRAGON_BREATH) {
                     DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (7 / 15.0f) * GAIN,
                             BREATH_R, BREATH_G, BREATH_B, radius, cam.x, cam.y, cam.z,
+                            (float) look.x, (float) look.y, (float) look.z);
+                }
+                // EL ALIENTO DE DRAGON, "EL OBJETO" (2026-10-21, tarde): el General aclaro que se
+                // referia al OBJETO (la bola de fuego que lanza el dragon: la `DragonFireball`) y que
+                // la nube tambien valia. Las dos: la bola (nivel 10, el color de su fuego) y la nube.
+                if (ent instanceof net.minecraft.world.entity.projectile.DragonFireball) {
+                    DynLightCandidates.offer(ent.getX(), ey, ent.getZ(), (10 / 15.0f) * GAIN,
+                            CRYSTAL_R, BREATH_G, BREATH_B, radius, cam.x, cam.y, cam.z,
                             (float) look.x, (float) look.y, (float) look.z);
                 }
             }
@@ -419,6 +445,53 @@ public final class DynLightSource {
             return main;
         }
         return off.getLightEmission() > main.getLightEmission() ? off : main;
+    }
+
+    /**
+     * [DELTA] LUMINA (2026-10-21): EL NIVEL DE EMISION DE UN <b>ITEM</b> (0 = no ilumina).
+     *
+     * <p>Cubre los dos caminos: un item que es un BLOQUE (una antorcha: por
+     * {@code getLightEmission()}) y un item que es una FUENTE SIN SER BLOQUE (la cubeta de lava, que
+     * antes no iluminaba ni en la mano ni tirada).</p>
+     */
+    private static int handLevel(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return 0;
+        }
+        BlockState state = blockStateOf(stack);
+        if (state != null) {
+            return state.getLightEmission();
+        }
+        return team.visceral.organellium.render.lighting.LoreEmitters.itemLevel(stack);
+    }
+
+    /** El color de un item emisor (el de su bloque, o el de la regla de lore). */
+    private static float[] handColor(ItemStack stack, double srcX, double srcY, double srcZ) {
+        BlockState state = blockStateOf(stack);
+        if (state != null) {
+            return EmitterColor.of(state, nivel(), (int) Math.floor(srcX), (int) Math.floor(srcY),
+                    (int) Math.floor(srcZ));
+        }
+        float[] lore = team.visceral.organellium.render.lighting.LoreEmitters.itemColor(stack);
+        return lore != null ? lore : new float[] { 1.0f, 1.0f, 1.0f };
+    }
+
+    /**
+     * [DELTA] LUMINA (2026-10-21): el item de la mano que mas ilumina (o null). Cubre los items que
+     * NO son bloques (la cubeta de lava), que antes se perdian por el camino de solo-BlockItem.
+     */
+    private static ItemStack bestHandItem(LivingEntity living) {
+        ItemStack main = living.getMainHandItem();
+        ItemStack off = living.getOffhandItem();
+        int e1 = handLevel(main);
+        int e2 = handLevel(off);
+        if (e1 <= 0) {
+            return e2 > 0 ? off : null;
+        }
+        if (e2 <= 0) {
+            return main;
+        }
+        return e2 > e1 ? off : main;
     }
 
     /**

@@ -81,9 +81,12 @@ public final class TransientLightSources {
      * @param power la potencia de la explosion (la del paquete: 4 = TNT).
      */
     public static void explosion(double x, double y, double z, float power) {
-        float radius = Math.min(12.0f, 3.0f + power * 1.5f);
+        // [DELTA] LUMINA (2026-10-21): el General dijo que la TNT "tiene muy poco rango, apenas me
+        // alejo 20 bloques y se muere" => el radio subio de 9 a ~20 bloques (la TNT tiene power 4) y
+        // la vida de 0,7 s a 1,2 s (el destello dura mas).
+        float radius = Math.min(24.0f, 8.0f + power * 3.0f);
         // El color del fuego: blanco-naranja. El nivel: una explosion es MUY brillante.
-        offer(x, y, z, 1.0f, 0.65f, 0.30f, 1.0f, 0.7f, radius);
+        offer(x, y, z, 1.0f, 0.65f, 0.30f, 1.0f, 1.2f, radius);
     }
 
     /** Pasa el tiempo: descuenta la vida y compacta la lista. Se llama una vez por frame. */

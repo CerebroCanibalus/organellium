@@ -50,6 +50,10 @@ public final class LoreEmitters {
     private static final float[] REDSTONE_RGB = { 1.00f, 0.08f, 0.05f };
     /** El magma encendido: naranja caliente. */
     private static final float[] MAGMA_RGB = { 1.00f, 0.38f, 0.06f };
+    /** La cubeta de lava: magma liquido, naranja. */
+    private static final float[] LAVA_RGB = { 1.00f, 0.45f, 0.10f };
+    /** El aliento de dragon (la nube y el frasco): gris-violeta. */
+    private static final float[] BREATH_RGB = { 0.62f, 0.50f, 0.78f };
     /** El torchflower: verde (la flor de la cueva de los arcos). */
     private static final float[] TORCHFLOWER_RGB = { 0.45f, 0.95f, 0.35f };
 
@@ -129,6 +133,47 @@ public final class LoreEmitters {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /**
+     * [DELTA] LUMINA (2026-10-21): LOS <b>ITEMS</b> QUE SON FUENTES DE LUZ SIN SER BLOQUES.
+     *
+     * <p>El motor descubre los emisores por {@code BlockState.getLightEmission()}, y un item que no
+     * es un bloque (una {@code BucketItem}) no llega por ahi. La <b>cubeta de lava</b> es el caso: el
+     * General la pidio (2026-10-21) y la complains que "cuando la tiro no ilumina" (el item tirado
+     * es una entidad, y su ruta era solo para {@code BlockItem}).</p>
+     *
+     * @return el nivel (0 = no ilumina)
+     */
+    public static int itemLevel(net.minecraft.world.item.ItemStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return 0;
+        }
+        // La cubeta de lava: lleva magma dentro => ilumina como la lava (nivel 15).
+        if (stack.is(net.minecraft.world.item.Items.LAVA_BUCKET)) {
+            return 15;
+        }
+        // [DELTA] LUMINA (2026-10-21, tarde): el ITEM `dragon_breath` (el General lopidio
+        // explicitamente: "me refiero al objeto dragon_breath"). Es un frasco con el aliento del
+        // dragon => ilumina como la nube (nivel 7, gris-violeta).
+        if (stack.is(net.minecraft.world.item.Items.DRAGON_BREATH)) {
+            return 7;
+        }
+        return 0;
+    }
+
+    /** El color de un item fuente (null si no es uno). */
+    public static float[] itemColor(net.minecraft.world.item.ItemStack stack) {
+        if (stack == null) {
+            return null;
+        }
+        if (stack.is(net.minecraft.world.item.Items.LAVA_BUCKET)) {
+            return LAVA_RGB;
+        }
+        if (stack.is(net.minecraft.world.item.Items.DRAGON_BREATH)) {
+            return BREATH_RGB;
+        }
+        return null;
     }
 
     /**

@@ -91,7 +91,23 @@ void main() {
         // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (solo al termino del campo, no al
         // cielo). Mismo cambio que en terrain.vsh.
         own *= orgEntityShadow(preWavePos);
-        lightCol = Color.rgb * skyTerm + mix(Color.rgb * blockTerm, own, fld.a);
+        // [DELTA] LUMINA (2026-10-21): EL TINTE DEL BLOQUE TAMBIEN SE APLICA AL CAMPO.
+//
+// EL BUG (reportado por el General): 'el agua, iluminada solo por nuestras luces, se pone GRIS; no
+// adquiere el color de nuestras luces ni lo combina con su color azulado'.
+//
+// LA CAUSA (una linea): el sprite del AGUA es GRIS a proposito (en vanilla el tinte del bioma lo
+// colorea: la luz de vanilla es BLANCA, asi que el agua sale azul). En nuestro camino, cuando manda
+// el CAMPO, el termino de bloque de vanilla (que lleva el tinte: Color.rgb * blockTerm) se
+// REEMPLAZA por own (la irradiancia del campo) SIN el tinte => el agua se queda con su sprite
+// gris => GRIS. Y el mismo bug afecta a cualquier bloque con tinte (la hierba, las hojas).
+//
+// EL ARREGLO: la irradiancia del campo se tiñe con el color del bloque, A MEDIA FUERZA
+// (mix(1, tint, 0.5)). Al 100% (el producto puro de vanilla) el agua se apagaria muchisimo (su
+// tinte es 0,2/0,4/0,9) y la hierba con una antorcha quedaria verde sucio. Al 50% el agua COMBINA
+// el color de nuestras luces con su azulado (que es lo que pidio el General) sin perder brillo, y
+// la hierba recupera su verde. Los bloques SIN tinte (la piedra) no cambian: su tint es blanco.
+lightCol = Color.rgb * skyTerm + mix(Color.rgb * blockTerm, own * mix(vec3(1.0), Color.rgb, 0.5), fld.a);
         // [DELTA] F-SUN (2026-10-19): la parte de CIELO, suelta, para el fragment (ver terrain.vsh).
         vSkyPart = Color.rgb * skyTerm;
     } else {
