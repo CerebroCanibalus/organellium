@@ -1,3 +1,5 @@
+// [DELTA] Organellium (2026-10-22) - Modificado sobre Volcanic (vendor net/vulkanmod): el splash de la
+// esquina es NUESTRO logo (el tipo estampa, 32x32: es el tamano al que se dibuja) en vez de volcanic.png.
 package net.vulkanmod.mixin.screen;
 
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -6,7 +8,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.LoadingOverlay;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
-import net.vulkanmod.Initializer;
 import net.vulkanmod.render.gui.splash.SplashParticles;
 import net.vulkanmod.render.gui.splash.SplashParticles.Ember;
 import net.vulkanmod.render.gui.splash.SplashParticles.Smoke;
@@ -53,8 +54,9 @@ public class LoadingOverlayM {
 
     @Inject(method = "<init>", at = @At("TAIL"))
     public void init(CallbackInfo ci) {
+        // [DELTA] Organellium (2026-10-22): nuestro splash (la estampa, 32x32 = el tamano del blit).
         volcanic$splash = ResourceLocation.fromNamespaceAndPath(
-                Initializer.MOD_ID, "volcanic.png"
+                "organellium", "textures/organellium/gui/logo_stamp.png"
         );
     }
 

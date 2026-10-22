@@ -1,3 +1,7 @@
+// [DELTA] Organellium (2026-10-22) - Modificado sobre Volcanic (vendor net/vulkanmod): el icono de la
+// entrada del motor es NUESTRO logo. La entrada la retira OrganelliumVendorMenu, pero si esa retirada
+// fallase (p.ej. el vendor renombra la entrada), al menos la marca que el jugador ve sigue siendo la
+// nuestra. (^-^)
 package net.vulkanmod.config.gui;
 
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
@@ -17,7 +21,7 @@ public class ModSettingsRegistry {
 
     ModSettingsRegistry() {
         ModSettingsEntry vulkanModSettings = new ModSettingsEntry(Component.literal("Volcanic").withStyle(ChatFormatting.DARK_RED),
-                                                                  () -> ResourceLocation.fromNamespaceAndPath("vulkanmod", "volcanic.png"),
+                                                                  () -> ResourceLocation.fromNamespaceAndPath("organellium", "textures/organellium/gui/logo.png"),
                                                                   Options::getOptionPages,
                                                                   () -> Initializer.CONFIG.write());
         this.addModEntry(vulkanModSettings);

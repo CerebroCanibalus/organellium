@@ -45,9 +45,9 @@ import java.util.List;
 
 public final class OrganelliumVendorMenu {
 
-    /** El icono del mod (el mismo que usan nuestras pantallas). (^-^) */
+    /** El icono del mod (el logo detallado, el mismo que usa la pantalla de opciones propia). (^-^) */
     private static final ResourceLocation ICON = ResourceLocation.fromNamespaceAndPath(
-            Organellium.MODID, "textures/organellium/gui/logo_transparent.png");
+            Organellium.MODID, "textures/organellium/gui/logo.png");
 
     /** La marca que el vendor puso a su propia entrada; se retira de la lista. (o_O) */
     private static final String VENDOR_ENTRY_NAME = "Volcanic";

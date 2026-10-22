@@ -47,7 +47,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 public class OrganelliumVideoOptionsScreen extends Screen {
-    private static final ResourceLocation LOGO_LOCATION = ResourceLocation.fromNamespaceAndPath(Organellium.MODID, "textures/organellium/gui/logo_transparent.png");
+    // [DELTA] 2026-10-22: el logo del mod es el PROPIO (logo detallado, 256x256 desde el arte de 32).
+    private static final ResourceLocation LOGO_LOCATION = ResourceLocation.fromNamespaceAndPath(Organellium.MODID, "textures/organellium/gui/logo.png");
     private static final int LOGO_SIZE = 256;
 
     private static final AtomicReference<Component> tabFrameSelectedTab = new AtomicReference<>(null);
