@@ -611,7 +611,7 @@ public final class OrganelliumGpuRegionProducer {
             }
         }
         // La geometria del lattice se REPITE aqui a proposito: `produceOne` tambien se llama con
-        // arrays compartidos y no debe depender de los locales del que los construyo. (⌒‿⌒)
+        // arrays compartidos y no debe depender de los locales del que los construyo. (âŒ’â€¿âŒ’)
         int nX = REGION_BLOCKS / cellW + 1;
         int nZ = nX;
         int y0 = minYCell * cellH;

@@ -150,9 +150,62 @@ public final class OrganelliumGpuDfKernels {
     public static void prepare(OrganelliumDfClCompiler.Compiled tree) {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (!dev.isAvailable() || buildFailedGlobal.get()) return;
-        synchronized (GPU_LOCK) {
-            getOrBuild(dev, tree);
+        // [DELTA] (2026-10-22) S2-a: EL BUILD NO TOMA `GPU_LOCK`.
+        // POR QUE (medido, pregen radio 8, 3 reps): el build de OpenCL de un filler tarda
+        // minutos y se hacia con `GPU_LOCK` en la mano => los 2 hilos del POOL quedaban dentro y
+        // el latido, que necesita `evalTree` (mismo lock), no podia producir NADA:
+        // `regiones=10 producidas=1-2 sin_lattice=2805` y la tasa -20,6%.
+        // Los builds se serializan entre si con `BUILDER` (un hilo), no con el lock de dispatch:
+        // crear/compilar un programa NO usa la cola de comandos, asi que no compite con un
+        // `clEnqueueNDRangeKernel` en vuelo. (μ_μ)
+        getOrBuild(dev, tree);
+    }
+
+    /** Un solo hilo para los builds: serializa las compilaciones sin frenar los dispatches. */
+    private static final java.util.concurrent.ExecutorService BUILDER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "organellium-dfcl-builder");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /** Arboles con build en curso (para no encolar dos veces el mismo). */
+    private static final java.util.Set<String> PREPARANDOSE =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** @return true si el programa del arbol ya esta construido (no bloquea). */
+    public static boolean listo(OrganelliumDfClCompiler.Compiled tree) {
+        return tree != null && PROGRAMS.containsKey(keyOf(tree));
+    }
+
+    /**
+     * [DELTA] (2026-10-22) S2-a: construye el programa EN SU HILO, sin bloquear a quien llama.
+     *
+     * <p>Lo llama el productor (hilos del POOL): antes pagaba el build dentro del pool y con
+     * `GPU_LOCK`, y eso dejaba al latido sin poder evaluar. Ahora el pool solo encola el build y
+     * sigue sirviendo lo que ya esta listo; la region se re-pide en la siguiente ola.
+     */
+    public static void prepareAsync(OrganelliumDfClCompiler.Compiled tree) {
+        if (tree == null || listo(tree)) {
+            return;
         }
+        final String clave = keyOf(tree);
+        if (!PREPARANDOSE.add(clave)) {
+            return;
+        }
+        long t0 = System.nanoTime();
+        BUILDER.execute(() -> {
+            try {
+                prepare(tree);
+                LOGGER.info("[W-GPU dfcl] S2-a: build ASINCRONO de {} en {} ms",
+                        clave, (System.nanoTime() - t0) / 1_000_000L);
+            } catch (Throwable t) {
+                LOGGER.warn("[W-GPU dfcl] S2-a: build asincrono fallo ({}): {}",
+                        clave, t.toString());
+            } finally {
+                PREPARANDOSE.remove(clave);
+            }
+        });
     }
 
     public static double[] evalTree(OrganelliumDfClCompiler.Compiled tree,
