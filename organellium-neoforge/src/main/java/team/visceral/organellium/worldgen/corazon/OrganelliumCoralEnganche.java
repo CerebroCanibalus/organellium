@@ -113,6 +113,9 @@ public final class OrganelliumCoralEnganche {
          */
         final Set<Long> pedidas = java.util.concurrent.ConcurrentHashMap.newKeySet();
         volatile int celdaPorCpu;
+    /** [DELTA] (2026-10-22) EL SPLIT del fallo: estructura (barba) vs cuadro no listo. */
+    volatile int porBarba;
+    volatile int porCuadroNulo;
         volatile int chunksServidos;
 
         // [DELTA] (2026-10-22) EL CORAZON CABLEADO (I0-I6 -> el enganche). El latido PRODUCE los
@@ -171,6 +174,7 @@ public final class OrganelliumCoralEnganche {
         if (team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
                 .barbaDelChunk(sm, chunk.getPos()) != null) {
             est.celdaPorCpu++;
+            est.porBarba++;
             return false;
         }
         CorazonCeldas.Celda celda = CorazonCeldas.de(chunk.getPos().x, chunk.getPos().z);
@@ -194,6 +198,7 @@ public final class OrganelliumCoralEnganche {
         }
         if (cuadro == null) {
             est.celdaPorCpu++;
+            est.porCuadroNulo++;
             return false;
         }
         List<net.minecraft.core.BlockPos> fluidos = OrganelliumCoralEscritura.volcar(cuadro, chunk);
@@ -295,7 +300,7 @@ public final class OrganelliumCoralEnganche {
                 ajustes.noiseSettings().getCellWidth(), ajustes.noiseSettings().getCellHeight());
         // [DELTA] (2026-10-22) EL CORAZON CABLEADO: el dueno (el coral), la cola con RUTA CRITICA
         // (ordenada por cercania al interes) y el latido en su PROPIO hilo. La ENTREGA del latido
-        // es lo que produce el cuadro (corona, monda, riÃ±on, base y reglas) POR DELANTE del chunk.
+        // es lo que produce el cuadro (corona, monda, riÃƒÆ’Ã‚Â±on, base y reglas) POR DELANTE del chunk.
         if (LATIDO) {
             nuevo.dueno = new CorazonGpuDueno(celda -> sesionDe(nuevo, celda, rs));
             nuevo.listos = new CorazonListos(null, true);
@@ -326,6 +331,20 @@ public final class OrganelliumCoralEnganche {
                         rs.router().initialDensityWithoutJaggedness());
             } catch (Throwable t) {
                 LOGGER.warn("[W-GPU coral] A3: la precarga async fallo ({})", t.toString());
+            }
+            // [DELTA] (2026-10-22) S3-b: LA PLANTILLA TAMBIEN. `sesionDe` compila la plantilla
+            // (compileSlots + 5 fillers + la medula) y esa compilacion caia en el PRIMER que la
+            // pidiera: con el latido encendido la pagaba EL LATIDO (`producidas=0` durante todo
+            // el pregen, medido) y sin latido la pagaba el primer chunk de la primera celda.
+            // Se compila aqui y queda en PLANTILLAS: los dos caminos la encuentran caliente.
+            try {
+                long t0 = System.nanoTime();
+                sesionDe(nuevo, CorazonCeldas.de(0, 0), rs);
+                LOGGER.info("[W-GPU coral] S3-b: plantilla compilada en {} ms",
+                        (System.nanoTime() - t0) / 1_000_000L);
+            } catch (Throwable t) {
+                LOGGER.warn("[W-GPU coral] S3-b: la plantilla no se pudo precompilar ({})",
+                        t.toString());
             }
         });
         LOGGER.info("[W-GPU coral] ENGANCHADO en {}: motor={} seed={} paleta={} latido={} prewarm={}",
@@ -459,10 +478,13 @@ public final class OrganelliumCoralEnganche {
                 // [DELTA] (2026-10-22) LA AMORTIZACION, en una linea: cuantos chunks PREGUNTAN
                 // por celda y cuantos se sirven. Si preguntas/celda ~16 y servidas/celda ~4, la
                 // puerta pierde chunks; si preguntas/celda ~4, la celda nunca se llega a pedir.
+                + " barba=" + est.porBarba + " cuadroNulo=" + est.porCuadroNulo
                 + " | ASK preguntas=" + preguntas + " servidas=" + est.chunksServidos
                 + " celdasPedidas=" + celdas + " celdasCompletas=" + est.celdasCompletas
                 + " preg/celda=" + (celdas == 0 ? 0 : preguntas / celdas)
-                + " serv/celda=" + (celdas == 0 ? 0 : est.chunksServidos / celdas);
+                + " serv/celda=" + (celdas == 0 ? 0 : est.chunksServidos / celdas)
+                + " | " + team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer
+                        .diagnostico();
     }
 
     /** [DELTA] Olvida el estado de un mundo (al cerrarlo). Para el latido. */

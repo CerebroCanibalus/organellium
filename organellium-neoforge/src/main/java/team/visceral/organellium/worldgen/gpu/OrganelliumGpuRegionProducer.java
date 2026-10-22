@@ -100,6 +100,28 @@ public final class OrganelliumGpuRegionProducer {
     }
 
     /**
+     * [DELTA] (2026-10-22) EL DIAGNOSTICO DEL PRODUCTOR en una linea. Los contadores de motivo
+     * existian desde el principio y NUNCA se leyeron: sin esto, "cuadroNulo=412" no distingue
+     * "no se ha producido todavia" (latencia/orden: S3) de "vivo pero EVICTADO" (LRU pequena) de
+     * "geometria distinta" (contrato roto). (o_O)
+     */
+    public static String diagnostico() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("regiones=").append(regionsProduced.get())
+                .append(" servidas=").append(regionsServed.get())
+                .append(" drops=").append(requestsDropped.get());
+        for (int i = 0; i < MISS.length; i++) {
+            sb.append(' ').append(MISS_REASONS[i].replace('-', '_')).append('=').append(MISS[i].get());
+        }
+        int vivas = 0;
+        for (Map<Long, Lattice> m : REGIONS.values()) {
+            vivas += m.size();
+        }
+        sb.append(" vivas=").append(vivas).append(" arbolesVivos=").append(REGIONS.size());
+        return sb.toString();
+    }
+
+    /**
      * Lattice de esquinas de UNA region para UN filler: array denso indexado, no hash map
      * (O(1) y ~113 KB por region-filler en vez de cientos).
      *
@@ -392,6 +414,101 @@ public final class OrganelliumGpuRegionProducer {
         }
     }
 
+    /**
+     * [DELTA] (2026-10-22) S1: pide los N arboles de UNA celda en UN SOLO trabajo del pool.
+     *
+     * <p>POR QUE: los 5 fillers de una celda comparten las mismas coordenadas. Pedirlos por
+     * separado construia los arrays 5 veces y, peor, repartia los 5 lattices en 5 tareas =>
+     * `medula()` (que necesita los cinco) no podia servir la celda hasta la ultima. Medido antes:
+     * `serv/celda=1`. Ahora la celda entra al pool como UNA unidad y sus 5 lattices aparecen
+     * juntos.
+     */
+    public static void requestAll(java.util.List<OrganelliumDfClCompiler.Compiled> trees,
+                                  int startX, int startZ, int cellW, int cellH,
+                                  int minYCell, int countY) {
+        if (disabled || trees == null || trees.isEmpty()
+                || cellW <= 0 || cellH <= 0 || countY <= 0) {
+            return;
+        }
+        int originX = originOf(startX);
+        int originZ = originOf(startZ);
+        long key = regionKey(originX, originZ);
+        java.util.List<OrganelliumDfClCompiler.Compiled> faltan =
+                new java.util.ArrayList<>(trees.size());
+        for (OrganelliumDfClCompiler.Compiled c : trees) {
+            if (c == null || c.columnSlots != 0) {
+                continue; // el col-cache es por chunk: una region no puede usarlo (ver cabecera)
+            }
+            Map<Long, Lattice> perTree = REGIONS.computeIfAbsent(fuente(c),
+                    k -> new java.util.concurrent.ConcurrentHashMap<>());
+            if (perTree.containsKey(key)) {
+                continue; // ya servido
+            }
+            Set<Long> inflight = INFLIGHT.computeIfAbsent(fuente(c),
+                    f -> ConcurrentHashMap.newKeySet());
+            if (!inflight.add(key)) {
+                continue; // ya en vuelo
+            }
+            faltan.add(c);
+        }
+        if (faltan.isEmpty()) {
+            return;
+        }
+        if (inflightCount() > MAX_INFLIGHT) {
+            for (OrganelliumDfClCompiler.Compiled c : faltan) {
+                Set<Long> s = INFLIGHT.get(fuente(c));
+                if (s != null) {
+                    s.remove(key);
+                }
+            }
+            requestsDropped.addAndGet(faltan.size());
+            return;
+        }
+        final int ox = originX;
+        final int oz = originZ;
+        final int cw = cellW;
+        final int ch = cellH;
+        final int minY = minYCell;
+        final int nY = countY + 1;
+        POOL.execute(() -> {
+            try {
+                // Los arrays se construyen UNA vez para todos los arboles de la celda. (^o^)
+                int nX = REGION_BLOCKS / cw + 1;
+                int n = nX * nX * nY;
+                int[] xs = new int[n];
+                int[] ys = new int[n];
+                int[] zs = new int[n];
+                int idx = 0;
+                int y0 = minY * ch;
+                for (int j = 0; j < nY; j++) {
+                    int y = y0 + j * ch;
+                    for (int k = 0; k < nX; k++) {
+                        int z = oz + k * cw;
+                        for (int i = 0; i < nX; i++) {
+                            xs[idx] = ox + i * cw;
+                            ys[idx] = y;
+                            zs[idx] = z;
+                            idx++;
+                        }
+                    }
+                }
+                for (OrganelliumDfClCompiler.Compiled c : faltan) {
+                    produceOne(c, ox, oz, cw, ch, minY, nY, key, xs, ys, zs, n);
+                }
+            } catch (Throwable t) {
+                LOGGER.warn("[W-GPU region] produccion de celda fallo (region {},{}, arboles {}): {}",
+                        ox, oz, faltan.size(), t.toString());
+            } finally {
+                for (OrganelliumDfClCompiler.Compiled c : faltan) {
+                    Set<Long> s = INFLIGHT.get(fuente(c));
+                    if (s != null) {
+                        s.remove(key);
+                    }
+                }
+            }
+        });
+    }
+
     private static void enqueueOne(OrganelliumDfClCompiler.Compiled compiled,
                                    int originX, int originZ, int cellW, int cellH,
                                    int minYCell, int countY) {
@@ -441,19 +558,6 @@ public final class OrganelliumGpuRegionProducer {
     private static void produce(OrganelliumDfClCompiler.Compiled compiled,
                                 int originX, int originZ, int cellW, int cellH,
                                 int minYCell, int nY, long key) {
-        // [DELTA] (2026-10-21) PREPARAR EL PROGRAMA. Sin esto `evalTree` devuelve NULL (no hay
-        // programa construido para ese arbol) y la region se descarta EN SILENCIO: el coral
-        // pedia esqueletos que nunca llegaban (medido en el smoke: 289 chunks sin una sola
-        // celda servida). `prepare` BLOQUEA (minutos en el primer build) => va en el hilo del
-        // productor (aqui), NUNCA en el worker del worldgen; despues queda en la cache de disco.
-        if (PREPARADOS.add(fuente(compiled))) {
-            try {
-                OrganelliumGpuDfKernels.prepare(compiled);
-            } catch (Throwable t) {
-                LOGGER.warn("[W-GPU region] prepare fallo (arbol {}): {}",
-                        OrganelliumGpuDfKernels.keyOf(compiled), t.toString());
-            }
-        }
         // Lattice: del origen de la region al borde +1 columna (los chunks vecinos COMPARTEN
         // la columna del borde => 17, no 20). x = x0 + i*cellW, y = minYCell*cellH + j*cellH.
         int nX = REGION_BLOCKS / cellW + 1;
@@ -476,7 +580,41 @@ public final class OrganelliumGpuRegionProducer {
                 }
             }
         }
+        produceOne(compiled, originX, originZ, cellW, cellH, minYCell, nY, key,
+                xs, ys, zs, n);
+    }
 
+    /**
+     * [DELTA] (2026-10-22) S1: una evaluacion para UN arbol con los arrays YA construidos.
+     *
+     * <p>POR QUE: los 5 fillers de una celda comparten EXACTAMENTE las mismas coordenadas
+     * (14.161 puntos x 3 ints = 170 KB por filler). Construirlos 5 veces y lanzar 5 tareas
+     * separadas en el pool costaba 4 construcciones de arrays de mas y, sobre todo, hacia que los
+     * 5 lattices de la celda llegaran ESCALONADOS: `medula()` necesita LOS CINCO, asi que la
+     * celda no se podia servir hasta la ultima tarea (medido antes de S3-a: serv/celda=1).
+     */
+    private static void produceOne(OrganelliumDfClCompiler.Compiled compiled,
+                                   int originX, int originZ, int cellW, int cellH,
+                                   int minYCell, int nY, long key,
+                                   int[] xs, int[] ys, int[] zs, int n) {
+        // [DELTA] (2026-10-21) PREPARAR EL PROGRAMA. Sin esto `evalTree` devuelve NULL (no hay
+        // programa construido para ese arbol) y la region se descarta EN SILENCIO: el coral
+        // pedia esqueletos que nunca llegaban (medido en el smoke: 289 chunks sin una sola
+        // celda servida). `prepare` BLOQUEA (minutos en el primer build) => va en el hilo del
+        // productor (aqui), NUNCA en el worker del worldgen; despues queda en la cache de disco.
+        if (PREPARADOS.add(fuente(compiled))) {
+            try {
+                OrganelliumGpuDfKernels.prepare(compiled);
+            } catch (Throwable t) {
+                LOGGER.warn("[W-GPU region] prepare fallo (arbol {}): {}",
+                        OrganelliumGpuDfKernels.keyOf(compiled), t.toString());
+            }
+        }
+        // La geometria del lattice se REPITE aqui a proposito: `produceOne` tambien se llama con
+        // arrays compartidos y no debe depender de los locales del que los construyo. (⌒‿⌒)
+        int nX = REGION_BLOCKS / cellW + 1;
+        int nZ = nX;
+        int y0 = minYCell * cellH;
         var t0 = System.nanoTime();
         double[] out = OrganelliumGpuDfKernels.evalTree(compiled, xs, ys, zs,
                 originX, originZ, cellW, minYCell * cellH);

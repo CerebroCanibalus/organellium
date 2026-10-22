@@ -168,6 +168,15 @@ public final class OrganelliumCoral {
          * <b>nunca</b> bloquea a la CPU (fue el fallo del camino GPU viejo: 10x mas lento).
          */
         public float[] medula() {
+            // [DELTA] (2026-10-22) S3-a: SE PIDEN TODOS LOS FILLERS QUE FALTEN, NO SOLO EL PRIMERO.
+            // POR QUE (medido): el bucle viejo hacia `request(...)` del PRIMER filler ausente y
+            // `return null`. Con 5 fillers por celda eso son CINCO RONDAS de pedido antes de poder
+            // servir un solo chunk, y el pregen entero dura ~6,6 s => medido `preg/celda=12
+            // serv/celda=1`, `sin_lattice=341` con `drops=0 y vivas=131` (no era saturacion: era
+            // que faltaba pedir).
+            boolean falta = false;
+            java.util.List<OrganelliumDfClCompiler.Compiled> faltan =
+                    new java.util.ArrayList<>(fillerTrees.size());
             for (int f = 0; f < fillerTrees.size(); f++) {
                 boolean ok = OrganelliumGpuRegionProducer.serveLattice(
                         fillerTrees.get(f), scratch, cell.latSize(),
@@ -181,16 +190,25 @@ public final class OrganelliumCoral {
                                         + "cellW={} cellH={} latSize={})", f, cell.startX(),
                                 cell.startZ(), cell.cellW(), cell.cellH(), cell.latSize());
                     }
-                    OrganelliumGpuRegionProducer.request(fillerTrees.get(f),
-                            cell.startX(), cell.startZ(),
-                            cell.cellW(), cell.cellH(), cell.minYCell(), cell.cellCountY());
-                    return null;
+                    faltan.add(fillerTrees.get(f));
+                    falta = true;
+                    continue;
                 }
                 // REGLA: el coral es fp32 => el lattice pasa a float (los valores ya son de
                 // precision float: los fillers se compilan en fp32).
                 for (int i = 0; i < cell.latSize(); i++) {
                     packed[f * cell.latSize() + i] = (float) scratch[i];
                 }
+            }
+            if (!faltan.isEmpty()) {
+                // [DELTA] (2026-10-22) S1: la celda entra al productor como UNA unidad (los 5
+                // fillers comparten coordenadas) => sus lattices llegan juntos y no escalonados.
+                OrganelliumGpuRegionProducer.requestAll(faltan,
+                        cell.startX(), cell.startZ(),
+                        cell.cellW(), cell.cellH(), cell.minYCell(), cell.cellCountY());
+            }
+            if (falta) {
+                return null;
             }
             // El ORIGEN va como argumento: la sesion de la medula es COMPARTIDA por arbol.
             return medula.upsample(packed, fillerTrees.size(), cell.latSize(), cell.nBlocks(),
