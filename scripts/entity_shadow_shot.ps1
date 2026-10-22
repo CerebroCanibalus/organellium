@@ -90,6 +90,32 @@ function Set-EngineProps {
     Set-Content -Path $cfg -Value $lines -Encoding ASCII
 }
 
+# [DELTA] LUMINA (2026-10-21): las claves de la ILUMINACION van a SU archivo
+# (`config/organellium-light.properties`), que es el que las posee (las perillas del menu de
+# opciones). Si fueran al archivo del motor, el archivo de LUMINA (que siempre trae su
+# `resolution=1`) las pisaria => el A/B mediria otra cosa (el fallo de P8-ter, otra vez).
+function Set-LuminaProps {
+    param([hashtable]$Props, [string]$GameDir)
+    if (-not $Props -or $Props.Count -eq 0) { return }
+    $cfgDir = Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'organellium-neoforge') (Join-Path $GameDir 'config')
+    $cfg = Join-Path $cfgDir 'organellium-light.properties'
+    if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
+    $lines = @()
+    if (Test-Path $cfg) { $lines = Get-Content $cfg -ErrorAction SilentlyContinue }
+    foreach ($k in $Props.Keys) {
+        $val = $Props[$k]
+        $found = $false
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match ('^\s*' + [regex]::Escape($k) + '\s*=')) {
+                $lines[$i] = "$k=$val"; $found = $true; break
+            }
+        }
+        if (-not $found) { $lines += "$k=$val" }
+        Write-Host "[INFO] lumina-props: $k=$val (archivo del juego)"
+    }
+    Set-Content -Path $cfg -Value $lines -Encoding ASCII
+}
+
 # [DELTA] 2026-10-21: el script es el DUEÑO del cliente de pruebas => mata el cliente que haya
 # vivo (si no, ese proceso se COME el `benchmark-request.txt` y la corrida no mide nada: fue lo que
 # paso la primera vez). Con `-KeepAlive` no se mata (para depurar a mano).
@@ -151,6 +177,13 @@ function Restore-EngineProps {
     } elseif (Test-Path $script:cfgPath) {
         Remove-Item $script:cfgPath -Force -ErrorAction SilentlyContinue
     }
+    # [DELTA] LUMINA (2026-10-21): el archivo de iluminacion tambien se restaura (si no, la
+    # siguiente corrida mide con el nivel de esta).
+    if ($null -ne $script:origLumCfg) {
+        Set-Content -Path $script:lumCfgPath -Value $script:origLumCfg -Encoding ASCII -NoNewline
+    } elseif (Test-Path $script:lumCfgPath) {
+        Remove-Item $script:lumCfgPath -Force -ErrorAction SilentlyContinue
+    }
 }
 
 $ScriptRoot = $PSScriptRoot
@@ -208,7 +241,7 @@ if ($ShotName -eq '') { $ShotName = 'eshadow-con-mob' }
 $flags = @(
     '-Dorganellium.render.backend=vulkan',
     '-Dorganellium.render.dynamicLight=true',
-    '-Dorganellium.light.entityShadow=true',
+    '-Dorganellium.lumina.entityShadows=true',
     '-Dorganellium.benchmark.expected=true',
     "-Dorg.gameDir=$($GameDir -replace '\\','/')",
     '-Dorg.world=organellium-bench-1024'
@@ -222,17 +255,28 @@ $flags = @(
 # (`config/organellium-engine.properties`) se SACAN del -D y van SOLO al archivo => el instrumento es
 # INMUNE al cache. (El -Extra manda sobre el valor de la lista base: es el A/B.)
 $script:FILE_KEYS = @(
-    'organellium.light.entityShadow',
-    'organellium.light.entityShadow.strength',
     'organellium.light.shadow.debug',
-    'organellium.light.shadow.lattice',
     'organellium.render.dynamicLight'
 )
+# [DELTA] LUMINA (2026-10-21): las claves de la iluminacion van a SU propio archivo.
+$script:LUMINA_FILE_KEYS = @(
+    'organellium.lumina.resolution',
+    'organellium.lumina.entityShadows',
+    'organellium.lumina.enabled',
+    'organellium.lumina.blockShadows'
+)
 $script:fileProps = @{}
+$script:luminaProps = @{}
 $keepFlags = @()
 foreach ($f in $flags) {
-    if ($f -match '^-D([^=]+)=(.*)$' -and ($script:FILE_KEYS -contains $Matches[1])) {
-        $script:fileProps[$Matches[1]] = $Matches[2]
+    if ($f -match '^-D([^=]+)=(.*)$') {
+        if ($script:FILE_KEYS -contains $Matches[1]) {
+            $script:fileProps[$Matches[1]] = $Matches[2]
+        } elseif ($script:LUMINA_FILE_KEYS -contains $Matches[1]) {
+            $script:luminaProps[$Matches[1]] = $Matches[2]
+        } else {
+            $keepFlags += $f
+        }
     } else {
         $keepFlags += $f
     }
@@ -241,13 +285,16 @@ $flags = $keepFlags
 # [DELTA] P8-ter (2026-10-21): EL LATTICE SE FIJA SIEMPRE (1 por defecto) y el archivo se RESTAURA al
 # terminar. POR QUE: el archivo del juego es persistente => la corrida anterior dejaba su lattice
 # (medido el 2026-10-21: una corrida creed estar en N=1 y corrio en N=2 => una medicion que miente).
-if (-not $script:fileProps.ContainsKey('organellium.light.shadow.lattice')) {
-    $script:fileProps['organellium.light.shadow.lattice'] = '1'
+if (-not $script:luminaProps.ContainsKey('organellium.lumina.resolution')) {
+    $script:luminaProps['organellium.lumina.resolution'] = '1'
 }
 # El archivo original (para restaurarlo al terminar).
 $script:origCfg = $null
+$script:origLumCfg = $null
 $script:cfgPath = Join-Path (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'organellium-neoforge') $GameDir) 'config\organellium-engine.properties'
+$script:lumCfgPath = Join-Path (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'organellium-neoforge') $GameDir) 'config\organellium-light.properties'
 if (Test-Path $script:cfgPath) { $script:origCfg = Get-Content $script:cfgPath -Raw }
+if (Test-Path $script:lumCfgPath) { $script:origLumCfg = Get-Content $script:lumCfgPath -Raw }
 
 # EL REQUEST (el mismo formato que escribe `light_shot.ps1`, pero lo escribimos NOSOTROS porque
 # necesitamos un timeout MAYOR: la escena del proyecto es PESADA (el `fill` de la sala son ~9.000
@@ -288,6 +335,8 @@ function Invoke-Shot([string]$name, [string]$cmds) {
     # El cliente lee las flags del ARCHIVO (`config/organellium-engine.properties`) cuando no hay -D
     # explicito => escribiendolas ahi, el instrumento es inmune al cache.
     Set-EngineProps -Props $script:fileProps -GameDir $GameDir
+# [DELTA] LUMINA (2026-10-21): las claves de iluminacion van a SU archivo.
+Set-LuminaProps -Props $script:luminaProps -GameDir $GameDir
     # [DELTA] 2026-10-21: matar al cliente vivo ANTES de cada disparo (si no, dos clientes a la vez
     # se pelean por el log y por el `benchmark-request.txt` => la captura es de la corrida
     # equivocada; medido: el diff dio 0,03% y el FAIL no tenia nada que ver con la sombra).
@@ -306,7 +355,7 @@ function Invoke-Shot([string]$name, [string]$cmds) {
 # "sombra: lattice=N"). POR QUE: un A/B que no verifica el valor efectivo del flag NO es un A/B
 # (medido el 2026-10-21: la corrida "N=1" arranco con `lattice=4` porque el cache de configuracion
 # de Gradle reenviaba el valor viejo por -D, que PISA al archivo del juego).
-$wantLat = $script:fileProps['organellium.light.shadow.lattice']
+$wantLat = $script:luminaProps['organellium.lumina.resolution']
 $effLat = $null
 $latLog = Join-Path (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'organellium-neoforge') $GameDir) 'logs\latest.log'
 if (Test-Path $latLog) {

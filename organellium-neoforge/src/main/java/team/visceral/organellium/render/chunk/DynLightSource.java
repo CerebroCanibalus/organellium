@@ -91,8 +91,9 @@ public final class DynLightSource {
      * cliente recibe el valor de otra corrida (medido el 2026-10-21).</p>
      */
     private static final boolean ENABLED =
-            team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getBoolean("organellium.render.dynamicLight", false);
+            team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
+                    && team.visceral.organellium.glue.config.OrganelliumFlags
+                            .getBoolean("organellium.render.dynamicLight", false);
 
     /**
      * [DELTA] L2b: GANANCIA de la luz dinamica. Es la unica perilla de brillo y se lee de una

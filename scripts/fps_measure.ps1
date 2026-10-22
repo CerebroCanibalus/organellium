@@ -209,18 +209,34 @@ $flags = @(
 # cosa (medido el 2026-10-21: el lattice 2 llego como 1). => las claves que el cliente lee del ARCHIVO
 # (`config/organellium-engine.properties`) se SACAN del -D y van SOLO al archivo => el instrumento es
 # INMUNE al cache. (El -Extra manda sobre el valor de la lista base: es el A/B.)
+#
+# [DELTA] LUMINA (2026-10-21): LAS CLAVES DE LA ILUMINACION van a SU archivo
+# (`config/organellium-light.properties`), que es el que las posee (las perillas del menu de
+# opciones). Si fueran al archivo del motor, el archivo de LUMINA (que siempre tiene su
+# `resolution=1`) las pisaria => la medicion mediria otra cosa (el fallo de P8-ter, otra vez).
 $FILE_KEYS = @(
-    'organellium.light.entityShadow',
-    'organellium.light.entityShadow.strength',
     'organellium.light.shadow.debug',
-    'organellium.light.shadow.lattice',
     'organellium.render.dynamicLight'
 )
+# Las claves de LUMINA (van a su propio archivo).
+$LUMINA_FILE_KEYS = @(
+    'organellium.lumina.resolution',
+    'organellium.lumina.entityShadows',
+    'organellium.lumina.enabled',
+    'organellium.lumina.blockShadows'
+)
 $fileProps = @{}
+$luminaProps = @{}
 $keepFlags = @()
 foreach ($f in $flags) {
-    if ($f -match '^-D([^=]+)=(.*)$' -and ($FILE_KEYS -contains $Matches[1])) {
-        $fileProps[$Matches[1]] = $Matches[2]
+    if ($f -match '^-D([^=]+)=(.*)$') {
+        if ($FILE_KEYS -contains $Matches[1]) {
+            $fileProps[$Matches[1]] = $Matches[2]
+        } elseif ($LUMINA_FILE_KEYS -contains $Matches[1]) {
+            $luminaProps[$Matches[1]] = $Matches[2]
+        } else {
+            $keepFlags += $f
+        }
     } else {
         $keepFlags += $f
     }
@@ -230,30 +246,41 @@ $flags = $keepFlags
 # al terminar. POR QUE: el archivo del juego es persistente => la corrida anterior dejaba su lattice
 # (medido el 2026-10-21: la corrida "lat1" corrio con N=2 porque el archivo todavia lo tenia =>
 # una medicion que compara N=1 con N=2 y no lo dice).
-if (-not $fileProps.ContainsKey('organellium.light.shadow.lattice')) {
-    $fileProps['organellium.light.shadow.lattice'] = '1'
+if (-not $luminaProps.ContainsKey('organellium.lumina.resolution')) {
+    $luminaProps['organellium.lumina.resolution'] = '1'
 }
 $cfgDir = Join-Path $reqDir 'config'
 $cfg = Join-Path $cfgDir 'organellium-engine.properties'
+$lumCfg = Join-Path $cfgDir 'organellium-light.properties'
 $origCfg = $null
+$origLumCfg = $null
 if (Test-Path $cfg) { $origCfg = Get-Content $cfg -Raw }
-if ($fileProps.Count -gt 0) {
-    if (-not (Test-Path $cfgDir)) { New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null }
-    $cfgLines = @()
-    if (Test-Path $cfg) { $cfgLines = Get-Content $cfg -ErrorAction SilentlyContinue }
-    foreach ($k in $fileProps.Keys) {
-        $v = $fileProps[$k]
+if (Test-Path $lumCfg) { $origLumCfg = Get-Content $lumCfg -Raw }
+
+# Escribe unas claves en un archivo de configuracion (crea el archivo si no esta), preservando el
+# resto (header, comentarios y las demas claves).
+function Write-PropsTo {
+    param([string]$Path, [hashtable]$Props, [string]$Label)
+    if ($Props.Count -eq 0) { return }
+    $dir = Split-Path -Parent $Path
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $lines = @()
+    if (Test-Path $Path) { $lines = Get-Content $Path -ErrorAction SilentlyContinue }
+    foreach ($k in $Props.Keys) {
+        $v = $Props[$k]
         $found = $false
-        for ($i = 0; $i -lt $cfgLines.Count; $i++) {
-            if ($cfgLines[$i] -match ('^\s*' + [regex]::Escape($k) + '\s*=')) {
-                $cfgLines[$i] = "$k=$v"; $found = $true; break
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match ('^\s*' + [regex]::Escape($k) + '\s*=')) {
+                $lines[$i] = "$k=$v"; $found = $true; break
             }
         }
-        if (-not $found) { $cfgLines += "$k=$v" }
-        Write-Host "[INFO] fps_measure: engine-props $k=$v (archivo del juego)"
+        if (-not $found) { $lines += "$k=$v" }
+        Write-Host "[INFO] fps_measure: $Label $k=$v (archivo del juego)"
     }
-    Set-Content -Path $cfg -Value $cfgLines -Encoding ASCII
+    Set-Content -Path $Path -Value $lines -Encoding ASCII
 }
+Write-PropsTo -Path $cfg -Props $fileProps -Label 'engine-props'
+Write-PropsTo -Path $lumCfg -Props $luminaProps -Label 'lumina-props'
 
 Write-Host "[INFO] fps_measure: la corrida '$Label' (mobs=$Mobs, ventana=${Seconds}s + ${Warmup}s de calentamiento)"
 Write-Host "[INFO] fps_measure: el limite de FPS esta DESCAPADO (framerateLimit:0)"
@@ -281,6 +308,14 @@ if ($null -ne $origCfg) {
 } elseif (Test-Path $cfg) {
     Remove-Item $cfg -Force -ErrorAction SilentlyContinue
 }
+# [DELTA] LUMINA (2026-10-21): el archivo de iluminacion tambien se restaura (si no, la corrida
+# siguiente mide con el nivel de esta).
+if ($null -ne $origLumCfg) {
+    Set-Content -Path $lumCfg -Value $origLumCfg -Encoding ASCII -NoNewline
+    Write-Host "[INFO] fps_measure: organellium-light.properties restaurado"
+} elseif (Test-Path $lumCfg) {
+    Remove-Item $lumCfg -Force -ErrorAction SilentlyContinue
+}
 
 # ============================================================================================
 # 7) LEER EL LOG Y RESUMIR.
@@ -292,7 +327,7 @@ if ($null -ne $origCfg) {
 # "lattice=1" y la medicion era de N=4. AHORA: si el log no dice el nivel pedido, la corrida ABORTA
 # (no se escribe ningun JSON => no hay tabla mentirosa). VA DESPUES del restore del archivo (si no,
 # el abort dejaba el lattice de la corrida en el directorio de juego).
-$wantLattice = $fileProps['organellium.light.shadow.lattice']
+$wantLattice = $luminaProps['organellium.lumina.resolution']
 $effLattice = $null
 $logCheck = Join-Path $reqDir 'logs\latest.log'
 if (Test-Path $logCheck) {

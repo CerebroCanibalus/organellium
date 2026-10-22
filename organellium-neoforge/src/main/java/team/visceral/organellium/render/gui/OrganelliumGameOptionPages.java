@@ -44,6 +44,9 @@ public class OrganelliumGameOptionPages {
     // Seccion Worldgen (2026-10-08): opciones de motor -> organellium-engine.properties.
     private static final team.visceral.organellium.render.gui.options.storage.EngineOptionsStorage engineOpts =
             new team.visceral.organellium.render.gui.options.storage.EngineOptionsStorage();
+    // [DELTA] LUMINA (2026-10-21): seccion de iluminacion -> organellium-light.properties.
+    private static final team.visceral.organellium.render.gui.options.storage.LuminaOptionsStorage luminaOpts =
+            new team.visceral.organellium.render.gui.options.storage.LuminaOptionsStorage();
 
     private static int computeMaxRangeForRenderDistance(@SuppressWarnings("SameParameterValue") int injectedRenderDistance) {
         if(vanillaOpts.getData().renderDistance().values() instanceof OptionInstance.IntRange range) {
@@ -553,6 +556,62 @@ public class OrganelliumGameOptionPages {
 
         return new OptionPage(StandardOptions.Pages.WORLDGEN,
                 Component.translatable("organellium.options.pages.worldgen"),
+                ImmutableList.copyOf(groups));
+    }
+
+    /**
+     * [DELTA] LUMINA (2026-10-21): la seccion de ILUMINACION del menu de opciones: las cuatro
+     * perillas que el General pidio (resolucion, sombras de entidades, sombras de bloques y el motor
+     * entero). Persistencia = {@code config/organellium-light.properties} (el mismo archivo que
+     * escribe el motor en la primera jugada); los flags se leen en static final =&gt;
+     * REQUIRES_GAME_RESTART (la UI avisa en Apply).
+     */
+    public static OptionPage lumina() {
+        List<OptionGroup> groups = new ArrayList<>();
+
+        groups.add(OptionGroup.createBuilder()
+                .setId(StandardOptions.Group.LIGHTING)
+                .add(OptionImpl.createBuilder(boolean.class, luminaOpts)
+                        .setId(StandardOptions.Option.LUMINA_ENGINE)
+                        .setName(Component.translatable("organellium.options.lumina.engine.name"))
+                        .setTooltip(Component.translatable("organellium.options.lumina.engine.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.engine = value, opts -> opts.engine)
+                        .setImpact(OptionImpact.HIGH)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .add(OptionImpl.createBuilder(team.visceral.organellium.glue.config.LuminaQuality.class, luminaOpts)
+                        .setId(StandardOptions.Option.LUMINA_RESOLUTION)
+                        .setName(Component.translatable("organellium.options.lumina.resolution.name"))
+                        .setTooltip(Component.translatable("organellium.options.lumina.resolution.tooltip"))
+                        .setControl(option -> new CyclingControl<>(option, team.visceral.organellium.glue.config.LuminaQuality.class))
+                        .setBinding((opts, value) -> opts.resolution = value.lattice,
+                                opts -> team.visceral.organellium.glue.config.LuminaQuality.ofLattice(opts.resolution))
+                        .setImpact(OptionImpact.MEDIUM)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .add(OptionImpl.createBuilder(boolean.class, luminaOpts)
+                        .setId(StandardOptions.Option.LUMINA_ENTITY_SHADOWS)
+                        .setName(Component.translatable("organellium.options.lumina.entity_shadows.name"))
+                        .setTooltip(Component.translatable("organellium.options.lumina.entity_shadows.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.entityShadows = value, opts -> opts.entityShadows)
+                        .setImpact(OptionImpact.MEDIUM)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .add(OptionImpl.createBuilder(boolean.class, luminaOpts)
+                        .setId(StandardOptions.Option.LUMINA_BLOCK_SHADOWS)
+                        .setName(Component.translatable("organellium.options.lumina.block_shadows.name"))
+                        .setTooltip(Component.translatable("organellium.options.lumina.block_shadows.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.blockShadows = value, opts -> opts.blockShadows)
+                        .setImpact(OptionImpact.MEDIUM)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .build());
+
+        return new OptionPage(StandardOptions.Pages.LUMINA,
+                Component.translatable("organellium.options.pages.lumina"),
                 ImmutableList.copyOf(groups));
     }
 

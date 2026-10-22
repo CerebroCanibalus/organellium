@@ -27,6 +27,8 @@ public final class StandardOptions {
         public static final OptionIdentifier<Void> PERFORMANCE = OptionIdentifier.create(OrganelliumConstants.MODID, "performance");
         public static final OptionIdentifier<Void> ADVANCED = OptionIdentifier.create(OrganelliumConstants.MODID, "advanced");
         public static final OptionIdentifier<Void> WORLDGEN = OptionIdentifier.create(OrganelliumConstants.MODID, "worldgen");
+        // [DELTA] LUMINA (2026-10-21): la pagina del motor de iluminacion.
+        public static final OptionIdentifier<Void> LUMINA = OptionIdentifier.create(OrganelliumConstants.MODID, "lumina");
     }
 
     public static class Option {
@@ -77,5 +79,10 @@ public final class StandardOptions {
         public static final ResourceLocation WORLDGEN_RUST_SURFACE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_rust_surface");
         public static final ResourceLocation WORLDGEN_FAST_NOISE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_fast_noise");
         public static final ResourceLocation WORLDGEN_SMOOTH_SENDING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_smooth_sending");
+        // [DELTA] LUMINA (2026-10-21): las cuatro perillas del motor de iluminacion.
+        public static final ResourceLocation LUMINA_ENGINE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_engine");
+        public static final ResourceLocation LUMINA_RESOLUTION = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_resolution");
+        public static final ResourceLocation LUMINA_ENTITY_SHADOWS = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_entity_shadows");
+        public static final ResourceLocation LUMINA_BLOCK_SHADOWS = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_block_shadows");
     }
 }

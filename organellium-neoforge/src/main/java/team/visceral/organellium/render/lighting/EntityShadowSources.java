@@ -116,16 +116,14 @@ public final class EntityShadowSources {
      * [DELTA] P8-ter (2026-10-21): EL FLAG DE LA SOMBRA DE ENTIDADES (default OFF: es un A/B, lo
      * decide el General con sus ojos).
      *
-     * <p>Se lee con {@link team.visceral.organellium.glue.config.OrganelliumFlags#getBoolean} => el
-     * <b>-D explicito manda</b> y, si no hay, el <b>archivo del jugador</b>
-     * ({@code config/organellium-engine.properties}). POR QUE: el camino de pruebas pasa los flags
-     * por Gradle, y el CACHE DE CONFIGURACION de Gradle puede reusar una configuracion vieja => el
-     * cliente recibe el valor de otra corrida => el A/B "sombra OFF" podia no apagar la sombra
-     * (medido el 2026-10-21).</p>
+     * <p>[DELTA] LUMINA (2026-10-21): ahora lo decide el USUARIO
+     * ({@code organellium.lumina.entityShadows}, o la clave vieja
+     * {@code organellium.light.entityShadow}) =&gt; {@link team.visceral.organellium.glue.config.LuminaConfig}
+     * lo lee con el -D explicito por delante, luego el archivo del jugador
+     * ({@code config/organellium-light.properties}), luego el default.</p>
      */
     public static final boolean ENABLED =
-            team.visceral.organellium.glue.config.OrganelliumFlags
-                    .getBoolean("organellium.light.entityShadow", false);
+            team.visceral.organellium.glue.config.LuminaConfig.entityShadowsEnabled();
 
     /**
      * [DELTA] P8-ter (2026-10-21): la atenuacion de la sombra (0 = sin sombra; 1 = sombra total).

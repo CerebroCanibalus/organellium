@@ -14,6 +14,13 @@ public class OrganelliumPreLaunch {
         // inicializen DESPUES y vean los system properties ya inyectados. Fail-soft interno.
         team.visceral.organellium.glue.config.EngineAutoConfig.run();
 
+        // [DELTA] LUMINA (2026-10-21): la configuracion de ILUMINACION del jugador. PRIMERA JUGADA
+        // -> escribe config/organellium-light.properties (las cuatro perillas, comentadas en los dos
+        // idiomas); luego solo LEE (nunca re-escribe = respeta las ediciones del jugador).
+        // ANTES que los static final de los flags de luz (LuminaConfig) se inicializen, para que
+        // vean el archivo ya escrito. Fail-soft interno.
+        team.visceral.organellium.glue.config.LuminaConfig.run();
+
         if(FMLLoader.getDist() == Dist.CLIENT) {
             GraphicsAdapterProbe.findAdapters();
             OrganelliumWorkarounds.init();

@@ -155,6 +155,19 @@ public final class VoxelOccupancy {
 
     /** Construye el bitmask leyendo el chunk del nivel. Devuelve {@link #EMPTY} si la seccion es aire. */
     private static long[] build(LevelReader level, int sx, int sy, int sz) {
+        // [DELTA] LUMINA (2026-10-21): LAS SOMBRAS DE BLOQUES OFF = la grilla de solidez va VACIA
+        // => `solidRel` (el include compartido) no encuentra nada solido => NINGUN compute ocluye
+        // (ni el near tier, ni el far tier, ni el rebote, ni el splat dinamico) => la luz atraviesa
+        // los muros (luz plana).
+        //
+        // POR QUE ESTE PUNTO Y NO OTRO: la grilla de solidez es la UNICA fuente de oclusion de todo
+        // el motor (los 5 computes leen el MISMO include, `organellium_occlusion.glsl`) => vaciarla
+        // aqui apaga las sombras de bloques de una vez, sin tocar ningun shader y sin desincronizar
+        // el espejo de CPU (`VoxelOcclusion.occluded`, que usa ESTA MISMA cache) => la sonda de
+        // paridad sigue viendo lo mismo que la GPU.
+        if (!team.visceral.organellium.glue.config.LuminaConfig.blockShadowsEnabled()) {
+            return EMPTY;
+        }
         ChunkAccess access = level.getChunk(sx, sz, ChunkStatus.FULL, false);
         if (!(access instanceof LevelChunk chunk)) {
             return null;

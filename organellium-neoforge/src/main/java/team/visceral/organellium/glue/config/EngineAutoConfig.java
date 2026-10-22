@@ -127,6 +127,13 @@ public final class EngineAutoConfig {
 
     /**
      * Perfil conservador validado. Exposed para tests (cores inyectables).
+     *
+     * <p>[DELTA] LUMINA (2026-10-21): la iluminacion NO va aqui. OJO: `applyIfAbsent` convierte
+     * CADA clave de este archivo en un system property =&gt; si la clave de LUMINA estuviera aqui, su
+     * "true" PISARIA el valor del archivo del jugador
+     * ({@code organellium-light.properties}) =&gt; el jugador no podria apagar el motor. El archivo
+     * de iluminacion POSEE sus cuatro claves enteras (y se escribe en la primera jugada con los
+     * defaults: motor ON).</p>
      */
     static Properties detectProfile(int cores) {
         Properties p = new Properties();
@@ -169,9 +176,21 @@ public final class EngineAutoConfig {
         }
         int applied = 0;
         int skipped = 0;
+        int lumina = 0;
         for (String key : props.stringPropertyNames()) {
             String value = props.getProperty(key);
             if (key.isBlank() || value == null || value.isBlank()) {
+                continue;
+            }
+            // [DELTA] LUMINA (2026-10-21): las claves de la ILUMINACION NO se inyectan aqui.
+            // POR QUE: al inyectarlas, una clave del ARCHIVO DEL MOTOR se vuelve indistinguible de
+            // un -D explicito => el motor leeria el archivo equivocado (medido el 2026-10-21: el log
+            // decia `sombras_entidades=true` con el default OFF, por la clave VIEJA
+            // `organellium.light.entityShadow=true` que dejo una corrida del instrumento). LUMINA
+            // lee sus claves por su cuenta, con su propio orden (-D > archivo de luz > archivo del
+            // motor).
+            if (LuminaConfig.ownsKey(key)) {
+                lumina++;
                 continue;
             }
             if (System.getProperty(key) != null) {
@@ -181,8 +200,9 @@ public final class EngineAutoConfig {
             System.setProperty(key, value.trim());
             applied++;
         }
-        LOGGER.info("[AutoConfig] {} aplicadas, {} omitidas por -D explicito ({})",
-                applied, skipped, path.getFileName());
+        LOGGER.info("[AutoConfig] {} aplicadas, {} omitidas por -D explicito, {} de LUMINA "
+                        + "(las lee LUMINA) ({})",
+                applied, skipped, lumina, path.getFileName());
     }
 
     private static int cores() {

@@ -110,9 +110,16 @@ public final class OrganelliumField {
     public static final boolean STRICT_OCCLUSION =
             Boolean.getBoolean("organellium.light.field.strictOcclusion");
 
-    /** Kill-switch con el patron `?` del proyecto: default TRUE, `-D...=false` lo apaga. */
+    /**
+     * Kill-switch con el patron `?` del proyecto: default TRUE, `-D...=false` lo apaga.
+     *
+     * <p>[DELTA] LUMINA (2026-10-21): el motor de iluminacion LUMINA entero lo apaga. Si esta OFF,
+     * el juego usa la luz de VANILLA (el campo no se hornea ni se muestrea, y las sombras de
+     * entidades, la del sol y la luz dinamica tambien estan OFF).</p>
+     */
     public static final boolean ENABLED =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.light.field", "true"));
+            team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
+                    && !"false".equalsIgnoreCase(System.getProperty("organellium.light.field", "true"));
 
     /**
      * Kill-switch del MUESTREO (no del horneado): {@code -Dorganellium.light.field.sample=false} deja el
@@ -124,7 +131,8 @@ public final class OrganelliumField {
      * es dueno de ella).
      */
     public static final boolean SAMPLE =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.sample", "true"));
+            team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
+                    && !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.sample", "true"));
 
     /**
      * MODO DEBUG (instrumento, default OFF): el fragment pinta la luz del campo CRUDA, sin composicion
@@ -274,18 +282,10 @@ public final class OrganelliumField {
      * <p>Se llama UNA vez, al principio de {@link #init()} (antes de crear el atlas).</p>
      */
     private static void initShadowLayout() {
-        int n = 1;
-        String raw = flagString("organellium.light.shadow.lattice");
-        if (raw != null) {
-            try {
-                n = Integer.parseInt(raw.trim());
-            } catch (NumberFormatException e) {
-                n = 1;
-            }
-        }
-        if (n != 1 && n != 2 && n != 4) {
-            n = 1;                            // solo potencias de dos => la rejilla sale exacta
-        }
+        // [DELTA] LUMINA (2026-10-21): la resolucion la pide el USUARIO (`organellium.lumina.resolution`,
+        // o la clave vieja `organellium.light.shadow.lattice`); el valor effective lo decide
+        // `LuminaConfig.lightResolution()` (que ya aplica el -D > archivo > default y recorta a 1/2/4).
+        int n = team.visceral.organellium.glue.config.LuminaConfig.lightResolution();
         SHADOW_LATTICE = n;
         SHADOW_SUB = 16 * n;
         SHADOW_GRID = (int) Math.ceil(Math.sqrt(SHADOW_SUB));

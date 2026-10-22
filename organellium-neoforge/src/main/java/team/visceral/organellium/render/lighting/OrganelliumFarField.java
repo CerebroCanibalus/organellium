@@ -56,9 +56,15 @@ import static org.lwjgl.vulkan.VK10.vkCmdPipelineBarrier;
  */
 public final class OrganelliumFarField {
 
-    /** Kill-switch del far tier (default ON). */
+    /**
+     * Kill-switch del far tier (default ON).
+     *
+     * <p>[DELTA] LUMINA (2026-10-21): con el motor LUMINA OFF, el far tier esta OFF (el juego va
+     * a la luz de vanilla).</p>
+     */
     public static final boolean ENABLED =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.light.far", "true"));
+            team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
+                    && !"false".equalsIgnoreCase(System.getProperty("organellium.light.far", "true"));
 
     /**
      * [DELTA] P7 (2026-10-20): LA ESCALA GLOBAL DEL FAR TIER. Default 1.0.

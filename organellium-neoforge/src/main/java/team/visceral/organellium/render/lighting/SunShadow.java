@@ -73,6 +73,18 @@ public final class SunShadow {
      *
      * <p>Para reactivarlo: {@code -Dorganellium.render.sunShadow=true}.
      */
+    /**
+     * [DELTA] LUMINA (2026-10-21): EL F-SUN **NO** ES UNA PERILLA DE LUMINA.
+     *
+     * <p>POR QUE (decision del General, 2026-10-21): "las sombras del SUN-F no deben estar anadidas
+     * ni activables porque quedaron hechas a medias". Este sistema (el CSM del vendor: 3 cascadas,
+     * PCF, y el fade del borde) esta a MEDIAS: nunca se ha visto con relieve y su_encoder no esta
+     * previsto. => LUMINA NO lo expone y NO lo activa (sigue siendo OFF, con su flag de
+     * desarrollo aparte). Las sombras de bloques de LUMINA son las del CAMPO DE IRRADIANCIA (la
+     * oclusion de los muros), que es otra cosa.</p>
+     *
+     * <p>Se deja el flag propio (OFF) para que el experimentally se pueda mirar a mano.</p>
+     */
     public static final boolean ENABLED = "true".equalsIgnoreCase(
             System.getProperty("organellium.render.sunShadow", "false"));
 

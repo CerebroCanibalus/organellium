@@ -43,9 +43,15 @@ import team.visceral.organellium.Organellium;
  */
 public final class OrganelliumLightmap {
 
-    /** Kill-switch (patron `?` del proyecto: default TRUE, `-D...=false` deja el lightmap de vanilla). */
+    /**
+     * Kill-switch (patron `?` del proyecto: default TRUE, `-D...=false` deja el lightmap de vanilla).
+     *
+     * <p>[DELTA] LUMINA (2026-10-21): con el motor LUMINA OFF, tambien se apaga nuestro lightmap
+     * =&gt; el juego usa el lightmap de VANILLA entero.</p>
+     */
     public static final boolean ENABLED =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.light.lightmap", "true"));
+            team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
+                    && !"false".equalsIgnoreCase(System.getProperty("organellium.light.lightmap", "true"));
 
     /**
      * CUANTO PESA EL NIVEL DE BLOQUE <b>PARA LOS CONSUMIDORES QUE NO SON EL TERRENO</b>.

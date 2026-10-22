@@ -477,6 +477,21 @@ neoForge {
     providers.systemProperty("organellium.light.shadow.lattice").orNull?.let {
         systemProperty("organellium.light.shadow.lattice", it)
     }
+    // [DELTA] LUMINA (2026-10-21): LAS CUATRO PERILLAS DE LA ILUMINACION (las del menu de opciones
+    // y del archivo del jugador). Los defaults viven en el codigo (`LuminaConfig`) => patron `orNull`
+    // (si se forzaran aqui, el default del codigo quedaria pisado: el bug sistemico de flags).
+    providers.systemProperty("organellium.lumina.enabled").orNull?.let {
+        systemProperty("organellium.lumina.enabled", it)
+    }
+    providers.systemProperty("organellium.lumina.resolution").orNull?.let {
+        systemProperty("organellium.lumina.resolution", it)
+    }
+    providers.systemProperty("organellium.lumina.entityShadows").orNull?.let {
+        systemProperty("organellium.lumina.entityShadows", it)
+    }
+    providers.systemProperty("organellium.lumina.blockShadows").orNull?.let {
+        systemProperty("organellium.lumina.blockShadows", it)
+    }
     // [DELTA] P8 (2026-10-21): la luz DINAMICA (la antorcha en la mano). El default vive en el
     // codigo (`DynLightSource.ENABLED`, OFF) => con `orNull` no se pisa (bug sistemico de flags).
     providers.systemProperty("organellium.render.dynamicLight.gain").orNull?.let {
