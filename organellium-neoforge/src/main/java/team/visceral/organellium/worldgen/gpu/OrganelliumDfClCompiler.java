@@ -135,6 +135,12 @@ public final class OrganelliumDfClCompiler {
     private final List<DensityFunction> fillerOrder = new ArrayList<>();
 
     /**
+     * [DELTA] (2026-10-21) Modo FUNCION DE DISPOSITIVO (el riñon): el programa que se emite no
+     * lleva kernel, lleva UNA funcion con este nombre (para inlinarla en otro kernel).
+     */
+    private String deviceName; // null = modo kernel
+
+    /**
      * [DELTA] (2026-10-21) Geometria del lattice para el modo slots.
      *
      * <p>El lattice de una region cubre exactamente la celda: celdas de 4 bloques en X/Z y
@@ -207,6 +213,30 @@ public final class OrganelliumDfClCompiler {
     public static synchronized Compiled compileSlots(DensityFunction root, SlotParams sp) {
         OrganelliumDfClCompiler c = new OrganelliumDfClCompiler(sp);
         c.fp32 = true;
+        c.initFields();
+        String result = c.emitCall(root, "ix", "iy", "iz");
+        return c.finish(result);
+    }
+
+    /**
+     * [DELTA] (2026-10-21) LA FUNCION DE DISPOSITIVO: un arbol compilado como UNA FUNCION
+     * (no como kernel) para INLINARLO en otro kernel.
+     *
+     * <p>PARA QUE: el riñon necesita el {@code barrierNoise} POR BLOQUE dentro de su propio
+     * kernel (ese ruido decide el borde entre dos acuiferos: la "presion"). Sin esto habria
+     * que evaluarlo en un pase aparte y pasar 6 MB de buffer por celda =&gt; con esto el kernel
+     * lo calcula en el punto donde hace falta, sin buffer ni pase extra.
+     *
+     * <p>El fuente devuelto lleva el preludio (los helpers: {@code leaf_eval}, {@code mth_lerp},
+     * ...) + las funciones del arbol + {@code static double <nombre>(int ix,int iy,int iz, ...)}
+     * =&gt; se concatena DELANTE del kernel que lo llame. La firma de los buffers es la MISMA que
+     * la del camino normal (perms/oxys/amps/leafParams/colScratch + el grid de columnas).
+     */
+    public static synchronized Compiled compileDeviceFunction(DensityFunction root, String nombre,
+                                                              boolean fp32) {
+        OrganelliumDfClCompiler c = new OrganelliumDfClCompiler((CellParams) null);
+        c.fp32 = fp32;
+        c.deviceName = nombre;
         c.initFields();
         String result = c.emitCall(root, "ix", "iy", "iz");
         return c.finish(result);
@@ -992,6 +1022,27 @@ public final class OrganelliumDfClCompiler {
                     innerDfsSlots, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder, true);
         }
 
+        // [DELTA] (2026-10-21) MODO FUNCION DE DISPOSITIVO (el riñon): el preludio + las
+        // funciones del arbol + UNA funcion con el nombre pedido (sin kernel) => el kernel
+        // que la llame se concatena DESPUES y puede llamarla por bloque.
+        if (deviceName != null) {
+            String header = KERNEL_TEMPLATE.substring(0, KERNEL_TEMPLATE.indexOf("__FUNCS__"));
+            String srcDev = header + functions.toString()
+                    + "static double " + deviceName + "(int ix, int iy, int iz,"
+                    + " __global const uchar *allPerms, __global const double *allOxys,"
+                    + " __global const double *allAmps, __global const double *leafParams,"
+                    + " __global const double *colScratch,"
+                    + " const int gBaseX, const int gBaseZ, const int cellW) {\n"
+                    + "    return " + resultExpr + ";\n"
+                    + "}\n";
+            srcDev = arreglarFirmas(srcDev);
+            srcDev = fp32 ? aplicarFp32(srcDev) : srcDev;
+            LOGGER.info("[W-GPU dfcl] funcion de dispositivo '{}': hojas={} chars={} fp32={}",
+                    deviceName, leafOrder.size(), srcDev.length(), fp32);
+            return new Compiled(srcDev, leafOrder, perms, oxys, amps, leafParams, nSlots,
+                    new java.util.ArrayList<>(), new java.util.ArrayList<>(), fillerOrder, fp32);
+        }
+
         String srcOut = KERNEL_TEMPLATE
                 .replace("__FUNCS__", functions.toString())
                 .replace("__BODY__", "")
@@ -1002,21 +1053,7 @@ public final class OrganelliumDfClCompiler {
         // renombrado (leafParamsCol).
         // OJO: hay DOS variantes de llamada - con espacios (fn bodies formateados)
         // y sin espacios (emitCall/raiz). Y las DEFS deben conservar su ')' final.
-        srcOut = srcOut.replace(
-                ", allPerms, allOxys, allAmps, leafParams)",
-                ", allPerms, allOxys, allAmps, leafParams, colScratch, gBaseX, gBaseZ, cellW)");
-        srcOut = srcOut.replace(
-                ",allPerms,allOxys,allAmps,leafParams)",
-                ",allPerms,allOxys,allAmps,leafParams,colScratch,gBaseX,gBaseZ,cellW)");
-        srcOut = srcOut.replace(
-                "__global const double *leafParams)",
-                "__global const double *leafParams, __global const double *colScratch,"
-                        + " const int gBaseX, const int gBaseZ, const int cellW)");
-        // Variante de funciones generadas (ensureFunction): estrella pegada al tipo.
-        srcOut = srcOut.replace(
-                "__global const double* leafParams)",
-                "__global const double* leafParams, __global const double* colScratch,"
-                        + " const int gBaseX, const int gBaseZ, const int cellW)");
+        srcOut = arreglarFirmas(srcOut);
 
         // WG-A: modo FP32 — conversion global double->float. Los literales
         // hex-float doubles se convierten implicitamente al asignar (redondeo a
@@ -1039,6 +1076,30 @@ public final class OrganelliumDfClCompiler {
         }
         return new Compiled(srcOut, leafOrder, perms, oxys, amps, leafParams, nSlots,
                 innerDfs, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder, fp32);
+    }
+
+    /**
+     * [DELTA] (2026-10-21) El post-ensamblado de firmas (lo comparten el kernel normal y la
+     * funcion de dispositivo): las llamadas y las DEFINICIONES de las funciones llevan el grid
+     * de columnas, asi que tienen que crecer JUNTAS (si no: "undeclared identifier").
+     */
+    private static String arreglarFirmas(String src) {
+        String out = src.replace(
+                ", allPerms, allOxys, allAmps, leafParams)",
+                ", allPerms, allOxys, allAmps, leafParams, colScratch, gBaseX, gBaseZ, cellW)");
+        out = out.replace(
+                ",allPerms,allOxys,allAmps,leafParams)",
+                ",allPerms,allOxys,allAmps,leafParams,colScratch,gBaseX,gBaseZ,cellW)");
+        out = out.replace(
+                "__global const double *leafParams)",
+                "__global const double *leafParams, __global const double *colScratch,"
+                        + " const int gBaseX, const int gBaseZ, const int cellW)");
+        // Variante de funciones generadas (ensureFunction): estrella pegada al tipo.
+        out = out.replace(
+                "__global const double* leafParams)",
+                "__global const double* leafParams, __global const double* colScratch,"
+                        + " const int gBaseX, const int gBaseZ, const int cellW)");
+        return out;
     }
 
     private int levelCount(PerlinNoise noise) throws Exception {

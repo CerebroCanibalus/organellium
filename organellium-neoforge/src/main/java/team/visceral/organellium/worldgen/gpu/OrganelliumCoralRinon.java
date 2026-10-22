@@ -1,0 +1,336 @@
+// [DELTA] Organellium (2026-10-21) - Module: neoforge
+package team.visceral.organellium.worldgen.gpu;
+
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.QuartPos;
+import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.biome.OverworldBiomeBuilder;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.DensityFunctions;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.NoiseRouter;
+import net.minecraft.world.level.levelgen.PositionalRandomFactory;
+
+import java.util.IdentityHashMap;
+import java.util.Map;
+
+/**
+ * [DELTA] EL RIÑON, LA PARTE DE LA CPU: la <b>tabla</b> del acuifero (los centros y los niveles).
+ *
+ * <p>POR QUE EN LA CPU Y NO EN LA GPU: los centros los sortea el <b>hash posicional</b> de
+ * vanilla ({@code PositionalRandomFactory.at(gx,gy,gz)} -&gt; LCG -&gt; {@code nextInt}) y el nivel
+ * depende de los <b>niveles de superficie</b> (un barrido de la densidad en pasos de 8). Son
+ * <b>decisiones discretas y memoizables</b> (funciones puras del seed y de la posicion) y son
+ * EXACTAS en Java (la aritmetica de vanilla, en double). Portarlas a la GPU seria reimplementar
+ * un hash y un barrido para obtener los MISMOS enteros =&gt; trabajo sin ganancia y con riesgo de
+ * divergencia. La GPU recibe enteros y decide por bloque (la geometria y la presion): esa es la
+ * parte que se paga 1,5 M de veces por celda.
+ *
+ * <p>LAS CACHES (y por que son legitimas): vanilla memoiza por chunk ({@code aquiferCache},
+ * {@code preliminarySurfaceLevel}). Aqui se memoiza por <b>posicion de rejilla</b> y por
+ * <b>columna</b> =&gt; los mismos valores, calculados menos veces (un centro lo comparten hasta 8
+ * celdas del coral y una columna de superficie se reusa entre celdas). Es memoizacion de una
+ * funcion pura: el resultado NO depende de quien pregunte =&gt; el mundo es el mismo.
+ *
+ * <p>NOTA DE COSTO: el barrido de superficie es la parte cara (49 evaluaciones exactas de
+ * {@code initialDensityWithoutJaggedness} por columna). Con la cache por columna se paga UNA vez
+ * por columna de mundo. Si la corrida final lo señala, el siguiente paso es un pase de GPU sobre
+ * las columnas (la tabla ya es la interfaz: no cambia el kernel).
+ */
+public final class OrganelliumCoralRinon {
+
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU");
+
+    /** vanilla: los 13 desplazamientos (en CHUNKS) donde se muestrea la superficie. */
+    private static final int[][] OFFSETS = {
+            {0, 0}, {-2, -1}, {-1, -1}, {0, -1}, {1, -1}, {-3, 0}, {-2, 0},
+            {-1, 0}, {1, 0}, {-2, 1}, {-1, 1}, {0, 1}, {1, 1}
+    };
+
+    /** vanilla: el umbral del barrido de superficie ({@code computePreliminarySurfaceLevel}). */
+    public static final double UMBRAL_SUPERFICIE = 0.390625;
+
+    private static final Map<NoiseRouter, OrganelliumDfClCompiler.Compiled> BARRERAS =
+            new IdentityHashMap<>();
+    private static OrganelliumDfClCompiler.Compiled barreraCero;
+
+    private OrganelliumCoralRinon() {
+    }
+
+    /** [DELTA] El estado de fluido de un centro de la rejilla (vanilla: {@code FluidStatus}). */
+    public record Fluido(int nivel, int tipo) {
+    }
+
+    /**
+     * [DELTA] Las cachés de la tabla: la superficie por columna (snap a 4 bloques) y el centro +
+     * nivel por celda de rejilla. Caches de funciones puras.
+     */
+    public static final class Memoria {
+        private final Long2IntOpenHashMap superficies = new Long2IntOpenHashMap();
+        private final Long2ObjectOpenHashMap<int[]> rejilla = new Long2ObjectOpenHashMap<>();
+
+        public Memoria() {
+            this.superficies.defaultReturnValue(Integer.MIN_VALUE);
+        }
+
+        public int columnas() {
+            return this.superficies.size();
+        }
+
+        public int centros() {
+            return this.rejilla.size();
+        }
+
+        public void limpiar() {
+            this.superficies.clear();
+            this.rejilla.clear();
+        }
+    }
+
+    /**
+     * [DELTA] Los parametros del riñon que salen de los ajustes de generacion del mundo.
+     */
+    public record Parametros(OrganelliumGpuRinon.AguaGlobal global, int minY, int altura,
+                             int cellHeight) {
+    }
+
+    /** [DELTA] Los parametros del riñon desde los ajustes del generador (vanilla al pie de la letra). */
+    public static Parametros parametros(NoiseGeneratorSettings ajustes) {
+        int nivelMar = ajustes.seaLevel();
+        boolean aguaEsLava = ajustes.defaultFluid().is(Blocks.LAVA);
+        OrganelliumGpuRinon.AguaGlobal global = new OrganelliumGpuRinon.AguaGlobal(
+                Math.min(-54, nivelMar), nivelMar, aguaEsLava ? OrganelliumGpuRinon.LAVA
+                : OrganelliumGpuRinon.AGUA);
+        return new Parametros(global, ajustes.noiseSettings().minY(),
+                ajustes.noiseSettings().height(), ajustes.noiseSettings().getCellHeight());
+    }
+
+    /**
+     * [DELTA] LA TABLA de la rejilla: cubre la region y sus vecinos (el kernel busca entre los 12
+     * alrededores de la celda de cada bloque =&gt; se necesita +1 por arriba en X/Z y +/-1 en Y).
+     */
+    public static OrganelliumGpuRinon.Tablas tablas(int bx0, int by0, int bz0,
+                                                    int blocksX, int blocksY, int blocksZ,
+                                                    NoiseRouter router,
+                                                    PositionalRandomFactory random,
+                                                    Parametros params, Memoria mem) {
+        int minGX = Math.floorDiv(bx0 - 5, 16);
+        int maxGX = Math.floorDiv(bx0 + blocksX - 1 - 5, 16) + 1;
+        int minGY = Math.floorDiv(by0 + 1, 12) - 1;
+        int maxGY = Math.floorDiv(by0 + blocksY - 1 + 1, 12) + 1;
+        int minGZ = Math.floorDiv(bz0 - 5, 16);
+        int maxGZ = Math.floorDiv(bz0 + blocksZ - 1 - 5, 16) + 1;
+        int gsX = maxGX - minGX + 1;
+        int gsY = maxGY - minGY + 1;
+        int gsZ = maxGZ - minGZ + 1;
+        int celdas = gsX * gsY * gsZ;
+        int[] centros = new int[celdas * 3];
+        int[] niveles = new int[celdas];
+        byte[] tipos = new byte[celdas];
+        for (int j = 0; j < gsY; j++) {
+            for (int k = 0; k < gsZ; k++) {
+                for (int i = 0; i < gsX; i++) {
+                    int gx = minGX + i;
+                    int gy = minGY + j;
+                    int gz = minGZ + k;
+                    int idx = (j * gsZ + k) * gsX + i;
+                    int[] estado = estadoDe(gx, gy, gz, router, random, params, mem);
+                    centros[idx * 3] = estado[0];
+                    centros[idx * 3 + 1] = estado[1];
+                    centros[idx * 3 + 2] = estado[2];
+                    niveles[idx] = estado[3];
+                    tipos[idx] = (byte) estado[4];
+                }
+            }
+        }
+        return new OrganelliumGpuRinon.Tablas(centros, niveles, tipos,
+                gsX, gsY, gsZ, minGX, minGY, minGZ);
+    }
+
+    /**
+     * [DELTA] El centro y el estado de UNA celda de rejilla (memoizado): el hash posicional de
+     * vanilla + {@code computeFluid}.
+     */
+    public static int[] estadoDe(int gx, int gy, int gz, NoiseRouter router,
+                                 PositionalRandomFactory random, Parametros params,
+                                 Memoria mem) {
+        long clave = BlockPos.asLong(gx, gy, gz);
+        int[] guardado = mem.rejilla.get(clave);
+        if (guardado != null) {
+            return guardado;
+        }
+        RandomSource rs = random.at(gx, gy, gz);
+        int cx = gx * 16 + rs.nextInt(10);
+        int cy = gy * 12 + rs.nextInt(9);
+        int cz = gz * 16 + rs.nextInt(10);
+        Fluido fluido = fluidoDe(cx, cy, cz, router, params, mem);
+        int[] estado = new int[]{cx, cy, cz, fluido.nivel(), fluido.tipo()};
+        mem.rejilla.put(clave, estado);
+        return estado;
+    }
+
+    /**
+     * [DELTA] vanilla: {@code Aquifer.NoiseBasedAquifer.computeFluid} al pie de la letra: el
+     * fluido global, los 13 muestreos de la superficie y el nivel (floodedness/spread) + el tipo
+     * (lavaNoise).
+     */
+    public static Fluido fluidoDe(int x, int y, int z, NoiseRouter router, Parametros params,
+                                  Memoria mem) {
+        Fluido global = globalEn(y, params);
+        int i = Integer.MAX_VALUE;
+        int j = y + 12;
+        int k = y - 12;
+        boolean fluidoPresente = false;
+        for (int[] off : OFFSETS) {
+            int l = x + (off[0] << 4);
+            int i1 = z + (off[1] << 4);
+            int j1 = superficie(l, i1, router, params, mem);
+            int k1 = j1 + 8;
+            boolean esCentral = off[0] == 0 && off[1] == 0;
+            if (esCentral && k > k1) {
+                return global;
+            }
+            boolean arriba = j > k1;
+            if (arriba || esCentral) {
+                Fluido s = globalEn(k1, params);
+                if (en(s, k1) != OrganelliumGpuRinon.AIRE) {
+                    if (esCentral) {
+                        fluidoPresente = true;
+                    }
+                    if (arriba) {
+                        return s;
+                    }
+                }
+            }
+            i = Math.min(i, j1);
+        }
+        int nivel = nivelSuperficie(x, y, z, global, i, fluidoPresente, router);
+        int tipo = tipoFluido(x, y, z, global, nivel, router);
+        return new Fluido(nivel, tipo);
+    }
+
+    /** [DELTA] vanilla: {@code preliminarySurfaceLevel} (snap a 4 bloques + barrido de 8 en 8). */
+    public static int superficie(int x, int z, NoiseRouter router, Parametros params,
+                                 Memoria mem) {
+        int qx = QuartPos.toBlock(QuartPos.fromBlock(x));
+        int qz = QuartPos.toBlock(QuartPos.fromBlock(z));
+        long clave = BlockPos.asLong(qx, 0, qz);
+        int guardado = mem.superficies.get(clave);
+        if (guardado != Integer.MIN_VALUE) {
+            return guardado;
+        }
+        DensityFunction densidad = router.initialDensityWithoutJaggedness();
+        int nivel = Integer.MAX_VALUE;
+        for (int l = params.minY() + params.altura(); l >= params.minY(); l -= params.cellHeight()) {
+            if (densidad.compute(new DensityFunction.SinglePointContext(qx, l, qz))
+                    > UMBRAL_SUPERFICIE) {
+                nivel = l;
+                break;
+            }
+        }
+        mem.superficies.put(clave, nivel);
+        return nivel;
+    }
+
+    /** [DELTA] vanilla: el fluido GLOBAL de la dimension (el picker de
+     * {@code NoiseBasedChunkGenerator.createFluidPicker}). */
+    private static Fluido globalEn(int y, Parametros params) {
+        OrganelliumGpuRinon.AguaGlobal g = params.global();
+        return y < g.nivelLava() ? new Fluido(-54, OrganelliumGpuRinon.LAVA)
+                : new Fluido(g.nivelAgua(), g.tipoAgua());
+    }
+
+    /** [DELTA] vanilla: {@code FluidStatus.at}. */
+    private static int en(Fluido f, int y) {
+        return y < f.nivel() ? f.tipo() : OrganelliumGpuRinon.AIRE;
+    }
+
+    /** [DELTA] vanilla: {@code computeSurfaceLevel}. */
+    private static int nivelSuperficie(int x, int y, int z, Fluido global, int maxSuperficie,
+                                       boolean fluidoPresente, NoiseRouter router) {
+        DensityFunction.SinglePointContext ctx = new DensityFunction.SinglePointContext(x, y, z);
+        double d0;
+        double d1;
+        if (OverworldBiomeBuilder.isDeepDarkRegion(router.erosion(), router.depth(), ctx)) {
+            d0 = -1.0;
+            d1 = -1.0;
+        } else {
+            int i = maxSuperficie + 8 - y;
+            double d2 = fluidoPresente ? Mth.clampedMap((double) i, 0.0, 64.0, 1.0, 0.0) : 0.0;
+            double d3 = Mth.clamp(router.fluidLevelFloodednessNoise().compute(ctx), -1.0, 1.0);
+            double d4 = Mth.map(d2, 1.0, 0.0, -0.3, 0.8);
+            double d5 = Mth.map(d2, 1.0, 0.0, -0.8, 0.4);
+            d0 = d3 - d5;
+            d1 = d3 - d4;
+        }
+        if (d1 > 0.0) {
+            return global.nivel();
+        }
+        if (d0 > 0.0) {
+            return nivelAleatorio(x, y, z, maxSuperficie, router);
+        }
+        return DimensionType.WAY_BELOW_MIN_Y;
+    }
+
+    /** [DELTA] vanilla: {@code computeRandomizedFluidSurfaceLevel}. */
+    private static int nivelAleatorio(int x, int y, int z, int maxSuperficie, NoiseRouter router) {
+        int k = Math.floorDiv(x, 16);
+        int l = Math.floorDiv(y, 40);
+        int i1 = Math.floorDiv(z, 16);
+        int j1 = l * 40 + 20;
+        double d0 = router.fluidLevelSpreadNoise()
+                .compute(new DensityFunction.SinglePointContext(k, l, i1)) * 10.0;
+        int l1 = Mth.quantize(d0, 3);
+        int i2 = j1 + l1;
+        return Math.min(maxSuperficie, i2);
+    }
+
+    /** [DELTA] vanilla: {@code computeFluidType} (el agua profunda puede ser lava). */
+    private static int tipoFluido(int x, int y, int z, Fluido global, int nivel,
+                                  NoiseRouter router) {
+        int tipo = global.tipo();
+        if (nivel <= -10 && nivel != DimensionType.WAY_BELOW_MIN_Y
+                && global.tipo() != OrganelliumGpuRinon.LAVA) {
+            int k = Math.floorDiv(x, 64);
+            int l = Math.floorDiv(y, 40);
+            int i1 = Math.floorDiv(z, 64);
+            double d0 = router.lavaNoise().compute(new DensityFunction.SinglePointContext(k, l, i1));
+            if (Math.abs(d0) > 0.3) {
+                tipo = OrganelliumGpuRinon.LAVA;
+            }
+        }
+        return tipo;
+    }
+
+    /**
+     * [DELTA] La funcion de dispositivo del {@code barrierNoise} de este router (memoizada por
+     * router: el ruido es estable durante la vida del mundo).
+     */
+    public static OrganelliumDfClCompiler.Compiled barrera(NoiseRouter router) {
+        synchronized (BARRERAS) {
+            OrganelliumDfClCompiler.Compiled c = BARRERAS.get(router);
+            if (c == null) {
+                DensityFunction ruido = router.barrierNoise();
+                c = OrganelliumDfClCompiler.compileDeviceFunction(ruido,
+                        OrganelliumGpuRinon.FN_BARRERA, true);
+                BARRERAS.put(router, c);
+            }
+            return c;
+        }
+    }
+
+    /** [DELTA] La barrera NULA (constante 0): para las puertas y para cuando no hay ruido. */
+    public static synchronized OrganelliumDfClCompiler.Compiled barreraCero() {
+        if (barreraCero == null) {
+            barreraCero = OrganelliumDfClCompiler.compileDeviceFunction(
+                    DensityFunctions.constant(0.0), OrganelliumGpuRinon.FN_BARRERA, true);
+        }
+        return barreraCero;
+    }
+}
