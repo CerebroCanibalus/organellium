@@ -28,6 +28,42 @@ public class OrganelliumServerHarness {
     /** Log every 100 ticks = 5s @ 20 TPS. */
     private static final int LOG_INTERVAL_TICKS = 100;
 
+    /** [DELTA] I5: cuenta las ventanas para loguear el gate una vez por minuto. */
+    private static final java.util.concurrent.atomic.AtomicInteger VENTANA_GATE =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * [DELTA] I5: la BASE del gate de la valvula (la corrida SIN valvula). Se fija con
+     * {@code -Dorganellium.valvula.base=p50,p95,tasa} (los tres numeros del A/B) o queda
+     * {@code null} =&gt; los gates de comparacion salen NO JUZGABLE (nunca un verde inventado).
+     */
+    private static final team.visceral.organellium.worldgen.corazon.ValvulaGate.Muestra
+            BASE_VALVULA = baseValvulaDeFlag();
+
+    private static team.visceral.organellium.worldgen.corazon.ValvulaGate.Muestra
+            baseValvulaDeFlag() {
+        String txt = System.getProperty("organellium.valvula.base");
+        if (txt == null || txt.isBlank()) {
+            return null;
+        }
+        try {
+            String[] p = txt.trim().split(",");
+            if (p.length < 3) {
+                LOGGER.warn("[Valvula] organellium.valvula.base='{}' invalido (p50,p95,tasa)", txt);
+                return null;
+            }
+            return new team.visceral.organellium.worldgen.corazon.ValvulaGate.Muestra(0L, 0L,
+                    Double.parseDouble(p[0].trim()), Double.parseDouble(p[1].trim()),
+                    Double.parseDouble(p[2].trim()),
+                    p.length > 3 ? Double.parseDouble(p[3].trim()) : 0.0,
+                    0L, 0L, 0L);
+        } catch (RuntimeException e) {
+            LOGGER.warn("[Valvula] organellium.valvula.base='{}' no se pudo leer: {}", txt,
+                    e.toString());
+            return null;
+        }
+    }
+
     private final TickProfiler tickProfiler = new TickProfiler();
     private final ServerChunkMetrics chunkMetrics =
             new ServerChunkMetrics(ServerChunkMetrics.vanillaChunkStatusPhases());
@@ -200,6 +236,23 @@ public class OrganelliumServerHarness {
             LOGGER.info("{} | {} | {}", ServerChunkPipeline.getInstance().report(),
                     ServerStallWatchdog.getInstance().report(),
                     ServerChunkWaitState.getInstance().report());
+            // [DELTA] I5 (2026-10-21): EL GATE COMPLETO DE LA VALVULA (`fail` y p95, no solo el
+            // p50). Sin base (una corrida sola no tiene contra) los gates de comparacion salen
+            // NO JUZGABLE y el veredicto es INCOMPLETO: el A/B tiene que pasar SU base.
+            // Va cada 12 ventanas (1 minuto) para no inundar el log.
+            try {
+                if (VENTANA_GATE.incrementAndGet() % 12 == 0) {
+                    var muestra = team.visceral.organellium.worldgen.corazon.ValvulaGate.Muestra
+                            .ahora();
+                    for (String linea : team.visceral.organellium.worldgen.corazon.ValvulaGate
+                            .lineas(team.visceral.organellium.worldgen.corazon.ValvulaGate
+                                    .evaluar(muestra, BASE_VALVULA))) {
+                        LOGGER.info(linea);
+                    }
+                }
+            } catch (Throwable t) {
+                LOGGER.warn("[Valvula] el gate no se pudo evaluar: {}", t.toString());
+            }
             // W2-SURFACE: ventana del micro-profiler (dump interno cada ~6 ventanas).
             SurfaceProfiler.getInstance().tickReportWindow();
             // W-S4: ventana del micro-profiler de FEATURES (dump interno cada ~6 ventanas).

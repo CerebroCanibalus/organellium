@@ -208,9 +208,30 @@ public final class ServerChunkPipeline {
         return -1L;
     }
 
+    /**
+     * [DELTA] I5 (2026-10-21): los numeros del gate, sin parsear el reporte.
+     *
+     * @return los fallos (peticiones que no llegaron a ready)
+     */
+    public long fallidas() {
+        return failedCount.sum();
+    }
+
+    /** [DELTA] I5: las peticiones medidas (n de la ventana total). */
+    public long medidas() {
+        return totalCount.sum();
+    }
+
+    /** [DELTA] I5: la tasa de la VENTANA en chunks/s (la X de la Ley de Little). */
+    public double tasa() {
+        long now = System.nanoTime();
+        double ventanaSec = (now - windowStartNanos) / 1e9;
+        long w = windowCount.sum();
+        return ventanaSec > 0.05 ? w / ventanaSec : 0.0;
+    }
+
     /** Reporte de una linea. Sin logs: la decide el que llama (harness / comando). */
-    public String report() {
-        long n = totalCount.sum();
+    public String report() {        long n = totalCount.sum();
         long sumNs = totalSumNs.sum();
         long max = maxNs.get();
         long inflightNow = inflight.size();
