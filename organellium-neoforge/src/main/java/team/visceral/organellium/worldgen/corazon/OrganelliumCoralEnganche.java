@@ -100,6 +100,10 @@ public final class OrganelliumCoralEnganche {
         final Map<Long, OrganelliumCoral.Session> sesiones = new java.util.concurrent.ConcurrentHashMap<>();
         final Map<Long, OrganelliumCoralEscritura.Cuadro> cuadros = new java.util.concurrent.ConcurrentHashMap<>();
         final Map<Long, Integer> servidosPorCelda = new java.util.concurrent.ConcurrentHashMap<>();
+    /** [DELTA] (2026-10-22) Chunks que PREGUNTARON por cada celda (el denominador de servir()). */
+    final Map<Long, Integer> preguntadasPorCelda = new java.util.concurrent.ConcurrentHashMap<>();
+    /** [DELTA] (2026-10-22) Celdas que llegaron a entregar sus 16 chunks. */
+    volatile int celdasCompletas;
         final Set<Long> servidos = java.util.concurrent.ConcurrentHashMap.newKeySet();
         final Map<Long, Object> candados = new java.util.concurrent.ConcurrentHashMap<>();
         /**
@@ -170,6 +174,10 @@ public final class OrganelliumCoralEnganche {
             return false;
         }
         CorazonCeldas.Celda celda = CorazonCeldas.de(chunk.getPos().x, chunk.getPos().z);
+        // [DELTA] (2026-10-22) SONDA DECISIVA: cuantos chunks PREGUNTAN por celda y cuantos se
+        // sirven. Sin esto no se distingue "el cuadro cuesta demasiado" (CPU por celda) de "la
+        // puerta deja pasar 4 de 16" (amortizacion). (o_O)
+        est.preguntadasPorCelda.merge(celda.clave(), 1, Integer::sum);
         // [DELTA] (2026-10-22) EL CORAZON: si el latido esta encendido, se declara el INTERES (la
         // ruta critica ordena por cercania a el) y se piden la celda Y SUS VECINAS, por DELANTE.
         if (LATIDO) {
@@ -198,6 +206,7 @@ public final class OrganelliumCoralEnganche {
         int n = est.servidosPorCelda.merge(celda.clave(), 1, Integer::sum);
         if (n >= CorazonCeldas.LADO * CorazonCeldas.LADO) {
             // La celda ya entrego sus 16 chunks: se suelta la medula y el cuadro (memoria acotada).
+            est.celdasCompletas++;
             est.cuadros.remove(celda.clave());
             est.sesiones.remove(celda.clave());
             est.servidosPorCelda.remove(celda.clave());
@@ -437,11 +446,23 @@ public final class OrganelliumCoralEnganche {
         if (est == null) {
             return "coral=off";
         }
+        long preguntas = 0L;
+        for (int v : est.preguntadasPorCelda.values()) {
+            preguntas += v;
+        }
+        int celdas = est.preguntadasPorCelda.size();
         return "coral=" + est.descriptor.motor() + " chunks=" + est.chunksServidos
                 + " celdas=" + est.cuadros.size() + " producidas=" + est.producidas
                 + " listos=" + (est.listos == null ? 0 : est.listos.tamano())
                 + " latido=" + (est.corazon == null ? 0 : est.corazon.pedidas())
-                + " porCpu=" + est.celdaPorCpu;
+                + " porCpu=" + est.celdaPorCpu
+                // [DELTA] (2026-10-22) LA AMORTIZACION, en una linea: cuantos chunks PREGUNTAN
+                // por celda y cuantos se sirven. Si preguntas/celda ~16 y servidas/celda ~4, la
+                // puerta pierde chunks; si preguntas/celda ~4, la celda nunca se llega a pedir.
+                + " | ASK preguntas=" + preguntas + " servidas=" + est.chunksServidos
+                + " celdasPedidas=" + celdas + " celdasCompletas=" + est.celdasCompletas
+                + " preg/celda=" + (celdas == 0 ? 0 : preguntas / celdas)
+                + " serv/celda=" + (celdas == 0 ? 0 : est.chunksServidos / celdas);
     }
 
     /** [DELTA] Olvida el estado de un mundo (al cerrarlo). Para el latido. */
