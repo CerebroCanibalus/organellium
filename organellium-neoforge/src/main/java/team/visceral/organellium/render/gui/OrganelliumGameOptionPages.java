@@ -302,6 +302,20 @@ public class OrganelliumGameOptionPages {
                         .setEnabled(!ShaderModBridge.isNvidiumEnabled())
                         .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
                         .build())
+                // [DELTA] 2026-10-22: el ANALIZADOR del backend Vulkan (NONE/STATIC/DYNAMIC). Medido:
+                // DYNAMIC baja de 100% a 20,7% de las secciones => ~79% deja de gastar uno de los 15
+                // slots de re-sort por frame. Default ON (json del jugador); no tiene drawback visual
+                // (lo verifico el General frente a agua y vidrio). (^-^)
+                .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)
+                        .setId(StandardOptions.Option.TRANSLUCENT_QUAD_ANALYZER)
+                        .setName(Component.translatable("organellium.options.translucent_quad_analyzer.name"))
+                        .setTooltip(Component.translatable("organellium.options.translucent_quad_analyzer.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setImpact(OptionImpact.MEDIUM)
+                        .setBinding((opts, value) -> opts.performance.useTranslucentQuadAnalyzer = value,
+                                opts -> opts.performance.useTranslucentQuadAnalyzer)
+                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
+                        .build())
                 .build());
 
         groups.add(OptionGroup.createBuilder()

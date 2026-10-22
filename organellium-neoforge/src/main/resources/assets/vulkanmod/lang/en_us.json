@@ -8,7 +8,7 @@
 
   "vulkanmod.options.buttons.apply": "Apply",
   "vulkanmod.options.buttons.undo": "Undo",
-  "vulkanmod.options.buttons.kofi": "Support me",
+  "vulkanmod.options.buttons.kofi": "Support Organellium",
   "vulkanmod.options.buttons.update_available": "Update available!",
 
   "vulkanmod.options.searchFieldPlaceholder": "Search Graphics Settings",
@@ -78,7 +78,7 @@
   "vulkanmod.options.renderScale": "Internal Resolution",
   "vulkanmod.options.renderScale.tooltip": "The resolution the world is rendered at, as a percentage of the window. Lower means more frames and a softer image.",
 
-  "vulkanmod.options.category.vsr": "Volcanic Resolution Scaling",
+  "vulkanmod.options.category.vsr": "Organellium Resolution Scaling",
 
   "vulkanmod.options.vsrPreset": "Resolution Scaling",
   "vulkanmod.options.vsrPreset.off": "Off",
@@ -100,7 +100,7 @@
 
   "vulkanmod.options.pages.shaders": "Shaders",
   "vulkanmod.options.shadersEnabled": "Enable Shaders",
-  "vulkanmod.options.shadersEnabled.tooltip": "Enable Volcanic's native Vulkan post-processing effects.",
+  "vulkanmod.options.shadersEnabled.tooltip": "Enable Organellium's native Vulkan post-processing effects.",
   "vulkanmod.options.selectedShader": "Shader",
   "vulkanmod.options.shader.off": "Off",
   "vulkanmod.options.shader.radiance": "Camille Radiance - dev-v0.1",

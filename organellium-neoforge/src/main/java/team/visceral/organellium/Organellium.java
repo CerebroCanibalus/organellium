@@ -50,13 +50,14 @@ public class Organellium {
             LOGGER.info("[VulkanBackend] backend=vulkan -> bootstrap net.vulkanmod.Initializer");
             new net.vulkanmod.Initializer(modEventBus, modContainer);
 
-            // [DELTA] LUMINA (2026-10-21): con Vulkan, Opciones -> Video abre la pantalla del VENDOR
-            // (net.vulkanmod.config.gui.VOptionScreen), no la nuestra (el mixin nuestro esta bajo el
-            // prefijo "gui/", que el MixinPlugin descarta con el backend Vulkan). Sin esto, las
-            // perillas de LUMINA NO aparecian en ningun sitio (el General: "las configuraciones no
-            // se ven"). El vendor tiene un registro publico de entradas de mod => nos registramos
-            // ahi y la pagina sale en su pantalla, con el boton de Apply.
-            team.visceral.organellium.render.gui.LuminaVendorOptions.register();
+            // [DELTA] LUMINA (2026-10-21) + MENU UNIFICADO (2026-10-22): con Vulkan, Opciones -> Video
+            // abre la pantalla del VENDOR (net.vulkanmod.config.gui.VOptionScreen), no la nuestra (el
+            // mixin nuestro esta bajo el prefijo "gui/", que el MixinPlugin descarta con el backend
+            // Vulkan). El vendor tiene un registro publico de entradas de mod => instalamos ahi UNA
+            // sola entrada con NUESTRO nombre que devuelve sus paginas + las nuestras (LUMINA,
+            // Rendimiento). Sin esto las perillas nuestras no aparecian en ningun sitio (el General:
+            // "las configuraciones no se ven") y la pantalla quedaba partida entre dos marcas. (^-^)
+            team.visceral.organellium.render.gui.OrganelliumVendorMenu.register();
         }
 
         if("true".equals(System.getProperty("organellium.enableGameTest"))) {

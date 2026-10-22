@@ -1,3 +1,7 @@
+// [DELTA] Organellium (2026-10-22) - Module: neoforge
+// REBRANDING: fuera el boton de donaciones del vendor (Ko-fi) y su aviso de actualizacion. Regla del
+// proyecto: las donaciones viven SOLO en el README de GitHub, nunca en la UI. Y el aviso apuntaba al
+// repo de OTRO proyecto (Volcanic), asi que el cliente llamaba a casa de un tercero por nada. (o_O)
 package net.vulkanmod.config.gui;
 
 import com.google.common.collect.Lists;
@@ -121,14 +125,11 @@ public class VOptionScreen extends Screen {
     private VTextInputWidget createSearchField() {
         int rightMargin = 10;
         int padding = 10;
-        int kofiWidth = Minecraft.getInstance().font.width(Component.translatable("vulkanmod.options.buttons.kofi")) + padding;
-        int topBarRight = this.width - kofiWidth - rightMargin;
-
-        if (UpdateChecker.isUpdateAvailable()) {
-            int updateWidth = minecraft.font.width(Component.translatable("vulkanmod.options.buttons.update_available")) + padding;
-            topBarRight -= updateWidth + VGuiConstants.WIDGET_MARGIN;
-        }
-
+        // [DELTA] Organellium (2026-10-22): el boton de apoyo es NUESTRO (ko-fi del General) y reserva
+        // su ancho aqui; el aviso de actualizacion del vendor ya no existe. (^-^)
+        int supportWidth = Minecraft.getInstance().font
+                .width(Component.translatable("vulkanmod.options.buttons.kofi")) + padding;
+        int topBarRight = this.width - supportWidth - rightMargin;
 
         int leftMargin = VGuiConstants.PAGE_BUTTON_WIDTH + MARGIN + 6;
         int width = Math.min(topBarRight - leftMargin - 4, 413);
@@ -292,12 +293,14 @@ public class VOptionScreen extends Screen {
         this.undoButton = new VButtonWidget(x0, y0, buttonWidth, VGuiConstants.WIDGET_HEIGHT,
                 Component.translatable("vulkanmod.options.buttons.undo"), button -> undo());
 
-        int kofiWidth = Minecraft.getInstance().font.width(Component.translatable("vulkanmod.options.buttons.kofi")) + padding;
-
-        int kofiX = this.width - kofiWidth - rightMargin;
-        VButtonWidget supportButton = new VButtonWidget(kofiX, 4, kofiWidth, VGuiConstants.WIDGET_HEIGHT,
+        // [DELTA] Organellium (2026-10-22): el boton de apoyo vuelve, pero es EL NUESTRO: la cuenta del
+        // General (https://ko-fi.com/general_beria). El aviso de actualizacion del repo del vendor NO
+        // vuelve: consultaba la API de GitHub de otro proyecto. (^-^)
+        int supportWidth = Minecraft.getInstance().font.width(Component.translatable("vulkanmod.options.buttons.kofi")) + padding;
+        VButtonWidget supportButton = new VButtonWidget(this.width - supportWidth - rightMargin, 4,
+                supportWidth, VGuiConstants.WIDGET_HEIGHT,
                 Component.translatable("vulkanmod.options.buttons.kofi"),
-                button -> Util.getPlatform().openUri("https://ko-fi.com/rindw"));
+                button -> Util.getPlatform().openUri("https://ko-fi.com/general_beria"));
 
         this.buttons.add(this.applyButton);
         this.buttons.add(doneButton);
@@ -309,19 +312,6 @@ public class VOptionScreen extends Screen {
         this.addWidget(supportButton);
         this.addWidget(this.undoButton);
         this.addWidget(this.searchField);
-
-        if (UpdateChecker.isUpdateAvailable()) {
-            assert minecraft != null;
-            int updateWidth = minecraft.font.width(Component.translatable("vulkanmod.options.buttons.update_available")) + padding;
-            var updateButton = new VButtonWidget(
-                    kofiX - updateWidth - VGuiConstants.WIDGET_MARGIN, 4,
-                    updateWidth, VGuiConstants.WIDGET_HEIGHT,
-                    Component.translatable("vulkanmod.options.buttons.update_available").withStyle(ChatFormatting.UNDERLINE),
-                    button -> Util.getPlatform().openUri(UpdateChecker.RELEASES_URL)
-            );
-            this.buttons.add(updateButton);
-            this.addWidget(updateButton);
-        }
     }
 
     @Override

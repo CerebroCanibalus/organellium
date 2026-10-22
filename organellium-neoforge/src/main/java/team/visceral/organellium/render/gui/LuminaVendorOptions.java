@@ -2,19 +2,14 @@
 package team.visceral.organellium.render.gui;
 
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
-import net.vulkanmod.config.gui.ModSettingsEntry;
 import net.vulkanmod.config.gui.ModSettingsRegistry;
 import net.vulkanmod.config.gui.OptionBlock;
 import net.vulkanmod.config.option.CyclingOption;
-import net.vulkanmod.config.option.OptionPage;
 import net.vulkanmod.config.option.SwitchOption;
 import team.visceral.organellium.Organellium;
 import team.visceral.organellium.glue.config.LuminaConfig;
 import team.visceral.organellium.glue.config.LuminaQuality;
 import team.visceral.organellium.glue.config.LuminaSettings;
-
-import java.util.List;
 
 /**
  * [DELTA] LUMINA (2026-10-21): LAS PERILLAS DE LUMINA EN LA PANTALLA QUE SE ABRE DE VERDAD.
@@ -31,8 +26,10 @@ import java.util.List;
  *
  * <p><b>LA VIA</b>: el vendor tiene un registro publico de entradas de mod
  * ({@link ModSettingsRegistry#addModEntry}) que es lo que dibuja el icono y los botones de pagina
- * en la columna izquierda de su pantalla. Nos registramos ahi => la pagina LUMINA aparece en
- * Opciones -> Video, con el backend que sea.</p>
+ * en la columna izquierda de su pantalla. Desde 2026-10-22 la entrada la instala
+ * {@link OrganelliumVendorMenu} (UNA sola, con nuestro nombre) y esta clase solo APORTA sus bloques
+ * ({@link #luminaBlocks()}, que van dentro de Graficos, y {@link #performanceBlocks()}).
+ * </p>
  *
  * <p><b>EL ESTADO</b>: el MISMO {@link LuminaSettings} (el POJO del archivo
  * {@code config/organellium-light.properties}). El getter de cada opcion lee el valor EFECTIVO del
@@ -42,10 +39,6 @@ import java.util.List;
  */
 public final class LuminaVendorOptions {
 
-    /** El icono del mod (el mismo que usa nuestra pantalla). */
-    private static final ResourceLocation ICON = ResourceLocation.fromNamespaceAndPath(
-            Organellium.MODID, "textures/organellium/gui/logo_transparent.png");
-
     /** El estado vivo (se recarga del archivo cada vez que se abre la pantalla). */
     private static LuminaSettings settings = LuminaSettings.load();
 
@@ -53,45 +46,59 @@ public final class LuminaVendorOptions {
     }
 
     /**
-     * Registra la entrada de Organellium en la pantalla de opciones del vendor.
-     * Idempotente: si ya esta registrada, no hace nada.
+     * Persiste las perillas de LUMINA en {@code organellium-light.properties}. Lo llama el "Apply" de
+     * la entrada unificada del menu ({@link OrganelliumVendorMenu}). (^-^)
      */
-    public static void register() {
-        try {
-            for (ModSettingsEntry entry : ModSettingsRegistry.INSTANCE.getModEntries()) {
-                if (LuminaVendorOptions.class.getName().equals(entry.modName.getString())) {
-                    return;                 // ya registrada
-                }
-            }
-            ModSettingsRegistry.INSTANCE.addModEntry(new ModSettingsEntry(
-                    Component.literal(Organellium.MODNAME),
-                    () -> ICON,
-                    LuminaVendorOptions::pages,
-                    () -> {
-                        settings.persist();
-                        Organellium.logger().info(
-                                "[LUMINA] cambios guardados en organellium-light.properties (se aplican al reiniciar)");
-                    }));
-            Organellium.logger().info("[LUMINA] pagina de opciones registrada en la pantalla de video (Vulkan)");
-        } catch (Throwable t) {
-            // NUNCA reventar el arranque por una pagina de opciones: sin menu, el motor funciona igual.
-            Organellium.logger().warn("[LUMINA] no pude registrar la pagina de opciones: " + t);
-        }
+    public static void persistSettings() {
+        settings.persist();
+        Organellium.logger().info(
+                "[LUMINA] cambios guardados en organellium-light.properties (se aplican al reiniciar)");
     }
 
-    /** Las paginas que el vendor dibuja. */
-    private static List<OptionPage> pages() {
+    /**
+     * [DELTA] 2026-10-22: LUMINA ya NO es una pagina aparte. El General lo dijo claro: "LUMINA deberia
+     * estar en graficos". Y tiene razon por la via obvia: la iluminacion es COMO SE VE EL MUNDO, no un
+     * cajon tecnico; el jugador que quiere tocar la luz abre Graficos, igual que abre Graficos para las
+     * nubes. Asi que esto devuelve BLOQUES y los coloca {@link OrganelliumVendorMenu} en esa pagina.
+     * (^-^)
+     */
+    public static OptionBlock[] luminaBlocks() {
         settings = LuminaSettings.load();          // recarga del archivo (el jugador pudo editarlo a mano)
-        return List.of(new OptionPage(
-                Component.translatable("organellium.options.pages.lumina").getString(),
-                new OptionBlock[] {
-                        new OptionBlock("", new net.vulkanmod.config.option.Option<?>[] {
+        return new OptionBlock[] {
+                new OptionBlock(
+                        Component.translatable("organellium.options.pages.lumina").getString(),
+                        new net.vulkanmod.config.option.Option<?>[] {
                                 engineOption(),
                                 resolutionOption(),
                                 entityShadowsOption(),
                                 blockShadowsOption()
                         })
-                }));
+        };
+    }
+
+    /**
+     * El bloque del ANALIZADOR de translucidos, para la pagina de RENDIMIENTO (es una perilla de
+     * jugador con default ON: medido, DYNAMIC cae de 100% a 20,7% de las secciones). (^-^)
+     */
+    public static OptionBlock[] performanceBlocks() {
+        return new OptionBlock[] {
+                new OptionBlock(
+                        Component.translatable("organellium.options.blocks.translucency").getString(),
+                        new net.vulkanmod.config.option.Option<?>[] { translucentQuadAnalyzerOption() })
+        };
+    }
+
+    /**
+     * El ANALIZADOR NONE/STATIC/DYNAMIC del backend Vulkan. Medido: DYNAMIC cae de 100% a 20,7% de
+     * las secciones => ~79% deja de gastar uno de los 15 slots de re-sort por frame. El getter lee el
+     * valor EFECTIVO del json del jugador; el system property lo pisa solo en desarrollo. (^-^)
+     */
+    private static net.vulkanmod.config.option.Option<Boolean> translucentQuadAnalyzerOption() {
+        return new SwitchOption(
+                Component.translatable("organellium.options.translucent_quad_analyzer.name"),
+                v -> Organellium.options().performance.useTranslucentQuadAnalyzer = v,
+                () -> Organellium.options().performance.useTranslucentQuadAnalyzer)
+                .setTooltip(Component.translatable("organellium.options.translucent_quad_analyzer.tooltip"));
     }
 
     private static net.vulkanmod.config.option.Option<Boolean> engineOption() {

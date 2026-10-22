@@ -32,7 +32,7 @@ import java.util.function.Supplier;
 // Motivo medido: FML dev escanea @Mod en classes/ y exigia mods.toml para "vulkanmod"
 // (dangling_entrypoint crash). La clase sigue siendo el bootstrap callable para M2.
 public class Initializer {
-	public static final Logger LOGGER = LogManager.getLogger("Volcanic");
+	public static final Logger LOGGER = LogManager.getLogger("Organellium-Vulkan");
 	public static final String MOD_ID = "vulkanmod";
 
 	private static String VERSION = "0.4.9-dev";

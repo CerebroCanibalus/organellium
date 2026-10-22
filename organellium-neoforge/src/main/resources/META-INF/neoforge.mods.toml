@@ -27,8 +27,9 @@ displayName="Organellium"
 logoFile="icon.png"
 description='''
 Organellium is a modernized NeoForge performance mod based on Embeddium and the last open-source version of Sodium.
+Its renderer is Organellium's own Vulkan engine (a fork of Volcanic / VulkanMod, LGPL-3.0).
 '''
-credits="Team Visceral, embeddedt, JellySquid / CaffeineMC, Sodium contributors"
+credits="Team Visceral, embeddedt, JellySquid / CaffeineMC, Sodium contributors, Volcanic / VulkanMod (LGPL-3.0)"
 authors="Team Visceral"
 
 [[mods]]

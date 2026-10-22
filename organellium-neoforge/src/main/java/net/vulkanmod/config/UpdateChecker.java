@@ -1,3 +1,8 @@
+// [DELTA] Organellium (2026-10-22) - Module: neoforge
+// REBRANDING: el aviso de actualizacion consultaba la API de GitHub del REPO DEL VENDOR
+// (TrulyRin/VulkanMod-Reforged): el cliente llamaba a casa de un tercero en cada arranque y, si
+// respondia, ofrecia descargar OTRO mod. Se deja el codigo (kill-switch) pero APAGADO por defecto:
+// solo corre con -Dorganellium.update.check=true (para comparar versiones en desarrollo). (o_O)
 package net.vulkanmod.config;
 
 import com.google.gson.JsonObject;
@@ -17,6 +22,10 @@ public abstract class UpdateChecker {
     private static boolean updateAvailable = false;
 
     public static void checkForUpdates() {
+        // [DELTA] Organellium (2026-10-22): APAGADO por defecto. Ver la cabecera del archivo. (o_O)
+        if (!Boolean.getBoolean("organellium.update.check")) {
+            return;
+        }
         CompletableFuture.runAsync(() -> {
             try {
                 String current = Initializer.getVersion();

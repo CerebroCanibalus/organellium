@@ -1,3 +1,7 @@
+// [DELTA] Organellium (2026-10-22) - Module: neoforge
+// REBRANDING: el titulo de la pantalla de video era el literal ingles "Video Setting" del vendor, con
+// su marca implicita. Ahora es traducible y es NUESTRO nombre (organellium.options.screen.title).
+// (^-^)
 package net.vulkanmod.mixin.screen;
 
 import net.minecraft.client.Options;
@@ -25,6 +29,6 @@ public class OptionsScreenM extends Screen {
 
     @Inject(method = "lambda$init$2", at = @At("HEAD"), cancellable = true)
     private void injectVideoOptionScreen(CallbackInfoReturnable<Screen> cir) {
-        cir.setReturnValue(new VOptionScreen(Component.literal("Video Setting"), this));
+        cir.setReturnValue(new VOptionScreen(Component.translatable("organellium.options.screen.title"), this));
     }
 }

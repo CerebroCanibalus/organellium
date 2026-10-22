@@ -52,6 +52,14 @@ public class OrganelliumOptions {
         public boolean useCompactVertexFormat = true;
         @SerializedName("use_translucent_face_sorting_v2")
         public boolean useTranslucentFaceSorting = true;
+        /**
+         * [DELTA] 2026-10-22: el ANALIZADOR de translucidos del backend Vulkan
+         * ({@code TranslucentSortVulkan}): clasifica cada seccion en NONE/STATIC/DYNAMIC para que el
+         * re-sort por frame se gaste solo donde el orden cambia de verdad. Medido: DYNAMIC cae de
+         * 100% a 20,7% de las secciones. Es perilla de JUGADOR (json), y el system property
+         * {@code organellium.render.translucency.analyzer} la PISA para desarrollo. (^-^)
+         */
+        public boolean useTranslucentQuadAnalyzer = true;
         public boolean useRenderPassOptimization = true;
         public boolean useNoErrorGLContext = true;
     }

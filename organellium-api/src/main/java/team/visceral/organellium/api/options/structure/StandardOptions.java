@@ -65,6 +65,9 @@ public final class StandardOptions {
         public static final ResourceLocation PERSISTENT_MAPPING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "persistent_mapping");
         public static final ResourceLocation CPU_FRAMES_AHEAD = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "cpu_render_ahead_limit");
         public static final ResourceLocation TRANSLUCENT_FACE_SORTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "translucent_face_sorting");
+        // [DELTA] 2026-10-22: el analizador NONE/STATIC/DYNAMIC del backend Vulkan (perilla de
+        // jugador; ver TranslucentSortVulkan). (^-^)
+        public static final ResourceLocation TRANSLUCENT_QUAD_ANALYZER = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "translucent_quad_analyzer");
         public static final ResourceLocation USE_QUAD_NORMALS_FOR_LIGHTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "use_quad_normals_for_lighting");
         public static final ResourceLocation RENDER_PASS_OPTIMIZATION = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "render_pass_optimization");
         // [DELTA] L2-Vulkan (2026-10-19): radio de la luz dinamica/coloreada (perilla de jugador).

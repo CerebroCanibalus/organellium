@@ -198,14 +198,19 @@ def classify_module(module_id: str, src_root: Path, volcanic_index: dict,
         elif m_de:
             rec["kind"] = "DELTA"
             rec["tag"] = m_tag.group(1) if m_tag else None
-            # si el path existe en un upstream y el contenido coincide, el marcador miente
+            # si el path existe en un upstream y el contenido es IDENTICO, el marcador miente.
+            # OJO (2026-10-22): antes era `ratio >= 0.99`, que marcaba como "identico" un archivo con
+            # un delta chico (2-3 lineas en 400) => un vendor con un `[DELTA]` real y minimo era
+            # imposible de representar: o bandera por DELTA, o drift escondido por VENDOR. Ahora la
+            # comparacion es EXACTA (`normalized_code` ya quita comentarios/vacias/import) y el otro
+            # lado (`VENDOR_DRIFTED`) se volvio igual de exacto => ningun hueco. (o_O)
             for up_name, up_index in (("volcanic", volcanic_index), ("embeddium", embeddium_index)):
                 up_path = up_index.get(rel)
                 if up_path is None:
                     continue
                 ours = normalized_code(path, OUR_PKG_ROOTS[0], derive_upstream_pkg(rel))
                 ratio = similarity(ours, normalized_code(up_path))
-                if ratio >= 0.99:
+                if ratio >= 1.0:
                     rec["flags"].append("DELTA_IS_UPSTREAM")
                     rec["note"] = "identico a %s (%s)" % (up_name, rel)
                     break
@@ -220,7 +225,9 @@ def classify_module(module_id: str, src_root: Path, volcanic_index: dict,
                     ours = normalized_code(path)
                     ratio = similarity(ours, normalized_code(up_path))
                     rec["ratio"] = ratio
-                    if ratio < 0.99:
+                    # exacto: cualquier diferencia de CODIGO sin `[DELTA]` es drift (antes `< 0.99`
+                    # dejaba pasar ediciones chicas sin marcador). (o_O)
+                    if ratio < 1.0:
                         rec["flags"].append("VENDOR_DRIFTED")
                         rec["note"] = "vendor modificado (ratio %.3f) sin [DELTA]" % ratio
             else:
