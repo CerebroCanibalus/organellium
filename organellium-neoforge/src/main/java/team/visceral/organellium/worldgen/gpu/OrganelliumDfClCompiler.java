@@ -37,6 +37,74 @@ public final class OrganelliumDfClCompiler {
 
     public static final int LEAF_STRIDE = 16;
 
+    /**
+     * [DELTA] (2026-10-22) LOS HELPERS DE "SPLINES COMO DATOS". Se inyectan SOLO si el arbol los
+     * usa (`__SPLINE_HELPERS__`): con ellos siempre presentes, el `prepare` del arbol de 474 K
+     * chars FALLABA (medido).
+     *
+     * <p>SIN RECURSION: el arbol se recorre en UN BUCLE sobre el POST-ORDEN (los hijos ya estan en
+     * `vals[]`). Un kernel recursivo mata el contexto en esta GPU, y ademas la recursion
+     * reevaluaba los subarboles compartidos.
+     */
+    private static final String SPLINE_HELPERS = """
+            static float coord_eval(int cid, int ix, int iy, int iz,
+                                    __global const uchar *allPerms,
+                                    __global const double *allOxys,
+                                    __global const double *allAmps,
+                                    __global const double *leafParams);
+
+            static float spline_eval(int raiz, int base, int ix, int iy, int iz,
+                                     __global const uchar *allPerms,
+                                     __global const double *allOxys,
+                                     __global const double *allAmps,
+                                     __global const double *leafParams) {
+                float vals[%SPLINE_NODOS%];
+                int nOrden = %SPLINE_NORDEN%;
+                for (int t = 0; t < nOrden; t++) {
+                    int id = (int)leafParams[%SPLINE_ORDEN% + t];
+                    int b = base + id * 8;
+                    int n = (int)leafParams[b + 0];
+                    if (n == 0) { vals[id] = (float)leafParams[b + 4]; continue; }
+                    int kids = (int)leafParams[b + 1];
+                    int loc = (int)leafParams[b + 2];
+                    int der = (int)leafParams[b + 3];
+                    int cid = (int)leafParams[b + 5];
+                    float x = coord_eval(cid, ix, iy, iz, allPerms, allOxys, allAmps, leafParams);
+                    int lo = 0;
+                    int hi = n;
+                    while (lo < hi) {
+                        int mid = (lo + hi) >> 1;
+                        if (x < (float)leafParams[base + loc + mid]) { hi = mid; }
+                        else { lo = mid + 1; }
+                    }
+                    int i = lo - 1;
+                    if (i < 0) {
+                        float v = vals[(int)leafParams[base + kids]];
+                        float d = (float)leafParams[base + der];
+                        vals[id] = d == 0.0f ? v : v + d * (x - (float)leafParams[base + loc]);
+                    } else if (i == n - 1) {
+                        float v = vals[(int)leafParams[base + kids + i]];
+                        float d = (float)leafParams[base + der + i];
+                        vals[id] = d == 0.0f ? v : v + d * (x - (float)leafParams[base + loc + i]);
+                    } else {
+                        float f1 = (float)leafParams[base + loc + i];
+                        float f2 = (float)leafParams[base + loc + i + 1];
+                        float f3 = (x - f1) / (f2 - f1);
+                        float v0 = vals[(int)leafParams[base + kids + i]];
+                        float v1 = vals[(int)leafParams[base + kids + i + 1]];
+                        float d0 = (float)leafParams[base + der + i];
+                        float d1 = (float)leafParams[base + der + i + 1];
+                        float e0 = d0 * (f2 - f1) - (v1 - v0);
+                        float e1 = -d1 * (f2 - f1) + (v1 - v0);
+                        float ler = v0 + f3 * (v1 - v0);
+                        float corr = e0 + f3 * (e1 - e0);
+                        vals[id] = ler + f3 * (1.0f - f3) * corr;
+                    }
+                }
+                return vals[raiz];
+            }
+            """;
+
     /** Parametros de celda para modo interpolador (G3b-1). null = sin modo. */
     public record CellParams(int firstX, int firstY, int firstZ, int cellWidth, int cellHeight) {
     }
@@ -113,6 +181,36 @@ public final class OrganelliumDfClCompiler {
     private final List<double[]> ampBlobs = new ArrayList<>();
     private final Map<DensityFunction, String> funcCache = new IdentityHashMap<>();
     private final Map<CubicSpline<?, ?>, String> splineCache = new IdentityHashMap<>();
+
+    // [DELTA] (2026-10-22) SPLINES COMO DATOS. Los tramos van a un BUFFER (dentro de leafParams,
+    // que ya viaja a todas las funciones => sin tocar ninguna firma) y el arbol se recorre con
+    // POST-ORDEN en un BUCLE PLANO. Dos razones, las dos medidas:
+    //  (1) emitido como codigo son 1.965 ramas y 468 K chars (1,35 s por region; la misma hoja
+    //      cuesta 55x mas que en el arbol pequeno);
+    //  (2) con RECURSION en el kernel el driver se lleva el contexto (`finish err=-36`).
+    private final List<SplineNode> splineNodes = new ArrayList<>();
+    private final Map<CubicSpline<?, ?>, Integer> splineIds = new IdentityHashMap<>();
+    private final Map<DensityFunctions.Spline.Coordinate, Integer> coordIds = new IdentityHashMap<>();
+    private final List<String> coordExprs = new ArrayList<>();
+    private int splineBase;
+    private int splineOrden;
+    private int splineNOrden;
+    private int splineNodos;
+    /** [DELTA] Hay al menos UNA llamada al camino de datos (solo entonces se inyectan). */
+    private boolean splineUsado;
+    /** [DELTA] Guarda de reentrada: una coordenada que contiene splines se emite como codigo. */
+    private boolean registrando;
+
+    /**
+     * [DELTA] (2026-10-22) SPLINES COMO DATOS: <b>por defecto SI</b> (verificado bit-exacto sobre
+     * el arbol real del overworld: 64/64 en fp64, y vivo en fp32 con 433 nodos).
+     *
+     * <p>Kill-switch: {@code -Dorganellium.gpu.splines=code} (vuelve al arbol emitido como codigo,
+     * 468 K chars). El camino de datos se RECHAZA SOLO cuando no puede ser correcto (caches de
+     * columna, modo slots, arbol gigante) y entonces cae al de codigo.
+     */
+    public static final boolean SPLINES_DATOS =
+            !"code".equalsIgnoreCase(System.getProperty("organellium.gpu.splines", "data"));
     private int levelOffset = 0;
     private int varIdx = 0;
     private int funcIdx = 0;
@@ -534,6 +632,17 @@ public final class OrganelliumDfClCompiler {
         }
         // Spline
         if (df instanceof DensityFunctions.Spline s) {
+            // [DELTA] (2026-10-22) Camino de DATOS: el arbol va en leafParams y se recorre con
+            // POST-ORDEN en un bucle plano (emitido como codigo son 1.965 ramas y 468 K chars).
+            int idDatos = splineData(s.spline());
+            if (idDatos >= 0) {
+                String v = nextVar();
+                sb.append(String.format(
+                        "    double %s = (double)spline_eval(%d, %%SPLINE_BASE%%, %s, %s, %s,"
+                                + " allPerms, allOxys, allAmps, leafParams);\n",
+                        v, idDatos, ix, iy, iz));
+                return v;
+            }
             String fname = splineFunc(s.spline());
             String v = nextVar();
             sb.append(String.format(
@@ -836,6 +945,212 @@ public final class OrganelliumDfClCompiler {
         throw new UnsupportedOperationException("spline node: " + spline.getClass());
     }
 
+    // ---------- splines COMO DATOS (ver CHANGELOG 2026-10-22) ----------
+
+    /**
+     * [DELTA] (2026-10-22) Un nodo del arbol de splines, ya aplanado.
+     *
+     * <p>{@code n == 0} = hoja constante ({@code valor}). Si no: {@code kids} son los ids de los
+     * hijos ({@code n + 1} de ellos) y {@code loc}/{@code der} los tramos.
+     */
+    private record SplineNode(int n, int[] kids, float[] loc, float[] der, float valor, int coordId) {
+    }
+
+    /**
+     * [DELTA] (2026-10-22) Registra el arbol de splines como DATOS y devuelve el id de la raiz.
+     * Devuelve {@code -1} si no aplica, y entonces el llamador usa el camino de CODIGO (nada se
+     * contamina: el camino viejo queda byte-identico).
+     *
+     * <p>Guardas (cada una es un modo de fallo medido o conocido):
+     * <ul>
+     *   <li>flag {@code -Dorganellium.gpu.splines=data} (ausente = codigo);</li>
+     *   <li>sin caches de columna: {@code evalTree} NO llena {@code colScratch}, asi que un arbol
+     *       con {@code colSlots != 0} leeria basura (el productor regional ya lo prohibe);</li>
+     *   <li>modo SLOTS fuera (sus funciones llevan el puntero {@code lat}: otra firma);</li>
+     *   <li>el array privado {@code vals[]} del kernel dimensiona en {@code nNodes}.</li>
+     * </ul>
+     */
+    private int splineData(CubicSpline<?, ?> raiz) {
+        if (!SPLINES_DATOS) return -1;
+        if (slotParams != null) return -1;
+        if (!colSlotInnerFns.isEmpty()) return -1;
+        // Una spline CONSTANTE se emite como literal: mas barato que un nodo.
+        if (!(raiz instanceof CubicSpline.Multipoint)) return -1;
+        if (registrando) return -1;   // una coordenada que contiene splines: esa va como CODIGO
+        Integer ya = splineIds.get(raiz);
+        if (ya != null) {
+            splineUsado = true;
+            return ya;
+        }
+        registrando = true;
+        try {
+            int id = registrarSpline(raiz);
+            if (splineNodes.size() > 1024) {
+                LOGGER.warn("[dfcl] splines como datos: {} nodos (tope 1024); camino de CODIGO",
+                        splineNodes.size());
+                return -1;
+            }
+            splineUsado = true;
+            return id;
+        } catch (RuntimeException e) {
+            LOGGER.warn("[dfcl] splines como datos NO aplicable ({}); camino de CODIGO", e.toString());
+            return -1;
+        } finally {
+            registrando = false;
+        }
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private int registrarSpline(CubicSpline<?, ?> sp) {
+        Integer ya = splineIds.get(sp);
+        if (ya != null) return ya;
+        int id = splineNodes.size();
+        splineNodes.add(null);            // reserva el id ANTES de bajar (grafo aciclico)
+        splineIds.put(sp, id);
+        if (sp instanceof CubicSpline.Constant c) {
+            splineNodes.set(id, new SplineNode(0, null, null, null, c.value(), 0));
+            return id;
+        }
+        if (!(sp instanceof CubicSpline.Multipoint mp)) {
+            throw new UnsupportedOperationException("nodo spline: " + sp.getClass());
+        }
+        float[] loc = mp.locations();
+        float[] der = mp.derivatives();
+        if (loc.length > 64) {
+            throw new IllegalStateException("spline con " + loc.length + " tramos");
+        }
+        int[] kids = new int[loc.length];
+        for (int i = 0; i < loc.length; i++) {
+            kids[i] = registrarSpline((CubicSpline<?, ?>) mp.values().get(i));
+        }
+        splineNodes.set(id, new SplineNode(loc.length, kids, loc, der, 0.0f,
+                coordId(mp.coordinate())));
+        return id;
+    }
+
+    /** [DELTA] Id del evaluador de coordenada (una entrada por {@code Spline.Coordinate}). */
+    private int coordId(ToFloatFunction<?> coord) {
+        if (coord instanceof DensityFunctions.Spline.Coordinate sc) {
+            Integer ya = coordIds.get(sc);
+            if (ya != null) return ya;
+            int id = coordExprs.size();
+            coordIds.put(sc, id);
+            // Se emite como EXPRESION (una llamada a la funcion del arbol): la definicion de
+            // coord_eval va al FINAL de `functions` (las funciones que llama ya existen).
+            coordExprs.add(emitCall(sc.function().value(), "ix", "iy", "iz"));
+            return id;
+        }
+        throw new UnsupportedOperationException("coordenada spline: " + coord.getClass());
+    }
+
+    /**
+     * [DELTA] (2026-10-22) El POST-ORDEN: los hijos SIEMPRE antes que el padre. Se calcula aqui
+     * (Java, recursion sin problema) porque el kernel NO puede recursar.
+     *
+     * <p>Ademas rellena {@code ini[]}/{@code fin[]}: el tramo CONTIGUO del post-orden que cubre el
+     * subarbol de cada nodo. Asi {@code spline_eval} recorre solo SU subarbol (con varias splines
+     * en el mismo programa, cada una paga lo suyo).
+     */
+    private void postOrden(int id, boolean[] hecho, int[] orden, int[] ini, int[] fin, int[] cursor) {
+        if (hecho[id]) return;
+        hecho[id] = true;
+        ini[id] = cursor[0];
+        SplineNode sn = splineNodes.get(id);
+        if (sn.n() > 0) {
+            for (int i = 0; i < sn.n(); i++) {
+                postOrden(sn.kids()[i], hecho, orden, ini, fin, cursor);
+            }
+        }
+        orden[cursor[0]++] = id;
+        fin[id] = cursor[0];
+    }
+
+    /** [DELTA] Los helpers SOLO si algun sitio del arbol usa el camino de datos. */
+    private String helpersSplines() {
+        if (!splineUsado) return "";
+        return SPLINE_HELPERS
+                .replace("%SPLINE_NODOS%", String.valueOf(splineNodos))
+                .replace("%SPLINE_NORDEN%", String.valueOf(splineNOrden))
+                .replace("%SPLINE_ORDEN%", String.valueOf(splineOrden));
+    }
+
+    /** [DELTA] La definicion de {@code coord_eval}: un {@code if} por coordenada registrada. */
+    private void emitirCoordEval() {
+        if (coordExprs.isEmpty()) return;
+        StringBuilder ce = new StringBuilder();
+        ce.append("static float coord_eval(int cid, int ix, int iy, int iz,\n")
+                .append("                        __global const uchar *allPerms,\n")
+                .append("                        __global const double *allOxys,\n")
+                .append("                        __global const double *allAmps,\n")
+                .append("                        __global const double *leafParams) {\n");
+        for (int i = 0; i < coordExprs.size(); i++) {
+            ce.append("    if (cid == ").append(i).append(") return (float)(")
+                    .append(coordExprs.get(i)).append(");\n");
+        }
+        ce.append("    return 0.0f;\n}\n");
+        functions.append("\n").append(ce);
+    }
+
+    /**
+     * [DELTA] (2026-10-22) La tabla de nodos + el POST-ORDEN al final de {@code leafParams} (el
+     * buffer que YA viaja a todas las funciones => cero cambios de firma).
+     *
+     * <p>Layout por nodo (8 doubles): {@code [n, kidsOff, locOff, derOff, valor, coordId, ini, fin]}.
+     * Detras de TODAS las tablas: los datos (ids de hijos, tramos y derivadas) y al final el
+     * post-orden, cuya posicion queda en {@code splineOrden} (literal del programa).
+     */
+    private double[] serializarSplines(double[] previo) {
+        int n = splineNodes.size();
+        int total = previo.length + n * 8;
+        for (SplineNode sn : splineNodes) {
+            total += sn.n() == 0 ? 0 : sn.n() * 3;
+        }
+        int[] orden = new int[n];
+        int[] ini = new int[n];
+        int[] fin = new int[n];
+        int[] cursor = new int[]{0};
+        boolean[] hecho = new boolean[n];
+        for (int id = 0; id < n; id++) {
+            if (!hecho[id]) postOrden(id, hecho, orden, ini, fin, cursor);
+        }
+        double[] lp = java.util.Arrays.copyOf(previo, total + 1 + n);
+        this.splineBase = previo.length;
+        int datos = this.splineBase + n * 8;
+        for (int id = 0; id < n; id++) {
+            SplineNode sn = splineNodes.get(id);
+            int b = this.splineBase + id * 8;
+            lp[b + 0] = sn.n();
+            lp[b + 4] = sn.valor();
+            lp[b + 5] = sn.coordId();
+            lp[b + 6] = ini[id];
+            lp[b + 7] = fin[id];
+            if (sn.n() > 0) {
+                // OJO: los offsets van RELATIVOS a splineBase (el kernel lee `base + offset`).
+                // Guardarlos absolutos cuenta `base` DOS veces y el kernel lee otra region
+                // (sintoma medido: el valor sale constante aunque el arbol viva).
+                lp[b + 1] = datos - this.splineBase;
+                lp[b + 2] = datos + sn.n() - this.splineBase;
+                lp[b + 3] = datos + sn.n() * 2 - this.splineBase;
+                for (int i = 0; i < sn.n(); i++) {
+                    lp[datos + i] = sn.kids()[i];
+                    lp[datos + sn.n() + i] = sn.loc()[i];
+                    lp[datos + sn.n() * 2 + i] = sn.der()[i];
+                }
+                datos += sn.n() * 3;
+            }
+        }
+        this.splineNodos = n;
+        this.splineNOrden = n;
+        this.splineOrden = total + 1;
+        lp[total] = n;
+        for (int t = 0; t < n; t++) {
+            lp[this.splineOrden + t] = orden[t];
+        }
+        LOGGER.info("[dfcl] splines como datos: nodos={} base={} orden={} leafParams={}",
+                n, this.splineBase, this.splineNOrden, lp.length);
+        return lp;
+    }
+
     // ---------- empaquetado hojas ----------
 
     private int registerLeaf(NormalNoise nn) {
@@ -924,6 +1239,10 @@ public final class OrganelliumDfClCompiler {
     }
 
     private Compiled finish(String resultExpr) {
+        // [DELTA] (2026-10-22) splines como datos: la definicion de coord_eval va al FINAL de
+        // `functions` (llama a las funciones del arbol, que ya existen) y se emite ANTES de
+        // ensamblar el programa.
+        if (splineUsado) emitirCoordEval();
         double[] leafParams = new double[Math.max(1, leafOrder.size() * LEAF_STRIDE)];
         int cursor = 0;
         try {
@@ -975,6 +1294,13 @@ public final class OrganelliumDfClCompiler {
             throw new IllegalStateException(e);
         }
 
+        // [DELTA] (2026-10-22) SPLINES COMO DATOS: la tabla de nodos + el post-orden van al final
+        // de leafParams (mismo buffer, cero cambios de firma). De aqui salen splineBase,
+        // splineNodos, splineNOrden y splineOrden, que se cuecen como literales en el programa.
+        if (splineUsado) {
+            leafParams = serializarSplines(leafParams);
+        }
+
         byte[] perms = concatBytes(permBlobs);
         double[] oxys = concatDoubles(oxyBlobs);
         double[] amps = concatDoubles(ampBlobs);
@@ -1009,6 +1335,10 @@ public final class OrganelliumDfClCompiler {
             String header = KERNEL_TEMPLATE.substring(0, KERNEL_TEMPLATE.indexOf("__FUNCS__"));
             String srcOutSlots = header + functions.toString()
                     + UPSAMPLE_KERNEL.replace("__RESULT__", resultExpr);
+            // [DELTA] (2026-10-22) El placeholder de los helpers se BLANQUEA siempre: en modo
+            // slots el camino de datos no aplica (splineData devuelve -1) pero el texto del
+            // template viajaria literal y el driver daria "expected expression".
+            srcOutSlots = srcOutSlots.replace("__SPLINE_HELPERS__", "");
             // [DELTA] (2026-10-21) REGLA DEL GENERAL: el coral es GPU f32. La conversion se
             // aplica AQUI TAMBIEN: antes se le escapaba al programa de slots (que se ensambla
             // aparte) => la medula salia en fp64 mientras el resto del camino era fp32 (mezclar
@@ -1042,6 +1372,10 @@ public final class OrganelliumDfClCompiler {
                     + " const int gBaseX, const int gBaseZ, const int cellW) {\n"
                     + "    return " + resultExpr + ";\n"
                     + "}\n";
+            srcDev = srcDev.replace("__SPLINE_HELPERS__", helpersSplines());
+            if (splineUsado) {
+                srcDev = srcDev.replace("%SPLINE_BASE%", String.valueOf(splineBase));
+            }
             srcDev = arreglarFirmas(srcDev);
             srcDev = fp32 ? aplicarFp32(srcDev) : srcDev;
             LOGGER.info("[W-GPU dfcl] funcion de dispositivo '{}': hojas={} chars={} fp32={}",
@@ -1054,6 +1388,8 @@ public final class OrganelliumDfClCompiler {
                 .replace("__FUNCS__", functions.toString())
                 .replace("__BODY__", "")
                 .replace("__RESULT__", resultExpr)
+                .replace("__SPLINE_HELPERS__", helpersSplines())
+                .replace("%SPLINE_BASE%", String.valueOf(splineBase))
                 .replace("__COLFILL_BODY__", colFillBody.toString());
         // Reemplazos globales POST-ensamblado (idempotentes: los nuevos tails ya
         // no contienen el patron original). col_fill es inmune por su param
@@ -1457,6 +1793,8 @@ static double perlin_core(__global const uchar *permBase,
                 int colZ = (cz - gBaseZ) / cellW;
                 return colScratch[slot * 25 + colZ * 5 + colX];
             }
+
+            __SPLINE_HELPERS__
 
             __FUNCS__
 

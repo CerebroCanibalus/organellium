@@ -1071,6 +1071,9 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.cauce.heapPressureTarget",
                 "organellium.cauce.maxPrefetchDistance",
                 "organellium.gpu.colcache",
+                // [DELTA] (2026-10-22) SPLINES COMO DATOS (default en el CODIGO = "data";
+                // `-Dorganellium.gpu.splines=code` vuelve al arbol emitido como codigo).
+                "organellium.gpu.splines",
                 "organellium.gpu.verify",
                 "organellium.gpu.verify.fix",
                 "organellium.gpu.syncTable",
