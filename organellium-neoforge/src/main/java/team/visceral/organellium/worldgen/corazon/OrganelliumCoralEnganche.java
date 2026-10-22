@@ -111,6 +111,8 @@ public final class OrganelliumCoralEnganche {
         final Map<Long, Integer> servidosPorCelda = new java.util.concurrent.ConcurrentHashMap<>();
     /** [DELTA] (2026-10-22) Chunks que PREGUNTARON por cada celda (el denominador de servir()). */
     final Map<Long, Integer> preguntadasPorCelda = new java.util.concurrent.ConcurrentHashMap<>();
+    /** [DELTA] 2b: la decision ATOMICA por celda (null sin decidir, TRUE coral, FALSE vanilla). */
+    final Map<Long, Boolean> decididas = new java.util.concurrent.ConcurrentHashMap<>();
     /** [DELTA] (2026-10-22) Celdas que llegaron a entregar sus 16 chunks. */
     volatile int celdasCompletas;
         final Set<Long> servidos = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -197,7 +199,7 @@ public final class OrganelliumCoralEnganche {
         // latido lo producia por delante; juntos daban `servidas=3 de 13` por celda y `regiones=5
         // o 190` segun el dia. Ahora el enganche SOLO PIDE (declara interes) y ESPERA un tiempo
         // acotado: si el cuadro no llega, el chunk va por vanilla y se cuenta. Nunca se produce
-        // aqui, y nunca se cuelga. (Î¼_Î¼)
+        // aqui, y nunca se cuelga. (ÃŽÂ¼_ÃŽÂ¼)
         if (est.listos != null) {
             est.listos.interes(chunk.getPos().x, chunk.getPos().z);
         }
@@ -205,8 +207,20 @@ public final class OrganelliumCoralEnganche {
         if (PREWARM) {
             pedirVecinas(est, celda);
         }
+        // [DELTA] (2026-10-22) 2b LA CELDA ES ATOMICA: se decide UNA VEZ y toda la celda la sigue.
+        // POR QUE (medido): el contrato estaba en el CHUNK, asi que una celda podia quedar mitad
+        // coral y mitad vanilla (doble trabajo) y, peor, CADA chunk de una celda que no llega
+        // pagaba su propia espera de 250 ms: hasta 3 s de hilo de worldgen bloqueado por celda.
+        // Ahora el primero que llega decide; los demas no esperan ni un microsegundo.
+        // null = sin decidir, TRUE = coral, FALSE = vanilla. (o_O)
+        Boolean decidida = est.decididas.get(celda.clave());
+        if (Boolean.FALSE.equals(decidida)) {
+            est.celdaPorCpu++;
+            est.porCuadroNulo++;
+            return false; // celda cedida a vanilla: no se vuelve a intentar
+        }
         OrganelliumCoralEscritura.Cuadro cuadro = est.cuadros.get(celda.clave());
-        if (cuadro == null) {
+        if (cuadro == null && decidida == null) {
             long limite = System.nanoTime() + ESPERA_CELDA_NS;
             while (cuadro == null && System.nanoTime() < limite) {
                 try {
@@ -217,6 +231,8 @@ public final class OrganelliumCoralEnganche {
                 }
                 cuadro = est.cuadros.get(celda.clave());
             }
+            // La decision se toma AQUI y solo aqui: gane quien gane, la celda ya no cambia.
+            est.decididas.put(celda.clave(), cuadro != null);
         }
         if (cuadro == null) {
             est.celdaPorCpu++;
@@ -322,7 +338,7 @@ public final class OrganelliumCoralEnganche {
                 ajustes.noiseSettings().getCellWidth(), ajustes.noiseSettings().getCellHeight());
         // [DELTA] (2026-10-22) EL CORAZON CABLEADO: el dueno (el coral), la cola con RUTA CRITICA
         // (ordenada por cercania al interes) y el latido en su PROPIO hilo. La ENTREGA del latido
-        // es lo que produce el cuadro (corona, monda, riÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±on, base y reglas) POR DELANTE del chunk.
+        // es lo que produce el cuadro (corona, monda, riÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±on, base y reglas) POR DELANTE del chunk.
         if (LATIDO) {
             nuevo.dueno = new CorazonGpuDueno(celda -> sesionDe(nuevo, celda, rs));
             nuevo.listos = new CorazonListos(null, true);
