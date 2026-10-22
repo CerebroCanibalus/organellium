@@ -68,7 +68,7 @@ public final class OrganelliumGpuRegionProducer {
      */
     private static final int PREWARM_BLOCKS =
             Integer.getInteger("organellium.gpu.region.prewarm", 0);
-    private static final Set<OrganelliumDfClCompiler.Compiled> PREWARMED =
+    private static final Set<String> PREWARMED =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Producciones en vuelo: techo anti-inundacion (un pregen pide muchas regiones).
      *  Ajustable: el sondeo de techo necesita un valor que cubra su prewarm. */
@@ -146,14 +146,14 @@ public final class OrganelliumGpuRegionProducer {
     // adentro => DOS monitores por llamada con 6 threads. Ahora ConcurrentHashMap: cero locks.
     // La semantica sigue siendo por IDENTIDAD: `Compiled` no anula equals/hashCode, asi que el
     // hash por defecto es el de identidad (Object) => correcto para esta cache.
-    private static final Map<OrganelliumDfClCompiler.Compiled, Map<Long, Lattice>> REGIONS =
+    private static final Map<String, Map<Long, Lattice>> REGIONS =
             new java.util.concurrent.ConcurrentHashMap<>();
     /** Regiones en vuelo, para no encolar dos veces lo mismo. */
-    private static final Map<OrganelliumDfClCompiler.Compiled, Set<Long>> INFLIGHT =
+    private static final Map<String, Set<Long>> INFLIGHT =
             new java.util.concurrent.ConcurrentHashMap<>();
 
     /** [DELTA] Los arboles cuyo programa ya se preparo (prepare bloquea: una vez por arbol). */
-    private static final Set<OrganelliumDfClCompiler.Compiled> PREPARADOS =
+    private static final Set<String> PREPARADOS =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private static final ExecutorService POOL = Executors.newFixedThreadPool(2, r -> {
@@ -188,7 +188,7 @@ public final class OrganelliumGpuRegionProducer {
             miss(0);
             return false;
         }
-        Map<Long, Lattice> perTree = REGIONS.get(compiled);
+        Map<Long, Lattice> perTree = REGIONS.get(fuente(compiled));
         if (perTree == null) {
             miss(0);
             return false;
@@ -248,30 +248,73 @@ public final class OrganelliumGpuRegionProducer {
                                         int startX, int startZ, int minYCell, int cellH, int cellW) {
         if (compiled == null || out == null) {
             miss(0);
+            sonda("MISS sin-arbol", compiled, startX, startZ, "out=" + (out == null));
             return false;
         }
-        Map<Long, Lattice> perTree = REGIONS.get(compiled);
+        Map<Long, Lattice> perTree = REGIONS.get(fuente(compiled));
         if (perTree == null) {
             miss(0);
+            sonda("MISS sin-mapa", compiled, startX, startZ, "");
             return false;
         }
         Lattice lat = perTree.get(regionKey(originOf(startX), originOf(startZ)));
         if (lat == null) {
             miss(1);
+            sonda("MISS sin-lattice", compiled, startX, startZ, "mapa=" + perTree.size()
+                    + " claves=" + muestra(perTree));
             return false;
         }
         if (lat.cellH != cellH || lat.cellW != cellW || cellW <= 0 || lat.minYCell != minYCell) {
             miss(2);
+            sonda("MISS geometria", compiled, startX, startZ, "lat(cellW=" + lat.cellW
+                    + ",cellH=" + lat.cellH + ",minYCell=" + lat.minYCell + ") vs pedido(cellW="
+                    + cellW + ",cellH=" + cellH + ",minYCell=" + minYCell + ")");
             return false;
         }
         int total = lat.nx * lat.ny * lat.nz;
         if (latSize != total || out.length < total) {
             miss(2);
+            sonda("MISS tamano", compiled, startX, startZ, "latSize=" + latSize
+                    + " total=" + total + " out=" + out.length);
             return false;
         }
         System.arraycopy(lat.values, 0, out, 0, total);
         regionsServed.incrementAndGet();
         return true;
+    }
+
+    /** [DELTA] Sonda del bloqueo (throttled: 24 avisos y luego 1 de cada 200). */
+    private static final java.util.concurrent.atomic.AtomicInteger AVISOS_SONDA =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    private static void sonda(String que, OrganelliumDfClCompiler.Compiled compiled,
+                              int startX, int startZ, String extra) {
+        int n = AVISOS_SONDA.incrementAndGet();
+        if (n > 24 && n % 200 != 0) {
+            return;
+        }
+        LOGGER.info("[W-GPU region] SONDA #{} {}: arbol={} region({},{}) {}", n, que,
+                OrganelliumGpuDfKernels.keyOf(compiled), originOf(startX), originOf(startZ),
+                extra);
+    }
+
+    /** Las 4 primeras claves del mapa (regionX,regionZ) para comparar con lo pedido. */
+    private static String muestra(Map<Long, Lattice> perTree) {
+        StringBuilder sb = new StringBuilder("[");
+        int i = 0;
+        for (Long k : perTree.keySet()) {
+            if (i >= 4) {
+                sb.append("...");
+                break;
+            }
+            if (i > 0) {
+                sb.append(" ");
+            }
+            long clave = k;
+            sb.append((int) (clave >> 32)).append(",").append((int) clave);
+            i++;
+        }
+        return sb.append("]").toString();
     }
 
     /**
@@ -311,7 +354,7 @@ public final class OrganelliumGpuRegionProducer {
         if (PREWARM_BLOCKS > 0) {
             boolean cualquierPrewarm = false;
             for (OrganelliumDfClCompiler.Compiled c : OrganelliumGpuCornerCache.allCompiled()) {
-                if (!PREWARMED.add(c)) {
+                if (!PREWARMED.add(fuente(c))) {
                     continue; // ese arbol ya tiene su zona producida
                 }
                 int span = Math.max(1, PREWARM_BLOCKS / REGION_BLOCKS);
@@ -354,21 +397,28 @@ public final class OrganelliumGpuRegionProducer {
                                    int minYCell, int countY) {
         long key = regionKey(originX, originZ);
 
-        Map<Long, Lattice> perTree = REGIONS.computeIfAbsent(compiled,
+        Map<Long, Lattice> perTree = REGIONS.computeIfAbsent(fuente(compiled),
                 k -> new java.util.concurrent.ConcurrentHashMap<>());
         if (perTree.containsKey(key)) {
+            sonda("ENCOLAR ya-esta", compiled, originX << 4, originZ << 4,
+                    "region(" + originX + "," + originZ + ")");
             return; // ya servido: nada que producir
         }
 
-        Set<Long> inflight = INFLIGHT.computeIfAbsent(compiled, f -> ConcurrentHashMap.newKeySet());
+        Set<Long> inflight = INFLIGHT.computeIfAbsent(fuente(compiled), f -> ConcurrentHashMap.newKeySet());
         int totalInflight = inflightCount();
         if (totalInflight >= MAX_INFLIGHT) {
             requestsDropped.incrementAndGet();
+            sonda("ENCOLAR sin-turno", compiled, originX << 4, originZ << 4,
+                    "enVuelo=" + totalInflight + " max=" + MAX_INFLIGHT);
             return;
         }
         if (!inflight.add(key)) {
+            sonda("ENCOLAR ya-en-vuelo", compiled, originX << 4, originZ << 4, "");
             return; // ya esta en vuelo
         }
+        sonda("ENCOLAR ok", compiled, originX << 4, originZ << 4,
+                "region(" + originX + "," + originZ + ")");
 
         final int ox = originX, oz = originZ, cw = cellW, ch = cellH;
         final int minY = minYCell, nY = countY + 1;
@@ -379,7 +429,7 @@ public final class OrganelliumGpuRegionProducer {
                 LOGGER.warn("[W-GPU region] produccion fallo (region {},{}, arbol {}): {}",
                         ox, oz, OrganelliumGpuDfKernels.keyOf(compiled), t.toString());
             } finally {
-                Set<Long> s = INFLIGHT.get(compiled);
+                Set<Long> s = INFLIGHT.get(fuente(compiled));
                 if (s != null) {
                     s.remove(key);
                 }
@@ -396,7 +446,7 @@ public final class OrganelliumGpuRegionProducer {
         // pedia esqueletos que nunca llegaban (medido en el smoke: 289 chunks sin una sola
         // celda servida). `prepare` BLOQUEA (minutos en el primer build) => va en el hilo del
         // productor (aqui), NUNCA en el worker del worldgen; despues queda en la cache de disco.
-        if (PREPARADOS.add(compiled)) {
+        if (PREPARADOS.add(fuente(compiled))) {
             try {
                 OrganelliumGpuDfKernels.prepare(compiled);
             } catch (Throwable t) {
@@ -438,7 +488,7 @@ public final class OrganelliumGpuRegionProducer {
 
         Lattice lat = new Lattice(out, originX, originZ, y0, cellW, cellH,
                 nX, nZ, nY, minYCell, nY - 1);
-        Map<Long, Lattice> perTree = REGIONS.get(compiled);
+        Map<Long, Lattice> perTree = REGIONS.get(fuente(compiled));
         if (perTree == null) {
             return; // eviction extrema: no hay donde guardar
         }
@@ -474,6 +524,14 @@ public final class OrganelliumGpuRegionProducer {
             sb.append(MISS_REASONS[i]).append('=').append(MISS[i].get()).append(' ');
         }
         return sb.toString();
+    }
+
+    /** [DELTA] La CLAVE de la cache: la FUENTE del arbol, no la identidad del objeto.
+    /** El mismo arbol puede compilarse DOS veces (el camino viejo y el coral) => dos objetos
+    /** con la MISMA fuente: indexar por identidad hacia que el productor guardara en un mapa
+    /** y medula() buscara en otro (mapa=0 con el arbol produciendose 7 veces, medido). */
+    private static String fuente(OrganelliumDfClCompiler.Compiled c) {
+        return OrganelliumGpuDfKernels.keyOf(c);
     }
 
     private static int inflightCount() {

@@ -90,6 +90,10 @@ public final class OrganelliumCoral {
      * [DELTA] La sesion del coral: el arbol real compilado en modo slots + un arbol por filler
      * (los que el productor sabe servir) + la sesion de la medula.
      */
+    /** [DELTA] Sonda: cuantos avisos de 'filler sin lattice' se han escrito (throttle). */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_MEDULA =
+            new java.util.concurrent.atomic.AtomicInteger();
+
     public static final class Session {
 
         private final Cell cell;
@@ -170,6 +174,13 @@ public final class OrganelliumCoral {
                         cell.startX(), cell.startZ(), cell.minYCell(),
                         cell.cellH(), cell.cellW());
                 if (!ok) {
+                    // [DELTA] SONDA: que filler y que region se piden (el bloqueo del coral).
+                    if (SONDA_MEDULA.incrementAndGet() <= 20) {
+                        org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                                "[W-GPU coral] medula: filler {} sin lattice (region {},{} "
+                                        + "cellW={} cellH={} latSize={})", f, cell.startX(),
+                                cell.startZ(), cell.cellW(), cell.cellH(), cell.latSize());
+                    }
                     OrganelliumGpuRegionProducer.request(fillerTrees.get(f),
                             cell.startX(), cell.startZ(),
                             cell.cellW(), cell.cellH(), cell.minYCell(), cell.cellCountY());

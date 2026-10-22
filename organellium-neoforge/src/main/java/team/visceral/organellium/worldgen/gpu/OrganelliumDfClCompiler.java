@@ -23,7 +23,7 @@ import java.util.Map;
  * G3b-1: Markers como passthrough standalone (los caches solo activan DENTRO del pase
  * de NoiseChunk; fuera delegan directo), SPLINES en FLOAT32 con orden exacto, e
  * INTERPOLATED en modo esquinas (evalua el wrapped en las 8 esquinas de la celda +
- * trilerp con deltas enteros — equivalente al cache de corners de NoiseInterpolator
+ * trilerp con deltas enteros â€” equivalente al cache de corners de NoiseInterpolator
  * porque el wrapped es puro).
  *
  * <p>REGLA DE PARIDAD: cada emision replica el orden de operaciones Java exacto,
@@ -105,7 +105,7 @@ public final class OrganelliumDfClCompiler {
     private static Field fBNSmear;
     private static boolean fieldsInit;
 
-    // Emisión actual (funciones separadas vs kernel body).
+    // EmisiÃ³n actual (funciones separadas vs kernel body).
     private final StringBuilder functions = new StringBuilder();
     private final List<NormalNoise> leafOrder = new ArrayList<>();
     private final List<byte[]> permBlobs = new ArrayList<>();
@@ -135,7 +135,7 @@ public final class OrganelliumDfClCompiler {
     private final List<DensityFunction> fillerOrder = new ArrayList<>();
 
     /**
-     * [DELTA] (2026-10-21) Modo FUNCION DE DISPOSITIVO (el riñon): el programa que se emite no
+     * [DELTA] (2026-10-21) Modo FUNCION DE DISPOSITIVO (el riÃ±on): el programa que se emite no
      * lleva kernel, lleva UNA funcion con este nombre (para inlinarla en otro kernel).
      */
     private String deviceName; // null = modo kernel
@@ -222,7 +222,7 @@ public final class OrganelliumDfClCompiler {
      * [DELTA] (2026-10-21) LA FUNCION DE DISPOSITIVO: un arbol compilado como UNA FUNCION
      * (no como kernel) para INLINARLO en otro kernel.
      *
-     * <p>PARA QUE: el riñon necesita el {@code barrierNoise} POR BLOQUE dentro de su propio
+     * <p>PARA QUE: el riÃ±on necesita el {@code barrierNoise} POR BLOQUE dentro de su propio
      * kernel (ese ruido decide el borde entre dos acuiferos: la "presion"). Sin esto habria
      * que evaluarlo en un pase aparte y pasar 6 MB de buffer por celda =&gt; con esto el kernel
      * lo calcula en el punto donde hace falta, sin buffer ni pase extra.
@@ -312,12 +312,19 @@ public final class OrganelliumDfClCompiler {
         String expr = emit(df, "cx", "cy", "cz", fnBody); // puede registrar sub-funciones recursivamente
         LOGGER.info("[dfcl] fn{} body={} chars, expr={}", fname, fnBody.length(), expr);
         // [DELTA] (2026-10-21) modo SLOTS: la funcion recibe el puntero al lattice.
+        // [DELTA] (2026-10-21) MEDIDO Y DESCARTADO: `__attribute__((noinline))` en las funciones
+        // generadas. Se probo para matar los spills del arbol grande y salio 4x PEOR (6,6-9,2 s
+        // por region frente a 1,1-2,3 s): el driver castiga la llamada con seis parametros (tres
+        // de ellos buffers) mas de lo que ahorra en registros. => NO se pone. La palanca que
+        // queda es el TRABAJO POR WORK-ITEM (varios puntos por hilo), no la presion de registros.
         String sig = slotParams != null
-                ? "static double %s(int cx, int cy, int cz, __global const double* lat,"
+                ? "static double %s(int cx, int cy, int cz,"
+                        + " __global const double* lat,"
                         + " __global const uchar* allPerms,"
                         + " __global const double* allOxys, __global const double* allAmps,"
                         + " __global const double* leafParams) {\n%s    return %s;\n}\n"
-                : "static double %s(int cx, int cy, int cz, __global const uchar* allPerms,"
+                : "static double %s(int cx, int cy, int cz,"
+                        + " __global const uchar* allPerms,"
                         + " __global const double* allOxys, __global const double* allAmps,"
                         + " __global const double* leafParams) {\n%s    return %s;\n}\n";
         functions.append(String.format(sig, fname, fnBody, expr));
@@ -432,7 +439,7 @@ public final class OrganelliumDfClCompiler {
             return "0.0";
         }
         // BlendDensity standalone: IDENTIDAD. Vanilla delega a ctx.getBlender()
-        // .blendDensity(ctx, input) — con Blender.EMPTY (contexto plano) es passthrough.
+        // .blendDensity(ctx, input) â€” con Blender.EMPTY (contexto plano) es passthrough.
         // (El 'return 0.0' que se ve en DensityFunctions.java es de BlendOffset.)
         if (df instanceof DensityFunctions.BlendDensity bd) {
             return emit(bd.input(), ix, iy, iz, sb);
@@ -537,7 +544,7 @@ public final class OrganelliumDfClCompiler {
         // Wrappers INTERNOS de NoiseChunk (aparecen solo in-game: mapAll(this::wrap)
         // reemplaza los markers del arbol por estas clases). Son memoizacion pura:
         // soltar el cache no cambia valores.
-        //  - FlatCache: wrapped evaluado en (quart(X), Y=0, quart(Z)) — pin vanilla.
+        //  - FlatCache: wrapped evaluado en (quart(X), Y=0, quart(Z)) â€” pin vanilla.
         //  - Cache2D / CacheOnce: wrapped directo (funciones ya independientes de Y).
         if (isNoiseChunkWrapper(df)) {
             DensityFunction inner = noiseChunkWrapped(df);
@@ -635,7 +642,7 @@ public final class OrganelliumDfClCompiler {
         String innerFn = ensureFunction(wrapped);
 
         String v = nextVar();
-        // SIN llaves: los vars deben quedar en scope del kernel (nombres únicos).
+        // SIN llaves: los vars deben quedar en scope del kernel (nombres Ãºnicos).
         // celda actual (division entera como vanilla: (block - start)/cellSize)
         sb.append(String.format("    int ccx = (%s - %d) / %d;\n", ix, cellParams.firstX(), cw));
         sb.append(String.format("    int ccy = (%s - %d) / %d;\n", iy, cellParams.firstY(), ch));
@@ -674,7 +681,7 @@ public final class OrganelliumDfClCompiler {
      *
      * <p>El lattice de una region tiene la geometria de vanilla: celdas de {@code cellWidth}
      * bloques en X/Z y {@code cellHeight} en Y, y el indice es
-     * {@code i + nx*k + nx*nz*j} (i=X, k=Z, j=Y) — el MISMO que usa
+     * {@code i + nx*k + nx*nz*j} (i=X, k=Z, j=Y) â€” el MISMO que usa
      * {@code OrganelliumGpuRegionProducer.Lattice}.
      *
      * <p>El orden de las 8 esquinas es el de vanilla ({@code NoiseChunk$NoiseInterpolator}):
@@ -1022,7 +1029,7 @@ public final class OrganelliumDfClCompiler {
                     innerDfsSlots, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder, true);
         }
 
-        // [DELTA] (2026-10-21) MODO FUNCION DE DISPOSITIVO (el riñon): el preludio + las
+        // [DELTA] (2026-10-21) MODO FUNCION DE DISPOSITIVO (el riÃ±on): el preludio + las
         // funciones del arbol + UNA funcion con el nombre pedido (sin kernel) => el kernel
         // que la llame se concatena DESPUES y puede llamarla por bloque.
         if (deviceName != null) {
@@ -1055,9 +1062,9 @@ public final class OrganelliumDfClCompiler {
         // y sin espacios (emitCall/raiz). Y las DEFS deben conservar su ')' final.
         srcOut = arreglarFirmas(srcOut);
 
-        // WG-A: modo FP32 — conversion global double->float. Los literales
+        // WG-A: modo FP32 â€” conversion global double->float. Los literales
         // hex-float doubles se convierten implicitamente al asignar (redondeo a
-        // float = EXACTAMENTE la semantica del modo). Sin paridad por diseño.
+        // float = EXACTAMENTE la semantica del modo). Sin paridad por diseÃ±o.
         srcOut = fp32 ? aplicarFp32(srcOut) : srcOut;
 
         LOGGER.info("[W-GPU dfcl] arbol compilado: hojas={} niveles={} funcs={} leafEvalCalls={} ceros={} colSlots={}",
