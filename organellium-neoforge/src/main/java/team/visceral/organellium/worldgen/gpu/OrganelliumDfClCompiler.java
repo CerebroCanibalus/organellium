@@ -23,7 +23,7 @@ import java.util.Map;
  * G3b-1: Markers como passthrough standalone (los caches solo activan DENTRO del pase
  * de NoiseChunk; fuera delegan directo), SPLINES en FLOAT32 con orden exacto, e
  * INTERPOLATED en modo esquinas (evalua el wrapped en las 8 esquinas de la celda +
- * trilerp con deltas enteros Ã¢â‚¬â€ equivalente al cache de corners de NoiseInterpolator
+ * trilerp con deltas enteros ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â equivalente al cache de corners de NoiseInterpolator
  * porque el wrapped es puro).
  *
  * <p>REGLA DE PARIDAD: cada emision replica el orden de operaciones Java exacto,
@@ -108,7 +108,7 @@ public final class OrganelliumDfClCompiler {
     private static Field fBNSmear;
     private static boolean fieldsInit;
 
-    // EmisiÃƒÂ³n actual (funciones separadas vs kernel body).
+    // EmisiÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³n actual (funciones separadas vs kernel body).
     private final StringBuilder functions = new StringBuilder();
     private final List<NormalNoise> leafOrder = new ArrayList<>();
     private final List<byte[]> permBlobs = new ArrayList<>();
@@ -116,6 +116,11 @@ public final class OrganelliumDfClCompiler {
     private final List<double[]> ampBlobs = new ArrayList<>();
     private final Map<DensityFunction, String> funcCache = new IdentityHashMap<>();
     private final Map<CubicSpline<?, ?>, String> splineCache = new IdentityHashMap<>();
+    /** [DELTA] (2026-10-21) SPLINES COMO DATOS: los nodos y su id (identidad). */
+    private final List<SplineNode> splineNodes = new ArrayList<>();
+    private final Map<CubicSpline<?, ?>, Integer> splineIds = new IdentityHashMap<>();
+    /** [DELTA] Donde empieza la tabla de splines dentro de leafParams. */
+    private int splineBase;
     private int levelOffset = 0;
     private int varIdx = 0;
     private int funcIdx = 0;
@@ -138,7 +143,7 @@ public final class OrganelliumDfClCompiler {
     private final List<DensityFunction> fillerOrder = new ArrayList<>();
 
     /**
-     * [DELTA] (2026-10-21) Modo FUNCION DE DISPOSITIVO (el riÃƒÂ±on): el programa que se emite no
+     * [DELTA] (2026-10-21) Modo FUNCION DE DISPOSITIVO (el riÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±on): el programa que se emite no
      * lleva kernel, lleva UNA funcion con este nombre (para inlinarla en otro kernel).
      */
     private String deviceName; // null = modo kernel
@@ -225,7 +230,7 @@ public final class OrganelliumDfClCompiler {
      * [DELTA] (2026-10-21) LA FUNCION DE DISPOSITIVO: un arbol compilado como UNA FUNCION
      * (no como kernel) para INLINARLO en otro kernel.
      *
-     * <p>PARA QUE: el riÃƒÂ±on necesita el {@code barrierNoise} POR BLOQUE dentro de su propio
+     * <p>PARA QUE: el riÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±on necesita el {@code barrierNoise} POR BLOQUE dentro de su propio
      * kernel (ese ruido decide el borde entre dos acuiferos: la "presion"). Sin esto habria
      * que evaluarlo en un pase aparte y pasar 6 MB de buffer por celda =&gt; con esto el kernel
      * lo calcula en el punto donde hace falta, sin buffer ni pase extra.
@@ -442,7 +447,7 @@ public final class OrganelliumDfClCompiler {
             return "0.0";
         }
         // BlendDensity standalone: IDENTIDAD. Vanilla delega a ctx.getBlender()
-        // .blendDensity(ctx, input) Ã¢â‚¬â€ con Blender.EMPTY (contexto plano) es passthrough.
+        // .blendDensity(ctx, input) ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â con Blender.EMPTY (contexto plano) es passthrough.
         // (El 'return 0.0' que se ve en DensityFunctions.java es de BlendOffset.)
         if (df instanceof DensityFunctions.BlendDensity bd) {
             return emit(bd.input(), ix, iy, iz, sb);
@@ -537,6 +542,24 @@ public final class OrganelliumDfClCompiler {
         }
         // Spline
         if (df instanceof DensityFunctions.Spline s) {
+            // [DELTA] (2026-10-21) SPLINES COMO DATOS: si el arbol de splines comparte UNA sola
+            // coordenada (el caso de vanilla), se emite `spline_eval(id, coord, leafParams,
+            // base)` -> busqueda binaria sobre un buffer. Eso mata las ~1.965 ramas del
+            // if-chain (469.868 chars de fuente, 1,35 s por region) por ~12 pasos de busqueda
+            // IGUALES en todos los lanes. Si el arbol NO cualifica (coordenadas distintas en
+            // nodos anidados) se cae al camino viejo, que sigue existiendo.
+            int id = splineData(s.spline());
+            if (id >= 0) {
+                Object coord = ((CubicSpline.Multipoint<?, ?>) s.spline()).coordinate();
+                DensityFunction cf = ((DensityFunctions.Spline.Coordinate) coord).function().value();
+                String coordExpr = "(float)" + emitCall(cf, "ix", "iy", "iz");
+                String v = nextVar();
+                sb.append(String.format(
+                        "    double %s = (double)spline_eval(%d, %s, leafParams,"
+                                + " %%SPLINE_BASE%%);\n",
+                        v, id, coordExpr));
+                return v;
+            }
             String fname = splineFunc(s.spline());
             String v = nextVar();
             sb.append(String.format(
@@ -547,7 +570,7 @@ public final class OrganelliumDfClCompiler {
         // Wrappers INTERNOS de NoiseChunk (aparecen solo in-game: mapAll(this::wrap)
         // reemplaza los markers del arbol por estas clases). Son memoizacion pura:
         // soltar el cache no cambia valores.
-        //  - FlatCache: wrapped evaluado en (quart(X), Y=0, quart(Z)) Ã¢â‚¬â€ pin vanilla.
+        //  - FlatCache: wrapped evaluado en (quart(X), Y=0, quart(Z)) ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â pin vanilla.
         //  - Cache2D / CacheOnce: wrapped directo (funciones ya independientes de Y).
         if (isNoiseChunkWrapper(df)) {
             DensityFunction inner = noiseChunkWrapped(df);
@@ -645,7 +668,7 @@ public final class OrganelliumDfClCompiler {
         String innerFn = ensureFunction(wrapped);
 
         String v = nextVar();
-        // SIN llaves: los vars deben quedar en scope del kernel (nombres ÃƒÂºnicos).
+        // SIN llaves: los vars deben quedar en scope del kernel (nombres ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Âºnicos).
         // celda actual (division entera como vanilla: (block - start)/cellSize)
         sb.append(String.format("    int ccx = (%s - %d) / %d;\n", ix, cellParams.firstX(), cw));
         sb.append(String.format("    int ccy = (%s - %d) / %d;\n", iy, cellParams.firstY(), ch));
@@ -684,7 +707,7 @@ public final class OrganelliumDfClCompiler {
      *
      * <p>El lattice de una region tiene la geometria de vanilla: celdas de {@code cellWidth}
      * bloques en X/Z y {@code cellHeight} en Y, y el indice es
-     * {@code i + nx*k + nx*nz*j} (i=X, k=Z, j=Y) Ã¢â‚¬â€ el MISMO que usa
+     * {@code i + nx*k + nx*nz*j} (i=X, k=Z, j=Y) ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â el MISMO que usa
      * {@code OrganelliumGpuRegionProducer.Lattice}.
      *
      * <p>El orden de las 8 esquinas es el de vanilla ({@code NoiseChunk$NoiseInterpolator}):
@@ -743,6 +766,85 @@ public final class OrganelliumDfClCompiler {
     // ---------- splines (FP32) ----------
 
     @SuppressWarnings({"rawtypes", "unchecked"})
+    /**
+     * [DELTA] (2026-10-21) SPLINES COMO DATOS: registra el arbol de splines y devuelve su id.
+     * Devuelve -1 si NO cualifica (nodos anidados con coordenadas distintas: ahi el dato no basta
+     * porque la coordenada es CODIGO) =&gt; el llamador usa el camino viejo.
+     *
+     * <p>El layout (dentro de {@code leafParams}, que ya viaja a todas las funciones sin tocar
+     * NINGUNA firma): {@code nodo[id*8 + k]}, con k = 0 n (0 = constante), 1 offset hijos,
+     * 2 offset locations, 3 offset derivatives, 4 value. Detras de la tabla de nodos van los
+     * arrays (ids de hijos, locations, derivatives), todos en float.
+     */
+    private int splineData(CubicSpline<?, ?> spline) {
+        Integer ya = splineIds.get(spline);
+        if (ya != null) {
+            return ya;
+        }
+        // Verificar que TODO el arbol comparte una unica coordenada (identidad).
+        Object coordRaiz = spline instanceof CubicSpline.Multipoint<?, ?> mp ? mp.coordinate() : null;
+        if (!(coordRaiz instanceof DensityFunctions.Spline.Coordinate)
+                || !coordUnica(spline, coordRaiz)) {
+            return -1;
+        }
+        return registrar(spline);
+    }
+
+    /** [DELTA] Toda coordenada del arbol es la MISMA que la de la raiz? */
+    private boolean coordUnica(CubicSpline<?, ?> s, Object coordRaiz) {
+        if (s instanceof CubicSpline.Multipoint<?, ?> mp) {
+            if (mp.coordinate() != coordRaiz) {
+                return false;
+            }
+            for (Object hijo : mp.values()) {
+                if (!coordUnica((CubicSpline<?, ?>) hijo, coordRaiz)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** [DELTA] Registra el nodo (recursivo) y devuelve su id. */
+    private int registrar(CubicSpline<?, ?> s) {
+        Integer ya = splineIds.get(s);
+        if (ya != null) {
+            return ya;
+        }
+        int id = splineNodes.size();
+        SplineNode nodo = new SplineNode();
+        splineIds.put(s, id);
+        splineNodes.add(nodo);   // se rellena abajo (el id ya esta reservado)
+        if (s instanceof CubicSpline.Constant<?, ?> c) {
+            nodo.n = 0;
+            nodo.value = c.value();
+            return id;
+        }
+        CubicSpline.Multipoint<?, ?> mp = (CubicSpline.Multipoint<?, ?>) s;
+        int n = mp.locations().length;
+        nodo.n = n;
+        nodo.locations = new float[n];
+        nodo.derivatives = new float[n];
+        nodo.children = new int[n];
+        for (int i = 0; i < n; i++) {
+            nodo.locations[i] = mp.locations()[i];
+            nodo.derivatives[i] = mp.derivatives()[i];
+        }
+        for (int i = 0; i < n; i++) {
+            nodo.children[i] = registrar((CubicSpline<?, ?>) mp.values().get(i));
+        }
+        return id;
+    }
+
+    /** [DELTA] Un nodo de spline (la forma que se serializa a `leafParams`). */
+    static final class SplineNode {
+        int n;
+        float value;
+        float[] locations;
+        float[] derivatives;
+        int[] children;
+    }
+
     private String splineFunc(CubicSpline<?, ?> spline) {
         String cached = splineCache.get(spline);
         if (cached != null) return cached;
@@ -978,6 +1080,48 @@ public final class OrganelliumDfClCompiler {
             throw new IllegalStateException(e);
         }
 
+        // [DELTA] (2026-10-21) SERIALIZAR LAS SPLINES EN leafParams (que ya viaja a TODAS las
+        // funciones: asi el cambio NO toca ninguna firma). Layout: tabla de nodos (8 por nodo)
+        // y detras los arrays (ids de hijos, locations, derivatives).
+        int splineBase = leafParams.length;
+        if (!splineNodes.isEmpty()) {
+            int nodesSize = splineNodes.size() * 8;
+            int arrays = 0;
+            for (SplineNode sn : splineNodes) {
+                if (sn.n > 0) {
+                    arrays += sn.n * 3;
+                }
+            }
+            double[] con = java.util.Arrays.copyOf(leafParams, splineBase + nodesSize + arrays);
+            int cursorSpline = splineBase + nodesSize;
+            for (int id = 0; id < splineNodes.size(); id++) {
+                SplineNode sn = splineNodes.get(id);
+                int b = splineBase + id * 8;
+                con[b + 0] = sn.n;
+                if (sn.n == 0) {
+                    con[b + 4] = sn.value;
+                    continue;
+                }
+                int kidsOff = cursorSpline;
+                cursorSpline += sn.n;
+                int locOff = cursorSpline;
+                cursorSpline += sn.n;
+                int derOff = cursorSpline;
+                cursorSpline += sn.n;
+                con[b + 1] = kidsOff;
+                con[b + 2] = locOff;
+                con[b + 3] = derOff;
+                for (int i = 0; i < sn.n; i++) {
+                    con[kidsOff + i] = sn.children[i];
+                    con[locOff + i] = sn.locations[i];
+                    con[derOff + i] = sn.derivatives[i];
+                }
+            }
+            leafParams = con;
+            LOGGER.info("[W-GPU dfcl] splines como DATOS: {} nodos, base={} (leafParams {} doubles)",
+                    splineNodes.size(), splineBase, leafParams.length);
+        }
+        this.splineBase = splineBase;
         byte[] perms = concatBytes(permBlobs);
         double[] oxys = concatDoubles(oxyBlobs);
         double[] amps = concatDoubles(ampBlobs);
@@ -1016,7 +1160,7 @@ public final class OrganelliumDfClCompiler {
             // aplica AQUI TAMBIEN: antes se le escapaba al programa de slots (que se ensambla
             // aparte) => la medula salia en fp64 mientras el resto del camino era fp32 (mezclar
             // precisiones en la misma magnitud es la forma mas sutil de romper la coherencia).
-            srcOutSlots = aplicarFp32(srcOutSlots);
+            srcOutSlots = aplicarFp32(srcOutSlots.replace("%%SPLINE_BASE%%", String.valueOf(this.splineBase)));
             LOGGER.info("[W-GPU dfcl] modo SLOTS: fillers={} latSize={} programa={} chars",
                     fillerOrder.size(), slotParams.latSize(), srcOutSlots.length());
             java.util.List<DensityFunction> innerDfsSlots = new java.util.ArrayList<>();
@@ -1032,7 +1176,7 @@ public final class OrganelliumDfClCompiler {
                     innerDfsSlots, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder, true);
         }
 
-        // [DELTA] (2026-10-21) MODO FUNCION DE DISPOSITIVO (el riÃƒÂ±on): el preludio + las
+        // [DELTA] (2026-10-21) MODO FUNCION DE DISPOSITIVO (el riÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±on): el preludio + las
         // funciones del arbol + UNA funcion con el nombre pedido (sin kernel) => el kernel
         // que la llame se concatena DESPUES y puede llamarla por bloque.
         if (deviceName != null) {
@@ -1045,7 +1189,7 @@ public final class OrganelliumDfClCompiler {
                     + " const int gBaseX, const int gBaseZ, const int cellW) {\n"
                     + "    return " + resultExpr + ";\n"
                     + "}\n";
-            srcDev = arreglarFirmas(srcDev);
+            srcDev = arreglarFirmas(srcDev).replace("%%SPLINE_BASE%%", String.valueOf(this.splineBase));
             srcDev = fp32 ? aplicarFp32(srcDev) : srcDev;
             LOGGER.info("[W-GPU dfcl] funcion de dispositivo '{}': hojas={} chars={} fp32={}",
                     deviceName, leafOrder.size(), srcDev.length(), fp32);
@@ -1063,11 +1207,11 @@ public final class OrganelliumDfClCompiler {
         // renombrado (leafParamsCol).
         // OJO: hay DOS variantes de llamada - con espacios (fn bodies formateados)
         // y sin espacios (emitCall/raiz). Y las DEFS deben conservar su ')' final.
-        srcOut = arreglarFirmas(srcOut);
+        srcOut = arreglarFirmas(srcOut).replace("%%SPLINE_BASE%%", String.valueOf(this.splineBase));
 
-        // WG-A: modo FP32 Ã¢â‚¬â€ conversion global double->float. Los literales
+        // WG-A: modo FP32 ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â conversion global double->float. Los literales
         // hex-float doubles se convierten implicitamente al asignar (redondeo a
-        // float = EXACTAMENTE la semantica del modo). Sin paridad por diseÃƒÂ±o.
+        // float = EXACTAMENTE la semantica del modo). Sin paridad por diseÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±o.
         srcOut = fp32 ? aplicarFp32(srcOut) : srcOut;
 
         LOGGER.info("[W-GPU dfcl] arbol compilado: hojas={} niveles={} funcs={} leafEvalCalls={} ceros={} colSlots={}",
@@ -1431,8 +1575,49 @@ static double perlin_core(__global const uchar *permBase,
                 double s1 = d9 / 512.0;
                 return (s0 + dd * (s1 - s0)) / 128.0;
             }
-            static double leaf_eval(int li, double lx, double ly, double lz,
-                                    __global const uchar *allPerms,
+            // [DELTA] (2026-10-21) SPLINES COMO DATOS: la MISMA algebra de vanilla
+            // (CubicSpline.Multipoint.apply + findIntervalStart + linearExtend), con los tramos
+            // en un buffer en vez de en 1.965 ramas de codigo. La busqueda binaria recorre los
+            // MISMOS indices en todos los lanes => sin divergencia y con lecturas coherentes.
+            static float spline_eval(int id, float x, __global const double *lp, int base) {
+                int b = base + id * 8;
+                int n = (int)lp[b + 0];
+                if (n == 0) { return (float)lp[b + 4]; }
+                int kids = (int)lp[b + 1];
+                int loc = (int)lp[b + 2];
+                int der = (int)lp[b + 3];
+                int lo = 0;
+                int hi = n;
+                while (lo < hi) {
+                    int mid = (lo + hi) >> 1;
+                    if (x < (float)lp[base + loc + mid]) { hi = mid; } else { lo = mid + 1; }
+                }
+                int i = lo - 1;
+                if (i < 0) {
+                    float v = spline_eval((int)lp[base + kids], x, lp, base);
+                    float d = (float)lp[base + der];
+                    return d == 0.0f ? v : v + d * (x - (float)lp[base + loc]);
+                }
+                if (i == n - 1) {
+                    float v = spline_eval((int)lp[base + kids + i], x, lp, base);
+                    float d = (float)lp[base + der + i];
+                    return d == 0.0f ? v : v + d * (x - (float)lp[base + loc + i]);
+                }
+                float f1 = (float)lp[base + loc + i];
+                float f2 = (float)lp[base + loc + i + 1];
+                float f3 = (x - f1) / (f2 - f1);
+                float v0 = spline_eval((int)lp[base + kids + i], x, lp, base);
+                float v1 = spline_eval((int)lp[base + kids + i + 1], x, lp, base);
+                float d0 = (float)lp[base + der + i];
+                float d1 = (float)lp[base + der + i + 1];
+                float e0 = d0 * (f2 - f1) - (v1 - v0);
+                float e1 = -d1 * (f2 - f1) + (v1 - v0);
+                float ler = v0 + f3 * (v1 - v0);
+                float corr = e0 + f3 * (e1 - e0);
+                return ler + f3 * (1.0f - f3) * corr;
+            }
+
+            static double leaf_eval(int li, double lx, double ly, double lz,                                    __global const uchar *allPerms,
                                     __global const double *allOxys,
                                     __global const double *allAmps,
                                     __global const double *leafParams) {
