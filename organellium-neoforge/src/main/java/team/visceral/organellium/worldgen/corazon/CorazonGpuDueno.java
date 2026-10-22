@@ -1,0 +1,91 @@
+// [DELTA] Organellium (2026-10-21) - Module: neoforge
+package team.visceral.organellium.worldgen.corazon;
+
+import team.visceral.organellium.worldgen.gpu.OrganelliumCoral;
+import team.visceral.organellium.worldgen.gpu.OrganelliumCoralCuadro;
+import team.visceral.organellium.worldgen.gpu.OrganelliumCoralEscritura;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.Function;
+
+/**
+ * [DELTA] EL DUENO DE VERDAD: el coral detras del {@link Corazon}.
+ *
+ * <p>QUE HACE: traduce "el Corazon pide una celda" a "el productor pide el esqueleto" y "el Corazon
+ * la entrega" a "se ensambla el cuadro". <b>NUNCA espera</b>: si la celda no esta, se pide y se
+ * devuelve {@code false} (el Corazon la deja pendiente y sigue con otra).
+ *
+ * <p>LA MEDULA SE GUARDA: pedirla es un pase de kernel (y el esqueleto es lo caro) =&gt; una vez
+ * servida se queda para el ensamblado. El esqueleto lo produce
+ * {@code OrganelliumGpuRegionProducer} en background (fire-and-forget).
+ */
+public final class CorazonGpuDueno implements Corazon.Dueno {
+
+    private final Function<CorazonCeldas.Celda, OrganelliumCoral.Session> sesiones;
+    private final Map<CorazonCeldas.Celda, float[]> medulas = new HashMap<>();
+
+    /**
+     * @param sesiones la sesion del coral de cada celda (el mundo la tiene: es el dueno del
+     *                 esqueleto y de la medula)
+     */
+    public CorazonGpuDueno(Function<CorazonCeldas.Celda, OrganelliumCoral.Session> sesiones) {
+        this.sesiones = sesiones;
+    }
+
+    @Override
+    public boolean tiene(CorazonCeldas.Celda celda) {
+        if (this.medulas.containsKey(celda)) {
+            return true;
+        }
+        OrganelliumCoral.Session sesion = this.sesiones.apply(celda);
+        if (sesion == null) {
+            return false;
+        }
+        float[] medula = sesion.medula();      // si falta el esqueleto, PIDE y devuelve null
+        if (medula == null) {
+            return false;
+        }
+        this.medulas.put(celda, medula);
+        return true;
+    }
+
+    @Override
+    public void pedir(CorazonCeldas.Celda celda) {
+        // El pedido lo hace la MISMA medula() (fire-and-forget del productor regional): aqui solo
+        // se asegura de que la sesion existe (crear la sesion es lo que pide el esqueleto).
+        this.sesiones.apply(celda);
+    }
+
+    /** [DELTA] La medula ya servida de una celda (o {@code null} si aun no esta). */
+    public float[] medula(CorazonCeldas.Celda celda) {
+        return this.medulas.get(celda);
+    }
+
+    /**
+     * [DELTA] El cuadro de una celda ya servida: el encadenado completo (corona, monda, riñon,
+     * base y reglas). Devuelve {@code null} si la medula no esta (nunca espera).
+     */
+    public OrganelliumCoralEscritura.Cuadro cuadro(CorazonCeldas.Celda celda,
+                                                   net.minecraft.world.level.StructureManager sm,
+                                                   OrganelliumCoralCuadro.Ajustes ajustes) {
+        float[] medula = this.medulas.get(celda);
+        if (medula == null) {
+            return null;
+        }
+        OrganelliumCoral.Session sesion = this.sesiones.apply(celda);
+        if (sesion == null) {
+            return null;
+        }
+        return OrganelliumCoralCuadro.ensamblar(sesion.cell(), medula, sesion.bigote(sm), ajustes);
+    }
+
+    /** [DELTA] Olvida una celda (cuando su chunk ya se entrego y no hay que retener la medula). */
+    public void olvidar(CorazonCeldas.Celda celda) {
+        this.medulas.remove(celda);
+    }
+
+    public int enMemoria() {
+        return this.medulas.size();
+    }
+}

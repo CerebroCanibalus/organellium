@@ -78,6 +78,11 @@ public final class OrganelliumCoralEscritura {
         public List<BlockState> estados() {
             return List.copyOf(this.estados);
         }
+
+        /** [DELTA] La inversa (para el compilador de reglas: estado =&gt; id). */
+        public Map<BlockState, Integer> idPorEstado() {
+            return Map.copyOf(this.ids);
+        }
     }
 
     /**

@@ -885,6 +885,21 @@ public final class OrganelliumCoralReglas {
         return out;
     }
 
+    /** [DELTA] El predicado de bioma de una condicion (el que usa vanilla para decidir). */
+    public static Predicate<ResourceKey<Biome>> predicadoDeBioma(Object nodo) {
+        return Ref.predicadoBioma(nodo);
+    }
+
+    /**
+     * [DELTA] Los nodos {@code noise_threshold} del arbol, en el ORDEN de los slots del emisor
+     * (el indice i de la lista = la columna i de la tabla de ruidos).
+     */
+    public static List<Object> nodosDeRuido(Object reglas) {
+        List<Object> out = new ArrayList<>();
+        recogerRuidos(reglas, out);
+        return out;
+    }
+
     private static void recogerBiomas(Object nodo, List<Object> out) {
         if (nodo == null) {
             return;

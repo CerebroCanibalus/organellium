@@ -1,0 +1,299 @@
+// [DELTA] Organellium (2026-10-21) - Module: neoforge
+package team.visceral.organellium.worldgen.gpu;
+
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.StructureManager;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.NoiseRouter;
+import net.minecraft.world.level.levelgen.PositionalRandomFactory;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.SurfaceRules;
+
+import java.util.List;
+import java.util.function.Predicate;
+
+/**
+ * [DELTA] I4: EL CUADRO DE LA CELDA (el encadenado completo del coral).
+ *
+ * <p>ESTA CLASE ES LA QUE CONVIERTE "6 kernels" EN "un trozo de mundo":
+ * <pre>
+ *   medula (la GPU)            el campo por bloque
+ *     + bigote (la CPU)        la barba de las estructuras (solo dentro de sus cajas)
+ *   -&gt; corona (la GPU)         la iso-altura por columna
+ *   -&gt; monda (la GPU)          roca / aire
+ *   -&gt; riñon (la GPU)          agua / lava / nada
+ *   -&gt; componer               la base (un id de paleta por bloque)
+ *   -&gt; reglas (la GPU)         la piel (hierba, tierra, grava...)
+ *   = CUADRO                   la paleta + un id por bloque
+ * </pre>
+ *
+ * <p>LAS TABLAS DE LAS REGLAS SON DE VANILLA TAL CUAL: {@code surfaceDepth} y
+ * {@code surfaceSecondary} salen del {@code SurfaceSystem} del mundo
+ * ({@code RandomState.surfaceSystem()}), el {@code minSurfaceLevel} es el del
+ * {@code SurfaceRules.Context} (los 4 niveles de superficie de la celda de 16 con su lerp2), el
+ * bit de {@code steep} usa el heightmap del CHUNK (con su recorte 0..15, como vanilla) y el de
+ * {@code temperature} el bioma de la columna.
+ *
+ * <p>LA CORONA DE LAS REGLAS NO ES LA DE LA MONDA (landmine medida en C4): la maquina de estados
+ * arranca en {@code WORLD_SURFACE_WG + 1} = el bloque mas alto <b>con el agua dentro</b> =&gt; aqui
+ * se recalcula sobre la base ya compuesta (una pasada barata) y no se reusa la de la monda.
+ */
+public final class OrganelliumCoralCuadro {
+
+    private OrganelliumCoralCuadro() {
+    }
+
+    /** [DELTA] El bioma de una columna (el {@code BiomeManager} o los biomas del chunk). */
+    public interface BiomaDeColumna {
+        net.minecraft.core.Holder<Biome> en(int x, int z);
+    }
+
+    /** [DELTA] Todo lo que el cuadro necesita del mundo (se arma UNA vez por mundo). */
+    public record Ajustes(RandomState estado, NoiseRouter router, PositionalRandomFactory azar,
+                          OrganelliumGpuRinon.AguaGlobal global,
+                          int minY, int altura, int cellHeight,
+                          Object reglas, int minGenY, int genDepth,
+                          OrganelliumCoralEscritura.Paleta paleta,
+                          double threshold, int banda,
+                          BiomaDeColumna bioma,
+                          OrganelliumCoralRinon.Memoria memoria) {
+
+        /** [DELTA] Los ajustes a partir de los del generador (vanilla). */
+        public static Ajustes de(RandomState estado, NoiseGeneratorSettings ajustes, Object reglas,
+                                 OrganelliumCoralEscritura.Paleta paleta, double threshold,
+                                 int banda, BiomaDeColumna bioma) {
+            var params = OrganelliumCoralRinon.parametros(ajustes);
+            return new Ajustes(estado, estado.router(), estado.aquiferRandom(), params.global(),
+                    params.minY(), params.altura(), params.cellHeight(), reglas,
+                    params.minY(), params.altura(), paleta, threshold, banda, bioma,
+                    new OrganelliumCoralRinon.Memoria());
+        }
+    }
+
+    /**
+     * [DELTA] El cuadro de una celda, o {@code null} si el esqueleto aun no esta (se PIDE y la CPU
+     * no espera: lo decide el {@code OrganelliumCoral.Session}).
+     */
+    public static OrganelliumCoralEscritura.Cuadro producir(OrganelliumCoral.Session sesion,
+                                                            StructureManager sm, Ajustes a) {
+        float[] medula = sesion.medula();
+        if (medula == null) {
+            return null;
+        }
+        return ensamblar(sesion.cell(), medula, sesion.bigote(sm), a);
+    }
+
+    /**
+     * [DELTA] El encadenado (sin la sesion: tambien sirve para las puertas).
+     *
+     * @param medula la sustancia por bloque (la medula)
+     * @param barba  la correccion de la barba (o {@code null})
+     */
+    public static OrganelliumCoralEscritura.Cuadro ensamblar(OrganelliumCoral.Cell celda,
+                                                             float[] medula, float[] barba,
+                                                             Ajustes a) {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        int bx = celda.blocksX();
+        int by = celda.blocksY();
+        int bz = celda.blocksZ();
+        int bx0 = celda.startX();
+        int by0 = celda.minYCell() * celda.cellH();
+        int bz0 = celda.startZ();
+        int n = bx * by * bz;
+
+        // 1) la corona (la iso-altura por columna).
+        int[] alturas = new int[bx * bz];
+        OrganelliumGpuCorona.calcular(dev, medula, barba, bx, by, bz, a.threshold(), alturas);
+
+        // 2) la monda (roca / aire).
+        byte[] roca = new byte[n];
+        OrganelliumGpuMonda.calcular(dev, medula, barba, alturas, bx, by, bz, a.banda(),
+                a.threshold(), roca);
+
+        // 3) el riñon (agua / lava / nada): las tablas son de vanilla, memoizadas.
+        var tablasRinon = OrganelliumCoralRinon.tablas(bx0, by0, bz0, bx, by, bz, a.router(),
+                a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
+                        a.cellHeight()), a.memoria());
+        byte[] fluido = new byte[n];
+        OrganelliumGpuRinon.calcular(dev, medula, tablasRinon, a.global(), bx0, by0, bz0,
+                bx, by, bz, OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
+                fluido);
+
+        // 4) la base: un id de paleta por bloque.
+        OrganelliumCoralEscritura.Paleta paleta = a.paleta();
+        int idAire = paleta.id(net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+        int idRoca = paleta.id(net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+        int idAgua = paleta.id(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState());
+        int idLava = paleta.id(net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState());
+        byte[] ids = OrganelliumCoralEscritura.componer(roca, fluido, idAire, idRoca, idAgua,
+                idLava);
+        var cuadro = new OrganelliumCoralEscritura.Cuadro(bx0, by0, bz0, bx, by, bz, paleta, ids);
+
+        // 5) las reglas de superficie (la piel), sobre la base ya compuesta.
+        var programa = OrganelliumCoralReglas.compilar(a.reglas(), paleta.idPorEstado(),
+                a.minGenY(), a.genDepth());
+        var tablasReglas = tablasDeReglas(cuadro, alturas, a, programa.ruidosPorColumna());
+        int[] topes = topesDelMundo(cuadro, idAire);
+        OrganelliumCoralReglas.aplicar(dev, programa, tablasReglas, ids, topes, bx, by, bz,
+                bx0, by0, bz0, idRoca, idAgua, idLava, idAire);
+        return cuadro;
+    }
+
+    /** [DELTA] La altura del bloque mas alto no-aire por columna (el {@code WORLD_SURFACE_WG}). */
+    private static int[] topesDelMundo(OrganelliumCoralEscritura.Cuadro cuadro, int idAire) {
+        int[] topes = new int[cuadro.blocksX() * cuadro.blocksZ()];
+        for (int z = 0; z < cuadro.blocksZ(); z++) {
+            for (int x = 0; x < cuadro.blocksX(); x++) {
+                int tope = -1;
+                for (int y = cuadro.blocksY() - 1; y >= 0; y--) {
+                    if ((cuadro.ids()[cuadro.indice(x, y, z)] & 0xFF) != idAire) {
+                        tope = y;
+                        break;
+                    }
+                }
+                topes[x + cuadro.blocksX() * z] = tope;
+            }
+        }
+        return topes;
+    }
+
+    /** [DELTA] Las tablas POR COLUMNA de las reglas (vanilla al pie de la letra). */
+    private static OrganelliumCoralReglas.Tablas tablasDeReglas(
+            OrganelliumCoralEscritura.Cuadro cuadro, int[] alturas, Ajustes a, int ruidosPorCol) {
+        var sistema = a.estado().surfaceSystem();
+        List<Object> nodosBioma = OrganelliumCoralReglas.nodosDeBioma(a.reglas());
+        List<Object> nodosRuido = OrganelliumCoralReglas.nodosDeRuido(a.reglas());
+        int bx = cuadro.blocksX();
+        int bz = cuadro.blocksZ();
+        int n = bx * bz;
+        int[] profundidad = new int[n];
+        float[] secundario = new float[n];
+        int[] minSuperficie = new int[n];
+        int[] bits = new int[n];
+        float[] ruidos = new float[n * Math.max(1, ruidosPorCol)];
+        int baseX = cuadro.startX();
+        int baseZ = cuadro.startZ();
+        for (int z = 0; z < bz; z++) {
+            for (int x = 0; x < bx; x++) {
+                int col = x + bx * z;
+                int wx = baseX + x;
+                int wz = baseZ + z;
+                profundidad[col] = sistema.getSurfaceDepth(wx, wz);
+                secundario[col] = (float) sistema.getSurfaceSecondary(wx, wz);
+
+                // vanilla: Context.getMinSurfaceLevel (4 niveles de la celda de 16 + lerp2)
+                int celdaX = wx >> 4;
+                int celdaZ = wz >> 4;
+                double s00 = superficie(celdaX << 4, celdaZ << 4, a);
+                double s10 = superficie((celdaX + 1) << 4, celdaZ << 4, a);
+                double s01 = superficie(celdaX << 4, (celdaZ + 1) << 4, a);
+                double s11 = superficie((celdaX + 1) << 4, (celdaZ + 1) << 4, a);
+                double l = Mth.floor(Mth.lerp2((double) (float) (wx & 15) / 16.0,
+                        (double) (float) (wz & 15) / 16.0, s00, s10, s01, s11));
+                minSuperficie[col] = (int) l + profundidad[col] - 8;
+
+                net.minecraft.core.Holder<Biome> bioma = a.bioma() == null ? null
+                        : a.bioma().en(wx, wz);
+                int mascara = 0;
+                if (bioma == null) {
+                    avisarSinBioma();
+                } else {
+                    net.minecraft.resources.ResourceKey<Biome> clave =
+                            bioma.unwrapKey().orElse(null);
+                    for (int i = 0; i < nodosBioma.size(); i++) {
+                        if (clave != null && OrganelliumCoralReglas.predicadoDeBioma(
+                                nodosBioma.get(i)).test(clave)) {
+                            mascara |= 1 << i;
+                        }
+                    }
+                    if (esFrio(bioma, wx, alturas[col] + 1, wz)) {
+                        mascara |= 1 << OrganelliumCoralReglas.BIT_TEMPERATURA;
+                    }
+                }
+                if (esPendiente(cuadro, alturas, x, z, wx, wz)) {
+                    mascara |= 1 << OrganelliumCoralReglas.BIT_PENDIENTE;
+                }
+                bits[col] = mascara;
+
+                for (int i = 0; i < nodosRuido.size() && i < ruidosPorCol; i++) {
+                    var ruido = OrganelliumCoralReglas.ruidoDe(nodosRuido.get(i),
+                            a.estado()::getOrCreateNoise);
+                    ruidos[col * ruidosPorCol + i] = (float) ruido.getValue((double) wx, 0.0,
+                            (double) wz);
+                }
+            }
+        }
+        return new OrganelliumCoralReglas.Tablas(profundidad, secundario, minSuperficie, bits,
+                ruidos, Math.max(1, ruidosPorCol));
+    }
+
+    /** [DELTA] vanilla: el nivel de superficie preliminar de una columna (con la cache del riñon). */
+    private static double superficie(int x, int z, Ajustes a) {
+        return OrganelliumCoralRinon.superficie(x, z, a.router(),
+                new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
+                        a.cellHeight()), a.memoria());
+    }
+
+    /**
+     * [DELTA] vanilla: {@code Biome.coldEnoughToSnow} (la temperatura del bioma <b>ajustada por la
+     * altura</b>). Se evalua en la superficie de la columna: en los biomas con el modificador
+     * FROZEN la temperatura solo cambia POR ENCIMA de y=64 (medido: {@code (y-64)/30}), y la
+     * condicion {@code temperature} del overworld solo se usa en el agua helada (y &lt;= 64)
+     * =&gt; exacto donde importa.
+     */
+    private static boolean esFrio(net.minecraft.core.Holder<Biome> bioma, int x, int y, int z) {
+        return bioma.value().coldEnoughToSnow(new net.minecraft.core.BlockPos(x, y, z));
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean SIN_BIOMA_AVISADO =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /**
+     * [DELTA] Sin fuente de biomas NO se adivina: las condiciones de bioma no coinciden (y no hace
+     * frio) =&gt; la superficie sale con la regla generica. Se avisa UNA vez: en produccion el
+     * llamador SIEMPRE pasa el bioma (el silencio se comeria las superficies de los biomas).
+     */
+    private static void avisarSinBioma() {
+        if (SIN_BIOMA_AVISADO.compareAndSet(false, true)) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                    "[W-GPU reglas] el cuadro se esta armando SIN fuente de biomas: las reglas de "
+                            + "bioma no se aplican (solo la generica) (o_O)");
+        }
+    }
+
+    /**
+     * [DELTA] vanilla: la condicion {@code steep} (el heightmap del CHUNK con su recorte 0..15).
+     */
+    private static boolean esPendiente(OrganelliumCoralEscritura.Cuadro cuadro, int[] alturas,
+                                       int x, int z, int wx, int wz) {
+        int lx = wx & 15;
+        int lz = wz & 15;
+        int baseX = (wx & ~15) - cuadro.startX();
+        int baseZ = (wz & ~15) - cuadro.startZ();
+        int k = Math.max(lz - 1, 0);
+        int l = Math.min(lz + 1, 15);
+        int h1 = tope(alturas, cuadro, baseX + lx, baseZ + k);
+        int h2 = tope(alturas, cuadro, baseX + lx, baseZ + l);
+        if (h2 >= h1 + 4) {
+            return true;
+        }
+        int k1 = Math.max(lx - 1, 0);
+        int l1 = Math.min(lx + 1, 15);
+        int h3 = tope(alturas, cuadro, baseX + k1, baseZ + lz);
+        int h4 = tope(alturas, cuadro, baseX + l1, baseZ + lz);
+        return h3 >= h4 + 4;
+    }
+
+    private static int tope(int[] alturas, OrganelliumCoralEscritura.Cuadro cuadro, int x, int z) {
+        if (x < 0 || z < 0 || x >= cuadro.blocksX() || z >= cuadro.blocksZ()) {
+            return 0;
+        }
+        int v = alturas[x + cuadro.blocksX() * z];
+        // vanilla usa getHeight (el bloque encima del ultimo solido); la comparacion es de
+        // diferencias => usar el ultimo solido es equivalente, y -1 (columna vacia) = 0.
+        return v + 1;
+    }
+}
