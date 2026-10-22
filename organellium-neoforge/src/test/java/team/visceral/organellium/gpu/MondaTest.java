@@ -54,12 +54,52 @@ class MondaTest {
         for (int banda : new int[]{0, 2}) {
             byte[] mask = new byte[n];
             team.visceral.organellium.worldgen.gpu.OrganelliumGpuMonda.calcular(
-                    dev, field, heights, blocksX, blocksY, blocksZ, banda, 0.0, mask);
+                    dev, field, null, heights, blocksX, blocksY, blocksZ, banda, 0.0, mask);
             byte[] expected = team.visceral.organellium.worldgen.gpu.OrganelliumGpuMonda
-                    .calcularEnCpu(field, heights, blocksX, blocksY, blocksZ, banda, 0.0);
+                    .calcularEnCpu(field, null, heights, blocksX, blocksY, blocksZ, banda, 0.0);
             assertArrayEquals(expected, mask,
                     "la monda de la GPU != la referencia de CPU (banda=" + banda + ")");
         }
+    }
+
+    @Test
+    void laBarbaHaceRocaDondeElCampoNoDa() {
+        Assumptions.assumeTrue(gpuAvailable(),
+                "GPU OpenCL no disponible - el coral cae a CPU, test omitido");
+        var dev = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get();
+
+        final int blocksX = 4;
+        final int blocksY = 16;
+        final int blocksZ = 4;
+        final int n = blocksX * blocksY * blocksZ;
+        final int nCols = blocksX * blocksZ;
+
+        // El campo: TODO negativo (no hay roca por el ruido). La barra (el bigote) pone un
+        // positivo en un bloque: la sustancia (medula + bigote) lo hace roca.
+        float[] field = new float[n];
+        for (int i = 0; i < n; i++) {
+            field[i] = -1.0f;
+        }
+        float[] beard = new float[n];
+        int bx = 1;
+        int by = 5;
+        int bz = 2;
+        beard[bx + blocksX * (by + blocksY * bz)] = 2.0f;
+        int[] heights = new int[nCols];
+        for (int c = 0; c < nCols; c++) {
+            heights[c] = 12;   // una corona por encima de todo
+        }
+
+        byte[] mask = new byte[n];
+        team.visceral.organellium.worldgen.gpu.OrganelliumGpuMonda.calcular(
+                dev, field, beard, heights, blocksX, blocksY, blocksZ, 0, 0.0, mask);
+        byte[] expected = team.visceral.organellium.worldgen.gpu.OrganelliumGpuMonda
+                .calcularEnCpu(field, beard, heights, blocksX, blocksY, blocksZ, 0, 0.0);
+        assertArrayEquals(expected, mask, "la monda con barba != la referencia de CPU");
+        assertEquals(1, mask[bx + blocksX * (by + blocksY * bz)],
+                "la barba tiene que hacer roca (la sustancia es medula + bigote)");
+        assertEquals(0, mask[bx + blocksX * ((by - 1) + blocksY * bz)],
+                "la barba solo afecta al bloque donde esta");
     }
 
     @Test
@@ -89,14 +129,14 @@ class MondaTest {
 
         byte[] mask = new byte[n];
         team.visceral.organellium.worldgen.gpu.OrganelliumGpuMonda.calcular(
-                dev, field, heights, blocksX, blocksY, blocksZ, 2, 0.0, mask);
+                dev, field, null, heights, blocksX, blocksY, blocksZ, 2, 0.0, mask);
         assertEquals(1, mask[x + blocksX * (h + blocksY * z)], "la corona debe ser roca");
         assertEquals(1, mask[x + blocksX * ((h - 1) + blocksY * z)],
                 "la banda debe ser roca (la coherencia cierra la boca de la cueva)");
         // Con K=0 la monda es la regla EXACTA de vanilla: la boca de la cueva se queda abierta.
         byte[] mask0 = new byte[n];
         team.visceral.organellium.worldgen.gpu.OrganelliumGpuMonda.calcular(
-                dev, field, heights, blocksX, blocksY, blocksZ, 0, 0.0, mask0);
+                dev, field, null, heights, blocksX, blocksY, blocksZ, 0, 0.0, mask0);
         assertEquals(0, mask0[x + blocksX * ((h - 1) + blocksY * z)],
                 "con K=0 la monda es la regla de vanilla: la boca de la cueva se queda abierta");
         // Y por encima de la corona no hay nada (la corona es el bloque positivo mas alto: por

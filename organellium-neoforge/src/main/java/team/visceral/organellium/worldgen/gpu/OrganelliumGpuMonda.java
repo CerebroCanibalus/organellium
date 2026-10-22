@@ -44,6 +44,7 @@ public final class OrganelliumGpuMonda {
     private static final String SRC = """
             #pragma OPENCL FP_CONTRACT OFF
             __kernel void monda(__global const float *field,
+                                __global const float *beard,
                                 __global const int *heights,
                                 const int blocksX,
                                 const int blocksY,
@@ -64,7 +65,9 @@ public final class OrganelliumGpuMonda {
                     } else if (y >= h - banda) {
                         solido = 1;                      // LA BANDA: la superficie coherente
                     } else {
-                        solido = (field[idx] > threshold) ? 1 : 0;   // la regla de vanilla
+                        float v = field[idx];
+                        if (beard != 0) { v += beard[idx]; }   // la sustancia = medula + bigote
+                        solido = (v > threshold) ? 1 : 0;        // la regla de vanilla
                     }
                 }
                 mascara[idx] = solido;
@@ -77,13 +80,15 @@ public final class OrganelliumGpuMonda {
     /**
      * [DELTA] La mascara de roca de la celda.
      *
-     * @param field   la sustancia por bloque (la medula + el bigote)
+     * @param field   la sustancia por bloque (la medula)
+     * @param beard   el bigote (la correccion de la barba; null = no hay) => la sustancia
+     *                 real es {@code field + beard}
      * @param heights la corona (una altura por columna)
      * @param banda   los bloques de la banda coherente (0 = la regla exacta de vanilla)
      * @param mascara salida: 1 = roca, 0 = aire (un byte por bloque)
      */
-    public static void calcular(OrganelliumGpuDevice dev, float[] field, int[] heights,
-                                 int blocksX, int blocksY, int blocksZ, int banda,
+    public static void calcular(OrganelliumGpuDevice dev, float[] field, float[] beard,
+                                 int[] heights, int blocksX, int blocksY, int blocksZ, int banda,
                                  double threshold, byte[] mascara) {
         long ctx = dev.context();
         long queue = dev.queue();
@@ -118,21 +123,31 @@ public final class OrganelliumGpuMonda {
                 (long) CL10.CL_MEM_READ_ONLY | (long) CL10.CL_MEM_COPY_HOST_PTR, fieldBytes, bErr);
         long bufHeights = CL10.clCreateBuffer(ctx,
                 (long) CL10.CL_MEM_READ_ONLY | (long) CL10.CL_MEM_COPY_HOST_PTR, heightsBytes, bErr);
+        long bufBeard = 0;
+        if (beard != null && beard.length > 0) {
+            ByteBuffer beardBytes = BufferUtils.createByteBuffer(beard.length * 4);
+            beardBytes.asFloatBuffer().put(beard);
+            bufBeard = CL10.clCreateBuffer(ctx,
+                    (long) CL10.CL_MEM_READ_ONLY | (long) CL10.CL_MEM_COPY_HOST_PTR, beardBytes, bErr);
+        }
         long bufOut = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_WRITE_ONLY, (long) n, bErr);
-        if (bufField == 0 || bufHeights == 0 || bufOut == 0 || bErr.get(0) != CL10.CL_SUCCESS) {
+        if (bufField == 0 || bufHeights == 0 || bufOut == 0
+                || (bufBeard == 0 && beard != null && beard.length > 0)
+                || bErr.get(0) != CL10.CL_SUCCESS) {
             throw new IllegalStateException("clCreateBuffer(monda) fallo (err=" + bErr.get(0) + ")");
         }
 
         CL10.clSetKernelArg1p(kern, 0, bufField);
-        CL10.clSetKernelArg1p(kern, 1, bufHeights);
-        CL10.clSetKernelArg1i(kern, 2, blocksX);
-        CL10.clSetKernelArg1i(kern, 3, blocksY);
-        CL10.clSetKernelArg1i(kern, 4, blocksZ);
-        CL10.clSetKernelArg1i(kern, 5, banda);
+        CL10.clSetKernelArg1p(kern, 1, bufBeard);
+        CL10.clSetKernelArg1p(kern, 2, bufHeights);
+        CL10.clSetKernelArg1i(kern, 3, blocksX);
+        CL10.clSetKernelArg1i(kern, 4, blocksY);
+        CL10.clSetKernelArg1i(kern, 5, blocksZ);
+        CL10.clSetKernelArg1i(kern, 6, banda);
         // OJO: el parametro del kernel es const FLOAT => clSetKernelArg1f (con 1d el umbral es basura).
-        CL10.clSetKernelArg1f(kern, 6, (float) threshold);
-        CL10.clSetKernelArg1p(kern, 7, bufOut);
-        CL10.clSetKernelArg1i(kern, 8, n);
+        CL10.clSetKernelArg1f(kern, 7, (float) threshold);
+        CL10.clSetKernelArg1p(kern, 8, bufOut);
+        CL10.clSetKernelArg1i(kern, 9, n);
 
         PointerBuffer gws = MemoryUtil.memCallocPointer(1);
         gws.put(0, n);
@@ -146,6 +161,9 @@ public final class OrganelliumGpuMonda {
         CL10.clEnqueueReadBuffer(queue, bufOut, true, 0L, outBytes, null, null);
         outBytes.get(mascara);
         CL10.clReleaseMemObject(bufField);
+        if (bufBeard != 0) {
+            CL10.clReleaseMemObject(bufBeard);
+        }
         CL10.clReleaseMemObject(bufHeights);
         CL10.clReleaseMemObject(bufOut);
         CL10.clReleaseMemObject(kern);
@@ -156,7 +174,7 @@ public final class OrganelliumGpuMonda {
      * [DELTA] La referencia de CPU de la monda (la misma regla, en Java): la puerta y la verdad
      * para las decisiones que se tomen sobre la mascara.
      */
-    public static byte[] calcularEnCpu(float[] field, int[] heights,
+    public static byte[] calcularEnCpu(float[] field, float[] beard, int[] heights,
                                        int blocksX, int blocksY, int blocksZ, int banda,
                                        double threshold) {
         byte[] mascara = new byte[blocksX * blocksY * blocksZ];
@@ -172,7 +190,9 @@ public final class OrganelliumGpuMonda {
                         } else if (y >= h - banda) {
                             solido = 1;
                         } else {
-                            solido = (field[idx] > threshold) ? (byte) 1 : (byte) 0;
+                            float v = field[idx];
+                            if (beard != null) { v += beard[idx]; }
+                            solido = (v > threshold) ? (byte) 1 : (byte) 0;
                         }
                     }
                     mascara[idx] = solido;

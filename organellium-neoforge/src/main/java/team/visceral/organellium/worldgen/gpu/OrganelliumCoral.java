@@ -158,5 +158,16 @@ public final class OrganelliumCoral {
             }
             return medula.upsample(packed, fillerTrees.size(), cell.latSize(), cell.nBlocks());
         }
+
+        /**
+         * [DELTA] EL BIGOTE de la celda: la correccion de la barba de las estructuras, o
+         * {@code null} si no hay ninguna cerca (el caso comun =&gt; no hay nada que subir).
+         *
+         * <p>La evalua la CPU (la geometria de las estructuras no es un campo posicional) y la
+         * GPU la SUMA a la sustancia: la sustancia real es {@code medula + bigote}.
+         */
+        public float[] bigote(net.minecraft.world.level.StructureManager sm) {
+            return OrganelliumCoralBigote.calcular(cell, sm);
+        }
     }
 }
