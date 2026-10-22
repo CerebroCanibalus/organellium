@@ -86,6 +86,12 @@ tasks.withType<Test>().configureEach {
     //   gradlew.bat :organellium-neoforge:test -Dorganellium.gpu.fp32=true --tests "*GpuReadbackParityTest*"
     systemProperty("organellium.gpu.fp32",
         System.getProperty("organellium.gpu.fp32", "false"))
+    // [DELTA] (2026-10-22) El A/B de splines tambien desde el test (sin esto el flag muere en el
+    // daemon y las DOS ramas corren con el default => medicion de humo).
+    providers.systemProperty("organellium.gpu.splines").orNull
+        ?.let { systemProperty("organellium.gpu.splines", it) }
+    providers.systemProperty("organellium.gpu.colcache").orNull
+        ?.let { systemProperty("organellium.gpu.colcache", it) }
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true

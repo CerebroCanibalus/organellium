@@ -53,21 +53,34 @@ public final class OrganelliumDfClCompiler {
                                     __global const double *allAmps,
                                     __global const double *leafParams);
 
+            // [DELTA] (2026-10-22) VALOR DE UN NODO: la hoja lo tiene en la TABLA (b+4) y el
+            // multipunto en `vals[slot]`. POR QUE: el scratch NO tiene que ser de 433 floats
+            // (todos los nodos): los multipuntos son 43 => 172 BYTES por work-item en vez de
+            // 1.732 (con 433 el driver lo manda a memoria GLOBAL y el kernel se vuelve 16x mas
+            // lento: MEDIDO 47 s frente a 3 s del camino de codigo).
+            static float spline_val(int base, int id, __global const double *leafParams,
+                                    __private float *vals) {
+                int b = base + id * 8;
+                if ((int)leafParams[b + 0] == 0) { return (float)leafParams[b + 4]; }
+                return vals[(int)leafParams[b + 4]];
+            }
+
             static float spline_eval(int raiz, int base, int ix, int iy, int iz,
                                      __global const uchar *allPerms,
                                      __global const double *allOxys,
                                      __global const double *allAmps,
                                      __global const double *leafParams) {
-                float vals[%SPLINE_NODOS%];
+                __private float vals[%SPLINE_VALS%];
                 int nOrden = %SPLINE_NORDEN%;
                 for (int t = 0; t < nOrden; t++) {
                     int id = (int)leafParams[%SPLINE_ORDEN% + t];
                     int b = base + id * 8;
                     int n = (int)leafParams[b + 0];
-                    if (n == 0) { vals[id] = (float)leafParams[b + 4]; continue; }
+                    if (n == 0) { continue; }
                     int kids = (int)leafParams[b + 1];
                     int loc = (int)leafParams[b + 2];
                     int der = (int)leafParams[b + 3];
+                    int slot = (int)leafParams[b + 4];
                     int cid = (int)leafParams[b + 5];
                     float x = coord_eval(cid, ix, iy, iz, allPerms, allOxys, allAmps, leafParams);
                     int lo = 0;
@@ -79,29 +92,29 @@ public final class OrganelliumDfClCompiler {
                     }
                     int i = lo - 1;
                     if (i < 0) {
-                        float v = vals[(int)leafParams[base + kids]];
+                        float v = spline_val(base, (int)leafParams[base + kids], leafParams, vals);
                         float d = (float)leafParams[base + der];
-                        vals[id] = d == 0.0f ? v : v + d * (x - (float)leafParams[base + loc]);
+                        vals[slot] = d == 0.0f ? v : v + d * (x - (float)leafParams[base + loc]);
                     } else if (i == n - 1) {
-                        float v = vals[(int)leafParams[base + kids + i]];
+                        float v = spline_val(base, (int)leafParams[base + kids + i], leafParams, vals);
                         float d = (float)leafParams[base + der + i];
-                        vals[id] = d == 0.0f ? v : v + d * (x - (float)leafParams[base + loc + i]);
+                        vals[slot] = d == 0.0f ? v : v + d * (x - (float)leafParams[base + loc + i]);
                     } else {
                         float f1 = (float)leafParams[base + loc + i];
                         float f2 = (float)leafParams[base + loc + i + 1];
                         float f3 = (x - f1) / (f2 - f1);
-                        float v0 = vals[(int)leafParams[base + kids + i]];
-                        float v1 = vals[(int)leafParams[base + kids + i + 1]];
+                        float v0 = spline_val(base, (int)leafParams[base + kids + i], leafParams, vals);
+                        float v1 = spline_val(base, (int)leafParams[base + kids + i + 1], leafParams, vals);
                         float d0 = (float)leafParams[base + der + i];
                         float d1 = (float)leafParams[base + der + i + 1];
                         float e0 = d0 * (f2 - f1) - (v1 - v0);
                         float e1 = -d1 * (f2 - f1) + (v1 - v0);
                         float ler = v0 + f3 * (v1 - v0);
                         float corr = e0 + f3 * (e1 - e0);
-                        vals[id] = ler + f3 * (1.0f - f3) * corr;
+                        vals[slot] = ler + f3 * (1.0f - f3) * corr;
                     }
                 }
-                return vals[raiz];
+                return spline_val(base, raiz, leafParams, vals);
             }
             """;
 
@@ -190,27 +203,45 @@ public final class OrganelliumDfClCompiler {
     //  (2) con RECURSION en el kernel el driver se lleva el contexto (`finish err=-36`).
     private final List<SplineNode> splineNodes = new ArrayList<>();
     private final Map<CubicSpline<?, ?>, Integer> splineIds = new IdentityHashMap<>();
-    private final Map<DensityFunctions.Spline.Coordinate, Integer> coordIds = new IdentityHashMap<>();
+    /**
+     * [DELTA] Ids de las coordenadas, POR FUNCION (no por instancia de `Coordinate`).
+     *
+     * <p>MEDIDO (2026-10-22): el overworld tiene **118 `Coordinate`** instancias pero solo **4
+     * funciones** distintas (fn34 x63, fn39 x41, fn47 x11, fn49 x3) => el `if`-chain de
+     * `coord_eval` eran 16.170 chars (43% del programa en datos) y CADA nodo de spline pagaba
+     * hasta 118 comparaciones. Con la clave por funcion: 4 entradas.
+     */
+    private final Map<DensityFunction, Integer> coordIds = new IdentityHashMap<>();
     private final List<String> coordExprs = new ArrayList<>();
     private int splineBase;
     private int splineOrden;
     private int splineNOrden;
     private int splineNodos;
+    /** [DELTA] Slots del scratch denso = numero de nodos MULTIPUNTO (no todos los nodos). */
+    private int splineVals;
     /** [DELTA] Hay al menos UNA llamada al camino de datos (solo entonces se inyectan). */
     private boolean splineUsado;
     /** [DELTA] Guarda de reentrada: una coordenada que contiene splines se emite como codigo. */
     private boolean registrando;
 
     /**
-     * [DELTA] (2026-10-22) SPLINES COMO DATOS: <b>por defecto SI</b> (verificado bit-exacto sobre
-     * el arbol real del overworld: 64/64 en fp64, y vivo en fp32 con 433 nodos).
+     * [DELTA] (2026-10-22) SPLINES COMO DATOS: <b>default `code`</b> (`-Dorganellium.gpu.splines=data`
+     * lo enciende).
      *
-     * <p>Kill-switch: {@code -Dorganellium.gpu.splines=code} (vuelve al arbol emitido como codigo,
-     * 468 K chars). El camino de datos se RECHAZA SOLO cuando no puede ser correcto (caches de
-     * columna, modo slots, arbol gigante) y entonces cae al de codigo.
+     * <p><b>MEDIDO EL 2026-10-22 (mismo arbol, `EsqueletoGateTest`, 14.161 puntos)</b>:
+     * <pre>
+     *   codigo : ~455 K chars -> primer lattice 2.975 ms
+     *   datos  :   64.859     -> primer lattice 47.064 ms  (15,8x PEOR)
+     * </pre>
+     * => <b>el tamano NO es el coste</b> (bajar 35% los chars movio el build un 6%). El coste del
+     * camino de datos es la MEMORIA: la tabla de nodos vive en {@code leafParams} (global, lectura
+     * dispersa por nodo y por punto) y {@code float vals[]} es privada por work-item (spill). La
+     * correccion NO es el tamano: la tabla es UNIFORME para todos los work-items => va a
+     * {@code __constant} (broadcast) y {@code vals[]} especializado por raiz. Hasta medir eso, el
+     * default es el camino de CODIGO.
      */
     public static final boolean SPLINES_DATOS =
-            !"code".equalsIgnoreCase(System.getProperty("organellium.gpu.splines", "data"));
+            "data".equalsIgnoreCase(System.getProperty("organellium.gpu.splines", "code"));
     private int levelOffset = 0;
     private int varIdx = 0;
     private int funcIdx = 0;
@@ -889,8 +920,22 @@ public final class OrganelliumDfClCompiler {
             functions.append(locArr).append(derArr);
 
             String[] childCalls = new String[len];
+            float[] childLit = new float[len];
+            boolean[] hijoEsLit = new boolean[len];
             for (int i = 0; i < len; i++) {
-                childCalls[i] = splineFunc((CubicSpline<?, ?>) mp.values().get(i));
+                CubicSpline<?, ?> hijo = (CubicSpline<?, ?>) mp.values().get(i);
+                // [DELTA] (2026-10-22) LAS HOJAS CONSTANTES SE INLINAN (`v6 = 0.25f;`).
+                // MEDIDO en el arbol real: 390 de los 433 nodos de spline son CONSTANTES, y cada
+                // rama emitia una LLAMADA con la lista completa de buffers => ~236 K de los 366 K
+                // chars eran eso (y 390 funciones que solo devolvian un literal). Ademas el driver
+                // ya no tiene que inlinearlas.
+                if (hijo instanceof CubicSpline.Constant cc) {
+                    hijoEsLit[i] = true;
+                    childLit[i] = cc.value();
+                    childCalls[i] = null;
+                } else {
+                    childCalls[i] = splineFunc(hijo);
+                }
             }
 
             // v6/v7 dependen del intervalo runtime (istart): if-chain de llamadas hijas.
@@ -898,10 +943,14 @@ public final class OrganelliumDfClCompiler {
             StringBuilder v6chain = new StringBuilder();
             StringBuilder v7chain = new StringBuilder();
             for (int i = 0; i < len; i++) {
-                String call = childCalls[i] + "(" + argsP + ")";
+                String call = hijoEsLit[i] ? flit(childLit[i]) : childCalls[i] + "(" + argsP + ")";
                 v6chain.append(i == 0 ? "if" : "else if").append(" (istart == ").append(i).append(") v6 = ").append(call).append(";\n");
                 v7chain.append(i == 0 ? "if" : "else if").append(" (istart == ").append(i - 1).append(") v7 = ").append(call).append(";\n");
             }
+            String hijo0 = hijoEsLit[0] ? flit(childLit[0])
+                    : childCalls[0] + "(" + argsP + ")";
+            String hijoN = hijoEsLit[len - 1] ? flit(childLit[len - 1])
+                    : childCalls[len - 1] + "(" + argsP + ")";
             // v6: hijo[istart]; v7: hijo[istart+1] (istart en [1, len-2] aqui).
             // Para istart==len-1 no se llega (rama exclusiva), el else-if cubre.
 
@@ -938,7 +987,7 @@ public final class OrganelliumDfClCompiler {
                             }
                             """,
                     fname, coordExpr, len, fname.substring(2),
-                    childCalls[0] + "(" + argsP + ")", childCalls[len - 1] + "(" + argsP + ")",
+                    hijo0, hijoN,
                     v6chain.toString(), v7chain.toString()));
             return fname;
         }
@@ -1028,16 +1077,17 @@ public final class OrganelliumDfClCompiler {
         return id;
     }
 
-    /** [DELTA] Id del evaluador de coordenada (una entrada por {@code Spline.Coordinate}). */
+    /** [DELTA] Id del evaluador de coordenada, UNA por FUNCION (ver el campo `coordIds`). */
     private int coordId(ToFloatFunction<?> coord) {
         if (coord instanceof DensityFunctions.Spline.Coordinate sc) {
-            Integer ya = coordIds.get(sc);
+            DensityFunction fn = sc.function().value();
+            Integer ya = coordIds.get(fn);
             if (ya != null) return ya;
             int id = coordExprs.size();
-            coordIds.put(sc, id);
+            coordIds.put(fn, id);
             // Se emite como EXPRESION (una llamada a la funcion del arbol): la definicion de
             // coord_eval va al FINAL de `functions` (las funciones que llama ya existen).
-            coordExprs.add(emitCall(sc.function().value(), "ix", "iy", "iz"));
+            coordExprs.add(emitCall(fn, "ix", "iy", "iz"));
             return id;
         }
         throw new UnsupportedOperationException("coordenada spline: " + coord.getClass());
@@ -1069,7 +1119,7 @@ public final class OrganelliumDfClCompiler {
     private String helpersSplines() {
         if (!splineUsado) return "";
         return SPLINE_HELPERS
-                .replace("%SPLINE_NODOS%", String.valueOf(splineNodos))
+                .replace("%SPLINE_VALS%", String.valueOf(splineVals))
                 .replace("%SPLINE_NORDEN%", String.valueOf(splineNOrden))
                 .replace("%SPLINE_ORDEN%", String.valueOf(splineOrden));
     }
@@ -1116,11 +1166,13 @@ public final class OrganelliumDfClCompiler {
         double[] lp = java.util.Arrays.copyOf(previo, total + 1 + n);
         this.splineBase = previo.length;
         int datos = this.splineBase + n * 8;
+        int slot = 0;
         for (int id = 0; id < n; id++) {
             SplineNode sn = splineNodes.get(id);
             int b = this.splineBase + id * 8;
             lp[b + 0] = sn.n();
-            lp[b + 4] = sn.valor();
+            // b+4: el VALOR si es hoja, el SLOT del scratch denso si es multipunto.
+            lp[b + 4] = sn.n() > 0 ? slot++ : sn.valor();
             lp[b + 5] = sn.coordId();
             lp[b + 6] = ini[id];
             lp[b + 7] = fin[id];
@@ -1141,6 +1193,7 @@ public final class OrganelliumDfClCompiler {
         }
         this.splineNodos = n;
         this.splineNOrden = n;
+        this.splineVals = Math.max(1, slot);
         this.splineOrden = total + 1;
         lp[total] = n;
         for (int t = 0; t < n; t++) {
@@ -1376,7 +1429,7 @@ public final class OrganelliumDfClCompiler {
             if (splineUsado) {
                 srcDev = srcDev.replace("%SPLINE_BASE%", String.valueOf(splineBase));
             }
-            srcDev = arreglarFirmas(srcDev);
+            srcDev = arreglarFirmas(srcDev, nSlots > 0);
             srcDev = fp32 ? aplicarFp32(srcDev) : srcDev;
             LOGGER.info("[W-GPU dfcl] funcion de dispositivo '{}': hojas={} chars={} fp32={}",
                     deviceName, leafOrder.size(), srcDev.length(), fp32);
@@ -1396,7 +1449,7 @@ public final class OrganelliumDfClCompiler {
         // renombrado (leafParamsCol).
         // OJO: hay DOS variantes de llamada - con espacios (fn bodies formateados)
         // y sin espacios (emitCall/raiz). Y las DEFS deben conservar su ')' final.
-        srcOut = arreglarFirmas(srcOut);
+        srcOut = arreglarFirmas(srcOut, nSlots > 0);
 
         // WG-A: modo FP32 â€” conversion global double->float. Los literales
         // hex-float doubles se convierten implicitamente al asignar (redondeo a
@@ -1425,8 +1478,17 @@ public final class OrganelliumDfClCompiler {
      * [DELTA] (2026-10-21) El post-ensamblado de firmas (lo comparten el kernel normal y la
      * funcion de dispositivo): las llamadas y las DEFINICIONES de las funciones llevan el grid
      * de columnas, asi que tienen que crecer JUNTAS (si no: "undeclared identifier").
+     *
+     * <p>[DELTA] (2026-10-22) <b>SOLO si hay caches de columna</b> ({@code cols}). Sin slots,
+     * {@code colScratch}/{@code gBaseX}/{@code gBaseZ}/{@code cellW} no los usa NADIE y viajaban
+     * en las 157 firmas del arbol real: **13.800 chars de puro relleno** (medido). El kernel
+     * {@code df_eval} conserva sus parametros (la firma del host no cambia: solo las funciones
+     * INTERNAS dejan de arrastrarlos).
      */
-    private static String arreglarFirmas(String src) {
+    private static String arreglarFirmas(String src, boolean cols) {
+        if (!cols) {
+            return src;
+        }
         String out = src.replace(
                 ", allPerms, allOxys, allAmps, leafParams)",
                 ", allPerms, allOxys, allAmps, leafParams, colScratch, gBaseX, gBaseZ, cellW)");
