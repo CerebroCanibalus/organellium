@@ -184,7 +184,7 @@ public final class OrganelliumCoralCuadro {
         // 3) el rinon: las tablas de acuifero (CPU, memoizadas) y la geometria en la GPU.
         var tablasRinon = OrganelliumCoralRinon.tablas(bx0, by0, bz0, bx, by, bz, a.router(),
                 a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
-                        a.cellHeight()), a.memoria());
+                        a.cellHeight()), a.memoria(), topeDeLaCorona(cons.alturas, by0));
         OrganelliumGpuRinon.calcularEn(dev, tablasRinon, a.global(), bx0, by0, bz0, bx, by, bz,
                 OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
                 cons.bufField(), cons.bufFluido());
@@ -268,7 +268,7 @@ public final class OrganelliumCoralCuadro {
         long t3 = System.nanoTime();
         var tablasRinon = OrganelliumCoralRinon.tablas(bx0, by0, bz0, bx, by, bz, a.router(),
                 a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
-                        a.cellHeight()), a.memoria());
+                        a.cellHeight()), a.memoria(), topeDeLaCorona(alturas, by0));
         byte[] fluido = new byte[n];
         OrganelliumGpuRinon.calcular(dev, medula, tablasRinon, a.global(), bx0, by0, bz0,
                 bx, by, bz, OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
@@ -363,6 +363,26 @@ public final class OrganelliumCoralCuadro {
         boolean frio(int id, net.minecraft.core.BlockPos pos) {
             return this.holders.get(id).value().coldEnoughToSnow(pos);
         }
+    }
+
+    /**
+     * [DELTA] (2026-10-23) EL TOPE DE LA REJILLA DEL ACUIFERO: el bloque mas alto que puede tener
+     * sustancia negativa en TODA la celda (el maximo de la corona).
+     *
+     * <p>Si alguna columna NO tiene corona ({@code -1} = todos sus bloques con sustancia &lt;=
+     * umbral), esa columna consulta la rejilla en TODA su altura =&gt; no se recorta nada.
+     */
+    static int topeDeLaCorona(int[] alturas, int by0) {
+        int max = -1;
+        for (int h : alturas) {
+            if (h < 0) {
+                return Integer.MAX_VALUE;
+            }
+            if (h > max) {
+                max = h;
+            }
+        }
+        return by0 + max;
     }
 
     /** [DELTA] vanilla: la altura del bloque mas alto no-aire por columna (el {@code WORLD_SURFACE_WG}). */

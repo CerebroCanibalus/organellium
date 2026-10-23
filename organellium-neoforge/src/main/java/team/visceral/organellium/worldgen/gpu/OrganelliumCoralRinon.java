@@ -154,16 +154,51 @@ public final class OrganelliumCoralRinon {
                                                     NoiseRouter router,
                                                     PositionalRandomFactory random,
                                                     Parametros params, Memoria mem) {
+        return tablas(bx0, by0, bz0, blocksX, blocksY, blocksZ, router, random, params, mem,
+                Integer.MAX_VALUE);
+    }
+
+    /**
+     * [DELTA] (2026-10-23) LA REJILLA CON TOPE: no se calculan las celdas que el kernel NUNCA va a
+     * consultar.
+     *
+     * <p><b>POR QUE ES EXACTO</b> (no es una heuristica): el kernel (y su referencia de CPU) hace
+     * {@code if (sub > threshold) return AIRE} <b>antes</b> de mirar la rejilla. {@code topeY} es el
+     * bloque mas alto con sustancia negativa (la corona de la monda), asi que por encima de el
+     * TODOS los bloques salen por ese camino. La consulta a la rejilla llega a
+     * {@code floorDiv(wy+1, 12) + 1}, de ahi el +1 de margen.
+     *
+     * <p><b>CUANTO AHORRA</b> (medido: `rinon` = 20-112 ms por celda de 16 chunks): en el overworld
+     * la superficie esta en y~70..120 y el mundo llega a 320 =&gt; <b>~2/3 de las 33 filas de la
+     * rejilla estan por encima</b> y cada una son 3 evaluaciones de densidad. La rejilla baja de 825
+     * celdas a ~275.
+     */
+    public static OrganelliumGpuRinon.Tablas tablas(int bx0, int by0, int bz0,
+                                                    int blocksX, int blocksY, int blocksZ,
+                                                    NoiseRouter router,
+                                                    PositionalRandomFactory random,
+                                                    Parametros params, Memoria mem,
+                                                    int topeY) {
         int minGX = Math.floorDiv(bx0 - 5, 16);
         int maxGX = Math.floorDiv(bx0 + blocksX - 1 - 5, 16) + 1;
         int minGY = Math.floorDiv(by0 + 1, 12) - 1;
         int maxGY = Math.floorDiv(by0 + blocksY - 1 + 1, 12) + 1;
+        if (topeY != Integer.MAX_VALUE) {
+            int util = Math.floorDiv(Math.max(topeY, by0) + 1, 12) + 1;
+            maxGY = Math.min(maxGY, Math.max(util, minGY));
+        }
         int minGZ = Math.floorDiv(bz0 - 5, 16);
         int maxGZ = Math.floorDiv(bz0 + blocksZ - 1 - 5, 16) + 1;
         int gsX = maxGX - minGX + 1;
         // [DELTA] (2026-10-22) P2: las superficies de la celda se calculan en UN dispatch de
         // densidad (antes: hasta 48 evaluaciones por columna-quart en CPU = 354 ms).
+        long tSuperficies = System.nanoTime();
         int precargadas = precargarSuperficies(router, params, mem, bx0, bz0, blocksX, blocksZ);
+        // [DELTA] (2026-10-23) LA SONDA QUE FALTABA: `rinon` son DOS cosas muy distintas (la
+        // precarga de superficies en GPU y la rejilla en CPU) y el probe las sumaba, asi que se
+        // optimizaba a ciegas. Ahora cada una dice su numero. (o_O)
+        long msSuperficies = (System.nanoTime() - tSuperficies) / 1_000_000L;
+        long tRejilla = System.nanoTime();
         if (precargadas > 0 && SONDA_RINON.compareAndSet(false, true)) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU coral] P2: {} superficies precargadas en GPU ({} columnas-quart, con halo)",
@@ -190,9 +225,21 @@ public final class OrganelliumCoralRinon {
                 }
             }
         }
+        long msRejilla = (System.nanoTime() - tRejilla) / 1_000_000L;
+        if (SONDA_TABLAS.incrementAndGet() <= 8) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU rinon] superficies={} ms ({} precargadas, GPU) | rejilla={} ms"
+                            + " ({} celdas, gsY={} de {} sin tope)",
+                    msSuperficies, precargadas, msRejilla, celdas, gsY,
+                    Math.floorDiv(by0 + blocksY - 1 + 1, 12) + 1 - minGY + 1);
+        }
         return new OrganelliumGpuRinon.Tablas(centros, niveles, tipos,
                 gsX, gsY, gsZ, minGX, minGY, minGZ);
     }
+
+    /** [DELTA] Throttle de la sonda del desglose de `tablas`. */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_TABLAS =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     /**
      * [DELTA] El centro y el estado de UNA celda de rejilla (memoizado): el hash posicional de
