@@ -143,6 +143,76 @@ public final class OrganelliumCoralEscritura {
     /** [DELTA] Gate del salteo aire-sobre-aire (`organellium.coral.volcar.skipAir`). */
     private static final boolean SKIP_AIRE =
             !"false".equalsIgnoreCase(System.getProperty("organellium.coral.volcar.skipAir", "true"));
+    /** [DELTA] Gate del camino de seccion uniforme (`organellium.coral.volcar.uniformes`). */
+    private static final boolean UNIFORMES =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.volcar.uniformes", "true"));
+
+    /** [DELTA] Sonda: secciones UNIFORMES instaladas de una vez. */
+    public static final java.util.concurrent.atomic.AtomicLong SECCIONES_UNIFORMES =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /** [DELTA] @return el estado si los 4.096 bloques de la seccion son el MISMO, o null. */
+    private static BlockState estadoUniforme(Cuadro cuadro, int xBase, int ySeccion, int zBase) {
+        BlockState primero = null;
+        for (int y = 0; y < 16; y++) {
+            int localY = ySeccion + y - cuadro.startY();
+            if (localY < 0 || localY >= cuadro.blocksY()) {
+                return null; // fuera del cuadro: no es uniforme trivial
+            }
+            for (int z = 0; z < 16; z++) {
+                int localZ = zBase + z;
+                if (localZ < 0 || localZ >= cuadro.blocksZ()) {
+                    return null;
+                }
+                for (int x = 0; x < 16; x++) {
+                    int localX = xBase + x;
+                    if (localX < 0 || localX >= cuadro.blocksX()) {
+                        return null;
+                    }
+                    BlockState e = cuadro.en(localX, localY, localZ);
+                    if (primero == null) {
+                        primero = e;
+                    } else if (e != primero) {
+                        return null;
+                    }
+                }
+            }
+        }
+        return primero;
+    }
+
+    /**
+     * [DELTA] Instala la seccion ENTERA en una asignacion: `Data(Configuration, ZeroBitStorage,
+     * SingleValuePalette)`. Usa los AT de `PalettedContainer$Data`, su constructor, `$Configuration`
+     * y `SingleValuePalette <init>` (ya presentes en accesstransformer.cfg desde W3.10).
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void instalarUniforme(LevelChunkSection seccion, BlockState estado) {
+        // `SingleValuePalette` es PACKAGE-PRIVATE (el AT solo abrio su campo `value`), pero
+        // `HashMapPalette` es publica y con bits=0 solo admite 1 entrada => equivale a la unica
+        // paleta de una seccion uniforme. El storage de 0 bits mapea TODOS los indices a la
+        // entrada 0. (⌒‿⌒)
+        net.minecraft.core.IdMap<BlockState> registro =
+                net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY;
+        net.minecraft.world.level.chunk.PaletteResize<BlockState> sinCrecimiento = (id, st) -> id;
+        var paleta = new net.minecraft.world.level.chunk.HashMapPalette<BlockState>(
+                registro, 0, sinCrecimiento, java.util.List.of(estado));
+        // `Palette.Factory.create` es GENERICO => no vale un lambda; clase anonima. (o_o)
+        var conf = new PalettedContainer.Configuration<BlockState>(
+                new net.minecraft.world.level.chunk.Palette.Factory() {
+                    @Override
+                    public <A> net.minecraft.world.level.chunk.Palette<A> create(int bits,
+                            net.minecraft.core.IdMap<A> idMap,
+                            net.minecraft.world.level.chunk.PaletteResize<A> resize,
+                            java.util.List<A> lista) {
+                        return new net.minecraft.world.level.chunk.HashMapPalette<>(idMap, bits, resize, lista);
+                    }
+                }, 0);
+        seccion.states.data = new PalettedContainer.Data<>(conf,
+                new net.minecraft.util.ZeroBitStorage(4096), paleta);
+        seccion.recalcBlockCounts();
+    }
+
     /** [DELTA] Sonda: secciones salteadas (aire sobre aire) y ms acumulados de volcar. */
     public static final java.util.concurrent.atomic.AtomicLong SECCIONES_AIRE =
             new java.util.concurrent.atomic.AtomicLong();
@@ -189,6 +259,32 @@ public final class OrganelliumCoralEscritura {
         if (SKIP_AIRE && seccion.hasOnlyAir() && soloAire(cuadro, xBase, ySeccion, zBase)) {
             SECCIONES_AIRE.incrementAndGet();
             return 0;
+        }
+        // [DELTA] (2026-10-23) SECCION UNIFORME => SE INSTALA ENTERA, SIN UN `set`.
+        // POR QUE (medido): `volcar` son 3,6 s de CPU por pregen y el 79% de las secciones del
+        // mundo son UNIFORMES (piedra, deepslate, aire, agua). Escribirlas con `set` por bloque
+        // cuesta 4.096 x (acquire + palette.idFor + storage.set). Con el AT que YA existe
+        // (`PalettedContainer.data`, `$Data`, `$Data <init>`, `SingleValuePalette <init>`,
+        // `ZeroBitStorage`) se construye el Data y se ASIGNA: una asignacion por seccion.
+        // 4.096 operaciones con lock -> 3 allocaciones + 1 asignacion. (＾▽＾)
+        if (UNIFORMES) {
+            BlockState unico = estadoUniforme(cuadro, xBase, ySeccion, zBase);
+            if (unico != null) {
+                instalarUniforme(seccion, unico);
+                SECCIONES_UNIFORMES.incrementAndGet();
+                if (fluidos != null && !unico.isAir() && !unico.getFluidState().isEmpty()) {
+                    for (int y = 0; y < 16; y++) {
+                        int mundoY = ySeccion + y;
+                        for (int z = 0; z < 16; z++) {
+                            for (int x = 0; x < 16; x++) {
+                                fluidos.add(new BlockPos(cuadro.startX() + xBase + x, mundoY,
+                                        cuadro.startZ() + zBase + z));
+                            }
+                        }
+                    }
+                }
+                return 4096;
+            }
         }
         int escritos = enContenedor(cuadro, seccion.states, xBase, ySeccion, zBase, fluidos);
         if (escritos > 0) {
