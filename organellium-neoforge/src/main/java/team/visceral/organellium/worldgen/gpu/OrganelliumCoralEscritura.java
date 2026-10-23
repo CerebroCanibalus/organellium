@@ -226,7 +226,14 @@ public final class OrganelliumCoralEscritura {
                     BlockState estado = cuadro.en(localX, localY, localZ);
                     contenedor.set(x, y, z, estado);
                     escritos++;
-                    if (fluidos != null && !estado.getFluidState().isEmpty()) {
+                    // [DELTA] (2026-10-23) EL FLUIDO SE PREGUNTA SOLO SI PUEDE HABERLO.
+                    // `getFluidState()` era una llamada VIRTUAL por bloque (1,57 M por celda) y el
+                    // 79% del volumen es AIRE, que nunca tiene fluido. Con el `isAir()` delante se
+                    // quitan esas 1,2 M de llamadas por celda y el resultado es identico.
+                    // (El `fill()` de seccion uniforme NO existe en PalettedContainer: su unica
+                    // palanca real es el lock de `set()`, que ya tenemos en
+                    // PalettedContainerWriteLockMixin, gateado por `organellium.section.lock`.) (^o^)
+                    if (fluidos != null && !estado.isAir() && !estado.getFluidState().isEmpty()) {
                         fluidos.add(new BlockPos(cuadro.startX() + localX, mundoY,
                                 cuadro.startZ() + localZ));
                     }
