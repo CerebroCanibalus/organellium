@@ -24,7 +24,7 @@ import java.util.function.Predicate;
  *     + bigote (la CPU)        la barba de las estructuras (solo dentro de sus cajas)
  *   -&gt; corona (la GPU)         la iso-altura por columna
  *   -&gt; monda (la GPU)          roca / aire
- *   -&gt; riÃƒÂ±on (la GPU)          agua / lava / nada
+ *   -&gt; riÃƒÆ’Ã‚Â±on (la GPU)          agua / lava / nada
  *   -&gt; componer               la base (un id de paleta por bloque)
  *   -&gt; reglas (la GPU)         la piel (hierba, tierra, grava...)
  *   = CUADRO                   la paleta + un id por bloque
@@ -124,7 +124,7 @@ public final class OrganelliumCoralCuadro {
         OrganelliumGpuMonda.calcular(dev, medula, barba, alturas, bx, by, bz, a.banda(),
                 a.threshold(), roca);
 
-        // 3) el riÃƒÂ±on (agua / lava / nada): las tablas son de vanilla, memoizadas.
+        // 3) el riÃƒÆ’Ã‚Â±on (agua / lava / nada): las tablas son de vanilla, memoizadas.
         long t3 = System.nanoTime();
         var tablasRinon = OrganelliumCoralRinon.tablas(bx0, by0, bz0, bx, by, bz, a.router(),
                 a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
@@ -174,7 +174,59 @@ public final class OrganelliumCoralCuadro {
         return cuadro;
     }
 
-    /** [DELTA] La altura del bloque mas alto no-aire por columna (el {@code WORLD_SURFACE_WG}). */
+    /**
+     * [DELTA] (2026-10-22) TABLA POR BIOMA: la mascara de reglas se calcula UNA VEZ POR BIOMA.
+     *
+     * <p>POR QUE (el coste real de `tablasDeReglas`, 44-231 ms): el bucle llamaba
+     * {@code predicadoDeBioma(nodo).test(clave)} por CADA NODO y CADA COLUMNA (4.096 x ~30 = hasta
+     * 123.000 pruebas de tag por celda) mas un {@code new BlockPos} por columna para
+     * {@code coldEnoughToSnow}. Nada de eso depende de la columna: depende del BIOMA (la mascara)
+     * y del bioma+y (la temperatura). Con la tabla, el bucle queda en LECTURAS de array. (âŒ’â€¿âŒ’)
+     */
+    static final class TablaBiomas {
+        private final java.util.List<Object> nodos;
+        private final java.util.Map<Object, Integer> ids = new java.util.HashMap<>(64);
+        private final java.util.List<Integer> mascaras = new java.util.ArrayList<>(64);
+        private final java.util.List<net.minecraft.core.Holder<Biome>> holders =
+                new java.util.ArrayList<>(64);
+
+        TablaBiomas(java.util.List<Object> nodos) {
+            this.nodos = nodos;
+        }
+
+        /** @return el id de la mascara de ese bioma (la primera vez la calcula). */
+        int id(net.minecraft.core.Holder<Biome> bioma) {
+            Object clave = bioma.unwrapKey().orElse(null);
+            Object llave = clave != null ? clave : bioma;
+            Integer ya = this.ids.get(llave);
+            if (ya != null) {
+                return ya;
+            }
+            int nuevo = this.holders.size();
+            int mascara = 0;
+            for (int i = 0; i < this.nodos.size(); i++) {
+                if (clave != null && OrganelliumCoralReglas.predicadoDeBioma(
+                        this.nodos.get(i)).test((net.minecraft.resources.ResourceKey<Biome>) clave)) {
+                    mascara |= 1 << i;
+                }
+            }
+            this.ids.put(llave, nuevo);
+            this.holders.add(bioma);
+            this.mascaras.add(mascara);
+            return nuevo;
+        }
+
+        int mascara(int id) {
+            return this.mascaras.get(id);
+        }
+
+        boolean frio(int id, int x, int y, int z) {
+            return this.holders.get(id).value()
+                    .coldEnoughToSnow(new net.minecraft.core.BlockPos(x, y, z));
+        }
+    }
+
+    /** [DELTA] vanilla: la altura del bloque mas alto no-aire por columna (el {@code WORLD_SURFACE_WG}). */
     static int[] topesDelMundo(OrganelliumCoralEscritura.Cuadro cuadro, int idAire) {
         int[] topes = new int[cuadro.blocksX() * cuadro.blocksZ()];
         for (int z = 0; z < cuadro.blocksZ(); z++) {
@@ -214,8 +266,9 @@ public final class OrganelliumCoralCuadro {
         // (4.096 en una celda de 64x64 = 118-243 ms, el 40% del coste de la celda), pero el bioma
         // solo cambia cada 4 bloques => en la celda hay 256 quart-posiciones distintas => cache
         // por quart = 16x menos consultas, y los VALORES son identicos (no cambia la paridad).
-        java.util.Map<Long, net.minecraft.core.Holder<Biome>> biomas =
-                new java.util.HashMap<>(512);
+        java.util.Map<Long, Integer> biomas = new java.util.HashMap<>(512);
+        // [DELTA] (2026-10-22) la tabla por BIOMA (una mascara por bioma, no por columna).
+        TablaBiomas tablaBiomas = new TablaBiomas(nodosBioma);
         // [DELTA] (2026-10-22) LOS NODOS DE RUIDO SE RESUELVEN UNA VEZ POR CELDA, no por columna:
         // `ruidoDe(...)` hacia un `getOrCreateNoise` (busqueda en mapa del registro) DENTRO del
         // bucle de 4.096 columnas. La evaluacion del ruido sigue siendo por columna (es la de
@@ -304,23 +357,22 @@ public final class OrganelliumCoralCuadro {
                 minSuperficie[col] = (int) l + profundidad[col] - 8;
 
                 long tb = System.nanoTime();
-                net.minecraft.core.Holder<Biome> bioma = a.bioma() == null ? null
-                        : biomas.computeIfAbsent(((long) (wx >> 2) << 32) ^ ((wz >> 2) & 0xFFFFFFFFL),
-                                k -> a.bioma().en(wx, wz));
+                int idBioma = -1;
+                if (a.bioma() != null) {
+                    // El CACHE POR QUART guarda el ID resuelto: por columna es una lectura, no una
+                    // busqueda de registro. (^o^)
+                    Integer cacheado = biomas.computeIfAbsent(
+                            ((long) (wx >> 2) << 32) ^ ((wz >> 2) & 0xFFFFFFFFL),
+                            k -> tablaBiomas.id(a.bioma().en(wx, wz)));
+                    idBioma = cacheado;
+                }
                 nBioma += System.nanoTime() - tb;
                 int mascara = 0;
-                if (bioma == null) {
+                if (idBioma < 0) {
                     avisarSinBioma();
                 } else {
-                    net.minecraft.resources.ResourceKey<Biome> clave =
-                            bioma.unwrapKey().orElse(null);
-                    for (int i = 0; i < nodosBioma.size(); i++) {
-                        if (clave != null && OrganelliumCoralReglas.predicadoDeBioma(
-                                nodosBioma.get(i)).test(clave)) {
-                            mascara |= 1 << i;
-                        }
-                    }
-                    if (esFrio(bioma, wx, alturas[col] + 1, wz)) {
+                    mascara = tablaBiomas.mascara(idBioma);
+                    if (tablaBiomas.frio(idBioma, wx, alturas[col] + 1, wz)) {
                         mascara |= 1 << OrganelliumCoralReglas.BIT_TEMPERATURA;
                     }
                 }
@@ -345,7 +397,7 @@ public final class OrganelliumCoralCuadro {
                 ruidos, Math.max(1, ruidosPorCol));
     }
 
-    /** [DELTA] vanilla: el nivel de superficie preliminar de una columna (con la cache del riÃƒÂ±on). */
+    /** [DELTA] vanilla: el nivel de superficie preliminar de una columna (con la cache del riÃƒÆ’Ã‚Â±on). */
     static double superficie(int x, int z, Ajustes a) {
         return OrganelliumCoralRinon.superficie(x, z, a.router(),
                 new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),

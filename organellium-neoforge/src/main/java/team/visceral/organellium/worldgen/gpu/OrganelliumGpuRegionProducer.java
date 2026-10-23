@@ -464,49 +464,206 @@ public final class OrganelliumGpuRegionProducer {
             requestsDropped.addAndGet(faltan.size());
             return;
         }
-        final int ox = originX;
-        final int oz = originZ;
-        final int cw = cellW;
-        final int ch = cellH;
-        final int minY = minYCell;
-        final int nY = countY + 1;
-        POOL.execute(() -> {
-            try {
-                // Los arrays se construyen UNA vez para todos los arboles de la celda. (^o^)
-                int nX = REGION_BLOCKS / cw + 1;
-                int n = nX * nX * nY;
-                int[] xs = new int[n];
-                int[] ys = new int[n];
-                int[] zs = new int[n];
-                int idx = 0;
-                int y0 = minY * ch;
-                for (int j = 0; j < nY; j++) {
-                    int y = y0 + j * ch;
-                    for (int k = 0; k < nX; k++) {
-                        int z = oz + k * cw;
-                        for (int i = 0; i < nX; i++) {
-                            xs[idx] = ox + i * cw;
-                            ys[idx] = y;
-                            zs[idx] = z;
-                            idx++;
-                        }
-                    }
+        // [DELTA] (2026-10-22) ONDA: la celda NO se procesa sola, se ENCOLA para el siguiente lote.
+        // POR QUE (el punto arquitectonico): la arquitectura permite evaluar el arbol en los
+        // puntos que queramos, pero estabamos gastando 5 dispatches por celda. Una onda de 8
+        // celdas = 5 dispatches para 8 celdas => 0,63 por celda (8x menos), que es lo que sube la
+        // capacidad de ~13 a ~100 celdas por ventana sin tocar el compilador. (＾▽＾)
+        ONDA.add(new Pedido(faltan, originX, originZ, cellW, cellH, minYCell, countY));
+        if (ONDA_ACTIVA.compareAndSet(false, true)) {
+            POOL.execute(OrganelliumGpuRegionProducer::onda);
+        }
+    }
+
+    /** [DELTA] Una celda pedida, esperando su onda. */
+    private static final class Pedido {
+        final java.util.List<OrganelliumDfClCompiler.Compiled> arboles;
+        final int originX;
+        final int originZ;
+        final int cellW;
+        final int cellH;
+        final int minYCell;
+        final int countY;
+
+        Pedido(java.util.List<OrganelliumDfClCompiler.Compiled> arboles, int originX, int originZ,
+               int cellW, int cellH, int minYCell, int countY) {
+            this.arboles = arboles;
+            this.originX = originX;
+            this.originZ = originZ;
+            this.cellW = cellW;
+            this.cellH = cellH;
+            this.minYCell = minYCell;
+            this.countY = countY;
+        }
+
+        long clave() {
+            return regionKey(originX, originZ);
+        }
+    }
+
+    /** Celdas esperando onda. */
+    private static final java.util.Queue<Pedido> ONDA =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /** Hay un consumidor de ondas corriendo (evita encolar dos veces el mismo drenaje). */
+    private static final java.util.concurrent.atomic.AtomicBoolean ONDA_ACTIVA =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** Celdas por onda: el lote. Gate `organellium.gpu.region.onda`. */
+    private static final int MAX_CELDAS_POR_ONDA =
+            Math.max(1, Integer.getInteger("organellium.gpu.region.onda", 8));
+
+    private static void onda() {
+        try {
+            while (true) {
+                java.util.List<Pedido> lote = new java.util.ArrayList<>(MAX_CELDAS_POR_ONDA);
+                Pedido p;
+                while (lote.size() < MAX_CELDAS_POR_ONDA && (p = ONDA.poll()) != null) {
+                    lote.add(p);
                 }
-                for (OrganelliumDfClCompiler.Compiled c : faltan) {
-                    produceOne(c, ox, oz, cw, ch, minY, nY, key, xs, ys, zs, n);
+                if (lote.isEmpty()) {
+                    return;
                 }
-            } catch (Throwable t) {
-                LOGGER.warn("[W-GPU region] produccion de celda fallo (region {},{}, arboles {}): {}",
-                        ox, oz, faltan.size(), t.toString());
-            } finally {
-                for (OrganelliumDfClCompiler.Compiled c : faltan) {
-                    Set<Long> s = INFLIGHT.get(fuente(c));
-                    if (s != null) {
-                        s.remove(key);
+                procesarOnda(lote);
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU region] onda fallo: {}", t.toString());
+        } finally {
+            ONDA_ACTIVA.set(false);
+            if (!ONDA.isEmpty() && ONDA_ACTIVA.compareAndSet(false, true)) {
+                POOL.execute(OrganelliumGpuRegionProducer::onda);
+            }
+        }
+    }
+
+    /**
+     * [DELTA] Procesa un lote: UN dispatch por arbol para TODAS las celdas de la onda.
+     *
+     * <p>Las celdas se agrupan por geometria (en la practica un solo grupo: mismo mundo) y las
+     * coordenadas se concatenan. El kernel ya acepta puntos arbitrarios, asi que no hay nada que
+     * compilar de nuevo; el resultado se trocea por celda en offsets regulares.
+     */
+    private static void procesarOnda(java.util.List<Pedido> lote) {
+        Pedido base = null;
+        java.util.List<Pedido> mismo = new java.util.ArrayList<>(lote.size());
+        java.util.List<Pedido> otros = new java.util.ArrayList<>(lote.size());
+        for (Pedido q : lote) {
+            if (base == null) {
+                base = q;
+                mismo.add(q);
+            } else if (q.cellW == base.cellW && q.cellH == base.cellH
+                    && q.minYCell == base.minYCell && q.countY == base.countY) {
+                mismo.add(q);
+            } else {
+                otros.add(q); // geometria distinta: se reencola (no deberia pasar en un mundo)
+            }
+        }
+        for (Pedido q : otros) {
+            ONDA.add(q);
+        }
+        if (mismo.isEmpty()) {
+            return;
+        }
+        int cw = base.cellW;
+        int ch = base.cellH;
+        int minY = base.minYCell;
+        int nY = base.countY + 1;
+        int nX = REGION_BLOCKS / Math.max(1, cw) + 1;
+        int n = nX * nX * nY;
+        int celdas = mismo.size();
+        // Coordenadas de TODAS las celdas de la onda, una detras de otra.
+        int[] xs = new int[n * celdas];
+        int[] ys = new int[n * celdas];
+        int[] zs = new int[n * celdas];
+        int y0 = minY * ch;
+        for (int ci = 0; ci < celdas; ci++) {
+            Pedido q = mismo.get(ci);
+            int idx = ci * n;
+            for (int j = 0; j < nY; j++) {
+                int y = y0 + j * ch;
+                for (int k = 0; k < nX; k++) {
+                    int z = q.originZ + k * cw;
+                    for (int i = 0; i < nX; i++) {
+                        xs[idx] = q.originX + i * cw;
+                        ys[idx] = y;
+                        zs[idx] = z;
+                        idx++;
                     }
                 }
             }
-        });
+        }
+        // Union de arboles de la onda (normalmente los 5 de siempre).
+        java.util.List<OrganelliumDfClCompiler.Compiled> arboles = new java.util.ArrayList<>(8);
+        for (Pedido q : mismo) {
+            for (OrganelliumDfClCompiler.Compiled c : q.arboles) {
+                if (c != null && !arboles.contains(c)) {
+                    arboles.add(c);
+                }
+            }
+        }
+        try {
+            for (OrganelliumDfClCompiler.Compiled c : arboles) {
+                if (!OrganelliumGpuDfKernels.listo(c)) {
+                    OrganelliumGpuDfKernels.prepareAsync(c);
+                    continue; // la onda se re-pide cuando el programa este
+                }
+                double[] out = OrganelliumGpuDfKernels.evalTree(c, xs, ys, zs,
+                        base.originX, base.originZ, cw, y0);
+                if (out == null || out.length != n * celdas) {
+                    LOGGER.warn("[W-GPU region] onda: evalTree devolvio {} (esperado {}) arbol={}",
+                            out == null ? "null" : out.length, n * celdas,
+                            OrganelliumGpuDfKernels.keyOf(c));
+                    continue;
+                }
+                for (int ci = 0; ci < celdas; ci++) {
+                    Pedido q = mismo.get(ci);
+                    if (!q.arboles.contains(c)) {
+                        continue; // esta celda no pedia este arbol
+                    }
+                    double[] vals = new double[n];
+                    System.arraycopy(out, ci * n, vals, 0, n);
+                    guardar(c, q.originX, q.originZ, cw, ch, minY, nY, q.clave(), vals, n, nX);
+                }
+            }
+        } finally {
+            for (Pedido q : mismo) {
+                for (OrganelliumDfClCompiler.Compiled c : q.arboles) {
+                    Set<Long> s = INFLIGHT.get(fuente(c));
+                    if (s != null) {
+                        s.remove(q.clave());
+                    }
+                }
+            }
+        }
+    }
+
+    /** [DELTA] Guarda un lattice ya evaluado (comun a la onda y al camino de una celda). */
+    private static void guardar(OrganelliumDfClCompiler.Compiled compiled,
+                                int originX, int originZ, int cellW, int cellH,
+                                int minYCell, int nY, long key,
+                                double[] out, int n, int nX) {
+        int y0 = minYCell * cellH;
+        Lattice lat = new Lattice(out, originX, originZ, y0, cellW, cellH,
+                nX, nX, nY, minYCell, nY - 1);
+        Map<Long, Lattice> perTree = REGIONS.get(fuente(compiled));
+        if (perTree == null) {
+            return; // eviction extrema: no hay donde guardar
+        }
+        perTree.put(key, lat);
+        if (perTree.size() > MAX_REGIONS_PER_FILLER) {
+            var it = perTree.keySet().iterator();
+            int toDrop = perTree.size() - MAX_REGIONS_PER_FILLER / 2;
+            while (toDrop-- > 0 && it.hasNext()) {
+                it.next();
+                it.remove();
+            }
+        }
+        long total = regionsProduced.incrementAndGet();
+        elementsProduced.addAndGet(n);
+        if (total <= 8 || total % 50 == 0) {
+            LOGGER.info("[W-GPU region] #{} lattice region({},{}) arbol={} n={} | {}",
+                    total, originX, originZ, OrganelliumGpuDfKernels.keyOf(compiled), n, report());
+        }
     }
 
     private static void enqueueOne(OrganelliumDfClCompiler.Compiled compiled,
