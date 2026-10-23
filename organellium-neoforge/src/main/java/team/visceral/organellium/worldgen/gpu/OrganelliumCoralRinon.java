@@ -163,6 +163,14 @@ public final class OrganelliumCoralRinon {
             }
         }
 
+        /** [DELTA] (2026-10-23) Marca por INDICE (lo que devuelve el kernel del barrido). */
+        public void marcarIndice(int idx, int nivel) {
+            if (idx >= 0 && idx < this.niveles.length) {
+                this.niveles[idx] = nivel;
+                this.hechas[idx >>> 6] |= 1L << (idx & 63);
+            }
+        }
+
         public int columnas() {
             return this.nx * this.nz;
         }
@@ -337,6 +345,14 @@ public final class OrganelliumCoralRinon {
      */
     static final boolean PRECARGAR =
             !"false".equalsIgnoreCase(System.getProperty("organellium.coral.rinon.precargar", "true"));
+
+    /**
+     * [DELTA] (2026-10-23) Gate del KERNEL del barrido de superficies
+     * (`organellium.coral.rinon.kernel`). <b>APAGADO por defecto</b> hasta que
+     * {@code SuperficieGpuTest} de verde con numeros: es el camino que decide donde empieza el agua.
+     */
+    static final boolean KERNEL_SUPERFICIE =
+            Boolean.getBoolean("organellium.coral.rinon.kernel");
 
     /**
      * [DELTA] (2026-10-23) LA REJILLA CON TOPE: no se calculan las celdas que el kernel NUNCA va a
@@ -655,6 +671,21 @@ public final class OrganelliumCoralRinon {
      * INDICE, sin claves {@code BlockPos.asLong}.
      */
     public static int precargarSuperficies(NoiseRouter router, Parametros params, Tablero tablero) {
+        // [DELTA] (2026-10-23) PRIMERO EL KERNEL DEL BARRIDO: una columna por work-item, con SALIDA
+        // TEMPRANA y sin subir coordenadas (las deduce del indice del tablero). Si no hay GPU (o el
+        // programa no compila), se cae al camino por lotes de `precargarCon`.
+        //
+        // OJO: APAGADO POR DEFECTO (`organellium.coral.rinon.kernel`) hasta que `SuperficieGpuTest`
+        // de verde CON NUMEROS. Regla del proyecto: ningun camino nuevo va ON sin su puerta.
+        int porKernel = KERNEL_SUPERFICIE
+                ? OrganelliumCoralSuperficieGpu.barrido(OrganelliumGpuDevice.get(),
+                        OrganelliumCoralSuperficieGpu.funcion(router), tablero,
+                        params.minY() + params.altura(), paramCellHeight(params),
+                        (float) UMBRAL_SUPERFICIE)
+                : 0;
+        if (porKernel > 0) {
+            return porKernel;
+        }
         return precargarCon(router, params, tablero, tablero.origenX(), tablero.origenZ(),
                 tablero.nx(), tablero.nz(), tablero.lado(), tablero.nivelesY(), tablero.yTop());
     }
