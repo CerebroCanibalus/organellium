@@ -592,21 +592,32 @@ public final class OrganelliumCoralGpu {
 
             ByteBuffer crudo = BufferUtils.createByteBuffer(cons.longs.length * 8);
             CL10.clEnqueueReadBuffer(dev.queue(), cons.bufLongs, true, 0L, crudo, null, null);
-            crudo.asLongBuffer().get(cons.longs);
-            leerInts(dev, cons.bufUniforme, cons.uniforme);
-            leerInts(dev, cons.bufNoAire, cons.noAire);
-            leerInts(dev, cons.bufTicking, cons.ticking);
-            leerInts(dev, cons.bufTickingFluido, cons.tickingFluido);
-            leerInts(dev, cons.bufFluidoCuenta, cons.fluidoCuenta);
+            // [DELTA] (2026-10-23) LOS ARRAYS QUE SE DEVUELVEN SON NUEVOS, POR CELDA.
+            // POR QUE: el `Empaquetado` se guarda en la cache de cuadros mientras sus chunks se
+            // sirven, y la siguiente celda del MISMO hilo reusa los buffers de la construccion =>
+            // si se devolvieran los arrays reusados, los chunks de la celda anterior instalarian
+            // LOS BLOQUES DE OTRA CELDA (sin ningun error). Medido en live: 282 celdas producidas
+            // y ~2.500 chunks servidos desde la cache. (o_O)
+            long[] longs = new long[cons.longs.length];
+            crudo.asLongBuffer().get(longs);
+            int[] uniforme = new int[secTotal];
+            int[] noAire = new int[secTotal];
+            int[] ticking = new int[secTotal];
+            int[] tickingFluido = new int[secTotal];
+            int[] fluidoCuenta = new int[secTotal];
+            leerInts(dev, cons.bufUniforme, uniforme);
+            leerInts(dev, cons.bufNoAire, noAire);
+            leerInts(dev, cons.bufTicking, ticking);
+            leerInts(dev, cons.bufTickingFluido, tickingFluido);
+            leerInts(dev, cons.bufFluidoCuenta, fluidoCuenta);
+            return new OrganelliumCoralEscritura.Empaquetado(cons.secX, cons.secY, cons.secZ, bits,
+                    longsPorSec, longs, uniforme, noAire, ticking, tickingFluido, fluidoCuenta);
         } finally {
             liberar(bVacio);
             liberar(bFluido);
             liberar(bTk);
             liberar(bTkf);
         }
-        return new OrganelliumCoralEscritura.Empaquetado(cons.secX, cons.secY, cons.secZ, bits,
-                longsPorSec, cons.longs, cons.uniforme, cons.noAire, cons.ticking,
-                cons.tickingFluido, cons.fluidoCuenta);
     }
 
     // ---- infraestructura ----

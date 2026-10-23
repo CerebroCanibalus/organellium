@@ -249,6 +249,14 @@ public final class Corazon {
                         .name("organellium-corazon-" + i)
                         .daemon(true)
                         .unstarted(ronda);
+                // [DELTA] (2026-10-23) EL LATIDO VA EN PRIORIDAD MINIMA.
+                // POR QUE (medido en live con el pipeline residente): las celdas cuestan 66-207 ms
+                // de CPU (rinon 20-112 + tabla 17-56 + reglas) y son RAFAGAS de un hilo; con 6
+                // nucleos y el tick del servidor compitiendo, el MSPT p50 sube +250 %. El coral
+                // puede esperar: si el cuadro no esta, vanilla rellena (la CPU nunca espera a la GPU
+                // ni al reves). El tick NO puede esperar. (⌒‿⌒)
+                t.setPriority(Math.max(Thread.MIN_PRIORITY,
+                        Integer.getInteger("organellium.corazon.prioridad", Thread.MIN_PRIORITY)));
                 hilos.add(t);
                 t.start();
             }

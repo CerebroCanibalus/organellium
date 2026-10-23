@@ -111,6 +111,10 @@ public final class OrganelliumGpuDispatcher {
                 }
             }, "organellium-gpu-disp");
             t.setDaemon(true);
+            // [DELTA] (2026-10-23) Prioridad minima: el despachador solo MANDA trabajo a la GPU.
+            // Que el tick del servidor le gane siempre (ver la nota del latido en Corazon.lanzar).
+            t.setPriority(Math.max(Thread.MIN_PRIORITY,
+                    Integer.getInteger("organellium.gpu.dispatch.prioridad", Thread.MIN_PRIORITY)));
             t.start();
             consumidor = t;
         }

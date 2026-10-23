@@ -73,6 +73,61 @@ class ResidenteParidadTest {
                 settings);
     }
 
+    /**
+     * [DELTA] EL BUG DEL ALIASING (2026-10-23): dos celdas seguidas en el MISMO hilo NO pueden
+     * compartir los arrays de la seccion empaquetada.
+     *
+     * <p>POR QUE: con el pipeline residente, la GPU escribe en buffers REUSADOS (uno por hilo) y el
+     * {@code Empaquetado} se guarda en la cache de cuadros mientras sus 16 chunks se sirven. Si el
+     * `Empaquetado` apuntase a esos buffers, la celda siguiente los pisaria y los chunks de la
+     * anterior instalarian <b>los bloques de otra celda</b> — sin ningun error, solo terreno
+     * cambiado. Medido en live: 282 celdas producidas para ~2.500 chunks servidos desde la cache.
+     */
+    @Test
+    void producirDosCeldasSeguidasNoPisaLaPrimera() {
+        Assumptions.assumeTrue(gpuAvailable(),
+                "GPU OpenCL no disponible - el coral cae a CPU, test omitido");
+        var mundo = mundo();
+        var celda = new OrganelliumCoral.Cell(0, 0, MIN_Y_CELL, CELDA_CHUNKS, CELL_H, CELDAS_Y);
+        int bx = celda.blocksX();
+        int by = celda.blocksY();
+        int bz = celda.blocksZ();
+        var paleta = new OrganelliumCoralEscritura.Paleta();
+        paleta.id(Blocks.AIR.defaultBlockState());
+        paleta.id(Blocks.STONE.defaultBlockState());
+        paleta.id(Blocks.WATER.defaultBlockState());
+        paleta.id(Blocks.LAVA.defaultBlockState());
+        paleta.id(Blocks.DIRT.defaultBlockState());
+        var ajustes = OrganelliumCoralCuadro.Ajustes.de(mundo.estado(), mundo.ajustes(),
+                net.minecraft.data.worldgen.SurfaceRuleData.overworld(), paleta, 0.0, 0, null);
+
+        float[] todoRoca = new float[bx * by * bz];
+        java.util.Arrays.fill(todoRoca, 1.0f);
+        float[] todoAire = new float[bx * by * bz];
+        java.util.Arrays.fill(todoAire, -1.0f);
+
+        var a = OrganelliumCoralCuadro.ensamblarResidentePruebas(celda, todoRoca, ajustes);
+        assertNotNull(a);
+        var ea = a.secciones();
+        int sec = ea.seccion(0, 0, 0);
+        int uniA = ea.uniforme()[sec];
+        long selloA = ea.longs()[sec * ea.longsPorSeccion()];
+        assertEquals(paleta.id(Blocks.STONE.defaultBlockState()), uniA,
+                "la celda de roca tiene que dar una seccion de abajo UNIFORME de piedra");
+
+        var b = OrganelliumCoralCuadro.ensamblarResidentePruebas(celda, todoAire, ajustes);
+        assertNotNull(b);
+        int uniB = b.secciones().uniforme()[sec];
+        assertEquals(paleta.id(Blocks.AIR.defaultBlockState()), uniB,
+                "la celda de aire tiene que dar una seccion UNIFORME de aire");
+
+        assertEquals(uniA, ea.uniforme()[sec], "ALIASING: la celda A se piso al producir la B "
+                + "(sus chunks instalarian los bloques de otra celda)");
+        assertEquals(selloA, ea.longs()[sec * ea.longsPorSeccion()],
+                "ALIASING: los longs de la celda A se pisaron");
+        assertTrue(uniA != uniB, "las dos celdas dan lo mismo: el test no probaria nada");
+    }
+
     @Test
     void laCeldaResidenteDaLosMismosBloquesQueElCaminoPorBloque() {
         Assumptions.assumeTrue(gpuAvailable(),
