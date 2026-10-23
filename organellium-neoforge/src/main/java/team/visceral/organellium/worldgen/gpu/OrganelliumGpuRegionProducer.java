@@ -602,27 +602,29 @@ public final class OrganelliumGpuRegionProducer {
             }
         }
         try {
+            // [DELTA] (2026-10-22) TODOS los arboles de la onda en UNA pasada: coordenadas subidas
+            // una vez, N kernels encolados y UN clFinish (antes: 5 finish por celda).
+            java.util.List<OrganelliumDfClCompiler.Compiled> listos = new java.util.ArrayList<>(arboles.size());
             for (OrganelliumDfClCompiler.Compiled c : arboles) {
-                if (!OrganelliumGpuDfKernels.listo(c)) {
+                if (OrganelliumGpuDfKernels.listo(c)) {
+                    listos.add(c);
+                } else {
                     OrganelliumGpuDfKernels.prepareAsync(c);
-                    continue; // la onda se re-pide cuando el programa este
                 }
-                double[] out = OrganelliumGpuDfKernels.evalTree(c, xs, ys, zs,
-                        base.originX, base.originZ, cw, y0);
-                if (out == null || out.length != n * celdas) {
-                    LOGGER.warn("[W-GPU region] onda: evalTree devolvio {} (esperado {}) arbol={}",
-                            out == null ? "null" : out.length, n * celdas,
-                            OrganelliumGpuDfKernels.keyOf(c));
-                    continue;
-                }
-                for (int ci = 0; ci < celdas; ci++) {
-                    Pedido q = mismo.get(ci);
-                    if (!q.arboles.contains(c)) {
-                        continue; // esta celda no pedia este arbol
+            }
+            if (!listos.isEmpty()) {
+                java.util.List<double[]> outs = OrganelliumGpuDfKernels.evalTreesMany(
+                        listos, xs, ys, zs, base.originX, base.originZ, cw, y0);
+                if (outs == null) {
+                    for (OrganelliumDfClCompiler.Compiled c : listos) {
+                        trocear(c, OrganelliumGpuDfKernels.evalTree(c, xs, ys, zs,
+                                        base.originX, base.originZ, cw, y0),
+                                mismo, cw, ch, minY, nY, nX, n);
                     }
-                    double[] vals = new double[n];
-                    System.arraycopy(out, ci * n, vals, 0, n);
-                    guardar(c, q.originX, q.originZ, cw, ch, minY, nY, q.clave(), vals, n, nX);
+                } else {
+                    for (int ti = 0; ti < listos.size(); ti++) {
+                        trocear(listos.get(ti), outs.get(ti), mismo, cw, ch, minY, nY, nX, n);
+                    }
                 }
             }
         } finally {
@@ -634,6 +636,28 @@ public final class OrganelliumGpuRegionProducer {
                     }
                 }
             }
+        }
+    }
+
+    /** [DELTA] Trocea la salida de una onda (n puntos por celda, en orden) en lattices. */
+    private static void trocear(OrganelliumDfClCompiler.Compiled c, double[] out,
+                                java.util.List<Pedido> mismo, int cw, int ch, int minY,
+                                int nY, int nX, int n) {
+        if (out == null || out.length != n * mismo.size()) {
+            if (out != null) {
+                LOGGER.warn("[W-GPU region] onda: tamano {} (esperado {}) arbol={}",
+                        out.length, n * mismo.size(), OrganelliumGpuDfKernels.keyOf(c));
+            }
+            return;
+        }
+        for (int ci = 0; ci < mismo.size(); ci++) {
+            Pedido q = mismo.get(ci);
+            if (!q.arboles.contains(c)) {
+                continue;
+            }
+            double[] vals = new double[n];
+            System.arraycopy(out, ci * n, vals, 0, n);
+            guardar(c, q.originX, q.originZ, cw, ch, minY, nY, q.clave(), vals, n, nX);
         }
     }
 

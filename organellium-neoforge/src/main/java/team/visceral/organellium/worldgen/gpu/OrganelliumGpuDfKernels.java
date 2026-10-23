@@ -493,6 +493,130 @@ public final class OrganelliumGpuDfKernels {
     }
 
     /**
+     * [DELTA] (2026-10-22) LA ONDA: N arboles con las MISMAS coordenadas en UNA pasada.
+     *
+     * <p>POR QUE (la otra mitad del punto 2): `dispatch` hace upload + kernel + <b>clFinish</b> por
+     * arbol, o sea que los 5 fillers de una celda se ejecutan EN SERIE con cinco esperas. Aqui las
+     * coordenadas se suben UNA vez, se encolan los N kernels (la cola es in-order: no hace falta
+     * sincronizar entre ellos) y se hace <b>UN</b> `clFinish` al final. Los buffers viven dentro de
+     * esta llamada y se liberan aqui: no hay ciclo de vida que se pueda romper (fue el fallo de
+     * S2-b, donde los buffers sobrevivian a la cola). (￣▽￣)
+     *
+     * <p>Requiere {@code columnSlots == 0} (los fillers del coral): el col_fill es por lote y no se
+     * puede compartir entre arboles. Si alguno lo pide, devuelve {@code null} y el llamador usa el
+     * camino de uno en uno.
+     *
+     * @return un double[] por arbol, en el mismo orden; {@code null} si no se puede
+     */
+    public static java.util.List<double[]> evalTreesMany(
+            java.util.List<OrganelliumDfClCompiler.Compiled> trees,
+            int[] xs, int[] ys, int[] zs,
+            int gridBaseX, int gridBaseZ, int cellW, int colY) {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        if (trees == null || trees.isEmpty() || !dev.isAvailable() || buildFailedGlobal.get()) {
+            return null;
+        }
+        final int n = xs.length;
+        java.util.List<double[]> salida = new java.util.ArrayList<>(trees.size());
+        synchronized (GPU_LOCK) {
+            for (OrganelliumDfClCompiler.Compiled t : trees) {
+                if (t == null || t.columnSlots != 0 || !PROGRAMS.containsKey(keyOf(t))) {
+                    return null;
+                }
+            }
+            IntBuffer bErr = BufferUtils.createIntBuffer(1);
+            ByteBuffer xBuf = BufferUtils.createByteBuffer(n * 4);
+            ByteBuffer yBuf = BufferUtils.createByteBuffer(n * 4);
+            ByteBuffer zBuf = BufferUtils.createByteBuffer(n * 4);
+            xBuf.asIntBuffer().put(xs);
+            yBuf.asIntBuffer().put(ys);
+            zBuf.asIntBuffer().put(zs);
+            long bufX = 0L;
+            long bufY = 0L;
+            long bufZ = 0L;
+            java.util.List<long[]> ctx = new java.util.ArrayList<>(trees.size());
+            try {
+                bufX = clCreateBuffer(dev.context(),
+                        (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, xBuf, bErr);
+                bufY = clCreateBuffer(dev.context(),
+                        (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr);
+                bufZ = clCreateBuffer(dev.context(),
+                        (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr);
+                if (bufX == 0L || bufY == 0L || bufZ == 0L) {
+                    return null;
+                }
+                for (OrganelliumDfClCompiler.Compiled t : trees) {
+                    long out = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
+                            (long) n * outputElementBytes(t.fp32), bErr);
+                    long memo = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE,
+                            memoBytes(t, n), bErr);
+                    if (out == 0L || memo == 0L) {
+                        if (out != 0L) {
+                            clReleaseMemObject(out);
+                        }
+                        if (memo != 0L) {
+                            clReleaseMemObject(memo);
+                        }
+                        return null;
+                    }
+                    ctx.add(new long[]{out, memo});
+                    ClProgram cp = PROGRAMS.get(keyOf(t));
+                    long kern = cp.kernel();
+                    clSetKernelArg1p(kern, 0, bufX);
+                    clSetKernelArg1p(kern, 1, bufY);
+                    clSetKernelArg1p(kern, 2, bufZ);
+                    clSetKernelArg1p(kern, 3, cp.bufP());
+                    clSetKernelArg1p(kern, 4, cp.bufO());
+                    clSetKernelArg1p(kern, 5, cp.bufA());
+                    clSetKernelArg1p(kern, 6, cp.bufL());
+                    clSetKernelArg1p(kern, 7, cp.bufScratch());
+                    clSetKernelArg1i(kern, 8, gridBaseX);
+                    clSetKernelArg1i(kern, 9, gridBaseZ);
+                    clSetKernelArg1i(kern, 10, cellW);
+                    clSetKernelArg1p(kern, 11, out);
+                    clSetKernelArg1i(kern, 12, n);
+                    clSetKernelArg1p(kern, 13, memo);
+                    PointerBuffer gws = memCallocPointer(1);
+                    gws.put(0, nextPow2((int) Math.min(Integer.MAX_VALUE, workItems(n))));
+                    check(clEnqueueNDRangeKernel(dev.queue(), kern, 1, (PointerBuffer) null,
+                            gws, (PointerBuffer) null, (PointerBuffer) null,
+                            (PointerBuffer) null), "NDRange onda");
+                    memFree(gws);
+                }
+                // UN finish para toda la onda: aqui es donde se acaba la serializacion. (•_•)
+                check(clFinish(dev.queue()), "finish onda");
+                for (int i = 0; i < trees.size(); i++) {
+                    OrganelliumDfClCompiler.Compiled t = trees.get(i);
+                    ByteBuffer outBuf = allocOutput(n, t.fp32);
+                    check(clEnqueueReadBuffer(dev.queue(), ctx.get(i)[0], true, 0, outBuf,
+                            (PointerBuffer) null, (PointerBuffer) null), "read onda");
+                    salida.add(readOutput(outBuf, n, t.fp32));
+                }
+                evalCalls.incrementAndGet();
+                evalSamples.addAndGet((long) n * trees.size());
+                return salida;
+            } catch (Throwable t) {
+                LOGGER.warn("[W-GPU dfcl] onda fallo: {}", t.toString());
+                return null;
+            } finally {
+                if (bufX != 0L) {
+                    clReleaseMemObject(bufX);
+                }
+                if (bufY != 0L) {
+                    clReleaseMemObject(bufY);
+                }
+                if (bufZ != 0L) {
+                    clReleaseMemObject(bufZ);
+                }
+                for (long[] c : ctx) {
+                    clReleaseMemObject(c[0]);
+                    clReleaseMemObject(c[1]);
+                }
+            }
+        }
+    }
+
+    /**
      * WG-D: variante batch de dispatch. Concatena todos los arreglos de coordenadas
      * en un solo set de buffers CL, llama al kernel UNA vez, y devuelve los
      * resultados fragmentados por chunk.
