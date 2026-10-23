@@ -82,6 +82,45 @@ public final class OrganelliumCoralSuperficieGpu {
     }
 
     /**
+     * [DELTA] (2026-10-23) EL CONTEXTO PROPIO: este kernel NO comparte contexto ni cola con el resto
+     * del motor.
+     *
+     * <p><b>POR QUE</b> (medido a golpes): el `clBuildProgram` de este programa (el arbol de densidad
+     * entero como funcion de dispositivo) deja la command queue del dispositivo en
+     * `CL_INVALID_COMMAND_QUEUE` (-36) y, peor, la recreacion in-place tambien falla (-9999) porque
+     * el contexto queda tocado. Resultado: se cae el lote ENTERO de tests de GPU.
+     *
+     * <p>Con contexto propio el danio queda encerrado: si el build lo mata, el unico damnificado es
+     * esta clase, que devuelve 0 y el llamador sigue por el camino por lotes (que funciona).
+     */
+    private static long ctxPropio;
+    private static long colaPropia;
+
+    private static synchronized boolean asegurarContexto(OrganelliumGpuDevice dev) {
+        if (colaPropia != 0) {
+            return true;
+        }
+        IntBuffer err = BufferUtils.createIntBuffer(1);
+        long ctx = CL10.clCreateContext(null, dev.device(), null, 0L, err);
+        if (ctx == 0 || err.get(0) != CL10.CL_SUCCESS) {
+            LOGGER.warn("[W-GPU superficie] NO se pudo crear contexto propio (err={}): el barrido"
+                    + " se queda en el camino por lotes", err.get(0));
+            return false;
+        }
+        long cola = CL10.clCreateCommandQueue(ctx, dev.device(), 0, err);
+        if (cola == 0 || err.get(0) != CL10.CL_SUCCESS) {
+            LOGGER.warn("[W-GPU superficie] NO se pudo crear la cola propia (err={})",
+                    err.get(0));
+            CL10.clReleaseContext(ctx);
+            return false;
+        }
+        ctxPropio = ctx;
+        colaPropia = cola;
+        LOGGER.info("[W-GPU superficie] contexto y cola PROPIOS creados (aislados del motor)");
+        return true;
+    }
+
+    /**
      * [DELTA] Llena el tablero con el barrido de la GPU.
      *
      * @return cuantas columnas se calcularon (0 si no hay GPU: el llamador cae a la CPU)
@@ -93,20 +132,23 @@ public final class OrganelliumCoralSuperficieGpu {
         if (densidad == null || !dev.isAvailable()) {
             return 0;
         }
+        if (!asegurarContexto(dev)) {
+            return 0;
+        }
+        long t0 = System.nanoTime();
         long[] pk = programaDe(dev, densidad);
+        long msBuild = (System.nanoTime() - t0) / 1_000_000L;
         long prog = pk[0];
         long kern = pk[1];
         if (prog == 0 || kern == 0) {
             return 0;
         }
-        long ctx = dev.context();
+        long ctx = ctxPropio;
         IntBuffer err = BufferUtils.createIntBuffer(1);
         int n = tablero.columnas();
         int[] previos = new int[n];
         java.util.Arrays.fill(previos, Integer.MIN_VALUE);
         for (int i = 0; i < n; i++) {
-            int qx = tablero.qxDe(i);
-            int qz = tablero.qzDe(i);
             if (tablero.esquinero(i)) {
                 previos[i] = 0;   // cualquier cosa distinta del centinela: ya esta
             }
@@ -122,78 +164,102 @@ public final class OrganelliumCoralSuperficieGpu {
             throw new IllegalStateException("clCreateBuffer(superficie) fallo (err="
                     + err.get(0) + ")");
         }
+        int cargadas = 0;
         try {
             int a = 0;
-            int argErr = CL10.clSetKernelArg1i(kern, a++, tablero.origenX());
-            if (argErr != CL10.CL_SUCCESS) {
-                throw new IllegalStateException("clSetKernelArg(0) fallo (err=" + argErr + ")");
+            a = argI(kern, a, tablero.origenX(), "qx0");
+            a = argI(kern, a, tablero.origenZ(), "qz0");
+            a = argI(kern, a, tablero.nx(), "nx");
+            a = argI(kern, a, tablero.nz(), "nz");
+            a = argI(kern, a, tablero.lado(), "lado");
+            a = argI(kern, a, tablero.nivelesY(), "nivelesY");
+            a = argI(kern, a, yTop, "yTop");
+            a = argI(kern, a, paso, "paso");
+            int e1 = CL10.clSetKernelArg1f(kern, a++, umbral);
+            if (e1 != CL10.CL_SUCCESS) {
+                throw new IllegalStateException("clSetKernelArg(umbral) fallo (err=" + e1 + ")");
             }
-            CL10.clSetKernelArg1i(kern, a++, tablero.origenZ());
-            CL10.clSetKernelArg1i(kern, a++, tablero.nx());
-            CL10.clSetKernelArg1i(kern, a++, tablero.nz());
-            CL10.clSetKernelArg1i(kern, a++, tablero.lado());
-            CL10.clSetKernelArg1i(kern, a++, tablero.nivelesY());
-            CL10.clSetKernelArg1i(kern, a++, yTop);
-            CL10.clSetKernelArg1i(kern, a++, paso);
-            argErr = CL10.clSetKernelArg1f(kern, a++, umbral);
-            if (argErr != CL10.CL_SUCCESS) {
-                throw new IllegalStateException("clSetKernelArg(umbral) fallo (err=" + argErr
-                        + "): el kernel lo declara como float?");
-            }
-            argErr = CL10.clSetKernelArg1p(kern, a++, pk[2]);   // perms
-            if (argErr != CL10.CL_SUCCESS) {
-                throw new IllegalStateException("clSetKernelArg(perms) fallo (err=" + argErr + ")");
-            }
-            CL10.clSetKernelArg1p(kern, a++, pk[3]);   // oxys
-            CL10.clSetKernelArg1p(kern, a++, pk[4]);   // amps
-            CL10.clSetKernelArg1p(kern, a++, pk[5]);   // leafParams
-            CL10.clSetKernelArg1p(kern, a++, bufPrevios);
-            CL10.clSetKernelArg1p(kern, a++, bufSalida);
+            a = argP(kern, a, pk[2], "perms");
+            a = argP(kern, a, pk[3], "oxys");
+            a = argP(kern, a, pk[4], "amps");
+            a = argP(kern, a, pk[5], "leafParams");
+            a = argP(kern, a, bufPrevios, "previos");
+            a = argP(kern, a, bufSalida, "salida");
 
             PointerBuffer gws = MemoryUtil.memCallocPointer(1);
             gws.put(0, ((long) n + 63L) / 64L * 64L);
             PointerBuffer lws = MemoryUtil.memCallocPointer(1);
-            lws.put(0, 64);
-            // [DELTA] (2026-10-23) LOS CODIGOS DE RETORNO SE MIRAN. El fallo de esta clase era que
-            // el `clEnqueueNDRangeKernel` devolvia un error y se ignoraba: el buffer de salida se
-            // quedaba a cero y el test lo leia como "nivel = 0". Un enqueue que falla en silencio
-            // se ve como datos, no como error. (o_O)
-            int errKernel = CL10.clEnqueueNDRangeKernel(dev.queue(), kern, 1, null, gws, lws,
+            // [DELTA] (2026-10-23) LWS=1, MEDIDO: con 64 el driver devuelve CL_OUT_OF_RESOURCES
+            // (-5) en la lectura: el arbol de densidad mete arrays grandes en memoria PRIVADA por
+            // work-item y 64 work-items por grupo no caben en los registros/memoria local. Con 1
+            // el driver reparte los work-items como quiera y no hay restriccion de grupo.
+            lws.put(0, 1);
+            int errKernel = CL10.clEnqueueNDRangeKernel(colaPropia, kern, 1, null, gws, lws,
                     null, null);
-            int errFinish = CL10.clFinish(dev.queue());
-            if (errFinish == -36) {
-                // [DELTA] La cola se murio en el camino: se recrea y se re-lanza UNA vez.
-                dev.recreateQueueIfBroken();
-                errKernel = CL10.clEnqueueNDRangeKernel(dev.queue(), kern, 1, null, gws, lws,
-                        null, null);
-                errFinish = CL10.clFinish(dev.queue());
-            }
             MemoryUtil.memFree(gws);
             MemoryUtil.memFree(lws);
             if (errKernel != CL10.CL_SUCCESS) {
-                throw new IllegalStateException("clEnqueueNDRangeKernel(barrido_superficie) fallo"
-                        + " (err=" + errKernel + "); el kernel NO corrio");
+                LOGGER.error("[W-GPU superficie] el ENQUEUE fallo con {} ({} columnas, build {} ms)",
+                        errKernel, n, msBuild);
+                return 0;
             }
-            if (errFinish != CL10.CL_SUCCESS) {
-                throw new IllegalStateException("clFinish(barrido_superficie) fallo (err="
-                        + errFinish + ")");
-            }
-
+            // [DELTA] (2026-10-23) LA LECTURA BLOQUEANTE ES LA QUE MANDA.
+            // POR QUE: `clFinish` devuelve -36 (CL_INVALID_COMMAND_QUEUE) en colas RECIEN creadas de
+            // un contexto propio, donde no puede haber una cola invalida. La lectura bloqueante
+            // espera la terminacion del kernel por contrato y ademas trae el dato => si ella
+            // funciona, el -36 del finish es un artefacto que no hay que creerse. (o_O)
             IntBuffer leido = BufferUtils.createIntBuffer(n);
-            CL10.clEnqueueReadBuffer(dev.queue(), bufSalida, true, 0L, leido, null, null);
+            int errRead = CL10.clEnqueueReadBuffer(colaPropia, bufSalida, true, 0L, leido, null,
+                    null);
+            if (errRead != CL10.CL_SUCCESS) {
+                LOGGER.error("[W-GPU superficie] la LECTURA fallo con {} (enqueue=0, {} columnas,"
+                        + " build {} ms). Se cae al camino por lotes.", errRead, n, msBuild);
+                return 0;
+            }
             leido.get(salida);
+            if (SONDA.getAndIncrement() < 3) {
+                int min = Integer.MAX_VALUE;
+                int max = Integer.MIN_VALUE;
+                for (int v : salida) {
+                    if (v != Integer.MIN_VALUE) {
+                        min = Math.min(min, v);
+                        max = Math.max(max, v);
+                    }
+                }
+                LOGGER.info("[W-GPU superficie] barrido OK: {} columnas, niveles de {} a {}"
+                        + " (build {} ms, contexto propio)", n, min, max, msBuild);
+            }
+            for (int i = 0; i < n; i++) {
+                if (previos[i] == Integer.MIN_VALUE) {
+                    tablero.marcarIndice(i, salida[i]);
+                    cargadas++;
+                }
+            }
         } finally {
             CL10.clReleaseMemObject(bufPrevios);
             CL10.clReleaseMemObject(bufSalida);
         }
-        int cargadas = 0;
-        for (int i = 0; i < n; i++) {
-            if (previos[i] == Integer.MIN_VALUE) {
-                tablero.marcarIndice(i, salida[i]);
-                cargadas++;
-            }
-        }
         return cargadas;
+    }
+
+    /** [DELTA] Sonda: cuantos barridos ya se avisaron (throttle del log). */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    private static int argI(long kern, int a, int valor, String nombre) {
+        int e = CL10.clSetKernelArg1i(kern, a, valor);
+        if (e != CL10.CL_SUCCESS) {
+            throw new IllegalStateException("clSetKernelArg(" + nombre + ") fallo (err=" + e + ")");
+        }
+        return a + 1;
+    }
+
+    private static int argP(long kern, int a, long buf, String nombre) {
+        int e = CL10.clSetKernelArg1p(kern, a, buf);
+        if (e != CL10.CL_SUCCESS) {
+            throw new IllegalStateException("clSetKernelArg(" + nombre + ") fallo (err=" + e + ")");
+        }
+        return a + 1;
     }
 
     /**
@@ -209,7 +275,7 @@ public final class OrganelliumCoralSuperficieGpu {
         }
         String fuente = densidad.kernelSource + KERNEL;
         IntBuffer err = BufferUtils.createIntBuffer(1);
-        long prog = CL10.clCreateProgramWithSource(dev.context(), new CharSequence[]{fuente}, err);
+        long prog = CL10.clCreateProgramWithSource(ctxPropio, new CharSequence[]{fuente}, err);
         if (prog == 0 || err.get(0) != CL10.CL_SUCCESS) {
             throw new IllegalStateException("clCreateProgramWithSource(superficie) fallo (err="
                     + err.get(0) + ")");
@@ -223,14 +289,7 @@ public final class OrganelliumCoralSuperficieGpu {
             throw new IllegalStateException("clBuildProgram(superficie) fallo (err="
                     + buildErr + ")");
         }
-        // [DELTA] (2026-10-23) EL BUILD DE ESTE PROGRAMA DEJA LA COLA MUERTA (err=-36).
-        // POR QUE: el arbol de densidad entero como funcion de dispositivo es un binario grande y
-        // el driver NVIDIA invalida la command queue (esta documentado en el javadoc de
-        // `OrganelliumGpuDevice.recreateQueueIfBroken`, que existe justo para esto). Y el sintoma
-        // enganya: `clEnqueueNDRangeKernel` devuelve EXITO en una cola muerta y el error solo
-        // aparece en `clFinish` => el buffer de salida se queda a cero y parece "el kernel no
-        // escribe". En lote, la cola muerta arrastraba a TODOS los tests de GPU. (o_O)
-        dev.recreateQueueIfBroken();
+
         IntBuffer kErr = BufferUtils.createIntBuffer(1);
         long kern = CL10.clCreateKernel(prog, "barrido_superficie", kErr);
         if (kern == 0 || kErr.get(0) != CL10.CL_SUCCESS) {
@@ -239,16 +298,16 @@ public final class OrganelliumCoralSuperficieGpu {
         }
         // REGLA (medida en el rinon): con fp32 las tablas de hojas viajan como FLOAT; con fp64,
         // como double. Mezclarlas es la landmine de siempre (el kernel lee otra cosa).
-        long bufPerms = bufferBytes(dev.context(), densidad.perms, err);
+        long bufPerms = bufferBytes(ctxPropio, densidad.perms, err);
         long bufOxys = densidad.fp32
-                ? bufferFloats(dev.context(), aFloats(densidad.oxys), err)
-                : bufferDoubles(dev.context(), densidad.oxys, err);
+                ? bufferFloats(ctxPropio, aFloats(densidad.oxys), err)
+                : bufferDoubles(ctxPropio, densidad.oxys, err);
         long bufAmps = densidad.fp32
-                ? bufferFloats(dev.context(), aFloats(densidad.amps), err)
-                : bufferDoubles(dev.context(), densidad.amps, err);
+                ? bufferFloats(ctxPropio, aFloats(densidad.amps), err)
+                : bufferDoubles(ctxPropio, densidad.amps, err);
         long bufLeaf = densidad.fp32
-                ? bufferFloats(dev.context(), aFloats(densidad.leafParams), err)
-                : bufferDoubles(dev.context(), densidad.leafParams, err);
+                ? bufferFloats(ctxPropio, aFloats(densidad.leafParams), err)
+                : bufferDoubles(ctxPropio, densidad.leafParams, err);
         LOGGER.info("[W-GPU superficie] programa construido ({} chars, {} hojas)",
                 fuente.length(), densidad.leafOrder.size());
         long[] out = new long[]{prog, kern, bufPerms, bufOxys, bufAmps, bufLeaf};
