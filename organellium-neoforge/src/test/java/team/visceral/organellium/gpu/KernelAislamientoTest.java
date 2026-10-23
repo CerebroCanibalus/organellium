@@ -50,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  */
 class KernelAislamientoTest {
 
+    /** N = numero de work-items de cada variante. */
     private static final int N = 8;          // 8 work-items: nada que ver con el tamano
     private static final int YTOP = -64 + 384;
     private static final int PASO = 8;
@@ -151,6 +152,13 @@ class KernelAislamientoTest {
     }
 
     @Test
+    @org.junit.jupiter.api.Disabled("INSEGURO DE CORRER: construye UN programa con TRES copias del"
+            + " arbol de densidad (variantes B, C y D). Medido el 2026-10-23: el build optimizado no"
+            + " converge (>14 min, 8,8 GB de RAM del host) y hay que matarlo. La pregunta que"
+            + " respondia ('es el bucle o el tipo de puntero') YA ESTA CERRADA: era el TIPO DE"
+            + " PUNTERO (ver docs/plans/acuifero-gpu.md, 'cierre del barrio de superficies'). Queda"
+            + " como documento; si alguien lo quiere correr, que sea con perro guardian y de a UNA"
+            + " variante por JVM.")
     void queRechazaElDriver() {
         var dev = OrganelliumGpuDevice.get();
         Assumptions.assumeTrue(dev.isAvailable(), "sin GPU no hay matriz");
