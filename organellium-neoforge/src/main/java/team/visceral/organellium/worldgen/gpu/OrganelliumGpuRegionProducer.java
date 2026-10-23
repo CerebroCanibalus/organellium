@@ -469,7 +469,12 @@ public final class OrganelliumGpuRegionProducer {
                     s.remove(key);
                 }
             }
-            requestsDropped.addAndGet(faltan.size());
+            // [DELTA] FLANCO 5: el descarte era SILENCIOSO (medido drops=1935 sin una sola linea).
+            long total = requestsDropped.addAndGet(faltan.size());
+            if (total / 200 != (total - faltan.size()) / 200) {
+                LOGGER.info("[W-GPU region] COLA LLENA: {} pedidos descartados (max={}, enVuelo={})",
+                        total, MAX_INFLIGHT, inflightCount());
+            }
             return;
         }
         // [DELTA] (2026-10-22) ONDA: la celda NO se procesa sola, se ENCOLA para el siguiente lote.

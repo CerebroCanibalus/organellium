@@ -257,6 +257,14 @@ public final class OrganelliumCoralEnganche {
             est.cuadros.remove(celda.clave());
             est.sesiones.remove(celda.clave());
             est.servidosPorCelda.remove(celda.clave());
+            // [DELTA] (2026-10-22) FLANCO 4: la decision y los contadores por celda se PURGAN al
+            // cerrarla. Antes crecian con el mundo (una entrada por celda visitada, para siempre):
+            // fuga lenta y, peor, una celda condenada (FALSE) quedaba condenada EN ESTA SESION
+            // aunque el Corazon ya tuviera su cuadro. (μ_μ)
+            est.decididas.remove(celda.clave());
+            est.preguntadasPorCelda.remove(celda.clave());
+            est.pedidas.remove(celda.clave());
+            est.candados.remove(celda.clave());
         }
         return true;
     }
@@ -516,7 +524,10 @@ public final class OrganelliumCoralEnganche {
 
     /** [DELTA] El resumen para el log y la sonda (0 chunks =&gt; el enganche no esta sirviendo). */
     public static String resumen(ServerLevel level) {
-        Estado est = estado(level);
+        // [DELTA] (2026-10-22) FLANCO 6: CONSULTAR NO ARRANCA NADA. `estado(level)` crea el Estado
+        // (y con el un latido ocioso) => consultar el resumen en un mundo sin coral levantaba un
+        // hilo. Ahora solo se lee lo que ya existe (deuda D2 cerrada). (•_•)
+        Estado est = ACTIVO ? ESTADOS.get(level) : null;
         if (est == null) {
             return "coral=off";
         }
@@ -535,6 +546,9 @@ public final class OrganelliumCoralEnganche {
                 // puerta pierde chunks; si preguntas/celda ~4, la celda nunca se llega a pedir.
                 + " barba=" + est.porBarba + " cuadroNulo=" + est.porCuadroNulo
                 + " cuadros/celda=" + (celdas == 0 ? 0 : est.producidas / celdas)
+                + " enVuelo=" + team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer
+                        .CUADROS_EN_VUELO.get()
+                + " " + team.visceral.organellium.worldgen.gpu.OrganelliumGpuDispatcher.resumen()
                 + " latido[tomas=" + est.tomas + " nulos=" + est.nulos
                 + " rondas=" + Corazon.rondas() + "]"
                 + " | ASK preguntas=" + preguntas + " servidas=" + est.chunksServidos

@@ -44,6 +44,11 @@ public final class OrganelliumGpuDispatcher {
     public static final boolean ACTIVO =
             !"false".equalsIgnoreCase(System.getProperty("organellium.gpu.dispatch", "true"));
 
+    /** [DELTA] FLANCO 1: techo de espera por trabajo. Gate `organellium.gpu.dispatch.espera`. */
+    private static final long ESPERA_MAX_MS =
+            Math.max(1000L, Long.getLong("organellium.gpu.dispatch.espera", 8000L));
+    private static final AtomicLong COLGADOS = new AtomicLong();
+
     private static final int PRIORIDAD_POR_DEFECTO = PRIO_RESTO;
 
     /** La prioridad del hilo que LLAMA (la elige quien sabe que esta haciendo, no el kernel). */
@@ -131,7 +136,20 @@ public final class OrganelliumGpuDispatcher {
             }
         }));
         try {
-            return futuro.get();
+            // [DELTA] (2026-10-22) FLANCO: un dispatch colgado NO puede colgar el worldgen.
+            // Antes era futuro.get() sin limite: la landmine conocida (clFinish en una cola
+            // muerta) dejaba a TODOS los workers esperando para siempre. Ahora: techo de tiempo,
+            // se cuenta y se devuelve null (el llamador ya sabe caer a vanilla). (o_O)
+            return futuro.get(ESPERA_MAX_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            long colgados = COLGADOS.incrementAndGet();
+            if (colgados <= 5 || colgados % 20 == 0) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                        "[W-GPU disp] TRABAJO COLGADO >{} ms (prioridad={} cola={} colgados={});"
+                                + " se devuelve null y el llamador cae a vanilla",
+                        ESPERA_MAX_MS, prioridad, COLA.size(), colgados);
+            }
+            return null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return null;

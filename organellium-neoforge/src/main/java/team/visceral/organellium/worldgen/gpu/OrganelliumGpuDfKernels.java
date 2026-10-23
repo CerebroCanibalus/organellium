@@ -231,6 +231,17 @@ public final class OrganelliumGpuDfKernels {
             java.util.List<int[]> ysBatch,
             java.util.List<int[]> zsBatch,
             java.util.List<int[]> gridBatch) {
+        // [DELTA] FLANCO 2: un solo consumidor de la GPU => la prioridad no se puede saltar.
+        return OrganelliumGpuDispatcher.ejecutar(OrganelliumGpuDispatcher.prioridadActual(),
+                () -> evalTreeBatchDirecto(tree, xsBatch, ysBatch, zsBatch, gridBatch));
+    }
+
+    static java.util.List<double[]> evalTreeBatchDirecto(
+            OrganelliumDfClCompiler.Compiled tree,
+            java.util.List<int[]> xsBatch,
+            java.util.List<int[]> ysBatch,
+            java.util.List<int[]> zsBatch,
+            java.util.List<int[]> gridBatch) {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (!dev.isAvailable() || buildFailedGlobal.get()) return null;
         if (xsBatch.isEmpty()) return java.util.Collections.emptyList();
@@ -362,6 +373,11 @@ public final class OrganelliumGpuDfKernels {
      * Returns a ClProgram with null buffers (for surface rules that manage their own buffers).
      */
     public static ClProgram buildProgramFromSource(String source) {
+        return OrganelliumGpuDispatcher.ejecutar(OrganelliumGpuDispatcher.PRIO_RESTO,
+                () -> buildProgramFromSourceDirecto(source));
+    }
+
+    static ClProgram buildProgramFromSourceDirecto(String source) {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (!dev.isAvailable() || buildFailedGlobal.get()) return null;
         
@@ -1069,6 +1085,21 @@ public final class OrganelliumGpuDfKernels {
      * @param waterId Block state ID for water
      */
     public static void evalSurfaceRules(ClProgram cp,
+                                        int[] biomes, int[] stoneDepth, int[] waterHeight,
+                                        float[] surfaceDepth, float[] noiseValues,
+                                        int[] palette, int[] blockStates,
+                                        int height, int minHeight,
+                                        int stoneId, int deepslateId, int waterId) {
+        // [DELTA] FLANCO 2: el kernel de reglas es RUTA CRITICA si lo pide un cuadro.
+        OrganelliumGpuDispatcher.ejecutar(OrganelliumGpuDispatcher.prioridadActual(), () -> {
+            evalSurfaceRulesDirecto(cp, biomes, stoneDepth, waterHeight, surfaceDepth,
+                    noiseValues, palette, blockStates, height, minHeight, stoneId, deepslateId,
+                    waterId);
+            return null;
+        });
+    }
+
+    static void evalSurfaceRulesDirecto(ClProgram cp,
                                         int[] biomes, int[] stoneDepth, int[] waterHeight,
                                         float[] surfaceDepth, float[] noiseValues,
                                         int[] palette, int[] blockStates,
