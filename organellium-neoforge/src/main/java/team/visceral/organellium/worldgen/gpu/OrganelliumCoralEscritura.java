@@ -436,14 +436,33 @@ public final class OrganelliumCoralEscritura {
         }
         List<BlockPos> fluidos = new ArrayList<>();
         int porSeccion = chunk.getSectionsCount();
+        int aire = cuadro.paleta().buscar(net.minecraft.world.level.block.Blocks.AIR
+                .defaultBlockState());
         for (int sy = 0; sy < e.secY(); sy++) {
             int indices = chunk.getSectionIndex(cuadro.startY() + sy * 16);
             if (indices < 0 || indices >= porSeccion) {
                 continue;
             }
-            LevelChunkSection seccion = chunk.getSection(indices);
             int sec = e.seccion(cx, cz, sy);
+            LevelChunkSection seccion = chunk.getSection(indices);
+            if (seccion == null) {
+                continue;   // no deberia: el constructor de ChunkAccess las crea todas
+            }
+            // AIRE SOBRE AIRE NO SE INSTALA: si la seccion del cuadro es uniforme de aire y la del
+            // chunk ya lo esta, no hay nada que hacer (antes lo saltaba `soloAire`; al pasar a
+            // secciones empaquetadas el salteo se perdio y `seccionesAire` se quedo en 0).
+            if (e.uniforme()[sec] == aire && seccion.hasOnlyAir()) {
+                SECCIONES_AIRE.incrementAndGet();
+                continue;
+            }
             instalarEmpaquetada(seccion, estados, e, sec);
+            // [DELTA] (2026-10-23) EL CHUNK TIENE QUE QUEDAR MARCADO COMO MODIFICADO.
+            // POR QUE (esto es "lo que jodio el volcado"): escribir `seccion.states.data` NO pasa por
+            // `setBlockState`, y era `ProtoChunk.setBlockState` quien ponia `unsaved = true`. Sin
+            // esta linea el terreno que escribimos puede NO GUARDARSE (el chunk se considera
+            // limpio) => al recargar, se regenera o queda vacio. Es un bug silencioso: en memoria
+            // todo se ve bien. (o_O)
+            chunk.setUnsaved(true);
             if (e.fluidoCuenta()[sec] > 0) {
                 marcarFluidos(cuadro, e, sec, cx, cz, sy, esFluido, fluidos,
                         e.fluidoCuenta()[sec]);
