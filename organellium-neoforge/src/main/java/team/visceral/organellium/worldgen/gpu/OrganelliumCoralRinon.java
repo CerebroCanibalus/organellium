@@ -206,10 +206,26 @@ public final class OrganelliumCoralRinon {
         if (guardado != null) {
             return guardado;
         }
-        RandomSource rs = random.at(gx, gy, gz);
-        int cx = gx * 16 + rs.nextInt(10);
-        int cy = gy * 12 + rs.nextInt(9);
-        int cz = gz * 16 + rs.nextInt(10);
+        // [DELTA] (2026-10-23) SIN `random.at(...)`: 825 objetos por celda de 16 chunks solo para
+        // tres `nextInt`. Con la semilla del factory (AT) la cuenta se hace a mano y es identica
+        // (`RngPosicionalTest` lo comprueba en 20.000 posiciones). Si el factory no es el de
+        // vanilla, se cae al camino de siempre. (^o^)
+        Long semilla = OrganelliumRngPosicional.semillaDe(random);
+        int cx;
+        int cy;
+        int cz;
+        if (semilla != null) {
+            OrganelliumRngPosicional.Rng r = RNG.get();
+            r.reiniciar(semilla ^ net.minecraft.util.Mth.getSeed(gx, gy, gz));
+            cx = gx * 16 + r.nextInt(10);
+            cy = gy * 12 + r.nextInt(9);
+            cz = gz * 16 + r.nextInt(10);
+        } else {
+            RandomSource rs = random.at(gx, gy, gz);
+            cx = gx * 16 + rs.nextInt(10);
+            cy = gy * 12 + rs.nextInt(9);
+            cz = gz * 16 + rs.nextInt(10);
+        }
         Fluido fluido = fluidoDe(cx, cy, cz, router, params, mem);
         int[] estado = new int[]{cx, cy, cz, fluido.nivel(), fluido.tipo()};
         mem.rejilla(clave, estado);
@@ -256,6 +272,56 @@ public final class OrganelliumCoralRinon {
         return new Fluido(nivel, tipo);
     }
 
+    /**
+     * [DELTA] (2026-10-23) UN contexto de densidad MUTABLE por hilo, en vez de un
+     * {@code SinglePointContext} por evaluacion.
+     *
+     * <p>POR QUE: cada {@code compute} del acuifero creaba un record, y `superficie` hace hasta 48
+     * por columna-quart: en una celda son MILES de objetos solo para LEER tres enteros. El
+     * contrato de {@code FunctionContext} es de solo lectura, asi que reusar la instancia es
+     * exacto (se fijan los tres campos justo antes de cada {@code compute}).
+     */
+    private static final ThreadLocal<Ctx> CTX = ThreadLocal.withInitial(Ctx::new);
+
+    private static DensityFunction.FunctionContext ctxDe(int x, int y, int z) {
+        return CTX.get().fijar(x, y, z);
+    }
+
+    private static final class Ctx implements DensityFunction.FunctionContext {
+        private int x;
+        private int y;
+        private int z;
+
+        Ctx fijar(int x, int y, int z) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            return this;
+        }
+
+        @Override
+        public int blockX() {
+            return this.x;
+        }
+
+        @Override
+        public int blockY() {
+            return this.y;
+        }
+
+        @Override
+        public int blockZ() {
+            return this.z;
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-23) El azar posicional por hilo (cero objetos): ver
+     * {@link OrganelliumRngPosicional}.
+     */
+    private static final ThreadLocal<OrganelliumRngPosicional.Rng> RNG =
+            ThreadLocal.withInitial(OrganelliumRngPosicional.Rng::new);
+
     /** [DELTA] vanilla: {@code preliminarySurfaceLevel} (snap a 4 bloques + barrido de 8 en 8). */
     public static int superficie(int x, int z, NoiseRouter router, Parametros params,
                                  Memoria mem) {
@@ -269,7 +335,7 @@ public final class OrganelliumCoralRinon {
         DensityFunction densidad = router.initialDensityWithoutJaggedness();
         int nivel = Integer.MAX_VALUE;
         for (int l = params.minY() + params.altura(); l >= params.minY(); l -= params.cellHeight()) {
-            if (densidad.compute(new DensityFunction.SinglePointContext(qx, l, qz))
+            if (densidad.compute(ctxDe(qx, l, qz))
                     > UMBRAL_SUPERFICIE) {
                 nivel = l;
                 break;
@@ -376,7 +442,7 @@ public final class OrganelliumCoralRinon {
     /** [DELTA] vanilla: {@code computeSurfaceLevel}. */
     private static int nivelSuperficie(int x, int y, int z, Fluido global, int maxSuperficie,
                                        boolean fluidoPresente, NoiseRouter router) {
-        DensityFunction.SinglePointContext ctx = new DensityFunction.SinglePointContext(x, y, z);
+        DensityFunction.FunctionContext ctx = ctxDe(x, y, z);
         double d0;
         double d1;
         if (OverworldBiomeBuilder.isDeepDarkRegion(router.erosion(), router.depth(), ctx)) {
@@ -407,7 +473,7 @@ public final class OrganelliumCoralRinon {
         int i1 = Math.floorDiv(z, 16);
         int j1 = l * 40 + 20;
         double d0 = router.fluidLevelSpreadNoise()
-                .compute(new DensityFunction.SinglePointContext(k, l, i1)) * 10.0;
+                .compute(ctxDe(k, l, i1)) * 10.0;
         int l1 = Mth.quantize(d0, 3);
         int i2 = j1 + l1;
         return Math.min(maxSuperficie, i2);
@@ -422,7 +488,7 @@ public final class OrganelliumCoralRinon {
             int k = Math.floorDiv(x, 64);
             int l = Math.floorDiv(y, 40);
             int i1 = Math.floorDiv(z, 64);
-            double d0 = router.lavaNoise().compute(new DensityFunction.SinglePointContext(k, l, i1));
+            double d0 = router.lavaNoise().compute(ctxDe(k, l, i1));
             if (Math.abs(d0) > 0.3) {
                 tipo = OrganelliumGpuRinon.LAVA;
             }
