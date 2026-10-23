@@ -164,7 +164,35 @@ public final class OrganelliumCoralCuadro {
     }
 
     /**
-     * [DELTA] (2026-10-23) <b>UNA CELDA EN VUELO</b>: la fase de ENVIO hecha y la de COSECHA pendiente.
+     * [DELTA] (2026-10-23) <b>SEMBRAR</b>: el cuerpo de {@link #ensamblarResidente} hasta
+     * {@link #faseEnviar}, con el juego de buffers que diga {@code slotB}. Devuelve {@code null} si el
+     * esqueleto no esta (la CPU no espera).
+     *
+     * <p>Con esto el latido puede tener UNA celda sembrada mientras cosecha la anterior: el
+     * solapamiento es entre celdas, porque dentro las etapas son dependientes.
+     */
+    public static EnVuelo sembrarResidente(OrganelliumCoral.Session sesion, Ajustes a,
+                                           boolean slotB) {
+        long t0 = System.nanoTime();
+        OrganelliumCoral.Cell celda = sesion.cell();
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        int bx = celda.blocksX();
+        int by = celda.blocksY();
+        int bz = celda.blocksZ();
+        int bits = OrganelliumCoralGpu.bitsDe(a.paleta().tamano());
+        OrganelliumCoralGpu.Construccion cons = slotB
+                ? OrganelliumCoralGpu.construccionB(dev, bx, by, bz, bits)
+                : OrganelliumCoralGpu.construccion(dev, bx, by, bz, bits);
+        long bufLat = cons.bufLat(sesion.fillerCount() * celda.latSize());
+        if (!sesion.medulaEnGpu(bufLat, cons.bufField())) {
+            return null;
+        }
+        long t1 = System.nanoTime();
+        return faseEnviar(celda, a, cons, t0, t1);
+    }
+
+    /**
+     * [DELTA] (2026-10-23) <b>EN VUELO</b>: la fase de ENVIO hecha y la de COSECHA pendiente.
      * Es el estado intermedio del pipeline de dos celdas (el que permite que la GPU trabaje en la
      * celda N+1 mientras la CPU hace las tablas de la N).
      */

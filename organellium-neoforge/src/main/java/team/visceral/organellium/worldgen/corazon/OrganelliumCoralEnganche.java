@@ -87,6 +87,10 @@ public final class OrganelliumCoralEnganche {
     private static final long ALARMA_NS = Long.getLong("organellium.coral.alarma.ms", 5000L)
             * 1_000_000L;
 
+    /** [DELTA] (2026-10-23) El pipeline de DOS celdas (sembrar N+1 / cosechar N). Apagado por default. */
+    private static final boolean PIPELINE =
+            Boolean.parseBoolean(System.getProperty("organellium.coral.pipeline", "false"));
+
     /**
      * [DELTA] (2026-10-22) El LATIDO (el Corazon cableado) es <b>opt-in</b>.
      *
@@ -199,6 +203,9 @@ public final class OrganelliumCoralEnganche {
      * (ver `docs/plans/sync-unificada.md`).
      */
     final Map<Long, CeldaSync> sync = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** [DELTA] (2026-10-23) La celda SEMBRADA que espera cosecha (pipeline de dos celdas). */
+    volatile CorazonCeldas.Celda enVuelo;
 
         Estado(OrganelliumCoralMotor.Descriptor descriptor,
                OrganelliumCoralCuadro.Ajustes ajustes, int cellW, int cellH) {
@@ -467,7 +474,28 @@ public final class OrganelliumCoralEnganche {
                     // SIN `sm`: la barba es por chunk (F8); el latido no tiene el region de un chunk.
                     nuevo.tomas++;
                     long tCelda = System.nanoTime();
-                    OrganelliumCoralEscritura.Cuadro c = nuevo.dueno.cuadro(celda, null, nuevo.ajustes);
+                    OrganelliumCoralEscritura.Cuadro c;
+                    boolean sembrada = false;
+                    if (PIPELINE) {
+                        // [DELTA] (2026-10-23) PIPELINE DE DOS CELDAS: se cosecha la ANTERIOR (que
+                        // curo durante toda la produccion previa) y se siembra ESTA, alternando A/B.
+                        // El solapamiento es entre celdas: dentro las etapas son dependientes.
+                        OrganelliumCoralEscritura.Cuadro anterior = nuevo.enVuelo == null ? null
+                                : nuevo.dueno.cosechar(nuevo.enVuelo);
+                        if (nuevo.enVuelo != null && anterior != null) {
+                            nuevo.cuadros.put(nuevo.enVuelo.clave(), anterior);
+                            nuevo.producidas++;
+                            CeldaSync sinA = nuevo.sync.get(nuevo.enVuelo.clave());
+                            if (sinA != null) {
+                                sinA.publicar();
+                            }
+                        }
+                        nuevo.enVuelo = celda;
+                        sembrada = nuevo.dueno.sembrar(celda, nuevo.ajustes);
+                        c = null;
+                    } else {
+                        c = nuevo.dueno.cuadro(celda, null, nuevo.ajustes);
+                    }
                     nuevo.msCelda.addAndGet((System.nanoTime() - tCelda) / 1_000_000L);
                     // [DELTA] (2026-10-23) EL FRENO DE TASA (ver Estado.celdaMs): intervalo MINIMO
                     // entre intentos de produccion. Sin freno el coral corria al 184 % de la demanda
@@ -482,7 +510,9 @@ public final class OrganelliumCoralEnganche {
                         }
                         nuevo.ultimaCelda.set(System.nanoTime());
                     }
-                    if (c != null) {
+                    if (PIPELINE && sembrada) {
+                        // sembrada: el cuadro de esta celda se publicara en la ronda siguiente
+                    } else if (c != null) {
                         nuevo.cuadros.put(celda.clave(), c);
                         nuevo.producidas++;
                         // [DELTA] (2026-10-23) PUBLICAR en la autoridad unica: desde este instante

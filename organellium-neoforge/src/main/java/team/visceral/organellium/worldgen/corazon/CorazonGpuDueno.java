@@ -64,6 +64,46 @@ public final class CorazonGpuDueno implements Corazon.Dueno {
         }
     }
 
+    /**
+     * [DELTA] (2026-10-23) EL PIPELINE DE DOS CELDAS: la sembrada espera cosecha mientras el latido
+     * trabaja en la siguiente. Alterna los juegos de buffers A/B (probados por `ConstruccionDobleTest`).
+     */
+    private OrganelliumCoralCuadro.EnVuelo enVuelo;
+    private boolean slotB;
+
+    /**
+     * [DELTA] (2026-10-23) SEMBRAR la celda: medula + corona + monda + tablero, y la deja en vuelo.
+     *
+     * @return {@code false} si no hay esqueleto (la CPU no espera: se pide y se sigue)
+     */
+    public boolean sembrar(CorazonCeldas.Celda celda, OrganelliumCoralCuadro.Ajustes a) {
+        OrganelliumCoral.Session sesion = this.sesiones.apply(celda);
+        if (sesion == null) {
+            return false;
+        }
+        this.slotB = !this.slotB;
+        this.enVuelo = OrganelliumCoralCuadro.sembrarResidente(sesion, a, this.slotB);
+        return this.enVuelo != null;
+    }
+
+    /**
+     * [DELTA] (2026-10-23) COSECHAR la celda sembrada. Devuelve {@code null} si la que se pide no es
+     * la sembrada: NUNCA se devuelve el cuadro de otra celda (ese es el fallo tipico del pipeline y
+     * el que vigila `SecuenciaTest`).
+     */
+    public OrganelliumCoralEscritura.Cuadro cosechar(CorazonCeldas.Celda celda) {
+        OrganelliumCoralCuadro.EnVuelo e = this.enVuelo;
+        if (e == null) {
+            return null;
+        }
+        OrganelliumCoral.Cell c = e.celda();
+        if (c.startX() != celda.minBlockX() || c.startZ() != celda.minBlockZ()) {
+            return null;
+        }
+        this.enVuelo = null;
+        return OrganelliumCoralCuadro.faseCosechar(e);
+    }
+
     /** [DELTA] El cuadro de una celda ya servida (con el pipeline residente, o {@code null}). */
     public OrganelliumCoralEscritura.Cuadro cuadro(CorazonCeldas.Celda celda,
                                                    net.minecraft.world.level.StructureManager sm,
