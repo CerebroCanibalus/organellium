@@ -442,10 +442,17 @@ public final class OrganelliumCoralRinon {
         int[] px = java.util.Arrays.copyOf(xs, i);
         int[] py = java.util.Arrays.copyOf(ys, i);
         int[] pz = java.util.Arrays.copyOf(zs, i);
+        long tDensidad = System.nanoTime();
         double[] v = OrganelliumCoralRuidosGpu.densidad(
                 router.initialDensityWithoutJaggedness(), px, py, pz);
+        long msDensidad = (System.nanoTime() - tDensidad) / 1_000_000L;
         if (v == null) {
             return 0;
+        }
+        if (SONDA_TABLAS.get() <= 8) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU rinon] superficies: {} puntos, densidad(GPU)={} ms",
+                    i, msDensidad);
         }
         // El bucle de vanilla: el PRIMER y (de arriba abajo) con densidad > UMBRAL.
         int[] mejor = new int[nx * nz];

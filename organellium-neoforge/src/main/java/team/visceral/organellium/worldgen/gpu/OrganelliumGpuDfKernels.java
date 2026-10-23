@@ -306,13 +306,28 @@ public final class OrganelliumGpuDfKernels {
      * Clave pÃƒÆ’Ã‚Âºblica para uso externo (CornerCache speculative cache).
      */
     public static String keyOf(OrganelliumDfClCompiler.Compiled t) {
+        // [DELTA] (2026-10-23) LA CLAVE SE CALCULA UNA VEZ POR ARBOL, no en cada dispatch.
+        // POR QUE: `Arrays.hashCode` recorre TODOS los arrays de hojas (perms/oxys/amps/leafParams)
+        // y esta funcion se llama en CADA `evalTree` (acuifero, medula, reglas). Cachearlo por
+        // identidad es exacto: el contenido de un `Compiled` no cambia despues de compilarse.
+        // (La clave sigue siendo de CONTENIDO para que dos arboles identicos compartan programa.) (⌒‿⌒)
+        String ya = CLAVES.get(t);
+        if (ya != null) {
+            return ya;
+        }
         long h = t.kernelSource.hashCode();
         h = h * 31 + java.util.Arrays.hashCode(t.perms);
         h = h * 31 + java.util.Arrays.hashCode(t.oxys);
         h = h * 31 + java.util.Arrays.hashCode(t.amps);
         h = h * 31 + java.util.Arrays.hashCode(t.leafParams);
-        return t.kernelSource.length() + '-' + Long.toHexString(h);
+        String clave = t.kernelSource.length() + '-' + Long.toHexString(h);
+        CLAVES.put(t, clave);
+        return clave;
     }
+
+    /** [DELTA] Las claves ya calculadas (por identidad del arbol compilado). */
+    private static final java.util.Map<OrganelliumDfClCompiler.Compiled, String> CLAVES =
+            java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
 
     private static ClProgram getOrBuild(OrganelliumGpuDevice dev, OrganelliumDfClCompiler.Compiled tree) {
         ClProgram hit = PROGRAMS.get(keyOf(tree));

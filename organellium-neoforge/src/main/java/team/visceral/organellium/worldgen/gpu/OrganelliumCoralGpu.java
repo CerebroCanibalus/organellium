@@ -540,9 +540,8 @@ public final class OrganelliumCoralGpu {
         CL10.clSetKernelArg1i(kTopes, 4, idAire);
         CL10.clSetKernelArg1p(kTopes, 5, cons.bufTopes);
         dispatch(dev, kTopes, cons.nCols);
-        IntBuffer out = BufferUtils.createIntBuffer(cons.nCols);
-        CL10.clEnqueueReadBuffer(dev.queue(), cons.bufTopes, true, 0L, out, null, null);
-        out.get(cons.topes);
+        // [DELTA] (2026-10-23) SIN READBACK: el consumidor (`aplicarEn`) lee el BUFFER de la GPU.
+        // La copia al host de 4.096 ints era un viaje de PCIe (y un stall) que nadie usaba.
     }
 
     /**
