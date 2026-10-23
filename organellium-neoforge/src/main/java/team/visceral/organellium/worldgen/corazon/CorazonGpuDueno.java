@@ -52,9 +52,16 @@ public final class CorazonGpuDueno implements Corazon.Dueno {
 
     @Override
     public void pedir(CorazonCeldas.Celda celda) {
-        // El pedido lo hace la MISMA medula() (fire-and-forget del productor regional): aqui solo
-        // se asegura de que la sesion existe (crear la sesion es lo que pide el esqueleto).
-        this.sesiones.apply(celda);
+        // [DELTA] (2026-10-22) EL PEDIDO SE HACE AQUI, NO "AL CREAR LA SESION".
+        // El comentario viejo decia que crear la sesion pide el esqueleto: es FALSO. La sesion
+        // solo compila la plantilla; quien pide el lattice es `medula()` (serveLattice + request).
+        // Consecuencia medible: `latido[pEDIDAS=220-351 tomas=1-2]` y `lattice=5` de UNA celda
+        // => el Corazon pedia celdas que nunca llegaban al productor. (o_O)
+        OrganelliumCoral.Session sesion = this.sesiones.apply(celda);
+        if (sesion == null) {
+            return;
+        }
+        sesion.medula();   // fire-and-forget: si falta, PIDE; si esta, no hace nada
     }
 
     /** [DELTA] La medula ya servida de una celda (o {@code null} si aun no esta). */

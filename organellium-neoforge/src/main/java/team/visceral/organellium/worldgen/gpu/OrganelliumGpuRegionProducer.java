@@ -86,6 +86,10 @@ public final class OrganelliumGpuRegionProducer {
      */
     public static final java.util.concurrent.atomic.AtomicInteger CUADROS_EN_VUELO =
             new java.util.concurrent.atomic.AtomicInteger();
+
+    /** [DELTA] SONDA: por que `requestAll` NO encola. Ya-esta = producido; en-vuelo = clave pegada. */
+    public static final AtomicLong PASADAS_YA_ESTA = new AtomicLong();
+    public static final AtomicLong PASADAS_EN_VUELO = new AtomicLong();
     public static final AtomicLong elementsProduced = new AtomicLong();
 
     /**
@@ -125,7 +129,10 @@ public final class OrganelliumGpuRegionProducer {
         for (Map<Long, Lattice> m : REGIONS.values()) {
             vivas += m.size();
         }
-        sb.append(" vivas=").append(vivas).append(" arbolesVivos=").append(REGIONS.size());
+        sb.append(" vivas=").append(vivas).append(" arbolesVivos=").append(REGIONS.size())
+                .append(" onda=").append(ONDA.size())
+                .append(" yaEsta=").append(PASADAS_YA_ESTA.get())
+                .append(" enVueloSkip=").append(PASADAS_EN_VUELO.get());
         return sb.toString();
     }
 
@@ -450,11 +457,13 @@ public final class OrganelliumGpuRegionProducer {
             Map<Long, Lattice> perTree = REGIONS.computeIfAbsent(fuente(c),
                     k -> new java.util.concurrent.ConcurrentHashMap<>());
             if (perTree.containsKey(key)) {
+                PASADAS_YA_ESTA.incrementAndGet();
                 continue; // ya servido
             }
             Set<Long> inflight = INFLIGHT.computeIfAbsent(fuente(c),
                     f -> ConcurrentHashMap.newKeySet());
             if (!inflight.add(key)) {
+                PASADAS_EN_VUELO.incrementAndGet();
                 continue; // ya en vuelo
             }
             faltan.add(c);
@@ -564,6 +573,30 @@ public final class OrganelliumGpuRegionProducer {
      * compilar de nuevo; el resultado se trocea por celda en offsets regulares.
      */
     private static void procesarOnda(java.util.List<Pedido> lote) {
+        // [DELTA] (2026-10-22) LA ONDA NO PUEDE DEJAR CLAVES PEGADAS EN INFLIGHT.
+        // Antes el finally que las libera estaba DENTRO y solo cubria el bucle de evaluacion: si
+        // algo fallaba montando las coordenadas, las claves del pedido se quedaban en INFLIGHT
+        // para siempre => `requestAll` de esas celdas salia siempre por `faltan.isEmpty()` y NUNCA
+        // se volvian a pedir. Encaja con lo medido: `drops=0` (ni se llega al chequeo de cola),
+        // `regiones=5` (solo la primera celda) y `sin_lattice=2194-3947` (el Corazon reintentando).
+        try {
+            procesarOndaInterno(lote);
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU region] onda fallo ({}); se liberan las claves del lote",
+                    t.toString());
+        } finally {
+            for (Pedido q : lote) {
+                for (OrganelliumDfClCompiler.Compiled c : q.arboles) {
+                    Set<Long> s = INFLIGHT.get(fuente(c));
+                    if (s != null) {
+                        s.remove(q.clave());
+                    }
+                }
+            }
+        }
+    }
+
+    private static void procesarOndaInterno(java.util.List<Pedido> lote) {
         Pedido base = null;
         java.util.List<Pedido> mismo = new java.util.ArrayList<>(lote.size());
         java.util.List<Pedido> otros = new java.util.ArrayList<>(lote.size());
@@ -621,7 +654,7 @@ public final class OrganelliumGpuRegionProducer {
                 }
             }
         }
-        try {
+        {
             // [DELTA] (2026-10-22) TODOS los arboles de la onda en UNA pasada: coordenadas subidas
             // una vez, N kernels encolados y UN clFinish (antes: 5 finish por celda).
             java.util.List<OrganelliumDfClCompiler.Compiled> listos = new java.util.ArrayList<>(arboles.size());
@@ -651,15 +684,6 @@ public final class OrganelliumGpuRegionProducer {
                 } else {
                     for (int ti = 0; ti < listos.size(); ti++) {
                         trocear(listos.get(ti), outs.get(ti), mismo, cw, ch, minY, nY, nX, n);
-                    }
-                }
-            }
-        } finally {
-            for (Pedido q : mismo) {
-                for (OrganelliumDfClCompiler.Compiled c : q.arboles) {
-                    Set<Long> s = INFLIGHT.get(fuente(c));
-                    if (s != null) {
-                        s.remove(q.clave());
                     }
                 }
             }
