@@ -29,6 +29,15 @@ import java.util.function.Consumer;
  */
 public final class Corazon {
 
+    /** [DELTA] Fallos del latido (si sube: el hilo se salvo, pero algo esta mal). */
+    private static final java.util.concurrent.atomic.AtomicLong FALLOS =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /** [DELTA] Fallos acumulados del latido (para el resumen). */
+    public static long fallos() {
+        return FALLOS.get();
+    }
+
     /** [DELTA] El dueno del trabajo (la GPU en produccion, un doble en las puertas). */
     public interface Dueno {
         /** Si la celda ya esta producida (NO bloquea). */
@@ -143,14 +152,34 @@ public final class Corazon {
             return this.pasos;
         }
 
+        /** El cuerpo de una ronda (extraido para poder blindarlo). */
+        private void paso0() {
+            Resultado r = this.corazon.paso();
+            this.pasos++;
+            if (r == Resultado.SIN_TRABAJO) {
+                // EVENTO, no polling: si no hay nada, el hilo duerme (nunca gira en vacio).
+                java.util.concurrent.locks.LockSupport.parkNanos(this.esperaNanos);
+            }
+        }
+
         @Override
         public void run() {
             while (this.vivo) {
-                Resultado r = this.corazon.paso();
-                this.pasos++;
-                if (r == Resultado.SIN_TRABAJO) {
-                    // EVENTO, no polling: si no hay nada, el hilo duerme (nunca gira en vacio).
-                    java.util.concurrent.locks.LockSupport.parkNanos(this.esperaNanos);
+                // [DELTA] (2026-10-22) UNA EXCEPCION NO PUEDE MATAR EL LATIDO.
+                // MEDIDO (2 reps, mismo build): B r1 sirvio 360 chunks y B r2 CERO con
+                // `pedidas=3 rondas=1` => la hebra moria a la tercera toma y el mundo entero se
+                // quedaba sin productor (todas las celdas a vanilla, silencio total). El bucle no
+                // tenia try/catch: cualquier fallo en `paso()` (pedir el esqueleto, montar una
+                // sesion) se llevaba por delante al UNICO productor. (o_O)
+                try {
+                    paso0();
+                } catch (Throwable t) {
+                    long n = FALLOS.incrementAndGet();
+                    if (n <= 5 || n % 20 == 0) {
+                        org.slf4j.LoggerFactory.getLogger("Organellium/Corazon").error(
+                                "[Corazon] el latido fallo ({}); el hilo SIGUE (fallos={})",
+                                t.toString(), n);
+                    }
                 }
             }
         }
