@@ -179,6 +179,15 @@ public final class OrganelliumCoralEnganche {
         if (est == null) {
             return false;
         }
+        // [DELTA] (2026-10-23) UN CHUNK QUE YA RELLENAMOS NO SE VUELVE A VOLCAR.
+        // MEDIDO (r1 de section-lock): `servidas=492` para 289 chunks y `serv/celda=28` (el doble
+        // de 16), con `volcar=3789 ms`. `fillFromNoise` se vuelve a llamar para el MISMO chunk
+        // (~1,8 veces) y estabamos REESCRIBIENDO sus 98.304 bloques cada vez: el doble de trabajo
+        // y el mundo lento. Si ya es nuestro, se CANCELA vanilla igual (true) pero NO se reescribe.
+        if (est.servidos.contains(clave(chunk.getPos()))) {
+            return true;
+        }
+
         // [DELTA] (2026-10-22) EL CHUNK CON BARBA LO RELLENA VANILLA ENTERO.
         // POR QUE: la barba de las estructuras se pide POR CHUNK con SU WorldGenRegion; pedirla
         // para los 16 chunks de la celda con el region de uno fuerza a generar los vecinos
