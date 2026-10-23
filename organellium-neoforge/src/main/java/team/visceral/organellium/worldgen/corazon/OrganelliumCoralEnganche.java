@@ -480,18 +480,23 @@ public final class OrganelliumCoralEnganche {
                         // [DELTA] (2026-10-23) PIPELINE DE DOS CELDAS: se cosecha la ANTERIOR (que
                         // curo durante toda la produccion previa) y se siembra ESTA, alternando A/B.
                         // El solapamiento es entre celdas: dentro las etapas son dependientes.
-                        OrganelliumCoralEscritura.Cuadro anterior = nuevo.enVuelo == null ? null
-                                : nuevo.dueno.cosechar(nuevo.enVuelo);
-                        if (nuevo.enVuelo != null && anterior != null) {
-                            nuevo.cuadros.put(nuevo.enVuelo.clave(), anterior);
+                        // [DELTA] (2026-10-23) EL ORDEN ES LO QUE DA EL SOLAPE: se SIEMBRA primero
+                        // (deja el barrido de N+1 corriendo en SU cola) y se COSECHA despues (la CPU
+                        // hace las tablas de N mientras la GPU barre N+1).
+                        CorazonCeldas.Celda previa = nuevo.enVuelo;
+                        nuevo.enVuelo = celda;
+                        boolean sembradaAhora = nuevo.dueno.sembrar(celda, nuevo.ajustes);
+                        OrganelliumCoralEscritura.Cuadro anterior = previa == null ? null
+                                : nuevo.dueno.cosechar(previa);
+                        if (previa != null && anterior != null) {
+                            nuevo.cuadros.put(previa.clave(), anterior);
                             nuevo.producidas++;
-                            CeldaSync sinA = nuevo.sync.get(nuevo.enVuelo.clave());
+                            CeldaSync sinA = nuevo.sync.get(previa.clave());
                             if (sinA != null) {
                                 sinA.publicar();
                             }
                         }
-                        nuevo.enVuelo = celda;
-                        sembrada = nuevo.dueno.sembrar(celda, nuevo.ajustes);
+                        sembrada = sembradaAhora;
                         c = null;
                     } else {
                         c = nuevo.dueno.cuadro(celda, null, nuevo.ajustes);

@@ -204,10 +204,13 @@ public final class OrganelliumCoralCuadro {
         private final long t0;
         private final long t1;
         private final long t2;
+        /** [DELTA] El barrido de superficies EN VUELO (su cola es propia: solapa de verdad). */
+        private final OrganelliumCoralSuperficieGpu.Pendiente sup;
 
         private EnVuelo(OrganelliumCoral.Cell celda, Ajustes a,
                         OrganelliumCoralGpu.Construccion cons,
-                        OrganelliumCoralRinon.Tablero tablero, long t0, long t1, long t2) {
+                        OrganelliumCoralRinon.Tablero tablero, long t0, long t1, long t2,
+                        OrganelliumCoralSuperficieGpu.Pendiente sup) {
             this.celda = celda;
             this.a = a;
             this.cons = cons;
@@ -215,6 +218,7 @@ public final class OrganelliumCoralCuadro {
             this.t0 = t0;
             this.t1 = t1;
             this.t2 = t2;
+            this.sup = sup;
         }
 
         /** La celda que se esta cociendo (para la sonda y para el que la pida). */
@@ -250,7 +254,16 @@ public final class OrganelliumCoralCuadro {
         long t2 = System.nanoTime();
         var tablero = new OrganelliumCoralRinon.Tablero(celda.startX(), celda.startZ(), bx, bz, 32,
                 4, (a.altura() / Math.max(1, a.cellHeight())) + 1, a.minY() + a.altura());
-        return new EnVuelo(celda, a, cons, tablero, t0, t1, t2);
+        // [DELTA] (2026-10-23) EL BARRIDO AQUI, NO EN LA COSECHA: `enviar` usa SU PROPIA cola y
+        // contexto, asi que la GPU barre esta celda MIENTRAS el hilo hace las tablas (CPU) de la
+        // celda anterior. Es el unico solapamiento real (dentro de una celda las etapas dependen).
+        OrganelliumCoralSuperficieGpu.Pendiente sup = OrganelliumCoralRinon.PRECARGAR
+                ? OrganelliumCoralSuperficieGpu.enviar(dev,
+                        OrganelliumCoralSuperficieGpu.funcion(a.router()), tablero,
+                        a.minY() + a.altura(), Math.max(1, a.cellHeight()),
+                        (float) OrganelliumCoralRinon.UMBRAL_SUPERFICIE)
+                : null;
+        return new EnVuelo(celda, a, cons, tablero, t0, t1, t2, sup);
     }
 
     /** [DELTA] La cadena residente (el campo ya esta en {@code cons.bufField()}). */
@@ -281,10 +294,13 @@ public final class OrganelliumCoralCuadro {
         int bz0 = celda.startZ();
         OrganelliumCoralEscritura.Paleta paleta = a.paleta();
         int bits = cons.bits();
-        int precargadasTablero = OrganelliumCoralRinon.PRECARGAR
-                ? OrganelliumCoralRinon.precargarSuperficies(a.router(), new OrganelliumCoralRinon
-                        .Parametros(a.global(), a.minY(), a.altura(), a.cellHeight()), tablero)
-                : 0;
+        int precargadasTablero = e.sup != null
+                ? OrganelliumCoralSuperficieGpu.recoger(e.sup)
+                : (OrganelliumCoralRinon.PRECARGAR
+                        ? OrganelliumCoralRinon.precargarSuperficies(a.router(),
+                                new OrganelliumCoralRinon.Parametros(a.global(), a.minY(),
+                                        a.altura(), a.cellHeight()), tablero)
+                        : 0);
         if (SONDA_CUADRO.get() <= 8) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU coral] tablero: {} columnas ({} listas), {} precargadas",
