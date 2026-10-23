@@ -307,6 +307,8 @@ public final class OrganelliumDfClCompiler {
      * lleva kernel, lleva UNA funcion con este nombre (para inlinarla en otro kernel).
      */
     private String deviceName; // null = modo kernel
+    /** [DELTA] (2026-10-23) Modo EXPRESION: emite el arbol como #define SUP_EXPR ... (sin funcion). */
+    private boolean soloExpresion;
 
     /**
      * [DELTA] (2026-10-21) Geometria del lattice para el modo slots.
@@ -407,6 +409,30 @@ public final class OrganelliumDfClCompiler {
         c.deviceName = nombre;
         c.initFields();
         String result = c.emitCall(root, "ix", "iy", "iz");
+        return c.finish(result);
+    }
+
+    /**
+     * [DELTA] (2026-10-23) EL ARBOL COMO EXPRESION (para INLINEARLO dentro de un bucle).
+     *
+     * <p><b>POR QUE</b> (medido): llamar al arbol como funcion de dispositivo desde un bucle hace
+     * que el driver RECHACE el kernel al lanzarlo ({@code -5} con 4 work-items en 200 ms: no es
+     * tiempo). Pero {@code evalTree} compila el MISMO arbol como KERNEL y funciona =&gt; lo que no
+     * digiere es la funcion llamada N veces. Aqui el arbol se emite UNA vez
+     * ({@code #define SUP_EXPR ...}) y el kernel lo usa dentro de su bucle: el grafo de llamadas
+     * queda como el de {@code df_eval}, que si corre.
+     *
+     * <p>Los nombres deben ser los de las variables del kernel llamante (p.ej. {@code qx}, {@code y},
+     * {@code qz}).
+     */
+    public static synchronized Compiled compileExpression(DensityFunction root,
+                                                          String ix, String iy, String iz,
+                                                          boolean fp32) {
+        OrganelliumDfClCompiler c = new OrganelliumDfClCompiler((CellParams) null);
+        c.fp32 = fp32;
+        c.soloExpresion = true;
+        c.initFields();
+        String result = c.emitCall(root, ix, iy, iz);
         return c.finish(result);
     }
 
@@ -1291,7 +1317,8 @@ public final class OrganelliumDfClCompiler {
 
     /** [DELTA] Donde la memoizacion tiene sitio (el cuerpo del kernel; NO en modo slots ni dev). */
     private boolean memoizable() {
-        return MEMO && slotParams == null && deviceName == null && fnRaiz != null && !aristas.isEmpty();
+        return MEMO && slotParams == null && deviceName == null && !soloExpresion
+                && fnRaiz != null && !aristas.isEmpty();
     }
 
     /** [DELTA] E1: post-orden del grafo de llamadas (hijos antes que el padre). */
@@ -1611,6 +1638,25 @@ public final class OrganelliumDfClCompiler {
             }
             return new Compiled(srcOutSlots, leafOrder, perms, oxys, amps, leafParams, nSlots,
                     innerDfsSlots, new java.util.ArrayList<>(colSlotIsFlat), fillerOrder, true);
+        }
+
+        // [DELTA] (2026-10-23) MODO EXPRESION: el arbol se emite UNA vez como macro para que el
+        // kernel llamante lo use DENTRO de su bucle (el grafo de llamadas queda como el de
+        // `df_eval`, que si corre). Llamarlo como funcion desde un bucle hace que el driver rechace
+        // el kernel al lanzarlo (-5 con 4 work-items en 200 ms, medido).
+        if (soloExpresion) {
+            String header = KERNEL_TEMPLATE.substring(0, KERNEL_TEMPLATE.indexOf("__FUNCS__"));
+            String srcExp = header + funcsTxt + "\n#define SUP_EXPR " + resultExpr + "\n";
+            srcExp = srcExp.replace("__SPLINE_HELPERS__", helpersSplines());
+            if (splineUsado) {
+                srcExp = srcExp.replace("%SPLINE_BASE%", String.valueOf(splineBase));
+            }
+            srcExp = arreglarFirmas(srcExp, nSlots > 0);
+            srcExp = fp32 ? aplicarFp32(srcExp) : srcExp;
+            LOGGER.info("[W-GPU dfcl] expresion: hojas={} chars={} fp32={}", leafOrder.size(),
+                    srcExp.length(), fp32);
+            return new Compiled(srcExp, leafOrder, perms, oxys, amps, leafParams, nSlots,
+                    new java.util.ArrayList<>(), new java.util.ArrayList<>(), fillerOrder, fp32);
         }
 
         // [DELTA] (2026-10-21) MODO FUNCION DE DISPOSITIVO (el riÃ±on): el preludio + las

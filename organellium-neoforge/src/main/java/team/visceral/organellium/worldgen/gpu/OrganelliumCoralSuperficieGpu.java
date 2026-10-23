@@ -66,8 +66,7 @@ public final class OrganelliumCoralSuperficieGpu {
                 int nivel = 2147483647;
                 for (int k = 0; k < nivelesY; k++) {
                     int y = yTop - k * paso;
-                    float v = (float)sup_densidad(qx, y, qz, allPerms, allOxys, allAmps,
-                            leafParams, 0, 0, 0, 0);
+                    float v = (float)(SUP_EXPR);
                     if (v > umbral) { nivel = y; break; }
                 }
                 niveles[idx] = nivel;
@@ -205,6 +204,7 @@ public final class OrganelliumCoralSuperficieGpu {
             // work-item y 64 work-items por grupo no caben en los registros/memoria local. Con 1
             // el driver reparte los work-items como quiera y no hay restriccion de grupo.
             lws.put(0, 1);
+            long tDispatch = System.nanoTime();
             int errKernel = CL10.clEnqueueNDRangeKernel(colaPropia, kern, 1, null, gws, lws,
                     null, null);
             MemoryUtil.memFree(gws);
@@ -222,9 +222,17 @@ public final class OrganelliumCoralSuperficieGpu {
             IntBuffer leido = BufferUtils.createIntBuffer(n);
             int errRead = CL10.clEnqueueReadBuffer(colaPropia, bufSalida, true, 0L, leido, null,
                     null);
+            long msDispatch = (System.nanoTime() - tDispatch) / 1_000_000L;
             if (errRead != CL10.CL_SUCCESS) {
-                LOGGER.error("[W-GPU superficie] la LECTURA fallo con {} (enqueue=0, {} columnas,"
-                        + " build {} ms). Se cae al camino por lotes.", errRead, n, msBuild);
+                // [DELTA] (2026-10-23) EL RELOJ ES EL JUEZ: si el fallo llega a los ~2 s es el TDR de
+                // Windows (el SO reinicia el dispositivo); si llega en milisegundos es que el driver
+                // rechaza el LANZAMIENTO (pila/scratch del inliner). Son dos causas distintas y solo
+                // se distinguen asi.
+                LOGGER.error("[W-GPU superficie] la LECTURA fallo con {} tras {} ms de DISPATCH"
+                        + " ({} columnas, build {} ms). {} Se cae al camino por lotes.",
+                        errRead, msDispatch, n, msBuild,
+                        msDispatch > 1500 ? "=> TDR DE WINDOWS (el SO mato el dispositivo)"
+                                : "=> rechazo AL LANZAR (no es tiempo: es el kernel en si)");
                 return 0;
             }
             leido.get(salida);
@@ -352,7 +360,7 @@ public final class OrganelliumCoralSuperficieGpu {
             return null;
         }
         return FUNCIONES.computeIfAbsent(router, k -> OrganelliumDfClCompiler
-                .compileDeviceFunction(router.initialDensityWithoutJaggedness(), FN, true));
+                .compileExpression(router.initialDensityWithoutJaggedness(), "qx", "y", "qz", true));
     }
 
     private static long bufferBytes(long ctx, byte[] arr, IntBuffer err) {
