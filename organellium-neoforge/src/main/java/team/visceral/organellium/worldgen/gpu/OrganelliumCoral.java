@@ -182,6 +182,35 @@ public final class OrganelliumCoral {
         }
 
         public float[] medula() {
+            if (!empaquetarEsqueleto()) {
+                return null;
+            }
+            // El ORIGEN va como argumento: la sesion de la medula es COMPARTIDA por arbol.
+            return medula.upsample(packed, fillerTrees.size(), cell.latSize(), cell.nBlocks(),
+                    cell.slotParams());
+        }
+
+        /**
+         * [DELTA] (2026-10-23) LA MEDULA SIN READBACK: deja el campo en la VRAM y devuelve si lo
+         * consiguio (si el esqueleto no esta, lo PIDE y devuelve {@code false}: la CPU no espera).
+         *
+         * <p>POR QUE: los 6,3 MB del campo se leian a la CPU y se volvian a subir en CADA etapa
+         * (corona, monda, rinon) = 30 MB por celda de PCIe que no hacian falta para nada.
+         */
+        public boolean medulaEnGpu(long bufLat, long bufSalida) {
+            if (!empaquetarEsqueleto()) {
+                return false;
+            }
+            this.medula.upsampleEn(bufLat, bufSalida, this.packed, fillerTrees.size(),
+                    cell.latSize(), cell.nBlocks(), cell.slotParams());
+            return true;
+        }
+
+        /**
+         * [DELTA] (2026-10-23) EL ESQUELETO A {@code packed}. Devuelve {@code false} si falta
+         * algun filler (y entonces los PIDE todos, sin bloquear).
+         */
+        public boolean empaquetarEsqueleto() {
             // [DELTA] (2026-10-22) S3-a: SE PIDEN TODOS LOS FILLERS QUE FALTEN, NO SOLO EL PRIMERO.
             // POR QUE (medido): el bucle viejo hacia `request(...)` del PRIMER filler ausente y
             // `return null`. Con 5 fillers por celda eso son CINCO RONDAS de pedido antes de poder
@@ -221,12 +250,7 @@ public final class OrganelliumCoral {
                         cell.startX(), cell.startZ(),
                         cell.cellW(), cell.cellH(), cell.minYCell(), cell.cellCountY());
             }
-            if (falta) {
-                return null;
-            }
-            // El ORIGEN va como argumento: la sesion de la medula es COMPARTIDA por arbol.
-            return medula.upsample(packed, fillerTrees.size(), cell.latSize(), cell.nBlocks(),
-                    cell.slotParams());
+            return !falta;
         }
 
         /**

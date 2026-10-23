@@ -2,6 +2,7 @@
 package team.visceral.organellium.worldgen.gpu;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -88,17 +89,53 @@ public final class OrganelliumCoralEscritura {
     /**
      * [DELTA] El cuadro de una celda: la geometria, la paleta y un id por bloque (orden
      * {@code x + blocksX * (y + blocksY * z)}, el MISMO que el resto del coral).
+     *
+     * <p><b>{@code ids} PUEDE SER {@code null}</b> cuando el pipeline residente ha empaquetado la
+     * celda: entonces los bloques viven en {@link #secciones()} (ya en el formato de
+     * {@code SimpleBitStorage}) y no hace falta que ningun id cruce a la CPU.
      */
     public record Cuadro(int startX, int startY, int startZ,
                          int blocksX, int blocksY, int blocksZ,
-                         Paleta paleta, byte[] ids) {
+                         Paleta paleta, byte[] ids, Empaquetado secciones) {
+
+        /** [DELTA] Compatibilidad con el camino por bloque (tests y puertas de paridad). */
+        public Cuadro(int startX, int startY, int startZ, int blocksX, int blocksY, int blocksZ,
+                      Paleta paleta, byte[] ids) {
+            this(startX, startY, startZ, blocksX, blocksY, blocksZ, paleta, ids, null);
+        }
 
         public int indice(int x, int y, int z) {
             return x + this.blocksX * (y + this.blocksY * z);
         }
 
         public BlockState en(int x, int y, int z) {
+            if (this.ids == null) {
+                throw new IllegalStateException("el cuadro vino EMPAQUETADO (`organellium.coral."
+                        + "gpu.residente`): no hay ids por bloque (o_O)");
+            }
             return this.paleta.estado(this.ids[indice(x, y, z)]);
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-23) LA CELDA EMPAQUETADA: una seccion por entrada, en el formato EXACTO de
+     * {@link net.minecraft.util.SimpleBitStorage} mas las cuentas de vanilla.
+     *
+     * <p>EL ORDEN DE LAS SECCIONES: {@code ((cz * secX + cx) * secY + sy)}, con {@code cx/cz} los
+     * 0..3 del chunk dentro de la celda y {@code sy} la seccion vertical (0 = la de abajo).
+     *
+     * <p>LAS CUENTAS: {@code noAire/ticking/tickingFluido} son las que vanilla recalcula con
+     * {@code recalcBlockCounts()} (4.096 {@code get} por seccion = 1,57 M por celda). La GPU las
+     * cuenta con las tablas de la paleta, asi que el resultado es <b>el mismo numero</b> sin
+     * recorrer la seccion.
+     */
+    public record Empaquetado(int secX, int secY, int secZ, int bits, int longsPorSeccion,
+                              long[] longs, int[] uniforme, int[] noAire, int[] ticking,
+                              int[] tickingFluido, int[] fluidoCuenta) {
+
+        /** [DELTA] La seccion del chunk (cx,cz dentro de la celda) y la franja vertical sy. */
+        public int seccion(int cx, int cz, int sy) {
+            return ((cz * this.secX + cx) * this.secY + sy);
         }
     }
 
@@ -198,38 +235,17 @@ public final class OrganelliumCoralEscritura {
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void instalarUniforme(LevelChunkSection seccion, BlockState estado) {
-        // `SingleValuePalette` es PACKAGE-PRIVATE (el AT solo abrio su campo `value`), pero
-        // `HashMapPalette` es publica y con bits=0 solo admite 1 entrada => equivale a la unica
-        // paleta de una seccion uniforme. El storage de 0 bits mapea TODOS los indices a la
-        // entrada 0. (⌒‿⌒)
-        net.minecraft.core.IdMap<BlockState> registro =
-                net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY;
-        net.minecraft.world.level.chunk.PaletteResize<BlockState> sinCrecimiento = (id, st) -> id;
-        // [DELTA] (2026-10-23) BITS=8, NO 0. MEDIDO con stack trace:
-        //   IllegalArgumentException: The value 1 is not in the specified inclusive range 0..0
-        //     at ZeroBitStorage.getAndSet -> PalettedContainer.getAndSet
-        //     -> LevelChunkSection.setBlockState -> ProtoChunk.setBlockState
-        // `ZeroBitStorage` es INMUTABLE (solo admite 0). Vale cuando la seccion ya esta TERMINADA
-        // (el caso de vanilla, que la deja uniforme al final), pero NOSOTROS escribimos ANTES de
-        // que las features y los carvers metan sus bloques (menas, raices, cuevas) => vanilla
-        // intenta escribir el valor 1 y el storage no lo admite.
-        // Con 8 bits el storage real admite 0..255 y vanilla puede seguir escribiendo sin crecer
-        // (una seccion real tiene <30 estados). La ganancia se mantiene: 1 asignacion, no 4.096. (o_O)
-        var paleta = new net.minecraft.world.level.chunk.HashMapPalette<BlockState>(
-                registro, 8, sinCrecimiento, java.util.List.of(estado));
-        // `Palette.Factory.create` es GENERICO => no vale un lambda; clase anonima. (o_o)
-        var conf = new PalettedContainer.Configuration<BlockState>(
-                new net.minecraft.world.level.chunk.Palette.Factory() {
-                    @Override
-                    public <A> net.minecraft.world.level.chunk.Palette<A> create(int bits,
-                            net.minecraft.core.IdMap<A> idMap,
-                            net.minecraft.world.level.chunk.PaletteResize<A> resize,
-                            java.util.List<A> lista) {
-                        return new net.minecraft.world.level.chunk.HashMapPalette<>(idMap, bits, resize, lista);
-                    }
-                }, 8);
-        seccion.states.data = new PalettedContainer.Data<>(conf,
-                new net.minecraft.util.SimpleBitStorage(8, 4096), paleta);
+        // [DELTA] (2026-10-23) LA FORMA BARATA DE VANILLA, y la unica CORRECTA: 0 bits +
+        // paleta de UNA entrada. `ZeroBitStorage` es inmutable, pero el primer `set` con otro
+        // bloque pasa por `HashMapPalette.idFor` -> `resizeHandler.onResize` (el CONTENEDOR, no
+        // un no-op) -> el contenedor reconstruye el Data. El `(id, st) -> id` de antes era el bug.
+        PalettedContainer<BlockState> contenedor = seccion.states;
+        PalettedContainer.Configuration<BlockState> conf = new PalettedContainer.Configuration<>(
+                PalettedContainer.Strategy.SINGLE_VALUE_PALETTE_FACTORY, 0);
+        net.minecraft.world.level.chunk.Palette<BlockState> paleta = conf.factory()
+                .create(0, REGISTRO, contenedor, List.of(estado));
+        contenedor.data = new PalettedContainer.Data<>(conf,
+                new net.minecraft.util.ZeroBitStorage(4096), paleta);
         seccion.recalcBlockCounts();
     }
 
@@ -367,6 +383,9 @@ public final class OrganelliumCoralEscritura {
      * que el llamador las marque ({@code chunk.markPosForPostprocessing}).
      */
     public static List<BlockPos> volcar(Cuadro cuadro, net.minecraft.world.level.chunk.ChunkAccess chunk) {
+        if (cuadro.secciones() != null) {
+            return volcarEmpaquetado(cuadro, chunk);
+        }
         List<BlockPos> fluidos = new ArrayList<>();
         int baseX = chunk.getPos().getMinBlockX();
         int baseZ = chunk.getPos().getMinBlockZ();
@@ -389,6 +408,140 @@ public final class OrganelliumCoralEscritura {
             enSeccion(cuadro, seccion, xBase, ySeccion, zBase, fluidos);
         }
         return fluidos;
+    }
+
+    /**
+     * [DELTA] (2026-10-23) EL VOLCADO DE UNA CELDA EMPAQUETADA: una asignacion por seccion.
+     *
+     * <p><b>ESTA ES LA ETAPA QUE SE COME EL COSTE</b> y por eso se hace asi: el formato de la
+     * seccion ({@code long[]} con los ids de la paleta) ES el del juego, que la GPU ya produce.
+     * La CPU no recorre ni un bloque: envuelve los longs, pone la paleta y asigna.
+     */
+    private static List<BlockPos> volcarEmpaquetado(Cuadro cuadro, net.minecraft.world.level.chunk.ChunkAccess chunk) {
+        Empaquetado e = cuadro.secciones();
+        int baseX = chunk.getPos().getMinBlockX();
+        int baseZ = chunk.getPos().getMinBlockZ();
+        if (baseX < cuadro.startX() || baseZ < cuadro.startZ()) {
+            throw new IllegalArgumentException("el chunk " + chunk.getPos() + " no cae dentro del "
+                    + "cuadro [" + cuadro.startX() + ".." + (cuadro.startX() + cuadro.blocksX() - 1)
+                    + "] x [" + cuadro.startZ() + ".." + (cuadro.startZ() + cuadro.blocksZ() - 1)
+                    + "] (o_O)");
+        }
+        int cx = (baseX - cuadro.startX()) / 16;
+        int cz = (baseZ - cuadro.startZ()) / 16;
+        List<BlockState> estados = cuadro.paleta().estados();
+        boolean[] esFluido = new boolean[estados.size()];
+        for (int i = 0; i < esFluido.length; i++) {
+            esFluido[i] = !estados.get(i).getFluidState().isEmpty();
+        }
+        List<BlockPos> fluidos = new ArrayList<>();
+        int porSeccion = chunk.getSectionsCount();
+        for (int sy = 0; sy < e.secY(); sy++) {
+            int indices = chunk.getSectionIndex(cuadro.startY() + sy * 16);
+            if (indices < 0 || indices >= porSeccion) {
+                continue;
+            }
+            LevelChunkSection seccion = chunk.getSection(indices);
+            int sec = e.seccion(cx, cz, sy);
+            instalarEmpaquetada(seccion, estados, e, sec);
+            if (e.fluidoCuenta()[sec] > 0) {
+                marcarFluidos(cuadro, e, sec, cx, cz, sy, esFluido, fluidos,
+                        e.fluidoCuenta()[sec]);
+            }
+        }
+        return fluidos;
+    }
+
+    /** [DELTA] La paleta de vanilla para el ancho en bits que el propio juego espera leer. */
+    static PalettedContainer.Configuration<BlockState> configuracion(int estados) {
+        int i = Mth.ceillog2(Math.max(1, estados));
+        return PalettedContainer.Strategy.SECTION_STATES.getConfiguration(REGISTRO, i);
+    }
+
+    /** [DELTA] El ancho en bits con el que vanilla SERIALIZA una seccion con N estados. */
+    public static int bitsDe(int estados) {
+        return configuracion(estados).bits();
+    }
+
+    private static final net.minecraft.core.IdMap<BlockState> REGISTRO =
+            net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY;
+
+    /**
+     * [DELTA] Instala la seccion desde los longs de la GPU.
+     *
+     * <p><b>EL ANCHO EN BITS NO ES LIBRE</b>: al LEER, vanilla deduce la paleta del byte de bits
+     * ({@code Strategy.getConfiguration}). Escribir 1, 2 o 3 bits hace que el lector construya una
+     * paleta de 4 y los longs no cuadren =&gt; el chunk se corrompe al guardarlo. Por eso el ancho
+     * sale de {@link #configuracion(int)} (0 = valor unico, 4 = lineal, 5..8 = hashmap), que es
+     * exactamente lo que hace {@code calculateBitsForSerialization}. (o_O)
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void instalarEmpaquetada(LevelChunkSection seccion, List<BlockState> estados,
+                                            Empaquetado e, int sec) {
+        instalarEn(seccion.states, estados, e, sec);
+        // Las cuentas de `recalcBlockCounts` (4.096 `get` por seccion), ya contadas en la GPU.
+        seccion.nonEmptyBlockCount = (short) e.noAire()[sec];
+        seccion.tickingBlockCount = (short) e.ticking()[sec];
+        seccion.tickingFluidCount = (short) e.tickingFluido()[sec];
+    }
+
+    /**
+     * [DELTA] La instalacion sobre el CONTENEDOR (sin la seccion): es la pieza que se prueba en la
+     * puerta, porque el riesgo real es que la paleta y los longs no cuadren.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static void instalarEn(PalettedContainer<BlockState> contenedor, List<BlockState> estados,
+                                  Empaquetado e, int sec) {
+        int uni = e.uniforme()[sec];
+        if (uni >= 0) {
+            // Seccion UNIFORME: el caso barato de vanilla (0 bits, UNA entrada, cero memoria).
+            // `ZeroBitStorage` es inmutable, pero NO es un problema: el primer `set` con otro
+            // bloque pasa por `HashMapPalette.idFor` -> `resizeHandler.onResize` -> el contenedor
+            // reconstruye el Data con la configuracion del strategy. (Antes se pasaba un
+            // `(id, st) -> id` de no-op y por eso reventaba: la landmine del 2026-10-22.)
+            PalettedContainer.Configuration<BlockState> conf =
+                    new PalettedContainer.Configuration<>(PalettedContainer.Strategy
+                            .SINGLE_VALUE_PALETTE_FACTORY, 0);
+            net.minecraft.world.level.chunk.Palette<BlockState> paleta = conf.factory()
+                    .create(0, REGISTRO, contenedor, List.of(estados.get(uni)));
+            contenedor.data = new PalettedContainer.Data<>(conf,
+                    new net.minecraft.util.ZeroBitStorage(4096), paleta);
+            return;
+        }
+        int bits = e.bits();
+        int longs = e.longsPorSeccion();
+        long[] raw = new long[longs];
+        System.arraycopy(e.longs(), sec * longs, raw, 0, longs);
+        PalettedContainer.Configuration<BlockState> conf = configuracion(estados.size());
+        if (conf.bits() != bits) {
+            throw new IllegalStateException("el ancho empaquetado (" + bits + ") no es el que "
+                    + "vanilla espera para " + estados.size() + " estados (" + conf.bits()
+                    + "): el chunk se corromperia al guardarse (o_O)");
+        }
+        net.minecraft.world.level.chunk.Palette<BlockState> paleta = conf.factory()
+                .create(bits, REGISTRO, contenedor, estados);
+        contenedor.data = new PalettedContainer.Data<>(conf,
+                new net.minecraft.util.SimpleBitStorage(bits, 4096, raw), paleta);
+    }
+
+    /** [DELTA] Las posiciones de fluido de una seccion (vanilla las necesita para el post-proceso). */
+    private static void marcarFluidos(Cuadro cuadro, Empaquetado e, int sec, int cx, int cz, int sy,
+                                      boolean[] esFluido, List<BlockPos> out, int cuantos) {
+        int bits = e.bits();
+        int vpl = 64 / bits;
+        long mascara = (1L << bits) - 1L;
+        int base = sec * e.longsPorSeccion();
+        int x0 = cuadro.startX() + cx * 16;
+        int z0 = cuadro.startZ() + cz * 16;
+        int y0 = cuadro.startY() + sy * 16;
+        int puestos = 0;
+        for (int i = 0; i < 4096 && puestos < cuantos; i++) {
+            int id = (int) ((e.longs()[base + i / vpl] >>> ((i % vpl) * bits)) & mascara);
+            if (id < esFluido.length && esFluido[id]) {
+                out.add(new BlockPos(x0 + (i & 15), y0 + (i >> 8), z0 + ((i >> 4) & 15)));
+                puestos++;
+            }
+        }
     }
 
     /** [DELTA] El id de un estado dentro de una seccion (para las puertas y el diagnostico). */

@@ -294,6 +294,37 @@ public final class OrganelliumGpuRinon {
         long ctx = dev.context();
         long queue = dev.queue();
         int n = blocksX * blocksY * blocksZ;
+        IntBuffer bErr = BufferUtils.createIntBuffer(1);
+        long bufField = bufferDe(ctx, campoBytes(field), bErr, "field");
+        long bufOut = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_WRITE_ONLY, (long) n, bErr);
+        if (bufField == 0 || bufOut == 0 || bErr.get(0) != CL10.CL_SUCCESS) {
+            throw new IllegalStateException("clCreateBuffer(rinon) fallo (err=" + bErr.get(0) + ")");
+        }
+        calcularEn(dev, tablas, global, bx0, by0, bz0, blocksX, blocksY, blocksZ, barrera,
+                threshold, bufField, bufOut);
+        ByteBuffer outBytes = BufferUtils.createByteBuffer(n);
+        CL10.clEnqueueReadBuffer(queue, bufOut, true, 0L, outBytes, null, null);
+        outBytes.get(out);
+        CL10.clReleaseMemObject(bufField);
+        CL10.clReleaseMemObject(bufOut);
+    }
+
+    /**
+     * [DELTA] (2026-10-23) EL RIÑON CON LOS BUFFERS DEL LLAMADOR: el campo YA esta en la VRAM (no
+     * se sube) y la salida va a un buffer que el llamador reusa (no se crea ni se lee aqui).
+     *
+     * <p>POR QUE (medido): la cadena vieja subia los 6,3 MB del campo en CADA etapa (corona,
+     * monda, rinon) y creaba/destruia 9 buffers por celda. Aqui solo se sube la TABLA del acuifero
+     * (16 KB) y los buffers de las hojas se CACHEAN por barrera.
+     */
+    public static void calcularEn(OrganelliumGpuDevice dev, Tablas tablas,
+                                  AguaGlobal global, int bx0, int by0, int bz0,
+                                  int blocksX, int blocksY, int blocksZ,
+                                  OrganelliumDfClCompiler.Compiled barrera, float threshold,
+                                  long bufField, long bufOut) {
+        long ctx = dev.context();
+        long queue = dev.queue();
+        int n = blocksX * blocksY * blocksZ;
         if (!barrera.fp32) {
             throw new IllegalStateException("la barrera del rinon TIENE que ser f32 (el coral es "
                     + "f32 y el kernel declara float)");
@@ -311,21 +342,21 @@ public final class OrganelliumGpuRinon {
         }
 
         IntBuffer bErr = BufferUtils.createIntBuffer(1);
-        long bufField = bufferDe(ctx, campoBytes(field), bErr, "field");
         long bufCentros = bufferInts(ctx, tablas.centros(), bErr);
         long bufNiveles = bufferInts(ctx, tablas.niveles(), bErr);
         long bufTipos = bufferBytes(ctx, tablas.tipos(), bErr);
-        long bufOut = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_WRITE_ONLY, (long) n, bErr);
-        if (bufField == 0 || bufCentros == 0 || bufNiveles == 0 || bufTipos == 0
-                || bufOut == 0 || bErr.get(0) != CL10.CL_SUCCESS) {
+        if (bufCentros == 0 || bufNiveles == 0 || bufTipos == 0
+                || bErr.get(0) != CL10.CL_SUCCESS) {
             throw new IllegalStateException("clCreateBuffer(rinon) fallo (err=" + bErr.get(0) + ")");
         }
 
-        // Los buffers de las hojas del arbol de la barrera (en float: el coral es f32).
-        long bufPerms = bufferBytes(ctx, barrera.perms, bErr);
-        long bufOxys = bufferFloats(ctx, aFloats(barrera.oxys), bErr);
-        long bufAmps = bufferFloats(ctx, aFloats(barrera.amps), bErr);
-        long bufLeaf = bufferFloats(ctx, aFloats(barrera.leafParams), bErr);
+        // Los buffers de las hojas del arbol de la barrera (en float: el coral es f32). Son
+        // INMUTABLES por barrera => se cachean (antes se subian 4 buffers por celda).
+        long[] est = estaticos(dev, barrera);
+        long bufPerms = est[0];
+        long bufOxys = est[1];
+        long bufAmps = est[2];
+        long bufLeaf = est[3];
         long bufCol = 0;
 
         int a = 0;
@@ -370,20 +401,35 @@ public final class OrganelliumGpuRinon {
         MemoryUtil.memFree(gws);
         MemoryUtil.memFree(lws);
 
-        ByteBuffer outBytes = BufferUtils.createByteBuffer(n);
-        CL10.clEnqueueReadBuffer(queue, bufOut, true, 0L, outBytes, null, null);
-        outBytes.get(out);
-
-        CL10.clReleaseMemObject(bufField);
         CL10.clReleaseMemObject(bufCentros);
         CL10.clReleaseMemObject(bufNiveles);
         CL10.clReleaseMemObject(bufTipos);
-        CL10.clReleaseMemObject(bufOut);
-        CL10.clReleaseMemObject(bufPerms);
-        CL10.clReleaseMemObject(bufOxys);
-        CL10.clReleaseMemObject(bufAmps);
-        CL10.clReleaseMemObject(bufLeaf);
-        // El kernel y el programa se quedan en cache (la fuente de la barrera no cambia por celda).
+        // El kernel, el programa y los buffers de las hojas se quedan en cache (no cambian).
+    }
+
+    /** [DELTA] Los buffers inmutables de una barrera (perms/oxys/amps/leafParams): se cachean. */
+    private static final Map<OrganelliumDfClCompiler.Compiled, long[]> ESTATICOS =
+            new IdentityHashMap<>();
+
+    private static synchronized long[] estaticos(OrganelliumGpuDevice dev,
+                                                 OrganelliumDfClCompiler.Compiled barrera) {
+        long[] ya = ESTATICOS.get(barrera);
+        if (ya != null) {
+            return ya;
+        }
+        long ctx = dev.context();
+        IntBuffer err = BufferUtils.createIntBuffer(1);
+        long[] out = new long[]{
+                bufferBytes(ctx, barrera.perms, err),
+                bufferFloats(ctx, aFloats(barrera.oxys), err),
+                bufferFloats(ctx, aFloats(barrera.amps), err),
+                bufferFloats(ctx, aFloats(barrera.leafParams), err)};
+        if (out[0] == 0 || out[1] == 0 || out[2] == 0 || out[3] == 0) {
+            throw new IllegalStateException("clCreateBuffer(rinon hojas) fallo (err="
+                    + err.get(0) + ")");
+        }
+        ESTATICOS.put(barrera, out);
+        return out;
     }
 
     /**

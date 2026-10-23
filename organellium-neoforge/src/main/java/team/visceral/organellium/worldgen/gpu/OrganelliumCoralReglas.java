@@ -199,58 +199,81 @@ public final class OrganelliumCoralReglas {
                                int blocksX, int blocksY, int blocksZ,
                                int bx0, int by0, int bz0,
                                int idRoca, int idAgua, int idLava, int idAire) {
+        long ctx = dev.context();
+        IntBuffer err = BufferUtils.createIntBuffer(1);
+        long bufBloques = CL10.clCreateBuffer(ctx,
+                (long) CL10.CL_MEM_READ_WRITE | (long) CL10.CL_MEM_COPY_HOST_PTR,
+                bytes(bloques), err);
+        long bufCorona = ints(ctx, corona, err);
+        if (bufBloques == 0 || bufCorona == 0 || err.get(0) != CL10.CL_SUCCESS) {
+            throw new IllegalStateException("clCreateBuffer(reglas) fallo (err=" + err.get(0) + ")");
+        }
+        aplicarEn(dev, prog, t, bufBloques, bufCorona, blocksX, blocksY, blocksZ, bx0, by0, bz0,
+                idRoca, idAgua, idLava, idAire);
+        ByteBuffer leido = BufferUtils.createByteBuffer(bloques.length);
+        CL10.clEnqueueReadBuffer(dev.queue(), bufBloques, true, 0L, leido, null, null);
+        leido.get(bloques);
+        CL10.clReleaseMemObject(bufBloques);
+        CL10.clReleaseMemObject(bufCorona);
+    }
+
+    /**
+     * [DELTA] (2026-10-23) LAS REGLAS CON LOS BUFFERS DEL LLAMADOR: los ids y la corona YA estan en
+     * la VRAM (se modifican in situ) y no se leen aqui.
+     *
+     * <p>POR QUE: la cadena vieja subia 1,57 MB de ids + los leia de vuelta SOLO para escribirlos
+     * con `set` por bloque en la CPU. Ahora el id final se queda en la GPU y sale ya EMPAQUETADO
+     * por seccion ({@link OrganelliumCoralGpu#empaquetar}).
+     */
+    public static void aplicarEn(OrganelliumGpuDevice dev, Programa prog, Tablas t,
+                                 long bufBloques, long bufCorona,
+                                 int blocksX, int blocksY, int blocksZ,
+                                 int bx0, int by0, int bz0,
+                                 int idRoca, int idAgua, int idLava, int idAire) {
         long[] pk = programaDe(dev, prog);
         long ctx = dev.context();
         long kern = pk[1];
         IntBuffer err = BufferUtils.createIntBuffer(1);
         int n = blocksX * blocksZ;
 
-        long bufBloques = CL10.clCreateBuffer(ctx,
-                (long) CL10.CL_MEM_READ_WRITE | (long) CL10.CL_MEM_COPY_HOST_PTR,
-                bytes(bloques), err);
-        long bufCorona = ints(ctx, corona, err);
         long bufProf = ints(ctx, t.profundidad(), err);
         long bufSec = floats(ctx, t.secundario(), err);
         long bufMin = ints(ctx, t.minSuperficie(), err);
         long bufBits = ints(ctx, t.bits(), err);
         long bufRuidos = floats(ctx, t.ruidos(), err);
-        if (bufBloques == 0 || bufCorona == 0 || bufProf == 0 || bufSec == 0 || bufMin == 0
-                || bufBits == 0 || bufRuidos == 0 || err.get(0) != CL10.CL_SUCCESS) {
+        if (bufProf == 0 || bufSec == 0 || bufMin == 0 || bufBits == 0 || bufRuidos == 0
+                || err.get(0) != CL10.CL_SUCCESS) {
             throw new IllegalStateException("clCreateBuffer(reglas) fallo (err=" + err.get(0) + ")");
         }
+        try {
+            int a = 0;
+            CL10.clSetKernelArg1p(kern, a++, bufBloques);
+            CL10.clSetKernelArg1p(kern, a++, bufCorona);
+            CL10.clSetKernelArg1p(kern, a++, bufProf);
+            CL10.clSetKernelArg1p(kern, a++, bufSec);
+            CL10.clSetKernelArg1p(kern, a++, bufMin);
+            CL10.clSetKernelArg1p(kern, a++, bufBits);
+            CL10.clSetKernelArg1p(kern, a++, bufRuidos);
+            CL10.clSetKernelArg1i(kern, a++, blocksX);
+            CL10.clSetKernelArg1i(kern, a++, blocksY);
+            CL10.clSetKernelArg1i(kern, a++, blocksZ);
+            CL10.clSetKernelArg1i(kern, a++, bx0);
+            CL10.clSetKernelArg1i(kern, a++, by0);
+            CL10.clSetKernelArg1i(kern, a++, bz0);
+            CL10.clSetKernelArg1i(kern, a++, idRoca);
+            CL10.clSetKernelArg1i(kern, a++, idAgua);
+            CL10.clSetKernelArg1i(kern, a++, idLava);
+            CL10.clSetKernelArg1i(kern, a++, idAire);
+            CL10.clSetKernelArg1i(kern, a++, Math.max(1, t.ruidosPorColumna()));
 
-        int a = 0;
-        CL10.clSetKernelArg1p(kern, a++, bufBloques);
-        CL10.clSetKernelArg1p(kern, a++, bufCorona);
-        CL10.clSetKernelArg1p(kern, a++, bufProf);
-        CL10.clSetKernelArg1p(kern, a++, bufSec);
-        CL10.clSetKernelArg1p(kern, a++, bufMin);
-        CL10.clSetKernelArg1p(kern, a++, bufBits);
-        CL10.clSetKernelArg1p(kern, a++, bufRuidos);
-        CL10.clSetKernelArg1i(kern, a++, blocksX);
-        CL10.clSetKernelArg1i(kern, a++, blocksY);
-        CL10.clSetKernelArg1i(kern, a++, blocksZ);
-        CL10.clSetKernelArg1i(kern, a++, bx0);
-        CL10.clSetKernelArg1i(kern, a++, by0);
-        CL10.clSetKernelArg1i(kern, a++, bz0);
-        CL10.clSetKernelArg1i(kern, a++, idRoca);
-        CL10.clSetKernelArg1i(kern, a++, idAgua);
-        CL10.clSetKernelArg1i(kern, a++, idLava);
-        CL10.clSetKernelArg1i(kern, a++, idAire);
-        CL10.clSetKernelArg1i(kern, a++, Math.max(1, t.ruidosPorColumna()));
-
-        dispatch(dev, kern, n);
-        ByteBuffer leido = BufferUtils.createByteBuffer(bloques.length);
-        CL10.clEnqueueReadBuffer(dev.queue(), bufBloques, true, 0L, leido, null, null);
-        leido.get(bloques);
-
-        CL10.clReleaseMemObject(bufBloques);
-        CL10.clReleaseMemObject(bufCorona);
-        CL10.clReleaseMemObject(bufProf);
-        CL10.clReleaseMemObject(bufSec);
-        CL10.clReleaseMemObject(bufMin);
-        CL10.clReleaseMemObject(bufBits);
-        CL10.clReleaseMemObject(bufRuidos);
+            dispatch(dev, kern, n);
+        } finally {
+            CL10.clReleaseMemObject(bufProf);
+            CL10.clReleaseMemObject(bufSec);
+            CL10.clReleaseMemObject(bufMin);
+            CL10.clReleaseMemObject(bufBits);
+            CL10.clReleaseMemObject(bufRuidos);
+        }
     }
 
     // ---- EL EMISOR (el arbol de reglas a OpenCL) ----

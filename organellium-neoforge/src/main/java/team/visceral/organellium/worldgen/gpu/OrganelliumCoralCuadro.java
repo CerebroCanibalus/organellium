@@ -93,16 +93,142 @@ public final class OrganelliumCoralCuadro {
 
     private static OrganelliumCoralEscritura.Cuadro producirInterno(
             OrganelliumCoral.Session sesion, StructureManager sm, Ajustes a) {
-        float[] medula = sesion.medula();
-        if (medula == null) {
+        // [DELTA] (2026-10-23) EL CAMINO RESIDENTE: el campo NO vuelve a la CPU.
+        return producirResidente(sesion, a);
+    }
+
+    /**
+     * [DELTA] (2026-10-23) LA CADENA RESIDENTE (el campo NO toca la CPU): es la unica via de
+     * produccion del Corazon y del camino a demanda.
+     *
+     * @return {@code null} si el esqueleto no esta (se PIDE: la CPU no espera).
+     */
+    public static OrganelliumCoralEscritura.Cuadro producirResidente(
+            OrganelliumCoral.Session sesion, Ajustes a) {
+        if (!OrganelliumCoralGpu.RESIDENTE) {
+            float[] medula = sesion.medula();
+            return medula == null ? null : ensamblar(sesion.cell(), medula, null, a);
+        }
+        return ensamblarResidente(sesion, a);
+    }
+
+    /**
+     * [DELTA] (2026-10-23) EL CUADRO ENTERO EN LA GPU (el pipeline residente).
+     *
+     * <p>LA CADENA, TAL CUAL, SIN QUE EL CAMPO TOQUE LA CPU:
+     * <pre>
+     *   medula (sesion)  -&gt; corona -&gt; monda -&gt; rinon -&gt; componer -&gt; reglas -&gt; topes -&gt; empaquetar
+     * </pre>
+     * Lo unico que vuelve al host son las tablas por columna de las reglas (4.096 ints), los topes
+     * (4.096 ints) y las SECCIONES ya empaquetadas (el formato del juego).
+     *
+     * @return {@code null} si el esqueleto no esta (se PIDE: la CPU no espera).
+     */
+    private static OrganelliumCoralEscritura.Cuadro ensamblarResidente(
+            OrganelliumCoral.Session sesion, Ajustes a) {
+        long t0 = System.nanoTime();
+        OrganelliumCoral.Cell celda = sesion.cell();
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        int bx = celda.blocksX();
+        int by = celda.blocksY();
+        int bz = celda.blocksZ();
+        int bx0 = celda.startX();
+        int by0 = celda.minYCell() * celda.cellH();
+        int bz0 = celda.startZ();
+
+        OrganelliumCoralEscritura.Paleta paleta = a.paleta();
+        int bits = OrganelliumCoralGpu.bitsDe(paleta.tamano());
+        OrganelliumCoralGpu.Construccion cons =
+                OrganelliumCoralGpu.construccion(dev, bx, by, bz, bits);
+        long bufLat = cons.bufLat(sesion.fillerCount() * celda.latSize());
+        if (!sesion.medulaEnGpu(bufLat, cons.bufField())) {
             return null;
         }
-        // [DELTA] (2026-10-22) EL CUADRO VA SIN BARBA. La barba (el ajuste de las estructuras) es
-        // POR CHUNK: pedirla para los 16 chunks de la celda con el WorldGenRegion de UNO fuerza a
-        // generar los vecinos => `ReportedException: Exception generating new chunk` (MEDIDO en la
-        // corrida del 2026-10-22: 6 fallos, 411 chunks a vanilla, 0 servidos). El enganche ahora
-        // deja el chunk con barba a VANILLA entero (politica "todo o nada", ver servir()).
-        return ensamblar(sesion.cell(), medula, null, a);
+        long t1 = System.nanoTime();
+        return cadenaResidente(celda, a, cons, t0, t1);
+    }
+
+    /**
+     * [DELTA] (2026-10-23) LA MISMA CADENA CON EL CAMPO YA SUBIDO: es la PUERTA de paridad del
+     * camino residente (compara bloque a bloque contra {@link #ensamblar}, el camino por bloque).
+     */
+    public static OrganelliumCoralEscritura.Cuadro ensamblarResidentePruebas(
+            OrganelliumCoral.Cell celda, float[] medula, Ajustes a) {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        int bits = OrganelliumCoralGpu.bitsDe(a.paleta().tamano());
+        OrganelliumCoralGpu.Construccion cons = OrganelliumCoralGpu.construccion(dev,
+                celda.blocksX(), celda.blocksY(), celda.blocksZ(), bits);
+        long t0 = System.nanoTime();
+        OrganelliumCoralGpu.subirCampo(dev, cons, medula);
+        return cadenaResidente(celda, a, cons, t0, System.nanoTime());
+    }
+
+    /** [DELTA] La cadena residente (el campo ya esta en {@code cons.bufField()}). */
+    private static OrganelliumCoralEscritura.Cuadro cadenaResidente(
+            OrganelliumCoral.Cell celda, Ajustes a,
+            OrganelliumCoralGpu.Construccion cons, long t0, long t1) {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        int bx = celda.blocksX();
+        int by = celda.blocksY();
+        int bz = celda.blocksZ();
+        int bx0 = celda.startX();
+        int by0 = celda.minYCell() * celda.cellH();
+        int bz0 = celda.startZ();
+        OrganelliumCoralEscritura.Paleta paleta = a.paleta();
+        int bits = cons.bits();
+        OrganelliumCoralGpu.corona(dev, cons, 0L, bx, by, bz, (float) a.threshold());
+        // 2) la monda (roca/aire), en la VRAM.
+        OrganelliumCoralGpu.monda(dev, cons, 0L, bx, by, bz, a.banda(), (float) a.threshold());
+        long t2 = System.nanoTime();
+
+        // 3) el rinon: las tablas de acuifero (CPU, memoizadas) y la geometria en la GPU.
+        var tablasRinon = OrganelliumCoralRinon.tablas(bx0, by0, bz0, bx, by, bz, a.router(),
+                a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
+                        a.cellHeight()), a.memoria());
+        OrganelliumGpuRinon.calcularEn(dev, tablasRinon, a.global(), bx0, by0, bz0, bx, by, bz,
+                OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
+                cons.bufField(), cons.bufFluido());
+        long t3 = System.nanoTime();
+
+        // 4) la base: la monda + el rinon => un id de paleta por bloque, EN LA GPU.
+        int idAire = paleta.id(net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+        int idRoca = paleta.id(net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+        int idAgua = paleta.id(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState());
+        int idLava = paleta.id(net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState());
+        OrganelliumCoralGpu.componer(dev, cons, idAire, idRoca, idAgua, idLava);
+        long t4 = System.nanoTime();
+
+        // 5) las reglas de superficie: las tablas por columna en la CPU (son decisiones
+        // discretas y memoizables) y la maquina de estados en la GPU.
+        var programa = OrganelliumCoralReglas.compilar(a.reglas(), paleta.idPorEstado(),
+                a.minGenY(), a.genDepth());
+        long t5a = System.nanoTime();
+        var tablasReglas = tablasDeReglas(bx0, bz0, bx, bz, cons.alturas, a,
+                programa.ruidosPorColumna());
+        long t5b = System.nanoTime();
+        OrganelliumCoralGpu.topes(dev, cons, bx, by, bz, idAire);
+        long t5c = System.nanoTime();
+        OrganelliumCoralReglas.aplicarEn(dev, programa, tablasReglas, cons.bufIds(), cons.bufTopes(),
+                bx, by, bz, bx0, by0, bz0, idRoca, idAgua, idLava, idAire);
+        long t5d = System.nanoTime();
+
+        // 6) EL EMPAQUETADO: ids => long[] (el formato de SimpleBitStorage) + las cuentas de
+        // vanilla. La CPU ya no recorre un solo bloque.
+        int[][] cuentas = OrganelliumCoralGpu.tablasDeCuentas(paleta.estados());
+        var emp = OrganelliumCoralGpu.empaquetar(dev, cons, bx, by, bz,
+                cuentas[0], cuentas[1], cuentas[2], cuentas[3]);
+        long t6 = System.nanoTime();
+        if (SONDA_CUADRO.incrementAndGet() <= 8) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU coral] cuadro residente({},{}): medula={} corona+monda={} rinon={}"
+                            + " componer={} tabla={} topes={} reglas={} empaquetar={} total={} (ms)"
+                            + " bits={} secciones={}",
+                    bx0, bz0, (t1 - t0) / 1_000_000L, (t2 - t1) / 1_000_000L,
+                    (t3 - t2) / 1_000_000L, (t4 - t3) / 1_000_000L, (t5b - t5a) / 1_000_000L,
+                    (t5c - t5b) / 1_000_000L, (t5d - t5c) / 1_000_000L, (t6 - t5d) / 1_000_000L,
+                    (t6 - t0) / 1_000_000L, bits, emp.secX() * emp.secY() * emp.secZ());
+        }
+        return new OrganelliumCoralEscritura.Cuadro(bx0, by0, bz0, bx, by, bz, paleta, null, emp);
     }
 
     /**
@@ -234,9 +360,8 @@ public final class OrganelliumCoralCuadro {
             return this.mascaras.get(id);
         }
 
-        boolean frio(int id, int x, int y, int z) {
-            return this.holders.get(id).value()
-                    .coldEnoughToSnow(new net.minecraft.core.BlockPos(x, y, z));
+        boolean frio(int id, net.minecraft.core.BlockPos pos) {
+            return this.holders.get(id).value().coldEnoughToSnow(pos);
         }
     }
 
@@ -261,26 +386,44 @@ public final class OrganelliumCoralCuadro {
     /** [DELTA] Las tablas POR COLUMNA de las reglas (vanilla al pie de la letra). */
     static OrganelliumCoralReglas.Tablas tablasDeReglas(
             OrganelliumCoralEscritura.Cuadro cuadro, int[] alturas, Ajustes a, int ruidosPorCol) {
+        return tablasDeReglas(cuadro.startX(), cuadro.startZ(), cuadro.blocksX(), cuadro.blocksZ(),
+                alturas, a, ruidosPorCol);
+    }
+
+    /**
+     * [DELTA] (2026-10-23) Las tablas POR COLUMNA sin el {@code Cuadro}: el camino residente no
+     * tiene ids (los tiene la GPU) y estas tablas solo necesitan la GEOMETRIA.
+     */
+    static OrganelliumCoralReglas.Tablas tablasDeReglas(
+            int baseX, int baseZ, int bx, int bz, int[] alturas, Ajustes a, int ruidosPorCol) {
         var sistema = a.estado().surfaceSystem();
         List<Object> nodosBioma = OrganelliumCoralReglas.nodosDeBioma(a.reglas());
         List<Object> nodosRuido = OrganelliumCoralReglas.nodosDeRuido(a.reglas());
-        int bx = cuadro.blocksX();
-        int bz = cuadro.blocksZ();
         int n = bx * bz;
         int[] profundidad = new int[n];
         float[] secundario = new float[n];
         int[] minSuperficie = new int[n];
         int[] bits = new int[n];
         float[] ruidos = new float[n * Math.max(1, ruidosPorCol)];
-        int baseX = cuadro.startX();
-        int baseZ = cuadro.startZ();
         // [DELTA] (2026-10-22) EL BIOMA SE CACHEA POR QUART (x>>2, z>>2).
         // POR QUE (medido): `a.bioma().en(wx,wz)` es `BiomeSource.getNoiseBiome` = 6 ruidos de
         // clima + la busqueda multi-noise del datapack = ~20-30 us. Se llamaba UNA vez por COLUMNA
         // (4.096 en una celda de 64x64 = 118-243 ms, el 40% del coste de la celda), pero el bioma
         // solo cambia cada 4 bloques => en la celda hay 256 quart-posiciones distintas => cache
         // por quart = 16x menos consultas, y los VALORES son identicos (no cambia la paridad).
-        java.util.Map<Long, Integer> biomas = new java.util.HashMap<>(512);
+        // [DELTA] (2026-10-23) EL BIOMA POR QUART EN UN ARRAY DENSO (no un HashMap<Long,Integer>).
+        // POR QUE: el cache era `Map<Long,Integer>` => 4.096 `Long` EMPAQUETADOS por celda (uno por
+        // columna) mas el hash de un long. La rejilla de quart de la celda es FIJA (bx/4 x bz/4:
+        // 256 en una celda de 64x64), asi que un `int[]` con -1 = "sin resolver" hace lo mismo con
+        // CERO asignaciones y una lectura de array.
+        int quartX = bx / 4;
+        int quartZ = bz / 4;
+        int[] biomasQuart = new int[quartX * quartZ];
+        java.util.Arrays.fill(biomasQuart, -1);
+        // [DELTA] (2026-10-23) UN SOLO BlockPos MUTABLE para `coldEnoughToSnow`: eran 4.096
+        // objetos por celda (uno por columna) solo para LEER tres enteros.
+        net.minecraft.core.BlockPos.MutableBlockPos posTemp =
+                new net.minecraft.core.BlockPos.MutableBlockPos();
         // [DELTA] (2026-10-22) la tabla por BIOMA (una mascara por bioma, no por columna).
         TablaBiomas tablaBiomas = new TablaBiomas(nodosBioma);
         // [DELTA] (2026-10-22) LOS NODOS DE RUIDO SE RESUELVEN UNA VEZ POR CELDA, no por columna:
@@ -383,12 +526,14 @@ public final class OrganelliumCoralCuadro {
                 long tb = System.nanoTime();
                 int idBioma = -1;
                 if (a.bioma() != null) {
-                    // El CACHE POR QUART guarda el ID resuelto: por columna es una lectura, no una
-                    // busqueda de registro. (^o^)
-                    Integer cacheado = biomas.computeIfAbsent(
-                            ((long) (wx >> 2) << 32) ^ ((wz >> 2) & 0xFFFFFFFFL),
-                            k -> tablaBiomas.id(a.bioma().en(wx, wz)));
-                    idBioma = cacheado;
+                    // [DELTA] El CACHE POR QUART es una LECTURA de array (antes: un Long empaquetado
+                    // + el hash de un long POR COLUMNA). (^o^)
+                    int qi = ((wx - baseX) >> 2) + quartX * ((wz - baseZ) >> 2);
+                    idBioma = biomasQuart[qi];
+                    if (idBioma < 0) {
+                        idBioma = tablaBiomas.id(a.bioma().en(wx, wz));
+                        biomasQuart[qi] = idBioma;
+                    }
                 }
                 nBioma += System.nanoTime() - tb;
                 int mascara = 0;
@@ -396,11 +541,12 @@ public final class OrganelliumCoralCuadro {
                     avisarSinBioma();
                 } else {
                     mascara = tablaBiomas.mascara(idBioma);
-                    if (tablaBiomas.frio(idBioma, wx, alturas[col] + 1, wz)) {
+                    posTemp.set(wx, alturas[col] + 1, wz);
+                    if (tablaBiomas.frio(idBioma, posTemp)) {
                         mascara |= 1 << OrganelliumCoralReglas.BIT_TEMPERATURA;
                     }
                 }
-                if (esPendiente(cuadro, alturas, x, z, wx, wz)) {
+                if (esPendiente(baseX, baseZ, bx, bz, alturas, x, z, wx, wz)) {
                     mascara |= 1 << OrganelliumCoralReglas.BIT_PENDIENTE;
                 }
                 bits[col] = mascara;
@@ -458,31 +604,31 @@ public final class OrganelliumCoralCuadro {
     /**
      * [DELTA] vanilla: la condicion {@code steep} (el heightmap del CHUNK con su recorte 0..15).
      */
-    private static boolean esPendiente(OrganelliumCoralEscritura.Cuadro cuadro, int[] alturas,
+    private static boolean esPendiente(int startX, int startZ, int bx, int bz, int[] alturas,
                                        int x, int z, int wx, int wz) {
         int lx = wx & 15;
         int lz = wz & 15;
-        int baseX = (wx & ~15) - cuadro.startX();
-        int baseZ = (wz & ~15) - cuadro.startZ();
+        int baseX = (wx & ~15) - startX;
+        int baseZ = (wz & ~15) - startZ;
         int k = Math.max(lz - 1, 0);
         int l = Math.min(lz + 1, 15);
-        int h1 = tope(alturas, cuadro, baseX + lx, baseZ + k);
-        int h2 = tope(alturas, cuadro, baseX + lx, baseZ + l);
+        int h1 = tope(alturas, bx, bz, baseX + lx, baseZ + k);
+        int h2 = tope(alturas, bx, bz, baseX + lx, baseZ + l);
         if (h2 >= h1 + 4) {
             return true;
         }
         int k1 = Math.max(lx - 1, 0);
         int l1 = Math.min(lx + 1, 15);
-        int h3 = tope(alturas, cuadro, baseX + k1, baseZ + lz);
-        int h4 = tope(alturas, cuadro, baseX + l1, baseZ + lz);
+        int h3 = tope(alturas, bx, bz, baseX + k1, baseZ + lz);
+        int h4 = tope(alturas, bx, bz, baseX + l1, baseZ + lz);
         return h3 >= h4 + 4;
     }
 
-    private static int tope(int[] alturas, OrganelliumCoralEscritura.Cuadro cuadro, int x, int z) {
-        if (x < 0 || z < 0 || x >= cuadro.blocksX() || z >= cuadro.blocksZ()) {
+    private static int tope(int[] alturas, int bx, int bz, int x, int z) {
+        if (x < 0 || z < 0 || x >= bx || z >= bz) {
             return 0;
         }
-        int v = alturas[x + cuadro.blocksX() * z];
+        int v = alturas[x + bx * z];
         // vanilla usa getHeight (el bloque encima del ultimo solido); la comparacion es de
         // diferencias => usar el ultimo solido es equivalente, y -1 (columna vacia) = 0.
         return v + 1;

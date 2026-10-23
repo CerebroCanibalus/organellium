@@ -189,7 +189,51 @@ public final class OrganelliumGpuMedula {
         }
 
         /**
-         * [DELTA] (2026-10-21) CON EL ORIGEN DE OTRA CELDA: el programa NO cuece el origen (va en
+         * [DELTA] (2026-10-23) EL UPSAMPLE SIN READBACK: escribe el campo en {@code bufSalida}
+         * (de la VRAM) y NO lo lee. Los buffers los pone el llamador ({@code bufLat} cambia con la
+         * celda: compartirlo entre celdas era una carrera latente).
+         *
+         * @return el mismo {@code bufSalida} (para encadenar)
+         */
+        public long upsampleEn(long bufLat, long bufSalida, float[] packedEnviar, int fillerCount,
+                               int latSize, int nBlocks, OrganelliumDfClCompiler.SlotParams origen) {
+            if (fillerCount != compiled.fillerOrder.size()) {
+                throw new IllegalArgumentException("faltan fillers: espero "
+                        + compiled.fillerOrder.size() + " y me pasan " + fillerCount);
+            }
+            if (packedEnviar.length < fillerCount * latSize) {
+                throw new IllegalArgumentException("el lattice empaquetado no llega: "
+                        + packedEnviar.length + " < " + (fillerCount * latSize));
+            }
+            upload(bufLat, packedEnviar);
+
+            CL10.clSetKernelArg1p(kernel, 0, bufLat);
+            CL10.clSetKernelArg1p(kernel, 1, bufPerms);
+            CL10.clSetKernelArg1p(kernel, 2, bufOxys);
+            CL10.clSetKernelArg1p(kernel, 3, bufAmps);
+            CL10.clSetKernelArg1p(kernel, 4, bufLeafParams);
+            CL10.clSetKernelArg1i(kernel, 5, origen.firstX());
+            CL10.clSetKernelArg1i(kernel, 6, origen.firstY());
+            CL10.clSetKernelArg1i(kernel, 7, origen.firstZ());
+            CL10.clSetKernelArg1i(kernel, 8, origen.blocksX());
+            CL10.clSetKernelArg1i(kernel, 9, origen.blocksY());
+            CL10.clSetKernelArg1i(kernel, 10, origen.blocksZ());
+            CL10.clSetKernelArg1p(kernel, 11, bufSalida);
+            CL10.clSetKernelArg1i(kernel, 12, nBlocks);
+
+            PointerBuffer gws = MemoryUtil.memCallocPointer(1);
+            gws.put(0, ((long) nBlocks + 63L) / 64L * 64L);
+            PointerBuffer lws = MemoryUtil.memCallocPointer(1);
+            lws.put(0, 64);
+            CL10.clEnqueueNDRangeKernel(queue, kernel, 1, null, gws, lws, null, null);
+            CL10.clFinish(queue);
+            MemoryUtil.memFree(gws);
+            MemoryUtil.memFree(lws);
+            return bufSalida;
+        }
+
+        /**
+         * [DELTA] (2026-10-23) CON EL ORIGEN DE OTRA CELDA: el programa NO cuece el origen (va en
          * los argumentos 5/6/7 del kernel) =&gt; UNA sesion sirve a TODAS las celdas de la misma
          * geometria. Sin esto se construia un programa CL por celda (medido: el pregen pasaba de
          * 36,5 a 7,3 ch/s).

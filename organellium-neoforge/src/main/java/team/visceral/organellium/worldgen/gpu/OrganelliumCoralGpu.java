@@ -1,0 +1,674 @@
+// [DELTA] Organellium (2026-10-23) - Module: neoforge
+package team.visceral.organellium.worldgen.gpu;
+
+import org.lwjgl.BufferUtils;
+import org.lwjgl.PointerBuffer;
+import org.lwjgl.opencl.CL10;
+import org.lwjgl.system.MemoryUtil;
+
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+import java.nio.LongBuffer;
+
+/**
+ * [DELTA] EL PIPELINE RESIDENTE DEL CORAL: el campo <b>nunca sale de la VRAM</b>.
+ *
+ * <p><b>POR QUE EXISTE</b> (medido el 2026-10-23): la cadena vieja movia el campo por PCIe
+ * <b>cuatro veces por celda</b> y ademas <b>compilaba el programa de la corona y el de la monda en
+ * CADA celda</b>:
+ * <pre>
+ *   medula  -&gt; readback 6,3 MB (float x 1,57 M)
+ *   corona  -&gt; SUBE el campo otra vez 6,3 MB   (+ clBuildProgram por celda)
+ *   monda   -&gt; SUBE el campo otra vez 6,3 MB   (+ clBuildProgram por celda)
+ *   rinon   -&gt; SUBE el campo otra vez 6,3 MB
+ *   componer (CPU, 1,57 M iteraciones)  +  topes (CPU, 1,57 M)  +  volcar (98.304 set/chunk)
+ * </pre>
+ * Eso son ~30 MB host-&gt;device y ~11 MB device-&gt;host por celda, mas tres compilaciones de
+ * programa. <b>Nada de eso es "el coste de la GPU": es coste de mover y de recompilar.</b>
+ *
+ * <p>AHORA: UN solo programa (compilado UNA vez), los buffers de la celda se crean UNA vez por hilo
+ * y se reusan, y la cadena entera corre en la GPU:
+ * <pre>
+ *   medula -&gt; corona -&gt; monda -&gt; rinon -&gt; componer -&gt; reglas -&gt; topes -&gt; empaquetar
+ *                                                                          |
+ *                                              READBACK: solo las SECCIONES empaquetadas
+ * </pre>
+ * La CPU recibe los {@code long[]} ya empaquetados (el formato exacto de
+ * {@code SimpleBitStorage}) y hace <b>una asignacion por seccion</b> en vez de 4.096
+ * {@code set}. <b>La CPU no toca un solo bloque.</b>
+ *
+ * <p><b>LO QUE ESTA CLASE NO PUEDE QUITAR</b> (declarado): {@code PalettedContainer} y
+ * {@code LevelChunkSection} son objetos Java; la <i>instalacion</i> de la seccion es una llamada de
+ * CPU. Pero es 1 por seccion (24 por chunk), no 98.304 por chunk.
+ *
+ * <p><b>EL ORDEN DE LOS LONG</b>: el de vanilla, comprobado en
+ * {@code build/_extract/net/minecraft/util/SimpleBitStorage.java} y en
+ * {@code PalettedContainer.Strategy.getIndex}:
+ * <pre>
+ *   indice de bloque en la seccion = (y &lt;&lt; 8) | (z &lt;&lt; 4) | x      (Strategy(4))
+ *   long = indice / valoresPorLong,  desplazamiento = (indice % valoresPorLong) * bits
+ * </pre>
+ * <b>Si esto se cambia, el mundo sale con los bloques barajados</b> (y el test de seccion lo caza).
+ */
+public final class OrganelliumCoralGpu {
+
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU");
+
+    /** [DELTA] Gate del pipeline residente (`organellium.coral.gpu.residente`). */
+    public static final boolean RESIDENTE =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.gpu.residente", "true"));
+
+    /**
+     * [DELTA] TODOS los kernels de la celda en UN programa (una sola {@code clBuildProgram}).
+     *
+     * <p>El de la medula, el del rinon y el de las reglas NO estan aqui: dependen de la fuente
+     * compilada (el arbol, la barrera) y ya se cachean por identidad. Estos cinco son fijos.
+     */
+    private static final String SRC = """
+            #pragma OPENCL FP_CONTRACT OFF
+
+            // ---- LA CORONA: la iso-altura por columna (el primer y, de arriba abajo, con
+            // sustancia > umbral). Identica a OrganelliumGpuCorona (alli esta la version con
+            // readback, que es la puerta de paridad).
+            __kernel void corona(__global const float *field,
+                                 __global const float *beard,
+                                 const int blocksX,
+                                 const int blocksY,
+                                 const int blocksZ,
+                                 const float threshold,
+                                 __global int *heights) {
+                int col = get_global_id(0);
+                if (col >= blocksX * blocksZ) { return; }
+                int x = col % blocksX;
+                int z = col / blocksX;
+                int h = -1;
+                for (int y = blocksY - 1; y >= 0; y--) {
+                    float v = field[x + blocksX * (y + blocksY * z)];
+                    if (beard != 0) { v += beard[x + blocksX * (y + blocksY * z)]; }
+                    if (v > threshold) { h = y; break; }
+                }
+                heights[col] = h;
+            }
+
+            // ---- LA MONDA: roca (1) o aire (0). La banda coherente bajo la corona manda; por
+            // debajo, la regla de vanilla (sustancia > umbral).
+            __kernel void monda(__global const float *field,
+                                __global const float *beard,
+                                __global const int *heights,
+                                const int blocksX,
+                                const int blocksY,
+                                const int blocksZ,
+                                const int banda,
+                                const float threshold,
+                                __global uchar *mascara) {
+                int idx = get_global_id(0);
+                if (idx >= blocksX * blocksY * blocksZ) { return; }
+                int x = idx % blocksX;
+                int y = (idx / blocksX) % blocksY;
+                int z = idx / (blocksX * blocksY);
+                int h = heights[x + blocksX * z];
+                uchar solido = 0;
+                if (h >= 0) {
+                    if (y > h) {
+                        solido = 0;
+                    } else if (y >= h - banda) {
+                        solido = 1;
+                    } else {
+                        float v = field[idx];
+                        if (beard != 0) { v += beard[idx]; }
+                        solido = (v > threshold) ? (uchar)1 : (uchar)0;
+                    }
+                }
+                mascara[idx] = solido;
+            }
+
+            // ---- LA BASE: la monda (roca/aire) + el rinon (agua/lava) => un id de paleta.
+            // Era un bucle de 1,57 M en la CPU (`OrganelliumCoralEscritura.componer`).
+            __kernel void componer(__global const uchar *roca,
+                                   __global const uchar *fluido,
+                                   __global uchar *ids,
+                                   const int idAire,
+                                   const int idRoca,
+                                   const int idAgua,
+                                   const int idLava,
+                                   const int n) {
+                int i = get_global_id(0);
+                if (i >= n) { return; }
+                uchar r = roca[i];
+                if (r != (uchar)0) {
+                    ids[i] = (uchar)idRoca;
+                } else {
+                    uchar f = fluido[i];
+                    ids[i] = (uchar)((f == (uchar)1) ? idAgua : ((f == (uchar)2) ? idLava : idAire));
+                }
+            }
+
+            // ---- LOS TOPES: el bloque mas alto no-aire por columna (el WORLD_SURFACE_WG que
+            // pide la maquina de estados de las reglas). Era un bucle de 1,57 M en la CPU.
+            __kernel void topes(__global const uchar *ids,
+                                const int blocksX,
+                                const int blocksY,
+                                const int blocksZ,
+                                const int idAire,
+                                __global int *topes) {
+                int col = get_global_id(0);
+                if (col >= blocksX * blocksZ) { return; }
+                int x = col % blocksX;
+                int z = col / blocksX;
+                int t = -1;
+                for (int y = blocksY - 1; y >= 0; y--) {
+                    if (ids[x + blocksX * (y + blocksY * z)] != (uchar)idAire) { t = y; break; }
+                }
+                topes[col] = t;
+            }
+
+            // ---- EL EMPAQUETADO: ids -> long[] con el layout EXACTO de SimpleBitStorage, mas
+            // las cuentas que vanilla recalcula con 4.096 `get` por seccion (recalcBlockCounts).
+            //
+            // UN work-item por SECCION (no por bloque): el long de destino depende del indice
+            // vanilla (y<<8|z<<4|x), que NO es el orden del cuadro (x + bx*(y + by*z)) => dentro de
+            // la seccion hay que traducir, y eso se hace aqui, en la GPU.
+            __kernel void empaquetar(__global const uchar *ids,
+                                     __global const int *tabVacio,
+                                     __global const int *tabFluido,
+                                     __global const int *tabTickBloque,
+                                     __global const int *tabTickFluido,
+                                     const int blocksX,
+                                     const int blocksY,
+                                     const int blocksZ,
+                                     const int bits,
+                                     const int valoresPorLong,
+                                     const int longsPorSeccion,
+                                     const int secY,
+                                     const int secX,
+                                     __global long *longs,
+                                     __global int *uniforme,
+                                     __global int *noAire,
+                                     __global int *ticking,
+                                     __global int *tickingFluido,
+                                     __global int *fluidoCuenta) {
+                int sec = get_global_id(0);
+                int total = (blocksX / 16) * (blocksY / 16) * (blocksZ / 16);
+                if (sec >= total) { return; }
+                // EL ORDEN ES `((cz * secX + cx) * secY + sy)`: se documenta en Empaquetado.seccion
+                // y el test de la seccion lo comprueba seccion a seccion. Si esto se cambia, el
+                // mundo sale con los trozos intercambiados (y sin ningun error). (o_O)
+                int sy = sec % secY;
+                int resto = sec / secY;
+                int cx = resto % secX;
+                int cz = resto / secX;
+
+                int base = sec * longsPorSeccion;
+                for (int i = 0; i < longsPorSeccion; i++) { longs[base + i] = 0L; }
+
+                int primero = -1;
+                int uni = 1;
+                int na = 0;
+                int tk = 0;
+                int tkf = 0;
+                int nf = 0;
+                for (int i = 0; i < 4096; i++) {
+                    int x = i & 15;
+                    int z = (i >> 4) & 15;
+                    int y = i >> 8;
+                    int lx = cx * 16 + x;
+                    int ly = sy * 16 + y;
+                    int lz = cz * 16 + z;
+                    int id = ids[lx + blocksX * (ly + blocksY * lz)];
+                    if (primero < 0) { primero = id; } else if (id != primero) { uni = 0; }
+                    if (tabVacio[id] != 0) {
+                        na++;
+                        if (tabTickBloque[id] != 0) { tk++; }
+                    }
+                    if (tabFluido[id] != 0) {
+                        na++;
+                        nf++;
+                        if (tabTickFluido[id] != 0) { tkf++; }
+                    }
+                    int li = i / valoresPorLong;
+                    int sh = (i - li * valoresPorLong) * bits;
+                    longs[base + li] |= ((long)id) << sh;
+                }
+                uniforme[sec] = uni == 1 ? primero : -1;
+                noAire[sec] = na;
+                ticking[sec] = tk;
+                tickingFluido[sec] = tkf;
+                fluidoCuenta[sec] = nf;
+            }
+            """;
+
+    // ---- los programas (una vez por proceso) ----
+
+    private static long prog;
+    private static long kCorona;
+    private static long kMonda;
+    private static long kComponer;
+    private static long kTopes;
+    private static long kEmpaquetar;
+
+    private OrganelliumCoralGpu() {
+    }
+
+    private static void asegurarPrograma(OrganelliumGpuDevice dev) {
+        if (prog != 0) {
+            return;
+        }
+        synchronized (OrganelliumCoralGpu.class) {
+            if (prog != 0) {
+                return;
+            }
+            IntBuffer err = BufferUtils.createIntBuffer(1);
+            long p = CL10.clCreateProgramWithSource(dev.context(), new CharSequence[]{SRC}, err);
+            if (p == 0 || err.get(0) != CL10.CL_SUCCESS) {
+                throw new IllegalStateException("clCreateProgramWithSource(coral gpu) fallo (err="
+                        + err.get(0) + ")");
+            }
+            PointerBuffer devs = MemoryUtil.memCallocPointer(1);
+            devs.put(0, dev.device());
+            int buildErr = CL10.clBuildProgram(p, devs, "", null, 0);
+            MemoryUtil.memFree(devs);
+            if (buildErr != CL10.CL_SUCCESS) {
+                dev.logBuildError(p, buildErr);
+                throw new IllegalStateException("clBuildProgram(coral gpu) fallo (err="
+                        + buildErr + ")");
+            }
+            IntBuffer kErr = BufferUtils.createIntBuffer(1);
+            kCorona = CL10.clCreateKernel(p, "corona", kErr);
+            kMonda = CL10.clCreateKernel(p, "monda", kErr);
+            kComponer = CL10.clCreateKernel(p, "componer", kErr);
+            kTopes = CL10.clCreateKernel(p, "topes", kErr);
+            kEmpaquetar = CL10.clCreateKernel(p, "empaquetar", kErr);
+            if (kCorona == 0 || kMonda == 0 || kComponer == 0 || kTopes == 0 || kEmpaquetar == 0) {
+                throw new IllegalStateException("clCreateKernel(coral gpu) fallo (err="
+                        + kErr.get(0) + ")");
+            }
+            LOGGER.info("[W-GPU coral] pipeline residente compilado ({} chars, 5 kernels)",
+                    SRC.length());
+            prog = p;
+        }
+    }
+
+    /**
+     * [DELTA] LOS BUFFERS DE UNA CELDA, POR HILO Y REUSADOS.
+     *
+     * <p>POR QUE POR HILO: dos celdas pueden estar en vuelo a la vez (el latido del Corazon y la
+     * produccion a demanda del hilo de worldgen). Compartir un buffer de 6,3 MB entre las dos
+     * mezclaria los dos campos. Antes la sesion de la medula compartia `bufLat`/`bufOut` entre
+     * TODAS las celdas: era una carrera latente.
+     *
+     * <p>POR QUE REUSADOS: `clCreateBuffer` es una llamada al driver; siete por celda eran siete
+     * llamadas y siete asignaciones de VRAM por celda.
+     */
+    public static final class Construccion implements AutoCloseable {
+        private final int nBlocks;
+        private final int nCols;
+        private final int secX;
+        private final int secY;
+        private final int secZ;
+        private final int bits;
+        private final int longsPorSec;
+
+        // device
+        private long bufField;
+        private long bufLat;
+        private int bufLatFloats;
+        private long bufHeights;
+        private long bufRoca;
+        private long bufFluido;
+        private long bufIds;
+        private long bufTopes;
+        private long bufLongs;
+        private long bufUniforme;
+        private long bufNoAire;
+        private long bufTicking;
+        private long bufTickingFluido;
+        private long bufFluidoCuenta;
+
+        // host (los que la CPU necesita de verdad)
+        public final int[] alturas;
+        public final int[] topes;
+        public final int[] uniforme;
+        public final int[] noAire;
+        public final int[] ticking;
+        public final int[] tickingFluido;
+        public final int[] fluidoCuenta;
+        public final long[] longs;
+
+        public long bufFluido() {
+            return this.bufFluido;
+        }
+
+        /** [DELTA] El buffer del lattice (fillerCount x latSize floats), reusado por celda. */
+        public long bufLat(int floats) {
+            if (this.bufLat != 0 && this.bufLatFloats == floats) {
+                return this.bufLat;
+            }
+            if (this.bufLat != 0) {
+                CL10.clReleaseMemObject(this.bufLat);
+            }
+            this.bufLat = CL10.clCreateBuffer(OrganelliumGpuDevice.get().context(),
+                    (long) CL10.CL_MEM_READ_ONLY, (long) floats * 4L, null);
+            this.bufLatFloats = floats;
+            if (this.bufLat == 0) {
+                throw new IllegalStateException("clCreateBuffer(lattice) fallo: " + floats
+                        + " floats (o_O)");
+            }
+            return this.bufLat;
+        }
+
+        public long bufRoca() {
+            return this.bufRoca;
+        }
+
+        Construccion(OrganelliumGpuDevice dev, int blocksX, int blocksY, int blocksZ, int bits) {
+            this.nBlocks = blocksX * blocksY * blocksZ;
+            this.nCols = blocksX * blocksZ;
+            this.secX = blocksX / 16;
+            this.secY = blocksY / 16;
+            this.secZ = blocksZ / 16;
+            this.bits = bits;
+            this.longsPorSec = (4096 + (64 / bits) - 1) / (64 / bits);
+            long ctx = dev.context();
+            this.bufField = CL10.clCreateBuffer(ctx, CL10.CL_MEM_READ_WRITE,
+                    (long) this.nBlocks * 4L, null);
+            this.bufHeights = CL10.clCreateBuffer(ctx, CL10.CL_MEM_READ_WRITE,
+                    (long) this.nCols * 4L, null);
+            this.bufRoca = CL10.clCreateBuffer(ctx, CL10.CL_MEM_READ_WRITE, (long) this.nBlocks, null);
+            this.bufFluido = CL10.clCreateBuffer(ctx, CL10.CL_MEM_READ_WRITE, (long) this.nBlocks, null);
+            this.bufIds = CL10.clCreateBuffer(ctx, CL10.CL_MEM_READ_WRITE, (long) this.nBlocks, null);
+            this.bufTopes = CL10.clCreateBuffer(ctx, CL10.CL_MEM_READ_WRITE,
+                    (long) this.nCols * 4L, null);
+            int secTotal = this.secX * this.secY * this.secZ;
+            this.bufLongs = CL10.clCreateBuffer(ctx, CL10.CL_MEM_READ_WRITE,
+                    (long) secTotal * this.longsPorSec * 8L, null);
+            this.bufUniforme = CL10.clCreateBuffer(ctx, CL10.CL_MEM_READ_WRITE,
+                    (long) secTotal * 4L, null);
+            this.bufNoAire = CL10.clCreateBuffer(ctx, CL10.CL_MEM_READ_WRITE,
+                    (long) secTotal * 4L, null);
+            this.bufTicking = CL10.clCreateBuffer(ctx, CL10.CL_MEM_READ_WRITE,
+                    (long) secTotal * 4L, null);
+            this.bufTickingFluido = CL10.clCreateBuffer(ctx, CL10.CL_MEM_READ_WRITE,
+                    (long) secTotal * 4L, null);
+            this.bufFluidoCuenta = CL10.clCreateBuffer(ctx, CL10.CL_MEM_READ_WRITE,
+                    (long) secTotal * 4L, null);
+            this.alturas = new int[this.nCols];
+            this.topes = new int[this.nCols];
+            this.uniforme = new int[secTotal];
+            this.noAire = new int[secTotal];
+            this.ticking = new int[secTotal];
+            this.tickingFluido = new int[secTotal];
+            this.fluidoCuenta = new int[secTotal];
+            this.longs = new long[secTotal * this.longsPorSec];
+            if (this.bufField == 0 || this.bufLongs == 0 || this.bufIds == 0) {
+                throw new IllegalStateException("clCreateBuffer(coral gpu) fallo: la VRAM no "
+                        + "alcanza para la celda (" + this.nBlocks + " bloques) (o_O)");
+            }
+        }
+
+        public long bufField() {
+            return this.bufField;
+        }
+
+        public long bufIds() {
+            return this.bufIds;
+        }
+
+        public long bufTopes() {
+            return this.bufTopes;
+        }
+
+        public int bits() {
+            return this.bits;
+        }
+
+        @Override
+        public void close() {
+            for (long b : new long[]{this.bufField, this.bufLat, this.bufHeights, this.bufRoca,
+                    this.bufFluido, this.bufIds, this.bufTopes, this.bufLongs, this.bufUniforme,
+                    this.bufNoAire, this.bufTicking, this.bufTickingFluido, this.bufFluidoCuenta}) {
+                if (b != 0) {
+                    CL10.clReleaseMemObject(b);
+                }
+            }
+            this.bufField = 0;
+            this.bufIds = 0;
+            this.bufLongs = 0;
+        }
+    }
+
+    /** [DELTA] El valor por defecto de `valoresPorLong` con 8 bits (el ancho del atlas interno). */
+    private static final ThreadLocal<Construccion> POR_HILO = new ThreadLocal<>();
+
+    /**
+     * [DELTA] La construccion de este hilo, dimensionada para la celda (se reusa).
+     *
+     * <p>El ANCHO DE BITS entra aqui porque decide el largo de la seccion empaquetada
+     * ({@code (4096 + vpl - 1) / vpl} longs): con 4 bits son 256 longs y con 8 son 512. Si cambia
+     * (otra paleta: otro mundo), la construccion se rehace.
+     */
+    public static Construccion construccion(OrganelliumGpuDevice dev, int bx, int by, int bz,
+                                            int bits) {
+        Construccion c = POR_HILO.get();
+        if (c != null && c.nBlocks == bx * by * bz && c.bits == bits) {
+            return c;
+        }
+        if (c != null) {
+            c.close();
+        }
+        c = new Construccion(dev, bx, by, bz, bits);
+        POR_HILO.set(c);
+        return c;
+    }
+
+    // ---- LAS ETAPAS (todas escriben en VRAM; ninguna vuelve a la CPU) ----
+
+    /**
+     * [DELTA] Sube los ids de una celda (lo usa la PUERTA de la seccion empaquetada y el camino
+     * de respaldo; en produccion los ids los produce {@code componer} + {@code reglas} en la GPU).
+     */
+    public static void subirIds(OrganelliumGpuDevice dev, Construccion cons, byte[] ids) {
+        ByteBuffer bb = BufferUtils.createByteBuffer(cons.nBlocks);
+        bb.put(ids);
+        bb.flip();
+        CL10.clEnqueueWriteBuffer(dev.queue(), cons.bufIds, true, 0L, bb, null, null);
+    }
+
+    /** [DELTA] Sube el CAMPO de una celda (lo usa la PUERTA de paridad del camino residente). */
+    public static void subirCampo(OrganelliumGpuDevice dev, Construccion cons, float[] campo) {
+        ByteBuffer bb = BufferUtils.createByteBuffer(cons.nBlocks * 4);
+        bb.asFloatBuffer().put(campo);
+        CL10.clEnqueueWriteBuffer(dev.queue(), cons.bufField, true, 0L, bb, null, null);
+    }
+
+    /** [DELTA] corona: escribe las alturas en la VRAM ({@code cons.alturas} es la copia del host). */
+    public static void corona(OrganelliumGpuDevice dev, Construccion cons, long bufBeard,
+                              int bx, int by, int bz, float threshold) {
+        asegurarPrograma(dev);
+        CL10.clSetKernelArg1p(kCorona, 0, cons.bufField);
+        CL10.clSetKernelArg1p(kCorona, 1, bufBeard);
+        CL10.clSetKernelArg1i(kCorona, 2, bx);
+        CL10.clSetKernelArg1i(kCorona, 3, by);
+        CL10.clSetKernelArg1i(kCorona, 4, bz);
+        CL10.clSetKernelArg1f(kCorona, 5, threshold);
+        CL10.clSetKernelArg1p(kCorona, 6, cons.bufHeights);
+        dispatch(dev, kCorona, cons.nCols);
+        IntBuffer out = BufferUtils.createIntBuffer(cons.nCols);
+        CL10.clEnqueueReadBuffer(dev.queue(), cons.bufHeights, true, 0L, out, null, null);
+        out.get(cons.alturas);
+    }
+
+    /** [DELTA] monda: la mascara de roca en la VRAM. */
+    public static void monda(OrganelliumGpuDevice dev, Construccion cons, long bufBeard,
+                             int bx, int by, int bz, int banda, float threshold) {
+        asegurarPrograma(dev);
+        CL10.clSetKernelArg1p(kMonda, 0, cons.bufField);
+        CL10.clSetKernelArg1p(kMonda, 1, bufBeard);
+        CL10.clSetKernelArg1p(kMonda, 2, cons.bufHeights);
+        CL10.clSetKernelArg1i(kMonda, 3, bx);
+        CL10.clSetKernelArg1i(kMonda, 4, by);
+        CL10.clSetKernelArg1i(kMonda, 5, bz);
+        CL10.clSetKernelArg1i(kMonda, 6, banda);
+        CL10.clSetKernelArg1f(kMonda, 7, threshold);
+        CL10.clSetKernelArg1p(kMonda, 8, cons.bufRoca);
+        dispatch(dev, kMonda, cons.nBlocks);
+    }
+
+    /** [DELTA] componer: roca + fluido =&gt; ids (en la VRAM). */
+    public static void componer(OrganelliumGpuDevice dev, Construccion cons,
+                                int idAire, int idRoca, int idAgua, int idLava) {
+        asegurarPrograma(dev);
+        CL10.clSetKernelArg1p(kComponer, 0, cons.bufRoca);
+        CL10.clSetKernelArg1p(kComponer, 1, cons.bufFluido);
+        CL10.clSetKernelArg1p(kComponer, 2, cons.bufIds);
+        CL10.clSetKernelArg1i(kComponer, 3, idAire);
+        CL10.clSetKernelArg1i(kComponer, 4, idRoca);
+        CL10.clSetKernelArg1i(kComponer, 5, idAgua);
+        CL10.clSetKernelArg1i(kComponer, 6, idLava);
+        CL10.clSetKernelArg1i(kComponer, 7, cons.nBlocks);
+        dispatch(dev, kComponer, cons.nBlocks);
+    }
+
+    /** [DELTA] topes: el ultimo bloque no-aire por columna (a la VRAM y al host, 4.096 ints). */
+    public static void topes(OrganelliumGpuDevice dev, Construccion cons, int bx, int by, int bz,
+                             int idAire) {
+        asegurarPrograma(dev);
+        CL10.clSetKernelArg1p(kTopes, 0, cons.bufIds);
+        CL10.clSetKernelArg1i(kTopes, 1, bx);
+        CL10.clSetKernelArg1i(kTopes, 2, by);
+        CL10.clSetKernelArg1i(kTopes, 3, bz);
+        CL10.clSetKernelArg1i(kTopes, 4, idAire);
+        CL10.clSetKernelArg1p(kTopes, 5, cons.bufTopes);
+        dispatch(dev, kTopes, cons.nCols);
+        IntBuffer out = BufferUtils.createIntBuffer(cons.nCols);
+        CL10.clEnqueueReadBuffer(dev.queue(), cons.bufTopes, true, 0L, out, null, null);
+        out.get(cons.topes);
+    }
+
+    /**
+     * [DELTA] EL EMPAQUETADO: la ultima etapa. Devuelve la seccion ya en el formato de
+     * {@code SimpleBitStorage} y las cuentas de vanilla.
+     */
+    public static OrganelliumCoralEscritura.Empaquetado empaquetar(
+            OrganelliumGpuDevice dev, Construccion cons,
+            int bx, int by, int bz,
+            int[] tabVacio, int[] tabFluido, int[] tabTickBloque, int[] tabTickFluido) {
+        asegurarPrograma(dev);
+        int bits = cons.bits;
+        int valoresPorLong = 64 / bits;
+        int longsPorSec = cons.longsPorSec;
+        if (longsPorSec != (4096 + valoresPorLong - 1) / valoresPorLong) {
+            throw new IllegalStateException("la construccion del coral no cuadra con sus bits ("
+                    + bits + ") (o_O)");
+        }
+        long ctx = dev.context();
+        IntBuffer err = BufferUtils.createIntBuffer(1);
+        long bVacio = ints(ctx, tabVacio, err);
+        long bFluido = ints(ctx, tabFluido, err);
+        long bTk = ints(ctx, tabTickBloque, err);
+        long bTkf = ints(ctx, tabTickFluido, err);
+        try {
+            CL10.clSetKernelArg1p(kEmpaquetar, 0, cons.bufIds);
+            CL10.clSetKernelArg1p(kEmpaquetar, 1, bVacio);
+            CL10.clSetKernelArg1p(kEmpaquetar, 2, bFluido);
+            CL10.clSetKernelArg1p(kEmpaquetar, 3, bTk);
+            CL10.clSetKernelArg1p(kEmpaquetar, 4, bTkf);
+            CL10.clSetKernelArg1i(kEmpaquetar, 5, bx);
+            CL10.clSetKernelArg1i(kEmpaquetar, 6, by);
+            CL10.clSetKernelArg1i(kEmpaquetar, 7, bz);
+            CL10.clSetKernelArg1i(kEmpaquetar, 8, bits);
+            CL10.clSetKernelArg1i(kEmpaquetar, 9, valoresPorLong);
+            CL10.clSetKernelArg1i(kEmpaquetar, 10, longsPorSec);
+            CL10.clSetKernelArg1i(kEmpaquetar, 11, cons.secY);
+            CL10.clSetKernelArg1i(kEmpaquetar, 12, cons.secX);
+            CL10.clSetKernelArg1p(kEmpaquetar, 13, cons.bufLongs);
+            CL10.clSetKernelArg1p(kEmpaquetar, 14, cons.bufUniforme);
+            CL10.clSetKernelArg1p(kEmpaquetar, 15, cons.bufNoAire);
+            CL10.clSetKernelArg1p(kEmpaquetar, 16, cons.bufTicking);
+            CL10.clSetKernelArg1p(kEmpaquetar, 17, cons.bufTickingFluido);
+            CL10.clSetKernelArg1p(kEmpaquetar, 18, cons.bufFluidoCuenta);
+            int secTotal = cons.secX * cons.secY * cons.secZ;
+            dispatch(dev, kEmpaquetar, secTotal);
+
+            ByteBuffer crudo = BufferUtils.createByteBuffer(cons.longs.length * 8);
+            CL10.clEnqueueReadBuffer(dev.queue(), cons.bufLongs, true, 0L, crudo, null, null);
+            crudo.asLongBuffer().get(cons.longs);
+            leerInts(dev, cons.bufUniforme, cons.uniforme);
+            leerInts(dev, cons.bufNoAire, cons.noAire);
+            leerInts(dev, cons.bufTicking, cons.ticking);
+            leerInts(dev, cons.bufTickingFluido, cons.tickingFluido);
+            leerInts(dev, cons.bufFluidoCuenta, cons.fluidoCuenta);
+        } finally {
+            liberar(bVacio);
+            liberar(bFluido);
+            liberar(bTk);
+            liberar(bTkf);
+        }
+        return new OrganelliumCoralEscritura.Empaquetado(cons.secX, cons.secY, cons.secZ, bits,
+                longsPorSec, cons.longs, cons.uniforme, cons.noAire, cons.ticking,
+                cons.tickingFluido, cons.fluidoCuenta);
+    }
+
+    // ---- infraestructura ----
+
+    private static void dispatch(OrganelliumGpuDevice dev, long kern, int n) {
+        PointerBuffer gws = MemoryUtil.memCallocPointer(1);
+        gws.put(0, ((long) n + 63L) / 64L * 64L);
+        PointerBuffer lws = MemoryUtil.memCallocPointer(1);
+        lws.put(0, 64);
+        CL10.clEnqueueNDRangeKernel(dev.queue(), kern, 1, null, gws, lws, null, null);
+        CL10.clFinish(dev.queue());
+        MemoryUtil.memFree(gws);
+        MemoryUtil.memFree(lws);
+    }
+
+    private static void leerInts(OrganelliumGpuDevice dev, long buf, int[] dst) {
+        IntBuffer out = BufferUtils.createIntBuffer(dst.length);
+        CL10.clEnqueueReadBuffer(dev.queue(), buf, true, 0L, out, null, null);
+        out.get(dst);
+    }
+
+    private static long ints(long ctx, int[] arr, IntBuffer err) {
+        ByteBuffer bb = BufferUtils.createByteBuffer(Math.max(4, arr.length * 4));
+        bb.asIntBuffer().put(arr);
+        return CL10.clCreateBuffer(ctx,
+                (long) CL10.CL_MEM_READ_ONLY | (long) CL10.CL_MEM_COPY_HOST_PTR, bb, err);
+    }
+
+    private static void liberar(long buf) {
+        if (buf != 0) {
+            CL10.clReleaseMemObject(buf);
+        }
+    }
+
+    /**
+     * [DELTA] El ancho en bits de la paleta: el MISMO que vanilla usaria para serializar la
+     * seccion (0 = valor unico, 4 = lineal, 5..8 = hashmap). No es `ceil(log2)` libre: un ancho
+     * que vanilla no espere corrompe el chunk al leerlo.
+     */
+    public static int bitsDe(int estados) {
+        return OrganelliumCoralEscritura.bitsDe(estados);
+    }
+
+    /**
+     * [DELTA] LAS TABLAS POR ID DE PALETA que necesita el empaquetado: son las cuentas de
+     * {@code LevelChunkSection.recalcBlockCounts} llevadas a tablas (una vez por celda, no 4.096
+     * veces por seccion).
+     */
+    public static int[][] tablasDeCuentas(java.util.List<net.minecraft.world.level.block.state.BlockState> estados) {
+        int n = estados.size();
+        int[] vacio = new int[n];
+        int[] fluido = new int[n];
+        int[] tickBloque = new int[n];
+        int[] tickFluido = new int[n];
+        for (int i = 0; i < n; i++) {
+            net.minecraft.world.level.block.state.BlockState st = estados.get(i);
+            net.minecraft.world.level.material.FluidState fs = st.getFluidState();
+            vacio[i] = st.isEmpty() ? 0 : 1;
+            fluido[i] = fs.isEmpty() ? 0 : 1;
+            tickBloque[i] = st.isRandomlyTicking() ? 1 : 0;
+            tickFluido[i] = fs.isRandomlyTicking() ? 1 : 0;
+        }
+        return new int[][]{vacio, fluido, tickBloque, tickFluido};
+    }
+}

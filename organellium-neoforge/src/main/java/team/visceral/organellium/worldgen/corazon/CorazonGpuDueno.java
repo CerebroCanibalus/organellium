@@ -23,9 +23,6 @@ import java.util.function.Function;
 public final class CorazonGpuDueno implements Corazon.Dueno {
 
     private final Function<CorazonCeldas.Celda, OrganelliumCoral.Session> sesiones;
-    /** [DELTA] (2026-10-22) CONCURRENTE: el latido entrega mientras otros hilos consultan. */
-    private final Map<CorazonCeldas.Celda, float[]> medulas =
-            new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * @param sesiones la sesion del coral de cada celda (el mundo la tiene: es el dueno del
@@ -37,26 +34,16 @@ public final class CorazonGpuDueno implements Corazon.Dueno {
 
     @Override
     public boolean tiene(CorazonCeldas.Celda celda) {
-        if (this.medulas.containsKey(celda)) {
-            return true;
-        }
         OrganelliumCoral.Session sesion = this.sesiones.apply(celda);
         if (sesion == null) {
             return false;
         }
-        // [DELTA] (2026-10-23) CONSULTA PURA. Antes llamaba a `medula()`, que (a) copia 5 x 14.161
-        // doubles y (b) PIDE el esqueleto si falta. El latido llama a esto por CADA pendiente y
-        // CADA ronda => tormenta O(n^2) medida: `sin_lattice=1.135.729`, `drops=840.842`,
-        // `servidas=57`. Ahora: 5 `containsKey` y, SOLO si estan todos, se ENSAMBLA una vez.
-        if (!sesion.esqueletoListo()) {
-            return false;
-        }
-        float[] medula = sesion.medula();      // aqui ya no pide: los 5 estan
-        if (medula == null) {
-            return false;
-        }
-        this.medulas.put(celda, medula);
-        return true;
+        // [DELTA] (2026-10-23) CONSULTA PURA, y SIN RETENER LA MEDULA.
+        // Antes `tiene()` llamaba a `medula()`: eso copiaba 5 x 14.161 doubles a float y guardaba
+        // el campo de 6,3 MB por celda en un mapa. Con el pipeline residente el campo NO vuelve a
+        // la CPU: lo unico que hay que saber aqui es si el esqueleto esta (5 `containsKey`).
+        // El ENSAMBLADO ocurre UNA vez, en `cuadro()`, cuando el Corazon entrega. (^o^)
+        return sesion.esqueletoListo();
     }
 
     @Override
@@ -70,40 +57,33 @@ public final class CorazonGpuDueno implements Corazon.Dueno {
         if (sesion == null) {
             return;
         }
-        sesion.medula();   // fire-and-forget: si falta, PIDE; si esta, no hace nada
+        // [DELTA] (2026-10-23) Solo se PIDE (fire-and-forget): `medula()` ademas hacia el readback
+        // de 6,3 MB que el camino residente ya no necesita.
+        if (!sesion.esqueletoListo()) {
+            sesion.empaquetarEsqueleto();
+        }
     }
 
-    /** [DELTA] La medula ya servida de una celda (o {@code null} si aun no esta). */
-    public float[] medula(CorazonCeldas.Celda celda) {
-        return this.medulas.get(celda);
-    }
-
-    /**
-     * [DELTA] El cuadro de una celda ya servida: el encadenado completo (corona, monda, riñon,
-     * base y reglas). Devuelve {@code null} si la medula no esta (nunca espera).
-     */
+    /** [DELTA] El cuadro de una celda ya servida (con el pipeline residente, o {@code null}). */
     public OrganelliumCoralEscritura.Cuadro cuadro(CorazonCeldas.Celda celda,
                                                    net.minecraft.world.level.StructureManager sm,
                                                    OrganelliumCoralCuadro.Ajustes ajustes) {
-        float[] medula = this.medulas.get(celda);
-        if (medula == null) {
-            return null;
-        }
         OrganelliumCoral.Session sesion = this.sesiones.apply(celda);
         if (sesion == null) {
             return null;
         }
         // [DELTA] (2026-10-22) SIN BARBA por celda (ver OrganelliumCoralCuadro.producir): la barba
         // es POR CHUNK; pedirla para los 16 con el region de uno fuerza a generar los vecinos.
-        return OrganelliumCoralCuadro.ensamblar(sesion.cell(), medula, null, ajustes);
+        return OrganelliumCoralCuadro.producirResidente(sesion, ajustes);
     }
 
-    /** [DELTA] Olvida una celda (cuando su chunk ya se entrego y no hay que retener la medula). */
+    /** [DELTA] Olvida una celda (cuando su chunk ya se entrego y no hay que retener nada). */
     public void olvidar(CorazonCeldas.Celda celda) {
-        this.medulas.remove(celda);
+        // Con el pipeline residente no se retiene NADA por celda (el campo vive en la VRAM): se
+        // conserva el metodo para no romper el contrato del Corazon. (⌒‿⌒)
     }
 
     public int enMemoria() {
-        return this.medulas.size();
+        return 0;
     }
 }
