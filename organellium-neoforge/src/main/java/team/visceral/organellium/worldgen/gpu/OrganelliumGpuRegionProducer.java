@@ -524,20 +524,13 @@ public final class OrganelliumGpuRegionProducer {
     private static void onda() {
         try {
             while (true) {
-                // [DELTA] (2026-10-22) INVERSION DE PRIORIDAD: EL PREFETCH CEDE ANTE EL CUADRO.
-                // POR QUE (medido, 3 reps): la onda encola 8 celdas x 5 kernels = 40 kernels bajo
-                // GPU_LOCK y el cuadro (corona/monda/rinon/reglas, 105-317 ms, TAMBIEN GPU) esperaba
-                // detras => `listos=60 latido=2 regiones=0` y las celdas se condenaban a vanilla
-                // antes de tener cuadro (`serv/celda=0`). El esqueleto es PREFETCH: se puede
-                // esperar. El cuadro es RUTA CRITICA: el chunk esta mirando. (￣ε￣＠)
-                while (CUADROS_EN_VUELO.get() > 0) {
-                    try {
-                        Thread.sleep(1L);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        return;
-                    }
-                }
+                // [DELTA] (2026-10-22) OJO - AQUI HUBO UN "YIELD" Y ERA UN CICLO DE DEPENDENCIA.
+                // Se hizo que la onda esperase mientras hubiera un cuadro en vuelo (para que la
+                // ruta critica no quedase detras de 40 kernels). MEDIDO: servidas=0/0/0 y -19,8%.
+                // MOTIVO: `producir()` EMPIEZA pidiendo el lattice (`sesion.medula()`), asi que
+                // bloquear la onda bloquea justo lo que el cuadro espera. La prioridad NO se puede
+                // resolver con contadores y sleeps: hace falta UN despachador de la GPU con
+                // prioridad real (una cola, un consumidor). Queda `CUADROS_EN_VUELO` como SONDA.
                 java.util.List<Pedido> lote = new java.util.ArrayList<>(MAX_CELDAS_POR_ONDA);
                 Pedido p;
                 while (lote.size() < MAX_CELDAS_POR_ONDA && (p = ONDA.poll()) != null) {
