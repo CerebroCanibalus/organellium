@@ -441,6 +441,20 @@ public final class OrganelliumCoralGpu {
     private static final ThreadLocal<Construccion> POR_HILO = new ThreadLocal<>();
 
     /**
+     * [DELTA] (2026-10-23) EL SEGUNDO JUEGO DE BUFFERS (el doble buffer del pipeline de dos celdas).
+     *
+     * <p><b>POR QUE HACEN FALTA DOS</b> (leido en `ensamblarResidente`): las 8 etapas de una celda son
+     * DEPENDIENTES, asi que el unico solapamiento posible es ENTRE CELDAS: mientras la celda N ocupa
+     * el juego A (la GPU trabaja en ella), la N+1 llena el B. Con un solo juego, la N+1 no puede
+     * empezar hasta que la N suelte el campo.
+     *
+     * <p><b>LA LANDMINE QUE ESTO EVITA</b>: el `Empaquetado` ya tuvo un bug de aliasing (arrays
+     * compartidos entre celdas). Dos juegos SEPARADOS, y un test que comprueba que los handles no se
+     * solapan, es la unica forma de que el pipeline no se pise.
+     */
+    private static final ThreadLocal<Construccion> POR_HILO_B = new ThreadLocal<>();
+
+    /**
      * [DELTA] La construccion de este hilo, dimensionada para la celda (se reusa).
      *
      * <p>El ANCHO DE BITS entra aqui porque decide el largo de la seccion empaquetada
@@ -458,6 +472,26 @@ public final class OrganelliumCoralGpu {
         }
         c = new Construccion(dev, bx, by, bz, bits);
         POR_HILO.set(c);
+        return c;
+    }
+
+    /**
+     * [DELTA] (2026-10-23) EL JUEGO B del doble buffer (ver {@link #POR_HILO_B}).
+     *
+     * <p>Misma cache por hilo y mismas dimensiones que {@link #construccion}, pero en OTROS buffers.
+     * El pipeline de dos celdas usa A para la celda en curso y B para la siguiente.
+     */
+    public static Construccion construccionB(OrganelliumGpuDevice dev, int bx, int by, int bz,
+                                             int bits) {
+        Construccion c = POR_HILO_B.get();
+        if (c != null && c.nBlocks == bx * by * bz && c.bits == bits) {
+            return c;
+        }
+        if (c != null) {
+            c.close();
+        }
+        c = new Construccion(dev, bx, by, bz, bits);
+        POR_HILO_B.set(c);
         return c;
     }
 
