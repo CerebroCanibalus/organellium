@@ -159,6 +159,19 @@ public final class OrganelliumCoralRinon {
     }
 
     /**
+     * [DELTA] (2026-10-23) Gate de la PRECARGA de superficies en GPU
+     * (`organellium.coral.rinon.precargar`).
+     *
+     * <p><b>POR QUE ES UN FLAG Y NO UNA VERDAD</b>: medido el 2026-10-23, precachear UNA columna
+     * cuesta <b>39 us de GPU</b> (49 niveles x 0,8 us/punto) mientras que un FALLO de la memo en la
+     * CPU cuesta <b>13 us</b> (48 evaluaciones x 0,28 us). Es decir: el precache solo paga si cada
+     * columna se muestrea 3+ veces, y el `fluidoDe` del acuifero la muestrea 13 veces por celda de
+     * rejilla... pero de columnas DISTINTAS (los 13 OFFSETS). Se mide con el flag antes de decidir.
+     */
+    static final boolean PRECARGAR =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.rinon.precargar", "true"));
+
+    /**
      * [DELTA] (2026-10-23) LA REJILLA CON TOPE: no se calculan las celdas que el kernel NUNCA va a
      * consultar.
      *
@@ -193,7 +206,8 @@ public final class OrganelliumCoralRinon {
         // [DELTA] (2026-10-22) P2: las superficies de la celda se calculan en UN dispatch de
         // densidad (antes: hasta 48 evaluaciones por columna-quart en CPU = 354 ms).
         long tSuperficies = System.nanoTime();
-        int precargadas = precargarSuperficies(router, params, mem, bx0, bz0, blocksX, blocksZ);
+        int precargadas = PRECARGAR
+                ? precargarSuperficies(router, params, mem, bx0, bz0, blocksX, blocksZ) : 0;
         // [DELTA] (2026-10-23) LA SONDA QUE FALTABA: `rinon` son DOS cosas muy distintas (la
         // precarga de superficies en GPU y la rejilla en CPU) y el probe las sumaba, asi que se
         // optimizaba a ciegas. Ahora cada una dice su numero. (o_O)
@@ -227,11 +241,16 @@ public final class OrganelliumCoralRinon {
         }
         long msRejilla = (System.nanoTime() - tRejilla) / 1_000_000L;
         if (SONDA_TABLAS.incrementAndGet() <= 8) {
+            long nf = N_FLUIDO.get();
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU rinon] superficies={} ms ({} precargadas, GPU) | rejilla={} ms"
-                            + " ({} celdas, gsY={} de {} sin tope)",
+                            + " ({} celdas, gsY={} de {}) | fluidoDe={} celdas, {} us/fluido,"
+                            + " densidad={} us/compute ({} computes)",
                     msSuperficies, precargadas, msRejilla, celdas, gsY,
-                    Math.floorDiv(by0 + blocksY - 1 + 1, 12) + 1 - minGY + 1);
+                    Math.floorDiv(by0 + blocksY - 1 + 1, 12) + 1 - minGY + 1,
+                    nf, nf == 0 ? 0 : (MS_FLUIDO.get() / nf) / 1000,
+                    N_DENSIDAD.get() == 0 ? 0 : (MS_DENSIDAD.get() / N_DENSIDAD.get()) / 1000,
+                    N_DENSIDAD.get());
         }
         return new OrganelliumGpuRinon.Tablas(centros, niveles, tipos,
                 gsX, gsY, gsZ, minGX, minGY, minGZ);
@@ -286,6 +305,7 @@ public final class OrganelliumCoralRinon {
      */
     public static Fluido fluidoDe(int x, int y, int z, NoiseRouter router, Parametros params,
                                   Memoria mem) {
+        long t0 = SONDA ? System.nanoTime() : 0L;
         Fluido global = globalEn(y, params);
         int i = Integer.MAX_VALUE;
         int j = y + 12;
@@ -316,8 +336,25 @@ public final class OrganelliumCoralRinon {
         }
         int nivel = nivelSuperficie(x, y, z, global, i, fluidoPresente, router);
         int tipo = tipoFluido(x, y, z, global, nivel, router);
+        if (SONDA) {
+            long ns = System.nanoTime() - t0;
+            MS_FLUIDO.addAndGet(ns);
+            N_FLUIDO.incrementAndGet();
+        }
         return new Fluido(nivel, tipo);
     }
+
+    /** [DELTA] (2026-10-23) LA SONDA del acuifero: cuanto se va en la geometria (barata) y cuanto
+     * en las 2-4 densidades de `nivelSuperficie`/`tipoFluido`. */
+    private static final boolean SONDA = true;
+    public static final java.util.concurrent.atomic.AtomicLong MS_FLUIDO =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong MS_DENSIDAD =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong N_FLUIDO =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong N_DENSIDAD =
+            new java.util.concurrent.atomic.AtomicLong();
 
     /**
      * [DELTA] (2026-10-23) UN contexto de densidad MUTABLE por hilo, en vez de un
@@ -499,13 +536,25 @@ public final class OrganelliumCoralRinon {
         DensityFunction.FunctionContext ctx = ctxDe(x, y, z);
         double d0;
         double d1;
-        if (OverworldBiomeBuilder.isDeepDarkRegion(router.erosion(), router.depth(), ctx)) {
+        long td = SONDA ? System.nanoTime() : 0L;
+        boolean profundo = OverworldBiomeBuilder.isDeepDarkRegion(router.erosion(), router.depth(),
+                ctx);
+        if (SONDA) {
+            MS_DENSIDAD.addAndGet(System.nanoTime() - td);
+            N_DENSIDAD.addAndGet(2);
+        }
+        if (profundo) {
             d0 = -1.0;
             d1 = -1.0;
         } else {
             int i = maxSuperficie + 8 - y;
             double d2 = fluidoPresente ? Mth.clampedMap((double) i, 0.0, 64.0, 1.0, 0.0) : 0.0;
+            td = SONDA ? System.nanoTime() : 0L;
             double d3 = Mth.clamp(router.fluidLevelFloodednessNoise().compute(ctx), -1.0, 1.0);
+            if (SONDA) {
+                MS_DENSIDAD.addAndGet(System.nanoTime() - td);
+                N_DENSIDAD.incrementAndGet();
+            }
             double d4 = Mth.map(d2, 1.0, 0.0, -0.3, 0.8);
             double d5 = Mth.map(d2, 1.0, 0.0, -0.8, 0.4);
             d0 = d3 - d5;
