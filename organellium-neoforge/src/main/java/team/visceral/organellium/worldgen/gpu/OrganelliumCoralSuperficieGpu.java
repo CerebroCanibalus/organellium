@@ -422,6 +422,193 @@ public final class OrganelliumCoralSuperficieGpu {
         return out;
     }
 
+    // ------------------------------------------------------------------ DOBLE BUFFER
+
+    /**
+     * [DELTA] (2026-10-23) UN BARRIDO EN VUELO (ver {@link #enviar}). Se cierra UNA vez con
+     * {@link #recoger} (o {@link #abortar}), y mientras tanto el hilo esta LIBRE: es el cimiento del
+     * pipeline de dos celdas.
+     */
+    public static final class Pendiente {
+        private final OrganelliumCoralRinon.Tablero tablero;
+        private final int[] salida;
+        private final IntBuffer leido;
+        private final long bufPrevios;
+        private final long bufSalida;
+        private final PointerBuffer evento;
+        private final int n;
+        private final long tEnvio;
+
+        private Pendiente(OrganelliumCoralRinon.Tablero tablero, int[] salida, IntBuffer leido,
+                          long bufPrevios, long bufSalida, PointerBuffer evento, int n) {
+            this.tablero = tablero;
+            this.salida = salida;
+            this.leido = leido;
+            this.bufPrevios = bufPrevios;
+            this.bufSalida = bufSalida;
+            this.evento = evento;
+            this.n = n;
+            this.tEnvio = System.nanoTime();
+        }
+
+        /** Columnas del tablero que se estan barriendo. */
+        public int columnas() {
+            return this.n;
+        }
+
+        /** Cuanto lleva en vuelo (para la sonda del pipeline). */
+        public long msEnVuelo() {
+            return (System.nanoTime() - this.tEnvio) / 1_000_000L;
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-23) <b>ENVIAR SIN ESPERAR</b>: el cimiento del doble buffer.
+     *
+     * <p>Hace lo mismo que {@link #barrido} hasta el dispatch, pero la lectura se encola
+     * <b>NO BLOQUEANTE</b> y se devuelve un {@link Pendiente}. El hilo queda libre para encolar o
+     * computar otra cosa (otra celda) mientras la GPU barre; {@link #recoger} cierra el ciclo.
+     *
+     * <p><b>POR QUE NO SE PUEDE SOLAPAR DENTRO DE UNA CELDA</b> (leido en `ensamblarResidente`): las
+     * 8 etapas son DEPENDIENTES (`superficies` -> tablas del rinon -> ... -> empaquetar), asi que el
+     * unico solapamiento real es entre CELDAS. Esto es la mitad de ese pipeline.
+     *
+     * @return el pendiente, o {@code null} si no hay GPU / el arbol pide columnas (misma politica que
+     *         {@link #barrido}, que devuelve 0)
+     */
+    public static Pendiente enviar(OrganelliumGpuDevice dev,
+                                   OrganelliumDfClCompiler.Compiled densidad,
+                                   OrganelliumCoralRinon.Tablero tablero,
+                                   int yTop, int paso, float umbral) {
+        if (densidad == null || !dev.isAvailable() || !asegurarContexto(dev)) {
+            return null;
+        }
+        if (densidad.columnSlots > 0) {
+            return null;   // `cache2d` sin `colScratch`: el -5 de siempre; se usa el camino por lotes
+        }
+        long t0 = System.nanoTime();
+        long[] pk = programaDe(dev, densidad);
+        long msBuild = (System.nanoTime() - t0) / 1_000_000L;
+        long kern = pk[1];
+        if (pk[0] == 0 || kern == 0) {
+            return null;
+        }
+        IntBuffer err = BufferUtils.createIntBuffer(1);
+        int n = tablero.columnas();
+        int[] previos = new int[n];
+        java.util.Arrays.fill(previos, Integer.MIN_VALUE);
+        for (int i = 0; i < n; i++) {
+            if (tablero.esquinero(i)) {
+                previos[i] = 0;
+            }
+        }
+        ByteBuffer bb = BufferUtils.createByteBuffer(n * 4);
+        bb.asIntBuffer().put(previos);
+        long bufPrevios = CL10.clCreateBuffer(ctxPropio,
+                (long) CL10.CL_MEM_READ_ONLY | (long) CL10.CL_MEM_COPY_HOST_PTR, bb, err);
+        long bufSalida = CL10.clCreateBuffer(ctxPropio, (long) CL10.CL_MEM_WRITE_ONLY,
+                (long) n * 4L, err);
+        if (bufPrevios == 0 || bufSalida == 0 || err.get(0) != CL10.CL_SUCCESS) {
+            throw new IllegalStateException("clCreateBuffer(superficie/enviar) fallo (err="
+                    + err.get(0) + ")");
+        }
+        int a = 0;
+        a = argI(kern, a, tablero.origenX(), "qx0");
+        a = argI(kern, a, tablero.origenZ(), "qz0");
+        a = argI(kern, a, tablero.nx(), "nx");
+        a = argI(kern, a, tablero.nz(), "nz");
+        a = argI(kern, a, tablero.lado(), "lado");
+        a = argI(kern, a, tablero.nivelesY(), "nivelesY");
+        a = argI(kern, a, yTop, "yTop");
+        a = argI(kern, a, paso, "paso");
+        int e1 = CL10.clSetKernelArg1f(kern, a++, umbral);
+        if (e1 != CL10.CL_SUCCESS) {
+            throw new IllegalStateException("clSetKernelArg(umbral/enviar) fallo (err=" + e1 + ")");
+        }
+        a = argP(kern, a, pk[2], "perms");
+        a = argP(kern, a, pk[3], "oxys");
+        a = argP(kern, a, pk[4], "amps");
+        a = argP(kern, a, pk[5], "leafParams");
+        a = argP(kern, a, bufPrevios, "previos");
+        a = argP(kern, a, bufSalida, "salida");
+
+        PointerBuffer gws = MemoryUtil.memCallocPointer(1);
+        gws.put(0, ((long) n + 63L) / 64L * 64L);
+        PointerBuffer lws = MemoryUtil.memCallocPointer(1);
+        lws.put(0, 1);   // LWS=1: medido, con 64 el driver da -5 (memoria privada por work-item)
+        int errKernel = CL10.clEnqueueNDRangeKernel(colaPropia, kern, 1, null, gws, lws, null,
+                null);
+        MemoryUtil.memFree(gws);
+        MemoryUtil.memFree(lws);
+        if (errKernel != CL10.CL_SUCCESS) {
+            LOGGER.error("[W-GPU superficie] ENVIAR: el enqueue fallo con {} ({} columnas,"
+                    + " build {} ms)", errKernel, n, msBuild);
+            CL10.clReleaseMemObject(bufPrevios);
+            CL10.clReleaseMemObject(bufSalida);
+            return null;
+        }
+        // LA LECTURA NO BLOQUEANTE, con EVENTO: es lo que permite solapar con la celda siguiente.
+        IntBuffer leido = BufferUtils.createIntBuffer(n);
+        PointerBuffer evento = MemoryUtil.memCallocPointer(1);
+        int errRead = CL10.clEnqueueReadBuffer(colaPropia, bufSalida, false, 0L, leido, null,
+                evento);
+        if (errRead != CL10.CL_SUCCESS) {
+            LOGGER.error("[W-GPU superficie] ENVIAR: la lectura NO BLOQUEANTE fallo con {}"
+                    + " ({} columnas)", errRead, n);
+            MemoryUtil.memFree(evento);
+            CL10.clReleaseMemObject(bufPrevios);
+            CL10.clReleaseMemObject(bufSalida);
+            return null;
+        }
+        return new Pendiente(tablero, new int[n], leido, bufPrevios, bufSalida, evento, n);
+    }
+
+    /**
+     * [DELTA] (2026-10-23) RECOGER: espera al evento, marca el tablero y libera. Devuelve cuantas
+     * columnas se cargaron (0 si fallo).
+     */
+    public static int recoger(Pendiente p) {
+        if (p == null) {
+            return 0;
+        }
+        int cargadas = 0;
+        try {
+            int err = CL10.clWaitForEvents(p.evento);
+            if (err != CL10.CL_SUCCESS) {
+                LOGGER.error("[W-GPU superficie] RECOGER: clWaitForEvents fallo con {} ({} ms en"
+                        + " vuelo, {} columnas)", err, p.msEnVuelo(), p.n);
+                return 0;
+            }
+            p.leido.get(p.salida);
+            for (int i = 0; i < p.n; i++) {
+                if (p.salida[i] != Integer.MIN_VALUE) {
+                    p.tablero.marcarIndice(i, p.salida[i]);
+                    cargadas++;
+                }
+            }
+        } finally {
+            MemoryUtil.memFree(p.evento);
+            CL10.clReleaseMemObject(p.bufPrevios);
+            CL10.clReleaseMemObject(p.bufSalida);
+        }
+        return cargadas;
+    }
+
+    /** [DELTA] (2026-10-23) Tirar un pendiente sin recogerlo (libera; para el camino de error). */
+    public static void abortar(Pendiente p) {
+        if (p == null) {
+            return;
+        }
+        try {
+            CL10.clWaitForEvents(p.evento);
+        } catch (Throwable t) {
+            // da igual: se libera igualmente
+        }
+        MemoryUtil.memFree(p.evento);
+        CL10.clReleaseMemObject(p.bufPrevios);
+        CL10.clReleaseMemObject(p.bufSalida);
+    }
+
     /**
      * [DELTA] (2026-10-23) El log del build (aunque haya tenido exito). Es la unica senal portable de
      * los WARNINGS del compilador de OpenCL, y entre ellos esta el que costo la caza del `-5`: un
