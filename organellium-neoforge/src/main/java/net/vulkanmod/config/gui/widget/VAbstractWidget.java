@@ -1,3 +1,5 @@
+// [DELTA] Organellium (2026-10-22): el lavado del hover usa la paleta del tema (y baja de intensidad
+// porque el arterial nuevo deslumbraba). (._.)
 package net.vulkanmod.config.gui.widget;
 
 import net.minecraft.client.Minecraft;
@@ -59,7 +61,9 @@ public abstract class VAbstractWidget extends GuiElement {
 
         float hoverMultiplier = this.getHoverMultiplier(200);
         int borderColor = ColorUtil.ARGB.multiplyAlpha(VGuiConstants.COLOR_RED, hoverMultiplier);
-        int backgroundColor = ColorUtil.ARGB.multiplyAlpha(VGuiConstants.COLOR_RED, 0.3f * hoverMultiplier);
+        // [DELTA] Organellium (2026-10-22): el hover es un lavado tenue de sangre, no un bloque rojo:
+        // con el arterial nuevo, 0.3 de alfa sobre una fila oscura deslumbraba. (._.)
+        int backgroundColor = ColorUtil.ARGB.multiplyAlpha(VGuiConstants.COLOR_RED, 0.16f * hoverMultiplier);
 
         if (hoverMultiplier > 0.0f) {
             GuiRenderer.fill(this.x - xPadding, this.y - yPadding,

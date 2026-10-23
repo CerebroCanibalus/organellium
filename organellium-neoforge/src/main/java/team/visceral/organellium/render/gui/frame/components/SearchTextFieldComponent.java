@@ -1,7 +1,8 @@
-// [DELTA] Organellium (2026-08-28) - Module: neoforge
+// [DELTA] Organellium (2026-10-22) - Module: neoforge | el buscador usa la paleta del tema.
 package team.visceral.organellium.render.gui.frame.components;
 
 import team.visceral.organellium.api.options.structure.OptionPage;
+import team.visceral.organellium.render.gui.DefaultColors;
 import team.visceral.organellium.render.gui.widgets.AbstractWidget;
 import team.visceral.organellium.api.math.Dim2i;
 import net.minecraft.client.Minecraft;
@@ -44,10 +45,10 @@ public class SearchTextFieldComponent extends AbstractWidget {
             return;
         }
         if (this.model.text.isEmpty()) {
-            this.drawString(context, Component.translatable("organellium.search_bar_empty"), this.dim.x() + 6, this.dim.y() + 6, 0xFFAAAAAA);
+            this.drawString(context, Component.translatable("organellium.search_bar_empty"), this.dim.x() + 6, this.dim.y() + 6, DefaultColors.TEXT_DIM);
         }
 
-        this.drawRect(context, this.dim.x(), this.dim.y(), this.dim.getLimitX(), this.dim.getLimitY(), this.isFocused() ? 0xE0000000 : 0x90000000);
+        this.drawRect(context, this.dim.x(), this.dim.y(), this.dim.getLimitX(), this.dim.getLimitY(), this.isFocused() ? DefaultColors.PANEL : DefaultColors.PANEL_SOFT);
         int j = this.model.selectionStart - this.model.firstCharacterIndex;
         int k = this.model.selectionEnd - this.model.firstCharacterIndex;
         String string = this.textRenderer.plainSubstrByWidth(this.model.text.substring(this.model.firstCharacterIndex), this.getInnerWidth());

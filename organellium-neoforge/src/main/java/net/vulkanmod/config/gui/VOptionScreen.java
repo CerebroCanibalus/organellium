@@ -1,7 +1,9 @@
 // [DELTA] Organellium (2026-10-22) - Module: neoforge
-// REBRANDING: fuera el boton de donaciones del vendor (Ko-fi) y su aviso de actualizacion. Regla del
-// proyecto: las donaciones viven SOLO en el README de GitHub, nunca en la UI. Y el aviso apuntaba al
-// repo de OTRO proyecto (Volcanic), asi que el cliente llamaba a casa de un tercero por nada. (o_O)
+// REBRANDING + TEMA: fuera el boton de donaciones del vendor (Ko-fi) y su aviso de actualizacion.
+// Regla del proyecto: las donaciones viven SOLO en el README de GitHub, nunca en la UI. Y el aviso
+// apuntaba al repo de OTRO proyecto (Volcanic), asi que el cliente llamaba a casa de un tercero por
+// nada. Ademas (2026-10-22) esta pantalla es la que el jugador VE con Vulkan, asi que el tema
+// (cavidad + sangre) vive aqui y no en un menu que nunca se abre. (o_O)
 package net.vulkanmod.config.gui;
 
 import com.google.common.collect.Lists;
@@ -24,6 +26,7 @@ import net.vulkanmod.config.gui.widget.*;
 import net.vulkanmod.config.option.*;
 import net.vulkanmod.vulkan.util.ColorUtil;
 import org.lwjgl.glfw.GLFW;
+import team.visceral.organellium.render.gui.DefaultColors;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -347,14 +350,13 @@ public class VOptionScreen extends Screen {
 
     @Override
     public void renderBackground(GuiGraphics guiGraphics, int i, int j, float f) {
-        if (this.minecraft.level == null) {
-            this.renderPanorama(guiGraphics, f);
-            this.renderBlurredBackground(f);
-            this.renderMenuBackground(guiGraphics);
-        } else {
-            this.renderBlurredBackground(f);
-            this.renderTransparentBackground(guiGraphics);
-        }
+        // [DELTA] Organellium (2026-10-22): la CAVIDAD en vez del panorama difuminado de vanilla. Es la
+        // misma base que la pantalla de carga, asi que el mod se ve como una sola cosa. (o_o)
+        guiGraphics.fillGradient(0, 0, this.width, this.height, 0xFF1A0406, 0xFF060102);
+
+        int band = Math.round(this.height * 0.35f);
+        guiGraphics.fillGradient(0, 0, this.width, band, 0xB0050102, 0x00050102);
+        guiGraphics.fillGradient(0, this.height - band, this.width, this.height, 0x00050102, 0xB0050102);
     }
 
     @Override
@@ -411,21 +413,30 @@ public class VOptionScreen extends Screen {
             return;
         }
 
+        // [DELTA] Organellium (2026-10-22): ficha de laboratorio: panel de cavidad, borde de vena, el
+        // NOMBRE de la opcion arriba en arterial y el texto en hueso. Antes: caja gris y todo blanco.
+        // (^_^)
+        Component title = widget instanceof OptionWidget<?> optionWidget ? optionWidget.getName() : null;
+
         int lines = list.size();
 
         int padding = 3;
         int width = GuiRenderer.getMaxTextWidth(this.font, list);
-        int height = lines * 10;
-        float intensity = 0.05f;
-        int color = ColorUtil.ARGB.pack(intensity, intensity, intensity, 0.6f);
-        GuiRenderer.fill(x - padding, y - padding, x + width + padding, y + height + padding, color);
+        if (title != null) {
+            width = Math.max(width, this.font.width(title));
+        }
+        int height = (lines + (title != null ? 1 : 0)) * 10;
+        GuiRenderer.fill(x - padding, y - padding, x + width + padding, y + height + padding, DefaultColors.PANEL);
 
-        color = VGuiConstants.COLOR_RED;
-        GuiRenderer.renderBorder(x - padding, y - padding, x + width + padding, y + height + padding, 1, color);
+        GuiRenderer.renderBorder(x - padding, y - padding, x + width + padding, y + height + padding, 1, DefaultColors.BORDER);
 
         int yOffset = 0;
+        if (title != null) {
+            GuiRenderer.drawString(this.font, title, x, y, DefaultColors.ELEMENT_ACTIVATED);
+            yOffset += 10;
+        }
         for (var text : list) {
-            GuiRenderer.drawString(this.font, text, x, y + yOffset, 0xffffffff);
+            GuiRenderer.drawString(this.font, text, x, y + yOffset, DefaultColors.BONE);
             yOffset += 10;
         }
     }

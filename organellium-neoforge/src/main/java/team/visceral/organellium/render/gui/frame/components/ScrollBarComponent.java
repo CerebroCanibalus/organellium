@@ -1,7 +1,8 @@
-// [DELTA] Organellium (2026-08-28) - Module: neoforge
+// [DELTA] Organellium (2026-10-22) - Module: neoforge | la barra de scroll usa la paleta del tema.
 package team.visceral.organellium.render.gui.frame.components;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import team.visceral.organellium.render.gui.DefaultColors;
 import team.visceral.organellium.render.gui.widgets.AbstractWidget;
 import team.visceral.organellium.api.math.Dim2i;
 import net.minecraft.client.gui.GuiGraphics;
@@ -52,8 +53,8 @@ public class ScrollBarComponent extends AbstractWidget {
 
     @Override
     public void render(GuiGraphics drawContext, int mouseX, int mouseY, float delta) {
-        this.drawBorder(drawContext, this.dim.x(), this.dim.y(), this.dim.getLimitX(), this.dim.getLimitY(), 0xFFAAAAAA);
-        this.drawRect(drawContext, this.scrollThumb.x(), this.scrollThumb.y(), this.scrollThumb.getLimitX(), this.scrollThumb.getLimitY(), 0xFFAAAAAA);
+        this.drawBorder(drawContext, this.dim.x(), this.dim.y(), this.dim.getLimitX(), this.dim.getLimitY(), DefaultColors.BORDER);
+        this.drawRect(drawContext, this.scrollThumb.x(), this.scrollThumb.y(), this.scrollThumb.getLimitX(), this.scrollThumb.getLimitY(), DefaultColors.TEXT_DIM);
         if (this.isFocused()) {
             this.drawBorder(drawContext, this.dim.x(), this.dim.y(), this.dim.getLimitX(), this.dim.getLimitY(), -1);
         }

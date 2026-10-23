@@ -300,7 +300,15 @@ public class OrganelliumVideoOptionsScreen extends Screen {
 
     @Override
     public void renderBackground(GuiGraphics gfx, int mouseX, int mouseY, float partialTick) {
-        super.renderBackground(gfx, mouseX, mouseY, partialTick);
+        // [DELTA] Organellium (2026-10-22): la CAVIDAD en vez del panorama difuminado de vanilla. Es la
+        // misma base que la pantalla de carga, para que el mod se vea como una sola cosa. (o_o)
+        int w = this.width;
+        int h = this.height;
+        gfx.fillGradient(0, 0, w, h, 0xFF1A0406, 0xFF060102);
+
+        int band = Math.round(h * 0.35f);
+        gfx.fillGradient(0, 0, w, band, 0xB0050102, 0x00050102);
+        gfx.fillGradient(0, h - band, w, h, 0x00050102, 0xB0050102);
 
         // Render watermarks
         gfx.setColor(ColorARGB.unpackRed(DefaultColors.ELEMENT_ACTIVATED) / 255f, ColorARGB.unpackGreen(DefaultColors.ELEMENT_ACTIVATED) / 255f, ColorARGB.unpackBlue(DefaultColors.ELEMENT_ACTIVATED) / 255f, 0.8F);

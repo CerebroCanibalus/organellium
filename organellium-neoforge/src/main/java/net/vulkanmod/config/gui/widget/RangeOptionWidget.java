@@ -1,3 +1,5 @@
+// [DELTA] Organellium (2026-10-22): el deslizador es un MEDIDOR (cavidad + sangre + pulgar de hueso),
+// no una barra blanca. (^_^)
 package net.vulkanmod.config.gui.widget;
 
 import net.minecraft.client.Minecraft;
@@ -9,6 +11,7 @@ import net.vulkanmod.config.gui.render.GuiRenderer;
 import net.vulkanmod.config.option.RangeOption;
 import net.vulkanmod.vulkan.util.ColorUtil;
 import org.lwjgl.glfw.GLFW;
+import team.visceral.organellium.render.gui.DefaultColors;
 
 public class RangeOptionWidget extends OptionWidget<RangeOption> {
     private boolean focused;
@@ -29,22 +32,24 @@ public class RangeOptionWidget extends OptionWidget<RangeOption> {
 
             int y0 = (int) (this.y + this.height * 0.5f - 1.0f);
             int y1 = (int) (y0 + 2.0f);
-            GuiRenderer.fill(this.controlX, y0, this.controlX + this.controlWidth, y1, ColorUtil.ARGB.pack(1.0f, 1.0f, 1.0f, 0.1f));
-            GuiRenderer.fill(this.controlX, y0, valueX - halfWidth, y1, ColorUtil.ARGB.pack(1.0f, 1.0f, 1.0f, 0.3f));
+            // [DELTA] Organellium (2026-10-22): la pista vacia es cavidad; lo recorrido es sangre. (^-^)
+            GuiRenderer.fill(this.controlX, y0, this.controlX + this.controlWidth, y1, DefaultColors.TRACK_EMPTY);
+            GuiRenderer.fill(this.controlX, y0, valueX - halfWidth, y1, DefaultColors.ELEMENT_ACTIVATED);
 
-            int color = ColorUtil.ARGB.pack(1.0f, 1.0f, 1.0f, 0.3f);
-            GuiRenderer.renderBorder(valueX - halfWidth, y0 - halfHeight, valueX + halfWidth, y1 + halfHeight, 1, color);
+            GuiRenderer.fill(valueX - halfWidth, y0 - halfHeight, valueX + halfWidth, y1 + halfHeight, DefaultColors.BONE);
+            GuiRenderer.renderBorder(valueX - halfWidth, y0 - halfHeight, valueX + halfWidth, y1 + halfHeight, 1, DefaultColors.BORDER);
 
         } else {
             int y0 = (int) (this.y + this.height - 5.0f);
             int y1 = (int) (y0 + 1.5f);
-            GuiRenderer.fill(this.controlX, y0, this.controlX + this.controlWidth, y1, ColorUtil.ARGB.pack(1.0f, 1.0f, 1.0f, 0.3f));
+            GuiRenderer.fill(this.controlX, y0, this.controlX + this.controlWidth, y1, DefaultColors.TRACK_EMPTY);
 
-            float alpha = this.active ? 0.8f : 0.3f;
-            GuiRenderer.fill(this.controlX, y0, valueX, y1, ColorUtil.ARGB.pack(1.0f, 1.0f, 1.0f, alpha));
+            int filled = this.active ? DefaultColors.ELEMENT_ACTIVATED
+                    : ColorUtil.ARGB.multiplyAlpha(DefaultColors.ELEMENT_ACTIVATED, 0.35f);
+            GuiRenderer.fill(this.controlX, y0, valueX, y1, filled);
         }
 
-        int color = this.active ? 0xFFFFFFFF : 0xFFA0A0A0;
+        int color = this.active ? DefaultColors.BONE : DefaultColors.TEXT_DIM;
         Font font = Minecraft.getInstance().font;
         var text = this.getDisplayedValue();
         int width = font.width(text);

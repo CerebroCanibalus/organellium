@@ -1,5 +1,7 @@
-// [DELTA] Organellium (2026-08-28) - Module: neoforge
+// [DELTA] Organellium (2026-10-22) - Module: neoforge | borde de vena en el marco con scroll.
 package team.visceral.organellium.render.gui.frame;
+
+import team.visceral.organellium.render.gui.DefaultColors;
 
 import team.visceral.organellium.render.gui.options.control.ControlElement;
 import team.visceral.organellium.api.math.Dim2i;
@@ -137,7 +139,7 @@ public class ScrollableFrame extends AbstractFrame {
     public void render(GuiGraphics drawContext, int mouseX, int mouseY, float delta) {
         if (this.canScrollHorizontal || this.canScrollVertical) {
             if (this.renderOutline) {
-                this.drawBorder(drawContext, this.dim.x(), this.dim.y(), this.dim.getLimitX(), this.dim.getLimitY(), 0xFFAAAAAA);
+                this.drawBorder(drawContext, this.dim.x(), this.dim.y(), this.dim.getLimitX(), this.dim.getLimitY(), DefaultColors.BORDER);
             }
             boolean mouseInViewport = this.viewPortDimension.containsCursor(mouseX, mouseY);
             drawContext.enableScissor(this.viewPortDimension.x(), this.viewPortDimension.y(), this.viewPortDimension.getLimitX(), this.viewPortDimension.getLimitY());

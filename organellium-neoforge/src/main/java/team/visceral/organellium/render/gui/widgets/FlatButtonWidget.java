@@ -65,10 +65,16 @@ public class FlatButtonWidget extends AbstractWidget implements Renderable {
         this.drawString(drawContext, this.label, textX, this.dim.getCenterY() - 4, textColor);
 
         if (this.enabled && this.selected) {
-            this.drawRect(drawContext, this.dim.x(), this.leftAligned ? this.dim.y() : (this.dim.getLimitY() - 1), this.leftAligned ? (this.dim.x() + 1) : this.dim.getLimitX(), this.dim.getLimitY(), DefaultColors.ELEMENT_ACTIVATED);
+            // [DELTA] Organellium (2026-10-22): la pestana seleccionada es un VASO LLENO, no una raya de
+            // 1 px: banda de 3 px con gradiente de vena (arriba/izquierda) a arterial. (^_^)
+            if (this.leftAligned) {
+                drawContext.fillGradient(this.dim.x(), this.dim.y(), this.dim.x() + 3, this.dim.getLimitY(), DefaultColors.BORDER, DefaultColors.ELEMENT_ACTIVATED);
+            } else {
+                drawContext.fillGradient(this.dim.x(), this.dim.getLimitY() - 3, this.dim.getLimitX(), this.dim.getLimitY(), DefaultColors.BORDER, DefaultColors.ELEMENT_ACTIVATED);
+            }
         }
         if (this.enabled && this.isFocused()) {
-            this.drawBorder(drawContext, this.dim.x(), this.dim.y(), this.dim.getLimitX(), this.dim.getLimitY(), -1);
+            this.drawBorder(drawContext, this.dim.x(), this.dim.y(), this.dim.getLimitX(), this.dim.getLimitY(), DefaultColors.BONE);
         }
     }
 
@@ -157,11 +163,12 @@ public class FlatButtonWidget extends AbstractWidget implements Renderable {
 
         public static Style defaults() {
             var style = new Style();
-            style.bgHovered = 0xE0202020;
-            style.bgDefault = 0x90000000;
-            style.bgDisabled = 0x60000000;
+            // [DELTA] Organellium (2026-10-22): el boton es un panel de cavidad y el hover es sangre. (^-^)
+            style.bgHovered = 0xE06A0C10;
+            style.bgDefault = 0x900A0203;
+            style.bgDisabled = 0x60050203;
             style.textDefault = 0xFFFFFFFF;
-            style.textDisabled = 0x90FFFFFF;
+            style.textDisabled = 0x90C0A0A0;
 
             return style;
         }

@@ -1,7 +1,8 @@
-// [DELTA] Organellium (2026-08-28) - Module: neoforge
+// [DELTA] Organellium (2026-10-22) - Module: neoforge | el borde del marco es una vena, no gris.
 package team.visceral.organellium.render.gui.frame;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import team.visceral.organellium.render.gui.DefaultColors;
 import team.visceral.organellium.render.gui.options.control.ControlElement;
 import team.visceral.organellium.render.gui.widgets.AbstractWidget;
 import team.visceral.organellium.api.math.Dim2i;
@@ -51,7 +52,7 @@ public abstract class AbstractFrame extends AbstractWidget implements ContainerE
     @Override
     public void render(GuiGraphics drawContext, int mouseX, int mouseY, float delta) {
         if (this.renderOutline) {
-            this.drawBorder(drawContext, this.dim.x(), this.dim.y(), this.dim.getLimitX(), this.dim.getLimitY(), 0xFFAAAAAA);
+            this.drawBorder(drawContext, this.dim.x(), this.dim.y(), this.dim.getLimitX(), this.dim.getLimitY(), DefaultColors.BORDER);
         }
         for (Renderable drawable : this.drawable) {
             drawable.render(drawContext, mouseX, mouseY, delta);

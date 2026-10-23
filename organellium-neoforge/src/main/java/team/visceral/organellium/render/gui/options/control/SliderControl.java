@@ -1,4 +1,4 @@
-// [DELTA] Organellium (2026-08-28) - Module: neoforge
+// [DELTA] Organellium (2026-10-22) - Module: neoforge | el deslizador usa la paleta del tema.
 package team.visceral.organellium.render.gui.options.control;
 
 
@@ -6,6 +6,7 @@ import team.visceral.organellium.api.options.control.Control;
 import com.mojang.blaze3d.platform.InputConstants;
 import team.visceral.organellium.api.options.structure.Option;
 import team.visceral.organellium.api.math.Dim2i;
+import team.visceral.organellium.render.gui.DefaultColors;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.network.chat.Component;
@@ -112,8 +113,16 @@ public class SliderControl implements Control<Integer> {
             int thumbX = (int) (sliderX + thumbOffset - THUMB_WIDTH);
             int trackY = (int) (sliderY + (sliderHeight / 2f) - ((double) TRACK_HEIGHT / 2));
 
-            this.drawRect(drawContext, thumbX, sliderY, thumbX + (THUMB_WIDTH * 2), sliderY + sliderHeight, 0xFFFFFFFF);
-            this.drawRect(drawContext, sliderX, trackY, sliderX + sliderWidth, trackY + TRACK_HEIGHT, 0xFFFFFFFF);
+            // [DELTA] Organellium (2026-10-22): el deslizador es un MEDIDOR: la pista vacia es cavidad, la
+            // parte recorrida es sangre arterial con un filo de hueso, y el pulgar es un hueso con contorno
+            // de vena. Antes eran dos rectangulos blancos. (^_^)
+            int filledEnd = thumbX + THUMB_WIDTH;
+            this.drawRect(drawContext, sliderX, trackY, sliderX + sliderWidth, trackY + TRACK_HEIGHT, 0xFF2A0709);
+            this.drawRect(drawContext, sliderX, trackY, Math.min(filledEnd, sliderX + sliderWidth), trackY + TRACK_HEIGHT, DefaultColors.ELEMENT_ACTIVATED);
+            this.drawRect(drawContext, sliderX, trackY, Math.min(filledEnd, sliderX + sliderWidth), trackY + 1, DefaultColors.BONE);
+
+            this.drawRect(drawContext, thumbX, sliderY, thumbX + (THUMB_WIDTH * 2), sliderY + sliderHeight, DefaultColors.BONE);
+            this.drawBorder(drawContext, thumbX, sliderY, thumbX + (THUMB_WIDTH * 2), sliderY + sliderHeight, DefaultColors.BORDER);
 
             String label = this.formatter.format(this.getIntValue()).getString();
 

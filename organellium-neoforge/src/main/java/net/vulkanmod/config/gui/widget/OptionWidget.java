@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-10-22): la fila de opcion usa la paleta del tema (cavidad + hueso). (^_^)
 package net.vulkanmod.config.gui.widget;
 
 import net.minecraft.client.Minecraft;
@@ -10,6 +11,7 @@ import net.vulkanmod.config.option.Option;
 import net.vulkanmod.config.option.PerformanceImpact;
 import net.vulkanmod.vulkan.util.ColorUtil;
 import org.jetbrains.annotations.NotNull;
+import team.visceral.organellium.render.gui.DefaultColors;
 
 public abstract class OptionWidget<O extends Option<?>> extends VAbstractWidget implements NarratableEntry {
     public int controlX;
@@ -52,12 +54,13 @@ public abstract class OptionWidget<O extends Option<?>> extends VAbstractWidget 
         int xPadding = 0;
         int yPadding = 0;
 
-        int color = ColorUtil.ARGB.pack(0.0f, 0.0f, 0.0f, 0.45f);
+        int color = DefaultColors.PANEL_SOFT;
         GuiRenderer.fill(this.x - xPadding, this.y - yPadding, this.x + this.width + xPadding, this.y + this.height + yPadding, color);
 
         this.renderHovering(0, 0);
 
-        color = this.active ? 0xFFFFFFFF : 0xFFA0A0A0;
+        // [DELTA] Organellium (2026-10-22): hueso el texto vivo, hueso sucio el desactivado. (._.)
+        color = this.active ? DefaultColors.BONE : DefaultColors.TEXT_DIM;
 
         Font textRenderer = minecraftClient.font;
         Component nameComp = this.getName();

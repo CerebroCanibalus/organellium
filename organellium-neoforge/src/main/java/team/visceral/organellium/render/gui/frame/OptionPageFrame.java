@@ -165,7 +165,8 @@ public class OptionPageFrame extends AbstractFrame {
             tooltip.add(Language.getInstance().getVisualOrder(Component.translatable("organellium.options.added_by_mod_string", Component.literal(PlatformUtil.getModName(id.getModId())).withStyle(ChatFormatting.WHITE)).withStyle(ChatFormatting.GRAY)));
         }
 
-        int boxHeight = (tooltip.size() * 12) + boxPadding;
+        // [DELTA] Organellium (2026-10-22): una linea mas, la del nombre de la opcion. (._.)
+        int boxHeight = ((tooltip.size() + 1) * 12) + boxPadding;
         int boxYLimit = boxY + boxHeight;
         int boxYCutoff = this.dim.getLimitY();
 
@@ -180,11 +181,16 @@ public class OptionPageFrame extends AbstractFrame {
 
         drawContext.pose().pushPose();
         drawContext.pose().translate(0, 0, 90);
-        this.drawRect(drawContext, boxX, boxY, boxX + boxWidth, boxY + boxHeight, 0xE0000000);
-        this.drawBorder(drawContext, boxX, boxY, boxX + boxWidth, boxY + boxHeight, DefaultColors.ELEMENT_ACTIVATED);
+        // [DELTA] Organellium (2026-10-22): la ficha de laboratorio: panel de cavidad, borde de vena, el
+        // NOMBRE de la opcion arriba en arterial y la descripcion en hueso. Antes: caja negra, borde rojo
+        // plano y todo el texto blanco. (o_o)
+        this.drawRect(drawContext, boxX, boxY, boxX + boxWidth, boxY + boxHeight, DefaultColors.PANEL);
+        this.drawBorder(drawContext, boxX, boxY, boxX + boxWidth, boxY + boxHeight, DefaultColors.BORDER);
+
+        drawContext.drawString(Minecraft.getInstance().font, option.getName(), boxX + textPadding + 1, boxY + boxPadding, DefaultColors.ELEMENT_ACTIVATED, true);
 
         for (int i = 0; i < tooltip.size(); i++) {
-            drawContext.drawString(Minecraft.getInstance().font, tooltip.get(i), boxX + textPadding, boxY + textPadding + (i * 12), 0xFFFFFFFF, true);
+            drawContext.drawString(Minecraft.getInstance().font, tooltip.get(i), boxX + textPadding, boxY + textPadding + 12 + (i * 12), DefaultColors.BONE, true);
         }
         drawContext.pose().popPose();
     }

@@ -35,7 +35,8 @@ public class TabFrame extends AbstractFrame {
     public TabFrame(Dim2i dim, boolean renderOutline, Multimap<String, Tab<?>> tabs, Runnable onSetTab, AtomicReference<Component> tabSectionSelectedTab, AtomicReference<Integer> tabSectionScrollBarOffset) {
         super(dim, renderOutline);
         this.tabs = ImmutableListMultimap.copyOf(tabs);
-        int tabSectionY = (this.tabs.size() + this.tabs.keySet().size()) * 18;
+        // [DELTA] Organellium (2026-10-22): la cabecera del mod es mas alta que una pestana (marca + pulso). (o_o)
+        int tabSectionY = (this.tabs.size() * 18) + (this.tabs.keySet().size() * TabHeaderWidget.HEADER_HEIGHT);
         Optional<Integer> result = Stream.concat(
                 tabs.keys().stream().map(id -> this.getStringWidth(TabHeaderWidget.getLabel(id)) + 10),
                 tabs.values().stream().map(tab -> this.getStringWidth(tab.title()) + TAB_OPTION_INDENT)
@@ -95,8 +96,9 @@ public class TabFrame extends AbstractFrame {
 
             for (var modEntry : tabs.asMap().entrySet()) {
                 // Add a "button" as the header
-                Dim2i modHeaderDim = new Dim2i(0, offsetY, width, height).withParentOffset(tabSection);
-                offsetY += height;
+                // [DELTA] Organellium (2026-10-22): fila propia y mas alta, la marca lo necesita. (^_^)
+                Dim2i modHeaderDim = new Dim2i(0, offsetY, width, TabHeaderWidget.HEADER_HEIGHT).withParentOffset(tabSection);
+                offsetY += TabHeaderWidget.HEADER_HEIGHT;
                 TabHeaderWidget headerButton = new TabHeaderWidget(modHeaderDim, modEntry.getKey());
                 headerButton.setLeftAligned(true);
                 this.children.add(headerButton);

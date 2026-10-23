@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-10-22): las barras del ciclo y las flechas usan la paleta del tema. (^-^)
 package net.vulkanmod.config.gui.widget;
 
 import net.minecraft.client.Minecraft;
@@ -7,6 +8,7 @@ import net.vulkanmod.config.gui.render.GuiRenderer;
 import net.vulkanmod.config.option.CyclingOption;
 import net.vulkanmod.vulkan.util.ColorUtil;
 import org.jetbrains.annotations.NotNull;
+import team.visceral.organellium.render.gui.DefaultColors;
 
 public class CyclingOptionWidget extends OptionWidget<CyclingOption<?>> {
     private final Button leftButton;
@@ -34,7 +36,7 @@ public class CyclingOptionWidget extends OptionWidget<CyclingOption<?>> {
         this.leftButton.setStatus(option.index() > 0);
         this.rightButton.setStatus(option.index() < option.getValues().length - 1);
 
-        int color = this.active ? 0xFFFFFFFF : 0xFFA0A0A0;
+        int color = this.active ? DefaultColors.BONE : DefaultColors.TEXT_DIM;
         Font textRenderer = Minecraft.getInstance().font;
         int x = this.controlX + this.controlWidth / 2;
         int y = this.y + (this.height - 9) / 2;

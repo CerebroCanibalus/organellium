@@ -1,3 +1,5 @@
+// [DELTA] Organellium (2026-10-22): las cabeceras de bloque van en nuestra fuente y la barra de scroll
+// usa la paleta del tema. (o_o)
 package net.vulkanmod.config.gui;
 
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -12,6 +14,7 @@ import net.vulkanmod.config.gui.widget.VAbstractWidget;
 import net.vulkanmod.config.option.Option;
 import net.vulkanmod.vulkan.util.ColorUtil;
 import org.jetbrains.annotations.Nullable;
+import team.visceral.organellium.render.gui.DefaultColors;
 
 import java.util.List;
 
@@ -226,10 +229,11 @@ public class VOptionList extends GuiElement {
             int scrollbarPosition = this.getScrollbarPosition();
             int thickness = 3;
 
-            int backgroundColor = ColorUtil.ARGB.pack(0.8f, 0.8f, 0.8f, 0.2f);
+            int backgroundColor = ColorUtil.ARGB.multiplyAlpha(DefaultColors.BONE, 0.2f);
             GuiRenderer.fill(scrollbarPosition, this.getY(), scrollbarPosition + thickness, this.getY() + height, backgroundColor);
 
-            int barColor = ColorUtil.ARGB.pack(0.3f, 0.0f, 0.0f, 0.6f);
+            // [DELTA] Organellium (2026-10-22): el pulgar de la barra es sangre. (^-^)
+            int barColor = ColorUtil.ARGB.multiplyAlpha(DefaultColors.ELEMENT_ACTIVATED, 0.75f);
             GuiRenderer.fill(scrollbarPosition, barY, scrollbarPosition + thickness, barY + barHeight, barColor);
         }
     }
@@ -264,7 +268,7 @@ public class VOptionList extends GuiElement {
 
             if (rowTop + entry.getTotalHeight() >= this.y && rowTop <= (this.y + this.height)) {
                 boolean updateState = this.focused == null;
-                entry.render(rowTop, mouseX, mouseY, updateState, this.x);
+                entry.render(rowTop, mouseX, mouseY, updateState, this.x, this.itemWidth);
             }
 
             rowTop += entry.getTotalHeight();
@@ -290,17 +294,20 @@ public class VOptionList extends GuiElement {
             this.headerTitle = headerTitle;
         }
 
-        public void render(int y, int mouseX, int mouseY, boolean updateState, int listX) {
+        public void render(int y, int mouseX, int mouseY, boolean updateState, int listX, int listWidth) {
             // if there is a title, RENDER IT!!!
             if (headerTitle != null && !headerTitle.isEmpty()) {
-                int headerY = y + 4;
-                GuiRenderer.drawString(
-                        Minecraft.getInstance().font,
-                        Component.literal(headerTitle),
-                        listX + 8,
-                        headerY,
-                        0xFFFFFFFF
-                );
+                // [DELTA] Organellium (2026-10-22): los titulos de bloque son texto NORMAL (pequeno y
+                // legible), en arterial y con una vena fina que cierra la linea. La fuente de la marca
+                // es SOLO para la marca: a 16 px se comia media lista. (._.)
+                Component label = Component.literal(headerTitle);
+                GuiRenderer.drawString(Minecraft.getInstance().font, label, listX + 8, y + 4, DefaultColors.ELEMENT_ACTIVATED);
+
+                int lineX = listX + 8 + Minecraft.getInstance().font.width(label) + 6;
+                int lineEnd = listX + listWidth - 4;
+                if (lineEnd > lineX) {
+                    GuiRenderer.fill(lineX, y + 9, lineEnd, y + 10, DefaultColors.BORDER);
+                }
                 return;
             }
 
@@ -317,7 +324,8 @@ public class VOptionList extends GuiElement {
 
         public int getTotalHeight() {
             if (headerTitle != null && !headerTitle.isEmpty()) {
-                return Minecraft.getInstance().font.lineHeight + margin;
+                // [DELTA] Organellium (2026-10-22): 22 px, lo que pide la fuente de 16 y su vena. (._.)
+                return 22;
             }
             if (widget != null)
                 return widget.height + margin;

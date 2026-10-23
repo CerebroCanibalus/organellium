@@ -58,7 +58,7 @@ public class TickBoxControl implements Control<Boolean> {
             if (enabled) {
                 color = ticked ? DefaultColors.ELEMENT_ACTIVATED : 0xFFFFFFFF;
             } else {
-                color = 0xFFAAAAAA;
+                color = DefaultColors.TEXT_DIM;
             }
 
             if (ticked) {

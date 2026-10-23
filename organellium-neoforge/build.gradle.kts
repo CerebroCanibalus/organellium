@@ -274,6 +274,12 @@ neoForge {
     providers.systemProperty("organellium.render.translucency.stats").orNull?.let {
         systemProperty("organellium.render.translucency.stats", it)
     }
+    // [DELTA] PANTALLA DE CARGA VISCERAL (2026-10-22): kill-switch de la escena (vasos, celulas y el
+    // electro de la barra). Mismo patron orNull: el default vive en el CODIGO
+    // (SplashVisceral.ENABLED = true); forzarlo desde Gradle pisaria el default. (o_o)
+    providers.systemProperty("organellium.render.loading.visceral").orNull?.let {
+        systemProperty("organellium.render.loading.visceral", it)
+    }
     // [DELTA] CORAL + CORAZON (2026-10-21): EL ENGANCHE Y SUS GATES. Mismo patron orNull: el
     // default vive en el CODIGO (OrganelliumCoralEnganche.ACTIVO = false, OrganelliumPoolUnico
     // .UN_POOL = false, CorazonListos.RUTA_CRITICA = false) y forzarlo desde Gradle seria el
