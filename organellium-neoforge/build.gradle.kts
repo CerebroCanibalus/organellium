@@ -92,6 +92,14 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.gpu.splines", it) }
     providers.systemProperty("organellium.gpu.colcache").orNull
         ?.let { systemProperty("organellium.gpu.colcache", it) }
+    // [DELTA] (2026-10-23) LOS FLAGS DEL KERNEL DEL CORAL, TAMBIEN AL TEST (medido: sin esto el `-D`
+    // muere en el daemon y las DOS ramas corren con el default => A/B de humo).
+    providers.systemProperty("organellium.coral.rinon.kernel").orNull
+        ?.let { systemProperty("organellium.coral.rinon.kernel", it) }
+    providers.systemProperty("organellium.coral.rinon.kernel.fast").orNull
+        ?.let { systemProperty("organellium.coral.rinon.kernel.fast", it) }
+    providers.systemProperty("organellium.gpu.compat.force").orNull
+        ?.let { systemProperty("organellium.gpu.compat.force", it) }
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true
@@ -297,7 +305,10 @@ neoForge {
         "organellium.corazon.rutaCritica",
         "organellium.corazon.rondas",
         "organellium.corazon.valvula",
-        "organellium.valvula.base"
+        "organellium.valvula.base",
+        "organellium.coral.rinon.kernel",
+        "organellium.coral.rinon.kernel.fast",
+        "organellium.gpu.compat.force"
     ).forEach { clave ->
         providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
     }

@@ -46,6 +46,21 @@ public final class OrganelliumCoralSuperficieGpu {
     /** [DELTA] El nombre de la funcion de dispositivo (el compilador lo emite con el). */
     private static final String FN = "sup_densidad";
 
+    /**
+     * [DELTA] (2026-10-23) COMPILACION RAPIDA del kernel de superficies.
+     *
+     * <p><b>MEDIDO</b>: con los tipos de buffer correctos, el {@code clBuildProgram} OPTIMIZADO de
+     * este kernel no converge: se mato a los <b>15 min con 8,8 GB</b> de RAM del host (con los tipos
+     * mal, compilaba en 117 s porque el compilador abandonaba antes). {@code -cl-opt-disable} es el
+     * equivalente al {@code enableNvidiaFastCompilation} que documenta el modulo OpenCL de C2ME
+     * ("shader compilation is known to take a while", "extra memory outside of heap is expected").
+     *
+     * <p>El coste en EJECUCION de perder el optimizador va aparte: este flag en {@code false} deja el
+     * build optimizado para el A/B.
+     */
+    private static final boolean OPT_RAPIDA = Boolean.parseBoolean(
+            System.getProperty("organellium.coral.rinon.kernel.fast", "true"));
+
     /** [DELTA] El kernel: una columna del tablero por work-item, con salida temprana. */
     private static final String KERNEL = """
             __kernel void barrido_superficie(
@@ -53,9 +68,9 @@ public final class OrganelliumCoralSuperficieGpu {
                     const int lado, const int nivelesY, const int yTop, const int paso,
                     const float umbral,
                     __global const uchar *allPerms,
-                    __global const double *allOxys,
-                    __global const double *allAmps,
-                    __global const float *leafParams,
+                    __global const __REAL__ *allOxys,
+                    __global const __REAL__ *allAmps,
+                    __global const __REAL__ *leafParams,
                     __global const int *nivelesPrevios,
                     __global int *niveles) {
                 int idx = get_global_id(0);
@@ -66,7 +81,11 @@ public final class OrganelliumCoralSuperficieGpu {
                 int nivel = 2147483647;
                 for (int k = 0; k < nivelesY; k++) {
                     int y = yTop - k * paso;
-                    float v = (float)(SUP_EXPR);
+                    // [DELTA] (2026-10-23) FUNCION DE DISPOSITIVO otra vez (con los tipos YA correctos): la
+                    // version inlineada no converge en el optimizador (>15 min, 8,8 GB) y sin optimizador
+                    // cuesta 27 s por celda. La funcion dejo el cuerpo del kernel pequeno y compilaba en 171 ms.
+                    float v = (float)sup_densidad(qx, y, qz, allPerms, allOxys, allAmps,
+                            leafParams, 0, 0, 0, 0);
                     if (v > umbral) { nivel = y; break; }
                 }
                 niveles[idx] = nivel;
@@ -292,7 +311,14 @@ public final class OrganelliumCoralSuperficieGpu {
         if (ya != null && ya[0] != 0) {
             return ya;
         }
-        String fuente = densidad.kernelSource + KERNEL;
+        // [DELTA] (2026-10-23) LANDMINE MEDIDA: el tipo de los parametros del kernel TIENE que ser el
+        // de los buffers (aqui `float` con fp32 y `double` con fp64). Declararlos `double` con la
+        // expresion en fp32 NO rompe el build (Clang lo trata como WARNING de punteros
+        // incompatibles) pero en ejecucion lee double donde hay float => lecturas fuera de rango =>
+        // `-5 CL_OUT_OF_RESOURCES`, que parece "el driver rechaza el kernel" y no lo es. Esta es la
+        // tercera capa de la misma landmine que ya mordio en la salida y en el readback.
+        String fuente = densidad.kernelSource
+                + KERNEL.replace("__REAL__", densidad.fp32 ? "float" : "double");
         IntBuffer err = BufferUtils.createIntBuffer(1);
         long prog = CL10.clCreateProgramWithSource(ctxPropio, new CharSequence[]{fuente}, err);
         if (prog == 0 || err.get(0) != CL10.CL_SUCCESS) {
@@ -301,12 +327,29 @@ public final class OrganelliumCoralSuperficieGpu {
         }
         PointerBuffer devs = MemoryUtil.memCallocPointer(1);
         devs.put(0, dev.device());
-        int buildErr = CL10.clBuildProgram(prog, devs, "", null, 0);
+        String opciones = OPT_RAPIDA ? "-cl-opt-disable" : "";
+        long tBuild = System.nanoTime();
+        int buildErr = CL10.clBuildProgram(prog, devs, opciones, null, 0);
         MemoryUtil.memFree(devs);
+        LOGGER.info("[W-GPU superficie] clBuildProgram: opciones='{}', {} ms", opciones,
+                (System.nanoTime() - tBuild) / 1_000_000L);
         if (buildErr != CL10.CL_SUCCESS) {
             dev.logBuildError(prog, buildErr);
             throw new IllegalStateException("clBuildProgram(superficie) fallo (err="
                     + buildErr + ")");
+        }
+        // [DELTA] (2026-10-23) GUARDIAN DE TIPOS, PORTABLE: este driver NO entiende
+        // `-Werror=...` (responde -11 "Don't understand command line argument"), asi que el aviso se
+        // busca en el LOG del build, que se emite aunque el build tenga exito. Un "incompatible
+        // pointer" compila y despues revienta con -5 en la lectura: es EXACTAMENTE lo que costo esta
+        // caza, asi que si aparece se trata como error y no como aviso.
+        String logBuild = logDeBuild(prog, dev);
+        if (logBuild != null && logBuild.toLowerCase(java.util.Locale.ROOT).contains("incompatible")) {
+            throw new IllegalStateException("[superficie] el programa COMPILO con punteros"
+                    + " incompatibles (se leeria basura => -5 al leer). Log: " + logBuild);
+        }
+        if (logBuild != null && !logBuild.isBlank()) {
+            LOGGER.info("[W-GPU superficie] log de build ({} chars)", logBuild.length());
         }
 
         IntBuffer kErr = BufferUtils.createIntBuffer(1);
@@ -360,7 +403,7 @@ public final class OrganelliumCoralSuperficieGpu {
             return null;
         }
         return FUNCIONES.computeIfAbsent(router, k -> OrganelliumDfClCompiler
-                .compileExpression(router.initialDensityWithoutJaggedness(), "qx", "y", "qz", true));
+                .compileDeviceFunction(router.initialDensityWithoutJaggedness(), FN, true));
     }
 
     private static long bufferBytes(long ctx, byte[] arr, IntBuffer err) {
@@ -377,6 +420,34 @@ public final class OrganelliumCoralSuperficieGpu {
             out[i] = (float) arr[i];
         }
         return out;
+    }
+
+    /**
+     * [DELTA] (2026-10-23) El log del build (aunque haya tenido exito). Es la unica senal portable de
+     * los WARNINGS del compilador de OpenCL, y entre ellos esta el que costo la caza del `-5`: un
+     * puntero incompatible entre el kernel y las funciones.
+     */
+    private static String logDeBuild(long prog, OrganelliumGpuDevice dev) {
+        ByteBuffer log = BufferUtils.createByteBuffer(65536);
+        PointerBuffer ret = MemoryUtil.memCallocPointer(1);
+        try {
+            int err = CL10.clGetProgramBuildInfo(prog, dev.device(), CL10.CL_PROGRAM_BUILD_LOG,
+                    log, ret);
+            if (err != CL10.CL_SUCCESS) {
+                return null;
+            }
+            int n = (int) Math.min(ret.get(0), 65536);
+            if (n <= 1) {
+                return null;
+            }
+            byte[] lb = new byte[n];
+            log.get(lb);
+            return new String(lb, java.nio.charset.StandardCharsets.UTF_8).trim();
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            MemoryUtil.memFree(ret);
+        }
     }
 
     private static long bufferFloats(long ctx, float[] arr, IntBuffer err) {

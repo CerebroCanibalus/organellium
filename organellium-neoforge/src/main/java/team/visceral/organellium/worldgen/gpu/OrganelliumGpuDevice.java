@@ -47,6 +47,9 @@ public final class OrganelliumGpuDevice {
     // Info del dispositivo (para telemetría/logs).
     private String deviceName = "unknown";
     private String deviceVendor = "unknown";
+    /** [DELTA] (2026-10-23) OpenCL de la plataforma y driver (lista negra + clave de cache). */
+    private String deviceVersion = "unknown";
+    private String driverVersion = "unknown";
     private int computeUnits = 0;
     private int maxClockMHz = 0;
     private boolean fp64 = false;
@@ -117,6 +120,11 @@ public final class OrganelliumGpuDevice {
                 fp64 = true;
                 deviceName = queryInfoString(device, CL_DEVICE_NAME);
                 deviceVendor = queryInfoString(device, CL_DEVICE_VENDOR);
+                // [DELTA] (2026-10-23) VERSION Y DRIVER: los necesita la lista negra de plataforma
+                // (el mismo kernel se comporta distinto por generacion de GPU) y la clave del cache
+                // de binarios de programa.
+                deviceVersion = queryInfoString(device, CL_DEVICE_VERSION);
+                driverVersion = queryInfoString(device, CL_DRIVER_VERSION);
                 int[] cui = new int[1];
                 clGetDeviceInfo(device, CL_DEVICE_MAX_COMPUTE_UNITS, cui, (PointerBuffer) null);
                 computeUnits = cui[0];
@@ -281,8 +289,7 @@ public final class OrganelliumGpuDevice {
         }
     }
 
-    public long device() {
-        return device;
+    public long device() {        return device;
     }
 
     void logBuildError(long prog, int err) {
@@ -299,6 +306,23 @@ public final class OrganelliumGpuDevice {
         } finally {
             memFree(ret);
         }
+    }
+
+    /** [DELTA] (2026-10-23) Datos de plataforma: los usa la lista negra y el mensaje explicito. */
+    public String nombreDispositivo() {
+        return deviceName;
+    }
+
+    public String vendorDispositivo() {
+        return deviceVendor;
+    }
+
+    public String versionDispositivo() {
+        return deviceVersion;
+    }
+
+    public String versionDriver() {
+        return driverVersion;
     }
 
     public String describe() {

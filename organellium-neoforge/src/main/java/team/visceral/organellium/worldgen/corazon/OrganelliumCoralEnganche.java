@@ -17,6 +17,7 @@ import team.visceral.organellium.worldgen.gpu.OrganelliumCoralCuadro;
 import team.visceral.organellium.worldgen.gpu.OrganelliumCoralEscritura;
 import team.visceral.organellium.worldgen.gpu.OrganelliumCoralMotor;
 import team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler;
+import team.visceral.organellium.worldgen.gpu.OrganelliumGpuCompat;
 import team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice;
 
 import java.lang.reflect.Field;
@@ -355,6 +356,12 @@ public final class OrganelliumCoralEnganche {
         }
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (!dev.isAvailable()) {
+            return null;
+        }
+        // [DELTA] (2026-10-23) LISTA NEGRA DE PLATAFORMA. NO es silencio: la clase deja un ERROR con
+        // dispositivo, vendor, OpenCL, driver, motivo y como forzarlo. Aqui solo se corta el coral
+        // (el resto del camino GPU sigue igual, porque sus kernels no son los de esta lista).
+        if (!OrganelliumGpuCompat.coralPermitido()) {
             return null;
         }
         long seed = level.getServer().getWorldData().worldGenOptions().seed();

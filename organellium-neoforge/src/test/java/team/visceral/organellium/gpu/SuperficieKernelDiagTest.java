@@ -85,32 +85,42 @@ class SuperficieKernelDiagTest {
 
         // blocksX/blocksZ -> columnas del tablero (lado 4, halo 0): (lado/4 + 1)^2
         int[] lados = {4, 8, 16, 32, 64, 128};
-        StringBuilder tabla = new StringBuilder("\n[tamanos] lados -> columnas : resultado\n");
+        StringBuilder tabla = new StringBuilder("\n[tamanos] lados -> columnas : rep1 / rep2\n");
         for (int lado : lados) {
-            var tablero = new OrganelliumCoralRinon.Tablero(0, 0, lado, lado, 0, 4, nivelesY, yTop);
-            int cols = tablero.columnas();
-            long t0 = System.nanoTime();
-            int cargadas;
-            try {
-                cargadas = OrganelliumCoralSuperficieGpu.barrido(OrganelliumGpuDevice.get(),
-                        densidad, tablero, yTop, paso, (float) 0.390625);
-            } catch (Throwable t) {
-                tabla.append(String.format("  %4d -> %5d columnas : EXCEPCION %s%n", lado, cols,
-                        t));
-                System.out.println(tabla);
-                fail("el kernel fallo con un tablero de " + lado + "x" + lado + " (" + cols
-                        + " columnas): " + t);
-                return;
+            // [DELTA] (2026-10-23) DOS REPETICIONES con tablero NUEVO cada una: la primera puede
+            // pagar el calentamiento del driver (carga del binario, JIT); la segunda es el estado
+            // estacionario. Sin separarlas, un coste fijo se confunde con un coste por columna.
+            long[] msRep = new long[2];
+            int cols = 0;
+            for (int rep = 0; rep < 2; rep++) {
+                var tablero = new OrganelliumCoralRinon.Tablero(0, 0, lado, lado, 0, 4, nivelesY,
+                        yTop);
+                cols = tablero.columnas();
+                long t0 = System.nanoTime();
+                int cargadas;
+                try {
+                    cargadas = OrganelliumCoralSuperficieGpu.barrido(OrganelliumGpuDevice.get(),
+                            densidad, tablero, yTop, paso, (float) 0.390625);
+                } catch (Throwable t) {
+                    tabla.append(String.format("  %4d -> %5d columnas : EXCEPCION %s%n", lado,
+                            cols, t));
+                    System.out.println(tabla);
+                    fail("el kernel fallo con un tablero de " + lado + "x" + lado + " (" + cols
+                            + " columnas): " + t);
+                    return;
+                }
+                msRep[rep] = (System.nanoTime() - t0) / 1_000_000L;
+                if (cargadas != cols) {
+                    tabla.append(String.format("  %4d -> %5d columnas : NO ESCRIBIO (%d)%n", lado,
+                            cols, cargadas));
+                    System.out.println(tabla);
+                    fail("el kernel NO escribio todo con " + cols + " columnas (" + cargadas
+                            + " cargadas): es el corte");
+                    return;
+                }
             }
-            long ms = (System.nanoTime() - t0) / 1_000_000L;
-            tabla.append(String.format("  %4d -> %5d columnas : %5d ms, %d cargadas, %s%n", lado,
-                    cols, ms, cargadas, cargadas == cols ? "OK" : "NO ESCRIBIO"));
-            if (cargadas != cols) {
-                System.out.println(tabla);
-                fail("el kernel NO escribio todo con " + cols + " columnas (" + cargadas
-                        + " cargadas): es el corte");
-                return;
-            }
+            tabla.append(String.format("  %4d -> %5d columnas : %5d / %5d ms%n", lado, cols,
+                    msRep[0], msRep[1]));
         }
         System.out.println(tabla);
     }
