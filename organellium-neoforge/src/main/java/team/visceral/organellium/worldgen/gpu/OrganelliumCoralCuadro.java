@@ -182,9 +182,22 @@ public final class OrganelliumCoralCuadro {
         long t2 = System.nanoTime();
 
         // 3) el rinon: las tablas de acuifero (CPU, memoizadas) y la geometria en la GPU.
+        // [DELTA] (2026-10-23) EL TABLERO DE LA CELDA: uno solo, compartido por el acuifero y por
+        // la tabla de reglas (los dos pedian superficies por su cuenta). Indexado, sin claves.
+        var tablero = new OrganelliumCoralRinon.Tablero(bx0, bz0, bx, bz, 32, 4,
+                (a.altura() / Math.max(1, a.cellHeight())) + 1, a.minY() + a.altura());
+        int precargadasTablero = OrganelliumCoralRinon.PRECARGAR
+                ? OrganelliumCoralRinon.precargarSuperficies(a.router(), new OrganelliumCoralRinon
+                        .Parametros(a.global(), a.minY(), a.altura(), a.cellHeight()), tablero)
+                : 0;
+        if (SONDA_CUADRO.get() <= 8) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU coral] tablero: {} columnas ({} listas), {} precargadas",
+                    tablero.columnas(), tablero.listas(), precargadasTablero);
+        }
         var tablasRinon = OrganelliumCoralRinon.tablas(bx0, by0, bz0, bx, by, bz, a.router(),
                 a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
-                        a.cellHeight()), a.memoria(), topeDeLaCorona(cons.alturas, by0));
+                        a.cellHeight()), a.memoria(), topeDeLaCorona(cons.alturas, by0), tablero);
         OrganelliumGpuRinon.calcularEn(dev, tablasRinon, a.global(), bx0, by0, bz0, bx, by, bz,
                 OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
                 cons.bufField(), cons.bufFluido());
@@ -204,7 +217,7 @@ public final class OrganelliumCoralCuadro {
                 a.minGenY(), a.genDepth());
         long t5a = System.nanoTime();
         var tablasReglas = tablasDeReglas(bx0, bz0, bx, bz, cons.alturas, a,
-                programa.ruidosPorColumna());
+                programa.ruidosPorColumna(), tablero);
         long t5b = System.nanoTime();
         OrganelliumCoralGpu.topes(dev, cons, bx, by, bz, idAire);
         long t5c = System.nanoTime();
@@ -416,6 +429,14 @@ public final class OrganelliumCoralCuadro {
      */
     static OrganelliumCoralReglas.Tablas tablasDeReglas(
             int baseX, int baseZ, int bx, int bz, int[] alturas, Ajustes a, int ruidosPorCol) {
+        return tablasDeReglas(baseX, baseZ, bx, bz, alturas, a, ruidosPorCol,
+                new OrganelliumCoralRinon.SuperficiesDeMemoria(a.memoria()));
+    }
+
+    /** [DELTA] (2026-10-23) Con el TABLERO de la celda: las 25 esquinas salen del mismo sitio. */
+    static OrganelliumCoralReglas.Tablas tablasDeReglas(
+            int baseX, int baseZ, int bx, int bz, int[] alturas, Ajustes a, int ruidosPorCol,
+            OrganelliumCoralRinon.Superficies donde) {
         var sistema = a.estado().surfaceSystem();
         List<Object> nodosBioma = OrganelliumCoralReglas.nodosDeBioma(a.reglas());
         List<Object> nodosRuido = OrganelliumCoralReglas.nodosDeRuido(a.reglas());
@@ -483,7 +504,7 @@ public final class OrganelliumCoralCuadro {
         for (int cz = 0; cz < celdasZ; cz++) {
             for (int cx = 0; cx < celdasX; cx++) {
                 esquinas[cz * celdasX + cx] = superficie((celdaBaseX + cx) << 4,
-                        (celdaBaseZ + cz) << 4, a);
+                        (celdaBaseZ + cz) << 4, a, donde);
             }
         }
         // [DELTA] (2026-10-22) UNA pasada para TODOS los ruidos de columna (superficie, secundaria
@@ -589,9 +610,14 @@ public final class OrganelliumCoralCuadro {
 
     /** [DELTA] vanilla: el nivel de superficie preliminar de una columna (con la cache del riÃƒÆ’Ã‚Â±on). */
     static double superficie(int x, int z, Ajustes a) {
+        return superficie(x, z, a, new OrganelliumCoralRinon.SuperficiesDeMemoria(a.memoria()));
+    }
+
+    /** [DELTA] (2026-10-23) La superficie de una columna sobre el TABLERO de la celda. */
+    static double superficie(int x, int z, Ajustes a, OrganelliumCoralRinon.Superficies donde) {
         return OrganelliumCoralRinon.superficie(x, z, a.router(),
                 new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
-                        a.cellHeight()), a.memoria());
+                        a.cellHeight()), donde);
     }
 
     /**

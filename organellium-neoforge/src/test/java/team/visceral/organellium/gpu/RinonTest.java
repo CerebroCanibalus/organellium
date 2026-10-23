@@ -110,9 +110,13 @@ class RinonTest {
                 {128, 128}, {192, 64}, {64, 192}, {256, 256}, {-64, 64}, {64, -64}
         };
         for (int[] c : candidatos) {
+            // [DELTA] (2026-10-23) UNA MEMORIA POR CANDIDATO: compartirla hacia que el numero
+            // dependiera del ORDEN de la busqueda (el halo de un candidato precargaba parte del
+            // siguiente) => el test podia elegir otro origen entre corridas. Es el mismo vicio que
+            // el TABLERO de la celda elimina en produccion.
             var tablas = OrganelliumCoralRinon.tablas(c[0], Y0, c[1], LADO, BY, LADO,
                     mundo.state().router(), mundo.state().aquiferRandom(), mundo.params(),
-                    mundo.mem());
+                    new OrganelliumCoralRinon.Memoria());
             byte[] out = OrganelliumGpuRinon.calcularEnCpu(field, tablas, mundo.params().global(),
                     c[0], Y0, c[1], LADO, BY, LADO, null, 0.0);
             int agua = 0;

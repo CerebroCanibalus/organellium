@@ -77,6 +77,173 @@ public final class OrganelliumCoralRinon {
      * {@code ArrayIndexOutOfBoundsException} dentro de su propio {@code rehash} (MEDIDO el
      * 2026-10-22: 5 celdas perdidas por esa excepcion en la corrida del coral).
      */
+    /**
+     * [DELTA] (2026-10-23) EL TABLERO: las superficies del acuifero como un <b>array denso
+     * indexado</b> (no un mapa con clave {@code (x,z)}) mas una <b>mascara de bits</b> de lo ya
+     * calculado.
+     *
+     * <p><b>POR QUE</b> (la correccion de fondo): la version vieja guardaba cada nivel con
+     * {@code BlockPos.asLong(qx, 0, qz)} en un {@code ConcurrentHashMap} global del mundo. Eso es
+     * <b>codificar la posicion</b> (8 bytes de clave + hash + caja del {@code Long}) para responder
+     * a una pregunta que el tablero ya sabe contestar: <i>¿que columnas tengo y cuales he
+     * rellenado?</i> El tablero es una rejilla FIJA (celda + halo) =&gt; el indice es aritmetica y
+     * "esta hecho" es UN BIT.
+     *
+     * <p>Y de propina: al ser un tablero por celda (no una memoria global), el resultado deja de
+     * depender del ORDEN en que se produjeron las celdas anteriores — que es lo que hacia que
+     * {@code rejilla} oscilara entre 1 y 82 ms y que mis mediciones rebotaran.
+     *
+     * <p>LAS POSICIONES NO SE GUARDAN: el tablero conoce su origen y su paso ({@code lado}), asi
+     * que {@code (qx, qz)} de una entrada es {@code qx0 + i*lado}. Guardar las coordenadas era
+     * servir al humano, no al chunk.
+     */
+    public static final class Tablero implements Superficies {
+        private final int qx0;
+        private final int qz0;
+        private final int nx;
+        private final int nz;
+        private final int lado;
+        private final int nivelesY;
+        private final int yTop;
+        /** El nivel por columna (solo vale si su bit esta puesto en {@link #hechas}). */
+        private final int[] niveles;
+        /** Mascara de bits: 1 = esa columna ya esta calculada. */
+        private final long[] hechas;
+
+        public Tablero(int bx0, int bz0, int blocksX, int blocksZ, int halo, int lado,
+                       int nivelesY, int yTop) {
+            this.qx0 = QuartPos.toBlock(QuartPos.fromBlock(bx0 - halo));
+            this.qz0 = QuartPos.toBlock(QuartPos.fromBlock(bz0 - halo));
+            this.lado = lado;
+            this.nx = (blocksX + 2 * halo) / lado + 1;
+            this.nz = (blocksZ + 2 * halo) / lado + 1;
+            this.nivelesY = nivelesY;
+            this.yTop = yTop;
+            this.niveles = new int[this.nx * this.nz];
+            this.hechas = new long[(this.nx * this.nz + 63) / 64];
+        }
+
+        /** [DELTA] El indice de una columna quart, o {@code -1} si cae fuera del tablero. */
+        public int indice(int qx, int qz) {
+            int i = (qx - this.qx0) / this.lado;
+            int k = (qz - this.qz0) / this.lado;
+            if (i < 0 || k < 0 || i >= this.nx || k >= this.nz) {
+                return -1;
+            }
+            return k * this.nx + i;
+        }
+
+        /** [DELTA] Las coordenadas de una entrada (derivadas, no guardadas). */
+        public int qxDe(int idx) {
+            return this.qx0 + (idx % this.nx) * this.lado;
+        }
+
+        public int qzDe(int idx) {
+            return this.qz0 + (idx / this.nx) * this.lado;
+        }
+
+        public boolean esquinero(int idx) {
+            return (this.hechas[idx >>> 6] & (1L << (idx & 63))) != 0L;
+        }
+
+        @Override
+        public int superficie(int x, int z) {
+            int idx = indice(QuartPos.toBlock(QuartPos.fromBlock(x)),
+                    QuartPos.toBlock(QuartPos.fromBlock(z)));
+            return idx >= 0 && esquinero(idx) ? this.niveles[idx] : Integer.MIN_VALUE;
+        }
+
+        @Override
+        public void marcar(int x, int z, int nivel) {
+            int idx = indice(QuartPos.toBlock(QuartPos.fromBlock(x)),
+                    QuartPos.toBlock(QuartPos.fromBlock(z)));
+            if (idx >= 0) {
+                this.niveles[idx] = nivel;
+                this.hechas[idx >>> 6] |= 1L << (idx & 63);
+            }
+        }
+
+        public int columnas() {
+            return this.nx * this.nz;
+        }
+
+        public int listas() {
+            int n = 0;
+            for (long l : this.hechas) {
+                n += Long.bitCount(l);
+            }
+            return n;
+        }
+
+        public int nx() {
+            return this.nx;
+        }
+
+        public int nz() {
+            return this.nz;
+        }
+
+        public int nivelesY() {
+            return this.nivelesY;
+        }
+
+        public int origenX() {
+            return this.qx0;
+        }
+
+        public int origenZ() {
+            return this.qz0;
+        }
+
+        public int yTop() {
+            return this.yTop;
+        }
+
+        public int lado() {
+            return this.lado;
+        }
+
+        /** [DELTA] Los niveles crudos (para subir/bajar del buffer de la GPU). */
+        public int[] niveles() {
+            return this.niveles;
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-23) LA SUPERFICIE DE UNA COLUMNA, con dos implementaciones: el tablero
+     * denso de una celda (produccion) y la memoria global (la puerta de CPU y los tests).
+     */
+    public interface Superficies {
+        /** @return el nivel preliminar de esa columna, o {@code Integer.MIN_VALUE} si no se sabe. */
+        int superficie(int x, int z);
+
+        /** Anota el nivel de una columna (para no volver a barrerla). */
+        void marcar(int x, int z, int nivel);
+    }
+
+    /** [DELTA] La memoria global del mundo como {@link Superficies} (clave {@code BlockPos.asLong}). */
+    public static final class SuperficiesDeMemoria implements Superficies {
+        private final Memoria mem;
+
+        public SuperficiesDeMemoria(Memoria mem) {
+            this.mem = mem;
+        }
+
+        @Override
+        public int superficie(int x, int z) {
+            int qx = QuartPos.toBlock(QuartPos.fromBlock(x));
+            int qz = QuartPos.toBlock(QuartPos.fromBlock(z));
+            return this.mem.superficie(BlockPos.asLong(qx, 0, qz));
+        }
+
+        @Override
+        public void marcar(int x, int z, int nivel) {
+            int qx = QuartPos.toBlock(QuartPos.fromBlock(x));
+            int qz = QuartPos.toBlock(QuartPos.fromBlock(z));
+            this.mem.superficie(BlockPos.asLong(qx, 0, qz), nivel);
+        }
+    }
+
     public static final class Memoria {
         // [DELTA] (2026-10-22) B2: CONCURRENTES, no sincronizadas.
         // POR QUE (medido): la Memoria viaja en los Ajustes = es UNA para todo el worldgen, y el
@@ -192,6 +359,21 @@ public final class OrganelliumCoralRinon {
                                                     PositionalRandomFactory random,
                                                     Parametros params, Memoria mem,
                                                     int topeY) {
+        return tablas(bx0, by0, bz0, blocksX, blocksY, blocksZ, router, random, params, mem,
+                topeY, new SuperficiesDeMemoria(mem));
+    }
+
+    /**
+     * [DELTA] (2026-10-23) La rejilla del acuifero sobre el TABLERO de la celda: las superficies
+     * salen de un array denso (indice aritmetico + un bit) en vez de un mapa con clave
+     * {@code BlockPos.asLong} y una caja de {@code Long} por consulta.
+     */
+    public static OrganelliumGpuRinon.Tablas tablas(int bx0, int by0, int bz0,
+                                                    int blocksX, int blocksY, int blocksZ,
+                                                    NoiseRouter router,
+                                                    PositionalRandomFactory random,
+                                                    Parametros params, Memoria mem,
+                                                    int topeY, Superficies donde) {
         int minGX = Math.floorDiv(bx0 - 5, 16);
         int maxGX = Math.floorDiv(bx0 + blocksX - 1 - 5, 16) + 1;
         int minGY = Math.floorDiv(by0 + 1, 12) - 1;
@@ -230,7 +412,7 @@ public final class OrganelliumCoralRinon {
                     int gy = minGY + j;
                     int gz = minGZ + k;
                     int idx = (j * gsZ + k) * gsX + i;
-                    int[] estado = estadoDe(gx, gy, gz, router, random, params, mem);
+                    int[] estado = estadoDe(gx, gy, gz, router, random, params, donde, mem);
                     centros[idx * 3] = estado[0];
                     centros[idx * 3 + 1] = estado[1];
                     centros[idx * 3 + 2] = estado[2];
@@ -267,6 +449,13 @@ public final class OrganelliumCoralRinon {
     public static int[] estadoDe(int gx, int gy, int gz, NoiseRouter router,
                                  PositionalRandomFactory random, Parametros params,
                                  Memoria mem) {
+        return estadoDe(gx, gy, gz, router, random, params, new SuperficiesDeMemoria(mem), mem);
+    }
+
+    /** [DELTA] (2026-10-23) La celda de rejilla con el tablero (y la memo de rejilla del mundo). */
+    public static int[] estadoDe(int gx, int gy, int gz, NoiseRouter router,
+                                 PositionalRandomFactory random, Parametros params,
+                                 Superficies donde, Memoria mem) {
         long clave = BlockPos.asLong(gx, gy, gz);
         int[] guardado = mem.rejilla(clave);
         if (guardado != null) {
@@ -292,7 +481,7 @@ public final class OrganelliumCoralRinon {
             cy = gy * 12 + rs.nextInt(9);
             cz = gz * 16 + rs.nextInt(10);
         }
-        Fluido fluido = fluidoDe(cx, cy, cz, router, params, mem);
+        Fluido fluido = fluidoDe(cx, cy, cz, router, params, donde);
         int[] estado = new int[]{cx, cy, cz, fluido.nivel(), fluido.tipo()};
         mem.rejilla(clave, estado);
         return estado;
@@ -305,6 +494,12 @@ public final class OrganelliumCoralRinon {
      */
     public static Fluido fluidoDe(int x, int y, int z, NoiseRouter router, Parametros params,
                                   Memoria mem) {
+        return fluidoDe(x, y, z, router, params, new SuperficiesDeMemoria(mem));
+    }
+
+    /** [DELTA] (2026-10-23) El fluido con las superficies del TABLERO (sin claves ni cajas). */
+    public static Fluido fluidoDe(int x, int y, int z, NoiseRouter router, Parametros params,
+                                  Superficies donde) {
         long t0 = SONDA ? System.nanoTime() : 0L;
         Fluido global = globalEn(y, params);
         int i = Integer.MAX_VALUE;
@@ -314,7 +509,7 @@ public final class OrganelliumCoralRinon {
         for (int[] off : OFFSETS) {
             int l = x + (off[0] << 4);
             int i1 = z + (off[1] << 4);
-            int j1 = superficie(l, i1, router, params, mem);
+            int j1 = superficie(l, i1, router, params, donde);
             int k1 = j1 + 8;
             boolean esCentral = off[0] == 0 && off[1] == 0;
             if (esCentral && k > k1) {
@@ -409,10 +604,22 @@ public final class OrganelliumCoralRinon {
     /** [DELTA] vanilla: {@code preliminarySurfaceLevel} (snap a 4 bloques + barrido de 8 en 8). */
     public static int superficie(int x, int z, NoiseRouter router, Parametros params,
                                  Memoria mem) {
+        return superficie(x, z, router, params, new SuperficiesDeMemoria(mem));
+    }
+
+    /**
+     * [DELTA] (2026-10-23) El barrido sobre un {@link Superficies} (el tablero denso en produccion).
+     *
+     * <p>EL ALGORITMO ES EL DE VANILLA, punto por punto: de arriba abajo de 8 en 8, el primer nivel
+     * con densidad {@code > UMBRAL_SUPERFICIE}. Y mira: los puntos que consulta caen EXACTAMENTE en
+     * las esquinas de la celda de interpolacion 4x8x4 (columnas alineadas a quart, Y de 8 en 8)
+     * =&gt; no es "ruido continuo", es la RETICULA. (^o^)
+     */
+    public static int superficie(int x, int z, NoiseRouter router, Parametros params,
+                                 Superficies donde) {
         int qx = QuartPos.toBlock(QuartPos.fromBlock(x));
         int qz = QuartPos.toBlock(QuartPos.fromBlock(z));
-        long clave = BlockPos.asLong(qx, 0, qz);
-        int guardado = mem.superficie(clave);
+        int guardado = donde.superficie(qx, qz);
         if (guardado != Integer.MIN_VALUE) {
             return guardado;
         }
@@ -425,50 +632,62 @@ public final class OrganelliumCoralRinon {
                 break;
             }
         }
-        mem.superficie(clave, nivel);
+        donde.marcar(qx, qz, nivel);
         return nivel;
     }
 
     /** [DELTA] P2: precarga las superficies de una celda (y su halo) en UN dispatch. */
     public static int precargarSuperficies(NoiseRouter router, Parametros params, Memoria mem,
                                             int baseX, int baseZ, int blocksX, int blocksZ) {
+        int lado = 4;    // QuartPos: la superficie se cachea por quart
+        int halo = 32;   // los OFFSETS del acuifero llegan +-32 bloques fuera de la celda
+        int niv = (params.altura() / paramCellHeight(params)) + 1;
+        return precargarCon(router, params, new SuperficiesDeMemoria(mem),
+                QuartPos.toBlock(QuartPos.fromBlock(baseX - halo)),
+                QuartPos.toBlock(QuartPos.fromBlock(baseZ - halo)),
+                (blocksX + 2 * halo) / lado + 1, (blocksZ + 2 * halo) / lado + 1,
+                lado, niv, params.minY() + params.altura());
+    }
+
+    /**
+     * [DELTA] (2026-10-23) LA PRECARGA SOBRE EL TABLERO DE LA CELDA: usa LA GEOMETRIA DEL TABLERO
+     * (asi el indice denso del tablero y el de la precarga no pueden discrepar) y escribe por
+     * INDICE, sin claves {@code BlockPos.asLong}.
+     */
+    public static int precargarSuperficies(NoiseRouter router, Parametros params, Tablero tablero) {
+        return precargarCon(router, params, tablero, tablero.origenX(), tablero.origenZ(),
+                tablero.nx(), tablero.nz(), tablero.lado(), tablero.nivelesY(), tablero.yTop());
+    }
+
+    private static int paramCellHeight(Parametros params) {
+        return Math.max(1, params.cellHeight());
+    }
+
+    private static int precargarCon(NoiseRouter router, Parametros params, Superficies donde,
+                                    int qx0, int qz0, int nx, int nz, int lado, int niveleY,
+                                    int yTop) {
         if (!OrganelliumCoralRuidosGpu.disponible() || router == null) {
             return 0;
         }
-        // Las columnas-quart de la celda (+1 por el borde) y, por cada una, los niveles de Y que
-        // puede recorrer el bucle de `superficie` (de arriba abajo, paso cellHeight).
-        int lado = 4;   // QuartPos: el cache de `superficie` es por quart
-        // [DELTA] (2026-10-22) HALO: `fluidoDe` muestrea los OFFSETS del acuifero, que llegan a
-        // +-2 chunks (32 bloques) FUERA de la celda => sin halo, esos muestreos se pierden del
-        // cache y vuelven a la CPU (48 evaluaciones de densidad cada uno).
-        int halo = 32;
-        int nx = (blocksX + 2 * halo) / lado + 1;
-        int nz = (blocksZ + 2 * halo) / lado + 1;
-        int qx0 = QuartPos.toBlock(QuartPos.fromBlock(baseX - halo));
-        int qz0 = QuartPos.toBlock(QuartPos.fromBlock(baseZ - halo));
-        int yTop = params.minY() + params.altura();
-        int niveleY = (params.altura() / Math.max(1, params.cellHeight())) + 1;
         int n = nx * nz * niveleY;
-        int[] xs = new int[n];
-        int[] ys = new int[n];
-        int[] zs = new int[n];
-        int[] colDe = new int[n];
-        int[] colY = new int[n];
+        // [DELTA] (2026-10-23) LAS POSICIONES NO SE GUARDAN: se derivan del indice
+        // (`col = i / niveles`). Asi sobraban `colDe[]` y `colY[]` (2 x 53.361 ints = 427 KB por
+        // celda) y los tres arrays de coordenadas se reusan por hilo.
+        int[] xs = buffers(0, n);
+        int[] ys = buffers(1, n);
+        int[] zs = buffers(2, n);
         int i = 0;
         for (int cz = 0; cz < nz; cz++) {
             for (int cx = 0; cx < nx; cx++) {
                 int qx = qx0 + cx * lado;
                 int qz = qz0 + cz * lado;
-                long clave = BlockPos.asLong(qx, 0, qz);
-                if (mem.superficie(clave) != Integer.MIN_VALUE) {
-                    continue;   // ya cacheada de otra celda
+                if (donde.superficie(qx, qz) != Integer.MIN_VALUE) {
+                    continue;   // ya esta en el tablero
                 }
                 for (int k = 0; k < niveleY; k++) {
                     xs[i] = qx;
                     ys[i] = yTop - k * params.cellHeight();
                     zs[i] = qz;
-                    colDe[i] = cz * nx + cx;
-                    colY[i] = k;
                     i++;
                 }
             }
@@ -492,29 +711,48 @@ public final class OrganelliumCoralRinon {
                     i, msDensidad);
         }
         // El bucle de vanilla: el PRIMER y (de arriba abajo) con densidad > UMBRAL.
-        int[] mejor = new int[nx * nz];
+        int[] mejor = mejor(nx * nz);
         java.util.Arrays.fill(mejor, Integer.MAX_VALUE);
         for (int k = 0; k < i; k++) {
-            int col = colDe[k];
+            int col = k / niveleY;
             if (v[k] > UMBRAL_SUPERFICIE && mejor[col] == Integer.MAX_VALUE) {
-                mejor[col] = py[k];
+                mejor[col] = ys[k];
             }
         }
         int cargadas = 0;
-        for (int cz = 0; cz < nz; cz++) {
-            for (int cx = 0; cx < nx; cx++) {
-                int col = cz * nx + cx;
-                int qx = qx0 + cx * lado;
-                int qz = qz0 + cz * lado;
-                long clave = BlockPos.asLong(qx, 0, qz);
-                if (mem.superficie(clave) != Integer.MIN_VALUE) {
-                    continue;
-                }
-                mem.superficie(clave, mejor[col]);
-                cargadas++;
+        for (int col = 0; col < nx * nz; col++) {
+            int qx = qx0 + (col % nx) * lado;
+            int qz = qz0 + (col / nx) * lado;
+            if (donde.superficie(qx, qz) != Integer.MIN_VALUE) {
+                continue;
             }
+            donde.marcar(qx, qz, mejor[col]);
+            cargadas++;
         }
         return cargadas;
+    }
+
+    /** [DELTA] Los buffers de posiciones reusados por hilo (no ~1 MB de allocacion por celda). */
+    private static final ThreadLocal<int[][]> BUFFERS = ThreadLocal.withInitial(() -> new int[3][]);
+
+    private static int[] buffers(int cual, int n) {
+        int[][] b = BUFFERS.get();
+        if (b[cual] == null || b[cual].length < n) {
+            b[cual] = new int[n];
+        }
+        return b[cual];
+    }
+
+    /** [DELTA] El array de "mejor nivel por columna" reusado por hilo. */
+    private static final ThreadLocal<int[]> MEJOR = ThreadLocal.withInitial(() -> new int[0]);
+
+    private static int[] mejor(int n) {
+        int[] m = MEJOR.get();
+        if (m.length != n) {
+            m = new int[n];
+            MEJOR.set(m);
+        }
+        return m;
     }
 
     /** [DELTA] vanilla: el fluido GLOBAL de la dimension (el picker de
