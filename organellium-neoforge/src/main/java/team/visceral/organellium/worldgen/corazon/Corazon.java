@@ -65,8 +65,11 @@ public final class Corazon {
      * ronda recorre la lista entera, asi que su tamano es el coste del latido. 64 cubre de sobra
      * el working set de una ventana de pregen (la onda pide 8 celdas por lote).
      */
-    private static final int MAX_PENDIENTES =
-            Math.max(8, Integer.getInteger("organellium.corazon.pendientes", 64));
+    private static final int MAX_POR_RONDA =
+            Math.max(4, Integer.getInteger("organellium.corazon.porRonda", 32));
+
+    /** [DELTA] Apodo historico del gate: mismo valor, nombre nuevo. */
+    private static final int MAX_PENDIENTES = MAX_POR_RONDA;
 
     /** [DELTA] Celdas descartadas del tope (sonda: si sube, el productor va por detras). */
     private long descartadas;
@@ -92,15 +95,36 @@ public final class Corazon {
         // 351 chunks (50,3 ch/s) y r1/r2 con fallos sirvieron 0-16. La entrega corre codigo de
         // usuario (`entrega.accept`) y `tiene()` toca la sesion, asi que el conjunto se muta por
         // otros caminos: con iterador vivo eso revienta la ronda. Con una foto, inmune. (o_O)
+        // [DELTA] (2026-10-23) PRESUPUESTO POR RONDA, no tope de lista.
+        // MEDIDO: el tope de 64 tiraba celdas EN VUELO (`descartadas=288`) y el coral servia
+        // `chunks=48` en una rep y 2535 en otra (binario). El coste O(n^2) no venia de tener
+        // muchas pendientes, sino de revisarlas TODAS en cada ronda. Ahora: se revisan como mucho
+        // MAX_POR_RONDA y las que no maduraron ROTAN al final (no se pierde ninguna, no hay
+        // inanicion, y la ronda cuesta siempre lo mismo). (⌒‿⌒)
         java.util.List<CorazonCeldas.Celda> foto;
         synchronized (this.pendientes) {
             foto = new java.util.ArrayList<>(this.pendientes);
         }
+        java.util.List<CorazonCeldas.Celda> rotar = new java.util.ArrayList<>(MAX_POR_RONDA);
+        int revisadas = 0;
         for (CorazonCeldas.Celda c : foto) {
+            if (revisadas++ >= MAX_POR_RONDA) {
+                break;
+            }
             if (this.dueno.tiene(c)) {
                 this.pendientes.remove(c);
                 entregar(c);
                 return Resultado.ENTREGADA;
+            }
+            rotar.add(c);
+        }
+        if (!rotar.isEmpty()) {
+            synchronized (this.pendientes) {
+                for (CorazonCeldas.Celda c : rotar) {
+                    if (this.pendientes.remove(c)) {
+                        this.pendientes.add(c); // al final: la proxima ronda empieza por otras
+                    }
+                }
             }
         }
         // 2. la siguiente de la cola (la politica del eje D).
@@ -116,14 +140,6 @@ public final class Corazon {
             // hilo) y deja de producir: medido sin_lattice=1.1M y servidas=57. Con el tope, la
             // ronda es O(MAX_PENDIENTES) y una celda descartada se vuelve a pedir si alguien la
             // pide otra vez (no se pierde nada: el interes la re-encola). (•_•)
-            if (this.pendientes.size() >= MAX_PENDIENTES) {
-                java.util.Iterator<CorazonCeldas.Celda> viejo = this.pendientes.iterator();
-                if (viejo.hasNext()) {
-                    viejo.next();
-                    viejo.remove();
-                    this.descartadas++;
-                }
-            }
             this.pendientes.add(celda);
             this.pedidas++;
             return Resultado.PEDIDA;
