@@ -195,8 +195,18 @@ public final class OrganelliumCoralEscritura {
         net.minecraft.core.IdMap<BlockState> registro =
                 net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY;
         net.minecraft.world.level.chunk.PaletteResize<BlockState> sinCrecimiento = (id, st) -> id;
+        // [DELTA] (2026-10-23) BITS=8, NO 0. MEDIDO con stack trace:
+        //   IllegalArgumentException: The value 1 is not in the specified inclusive range 0..0
+        //     at ZeroBitStorage.getAndSet -> PalettedContainer.getAndSet
+        //     -> LevelChunkSection.setBlockState -> ProtoChunk.setBlockState
+        // `ZeroBitStorage` es INMUTABLE (solo admite 0). Vale cuando la seccion ya esta TERMINADA
+        // (el caso de vanilla, que la deja uniforme al final), pero NOSOTROS escribimos ANTES de
+        // que las features y los carvers metan sus bloques (menas, raices, cuevas) => vanilla
+        // intenta escribir el valor 1 y el storage no lo admite.
+        // Con 8 bits el storage real admite 0..255 y vanilla puede seguir escribiendo sin crecer
+        // (una seccion real tiene <30 estados). La ganancia se mantiene: 1 asignacion, no 4.096. (o_O)
         var paleta = new net.minecraft.world.level.chunk.HashMapPalette<BlockState>(
-                registro, 0, sinCrecimiento, java.util.List.of(estado));
+                registro, 8, sinCrecimiento, java.util.List.of(estado));
         // `Palette.Factory.create` es GENERICO => no vale un lambda; clase anonima. (o_o)
         var conf = new PalettedContainer.Configuration<BlockState>(
                 new net.minecraft.world.level.chunk.Palette.Factory() {
@@ -207,9 +217,9 @@ public final class OrganelliumCoralEscritura {
                             java.util.List<A> lista) {
                         return new net.minecraft.world.level.chunk.HashMapPalette<>(idMap, bits, resize, lista);
                     }
-                }, 0);
+                }, 8);
         seccion.states.data = new PalettedContainer.Data<>(conf,
-                new net.minecraft.util.ZeroBitStorage(4096), paleta);
+                new net.minecraft.util.SimpleBitStorage(8, 4096), paleta);
         seccion.recalcBlockCounts();
     }
 
