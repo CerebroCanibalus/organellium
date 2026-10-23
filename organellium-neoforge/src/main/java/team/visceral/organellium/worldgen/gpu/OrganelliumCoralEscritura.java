@@ -143,9 +143,19 @@ public final class OrganelliumCoralEscritura {
     /** [DELTA] Gate del salteo aire-sobre-aire (`organellium.coral.volcar.skipAir`). */
     private static final boolean SKIP_AIRE =
             !"false".equalsIgnoreCase(System.getProperty("organellium.coral.volcar.skipAir", "true"));
-    /** [DELTA] Gate del camino de seccion uniforme (`organellium.coral.volcar.uniformes`). */
+    /**
+     * [DELTA] Gate del camino de seccion uniforme (`organellium.coral.volcar.uniformes`).
+     *
+     * <p><b>APAGADO POR DEFECTO (2026-10-23, medido en LIVE)</b>: gano +7,0 % en pregen pero
+     * destrozo el gameplay — MSPT p99 48 -> 301 ms (+523 %). La causa es MEMORIA, no CPU: el Data
+     * con 8 bits reserva 4.096 B por seccion donde vanilla usa 0 para una uniforme (24 secciones
+     * x 4 KB = 98 KB por chunk extra) => presion de GC, y cada pausa cae dentro de un tick.
+     * El arreglo correcto es bits MINIMOS (1-4) + un `PaletteResize` que crezca de verdad
+     * (reimplementar `PalettedContainer.onResize`, que no esta en el AT). Hasta entonces, OFF.
+     */
+
     private static final boolean UNIFORMES =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.volcar.uniformes", "true"));
+            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.volcar.uniformes", "false"));
 
     /** [DELTA] Sonda: secciones UNIFORMES instaladas de una vez. */
     public static final java.util.concurrent.atomic.AtomicLong SECCIONES_UNIFORMES =
