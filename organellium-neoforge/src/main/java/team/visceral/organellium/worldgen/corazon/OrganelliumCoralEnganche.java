@@ -141,6 +141,10 @@ public final class OrganelliumCoralEnganche {
 
         /** [DELTA] Celdas producidas por el latido (para el resumen; no es lo mismo que servidas). */
         volatile int producidas;
+    /** [DELTA] (2026-10-22) SONDA DEL LATIDO: celdas que devolvieron null (sin esqueleto). */
+    volatile int nulos;
+    /** [DELTA] (2026-10-22) SONDA: tomas del latido (rondas que SI sacaron una celda). */
+    volatile int tomas;
 
         Estado(OrganelliumCoralMotor.Descriptor descriptor,
                OrganelliumCoralCuadro.Ajustes ajustes, int cellW, int cellH) {
@@ -345,10 +349,23 @@ public final class OrganelliumCoralEnganche {
             nuevo.corazon = new Corazon(nuevo.listos, nuevo.dueno, celda -> {
                 try {
                     // SIN `sm`: la barba es por chunk (F8); el latido no tiene el region de un chunk.
+                    nuevo.tomas++;
                     OrganelliumCoralEscritura.Cuadro c = nuevo.dueno.cuadro(celda, null, nuevo.ajustes);
                     if (c != null) {
                         nuevo.cuadros.put(celda.clave(), c);
                         nuevo.producidas++;
+                    } else {
+                        // [DELTA] (2026-10-22) SONDA DEL LATIDO: POR QUE devuelve null.
+                        // Sin esto no se distingue "el Corazon no gira" de "gira y no consigue
+                        // esqueleto": `listos` creciendo con `producidas=0` era ambiguo, y las dos
+                        // causas piden arreglos OPUESTOS. (o_O)
+                        int n = ++nuevo.nulos;
+                        if (n <= 5 || n % 20 == 0) {
+                            LOGGER.info("[W-GPU coral] latido: celda {} -> null (tomas={}"
+                                            + " cuadros={} nulos={} listos={})",
+                                    celda.clave(), nuevo.tomas, nuevo.producidas, n,
+                                    nuevo.listos == null ? -1 : nuevo.listos.tamano());
+                        }
                     }
                 } catch (Throwable t) {
                     fallo(t);
@@ -518,6 +535,8 @@ public final class OrganelliumCoralEnganche {
                 // puerta pierde chunks; si preguntas/celda ~4, la celda nunca se llega a pedir.
                 + " barba=" + est.porBarba + " cuadroNulo=" + est.porCuadroNulo
                 + " cuadros/celda=" + (celdas == 0 ? 0 : est.producidas / celdas)
+                + " latido[tomas=" + est.tomas + " nulos=" + est.nulos
+                + " rondas=" + Corazon.rondas() + "]"
                 + " | ASK preguntas=" + preguntas + " servidas=" + est.chunksServidos
                 + " celdasPedidas=" + celdas + " celdasCompletas=" + est.celdasCompletas
                 + " preg/celda=" + (celdas == 0 ? 0 : preguntas / celdas)

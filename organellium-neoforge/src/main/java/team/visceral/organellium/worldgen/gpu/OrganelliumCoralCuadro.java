@@ -82,9 +82,11 @@ public final class OrganelliumCoralCuadro {
         // [DELTA] (2026-10-22) LA RUTA CRITICA SE DECLARA: mientras esto corre, la onda de
         // esqueletos cede la GPU (ver CUADROS_EN_VUELO). (^o^)
         OrganelliumGpuRegionProducer.CUADROS_EN_VUELO.incrementAndGet();
+        int prioAnterior = OrganelliumGpuDispatcher.entrarCuadro();
         try {
             return producirInterno(sesion, sm, a);
         } finally {
+            OrganelliumGpuDispatcher.salir(prioAnterior);
             OrganelliumGpuRegionProducer.CUADROS_EN_VUELO.decrementAndGet();
         }
     }

@@ -628,8 +628,15 @@ public final class OrganelliumGpuRegionProducer {
                 }
             }
             if (!listos.isEmpty()) {
-                java.util.List<double[]> outs = OrganelliumGpuDfKernels.evalTreesMany(
-                        listos, xs, ys, zs, base.originX, base.originZ, cw, y0);
+                // La onda es PREFETCH: entra con prioridad menor que el cuadro. (•_•)
+                int prioAnterior = OrganelliumGpuDispatcher.entrarEsqueleto();
+                java.util.List<double[]> outs;
+                try {
+                    outs = OrganelliumGpuDfKernels.evalTreesMany(
+                            listos, xs, ys, zs, base.originX, base.originZ, cw, y0);
+                } finally {
+                    OrganelliumGpuDispatcher.salir(prioAnterior);
+                }
                 if (outs == null) {
                     for (OrganelliumDfClCompiler.Compiled c : listos) {
                         trocear(c, OrganelliumGpuDfKernels.evalTree(c, xs, ys, zs,

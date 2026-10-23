@@ -249,6 +249,15 @@ public final class OrganelliumGpuDfKernels {
     public static double[] evalTree(OrganelliumDfClCompiler.Compiled tree,
                                     int[] xs, int[] ys, int[] zs,
                                     int gridBaseX, int gridBaseZ, int cellW, int colY) {
+        // [DELTA] (2026-10-22) TODO dispatch pasa por el DESPACHADOR UNICO (prioridad real).
+        int prio = OrganelliumGpuDispatcher.prioridadActual();
+        return OrganelliumGpuDispatcher.ejecutar(prio,
+                () -> evalTreeDirecto(tree, xs, ys, zs, gridBaseX, gridBaseZ, cellW, colY));
+    }
+
+    static double[] evalTreeDirecto(OrganelliumDfClCompiler.Compiled tree,
+                                    int[] xs, int[] ys, int[] zs,
+                                    int gridBaseX, int gridBaseZ, int cellW, int colY) {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (!dev.isAvailable() || buildFailedGlobal.get()) return null;
         // Serializacion total del dispatch: los workers de worldgen llegan aqui
@@ -509,6 +518,15 @@ public final class OrganelliumGpuDfKernels {
      * @return un double[] por arbol, en el mismo orden; {@code null} si no se puede
      */
     public static java.util.List<double[]> evalTreesMany(
+            java.util.List<OrganelliumDfClCompiler.Compiled> trees,
+            int[] xs, int[] ys, int[] zs,
+            int gridBaseX, int gridBaseZ, int cellW, int colY) {
+        int prio = OrganelliumGpuDispatcher.prioridadActual();
+        return OrganelliumGpuDispatcher.ejecutar(prio,
+                () -> evalTreesManyDirecto(trees, xs, ys, zs, gridBaseX, gridBaseZ, cellW, colY));
+    }
+
+    static java.util.List<double[]> evalTreesManyDirecto(
             java.util.List<OrganelliumDfClCompiler.Compiled> trees,
             int[] xs, int[] ys, int[] zs,
             int gridBaseX, int gridBaseZ, int cellW, int colY) {
