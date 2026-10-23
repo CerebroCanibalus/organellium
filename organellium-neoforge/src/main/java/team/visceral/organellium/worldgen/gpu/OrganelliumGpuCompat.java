@@ -115,10 +115,24 @@ public final class OrganelliumGpuCompat {
         // Intel Gen11 / Gen12 / Gen12.5 (Iris Xe, UHD de 11a-14a gen): NO soportado por el modulo
         // OpenCL de C2ME. Gen9/Gen9.5 (UHD 6xx/7xx) SI esta soportado, por eso la regla es explicita
         // por nombre y no "todo Intel".
-        if (v.contains("intel") && (d.contains("iris xe") || d.contains("iris(r) xe")
-                || d.contains("arc(tm)") || d.contains("arc graphics"))) {
-            return "Intel Gen12/Xe (Iris Xe / Arc) no soportado para kernels de worldgen por OpenCL"
-                    + " (matriz publica del modulo OpenCL de C2ME)";
+        if (v.contains("intel") && (d.contains("iris xe") || d.contains("iris(r) xe"))) {
+            return "Intel Xe integrada (Gen12/Xe, 11a-14a gen) no soportada para kernels de worldgen"
+                    + " por OpenCL (matriz publica del modulo OpenCL de C2ME)";
+        }
+        if (v.contains("intel") && d.contains("arc")) {
+            // OJO (corregido el 2026-10-23): NO se bloquea "todo Arc". La matriz de C2ME separa
+            //   - Arc A-series (Alchemist, Gen12.5 / Xe1)  => NO soportado
+            //   - Arc B-series (Battlemage, Gen12.7 / Xe2) => SI soportado ("Gen12.7, Xe2, Xe3 and
+            //     beyond: Supported")
+            // Bloquear B-series seria castigar una GPU que funciona.
+            boolean battlemage = java.util.regex.Pattern.compile("arc.*?\\bb\\d{3}\\b")
+                    .matcher(d).find();
+            if (!battlemage) {
+                return "Intel Arc A-series (Alchemist, Gen12.5) no soportada para kernels de worldgen"
+                        + " por OpenCL (matriz publica del modulo OpenCL de C2ME). Las B-series"
+                        + " (Battlemage) si estan soportadas: si es una B y se bloqueo, es un fallo de"
+                        + " esta lista negra";
+            }
         }
         if (v.contains("intel") && d.contains("uhd graphics")) {
             // UHD Graphics 6xx/7xx = Gen9/9.5 (soportado); 7[3-9][0-9] = Gen11/12 (no soportado).

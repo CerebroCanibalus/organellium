@@ -142,6 +142,15 @@ public final class OrganelliumCoralEnganche {
 
         /** [DELTA] Celdas producidas por el latido (para el resumen; no es lo mismo que servidas). */
         volatile int producidas;
+        /**
+         * [DELTA] (2026-10-23) LA BASE DE TIEMPO de la sonda de frecuencia. Sin ella los contadores
+         * son totales acumulados y no hay forma de saber si el coral va sobrado o es el cuello:
+         * `L = X·W` exige los dos lados (conteo Y tiempo).
+         */
+        final long nacimiento = System.nanoTime();
+        /** [DELTA] Milisegundos de produccion ACUMULADOS de una celda (el coste real, medido). */
+        final java.util.concurrent.atomic.AtomicLong msCelda =
+                new java.util.concurrent.atomic.AtomicLong();
     /** [DELTA] (2026-10-22) SONDA DEL LATIDO: celdas que devolvieron null (sin esqueleto). */
     volatile int nulos;
     /** [DELTA] (2026-10-22) SONDA: tomas del latido (rondas que SI sacaron una celda). */
@@ -394,10 +403,18 @@ public final class OrganelliumCoralEnganche {
                 try {
                     // SIN `sm`: la barba es por chunk (F8); el latido no tiene el region de un chunk.
                     nuevo.tomas++;
+                    long tCelda = System.nanoTime();
                     OrganelliumCoralEscritura.Cuadro c = nuevo.dueno.cuadro(celda, null, nuevo.ajustes);
+                    nuevo.msCelda.addAndGet((System.nanoTime() - tCelda) / 1_000_000L);
                     if (c != null) {
                         nuevo.cuadros.put(celda.clave(), c);
                         nuevo.producidas++;
+                        // [DELTA] (2026-10-23) LA SONDA DE FRECUENCIA, cada 16 celdas: es el unico
+                        // sitio donde se ve el TIPO DE CAMBIO (celdas/s contra chunks/s) sin esperar
+                        // al final de la corrida.
+                        if (nuevo.producidas % 16 == 0) {
+                            LOGGER.info("[W-GPU coral] frecuencia: {}", frecuencia(nuevo));
+                        }
                     } else {
                         // [DELTA] (2026-10-22) SONDA DEL LATIDO: POR QUE devuelve null.
                         // Sin esto no se distingue "el Corazon no gira" de "gira y no consigue
@@ -559,6 +576,41 @@ public final class OrganelliumCoralEnganche {
             new java.util.concurrent.atomic.AtomicInteger();
 
     /** [DELTA] El resumen para el log y la sonda (0 chunks =&gt; el enganche no esta sirviendo). */
+    /**
+     * [DELTA] (2026-10-23) LA SONDA DE FRECUENCIA: el TIPO DE CAMBIO del coral, en una linea.
+     *
+     * <p><b>POR QUE</b>: "una celda cada 5,8 ticks" era un numero DEDUCIDO, no medido, y es el que
+     * decide el presupuesto del `MSPT` (0,5 x celda / T). Aqui salen los dos lados a la vez:
+     * <ul>
+     *   <li><b>produccion</b>: celdas/s, ms/celda reales y `T` (ticks entre celdas) = la entrada del
+     *       modelo de rafaga;</li>
+     *   <li><b>servicio</b>: chunks/s y `hit` = servidos / (servidos + fallbacks). Si el hit es bajo,
+     *       TODO el trabajo de produccion se tira y encima el chunk paga vanilla: eso NO se arregla
+     *       bajando la frecuencia, se arregla mirando por que la celda no llega.</li>
+     * </ul>
+     * El 0,5 del modelo es el SO devolviendo ~50 % de la rafaga (medido con la prioridad minima).
+     */
+    static String frecuencia(Estado est) {
+        double seg = Math.max(0.001, (System.nanoTime() - est.nacimiento) / 1e9);
+        long prod = est.producidas;
+        long nulos = est.nulos;
+        long pedidas = est.corazon == null ? 0L : est.corazon.pedidas();
+        double msCelda = prod == 0 ? 0.0 : est.msCelda.get() / (double) prod;
+        double celdasPorSeg = prod / seg;
+        double chunksPorSeg = est.chunksServidos / seg;
+        double t = celdasPorSeg <= 0 ? 0.0 : 20.0 / celdasPorSeg;
+        double mspt = t <= 0 ? 0.0 : 0.5 * msCelda / t;
+        long intentos = est.chunksServidos + est.porCuadroNulo + est.porBarba;
+        double hit = intentos == 0 ? 0.0 : est.chunksServidos / (double) intentos;
+        double hitCeldas = pedidas == 0 ? 0.0 : prod / (double) pedidas;
+        return String.format("t=%.1fs celdas/s=%.2f chunks/s=%.1f | pedidas=%d producidas=%d"
+                        + " hitCeldas=%.2f nulos=%d | servidos=%d intentos=%d hit=%.2f"
+                        + " | ms/celda=%.1f T=%.1f ticks/celda => MSPT~+%.2f ms | cola=%d",
+                seg, celdasPorSeg, chunksPorSeg, pedidas, prod, hitCeldas, nulos,
+                est.chunksServidos, intentos, hit, msCelda, t, mspt,
+                est.listos == null ? 0 : est.listos.tamano());
+    }
+
     public static String resumen(ServerLevel level) {
         // [DELTA] (2026-10-22) FLANCO 6: CONSULTAR NO ARRANCA NADA. `estado(level)` crea el Estado
         // (y con el un latido ocioso) => consultar el resumen en un mundo sin coral levantaba un
@@ -597,6 +649,9 @@ public final class OrganelliumCoralEnganche {
                 + " celdasPedidas=" + celdas + " celdasCompletas=" + est.celdasCompletas
                 + " preg/celda=" + (celdas == 0 ? 0 : preguntas / celdas)
                 + " serv/celda=" + (celdas == 0 ? 0 : est.chunksServidos / celdas)
+                // [DELTA] (2026-10-23) La sonda de frecuencia va DENTRO del resumen: el arnes y el
+                // comando in-game leen lo mismo, sin instrumentos paralelos que se contradigan.
+                + " | FREC " + frecuencia(est)
                 + " | " + team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer
                         .diagnostico();
     }
