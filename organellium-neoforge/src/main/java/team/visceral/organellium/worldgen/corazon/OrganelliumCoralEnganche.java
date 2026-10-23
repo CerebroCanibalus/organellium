@@ -151,10 +151,28 @@ public final class OrganelliumCoralEnganche {
         /** [DELTA] Milisegundos de produccion ACUMULADOS de una celda (el coste real, medido). */
         final java.util.concurrent.atomic.AtomicLong msCelda =
                 new java.util.concurrent.atomic.AtomicLong();
+        /** [DELTA] (2026-10-23) La ultima vez que se produjo una celda (para el freno de tasa). */
+        final java.util.concurrent.atomic.AtomicLong ultimaCelda = new java.util.concurrent.atomic.AtomicLong();
     /** [DELTA] (2026-10-22) SONDA DEL LATIDO: celdas que devolvieron null (sin esqueleto). */
     volatile int nulos;
     /** [DELTA] (2026-10-22) SONDA: tomas del latido (rondas que SI sacaron una celda). */
     volatile int tomas;
+
+    /**
+     * [DELTA] (2026-10-23) EL FRENO DE TASA, medido y no inventado.
+     *
+     * <p>LO QUE MIDIO LA SONDA (live, radius 10): celdas/s=3,6, chunks/s=31,2 y ms/celda=129. La
+     * demanda real es 31,2 / 16 = 1,96 celdas/s, asi que el productor corre al <b>184 %</b> de lo que
+     * se consume: 3,6 x 129 ms = <b>46 % de un nucleo</b> dedicado a adelantarse, en un regimen
+     * (live) donde el cuello es la DEMANDA y no el trabajo.
+     *
+     * <p><b>NO es un portazo a la demanda</b> (cegar el prewarm es lo que dejo `producidas=1 de 163`):
+     * es un intervalo MINIMO entre celdas; el prewarm sigue, solo deja de correr a toda maquina.
+     * `0` = sin freno (comportamiento viejo, DEFAULT: todo lo nuevo entra apagado).
+     *
+     * <p>Valor razonable = 1000 / consumo: con 2 celdas/s => 500 ms.
+     */
+    final long celdaMs = Long.getLong("organellium.coral.celda.ms", 0L);
 
         Estado(OrganelliumCoralMotor.Descriptor descriptor,
                OrganelliumCoralCuadro.Ajustes ajustes, int cellW, int cellH) {
@@ -406,6 +424,19 @@ public final class OrganelliumCoralEnganche {
                     long tCelda = System.nanoTime();
                     OrganelliumCoralEscritura.Cuadro c = nuevo.dueno.cuadro(celda, null, nuevo.ajustes);
                     nuevo.msCelda.addAndGet((System.nanoTime() - tCelda) / 1_000_000L);
+                    // [DELTA] (2026-10-23) EL FRENO DE TASA (ver Estado.celdaMs): intervalo MINIMO
+                    // entre intentos de produccion. Sin freno el coral corria al 184 % de la demanda
+                    // medida (3,6 celdas/s contra 1,96) y pagaba 46 % de un nucleo en un regimen
+                    // donde el cuello es la demanda. Se aplica TAMBIEN a los intentos nulos: el
+                    // coste de una celda que sale nula tambien se paga.
+                    if (nuevo.celdaMs > 0L) {
+                        long objetivo = nuevo.celdaMs * 1_000_000L;
+                        long desdeUltima = System.nanoTime() - nuevo.ultimaCelda.get();
+                        if (desdeUltima < objetivo) {
+                            java.util.concurrent.locks.LockSupport.parkNanos(objetivo - desdeUltima);
+                        }
+                        nuevo.ultimaCelda.set(System.nanoTime());
+                    }
                     if (c != null) {
                         nuevo.cuadros.put(celda.clave(), c);
                         nuevo.producidas++;

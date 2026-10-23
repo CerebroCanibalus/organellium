@@ -100,6 +100,8 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.coral.rinon.kernel.fast", it) }
     providers.systemProperty("organellium.gpu.compat.force").orNull
         ?.let { systemProperty("organellium.gpu.compat.force", it) }
+    providers.systemProperty("organellium.coral.celda.ms").orNull
+        ?.let { systemProperty("organellium.coral.celda.ms", it) }
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true
@@ -308,7 +310,8 @@ neoForge {
         "organellium.valvula.base",
         "organellium.coral.rinon.kernel",
         "organellium.coral.rinon.kernel.fast",
-        "organellium.gpu.compat.force"
+        "organellium.gpu.compat.force",
+        "organellium.coral.celda.ms"
     ).forEach { clave ->
         providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
     }
