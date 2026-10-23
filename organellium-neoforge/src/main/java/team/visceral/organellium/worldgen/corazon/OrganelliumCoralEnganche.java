@@ -272,9 +272,14 @@ public final class OrganelliumCoralEnganche {
             // cerrarla. Antes crecian con el mundo (una entrada por celda visitada, para siempre):
             // fuga lenta y, peor, una celda condenada (FALSE) quedaba condenada EN ESTA SESION
             // aunque el Corazon ya tuviera su cuadro. (μ_μ)
-            est.decididas.remove(celda.clave());
-            est.preguntadasPorCelda.remove(celda.clave());
-            est.pedidas.remove(celda.clave());
+            // [DELTA] (2026-10-23) AQUI SE PURGABA LA DECISION Y ERA UN BUG DOBLE (y el parche
+            // anterior NUNCA se aplico, verificado leyendo el fichero):
+            //   - `decididas`/`pedidas` al borrarse hacian que una celda completada volviera a
+            //     entrar por la puerta, se re-decidiera TRUE y RE-FABRICARA el cuadro
+            //     (`cuadros/celda=3-6`, 61-72 cuadros para ~20 celdas) => el NOISE inflado;
+            //   - `preguntadasPorCelda` era el DENOMINADOR de `preg/celda`: al borrarlo la metrica
+            //     mentia (6-12 cuando habia 2-3 pedidos reales).
+            // Solo se purga el candado (no es estado). Los contadores son 1 entrada por celda.
             est.candados.remove(celda.clave());
         }
         return true;
@@ -557,6 +562,7 @@ public final class OrganelliumCoralEnganche {
                 // puerta pierde chunks; si preguntas/celda ~4, la celda nunca se llega a pedir.
                 + " barba=" + est.porBarba + " cuadroNulo=" + est.porCuadroNulo
                 + " cuadros/celda=" + (celdas == 0 ? 0 : est.producidas / celdas)
+                + " distintos=" + est.servidos.size()
                 + " volcar=" + team.visceral.organellium.worldgen.gpu.OrganelliumCoralEscritura
                         .MS_VOLCAR.get() + "ms seccionesAire="
                 + team.visceral.organellium.worldgen.gpu.OrganelliumCoralEscritura
