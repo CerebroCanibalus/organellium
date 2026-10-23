@@ -167,6 +167,20 @@ public final class OrganelliumCoral {
          * ese chunk por el camino de siempre y la celda se sirve en la siguiente ola. El coral
          * <b>nunca</b> bloquea a la CPU (fue el fallo del camino GPU viejo: 10x mas lento).
          */
+        /**
+         * [DELTA] (2026-10-23) CONSULTA PURA: estan los 5 esqueletos? NO copia y NO pide.
+         * Es lo que debe llamar `tiene()` del latido; `medula()` es el ENSAMBLADO (una vez).
+         */
+        public boolean esqueletoListo() {
+            for (int f = 0; f < fillerTrees.size(); f++) {
+                if (!OrganelliumGpuRegionProducer.tieneLattice(fillerTrees.get(f),
+                        cell.startX(), cell.startZ(), cell.minYCell(), cell.cellH(), cell.cellW())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         public float[] medula() {
             // [DELTA] (2026-10-22) S3-a: SE PIDEN TODOS LOS FILLERS QUE FALTEN, NO SOLO EL PRIMERO.
             // POR QUE (medido): el bucle viejo hacia `request(...)` del PRIMER filler ausente y

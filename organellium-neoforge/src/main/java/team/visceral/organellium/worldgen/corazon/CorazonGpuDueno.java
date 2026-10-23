@@ -44,7 +44,14 @@ public final class CorazonGpuDueno implements Corazon.Dueno {
         if (sesion == null) {
             return false;
         }
-        float[] medula = sesion.medula();      // si falta el esqueleto, PIDE y devuelve null
+        // [DELTA] (2026-10-23) CONSULTA PURA. Antes llamaba a `medula()`, que (a) copia 5 x 14.161
+        // doubles y (b) PIDE el esqueleto si falta. El latido llama a esto por CADA pendiente y
+        // CADA ronda => tormenta O(n^2) medida: `sin_lattice=1.135.729`, `drops=840.842`,
+        // `servidas=57`. Ahora: 5 `containsKey` y, SOLO si estan todos, se ENSAMBLA una vez.
+        if (!sesion.esqueletoListo()) {
+            return false;
+        }
+        float[] medula = sesion.medula();      // aqui ya no pide: los 5 estan
         if (medula == null) {
             return false;
         }

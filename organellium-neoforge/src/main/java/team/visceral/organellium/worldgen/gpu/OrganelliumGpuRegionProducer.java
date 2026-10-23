@@ -204,6 +204,27 @@ public final class OrganelliumGpuRegionProducer {
     private OrganelliumGpuRegionProducer() {
     }
 
+    /**
+     * [DELTA] (2026-10-23) SONDEO BARATO: esta el lattice de esta region ya producido?
+     *
+     * <p>POR QUE: `medula()` NO es una consulta — copia 5 x 14.161 doubles a `packed` y, si falta,
+     * PIDE. Llamarla desde `tiene()` (que el latido ejecuta por CADA pendiente y CADA ronda)
+     * generaba una tormenta: medido `sin_lattice=1.135.729` y `drops=840.842` con `servidas=57`.
+     * Esto son 5 `containsKey`. (o_O)
+     */
+    public static boolean tieneLattice(OrganelliumDfClCompiler.Compiled compiled,
+                                       int startX, int startZ, int minYCell, int cellH, int cellW) {
+        if (compiled == null) {
+            return false;
+        }
+        Map<Long, Lattice> perTree = REGIONS.get(fuente(compiled));
+        if (perTree == null) {
+            return false;
+        }
+        Lattice lat = perTree.get(regionKey(originOf(startX), originOf(startZ)));
+        return lat != null && lat.cellH == cellH && lat.cellW == cellW && lat.minYCell == minYCell;
+    }
+
     private static long regionKey(int originX, int originZ) {
         return ((long) (originX >> 4) << 32) | ((originZ >> 4) & 0xFFFFFFFFL);
     }

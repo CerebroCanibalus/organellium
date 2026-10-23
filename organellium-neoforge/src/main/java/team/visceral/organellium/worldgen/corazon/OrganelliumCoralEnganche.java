@@ -584,6 +584,7 @@ public final class OrganelliumCoralEnganche {
                         .CUADROS_EN_VUELO.get()
                 + " " + team.visceral.organellium.worldgen.gpu.OrganelliumGpuDispatcher.resumen()
                 + " latido[tomas=" + est.tomas + " nulos=" + est.nulos
+                + " descartadas=" + (est.corazon == null ? 0 : est.corazon.descartadas())
                 + " rondas=" + Corazon.rondas() + "]"
                 + " | ASK preguntas=" + preguntas + " servidas=" + est.chunksServidos
                 + " celdasPedidas=" + celdas + " celdasCompletas=" + est.celdasCompletas

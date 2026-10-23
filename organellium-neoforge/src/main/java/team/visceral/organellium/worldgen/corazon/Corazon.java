@@ -60,6 +60,21 @@ public final class Corazon {
             java.util.Collections.synchronizedSet(new LinkedHashSet<>());
     private final Set<CorazonCeldas.Celda> entregadas =
             java.util.Collections.synchronizedSet(new LinkedHashSet<>());
+    /**
+     * [DELTA] (2026-10-23) Tope de PENDIENTES. Es un presupuesto de memoria y de tiempo: cada
+     * ronda recorre la lista entera, asi que su tamano es el coste del latido. 64 cubre de sobra
+     * el working set de una ventana de pregen (la onda pide 8 celdas por lote).
+     */
+    private static final int MAX_PENDIENTES =
+            Math.max(8, Integer.getInteger("organellium.corazon.pendientes", 64));
+
+    /** [DELTA] Celdas descartadas del tope (sonda: si sube, el productor va por detras). */
+    private long descartadas;
+
+    public long descartadas() {
+        return this.descartadas;
+    }
+
     private int pedidas;
     private int entregas;
 
@@ -96,6 +111,19 @@ public final class Corazon {
         // 3. o se pide (y queda pendiente) o se entrega.
         if (!this.dueno.tiene(celda)) {
             this.dueno.pedir(celda);
+            // [DELTA] (2026-10-23) TOPE: los pendientes que no maduran se DESCARTAN.
+            // Sin tope, el latido recorre una lista que crece sin fin (O(n^2) sobre el mismo
+            // hilo) y deja de producir: medido sin_lattice=1.1M y servidas=57. Con el tope, la
+            // ronda es O(MAX_PENDIENTES) y una celda descartada se vuelve a pedir si alguien la
+            // pide otra vez (no se pierde nada: el interes la re-encola). (•_•)
+            if (this.pendientes.size() >= MAX_PENDIENTES) {
+                java.util.Iterator<CorazonCeldas.Celda> viejo = this.pendientes.iterator();
+                if (viejo.hasNext()) {
+                    viejo.next();
+                    viejo.remove();
+                    this.descartadas++;
+                }
+            }
             this.pendientes.add(celda);
             this.pedidas++;
             return Resultado.PEDIDA;
