@@ -69,6 +69,25 @@ public final class OrganelliumCoralEnganche {
             !"false".equalsIgnoreCase(System.getProperty("organellium.corazon.prewarm", "true"));
 
     /**
+     * [DELTA] (2026-10-23) LA SINCRONIZACION UNIFICADA ({@link CeldaSync}). Ausente = <b>false</b>
+     * (todo lo nuevo entra apagado): con el flag apagado el comportamiento es EXACTAMENTE el de
+     * antes, y asi el A/B puede aislar el cambio.
+     */
+    private static final boolean SYNC =
+            Boolean.parseBoolean(System.getProperty("organellium.coral.sync", "false"));
+
+    /**
+     * [DELTA] (2026-10-23) EL LEAD: cuanto antes del plazo se empieza a producir. Medido `ms/celda`
+     * = 129 ms, asi que 300 ms deja margen de sobra para publicar ANTES de que el chunk lo pida
+     * (hoy la peticion llega dentro del chunk, o sea tarde por construccion).
+     */
+    private static final long LEAD_NS = Long.getLong("organellium.coral.lead.ms", 300L) * 1_000_000L;
+
+    /** [DELTA] (2026-10-23) Cuando una celda pedida cuenta como ATASCADA (la alarma del fallo mudo). */
+    private static final long ALARMA_NS = Long.getLong("organellium.coral.alarma.ms", 5000L)
+            * 1_000_000L;
+
+    /**
      * [DELTA] (2026-10-22) El LATIDO (el Corazon cableado) es <b>opt-in</b>.
      *
      * <p>MEDIDO el 2026-10-22 (radius 8): con el latido, `producidas=1` de 163 pedidas y la tasa
@@ -174,6 +193,13 @@ public final class OrganelliumCoralEnganche {
      */
     final long celdaMs = Long.getLong("organellium.coral.celda.ms", 0L);
 
+    /**
+     * [DELTA] (2026-10-23) EL ESTADO UNIFICADO POR CELDA ({@link CeldaSync}). Es la autoridad: los
+     * mapas viejos (`cuadros`, `decididas`, `pedidas`) quedan como VISTAS mientras dura la migracion
+     * (ver `docs/plans/sync-unificada.md`).
+     */
+    final Map<Long, CeldaSync> sync = new java.util.concurrent.ConcurrentHashMap<>();
+
         Estado(OrganelliumCoralMotor.Descriptor descriptor,
                OrganelliumCoralCuadro.Ajustes ajustes, int cellW, int cellH) {
             this.descriptor = descriptor;
@@ -223,13 +249,23 @@ public final class OrganelliumCoralEnganche {
         // Aqui SI es legal: es exactamente la llamada que vanilla hace en su propio
         // fillFromNoise para ESTE chunk. Fuera del soporte de la barba esta es cero, asi que el
         // borde coral/vanilla queda continuo (sin costura).
+        CorazonCeldas.Celda celda = CorazonCeldas.de(chunk.getPos().x, chunk.getPos().z);
+        // [DELTA] (2026-10-23) LA SINCRONIZACION UNIFICADA empieza aqui: el interes por ESTE chunk
+        // de la celda se declara con su BIT, y es la celda la que sabe cuantos de sus 16 faltan.
+        CeldaSync cs = null;
+        int bitChunk = -1;
+        if (SYNC) {
+            cs = est.sync.computeIfAbsent(celda.clave(), k -> new CeldaSync());
+            bitChunk = CeldaSync.bit(chunk.getPos().x, chunk.getPos().z);
+            cs.pedir(bitChunk, System.nanoTime() + LEAD_NS);
+        }
         if (team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
                 .barbaDelChunk(sm, chunk.getPos()) != null) {
             est.celdaPorCpu++;
             est.porBarba++;
+            cederChunk(est, cs, celda, bitChunk);
             return false;
         }
-        CorazonCeldas.Celda celda = CorazonCeldas.de(chunk.getPos().x, chunk.getPos().z);
         // [DELTA] (2026-10-22) SONDA DECISIVA: cuantos chunks PREGUNTAN por celda y cuantos se
         // sirven. Sin esto no se distingue "el cuadro cuesta demasiado" (CPU por celda) de "la
         // puerta deja pasar 4 de 16" (amortizacion). (o_O)
@@ -258,6 +294,7 @@ public final class OrganelliumCoralEnganche {
         if (Boolean.FALSE.equals(decidida)) {
             est.celdaPorCpu++;
             est.porCuadroNulo++;
+            cederChunk(est, cs, celda, bitChunk);
             return false; // celda cedida a vanilla: no se vuelve a intentar
         }
         OrganelliumCoralEscritura.Cuadro cuadro = est.cuadros.get(celda.clave());
@@ -291,6 +328,7 @@ public final class OrganelliumCoralEnganche {
         if (cuadro == null) {
             est.celdaPorCpu++;
             est.porCuadroNulo++;
+            cederChunk(est, cs, celda, bitChunk);
             return false;
         }
         long tVolcar = System.nanoTime();
@@ -302,6 +340,7 @@ public final class OrganelliumCoralEnganche {
         chunk.setUnsaved(true);
         est.servidos.add(clave(chunk.getPos()));
         est.chunksServidos++;
+        servirChunk(est, cs, celda, bitChunk);
         int n = est.servidosPorCelda.merge(celda.clave(), 1, Integer::sum);
         if (n >= CorazonCeldas.LADO * CorazonCeldas.LADO) {
             // La celda ya entrego sus 16 chunks: se suelta la medula y el cuadro (memoria acotada).
@@ -416,7 +455,13 @@ public final class OrganelliumCoralEnganche {
         // es lo que produce el cuadro (corona, monda, riÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±on, base y reglas) POR DELANTE del chunk.
         if (LATIDO) {
             nuevo.dueno = new CorazonGpuDueno(celda -> sesionDe(nuevo, celda, rs));
-            nuevo.listos = new CorazonListos(null, true);
+            // [DELTA] (2026-10-23) EDF + INERCIA con el plazo de la autoridad unica: se produce
+            // ANTES la celda que se necesita antes, y no se produce la que aun no hace falta.
+            nuevo.listos = new CorazonListos(null, true,
+                    SYNC ? c -> {
+                        CeldaSync s = nuevo.sync.get(c.clave());
+                        return s == null ? Long.MAX_VALUE : s.plazoNs();
+                    } : null, LEAD_NS);
             nuevo.corazon = new Corazon(nuevo.listos, nuevo.dueno, celda -> {
                 try {
                     // SIN `sm`: la barba es por chunk (F8); el latido no tiene el region de un chunk.
@@ -440,6 +485,12 @@ public final class OrganelliumCoralEnganche {
                     if (c != null) {
                         nuevo.cuadros.put(celda.clave(), c);
                         nuevo.producidas++;
+                        // [DELTA] (2026-10-23) PUBLICAR en la autoridad unica: desde este instante
+                        // los chunks de la celda ya pueden servirse.
+                        CeldaSync sin = nuevo.sync.get(celda.clave());
+                        if (sin != null) {
+                            sin.publicar();
+                        }
                         // [DELTA] (2026-10-23) LA SONDA DE FRECUENCIA, cada 16 celdas: es el unico
                         // sitio donde se ve el TIPO DE CAMBIO (celdas/s contra chunks/s) sin esperar
                         // al final de la corrida.
@@ -451,6 +502,10 @@ public final class OrganelliumCoralEnganche {
                         // Sin esto no se distingue "el Corazon no gira" de "gira y no consigue
                         // esqueleto": `listos` creciendo con `producidas=0` era ambiguo, y las dos
                         // causas piden arreglos OPUESTOS. (o_O)
+                        CeldaSync sin = nuevo.sync.get(celda.clave());
+                        if (sin != null) {
+                            sin.fallar();
+                        }
                         int n = ++nuevo.nulos;
                         if (n <= 5 || n % 20 == 0) {
                             LOGGER.info("[W-GPU coral] latido: celda {} -> null (tomas={}"
@@ -608,6 +663,57 @@ public final class OrganelliumCoralEnganche {
 
     /** [DELTA] El resumen para el log y la sonda (0 chunks =&gt; el enganche no esta sirviendo). */
     /**
+     * [DELTA] (2026-10-23) LA ALARMA: cuantas celdas llevan pedidas mas de {@code ALARMA_NS} sin
+     * publicarse. Es la senal que faltaba en el fallo silencioso medido (B r2: `sin_lattice=1870`,
+     * `hit=0,00`, 16 chunks de 3364 y NINGUNA alarma).
+     */
+    static int atascadas(Estado est) {
+        if (!SYNC) {
+            return 0;
+        }
+        int n = 0;
+        for (CeldaSync s : est.sync.values()) {
+            if (s.vencida(ALARMA_NS)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /**
+     * [DELTA] (2026-10-23) UN CHUNK SERVIDO: la autoridad unica lo sabe, y si la celda se queda sin
+     * chunks pendientes se PURGA en el acto. Antes, una celda que servia 9 de sus 16 nunca llegaba a
+     * `n >= 16` y `cuadros`/`sesiones` no se liberaban NUNCA (memoria que solo crece).
+     */
+    private static void servirChunk(Estado est, CeldaSync cs, CorazonCeldas.Celda celda, int bit) {
+        if (cs == null) {
+            return;
+        }
+        cs.servir(bit);
+        if (cs.cerrada()) {
+            est.sync.remove(celda.clave());
+            est.cuadros.remove(celda.clave());
+            est.decididas.remove(celda.clave());
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-23) UN CHUNK QUE SE FUE A VANILLA. Si ese chunk era el ultimo pendiente y la
+     * celda aun no se habia publicado, la produccion fue DESPERDICIO PURO y queda CONTADA en
+     * {@link CeldaSync#celdasCedidas()} (hoy eso es invisible).
+     */
+    private static void cederChunk(Estado est, CeldaSync cs, CorazonCeldas.Celda celda, int bit) {
+        if (cs == null) {
+            return;
+        }
+        cs.ceder(bit);
+        if (cs.cerrada()) {
+            est.sync.remove(celda.clave());
+            est.decididas.remove(celda.clave());
+        }
+    }
+
+    /**
      * [DELTA] (2026-10-23) LA SONDA DE FRECUENCIA: el TIPO DE CAMBIO del coral, en una linea.
      *
      * <p><b>POR QUE</b>: "una celda cada 5,8 ticks" era un numero DEDUCIDO, no medido, y es el que
@@ -683,6 +789,8 @@ public final class OrganelliumCoralEnganche {
                 // [DELTA] (2026-10-23) La sonda de frecuencia va DENTRO del resumen: el arnes y el
                 // comando in-game leen lo mismo, sin instrumentos paralelos que se contradigan.
                 + " | FREC " + frecuencia(est)
+                + " | " + CeldaSync.resumen()
+                + " atascadas=" + atascadas(est)
                 + " | " + team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer
                         .diagnostico();
     }

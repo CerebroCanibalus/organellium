@@ -47,6 +47,19 @@ public final class CorazonListos {
     private int interesZ;
 
     /**
+     * [DELTA] (2026-10-23) EL PLAZO POR CELDA (EDF) y la INERCIA. {@code null} = politica vieja.
+     *
+     * <p>Con plazo: se toma primero la celda que se necesita ANTES, y NO se toma ninguna cuyo plazo
+     * este mas alla de {@code leadNs} (inercia: si no hace falta todavia, el latido duerme en vez de
+     * gastar CPU). Medido: el productor corria al 184 % de la demanda (3,6 celdas/s contra 1,96) y
+     * eso costaba 46 % de un nucleo en un regimen limitado por la DEMANDA.
+     */
+    private final java.util.function.ToLongFunction<CorazonCeldas.Celda> plazo;
+
+    /** Cuanto antes del plazo se empieza a producir (el lead). */
+    private final long leadNs;
+
+    /**
      * @param dependenciasListas dice si las dependencias de la celda ya estan (con la valvula:
      *                           las estructuras en sombra); {@code null} =&gt; todas listas
      */
@@ -59,8 +72,20 @@ public final class CorazonListos {
      *                    viejo). El constructor de arriba lo toma del kill switch.
      */
     public CorazonListos(Predicate<CorazonCeldas.Celda> dependenciasListas, boolean rutaCritica) {
+        this(dependenciasListas, rutaCritica, null, 0L);
+    }
+
+    /**
+     * [DELTA] (2026-10-23) Con PLAZO (EDF + inercia). {@code plazo} = cuando se necesita la celda
+     * (nanos); {@code leadNs} = cuanto antes se empieza a producir.
+     */
+    public CorazonListos(Predicate<CorazonCeldas.Celda> dependenciasListas, boolean rutaCritica,
+                         java.util.function.ToLongFunction<CorazonCeldas.Celda> plazo,
+                         long leadNs) {
         this.dependenciasListas = dependenciasListas;
         this.rutaCritica = rutaCritica;
+        this.plazo = plazo;
+        this.leadNs = leadNs;
     }
 
     /** [DELTA] El punto de interes (el jugador, o el spawn): la politica es relativa a el. */
@@ -92,7 +117,30 @@ public final class CorazonListos {
             return null;
         }
         CorazonCeldas.Celda elegida = null;
-        if (this.rutaCritica && this.dependenciasListas != null) {
+        if (this.plazo != null) {
+            // [DELTA] (2026-10-23) EDF + INERCIA. La inercia es el filtro: si el plazo de TODAS esta
+            // mas alla del lead, no se toma ninguna y el latido duerme (no se gasta CPU en lo que aun
+            // no hace falta). El orden es por plazo y, a igualdad, la politica de siempre.
+            long ahora = System.nanoTime();
+            java.util.List<CorazonCeldas.Celda> candidatas = new ArrayList<>();
+            for (CorazonCeldas.Celda c : this.listos) {
+                long p = this.plazo.applyAsLong(c);
+                if (p == Long.MAX_VALUE || p - ahora <= this.leadNs) {
+                    candidatas.add(c);
+                }
+            }
+            if (candidatas.isEmpty()) {
+                return null;
+            }
+            candidatas.sort(Comparator
+                    .comparingLong(this.plazo)
+                    .thenComparingInt(c -> this.dependenciasListas == null
+                            || this.dependenciasListas.test(c) ? 0 : 1)
+                    .thenComparingInt(c -> CorazonCeldas.distancia(c, this.interesX, this.interesZ))
+                    .thenComparing(CorazonCeldas.Celda::chunkX)
+                    .thenComparing(CorazonCeldas.Celda::chunkZ));
+            elegida = candidatas.get(0);
+        } else if (this.rutaCritica && this.dependenciasListas != null) {
             List<CorazonCeldas.Celda> ordenadas = new ArrayList<>(this.listos);
             ordenadas.sort(Comparator
                     .comparingInt((CorazonCeldas.Celda c) ->
