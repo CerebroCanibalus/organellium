@@ -163,10 +163,87 @@ public final class OrganelliumCoralCuadro {
         return cadenaResidente(celda, a, cons, t0, System.nanoTime());
     }
 
+    /**
+     * [DELTA] (2026-10-23) <b>UNA CELDA EN VUELO</b>: la fase de ENVIO hecha y la de COSECHA pendiente.
+     * Es el estado intermedio del pipeline de dos celdas (el que permite que la GPU trabaje en la
+     * celda N+1 mientras la CPU hace las tablas de la N).
+     */
+    public static final class EnVuelo {
+        private final OrganelliumCoral.Cell celda;
+        private final Ajustes a;
+        private final OrganelliumCoralGpu.Construccion cons;
+        private final OrganelliumCoralRinon.Tablero tablero;
+        private final long t0;
+        private final long t1;
+        private final long t2;
+
+        private EnVuelo(OrganelliumCoral.Cell celda, Ajustes a,
+                        OrganelliumCoralGpu.Construccion cons,
+                        OrganelliumCoralRinon.Tablero tablero, long t0, long t1, long t2) {
+            this.celda = celda;
+            this.a = a;
+            this.cons = cons;
+            this.tablero = tablero;
+            this.t0 = t0;
+            this.t1 = t1;
+            this.t2 = t2;
+        }
+
+        /** La celda que se esta cociendo (para la sonda y para el que la pida). */
+        public OrganelliumCoral.Cell celda() {
+            return this.celda;
+        }
+
+        /** Cuanto lleva en vuelo desde el envio (para la sonda del pipeline). */
+        public long msEnVuelo() {
+            return (System.nanoTime() - this.t2) / 1_000_000L;
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-23) <b>FASE 1 - ENVIAR</b>: todo lo que NO necesita el tablero.
+     *
+     * <p>Corona y monda son GPU puras; el tablero de superficies se crea aqui. Separar esta fase es lo
+     * que permite (a) encadenar la celda siguiente antes de cosechar esta, y (b) mover el barrido de
+     * superficies a {@link OrganelliumCoralSuperficieGpu#enviar} (lectura NO bloqueante, ya probada por
+     * `SuperficieAsyncTest`) sin tocar el resto de la cadena.
+     *
+     * <p><b>POR QUE NO SE PUEDE SOLAPAR MAS DENTRO DE UNA CELDA</b>: las etapas siguientes
+     * (`tablasRinon`, `tablasDeReglas`) NECESITAN el tablero, asi que el solapamiento es entre celdas.
+     */
+    public static EnVuelo faseEnviar(OrganelliumCoral.Cell celda, Ajustes a,
+                                     OrganelliumCoralGpu.Construccion cons, long t0, long t1) {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        int bx = celda.blocksX();
+        int by = celda.blocksY();
+        int bz = celda.blocksZ();
+        OrganelliumCoralGpu.corona(dev, cons, 0L, bx, by, bz, (float) a.threshold());
+        OrganelliumCoralGpu.monda(dev, cons, 0L, bx, by, bz, a.banda(), (float) a.threshold());
+        long t2 = System.nanoTime();
+        var tablero = new OrganelliumCoralRinon.Tablero(celda.startX(), celda.startZ(), bx, bz, 32,
+                4, (a.altura() / Math.max(1, a.cellHeight())) + 1, a.minY() + a.altura());
+        return new EnVuelo(celda, a, cons, tablero, t0, t1, t2);
+    }
+
     /** [DELTA] La cadena residente (el campo ya esta en {@code cons.bufField()}). */
     private static OrganelliumCoralEscritura.Cuadro cadenaResidente(
             OrganelliumCoral.Cell celda, Ajustes a,
             OrganelliumCoralGpu.Construccion cons, long t0, long t1) {
+        return faseCosechar(faseEnviar(celda, a, cons, t0, t1));
+    }
+
+    /**
+     * [DELTA] (2026-10-23) <b>FASE 2 - COSECHAR</b>: el tablero, las tablas (CPU), el rinon, las
+     * reglas y el empaquetado. Misma secuencia que antes, con el estado recibido de la fase 1.
+     */
+    public static OrganelliumCoralEscritura.Cuadro faseCosechar(EnVuelo e) {
+        OrganelliumCoral.Cell celda = e.celda;
+        Ajustes a = e.a;
+        OrganelliumCoralGpu.Construccion cons = e.cons;
+        OrganelliumCoralRinon.Tablero tablero = e.tablero;
+        long t0 = e.t0;
+        long t1 = e.t1;
+        long t2 = e.t2;
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         int bx = celda.blocksX();
         int by = celda.blocksY();
@@ -176,16 +253,6 @@ public final class OrganelliumCoralCuadro {
         int bz0 = celda.startZ();
         OrganelliumCoralEscritura.Paleta paleta = a.paleta();
         int bits = cons.bits();
-        OrganelliumCoralGpu.corona(dev, cons, 0L, bx, by, bz, (float) a.threshold());
-        // 2) la monda (roca/aire), en la VRAM.
-        OrganelliumCoralGpu.monda(dev, cons, 0L, bx, by, bz, a.banda(), (float) a.threshold());
-        long t2 = System.nanoTime();
-
-        // 3) el rinon: las tablas de acuifero (CPU, memoizadas) y la geometria en la GPU.
-        // [DELTA] (2026-10-23) EL TABLERO DE LA CELDA: uno solo, compartido por el acuifero y por
-        // la tabla de reglas (los dos pedian superficies por su cuenta). Indexado, sin claves.
-        var tablero = new OrganelliumCoralRinon.Tablero(bx0, bz0, bx, bz, 32, 4,
-                (a.altura() / Math.max(1, a.cellHeight())) + 1, a.minY() + a.altura());
         int precargadasTablero = OrganelliumCoralRinon.PRECARGAR
                 ? OrganelliumCoralRinon.precargarSuperficies(a.router(), new OrganelliumCoralRinon
                         .Parametros(a.global(), a.minY(), a.altura(), a.cellHeight()), tablero)
