@@ -78,6 +78,14 @@ public final class OrganelliumGpuRegionProducer {
     public static final AtomicLong regionsProduced = new AtomicLong();
     public static final AtomicLong regionsServed = new AtomicLong();
     public static final AtomicLong requestsDropped = new AtomicLong();
+
+    /**
+     * [DELTA] (2026-10-22) Cuadros EN FABRICACION (ruta critica). La onda de esqueletos NO avanza
+     * mientras haya uno: un recurso (la GPU), dos clases de trabajo (prefetch y ruta critica), y
+     * la politica es que la ruta critica siempre gane. (o_O)
+     */
+    public static final java.util.concurrent.atomic.AtomicInteger CUADROS_EN_VUELO =
+            new java.util.concurrent.atomic.AtomicInteger();
     public static final AtomicLong elementsProduced = new AtomicLong();
 
     /**
@@ -516,6 +524,20 @@ public final class OrganelliumGpuRegionProducer {
     private static void onda() {
         try {
             while (true) {
+                // [DELTA] (2026-10-22) INVERSION DE PRIORIDAD: EL PREFETCH CEDE ANTE EL CUADRO.
+                // POR QUE (medido, 3 reps): la onda encola 8 celdas x 5 kernels = 40 kernels bajo
+                // GPU_LOCK y el cuadro (corona/monda/rinon/reglas, 105-317 ms, TAMBIEN GPU) esperaba
+                // detras => `listos=60 latido=2 regiones=0` y las celdas se condenaban a vanilla
+                // antes de tener cuadro (`serv/celda=0`). El esqueleto es PREFETCH: se puede
+                // esperar. El cuadro es RUTA CRITICA: el chunk esta mirando. (￣ε￣＠)
+                while (CUADROS_EN_VUELO.get() > 0) {
+                    try {
+                        Thread.sleep(1L);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
                 java.util.List<Pedido> lote = new java.util.ArrayList<>(MAX_CELDAS_POR_ONDA);
                 Pedido p;
                 while (lote.size() < MAX_CELDAS_POR_ONDA && (p = ONDA.poll()) != null) {

@@ -79,6 +79,18 @@ public final class OrganelliumCoralCuadro {
      */
     public static OrganelliumCoralEscritura.Cuadro producir(OrganelliumCoral.Session sesion,
                                                             StructureManager sm, Ajustes a) {
+        // [DELTA] (2026-10-22) LA RUTA CRITICA SE DECLARA: mientras esto corre, la onda de
+        // esqueletos cede la GPU (ver CUADROS_EN_VUELO). (^o^)
+        OrganelliumGpuRegionProducer.CUADROS_EN_VUELO.incrementAndGet();
+        try {
+            return producirInterno(sesion, sm, a);
+        } finally {
+            OrganelliumGpuRegionProducer.CUADROS_EN_VUELO.decrementAndGet();
+        }
+    }
+
+    private static OrganelliumCoralEscritura.Cuadro producirInterno(
+            OrganelliumCoral.Session sesion, StructureManager sm, Ajustes a) {
         float[] medula = sesion.medula();
         if (medula == null) {
             return null;

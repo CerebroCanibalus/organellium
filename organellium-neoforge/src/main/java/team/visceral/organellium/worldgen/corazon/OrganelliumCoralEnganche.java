@@ -517,6 +517,7 @@ public final class OrganelliumCoralEnganche {
                 // por celda y cuantos se sirven. Si preguntas/celda ~16 y servidas/celda ~4, la
                 // puerta pierde chunks; si preguntas/celda ~4, la celda nunca se llega a pedir.
                 + " barba=" + est.porBarba + " cuadroNulo=" + est.porCuadroNulo
+                + " cuadros/celda=" + (celdas == 0 ? 0 : est.producidas / celdas)
                 + " | ASK preguntas=" + preguntas + " servidas=" + est.chunksServidos
                 + " celdasPedidas=" + celdas + " celdasCompletas=" + est.celdasCompletas
                 + " preg/celda=" + (celdas == 0 ? 0 : preguntas / celdas)
