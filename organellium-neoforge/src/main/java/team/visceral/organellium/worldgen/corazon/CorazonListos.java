@@ -33,6 +33,13 @@ public final class CorazonListos {
     public static final boolean RUTA_CRITICA =
             Boolean.parseBoolean(System.getProperty("organellium.corazon.rutaCritica", "false"));
 
+    /**
+     * [DELTA] (2026-10-22) LOS METODOS DE ESTA CLASE SON `synchronized`.
+     * MEDIDO: `fallos=226944` en una corriDa (ConcurrentModificationException) porque `anadir()`
+     * lo llaman los HILOS DE WORLDGEN y `tomar()` el LATIDO: el primero metia en el
+     * LinkedHashSet mientras el segundo lo copiaba/ordenaba/iteraba. Es el bucle de trabajo del
+     * UNICO productor: cada CME es una ronda perdida. (o_O)
+     */
     private final Set<CorazonCeldas.Celda> listos = new LinkedHashSet<>();
     private final Predicate<CorazonCeldas.Celda> dependenciasListas;
     private final boolean rutaCritica;
@@ -57,30 +64,30 @@ public final class CorazonListos {
     }
 
     /** [DELTA] El punto de interes (el jugador, o el spawn): la politica es relativa a el. */
-    public void interes(int chunkX, int chunkZ) {
+    public synchronized void interes(int chunkX, int chunkZ) {
         this.interesX = chunkX;
         this.interesZ = chunkZ;
     }
 
     /** [DELTA] Anade celdas (idempotente: una celda esta o no esta). */
-    public void anadir(List<CorazonCeldas.Celda> celdas) {
+    public synchronized void anadir(List<CorazonCeldas.Celda> celdas) {
         this.listos.addAll(celdas);
     }
 
-    public void anadir(CorazonCeldas.Celda celda) {
+    public synchronized void anadir(CorazonCeldas.Celda celda) {
         this.listos.add(celda);
     }
 
-    public int tamano() {
+    public synchronized int tamano() {
         return this.listos.size();
     }
 
-    public boolean vacio() {
+    public synchronized boolean vacio() {
         return this.listos.isEmpty();
     }
 
     /** [DELTA] La celda que toca ahora (o {@code null} si no hay). La saca del set. */
-    public CorazonCeldas.Celda tomar() {
+    public synchronized CorazonCeldas.Celda tomar() {
         if (this.listos.isEmpty()) {
             return null;
         }
@@ -102,11 +109,11 @@ public final class CorazonListos {
     }
 
     /** [DELTA] Reencola una celda que no se pudo atender (sin perder el orden del resto). */
-    public void devolver(CorazonCeldas.Celda celda) {
+    public synchronized void devolver(CorazonCeldas.Celda celda) {
         this.listos.add(celda);
     }
 
-    public void limpiar() {
+    public synchronized void limpiar() {
         this.listos.clear();
     }
 }
