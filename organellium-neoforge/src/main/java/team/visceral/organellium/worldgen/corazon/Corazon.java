@@ -55,8 +55,11 @@ public final class Corazon {
     private final CorazonListos listos;
     private final Dueno dueno;
     private final Consumer<CorazonCeldas.Celda> entrega;
-    private final Set<CorazonCeldas.Celda> pendientes = new LinkedHashSet<>();
-    private final Set<CorazonCeldas.Celda> entregadas = new LinkedHashSet<>();
+    /** [DELTA] CME-safe: se sincroniza y se itera sobre fotos (ver paso()). (mu_mu) */
+    private final Set<CorazonCeldas.Celda> pendientes =
+            java.util.Collections.synchronizedSet(new LinkedHashSet<>());
+    private final Set<CorazonCeldas.Celda> entregadas =
+            java.util.Collections.synchronizedSet(new LinkedHashSet<>());
     private int pedidas;
     private int entregas;
 
@@ -69,10 +72,18 @@ public final class Corazon {
     /** [DELTA] Un paso del latido. */
     public Resultado paso() {
         // 1. los pendientes: si el dueno ya los tiene, se entregan.
-        for (Iterator<CorazonCeldas.Celda> it = this.pendientes.iterator(); it.hasNext(); ) {
-            CorazonCeldas.Celda c = it.next();
+        // [DELTA] (2026-10-22) INSTANTANEA, NO ITERADOR VIVO. MEDIDO: ConcurrentModificationException
+        // en el latido (fallos=2/3 por corrida) y la correlacion es total: r3 con fallos=0 sirvio
+        // 351 chunks (50,3 ch/s) y r1/r2 con fallos sirvieron 0-16. La entrega corre codigo de
+        // usuario (`entrega.accept`) y `tiene()` toca la sesion, asi que el conjunto se muta por
+        // otros caminos: con iterador vivo eso revienta la ronda. Con una foto, inmune. (o_O)
+        java.util.List<CorazonCeldas.Celda> foto;
+        synchronized (this.pendientes) {
+            foto = new java.util.ArrayList<>(this.pendientes);
+        }
+        for (CorazonCeldas.Celda c : foto) {
             if (this.dueno.tiene(c)) {
-                it.remove();
+                this.pendientes.remove(c);
                 entregar(c);
                 return Resultado.ENTREGADA;
             }

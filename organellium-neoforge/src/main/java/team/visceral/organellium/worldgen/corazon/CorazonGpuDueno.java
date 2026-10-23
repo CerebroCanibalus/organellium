@@ -23,7 +23,9 @@ import java.util.function.Function;
 public final class CorazonGpuDueno implements Corazon.Dueno {
 
     private final Function<CorazonCeldas.Celda, OrganelliumCoral.Session> sesiones;
-    private final Map<CorazonCeldas.Celda, float[]> medulas = new HashMap<>();
+    /** [DELTA] (2026-10-22) CONCURRENTE: el latido entrega mientras otros hilos consultan. */
+    private final Map<CorazonCeldas.Celda, float[]> medulas =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * @param sesiones la sesion del coral de cada celda (el mundo la tiene: es el dueno del
