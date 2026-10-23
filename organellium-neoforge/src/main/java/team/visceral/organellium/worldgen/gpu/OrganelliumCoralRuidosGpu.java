@@ -275,6 +275,52 @@ public final class OrganelliumCoralRuidosGpu {
         }
     }
 
+    /**
+     * [DELTA] (2026-10-22) TODOS LOS RUIDOS DE COLUMNA EN UNA PASADA.
+     *
+     * <p>POR QUE (medido en el desglose `reglas`): con `columnas()` por ruido, la fase `tablas`
+     * costaba 35-101 ms y el bioma solo 6-9 => el resto eran N dispatches SERIALIZADOS (uno por
+     * ruido, cada uno con su upload y su clFinish) dentro del lock de GPU. Aqui se suben las
+     * coordenadas una vez y se encolan todos los kernels de ruido con UN finish.
+     *
+     * @return un double[] por ruido, en el mismo orden; null si la GPU no puede (se cae a CPU)
+     */
+    public static java.util.List<double[]> columnasVarias(java.util.List<NormalNoise> ruidos,
+                                                          int[] xs, int[] zs) {
+        if (ruidos == null || ruidos.isEmpty() || xs.length == 0 || !disponible()) {
+            return null;
+        }
+        java.util.List<Compiled> comps = new java.util.ArrayList<>(ruidos.size());
+        synchronized (PROGRAMAS) {
+            for (NormalNoise ruido : ruidos) {
+                if (ruido == null) {
+                    return null;
+                }
+                Compiled comp = PROGRAMAS.get(ruido);
+                if (comp == null) {
+                    DensityFunction df = envolver(ruido);
+                    if (df == null) {
+                        return null;
+                    }
+                    comp = OrganelliumDfClCompiler.compile(df);
+                    PROGRAMAS.put(ruido, comp);
+                }
+                comps.add(comp);
+            }
+        }
+        try {
+            for (Compiled comp : comps) {
+                OrganelliumGpuDfKernels.prepare(comp); // idempotente (PREPARADOS)
+            }
+            // y = 0: es donde vanilla muestrea la superficie (getSurfaceDepth/Secondary).
+            int[] ceros = new int[xs.length];
+            return OrganelliumGpuDfKernels.evalTreesMany(comps, xs, ceros, zs, 0, 0, 4, 0);
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU coral] P1: la GPU fallo en los ruidos de columna ({})", t.toString());
+            return null;
+        }
+    }
+
     /** [DELTA] Un aviso por proceso (el fallo es el mismo en cada celda). */
     private static final java.util.concurrent.atomic.AtomicBoolean AVISO_GUARD =
             new java.util.concurrent.atomic.AtomicBoolean();

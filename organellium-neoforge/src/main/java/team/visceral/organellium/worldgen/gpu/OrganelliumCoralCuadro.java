@@ -309,14 +309,24 @@ public final class OrganelliumCoralCuadro {
                         (celdaBaseZ + cz) << 4, a);
             }
         }
-        double[] gSup = OrganelliumCoralRuidosGpu.columnas(
-                OrganelliumCoralRuidosGpu.superficie(ss), colX, colZ);
-        double[] gSupSec = OrganelliumCoralRuidosGpu.columnas(
-                OrganelliumCoralRuidosGpu.secundaria(ss), colX, colZ);
+        // [DELTA] (2026-10-22) UNA pasada para TODOS los ruidos de columna (superficie, secundaria
+        // y los de las reglas): antes eran N dispatches serializados y eso era el grueso de
+        // `tablas` (35-101 ms con el bioma en 6-9). (^o^)
+        java.util.List<net.minecraft.world.level.levelgen.synth.NormalNoise> pedidos =
+                new java.util.ArrayList<>(2 + nNodosRuido);
+        pedidos.add(OrganelliumCoralRuidosGpu.superficie(ss));
+        pedidos.add(OrganelliumCoralRuidosGpu.secundaria(ss));
+        for (int i = 0; i < nNodosRuido; i++) {
+            pedidos.add(ruidosNodo[i]);
+        }
+        java.util.List<double[]> varias = OrganelliumCoralRuidosGpu.columnasVarias(
+                pedidos, colX, colZ);
+        double[] gSup = varias == null ? null : varias.get(0);
+        double[] gSupSec = varias == null ? null : varias.get(1);
         net.minecraft.world.level.levelgen.PositionalRandomFactory azar = OrganelliumCoralRuidosGpu.azar(ss);
         double[][] gNodos = new double[nNodosRuido][];
         for (int i = 0; i < nNodosRuido; i++) {
-            gNodos[i] = OrganelliumCoralRuidosGpu.columnas(ruidosNodo[i], colX, colZ);
+            gNodos[i] = varias == null ? null : varias.get(2 + i);
         }
         // [DELTA] (2026-10-22) DESGLOSE INTERNO de la fase de reglas: cuanto es BIOMA (registro),
         // cuanto el JITTER (PRNG posicional por columna) y cuanto el resto de la tabla.
