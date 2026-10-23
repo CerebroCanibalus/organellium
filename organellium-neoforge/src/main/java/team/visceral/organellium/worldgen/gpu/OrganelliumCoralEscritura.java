@@ -140,8 +140,56 @@ public final class OrganelliumCoralEscritura {
      * @param fluidos  aqui se apuntan las posiciones con fluido (para el post-proceso de vanilla)
      * @return cuantos bloques se escribieron ({@code 0} =&gt; la franja no toca esa seccion)
      */
+    /** [DELTA] Gate del salteo aire-sobre-aire (`organellium.coral.volcar.skipAir`). */
+    private static final boolean SKIP_AIRE =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.volcar.skipAir", "true"));
+    /** [DELTA] Sonda: secciones salteadas (aire sobre aire) y ms acumulados de volcar. */
+    public static final java.util.concurrent.atomic.AtomicLong SECCIONES_AIRE =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong MS_VOLCAR =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong BLOQUES_ESCRITOS =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /** [DELTA] true si TODA la seccion del cuadro es aire (recorrido barato: sin `set`). */
+    private static boolean soloAire(Cuadro cuadro, int xBase, int ySeccion, int zBase) {
+        for (int y = 0; y < 16; y++) {
+            int localY = ySeccion + y - cuadro.startY();
+            if (localY < 0 || localY >= cuadro.blocksY()) {
+                continue;
+            }
+            for (int z = 0; z < 16; z++) {
+                int localZ = zBase + z;
+                if (localZ < 0 || localZ >= cuadro.blocksZ()) {
+                    continue;
+                }
+                for (int x = 0; x < 16; x++) {
+                    int localX = xBase + x;
+                    if (localX < 0 || localX >= cuadro.blocksX()) {
+                        continue;
+                    }
+                    if (!cuadro.en(localX, localY, localZ).isAir()) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
     public static int enSeccion(Cuadro cuadro, LevelChunkSection seccion,
                                 int xBase, int ySeccion, int zBase, List<BlockPos> fluidos) {
+        // [DELTA] (2026-10-23) AIRE SOBRE AIRE NO SE ESCRIBE.
+        // POR QUE (el coste de volcar): una celda escribe 1,57 M bloques con `set` + un
+        // `getFluidState()` por bloque. Pero en una columna de 384, TODO lo que esta por encima
+        // de la superficie es aire: en un chunk tipico son ~19 de 24 secciones (79%) que hoy se
+        // recorren y se "escriben" con aire sobre aire. Si el destino ya esta vacio
+        // (`hasOnlyAir`) y el cuadro tambien, no hay nada que hacer: mismo mundo, cero trabajo.
+        // Es el unico abaratamiento que no tiene techo de vanilla. (⌒‿⌒)
+        if (SKIP_AIRE && seccion.hasOnlyAir() && soloAire(cuadro, xBase, ySeccion, zBase)) {
+            SECCIONES_AIRE.incrementAndGet();
+            return 0;
+        }
         int escritos = enContenedor(cuadro, seccion.states, xBase, ySeccion, zBase, fluidos);
         if (escritos > 0) {
             // El contenedor es el memcpy; los recuentos (hasOnlyAir/ticking) son de la seccion y

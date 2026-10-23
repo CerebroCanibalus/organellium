@@ -243,7 +243,9 @@ public final class OrganelliumCoralEnganche {
             est.porCuadroNulo++;
             return false;
         }
+        long tVolcar = System.nanoTime();
         List<net.minecraft.core.BlockPos> fluidos = OrganelliumCoralEscritura.volcar(cuadro, chunk);
+        OrganelliumCoralEscritura.MS_VOLCAR.addAndGet((System.nanoTime() - tVolcar) / 1_000_000L);
         for (net.minecraft.core.BlockPos p : fluidos) {
             chunk.markPosForPostprocessing(p);
         }
@@ -546,6 +548,10 @@ public final class OrganelliumCoralEnganche {
                 // puerta pierde chunks; si preguntas/celda ~4, la celda nunca se llega a pedir.
                 + " barba=" + est.porBarba + " cuadroNulo=" + est.porCuadroNulo
                 + " cuadros/celda=" + (celdas == 0 ? 0 : est.producidas / celdas)
+                + " volcar=" + team.visceral.organellium.worldgen.gpu.OrganelliumCoralEscritura
+                        .MS_VOLCAR.get() + "ms seccionesAire="
+                + team.visceral.organellium.worldgen.gpu.OrganelliumCoralEscritura
+                        .SECCIONES_AIRE.get()
                 + " enVuelo=" + team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer
                         .CUADROS_EN_VUELO.get()
                 + " " + team.visceral.organellium.worldgen.gpu.OrganelliumGpuDispatcher.resumen()
