@@ -135,6 +135,17 @@ public final class OrganelliumCoralSuperficieGpu {
         if (!asegurarContexto(dev)) {
             return 0;
         }
+        // [DELTA] (2026-10-23) LA CAUSA DEL -5, DICHA: este arbol tiene `cache2d(...)` => el
+        // compilador emite LECTURAS DE `colScratch` (el buffer de columnas). Si se pasa NULL (como
+        // hacia esta clase), el kernel desreferencia NULL y el driver NO dice "segmentation fault":
+        // dice `CL_OUT_OF_RESOURCES` (-5) en la lectura. El `rinon` ya rechaza estos arboles por lo
+        // mismo. Aqui se dice en voz alta en vez de devolver un -5 mudo. (o_O)
+        if (densidad.columnSlots > 0) {
+            LOGGER.warn("[W-GPU superficie] el arbol pide {} slots de columna (`cache2d`) y este"
+                    + " kernel no rellena `colScratch`: es la causa del -5. Se usa el camino por"
+                    + " lotes, que si lo soporta.", densidad.columnSlots);
+            return 0;
+        }
         long t0 = System.nanoTime();
         long[] pk = programaDe(dev, densidad);
         long msBuild = (System.nanoTime() - t0) / 1_000_000L;
@@ -308,8 +319,24 @@ public final class OrganelliumCoralSuperficieGpu {
         long bufLeaf = densidad.fp32
                 ? bufferFloats(ctxPropio, aFloats(densidad.leafParams), err)
                 : bufferDoubles(ctxPropio, densidad.leafParams, err);
-        LOGGER.info("[W-GPU superficie] programa construido ({} chars, {} hojas)",
-                fuente.length(), densidad.leafOrder.size());
+        // [DELTA] (2026-10-23) QUE CHILLE TAMBIEN EL TAMAÑO: el error real de este kernel es
+        // CL_OUT_OF_RESOURCES (-5) y la causa tipica es la memoria PRIVADA por work-item. Aqui se
+        // vuelca la fuente generada y se mide lo que declara en privado, para no volver a suponer.
+        try {
+            java.nio.file.Path destino = java.nio.file.Path.of("build", "dfcl-superficie.cl");
+            java.nio.file.Files.createDirectories(destino.getParent());
+            java.nio.file.Files.writeString(destino, fuente);
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU superficie] no se pudo volcar la fuente: {}", t.toString());
+        }
+        int privado = 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("__private\\\\s+float\\\\s+vals\\\\[(\\\\d+)\\\\]").matcher(fuente);
+        if (m.find()) {
+            privado = Integer.parseInt(m.group(1));
+        }
+        LOGGER.info("[W-GPU superficie] programa construido ({} chars, {} hojas, vals[{}] privado)",
+                fuente.length(), densidad.leafOrder.size(), privado);
         long[] out = new long[]{prog, kern, bufPerms, bufOxys, bufAmps, bufLeaf};
         PROGRAMAS.put(densidad, out);
         return out;
