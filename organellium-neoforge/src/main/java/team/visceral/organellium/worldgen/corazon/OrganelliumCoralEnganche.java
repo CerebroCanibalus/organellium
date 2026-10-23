@@ -89,7 +89,7 @@ public final class OrganelliumCoralEnganche {
      * un acierto de cache. `-Dorganellium.corazon.espera=ms`.
      */
     private static final long ESPERA_CELDA_NS =
-            Math.max(0L, Long.getLong("organellium.corazon.espera", 250L)) * 1_000_000L;
+            Math.max(0L, Long.getLong("organellium.corazon.espera", 0L)) * 1_000_000L;
 
     private static final Map<ServerLevel, Estado> ESTADOS = new WeakHashMap<>();
 
@@ -234,18 +234,31 @@ public final class OrganelliumCoralEnganche {
         }
         OrganelliumCoralEscritura.Cuadro cuadro = est.cuadros.get(celda.clave());
         if (cuadro == null && decidida == null) {
-            long limite = System.nanoTime() + ESPERA_CELDA_NS;
-            while (cuadro == null && System.nanoTime() < limite) {
-                try {
-                    Thread.sleep(1L);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
+            // [DELTA] (2026-10-23) LA CPU NO ESPERA. Se ELIMINA la espera de 250 ms.
+            // SINTOMA QUE LO DELATO (reportado por el General): "hay varios segundos donde no se
+            // genera un solo chunk, se traba y arranca, y cuanto mas chunks hay menos pasa".
+            // CAUSA: al arrancar, todas las celdas piden a la vez y los 4 hilos de worldgen se
+            // dormian 250 ms CADA UNO, en oleadas; cuando las celdas ya estan decididas deja de
+            // pasar => exactamente ese patron. Y rompe el principio del proyecto: la CPU nunca
+            // espera a la GPU.
+            // AHORA: si el cuadro no esta, ese chunk va vanilla AL INSTANTE y la CELDA NO SE
+            // DECIDE: el siguiente chunk de la misma celda puede servirse cuando el Corazon la
+            // entregue (la espera acotada de ESPERA_CELDA_NS queda solo como flag de diagnostico).
+            if (ESPERA_CELDA_NS > 0L) {
+                long limite = System.nanoTime() + ESPERA_CELDA_NS;
+                while (cuadro == null && System.nanoTime() < limite) {
+                    try {
+                        Thread.sleep(1L);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                    cuadro = est.cuadros.get(celda.clave());
                 }
-                cuadro = est.cuadros.get(celda.clave());
             }
-            // La decision se toma AQUI y solo aqui: gane quien gane, la celda ya no cambia.
-            est.decididas.put(celda.clave(), cuadro != null);
+            if (cuadro != null) {
+                est.decididas.put(celda.clave(), Boolean.TRUE);
+            }
         }
         if (cuadro == null) {
             est.celdaPorCpu++;
