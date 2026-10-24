@@ -184,11 +184,23 @@ public final class OrganelliumCoralCuadro {
                 ? OrganelliumCoralGpu.construccionB(dev, bx, by, bz, bits)
                 : OrganelliumCoralGpu.construccion(dev, bx, by, bz, bits);
         long bufLat = cons.bufLat(sesion.fillerCount() * celda.latSize());
+        // [DELTA] (2026-10-24) Hitos de SEMBRAR (diagnostico): `faseCosechar` ya probo 270 ms,
+        // asi que los ~20 s por entrega estan AQUI (esqueleto, subida, corona, monda o enviar).
+        StringBuilder repS = PROFILING ? new StringBuilder(128) : null;
+        long hMed0 = hito(dev, "arranqueS", repS, 0);
         if (!sesion.medulaEnGpu(bufLat, cons.bufField())) {
             return null;
         }
+        long hMed1 = hito(dev, "medulaGpu", repS, hMed0);
         long t1 = System.nanoTime();
-        return faseEnviar(celda, a, cons, t0, t1);
+        EnVuelo vuelo = faseEnviar(celda, a, cons, t0, t1);
+        if (PROFILING && repS != null) {
+            hito(dev, "sembrarFin", repS, hMed1);
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU coral] repartoSembrar celda({},{}) {}",
+                    celda.startX(), celda.startZ(), repS);
+        }
+        return vuelo;
     }
 
     /**
@@ -249,8 +261,12 @@ public final class OrganelliumCoralCuadro {
         int bx = celda.blocksX();
         int by = celda.blocksY();
         int bz = celda.blocksZ();
+        StringBuilder repF = PROFILING ? new StringBuilder(128) : null;
+        long hF0 = hito(dev, "arranqueF", repF, 0);
         OrganelliumCoralGpu.corona(dev, cons, 0L, bx, by, bz, (float) a.threshold());
+        long hF1 = hito(dev, "corona", repF, hF0);
         OrganelliumCoralGpu.monda(dev, cons, 0L, bx, by, bz, a.banda(), (float) a.threshold());
+        long hF2 = hito(dev, "monda", repF, hF1);
         long t2 = System.nanoTime();
         var tablero = new OrganelliumCoralRinon.Tablero(celda.startX(), celda.startZ(), bx, bz, 32,
                 4, (a.altura() / Math.max(1, a.cellHeight())) + 1, a.minY() + a.altura());
@@ -269,6 +285,12 @@ public final class OrganelliumCoralCuadro {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU coral] faseEnviar: sup=null (enviar no encolo: {})",
                     OrganelliumCoralSuperficieGpu.ultimoMotivo());
+        }
+        hito(dev, "enviar", repF, hF2);
+        if (PROFILING && repF != null) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU coral] repartoFase celda({},{}) {}",
+                    celda.startX(), celda.startZ(), repF);
         }
         return new EnVuelo(celda, a, cons, tablero, t0, t1, t2, sup);
     }
