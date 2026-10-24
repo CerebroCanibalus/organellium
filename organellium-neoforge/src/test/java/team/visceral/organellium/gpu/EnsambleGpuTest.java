@@ -71,12 +71,13 @@ class EnsambleGpuTest {
         int nivelesY = (params.altura() / cellH) + 1;
         int yTop = params.minY() + params.altura();
         boolean antes = OrganelliumCoralRinon.ENSAMBLE_RINON;
+        long extrasAntes = OrganelliumCoralRinon.N_EXTRA.get();
         try {
             for (int[] cc : CELDAS) {
                 int bx0 = cc[0] * 16;
                 int bz0 = cc[1] * 16;
                 var tab = new OrganelliumCoralRinon.Tablero(bx0, bz0, 64, 64,
-                        OrganelliumCoralRinon.HALO_NEG, OrganelliumCoralRinon.HALO_POS, 4,
+                        OrganelliumCoralRinon.HALO, 4,
                         nivelesY, yTop);
                 OrganelliumCoralRinon.precargarSuperficies(estado.router(), params, tab);
                 int tope = Integer.MAX_VALUE;
@@ -122,6 +123,11 @@ class EnsambleGpuTest {
         } finally {
             OrganelliumCoralRinon.ENSAMBLE_RINON = antes;
         }
+        // La mesa de faltantes TIENE que haberse usado: es el mecanismo que permite dejar el
+        // tablero en halo 32 (sin ella, esas columnas no existirian y el device las inventaria).
+        long extras = OrganelliumCoralRinon.N_EXTRA.get() - extrasAntes;
+        assertTrue(extras > 0, "la mesa de faltantes no se uso: el test no probo el mecanismo");
+        System.out.printf("[ensamble] columnas de la mesa de faltantes: %d%n", extras);
         System.out.println("[ensamble] rejilla del device == CPU (centros exactos, tipos exactos)");
     }
 

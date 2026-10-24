@@ -71,22 +71,13 @@ public final class OrganelliumCoralRinon {
      * convierte scans en aciertos.
      */
     /**
-     * [DELTA] El halo del tablero del camino CPU: 32 bloques, **sin cambios** (mismo numero de
-     * columnas que siempre: cambiarlo moveria el coste del lote sin tocar los valores).
-     * La fusion (device) usa el asimetrico de abajo, que si cubre las 13 consultas del acuifero.
+     * [DELTA] El halo del tablero: 32 bloques (el de siempre). La cobertura de las 13 consultas
+     * del acuifero (que llegan a -3 CHUNKS = -48 bloques) NO se resuelve agrandando el tablero
+     * (costaba +26 ms de precarga, medido en `fusion1`, y la precarga dirigida 135-162 ms en
+     * `fusion2`): se resuelve con la MESA DE FALTANTES — el host escanea las pocas columnas de
+     * fuera (las mismas que ya escaneaba) y el kernel las busca por clave ordenada.
      */
     public static final int HALO = 32;
-
-    /**
-     * [DELTA] (2026-10-26) EL HALO REAL DEL ACUIFERO (medido con la puerta de la fusion): los 13
-     * OFFSETS se miden en CHUNKS (-3..+1 => -48..+16 bloques) desde el CENTRO de cada celda de
-     * rejilla, y los centros se salen de la celda hasta +10. Total: -59..+27. Con el 32 del camino
-     * CPU esas columnas caen fuera del tablero y la CPU las resuelve con un SCAN al vuelo (~350 us
-     * cada una) — lo que el device no puede hacer (no tiene el arbol de densidad).
-     * 64/32 (multiplos de 16) cubren los dos lados con margen.
-     */
-    public static final int HALO_NEG = 64;
-    public static final int HALO_POS = 32;
 
     private static final Map<NoiseRouter, OrganelliumDfClCompiler.Compiled> BARRERAS =
             new IdentityHashMap<>();
@@ -144,22 +135,11 @@ public final class OrganelliumCoralRinon {
 
         public Tablero(int bx0, int bz0, int blocksX, int blocksZ, int halo, int lado,
                        int nivelesY, int yTop) {
-            this(bx0, bz0, blocksX, blocksZ, halo, halo, lado, nivelesY, yTop);
-        }
-
-        /**
-         * [DELTA] (2026-10-26) Halo ASIMETRICO: el acuifero consulta hasta -3 CHUNKS (-48 bloques)
-         * desde el centro, y los centros se salen de la celda hasta +10 => el lado negativo
-         * necesita 59 bloques y el positivo 27. Un halo simetrico de 64 derrocha columnas (y
-         * con la precarga dirigida ya no se rellenan, solo se reservan).
-         */
-        public Tablero(int bx0, int bz0, int blocksX, int blocksZ, int haloNeg, int haloPos,
-                       int lado, int nivelesY, int yTop) {
-            this.qx0 = QuartPos.toBlock(QuartPos.fromBlock(bx0 - haloNeg));
-            this.qz0 = QuartPos.toBlock(QuartPos.fromBlock(bz0 - haloNeg));
+            this.qx0 = QuartPos.toBlock(QuartPos.fromBlock(bx0 - halo));
+            this.qz0 = QuartPos.toBlock(QuartPos.fromBlock(bz0 - halo));
             this.lado = lado;
-            this.nx = (blocksX + haloNeg + haloPos) / lado + 1;
-            this.nz = (blocksZ + haloNeg + haloPos) / lado + 1;
+            this.nx = (blocksX + 2 * halo) / lado + 1;
+            this.nz = (blocksZ + 2 * halo) / lado + 1;
             this.nivelesY = nivelesY;
             this.yTop = yTop;
             this.niveles = new int[this.nx * this.nz];
@@ -654,6 +634,10 @@ public final class OrganelliumCoralRinon {
     public static volatile boolean ENSAMBLE_RINON =
             Boolean.getBoolean("organellium.coral.ensamble.gpu");
 
+    /** [DELTA] (2026-10-26) Columnas fuera del tablero resueltas por la mesa (sonda). */
+    public static final java.util.concurrent.atomic.AtomicLong N_EXTRA =
+            new java.util.concurrent.atomic.AtomicLong();
+
     /** [DELTA] (2026-10-26) La clave de una columna quart (la misma que usan los mapas viejos). */
     private static long claveColumna(int qx, int qz) {
         return ((long) qx << 32) ^ (qz & 0xFFFFFFFFL);
@@ -719,33 +703,55 @@ public final class OrganelliumCoralRinon {
         int gsY = maxGY - minGY + 1;
         int gsZ = maxGZ - minGZ + 1;
         int celdas = gsX * gsY * gsZ;
-        // [DELTA] (2026-10-26) El tablero TIENE que cubrir lo que la rejilla consulta: los 13
-        // OFFSETS van en CHUNKS (-3..+1 => -48..+16 bloques) y los centros se salen +10 de la
-        // celda (los asegura HALO_NEG/HALO_POS al construir el tablero en `faseCosechar`).
-        // MEDIDO (`fusion2`): la precarga "dirigida" por columnas distintas NO sirve: los centros
-        // del acuifero se hashean por (gx,gy,gz), asi que son miles de columnas (135-162 ms)
-        // frente al rectangulo (40 ms). Aqui solo se COMPRUEBA la cobertura; si falta, CPU.
-        if (tab.listas() != tab.columnas()) {
-            return null;
-        }
-        for (int gz2 = minGZ; gz2 <= maxGZ; gz2++) {
-            for (int gx2 = minGX; gx2 <= maxGX; gx2++) {
-                for (int[] off : OFFSETS) {
-                    int qx2 = QuartPos.toBlock(QuartPos.fromBlock(gx2 << 4));
-                    int qz2 = QuartPos.toBlock(QuartPos.fromBlock(gz2 << 4));
-                    if (tab.superficie(qx2 + (off[0] << 4), qz2 + (off[1] << 4))
-                            == Integer.MIN_VALUE) {
-                        return null;
+        // [DELTA] (2026-10-26) MESA DE FALTANTES: el tablero se queda en el halo de SIEMPRE (32,
+        // el coste de precarga de siempre) y las columnas que la rejilla consulta y caen fuera se
+        // ESCANEAN aqui (las pocas de siempre: ~6,5 ms/celda medidos) y se pasan al kernel como
+        // tabla ordenada. Ensanchar el tablero costaba +26 ms (medido en `fusion1`) y la precarga
+        // "dirigida" 135-162 ms (`fusion2`, los centros se hashean por gx,gy,gz).
+        java.util.HashSet<Long> vistas = new java.util.HashSet<>();
+        java.util.List<long[]> fuera = new java.util.ArrayList<>();
+        Long semilla = OrganelliumRngPosicional.semillaDe(random);
+        int[] cPre = new int[3];
+        for (int j = 0; j < gsY; j++) {
+            for (int k = 0; k < gsZ; k++) {
+                for (int i = 0; i < gsX; i++) {
+                    rango(random, semilla, minGX + i, minGY + j, minGZ + k, cPre);
+                    for (int[] off : OFFSETS) {
+                        int qx = QuartPos.toBlock(QuartPos.fromBlock(cPre[0] + (off[0] << 4)));
+                        int qz = QuartPos.toBlock(QuartPos.fromBlock(cPre[2] + (off[1] << 4)));
+                        long clave = claveColumna(qx, qz);
+                        if (!vistas.add(clave)) {
+                            continue;   // ya resuelta (y el scan es caro: no se repite)
+                        }
+                        if (tab.superficie(qx, qz) != Integer.MIN_VALUE) {
+                            continue;   // dentro del tablero: ya esta
+                        }
+                        int nivel = superficie(qx, qz, router, params, tab);
+                        if (tab.superficie(qx, qz) != Integer.MIN_VALUE) {
+                            continue;   // estaba dentro pero sin marcar: el scan la dejo puesta
+                        }
+                        fuera.add(new long[]{clave, nivel});
                     }
                 }
             }
+        }
+        long[] extraKeys = null;
+        int[] extraVals = null;
+        if (!fuera.isEmpty()) {
+            fuera.sort((a, b) -> Long.compare(a[0], b[0]));
+            extraKeys = new long[fuera.size()];
+            extraVals = new int[fuera.size()];
+            for (int m = 0; m < fuera.size(); m++) {
+                extraKeys[m] = fuera.get(m)[0];
+                extraVals[m] = (int) fuera.get(m)[1];
+            }
+            N_EXTRA.addAndGet(fuera.size());
         }
         Hojas hojas = REJILLA_GPU ? loteHojasTodo(minGX, minGY, minGZ, gsX, gsY, gsZ,
                 router, random) : null;
         if (hojas == null) {
             return null;
         }
-        Long semilla = OrganelliumRngPosicional.semillaDe(random);
         int[] centros = new int[celdas * 3];
         int[] c = new int[3];
         for (int j = 0; j < gsY; j++) {
@@ -763,6 +769,7 @@ public final class OrganelliumCoralRinon {
         long[] bufs = OrganelliumGpuRinon.ensamblarEn(dev, centros,
                 hojas.erosion, hojas.depth, hojas.flood, hojas.spread, hojas.lava,
                 tab.plano(), tab.origenX(), tab.origenZ(), tab.lado(), tab.nx(), tab.nz(),
+                extraKeys, extraVals,
                 g.nivelLava(), g.nivelAgua(), g.tipoAgua(),
                 net.minecraft.world.level.dimension.DimensionType.WAY_BELOW_MIN_Y,
                 celdas);
@@ -1243,70 +1250,6 @@ public final class OrganelliumCoralRinon {
         MS_SUP_SCAN.addAndGet(System.nanoTime() - tScan);
         N_SUP_SCAN.incrementAndGet();
         return nivel;
-    }
-
-    /**
-     * [DELTA] (2026-10-26) PRECARGA DIRIGIDA: rellena SOLO las columnas pedidas, en un lote de GPU.
-     *
-     * <p>POR QUE (medido en `fusion1`): la superficie depende de (x,z) — NO de la altura — asi que
-     * las 1260 celdas de rejilla de una celda de 64x64 colapsan a unas ~400 columnas quart
-     * distintas (los centros solo aportan 6 x 10 bloques por eje, y el tablero va por quart). El
-     * rectangulo entero metia 53-82 k puntos (14-40 ms) para servir esas ~400. Aqui se evalua lo
-     * que se usa y lo que no, se resuelve con el scan de siempre (`superficie`), que da el MISMO
-     * numero (primer nivel de arriba abajo con densidad &gt; umbral).
-     */
-    public static int precargarColumnas(NoiseRouter router, Parametros params, Tablero tablero,
-                                        int[] qxs, int[] qzs, int n) {
-        if (!OrganelliumCoralRuidosGpu.disponible() || router == null || n <= 0) {
-            return 0;
-        }
-        int nivelesY = tablero.nivelesY();
-        int yTop = tablero.yTop();
-        int cellH = Math.max(1, params.cellHeight());
-        int max = n * nivelesY;
-        int[] xs = buffers(0, max);
-        int[] ys = buffers(1, max);
-        int[] zs = buffers(2, max);
-        int i = 0;
-        for (int k = 0; k < n; k++) {
-            int qx = qxs[k];
-            int qz = qzs[k];
-            for (int l = 0; l < nivelesY; l++) {
-                xs[i] = qx;
-                ys[i] = yTop - l * cellH;
-                zs[i] = qz;
-                i++;
-            }
-        }
-        if (i == 0) {
-            return 0;
-        }
-        int[] px = java.util.Arrays.copyOf(xs, i);
-        int[] py = java.util.Arrays.copyOf(ys, i);
-        int[] pz = java.util.Arrays.copyOf(zs, i);
-        double[] v = loteDensidad(router.initialDensityWithoutJaggedness(), px, py, pz);
-        if (v == null) {
-            return 0;
-        }
-        int[] mejor = mejor(n);
-        java.util.Arrays.fill(mejor, Integer.MAX_VALUE);
-        for (int col = 0; col < n; col++) {
-            int base = col * nivelesY;
-            for (int l = 0; l < nivelesY; l++) {
-                if (v[base + l] > UMBRAL_SUPERFICIE) {
-                    mejor[col] = yTop - l * cellH;
-                    break;
-                }
-            }
-        }
-        int cargadas = 0;
-        for (int col = 0; col < n; col++) {
-            if (tablero.superficie(qxs[col], qzs[col]) == Integer.MIN_VALUE) {
-                tablero.marcar(qxs[col], qzs[col], mejor[col]);
-                cargadas++;
-            }
-        }
-        return cargadas;
     }
 
     /**

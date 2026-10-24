@@ -268,16 +268,9 @@ public final class OrganelliumCoralCuadro {
         OrganelliumCoralGpu.monda(dev, cons, 0L, bx, by, bz, a.banda(), (float) a.threshold());
         long hF2 = hito(dev, "monda", repF, hF1);
         long t2 = System.nanoTime();
-        // [DELTA] (2026-10-26) Halo asimetrico con la fusion: el acuifero consulta -3 CHUNKS desde
-        // el centro y los centros se salen +10 de la celda (ver HALO_NEG/HALO_POS). Con el flag
-        // apagado el tablero es EXACTAMENTE el de siempre (halo 32 simetrico).
-        var tablero = OrganelliumCoralRinon.ENSAMBLE_RINON
-                ? new OrganelliumCoralRinon.Tablero(celda.startX(), celda.startZ(), bx, bz,
-                        OrganelliumCoralRinon.HALO_NEG, OrganelliumCoralRinon.HALO_POS,
-                        4, (a.altura() / Math.max(1, a.cellHeight())) + 1, a.minY() + a.altura())
-                : new OrganelliumCoralRinon.Tablero(celda.startX(), celda.startZ(), bx, bz,
-                        OrganelliumCoralRinon.HALO,
-                        4, (a.altura() / Math.max(1, a.cellHeight())) + 1, a.minY() + a.altura());
+        var tablero = new OrganelliumCoralRinon.Tablero(celda.startX(), celda.startZ(), bx, bz,
+                OrganelliumCoralRinon.HALO,
+                4, (a.altura() / Math.max(1, a.cellHeight())) + 1, a.minY() + a.altura());
         // [DELTA] (2026-10-23) EL BARRIDO AQUI, NO EN LA COSECHA: `enviar` usa SU PROPIA cola y
         // contexto, asi que la GPU barre esta celda MIENTRAS el hilo hace las tablas (CPU) de la
         // celda anterior. Es el unico solapamiento real (dentro de una celda las etapas dependen).

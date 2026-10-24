@@ -511,6 +511,7 @@ public final class OrganelliumGpuRinon {
                                      double[] hS, double[] hL,
                                      int[] tabPlano, int tabQx0, int tabQz0, int tabLado,
                                      int tabNx, int tabNz,
+                                     long[] extraKeys, int[] extraVals,
                                      int nivelLava, int nivelAgua, int tipoAgua, int wayBelow,
                                      int n) {
         if (n <= 0 || centros == null || hE == null) {
@@ -529,6 +530,8 @@ public final class OrganelliumGpuRinon {
         long bufT = 0L;
         long bufN = 0L;
         long bufTy = 0L;
+        long bufK = 0L;
+        long bufV = 0L;
         try {
             bufC = bufferInts(ctx, centros, bErr);
             bufE = bufferDoubles(ctx, hE, bErr);
@@ -539,8 +542,13 @@ public final class OrganelliumGpuRinon {
             bufT = bufferInts(ctx, tabPlano, bErr);
             bufN = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE, (long) n * 4L, bErr);
             bufTy = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE, (long) n, bErr);
+            // [DELTA] (2026-10-26) LA MESA DE FALTANTES (claves ordenadas + valores). Vacia =
+            // buffers de 1 elemento con nExtra=0 y el kernel nunca busca.
+            int nExtra = extraKeys == null ? 0 : extraKeys.length;
+            bufK = bufferLongs(ctx, nExtra == 0 ? new long[]{0L} : extraKeys, bErr);
+            bufV = bufferInts(ctx, nExtra == 0 ? new int[]{0} : extraVals, bErr);
             if (bufC == 0 || bufE == 0 || bufD == 0 || bufF == 0 || bufS == 0 || bufL == 0
-                    || bufT == 0 || bufN == 0 || bufTy == 0
+                    || bufT == 0 || bufN == 0 || bufTy == 0 || bufK == 0 || bufV == 0
                     || bErr.get(0) != CL10.CL_SUCCESS) {
                 return null;
             }
@@ -562,6 +570,9 @@ public final class OrganelliumGpuRinon {
             CL10.clSetKernelArg1i(kern, a++, tabLado);
             CL10.clSetKernelArg1i(kern, a++, tabNx);
             CL10.clSetKernelArg1i(kern, a++, tabNz);
+            CL10.clSetKernelArg1p(kern, a++, bufK);
+            CL10.clSetKernelArg1p(kern, a++, bufV);
+            CL10.clSetKernelArg1i(kern, a++, nExtra);
             CL10.clSetKernelArg1i(kern, a++, nivelLava);
             CL10.clSetKernelArg1i(kern, a++, nivelAgua);
             CL10.clSetKernelArg1i(kern, a++, tipoAgua);
@@ -607,7 +618,16 @@ public final class OrganelliumGpuRinon {
             if (bufT != 0) CL10.clReleaseMemObject(bufT);
             if (bufN != 0) CL10.clReleaseMemObject(bufN);
             if (bufTy != 0) CL10.clReleaseMemObject(bufTy);
+            if (bufK != 0) CL10.clReleaseMemObject(bufK);
+            if (bufV != 0) CL10.clReleaseMemObject(bufV);
         }
+    }
+
+    /** [DELTA] (2026-10-26) B1: longs del host (claves de la mesa de faltantes). */
+    private static long bufferLongs(long ctx, long[] arr, IntBuffer err) {
+        ByteBuffer bb = BufferUtils.createByteBuffer(arr.length * 8);
+        bb.asLongBuffer().put(arr);
+        return bufferDe(ctx, bb, err, "longs");
     }
 
     /** [DELTA] (2026-10-26) B1: doubles del host (las hojas son `double[]`). */
@@ -838,13 +858,30 @@ public final class OrganelliumGpuRinon {
                 return x - r;
             }
             static int aq_superficie(int x, int z, __global const int *tab,
-                                     int qx0, int qz0, int lado, int nx, int nz) {
+                                     int qx0, int qz0, int lado, int nx, int nz,
+                                     __global const long *extraKeys,
+                                     __global const int *extraVals, int nExtra) {
                 int qx = aq_snap4(x);
                 int qz = aq_snap4(z);
                 int i = (qx - qx0) / lado;
                 int k = (qz - qz0) / lado;
-                if (i < 0 || k < 0 || i >= nx || k >= nz) return 0x80000000;
-                return tab[k * nx + i];
+                if (i >= 0 && k >= 0 && i < nx && k < nz) {
+                    return tab[k * nx + i];
+                }
+                // [DELTA] (2026-10-26) MESA DE FALTANTES: las columnas que la rejilla consulta y
+                // caen FUERA del tablero (los OFFSETS llegan -3..+1 CHUNKS) las escanea el host
+                // (pocas y caras) y aqui se buscan por clave ordenada. Sin esto habria que
+                // precargar un rectangulo un 30 % mayor (+26 ms medidos).
+                long clave = ((long)qx << 32) | (qz & 0xFFFFFFFFL);
+                int lo = 0;
+                int hi = nExtra - 1;
+                while (lo <= hi) {
+                    int mid = (lo + hi) >> 1;
+                    long v = extraKeys[mid];
+                    if (v == clave) return extraVals[mid];
+                    if (v < clave) lo = mid + 1; else hi = mid - 1;
+                }
+                return 0x80000000;
             }
             __kernel void ensamblar_rejilla(
                     __global const int *centros,
@@ -853,6 +890,8 @@ public final class OrganelliumGpuRinon {
                     __global const double *hL,
                     __global const int *tab, int tabQx0, int tabQz0,
                     int tabLado, int tabNx, int tabNz,
+                    __global const long *extraKeys, __global const int *extraVals,
+                    int nExtra,
                     int nivelLava, int nivelAgua, int tipoAgua, int wayBelow,
                     int n,
                     __global int *outNivel, __global uchar *outTipo) {
@@ -875,7 +914,8 @@ public final class OrganelliumGpuRinon {
                 for (int o = 0; o < 13 && !hecho; o++) {
                     int l = x + (OX[o] << 4);
                     int i1 = z + (OZ[o] << 4);
-                    int j1 = aq_superficie(l, i1, tab, tabQx0, tabQz0, tabLado, tabNx, tabNz);
+                    int j1 = aq_superficie(l, i1, tab, tabQx0, tabQz0, tabLado, tabNx, tabNz,
+                            extraKeys, extraVals, nExtra);
                     int k1 = j1 + 8;
                     bool central = (OX[o] == 0 && OZ[o] == 0);
                     if (central && k > k1) {
