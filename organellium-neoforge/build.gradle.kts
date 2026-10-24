@@ -320,6 +320,7 @@ neoForge {
         "organellium.coral.lead.ms",
         "organellium.coral.alarma.ms",
         "organellium.gpu.profiling",
+        "organellium.gpu.bgqueue",
         "organellium.coral.batch.direct",
         "organellium.coral.batch.coarse",
         "organellium.coral.rejilla.gpu",

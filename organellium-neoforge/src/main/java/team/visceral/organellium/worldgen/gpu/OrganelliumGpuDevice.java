@@ -44,6 +44,19 @@ public final class OrganelliumGpuDevice {
     private long context = 0;
     private long queue = 0;
 
+    /**
+     * [DELTA] (2026-10-24) COLA DE FONDO: segunda in-order sobre el mismo contexto, para el
+     * trabajo del despachador (ondas de regiones, FastNoise). Medido (`enqfin`): `fin` en ms
+     * con spikes de 10-113 ms mientras el enqueue son us — la celda esperaba en SU `finish`
+     * los kernels que el fondo habia encolado justo antes en la UNICA cola. Con dos colas,
+     * el `finish` de la celda solo espera trabajo de la celda (el device serializa igual,
+     * pero nadie paga backlog ajeno). Mismo contexto => buffers compartibles; el paso de
+     * resultados sigue por el host (mapas Java), asi que no hay dependencia entre colas.
+     * Lazy + fallback a la principal (si falla, todo sigue en una cola: correcto, mas lento).
+     */
+    private long bgQueue = 0;
+    private volatile boolean bgAvisado = false;
+
     // Info del dispositivo (para telemetría/logs).
     private String deviceName = "unknown";
     private String deviceVendor = "unknown";
@@ -259,6 +272,22 @@ public final class OrganelliumGpuDevice {
         return queue;
     }
 
+    /** [DELTA] (2026-10-24) La cola de fondo (lazy; fallback a la principal si falla). */
+    public synchronized long bgQueue() {
+        if (bgQueue == 0 && queue != 0) {
+            IntBuffer qErr = BufferUtils.createIntBuffer(1);
+            long q = clCreateCommandQueue(context, device, GpuPerfil.propiedadesCola(), qErr);
+            if (q != 0 && qErr.get(0) == CL_SUCCESS) {
+                bgQueue = q;
+            } else if (!bgAvisado) {
+                bgAvisado = true;
+                LOGGER.warn("[W-GPU] bgQueue fallo (err={}): fondo en la cola principal",
+                        qErr.get(0));
+            }
+        }
+        return bgQueue != 0 ? bgQueue : queue;
+    }
+
     /**
      * Recrea la command queue tras err=-36 (CL_INVALID_COMMAND_QUEUE).
      * Observado en driver NVIDIA: un clBuildProgram de programa gigante (53MB
@@ -273,6 +302,15 @@ public final class OrganelliumGpuDevice {
                 if (err != -36) return true; // viva (u otro error, no tocar aqui)
                 clReleaseCommandQueue(queue);
                 queue = 0;
+            }
+            // [DELTA] (2026-10-24) La de fondo muere con la principal (mismo driver, mismo
+            // sintoma): se suelta y se recrea lazy al pedirla.
+            if (bgQueue != 0) {
+                try {
+                    clReleaseCommandQueue(bgQueue);
+                } catch (Throwable ignore) {
+                }
+                bgQueue = 0;
             }
             IntBuffer qErr = BufferUtils.createIntBuffer(1);
             long q = clCreateCommandQueue(context, device, GpuPerfil.propiedadesCola(), qErr);

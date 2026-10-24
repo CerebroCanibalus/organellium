@@ -121,6 +121,15 @@ public final class OrganelliumGpuDispatcher {
     }
 
     /**
+     * [DELTA] (2026-10-24) El consumidor es el HILO DE FONDO: su trabajo GPU va a la cola de
+     * fondo (ver `DfKernels.cola`). La reentrada inline corre en el hilo que llama y NO es
+     * fondo (el llamador decide su cola).
+     */
+    public static boolean esHiloFondo() {
+        return consumidor != null && Thread.currentThread() == consumidor;
+    }
+
+    /**
      * Ejecuta {@code trabajo} en el consumidor, por prioridad, y espera el resultado.
      *
      * <p>Si el que llama YA es el consumidor (reentrada: un trabajo del despachador pide otro

@@ -130,11 +130,23 @@ public final class OrganelliumGpuDfKernels {
     // tambien: si el kern es pared, que diga cual de los dos).
     public static final AtomicLong dfEnqNs = new AtomicLong();
     public static final AtomicLong dfFinNs = new AtomicLong();
-    // [DELTA] (2026-10-24) La espera del MONITOR Java (`GPU_LOCK`), invisible para el device:
-    // si el batch tarda 100 ms con 2 ms de device, la diferencia esta aqui (ondas de
-    // regiones y otros batches delante). Separa contencion Java de cola del driver.
+    // [DELTA] (2026-10-24) La espera del MONITOR Java (`GPU_LOCK`), invisible para el device.
     public static final AtomicLong dfLockNs = new AtomicLong();
     public static final AtomicLong dfLockEventos = new AtomicLong();
+    /**
+     * [DELTA] (2026-10-24) COLA SEGUN HILO (cura de `enqfin`): el despachador (ondas de
+     * regiones, FastNoise) encola en la cola de fondo; el latido (celdas) en la principal.
+     * El `finish` de la celda ya no espera backlog ajeno. Mismo contexto, mismo `GPU_LOCK`
+     * (la seguridad ante el driver no cambia), solo cambia DONDE se espera.
+     * Kill-switch `organellium.gpu.bgqueue=false` = todo a la principal (default ON).
+     */
+    static final boolean BG = !"false".equalsIgnoreCase(
+            System.getProperty("organellium.gpu.bgqueue", "true"));
+
+    /** [DELTA] (2026-10-24) La cola que toca para ESTE hilo (ver BG). */
+    static long cola(OrganelliumGpuDevice dev) {
+        return BG && OrganelliumGpuDispatcher.esHiloFondo() ? dev.bgQueue() : cola(dev);
+    }
 
     /** [DELTA] Resumen del dispatch compartido (para la linea de reparto de la celda). */
     public static String diagnostico() {
@@ -540,7 +552,7 @@ public final class OrganelliumGpuDfKernels {
                     clSetKernelArg1p(cp.colKernel(), 5, cp.bufL());
                     PointerBuffer gwsCol = memCallocPointer(1);
                     gwsCol.put(0, 32); // 25 columnas redondeadas
-                    check(clEnqueueNDRangeKernel(dev.queue(), cp.colKernel(), 1,
+                    check(clEnqueueNDRangeKernel(cola(dev), cp.colKernel(), 1,
                             (PointerBuffer) null, gwsCol, (PointerBuffer) null,
                             (PointerBuffer) null, (PointerBuffer) null), "col NDRange");
                     memFree(gwsCol);
@@ -572,12 +584,12 @@ public final class OrganelliumGpuDfKernels {
             // en el hilo del despachador (el ThreadLocal de `volcar` no lo veria).
             PointerBuffer evDf = GpuPerfil.ACTIVO ? memCallocPointer(1) : null;
             long tKern0 = System.nanoTime();
-            check(clEnqueueNDRangeKernel(dev.queue(), kern, 1, (PointerBuffer) null,
+            check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
                     gws, (PointerBuffer) null, (PointerBuffer) null, evDf), "NDRange");
             memFree(gws);
             long tFin0 = System.nanoTime();
             long msEnq = (tFin0 - tKern0) / 1_000_000L;
-            check(clFinish(dev.queue()), "finish");
+            check(clFinish(cola(dev)), "finish");
             long finNs = System.nanoTime() - tFin0;
             long msKern = (System.nanoTime() - tKern0) / 1_000_000L;
             dfEnqNs.addAndGet(tFin0 - tKern0);
@@ -599,7 +611,7 @@ public final class OrganelliumGpuDfKernels {
             // DEBUG colcache: primeras 3 tablas con slots -> volcar scratch al host.
             if (cp.columnSlots() > 0 && debugScratchDumps.getAndIncrement() < 3) {
                 ByteBuffer sBuf = BufferUtils.createByteBuffer(cp.columnSlots() * 25 * 8);
-                check(clEnqueueReadBuffer(dev.queue(), cp.bufScratch(), true, 0, sBuf,
+                check(clEnqueueReadBuffer(cola(dev), cp.bufScratch(), true, 0, sBuf,
                         (PointerBuffer) null, (PointerBuffer) null), "scratch read");
                 DoubleBuffer sf = sBuf.asDoubleBuffer();
                 StringBuilder sb2 = new StringBuilder("[W-GPU dfcl] scratch dump: ");
@@ -610,7 +622,7 @@ public final class OrganelliumGpuDfKernels {
             }
             ByteBuffer outBuf = allocOutput(n, tree.fp32);
             long tRead0 = System.nanoTime();
-            check(clEnqueueReadBuffer(dev.queue(), bufOut, true, 0, outBuf,
+            check(clEnqueueReadBuffer(cola(dev), bufOut, true, 0, outBuf,
                     (PointerBuffer) null, (PointerBuffer) null), "read");
             long msRead = (System.nanoTime() - tRead0) / 1_000_000L;
             dfReadNs.addAndGet(System.nanoTime() - tRead0);
@@ -742,17 +754,17 @@ public final class OrganelliumGpuDfKernels {
                     clSetKernelArg1p(kern, 13, memo);
                     PointerBuffer gws = memCallocPointer(1);
                     gws.put(0, nextPow2((int) Math.min(Integer.MAX_VALUE, workItems(n))));
-                    check(clEnqueueNDRangeKernel(dev.queue(), kern, 1, (PointerBuffer) null,
+                    check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
                             gws, (PointerBuffer) null, (PointerBuffer) null,
                             (PointerBuffer) null), "NDRange onda");
                     memFree(gws);
                 }
                 // UN finish para toda la onda: aqui es donde se acaba la serializacion. (•_•)
-                check(clFinish(dev.queue()), "finish onda");
+                check(clFinish(cola(dev)), "finish onda");
                 for (int i = 0; i < trees.size(); i++) {
                     OrganelliumDfClCompiler.Compiled t = trees.get(i);
                     ByteBuffer outBuf = allocOutput(n, t.fp32);
-                    check(clEnqueueReadBuffer(dev.queue(), ctx.get(i)[0], true, 0, outBuf,
+                    check(clEnqueueReadBuffer(cola(dev), ctx.get(i)[0], true, 0, outBuf,
                             (PointerBuffer) null, (PointerBuffer) null), "read onda");
                     salida.add(readOutput(outBuf, n, t.fp32));
                 }
@@ -881,7 +893,7 @@ public final class OrganelliumGpuDfKernels {
                         clSetKernelArg1p(cp.colKernel(), 5, cp.bufL());
                         PointerBuffer gwsCol = memCallocPointer(1);
                         gwsCol.put(0, 32);
-                        check(clEnqueueNDRangeKernel(dev.queue(), cp.colKernel(), 1,
+                        check(clEnqueueNDRangeKernel(cola(dev), cp.colKernel(), 1,
                                 (PointerBuffer) null, gwsCol, (PointerBuffer) null,
                                 (PointerBuffer) null, (PointerBuffer) null), "batch col NDRange");
                         memFree(gwsCol);
@@ -915,13 +927,13 @@ public final class OrganelliumGpuDfKernels {
             PointerBuffer gws = memCallocPointer(1);
             // [DELTA] PUNTOS_POR_HILO puntos por work-item => un work-item por cada K puntos.
         gws.put(0, nextPow2((int) Math.min(Integer.MAX_VALUE, workItems(n))));
-            check(clEnqueueNDRangeKernel(dev.queue(), kern, 1, (PointerBuffer) null,
+            check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
                     gws, (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null), "batch NDRange");
             memFree(gws);
-            check(clFinish(dev.queue()), "batch finish");
+            check(clFinish(cola(dev)), "batch finish");
 
             ByteBuffer outBuf = allocOutput(n, tree.fp32);
-            check(clEnqueueReadBuffer(dev.queue(), bufOut, true, 0, outBuf,
+            check(clEnqueueReadBuffer(cola(dev), bufOut, true, 0, outBuf,
                     (PointerBuffer) null, (PointerBuffer) null), "batch read");
             double[] flat = readOutput(outBuf, n, tree.fp32);
 
@@ -1270,16 +1282,16 @@ public final class OrganelliumGpuDfKernels {
                     // Dispatch: 256 work items (16ÃƒÆ’Ã¢â‚¬â€16 columns)
                     PointerBuffer gws = memCallocPointer(1);
                     gws.put(0, 256);
-                    check(clEnqueueNDRangeKernel(dev.queue(), kern, 1,
+                    check(clEnqueueNDRangeKernel(cola(dev), kern, 1,
                             (PointerBuffer) null, gws, (PointerBuffer) null,
                             (PointerBuffer) null, (PointerBuffer) null), "surface rules NDRange");
                     memFree(gws);
 
-                    check(clFinish(dev.queue()), "surface rules finish");
+                    check(clFinish(cola(dev)), "surface rules finish");
 
                     // Read results
                     ByteBuffer outBuf = BufferUtils.createByteBuffer(blockStates.length * 4);
-                    check(clEnqueueReadBuffer(dev.queue(), bufBlockStates, true, 0, outBuf,
+                    check(clEnqueueReadBuffer(cola(dev), bufBlockStates, true, 0, outBuf,
                             (PointerBuffer) null, (PointerBuffer) null), "surface rules read");
                     IntBuffer ib = outBuf.asIntBuffer();
                     ib.get(blockStates);
