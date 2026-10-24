@@ -95,6 +95,37 @@ public final class OrganelliumCoralRuidosGpu {
         }
     }
 
+    /**
+     * [DELTA] (2026-10-26) F3': ONDA de N arboles con las MISMAS coordenadas (1 upload, N
+     * enqueues, 1 finish, N readbacks). Mismo contrato que N llamadas a `loteDensidad` pero
+     * sin N-1 uploads ni N-1 esperas. Null = el llamador usa el camino por lote (siempre
+     * correcto). Hilo actual, cola principal (via `evalTreesManyDirecto`, que toma
+     * `GPU_LOCK` como `dispatch`: misma seguridad, sin la cola Java del despachador).
+     */
+    static java.util.List<double[]> onda(java.util.List<DensityFunction> dfs,
+                                         int[] xs, int[] ys, int[] zs) {
+        if (dfs == null || dfs.isEmpty() || xs.length == 0 || !disponible()) {
+            return null;
+        }
+        java.util.List<Compiled> comps = new java.util.ArrayList<>(dfs.size());
+        for (DensityFunction df : dfs) {
+            Compiled comp = programaDe(df);
+            if (comp == null) {
+                return null;
+            }
+            comps.add(comp);
+        }
+        try {
+            for (Compiled comp : comps) {
+                OrganelliumGpuDfKernels.prepare(comp);
+            }
+            return OrganelliumGpuDfKernels.evalTreesManyDirecto(comps, xs, ys, zs, 0, 0, 4, 0);
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU coral] F3: la onda fallo ({}); se cae a lotes", t.toString());
+            return null;
+        }
+    }
+
     /** [DELTA] (2026-10-26) La compilacion cacheada (comun a las dos vias). */
     private static Compiled programaDe(DensityFunction df) {
         synchronized (PROGRAMAS_DF) {

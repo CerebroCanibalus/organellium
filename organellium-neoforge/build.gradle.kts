@@ -327,7 +327,9 @@ neoForge {
         "organellium.coral.pipeline",
         "organellium.coral.sondas",
         "organellium.corazon.latido",
-        "organellium.corazon.espera"
+        "organellium.corazon.espera",
+        "organellium.corazon.prioridad",
+        "organellium.gpu.dispatch.prioridad"
     ).forEach { clave ->
         providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
     }

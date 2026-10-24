@@ -428,9 +428,15 @@ public final class OrganelliumCoralRinon {
         int gsX = maxGX - minGX + 1;
         // [DELTA] (2026-10-22) P2: las superficies de la celda se calculan en UN dispatch de
         // densidad (antes: hasta 48 evaluaciones por columna-quart en CPU = 354 ms).
+        // [DELTA] (2026-10-24) F4a: si `donde` YA es el tablero de la celda, NO se llena MEM:
+        // la precarga de MEM era el MISMO batch dos veces (misma geometria, mismo halo 32).
+        // El tablero se precargo en `faseCosechar` (o el test); lo que falte sale por CPU
+        // (correcto, mas lento) y el camino de MEM queda para `SuperficiesDeMemoria`.
         long tSuperficies = System.nanoTime();
-        int precargadas = PRECARGAR
-                ? precargarSuperficies(router, params, mem, bx0, bz0, blocksX, blocksZ) : 0;
+        int precargadas = 0;
+        if (PRECARGAR && !(donde instanceof Tablero)) {
+            precargadas = precargarSuperficies(router, params, mem, bx0, bz0, blocksX, blocksZ);
+        }
         // [DELTA] (2026-10-23) LA SONDA QUE FALTABA: `rinon` son DOS cosas muy distintas (la
         // precarga de superficies en GPU y la rejilla en CPU) y el probe las sumaba, asi que se
         // optimizaba a ciegas. Ahora cada una dice su numero. (o_O)
@@ -652,10 +658,26 @@ public final class OrganelliumCoralRinon {
             ly[m] = Math.floorDiv(y, 40);
             lz[m] = Math.floorDiv(z, 64);
         }
-        double[] e = loteDensidad(router.erosion(), ex, ey, ez);
-        double[] d = e == null ? null : loteDensidad(router.depth(), ex, ey, ez);
-        double[] f = d == null ? null
-                : loteDensidad(router.fluidLevelFloodednessNoise(), ex, ey, ez);
+        // [DELTA] (2026-10-24) F3': erosion/depth/flood comparten coordenadas => UNA onda
+        // (1 upload + 1 finish en vez de 3). spread/lava usan otro mallado y van sueltas.
+        // Si la onda no puede (slots de columna, fallo), el camino por lote de siempre.
+        double[] e;
+        double[] d;
+        double[] f;
+        java.util.List<double[]> onda3 = OrganelliumCoralRuidosGpu.onda(
+                java.util.Arrays.asList(router.erosion(), router.depth(),
+                        router.fluidLevelFloodednessNoise()),
+                ex, ey, ez);
+        if (onda3 != null) {
+            e = onda3.get(0);
+            d = onda3.get(1);
+            f = onda3.get(2);
+        } else {
+            e = loteDensidad(router.erosion(), ex, ey, ez);
+            d = e == null ? null : loteDensidad(router.depth(), ex, ey, ez);
+            f = d == null ? null
+                    : loteDensidad(router.fluidLevelFloodednessNoise(), ex, ey, ez);
+        }
         double[] s = f == null ? null
                 : loteDensidad(router.fluidLevelSpreadNoise(), sx, sy, sz);
         double[] l = s == null ? null : loteDensidad(router.lavaNoise(), lx, ly, lz);
