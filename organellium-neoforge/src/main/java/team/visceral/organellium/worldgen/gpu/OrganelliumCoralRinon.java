@@ -719,44 +719,25 @@ public final class OrganelliumCoralRinon {
         int gsY = maxGY - minGY + 1;
         int gsZ = maxGZ - minGZ + 1;
         int celdas = gsX * gsY * gsZ;
-        // [DELTA] (2026-10-26) PRECARGA DIRIGIDA (no el rectangulo): la superficie depende solo de
-        // (x,z) => las 1260 celdas de rejilla colapsan a ~400 columnas quart. Se piden esas (mas
-        // las esquinas que usan las reglas) y se evaluan en UN lote. Medido en `fusion1`: el
-        // rectangulo de 1681 columnas costaba 40 ms; lo que se usa, ~10.
-        java.util.LinkedHashSet<Long> cols = new java.util.LinkedHashSet<>();
-        Long semillaPre = OrganelliumRngPosicional.semillaDe(random);
-        int[] cPre = new int[3];
-        for (int j = 0; j < gsY; j++) {
-            for (int k = 0; k < gsZ; k++) {
-                for (int i = 0; i < gsX; i++) {
-                    rango(random, semillaPre, minGX + i, minGY + j, minGZ + k, cPre);
-                    for (int[] off : OFFSETS) {
-                        cols.add(claveColumna(cPre[0] + (off[0] << 4), cPre[2] + (off[1] << 4)));
+        // [DELTA] (2026-10-26) El tablero TIENE que cubrir lo que la rejilla consulta: los 13
+        // OFFSETS van en CHUNKS (-3..+1 => -48..+16 bloques) y los centros se salen +10 de la
+        // celda (los asegura HALO_NEG/HALO_POS al construir el tablero en `faseCosechar`).
+        // MEDIDO (`fusion2`): la precarga "dirigida" por columnas distintas NO sirve: los centros
+        // del acuifero se hashean por (gx,gy,gz), asi que son miles de columnas (135-162 ms)
+        // frente al rectangulo (40 ms). Aqui solo se COMPRUEBA la cobertura; si falta, CPU.
+        if (tab.listas() != tab.columnas()) {
+            return null;
+        }
+        for (int gz2 = minGZ; gz2 <= maxGZ; gz2++) {
+            for (int gx2 = minGX; gx2 <= maxGX; gx2++) {
+                for (int[] off : OFFSETS) {
+                    int qx2 = QuartPos.toBlock(QuartPos.fromBlock(gx2 << 4));
+                    int qz2 = QuartPos.toBlock(QuartPos.fromBlock(gz2 << 4));
+                    if (tab.superficie(qx2 + (off[0] << 4), qz2 + (off[1] << 4))
+                            == Integer.MIN_VALUE) {
+                        return null;
                     }
                 }
-            }
-        }
-        // Las esquinas de `minSurfaceLevel` de las reglas (cada 16 bloques dentro de la celda):
-        // si no, se resuelven con scan y se paga el mismo coste por otra puerta.
-        for (int cz = 0; cz <= blocksZ / 16; cz++) {
-            for (int cx = 0; cx <= blocksX / 16; cx++) {
-                cols.add(claveColumna(QuartPos.toBlock(QuartPos.fromBlock(bx0 + cx * 16)),
-                        QuartPos.toBlock(QuartPos.fromBlock(bz0 + cz * 16))));
-            }
-        }
-        int nCol = cols.size();
-        int[] qxs = new int[nCol];
-        int[] qzs = new int[nCol];
-        int idxCol = 0;
-        for (long clave : cols) {
-            qxs[idxCol] = (int) (clave >> 32);
-            qzs[idxCol] = (int) clave;
-            idxCol++;
-        }
-        precargarColumnas(router, params, tab, qxs, qzs, nCol);
-        for (int m = 0; m < nCol; m++) {
-            if (tab.superficie(qxs[m], qzs[m]) == Integer.MIN_VALUE) {
-                return null;   // columna fuera del tablero: CPU (no se inventa un valor)
             }
         }
         Hojas hojas = REJILLA_GPU ? loteHojasTodo(minGX, minGY, minGZ, gsX, gsY, gsZ,
