@@ -315,56 +315,112 @@ public final class OrganelliumGpuRegionProducer {
     public static boolean serveLattice(OrganelliumDfClCompiler.Compiled compiled, double[] out,
                                         int latSize,
                                         int startX, int startZ, int minYCell, int cellH, int cellW) {
-        if (compiled == null || out == null) {
+        if (cellW <= 0) {
             miss(0);
-            sonda("MISS sin-arbol", compiled, startX, startZ, "out=" + (out == null));
+            return false;
+        }
+        int perAxis = REGION_BLOCKS / cellW + 1;
+        int total = perAxis * perAxis;
+        if (latSize % total != 0) {
+            miss(2);
+            return false;
+        }
+        int nyT = latSize / total;
+        return servir(compiled, out, perAxis, nyT, perAxis, startX, startZ, minYCell, cellH,
+                cellW);
+    }
+
+    /**
+     * [DELTA] (2026-10-26) SIRVE UNA CELDA COSIENDO SUS REGIONES.
+     *
+     * <p>Cada region aporta su slab de {@code REGION_BLOCKS/cellW + 1} puntos por eje (17 con
+     * cellW=4, con la esquina del vecino incluida). Una celda mayor que una region (B2: 128
+     * bloques) se compone colocando cada slab en su sitio; los puntos compartidos del borde
+     * coinciden por construccion (misma densidad, misma coordenada).
+     *
+     * <p>Todo-o-nada: si falta una region no escribe NADA (la celda cae a vanilla entera, nunca
+     * a medias).
+     */
+    public static boolean servir(OrganelliumDfClCompiler.Compiled compiled, double[] out,
+                                 int nxT, int nyT, int nzT,
+                                 int startX, int startZ, int minYCell, int cellH, int cellW) {
+        if (compiled == null || out == null || cellW <= 0 || nxT <= 0 || nyT <= 0 || nzT <= 0) {
+            miss(0);
+            return false;
+        }
+        int total = nxT * nyT * nzT;
+        if (out.length < total) {
+            miss(2);
             return false;
         }
         Map<Long, Lattice> perTree = REGIONS.get(fuente(compiled));
         if (perTree == null) {
             miss(0);
-            sonda("MISS sin-mapa", compiled, startX, startZ, "");
             return false;
         }
-        Lattice lat = perTree.get(regionKey(originOf(startX), originOf(startZ)));
-        if (lat == null) {
-            miss(1);
-            sonda("MISS sin-lattice", compiled, startX, startZ, "mapa=" + perTree.size()
-                    + " claves=" + muestra(perTree));
-            return false;
+        int perAxis = REGION_BLOCKS / cellW + 1;
+        int y0 = minYCell * cellH;
+        // OJO: el ULTIMO punto del lattice (la esquina de interpolacion) lo aporta la propia
+        // region que contiene el ultimo BLOQUE de la celda, no una region extra => el rango se
+        // calcula con span-1. Con spanX se pediria la region siguiente y la celda nunca serviria.
+        int spanX = (nxT - 1) * cellW;
+        int spanZ = (nzT - 1) * cellW;
+        int ox0 = originOf(startX);
+        int oz0 = originOf(startZ);
+        int ox1 = originOf(startX + Math.max(0, spanX - 1));
+        int oz1 = originOf(startZ + Math.max(0, spanZ - 1));
+        // 1) VALIDAR todo antes de escribir una sola celda (todo-o-nada).
+        for (int ox = ox0; ox <= ox1; ox += REGION_BLOCKS) {
+            for (int oz = oz0; oz <= oz1; oz += REGION_BLOCKS) {
+                Lattice lat = perTree.get(regionKey(ox, oz));
+                if (lat == null) {
+                    miss(1);
+                    sonda("MISS sin-lattice(multi)", compiled, startX, startZ,
+                            "region(" + ox + "," + oz + ") sparse=" + perTree.size());
+                    return false;
+                }
+                if (lat.cellH != cellH || lat.cellW != cellW || lat.minYCell != minYCell
+                        || lat.x0 != ox || lat.z0 != oz || lat.y0 != y0
+                        || lat.nx != perAxis || lat.nz != perAxis || lat.ny != nyT) {
+                    miss(2);
+                    sonda("MISS geometria(multi)", compiled, startX, startZ, "lat(nx=" + lat.nx
+                            + ",nz=" + lat.nz + ",ny=" + lat.ny + ",x0=" + lat.x0 + ",z0="
+                            + lat.z0 + ") vs pedido(nx=" + perAxis + ",ny=" + nyT + ",x0=" + ox
+                            + ",z0=" + oz + ")");
+                    return false;
+                }
+            }
         }
-        if (lat.cellH != cellH || lat.cellW != cellW || cellW <= 0 || lat.minYCell != minYCell) {
-            miss(2);
-            sonda("MISS geometria", compiled, startX, startZ, "lat(cellW=" + lat.cellW
-                    + ",cellH=" + lat.cellH + ",minYCell=" + lat.minYCell + ") vs pedido(cellW="
-                    + cellW + ",cellH=" + cellH + ",minYCell=" + minYCell + ")");
-            return false;
+        // 2) COSER: cada region escribe su slab (los bordes coinciden: misma densidad).
+        for (int ox = ox0; ox <= ox1; ox += REGION_BLOCKS) {
+            for (int oz = oz0; oz <= oz1; oz += REGION_BLOCKS) {
+                Lattice lat = perTree.get(regionKey(ox, oz));
+                lat.ultimoUso = System.nanoTime();
+                int iBase = (ox - startX) / cellW;
+                int kBase = (oz - startZ) / cellW;
+                for (int j = 0; j < nyT; j++) {
+                    for (int kk = 0; kk < perAxis; kk++) {
+                        int k = kBase + kk;
+                        if (k < 0 || k >= nzT) {
+                            continue;
+                        }
+                        int dstRow = (j * nzT + k) * nxT;
+                        int srcRow = (j * lat.nz + kk) * lat.nx;
+                        for (int ii = 0; ii < perAxis; ii++) {
+                            int i = iBase + ii;
+                            if (i < 0 || i >= nxT) {
+                                continue;
+                            }
+                            out[dstRow + i] = lat.values[srcRow + ii];
+                        }
+                    }
+                }
+            }
         }
-        // [DELTA] (2026-10-26) EL ORIGEN TAMBIEN SE VALIDA (faltaba, y era un fallo silencioso):
-        // sin esto, un lattice de OTRA region (clave repetida, desalojo a medias, prewarm spans)
-        // se sirve sin queja y la celda se rellena con el terreno de la vecina => alturas
-        // incorrectas y biomas desplazados, sin un solo error en el log.
-        int ox = originOf(startX);
-        int oz = originOf(startZ);
-        if (lat.x0 != ox || lat.z0 != oz || lat.y0 != minYCell * cellH) {
-            miss(3);
-            sonda("MISS origen", compiled, startX, startZ, "lat(x0=" + lat.x0 + ",z0=" + lat.z0
-                    + ",y0=" + lat.y0 + ") vs pedido(x0=" + ox + ",z0=" + oz + ",y0="
-                    + (minYCell * cellH) + ")");
-            return false;
-        }
-        int total = lat.nx * lat.ny * lat.nz;
-        if (latSize != total || out.length < total) {
-            miss(2);
-            sonda("MISS tamano", compiled, startX, startZ, "latSize=" + latSize
-                    + " total=" + total + " out=" + out.length);
-            return false;
-        }
-        System.arraycopy(lat.values, 0, out, 0, total);
-        lat.ultimoUso = System.nanoTime();
         regionsServed.incrementAndGet();
         return true;
     }
+
 
     /** [DELTA] Sonda del bloqueo (throttled: 24 avisos y luego 1 de cada 200). */
     private static final java.util.concurrent.atomic.AtomicInteger AVISOS_SONDA =
@@ -487,12 +543,42 @@ public final class OrganelliumGpuRegionProducer {
     public static void requestAll(java.util.List<OrganelliumDfClCompiler.Compiled> trees,
                                   int startX, int startZ, int cellW, int cellH,
                                   int minYCell, int countY) {
+        requestAll(trees, startX, startZ, REGION_BLOCKS, REGION_BLOCKS,
+                cellW, cellH, minYCell, countY);
+    }
+
+    /**
+     * [DELTA] (2026-10-26) MULTI-REGION: pide TODAS las regiones que cubre una celda de
+     * {@code spanX x spanZ} bloques (antes: una sola, la de su origen).
+     *
+     * <p>POR QUE (el bloqueante del B2): el lattice de una region tiene
+     * {@code REGION_BLOCKS/cellW + 1} puntos por eje (17 con cellW=4), mientras una celda de
+     * 128 bloques pide {@code spanX/cellW + 1} = 33. Con una sola region la celda nunca podia
+     * servirse (MISS de tamano para siempre) => LADO=8 era imposible. Cada region se pide y se
+     * guarda por separado (misma clave de siempre) y `servir` las cose.
+     */
+    public static void requestAll(java.util.List<OrganelliumDfClCompiler.Compiled> trees,
+                                  int startX, int startZ, int spanX, int spanZ,
+                                  int cellW, int cellH, int minYCell, int countY) {
         if (disabled || trees == null || trees.isEmpty()
-                || cellW <= 0 || cellH <= 0 || countY <= 0) {
+                || cellW <= 0 || cellH <= 0 || countY <= 0 || spanX <= 0 || spanZ <= 0) {
             return;
         }
-        int originX = originOf(startX);
-        int originZ = originOf(startZ);
+        int ox0 = originOf(startX);
+        int oz0 = originOf(startZ);
+        int ox1 = originOf(startX + spanX - 1);
+        int oz1 = originOf(startZ + spanZ - 1);
+        for (int ox = ox0; ox <= ox1; ox += REGION_BLOCKS) {
+            for (int oz = oz0; oz <= oz1; oz += REGION_BLOCKS) {
+                requestRegion(trees, ox, oz, cellW, cellH, minYCell, countY);
+            }
+        }
+    }
+
+    /** [DELTA] Pide UNA region (el cuerpo de siempre, ahora por region). */
+    private static void requestRegion(java.util.List<OrganelliumDfClCompiler.Compiled> trees,
+                                      int originX, int originZ, int cellW, int cellH,
+                                      int minYCell, int countY) {
         long key = regionKey(originX, originZ);
         java.util.List<OrganelliumDfClCompiler.Compiled> faltan =
                 new java.util.ArrayList<>(trees.size());

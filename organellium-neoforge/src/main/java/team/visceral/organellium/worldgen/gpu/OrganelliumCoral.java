@@ -40,8 +40,16 @@ public final class OrganelliumCoral {
      */
     public record Cell(int startX, int startZ, int minYCell, int cellW, int cellH, int cellCountY) {
 
-        /** Bloques por lado de la celda (4 chunks x 16). */
-        public static final int CHUNKS_PER_CELL = OrganelliumGpuRegionProducer.REGION_AXIS;
+        /**
+         * Bloques por lado de la celda = chunks por lado x 16.
+         *
+         * <p>[DELTA] (2026-10-26) B2: sigue a {@code CorazonCeldas.LADO} (la definicion de la
+         * celda), NO a {@code REGION_AXIS} (la region del productor de lattice). Con LADO=4 los
+         * dos valen 4 y esto es identico; con LADO=8 la celda pide 128 bloques (33 puntos por
+         * eje) y el productor ya sabe coser las 2x2 regiones (`requestAll`/`servir`).
+         */
+        public static final int CHUNKS_PER_CELL =
+                team.visceral.organellium.worldgen.corazon.CorazonCeldas.LADO;
         public static final int BLOCKS_PER_CHUNK = 16;
 
         public int blocksX() {
