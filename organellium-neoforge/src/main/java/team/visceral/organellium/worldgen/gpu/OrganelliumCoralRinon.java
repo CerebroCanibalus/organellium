@@ -347,6 +347,26 @@ public final class OrganelliumCoralRinon {
             !"false".equalsIgnoreCase(System.getProperty("organellium.coral.rinon.precargar", "true"));
 
     /**
+     * [DELTA] (2026-10-26) FASE 2: REJILLA CON HOJAS EN GPU (`organellium.coral.rejilla.gpu`,
+     * default ON con kill-switch). Las 5 hojas (erosion/depth/floodedness/spread/lava) se
+     * evaluan en 5 lotes GPU y el ensamblaje usa los valores (misma rama, mismo orden que
+     * el camino CPU, que queda intacto como fallback y para tests). `volatile` para tests.
+     */
+    public static volatile boolean REJILLA_GPU = !"false".equalsIgnoreCase(
+            System.getProperty("organellium.coral.rejilla.gpu", "true"));
+
+    /**
+     * [DELTA] (2026-10-26) FASE 1b: GRUESO+REFINO (`organellium.coral.batch.coarse`, default ON
+     * con kill-switch). El batch evalua 49 niveles por columna; el grueso evalua 1 de cada 4
+     * en GPU (~4x menos puntos) y refina en CPU los <=3 niveles del hueco bajo el primer
+     * hallazgo (0,3 us/eval). EXACTO salvo lente fina flotando entre muestras gruesas (sin
+     * ningun grueso que la toque): lo decide T1' en roca real (si falla, OFF). `volatile`
+     * para alternar en tests.
+     */
+    public static volatile boolean GRUESO = !"false".equalsIgnoreCase(
+            System.getProperty("organellium.coral.batch.coarse", "true"));
+
+    /**
      * [DELTA] (2026-10-23) Gate del KERNEL del barrido de superficies
      * (`organellium.coral.rinon.kernel`). <b>APAGADO por defecto</b> hasta que
      * {@code SuperficieGpuTest} de verde con numeros: es el camino que decide donde empieza el agua.
@@ -421,6 +441,14 @@ public final class OrganelliumCoralRinon {
         int[] centros = new int[celdas * 3];
         int[] niveles = new int[celdas];
         byte[] tipos = new byte[celdas];
+        // [DELTA] (2026-10-26) FASE 2: con el flag, las hojas van en lote y el ensamblaje
+        // usa los valores (null = fallback CPU integro, p. ej. si la GPU falla un lote).
+        long tHojas = System.nanoTime();
+        Hojas hojas = null;
+        if (REJILLA_GPU) {
+            hojas = loteHojas(minGX, minGY, minGZ, gsX, gsY, gsZ, router, random, mem);
+        }
+        long msHojas = (System.nanoTime() - tHojas) / 1_000_000L;
         for (int j = 0; j < gsY; j++) {
             for (int k = 0; k < gsZ; k++) {
                 for (int i = 0; i < gsX; i++) {
@@ -428,7 +456,10 @@ public final class OrganelliumCoralRinon {
                     int gy = minGY + j;
                     int gz = minGZ + k;
                     int idx = (j * gsZ + k) * gsX + i;
-                    int[] estado = estadoDe(gx, gy, gz, router, random, params, donde, mem);
+                    int[] estado = (hojas != null)
+                            ? estadoDeHojas(gx, gy, gz, idx, hojas, router, random, params,
+                                    donde, mem)
+                            : estadoDe(gx, gy, gz, router, random, params, donde, mem);
                     centros[idx * 3] = estado[0];
                     centros[idx * 3 + 1] = estado[1];
                     centros[idx * 3 + 2] = estado[2];
@@ -443,12 +474,17 @@ public final class OrganelliumCoralRinon {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU rinon] superficies={} ms ({} precargadas, GPU) | rejilla={} ms"
                             + " ({} celdas, gsY={} de {}) | fluidoDe={} celdas, {} us/fluido,"
-                            + " densidad={} us/compute ({} computes)",
+                            + " densidad={} us/compute ({} computes)"
+                            + " | supHit={} supScan={} ({} ms) nivel={}ms lava={}ms memHit={} memMiss={}"
+                            + " | hojas={}ms ({} llamadas)",
                     msSuperficies, precargadas, msRejilla, celdas, gsY,
                     Math.floorDiv(by0 + blocksY - 1 + 1, 12) + 1 - minGY + 1,
                     nf, nf == 0 ? 0 : (MS_FLUIDO.get() / nf) / 1000,
                     N_DENSIDAD.get() == 0 ? 0 : (MS_DENSIDAD.get() / N_DENSIDAD.get()) / 1000,
-                    N_DENSIDAD.get());
+                    N_DENSIDAD.get(), N_SUP_HIT.get(), N_SUP_SCAN.get(),
+                    MS_SUP_SCAN.get() / 1_000_000L, MS_NIVEL.get() / 1_000_000L,
+                    MS_LAVA.get() / 1_000_000L, MEM_HIT.get(), MEM_MISS.get(), msHojas,
+                    N_HOJAS.get());
         }
         return new OrganelliumGpuRinon.Tablas(centros, niveles, tipos,
                 gsX, gsY, gsZ, minGX, minGY, minGZ);
@@ -475,8 +511,10 @@ public final class OrganelliumCoralRinon {
         long clave = BlockPos.asLong(gx, gy, gz);
         int[] guardado = mem.rejilla(clave);
         if (guardado != null) {
+            MEM_HIT.incrementAndGet();
             return guardado;
         }
+        MEM_MISS.incrementAndGet();
         // [DELTA] (2026-10-23) SIN `random.at(...)`: 825 objetos por celda de 16 chunks solo para
         // tres `nextInt`. Con la semilla del factory (AT) la cuenta se hace a mano y es identica
         // (`RngPosicionalTest` lo comprueba en 20.000 posiciones). Si el factory no es el de
@@ -501,6 +539,238 @@ public final class OrganelliumCoralRinon {
         int[] estado = new int[]{cx, cy, cz, fluido.nivel(), fluido.tipo()};
         mem.rejilla(clave, estado);
         return estado;
+    }
+
+    /** [DELTA] (2026-10-26) El rango posicional (extraido de `estadoDe`, identico). */
+    private static void rango(PositionalRandomFactory random, Long semilla, int gx, int gy, int gz,
+                              int[] c) {
+        // (2026-10-22) SIN `random.at(...)`: ver nota en `estadoDe`.
+        int cx;
+        int cy;
+        int cz;
+        if (semilla != null) {
+            OrganelliumRngPosicional.Rng r = RNG.get();
+            r.reiniciar(semilla ^ net.minecraft.util.Mth.getSeed(gx, gy, gz));
+            cx = gx * 16 + r.nextInt(10);
+            cy = gy * 12 + r.nextInt(9);
+            cz = gz * 16 + r.nextInt(10);
+        } else {
+            RandomSource rs = random.at(gx, gy, gz);
+            cx = gx * 16 + rs.nextInt(10);
+            cy = gy * 12 + rs.nextInt(9);
+            cz = gz * 16 + rs.nextInt(10);
+        }
+        c[0] = cx;
+        c[1] = cy;
+        c[2] = cz;
+    }
+
+    /** [DELTA] (2026-10-26) FASE 2: las 5 hojas evaluadas en lote, alineadas a rejilla. */
+    private static final class Hojas {
+        final double[] erosion;
+        final double[] depth;
+        final double[] flood;
+        final double[] spread;
+        final double[] lava;
+        Hojas(int n) {
+            erosion = new double[n];
+            depth = new double[n];
+            flood = new double[n];
+            spread = new double[n];
+            lava = new double[n];
+        }
+    }
+
+    public static final java.util.concurrent.atomic.AtomicLong MS_HOJAS =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong N_HOJAS =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * [DELTA] (2026-10-26) FASE 2: recoge los puntos de las 5 hojas (solo fallos de memo,
+     * en orden de rejilla) y los evalua en 5 lotes. Null = fallback CPU integro (algun lote
+     * fallo o no habia nada que evaluar): llamar con CPU es siempre correcto.
+     */
+    private static Hojas loteHojas(int minGX, int minGY, int minGZ, int gsX, int gsY, int gsZ,
+                                   NoiseRouter router, PositionalRandomFactory random,
+                                   Memoria mem) {
+        int celdas = gsX * gsY * gsZ;
+        int[] mx = new int[celdas];
+        int[] my = new int[celdas];
+        int[] mz = new int[celdas];
+        int[] missGi = new int[celdas];
+        int nMiss = 0;
+        Long semilla = OrganelliumRngPosicional.semillaDe(random);
+        int[] c = new int[3];
+        for (int j = 0; j < gsY; j++) {
+            for (int k = 0; k < gsZ; k++) {
+                for (int i = 0; i < gsX; i++) {
+                    int gx = minGX + i;
+                    int gy = minGY + j;
+                    int gz = minGZ + k;
+                    if (mem.rejilla(BlockPos.asLong(gx, gy, gz)) != null) {
+                        continue;
+                    }
+                    rango(random, semilla, gx, gy, gz, c);
+                    mx[nMiss] = c[0];
+                    my[nMiss] = c[1];
+                    mz[nMiss] = c[2];
+                    missGi[nMiss] = (j * gsZ + k) * gsX + i;
+                    nMiss++;
+                }
+            }
+        }
+        if (nMiss == 0) {
+            return null;
+        }
+        long t0 = System.nanoTime();
+        int[] ex = new int[nMiss];
+        int[] ey = new int[nMiss];
+        int[] ez = new int[nMiss];
+        int[] sx = new int[nMiss];
+        int[] sy = new int[nMiss];
+        int[] sz = new int[nMiss];
+        int[] lx = new int[nMiss];
+        int[] ly = new int[nMiss];
+        int[] lz = new int[nMiss];
+        for (int m = 0; m < nMiss; m++) {
+            int x = mx[m];
+            int y = my[m];
+            int z = mz[m];
+            ex[m] = x;
+            ey[m] = y;
+            ez[m] = z;
+            sx[m] = Math.floorDiv(x, 16);
+            sy[m] = Math.floorDiv(y, 40);
+            sz[m] = Math.floorDiv(z, 16);
+            lx[m] = Math.floorDiv(x, 64);
+            ly[m] = Math.floorDiv(y, 40);
+            lz[m] = Math.floorDiv(z, 64);
+        }
+        double[] e = loteDensidad(router.erosion(), ex, ey, ez);
+        double[] d = e == null ? null : loteDensidad(router.depth(), ex, ey, ez);
+        double[] f = d == null ? null
+                : loteDensidad(router.fluidLevelFloodednessNoise(), ex, ey, ez);
+        double[] s = f == null ? null
+                : loteDensidad(router.fluidLevelSpreadNoise(), sx, sy, sz);
+        double[] l = s == null ? null : loteDensidad(router.lavaNoise(), lx, ly, lz);
+        if (l == null) {
+            return null;
+        }
+        Hojas h = new Hojas(celdas);
+        for (int m = 0; m < nMiss; m++) {
+            int gi = missGi[m];
+            h.erosion[gi] = e[m];
+            h.depth[gi] = d[m];
+            h.flood[gi] = f[m];
+            h.spread[gi] = s[m];
+            h.lava[gi] = l[m];
+        }
+        MS_HOJAS.addAndGet(System.nanoTime() - t0);
+        N_HOJAS.incrementAndGet();
+        return h;
+    }
+
+    /**
+     * [DELTA] (2026-10-26) FASE 2: `estadoDe` con hojas precomputadas (misma rama, mismo orden;
+     * re-chequea la memo como el original). El camino CPU queda intacto como fallback.
+     */
+    private static int[] estadoDeHojas(int gx, int gy, int gz, int gi, Hojas hojas,
+                                       NoiseRouter router, PositionalRandomFactory random,
+                                       Parametros params, Superficies donde, Memoria mem) {
+        long clave = BlockPos.asLong(gx, gy, gz);
+        int[] guardado = mem.rejilla(clave);
+        if (guardado != null) {
+            MEM_HIT.incrementAndGet();
+            return guardado;
+        }
+        MEM_MISS.incrementAndGet();
+        int[] c = new int[3];
+        rango(random, OrganelliumRngPosicional.semillaDe(random), gx, gy, gz, c);
+        Fluido fluido = fluidoDeHojas(c[0], c[1], c[2], gi, hojas, router, params, donde);
+        int[] estado = new int[]{c[0], c[1], c[2], fluido.nivel(), fluido.tipo()};
+        mem.rejilla(clave, estado);
+        return estado;
+    }
+
+    /**
+     * [DELTA] (2026-10-26) FASE 2: espejo de `fluidoDe` con hojas (formulas de vanilla al pie;
+     * ver `isDeepDarkRegion`, `computeSurfaceLevel`, `computeRandomizedFluidSurfaceLevel` y
+     * `computeFluidType`). Difiere del CPU solo en fp32-vs-fp64 de las hojas (regla del coral).
+     */
+    private static Fluido fluidoDeHojas(int x, int y, int z, int gi, Hojas hojas,
+                                        NoiseRouter router, Parametros params,
+                                        Superficies donde) {
+        Fluido global = globalEn(y, params);
+        int i = Integer.MAX_VALUE;
+        int j = y + 12;
+        int k = y - 12;
+        boolean fluidoPresente = false;
+        for (int[] off : OFFSETS) {
+            int l = x + (off[0] << 4);
+            int i1 = z + (off[1] << 4);
+            int j1 = superficie(l, i1, router, params, donde);
+            int k1 = j1 + 8;
+            boolean esCentral = off[0] == 0 && off[1] == 0;
+            if (esCentral && k > k1) {
+                return global;
+            }
+            boolean arriba = j > k1;
+            if (arriba || esCentral) {
+                Fluido s = globalEn(k1, params);
+                if (en(s, k1) != OrganelliumGpuRinon.AIRE) {
+                    if (esCentral) {
+                        fluidoPresente = true;
+                    }
+                    if (arriba) {
+                        return s;
+                    }
+                }
+            }
+            i = Math.min(i, j1);
+        }
+        boolean profundo = hojas.erosion[gi] < -0.225F && hojas.depth[gi] > 0.9F;
+        int nivel;
+        {
+            double d0;
+            double d1;
+            if (profundo) {
+                d0 = -1.0;
+                d1 = -1.0;
+            } else {
+                int ii = i + 8 - y;
+                double d2 = fluidoPresente ? Mth.clampedMap((double) ii, 0.0, 64.0, 1.0, 0.0)
+                        : 0.0;
+                double d3 = Mth.clamp(hojas.flood[gi], -1.0, 1.0);
+                double d4 = Mth.map(d2, 1.0, 0.0, -0.3, 0.8);
+                double d5 = Mth.map(d2, 1.0, 0.0, -0.8, 0.4);
+                d0 = d3 - d5;
+                d1 = d3 - d4;
+            }
+            if (d1 > 0.0) {
+                nivel = global.nivel();
+            } else if (d0 > 0.0) {
+                int kk = Math.floorDiv(x, 16);
+                int ll = Math.floorDiv(y, 40);
+                int i1 = Math.floorDiv(z, 16);
+                int j1 = ll * 40 + 20;
+                double d0b = hojas.spread[gi] * 10.0;
+                int l1 = Mth.quantize(d0b, 3);
+                int i2 = j1 + l1;
+                nivel = Math.min(i, i2);
+            } else {
+                nivel = DimensionType.WAY_BELOW_MIN_Y;
+            }
+        }
+        int tipo = global.tipo();
+        if (nivel <= -10 && nivel != DimensionType.WAY_BELOW_MIN_Y
+                && global.tipo() != OrganelliumGpuRinon.LAVA) {
+            double d0 = hojas.lava[gi];
+            if (Math.abs(d0) > 0.3) {
+                tipo = OrganelliumGpuRinon.LAVA;
+            }
+        }
+        return new Fluido(nivel, tipo);
     }
 
     /**
@@ -545,8 +815,12 @@ public final class OrganelliumCoralRinon {
             }
             i = Math.min(i, j1);
         }
+        long tNivel = System.nanoTime();
         int nivel = nivelSuperficie(x, y, z, global, i, fluidoPresente, router);
+        MS_NIVEL.addAndGet(System.nanoTime() - tNivel);
+        long tLava = System.nanoTime();
         int tipo = tipoFluido(x, y, z, global, nivel, router);
+        MS_LAVA.addAndGet(System.nanoTime() - tLava);
         if (SONDA) {
             long ns = System.nanoTime() - t0;
             MS_FLUIDO.addAndGet(ns);
@@ -565,6 +839,23 @@ public final class OrganelliumCoralRinon {
     public static final java.util.concurrent.atomic.AtomicLong N_FLUIDO =
             new java.util.concurrent.atomic.AtomicLong();
     public static final java.util.concurrent.atomic.AtomicLong N_DENSIDAD =
+            new java.util.concurrent.atomic.AtomicLong();
+    // [DELTA] (2026-10-26) FASE 0: desglose de `estadoDe` (hits del tablero vs scans de CPU
+    // vs nivel vs lava vs memo). Sin esto se optimizaba a ciegas (el `fluidoDe=360 us`
+    // no decia donde). Contadores siempre (baratos), log con throttle.
+    public static final java.util.concurrent.atomic.AtomicLong N_SUP_HIT =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong MS_SUP_SCAN =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong N_SUP_SCAN =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong MS_NIVEL =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong MS_LAVA =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong MEM_HIT =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong MEM_MISS =
             new java.util.concurrent.atomic.AtomicLong();
 
     /**
@@ -637,8 +928,10 @@ public final class OrganelliumCoralRinon {
         int qz = QuartPos.toBlock(QuartPos.fromBlock(z));
         int guardado = donde.superficie(qx, qz);
         if (guardado != Integer.MIN_VALUE) {
+            N_SUP_HIT.incrementAndGet();
             return guardado;
         }
+        long tScan = System.nanoTime();
         DensityFunction densidad = router.initialDensityWithoutJaggedness();
         int nivel = Integer.MAX_VALUE;
         for (int l = params.minY() + params.altura(); l >= params.minY(); l -= params.cellHeight()) {
@@ -649,6 +942,8 @@ public final class OrganelliumCoralRinon {
             }
         }
         donde.marcar(qx, qz, nivel);
+        MS_SUP_SCAN.addAndGet(System.nanoTime() - tScan);
+        N_SUP_SCAN.incrementAndGet();
         return nivel;
     }
 
@@ -700,7 +995,12 @@ public final class OrganelliumCoralRinon {
         if (!OrganelliumCoralRuidosGpu.disponible() || router == null) {
             return 0;
         }
+        if (GRUESO) {
+            return grueso(router, params, donde, qx0, qz0, nx, nz, lado, niveleY, yTop);
+        }
         int n = nx * nz * niveleY;
+        // [DELTA] (2026-10-26) FASE 0: splits del batch (llenar vs densidad vs mejor+marcar).
+        long tLlenar = System.nanoTime();
         // [DELTA] (2026-10-23) LAS POSICIONES NO SE GUARDAN: se derivan del indice
         // (`col = i / niveles`). Asi sobraban `colDe[]` y `colY[]` (2 x 53.361 ints = 427 KB por
         // celda) y los tres arrays de coordenadas se reusan por hilo.
@@ -730,26 +1030,50 @@ public final class OrganelliumCoralRinon {
         int[] py = java.util.Arrays.copyOf(ys, i);
         int[] pz = java.util.Arrays.copyOf(zs, i);
         long tDensidad = System.nanoTime();
-        double[] v = OrganelliumCoralRuidosGpu.densidad(
-                router.initialDensityWithoutJaggedness(), px, py, pz);
+        double[] v = loteDensidad(router.initialDensityWithoutJaggedness(), px, py, pz);
         long msDensidad = (System.nanoTime() - tDensidad) / 1_000_000L;
+        long msLlenar = (System.nanoTime() - tLlenar) / 1_000_000L - msDensidad;
         if (v == null) {
             return 0;
         }
-        if (SONDA_TABLAS.get() <= 8) {
-            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
-                    "[W-GPU rinon] superficies: {} puntos, densidad(GPU)={} ms",
-                    i, msDensidad);
-        }
+        long tMejor = System.nanoTime();
         // El bucle de vanilla: el PRIMER y (de arriba abajo) con densidad > UMBRAL.
         int[] mejor = mejor(nx * nz);
         java.util.Arrays.fill(mejor, Integer.MAX_VALUE);
+        refinarFino(mejor, v, ys, i, niveleY);
+        int cargadas = marcarTodo(donde, qx0, qz0, nx, nz, lado, mejor);
+        if (SONDA_TABLAS.get() <= 8) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU rinon] superficies: {} puntos, densidad(GPU)={} ms"
+                            + " (llenar={} mejor+marcar={})",
+                    i, msDensidad, msLlenar,
+                    (System.nanoTime() - tMejor) / 1_000_000L);
+        }
+        return cargadas;
+    }
+
+    /** [DELTA] (2026-10-26) El lote por la via que diga el flag (comun a fino y grueso). */
+    private static double[] loteDensidad(net.minecraft.world.level.levelgen.DensityFunction df,
+                                         int[] px, int[] py, int[] pz) {
+        // FASE 1a: via directa (sin la cola Java) por default.
+        return OrganelliumCoralRuidosGpu.DIRECTO
+                ? OrganelliumCoralRuidosGpu.densidadDirecta(df, px, py, pz)
+                : OrganelliumCoralRuidosGpu.densidad(df, px, py, pz);
+    }
+
+    /** [DELTA] (2026-10-26) El bucle fino de vanilla (primer y de arriba abajo), extraido. */
+    private static void refinarFino(int[] mejor, double[] v, int[] ys, int i, int niveleY) {
         for (int k = 0; k < i; k++) {
             int col = k / niveleY;
             if (v[k] > UMBRAL_SUPERFICIE && mejor[col] == Integer.MAX_VALUE) {
                 mejor[col] = ys[k];
             }
         }
+    }
+
+    /** [DELTA] (2026-10-26) Marcar lo hallado en el tablero (comun a fino y grueso). */
+    private static int marcarTodo(Superficies donde, int qx0, int qz0, int nx, int nz, int lado,
+                                  int[] mejor) {
         int cargadas = 0;
         for (int col = 0; col < nx * nz; col++) {
             int qx = qx0 + (col % nx) * lado;
@@ -759,6 +1083,101 @@ public final class OrganelliumCoralRinon {
             }
             donde.marcar(qx, qz, mejor[col]);
             cargadas++;
+        }
+        return cargadas;
+    }
+
+    /**
+     * [DELTA] (2026-10-26) FASE 1b: GRUESO+REFINO. 1 de cada 4 niveles en GPU + los <=3 del
+     * hueco en CPU. Mismo contrato que `precargarCon`. EXACTO salvo lente fina flotando
+     * entre dos muestras gruesas sin tocar ninguna (lo decide T1').
+     */
+    private static int grueso(NoiseRouter router, Parametros params, Superficies donde,
+                              int qx0, int qz0, int nx, int nz, int lado, int niveleY,
+                              int yTop) {
+        final int paso = 4;
+        int cellH = Math.max(1, params.cellHeight());
+        int n = nx * nz * niveleY;
+        int[] xs = buffers(0, n);
+        int[] ys = buffers(1, n);
+        int[] zs = buffers(2, n);
+        net.minecraft.world.level.levelgen.DensityFunction arbol =
+                router.initialDensityWithoutJaggedness();
+        int i = 0;
+        for (int cz = 0; cz < nz; cz++) {
+            for (int cx = 0; cx < nx; cx++) {
+                int qx = qx0 + cx * lado;
+                int qz = qz0 + cz * lado;
+                if (donde.superficie(qx, qz) != Integer.MIN_VALUE) {
+                    continue;
+                }
+                for (int l = 0; l < niveleY; l += paso) {
+                    xs[i] = qx;
+                    ys[i] = yTop - l * cellH;
+                    zs[i] = qz;
+                    i++;
+                }
+                if ((niveleY - 1) % paso != 0) {
+                    int l = niveleY - 1;
+                    xs[i] = qx;
+                    ys[i] = yTop - l * cellH;
+                    zs[i] = qz;
+                    i++;
+                }
+            }
+        }
+        if (i == 0) {
+            return 0;
+        }
+        int[] px = java.util.Arrays.copyOf(xs, i);
+        int[] py = java.util.Arrays.copyOf(ys, i);
+        int[] pz = java.util.Arrays.copyOf(zs, i);
+        double[] v = loteDensidad(arbol, px, py, pz);
+        if (v == null) {
+            return 0;
+        }
+        int porCol = 0;
+        for (int l = 0; l < niveleY; l += paso) {
+            porCol++;
+        }
+        if ((niveleY - 1) % paso != 0) {
+            porCol++;
+        }
+        int[] mejor = mejor(nx * nz);
+        java.util.Arrays.fill(mejor, Integer.MAX_VALUE);
+        int p = 0;
+        for (int cz = 0; cz < nz; cz++) {
+            for (int cx = 0; cx < nx; cx++) {
+                int col = cz * nx + cx;
+                int qx = qx0 + cx * lado;
+                int qz = qz0 + cz * lado;
+                if (donde.superficie(qx, qz) != Integer.MIN_VALUE) {
+                    continue;
+                }
+                int prevL = -1;
+                for (int j = 0; j < porCol; j++) {
+                    int l = Math.min(j * paso, niveleY - 1);
+                    if (v[p + j] > UMBRAL_SUPERFICIE) {
+                        int hallado = Integer.MAX_VALUE;
+                        for (int l2 = prevL + 1; l2 < l; l2++) {
+                            int y2 = yTop - l2 * cellH;
+                            if (arbol.compute(ctxDe(qx, y2, qz)) > UMBRAL_SUPERFICIE) {
+                                hallado = y2;
+                                break;
+                            }
+                        }
+                        mejor[col] = hallado == Integer.MAX_VALUE ? yTop - l * cellH : hallado;
+                        break;
+                    }
+                    prevL = l;
+                }
+                p += porCol;
+            }
+        }
+        int cargadas = marcarTodo(donde, qx0, qz0, nx, nz, lado, mejor);
+        if (SONDA_TABLAS.get() <= 8) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU rinon] superficies grueso: {} puntos ({} cols)", i, nx * nz);
         }
         return cargadas;
     }

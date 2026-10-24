@@ -118,6 +118,25 @@ public final class OrganelliumGpuDfKernels {
     public static final AtomicLong evalSamples = new AtomicLong();
     private static final AtomicLong debugScratchDumps = new AtomicLong();
 
+    // [DELTA] (2026-10-26) FASE 0: espera-en-cola vs ejecucion del dispatch compartido
+    // (acumulado; `volcar` no puede leerlo porque corre en otro hilo tras el despachador).
+    // Se lee SOLO con la cola creada con profiling (si no, los timestamps no existen).
+    // Sin esto, "densidad(GPU)=33 ms" mezcla espera y ejecucion y la varianza 38->303
+    // no se puede atribuir. Contadores siempre (3 lecturas mas por dispatch).
+    public static final AtomicLong dfEsperaNs = new AtomicLong();
+    public static final AtomicLong dfGpuNs = new AtomicLong();
+    public static final AtomicLong dfEventos = new AtomicLong();
+
+    /** [DELTA] Resumen del dispatch compartido (para la linea de reparto de la celda). */
+    public static String diagnostico() {
+        long n = dfEventos.get();
+        if (n == 0) {
+            return "df=sin-eventos";
+        }
+        return "df=n=" + n + " espera=" + (dfEsperaNs.get() / n) / 1000 + "us"
+                + " gpu=" + (dfGpuNs.get() / n) / 1000 + "us";
+    }
+
     /**
      * [DELTA] (2026-10-21) PUNTOS POR WORK-ITEM del kernel `df_eval`.
      *
@@ -412,6 +431,35 @@ public final class OrganelliumGpuDfKernels {
         }
     }
 
+    /**
+     * [DELTA] (2026-10-26) FASE 1a: VIA DIRECTA (mismo `dispatch`, sin despachador).
+     *
+     * <p>POR QUE: el despachador es una cola Java con prioridades SIN desalojo: una onda larga
+     * ajena (FastNoise) bloquea al coral cientos de ms (varianza 38-&gt;303 del batch). La via
+     * directa encola en la misma cola in-order bajo el mismo `GPU_LOCK` (misma seguridad ante
+     * el driver) pero sin la espera de cola Java: la planificacion la hace el hardware.
+     * Los valores son BIT-IDENTICOS (mismo kernel, mismos inputs: lo prueba T1'').
+     *
+     * <p>RIESGO DOCUMENTADO: sin el timeout del despachador, un driver colgado cuelga ESTE
+     * hilo. En el latido eso es degradacion (vanilla en todas partes, la CPU nunca espera),
+     * no cuelgue del juego. El -36 se detecta en el encolado y cae a CPU igual que antes.
+     */
+    public static double[] evalDirecto(OrganelliumDfClCompiler.Compiled tree,
+                                       int[] xs, int[] ys, int[] zs,
+                                       int gridBaseX, int gridBaseZ, int cellW, int colY) {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        if (!dev.isAvailable() || buildFailedGlobal.get()) {
+            return null;
+        }
+        synchronized (GPU_LOCK) {
+            ClProgram cp = PROGRAMS.get(keyOf(tree));
+            if (cp == null) {
+                return null;
+            }
+            return dispatch(dev, cp, tree, xs, ys, zs, gridBaseX, gridBaseZ, cellW, colY);
+        }
+    }
+
     private static double[] dispatch(OrganelliumGpuDevice dev, ClProgram cp,
                                      OrganelliumDfClCompiler.Compiled tree,
                                      int[] xs, int[] ys, int[] zs,
@@ -493,10 +541,27 @@ public final class OrganelliumGpuDfKernels {
             PointerBuffer gws = memCallocPointer(1);
             // [DELTA] PUNTOS_POR_HILO puntos por work-item => un work-item por cada K puntos.
         gws.put(0, nextPow2((int) Math.min(Integer.MAX_VALUE, workItems(n))));
+            // [DELTA] (2026-10-26) FASE 0: evento para espera-vs-ejecucion (solo con profiling;
+            // apagado es un null y no cambia nada). Se lee aqui mismo porque este dispatch corre
+            // en el hilo del despachador (el ThreadLocal de `volcar` no lo veria).
+            PointerBuffer evDf = GpuPerfil.ACTIVO ? memCallocPointer(1) : null;
             check(clEnqueueNDRangeKernel(dev.queue(), kern, 1, (PointerBuffer) null,
-                    gws, (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null), "NDRange");
+                    gws, (PointerBuffer) null, (PointerBuffer) null, evDf), "NDRange");
             memFree(gws);
             check(clFinish(dev.queue()), "finish");
+            if (evDf != null) {
+                try {
+                    long[] t = GpuPerfil.tiempos(evDf.get(0));
+                    if (t[0] >= 0 && t[1] >= 0 && t[2] >= 0) {
+                        dfEsperaNs.addAndGet(t[1] - t[0]);
+                        dfGpuNs.addAndGet(t[2] - t[1]);
+                        dfEventos.incrementAndGet();
+                    }
+                    org.lwjgl.opencl.CL10.clReleaseEvent(evDf.get(0));
+                } finally {
+                    memFree(evDf);
+                }
+            }
             // DEBUG colcache: primeras 3 tablas con slots -> volcar scratch al host.
             if (cp.columnSlots() > 0 && debugScratchDumps.getAndIncrement() < 3) {
                 ByteBuffer sBuf = BufferUtils.createByteBuffer(cp.columnSlots() * 25 * 8);

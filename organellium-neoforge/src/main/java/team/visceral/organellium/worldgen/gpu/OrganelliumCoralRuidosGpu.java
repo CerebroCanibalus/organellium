@@ -50,9 +50,55 @@ public final class OrganelliumCoralRuidosGpu {
         if (df == null || xs.length == 0 || !disponible()) {
             return null;
         }
-        Compiled comp;
+        Compiled comp = programaDe(df);
+        if (comp == null) {
+            return null;
+        }
+        try {
+            OrganelliumGpuDfKernels.prepare(comp);
+            double[] r = OrganelliumGpuDfKernels.evalTree(comp, xs, ys, zs);
+            if (r == null && AVISO_GUARD.compareAndSet(false, true)) {
+                LOGGER.warn("[W-GPU coral] P2: evalTree devolvio null para el lote de densidad;"
+                        + " se cae a CPU");
+            }
+            return r;
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU coral] P2: la GPU fallo en el lote de densidad ({})", t.toString());
+            return null;
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-26) FASE 1a: VIA DIRECTA (`organellium.coral.batch.direct`, default ON
+     * con kill-switch). Misma compilacion, mismo kernel, sin la cola Java del despachador
+     * (ver `evalDirecto` para el por que y el riesgo). `volatile` a proposito: los tests
+     * alternan los dos caminos en el mismo JVM.
+     */
+    public static volatile boolean DIRECTO = !"false".equalsIgnoreCase(
+            System.getProperty("organellium.coral.batch.direct", "true"));
+
+    /** [DELTA] (2026-10-26) El lote de densidad por la via directa (mismo contrato que `densidad`). */
+    public static double[] densidadDirecta(DensityFunction df, int[] xs, int[] ys, int[] zs) {
+        if (df == null || xs.length == 0 || !disponible()) {
+            return null;
+        }
+        Compiled comp = programaDe(df);
+        if (comp == null) {
+            return null;
+        }
+        try {
+            OrganelliumGpuDfKernels.prepare(comp);
+            return OrganelliumGpuDfKernels.evalDirecto(comp, xs, ys, zs, 0, 0, 4, 0);
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU coral] P2d: la via directa fallo ({}); se cae a CPU", t.toString());
+            return null;
+        }
+    }
+
+    /** [DELTA] (2026-10-26) La compilacion cacheada (comun a las dos vias). */
+    private static Compiled programaDe(DensityFunction df) {
         synchronized (PROGRAMAS_DF) {
-            comp = PROGRAMAS_DF.get(df);
+            Compiled comp = PROGRAMAS_DF.get(df);
             if (comp == null) {
                 try {
                     // [DELTA] (2026-10-22) EN FP32: el coral es f32 por regla del General, y el
@@ -66,18 +112,7 @@ public final class OrganelliumCoralRuidosGpu {
                 }
                 PROGRAMAS_DF.put(df, comp);
             }
-        }
-        try {
-            OrganelliumGpuDfKernels.prepare(comp);
-            double[] r = OrganelliumGpuDfKernels.evalTree(comp, xs, ys, zs);
-            if (r == null && AVISO_GUARD.compareAndSet(false, true)) {
-                LOGGER.warn("[W-GPU coral] P2: evalTree devolvio null para el lote de densidad;"
-                        + " se cae a CPU");
-            }
-            return r;
-        } catch (Throwable t) {
-            LOGGER.warn("[W-GPU coral] P2: la GPU fallo en el lote de densidad ({})", t.toString());
-            return null;
+            return comp;
         }
     }
 

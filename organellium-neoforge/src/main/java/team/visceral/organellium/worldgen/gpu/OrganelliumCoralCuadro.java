@@ -396,8 +396,9 @@ public final class OrganelliumCoralCuadro {
         String perfil = GpuPerfil.volcar(dev.queue());
         if (PROFILING && reparto != null) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
-                    "[W-GPU coral] repartoGPU celda({},{}) {} | perfil {}",
-                    bx0, bz0, reparto, perfil);
+                    "[W-GPU coral] repartoGPU celda({},{}) {} | perfil {} | {}",
+                    bx0, bz0, reparto, perfil,
+                    OrganelliumGpuDfKernels.diagnostico());
         }
         long t6 = System.nanoTime();
         if (SONDA_CUADRO.incrementAndGet() <= 512) {

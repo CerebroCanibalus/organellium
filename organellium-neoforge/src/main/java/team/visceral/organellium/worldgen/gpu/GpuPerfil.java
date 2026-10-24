@@ -70,6 +70,18 @@ public final class GpuPerfil {
     }
 
     /**
+     * [DELTA] (2026-10-26) Lee {queued,start,end} (ns device) de un evento. Para el dispatch
+     * compartido (corre en el hilo del despachador: el ThreadLocal de `volcar` no lo ve).
+     * No libera el evento.
+     */
+    static long[] tiempos(long evento) {
+        return new long[]{
+                leerTiempo(evento, org.lwjgl.opencl.CL10.CL_PROFILING_COMMAND_QUEUED),
+                leerTiempo(evento, org.lwjgl.opencl.CL10.CL_PROFILING_COMMAND_START),
+                leerTiempo(evento, org.lwjgl.opencl.CL10.CL_PROFILING_COMMAND_END)};
+    }
+
+    /**
      * [DELTA] Drena UNA vez y devuelve el reparto (`etapa=esperaMs+gpuMs ...`). Libera todos
      * los eventos. Vacio (y sin drenar) si el perfil esta apagado o no hay hitos.
      */
