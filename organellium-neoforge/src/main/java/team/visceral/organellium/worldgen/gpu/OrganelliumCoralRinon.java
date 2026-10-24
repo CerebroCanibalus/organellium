@@ -56,6 +56,38 @@ public final class OrganelliumCoralRinon {
     /** vanilla: el umbral del barrido de superficie ({@code computePreliminarySurfaceLevel}). */
     public static final double UMBRAL_SUPERFICIE = 0.390625;
 
+    /**
+     * [DELTA] (2026-10-26) EL HALO DEL TABLERO: cuanto se sale de la celda al cachear superficies.
+     *
+     * <p>EL HUECO QUE ARREGLA (medido con la puerta de la fusion): los 13 OFFSETS del acuifero
+     * llegan +-32 bloques desde el CENTRO de cada celda de rejilla, y los centros van de
+     * {@code gx*16} a {@code gx*16+9} con {@code gx} hasta {@code maxGX} (que se pasa de la celda
+     * hasta +11). Total: +-43 bloques. Con halo 32 esas columnas caian FUERA del tablero y la CPU
+     * las resolvia con un SCAN al vuelo (~350 us cada una: los `supScan` de 133-272 ms
+     * acumulados) mientras el device no podia (no tiene el arbol de densidad).
+     *
+     * <p>48 (multiplo de 16) cubre los 43 con margen. Los VALORES no cambian: el scan y el lote
+     * calculan lo mismo (primer nivel de arriba abajo con densidad &gt; umbral) =&gt; solo
+     * convierte scans en aciertos.
+     */
+    /**
+     * [DELTA] El halo del tablero del camino CPU: 32 bloques, **sin cambios** (mismo numero de
+     * columnas que siempre: cambiarlo moveria el coste del lote sin tocar los valores).
+     * La fusion (device) usa el asimetrico de abajo, que si cubre las 13 consultas del acuifero.
+     */
+    public static final int HALO = 32;
+
+    /**
+     * [DELTA] (2026-10-26) EL HALO REAL DEL ACUIFERO (medido con la puerta de la fusion): los 13
+     * OFFSETS se miden en CHUNKS (-3..+1 => -48..+16 bloques) desde el CENTRO de cada celda de
+     * rejilla, y los centros se salen de la celda hasta +10. Total: -59..+27. Con el 32 del camino
+     * CPU esas columnas caen fuera del tablero y la CPU las resuelve con un SCAN al vuelo (~350 us
+     * cada una) — lo que el device no puede hacer (no tiene el arbol de densidad).
+     * 64/32 (multiplos de 16) cubren los dos lados con margen.
+     */
+    public static final int HALO_NEG = 64;
+    public static final int HALO_POS = 32;
+
     private static final Map<NoiseRouter, OrganelliumDfClCompiler.Compiled> BARRERAS =
             new IdentityHashMap<>();
     private static OrganelliumDfClCompiler.Compiled barreraCero;
@@ -112,11 +144,22 @@ public final class OrganelliumCoralRinon {
 
         public Tablero(int bx0, int bz0, int blocksX, int blocksZ, int halo, int lado,
                        int nivelesY, int yTop) {
-            this.qx0 = QuartPos.toBlock(QuartPos.fromBlock(bx0 - halo));
-            this.qz0 = QuartPos.toBlock(QuartPos.fromBlock(bz0 - halo));
+            this(bx0, bz0, blocksX, blocksZ, halo, halo, lado, nivelesY, yTop);
+        }
+
+        /**
+         * [DELTA] (2026-10-26) Halo ASIMETRICO: el acuifero consulta hasta -3 CHUNKS (-48 bloques)
+         * desde el centro, y los centros se salen de la celda hasta +10 => el lado negativo
+         * necesita 59 bloques y el positivo 27. Un halo simetrico de 64 derrocha columnas (y
+         * con la precarga dirigida ya no se rellenan, solo se reservan).
+         */
+        public Tablero(int bx0, int bz0, int blocksX, int blocksZ, int haloNeg, int haloPos,
+                       int lado, int nivelesY, int yTop) {
+            this.qx0 = QuartPos.toBlock(QuartPos.fromBlock(bx0 - haloNeg));
+            this.qz0 = QuartPos.toBlock(QuartPos.fromBlock(bz0 - haloNeg));
             this.lado = lado;
-            this.nx = (blocksX + 2 * halo) / lado + 1;
-            this.nz = (blocksZ + 2 * halo) / lado + 1;
+            this.nx = (blocksX + haloNeg + haloPos) / lado + 1;
+            this.nz = (blocksZ + haloNeg + haloPos) / lado + 1;
             this.nivelesY = nivelesY;
             this.yTop = yTop;
             this.niveles = new int[this.nx * this.nz];
@@ -606,8 +649,9 @@ public final class OrganelliumCoralRinon {
      * [DELTA] (2026-10-26) B1: kill-switch del ensamblaje en device (default OFF).
      * Enciende el camino `rejillaEnDispositivo` + `calcularEnDispositivo` (el bucle CPU de
      * `estadoDeHojas` y los 3 uploads de tablas desaparecen; el fallback CPU queda intacto).
+     * `volatile` a proposito: la puerta de paridad alterna los dos caminos en el mismo JVM.
      */
-    static final boolean ENSAMBLE_RINON =
+    public static volatile boolean ENSAMBLE_RINON =
             Boolean.getBoolean("organellium.coral.ensamble.gpu");
 
     /**
@@ -619,17 +663,17 @@ public final class OrganelliumCoralRinon {
      * @return buffers {niveles, tipos, centros} en VRAM + geometria, o null (fallback CPU).
      * El llamador los libera.
      */
-    static final class RejillaDev {
-        final long bufNiveles;
-        final long bufTipos;
-        final long bufCentros;
-        final int gsX;
-        final int gsY;
-        final int gsZ;
-        final int minGX;
-        final int minGY;
-        final int minGZ;
-        final int n;
+    public static final class RejillaDev {
+        public final long bufNiveles;
+        public final long bufTipos;
+        public final long bufCentros;
+        public final int gsX;
+        public final int gsY;
+        public final int gsZ;
+        public final int minGX;
+        public final int minGY;
+        public final int minGZ;
+        public final int n;
 
         RejillaDev(long bufNiveles, long bufTipos, long bufCentros,
                    int gsX, int gsY, int gsZ, int minGX, int minGY, int minGZ, int n) {
@@ -646,16 +690,17 @@ public final class OrganelliumCoralRinon {
         }
     }
 
-    static RejillaDev rejillaEnDispositivo(OrganelliumGpuDevice dev, NoiseRouter router,
+    public static RejillaDev rejillaEnDispositivo(OrganelliumGpuDevice dev, NoiseRouter router,
                                             PositionalRandomFactory random,
                                             Parametros params, Memoria mem,
                                             Superficies donde,
                                             int bx0, int by0, int bz0,
                                             int blocksX, int blocksY, int blocksZ,
                                             int topeY) {
-        if (!(donde instanceof Tablero tab) || tab.listas() != tab.columnas()) {
+        if (!(donde instanceof Tablero tab)) {
             return null;
         }
+        int[] cChk = new int[3];
         int minGX = Math.floorDiv(bx0 - 5, 16);
         int maxGX = Math.floorDiv(bx0 + blocksX - 1 - 5, 16) + 1;
         int minGY = Math.floorDiv(by0 + 1, 12) - 1;
@@ -670,6 +715,26 @@ public final class OrganelliumCoralRinon {
         int gsY = maxGY - minGY + 1;
         int gsZ = maxGZ - minGZ + 1;
         int celdas = gsX * gsY * gsZ;
+        // [DELTA] (2026-10-26) El tablero TIENE que cubrir todo lo que la rejilla consulta
+        // (centros de 35 niveles x 13 OFFSETS = +-48 bloques). Eso lo garantiza el halo
+        // asimetrico con el que `faseCosechar` construye el tablero (HALO_NEG/HALO_POS); aqui
+        // solo se comprueba: si alguna columna queda fuera, CPU (nunca se inventa un valor).
+        if (tab.listas() != tab.columnas()) {
+            return null;
+        }
+        for (int gy2 = minGY; gy2 <= maxGY; gy2++) {
+            for (int gz2 = minGZ; gz2 <= maxGZ; gz2++) {
+                for (int gx2 = minGX; gx2 <= maxGX; gx2++) {
+                    rango(random, OrganelliumRngPosicional.semillaDe(random), gx2, gy2, gz2, cChk);
+                    for (int[] off : OFFSETS) {
+                        if (tab.superficie(cChk[0] + (off[0] << 4), cChk[2] + (off[1] << 4))
+                                == Integer.MIN_VALUE) {
+                            return null;
+                        }
+                    }
+                }
+            }
+        }
         Hojas hojas = REJILLA_GPU ? loteHojasTodo(minGX, minGY, minGZ, gsX, gsY, gsZ,
                 router, random) : null;
         if (hojas == null) {
@@ -1175,11 +1240,79 @@ public final class OrganelliumCoralRinon {
         return nivel;
     }
 
-    /** [DELTA] P2: precarga las superficies de una celda (y su halo) en UN dispatch. */
+    /**
+     * [DELTA] (2026-10-26) PRECARGA DIRIGIDA: rellena SOLO las columnas que la rejilla va a
+     * consultar (centro de cada celda + los 13 OFFSETS), en un solo lote de GPU.
+     *
+     * <p>POR QUE: la precarga del rectangulo entero metia 53 k puntos por celda (35-45 ms) para
+     * servir ~400 columnas distintas; el resto solo servia a las esquinas de las reglas. Aqui se
+     * evalua lo que se usa. Los VALORES no cambian: es el mismo lote (primer nivel de arriba
+     * abajo con densidad &gt; umbral) sobre menos columnas; lo que no se precargue se resuelve
+     * con el scan de siempre (`superficie`), que da el mismo numero.
+     */
+    public static int precargarColumnas(NoiseRouter router, Parametros params, Tablero tablero,
+                                        int[] qxs, int[] qzs, int n) {
+        if (!OrganelliumCoralRuidosGpu.disponible() || router == null || n <= 0) {
+            return 0;
+        }
+        int nivelesY = tablero.nivelesY();
+        int yTop = tablero.yTop();
+        int cellH = Math.max(1, params.cellHeight());
+        int max = n * nivelesY;
+        int[] xs = buffers(0, max);
+        int[] ys = buffers(1, max);
+        int[] zs = buffers(2, max);
+        int i = 0;
+        for (int k = 0; k < n; k++) {
+            int qx = qxs[k];
+            int qz = qzs[k];
+            if (tablero.superficie(qx, qz) != Integer.MIN_VALUE) {
+                continue;   // ya estaba (p. ej. esquina de otra celda)
+            }
+            for (int l = 0; l < nivelesY; l++) {
+                xs[i] = qx;
+                ys[i] = yTop - l * cellH;
+                zs[i] = qz;
+                i++;
+            }
+        }
+        if (i == 0) {
+            return 0;
+        }
+        int[] px = java.util.Arrays.copyOf(xs, i);
+        int[] py = java.util.Arrays.copyOf(ys, i);
+        int[] pz = java.util.Arrays.copyOf(zs, i);
+        double[] v = loteDensidad(router.initialDensityWithoutJaggedness(), px, py, pz);
+        if (v == null) {
+            return 0;
+        }
+        int[] mejor = mejor(n);
+        java.util.Arrays.fill(mejor, Integer.MAX_VALUE);
+        for (int col = 0; col < n; col++) {
+            int base = col * nivelesY;
+            for (int l = 0; l < nivelesY; l++) {
+                if (v[base + l] > UMBRAL_SUPERFICIE) {
+                    mejor[col] = yTop - l * cellH;
+                    break;
+                }
+            }
+        }
+        int cargadas = 0;
+        for (int col = 0; col < n; col++) {
+            if (tablero.superficie(qxs[col], qzs[col]) == Integer.MIN_VALUE) {
+                tablero.marcar(qxs[col], qzs[col], mejor[col]);
+                cargadas++;
+            }
+        }
+        return cargadas;
+    }
+
+    /**
+     * [DELTA] P2: precarga las superficies de una celda (y su halo) en UN dispatch. */
     public static int precargarSuperficies(NoiseRouter router, Parametros params, Memoria mem,
                                             int baseX, int baseZ, int blocksX, int blocksZ) {
         int lado = 4;    // QuartPos: la superficie se cachea por quart
-        int halo = 32;   // los OFFSETS del acuifero llegan +-32 bloques fuera de la celda
+        int halo = HALO;   // ver HALO: los OFFSETS del acuifero llegan a +-43 bloques desde el centro
         int niv = (params.altura() / paramCellHeight(params)) + 1;
         return precargarCon(router, params, new SuperficiesDeMemoria(mem),
                 QuartPos.toBlock(QuartPos.fromBlock(baseX - halo)),
