@@ -477,6 +477,7 @@ public final class OrganelliumGpuDfKernels {
     public static final AtomicLong dfKernNs = new AtomicLong();
     public static final AtomicLong dfReadNs = new AtomicLong();
     private static final AtomicLong dfSlowAvisos = new AtomicLong();
+    private static final AtomicLong dfDespachos = new AtomicLong();
 
     private static double[] dispatch(OrganelliumGpuDevice dev, ClProgram cp,
                                      OrganelliumDfClCompiler.Compiled tree,
@@ -611,10 +612,11 @@ public final class OrganelliumGpuDfKernels {
                         "[W-GPU dfcl] dispatch LENTO: n={} memoSlots={} memo={}MB"
                                 + " buf={}ms kern={}ms read={}ms (medias: buf={}ms kern={}ms read={}ms)",
                         n, tree.memoSlots, String.format("%.1f", memoMb), msBuf, msKern, msRead,
-                        dfBufNs.get() / Math.max(1, dfLockEventos.get()) / 1_000_000L,
-                        dfKernNs.get() / Math.max(1, dfLockEventos.get()) / 1_000_000L,
-                        dfReadNs.get() / Math.max(1, dfLockEventos.get()) / 1_000_000L);
+                        dfBufNs.get() / Math.max(1, dfDespachos.get()) / 1_000_000L,
+                        dfKernNs.get() / Math.max(1, dfDespachos.get()) / 1_000_000L,
+                        dfReadNs.get() / Math.max(1, dfDespachos.get()) / 1_000_000L);
             }
+            dfDespachos.incrementAndGet();
 
             evalCalls.incrementAndGet();
             evalSamples.addAndGet(n);

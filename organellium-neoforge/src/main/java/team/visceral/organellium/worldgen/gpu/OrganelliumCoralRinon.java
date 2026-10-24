@@ -345,6 +345,8 @@ public final class OrganelliumCoralRinon {
      */
     static final boolean PRECARGAR =
             !"false".equalsIgnoreCase(System.getProperty("organellium.coral.rinon.precargar", "true"));
+    private static final java.util.concurrent.atomic.AtomicLong N_PRECARGAR_AVISO =
+            new java.util.concurrent.atomic.AtomicLong();
 
     /**
      * [DELTA] (2026-10-26) FASE 2: REJILLA CON HOJAS EN GPU (`organellium.coral.rejilla.gpu`,
@@ -1042,12 +1044,20 @@ public final class OrganelliumCoralRinon {
         java.util.Arrays.fill(mejor, Integer.MAX_VALUE);
         refinarFino(mejor, v, ys, i, niveleY);
         int cargadas = marcarTodo(donde, qx0, qz0, nx, nz, lado, mejor);
+        long msMejor = (System.nanoTime() - tMejor) / 1_000_000L;
         if (SONDA_TABLAS.get() <= 8) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU rinon] superficies: {} puntos, densidad(GPU)={} ms"
                             + " (llenar={} mejor+marcar={})",
-                    i, msDensidad, msLlenar,
-                    (System.nanoTime() - tMejor) / 1_000_000L);
+                    i, msDensidad, msLlenar, msMejor);
+        }
+        // [DELTA] (2026-10-24) Sin throttle: el muro (28-139 ms) esta en celdas tardias que la
+        // sonda nunca ve. Si el batch fino tarda, que diga donde (el dispatch ya probo 2 ms).
+        if (msLlenar + msDensidad + msMejor >= 40 && N_PRECARGAR_AVISO.incrementAndGet() <= 8) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU rinon] precarga LENTA (fino): {} puntos llenar={}ms densidad={}ms"
+                            + " mejor+marcar={}ms",
+                    i, msLlenar, msDensidad, msMejor);
         }
         return cargadas;
     }
@@ -1096,6 +1106,7 @@ public final class OrganelliumCoralRinon {
                               int qx0, int qz0, int nx, int nz, int lado, int niveleY,
                               int yTop) {
         final int paso = 4;
+        long tGrueso0 = System.nanoTime();
         int cellH = Math.max(1, params.cellHeight());
         int n = nx * nz * niveleY;
         int[] xs = buffers(0, n);
@@ -1132,7 +1143,10 @@ public final class OrganelliumCoralRinon {
         int[] px = java.util.Arrays.copyOf(xs, i);
         int[] py = java.util.Arrays.copyOf(ys, i);
         int[] pz = java.util.Arrays.copyOf(zs, i);
+        long msLlenarG = (System.nanoTime() - tGrueso0) / 1_000_000L;
+        long tDensG = System.nanoTime();
         double[] v = loteDensidad(arbol, px, py, pz);
+        long msDensG = (System.nanoTime() - tDensG) / 1_000_000L;
         if (v == null) {
             return 0;
         }
@@ -1175,9 +1189,18 @@ public final class OrganelliumCoralRinon {
             }
         }
         int cargadas = marcarTodo(donde, qx0, qz0, nx, nz, lado, mejor);
+        long msRefinoG = (System.nanoTime() - tGrueso0) / 1_000_000L - msLlenarG - msDensG;
         if (SONDA_TABLAS.get() <= 8) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU rinon] superficies grueso: {} puntos ({} cols)", i, nx * nz);
+        }
+        // [DELTA] (2026-10-24) Sin throttle: el refino CPU (arbol.compute por hueco) es el
+        // sospechoso que queda si el dispatch ya probo 2 ms.
+        if (msLlenarG + msDensG + msRefinoG >= 40 && N_PRECARGAR_AVISO.incrementAndGet() <= 8) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU rinon] precarga LENTA (grueso): {} puntos llenar={}ms densidad={}ms"
+                            + " refino+marcar={}ms",
+                    i, msLlenarG, msDensG, msRefinoG);
         }
         return cargadas;
     }
