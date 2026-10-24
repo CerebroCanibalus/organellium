@@ -644,6 +644,53 @@ public final class OrganelliumCoralRinon {
     }
 
     /**
+     * [DELTA] (2026-10-26) Evalua las superficies de N columnas EN LOTE (sin tocar el tablero):
+     * es lo que usa la mesa de faltantes. Un scan por columna costaba 350 us (122 columnas =
+     * 43 ms medidos en `fusion3`); el lote son ~6 k puntos (~4 ms) con los MISMOS valores.
+     */
+    public static int[] nivelesDeColumnas(NoiseRouter router, Parametros params,
+                                          int[] qxs, int[] qzs, int n) {
+        if (!OrganelliumCoralRuidosGpu.disponible() || router == null || n <= 0) {
+            return null;
+        }
+        int nivelesY = (params.altura() / paramCellHeight(params)) + 1;
+        int yTop = params.minY() + params.altura();
+        int cellH = paramCellHeight(params);
+        int max = n * nivelesY;
+        int[] xs = buffers(0, max);
+        int[] ys = buffers(1, max);
+        int[] zs = buffers(2, max);
+        int i = 0;
+        for (int k = 0; k < n; k++) {
+            for (int l = 0; l < nivelesY; l++) {
+                xs[i] = qxs[k];
+                ys[i] = yTop - l * cellH;
+                zs[i] = qzs[k];
+                i++;
+            }
+        }
+        int[] px = java.util.Arrays.copyOf(xs, i);
+        int[] py = java.util.Arrays.copyOf(ys, i);
+        int[] pz = java.util.Arrays.copyOf(zs, i);
+        double[] v = loteDensidad(router.initialDensityWithoutJaggedness(), px, py, pz);
+        if (v == null) {
+            return null;
+        }
+        int[] out = new int[n];
+        java.util.Arrays.fill(out, Integer.MAX_VALUE);
+        for (int col = 0; col < n; col++) {
+            int base = col * nivelesY;
+            for (int l = 0; l < nivelesY; l++) {
+                if (v[base + l] > UMBRAL_SUPERFICIE) {
+                    out[col] = yTop - l * cellH;
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
      * [DELTA] (2026-10-26) B1-FASE 1: la rejilla entera en el device. Requiere el tablero
      * COMPLETO (si falta una columna, fallback CPU: el kernel no contempla ausencias).
      * La memo de rejilla NO se consulta ni se rellena en este camino (documentado: su valor
@@ -709,7 +756,8 @@ public final class OrganelliumCoralRinon {
         // tabla ordenada. Ensanchar el tablero costaba +26 ms (medido en `fusion1`) y la precarga
         // "dirigida" 135-162 ms (`fusion2`, los centros se hashean por gx,gy,gz).
         java.util.HashSet<Long> vistas = new java.util.HashSet<>();
-        java.util.List<long[]> fuera = new java.util.ArrayList<>();
+        java.util.List<Long> clavesFuera = new java.util.ArrayList<>();
+        java.util.List<int[]> colsFuera = new java.util.ArrayList<>();
         Long semilla = OrganelliumRngPosicional.semillaDe(random);
         int[] cPre = new int[3];
         for (int j = 0; j < gsY; j++) {
@@ -721,31 +769,47 @@ public final class OrganelliumCoralRinon {
                         int qz = QuartPos.toBlock(QuartPos.fromBlock(cPre[2] + (off[1] << 4)));
                         long clave = claveColumna(qx, qz);
                         if (!vistas.add(clave)) {
-                            continue;   // ya resuelta (y el scan es caro: no se repite)
+                            continue;   // ya resuelta
                         }
                         if (tab.superficie(qx, qz) != Integer.MIN_VALUE) {
                             continue;   // dentro del tablero: ya esta
                         }
-                        int nivel = superficie(qx, qz, router, params, tab);
-                        if (tab.superficie(qx, qz) != Integer.MIN_VALUE) {
-                            continue;   // estaba dentro pero sin marcar: el scan la dejo puesta
-                        }
-                        fuera.add(new long[]{clave, nivel});
+                        clavesFuera.add(clave);
+                        colsFuera.add(new int[]{qx, qz});
                     }
                 }
             }
         }
         long[] extraKeys = null;
         int[] extraVals = null;
-        if (!fuera.isEmpty()) {
-            fuera.sort((a, b) -> Long.compare(a[0], b[0]));
-            extraKeys = new long[fuera.size()];
-            extraVals = new int[fuera.size()];
-            for (int m = 0; m < fuera.size(); m++) {
-                extraKeys[m] = fuera.get(m)[0];
-                extraVals[m] = (int) fuera.get(m)[1];
+        if (!clavesFuera.isEmpty()) {
+            // [DELTA] (2026-10-26) EN LOTE, no scan por columna: 122 columnas x 350 us eran 43 ms
+            // medidos en `fusion3` (el lote son ~6 k puntos, ~4 ms). Mismos valores: es el mismo
+            // barrido (primer nivel de arriba abajo con densidad > umbral) que hace `superficie`.
+            int nF = clavesFuera.size();
+            int[] fxs = new int[nF];
+            int[] fzs = new int[nF];
+            for (int m = 0; m < nF; m++) {
+                fxs[m] = colsFuera.get(m)[0];
+                fzs[m] = colsFuera.get(m)[1];
             }
-            N_EXTRA.addAndGet(fuera.size());
+            int[] niveles = nivelesDeColumnas(router, params, fxs, fzs, nF);
+            if (niveles == null) {
+                return null;   // sin GPU para el lote: el camino CPU hace los scans
+            }
+            Integer[] orden = new Integer[nF];
+            for (int m = 0; m < nF; m++) {
+                orden[m] = m;
+            }
+            java.util.Arrays.sort(orden, (a, b) ->
+                    Long.compare(clavesFuera.get(a), clavesFuera.get(b)));
+            extraKeys = new long[nF];
+            extraVals = new int[nF];
+            for (int m = 0; m < nF; m++) {
+                extraKeys[m] = clavesFuera.get(orden[m]);
+                extraVals[m] = niveles[orden[m]];
+            }
+            N_EXTRA.addAndGet(nF);
         }
         Hojas hojas = REJILLA_GPU ? loteHojasTodo(minGX, minGY, minGZ, gsX, gsY, gsZ,
                 router, random) : null;

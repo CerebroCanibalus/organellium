@@ -150,6 +150,9 @@ public final class OrganelliumGpuRegionProducer {
         final int nx, nz, ny;
         /** Geometria declarada por el NoiseChunk que pidio: sirve para validar antes de servir. */
         final int minYCell, countY;
+        /** [DELTA] (2026-10-26) Marca de uso para el desalojo (el `volatile` es barato y no toma
+         *  monitor: `serve` corre ~1.384 veces por chunk en la ruta critica). */
+        volatile long ultimoUso = System.nanoTime();
 
         Lattice(double[] values, int x0, int z0, int y0, int cellW, int cellH,
                 int nx, int nz, int ny, int minYCell, int countY) {
@@ -222,7 +225,15 @@ public final class OrganelliumGpuRegionProducer {
             return false;
         }
         Lattice lat = perTree.get(regionKey(originOf(startX), originOf(startZ)));
-        return lat != null && lat.cellH == cellH && lat.cellW == cellW && lat.minYCell == minYCell;
+        if (lat == null) {
+            return false;
+        }
+        if (lat.cellH == cellH && lat.cellW == cellW && lat.minYCell == minYCell
+                && lat.x0 == originOf(startX) && lat.z0 == originOf(startZ)) {
+            lat.ultimoUso = System.nanoTime();
+            return true;
+        }
+        return false;
     }
 
     private static long regionKey(int originX, int originZ) {
@@ -329,6 +340,19 @@ public final class OrganelliumGpuRegionProducer {
                     + cellW + ",cellH=" + cellH + ",minYCell=" + minYCell + ")");
             return false;
         }
+        // [DELTA] (2026-10-26) EL ORIGEN TAMBIEN SE VALIDA (faltaba, y era un fallo silencioso):
+        // sin esto, un lattice de OTRA region (clave repetida, desalojo a medias, prewarm spans)
+        // se sirve sin queja y la celda se rellena con el terreno de la vecina => alturas
+        // incorrectas y biomas desplazados, sin un solo error en el log.
+        int ox = originOf(startX);
+        int oz = originOf(startZ);
+        if (lat.x0 != ox || lat.z0 != oz || lat.y0 != minYCell * cellH) {
+            miss(3);
+            sonda("MISS origen", compiled, startX, startZ, "lat(x0=" + lat.x0 + ",z0=" + lat.z0
+                    + ",y0=" + lat.y0 + ") vs pedido(x0=" + ox + ",z0=" + oz + ",y0="
+                    + (minYCell * cellH) + ")");
+            return false;
+        }
         int total = lat.nx * lat.ny * lat.nz;
         if (latSize != total || out.length < total) {
             miss(2);
@@ -337,6 +361,7 @@ public final class OrganelliumGpuRegionProducer {
             return false;
         }
         System.arraycopy(lat.values, 0, out, 0, total);
+        lat.ultimoUso = System.nanoTime();
         regionsServed.incrementAndGet();
         return true;
     }
@@ -747,11 +772,18 @@ public final class OrganelliumGpuRegionProducer {
         }
         perTree.put(key, lat);
         if (perTree.size() > MAX_REGIONS_PER_FILLER) {
-            var it = perTree.keySet().iterator();
-            int toDrop = perTree.size() - MAX_REGIONS_PER_FILLER / 2;
-            while (toDrop-- > 0 && it.hasNext()) {
-                it.next();
-                it.remove();
+            // [DELTA] (2026-10-26) DESALOJO POR USO, no "la mitad arbitraria".
+            // POR QUE (fallo silencioso medido): `keySet().iterator()` de un ConcurrentHashMap no
+            // tiene orden: se tiraban regiones AL AZAR, incluidas las que una celda estaba a punto
+            // de servir => esa celda se iba a vanilla y el vecino era coral => frontera visible
+            // (alturas/superficie distintas) sin un solo error. Ahora se tira la mitad MENOS usada
+            // (`ultimoUso`, que `serve` refresca sin monitor).
+            java.util.List<Map.Entry<Long, Lattice>> entradas =
+                    new java.util.ArrayList<>(perTree.entrySet());
+            entradas.sort(java.util.Comparator.comparingLong(e -> e.getValue().ultimoUso));
+            int toDrop = entradas.size() - MAX_REGIONS_PER_FILLER / 2;
+            for (int d = 0; d < toDrop && d < entradas.size(); d++) {
+                perTree.remove(entradas.get(d).getKey());
             }
         }
         long total = regionsProduced.incrementAndGet();
