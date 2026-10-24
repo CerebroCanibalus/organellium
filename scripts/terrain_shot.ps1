@@ -60,7 +60,7 @@ if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 1) { exit $LASTEXITCODE }
 }
 
 # Puerta de procedencia (ver arriba): sin la celda en el log, la foto B no vale.
-$log = Join-Path $RepoRoot 'build\last-gradle.log'
+$log = Join-Path (Split-Path -Parent $PSScriptRoot) 'build\last-gradle.log'
 $hit = Select-String -Path $log -Pattern ([regex]::Escape($CeldaExpect)) -ErrorAction SilentlyContinue |
     Select-Object -First 1
 if ($hit) {
