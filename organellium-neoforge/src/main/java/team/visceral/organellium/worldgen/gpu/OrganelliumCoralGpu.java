@@ -655,14 +655,41 @@ public final class OrganelliumCoralGpu {
 
     // ---- infraestructura ----
 
+    // [DELTA] (2026-10-24) Splits del funnel compartido (corona/monda/topes/reglas/...):
+    // el `topes=16-19 ms` estable con device 0,13 ms tiene que salir aqui (enqueue vs finish).
+    public static final java.util.concurrent.atomic.AtomicLong GPU_ENQ_NS =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong GPU_FIN_NS =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong GPU_OPS =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong GPU_SLOW =
+            new java.util.concurrent.atomic.AtomicLong();
+
     private static void dispatch(OrganelliumGpuDevice dev, long kern, int n, String etapa) {
         PointerBuffer gws = MemoryUtil.memCallocPointer(1);
         gws.put(0, ((long) n + 63L) / 64L * 64L);
         PointerBuffer lws = MemoryUtil.memCallocPointer(1);
         lws.put(0, 64);
+        long tEnq0 = System.nanoTime();
         CL10.clEnqueueNDRangeKernel(dev.queue(), kern, 1, null, gws, lws, null,
                 GpuPerfil.evento(etapa));
+        long tFin0 = System.nanoTime();
+        long msEnq = (tFin0 - tEnq0) / 1_000_000L;
         CL10.clFinish(dev.queue());
+        long finNs = System.nanoTime() - tFin0;
+        long msFin = finNs / 1_000_000L;
+        GPU_ENQ_NS.addAndGet(tFin0 - tEnq0);
+        GPU_FIN_NS.addAndGet(finNs);
+        GPU_OPS.incrementAndGet();
+        if (msEnq + msFin >= 10 && GPU_SLOW.incrementAndGet() <= 8) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU coral] etapa LENTA: {} n={} enq={}ms fin={}ms"
+                            + " (medias: enq={}us fin={}us en {} ops)",
+                    etapa, n, msEnq, msFin,
+                    GPU_ENQ_NS.get() / Math.max(1, GPU_OPS.get()) / 1000L,
+                    GPU_FIN_NS.get() / Math.max(1, GPU_OPS.get()) / 1000L, GPU_OPS.get());
+        }
         MemoryUtil.memFree(gws);
         MemoryUtil.memFree(lws);
     }

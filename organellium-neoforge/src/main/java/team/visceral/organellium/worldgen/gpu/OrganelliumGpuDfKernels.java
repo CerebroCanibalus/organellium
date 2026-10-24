@@ -126,6 +126,10 @@ public final class OrganelliumGpuDfKernels {
     public static final AtomicLong dfEsperaNs = new AtomicLong();
     public static final AtomicLong dfGpuNs = new AtomicLong();
     public static final AtomicLong dfEventos = new AtomicLong();
+    // [DELTA] (2026-10-24) enqueue vs finish separados (el lock es inocente, el buf/read
+    // tambien: si el kern es pared, que diga cual de los dos).
+    public static final AtomicLong dfEnqNs = new AtomicLong();
+    public static final AtomicLong dfFinNs = new AtomicLong();
     // [DELTA] (2026-10-24) La espera del MONITOR Java (`GPU_LOCK`), invisible para el device:
     // si el batch tarda 100 ms con 2 ms de device, la diferencia esta aqui (ondas de
     // regiones y otros batches delante). Separa contencion Java de cola del driver.
@@ -571,8 +575,13 @@ public final class OrganelliumGpuDfKernels {
             check(clEnqueueNDRangeKernel(dev.queue(), kern, 1, (PointerBuffer) null,
                     gws, (PointerBuffer) null, (PointerBuffer) null, evDf), "NDRange");
             memFree(gws);
+            long tFin0 = System.nanoTime();
+            long msEnq = (tFin0 - tKern0) / 1_000_000L;
             check(clFinish(dev.queue()), "finish");
+            long finNs = System.nanoTime() - tFin0;
             long msKern = (System.nanoTime() - tKern0) / 1_000_000L;
+            dfEnqNs.addAndGet(tFin0 - tKern0);
+            dfFinNs.addAndGet(finNs);
             dfKernNs.addAndGet(System.nanoTime() - tKern0);
             if (evDf != null) {
                 try {
@@ -610,8 +619,10 @@ public final class OrganelliumGpuDfKernels {
                 double memoMb = memoBytes(tree, n) / 1048576.0;
                 org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                         "[W-GPU dfcl] dispatch LENTO: n={} memoSlots={} memo={}MB"
-                                + " buf={}ms kern={}ms read={}ms (medias: buf={}ms kern={}ms read={}ms)",
-                        n, tree.memoSlots, String.format("%.1f", memoMb), msBuf, msKern, msRead,
+                                + " buf={}ms enq={}ms fin={}ms read={}ms"
+                                + " (medias: buf={}ms kern={}ms read={}ms)",
+                        n, tree.memoSlots, String.format("%.1f", memoMb), msBuf, msEnq,
+                        finNs / 1_000_000L, msRead,
                         dfBufNs.get() / Math.max(1, dfDespachos.get()) / 1_000_000L,
                         dfKernNs.get() / Math.max(1, dfDespachos.get()) / 1_000_000L,
                         dfReadNs.get() / Math.max(1, dfDespachos.get()) / 1_000_000L);
