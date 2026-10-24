@@ -116,6 +116,14 @@ public final class Corazon {
                 entregar(c);
                 return Resultado.ENTREGADA;
             }
+            // [DELTA] (2026-10-26) RE-PEDIR lo no maduro (cura del stall medido: 96 pedidas,
+            // 9 entregas, 87 celdas perdidas para siempre). La lattice se puede perder de tres
+            // formas (onda antes de `prepare`, descarte por cola llena, desalojo del mapa) y
+            // `pedir` corria UNA vez por celda: lo perdido no volvia jamas (y `pedidas` del
+            // enganche impide re-encolar). Re-pedir es idempotente y barato (containsKey):
+            // solo re-encola lo que de verdad falta. Sin esto, un arranque en frio condena
+            // celdas para toda la corrida.
+            this.dueno.pedir(c);
             rotar.add(c);
         }
         if (!rotar.isEmpty()) {
