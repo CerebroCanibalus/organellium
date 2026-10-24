@@ -303,7 +303,13 @@ public final class OrganelliumCoralEnganche {
             est.listos.interes(chunk.getPos().x, chunk.getPos().z);
         }
         pedirCelda(est, celda);
-        if (PREWARM) {
+        // [DELTA] (2026-10-24) PREWARM SOLO CON COLA CORTA (tarea 2: cuadroNulo). Cada celda
+        // pedida arrastra 8 vecinas; con la cola llena eso multiplica la demanda por ~9 contra
+        // 2-3 celdas/s de produccion: la cola crece (listos=231 medido), cada celda real espera
+        // detras de prewarms y todo llega tarde (hit 0,46). Con cola corta el prewarm sigue
+        // pagando (produce por delante); con cola larga la demanda real manda.
+        // 32 ~= 10 s de produccion: heuristica, no constante fisica.
+        if (PREWARM && (est.listos == null || est.listos.tamano() < 32)) {
             pedirVecinas(est, celda);
         }
         // [DELTA] (2026-10-22) 2b LA CELDA ES ATOMICA: se decide UNA VEZ y toda la celda la sigue.
@@ -492,25 +498,23 @@ public final class OrganelliumCoralEnganche {
                     OrganelliumCoralEscritura.Cuadro c;
                     boolean sembrada = false;
                     if (PIPELINE) {
-                        // [DELTA] (2026-10-24) PIPELINE DE DOS CELDAS, COSECHAR PRIMERO.
-                        // POR QUE (medido en pipeline1: tomas=81 producidas=0): el dueno guarda UN
-                        // solo EnVuelo y `cosechar` rechaza devolver el cuadro de otra celda (el
-                        // guardian de SecuenciaTest). Sembrando primero, la siembra de N
-                        // SOBREESCRIBE el EnVuelo de N-1 y la cosecha de N-1 devuelve null
-                        // SIEMPRE: el pipeline sembraba y nunca cosechaba. El solape de
-                        // sembrar-antes-de-cosechar solo paga con trabajo async en vuelo (el
-                        // barrido de superficies, hoy apagado: sup==null), asi que de momento se
-                        // cosecha la anterior y despues se siembra esta. Cuando el async vuelva
-                        // con un kernel rapido, haran falta DOS slots de EnVuelo.
-                        CorazonCeldas.Celda previa = nuevo.enVuelo;
-                        OrganelliumCoralEscritura.Cuadro anterior = previa == null ? null
-                                : nuevo.dueno.cosechar(previa);
+                        // [DELTA] (2026-10-24) SIEMBRA Y COSECHA EN LA MISMA ENTREGA (tarea 1:
+                        // publicar al cosecharse ella). El straddle (cosechar la anterior)
+                        // retrasa cada celda una entrega por construccion y solo paga con
+                        // trabajo async en vuelo; con sup==null no hay ninguno, asi que la
+                        // entrega produce SU celda entera: siembra, cosecha y publica.
+                        // (Cuando el async vuelva con un kernel rapido, el straddle vuelve
+                        // con DOS slots de EnVuelo; el slot unico no lo admite.)
                         nuevo.enVuelo = celda;
+                        OrganelliumCoralEscritura.Cuadro ahora = null;
                         boolean sembradaAhora = nuevo.dueno.sembrar(celda, nuevo.ajustes);
-                        if (previa != null && anterior != null) {
-                            nuevo.cuadros.put(previa.clave(), anterior);
+                        if (sembradaAhora) {
+                            ahora = nuevo.dueno.cosechar(celda);
+                        }
+                        if (ahora != null) {
+                            nuevo.cuadros.put(celda.clave(), ahora);
                             nuevo.producidas++;
-                            CeldaSync sinA = nuevo.sync.get(previa.clave());
+                            CeldaSync sinA = nuevo.sync.get(celda.clave());
                             if (sinA != null) {
                                 sinA.publicar();
                             }
@@ -543,7 +547,7 @@ public final class OrganelliumCoralEnganche {
                         nuevo.ultimaCelda.set(System.nanoTime());
                     }
                     if (PIPELINE && sembrada) {
-                        // sembrada: el cuadro de esta celda se publicara en la ronda siguiente
+                        // sembrada: publicada en esta entrega (pipeline); si salio nula fue esqueleto
                     } else if (c != null) {
                         nuevo.cuadros.put(celda.clave(), c);
                         nuevo.producidas++;
