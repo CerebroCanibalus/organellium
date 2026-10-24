@@ -492,17 +492,21 @@ public final class OrganelliumCoralEnganche {
                     OrganelliumCoralEscritura.Cuadro c;
                     boolean sembrada = false;
                     if (PIPELINE) {
-                        // [DELTA] (2026-10-23) PIPELINE DE DOS CELDAS: se cosecha la ANTERIOR (que
-                        // curo durante toda la produccion previa) y se siembra ESTA, alternando A/B.
-                        // El solapamiento es entre celdas: dentro las etapas son dependientes.
-                        // [DELTA] (2026-10-23) EL ORDEN ES LO QUE DA EL SOLAPE: se SIEMBRA primero
-                        // (deja el barrido de N+1 corriendo en SU cola) y se COSECHA despues (la CPU
-                        // hace las tablas de N mientras la GPU barre N+1).
+                        // [DELTA] (2026-10-24) PIPELINE DE DOS CELDAS, COSECHAR PRIMERO.
+                        // POR QUE (medido en pipeline1: tomas=81 producidas=0): el dueno guarda UN
+                        // solo EnVuelo y `cosechar` rechaza devolver el cuadro de otra celda (el
+                        // guardian de SecuenciaTest). Sembrando primero, la siembra de N
+                        // SOBREESCRIBE el EnVuelo de N-1 y la cosecha de N-1 devuelve null
+                        // SIEMPRE: el pipeline sembraba y nunca cosechaba. El solape de
+                        // sembrar-antes-de-cosechar solo paga con trabajo async en vuelo (el
+                        // barrido de superficies, hoy apagado: sup==null), asi que de momento se
+                        // cosecha la anterior y despues se siembra esta. Cuando el async vuelva
+                        // con un kernel rapido, haran falta DOS slots de EnVuelo.
                         CorazonCeldas.Celda previa = nuevo.enVuelo;
-                        nuevo.enVuelo = celda;
-                        boolean sembradaAhora = nuevo.dueno.sembrar(celda, nuevo.ajustes);
                         OrganelliumCoralEscritura.Cuadro anterior = previa == null ? null
                                 : nuevo.dueno.cosechar(previa);
+                        nuevo.enVuelo = celda;
+                        boolean sembradaAhora = nuevo.dueno.sembrar(celda, nuevo.ajustes);
                         if (previa != null && anterior != null) {
                             nuevo.cuadros.put(previa.clave(), anterior);
                             nuevo.producidas++;
