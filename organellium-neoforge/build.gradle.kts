@@ -325,6 +325,7 @@ neoForge {
         "organellium.coral.batch.coarse",
         "organellium.coral.rejilla.gpu",
         "organellium.coral.ensamble.gpu",
+        "organellium.coral.unaCola",
         "organellium.coral.preaviso",
         "organellium.coral.preaviso.max",
         "organellium.coral.celda.lado",

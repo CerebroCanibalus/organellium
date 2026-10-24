@@ -437,7 +437,16 @@ public final class OrganelliumCoralCuadro {
             OrganelliumCoralReglas.aplicarEn(dev, programa, tablasReglas, cons.bufIds(),
                     cons.bufTopes(), bx, by, bz, bx0, by0, bz0, idRoca, idAgua, idLava, idAire);
         }
-        long hReg = hito(dev, "reglas", reparto, hTop);
+        long hReg;
+        if (OrganelliumCoralGpu.SIN_DRENES) {
+            // [DELTA] (2026-10-26) EL UNICO DRENaje de la cadena: los kernels de la celda se
+            // encolaron sin esperar (cola in-order) y aqui se esperan UNA vez. Antes cada etapa
+            // pagaba el trabajo de las anteriores (`topes` 18-31 ms para 4.096 work-items).
+            org.lwjgl.opencl.CL10.clFinish(dev.queue());
+            hReg = hito(dev, "reglas+fin", reparto, hTop);
+        } else {
+            hReg = hito(dev, "reglas", reparto, hTop);
+        }
         long t5d = System.nanoTime();
 
         // 6) EL EMPAQUETADO: ids => long[] (el formato de SimpleBitStorage) + las cuentas de

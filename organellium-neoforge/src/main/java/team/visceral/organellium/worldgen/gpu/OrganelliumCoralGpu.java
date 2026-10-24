@@ -666,6 +666,20 @@ public final class OrganelliumCoralGpu {
     private static final java.util.concurrent.atomic.AtomicLong GPU_SLOW =
             new java.util.concurrent.atomic.AtomicLong();
 
+    /**
+     * [DELTA] (2026-10-26) DRENAJE UNICO (`organellium.coral.unaCola`, default ON con
+     * kill-switch): los kernels de la celda se ENCOLAN sin `clFinish` y se esperan UNA vez, al
+     * final, cuando alguien LEE del device.
+     *
+     * <p>POR QUE: la cola es in-order (creada sin CL_QUEUE_OUT_OF_ORDER), asi que el orden ya lo
+     * garantiza el driver; el `clFinish` por etapa solo servia para MEDIR. Medido: con el
+     * finish por etapa cada etapa pagaba el trabajo de las anteriores (`topes` 18-31 ms para
+     * 4.096 work-items que no llegan a 1 ms de device). Los readbacks son bloqueantes =>
+     * esperan solos.
+     */
+    public static final boolean SIN_DRENES =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.unaCola", "true"));
+
     private static void dispatch(OrganelliumGpuDevice dev, long kern, int n, String etapa) {
         PointerBuffer gws = MemoryUtil.memCallocPointer(1);
         gws.put(0, ((long) n + 63L) / 64L * 64L);
@@ -676,6 +690,13 @@ public final class OrganelliumCoralGpu {
                 GpuPerfil.evento(etapa));
         long tFin0 = System.nanoTime();
         long msEnq = (tFin0 - tEnq0) / 1_000_000L;
+        if (SIN_DRENES) {
+            GPU_ENQ_NS.addAndGet(tFin0 - tEnq0);
+            GPU_OPS.incrementAndGet();
+            MemoryUtil.memFree(gws);
+            MemoryUtil.memFree(lws);
+            return;   // el que lea del device espera (readback bloqueante / finish final)
+        }
         CL10.clFinish(dev.queue());
         long finNs = System.nanoTime() - tFin0;
         long msFin = finNs / 1_000_000L;

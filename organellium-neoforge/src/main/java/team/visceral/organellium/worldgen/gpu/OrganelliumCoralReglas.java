@@ -1038,7 +1038,9 @@ public final class OrganelliumCoralReglas {
                 if (err != CL10.CL_SUCCESS) {
                     return null;
                 }
-                CL10.clFinish(queue);
+                if (!OrganelliumCoralGpu.SIN_DRENES) {
+                    CL10.clFinish(queue);
+                }
             } finally {
                 MemoryUtil.memFree(gws);
                 MemoryUtil.memFree(lws);
@@ -1109,7 +1111,9 @@ public final class OrganelliumCoralReglas {
         lws.put(0, 64);
         CL10.clEnqueueNDRangeKernel(dev.queue(), kern, 1, null, gws, lws, null,
                 GpuPerfil.evento("reglas"));
-        CL10.clFinish(dev.queue());
+        if (!OrganelliumCoralGpu.SIN_DRENES) {
+            CL10.clFinish(dev.queue());
+        }
         MemoryUtil.memFree(gws);
         MemoryUtil.memFree(lws);
     }

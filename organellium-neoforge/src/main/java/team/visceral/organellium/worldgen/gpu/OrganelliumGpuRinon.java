@@ -379,7 +379,9 @@ public final class OrganelliumGpuRinon {
                 tablas.minGX(), tablas.minGY(), tablas.minGZ(),
                 bx0, by0, bz0, blocksX, blocksY, blocksZ, global, threshold, bufOut,
                 queue, gws, lws);
-        CL10.clFinish(queue);
+        if (!OrganelliumCoralGpu.SIN_DRENES) {
+            CL10.clFinish(queue);
+        }
         long msGpu = (System.nanoTime() - tGpu0) / 1_000_000L;
         MS_RINON_GPU.addAndGet(System.nanoTime() - tGpu0);
         if (msGpu >= 40 && N_RINON_AVISO.incrementAndGet() <= 8) {
@@ -486,7 +488,9 @@ public final class OrganelliumGpuRinon {
                     gsX, gsY, gsZ, minGX, minGY, minGZ,
                     bx0, by0, bz0, blocksX, blocksY, blocksZ, global, threshold, bufOut,
                     queue, gws, lws);
-            CL10.clFinish(queue);
+            if (!OrganelliumCoralGpu.SIN_DRENES) {
+                CL10.clFinish(queue);
+            }
         } finally {
             MemoryUtil.memFree(gws);
             MemoryUtil.memFree(lws);
@@ -590,7 +594,9 @@ public final class OrganelliumGpuRinon {
                 if (err != CL10.CL_SUCCESS) {
                     return null;
                 }
-                CL10.clFinish(queue);
+                if (!OrganelliumCoralGpu.SIN_DRENES) {
+                    CL10.clFinish(queue);
+                }
             } finally {
                 MemoryUtil.memFree(gws);
                 MemoryUtil.memFree(lws);
