@@ -847,6 +847,13 @@ public final class OrganelliumCoralEnganche {
                 + " | FREC " + frecuencia(est)
                 + " | " + CeldaSync.resumen()
                 + " atascadas=" + atascadas(est)
+                // [DELTA] (2026-10-23) La sonda de la HAMBRUNA: `hambrunas` cuenta las rondas en las
+                // que `tomar()` devolvio null TENIENDO cola, y `colaSinTomar` dice cuantas celdas
+                // quedaron esperando. Las dos juntas delatan el fallo del 2026-10-23
+                // (`listos=359` con `tomas=4` y el coral sirviendo `chunks=0`).
+                + " hambrunas=" + CorazonListos.hambrunas()
+                + " plazoMinMs=" + CorazonListos.plazoMinMs()
+                + " colaSinTomar=" + (est.listos == null ? 0 : est.listos.tamano())
                 + " | " + team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer
                         .diagnostico();
     }

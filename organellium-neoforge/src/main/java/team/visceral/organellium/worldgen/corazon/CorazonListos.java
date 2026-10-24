@@ -43,6 +43,33 @@ public final class CorazonListos {
     private final Set<CorazonCeldas.Celda> listos = new LinkedHashSet<>();
     private final Predicate<CorazonCeldas.Celda> dependenciasListas;
     private final boolean rutaCritica;
+    /**
+     * [DELTA] (2026-10-23) LA SONDA DE LA HAMBRUNA: rondas en las que `tomar()` devolvio null
+     * TENIENDO cola. Es el sintoma que delato el fallo del 2026-10-23: `listos=359` y `tomas=4`
+     * (el productor mirando una cola llena sin sacar nada) y el coral sirviendo `chunks=0`.
+     */
+    private static final java.util.concurrent.atomic.AtomicLong HAMBRUNAS =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /** [DELTA] Cuantas rondas se quedaron sin tomar teniendo cola (0 = sano). */
+    public static long hambrunas() {
+        return HAMBRUNAS.get();
+    }
+
+    /**
+     * [DELTA] (2026-10-23) EL DATO QUE FALTABA: cuanto le falta al plazo MAS CERCANO de la cola
+     * (ms) en el momento de la hambruna. Es lo que separa las dos causas: si es un numero grande
+     * (miles de ms) el culpable es el FILTRO DE INERCIA; si es ~0 o negativo y aun asi no tomo,
+     * el culpable es otro. Se mide, no se supone. (o_O)
+     */
+    private static volatile long plazoMin = Long.MAX_VALUE;
+
+    /** [DELTA] Ms que le faltaban al plazo mas cercano en la ultima hambruna (-1 = todos MAX). */
+    public static long plazoMinMs() {
+        long v = plazoMin;
+        return v == Long.MAX_VALUE ? -1 : v / 1_000_000L;
+    }
+
     private int interesX;
     private int interesZ;
 
@@ -130,6 +157,16 @@ public final class CorazonListos {
                 }
             }
             if (candidatas.isEmpty()) {
+                HAMBRUNAS.incrementAndGet();
+                // [DELTA] (2026-10-23) Medido, no supuesto: el plazo mas cercano de la cola.
+                long minD = Long.MAX_VALUE;
+                for (CorazonCeldas.Celda c : this.listos) {
+                    long p = this.plazo.applyAsLong(c);
+                    if (p != Long.MAX_VALUE) {
+                        minD = Math.min(minD, p - ahora);
+                    }
+                }
+                plazoMin = minD;
                 return null;
             }
             candidatas.sort(Comparator
