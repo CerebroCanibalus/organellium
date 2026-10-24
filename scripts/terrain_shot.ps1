@@ -17,14 +17,13 @@ param(
     # [DELTA] (2026-10-26) settle LARGO + tp TEMPRANO: el coral produce lo que se pide
     # primero (el spawn), no el punto; con settle corto la celda fotografiada (8,0) nunca
     # llega a producirse (medido: 9 celdas en 39 s, todas en el spawn => foto B = vanilla).
-    # [DELTA] (2026-10-26) CALENTAR EN EL SPAWN + settle CORTO en el punto (orden del
-    # General: la celda tiene que salir en SEGUNDOS de llegar). Los compilados y lattices
-    # frios cuestan ~20 s una vez; con el esqueleto caliente la (8,0) sale en ~1 s. El tp
-    # tardio con esqueleto frio es lo que dejaba la foto sin producir.
-    [string]$Cmds = 'gamemode spectator @s; wait 400; tp @s 178 110 53',
+    # [DELTA] (2026-10-26) CORTO Y AL PUNTO (orden del General): tp casi inmediato y settle
+    # modesto. El cold-start (compilados+lattice) es lo unico lento; caliente, la celda sale
+    # en segundos. Sin esperas de minutos: es solo fotografiar un chunk.
+    [string]$Cmds = 'gamemode spectator @s; wait 10; tp @s 178 110 53',
     [string]$GameDir = 'runshot',
     [long]$Daytime = 6000,
-    [int]$Settle = 300,
+    [int]$Settle = 600,
     # [DELTA] (2026-10-26) Vista 8: la 2 dejaba el terreno sin mallar (azul). La cola se
     # controla con la puerta de procedencia, no con la vista.
     [int]$View = 8,
