@@ -470,11 +470,20 @@ public final class OrganelliumGpuDfKernels {
         }
     }
 
+    // [DELTA] (2026-10-24) Splits de pared del dispatch (el lock es inocente: 0,25 ms).
+    // Si el batch tarda 100 ms con 2 ms de device, estan aqui: subidas del driver,
+    // kernel+finish, o readback. Contadores + aviso con n y MB (el memo puede ser de MB).
+    public static final AtomicLong dfBufNs = new AtomicLong();
+    public static final AtomicLong dfKernNs = new AtomicLong();
+    public static final AtomicLong dfReadNs = new AtomicLong();
+    private static final AtomicLong dfSlowAvisos = new AtomicLong();
+
     private static double[] dispatch(OrganelliumGpuDevice dev, ClProgram cp,
                                      OrganelliumDfClCompiler.Compiled tree,
                                      int[] xs, int[] ys, int[] zs,
                                      int gridBaseX, int gridBaseZ, int cellW, int colY) {
         int n = xs.length;
+        long tBuf0 = System.nanoTime();
         IntBuffer bErr = BufferUtils.createIntBuffer(1);
 
         ByteBuffer xBuf = BufferUtils.createByteBuffer(n * 4);
@@ -502,6 +511,8 @@ public final class OrganelliumGpuDfKernels {
         }
 
         long kern = cp.kernel();
+        long msBuf = (System.nanoTime() - tBuf0) / 1_000_000L;
+        dfBufNs.addAndGet(System.nanoTime() - tBuf0);
         try {
             // PASADA 1: col_fill (solo si el arbol tiene caches de columna).
             // La cola es in-order => df_eval ve el scratch lleno.
@@ -555,10 +566,13 @@ public final class OrganelliumGpuDfKernels {
             // apagado es un null y no cambia nada). Se lee aqui mismo porque este dispatch corre
             // en el hilo del despachador (el ThreadLocal de `volcar` no lo veria).
             PointerBuffer evDf = GpuPerfil.ACTIVO ? memCallocPointer(1) : null;
+            long tKern0 = System.nanoTime();
             check(clEnqueueNDRangeKernel(dev.queue(), kern, 1, (PointerBuffer) null,
                     gws, (PointerBuffer) null, (PointerBuffer) null, evDf), "NDRange");
             memFree(gws);
             check(clFinish(dev.queue()), "finish");
+            long msKern = (System.nanoTime() - tKern0) / 1_000_000L;
+            dfKernNs.addAndGet(System.nanoTime() - tKern0);
             if (evDf != null) {
                 try {
                     long[] t = GpuPerfil.tiempos(evDf.get(0));
@@ -585,9 +599,22 @@ public final class OrganelliumGpuDfKernels {
                 LOGGER.warn(sb2.toString());
             }
             ByteBuffer outBuf = allocOutput(n, tree.fp32);
+            long tRead0 = System.nanoTime();
             check(clEnqueueReadBuffer(dev.queue(), bufOut, true, 0, outBuf,
                     (PointerBuffer) null, (PointerBuffer) null), "read");
+            long msRead = (System.nanoTime() - tRead0) / 1_000_000L;
+            dfReadNs.addAndGet(System.nanoTime() - tRead0);
             double[] result = readOutput(outBuf, n, tree.fp32);
+            if (msBuf + msKern + msRead >= 40 && dfSlowAvisos.incrementAndGet() <= 8) {
+                double memoMb = memoBytes(tree, n) / 1048576.0;
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU dfcl] dispatch LENTO: n={} memoSlots={} memo={}MB"
+                                + " buf={}ms kern={}ms read={}ms (medias: buf={}ms kern={}ms read={}ms)",
+                        n, tree.memoSlots, String.format("%.1f", memoMb), msBuf, msKern, msRead,
+                        dfBufNs.get() / Math.max(1, dfLockEventos.get()) / 1_000_000L,
+                        dfKernNs.get() / Math.max(1, dfLockEventos.get()) / 1_000_000L,
+                        dfReadNs.get() / Math.max(1, dfLockEventos.get()) / 1_000_000L);
+            }
 
             evalCalls.incrementAndGet();
             evalSamples.addAndGet(n);
