@@ -682,9 +682,17 @@ public final class OrganelliumCoralEnganche {
     static final int PREAVISO_MAX = Math.max(0, Integer.getInteger(
             "organellium.coral.preaviso.max", 4));
 
+    /**
+     * [DELTA] (2026-10-26) B-fusion: el pre-aviso con kill-switch (`organellium.coral.preaviso`,
+     * default ON = hoy). El objetivo del rediseño es SIN especulacion (celdas rapidas que no
+     * la necesitan); este flag es el interruptor para medir ese estado sin borrar el camino.
+     */
+    static final boolean PREAVISO = !"false".equalsIgnoreCase(
+            System.getProperty("organellium.coral.preaviso", "true"));
+
     public static void avisar(ServerLevel level, int chunkX, int chunkZ) {
         try {
-            if (!ACTIVO) {
+            if (!ACTIVO || !PREAVISO) {
                 return;
             }
             Estado est = estado(level);

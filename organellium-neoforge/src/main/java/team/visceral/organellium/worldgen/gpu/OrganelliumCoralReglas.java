@@ -230,9 +230,7 @@ public final class OrganelliumCoralReglas {
                                  int blocksX, int blocksY, int blocksZ,
                                  int bx0, int by0, int bz0,
                                  int idRoca, int idAgua, int idLava, int idAire) {
-        long[] pk = programaDe(dev, prog);
         long ctx = dev.context();
-        long kern = pk[1];
         IntBuffer err = BufferUtils.createIntBuffer(1);
         int n = blocksX * blocksZ;
 
@@ -246,27 +244,9 @@ public final class OrganelliumCoralReglas {
             throw new IllegalStateException("clCreateBuffer(reglas) fallo (err=" + err.get(0) + ")");
         }
         try {
-            int a = 0;
-            CL10.clSetKernelArg1p(kern, a++, bufBloques);
-            CL10.clSetKernelArg1p(kern, a++, bufCorona);
-            CL10.clSetKernelArg1p(kern, a++, bufProf);
-            CL10.clSetKernelArg1p(kern, a++, bufSec);
-            CL10.clSetKernelArg1p(kern, a++, bufMin);
-            CL10.clSetKernelArg1p(kern, a++, bufBits);
-            CL10.clSetKernelArg1p(kern, a++, bufRuidos);
-            CL10.clSetKernelArg1i(kern, a++, blocksX);
-            CL10.clSetKernelArg1i(kern, a++, blocksY);
-            CL10.clSetKernelArg1i(kern, a++, blocksZ);
-            CL10.clSetKernelArg1i(kern, a++, bx0);
-            CL10.clSetKernelArg1i(kern, a++, by0);
-            CL10.clSetKernelArg1i(kern, a++, bz0);
-            CL10.clSetKernelArg1i(kern, a++, idRoca);
-            CL10.clSetKernelArg1i(kern, a++, idAgua);
-            CL10.clSetKernelArg1i(kern, a++, idLava);
-            CL10.clSetKernelArg1i(kern, a++, idAire);
-            CL10.clSetKernelArg1i(kern, a++, Math.max(1, t.ruidosPorColumna()));
-
-            dispatch(dev, kern, n);
+            aplicarEnBufs(dev, prog, bufProf, bufSec, bufMin, bufBits, bufRuidos,
+                    bufBloques, bufCorona, blocksX, blocksY, blocksZ, bx0, by0, bz0,
+                    idRoca, idAgua, idLava, idAire, Math.max(1, t.ruidosPorColumna()));
         } finally {
             CL10.clReleaseMemObject(bufProf);
             CL10.clReleaseMemObject(bufSec);
@@ -274,6 +254,62 @@ public final class OrganelliumCoralReglas {
             CL10.clReleaseMemObject(bufBits);
             CL10.clReleaseMemObject(bufRuidos);
         }
+    }
+
+    /**
+     * [DELTA] (2026-10-26) B1: el nucleo de aplicar (args + enqueue + finish). Lo comparten
+     * `aplicarEn` (que sube las tablas del host) y `aplicarEnDispositivo` (que las trae
+     * puestas de `tablasEn`). Mismos args, mismo kernel, mismo orden que siempre.
+     */
+    static void aplicarEnBufs(OrganelliumGpuDevice dev, Programa prog,
+                              long bufProf, long bufSec, long bufMin, long bufBits,
+                              long bufRuidos,
+                              long bufBloques, long bufCorona,
+                              int blocksX, int blocksY, int blocksZ,
+                              int bx0, int by0, int bz0,
+                              int idRoca, int idAgua, int idLava, int idAire,
+                              int ruidosPorColumna) {
+        long[] pk = programaDe(dev, prog);
+        long kern = pk[1];
+        int a = 0;
+        CL10.clSetKernelArg1p(kern, a++, bufBloques);
+        CL10.clSetKernelArg1p(kern, a++, bufCorona);
+        CL10.clSetKernelArg1p(kern, a++, bufProf);
+        CL10.clSetKernelArg1p(kern, a++, bufSec);
+        CL10.clSetKernelArg1p(kern, a++, bufMin);
+        CL10.clSetKernelArg1p(kern, a++, bufBits);
+        CL10.clSetKernelArg1p(kern, a++, bufRuidos);
+        CL10.clSetKernelArg1i(kern, a++, blocksX);
+        CL10.clSetKernelArg1i(kern, a++, blocksY);
+        CL10.clSetKernelArg1i(kern, a++, blocksZ);
+        CL10.clSetKernelArg1i(kern, a++, bx0);
+        CL10.clSetKernelArg1i(kern, a++, by0);
+        CL10.clSetKernelArg1i(kern, a++, bz0);
+        CL10.clSetKernelArg1i(kern, a++, idRoca);
+        CL10.clSetKernelArg1i(kern, a++, idAgua);
+        CL10.clSetKernelArg1i(kern, a++, idLava);
+        CL10.clSetKernelArg1i(kern, a++, idAire);
+        CL10.clSetKernelArg1i(kern, a++, Math.max(1, ruidosPorColumna));
+
+        dispatch(dev, kern, blocksX * blocksZ);
+    }
+
+    /**
+     * [DELTA] (2026-10-26) B1-FASE 1: aplicar reglas con las tablas YA en el device (las
+     * produce `tablasEn`). Mismo kernel y args que `aplicarEn`. El llamador libera las 5
+     * tablas tras el finish (igual que `aplicarEn` libera las suyas).
+     */
+    static void aplicarEnDispositivo(OrganelliumGpuDevice dev, Programa prog,
+                                     long bufProf, long bufSec, long bufMin, long bufBits,
+                                     long bufRuidos,
+                                     long bufBloques, long bufCorona,
+                                     int blocksX, int blocksY, int blocksZ,
+                                     int bx0, int by0, int bz0,
+                                     int idRoca, int idAgua, int idLava, int idAire,
+                                     int ruidosPorColumna) {
+        aplicarEnBufs(dev, prog, bufProf, bufSec, bufMin, bufBits, bufRuidos,
+                bufBloques, bufCorona, blocksX, blocksY, blocksZ, bx0, by0, bz0,
+                idRoca, idAgua, idLava, idAire, ruidosPorColumna);
     }
 
     // ---- EL EMISOR (el arbol de reglas a OpenCL) ----
@@ -767,6 +803,303 @@ public final class OrganelliumCoralReglas {
             PROGRAMAS.put(p, out);
             return out;
         }
+    }
+
+    /**
+     * [DELTA] (2026-10-26) B1-FASE 1: LAS TABLAS DE REGLAS EN EL DEVICE.
+     *
+     * <p>Espejo exacto del bucle de `tablasDeReglas` (misma rama, mismo orden; ver comentarios
+     * P1/B2 en el llamador). Deliberado: el bioma (registro), el frio (vanilla con su LRU) y
+     * el jitter (PRNG) se precalculan en el host (baratos: 3-4 ms + ~0 ms + ~0 ms medidos) y
+     * se suben; el device hace el resto (profundidad, esquinas, pendiente, bits, ruidos).
+     * Matematica en `double` + `FP_CONTRACT OFF` + `convert_int_rtz` (truncacion de Java):
+     * bit-identico (lo probara la puerta T-fusion). `& 15`/`& ~15` son bit a bit (valen en
+     * C); el `>>` aritmetico se escribe con `floordiv`.
+     */
+    private static final String SRC_ENSAMBLAR_TABLAS = """
+            #pragma OPENCL FP_CONTRACT OFF
+            static double tb_lerp(double t, double a, double b) { return a + t * (b - a); }
+            static double tb_lerp2(double d, double e, double f, double g, double h, double i) {
+                return tb_lerp(e, tb_lerp(d, f, g), tb_lerp(d, h, i));
+            }
+            static int tb_floordiv(int a, int b) {
+                return a >= 0 ? a / b : ((a % b == 0) ? a / b : a / b - 1);
+            }
+            static int tb_tope(__global const int *alturas, int bx, int bz, int x, int z) {
+                if (x < 0 || z < 0 || x >= bx || z >= bz) return 0;
+                return alturas[x + bx * z] + 1;
+            }
+            __kernel void ensamblar_tablas(
+                    __global const double *gSup, __global const double *gSupSec,
+                    __global const double *gNodos,
+                    __global const double *jit,
+                    __global const double *esquinas,
+                    __global const int *quartIds,
+                    __global const int *mascaras,
+                    __global const uchar *frio,
+                    __global const int *alturas,
+                    int baseX, int baseZ, int bx, int bz, int quartX,
+                    int celdaBaseX, int celdaBaseZ, int celdasX,
+                    int nNodos, int rpc, int nCols,
+                    __global int *outProf, __global float *outSec,
+                    __global int *outMin, __global int *outBits,
+                    __global float *outRuidos) {
+                int col = get_global_id(0);
+                if (col >= nCols) return;
+                int x = col % bx;
+                int z = col / bx;
+                int wx = baseX + x;
+                int wz = baseZ + z;
+                double g = gSup[col];
+                outProf[col] = convert_int_rtz(g * 2.75 + 3.0 + jit[col]);
+                outSec[col] = convert_float(gSupSec[col]);
+                int celdaX = tb_floordiv(wx, 16) - celdaBaseX;
+                int celdaZ = tb_floordiv(wz, 16) - celdaBaseZ;
+                double s00 = esquinas[celdaZ * celdasX + celdaX];
+                double s10 = esquinas[celdaZ * celdasX + celdaX + 1];
+                double s01 = esquinas[(celdaZ + 1) * celdasX + celdaX];
+                double s11 = esquinas[(celdaZ + 1) * celdasX + celdaX + 1];
+                double dx = convert_double(convert_float(wx & 15) / 16.0f);
+                double dz = convert_double(convert_float(wz & 15) / 16.0f);
+                double l = floor(tb_lerp2(dx, dz, s00, s10, s01, s11));
+                outMin[col] = convert_int_rtz(l) + outProf[col] - 8;
+                int qi = ((wx - baseX) >> 2) + quartX * ((wz - baseZ) >> 2);
+                int idBioma = quartIds[qi];
+                int mascara = (idBioma < 0) ? 0 : mascaras[idBioma];
+                int lx = wx & 15;
+                int lz = wz & 15;
+                int bX = (wx & ~15) - baseX;
+                int bZ = (wz & ~15) - baseZ;
+                int k0 = (lz - 1) > 0 ? (lz - 1) : 0;
+                int l0 = (lz + 1) < 15 ? (lz + 1) : 15;
+                int h1 = tb_tope(alturas, bx, bz, bX + lx, bZ + k0);
+                int h2 = tb_tope(alturas, bx, bz, bX + lx, bZ + l0);
+                bool pend = (h2 >= h1 + 4);
+                if (!pend) {
+                    int k1 = (lx - 1) > 0 ? (lx - 1) : 0;
+                    int l1 = (lx + 1) < 15 ? (lx + 1) : 15;
+                    int h3 = tb_tope(alturas, bx, bz, bX + k1, bZ + lz);
+                    int h4 = tb_tope(alturas, bx, bz, bX + l1, bZ + lz);
+                    pend = (h3 >= h4 + 4);
+                }
+                outBits[col] = mascara | (frio[col] << 24) | (pend ? (1 << 25) : 0);
+                for (int iN = 0; iN < rpc; iN++) {
+                    outRuidos[col * rpc + iN] =
+                            (iN < nNodos) ? convert_float(gNodos[iN * nCols + col]) : 0.0f;
+                }
+            }
+            """;
+
+    private static volatile long[] PROG_TABLAS = null;
+
+    /** [DELTA] (2026-10-26) El programa del ensamblaje de tablas (cacheado; un hilo a la vez). */
+    private static long[] programaTablas(OrganelliumGpuDevice dev) {
+        long[] ya = PROG_TABLAS;
+        if (ya != null && ya[0] != 0) {
+            return ya;
+        }
+        synchronized (OrganelliumCoralReglas.class) {
+            ya = PROG_TABLAS;
+            if (ya != null && ya[0] != 0) {
+                return ya;
+            }
+            java.nio.IntBuffer err = BufferUtils.createIntBuffer(1);
+            long prog = CL10.clCreateProgramWithSource(dev.context(),
+                    new CharSequence[]{SRC_ENSAMBLAR_TABLAS}, err);
+            if (prog == 0 || err.get(0) != CL10.CL_SUCCESS) {
+                throw new IllegalStateException(
+                        "clCreateProgramWithSource(tablas) fallo (err=" + err.get(0) + ")");
+            }
+            PointerBuffer devs = MemoryUtil.memCallocPointer(1);
+            devs.put(0, dev.device());
+            int buildErr = CL10.clBuildProgram(prog, devs, "", null, 0);
+            MemoryUtil.memFree(devs);
+            if (buildErr != CL10.CL_SUCCESS) {
+                dev.logBuildError(prog, buildErr);
+                throw new IllegalStateException("clBuildProgram(tablas) fallo (err=" + buildErr
+                        + ")");
+            }
+            java.nio.IntBuffer kErr = BufferUtils.createIntBuffer(1);
+            long kern = CL10.clCreateKernel(prog, "ensamblar_tablas", kErr);
+            if (kern == 0 || kErr.get(0) != CL10.CL_SUCCESS) {
+                throw new IllegalStateException("clCreateKernel(tablas) fallo (err="
+                        + kErr.get(0) + ")");
+            }
+            long[] out = new long[]{prog, kern};
+            PROG_TABLAS = out;
+            return out;
+        }
+    }
+
+    /** [DELTA] (2026-10-26) B1: aviso lento del ensamblaje de tablas (mismo patron). */
+    private static final java.util.concurrent.atomic.AtomicLong TABLAS_LENTO =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * [DELTA] (2026-10-26) B1-FASE 1: ensambla las tablas de reglas en el device (el bucle
+     * por columna de `tablasDeReglas` menos registro, frio y jitter, que trae el host).
+     * Con `false` del gate o cualquier fallo devuelve null (fallback CPU integro).
+     *
+     * @return {bufProf, bufSec, bufMin, bufBits, bufRuidos} en VRAM, o null.
+     */
+    static long[] tablasEn(OrganelliumGpuDevice dev,
+                           double[] gSup, double[] gSupSec, double[] gNodosPlano,
+                           double[] jit, double[] esquinas,
+                           int[] quartIds, int[] mascaras, byte[] frio, int[] alturas,
+                           int baseX, int baseZ, int bx, int bz, int quartX,
+                           int celdaBaseX, int celdaBaseZ, int celdasX,
+                           int nNodos, int rpc, int nCols) {
+        if (nCols <= 0 || rpc <= 0) {
+            return null;
+        }
+        long t0 = System.nanoTime();
+        long ctx = dev.context();
+        long queue = dev.queue();
+        java.nio.IntBuffer bErr = BufferUtils.createIntBuffer(1);
+        long bSup = 0L;
+        long bSec = 0L;
+        long bNod = 0L;
+        long bJit = 0L;
+        long bEsq = 0L;
+        long bQui = 0L;
+        long bMas = 0L;
+        long bFri = 0L;
+        long bAlt = 0L;
+        long oProf = 0L;
+        long oSec = 0L;
+        long oMin = 0L;
+        long oBits = 0L;
+        long oRui = 0L;
+        boolean transferidas = false;
+        try {
+            bSup = doubles(ctx, gSup, bErr);
+            bSec = doubles(ctx, gSupSec, bErr);
+            bNod = doubles(ctx, gNodosPlano, bErr);
+            bJit = doubles(ctx, jit, bErr);
+            bEsq = doubles(ctx, esquinas, bErr);
+            bQui = ints(ctx, quartIds, bErr);
+            bMas = ints(ctx, mascaras, bErr);
+            bFri = bytesBuf(ctx, frio);
+            bAlt = ints(ctx, alturas, bErr);
+            oProf = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE,
+                    (long) nCols * 4L, bErr);
+            oSec = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE,
+                    (long) nCols * 4L, bErr);
+            oMin = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE,
+                    (long) nCols * 4L, bErr);
+            oBits = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE,
+                    (long) nCols * 4L, bErr);
+            oRui = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE,
+                    (long) nCols * rpc * 4L, bErr);
+            if (bSup == 0 || bSec == 0 || bNod == 0 || bJit == 0 || bEsq == 0 || bQui == 0
+                    || bMas == 0 || bFri == 0 || bAlt == 0
+                    || oProf == 0 || oSec == 0 || oMin == 0 || oBits == 0 || oRui == 0
+                    || bErr.get(0) != CL10.CL_SUCCESS) {
+                return null;
+            }
+            long[] pk = programaTablas(dev);
+            long kern = pk[1];
+            if (pk[0] == 0 || kern == 0) {
+                return null;
+            }
+            int a = 0;
+            CL10.clSetKernelArg1p(kern, a++, bSup);
+            CL10.clSetKernelArg1p(kern, a++, bSec);
+            CL10.clSetKernelArg1p(kern, a++, bNod);
+            CL10.clSetKernelArg1p(kern, a++, bJit);
+            CL10.clSetKernelArg1p(kern, a++, bEsq);
+            CL10.clSetKernelArg1p(kern, a++, bQui);
+            CL10.clSetKernelArg1p(kern, a++, bMas);
+            CL10.clSetKernelArg1p(kern, a++, bFri);
+            CL10.clSetKernelArg1p(kern, a++, bAlt);
+            CL10.clSetKernelArg1i(kern, a++, baseX);
+            CL10.clSetKernelArg1i(kern, a++, baseZ);
+            CL10.clSetKernelArg1i(kern, a++, bx);
+            CL10.clSetKernelArg1i(kern, a++, bz);
+            CL10.clSetKernelArg1i(kern, a++, quartX);
+            CL10.clSetKernelArg1i(kern, a++, celdaBaseX);
+            CL10.clSetKernelArg1i(kern, a++, celdaBaseZ);
+            CL10.clSetKernelArg1i(kern, a++, celdasX);
+            CL10.clSetKernelArg1i(kern, a++, nNodos);
+            CL10.clSetKernelArg1i(kern, a++, rpc);
+            CL10.clSetKernelArg1i(kern, a++, nCols);
+            CL10.clSetKernelArg1p(kern, a++, oProf);
+            CL10.clSetKernelArg1p(kern, a++, oSec);
+            CL10.clSetKernelArg1p(kern, a++, oMin);
+            CL10.clSetKernelArg1p(kern, a++, oBits);
+            CL10.clSetKernelArg1p(kern, a++, oRui);
+            PointerBuffer gws = MemoryUtil.memCallocPointer(1);
+            gws.put(0, ((long) nCols + 63L) / 64L * 64L);
+            PointerBuffer lws = MemoryUtil.memCallocPointer(1);
+            lws.put(0, 64);
+            try {
+                int err = CL10.clEnqueueNDRangeKernel(queue, kern, 1, null, gws, lws, null,
+                        GpuPerfil.evento("tablas"));
+                if (err != CL10.CL_SUCCESS) {
+                    return null;
+                }
+                CL10.clFinish(queue);
+            } finally {
+                MemoryUtil.memFree(gws);
+                MemoryUtil.memFree(lws);
+            }
+            long ms = (System.nanoTime() - t0) / 1_000_000L;
+            if (ms >= 40 && TABLAS_LENTO.incrementAndGet() <= 8) {
+                LOGGER.info("[W-GPU reglas] tablasEn LENTO: cols={} {}ms", nCols, ms);
+            }
+            transferidas = true;
+            return new long[]{oProf, oSec, oMin, oBits, oRui};
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU reglas] tablasEn fallo ({}); fallback CPU", t.toString());
+            return null;
+        } finally {
+            CL10.clReleaseMemObject(bSup);
+            CL10.clReleaseMemObject(bSec);
+            CL10.clReleaseMemObject(bNod);
+            CL10.clReleaseMemObject(bJit);
+            CL10.clReleaseMemObject(bEsq);
+            CL10.clReleaseMemObject(bQui);
+            CL10.clReleaseMemObject(bMas);
+            CL10.clReleaseMemObject(bFri);
+            CL10.clReleaseMemObject(bAlt);
+            // Las salidas solo se liberan si NO se entregaron (sin esto, un fallo a mitad de
+            // camino dejaba 5 buffers colgados por celda: fuga lenta pero fuga).
+            if (!transferidas) {
+                if (oProf != 0) CL10.clReleaseMemObject(oProf);
+                if (oSec != 0) CL10.clReleaseMemObject(oSec);
+                if (oMin != 0) CL10.clReleaseMemObject(oMin);
+                if (oBits != 0) CL10.clReleaseMemObject(oBits);
+                if (oRui != 0) CL10.clReleaseMemObject(oRui);
+            }
+        }
+    }
+
+    /** [DELTA] (2026-10-26) B1: doubles del host (los ruidos de P1 son `double[]`). */
+    private static long doubles(long ctx, double[] arr, java.nio.IntBuffer err) {
+        java.nio.ByteBuffer bb = BufferUtils.createByteBuffer(Math.max(8, arr.length * 8));
+        bb.asDoubleBuffer().put(arr);
+        return CL10.clCreateBuffer(ctx,
+                (long) CL10.CL_MEM_READ_ONLY | (long) CL10.CL_MEM_COPY_HOST_PTR, bb, err);
+    }
+
+    /** [DELTA] (2026-10-26) B1: bytes del host (frio por columna). */
+    private static long bytesBuf(long ctx, byte[] arr) {
+        java.nio.IntBuffer err = BufferUtils.createIntBuffer(1);
+        long buf = CL10.clCreateBuffer(ctx,
+                (long) CL10.CL_MEM_READ_ONLY | (long) CL10.CL_MEM_COPY_HOST_PTR,
+                bytes0(arr), err);
+        if (buf == 0 || err.get(0) != CL10.CL_SUCCESS) {
+            throw new IllegalStateException("clCreateBuffer(reglas bytes) fallo (err="
+                    + err.get(0) + ")");
+        }
+        return buf;
+    }
+
+    private static java.nio.ByteBuffer bytes0(byte[] arr) {
+        java.nio.ByteBuffer bb = BufferUtils.createByteBuffer(Math.max(1, arr.length));
+        bb.put(arr);
+        bb.rewind();
+        return bb;
     }
 
     private static void dispatch(OrganelliumGpuDevice dev, long kern, int n) {

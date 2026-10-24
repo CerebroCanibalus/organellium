@@ -175,6 +175,16 @@ public final class OrganelliumCoralRinon {
             return this.nx * this.nz;
         }
 
+        /** [DELTA] (2026-10-26) B1: el tablero densificado para el device (ausente = MIN_VALUE). */
+        public int[] plano() {
+            int[] out = new int[this.nx * this.nz];
+            for (int i = 0; i < out.length; i++) {
+                out[i] = (this.hechas[i >>> 6] & (1L << (i & 63))) != 0L
+                        ? this.niveles[i] : Integer.MIN_VALUE;
+            }
+            return out;
+        }
+
         public int listas() {
             int n = 0;
             for (long l : this.hechas) {
@@ -590,6 +600,197 @@ public final class OrganelliumCoralRinon {
             spread = new double[n];
             lava = new double[n];
         }
+    }
+
+    /**
+     * [DELTA] (2026-10-26) B1: kill-switch del ensamblaje en device (default OFF).
+     * Enciende el camino `rejillaEnDispositivo` + `calcularEnDispositivo` (el bucle CPU de
+     * `estadoDeHojas` y los 3 uploads de tablas desaparecen; el fallback CPU queda intacto).
+     */
+    static final boolean ENSAMBLE_RINON =
+            Boolean.getBoolean("organellium.coral.ensamble.gpu");
+
+    /**
+     * [DELTA] (2026-10-26) B1-FASE 1: la rejilla entera en el device. Requiere el tablero
+     * COMPLETO (si falta una columna, fallback CPU: el kernel no contempla ausencias).
+     * La memo de rejilla NO se consulta ni se rellena en este camino (documentado: su valor
+     * era deduplicar entre celdas vecinas; el recompute en device es mas barato que un sync).
+     *
+     * @return buffers {niveles, tipos, centros} en VRAM + geometria, o null (fallback CPU).
+     * El llamador los libera.
+     */
+    static final class RejillaDev {
+        final long bufNiveles;
+        final long bufTipos;
+        final long bufCentros;
+        final int gsX;
+        final int gsY;
+        final int gsZ;
+        final int minGX;
+        final int minGY;
+        final int minGZ;
+        final int n;
+
+        RejillaDev(long bufNiveles, long bufTipos, long bufCentros,
+                   int gsX, int gsY, int gsZ, int minGX, int minGY, int minGZ, int n) {
+            this.bufNiveles = bufNiveles;
+            this.bufTipos = bufTipos;
+            this.bufCentros = bufCentros;
+            this.gsX = gsX;
+            this.gsY = gsY;
+            this.gsZ = gsZ;
+            this.minGX = minGX;
+            this.minGY = minGY;
+            this.minGZ = minGZ;
+            this.n = n;
+        }
+    }
+
+    static RejillaDev rejillaEnDispositivo(OrganelliumGpuDevice dev, NoiseRouter router,
+                                            PositionalRandomFactory random,
+                                            Parametros params, Memoria mem,
+                                            Superficies donde,
+                                            int bx0, int by0, int bz0,
+                                            int blocksX, int blocksY, int blocksZ,
+                                            int topeY) {
+        if (!(donde instanceof Tablero tab) || tab.listas() != tab.columnas()) {
+            return null;
+        }
+        int minGX = Math.floorDiv(bx0 - 5, 16);
+        int maxGX = Math.floorDiv(bx0 + blocksX - 1 - 5, 16) + 1;
+        int minGY = Math.floorDiv(by0 + 1, 12) - 1;
+        int maxGY = Math.floorDiv(by0 + blocksY - 1 + 1, 12) + 1;
+        if (topeY != Integer.MAX_VALUE) {
+            int util = Math.floorDiv(Math.max(topeY, by0) + 1, 12) + 1;
+            maxGY = Math.min(maxGY, Math.max(util, minGY));
+        }
+        int minGZ = Math.floorDiv(bz0 - 5, 16);
+        int maxGZ = Math.floorDiv(bz0 + blocksZ - 1 - 5, 16) + 1;
+        int gsX = maxGX - minGX + 1;
+        int gsY = maxGY - minGY + 1;
+        int gsZ = maxGZ - minGZ + 1;
+        int celdas = gsX * gsY * gsZ;
+        Hojas hojas = REJILLA_GPU ? loteHojasTodo(minGX, minGY, minGZ, gsX, gsY, gsZ,
+                router, random) : null;
+        if (hojas == null) {
+            return null;
+        }
+        Long semilla = OrganelliumRngPosicional.semillaDe(random);
+        int[] centros = new int[celdas * 3];
+        int[] c = new int[3];
+        for (int j = 0; j < gsY; j++) {
+            for (int k = 0; k < gsZ; k++) {
+                for (int i = 0; i < gsX; i++) {
+                    int gi = (j * gsZ + k) * gsX + i;
+                    rango(random, semilla, minGX + i, minGY + j, minGZ + k, c);
+                    centros[gi * 3] = c[0];
+                    centros[gi * 3 + 1] = c[1];
+                    centros[gi * 3 + 2] = c[2];
+                }
+            }
+        }
+        OrganelliumGpuRinon.AguaGlobal g = params.global();
+        long[] bufs = OrganelliumGpuRinon.ensamblarEn(dev, centros,
+                hojas.erosion, hojas.depth, hojas.flood, hojas.spread, hojas.lava,
+                tab.plano(), tab.origenX(), tab.origenZ(), tab.lado(), tab.nx(), tab.nz(),
+                g.nivelLava(), g.nivelAgua(), g.tipoAgua(),
+                net.minecraft.world.level.dimension.DimensionType.WAY_BELOW_MIN_Y,
+                celdas);
+        if (bufs == null) {
+            return null;
+        }
+        return new RejillaDev(bufs[0], bufs[1], bufs[2],
+                gsX, gsY, gsZ, minGX, minGY, minGZ, celdas);
+    }
+
+    /**
+     * [DELTA] (2026-10-26) B1: `loteHojas` sobre TODAS las celdas (sin mirar la memo). El camino
+     * device no usa la memo (ver `rejillaEnDispositivo`); pedir solo fallos dejaria huecos.
+     */
+    private static Hojas loteHojasTodo(int minGX, int minGY, int minGZ, int gsX, int gsY,
+                                       int gsZ, NoiseRouter router,
+                                       PositionalRandomFactory random) {
+        int celdas = gsX * gsY * gsZ;
+        int[] mx = new int[celdas];
+        int[] my = new int[celdas];
+        int[] mz = new int[celdas];
+        Long semilla = OrganelliumRngPosicional.semillaDe(random);
+        int[] c = new int[3];
+        for (int j = 0; j < gsY; j++) {
+            for (int k = 0; k < gsZ; k++) {
+                for (int i = 0; i < gsX; i++) {
+                    int gi = (j * gsZ + k) * gsX + i;
+                    rango(random, semilla, minGX + i, minGY + j, minGZ + k, c);
+                    mx[gi] = c[0];
+                    my[gi] = c[1];
+                    mz[gi] = c[2];
+                }
+            }
+        }
+        return ondaHojas(router, mx, my, mz, celdas);
+    }
+
+    /**
+     * [DELTA] (2026-10-26) B1: la onda de las 5 hojas para N puntos COMPLETOS (centros ya
+     * resueltos, un punto por celda de rejilla). Comun a `loteHojasTodo` (device) y a los
+     * tests. Null = algun lote fallo (fallback CPU).
+     */
+    private static Hojas ondaHojas(NoiseRouter router, int[] mx, int[] my, int[] mz, int n) {
+        if (n <= 0) {
+            return null;
+        }
+        long t0 = System.nanoTime();
+        int[] sx = new int[n];
+        int[] sy = new int[n];
+        int[] sz = new int[n];
+        int[] lx = new int[n];
+        int[] ly = new int[n];
+        int[] lz = new int[n];
+        for (int m = 0; m < n; m++) {
+            int x = mx[m];
+            int y = my[m];
+            int z = mz[m];
+            sx[m] = Math.floorDiv(x, 16);
+            sy[m] = Math.floorDiv(y, 40);
+            sz[m] = Math.floorDiv(z, 16);
+            lx[m] = Math.floorDiv(x, 64);
+            ly[m] = Math.floorDiv(y, 40);
+            lz[m] = Math.floorDiv(z, 64);
+        }
+        double[] e;
+        double[] d;
+        double[] f;
+        java.util.List<double[]> onda3 = OrganelliumCoralRuidosGpu.onda(
+                java.util.Arrays.asList(router.erosion(), router.depth(),
+                        router.fluidLevelFloodednessNoise()),
+                mx, my, mz);
+        if (onda3 != null) {
+            e = onda3.get(0);
+            d = onda3.get(1);
+            f = onda3.get(2);
+        } else {
+            e = loteDensidad(router.erosion(), mx, my, mz);
+            d = e == null ? null : loteDensidad(router.depth(), mx, my, mz);
+            f = d == null ? null
+                    : loteDensidad(router.fluidLevelFloodednessNoise(), mx, my, mz);
+        }
+        double[] s = f == null ? null
+                : loteDensidad(router.fluidLevelSpreadNoise(), sx, sy, sz);
+        double[] l = s == null ? null : loteDensidad(router.lavaNoise(), lx, ly, lz);
+        if (l == null) {
+            return null;
+        }
+        Hojas h = new Hojas(n);
+        for (int m = 0; m < n; m++) {
+            h.erosion[m] = e[m];
+            h.depth[m] = d[m];
+            h.flood[m] = f[m];
+            h.spread[m] = s[m];
+            h.lava[m] = l[m];
+        }
+        MS_HOJAS.addAndGet(System.nanoTime() - t0);
+        N_HOJAS.incrementAndGet();
+        return h;
     }
 
     public static final java.util.concurrent.atomic.AtomicLong MS_HOJAS =

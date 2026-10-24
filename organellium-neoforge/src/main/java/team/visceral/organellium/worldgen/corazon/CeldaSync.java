@@ -33,16 +33,22 @@ public final class CeldaSync {
     /** Los estados de una celda. {@code CEDIDA} = todos sus chunks se fueron a vanilla ANTES de publicar. */
     public enum Estado { LIBRE, PEDIDA, EN_COLA, PRODUCIENDO, LISTA, CERRADA, CEDIDA }
 
-    /** Chunks por celda (4x4). */
+    /** Chunks por celda (LADO x LADO; 4x4 = 16 hoy, 8x8 = 64 con B2).
+     *
+     * <p>[DELTA] (2026-10-26) B2: mascara de 64 bits (`long`) en vez de 16. Con LADO=4 el
+     * valor es IDENTICO al de siempre (los 16 bits bajos); con LADO=8 usa los 64.
+     */
     public static final int CHUNKS = CorazonCeldas.LADO * CorazonCeldas.LADO;
 
-    private static final int TODOS = (1 << CHUNKS) - 1;
+    private static final long TODOS =
+            CHUNKS >= 64 ? -1L : (1L << CHUNKS) - 1L;
 
     /** Desperdicio contado: celdas producidas que ya no las queria nadie. */
     private static final AtomicLong CEDIDAS = new AtomicLong();
     private static final AtomicLong CREADAS = new AtomicLong();
 
-    private final AtomicInteger necesarios = new AtomicInteger(TODOS);
+    private final java.util.concurrent.atomic.AtomicLong necesarios =
+            new java.util.concurrent.atomic.AtomicLong(TODOS);
     private final AtomicInteger servidos = new AtomicInteger();
     private final AtomicInteger cedidos = new AtomicInteger();
     private final AtomicLong pedidaEn = new AtomicLong();
@@ -50,10 +56,10 @@ public final class CeldaSync {
     private volatile long plazoNs = Long.MAX_VALUE;
     private volatile Estado estado = Estado.LIBRE;
 
-    /** [DELTA] El bit de un chunk DENTRO de su celda (0..15). */
+    /** [DELTA] El bit de un chunk DENTRO de su celda (0..CHUNKS-1). */
     public static int bit(int chunkX, int chunkZ) {
         return (chunkX & CorazonCeldas.MASCARA)
-                | ((chunkZ & CorazonCeldas.MASCARA) << 2);
+                | ((chunkZ & CorazonCeldas.MASCARA) << CorazonCeldas.DESPLAZAMIENTO);
     }
 
     /** [DELTA] Declara interes por un chunk de la celda.
@@ -62,7 +68,7 @@ public final class CeldaSync {
      *         {@code false} si ese chunk ya se sirvio/cedio o si ya habia interes.
      */
     public synchronized boolean pedir(int bit, long plazo) {
-        int m = 1 << bit;
+        long m = 1L << bit;
         if ((this.necesarios.get() & m) == 0) {
             return false;             // ese chunk ya se sirvio o se cedio
         }
@@ -80,9 +86,9 @@ public final class CeldaSync {
 
     /** [DELTA] El chunk se sirvio: el estado de la celda lo sabe en el acto. */
     public void servir(int bit) {
-        int m = 1 << bit;
+        long m = 1L << bit;
         while (true) {
-            int v = this.necesarios.get();
+            long v = this.necesarios.get();
             if ((v & m) == 0) {
                 return;               // ya estaba servido/cedido (idempotente)
             }
@@ -97,9 +103,9 @@ public final class CeldaSync {
     /** [DELTA] El chunk se fue a vanilla: se apaga su bit. Si se apaga el ULTIMO antes de publicar,
      * la produccion fue puro desperdicio y queda CONTADA ({@code CEDIDA}). */
     public void ceder(int bit) {
-        int m = 1 << bit;
+        long m = 1L << bit;
         while (true) {
-            int v = this.necesarios.get();
+            long v = this.necesarios.get();
             if ((v & m) == 0) {
                 return;
             }
@@ -178,7 +184,7 @@ public final class CeldaSync {
     }
 
     public int faltan() {
-        return Integer.bitCount(this.necesarios.get());
+        return Long.bitCount(this.necesarios.get());
     }
 
     // ---- contadores globales (para el resumen; no son estado por celda) ----

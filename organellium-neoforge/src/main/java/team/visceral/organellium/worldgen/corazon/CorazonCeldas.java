@@ -17,8 +17,25 @@ package team.visceral.organellium.worldgen.corazon;
  */
 public final class CorazonCeldas {
 
-    /** Chunks por lado de la celda (= {@code REGION_AXIS} del productor del coral). */
-    public static final int LADO = 4;
+    /** Chunks por lado de la celda (= {@code REGION_AXIS} del productor del coral).
+     *
+     * <p>[DELTA] (2026-10-26) B2: configurable (`organellium.coral.celda.lado`, default 4 =
+     * hoy). Potencia de 2 (la alineacion por mascara lo exige), maximo 8 (la mascara de
+     * `CeldaSync` es de 64 bits). PENDIENTE para activar 8: cobertura multi-region del
+     * lattice (ver `docs/plans/coral-fusion.md` §3); con 4 IDENTICO a siempre.
+     */
+    public static final int LADO = lado();
+
+    private static int lado() {
+        int l = Math.max(1, Integer.getInteger("organellium.coral.celda.lado", 4));
+        if (Integer.bitCount(l) != 1 || l > 8) {
+            return 4;
+        }
+        return l;
+    }
+
+    /** El desplazamiento del bit de celda (log2 de LADO, para `CeldaSync.bit`). */
+    public static final int DESPLAZAMIENTO = Integer.numberOfTrailingZeros(LADO);
 
     /** La mascara de alineacion (4 = potencia de 2). */
     public static final int MASCARA = LADO - 1;

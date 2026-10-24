@@ -352,13 +352,42 @@ public final class OrganelliumCoralCuadro {
                     "[W-GPU coral] tablero: {} columnas ({} listas), {} precargadas",
                     tablero.columnas(), tablero.listas(), precargadasTablero);
         }
-        var tablasRinon = OrganelliumCoralRinon.tablas(bx0, by0, bz0, bx, by, bz, a.router(),
-                a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
-                        a.cellHeight()), a.memoria(), topeDeLaCorona(cons.alturas, by0), tablero);
-        long hTab = hito(dev, "tablasRinon", reparto, hSup);
-        OrganelliumGpuRinon.calcularEn(dev, tablasRinon, a.global(), bx0, by0, bz0, bx, by, bz,
-                OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
-                cons.bufField(), cons.bufFluido());
+        // [DELTA] (2026-10-26) B1-FASE 1: con el flag, la rejilla se ensambla EN EL DEVICE y el
+        // rinon consume sus buffers (los 3 uploads de tablas y el bucle CPU desaparecen).
+        // Cualquier fallo (tablero incompleto, build, kernel) cae al camino CPU integro: los
+        // valores son los mismos, el camino nuevo solo se salta idas y vueltas.
+        var rejillaDev = OrganelliumCoralRinon.ENSAMBLE_RINON
+                ? OrganelliumCoralRinon.rejillaEnDispositivo(dev, a.router(), a.azar(),
+                        new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
+                                a.cellHeight()), a.memoria(), tablero,
+                        bx0, by0, bz0, bx, by, bz, topeDeLaCorona(cons.alturas, by0))
+                : null;
+        long hTab;
+        if (rejillaDev != null) {
+            hTab = hito(dev, "tablasRinon", reparto, hSup);
+            try {
+                OrganelliumGpuRinon.calcularEnDispositivo(dev, rejillaDev.bufCentros,
+                        rejillaDev.bufNiveles, rejillaDev.bufTipos,
+                        rejillaDev.gsX, rejillaDev.gsY, rejillaDev.gsZ,
+                        rejillaDev.minGX, rejillaDev.minGY, rejillaDev.minGZ,
+                        a.global(), bx0, by0, bz0, bx, by, bz,
+                        OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
+                        cons.bufField(), cons.bufFluido());
+            } finally {
+                org.lwjgl.opencl.CL10.clReleaseMemObject(rejillaDev.bufNiveles);
+                org.lwjgl.opencl.CL10.clReleaseMemObject(rejillaDev.bufTipos);
+                org.lwjgl.opencl.CL10.clReleaseMemObject(rejillaDev.bufCentros);
+            }
+        } else {
+            var tablasRinon = OrganelliumCoralRinon.tablas(bx0, by0, bz0, bx, by, bz, a.router(),
+                    a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(),
+                            a.altura(), a.cellHeight()), a.memoria(),
+                    topeDeLaCorona(cons.alturas, by0), tablero);
+            hTab = hito(dev, "tablasRinon", reparto, hSup);
+            OrganelliumGpuRinon.calcularEn(dev, tablasRinon, a.global(), bx0, by0, bz0, bx, by, bz,
+                    OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
+                    cons.bufField(), cons.bufFluido());
+        }
         long hRin = hito(dev, "rinon", reparto, hTab);
         long t3 = System.nanoTime();
 
@@ -376,14 +405,37 @@ public final class OrganelliumCoralCuadro {
         var programa = OrganelliumCoralReglas.compilar(a.reglas(), paleta.idPorEstado(),
                 a.minGenY(), a.genDepth());
         long t5a = System.nanoTime();
-        var tablasReglas = tablasDeReglas(bx0, bz0, bx, bz, cons.alturas, a,
-                programa.ruidosPorColumna(), tablero);
+        // [DELTA] (2026-10-26) B1-FASE 1: con el flag, las tablas se ensamblan en el device y
+        // `aplicarEnDispositivo` las consume SIN subirlas. Cualquier fallo cae al camino CPU
+        // (mismos valores; el device solo evita el bucle y los 5 uploads).
+        long[] tablasDev = OrganelliumCoralRinon.ENSAMBLE_RINON
+                ? tablasReglasEnDispositivo(bx0, bz0, bx, bz, cons.alturas, a,
+                        programa.ruidosPorColumna(), tablero)
+                : null;
+        var tablasReglas = tablasDev == null
+                ? tablasDeReglas(bx0, bz0, bx, bz, cons.alturas, a,
+                        programa.ruidosPorColumna(), tablero)
+                : null;
         long t5b = System.nanoTime();
         OrganelliumCoralGpu.topes(dev, cons, bx, by, bz, idAire);
         long hTop = hito(dev, "topes", reparto, hCom);
         long t5c = System.nanoTime();
-        OrganelliumCoralReglas.aplicarEn(dev, programa, tablasReglas, cons.bufIds(), cons.bufTopes(),
-                bx, by, bz, bx0, by0, bz0, idRoca, idAgua, idLava, idAire);
+        if (tablasDev != null) {
+            try {
+                OrganelliumCoralReglas.aplicarEnDispositivo(dev, programa,
+                        tablasDev[0], tablasDev[1], tablasDev[2], tablasDev[3], tablasDev[4],
+                        cons.bufIds(), cons.bufTopes(),
+                        bx, by, bz, bx0, by0, bz0, idRoca, idAgua, idLava, idAire,
+                        programa.ruidosPorColumna());
+            } finally {
+                for (long b : tablasDev) {
+                    org.lwjgl.opencl.CL10.clReleaseMemObject(b);
+                }
+            }
+        } else {
+            OrganelliumCoralReglas.aplicarEn(dev, programa, tablasReglas, cons.bufIds(),
+                    cons.bufTopes(), bx, by, bz, bx0, by0, bz0, idRoca, idAgua, idLava, idAire);
+        }
         long hReg = hito(dev, "reglas", reparto, hTop);
         long t5d = System.nanoTime();
 
@@ -566,6 +618,18 @@ public final class OrganelliumCoralCuadro {
             return this.mascaras.get(id);
         }
 
+        /**
+         * [DELTA] (2026-10-26) B1: las mascaras en un array por id (el device necesita la tabla
+         * completa; el camino CPU las pide por columna). `id < 0` o fuera de rango => 0.
+         */
+        int[] mascarasPorId() {
+            int[] out = new int[this.mascaras.size()];
+            for (int i = 0; i < out.length; i++) {
+                out[i] = this.mascaras.get(i);
+            }
+            return out;
+        }
+
         boolean frio(int id, net.minecraft.core.BlockPos pos) {
             return this.holders.get(id).value().coldEnoughToSnow(pos);
         }
@@ -732,14 +796,19 @@ public final class OrganelliumCoralCuadro {
                     OrganelliumCoralRuidosGpu.superficie(ss) != null,
                     OrganelliumCoralRuidosGpu.secundaria(ss) != null);
         }
+        // [DELTA] (2026-10-26) B1: la parte HOST del bucle (jitter, bioma por quart y frio) se
+        // extrae a `hostPorColumna` para que el camino CPU y el camino device usen LA MISMA
+        // fuente (mismo orden de consulta al registro => mismos valores bit a bit).
+        HostReglas host = hostPorColumna(baseX, baseZ, bx, bz, alturas, a, azar, quartX,
+                tablaBiomas, nCols);
+        nBioma += host.biomaNs;
+        nJitter += host.jitterNs;
         for (int z = 0; z < bz; z++) {
             for (int x = 0; x < bx; x++) {
                 int col = x + bx * z;
                 int wx = baseX + x;
                 int wz = baseZ + z;
-                long tj = System.nanoTime();
-                double jit = azar != null ? azar.at(wx, 0, wz).nextDouble() * 0.25 : 0.0;
-                nJitter += System.nanoTime() - tj;
+                double jit = host.jit[col];
                 profundidad[col] = gSup != null
                         ? (int) (gSup[col] * 2.75 + 3.0 + jit)
                         : sistema.getSurfaceDepth(wx, wz);
@@ -757,26 +826,13 @@ public final class OrganelliumCoralCuadro {
                         (double) (float) (wz & 15) / 16.0, s00, s10, s01, s11));
                 minSuperficie[col] = (int) l + profundidad[col] - 8;
 
-                long tb = System.nanoTime();
-                int idBioma = -1;
-                if (a.bioma() != null) {
-                    // [DELTA] El CACHE POR QUART es una LECTURA de array (antes: un Long empaquetado
-                    // + el hash de un long POR COLUMNA). (^o^)
-                    int qi = ((wx - baseX) >> 2) + quartX * ((wz - baseZ) >> 2);
-                    idBioma = biomasQuart[qi];
-                    if (idBioma < 0) {
-                        idBioma = tablaBiomas.id(a.bioma().en(wx, wz));
-                        biomasQuart[qi] = idBioma;
-                    }
-                }
-                nBioma += System.nanoTime() - tb;
+                int idBioma = host.quartIds[col];
                 int mascara = 0;
                 if (idBioma < 0) {
                     avisarSinBioma();
                 } else {
                     mascara = tablaBiomas.mascara(idBioma);
-                    posTemp.set(wx, alturas[col] + 1, wz);
-                    if (tablaBiomas.frio(idBioma, posTemp)) {
+                    if (host.frio[col] != 0) {
                         mascara |= 1 << OrganelliumCoralReglas.BIT_TEMPERATURA;
                     }
                 }
@@ -801,7 +857,155 @@ public final class OrganelliumCoralCuadro {
                 ruidos, Math.max(1, ruidosPorCol));
     }
 
-    /** [DELTA] vanilla: el nivel de superficie preliminar de una columna (con la cache del riÃƒÆ’Ã‚Â±on). */
+    /**
+     * [DELTA] (2026-10-26) B1: la parte HOST de las tablas de reglas (jitter posicional, bioma
+     * por quart y frio por columna). Una sola fuente para el camino CPU y el device: el orden
+     * de consulta al registro es el MISMO (columna a columna, cache por quart) => valores
+     * identicos. `bioma` null => ids -1 (las reglas de bioma no se aplican, como siempre).
+     */
+    record HostReglas(double[] jit, int[] quartIds, byte[] frio, long jitterNs, long biomaNs) {
+    }
+
+    private static HostReglas hostPorColumna(int baseX, int baseZ, int bx, int bz, int[] alturas,
+                                             Ajustes a, net.minecraft.world.level.levelgen
+                                                     .PositionalRandomFactory azar,
+                                             int quartX, TablaBiomas tablaBiomas, int nCols) {
+        double[] jit = new double[nCols];
+        int[] quartIds = new int[nCols];
+        byte[] frio = new byte[nCols];
+        // [DELTA] La cache POR QUART se queda: `en(wx,wz)` cuesta 20-30 us (6 ruidos + busqueda
+        // multi-noise) y por columna serian 4.096 consultas por celda (118-243 ms medidos). Se
+        // resuelve en el MISMO orden que siempre (columna a columna) => mismos valores.
+        int quartZ = bz > 0 ? (nCols / Math.max(1, bx)) / 4 : 0;
+        int[] biomasQuart = new int[Math.max(1, quartX * Math.max(1, quartZ))];
+        java.util.Arrays.fill(biomasQuart, -1);
+        net.minecraft.core.BlockPos.MutableBlockPos posTemp =
+                new net.minecraft.core.BlockPos.MutableBlockPos();
+        long nJitter = 0L;
+        long nBioma = 0L;
+        for (int z = 0; z < bz; z++) {
+            for (int x = 0; x < bx; x++) {
+                int col = x + bx * z;
+                int wx = baseX + x;
+                int wz = baseZ + z;
+                long tj = System.nanoTime();
+                jit[col] = azar != null ? azar.at(wx, 0, wz).nextDouble() * 0.25 : 0.0;
+                nJitter += System.nanoTime() - tj;
+                long tb = System.nanoTime();
+                int idBioma = -1;
+                if (a.bioma() != null) {
+                    int qi = ((wx - baseX) >> 2) + quartX * ((wz - baseZ) >> 2);
+                    idBioma = biomasQuart[qi];
+                    if (idBioma < 0) {
+                        idBioma = tablaBiomas.id(a.bioma().en(wx, wz));
+                        biomasQuart[qi] = idBioma;
+                    }
+                }
+                nBioma += System.nanoTime() - tb;
+                quartIds[col] = idBioma;
+                if (idBioma >= 0) {
+                    posTemp.set(wx, alturas[col] + 1, wz);
+                    frio[col] = (byte) (tablaBiomas.frio(idBioma, posTemp) ? 1 : 0);
+                }
+            }
+        }
+        return new HostReglas(jit, quartIds, frio, nJitter, nBioma);
+    }
+
+    /**
+     * [DELTA] (2026-10-26) B1-FASE 1: las tablas de reglas EN EL DEVICE. Mismo contrato que
+     * `tablasDeReglas` (mismos valores) pero devuelve los 5 buffers en VRAM para
+     * `aplicarEnDispositivo`; null = fallback al camino CPU (que sigue intacto).
+     *
+     * <p>Lo unico que NO va al device: el bioma (registro/datapack), el frio (vanilla con su
+     * cache de temperatura) y el jitter (PRNG). Medidos en 3-4 ms + ~0 + ~0: son baratos y no
+     * son aritmetica vectorizable. Todo el resto (profundidad, esquinas, pendiente, bits y
+     * ruidos) si va.
+     */
+    static long[] tablasReglasEnDispositivo(int baseX, int baseZ, int bx, int bz, int[] alturas,
+                                            Ajustes a, int ruidosPorCol,
+                                            OrganelliumCoralRinon.Superficies donde) {
+        var sistema = a.estado().surfaceSystem();
+        List<Object> nodosBioma = OrganelliumCoralReglas.nodosDeBioma(a.reglas());
+        List<Object> nodosRuido = OrganelliumCoralReglas.nodosDeRuido(a.reglas());
+        int nCols = bx * bz;
+        int quartX = bx / 4;
+        TablaBiomas tablaBiomas = new TablaBiomas(nodosBioma);
+        int nNodosRuido = Math.min(nodosRuido.size(), ruidosPorCol);
+        int rpc = Math.max(1, ruidosPorCol);
+        net.minecraft.world.level.levelgen.synth.NormalNoise[] ruidosNodo =
+                new net.minecraft.world.level.levelgen.synth.NormalNoise[nNodosRuido];
+        for (int i = 0; i < nNodosRuido; i++) {
+            ruidosNodo[i] = OrganelliumCoralReglas.ruidoDe(nodosRuido.get(i),
+                    a.estado()::getOrCreateNoise);
+        }
+        int[] colX = new int[nCols];
+        int[] colZ = new int[nCols];
+        for (int z = 0, i = 0; z < bz; z++) {
+            for (int x = 0; x < bx; x++, i++) {
+                colX[i] = baseX + x;
+                colZ[i] = baseZ + z;
+            }
+        }
+        Object ss = sistema;
+        int celdasX = bx / 16 + 1;
+        int celdasZ = bz / 16 + 1;
+        int celdaBaseX = baseX >> 4;
+        int celdaBaseZ = baseZ >> 4;
+        double[] esquinas = new double[celdasX * celdasZ];
+        for (int cz = 0; cz < celdasZ; cz++) {
+            for (int cx = 0; cx < celdasX; cx++) {
+                esquinas[cz * celdasX + cx] = superficie((celdaBaseX + cx) << 4,
+                        (celdaBaseZ + cz) << 4, a, donde);
+            }
+        }
+        java.util.List<net.minecraft.world.level.levelgen.synth.NormalNoise> pedidos =
+                new java.util.ArrayList<>(2 + nNodosRuido);
+        pedidos.add(OrganelliumCoralRuidosGpu.superficie(ss));
+        pedidos.add(OrganelliumCoralRuidosGpu.secundaria(ss));
+        for (int i = 0; i < nNodosRuido; i++) {
+            pedidos.add(ruidosNodo[i]);
+        }
+        java.util.List<double[]> varias = OrganelliumCoralRuidosGpu.columnasVarias(
+                pedidos, colX, colZ);
+        if (varias == null) {
+            return null;
+        }
+        double[] gSup = varias.get(0);
+        double[] gSupSec = varias.get(1);
+        double[] gNodos = new double[Math.max(1, nNodosRuido) * nCols];
+        for (int i = 0; i < nNodosRuido; i++) {
+            System.arraycopy(varias.get(2 + i), 0, gNodos, i * nCols, nCols);
+        }
+        HostReglas host = hostPorColumna(baseX, baseZ, bx, bz, alturas, a,
+                OrganelliumCoralRuidosGpu.azar(ss), quartX, tablaBiomas, nCols);
+        // El kernel indexa el bioma por QUART (el camino CPU lo lleva por columna): se colapsa
+        // con la primera columna de cada quart (todas dan el mismo id por construccion).
+        int quartZ = bz / 4;
+        int[] quartIds = new int[quartX * quartZ];
+        for (int qz = 0; qz < quartZ; qz++) {
+            for (int qx = 0; qx < quartX; qx++) {
+                quartIds[qz * quartX + qx] = host.quartIds[(qx << 2) + bx * (qz << 2)];
+            }
+        }
+        int[] mascaras = tablaBiomas.mascarasPorId();
+        int maxId = 0;
+        for (int id : quartIds) {
+            if (id > maxId) {
+                maxId = id;
+            }
+        }
+        // La tabla se indexa por id: se rellena hasta el mayor id usado y lo que falte queda 0
+        // (mismo valor que un id sin mascara en el camino CPU).
+        int[] tabla = new int[Math.max(1, Math.max(mascaras.length, maxId + 1))];
+        System.arraycopy(mascaras, 0, tabla, 0, mascaras.length);
+        return OrganelliumCoralReglas.tablasEn(OrganelliumGpuDevice.get(), gSup, gSupSec, gNodos,
+                host.jit, esquinas, quartIds, tabla, host.frio, alturas,
+                baseX, baseZ, bx, bz, quartX, celdaBaseX, celdaBaseZ, celdasX,
+                nNodosRuido, rpc, nCols);
+    }
+
+    /** [DELTA] vanilla: el nivel de superficie preliminar de una columna (con la cache del riñon). */
     static double superficie(int x, int z, Ajustes a) {
         return superficie(x, z, a, new OrganelliumCoralRinon.SuperficiesDeMemoria(a.memoria()));
     }

@@ -368,52 +368,17 @@ public final class OrganelliumGpuRinon {
         // Los buffers de las hojas del arbol de la barrera (en float: el coral es f32). Son
         // INMUTABLES por barrera => se cachean (antes se subian 4 buffers por celda).
         long[] est = estaticos(dev, barrera);
-        long bufPerms = est[0];
-        long bufOxys = est[1];
-        long bufAmps = est[2];
-        long bufLeaf = est[3];
-        long bufCol = 0;
-
-        int a = 0;
-        CL10.clSetKernelArg1p(kern, a++, bufField);
-        CL10.clSetKernelArg1p(kern, a++, bufCentros);
-        CL10.clSetKernelArg1p(kern, a++, bufNiveles);
-        CL10.clSetKernelArg1p(kern, a++, bufTipos);
-        CL10.clSetKernelArg1i(kern, a++, tablas.gsX());
-        CL10.clSetKernelArg1i(kern, a++, tablas.gsY());
-        CL10.clSetKernelArg1i(kern, a++, tablas.gsZ());
-        CL10.clSetKernelArg1i(kern, a++, tablas.minGX());
-        CL10.clSetKernelArg1i(kern, a++, tablas.minGY());
-        CL10.clSetKernelArg1i(kern, a++, tablas.minGZ());
-        CL10.clSetKernelArg1i(kern, a++, bx0);
-        CL10.clSetKernelArg1i(kern, a++, by0);
-        CL10.clSetKernelArg1i(kern, a++, bz0);
-        CL10.clSetKernelArg1i(kern, a++, blocksX);
-        CL10.clSetKernelArg1i(kern, a++, blocksY);
-        CL10.clSetKernelArg1i(kern, a++, blocksZ);
-        CL10.clSetKernelArg1i(kern, a++, global.nivelLava());
-        CL10.clSetKernelArg1i(kern, a++, global.nivelAgua());
-        CL10.clSetKernelArg1i(kern, a++, global.tipoAgua());
-        // OJO: el parametro del kernel es const FLOAT => clSetKernelArg1f (con 1d son 8 bytes
-        // en un hueco de 4 => el umbral es basura: la landmine ya medida en la monda).
-        CL10.clSetKernelArg1f(kern, a++, threshold);
-        CL10.clSetKernelArg1p(kern, a++, bufOut);
-        CL10.clSetKernelArg1p(kern, a++, bufPerms);
-        CL10.clSetKernelArg1p(kern, a++, bufOxys);
-        CL10.clSetKernelArg1p(kern, a++, bufAmps);
-        CL10.clSetKernelArg1p(kern, a++, bufLeaf);
-        CL10.clSetKernelArg1p(kern, a++, bufCol);
-        CL10.clSetKernelArg1i(kern, a++, 0);
-        CL10.clSetKernelArg1i(kern, a++, 0);
-        CL10.clSetKernelArg1i(kern, a++, 4);
 
         PointerBuffer gws = MemoryUtil.memCallocPointer(1);
         gws.put(0, ((long) n + 63L) / 64L * 64L);
         PointerBuffer lws = MemoryUtil.memCallocPointer(1);
         lws.put(0, 64);
         long tGpu0 = System.nanoTime();
-        CL10.clEnqueueNDRangeKernel(queue, kern, 1, null, gws, lws, null,
-                GpuPerfil.evento("rinon"));
+        ejecutarRinon(dev, kern, est, bufField, bufCentros, bufNiveles, bufTipos,
+                tablas.gsX(), tablas.gsY(), tablas.gsZ(),
+                tablas.minGX(), tablas.minGY(), tablas.minGZ(),
+                bx0, by0, bz0, blocksX, blocksY, blocksZ, global, threshold, bufOut,
+                queue, gws, lws);
         CL10.clFinish(queue);
         long msGpu = (System.nanoTime() - tGpu0) / 1_000_000L;
         MS_RINON_GPU.addAndGet(System.nanoTime() - tGpu0);
@@ -435,7 +400,222 @@ public final class OrganelliumGpuRinon {
         // El kernel, el programa y los buffers de las hojas se quedan en cache (no cambian).
     }
 
-    /** [DELTA] Los buffers inmutables de una barrera (perms/oxys/amps/leafParams): se cachean. */
+    /**
+     * [DELTA] (2026-10-26) B1: el nucleo del rinon (args + enqueue, SIN finish). Lo comparten
+     * `calcularEn` (que drena como siempre) y `calcularEnDispositivo` (que deja el drenaje a
+     * la etapa siguiente: la cola es in-order y todas las etapas son del mismo hilo).
+     */
+    private static void ejecutarRinon(OrganelliumGpuDevice dev, long kern, long[] est,
+                                      long bufField, long bufCentros, long bufNiveles,
+                                      long bufTipos,
+                                      int gsX, int gsY, int gsZ, int minGX, int minGY, int minGZ,
+                                      int bx0, int by0, int bz0,
+                                      int blocksX, int blocksY, int blocksZ,
+                                      AguaGlobal global, float threshold, long bufOut,
+                                      long queue, PointerBuffer gws, PointerBuffer lws) {
+        int a = 0;
+        CL10.clSetKernelArg1p(kern, a++, bufField);
+        CL10.clSetKernelArg1p(kern, a++, bufCentros);
+        CL10.clSetKernelArg1p(kern, a++, bufNiveles);
+        CL10.clSetKernelArg1p(kern, a++, bufTipos);
+        CL10.clSetKernelArg1i(kern, a++, gsX);
+        CL10.clSetKernelArg1i(kern, a++, gsY);
+        CL10.clSetKernelArg1i(kern, a++, gsZ);
+        CL10.clSetKernelArg1i(kern, a++, minGX);
+        CL10.clSetKernelArg1i(kern, a++, minGY);
+        CL10.clSetKernelArg1i(kern, a++, minGZ);
+        CL10.clSetKernelArg1i(kern, a++, bx0);
+        CL10.clSetKernelArg1i(kern, a++, by0);
+        CL10.clSetKernelArg1i(kern, a++, bz0);
+        CL10.clSetKernelArg1i(kern, a++, blocksX);
+        CL10.clSetKernelArg1i(kern, a++, blocksY);
+        CL10.clSetKernelArg1i(kern, a++, blocksZ);
+        CL10.clSetKernelArg1i(kern, a++, global.nivelLava());
+        CL10.clSetKernelArg1i(kern, a++, global.nivelAgua());
+        CL10.clSetKernelArg1i(kern, a++, global.tipoAgua());
+        // OJO: el parametro del kernel es const FLOAT => clSetKernelArg1f (con 1d son 8 bytes
+        // en un hueco de 4 => el umbral es basura: la landmine ya medida en la monda).
+        CL10.clSetKernelArg1f(kern, a++, threshold);
+        CL10.clSetKernelArg1p(kern, a++, bufOut);
+        CL10.clSetKernelArg1p(kern, a++, est[0]);
+        CL10.clSetKernelArg1p(kern, a++, est[1]);
+        CL10.clSetKernelArg1p(kern, a++, est[2]);
+        CL10.clSetKernelArg1p(kern, a++, est[3]);
+        CL10.clSetKernelArg1p(kern, a++, 0L);
+        CL10.clSetKernelArg1i(kern, a++, 0);
+        CL10.clSetKernelArg1i(kern, a++, 0);
+        CL10.clSetKernelArg1i(kern, a++, 4);
+        CL10.clEnqueueNDRangeKernel(queue, kern, 1, null, gws, lws, null,
+                GpuPerfil.evento("rinon"));
+    }
+
+    /**
+     * [DELTA] (2026-10-26) B1-FASE 1: el rinon con los buffers YA en el device (los produce
+     * `ensamblarEn`). Mismo kernel, mismos args que `calcularEn`, sin subir nada y sin
+     * drenar (FASE 1: drena como siempre la etapa siguiente; FASE 2 quitara los finishes).
+     * El llamador libera los 3 buffers de la rejilla.
+     */
+    public static void calcularEnDispositivo(OrganelliumGpuDevice dev,
+                                             long bufCentros, long bufNiveles, long bufTipos,
+                                             int gsX, int gsY, int gsZ,
+                                             int minGX, int minGY, int minGZ,
+                                             AguaGlobal global, int bx0, int by0, int bz0,
+                                             int blocksX, int blocksY, int blocksZ,
+                                             OrganelliumDfClCompiler.Compiled barrera,
+                                             float threshold, long bufField, long bufOut) {
+        if (!barrera.fp32) {
+            throw new IllegalStateException("la barrera del rinon TIENE que ser f32");
+        }
+        if (barrera.columnSlots > 0) {
+            throw new IllegalStateException("la barrera con caches de columna no esta soportada");
+        }
+        long[] pk = programaDe(dev, barrera);
+        long kern = pk[1];
+        if (pk[0] == 0 || kern == 0) {
+            throw new IllegalStateException("el programa del rinon no se pudo construir");
+        }
+        long[] est = estaticos(dev, barrera);
+        long queue = dev.queue();
+        int n = blocksX * blocksY * blocksZ;
+        PointerBuffer gws = MemoryUtil.memCallocPointer(1);
+        gws.put(0, ((long) n + 63L) / 64L * 64L);
+        PointerBuffer lws = MemoryUtil.memCallocPointer(1);
+        lws.put(0, 64);
+        try {
+            ejecutarRinon(dev, kern, est, bufField, bufCentros, bufNiveles, bufTipos,
+                    gsX, gsY, gsZ, minGX, minGY, minGZ,
+                    bx0, by0, bz0, blocksX, blocksY, blocksZ, global, threshold, bufOut,
+                    queue, gws, lws);
+            CL10.clFinish(queue);
+        } finally {
+            MemoryUtil.memFree(gws);
+            MemoryUtil.memFree(lws);
+        }
+    }
+
+    /** [DELTA] (2026-10-26) B1: aviso lento del ensamblaje (mismo patron que el dispatch). */
+    private static final java.util.concurrent.atomic.AtomicLong ENSAMBLE_LENTO =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * [DELTA] (2026-10-26) B1-FASE 1: ensambla la rejilla en el device (el `estadoDeHojas`
+     * entero menos el RNG y la memo, que quedan en el host). Entradas del host (los waves
+     * y el tablero ya las tienen); salidas en VRAM para `calcularEnDispositivo` (el
+     * llamador las libera). Con `false` del gate o cualquier fallo, el llamador usa el
+     * camino CPU integro (mismo contrato que `loteHojas`+bucle).
+     *
+     * @return {bufNiveles, bufTipos, bufCentros} en VRAM, o {@code null} (fallback CPU).
+     */
+    public static long[] ensamblarEn(OrganelliumGpuDevice dev,
+                                     int[] centros, double[] hE, double[] hD, double[] hF,
+                                     double[] hS, double[] hL,
+                                     int[] tabPlano, int tabQx0, int tabQz0, int tabLado,
+                                     int tabNx, int tabNz,
+                                     int nivelLava, int nivelAgua, int tipoAgua, int wayBelow,
+                                     int n) {
+        if (n <= 0 || centros == null || hE == null) {
+            return null;
+        }
+        long t0 = System.nanoTime();
+        long ctx = dev.context();
+        long queue = dev.queue();
+        IntBuffer bErr = BufferUtils.createIntBuffer(1);
+        long bufC = 0L;
+        long bufE = 0L;
+        long bufD = 0L;
+        long bufF = 0L;
+        long bufS = 0L;
+        long bufL = 0L;
+        long bufT = 0L;
+        long bufN = 0L;
+        long bufTy = 0L;
+        try {
+            bufC = bufferInts(ctx, centros, bErr);
+            bufE = bufferDoubles(ctx, hE, bErr);
+            bufD = bufferDoubles(ctx, hD, bErr);
+            bufF = bufferDoubles(ctx, hF, bErr);
+            bufS = bufferDoubles(ctx, hS, bErr);
+            bufL = bufferDoubles(ctx, hL, bErr);
+            bufT = bufferInts(ctx, tabPlano, bErr);
+            bufN = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE, (long) n * 4L, bErr);
+            bufTy = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE, (long) n, bErr);
+            if (bufC == 0 || bufE == 0 || bufD == 0 || bufF == 0 || bufS == 0 || bufL == 0
+                    || bufT == 0 || bufN == 0 || bufTy == 0
+                    || bErr.get(0) != CL10.CL_SUCCESS) {
+                return null;
+            }
+            long[] pk = programaEnsamblar(dev);
+            long kern = pk[1];
+            if (pk[0] == 0 || kern == 0) {
+                return null;
+            }
+            int a = 0;
+            CL10.clSetKernelArg1p(kern, a++, bufC);
+            CL10.clSetKernelArg1p(kern, a++, bufE);
+            CL10.clSetKernelArg1p(kern, a++, bufD);
+            CL10.clSetKernelArg1p(kern, a++, bufF);
+            CL10.clSetKernelArg1p(kern, a++, bufS);
+            CL10.clSetKernelArg1p(kern, a++, bufL);
+            CL10.clSetKernelArg1p(kern, a++, bufT);
+            CL10.clSetKernelArg1i(kern, a++, tabQx0);
+            CL10.clSetKernelArg1i(kern, a++, tabQz0);
+            CL10.clSetKernelArg1i(kern, a++, tabLado);
+            CL10.clSetKernelArg1i(kern, a++, tabNx);
+            CL10.clSetKernelArg1i(kern, a++, tabNz);
+            CL10.clSetKernelArg1i(kern, a++, nivelLava);
+            CL10.clSetKernelArg1i(kern, a++, nivelAgua);
+            CL10.clSetKernelArg1i(kern, a++, tipoAgua);
+            CL10.clSetKernelArg1i(kern, a++, wayBelow);
+            CL10.clSetKernelArg1i(kern, a++, n);
+            CL10.clSetKernelArg1p(kern, a++, bufN);
+            CL10.clSetKernelArg1p(kern, a++, bufTy);
+            PointerBuffer gws = MemoryUtil.memCallocPointer(1);
+            gws.put(0, ((long) n + 63L) / 64L * 64L);
+            PointerBuffer lws = MemoryUtil.memCallocPointer(1);
+            lws.put(0, 64);
+            try {
+                int err = CL10.clEnqueueNDRangeKernel(queue, kern, 1, null, gws, lws, null,
+                        GpuPerfil.evento("ensamblar"));
+                if (err != CL10.CL_SUCCESS) {
+                    return null;
+                }
+                CL10.clFinish(queue);
+            } finally {
+                MemoryUtil.memFree(gws);
+                MemoryUtil.memFree(lws);
+            }
+            long ms = (System.nanoTime() - t0) / 1_000_000L;
+            if (ms >= 40 && ENSAMBLE_LENTO.incrementAndGet() <= 8) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU rinon] ensamblar LENTO: n={} {}ms", n, ms);
+            }
+            long[] out = new long[]{bufN, bufTy, bufC};
+            bufN = 0L;
+            bufTy = 0L;
+            bufC = 0L;
+            return out;
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU rinon] ensamblar fallo ({}); fallback CPU", t.toString());
+            return null;
+        } finally {
+            if (bufC != 0) CL10.clReleaseMemObject(bufC);
+            if (bufE != 0) CL10.clReleaseMemObject(bufE);
+            if (bufD != 0) CL10.clReleaseMemObject(bufD);
+            if (bufF != 0) CL10.clReleaseMemObject(bufF);
+            if (bufS != 0) CL10.clReleaseMemObject(bufS);
+            if (bufL != 0) CL10.clReleaseMemObject(bufL);
+            if (bufT != 0) CL10.clReleaseMemObject(bufT);
+            if (bufN != 0) CL10.clReleaseMemObject(bufN);
+            if (bufTy != 0) CL10.clReleaseMemObject(bufTy);
+        }
+    }
+
+    /** [DELTA] (2026-10-26) B1: doubles del host (las hojas son `double[]`). */
+    private static long bufferDoubles(long ctx, double[] arr, IntBuffer err) {
+        ByteBuffer bb = BufferUtils.createByteBuffer(arr.length * 8);
+        bb.asDoubleBuffer().put(arr);
+        return bufferDe(ctx, bb, err, "doubles");
+    }
     private static final Map<OrganelliumDfClCompiler.Compiled, long[]> ESTATICOS =
             new IdentityHashMap<>();
 
@@ -611,6 +791,199 @@ public final class OrganelliumGpuRinon {
             return 2.0 * (d12 + d10);
         }
         return 2.0;
+    }
+
+    // ---- infraestructura de OpenCL ----
+
+    /**
+     * [DELTA] (2026-10-26) B1-FASE 1: EL ENSAMBLAJE DE LA REJILLA EN EL DEVICE.
+     *
+     * <p>Espejo exacto de `fluidoDeHojas` (misma rama, mismo orden, mismas constantes;
+     * ver `isDeepDarkRegion`, `computeSurfaceLevel`, `computeRandomizedFluidSurfaceLevel`
+     * y `computeFluidType` de vanilla). Diferencias deliberadas y documentadas:
+     * <ol>
+     *   <li>matematica en `double` (fp64): las hojas son `double[]` y la CPU calcula en
+     *       `double` => mismos inputs + mismas operaciones IEEE + `FP_CONTRACT OFF` =
+     *       bit-identico (lo probara la puerta T-fusion).</li>
+     *   <li>`(int)` de Java trunca hacia cero: se usa `convert_int_rtz` (truncacion
+     *       explicita; los valores estan en rango, sin NaN por construccion).</li>
+     *   <li>`>>` aritmetico de Java se escribe con `floordiv` (el `>>` en negativo es
+     *       implementation-defined en C; `& 15` y `& ~15` son bit a bit y si valen).</li>
+     *   <li>columnas ausentes del tablero: NO se contemplan (el llamador solo entra con el
+     *       tablero completo; el camino CPU queda como fallback).</li>
+     * </ol>
+     */
+    private static final String SRC_ENSAMBLAR = """
+            #pragma OPENCL FP_CONTRACT OFF
+            static double aq_inverseLerp(double v, double a, double b) { return (v - a) / (b - a); }
+            static double aq_lerp(double t, double a, double b) { return a + t * (b - a); }
+            static double aq_map(double v, double a, double b, double c, double d) {
+                return aq_lerp(aq_inverseLerp(v, a, b), c, d);
+            }
+            static double aq_clampedLerp(double a, double b, double t) {
+                return t < 0.0 ? a : (t > 1.0 ? b : aq_lerp(t, a, b));
+            }
+            static double aq_clampedMap(double v, double a, double b, double c, double d) {
+                return aq_clampedLerp(c, d, aq_inverseLerp(v, a, b));
+            }
+            static double aq_clamp(double v, double lo, double hi) {
+                return v < lo ? lo : (v <= hi ? v : hi);
+            }
+            static int aq_quantize(double v, int q) { return convert_int_rtz(floor(v / (double)q)) * q; }
+            static int aq_floordiv(int a, int b) {
+                return a >= 0 ? a / b : ((a % b == 0) ? a / b : a / b - 1);
+            }
+            static int aq_snap4(int x) {
+                int r = ((x % 4) + 4) % 4;
+                return x - r;
+            }
+            static int aq_superficie(int x, int z, __global const int *tab,
+                                     int qx0, int qz0, int lado, int nx, int nz) {
+                int qx = aq_snap4(x);
+                int qz = aq_snap4(z);
+                int i = (qx - qx0) / lado;
+                int k = (qz - qz0) / lado;
+                if (i < 0 || k < 0 || i >= nx || k >= nz) return 0x80000000;
+                return tab[k * nx + i];
+            }
+            __kernel void ensamblar_rejilla(
+                    __global const int *centros,
+                    __global const double *hE, __global const double *hD,
+                    __global const double *hF, __global const double *hS,
+                    __global const double *hL,
+                    __global const int *tab, int tabQx0, int tabQz0,
+                    int tabLado, int tabNx, int tabNz,
+                    int nivelLava, int nivelAgua, int tipoAgua, int wayBelow,
+                    int n,
+                    __global int *outNivel, __global uchar *outTipo) {
+                int gi = get_global_id(0);
+                if (gi >= n) return;
+                int x = centros[gi * 3];
+                int y = centros[gi * 3 + 1];
+                int z = centros[gi * 3 + 2];
+                int nivelGlobal = (y < nivelLava) ? -54 : nivelAgua;
+                int tipoGlobal = (y < nivelLava) ? 2 : tipoAgua;
+                int iMin = 0x7fffffff;
+                int j = y + 12;
+                int k = y - 12;
+                bool fluidoPresente = false;
+                bool hecho = false;
+                int nivel = 0;
+                int tipo = 0;
+                const int OX[13] = {0, -2, -1, 0, 1, -3, -2, -1, 1, -2, -1, 0, 1};
+                const int OZ[13] = {0, -1, -1, -1, -1, 0, 0, 0, 0, 1, 1, 1, 1};
+                for (int o = 0; o < 13 && !hecho; o++) {
+                    int l = x + (OX[o] << 4);
+                    int i1 = z + (OZ[o] << 4);
+                    int j1 = aq_superficie(l, i1, tab, tabQx0, tabQz0, tabLado, tabNx, tabNz);
+                    int k1 = j1 + 8;
+                    bool central = (OX[o] == 0 && OZ[o] == 0);
+                    if (central && k > k1) {
+                        nivel = nivelGlobal;
+                        tipo = tipoGlobal;
+                        hecho = true;
+                    } else {
+                        bool arriba = j > k1;
+                        if (arriba || central) {
+                            int sNivel = (k1 < nivelLava) ? -54 : nivelAgua;
+                            int sTipo = (k1 < nivelLava) ? 2 : tipoAgua;
+                            int en = (k1 < sNivel) ? sTipo : 0;
+                            if (en != 0) {
+                                if (central) fluidoPresente = true;
+                                if (arriba) {
+                                    nivel = sNivel;
+                                    tipo = sTipo;
+                                    hecho = true;
+                                }
+                            }
+                        }
+                        if (!hecho && j1 < iMin) iMin = j1;
+                    }
+                }
+                if (!hecho) {
+                    double e = hE[gi];
+                    double d = hD[gi];
+                    double f = hF[gi];
+                    double s = hS[gi];
+                    double l = hL[gi];
+                    bool profundo = (convert_float(e) < -0.225f) && (convert_float(d) > 0.9f);
+                    double d0;
+                    double d1;
+                    if (profundo) {
+                        d0 = -1.0;
+                        d1 = -1.0;
+                    } else {
+                        int ii = iMin + 8 - y;
+                        double d2 = fluidoPresente
+                                ? aq_clampedMap((double)ii, 0.0, 64.0, 1.0, 0.0) : 0.0;
+                        double d3 = aq_clamp(f, -1.0, 1.0);
+                        d0 = d3 - aq_map(d2, 1.0, 0.0, -0.8, 0.4);
+                        d1 = d3 - aq_map(d2, 1.0, 0.0, -0.3, 0.8);
+                    }
+                    if (d1 > 0.0) {
+                        nivel = nivelGlobal;
+                        tipo = tipoGlobal;
+                    } else if (d0 > 0.0) {
+                        int kk = aq_floordiv(x, 16);
+                        int ll = aq_floordiv(y, 40);
+                        int i1b = aq_floordiv(z, 16);
+                        int j1b = ll * 40 + 20;
+                        int l1 = aq_quantize(s * 10.0, 3);
+                        int i2 = j1b + l1;
+                        nivel = (iMin < i2) ? iMin : i2;
+                        tipo = tipoGlobal;
+                    } else {
+                        nivel = wayBelow;
+                        tipo = tipoGlobal;
+                    }
+                    if (nivel <= -10 && nivel != wayBelow && tipoGlobal != 2) {
+                        if (fabs(l) > 0.3) tipo = 2;
+                    }
+                }
+                outNivel[gi] = nivel;
+                outTipo[gi] = (uchar)tipo;
+            }
+            """;
+
+    private static volatile long[] PROG_ENSAMBLAR = null;
+
+    /** [DELTA] (2026-10-26) El programa del ensamblaje (cacheado; un hilo a la vez). */
+    private static long[] programaEnsamblar(OrganelliumGpuDevice dev) {
+        long[] ya = PROG_ENSAMBLAR;
+        if (ya != null && ya[0] != 0) {
+            return ya;
+        }
+        synchronized (OrganelliumGpuRinon.class) {
+            ya = PROG_ENSAMBLAR;
+            if (ya != null && ya[0] != 0) {
+                return ya;
+            }
+            IntBuffer err = BufferUtils.createIntBuffer(1);
+            long prog = CL10.clCreateProgramWithSource(dev.context(),
+                    new CharSequence[]{SRC_ENSAMBLAR}, err);
+            if (prog == 0 || err.get(0) != CL10.CL_SUCCESS) {
+                throw new IllegalStateException("clCreateProgramWithSource(ensamblar) fallo (err="
+                        + err.get(0) + ")");
+            }
+            PointerBuffer devs = MemoryUtil.memCallocPointer(1);
+            devs.put(0, dev.device());
+            int buildErr = CL10.clBuildProgram(prog, devs, "", null, 0);
+            MemoryUtil.memFree(devs);
+            if (buildErr != CL10.CL_SUCCESS) {
+                dev.logBuildError(prog, buildErr);
+                throw new IllegalStateException("clBuildProgram(ensamblar) fallo (err=" + buildErr
+                        + ")");
+            }
+            IntBuffer kErr = BufferUtils.createIntBuffer(1);
+            long kern = CL10.clCreateKernel(prog, "ensamblar_rejilla", kErr);
+            if (kern == 0 || kErr.get(0) != CL10.CL_SUCCESS) {
+                throw new IllegalStateException("clCreateKernel(ensamblar) fallo (err="
+                        + kErr.get(0) + ")");
+            }
+            long[] out = new long[]{prog, kern};
+            PROG_ENSAMBLAR = out;
+            return out;
+        }
     }
 
     // ---- infraestructura de OpenCL ----
