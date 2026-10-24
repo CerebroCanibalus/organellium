@@ -145,7 +145,10 @@ public final class OrganelliumGpuDfKernels {
 
     /** [DELTA] (2026-10-24) La cola que toca para ESTE hilo (ver BG). */
     static long cola(OrganelliumGpuDevice dev) {
-        return BG && OrganelliumGpuDispatcher.esHiloFondo() ? dev.bgQueue() : cola(dev);
+        // OJO: aqui va `dev.queue()` (la principal) a proposito: el replaceAll con el que se
+        // cableo la cura reescribio esta linea como `cola(dev)` y era recursion infinita
+        // (medido el 2026-10-24: StackOverflowError en el dispatch).
+        return BG && OrganelliumGpuDispatcher.esHiloFondo() ? dev.bgQueue() : dev.queue();
     }
 
     /** [DELTA] Resumen del dispatch compartido (para la linea de reparto de la celda). */
@@ -651,7 +654,8 @@ public final class OrganelliumGpuDfKernels {
                 return dispatch(dev, cp, tree, xs, ys, zs,
                         gridBaseX, gridBaseZ, cellW, colY); // un solo reintento
             }
-            LOGGER.warn("[W-GPU dfcl] evaluacion fallo (fallback Java): {}", t.toString());
+            LOGGER.warn("[W-GPU dfcl] evaluacion fallo (fallback Java): {}",
+                    t.toString(), t);
             return null;
         } finally {
             releaseAll(bufX, bufY, bufZ, bufOut);
