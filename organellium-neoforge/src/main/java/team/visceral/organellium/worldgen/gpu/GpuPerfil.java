@@ -98,9 +98,11 @@ public final class GpuPerfil {
                 if (encolado < 0 || inicio < 0 || fin < 0) {
                     sb.append(h.etapa).append("=sin-perfil");
                 } else {
+                    // [DELTA] (2026-10-26) MICROsegundos: los kernels van en sub-ms y el `ms`
+                    // los truncaba a 0 (todo "0+0ms" aunque hubiera trabajo real).
                     sb.append(h.etapa).append('=')
-                            .append((inicio - encolado) / 1_000_000L).append('+')
-                            .append((fin - inicio) / 1_000_000L).append("ms");
+                            .append((inicio - encolado) / 1_000L).append('+')
+                            .append((fin - inicio) / 1_000L).append("us");
                 }
             }
         } finally {

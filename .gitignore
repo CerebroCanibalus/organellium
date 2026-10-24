@@ -226,3 +226,4 @@ organellium-neoforge/run-light/
 
 # [DELTA] logs de ejecucion (rotados por el servidor de dev)
 logs/
+organellium-neoforge/runshot/
