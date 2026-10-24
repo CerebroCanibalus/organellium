@@ -88,6 +88,16 @@ public final class OrganelliumCoralEnganche {
             * 1_000_000L;
 
     /** [DELTA] (2026-10-23) El pipeline de DOS celdas (sembrar N+1 / cosechar N). Apagado por default. */
+    /**
+     * [DELTA] (2026-10-23) LAS SONDAS DEL CAMINO CALIENTE, DETRAS DE UN INTERRUPTOR.
+     *
+     * <p>`preguntadasPorCelda` hace un `merge` con BOXING de Long+Integer por cada chunk que
+     * pregunta (ademas de un hash) y existe SOLO para el humano: `CeldaSync` ya sabe lo mismo
+     * (`faltan()`, `servidos()`, `cedidos()`). Apagada = el chequeo de un `static final boolean`.
+     */
+    private static final boolean SONDAS =
+            Boolean.parseBoolean(System.getProperty("organellium.coral.sondas", "false"));
+
     private static final boolean PIPELINE =
             Boolean.parseBoolean(System.getProperty("organellium.coral.pipeline", "false"));
 
@@ -207,6 +217,9 @@ public final class OrganelliumCoralEnganche {
     /** [DELTA] (2026-10-23) La celda SEMBRADA que espera cosecha (pipeline de dos celdas). */
     volatile CorazonCeldas.Celda enVuelo;
 
+    /** [DELTA] La ultima `producidas` que se logueo (para no inundar el log). */
+    volatile int ultimoLog;
+
         Estado(OrganelliumCoralMotor.Descriptor descriptor,
                OrganelliumCoralCuadro.Ajustes ajustes, int cellW, int cellH) {
             this.descriptor = descriptor;
@@ -276,7 +289,9 @@ public final class OrganelliumCoralEnganche {
         // [DELTA] (2026-10-22) SONDA DECISIVA: cuantos chunks PREGUNTAN por celda y cuantos se
         // sirven. Sin esto no se distingue "el cuadro cuesta demasiado" (CPU por celda) de "la
         // puerta deja pasar 4 de 16" (amortizacion). (o_O)
-        est.preguntadasPorCelda.merge(celda.clave(), 1, Integer::sum);
+        if (SONDAS) {
+            est.preguntadasPorCelda.merge(celda.clave(), 1, Integer::sum);
+        }
         // [DELTA] (2026-10-22) UNA SOLA VIA: EL CORAZON ES EL UNICO PRODUCTOR.
         // POR QUE (medido): habia DOS productores compitiendo por el mismo recurso. El de
         // demanda producia el cuadro en el hilo del chunk (una carrera contra el reloj) y el
@@ -502,6 +517,14 @@ public final class OrganelliumCoralEnganche {
                         c = nuevo.dueno.cuadro(celda, null, nuevo.ajustes);
                     }
                     nuevo.msCelda.addAndGet((System.nanoTime() - tCelda) / 1_000_000L);
+                    // [DELTA] (2026-10-23) LA SONDA FUERA DE LAS RAMAS: en el camino del pipeline el
+                    // cuadro se publica al cosechar la ANTERIOR y `c` es null, asi que el log que
+                    // vivia en la rama de exito NO se imprimia justo en la corrida que lo necesitaba.
+                    int prod = nuevo.producidas;
+                    if (prod >= nuevo.ultimoLog + 16) {
+                        nuevo.ultimoLog = prod;
+                        LOGGER.info("[W-GPU coral] frecuencia: {}", frecuencia(nuevo));
+                    }
                     // [DELTA] (2026-10-23) EL FRENO DE TASA (ver Estado.celdaMs): intervalo MINIMO
                     // entre intentos de produccion. Sin freno el coral corria al 184 % de la demanda
                     // medida (3,6 celdas/s contra 1,96) y pagaba 46 % de un nucleo en un regimen
@@ -529,9 +552,7 @@ public final class OrganelliumCoralEnganche {
                         // [DELTA] (2026-10-23) LA SONDA DE FRECUENCIA, cada 16 celdas: es el unico
                         // sitio donde se ve el TIPO DE CAMBIO (celdas/s contra chunks/s) sin esperar
                         // al final de la corrida.
-                        if (nuevo.producidas % 16 == 0) {
-                            LOGGER.info("[W-GPU coral] frecuencia: {}", frecuencia(nuevo));
-                        }
+
                     } else {
                         // [DELTA] (2026-10-22) SONDA DEL LATIDO: POR QUE devuelve null.
                         // Sin esto no se distingue "el Corazon no gira" de "gira y no consigue
