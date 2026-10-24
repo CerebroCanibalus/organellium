@@ -263,6 +263,13 @@ public final class OrganelliumCoralCuadro {
                         a.minY() + a.altura(), Math.max(1, a.cellHeight()),
                         (float) OrganelliumCoralRinon.UMBRAL_SUPERFICIE)
                 : null;
+        // [DELTA] (2026-10-24) Si enviar no encolo, que diga POR QUE (throttled): el async lleva
+        // corridas sin ejecutarse y nadie lo cuenta (sup==null silencioso).
+        if (sup == null && OrganelliumCoralRinon.PRECARGAR && SONDA_CUADRO.get() <= 8) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU coral] faseEnviar: sup=null (enviar no encolo: {})",
+                    OrganelliumCoralSuperficieGpu.ultimoMotivo());
+        }
         return new EnVuelo(celda, a, cons, tablero, t0, t1, t2, sup);
     }
 
@@ -294,6 +301,10 @@ public final class OrganelliumCoralCuadro {
         int bz0 = celda.startZ();
         OrganelliumCoralEscritura.Paleta paleta = a.paleta();
         int bits = cons.bits();
+        // [DELTA] (2026-10-24) El reparto arranca drenando lo que faseEnviar dejo en la cola
+        // (corona+monda encoladas sin finish): ese "arrastre" tambien es coste de la celda.
+        StringBuilder reparto = PROFILING ? new StringBuilder(128) : null;
+        long hFase = hito(dev, "arranque", reparto, 0);
         int precargadasTablero = e.sup != null
                 ? OrganelliumCoralSuperficieGpu.recoger(e.sup)
                 : (OrganelliumCoralRinon.PRECARGAR
@@ -301,6 +312,7 @@ public final class OrganelliumCoralCuadro {
                                 new OrganelliumCoralRinon.Parametros(a.global(), a.minY(),
                                         a.altura(), a.cellHeight()), tablero)
                         : 0);
+        long hSup = hito(dev, "superficies", reparto, hFase);
         if (SONDA_CUADRO.get() <= 8) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU coral] tablero: {} columnas ({} listas), {} precargadas",
@@ -309,9 +321,11 @@ public final class OrganelliumCoralCuadro {
         var tablasRinon = OrganelliumCoralRinon.tablas(bx0, by0, bz0, bx, by, bz, a.router(),
                 a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
                         a.cellHeight()), a.memoria(), topeDeLaCorona(cons.alturas, by0), tablero);
+        long hTab = hito(dev, "tablasRinon", reparto, hSup);
         OrganelliumGpuRinon.calcularEn(dev, tablasRinon, a.global(), bx0, by0, bz0, bx, by, bz,
                 OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
                 cons.bufField(), cons.bufFluido());
+        long hRin = hito(dev, "rinon", reparto, hTab);
         long t3 = System.nanoTime();
 
         // 4) la base: la monda + el rinon => un id de paleta por bloque, EN LA GPU.
@@ -320,6 +334,7 @@ public final class OrganelliumCoralCuadro {
         int idAgua = paleta.id(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState());
         int idLava = paleta.id(net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState());
         OrganelliumCoralGpu.componer(dev, cons, idAire, idRoca, idAgua, idLava);
+        long hCom = hito(dev, "componer", reparto, hRin);
         long t4 = System.nanoTime();
 
         // 5) las reglas de superficie: las tablas por columna en la CPU (son decisiones
@@ -331,9 +346,11 @@ public final class OrganelliumCoralCuadro {
                 programa.ruidosPorColumna(), tablero);
         long t5b = System.nanoTime();
         OrganelliumCoralGpu.topes(dev, cons, bx, by, bz, idAire);
+        long hTop = hito(dev, "topes", reparto, hCom);
         long t5c = System.nanoTime();
         OrganelliumCoralReglas.aplicarEn(dev, programa, tablasReglas, cons.bufIds(), cons.bufTopes(),
                 bx, by, bz, bx0, by0, bz0, idRoca, idAgua, idLava, idAire);
+        long hReg = hito(dev, "reglas", reparto, hTop);
         long t5d = System.nanoTime();
 
         // 6) EL EMPAQUETADO: ids => long[] (el formato de SimpleBitStorage) + las cuentas de
@@ -341,6 +358,12 @@ public final class OrganelliumCoralCuadro {
         int[][] cuentas = OrganelliumCoralGpu.tablasDeCuentas(paleta.estados());
         var emp = OrganelliumCoralGpu.empaquetar(dev, cons, bx, by, bz,
                 cuentas[0], cuentas[1], cuentas[2], cuentas[3]);
+        hito(dev, "empaquetar", reparto, hReg);
+        if (PROFILING && reparto != null) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU coral] repartoGPU celda({},{}) {}",
+                    bx0, bz0, reparto);
+        }
         long t6 = System.nanoTime();
         if (SONDA_CUADRO.incrementAndGet() <= 8) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
@@ -364,6 +387,35 @@ public final class OrganelliumCoralCuadro {
     /** [DELTA] (2026-10-22) El contador del desglose de coste (throttled: las 8 primeras celdas). */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_CUADRO =
             new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * [DELTA] (2026-10-24) REPARTO GPU POR ETAPA (diagnostico, default OFF).
+     *
+     * <p>POR QUE (medido el 2026-10-23): el censo mide `nanoTime()` alrededor de ENCOLADOS y el
+     * coste real aterriza en el primer bloqueo (`rinon=26 s` con `componer=0`). Sin drenaje por
+     * etapa no hay reparto posible. Con `-Dorganellium.gpu.profiling=true` cada hito hace
+     * `clFinish` en la cola del device y anota el tiempo: serializa (SOLO diagnostico, nunca
+     * para A/B de rendimiento) pero atribuye el coste real a cada etapa. Apagado = un boolean.
+     */
+    static final boolean PROFILING =
+            Boolean.parseBoolean(System.getProperty("organellium.gpu.profiling", "false"));
+
+    /**
+     * [DELTA] Hito con drenaje: acaba la cola del device y devuelve "ahora", anotando en
+     * `reparto` el tiempo desde el hito anterior. Apagado no hace nada (ni el finish).
+     */
+    private static long hito(OrganelliumGpuDevice dev, String etapa, StringBuilder reparto,
+                             long anterior) {
+        if (!PROFILING) {
+            return anterior;
+        }
+        org.lwjgl.opencl.CL10.clFinish(dev.queue());
+        long ahora = System.nanoTime();
+        if (reparto != null && anterior != 0) {
+            reparto.append(etapa).append('=').append((ahora - anterior) / 1_000_000L).append("ms ");
+        }
+        return ahora;
+    }
 
     public static OrganelliumCoralEscritura.Cuadro ensamblar(OrganelliumCoral.Cell celda,
                                                              float[] medula, float[] barba,

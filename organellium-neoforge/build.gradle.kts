@@ -318,7 +318,8 @@ neoForge {
         "organellium.coral.celda.ms",
         "organellium.coral.sync",
         "organellium.coral.lead.ms",
-        "organellium.coral.alarma.ms"
+        "organellium.coral.alarma.ms",
+        "organellium.gpu.profiling"
     ).forEach { clave ->
         providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
     }

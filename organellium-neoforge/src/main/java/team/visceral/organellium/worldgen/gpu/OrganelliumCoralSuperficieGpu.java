@@ -114,6 +114,17 @@ public final class OrganelliumCoralSuperficieGpu {
     private static long ctxPropio;
     private static long colaPropia;
 
+    /**
+     * [DELTA] (2026-10-24) POR QUE `enviar` NO ENCOLO (la ultima vez). El async devolvia null
+     * en silencio y nadie lo contaba: tres corridas sin ejecutarse sin dejar sintoma.
+     */
+    private static volatile String ultimoMotivo = "nunca";
+
+    /** [DELTA] El motivo del ultimo `enviar` que no encolo ("ok" si el ultimo si encolo). */
+    public static String ultimoMotivo() {
+        return ultimoMotivo;
+    }
+
     private static synchronized boolean asegurarContexto(OrganelliumGpuDevice dev) {
         if (colaPropia != 0) {
             return true;
@@ -480,12 +491,19 @@ public final class OrganelliumCoralSuperficieGpu {
                                    OrganelliumDfClCompiler.Compiled densidad,
                                    OrganelliumCoralRinon.Tablero tablero,
                                    int yTop, int paso, float umbral) {
-        if (densidad == null || !dev.isAvailable() || !asegurarContexto(dev)) {
+        if (densidad == null || !dev.isAvailable()) {
+            ultimoMotivo = "sinDensidadONoGpu";
+            return null;
+        }
+        if (!asegurarContexto(dev)) {
+            ultimoMotivo = "sinContextoPropio";
             return null;
         }
         if (densidad.columnSlots > 0) {
+            ultimoMotivo = "columnSlots=" + densidad.columnSlots;
             return null;   // `cache2d` sin `colScratch`: el -5 de siempre; se usa el camino por lotes
         }
+        ultimoMotivo = "ok";
         long t0 = System.nanoTime();
         long[] pk = programaDe(dev, densidad);
         long msBuild = (System.nanoTime() - t0) / 1_000_000L;
