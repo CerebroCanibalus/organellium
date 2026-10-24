@@ -364,9 +364,12 @@ public final class OrganelliumCoralRinon {
      * hallazgo (0,3 us/eval). EXACTO salvo lente fina flotando entre muestras gruesas (sin
      * ningun grueso que la toque): lo decide T1' en roca real (si falla, OFF). `volatile`
      * para alternar en tests.
+     *
+     * <p>[DELTA] (2026-10-24) DEFAULT OFF (medido `finovs` vs `precslow`, N=1 c/u): el refino
+     * CPU (27-177 ms) cuesta mas que el dispatch que ahorra (fino 21-34 ms por el mismo
+     * tablero). T1' queda como guardian del flag para cuando el refino vaya a la GPU.
      */
-    public static volatile boolean GRUESO = !"false".equalsIgnoreCase(
-            System.getProperty("organellium.coral.batch.coarse", "true"));
+    public static volatile boolean GRUESO = Boolean.getBoolean("organellium.coral.batch.coarse");
 
     /**
      * [DELTA] (2026-10-23) Gate del KERNEL del barrido de superficies
