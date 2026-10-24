@@ -349,7 +349,7 @@ public final class OrganelliumCoralCuadro {
         long hFase = hito(dev, "arranque", reparto, 0);
         int precargadasTablero = e.sup != null
                 ? OrganelliumCoralSuperficieGpu.recoger(e.sup)
-                : (OrganelliumCoralRinon.PRECARGAR
+                : (OrganelliumCoralRinon.PRECARGAR && !OrganelliumCoralRinon.ENSAMBLE_RINON
                         ? OrganelliumCoralRinon.precargarSuperficies(a.router(),
                                 new OrganelliumCoralRinon.Parametros(a.global(), a.minY(),
                                         a.altura(), a.cellHeight()), tablero)

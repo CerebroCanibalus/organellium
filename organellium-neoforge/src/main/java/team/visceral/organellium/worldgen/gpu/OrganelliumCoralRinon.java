@@ -654,6 +654,11 @@ public final class OrganelliumCoralRinon {
     public static volatile boolean ENSAMBLE_RINON =
             Boolean.getBoolean("organellium.coral.ensamble.gpu");
 
+    /** [DELTA] (2026-10-26) La clave de una columna quart (la misma que usan los mapas viejos). */
+    private static long claveColumna(int qx, int qz) {
+        return ((long) qx << 32) ^ (qz & 0xFFFFFFFFL);
+    }
+
     /**
      * [DELTA] (2026-10-26) B1-FASE 1: la rejilla entera en el device. Requiere el tablero
      * COMPLETO (si falta una columna, fallback CPU: el kernel no contempla ausencias).
@@ -700,7 +705,6 @@ public final class OrganelliumCoralRinon {
         if (!(donde instanceof Tablero tab)) {
             return null;
         }
-        int[] cChk = new int[3];
         int minGX = Math.floorDiv(bx0 - 5, 16);
         int maxGX = Math.floorDiv(bx0 + blocksX - 1 - 5, 16) + 1;
         int minGY = Math.floorDiv(by0 + 1, 12) - 1;
@@ -715,24 +719,44 @@ public final class OrganelliumCoralRinon {
         int gsY = maxGY - minGY + 1;
         int gsZ = maxGZ - minGZ + 1;
         int celdas = gsX * gsY * gsZ;
-        // [DELTA] (2026-10-26) El tablero TIENE que cubrir todo lo que la rejilla consulta
-        // (centros de 35 niveles x 13 OFFSETS = +-48 bloques). Eso lo garantiza el halo
-        // asimetrico con el que `faseCosechar` construye el tablero (HALO_NEG/HALO_POS); aqui
-        // solo se comprueba: si alguna columna queda fuera, CPU (nunca se inventa un valor).
-        if (tab.listas() != tab.columnas()) {
-            return null;
-        }
-        for (int gy2 = minGY; gy2 <= maxGY; gy2++) {
-            for (int gz2 = minGZ; gz2 <= maxGZ; gz2++) {
-                for (int gx2 = minGX; gx2 <= maxGX; gx2++) {
-                    rango(random, OrganelliumRngPosicional.semillaDe(random), gx2, gy2, gz2, cChk);
+        // [DELTA] (2026-10-26) PRECARGA DIRIGIDA (no el rectangulo): la superficie depende solo de
+        // (x,z) => las 1260 celdas de rejilla colapsan a ~400 columnas quart. Se piden esas (mas
+        // las esquinas que usan las reglas) y se evaluan en UN lote. Medido en `fusion1`: el
+        // rectangulo de 1681 columnas costaba 40 ms; lo que se usa, ~10.
+        java.util.LinkedHashSet<Long> cols = new java.util.LinkedHashSet<>();
+        Long semillaPre = OrganelliumRngPosicional.semillaDe(random);
+        int[] cPre = new int[3];
+        for (int j = 0; j < gsY; j++) {
+            for (int k = 0; k < gsZ; k++) {
+                for (int i = 0; i < gsX; i++) {
+                    rango(random, semillaPre, minGX + i, minGY + j, minGZ + k, cPre);
                     for (int[] off : OFFSETS) {
-                        if (tab.superficie(cChk[0] + (off[0] << 4), cChk[2] + (off[1] << 4))
-                                == Integer.MIN_VALUE) {
-                            return null;
-                        }
+                        cols.add(claveColumna(cPre[0] + (off[0] << 4), cPre[2] + (off[1] << 4)));
                     }
                 }
+            }
+        }
+        // Las esquinas de `minSurfaceLevel` de las reglas (cada 16 bloques dentro de la celda):
+        // si no, se resuelven con scan y se paga el mismo coste por otra puerta.
+        for (int cz = 0; cz <= blocksZ / 16; cz++) {
+            for (int cx = 0; cx <= blocksX / 16; cx++) {
+                cols.add(claveColumna(QuartPos.toBlock(QuartPos.fromBlock(bx0 + cx * 16)),
+                        QuartPos.toBlock(QuartPos.fromBlock(bz0 + cz * 16))));
+            }
+        }
+        int nCol = cols.size();
+        int[] qxs = new int[nCol];
+        int[] qzs = new int[nCol];
+        int idxCol = 0;
+        for (long clave : cols) {
+            qxs[idxCol] = (int) (clave >> 32);
+            qzs[idxCol] = (int) clave;
+            idxCol++;
+        }
+        precargarColumnas(router, params, tab, qxs, qzs, nCol);
+        for (int m = 0; m < nCol; m++) {
+            if (tab.superficie(qxs[m], qzs[m]) == Integer.MIN_VALUE) {
+                return null;   // columna fuera del tablero: CPU (no se inventa un valor)
             }
         }
         Hojas hojas = REJILLA_GPU ? loteHojasTodo(minGX, minGY, minGZ, gsX, gsY, gsZ,
@@ -1241,14 +1265,14 @@ public final class OrganelliumCoralRinon {
     }
 
     /**
-     * [DELTA] (2026-10-26) PRECARGA DIRIGIDA: rellena SOLO las columnas que la rejilla va a
-     * consultar (centro de cada celda + los 13 OFFSETS), en un solo lote de GPU.
+     * [DELTA] (2026-10-26) PRECARGA DIRIGIDA: rellena SOLO las columnas pedidas, en un lote de GPU.
      *
-     * <p>POR QUE: la precarga del rectangulo entero metia 53 k puntos por celda (35-45 ms) para
-     * servir ~400 columnas distintas; el resto solo servia a las esquinas de las reglas. Aqui se
-     * evalua lo que se usa. Los VALORES no cambian: es el mismo lote (primer nivel de arriba
-     * abajo con densidad &gt; umbral) sobre menos columnas; lo que no se precargue se resuelve
-     * con el scan de siempre (`superficie`), que da el mismo numero.
+     * <p>POR QUE (medido en `fusion1`): la superficie depende de (x,z) — NO de la altura — asi que
+     * las 1260 celdas de rejilla de una celda de 64x64 colapsan a unas ~400 columnas quart
+     * distintas (los centros solo aportan 6 x 10 bloques por eje, y el tablero va por quart). El
+     * rectangulo entero metia 53-82 k puntos (14-40 ms) para servir esas ~400. Aqui se evalua lo
+     * que se usa y lo que no, se resuelve con el scan de siempre (`superficie`), que da el MISMO
+     * numero (primer nivel de arriba abajo con densidad &gt; umbral).
      */
     public static int precargarColumnas(NoiseRouter router, Parametros params, Tablero tablero,
                                         int[] qxs, int[] qzs, int n) {
@@ -1266,9 +1290,6 @@ public final class OrganelliumCoralRinon {
         for (int k = 0; k < n; k++) {
             int qx = qxs[k];
             int qz = qzs[k];
-            if (tablero.superficie(qx, qz) != Integer.MIN_VALUE) {
-                continue;   // ya estaba (p. ej. esquina de otra celda)
-            }
             for (int l = 0; l < nivelesY; l++) {
                 xs[i] = qx;
                 ys[i] = yTop - l * cellH;
