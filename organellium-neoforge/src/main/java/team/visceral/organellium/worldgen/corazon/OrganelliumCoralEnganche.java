@@ -672,14 +672,26 @@ public final class OrganelliumCoralEnganche {
      * primeros chunks la encuentran hecha. Solo PIDE (idempotente, fire-and-forget): no
      * produce, no espera, no sirve. Si el chunk nunca llega a NOISE, la celda puede sobrar
      * (lo cuenta `desperdicio`, hoy 2-3 %: hay margen).
+     *
+     * <p>[DELTA] (2026-10-26) ACOTADO A LA CAPACIDAD OCIOSA (cura del flood medido en `preask`:
+     * desperdicio 3 % -> 52 %, `atascadas` 20). Las pre-pedidas tienen plazo MAX y derrotaban
+     * la inercia (el latido nunca dormia: 143 celdas por 120 pedidas). Si la cola ya trae
+     * trabajo (>= max), NO se pre-pide: el fill pedira en firme. Asi lo especulativo solo
+     * consume latido que de todos modos dormiria.
      */
+    static final int PREAVISO_MAX = Math.max(0, Integer.getInteger(
+            "organellium.coral.preaviso.max", 4));
+
     public static void avisar(ServerLevel level, int chunkX, int chunkZ) {
         try {
             if (!ACTIVO) {
                 return;
             }
             Estado est = estado(level);
-            if (est == null) {
+            if (est == null || est.listos == null) {
+                return;
+            }
+            if (est.listos.tamano() >= PREAVISO_MAX) {
                 return;
             }
             pedirCelda(est, CorazonCeldas.de(chunkX, chunkZ));
