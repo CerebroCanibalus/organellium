@@ -126,6 +126,11 @@ public final class OrganelliumGpuDfKernels {
     public static final AtomicLong dfEsperaNs = new AtomicLong();
     public static final AtomicLong dfGpuNs = new AtomicLong();
     public static final AtomicLong dfEventos = new AtomicLong();
+    // [DELTA] (2026-10-24) La espera del MONITOR Java (`GPU_LOCK`), invisible para el device:
+    // si el batch tarda 100 ms con 2 ms de device, la diferencia esta aqui (ondas de
+    // regiones y otros batches delante). Separa contencion Java de cola del driver.
+    public static final AtomicLong dfLockNs = new AtomicLong();
+    public static final AtomicLong dfLockEventos = new AtomicLong();
 
     /** [DELTA] Resumen del dispatch compartido (para la linea de reparto de la celda). */
     public static String diagnostico() {
@@ -133,8 +138,10 @@ public final class OrganelliumGpuDfKernels {
         if (n == 0) {
             return "df=sin-eventos";
         }
+        long nl = dfLockEventos.get();
         return "df=n=" + n + " espera=" + (dfEsperaNs.get() / n) / 1000 + "us"
-                + " gpu=" + (dfGpuNs.get() / n) / 1000 + "us";
+                + " gpu=" + (dfGpuNs.get() / n) / 1000 + "us"
+                + " lock=" + (nl == 0 ? "?" : (dfLockNs.get() / nl) / 1000 + "us");
     }
 
     /**
@@ -451,7 +458,10 @@ public final class OrganelliumGpuDfKernels {
         if (!dev.isAvailable() || buildFailedGlobal.get()) {
             return null;
         }
+        long tLock0 = System.nanoTime();
         synchronized (GPU_LOCK) {
+            dfLockNs.addAndGet(System.nanoTime() - tLock0);
+            dfLockEventos.incrementAndGet();
             ClProgram cp = PROGRAMS.get(keyOf(tree));
             if (cp == null) {
                 return null;
