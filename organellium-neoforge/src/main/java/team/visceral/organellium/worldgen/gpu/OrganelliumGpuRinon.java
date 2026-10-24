@@ -53,6 +53,16 @@ public final class OrganelliumGpuRinon {
     /** El nombre de la funcion de dispositivo de la barrera (el que emite el compilador). */
     public static final String FN_BARRERA = "barrera";
 
+    // [DELTA] (2026-10-24) Splits de pared de `calcularEn` (ver metodo).
+    public static final java.util.concurrent.atomic.AtomicLong MS_RINON_BUF =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong MS_RINON_GPU =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong N_RINON =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong N_RINON_AVISO =
+            new java.util.concurrent.atomic.AtomicLong();
+
     /**
      * [DELTA] La TABLA de la rejilla del acuifero: por celda de la rejilla (16x12x16 bloques) su
      * centro (el punto que sortea el hash posicional de vanilla) y su estado de fluido.
@@ -60,7 +70,6 @@ public final class OrganelliumGpuRinon {
     public record Tablas(int[] centros, int[] niveles, byte[] tipos,
                          int gsX, int gsY, int gsZ,
                          int minGX, int minGY, int minGZ) {
-
         /** El indice de una celda de la rejilla (el MISMO que usa vanilla: {@code getIndex}). */
         public int indice(int gx, int gy, int gz) {
             int i = gx - minGX;
@@ -322,6 +331,10 @@ public final class OrganelliumGpuRinon {
                                   int blocksX, int blocksY, int blocksZ,
                                   OrganelliumDfClCompiler.Compiled barrera, float threshold,
                                   long bufField, long bufOut) {
+        // [DELTA] (2026-10-24) SPLITS DE PARED del sospechoso nº 1 (rinon 40-174 ms con tablas
+        // en ~20 ms: lo que queda es esto). Sin profiling ya separan subidas de ejecucion.
+        // Acumulados + log con throttle en la linea de reparto del cuadro.
+        long tBuf0 = System.nanoTime();
         long ctx = dev.context();
         long queue = dev.queue();
         int n = blocksX * blocksY * blocksZ;
@@ -345,6 +358,8 @@ public final class OrganelliumGpuRinon {
         long bufCentros = bufferInts(ctx, tablas.centros(), bErr);
         long bufNiveles = bufferInts(ctx, tablas.niveles(), bErr);
         long bufTipos = bufferBytes(ctx, tablas.tipos(), bErr);
+        MS_RINON_BUF.addAndGet(System.nanoTime() - tBuf0);
+        N_RINON.addAndGet(1);
         if (bufCentros == 0 || bufNiveles == 0 || bufTipos == 0
                 || bErr.get(0) != CL10.CL_SUCCESS) {
             throw new IllegalStateException("clCreateBuffer(rinon) fallo (err=" + bErr.get(0) + ")");
@@ -396,9 +411,21 @@ public final class OrganelliumGpuRinon {
         gws.put(0, ((long) n + 63L) / 64L * 64L);
         PointerBuffer lws = MemoryUtil.memCallocPointer(1);
         lws.put(0, 64);
+        long tGpu0 = System.nanoTime();
         CL10.clEnqueueNDRangeKernel(queue, kern, 1, null, gws, lws, null,
                 GpuPerfil.evento("rinon"));
         CL10.clFinish(queue);
+        long msGpu = (System.nanoTime() - tGpu0) / 1_000_000L;
+        MS_RINON_GPU.addAndGet(System.nanoTime() - tGpu0);
+        if (msGpu >= 40 && N_RINON_AVISO.incrementAndGet() <= 8) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU rinon] calcularEn LENTO: n={} buf={}us gpu(enqueue+finish)={}ms"
+                            + " (medias: buf={}us gpu={}ms en {} celdas)",
+                    n, MS_RINON_BUF.get() / Math.max(1, N_RINON.get()) / 1000L, msGpu,
+                    MS_RINON_BUF.get() / Math.max(1, N_RINON.get()) / 1000L,
+                    MS_RINON_GPU.get() / Math.max(1, N_RINON.get()) / 1_000_000L,
+                    N_RINON.get());
+        }
         MemoryUtil.memFree(gws);
         MemoryUtil.memFree(lws);
 
