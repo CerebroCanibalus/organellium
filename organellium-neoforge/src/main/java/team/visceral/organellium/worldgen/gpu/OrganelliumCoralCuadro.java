@@ -400,7 +400,7 @@ public final class OrganelliumCoralCuadro {
                     bx0, bz0, reparto, perfil);
         }
         long t6 = System.nanoTime();
-        if (SONDA_CUADRO.incrementAndGet() <= 8) {
+        if (SONDA_CUADRO.incrementAndGet() <= 512) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU coral] cuadro residente({},{}): medula={} corona+monda={} rinon={}"
                             + " componer={} tabla={} topes={} reglas={} empaquetar={} total={} (ms)"
@@ -504,7 +504,7 @@ public final class OrganelliumCoralCuadro {
         long t5d = System.nanoTime();
         // [DELTA] (2026-10-22) EL DESGLOSE del coste de una celda: el instrumento que faltaba (el
         // volcado de hilos mostro' QUIEN espera, no QUIEN se gasta el tiempo). Throttled a 8.
-        if (SONDA_CUADRO.incrementAndGet() <= 8) {
+        if (SONDA_CUADRO.incrementAndGet() <= 512) {
             long t6 = System.nanoTime();
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU coral] cuadro celda({},{}): corona={} monda={} rinon={}"
