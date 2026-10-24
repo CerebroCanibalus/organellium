@@ -504,6 +504,9 @@ public final class OrganelliumCoralSuperficieGpu {
             return null;   // `cache2d` sin `colScratch`: el -5 de siempre; se usa el camino por lotes
         }
         ultimoMotivo = "ok";
+        // [DELTA] (2026-10-24) Hito de ENTRADA (diagnostico): `enviar` es no-bloqueante por
+        // diseno pero mide 30 s por celda; esto separa [programa+buffers+args+enqueue] de [read].
+        long ePre = System.nanoTime();
         long t0 = System.nanoTime();
         long[] pk = programaDe(dev, densidad);
         long msBuild = (System.nanoTime() - t0) / 1_000_000L;
@@ -558,6 +561,7 @@ public final class OrganelliumCoralSuperficieGpu {
                 null);
         MemoryUtil.memFree(gws);
         MemoryUtil.memFree(lws);
+        long eEnq = System.nanoTime();
         if (errKernel != CL10.CL_SUCCESS) {
             LOGGER.error("[W-GPU superficie] ENVIAR: el enqueue fallo con {} ({} columnas,"
                     + " build {} ms)", errKernel, n, msBuild);
@@ -570,6 +574,12 @@ public final class OrganelliumCoralSuperficieGpu {
         PointerBuffer evento = MemoryUtil.memCallocPointer(1);
         int errRead = CL10.clEnqueueReadBuffer(colaPropia, bufSalida, false, 0L, leido, null,
                 evento);
+        if (OrganelliumCoralCuadro.PROFILING) {
+            long eRead = System.nanoTime();
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU superficie] repartoEnviar pre={}ms read={}ms",
+                    (eEnq - ePre) / 1_000_000L, (eRead - eEnq) / 1_000_000L);
+        }
         if (errRead != CL10.CL_SUCCESS) {
             LOGGER.error("[W-GPU superficie] ENVIAR: la lectura NO BLOQUEANTE fallo con {}"
                     + " ({} columnas)", errRead, n);

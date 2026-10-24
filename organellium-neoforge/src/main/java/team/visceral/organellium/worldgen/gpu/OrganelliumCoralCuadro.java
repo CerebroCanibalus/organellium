@@ -273,12 +273,18 @@ public final class OrganelliumCoralCuadro {
         // [DELTA] (2026-10-23) EL BARRIDO AQUI, NO EN LA COSECHA: `enviar` usa SU PROPIA cola y
         // contexto, asi que la GPU barre esta celda MIENTRAS el hilo hace las tablas (CPU) de la
         // celda anterior. Es el unico solapamiento real (dentro de una celda las etapas dependen).
-        OrganelliumCoralSuperficieGpu.Pendiente sup = OrganelliumCoralRinon.PRECARGAR
-                ? OrganelliumCoralSuperficieGpu.enviar(dev,
-                        OrganelliumCoralSuperficieGpu.funcion(a.router()), tablero,
-                        a.minY() + a.altura(), Math.max(1, a.cellHeight()),
-                        (float) OrganelliumCoralRinon.UMBRAL_SUPERFICIE)
-                : null;
+        // [DELTA] (2026-10-24) `funcion` FUERA de la llamada (para el reparto): si el
+        // IdentityHashMap fallara por celda, sus 30 s saldrian aqui y no en `enviar`.
+        OrganelliumCoralSuperficieGpu.Pendiente sup = null;
+        long hTablero = hito(dev, "tablero", repF, hF2);
+        if (OrganelliumCoralRinon.PRECARGAR) {
+            OrganelliumDfClCompiler.Compiled densidadFn =
+                    OrganelliumCoralSuperficieGpu.funcion(a.router());
+            hito(dev, "funcion", repF, hTablero);
+            sup = OrganelliumCoralSuperficieGpu.enviar(dev, densidadFn, tablero,
+                    a.minY() + a.altura(), Math.max(1, a.cellHeight()),
+                    (float) OrganelliumCoralRinon.UMBRAL_SUPERFICIE);
+        }
         // [DELTA] (2026-10-24) Si enviar no encolo, que diga POR QUE (throttled): el async lleva
         // corridas sin ejecutarse y nadie lo cuenta (sup==null silencioso).
         if (sup == null && OrganelliumCoralRinon.PRECARGAR && SONDA_CUADRO.get() <= 8) {
