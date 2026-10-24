@@ -275,9 +275,15 @@ public final class OrganelliumCoralCuadro {
         // celda anterior. Es el unico solapamiento real (dentro de una celda las etapas dependen).
         // [DELTA] (2026-10-24) `funcion` FUERA de la llamada (para el reparto): si el
         // IdentityHashMap fallara por celda, sus 30 s saldrian aqui y no en `enviar`.
+        // [DELTA] (2026-10-24) EL KERNEL LENTO NO ENTRA POR LA PUERTA DE ATRAS.
+        // MEDIDO (EnvioTimingTest): el sweep (`barrido_superficie`, -cl-opt-disable, LWS=1)
+        // cuesta ~11 s/81 col en frio; `enviar` lo encolaba siempre que PRECARGAR (default ON)
+        // mientras `barrido` exige KERNEL_SUPERFICIE (default OFF): el mismo kernel vetado por
+        // una puerta entraba por la otra, y cada JVM fresco lo pagaba entero (30 s/celda).
+        // Ahora `enviar` exige LAS DOS: sin kernel, sup=null y la cosecha usa el batch (39 ms).
         OrganelliumCoralSuperficieGpu.Pendiente sup = null;
         long hTablero = hito(dev, "tablero", repF, hF2);
-        if (OrganelliumCoralRinon.PRECARGAR) {
+        if (OrganelliumCoralRinon.PRECARGAR && OrganelliumCoralRinon.KERNEL_SUPERFICIE) {
             OrganelliumDfClCompiler.Compiled densidadFn =
                     OrganelliumCoralSuperficieGpu.funcion(a.router());
             hito(dev, "funcion", repF, hTablero);
