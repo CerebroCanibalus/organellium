@@ -392,17 +392,14 @@ public final class OrganelliumCoralRinon {
 
     /**
      * [DELTA] (2026-10-26) FASE 1b: GRUESO+REFINO (`organellium.coral.batch.coarse`, default ON
-     * con kill-switch). El batch evalua 49 niveles por columna; el grueso evalua 1 de cada 4
-     * en GPU (~4x menos puntos) y refina en CPU los <=3 niveles del hueco bajo el primer
-     * hallazgo (0,3 us/eval). EXACTO salvo lente fina flotando entre muestras gruesas (sin
-     * ningun grueso que la toque): lo decide T1' en roca real (si falla, OFF). `volatile`
-     * para alternar en tests.
-     *
-     * <p>[DELTA] (2026-10-24) DEFAULT OFF (medido `finovs` vs `precslow`, N=1 c/u): el refino
-     * CPU (27-177 ms) cuesta mas que el dispatch que ahorra (fino 21-34 ms por el mismo
-     * tablero). T1' queda como guardian del flag para cuando el refino vaya a la GPU.
+     * con kill-switch). Fase 1 evalua 1 de cada 4 niveles y fase 2 refina el hueco, LAS DOS EN
+     * KERNEL (~16 puntos por columna en vez de 49). La version con refino en CPU se midio PEOR
+     * (`precslow`: 27-177 ms) y por eso el flag quedo OFF; con el refino en kernel la cuenta
+     * cambia. `GruesoParidadTest` es la puerta: si deja de ser exacto, se apaga.
+     * `volatile` para alternar en tests.
      */
-    public static volatile boolean GRUESO = Boolean.getBoolean("organellium.coral.batch.coarse");
+    public static volatile boolean GRUESO = !"false".equalsIgnoreCase(
+            System.getProperty("organellium.coral.batch.coarse", "true"));
 
     /**
      * [DELTA] (2026-10-23) Gate del KERNEL del barrido de superficies
@@ -1466,58 +1463,30 @@ public final class OrganelliumCoralRinon {
     }
 
     /**
-     * [DELTA] (2026-10-26) FASE 1b: GRUESO+REFINO. 1 de cada 4 niveles en GPU + los <=3 del
-     * hueco en CPU. Mismo contrato que `precargarCon`. EXACTO salvo lente fina flotando
-     * entre dos muestras gruesas sin tocar ninguna (lo decide T1').
+     * [DELTA] (2026-10-26) GRUESO + REFINO, **los dos en KERNEL**.
+     *
+     * <p>POR QUE (medido): la version anterior hacia el refino en CPU
+     * (`arbol.compute` por hueco) y costaba 27-177 ms — mas que el dispatch que el grueso
+     * ahorraba (`precslow`), asi que el flag quedo OFF. La idea del grueso es buena (evaluar
+     * 1 de cada 4 niveles basta para localizar la superficie); lo que sobraba era el refino
+     * en Java.
+     *
+     * <p>COMO: fase 1 evalua los niveles gruesos (l = 0, 4, 8...) en UN lote; se busca el
+     * primer j que cruza el umbral. Fase 2 evalua SOLO los niveles intermedios del hueco
+     * (<=3 por columna que acerto) en OTRO lote y se queda el primero que cruza. Total:
+     * ~13 + 3 = 16 puntos por columna en vez de 49 (un 33 %), con los MISMOS valores que el
+     * barrido fino (T1' lo exige: exacto en celdas reales).
      */
     private static int grueso(NoiseRouter router, Parametros params, Superficies donde,
                               int qx0, int qz0, int nx, int nz, int lado, int niveleY,
                               int yTop) {
         final int paso = 4;
-        long tGrueso0 = System.nanoTime();
+        long t0 = System.nanoTime();
         int cellH = Math.max(1, params.cellHeight());
-        int n = nx * nz * niveleY;
-        int[] xs = buffers(0, n);
-        int[] ys = buffers(1, n);
-        int[] zs = buffers(2, n);
         net.minecraft.world.level.levelgen.DensityFunction arbol =
                 router.initialDensityWithoutJaggedness();
-        int i = 0;
-        for (int cz = 0; cz < nz; cz++) {
-            for (int cx = 0; cx < nx; cx++) {
-                int qx = qx0 + cx * lado;
-                int qz = qz0 + cz * lado;
-                if (donde.superficie(qx, qz) != Integer.MIN_VALUE) {
-                    continue;
-                }
-                for (int l = 0; l < niveleY; l += paso) {
-                    xs[i] = qx;
-                    ys[i] = yTop - l * cellH;
-                    zs[i] = qz;
-                    i++;
-                }
-                if ((niveleY - 1) % paso != 0) {
-                    int l = niveleY - 1;
-                    xs[i] = qx;
-                    ys[i] = yTop - l * cellH;
-                    zs[i] = qz;
-                    i++;
-                }
-            }
-        }
-        if (i == 0) {
-            return 0;
-        }
-        int[] px = java.util.Arrays.copyOf(xs, i);
-        int[] py = java.util.Arrays.copyOf(ys, i);
-        int[] pz = java.util.Arrays.copyOf(zs, i);
-        long msLlenarG = (System.nanoTime() - tGrueso0) / 1_000_000L;
-        long tDensG = System.nanoTime();
-        double[] v = loteDensidad(arbol, px, py, pz);
-        long msDensG = (System.nanoTime() - tDensG) / 1_000_000L;
-        if (v == null) {
-            return 0;
-        }
+
+        // Niveles gruesos que se muestrean (el ultimo SIEMPRE incluye el fondo del rango).
         int porCol = 0;
         for (int l = 0; l < niveleY; l += paso) {
             porCol++;
@@ -1525,50 +1494,154 @@ public final class OrganelliumCoralRinon {
         if ((niveleY - 1) % paso != 0) {
             porCol++;
         }
-        int[] mejor = mejor(nx * nz);
-        java.util.Arrays.fill(mejor, Integer.MAX_VALUE);
-        int p = 0;
+        int[] nivelG = new int[porCol];
+        int kk = 0;
+        for (int l = 0; l < niveleY; l += paso) {
+            nivelG[kk++] = l;
+        }
+        if (nivelG[porCol - 1] != niveleY - 1) {
+            nivelG[porCol - 1] = niveleY - 1;
+        }
+
+        // Columnas que faltan (las ya marcadas no se vuelven a evaluar).
+        int total = nx * nz;
+        int[] colX = new int[total];
+        int[] colZ = new int[total];
+        int nCols = 0;
         for (int cz = 0; cz < nz; cz++) {
             for (int cx = 0; cx < nx; cx++) {
-                int col = cz * nx + cx;
                 int qx = qx0 + cx * lado;
                 int qz = qz0 + cz * lado;
                 if (donde.superficie(qx, qz) != Integer.MIN_VALUE) {
                     continue;
                 }
-                int prevL = -1;
+                int col = cz * nx + cx;
+                colX[col] = qx;
+                colZ[col] = qz;
+                nCols++;
+            }
+        }
+        if (nCols == 0) {
+            return 0;
+        }
+
+        // ---- FASE 1: los niveles gruesos, un lote ----
+        int nG = total * porCol;
+        int[] xs = buffers(0, nG);
+        int[] ys = buffers(1, nG);
+        int[] zs = buffers(2, nG);
+        int i = 0;
+        for (int cz = 0; cz < nz; cz++) {
+            for (int cx = 0; cx < nx; cx++) {
+                int col = cz * nx + cx;
+                if (donde.superficie(qx0 + cx * lado, qz0 + cz * lado) != Integer.MIN_VALUE) {
+                    continue;
+                }
                 for (int j = 0; j < porCol; j++) {
-                    int l = Math.min(j * paso, niveleY - 1);
+                    xs[i] = colX[col];
+                    ys[i] = yTop - nivelG[j] * cellH;
+                    zs[i] = colZ[col];
+                    i++;
+                }
+            }
+        }
+        if (i == 0) {
+            return 0;
+        }
+        double[] v = loteDensidad(arbol, java.util.Arrays.copyOf(xs, i),
+                java.util.Arrays.copyOf(ys, i), java.util.Arrays.copyOf(zs, i));
+        if (v == null) {
+            return 0;
+        }
+        long msFase1 = (System.nanoTime() - t0) / 1_000_000L;
+
+        // Primer nivel grueso que cruza, por columna (p = su base en v).
+        int[] jHit = new int[nCols];
+        java.util.Arrays.fill(jHit, -1);
+        int p = 0;
+        int idxCol = 0;
+        for (int cz = 0; cz < nz; cz++) {
+            for (int cx = 0; cx < nx; cx++) {
+                if (donde.superficie(qx0 + cx * lado, qz0 + cz * lado) != Integer.MIN_VALUE) {
+                    continue;   // no aporto puntos a la fase 1
+                }
+                for (int j = 0; j < porCol; j++) {
                     if (v[p + j] > UMBRAL_SUPERFICIE) {
-                        int hallado = Integer.MAX_VALUE;
-                        for (int l2 = prevL + 1; l2 < l; l2++) {
-                            int y2 = yTop - l2 * cellH;
-                            if (arbol.compute(ctxDe(qx, y2, qz)) > UMBRAL_SUPERFICIE) {
-                                hallado = y2;
-                                break;
-                            }
-                        }
-                        mejor[col] = hallado == Integer.MAX_VALUE ? yTop - l * cellH : hallado;
+                        jHit[idxCol] = j;
                         break;
                     }
-                    prevL = l;
                 }
                 p += porCol;
+                idxCol++;
+            }
+        }
+
+        // ---- FASE 2: refino del hueco, OTRO lote (solo las columnas que acertaron) ----
+        int[] mejor = mejor(total);
+        java.util.Arrays.fill(mejor, Integer.MAX_VALUE);
+        int maxRef = nCols * paso;
+        int[] rx = buffers(0, maxRef);
+        int[] ry = buffers(1, maxRef);
+        int[] rz = buffers(2, maxRef);
+        int nRef = 0;
+        int[] refCol = new int[maxRef];
+        int[] refLvl = new int[maxRef];
+        idxCol = 0;
+        for (int cz = 0; cz < nz; cz++) {
+            for (int cx = 0; cx < nx; cx++) {
+                int col = cz * nx + cx;
+                if (donde.superficie(qx0 + cx * lado, qz0 + cz * lado) != Integer.MIN_VALUE) {
+                    continue;
+                }
+                int j = jHit[idxCol];
+                idxCol++;
+                if (j < 0) {
+                    continue;   // no cruza en ningun nivel grueso: MAX_VALUE (igual que el fino)
+                }
+                int lCur = nivelG[j];
+                int lPrev = j == 0 ? -1 : nivelG[j - 1];
+                for (int l2 = lPrev + 1; l2 < lCur; l2++) {
+                    rx[nRef] = colX[col];
+                    ry[nRef] = yTop - l2 * cellH;
+                    rz[nRef] = colZ[col];
+                    refCol[nRef] = col;
+                    refLvl[nRef] = l2;
+                    nRef++;
+                }
+                // Por defecto, el nivel grueso (si el hueco no tiene ninguno que cruce).
+                mejor[col] = yTop - lCur * cellH;
+            }
+        }
+        if (nRef > 0) {
+            double[] vr = loteDensidad(arbol, java.util.Arrays.copyOf(rx, nRef),
+                    java.util.Arrays.copyOf(ry, nRef), java.util.Arrays.copyOf(rz, nRef));
+            if (vr == null) {
+                return 0;
+            }
+            // El primero del hueco (de arriba abajo) que cruza gana.
+            boolean[] puesto = new boolean[total];
+            for (int k = 0; k < nRef; k++) {
+                int col = refCol[k];
+                if (puesto[col]) {
+                    continue;
+                }
+                if (vr[k] > UMBRAL_SUPERFICIE) {
+                    mejor[col] = yTop - refLvl[k] * cellH;
+                    puesto[col] = true;
+                }
             }
         }
         int cargadas = marcarTodo(donde, qx0, qz0, nx, nz, lado, mejor);
-        long msRefinoG = (System.nanoTime() - tGrueso0) / 1_000_000L - msLlenarG - msDensG;
+        long msTotal = (System.nanoTime() - t0) / 1_000_000L;
         if (SONDA_TABLAS.get() <= 8) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
-                    "[W-GPU rinon] superficies grueso: {} puntos ({} cols)", i, nx * nz);
+                    "[W-GPU rinon] superficies grueso+kernel: {} cols, {} puntos gruesos + {} de"
+                            + " refino (fase1={} ms, total={} ms)",
+                    nCols, i, nRef, msFase1, msTotal);
         }
-        // [DELTA] (2026-10-24) Sin throttle: el refino CPU (arbol.compute por hueco) es el
-        // sospechoso que queda si el dispatch ya probo 2 ms.
-        if (msLlenarG + msDensG + msRefinoG >= 40 && N_PRECARGAR_AVISO.incrementAndGet() <= 8) {
+        if (msTotal >= 40 && N_PRECARGAR_AVISO.incrementAndGet() <= 8) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
-                    "[W-GPU rinon] precarga LENTA (grueso): {} puntos llenar={}ms densidad={}ms"
-                            + " refino+marcar={}ms",
-                    i, msLlenarG, msDensG, msRefinoG);
+                    "[W-GPU rinon] precarga LENTA (grueso+kernel): {} cols {}ms", nCols, msTotal);
         }
         return cargadas;
     }
