@@ -60,13 +60,9 @@ public final class OrganelliumCoralEnganche {
     public static final boolean ACTIVO =
             Boolean.parseBoolean(System.getProperty("organellium.coral.enabled", "false"));
 
-    /**
-     * [DELTA] (2026-10-22) El PREWARM del Corazon: pedir tambien las 8 celdas vecinas.
-     * Default SI; `-Dorganellium.corazon.prewarm=false` lo apaga (sin el, el cuadro vuelve a
-     * producirse solo cuando el chunk lo pide: MEDIDO 120/558 servidos).
-     */
-    private static final boolean PREWARM =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.corazon.prewarm", "true"));
+    // [LAPIDA] (2026-10-24) El PREWARM del Corazon (las 8 vecinas) ELIMINADO por orden del
+    // General: MEDIDO hit 0,45 con el vs 0,62 sin el (prewarmoff) — multiplicaba la demanda
+    // x~9 contra 2,5 celdas/s y la cola no drenaba. Producir solo lo que los chunks piden.
 
     /**
      * [DELTA] (2026-10-23) LA SINCRONIZACION UNIFICADA ({@link CeldaSync}). Ausente = <b>false</b>
@@ -303,15 +299,7 @@ public final class OrganelliumCoralEnganche {
             est.listos.interes(chunk.getPos().x, chunk.getPos().z);
         }
         pedirCelda(est, celda);
-        // [DELTA] (2026-10-24) PREWARM SOLO CON COLA CORTA (tarea 2: cuadroNulo). Cada celda
-        // pedida arrastra 8 vecinas; con la cola llena eso multiplica la demanda por ~9 contra
-        // 2-3 celdas/s de produccion: la cola crece (listos=231 medido), cada celda real espera
-        // detras de prewarms y todo llega tarde (hit 0,46). Con cola corta el prewarm sigue
-        // pagando (produce por delante); con cola larga la demanda real manda.
-        // 32 ~= 10 s de produccion: heuristica, no constante fisica.
-        if (PREWARM && (est.listos == null || est.listos.tamano() < 32)) {
-            pedirVecinas(est, celda);
-        }
+        // [LAPIDA] (2026-10-24) Aqui se pedian las 8 vecinas (prewarm): eliminado, ver campo.
         // [DELTA] (2026-10-22) 2b LA CELDA ES ATOMICA: se decide UNA VEZ y toda la celda la sigue.
         // POR QUE (medido): el contrato estaba en el CHUNK, asi que una celda podia quedar mitad
         // coral y mitad vanilla (doble trabajo) y, peor, CADA chunk de una celda que no llega
@@ -613,9 +601,9 @@ public final class OrganelliumCoralEnganche {
                         t.toString());
             }
         });
-        LOGGER.info("[W-GPU coral] ENGANCHADO en {}: motor={} seed={} paleta={} latido={} prewarm={}",
+        LOGGER.info("[W-GPU coral] ENGANCHADO en {}: motor={} seed={} paleta={} latido={}",
                 level.dimension().location(), descriptor.motor(), seed, paleta.tamano(),
-                Corazon.rondas(), PREWARM);
+                Corazon.rondas());
         return nuevo;
     }
 
@@ -688,23 +676,7 @@ public final class OrganelliumCoralEnganche {
         est.listos.anadir(celda);
     }
 
-    /**
-     * [DELTA] (2026-10-22) El PREWARM: las 8 celdas vecinas. Sus chunks se piden enseguida (el
-     * pregen recorre la zona), asi que producirlas por delante es lo que convierte el "120 de 558"
-     * en "casi todos": el cuello del coral no era el motor, era el ORDEN (ver ledger 2026-10-22).
-     */
-    private static void pedirVecinas(Estado est, CorazonCeldas.Celda celda) {
-        int lado = CorazonCeldas.LADO;
-        for (int dz = -1; dz <= 1; dz++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                if (dx == 0 && dz == 0) {
-                    continue;
-                }
-                pedirCelda(est, CorazonCeldas.de(celda.chunkX() + dx * lado,
-                        celda.chunkZ() + dz * lado));
-            }
-        }
-    }
+    // [LAPIDA] (2026-10-24) `pedirVecinas` eliminado con el prewarm (ver campo).
 
     private static long clave(net.minecraft.world.level.ChunkPos pos) {
         return ((long) pos.x << 32) ^ (pos.z & 0xFFFFFFFFL);

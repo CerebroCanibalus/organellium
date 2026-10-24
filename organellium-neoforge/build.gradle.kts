@@ -322,7 +322,6 @@ neoForge {
         "organellium.gpu.profiling",
         "organellium.coral.pipeline",
         "organellium.coral.sondas",
-        "organellium.corazon.prewarm",
         "organellium.corazon.latido",
         "organellium.corazon.espera"
     ).forEach { clave ->
