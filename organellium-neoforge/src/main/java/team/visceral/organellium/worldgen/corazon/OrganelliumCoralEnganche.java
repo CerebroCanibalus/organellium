@@ -661,6 +661,34 @@ public final class OrganelliumCoralEnganche {
     }
 
     /**
+     * [DELTA] (2026-10-24) PRE-AVISO EN BIOMES: pide la celda UN ESTADIO ANTES del fill.
+     *
+     * <p>POR QUE (7 corridas con hit 0,67-0,68 clavado, inmune al lead 300->600): el enganche
+     * pide en `fillFromNoise`, asi que el PRIMER chunk de cada celda falla SIEMPRE (pide y
+     * sirve en la misma llamada, espera cero) y ~5 de 16 chunks llegan antes de que la celda
+     * complete (T ~6,5 ticks). El lead no ayuda porque el interes nace en el fill: producir
+     * "antes" es imposible si nadie pidio antes. Este aviso adelanta el pedido al estadio
+     * BIOMES (el anterior en el pipeline): la celda empieza T_biomes->noise antes y los
+     * primeros chunks la encuentran hecha. Solo PIDE (idempotente, fire-and-forget): no
+     * produce, no espera, no sirve. Si el chunk nunca llega a NOISE, la celda puede sobrar
+     * (lo cuenta `desperdicio`, hoy 2-3 %: hay margen).
+     */
+    public static void avisar(ServerLevel level, int chunkX, int chunkZ) {
+        try {
+            if (!ACTIVO) {
+                return;
+            }
+            Estado est = estado(level);
+            if (est == null) {
+                return;
+            }
+            pedirCelda(est, CorazonCeldas.de(chunkX, chunkZ));
+        } catch (Throwable t) {
+            fallo(t);
+        }
+    }
+
+    /**
      * [DELTA] (2026-10-22) PIDE una celda al Corazon. Es fire-and-forget: NO produce y NO espera
      * (el latido la produce en su hilo). Si el cuadro ya esta, no se vuelve a pedir.
      */
