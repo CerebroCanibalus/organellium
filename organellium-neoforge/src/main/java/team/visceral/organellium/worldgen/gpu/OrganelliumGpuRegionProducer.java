@@ -236,6 +236,39 @@ public final class OrganelliumGpuRegionProducer {
         return false;
     }
 
+    /**
+     * [DELTA] (2026-10-26) SONDA de una CELDA COMPLETA (todas sus regiones): la usa
+     * `esqueletoListo`. Con LADO=8 una celda son 2x2 regiones y preguntar por una sola mentia.
+     */
+    public static boolean tieneCelda(OrganelliumDfClCompiler.Compiled compiled,
+                                     int nxT, int nyT, int nzT,
+                                     int startX, int startZ, int minYCell, int cellH, int cellW) {
+        if (compiled == null || cellW <= 0 || nxT <= 0 || nzT <= 0) {
+            return false;
+        }
+        Map<Long, Lattice> perTree = REGIONS.get(fuente(compiled));
+        if (perTree == null) {
+            return false;
+        }
+        int spanX = (nxT - 1) * cellW;
+        int spanZ = (nzT - 1) * cellW;
+        int ox0 = originOf(startX);
+        int oz0 = originOf(startZ);
+        int ox1 = originOf(startX + Math.max(0, spanX - 1));
+        int oz1 = originOf(startZ + Math.max(0, spanZ - 1));
+        for (int ox = ox0; ox <= ox1; ox += REGION_BLOCKS) {
+            for (int oz = oz0; oz <= oz1; oz += REGION_BLOCKS) {
+                Lattice lat = perTree.get(regionKey(ox, oz));
+                if (lat == null || lat.cellH != cellH || lat.cellW != cellW
+                        || lat.minYCell != minYCell || lat.x0 != ox || lat.z0 != oz
+                        || lat.ny != nyT) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     private static long regionKey(int originX, int originZ) {
         return ((long) (originX >> 4) << 32) | ((originZ >> 4) & 0xFFFFFFFFL);
     }

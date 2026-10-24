@@ -181,8 +181,10 @@ public final class OrganelliumCoral {
          */
         public boolean esqueletoListo() {
             for (int f = 0; f < fillerTrees.size(); f++) {
-                if (!OrganelliumGpuRegionProducer.tieneLattice(fillerTrees.get(f),
-                        cell.startX(), cell.startZ(), cell.minYCell(), cell.cellH(), cell.cellW())) {
+                if (!OrganelliumGpuRegionProducer.tieneCelda(fillerTrees.get(f),
+                        cell.nx(), cell.ny(), cell.nz(),
+                        cell.startX(), cell.startZ(), cell.minYCell(), cell.cellH(),
+                        cell.cellW())) {
                     return false;
                 }
             }
@@ -229,8 +231,12 @@ public final class OrganelliumCoral {
             java.util.List<OrganelliumDfClCompiler.Compiled> faltan =
                     new java.util.ArrayList<>(fillerTrees.size());
             for (int f = 0; f < fillerTrees.size(); f++) {
-                boolean ok = OrganelliumGpuRegionProducer.serveLattice(
-                        fillerTrees.get(f), scratch, cell.latSize(),
+                // [DELTA] (2026-10-26) COSIDO: con una celda mayor que una region (B2: LADO=8) hay
+                // que servir las 2x2 y coserlas. `serveLattice` (una region) devolvia false para
+                // siempre y el coral quedaba mudo (`producidas=0`, medido en `lado8`).
+                boolean ok = OrganelliumGpuRegionProducer.servir(
+                        fillerTrees.get(f), scratch,
+                        cell.nx(), cell.ny(), cell.nz(),
                         cell.startX(), cell.startZ(), cell.minYCell(),
                         cell.cellH(), cell.cellW());
                 if (!ok) {
@@ -256,6 +262,7 @@ public final class OrganelliumCoral {
                 // fillers comparten coordenadas) => sus lattices llegan juntos y no escalonados.
                 OrganelliumGpuRegionProducer.requestAll(faltan,
                         cell.startX(), cell.startZ(),
+                        cell.blocksX(), cell.blocksZ(),
                         cell.cellW(), cell.cellH(), cell.minYCell(), cell.cellCountY());
             }
             return !falta;
