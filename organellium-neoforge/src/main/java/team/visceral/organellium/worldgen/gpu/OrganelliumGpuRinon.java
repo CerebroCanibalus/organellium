@@ -396,7 +396,8 @@ public final class OrganelliumGpuRinon {
         gws.put(0, ((long) n + 63L) / 64L * 64L);
         PointerBuffer lws = MemoryUtil.memCallocPointer(1);
         lws.put(0, 64);
-        CL10.clEnqueueNDRangeKernel(queue, kern, 1, null, gws, lws, null, null);
+        CL10.clEnqueueNDRangeKernel(queue, kern, 1, null, gws, lws, null,
+                GpuPerfil.evento("rinon"));
         CL10.clFinish(queue);
         MemoryUtil.memFree(gws);
         MemoryUtil.memFree(lws);

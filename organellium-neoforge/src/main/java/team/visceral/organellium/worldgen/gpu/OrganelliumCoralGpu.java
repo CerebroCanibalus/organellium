@@ -526,7 +526,7 @@ public final class OrganelliumCoralGpu {
         CL10.clSetKernelArg1i(kCorona, 4, bz);
         CL10.clSetKernelArg1f(kCorona, 5, threshold);
         CL10.clSetKernelArg1p(kCorona, 6, cons.bufHeights);
-        dispatch(dev, kCorona, cons.nCols);
+        dispatch(dev, kCorona, cons.nCols, "corona");
         IntBuffer out = BufferUtils.createIntBuffer(cons.nCols);
         CL10.clEnqueueReadBuffer(dev.queue(), cons.bufHeights, true, 0L, out, null, null);
         out.get(cons.alturas);
@@ -545,7 +545,7 @@ public final class OrganelliumCoralGpu {
         CL10.clSetKernelArg1i(kMonda, 6, banda);
         CL10.clSetKernelArg1f(kMonda, 7, threshold);
         CL10.clSetKernelArg1p(kMonda, 8, cons.bufRoca);
-        dispatch(dev, kMonda, cons.nBlocks);
+        dispatch(dev, kMonda, cons.nBlocks, "monda");
     }
 
     /** [DELTA] componer: roca + fluido =&gt; ids (en la VRAM). */
@@ -560,7 +560,7 @@ public final class OrganelliumCoralGpu {
         CL10.clSetKernelArg1i(kComponer, 5, idAgua);
         CL10.clSetKernelArg1i(kComponer, 6, idLava);
         CL10.clSetKernelArg1i(kComponer, 7, cons.nBlocks);
-        dispatch(dev, kComponer, cons.nBlocks);
+        dispatch(dev, kComponer, cons.nBlocks, "componer");
     }
 
     /** [DELTA] topes: el ultimo bloque no-aire por columna (a la VRAM y al host, 4.096 ints). */
@@ -573,7 +573,7 @@ public final class OrganelliumCoralGpu {
         CL10.clSetKernelArg1i(kTopes, 3, bz);
         CL10.clSetKernelArg1i(kTopes, 4, idAire);
         CL10.clSetKernelArg1p(kTopes, 5, cons.bufTopes);
-        dispatch(dev, kTopes, cons.nCols);
+        dispatch(dev, kTopes, cons.nCols, "topes");
         // [DELTA] (2026-10-23) SIN READBACK: el consumidor (`aplicarEn`) lee el BUFFER de la GPU.
         // La copia al host de 4.096 ints era un viaje de PCIe (y un stall) que nadie usaba.
     }
@@ -621,7 +621,7 @@ public final class OrganelliumCoralGpu {
             CL10.clSetKernelArg1p(kEmpaquetar, 17, cons.bufTickingFluido);
             CL10.clSetKernelArg1p(kEmpaquetar, 18, cons.bufFluidoCuenta);
             int secTotal = cons.secX * cons.secY * cons.secZ;
-            dispatch(dev, kEmpaquetar, secTotal);
+            dispatch(dev, kEmpaquetar, secTotal, "empaquetar");
 
             ByteBuffer crudo = BufferUtils.createByteBuffer(cons.longs.length * 8);
             CL10.clEnqueueReadBuffer(dev.queue(), cons.bufLongs, true, 0L, crudo, null, null);
@@ -655,12 +655,13 @@ public final class OrganelliumCoralGpu {
 
     // ---- infraestructura ----
 
-    private static void dispatch(OrganelliumGpuDevice dev, long kern, int n) {
+    private static void dispatch(OrganelliumGpuDevice dev, long kern, int n, String etapa) {
         PointerBuffer gws = MemoryUtil.memCallocPointer(1);
         gws.put(0, ((long) n + 63L) / 64L * 64L);
         PointerBuffer lws = MemoryUtil.memCallocPointer(1);
         lws.put(0, 64);
-        CL10.clEnqueueNDRangeKernel(dev.queue(), kern, 1, null, gws, lws, null, null);
+        CL10.clEnqueueNDRangeKernel(dev.queue(), kern, 1, null, gws, lws, null,
+                GpuPerfil.evento(etapa));
         CL10.clFinish(dev.queue());
         MemoryUtil.memFree(gws);
         MemoryUtil.memFree(lws);

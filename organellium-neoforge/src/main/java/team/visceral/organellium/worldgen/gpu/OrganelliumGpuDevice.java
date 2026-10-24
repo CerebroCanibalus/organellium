@@ -140,7 +140,7 @@ public final class OrganelliumGpuDevice {
                     continue;
                 }
                 IntBuffer qErr = BufferUtils.createIntBuffer(1);
-                queue = clCreateCommandQueue(context, device, 0, qErr);
+                queue = clCreateCommandQueue(context, device, GpuPerfil.propiedadesCola(), qErr);
                 if (queue == 0 || qErr.get(0) != CL_SUCCESS) {
                     LOGGER.warn("[W-GPU] createCommandQueue fallo (err={}) - siguiente dispositivo", qErr.get(0));
                     cleanupContext();
@@ -275,7 +275,7 @@ public final class OrganelliumGpuDevice {
                 queue = 0;
             }
             IntBuffer qErr = BufferUtils.createIntBuffer(1);
-            long q = clCreateCommandQueue(context, device, 0, qErr);
+            long q = clCreateCommandQueue(context, device, GpuPerfil.propiedadesCola(), qErr);
             if (q != 0 && qErr.get(0) == CL_SUCCESS) {
                 queue = q;
                 LOGGER.warn("[W-GPU] command queue RECREADA tras err=-36");

@@ -393,10 +393,11 @@ public final class OrganelliumCoralCuadro {
         var emp = OrganelliumCoralGpu.empaquetar(dev, cons, bx, by, bz,
                 cuentas[0], cuentas[1], cuentas[2], cuentas[3]);
         hito(dev, "empaquetar", reparto, hReg);
+        String perfil = GpuPerfil.volcar(dev.queue());
         if (PROFILING && reparto != null) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
-                    "[W-GPU coral] repartoGPU celda({},{}) {}",
-                    bx0, bz0, reparto);
+                    "[W-GPU coral] repartoGPU celda({},{}) {} | perfil {}",
+                    bx0, bz0, reparto, perfil);
         }
         long t6 = System.nanoTime();
         if (SONDA_CUADRO.incrementAndGet() <= 8) {
@@ -423,27 +424,21 @@ public final class OrganelliumCoralCuadro {
             new java.util.concurrent.atomic.AtomicInteger();
 
     /**
-     * [DELTA] (2026-10-24) REPARTO GPU POR ETAPA (diagnostico, default OFF).
-     *
-     * <p>POR QUE (medido el 2026-10-23): el censo mide `nanoTime()` alrededor de ENCOLADOS y el
-     * coste real aterriza en el primer bloqueo (`rinon=26 s` con `componer=0`). Sin drenaje por
-     * etapa no hay reparto posible. Con `-Dorganellium.gpu.profiling=true` cada hito hace
-     * `clFinish` en la cola del device y anota el tiempo: serializa (SOLO diagnostico, nunca
-     * para A/B de rendimiento) pero atribuye el coste real a cada etapa. Apagado = un boolean.
+     * [DELTA] (2026-10-26) REPARTO SOLO-CPU. Los hitos con `clFinish` atribuian pero
+     * serializaban (ms/celda 129 -> 418 solo por medir): ahora la verdad GPU sale de
+     * `GpuPerfil` (eventos + UN drenaje) y el hito es solo CPU.
      */
     static final boolean PROFILING =
             Boolean.parseBoolean(System.getProperty("organellium.gpu.profiling", "false"));
 
     /**
-     * [DELTA] Hito con drenaje: acaba la cola del device y devuelve "ahora", anotando en
-     * `reparto` el tiempo desde el hito anterior. Apagado no hace nada (ni el finish).
+     * [DELTA] Hito SOLO-CPU (ver `GpuPerfil` para la GPU real).
      */
     private static long hito(OrganelliumGpuDevice dev, String etapa, StringBuilder reparto,
                              long anterior) {
         if (!PROFILING) {
             return anterior;
         }
-        org.lwjgl.opencl.CL10.clFinish(dev.queue());
         long ahora = System.nanoTime();
         if (reparto != null && anterior != 0) {
             reparto.append(etapa).append('=').append((ahora - anterior) / 1_000_000L).append("ms ");
