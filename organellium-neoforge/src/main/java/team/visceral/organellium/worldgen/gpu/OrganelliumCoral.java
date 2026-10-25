@@ -179,8 +179,18 @@ public final class OrganelliumCoral {
          * [DELTA] (2026-10-23) CONSULTA PURA: estan los 5 esqueletos? NO copia y NO pide.
          * Es lo que debe llamar `tiene()` del latido; `medula()` es el ENSAMBLADO (una vez).
          */
-        public boolean esqueletoListo() {
-            for (int f = 0; f < fillerTrees.size(); f++) {
+        /**
+         * [DELTA] (2026-10-26, ADR 0017) Cuanto se espera el lattice de la celda antes de rendirse.
+         * Default 50 ms; 0 lo apaga (comportamiento anterior: "pedido en curso" => chunk a vanilla).
+         */
+        private static final long ESPERA_LATTICE_NS = Math.max(0L,
+                Long.getLong("organellium.coral.lattice.espera.ms", 50L)) * 1_000_000L;
+
+        /** [DELTA] (2026-10-26) Guarda de reentrada: la espera re-llama a `empaquetarEsqueleto`. */
+        private static final ThreadLocal<Boolean> REINTENTANDO_LATTICE =
+                ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+        public boolean esqueletoListo() {            for (int f = 0; f < fillerTrees.size(); f++) {
                 if (!OrganelliumGpuRegionProducer.tieneCelda(fillerTrees.get(f),
                         cell.nx(), cell.ny(), cell.nz(),
                         cell.startX(), cell.startZ(), cell.minYCell(), cell.cellH(),
@@ -264,6 +274,31 @@ public final class OrganelliumCoral {
                         cell.startX(), cell.startZ(),
                         cell.blocksX(), cell.blocksZ(),
                         cell.cellW(), cell.cellH(), cell.minYCell(), cell.cellCountY());
+                // [DELTA] (2026-10-26, ADR 0017) LA ESPERA DEL LATTICE. Hoy el pedido se encola en
+                // un POOL de 2 hilos y esta funcion devolvia false en el acto: el chunk se iba a
+                // vanilla aunque el lattice llegara 2 ms despues (medido: "pedido en curso" 679
+                // veces seguidas, porCpu=716). Esperar AQUI es barato y es correcto: es UNA vez por
+                // CELDA (16 chunks), no por chunk, y el lattice cuesta ~1-3 ms. Cotas: el flag
+                // (default 50 ms) y la guarda de reentrada, que evita recursion en la espera. (⌒‿⌒)
+                if (ESPERA_LATTICE_NS > 0L && !REINTENTANDO_LATTICE.get()) {
+                    REINTENTANDO_LATTICE.set(Boolean.TRUE);
+                    try {
+                        long limite = System.nanoTime() + ESPERA_LATTICE_NS;
+                        while (System.nanoTime() < limite) {
+                            try {
+                                Thread.sleep(1L);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                return false;
+                            }
+                            if (empaquetarEsqueleto()) {
+                                return true;   // ya estan todos: `packed` quedo relleno
+                            }
+                        }
+                    } finally {
+                        REINTENTANDO_LATTICE.set(Boolean.FALSE);
+                    }
+                }
             }
             return !falta;
         }
