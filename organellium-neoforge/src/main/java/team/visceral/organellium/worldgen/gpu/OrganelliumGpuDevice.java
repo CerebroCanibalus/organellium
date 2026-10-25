@@ -422,16 +422,45 @@ public final class OrganelliumGpuDevice {
     }
 
     void logBuildError(long prog, int err) {
-        ByteBuffer log = BufferUtils.createByteBuffer(65536);
+        // [DELTA] (2026-10-26) EL LOG SE PIDe EN DOS PASOS. Antes se reservaban 64 KB fijos y, si el
+        // log era mayor (medido: 1083 errores del compilador), `clGetProgramBuildInfo` devuelve
+        // CL_INVALID_VALUE y el mensaje salia VACIO: `build fallo (err=-11): ` sin una sola linea.
+        // Sin los errores, un fallo de compilacion es indiagnosticable. (￣ε￣＠)
+        long tam = 0L;
+        try {
+            PointerBuffer req = memCallocPointer(1);
+            try {
+                int e = clGetProgramBuildInfo(prog, device, CL_PROGRAM_BUILD_LOG,
+                        (ByteBuffer) null, req);
+                if (e != CL_SUCCESS) {
+                    req.put(0, 0L);
+                }
+                tam = req.get(0);
+            } finally {
+                memFree(req);
+            }
+        } catch (Throwable t) {
+            tam = 65536L;
+        }
+        int cap = (int) Math.max(1024L, Math.min(tam + 1L, 4L * 1024L * 1024L));
+        ByteBuffer log = BufferUtils.createByteBuffer(cap);
         PointerBuffer ret = memCallocPointer(1);
         try {
             clGetProgramBuildInfo(prog, device, CL_PROGRAM_BUILD_LOG, log, ret);
-            int n = (int) Math.min(ret.get(0), 65536);
+            int n = (int) Math.min(ret.get(0), cap);
             byte[] lb = new byte[n];
+            log.position(0);
             log.get(lb);
-            LOGGER.warn("[W-GPU] build fallo (err={}): {}", err, new String(lb).trim());
+            String texto = new String(lb).trim();
+            if (texto.length() > 8000) {
+                LOGGER.warn("[W-GPU] build fallo (err={}) [{} bytes, primeras 8k]:\n{}", err,
+                        texto.length(), texto.substring(0, 8000));
+            } else {
+                LOGGER.warn("[W-GPU] build fallo (err={}): {}", err, texto);
+            }
         } catch (Throwable t) {
-            LOGGER.warn("[W-GPU] build fallo (err={}) y log ilegible: {}", err, t.toString());
+            LOGGER.warn("[W-GPU] build fallo (err={}) y log ilegible ({} bytes pedidos): {}",
+                    err, tam, t.toString());
         } finally {
             memFree(ret);
         }
