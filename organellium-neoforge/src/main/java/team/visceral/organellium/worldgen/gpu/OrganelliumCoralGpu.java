@@ -313,6 +313,9 @@ public final class OrganelliumCoralGpu {
         private long bufField;
         private long bufLat;
         private int bufLatFloats;
+        /** [DELTA] (2026-10-26) la barba de la celda (0 = sin estructuras cerca). */
+        private long bufBeard;
+        private int bufBeardFloats;
         private long bufHeights;
         private long bufRoca;
         private long bufFluido;
@@ -359,6 +362,40 @@ public final class OrganelliumCoralGpu {
 
         public long bufRoca() {
             return this.bufRoca;
+        }
+
+        /**
+         * [DELTA] (2026-10-26) EL BUFFER DE LA BARBA (o 0 = sin barba).
+         *
+         * <p>Los kernels `corona`/`monda` ya la suman (`if (beard != 0) v += beard[...]`), asi que
+         * basta con subirla. Se reusa entre celdas, como el lattice. Solo se crea cuando hay
+         * estructura cerca (~4 % de las celdas), y con {@code null} devuelve 0 => el kernel toma
+         * la rama sin barba, que es la que llevaba hasta hoy. (o_O)
+         */
+        public long bufBeard(float[] beard) {
+            if (beard == null) {
+                return 0L;
+            }
+            if (this.bufBeard == 0 || this.bufBeardFloats != beard.length) {
+                if (this.bufBeard != 0) {
+                    CL10.clReleaseMemObject(this.bufBeard);
+                }
+                this.bufBeard = CL10.clCreateBuffer(OrganelliumGpuDevice.get().context(),
+                        (long) CL10.CL_MEM_READ_ONLY, (long) beard.length * 4L, null);
+                this.bufBeardFloats = beard.length;
+                if (this.bufBeard == 0) {
+                    throw new IllegalStateException("clCreateBuffer(barba) fallo: "
+                            + beard.length + " floats (o_O)");
+                }
+            }
+            java.nio.FloatBuffer fb = org.lwjgl.BufferUtils.createFloatBuffer(beard.length);
+            fb.put(beard).flip();
+            int e = CL10.clEnqueueWriteBuffer(OrganelliumGpuDevice.get().queue(), this.bufBeard,
+                    true, 0L, fb, (org.lwjgl.PointerBuffer) null, (org.lwjgl.PointerBuffer) null);
+            if (e != CL10.CL_SUCCESS) {
+                throw new IllegalStateException("clEnqueueWriteBuffer(barba) fallo (err=" + e + ")");
+            }
+            return this.bufBeard;
         }
 
         Construccion(OrganelliumGpuDevice dev, int blocksX, int blocksY, int blocksZ, int bits) {

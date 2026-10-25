@@ -272,9 +272,15 @@ public final class OrganelliumCoralCuadro {
         int bz = celda.blocksZ();
         StringBuilder repF = PROFILING ? new StringBuilder(128) : null;
         long hF0 = hito(dev, "arranqueF", repF, 0);
-        OrganelliumCoralGpu.corona(dev, cons, 0L, bx, by, bz, (float) a.threshold());
+        // [DELTA] (2026-10-26) LA BARBA DE LA CELDA, SI HAY ESTRUCTURAS. Antes estos dos kernels
+        // recibian 0 (sin barba) y el chunk se CEDIA a vanilla cuando habia estructura: eso dejaba
+        // terreno de vanilla pegado al del coral (montanas cortadas a la mitad, escalones).
+        // Ahora la barba viaja al device y el chunk se sirve como cualquier otro. (￣ε￣＠)
+        float[] barba = OrganelliumCoralBigote.tomar(celda);
+        long bufBarba = cons.bufBeard(barba);
+        OrganelliumCoralGpu.corona(dev, cons, bufBarba, bx, by, bz, (float) a.threshold());
         long hF1 = hito(dev, "corona", repF, hF0);
-        OrganelliumCoralGpu.monda(dev, cons, 0L, bx, by, bz, a.banda(), (float) a.threshold());
+        OrganelliumCoralGpu.monda(dev, cons, bufBarba, bx, by, bz, a.banda(), (float) a.threshold());
         long hF2 = hito(dev, "monda", repF, hF1);
         long t2 = System.nanoTime();
         var tablero = new OrganelliumCoralRinon.Tablero(celda.startX(), celda.startZ(), bx, bz,

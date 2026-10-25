@@ -406,23 +406,18 @@ public final class OrganelliumCoralEnganche {
         }
         if (team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
                 .barbaDelChunk(sm, chunk.getPos()) != null) {
-            est.celdaPorCpu++;
-            est.porBarba++;
-            // [DELTA] (2026-10-26) ALARMA DE MOTOR APAGADO. `barba` es un CEDE silencioso que corre
-            // ANTES de todo: si sube al 100 % de los intentos, el coral no sirve NADA y en el log
-            // solo se ve `cuadroNulo=0` (que parece bueno). Paso dos veces (`tabla1`, `tabla2`):
-            // 0 chunks servidos y 71 cedidos, y el resumen parecia sano. Una sola vez, a los 32
-            // cedidos sin haber servido ninguno. (￣ε￣＠)
-            if (est.chunksServidos == 0 && est.porBarba == 32
-                    && AVISO_BARBA_TODO.compareAndSet(false, true)) {
-                org.slf4j.LoggerFactory.getLogger("Organellium-Coral").error(
-                        "[Coral] EL MOTOR NO SIRVE NADA: 32 chunks seguidos cedidos por BARBA"
-                                + " (estructuras) sin uno solo servido. Revisa OrganelliumCoralBigote:"
-                                + " si esto es el 100 % de los intentos, el coral esta apagado de"
-                                + " hecho. (ADR 0017)");
-            }
-            cederChunk(est, cs, celda, bitChunk);
-            return false;
+            // [DELTA] (2026-10-26) LA BARBA SE APLICA, NO SE CEDE.
+            // ANTES: `cederChunk(...)` + `return false` => el chunk lo generaba VANILLA y sus
+            // vecinos el CORAL. Dos terrenos distintos pegados = montanas cortadas a la mitad y
+            // escalones en cada chunk con estructura (medido por el General). Ademas violaba el
+            // ADR 0017 (un solo motor por mundo).
+            // AHORA: se calcula la barba de la CELDA (una vez) y la cadena residente la sube al
+            // device; los kernels `corona`/`monda` ya la suman (`if (beard != 0) v += beard[...]`).
+            // El chunk se sirve como cualquier otro => terreno continuo y motor unico.
+            team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
+                    .sembrar(team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
+                            .claveDeChunk(chunk.getPos().x, chunk.getPos().z), sm);
+            est.porBarba++;   // ahora cuenta "chunks con barba aplicada", NO cedes
         }
         // [DELTA] (2026-10-22) SONDA DECISIVA: cuantos chunks PREGUNTAN por celda y cuantos se
         // sirven. Sin esto no se distingue "el cuadro cuesta demasiado" (CPU por celda) de "la
@@ -1102,8 +1097,6 @@ public final class OrganelliumCoralEnganche {
             motor = "APAGADO(sin nivel: nivel(sm)=null)";
         } else if (est.chunksServidos == 0 && sinEstado > 0 && sinEstado > est.porBarba) {
             motor = "APAGADO(sin Estado)";
-        } else if (est.chunksServidos == 0 && est.porBarba > 0) {
-            motor = "APAGADO(barba 100%: revisa OrganelliumCoralBigote)";
         } else if (est.chunksServidos == 0 && est.porCeldaCedida > 0) {
             motor = "APAGADO(celdas cedidas)";
         } else if (est.chunksServidos == 0 && est.porCuadroNulo > 0) {

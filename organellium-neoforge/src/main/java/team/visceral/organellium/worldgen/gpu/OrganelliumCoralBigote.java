@@ -62,6 +62,59 @@ public final class OrganelliumCoralBigote {
     }
 
     /**
+     * [DELTA] (2026-10-26) LA BARBA PENDIENTE DE UNA CELDA.
+     *
+     * <p>POR QUE EXISTE: la barba solo se puede calcular donde hay {@code StructureManager} (el
+     * hilo que llama a `servir`), pero la consume la cadena de la GPU, que corre en otro hilo y no
+     * lo tiene. Antes esto se resolvia CEDIENDO el chunk a vanilla (`cederChunk`), y eso dejaba
+     * terreno de vanilla pegado a terreno del coral: montanas cortadas a la mitad, escalones en
+     * cada chunk con estructura. Ahora la barba se calcula UNA vez por celda, se guarda aqui y la
+     * cadena la sube al device; el chunk se sirve igual que los demas. (o_O)
+     *
+     * <p>MEMORIA: solo las celdas con estructuras (~4 %) y se borra al consumirse. Tope duro por si
+     * una celda se cede o no se produce nunca: si crece de 64, se tira entero (peor seria una fuga).
+     */
+    private static final java.util.Map<Long, StructureManager> SM_PENDIENTE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** [DELTA] (2026-10-26) Clave de celda comun a los dos lados (chunk >> 2 = celda de 4x4). */
+    public static long claveDeChunk(int chunkX, int chunkZ) {
+        return (((long) (chunkX >> 2)) << 32) ^ ((chunkZ >> 2) & 0xFFFFFFFFL);
+    }
+
+    /** [DELTA] La misma clave desde la celda de geometria (la del lattice). */
+    public static long claveDeCelda(OrganelliumCoral.Cell cell) {
+        return claveDeChunk(cell.startX() >> 4, cell.startZ() >> 4);
+    }
+
+    /**
+     * [DELTA] (2026-10-26) GUARDA EL `StructureManager` DE LA CELDA (no la barba).
+     *
+     * <p>POR QUE: la barba necesita geometria (`OrganelliumCoral.Cell`) y el `StructureManager`
+     * solo esta en el hilo que llama a `servir`. Guardando el gestor, la cadena de la GPU calcula
+     * la barba donde SI tiene la geometria (`faseEnviar`). Asi `servir` deja de CEDER el chunk.
+     */
+    public static void sembrar(long claveCelda, StructureManager sm) {
+        if (sm != null) {
+            if (SM_PENDIENTE.size() > 64) {
+                SM_PENDIENTE.clear();
+            }
+            SM_PENDIENTE.put(claveCelda, sm);
+        }
+    }
+
+    /** [DELTA] El gestor de esa celda (o {@code null}), borrandolo: se usa una vez. */
+    public static StructureManager tomarSM(long claveCelda) {
+        return SM_PENDIENTE.remove(claveCelda);
+    }
+
+    /** [DELTA] (2026-10-26) La barba de la celda a partir del gestor guardado (o null). */
+    public static float[] tomar(OrganelliumCoral.Cell cell) {
+        StructureManager sm = tomarSM(claveDeCelda(cell));
+        return sm == null ? null : calcular(cell, sm);
+    }
+
+    /**
      * [DELTA] La barba de una celda (una correccion por bloque), o {@code null} si no hay
      * ninguna pieza cerca (el caso comun: entonces no hay nada que subir a la GPU).
      *
