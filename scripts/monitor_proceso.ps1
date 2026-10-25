@@ -37,10 +37,16 @@ $nucleos = [Environment]::ProcessorCount
 
 function Buscar-Proceso {
     param([string]$patron)
-    $candidatos = Get-CimInstance Win32_Process -Filter "Name='java.exe'" |
+    # OJO (medido 2026-10-26): buscar solo por el marcador engancha el JVM del LANZADOR de Gradle
+    # (tambien lleva el -D en su cmdline) y se mide un proceso ocioso: CPU 0,06 %, VRAM 0 MB.
+    # El JVM DEL JUEGO es el unico con `fml.modFolders` y con `net.minecraft` en la linea.
+    $todos = Get-CimInstance Win32_Process -Filter "Name='java.exe'" |
         Where-Object { $_.CommandLine -and $_.CommandLine -like "*$patron*" }
-    if (-not $candidatos) { return 0 }
-    # El del juego es el que mas RAM reserva.
+    if (-not $todos) { return 0 }
+    $juego = $todos | Where-Object {
+        $_.CommandLine -like "*fml.modFolders*" -or $_.CommandLine -like "*net.minecraft*"
+    }
+    $candidatos = if ($juego) { $juego } else { $todos }
     return ($candidatos | Sort-Object -Property WorkingSetSize -Descending |
         Select-Object -First 1).ProcessId
 }
