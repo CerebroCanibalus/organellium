@@ -684,6 +684,13 @@ public final class OrganelliumGpuRegionProducer {
                     if (!OrganelliumGpuDfKernels.listo(c)) {
                         OrganelliumGpuDfKernels.prepare(c);
                     }
+                    // [DELTA] (2026-10-26) CREAR EL BUZON DEL FILLER. `guardar` hace
+                    // `REGIONS.get(fuente(c))` y si es null RETORNA EN SILENCIO ("eviction extrema")
+                    // => calculabamos los ~15.000 puntos y los tirabamos (medido: 0/5 en REGIONS con
+                    // las trazas del lattice en linea). Ese `computeIfAbsent` solo lo hacia
+                    // `requestRegion`, o sea el pool. (o_O)
+                    REGIONS.computeIfAbsent(fuente(c),
+                            k -> new java.util.concurrent.ConcurrentHashMap<>());
                 }
                 procesarOndaInterno(java.util.List.of(
                         new Pedido(utiles, ox, oz, cellW, cellH, minYCell, countY)));
