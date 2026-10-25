@@ -179,4 +179,62 @@ class LatticeParidadTest {
         assertTrue(peorAbs < 0.05, "el lattice NO es la densidad del filler en sus coordenadas ("
                 + "error absoluto " + peorAbs + "): indice u origen desplazado");
     }
+
+    /**
+     * [DELTA] (2026-10-26, ADR 0017) PUERTA DEL LATTICE EN LINEA: `producirEnLinea` deja el lattice
+     * disponible **al volver**, sin esperar al POOL, y sus valores son la densidad del filler.
+     *
+     * <p>POR QUE ESTA PUERTA: es la pieza que convierte "pedido en curso -> chunk a vanilla" en "el
+     * chunk sale del coral". Toca dos cosas delicadas: (1) reutiliza `Pedido`/`procesarOndaInterno`
+     * con UNA region en el hilo que llama, (2) se salta el request/serve del pool. Si el indice o el
+     * origen se desplazaran, el terreno saldria mal SIN error en el log (por eso se compara contra
+     * `refFiller.compute` en las coordenadas declaradas).
+     *
+     * <p>Coordenadas PROPIAS (no las de los otros tests): si reusara START_X/START_Z el lattice ya
+     * estaria en `REGIONS` y no probariamos el CALCULO, solo el cache. (｀・ω・´)
+     */
+    @Test
+    void lineaCalculaSinEsperarAlPool() {
+        Assumptions.assumeTrue(OrganelliumGpuDevice.get().isAvailable(), "sin GPU no hay lattice");
+        Preparado p = preparar();
+        int startX = START_X + 2048;
+        int startZ = START_Z - 2048;
+        int spanX = 64;
+        int spanZ = 64;
+        var celda = new OrganelliumCoral.Cell(startX, startZ, p.minYCell, CELL_W, CELL_H, p.countY);
+        int nxT = spanX / CELL_W + 1;
+        int nzT = spanZ / CELL_W + 1;
+        int nyT = celda.ny();
+        int latSize = nxT * nyT * nzT;
+
+        long t0 = System.nanoTime();
+        OrganelliumGpuRegionProducer.producirEnLinea(p.porFiller, startX, startZ, spanX, spanZ,
+                CELL_W, CELL_H, p.minYCell, p.countY);
+        long ms = (System.nanoTime() - t0) / 1_000_000L;
+
+        double[] valores = new double[latSize];
+        boolean servido = OrganelliumGpuRegionProducer.servir(p.filler0, valores, nxT, nyT, nzT,
+                startX, startZ, p.minYCell, CELL_H, CELL_W);
+        // LA PUERTA DURA: servido EN EL ACTO. Si hiciera falta el bucle de espera, la pieza no sirve
+        // para el camino de demanda (volveria a rendirse y el chunk se iria a vanilla).
+        assertTrue(servido, "producirEnLinea NO dejo el lattice disponible al volver (" + ms
+                + " ms): el camino de demanda seguiria cayendo a vanilla");
+
+        int y0 = p.minYCell * CELL_H;
+        double peor = 0.0;
+        java.util.Random r = new java.util.Random(9091L);
+        for (int m = 0; m < 400; m++) {
+            int i = r.nextInt(nxT);
+            int j = r.nextInt(nyT);
+            int k = r.nextInt(nzT);
+            int idx = i + nxT * k + nxT * nzT * j;
+            double ref = p.refFiller.compute(new DensityFunction.SinglePointContext(
+                    startX + i * CELL_W, y0 + j * CELL_H, startZ + k * CELL_W));
+            peor = Math.max(peor, Math.abs(valores[idx] - ref));
+        }
+        System.out.printf("[lattice] EN LINEA %dx%d: %d ms, 400 puntos, peor error ABS %.6f%n",
+                spanX, spanZ, ms, peor);
+        assertTrue(peor < 0.05, "el lattice EN LINEA no es la densidad del filler (error " + peor
+                + "): indice u origen desplazado en producirEnLinea");
+    }
 }
