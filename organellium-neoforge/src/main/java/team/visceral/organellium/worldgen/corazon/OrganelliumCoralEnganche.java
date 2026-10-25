@@ -404,18 +404,20 @@ public final class OrganelliumCoralEnganche {
             bitChunk = CeldaSync.bit(chunk.getPos().x, chunk.getPos().z);
             cs.pedir(bitChunk, System.nanoTime() + LEAD_NS);
         }
-        if (team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
-                .barbaDelChunk(sm, chunk.getPos()) != null) {
-            // [DELTA] (2026-10-26) VUELTA ATRAS CON CAUSA MEDIDA: aplicar la barba de la CELDA aqui
-            // exige `startsForStructure` de los 16 chunks, y los vecinos AUN NO han pasado
-            // STRUCTURE_STARTS => el worker se pide a si mismo chunks que el pool debe generar =>
-            // DEADLOCK (cliente clavado al 2 %). Es la misma razon que documentaba el comentario
-            // original de este bloque. La via correcta (aplicar la barba) necesita que el gestor
-            // NO genere: solo leer lo ya calculado. Pendiente con ese matiz. (o_O)
-            est.celdaPorCpu++;
-            est.porBarba++;
-            cederChunk(est, cs, celda, bitChunk);
-            return false;
+        team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote.Barba barbaChunk =
+                team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
+                        .barbaDelChunk(sm, chunk.getPos());
+        if (barbaChunk != null) {
+            // [DELTA] (2026-10-26) LA BARBA SE APLICA, NO SE CEDE (v2, sin deadlock).
+            // Se acumula SOLO la barba de ESTE chunk (la llamada legal: es la que vanilla hace en
+            // su propio fillFromNoise) y la evaluacion con geometria se hace al producir la celda.
+            // Pedir los 16 chunks aqui GENERA los vecinos sin STRUCTURE_STARTS => deadlock (medido
+            // al 2 %). Asi el chunk se sirve igual que los demas: un solo motor, sin costuras.
+            team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote.acumular(
+                    team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
+                            .claveDeChunk(chunk.getPos().x, chunk.getPos().z),
+                    chunk.getPos(), barbaChunk);
+            est.porBarba++;   // cuenta "chunks con barba aplicada", NO cedes
         }
         // [DELTA] (2026-10-22) SONDA DECISIVA: cuantos chunks PREGUNTAN por celda y cuantos se
         // sirven. Sin esto no se distingue "el cuadro cuesta demasiado" (CPU por celda) de "la

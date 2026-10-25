@@ -74,7 +74,7 @@ public final class OrganelliumCoralBigote {
      * <p>MEMORIA: solo las celdas con estructuras (~4 %) y se borra al consumirse. Tope duro por si
      * una celda se cede o no se produce nunca: si crece de 64, se tira entero (peor seria una fuga).
      */
-    private static final java.util.Map<Long, StructureManager> SM_PENDIENTE =
+    private static final java.util.Map<Long, java.util.Map<Long, Barba>> ACUM =
             new java.util.concurrent.ConcurrentHashMap<>();
 
     /** [DELTA] (2026-10-26) Clave de celda comun a los dos lados (chunk >> 2 = celda de 4x4). */
@@ -88,30 +88,45 @@ public final class OrganelliumCoralBigote {
     }
 
     /**
-     * [DELTA] (2026-10-26) GUARDA EL `StructureManager` DE LA CELDA (no la barba).
+     * [DELTA] (2026-10-26) ACUMULA LA BARBA DE UN CHUNK (la de SU chunk: la llamada legal).
      *
-     * <p>POR QUE: la barba necesita geometria (`OrganelliumCoral.Cell`) y el `StructureManager`
-     * solo esta en el hilo que llama a `servir`. Guardando el gestor, la cadena de la GPU calcula
-     * la barba donde SI tiene la geometria (`faseEnviar`). Asi `servir` deja de CEDER el chunk.
+     * <p>POR QUE ASI Y NO `calcular(cell, sm)`: pedir `startsForStructure` de los 16 chunks de la
+     * celda desde el hilo de la GPU GENERA los vecinos que aun no han pasado STRUCTURE_STARTS =>
+     * el worker se pide a si mismo chunks que el pool debe generar => DEADLOCK (medido: cliente
+     * clavado al 2 %). Aqui cada `servir` aporta SOLO su chunk (exactamente la llamada de vanilla
+     * en su propio `fillFromNoise`) y la evaluacion con geometria se hace despues, en `tomar`.
      */
-    public static void sembrar(long claveCelda, StructureManager sm) {
-        if (sm != null) {
-            if (SM_PENDIENTE.size() > 64) {
-                SM_PENDIENTE.clear();
-            }
-            SM_PENDIENTE.put(claveCelda, sm);
+    public static void acumular(long claveCelda, ChunkPos cp, Barba b) {
+        if (b == null) {
+            return;
         }
+        if (ACUM.size() > 64) {
+            ACUM.clear();
+        }
+        ACUM.computeIfAbsent(claveCelda, k -> new java.util.concurrent.ConcurrentHashMap<>())
+                .put(cp.toLong(), b);
     }
 
-    /** [DELTA] El gestor de esa celda (o {@code null}), borrandolo: se usa una vez. */
-    public static StructureManager tomarSM(long claveCelda) {
-        return SM_PENDIENTE.remove(claveCelda);
-    }
-
-    /** [DELTA] (2026-10-26) La barba de la celda a partir del gestor guardado (o null). */
+    /**
+     * [DELTA] (2026-10-26) LA BARBA DE LA CELDA, evaluada con geometria (o {@code null}).
+     * Consume lo acumulado: cada celda se produce una vez.
+     */
     public static float[] tomar(OrganelliumCoral.Cell cell) {
-        StructureManager sm = tomarSM(claveDeCelda(cell));
-        return sm == null ? null : calcular(cell, sm);
+        java.util.Map<Long, Barba> m = ACUM.remove(claveDeCelda(cell));
+        if (m == null || m.isEmpty()) {
+            return null;
+        }
+        int blocksX = cell.blocksX();
+        int blocksY = cell.blocksY();
+        int blocksZ = cell.blocksZ();
+        int minY = cell.minYCell() * cell.cellH();
+        float[] out = new float[blocksX * blocksY * blocksZ];
+        for (java.util.Map.Entry<Long, Barba> e : m.entrySet()) {
+            ChunkPos cp = new ChunkPos(e.getKey());
+            evaluar(cell, e.getValue(), cp.getMinBlockX(), cp.getMinBlockZ(),
+                    minY, minY + blocksY, out);
+        }
+        return out;
     }
 
     /**
