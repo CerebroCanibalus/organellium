@@ -961,6 +961,10 @@ public final class OrganelliumCoralCuadro {
     static long[] tablasReglasEnDispositivo(int baseX, int baseZ, int bx, int bz, int[] alturas,
                                             Ajustes a, int ruidosPorCol,
                                             OrganelliumCoralRinon.Superficies donde) {
+        // [DELTA] (2026-10-26) CENSO DEL CUBO `tabla` (23-184 ms): antes se medía entero y no se
+        // sabía qué parte era arbol, rejilla, ruidos, bioma o kernel. Con estas 5 marcas el censo
+        // dice cuál manda y deja de adivinar. (o_O)
+        long c0 = System.nanoTime();
         var sistema = a.estado().surfaceSystem();
         List<Object> nodosBioma = OrganelliumCoralReglas.nodosDeBioma(a.reglas());
         List<Object> nodosRuido = OrganelliumCoralReglas.nodosDeRuido(a.reglas());
@@ -975,6 +979,7 @@ public final class OrganelliumCoralCuadro {
             ruidosNodo[i] = OrganelliumCoralReglas.ruidoDe(nodosRuido.get(i),
                     a.estado()::getOrCreateNoise);
         }
+        long c1 = System.nanoTime();
         int[] colX = new int[nCols];
         int[] colZ = new int[nCols];
         for (int z = 0, i = 0; z < bz; z++) {
@@ -1007,6 +1012,7 @@ public final class OrganelliumCoralCuadro {
         if (varias == null) {
             return null;
         }
+        long c3 = System.nanoTime();
         double[] gSup = varias.get(0);
         double[] gSupSec = varias.get(1);
         double[] gNodos = new double[Math.max(1, nNodosRuido) * nCols];
@@ -1015,6 +1021,7 @@ public final class OrganelliumCoralCuadro {
         }
         HostReglas host = hostPorColumna(baseX, baseZ, bx, bz, alturas, a,
                 OrganelliumCoralRuidosGpu.azar(ss), quartX, tablaBiomas, nCols);
+        long c4 = System.nanoTime();
         // El kernel indexa el bioma por QUART (el camino CPU lo lleva por columna): se colapsa
         // con la primera columna de cada quart (todas dan el mismo id por construccion).
         int quartZ = bz / 4;
@@ -1035,11 +1042,24 @@ public final class OrganelliumCoralCuadro {
         // (mismo valor que un id sin mascara en el camino CPU).
         int[] tabla = new int[Math.max(1, Math.max(mascaras.length, maxId + 1))];
         System.arraycopy(mascaras, 0, tabla, 0, mascaras.length);
-        return OrganelliumCoralReglas.tablasEn(OrganelliumGpuDevice.get(), gSup, gSupSec, gNodos,
+        long[] salida = OrganelliumCoralReglas.tablasEn(OrganelliumGpuDevice.get(), gSup, gSupSec, gNodos,
                 host.jit, esquinas, quartIds, tabla, host.frio, alturas,
                 baseX, baseZ, bx, bz, quartX, celdaBaseX, celdaBaseZ, celdasX,
                 nNodosRuido, rpc, nCols);
+        if (Boolean.getBoolean("organellium.gpu.profiling")
+                && CENSO_TABLA.incrementAndGet() <= 24) {
+            long c5 = System.nanoTime();
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU census] tabla({},{}): arbol={}us rejilla+ruidos={}us bioma={}us kernel={}us total={}us",
+                    baseX, baseZ, (c1 - c0) / 1000, (c3 - c1) / 1000, (c4 - c3) / 1000,
+                    (c5 - c4) / 1000, (c5 - c0) / 1000);
+        }
+        return salida;
     }
+
+    /** [DELTA] (2026-10-26) Cuantas lineas de censo del cubo `tabla` se emiten por sesion. */
+    private static final java.util.concurrent.atomic.AtomicInteger CENSO_TABLA =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     /** [DELTA] vanilla: el nivel de superficie preliminar de una columna (con la cache del riñon). */
     static double superficie(int x, int z, Ajustes a) {
