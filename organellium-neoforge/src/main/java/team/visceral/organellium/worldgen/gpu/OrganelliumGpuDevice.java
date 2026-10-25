@@ -500,4 +500,62 @@ public final class OrganelliumGpuDevice {
             context = 0;
         }
     }
+
+    /**
+     * [DELTA] (2026-10-26) CIERRE ORDENADO ANTES DE `Runtime.halt`.
+     *
+     * <p>POR QUE: el harness sale con `Runtime.halt(0)` (correcto: evita el deadlock de los
+     * shutdown hooks con el render thread). Pero `halt` termina en `ExitProcess`, que SI ejecuta
+     * los `DllMain(PROCESS_DETACH)` de las DLLs cargadas. Con el contexto OpenCL vivo y colas sin
+     * `clFinish`, el detach del driver revienta y el proceso muere con
+     * `STATUS_STACK_BUFFER_OVERRUN` (0xC0000409) DESPUES de "Benchmark complete" => el harness ve
+     * exit=1 y TIRA una corrida que tenia sus datos. Medido en `reloj1`.
+     *
+     * <p>Aqui se vacian las colas y se libera el contexto en orden, con todo guardado: si algo
+     * falla, se avisa y se sigue (nunca debe impedir la salida). (￣ε￣＠)
+     */
+    public static synchronized void cerrarParaSalida() {
+        if (instance == null || instance.context == 0) {
+            return;
+        }
+        try {
+            if (instance.queue != 0) {
+                clFinish(instance.queue);
+            }
+            for (Long q : instance.colasHilo.values()) {
+                if (q != null && q != 0) {
+                    clFinish(q);
+                }
+            }
+            if (instance.bgQueue != 0) {
+                clFinish(instance.bgQueue);
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU] clFinish en la salida fallo: {}", t.toString());
+        }
+        try {
+            for (Long q : instance.colasHilo.values()) {
+                if (q != null && q != 0) {
+                    clReleaseCommandQueue(q);
+                }
+            }
+            instance.colasHilo.clear();
+            if (instance.bgQueue != 0) {
+                clReleaseCommandQueue(instance.bgQueue);
+                instance.bgQueue = 0;
+            }
+            if (instance.queue != 0) {
+                clReleaseCommandQueue(instance.queue);
+                instance.queue = 0;
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU] liberar colas en la salida fallo: {}", t.toString());
+        }
+        try {
+            instance.cleanupContext();
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU] liberar contexto en la salida fallo: {}", t.toString());
+        }
+        LOGGER.info("[W-GPU] contexto OpenCL cerrado en orden antes de la salida");
+    }
 }

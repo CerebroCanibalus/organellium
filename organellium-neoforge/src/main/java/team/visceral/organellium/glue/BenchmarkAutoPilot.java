@@ -1182,6 +1182,15 @@ public final class BenchmarkAutoPilot {
                 team.visceral.organellium.worldgen.SurfaceParityDumper.getInstance().close();
             }
             LOGGER.info("Benchmark complete - exiting for harness.");
+            // [DELTA] (2026-10-26) CERRAR LA GPU ANTES DEL HALT. `halt` acaba en `ExitProcess`, que
+            // corre los DllMain(PROCESS_DETACH): con el contexto OpenCL vivo el detach del driver
+            // mata el proceso con STATUS_STACK_BUFFER_OVERRUN (0xC0000409) DESPUES de este log, y
+            // el harness tira una corrida con datos validos (medido en `reloj1`).
+            try {
+                team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.cerrarParaSalida();
+            } catch (Throwable t) {
+                LOGGER.warn("cierre de GPU en la salida fallo: {}", t.toString());
+            }
             // FIX 2026-10-18 (cuelgue reportado por el General; diagnosticado con thread dump):
             // `System.exit(0)` dispara los SHUTDOWN HOOKS, y uno de ellos (limpieza de GLFW/LWJGL
             // o de logging) espera al RENDER THREAD -- que a esa altura esta atrapado renderizando
