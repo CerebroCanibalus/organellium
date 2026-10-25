@@ -194,6 +194,10 @@ public final class OrganelliumCoralEnganche {
     /** [DELTA] (2026-10-26) Esperas fallidas SEGUIDAS del motor GPU (se resetea al entregar). */
     volatile int fallosMotor;
 
+    /** [DELTA] (2026-10-26) Traza de la demanda: cuantas veces se loguea el motivo del null. */
+    final java.util.concurrent.atomic.AtomicInteger trazaDemanda =
+            new java.util.concurrent.atomic.AtomicInteger();
+
     /**
      * [DELTA] (2026-10-26, ADR 0017) EL PIPELINE POR HILO DE LA DEMANDA.
      *
@@ -771,10 +775,31 @@ public final class OrganelliumCoralEnganche {
                 return ya;
             }
             CorazonGpuDueno dueno = est.duenoDeHilo(rs);
-            if (dueno == null || !dueno.sembrar(celda, est.ajustes)) {
-                return null;   // no se pudo sembrar: el llamador espera (red del ADR)
+            if (dueno == null) {
+                return null;
+            }
+            if (!dueno.sembrar(celda, est.ajustes)) {
+                // [DELTA] (2026-10-26, ADR 0017) EL SEGUNDO CAMINO DEL LATIDO. `sembrar` devuelve
+                // false cuando NO HAY ESQUELETO (lo pide y sigue); el latido entonces usa
+                // `cuadro(...)`, que solicita el esqueleto y devuelve null UNA vez (a la siguiente
+                // ya esta). Sin esta rama la demanda se rendia al primer false y `cuadroNulo`
+                // subia sin que el esqueleto llegara a pedirse nunca. (•_•)
+                OrganelliumCoralEscritura.Cuadro directo = dueno.cuadro(celda, sm, est.ajustes);
+                if (directo != null) {
+                    est.cuadros.put(clave, directo);
+                }
+                if (est.trazaDemanda.incrementAndGet() <= 6) {
+                    org.slf4j.LoggerFactory.getLogger("Organellium-Coral").warn(
+                            "[Coral] demanda: sin esqueleto en {} -> camino directo {}",
+                            celda.clave(), directo == null ? "null (pedido en curso)" : "OK");
+                }
+                return directo;
             }
             OrganelliumCoralEscritura.Cuadro nuevo = dueno.cosechar(celda);
+            if (nuevo == null && est.trazaDemanda.incrementAndGet() <= 12) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-Coral").warn(
+                        "[Coral] demanda: COSECHAR devolvio null en {} tras sembrar", celda.clave());
+            }
             if (nuevo != null) {
                 est.cuadros.put(clave, nuevo);
             }
