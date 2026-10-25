@@ -1364,6 +1364,12 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("--name", required=True, help="Nombre del experimento (sin espacios)")
+    # [DELTA] (2026-10-26) UNA SOLA CONFIG (regla del General: <=3 min por test).
+    p.add_argument("--only", choices=["a", "b"], default=None,
+                   help="Correr SOLO esa config (sin baseline). Para livetest de arranque.")
+    # [DELTA] (2026-10-26) TOPE DURO de duracion por corrida. Regla estricta: 180 s.
+    p.add_argument("--max-sec", dest="max_sec", type=int, default=180,
+                   help="Tope duro de segundos por corrida (default 180 = 3 min)")
     p.add_argument("--config-a", default="", help="Flags -D para baseline")
     p.add_argument("--config-b", default="", help="Flags -D para treatment")
     p.add_argument("--radius", type=int, default=DEFAULT_RADIUS,
@@ -1418,6 +1424,15 @@ def main():
     # movimiento), asi que NO tiene el sesgo de orden que si tenia el test de vuelo.
     # El control es la dispersion min/mediana/max entre repeticiones.
     seq = [("a", config_a), ("b", config_b)]
+    # [DELTA] (2026-10-26) MODO DE UNA SOLA CONFIG (`--only b`): para comprobar que el motor
+    # ARRANCA y sirve no hace falta una baseline; correr A+B duplica el tiempo y el General exige
+    # <=3 min por test. Con `--only` el plan tiene una sola corrida y el analisis la reporta.
+    if getattr(args, "only", None):
+        seq = [s for s in seq if s[0] == args.only]
+        if not seq:
+            print(f"[ERROR] --only {args.only} no tiene flags (config_{args.only} vacia)",
+                  file=sys.stderr)
+            sys.exit(1)
     legacy = (args.repeats == 1)
 
     run_plan = []  # (config_key, order_name, repeat_idx, log_path)
@@ -1459,6 +1474,12 @@ def main():
             timeout_sec = compute_live_timeout(args.ticks) + HARD_KILL_EXTRA_SEC
         else:
             timeout_sec = compute_timeout(args.radius) + HARD_KILL_EXTRA_SEC
+        # [DELTA] (2026-10-26) TOPE DURO: ningun test pasa de `--max-sec` (180 s por defecto).
+        tope = int(getattr(args, "max_sec", 180) or 180)
+        if timeout_sec > tope:
+            print(f"[INFO] timeout recortado al tope: {timeout_sec}s -> {tope}s "
+                  f"(regla del General: <=3 min por test)", flush=True)
+            timeout_sec = tope
         total_runs = len(run_plan)
         print(f"[INFO] plan: {total_runs} corridas (repeats={args.repeats}) mode={args.mode}", flush=True)
         # Blindaje 2: huella del build ANTES de cada corrida (si cambia entre repes, se GRITA).
