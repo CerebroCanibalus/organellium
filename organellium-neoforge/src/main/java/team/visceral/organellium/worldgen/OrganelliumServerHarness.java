@@ -146,7 +146,22 @@ public class OrganelliumServerHarness {
             var gpu = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get();
             LOGGER.info("[W-GPU] {}", gpu.describe());
             if (gpu.isAvailable()) {
-                gpu.runSelfTest();
+                // [DELTA] (2026-10-26) EL SELF-TEST NO CORRE EN EL SERVER THREAD.
+                // MEDIDO (jstack, `calienta`): el cliente clavado al 100 % de spawn con
+                //   "Server thread" RUNNABLE -> CL10.nclBuildProgram -> runSelfTest
+                // El self-test compila un kernel y, con el driver ocupado compilando el arbol
+                // (build en frio, minutos), el driver SERIALIZA y el tick del servidor no termina
+                // => mundo colgado. Es la explicacion del historico "setInitialSpawn SIN EXPLICAR".
+                // Mismo criterio que el G3c de abajo: hilo daemon dedicado. (o_O)
+                Thread st = new Thread(() -> {
+                    try {
+                        gpu.runSelfTest();
+                    } catch (Throwable tt) {
+                        LOGGER.warn("[W-GPU] self-test async FAIL \u2014 {}", tt.toString());
+                    }
+                }, "organellium-gpu-selftest");
+                st.setDaemon(true);
+                st.start();
                 // G3c-0: el kernel overworld (366K chars) tarda MINUTOS en compilar
                 // en el driver Ã¢â‚¬â€ NUNCA en el server thread. Hilo daemon dedicado.
                 final net.minecraft.server.MinecraftServer srv = server;
