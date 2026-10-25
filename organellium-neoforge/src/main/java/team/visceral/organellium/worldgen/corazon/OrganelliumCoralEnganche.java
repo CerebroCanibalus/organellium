@@ -406,18 +406,16 @@ public final class OrganelliumCoralEnganche {
         }
         if (team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
                 .barbaDelChunk(sm, chunk.getPos()) != null) {
-            // [DELTA] (2026-10-26) LA BARBA SE APLICA, NO SE CEDE.
-            // ANTES: `cederChunk(...)` + `return false` => el chunk lo generaba VANILLA y sus
-            // vecinos el CORAL. Dos terrenos distintos pegados = montanas cortadas a la mitad y
-            // escalones en cada chunk con estructura (medido por el General). Ademas violaba el
-            // ADR 0017 (un solo motor por mundo).
-            // AHORA: se calcula la barba de la CELDA (una vez) y la cadena residente la sube al
-            // device; los kernels `corona`/`monda` ya la suman (`if (beard != 0) v += beard[...]`).
-            // El chunk se sirve como cualquier otro => terreno continuo y motor unico.
-            team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
-                    .sembrar(team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
-                            .claveDeChunk(chunk.getPos().x, chunk.getPos().z), sm);
-            est.porBarba++;   // ahora cuenta "chunks con barba aplicada", NO cedes
+            // [DELTA] (2026-10-26) VUELTA ATRAS CON CAUSA MEDIDA: aplicar la barba de la CELDA aqui
+            // exige `startsForStructure` de los 16 chunks, y los vecinos AUN NO han pasado
+            // STRUCTURE_STARTS => el worker se pide a si mismo chunks que el pool debe generar =>
+            // DEADLOCK (cliente clavado al 2 %). Es la misma razon que documentaba el comentario
+            // original de este bloque. La via correcta (aplicar la barba) necesita que el gestor
+            // NO genere: solo leer lo ya calculado. Pendiente con ese matiz. (o_O)
+            est.celdaPorCpu++;
+            est.porBarba++;
+            cederChunk(est, cs, celda, bitChunk);
+            return false;
         }
         // [DELTA] (2026-10-22) SONDA DECISIVA: cuantos chunks PREGUNTAN por celda y cuantos se
         // sirven. Sin esto no se distingue "el cuadro cuesta demasiado" (CPU por celda) de "la
