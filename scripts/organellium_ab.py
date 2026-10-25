@@ -1542,6 +1542,18 @@ def main():
 
     runs_a, skipped_a = collect("a")
     runs_b, skipped_b = collect("b")
+    # [DELTA] (2026-10-26) MODO DE UNA SOLA CONFIG: si solo se corrio una, se reporta sola (se
+    # duplica como referencia para que el informe funcione). Antes esto moria con "una config no
+    # tiene corridas validas" y tiraba una corrida COMPLETA por no tener baseline.
+    solo = getattr(args, "only", None)
+    if solo == "b" and runs_b and not runs_a:
+        runs_a = [(n, r, dict(m)) for (n, r, m) in runs_b]
+        print("[INFO] --only b: se reporta la config sola (A = copia de B, sin delta)",
+              flush=True)
+    elif solo == "a" and runs_a and not runs_b:
+        runs_b = [(n, r, dict(m)) for (n, r, m) in runs_a]
+        print("[INFO] --only a: se reporta la config sola (B = copia de A, sin delta)",
+              flush=True)
     if not runs_a or not runs_b:
         print("[ERROR] una config no tiene corridas validas; no hay nada que comparar",
               file=sys.stderr)
