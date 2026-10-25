@@ -512,6 +512,21 @@ public final class OrganelliumCoralCuadro {
                         "[W-GPU costura] celda({},{}) mundoX[{}..{}] mundoZ[{}..{}]"
                                 + " corona x0={} xN={} z0={} zN={}",
                         bx0, bz0, bx0, bx0 + bx - 1, bz0, bz0 + bz - 1, x0, xN, z0, zN);
+                // [DELTA] (2026-10-26) SIGNO DEL CAMPO: se lee el valor en el TOPE de la celda (aire
+                // seguro) y en el FONDO (roca segura). Si top>0 el campo es densidad VANILLA (positivo
+                // = aire); si top<0 es SOLIDEZ (positivo = roca). Corona/monda usan "> threshold =
+                // roca" y el acuifero ("decidir") usa "> threshold = AIRE": uno de los dos esta
+                // invertido y esta es la medida que lo decide. (o_O)
+                java.nio.FloatBuffer campo = org.lwjgl.BufferUtils.createFloatBuffer(bx * by * bz);
+                org.lwjgl.opencl.CL10.clEnqueueReadBuffer(dev.queue(), cons.bufField(), true, 0L,
+                        campo, (org.lwjgl.PointerBuffer) null, (org.lwjgl.PointerBuffer) null);
+                float vTop = campo.get(bx * (by - 1) + 0);
+                float vMid = campo.get(bx * (by / 2) + 0);
+                float vBot = campo.get(0);
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU signo] celda({},{}) col(0,0): campo top={} mid={} bot={}"
+                                + " (vanilla: top>0=aire | solidez: top<0)",
+                        bx0, bz0, vTop, vMid, vBot);
             } catch (Throwable t) {
                 org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
                         "[W-GPU agua] sonda fallo: {}", t.toString());
