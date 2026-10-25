@@ -608,6 +608,60 @@ public final class OrganelliumGpuRegionProducer {
         }
     }
 
+    /**
+     * [DELTA] (2026-10-26, ADR 0017) PRODUCIR EN LINEA: calcula las regiones que falten **en el hilo
+     * que llama**, sin pasar por el POOL.
+     *
+     * <p>POR QUE: el POOL tiene 2 hilos para todo el JVM y la API esta partida en request/serve, asi
+     * que `servir` devuelve false mientras el lattice no esta y el chunk se iba a vanilla (medido:
+     * "pedido en curso" 679 veces, porCpu=716). El lattice es una evaluacion de ruido en GPU: algo
+     * que CUALQUIER hilo puede calcular con sus recursos (cola, kernels y scratch por hilo). El pool
+     * no aporta capacidad, solo asincronia.
+     *
+     * <p>NO DUPLICA GEOMETRIA a proposito: construye el mismo `Pedido` que el pool y llama al MISMO
+     * `procesarOndaInterno`, que ya trocea y guarda. Extraer a mano xs/ys/zs es donde se cuela un
+     * lattice con coordenadas corridas: terreno mal con aspecto correcto. (•_•)
+     */
+    public static void producirEnLinea(java.util.List<OrganelliumDfClCompiler.Compiled> trees,
+                                       int startX, int startZ, int spanX, int spanZ,
+                                       int cellW, int cellH, int minYCell, int countY) {
+        if (disabled || trees == null || trees.isEmpty()
+                || cellW <= 0 || cellH <= 0 || countY <= 0 || spanX <= 0 || spanZ <= 0) {
+            return;
+        }
+        int ox0 = originOf(startX);
+        int oz0 = originOf(startZ);
+        int ox1 = originOf(startX + spanX - 1);
+        int oz1 = originOf(startZ + spanZ - 1);
+        java.util.List<OrganelliumDfClCompiler.Compiled> utiles =
+                new java.util.ArrayList<>(trees.size());
+        for (OrganelliumDfClCompiler.Compiled c : trees) {
+            if (c != null && c.columnSlots == 0) {
+                utiles.add(c);
+            }
+        }
+        if (utiles.isEmpty()) {
+            return;
+        }
+        for (int ox = ox0; ox <= ox1; ox += REGION_BLOCKS) {
+            for (int oz = oz0; oz <= oz1; oz += REGION_BLOCKS) {
+                boolean faltaAlguno = false;
+                for (OrganelliumDfClCompiler.Compiled c : utiles) {
+                    Map<Long, Lattice> perTree = REGIONS.get(fuente(c));
+                    if (perTree == null || perTree.get(regionKey(ox, oz)) == null) {
+                        faltaAlguno = true;
+                        break;
+                    }
+                }
+                if (!faltaAlguno) {
+                    continue;
+                }
+                procesarOndaInterno(java.util.List.of(
+                        new Pedido(utiles, ox, oz, cellW, cellH, minYCell, countY)));
+            }
+        }
+    }
+
     /** [DELTA] Pide UNA region (el cuerpo de siempre, ahora por region). */
     private static void requestRegion(java.util.List<OrganelliumDfClCompiler.Compiled> trees,
                                       int originX, int originZ, int cellW, int cellH,

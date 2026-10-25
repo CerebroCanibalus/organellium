@@ -180,6 +180,15 @@ public final class OrganelliumCoral {
          * Es lo que debe llamar `tiene()` del latido; `medula()` es el ENSAMBLADO (una vez).
          */
         /**
+         * [DELTA] (2026-10-26, ADR 0017) LATTICE EN LINEA (`organellium.coral.lattice.linea`).
+         * Default OFF hasta que su puerta (`LatticeParidadTest` + una corrida con `porCpu`) de
+         * verde: calcular en el hilo que pide es lo que convierte "pedido en curso -> vanilla" en
+         * "el chunk sale del coral". Con el OFF queda la espera acotada de abajo.
+         */
+        private static final boolean LATTICE_LINEA = !"false".equalsIgnoreCase(
+                System.getProperty("organellium.coral.lattice.linea", "false"));
+
+        /**
          * [DELTA] (2026-10-26, ADR 0017) Cuanto se espera el lattice de la celda antes de rendirse.
          * Default 50 ms; 0 lo apaga (comportamiento anterior: "pedido en curso" => chunk a vanilla).
          */
@@ -270,10 +279,21 @@ public final class OrganelliumCoral {
             if (!faltan.isEmpty()) {
                 // [DELTA] (2026-10-22) S1: la celda entra al productor como UNA unidad (los 5
                 // fillers comparten coordenadas) => sus lattices llegan juntos y no escalonados.
-                OrganelliumGpuRegionProducer.requestAll(faltan,
-                        cell.startX(), cell.startZ(),
-                        cell.blocksX(), cell.blocksZ(),
-                        cell.cellW(), cell.cellH(), cell.minYCell(), cell.cellCountY());
+                // [DELTA] (2026-10-26, ADR 0017) LATTICE EN LINEA vs POOL. Con `linea` encendido el
+                // hilo que pide CALCULA la region (mismos Pedido/procesarOndaInterno que el pool,
+                // sin duplicar geometria), asi que al volver de aqui el lattice YA esta. El pool
+                // queda como prefetch (lead); la espera de abajo deja de hacer falta.
+                if (LATTICE_LINEA) {
+                    OrganelliumGpuRegionProducer.producirEnLinea(faltan,
+                            cell.startX(), cell.startZ(),
+                            cell.blocksX(), cell.blocksZ(),
+                            cell.cellW(), cell.cellH(), cell.minYCell(), cell.cellCountY());
+                } else {
+                    OrganelliumGpuRegionProducer.requestAll(faltan,
+                            cell.startX(), cell.startZ(),
+                            cell.blocksX(), cell.blocksZ(),
+                            cell.cellW(), cell.cellH(), cell.minYCell(), cell.cellCountY());
+                }
                 // [DELTA] (2026-10-26, ADR 0017) LA ESPERA DEL LATTICE. Hoy el pedido se encola en
                 // un POOL de 2 hilos y esta funcion devolvia false en el acto: el chunk se iba a
                 // vanilla aunque el lattice llegara 2 ms despues (medido: "pedido en curso" 679
