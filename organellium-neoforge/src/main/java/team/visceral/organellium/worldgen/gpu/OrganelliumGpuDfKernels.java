@@ -296,7 +296,7 @@ public final class OrganelliumGpuDfKernels {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (!dev.isAvailable() || buildFailedGlobal.get()) return null;
         if (xsBatch.isEmpty()) return java.util.Collections.emptyList();
-        synchronized (GPU_LOCK) {
+        synchronized (candado()) {
             ClProgram cp = PROGRAMS.get(keyOf(tree));
             if (cp == null) return null;
             return dispatchBatch(dev, cp, tree, xsBatch, ysBatch, zsBatch, gridBatch);
@@ -324,7 +324,7 @@ public final class OrganelliumGpuDfKernels {
         if (!dev.isAvailable() || buildFailedGlobal.get()) return null;
         // Serializacion total del dispatch: los workers de worldgen llegan aqui
         // concurrentes y el driver NVIDIA no perdona uso concurrente/eviction.
-        synchronized (GPU_LOCK) {
+        synchronized (candado()) {
             ClProgram cp = PROGRAMS.get(keyOf(tree));
             // FIX colapso worldgen: lookup NO-bloqueante. El build sincrono bajo
             // este lock congelaba TODOS los workers minutos (spawn-chunks-only bug).
@@ -343,6 +343,26 @@ public final class OrganelliumGpuDfKernels {
     public record ClProgram(long program, long kernel, long colKernel,
                              long bufP, long bufO, long bufA, long bufL,
                              long bufScratch, int columnSlots) {
+
+        /**
+         * [DELTA] (2026-10-26) El `df_eval` de ESTE hilo.
+         *
+         * <p>POR QUE: los argumentos de un kernel viven en el OBJETO kernel, no en la llamada. Hoy
+         * hay UN `cl_kernel` por programa, compartido: por eso todo el camino va bajo `GPU_LOCK`
+         * (si no, dos hilos se pisan los args). Con `colaHilo` encendido se crea uno por
+         * (programa, hilo) — el programa compilado se comparte, el objeto kernel es barato — y el
+         * candado deja de ser necesario. Con el flag apagado devuelve el de siempre.
+         */
+        public long kernelT() {
+            return OrganelliumGpuDevice.COLA_HILO
+                    ? kernelsDeHilo(this)[0] : kernel;
+        }
+
+        /** [DELTA] (2026-10-26) El `col_fill` de ESTE hilo (ver `kernelT`). */
+        public long colKernelT() {
+            return OrganelliumGpuDevice.COLA_HILO
+                    ? kernelsDeHilo(this)[1] : colKernel;
+        }
     }
 
     private static final java.util.concurrent.ConcurrentHashMap<String, ClProgram> PROGRAMS =
@@ -367,6 +387,82 @@ public final class OrganelliumGpuDfKernels {
     /** [DELTA] (2026-10-26) Avisos del lote de celda (senal de tratamiento en los A/B). */
     private static final java.util.concurrent.atomic.AtomicLong N_LOTES =
             new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * [DELTA] (2026-10-26) EL CANDADO DEL CAMINO CALIENTE.
+     *
+     * <p>CON el modelo encendido devuelve un objeto POR HILO: no hay contencion, porque ya no hay
+     * estado compartido (cola, kernels, scratch, arena y buffers de lote son del hilo; los buffers
+     * estaticos del arbol son READ-ONLY). SIN el modelo devuelve `GPU_LOCK`, o sea el
+     * comportamiento de siempre, bit a bit.
+     */
+    private static final ThreadLocal<Object> CANDADO_HILO = ThreadLocal.withInitial(Object::new);
+
+    static Object candado() {
+        return OrganelliumGpuDevice.COLA_HILO ? CANDADO_HILO.get() : GPU_LOCK;
+    }
+
+    /**
+     * [DELTA] (2026-10-26) Kernels `df_eval` y `col_fill` por (programa, hilo).
+     *
+     * <p>Se crean una vez por par y se reutilizan. Las entradas de hilos muertos se podan al pedir
+     * (cada mundo lanza sus rondas del corazon), igual que las colas en `OrganelliumGpuDevice`.
+     */
+    private static final java.util.concurrent.ConcurrentHashMap<Long,
+            java.util.concurrent.ConcurrentHashMap<Thread, long[]>> KERNEL_HILO =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    static long[] kernelsDeHilo(ClProgram cp) {
+        var porHilo = KERNEL_HILO.computeIfAbsent(cp.program(),
+                k -> new java.util.concurrent.ConcurrentHashMap<>());
+        Thread yo = Thread.currentThread();
+        long[] ya = porHilo.get(yo);
+        if (ya != null) {
+            return ya;
+        }
+        for (var e : porHilo.entrySet()) {
+            if (!e.getKey().isAlive() && porHilo.remove(e.getKey(), e.getValue())) {
+                if (e.getValue()[0] != 0) {
+                    clReleaseKernel(e.getValue()[0]);
+                }
+                if (e.getValue()[1] != 0) {
+                    clReleaseKernel(e.getValue()[1]);
+                }
+            }
+        }
+        IntBuffer kErr = BufferUtils.createIntBuffer(1);
+        // Los programas por FUENTE (reglas de superficie: `buildProgramFromSource`) no tienen
+        // `df_eval`/`col_fill`: se marcan con `colKernel == 0` y su kernel es otro. Si se pidiera
+        // `df_eval` ahi, `clCreateKernel` fallaria y el camino caeria al handle COMPARTIDO (carrera
+        // de argumentos, que es justo lo que esto elimina).
+        boolean superficie = cp.colKernel() == 0;
+        String nombre = superficie ? "evaluate_surface_rules" : "df_eval";
+        long k = clCreateKernel(cp.program(), nombre, kErr);
+        if (k == 0 || kErr.get(0) != CL_SUCCESS) {
+            // OJO: aqui van los handles CRUDOS del programa, no `kernelT()` (seria recursion).
+            long[] compartido = new long[]{cp.kernel(), cp.colKernel()};
+            porHilo.putIfAbsent(yo, compartido);   // cacheado para no reintentar en cada lote
+            return compartido;
+        }
+        long ck = 0;
+        if (!superficie) {
+            ck = clCreateKernel(cp.program(), "col_fill", kErr);
+            if (ck == 0 || kErr.get(0) != CL_SUCCESS) {
+                clReleaseKernel(k);
+                long[] compartido = new long[]{cp.kernel(), cp.colKernel()};
+                porHilo.putIfAbsent(yo, compartido);
+                return compartido;
+            }
+        }
+        long[] nuevo = new long[]{k, ck};
+        long[] antes = porHilo.putIfAbsent(yo, nuevo);
+        if (antes != null) {
+            clReleaseKernel(k);
+            clReleaseKernel(ck);
+            return antes;
+        }
+        return nuevo;
+    }
 
     private static long scratchDeHilo(OrganelliumGpuDevice dev, ClProgram cp, boolean fp32) {
         if (!OrganelliumGpuDevice.COLA_HILO) {
@@ -435,6 +531,19 @@ public final class OrganelliumGpuDfKernels {
         ClProgram hit = PROGRAMS.get(keyOf(tree));
         if (hit != null) return hit;
         if (buildFailedGlobal.get()) return null;
+        // [DELTA] (2026-10-26) Con el modelo encendido el candado del camino caliente es POR HILO,
+        // asi que dos hilos pueden llegar aqui a la vez con la misma clave. El registro se
+        // serializa en `PROGRAMS` para no compilar dos veces el mismo arbol (y no filtrar buffers).
+        synchronized (PROGRAMS) {
+            return getOrBuildSerializado(dev, tree);
+        }
+    }
+
+    private static ClProgram getOrBuildSerializado(OrganelliumGpuDevice dev,
+                                                   OrganelliumDfClCompiler.Compiled tree) {
+        ClProgram otra = PROGRAMS.get(keyOf(tree));
+        if (otra != null) return otra;
+        if (buildFailedGlobal.get()) return null;
 
         long program = clProgramFromSourceOrDisk(dev, tree.kernelSource);
         if (program == 0) return null;
@@ -498,7 +607,7 @@ public final class OrganelliumGpuDfKernels {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (!dev.isAvailable() || buildFailedGlobal.get()) return null;
         
-        synchronized (GPU_LOCK) {
+        synchronized (candado()) {
             long program = clProgramFromSourceOrDisk(dev, source);
             if (program == 0) return null;
             
@@ -535,7 +644,7 @@ public final class OrganelliumGpuDfKernels {
             return null;
         }
         long tLock0 = System.nanoTime();
-        synchronized (GPU_LOCK) {
+        synchronized (candado()) {
             dfLockNs.addAndGet(System.nanoTime() - tLock0);
             dfLockEventos.incrementAndGet();
             ClProgram cp = PROGRAMS.get(keyOf(tree));
@@ -587,7 +696,7 @@ public final class OrganelliumGpuDfKernels {
             return null;
         }
 
-        long kern = cp.kernel();
+        long kern = cp.kernelT();
         // [DELTA] (2026-10-26) El scratch de columna es POR HILO (ver `scratchDeHilo`).
         final long scratch = cp.columnSlots() > 0
                 ? scratchDeHilo(dev, cp, tree.fp32) : cp.bufScratch();
@@ -607,15 +716,15 @@ public final class OrganelliumGpuDfKernels {
                     return null;
                 }
                 try {
-                    clSetKernelArg1p(cp.colKernel(), 0, scratch);
-                    clSetKernelArg1p(cp.colKernel(), 1, bufMeta);
-                    clSetKernelArg1p(cp.colKernel(), 2, cp.bufP());
-                    clSetKernelArg1p(cp.colKernel(), 3, cp.bufO());
-                    clSetKernelArg1p(cp.colKernel(), 4, cp.bufA());
-                    clSetKernelArg1p(cp.colKernel(), 5, cp.bufL());
+                    clSetKernelArg1p(cp.colKernelT(), 0, scratch);
+                    clSetKernelArg1p(cp.colKernelT(), 1, bufMeta);
+                    clSetKernelArg1p(cp.colKernelT(), 2, cp.bufP());
+                    clSetKernelArg1p(cp.colKernelT(), 3, cp.bufO());
+                    clSetKernelArg1p(cp.colKernelT(), 4, cp.bufA());
+                    clSetKernelArg1p(cp.colKernelT(), 5, cp.bufL());
                     PointerBuffer gwsCol = memCallocPointer(1);
                     gwsCol.put(0, 32); // 25 columnas redondeadas
-                    check(clEnqueueNDRangeKernel(cola(dev), cp.colKernel(), 1,
+                    check(clEnqueueNDRangeKernel(cola(dev), cp.colKernelT(), 1,
                             (PointerBuffer) null, gwsCol, (PointerBuffer) null,
                             (PointerBuffer) null, (PointerBuffer) null), "col NDRange");
                     memFree(gwsCol);
@@ -758,7 +867,7 @@ public final class OrganelliumGpuDfKernels {
         }
         final int n = xs.length;
         java.util.List<double[]> salida = new java.util.ArrayList<>(trees.size());
-        synchronized (GPU_LOCK) {
+        synchronized (candado()) {
             for (OrganelliumDfClCompiler.Compiled t : trees) {
                 if (t == null || t.columnSlots != 0 || !PROGRAMS.containsKey(keyOf(t))) {
                     return null;
@@ -801,7 +910,7 @@ public final class OrganelliumGpuDfKernels {
                     }
                     ctx.add(new long[]{out, memo});
                     ClProgram cp = PROGRAMS.get(keyOf(t));
-                    long kern = cp.kernel();
+                    long kern = cp.kernelT();
                     clSetKernelArg1p(kern, 0, bufX);
                     clSetKernelArg1p(kern, 1, bufY);
                     clSetKernelArg1p(kern, 2, bufZ);
@@ -991,7 +1100,7 @@ public final class OrganelliumGpuDfKernels {
         java.util.List<long[]> pedidos = new java.util.ArrayList<>(lotes * 5);
         java.util.List<double[]> salida =
                 new java.util.ArrayList<>(java.util.Collections.nCopies(lotes, (double[]) null));
-        synchronized (GPU_LOCK) {
+        synchronized (candado()) {
             try {
                 for (int i = 0; i < lotes; i++) {
                     OrganelliumDfClCompiler.Compiled t = trees.get(i);
@@ -1023,7 +1132,7 @@ public final class OrganelliumGpuDfKernels {
                     escribirInts(dev, bufX, xss.get(i));
                     escribirInts(dev, bufY, yss.get(i));
                     escribirInts(dev, bufZ, zss.get(i));
-                    long kern = cp.kernel();
+                    long kern = cp.kernelT();
                     clSetKernelArg1p(kern, 0, bufX);
                     clSetKernelArg1p(kern, 1, bufY);
                     clSetKernelArg1p(kern, 2, bufZ);
@@ -1167,7 +1276,7 @@ public final class OrganelliumGpuDfKernels {
             return null;
         }
 
-        long kern = cp.kernel();
+        long kern = cp.kernelT();
         // [DELTA] (2026-10-26) El scratch de columna es POR HILO (ver `scratchDeHilo`).
         final long scratch = cp.columnSlots() > 0
                 ? scratchDeHilo(dev, cp, tree.fp32) : cp.bufScratch();
@@ -1189,15 +1298,15 @@ public final class OrganelliumGpuDfKernels {
                         return null;
                     }
                     try {
-                        clSetKernelArg1p(cp.colKernel(), 0, scratch);
-                        clSetKernelArg1p(cp.colKernel(), 1, bufMeta);
-                        clSetKernelArg1p(cp.colKernel(), 2, cp.bufP());
-                        clSetKernelArg1p(cp.colKernel(), 3, cp.bufO());
-                        clSetKernelArg1p(cp.colKernel(), 4, cp.bufA());
-                        clSetKernelArg1p(cp.colKernel(), 5, cp.bufL());
+                        clSetKernelArg1p(cp.colKernelT(), 0, scratch);
+                        clSetKernelArg1p(cp.colKernelT(), 1, bufMeta);
+                        clSetKernelArg1p(cp.colKernelT(), 2, cp.bufP());
+                        clSetKernelArg1p(cp.colKernelT(), 3, cp.bufO());
+                        clSetKernelArg1p(cp.colKernelT(), 4, cp.bufA());
+                        clSetKernelArg1p(cp.colKernelT(), 5, cp.bufL());
                         PointerBuffer gwsCol = memCallocPointer(1);
                         gwsCol.put(0, 32);
-                        check(clEnqueueNDRangeKernel(cola(dev), cp.colKernel(), 1,
+                        check(clEnqueueNDRangeKernel(cola(dev), cp.colKernelT(), 1,
                                 (PointerBuffer) null, gwsCol, (PointerBuffer) null,
                                 (PointerBuffer) null, (PointerBuffer) null), "batch col NDRange");
                         memFree(gwsCol);
@@ -1554,8 +1663,8 @@ public final class OrganelliumGpuDfKernels {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (!dev.isAvailable() || buildFailedGlobal.get()) return;
         
-        synchronized (GPU_LOCK) {
-            long kern = cp.kernel();
+        synchronized (candado()) {
+            long kern = cp.kernelT();
             if (kern == 0) return;
             
             try {

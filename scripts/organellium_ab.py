@@ -533,6 +533,10 @@ AB_RUN_MARKER = "organellium.abrun="
 # [DELTA] (2026-10-21) JFR opcional (--jfr): perfil de CPU exacto por hilo.
 JFR_ENABLED = os.environ.get("ORGANELLIUM_AB_JFR", "0").strip() not in ("0", "", "false")
 
+# [DELTA] (2026-10-26) Monitor de CPU/GPU DEL PROCESO DEL JUEGO en cada corrida (default ON).
+# Se apaga con ORGANELLIUM_AB_MONITOR=0. Ver scripts/monitor_proceso.ps1.
+MONITOR_ENABLED = os.environ.get("ORGANELLIUM_AB_MONITOR", "1").strip() not in ("0", "", "false")
+
 
 def jvm_args_with_marker(extra_args, run_id):
     """Los args de JVM de la corrida: el tope de CPU (SIN ESPACIOS: `gradlew.bat`
@@ -670,6 +674,78 @@ def _jfr_capture(run_id, state):
         print(f"[WARN] el JFR no se pudo descargar: {out.stdout[:200]} {out.stderr[:200]}", flush=True)
 
 
+def _leer_monitor(csv_path, calentamiento=5):
+    """[DELTA] (2026-10-26) Medias de CPU/GPU del PROCESO DEL JUEGO (ver monitor_proceso.ps1).
+
+    POR QUE: sin esto, una tanda contaminada por otro proceso 3D se confunde con un cuello del
+    codigo. Se descartan las primeras `calentamiento` muestras (carga de mundo, shaders).
+    """
+    filas = []
+    try:
+        with open(csv_path, "r", encoding="ascii", errors="replace") as f:
+            for i, ln in enumerate(f):
+                if i == 0:
+                    continue
+                p = ln.strip().split(",")
+                if len(p) != 7:
+                    continue
+                try:
+                    filas.append({
+                        "cpu_pct": float(p[2]),
+                        "cpu_cores": float(p[3]),
+                        "gpu_pct": float(p[4]),
+                        "gpu_3d": float(p[5]),
+                        "vram_mb": float(p[6]),
+                    })
+                except ValueError:
+                    continue
+    except OSError:
+        return {}
+    est = filas[calentamiento:] if len(filas) > calentamiento else filas
+    if not est:
+        return {}
+
+    def media(k):
+        v = [r[k] for r in est if r[k] >= 0]
+        return round(sum(v) / len(v), 2) if v else None
+
+    out = {}
+    for k in ("cpu_pct", "cpu_cores", "gpu_pct", "gpu_3d", "vram_mb"):
+        val = media(k)
+        if val is not None:
+            out[k + "_media"] = val
+    out["monitor_n"] = len(est)
+    return out
+
+
+def _monitor_capture(run_id, csv_path, state):
+    """[DELTA] (2026-10-26) Mide CPU%/GPU% DEL JUEGO mientras dura la corrida.
+
+    El script busca el JVM por el marcador de la corrida y termina solo cuando el proceso muere.
+    Si no encuentra proceso o PowerShell falla, se avisa y la corrida sigue (nunca aborta).
+    """
+    script = os.path.join(REPO_ROOT, "scripts", "monitor_proceso.ps1")
+    if not os.path.exists(script):
+        print("[WARN] falta scripts/monitor_proceso.ps1; sin monitor de CPU/GPU", flush=True)
+        return
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
+             "-Marcador", run_id, "-Salida", csv_path, "-Intervalo", "1"],
+            cwd=REPO_ROOT, capture_output=True, text=True, timeout=3600,
+        )
+    except Exception as e:      # noqa: BLE001 - el monitor nunca puede tumbar la corrida
+        print(f"[WARN] monitor de CPU/GPU fallo: {e}", flush=True)
+        return
+    m = _leer_monitor(csv_path)
+    if m:
+        state.update(m)
+        print(f"[INFO] monitor: CPU {m.get('cpu_pct_media')}% "
+              f"({m.get('cpu_cores_media')} de {os.cpu_count()} nucleos) | "
+              f"GPU {m.get('gpu_pct_media')}% (3D {m.get('gpu_3d_media')}%) | "
+              f"VRAM {m.get('vram_mb_media')} MB", flush=True)
+
+
 def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_sec):
     """Ejecuta una corrida de pregen via gradlew runClient.
 
@@ -713,6 +789,13 @@ def run_pregen(name, extra_args, radius, view, seed, regen, log_path, timeout_se
     if JFR_ENABLED:
         jfr_state["path"] = os.path.join(REPO_ROOT, "build", f"jfr_{run_id}.jfr")
         threading.Thread(target=_jfr_capture, args=(run_id, jfr_state), daemon=True).start()
+
+    # [DELTA] (2026-10-26) CPU%/GPU% del juego durante TODA la corrida (escribe el CSV segun
+    # avanza; `collect` lo lee al final, asi que no hace falta unir el hilo).
+    if MONITOR_ENABLED:
+        mon_path = os.path.splitext(log_path)[0] + "_monitor.csv"
+        threading.Thread(target=_monitor_capture, args=(run_id, mon_path, {}),
+                         daemon=True).start()
 
     # El ThreadingDetector de vanilla NO crashea limpio: hace aborto mutuo y el hilo que
     # "falla en adquirir" se queda con el permiso del semaforo y lo FILTRA al tirar (asi
@@ -922,6 +1005,13 @@ def run_live(name, extra_args, ticks, step, view, seed, regen, log_path, timeout
         jfr_state["path"] = os.path.join(REPO_ROOT, "build", f"jfr_{run_id}.jfr")
         threading.Thread(target=_jfr_capture, args=(run_id, jfr_state), daemon=True).start()
 
+    # [DELTA] (2026-10-26) CPU%/GPU% del juego durante TODA la corrida (escribe el CSV segun
+    # avanza; `collect` lo lee al final, asi que no hace falta unir el hilo).
+    if MONITOR_ENABLED:
+        mon_path = os.path.splitext(log_path)[0] + "_monitor.csv"
+        threading.Thread(target=_monitor_capture, args=(run_id, mon_path, {}),
+                         daemon=True).start()
+
     # Mismo guard que el pregen: el ThreadingDetector de vanilla NO crashea limpio (aborto
     # mutuo con el permiso del semaforo filtrado) -> el PalettedContainer queda envenenado y
     # todo acceso posterior se bloquea PARA SIEMPRE. Abortar al instante.
@@ -1041,6 +1131,14 @@ def compare(a_metrics, b_metrics, threshold_pct=5.0):
         ("live_level_max", "", "Live nivel max"),
         ("live_gradient_levels", "", "Live niveles distintos (G1)"),
         ("live_gradient_ok", "", "Live GRADIENTE OK (1=si, 0=PLANO)"),
+        # [DELTA] (2026-10-26) El PROCESO del juego durante la corrida (monitor_proceso.ps1).
+        # Si CPU y GPU salen bajas con MSPT alto, el cuello es espera; si GPU esta alta y el MSPT
+        # tambien, el device esta saturado (por el renderer o por otro proceso).
+        ("cpu_pct_media", "%", "CPU juego (media, % maquina)"),
+        ("cpu_cores_media", "", "CPU juego (nucleos ocupados)"),
+        ("gpu_pct_media", "%", "GPU juego (media, suma motores)"),
+        ("gpu_3d_media", "%", "GPU juego (motor 3D)"),
+        ("vram_mb_media", "MB", "VRAM juego (media)"),
     ]
 
     def verdict(delta_pct, lower_is_better):
@@ -1389,6 +1487,13 @@ def main():
             else:
                 m = parse_log(log_path)
                 valid = bool(m and m.get("pregen_final_rate", {}).get("n"))
+            # [DELTA] (2026-10-26) CPU/GPU del PROCESO DEL JUEGO (monitor_proceso.ps1). Va como
+            # INFO al lado de la latencia: si el juego no usa CPU ni GPU, el numero de MSPT no
+            # significa "el codigo es lento", significa que la maquina estaba ocupada en otra cosa.
+            if valid:
+                mon = _leer_monitor(os.path.splitext(log_path)[0] + "_monitor.csv")
+                if mon:
+                    m.update(mon)
             if not valid:
                 skipped += 1
                 print(f"[WARN] corrida {config_key.upper()} r{rep} SIN DONE -> EXCLUIDA del analisis",
