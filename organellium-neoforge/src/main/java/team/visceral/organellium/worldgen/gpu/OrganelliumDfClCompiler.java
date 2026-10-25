@@ -1358,6 +1358,19 @@ public final class OrganelliumDfClCompiler {
      * {@code float}.
      */
     private String prepararMemo() {
+        // [DELTA] (2026-10-26) LA MEMO Y `col_fill` NO PUEDEN COEXISTIR (hoy). Las funciones
+        // memoizadas crecen DOS parametros (`memoBuf, mbase`) y el kernel `col_fill` no los tiene
+        // ni tiene buffer donde escribir: el cuerpo del col_fill las llama con 11 argumentos.
+        // MEDIDO (2026-10-26): `too few arguments to function call, expected 13, have 11` x ~1000
+        // => `clBuildProgram err=-11`, 1083 errores, y el juego NO ARRANCA con la cache de
+        // binarios fria (llevaba dias corriendo sobre un .clbin viejo que ocultaba esto).
+        // La memo es un truco POR PUNTO; en un arbol con slots de columna se evalua una vez por
+        // columna y no aporta. Se apaga hasta que `col_fill` reciba su propio buffer. (o_O)
+        if (!colSlotInnerFns.isEmpty()) {
+            LOGGER.info("[dfcl] MEMO omitida: el arbol tiene {} slots de columna y `col_fill` no "
+                    + "puede hospedar la memoizacion (ver prepararMemo)", colSlotInnerFns.size());
+            return "";
+        }
         List<String> orden = new ArrayList<>();
         topo(fnRaiz, new java.util.HashSet<>(), orden);
         Map<String, Double> mult = new HashMap<>();
