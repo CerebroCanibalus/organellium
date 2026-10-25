@@ -120,9 +120,13 @@ MAX_RADIUS = 128
 DEFAULT_RADIUS = 128
 DEFAULT_VIEW = 8
 # Margen de startup medido en esta maquina ~25s (mod loading + carga de mundo).
-STARTUP_MARGIN_SEC = 90
+# [DELTA] (2026-10-26) OVERRIDE POR ENTORNO: el build del arbol OpenCL en frio tarda MINUTOS
+# (`clBuildProgram` del overworld) y con los margenes fijos el harness lo mata a mitad: la corrida
+# sale "SIN DONE" y ademas deja la cache sin escribir. Con ORGANELLIUM_AB_STARTUP_MARGIN se hace
+# UNA corrida de calentamiento larga y el resto son rapidas (el .clbin queda en disco).
+STARTUP_MARGIN_SEC = int(os.getenv("ORGANELLIUM_AB_STARTUP_MARGIN", "90"))
 # Margen extra sobre el timeout in-game del autopilot (que es la red primaria).
-HARD_KILL_EXTRA_SEC = 120
+HARD_KILL_EXTRA_SEC = int(os.getenv("ORGANELLIUM_AB_HARD_KILL_EXTRA", "120"))
 
 
 # =============================================================================
@@ -961,7 +965,15 @@ def parse_live_log(log_path):
 
 
 def compute_live_timeout(ticks):
-    """Timeout duro para una corrida live: ticks/20 s + margen de arranque."""
+    """Timeout duro para una corrida live: ticks/20 s + margen de arranque.
+
+    [DELTA] (2026-10-26) OVERRIDE: el build en frio del arbol OpenCL tarda minutos y con el
+    margen fijo el harness mata la corrida antes de que escriba el .clbin. Con
+    ORGANELLIUM_AB_LIVE_TIMEOUT se hace UNA corrida de calentamiento larga.
+    """
+    forzado = os.getenv("ORGANELLIUM_AB_LIVE_TIMEOUT")
+    if forzado:
+        return int(forzado)
     return max(300, ticks // 20 + 240)
 
 
