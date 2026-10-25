@@ -342,6 +342,17 @@ public final class OrganelliumCoralEnganche {
             }
         }
         if (cuadro == null) {
+            // [DELTA] (2026-10-26) LA CELDA ENTERA CEDE A VANILLA. **Esto es el arreglo del
+            // empalme visual.** Antes se cedía SOLO ESTE CHUNK sin decidir la celda ("el siguiente
+            // chunk puede servirse cuando el Corazon la entregue"), asi que una celda de 16 chunks
+            // podia quedar mitad coral y mitad vanilla: dos superficies, dos niveles de agua y dos
+            // biomas pegados en el mismo trozo. De ahi "el nivel del mar roto en varios chunks",
+            // "alturas incorrectas" y "mesa en playas" (todos sintomas de FRONTERA, no de celda).
+            // Medido en la corrida visual: producidas=67 frente a porCpu=528 => el 80 % del mundo
+            // era esa mezcla. INVARIANTE DEL GENERAL: o sirve el coral o sirve vanilla, nunca los
+            // dos. Una celda es la unidad atomica; si no esta lista, la celda entera va a vanilla.
+            // `putIfAbsent`: si el Corazon la entrega en este instante, gana TRUE y no se pisa. (o_O)
+            est.decididas.putIfAbsent(celda.clave(), Boolean.FALSE);
             est.celdaPorCpu++;
             est.porCuadroNulo++;
             cederChunk(est, cs, celda, bitChunk);
@@ -460,8 +471,15 @@ public final class OrganelliumCoralEnganche {
         var fuente = noise.getBiomeSource();
         var sampler = rs.sampler();
         int nivelMar = ajustes.seaLevel();
-        OrganelliumCoralCuadro.BiomaDeColumna bioma = (x, z) -> fuente.getNoiseBiome(
-                QuartPos.fromBlock(x), QuartPos.fromBlock(nivelMar), QuartPos.fromBlock(z), sampler);
+        // [DELTA] (2026-10-26) EL BIOMA COMO LO PIDE VANILLA: `BiomeManager.getBiome` (con el fuzz
+        // de quart) y EN LA Y DE LA COLUMNA, no al nivel del mar. Antes: `getNoiseBiome(x>>2,
+        // seaLevel>>2, z>>2)`, que ignora el fuzz (parches de bioma de 4x4 en las fronteras) y
+        // devuelve el bioma de OTRA altura (mesa en playas, superficie de costa en la montana).
+        // `getBiome` es calculo puro (fuzz + noiseBiomeSource): no toca chunks, asi que es seguro
+        // antes de que el chunk exista y desde los hilos del coral. (⌒‿⌒)
+        var biomeManager = level.getBiomeManager();
+        OrganelliumCoralCuadro.BiomaDeColumna bioma = (x, z, y) -> biomeManager.getBiome(
+                new net.minecraft.core.BlockPos(x, y, z));
         var cuadroAjustes = OrganelliumCoralCuadro.Ajustes.de(rs, ajustes, reglas, paleta,
                 0.0, 0, bioma);
         Estado nuevo = new Estado(descriptor, cuadroAjustes,

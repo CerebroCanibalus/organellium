@@ -46,9 +46,18 @@ public final class OrganelliumCoralCuadro {
     private OrganelliumCoralCuadro() {
     }
 
-    /** [DELTA] El bioma de una columna (el {@code BiomeManager} o los biomas del chunk). */
+    /**
+     * [DELTA] El bioma de una columna (el {@code BiomeManager} o los biomas del chunk).
+     *
+     * <p>[DELTA] (2026-10-26) AHORA LLEVA LA Y. Vanilla no muestrea el bioma de una columna "a una
+     * altura": lo resuelve EN LA Y DEL BLOQUE que esta evaluando
+     * ({@code SurfaceRules.Context.updateY -> biomeGetter.apply(pos.set(x, y, z))}, y `updateY` se
+     * llama dentro del bucle de bloques de `SurfaceSystem.buildSurface`). Con la Y fija al nivel
+     * del mar, una playa a y=70 cuyo bioma a y=63 es badlands recibia las reglas de la MESA (el
+     * sintoma reportado) y una montana recibia la superficie del bioma de la costa. (¬_¬)
+     */
     public interface BiomaDeColumna {
-        net.minecraft.core.Holder<Biome> en(int x, int z);
+        net.minecraft.core.Holder<Biome> en(int x, int z, int y);
     }
 
     /** [DELTA] Todo lo que el cuadro necesita del mundo (se arma UNA vez por mundo). */
@@ -907,7 +916,11 @@ public final class OrganelliumCoralCuadro {
                     int qi = ((wx - baseX) >> 2) + quartX * ((wz - baseZ) >> 2);
                     idBioma = biomasQuart[qi];
                     if (idBioma < 0) {
-                        idBioma = tablaBiomas.id(a.bioma().en(wx, wz));
+                        // [DELTA] (2026-10-26) A LA ALTURA DE LA COLUMNA, no al nivel del mar: es
+                        // donde vanilla resuelve el bioma para las reglas de superficie. La cache
+                        // por quart guarda el valor de su PRIMERA columna (dentro del quart la Y
+                        // varia menos de 4 bloques; ir a una por bloque costaba 118-243 ms/celda). (^_~)
+                        idBioma = tablaBiomas.id(a.bioma().en(wx, wz, alturas[col]));
                         biomasQuart[qi] = idBioma;
                     }
                 }
