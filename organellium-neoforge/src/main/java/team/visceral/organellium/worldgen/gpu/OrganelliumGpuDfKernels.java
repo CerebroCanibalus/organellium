@@ -148,7 +148,13 @@ public final class OrganelliumGpuDfKernels {
         // OJO: aqui va `dev.queue()` (la principal) a proposito: el replaceAll con el que se
         // cableo la cura reescribio esta linea como `cola(dev)` y era recursion infinita
         // (medido el 2026-10-24: StackOverflowError en el dispatch).
-        return BG && OrganelliumGpuDispatcher.esHiloFondo() ? dev.bgQueue() : dev.queue();
+        if (BG && OrganelliumGpuDispatcher.esHiloFondo()) {
+            return dev.bgQueue();
+        }
+        // [DELTA] (2026-10-26) COLA POR HILO: los productores del corazon comparten una cola
+        // in-order y cada `finish` era una barrera global (el lote costaba 3-6x lo suyo). Con
+        // `colaHilo()` cada hilo paga solo su backlog. Con el flag apagado devuelve `queue()`.
+        return dev.colaHilo();
     }
 
     /** [DELTA] Resumen del dispatch compartido (para la linea de reparto de la celda). */
@@ -343,6 +349,57 @@ public final class OrganelliumGpuDfKernels {
             new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
+     * [DELTA] (2026-10-26) SCRATCH DE COLUMNA POR HILO.
+     *
+     * <p>POR QUE: `col_fill` ESCRIBE el scratch y `df_eval` lo lee. Con UNA cola el driver los
+     * serializa y el buffer del programa es correcto; con `colaHilo` dos hilos pueden tener un
+     * `col_fill` en vuelo a la vez sobre el MISMO buffer => el segundo lee la columna del primero
+     * => terreno distinto segun el hilo, NO determinista (el criterio del proyecto mas caro de
+     * romper). Por eso el scratch deja de ser del programa y pasa a ser de (programa, hilo).
+     *
+     * <p>Tamano: `columnSlots * 25` doubles por hilo (centinela -7777 = "col_fill no escribio").
+     * Se crea una vez por par y se reutiliza; si el buffer no se puede crear se cae al del
+     * programa (correcto mientras el flag de cola por hilo este apagado).
+     */
+    private static final java.util.concurrent.ConcurrentHashMap<Long,
+            java.util.concurrent.ConcurrentHashMap<Thread, Long>> SCRATCH_HILO =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    /** [DELTA] (2026-10-26) Avisos del lote de celda (senal de tratamiento en los A/B). */
+    private static final java.util.concurrent.atomic.AtomicLong N_LOTES =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    private static long scratchDeHilo(OrganelliumGpuDevice dev, ClProgram cp, boolean fp32) {
+        if (!OrganelliumGpuDevice.COLA_HILO) {
+            return cp.bufScratch();
+        }
+        var porHilo = SCRATCH_HILO.computeIfAbsent(cp.program(),
+                k -> new java.util.concurrent.ConcurrentHashMap<>());
+        Thread yo = Thread.currentThread();
+        Long ya = porHilo.get(yo);
+        if (ya != null) {
+            return ya;
+        }
+        int slots = Math.max(1, cp.columnSlots());
+        double[] sentinel = new double[slots * 25];
+        java.util.Arrays.fill(sentinel, -7777.0);
+        IntBuffer bErr = BufferUtils.createIntBuffer(1);
+        long b = clCreateBuffer(dev.context(),
+                (long) CL_MEM_READ_WRITE | (long) CL_MEM_COPY_HOST_PTR,
+                toParamBuffer(sentinel, fp32), bErr);
+        if (b == 0 || bErr.get(0) != CL_SUCCESS) {
+            LOGGER.warn("[W-GPU dfcl] scratch de hilo fallo (err={}): se usa el del programa",
+                    bErr.get(0));
+            return cp.bufScratch();
+        }
+        Long antes = porHilo.putIfAbsent(yo, b);
+        if (antes != null) {
+            clReleaseMemObject(b);
+            return antes;
+        }
+        return b;
+    }
+
+    /**
      * Clave del registro runtime. NO basta el fuente: arboles distintos pueden
      * compartir texto identico con parametros distintos viviendo en los buffers
      * (colision BlendedNoise[overworld] vs [alt] - leccion regla 14).
@@ -531,6 +588,9 @@ public final class OrganelliumGpuDfKernels {
         }
 
         long kern = cp.kernel();
+        // [DELTA] (2026-10-26) El scratch de columna es POR HILO (ver `scratchDeHilo`).
+        final long scratch = cp.columnSlots() > 0
+                ? scratchDeHilo(dev, cp, tree.fp32) : cp.bufScratch();
         long msBuf = (System.nanoTime() - tBuf0) / 1_000_000L;
         dfBufNs.addAndGet(System.nanoTime() - tBuf0);
         try {
@@ -547,7 +607,7 @@ public final class OrganelliumGpuDfKernels {
                     return null;
                 }
                 try {
-                    clSetKernelArg1p(cp.colKernel(), 0, cp.bufScratch());
+                    clSetKernelArg1p(cp.colKernel(), 0, scratch);
                     clSetKernelArg1p(cp.colKernel(), 1, bufMeta);
                     clSetKernelArg1p(cp.colKernel(), 2, cp.bufP());
                     clSetKernelArg1p(cp.colKernel(), 3, cp.bufO());
@@ -571,7 +631,7 @@ public final class OrganelliumGpuDfKernels {
             clSetKernelArg1p(kern, 4, cp.bufO());
             clSetKernelArg1p(kern, 5, cp.bufA());
             clSetKernelArg1p(kern, 6, cp.bufL());
-            clSetKernelArg1p(kern, 7, cp.bufScratch());
+            clSetKernelArg1p(kern, 7, scratch);
             clSetKernelArg1i(kern, 8, gridBaseX);
             clSetKernelArg1i(kern, 9, gridBaseZ);
             clSetKernelArg1i(kern, 10, cellW);
@@ -614,7 +674,7 @@ public final class OrganelliumGpuDfKernels {
             // DEBUG colcache: primeras 3 tablas con slots -> volcar scratch al host.
             if (cp.columnSlots() > 0 && debugScratchDumps.getAndIncrement() < 3) {
                 ByteBuffer sBuf = BufferUtils.createByteBuffer(cp.columnSlots() * 25 * 8);
-                check(clEnqueueReadBuffer(cola(dev), cp.bufScratch(), true, 0, sBuf,
+                check(clEnqueueReadBuffer(cola(dev), scratch, true, 0, sBuf,
                         (PointerBuffer) null, (PointerBuffer) null), "scratch read");
                 DoubleBuffer sf = sBuf.asDoubleBuffer();
                 StringBuilder sb2 = new StringBuilder("[W-GPU dfcl] scratch dump: ");
@@ -797,6 +857,243 @@ public final class OrganelliumGpuDfKernels {
     }
 
     /**
+     * [DELTA] (2026-10-26) ARENA DE BUFFERS POR HILO (pieza 4 del modelo de concurrencia).
+     *
+     * <p>POR QUE: cada lote creaba 5 buffers con {@code COPY_HOST_PTR} y los liberaba al final
+     * (x, y, z, salida, memo). A 300-500 puntos el coste del buffer pesa mas que el computo, y con
+     * 4-6 lotes por celda eso es una sangria. Aqui los buffers se piden y se devuelven a una lista
+     * libre por hilo; solo se crean cuando no hay uno del tamano.
+     *
+     * <p>SEGURIDAD: los buffers se devuelven SIEMPRE despues del drenaje y del readback (el
+     * `finally` de cada via), asi que dos lotes del mismo ciclo nunca comparten buffer. La arena es
+     * `ThreadLocal`: un hilo nunca ve los buffers de otro.
+     *
+     * <p>ROL: la lista es por rol (puntos / salida / memo) para no entregar un buffer de salida
+     * como puntos. Todos se crean `READ_WRITE` (un buffer reciclado no puede llevar el flag
+     * restrictivo del uso anterior).
+     */
+    private static final ThreadLocal<Arena> ARENA = ThreadLocal.withInitial(Arena::new);
+
+    /** [DELTA] (2026-10-26) Lista libre de buffers por hilo (ver `ARENA`). */
+    static final class Arena {
+        private static final int PUNTOS = 0;
+        private static final int SALIDA = 1;
+        private static final int MEMO = 2;
+        /** Tope de buffers guardados por rol: mas alla se liberan (no crecer sin freno). */
+        private static final int TOPE = 32;
+
+        private final java.util.ArrayList<long[]>[] libres;
+        private final java.util.HashMap<Long, Long> tam = new java.util.HashMap<>();
+
+        @SuppressWarnings("unchecked")
+        Arena() {
+            this.libres = new java.util.ArrayList[]{new java.util.ArrayList<>(),
+                    new java.util.ArrayList<>(), new java.util.ArrayList<>()};
+        }
+
+        /** Un buffer del rol con capacidad >= {@code bytes}; 0 si no se puede crear. */
+        long tomar(OrganelliumGpuDevice dev, int rol, long bytes) {
+            long pedido = Math.max(4096L, siguientePotencia(bytes));
+            var lista = libres[rol];
+            int mejor = -1;
+            long mejorBytes = Long.MAX_VALUE;
+            for (int i = 0; i < lista.size(); i++) {
+                long b = lista.get(i)[1];
+                if (b >= pedido && b < mejorBytes) {
+                    mejor = i;
+                    mejorBytes = b;
+                }
+            }
+            if (mejor >= 0) {
+                return lista.remove(mejor)[0];
+            }
+            IntBuffer bErr = BufferUtils.createIntBuffer(1);
+            long buf = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE, pedido, bErr);
+            if (buf == 0 || bErr.get(0) != CL_SUCCESS) {
+                if (buf != 0) {
+                    clReleaseMemObject(buf);
+                }
+                return 0;
+            }
+            tam.put(buf, pedido);
+            return buf;
+        }
+
+        void devolver(int rol, long buf) {
+            if (buf == 0) {
+                return;
+            }
+            Long bytes = tam.get(buf);
+            if (bytes == null) {
+                clReleaseMemObject(buf);
+                return;
+            }
+            var lista = libres[rol];
+            if (lista.size() >= TOPE) {
+                tam.remove(buf);
+                clReleaseMemObject(buf);
+                return;
+            }
+            lista.add(new long[]{buf, bytes});
+        }
+
+        static long siguientePotencia(long v) {
+            long p = 4096L;
+            while (p < v && p > 0) {
+                p <<= 1;
+            }
+            return p > 0 ? p : v;
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-26) EL LOTE DE LA CELDA: N arboles, cada uno con SU conjunto de puntos, con
+     * **UN solo drenaje**.
+     *
+     * <p>POR QUE: el acuifero pedia 5 evaluaciones por celda encadenadas (`e`, `d`, `f` en una
+     * onda; luego `s` y `l` sueltas) y cada una era un dispatch + `clFinish` + readback. Las cinco
+     * son INDEPENDIENTES (la cadena solo era un `== null` para caer a CPU): con una sola espera,
+     * la celda pasa de 3 drenajes a 1.
+     *
+     * <p>RESTRICCION: todos los arboles sin slots de columna (`columnSlots == 0`), porque
+     * `col_fill` necesita grid por lote. Los ruidos del acuifero cumplen. Si no, se devuelve null y
+     * el llamador usa el camino de siempre.
+     */
+    public static java.util.List<double[]> evalLotes(
+            java.util.List<OrganelliumDfClCompiler.Compiled> trees,
+            java.util.List<int[]> xss, java.util.List<int[]> yss, java.util.List<int[]> zss,
+            int gridBaseX, int gridBaseZ, int cellW, int colY) {
+        int prio = OrganelliumGpuDispatcher.prioridadActual();
+        return OrganelliumGpuDispatcher.ejecutar(prio, () -> evalLotesDirecto(
+                trees, xss, yss, zss, gridBaseX, gridBaseZ, cellW, colY));
+    }
+
+    static java.util.List<double[]> evalLotesDirecto(
+            java.util.List<OrganelliumDfClCompiler.Compiled> trees,
+            java.util.List<int[]> xss, java.util.List<int[]> yss, java.util.List<int[]> zss,
+            int gridBaseX, int gridBaseZ, int cellW, int colY) {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        int lotes = trees == null ? 0 : trees.size();
+        if (lotes == 0 || xss.size() != lotes || yss.size() != lotes || zss.size() != lotes
+                || !dev.isAvailable() || buildFailedGlobal.get()) {
+            return null;
+        }
+        for (int i = 0; i < lotes; i++) {
+            OrganelliumDfClCompiler.Compiled t = trees.get(i);
+            if (t == null || t.columnSlots != 0) {
+                return null;
+            }
+            if (xss.get(i).length != yss.get(i).length || xss.get(i).length != zss.get(i).length) {
+                return null;
+            }
+        }
+        Arena arena = ARENA.get();
+        java.util.List<long[]> pedidos = new java.util.ArrayList<>(lotes * 5);
+        java.util.List<double[]> salida =
+                new java.util.ArrayList<>(java.util.Collections.nCopies(lotes, (double[]) null));
+        synchronized (GPU_LOCK) {
+            try {
+                for (int i = 0; i < lotes; i++) {
+                    OrganelliumDfClCompiler.Compiled t = trees.get(i);
+                    ClProgram cp = PROGRAMS.get(keyOf(t));
+                    if (cp == null) {
+                        cp = getOrBuild(dev, t);   // primer uso: compilar aqui, no caer a CPU
+                    }
+                    if (cp == null) {
+                        return null;
+                    }
+                    int n = xss.get(i).length;
+                    if (n == 0) {
+                        salida.set(i, new double[0]);
+                        continue;
+                    }
+                    long bufX = arena.tomar(dev, Arena.PUNTOS, (long) n * 4);
+                    long bufY = arena.tomar(dev, Arena.PUNTOS, (long) n * 4);
+                    long bufZ = arena.tomar(dev, Arena.PUNTOS, (long) n * 4);
+                    long bufOut = arena.tomar(dev, Arena.SALIDA, (long) n * outputElementBytes(t.fp32));
+                    long bufMemo = arena.tomar(dev, Arena.MEMO, memoBytes(t, n));
+                    pedidos.add(new long[]{Arena.PUNTOS, bufX});
+                    pedidos.add(new long[]{Arena.PUNTOS, bufY});
+                    pedidos.add(new long[]{Arena.PUNTOS, bufZ});
+                    pedidos.add(new long[]{Arena.SALIDA, bufOut});
+                    pedidos.add(new long[]{Arena.MEMO, bufMemo});
+                    if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bufMemo == 0) {
+                        return null;
+                    }
+                    escribirInts(dev, bufX, xss.get(i));
+                    escribirInts(dev, bufY, yss.get(i));
+                    escribirInts(dev, bufZ, zss.get(i));
+                    long kern = cp.kernel();
+                    clSetKernelArg1p(kern, 0, bufX);
+                    clSetKernelArg1p(kern, 1, bufY);
+                    clSetKernelArg1p(kern, 2, bufZ);
+                    clSetKernelArg1p(kern, 3, cp.bufP());
+                    clSetKernelArg1p(kern, 4, cp.bufO());
+                    clSetKernelArg1p(kern, 5, cp.bufA());
+                    clSetKernelArg1p(kern, 6, cp.bufL());
+                    clSetKernelArg1p(kern, 7, cp.bufScratch());
+                    clSetKernelArg1i(kern, 8, gridBaseX);
+                    clSetKernelArg1i(kern, 9, gridBaseZ);
+                    clSetKernelArg1i(kern, 10, cellW);
+                    clSetKernelArg1p(kern, 11, bufOut);
+                    clSetKernelArg1i(kern, 12, n);
+                    clSetKernelArg1p(kern, 13, bufMemo);
+                    PointerBuffer gws = memCallocPointer(1);
+                    gws.put(0, nextPow2((int) Math.min(Integer.MAX_VALUE, workItems(n))));
+                    check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
+                            gws, (PointerBuffer) null, (PointerBuffer) null,
+                            (PointerBuffer) null), "NDRange lote");
+                    memFree(gws);
+                }
+                // UN drenaje para toda la celda.
+                check(clFinish(cola(dev)), "finish lote");
+                int j = 0;
+                for (int i = 0; i < lotes; i++) {
+                    OrganelliumDfClCompiler.Compiled t = trees.get(i);
+                    int n = xss.get(i).length;
+                    if (n == 0) {
+                        continue;
+                    }
+                    long bufOut = pedidos.get(j + 3)[1];
+                    j += 5;
+                    ByteBuffer outBuf = allocOutput(n, t.fp32);
+                    check(clEnqueueReadBuffer(cola(dev), bufOut, true, 0, outBuf,
+                            (PointerBuffer) null, (PointerBuffer) null), "read lote");
+                    salida.set(i, readOutput(outBuf, n, t.fp32));
+                }
+                evalCalls.incrementAndGet();
+                long muestras = 0;
+                for (int[] xs : xss) {
+                    muestras += xs.length;
+                }
+                evalSamples.addAndGet(muestras);
+                // [DELTA] (2026-10-26) SENAL DE TRATAMIENTO: si esta linea no aparece, el lote de
+                // celda no entro y el A/B seria de humo (el bug de flags que ya costo corridas).
+                if (N_LOTES.incrementAndGet() <= 8) {
+                    LOGGER.info("[W-GPU dfcl] lote de celda: {} arboles, {} muestras, UN drenaje",
+                            lotes, muestras);
+                }
+                return salida;
+            } catch (Throwable t) {
+                LOGGER.warn("[W-GPU dfcl] lote de celda fallo: {}", t.toString());
+                return null;
+            } finally {
+                for (long[] p : pedidos) {
+                    arena.devolver((int) p[0], p[1]);
+                }
+            }
+        }
+    }
+
+    /** [DELTA] (2026-10-26) Sube un `int[]` a un buffer ya reservado (arena). */
+    private static void escribirInts(OrganelliumGpuDevice dev, long buf, int[] datos) {
+        ByteBuffer b = BufferUtils.createByteBuffer(datos.length * 4);
+        b.asIntBuffer().put(datos);
+        check(clEnqueueWriteBuffer(cola(dev), buf, true, 0, b,
+                (PointerBuffer) null, (PointerBuffer) null), "write ints");
+    }
+
+    /**
      * WG-D: variante batch de dispatch. Concatena todos los arreglos de coordenadas
      * en un solo set de buffers CL, llama al kernel UNA vez, y devuelve los
      * resultados fragmentados por chunk.
@@ -871,6 +1168,9 @@ public final class OrganelliumGpuDfKernels {
         }
 
         long kern = cp.kernel();
+        // [DELTA] (2026-10-26) El scratch de columna es POR HILO (ver `scratchDeHilo`).
+        final long scratch = cp.columnSlots() > 0
+                ? scratchDeHilo(dev, cp, tree.fp32) : cp.bufScratch();
         try {
             // Pasada 1 por lote: col_fill (solo si el arbol tiene caches de columna).
             // Cada lote tiene su gridBaseX/Z/cellW/colY. Si no hay slots (FP32 puro),
@@ -889,7 +1189,7 @@ public final class OrganelliumGpuDfKernels {
                         return null;
                     }
                     try {
-                        clSetKernelArg1p(cp.colKernel(), 0, cp.bufScratch());
+                        clSetKernelArg1p(cp.colKernel(), 0, scratch);
                         clSetKernelArg1p(cp.colKernel(), 1, bufMeta);
                         clSetKernelArg1p(cp.colKernel(), 2, cp.bufP());
                         clSetKernelArg1p(cp.colKernel(), 3, cp.bufO());
@@ -914,7 +1214,7 @@ public final class OrganelliumGpuDfKernels {
             clSetKernelArg1p(kern, 4, cp.bufO());
             clSetKernelArg1p(kern, 5, cp.bufA());
             clSetKernelArg1p(kern, 6, cp.bufL());
-            clSetKernelArg1p(kern, 7, cp.bufScratch());
+            clSetKernelArg1p(kern, 7, scratch);
             // Grid params del PRIMER lote (el scratch solo contiene su colcache, valido
             // solo para ese chunk). NOTA: si el batch contiene multiples chunks, las
             // esquinas de los demas lotes NO usaran colcache correcto. En FP32 (sin

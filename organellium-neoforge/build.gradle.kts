@@ -92,6 +92,10 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.gpu.splines", it) }
     providers.systemProperty("organellium.gpu.colcache").orNull
         ?.let { systemProperty("organellium.gpu.colcache", it) }
+    // [DELTA] (2026-10-26) La cola por hilo tambien desde el test: la puerta de paridad tiene que
+    // poder correr CON el scratch por hilo (es donde vive el riesgo de carrera).
+    providers.systemProperty("organellium.gpu.cola.hilo").orNull
+        ?.let { systemProperty("organellium.gpu.cola.hilo", it) }
     // [DELTA] (2026-10-23) LOS FLAGS DEL KERNEL DEL CORAL, TAMBIEN AL TEST (medido: sin esto el `-D`
     // muere en el daemon y las DOS ramas corren con el default => A/B de humo).
     providers.systemProperty("organellium.coral.rinon.kernel").orNull
@@ -321,8 +325,10 @@ neoForge {
         "organellium.coral.alarma.ms",
         "organellium.gpu.profiling",
         "organellium.gpu.bgqueue",
+        "organellium.gpu.cola.hilo",
         "organellium.coral.batch.direct",
         "organellium.coral.batch.coarse",
+        "organellium.coral.lote.celda",
         "organellium.coral.rejilla.gpu",
         "organellium.coral.ensamble.gpu",
         "organellium.coral.unaCola",

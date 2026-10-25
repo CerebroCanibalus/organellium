@@ -342,6 +342,42 @@ public final class OrganelliumCoralRuidosGpu {
     }
 
     /**
+     * [DELTA] (2026-10-26) UN DRENAJE PARA TODA LA CELDA (piezas 2 y 3 del modelo de concurrencia).
+     *
+     * <p>POR QUE: el acuifero pedia sus 5 valores por celda en una onda de 3 (mismas coordenadas)
+     * mas `spread` y `lava` SUELTAS y encadenadas por un `== null` que solo servia para caer a
+     * CPU. Son independientes: con esta llamada la celda paga **un** `clFinish` y no tres.
+     *
+     * <p>CONTRATO: {@code dfs[i]} se evalua en {@code xss[i]/yss[i]/zss[i]}; devuelve un
+     * {@code double[]} por arbol en el mismo orden, o {@code null} si la GPU no puede (el llamador
+     * sigue por el camino de siempre).
+     */
+    public static java.util.List<double[]> lotes(java.util.List<DensityFunction> dfs,
+                                                 java.util.List<int[]> xss,
+                                                 java.util.List<int[]> yss,
+                                                 java.util.List<int[]> zss) {
+        if (dfs == null || dfs.isEmpty() || !disponible()) {
+            return null;
+        }
+        java.util.List<Compiled> comps = new java.util.ArrayList<>(dfs.size());
+        for (DensityFunction df : dfs) {
+            Compiled comp = programaDe(df);
+            if (comp == null) {
+                return null;
+            }
+            OrganelliumGpuDfKernels.prepare(comp);
+            comps.add(comp);
+        }
+        try {
+            return OrganelliumGpuDfKernels.evalLotes(comps, xss, yss, zss, 0, 0, 4, 0);
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU coral] lote de celda fallo ({}); se cae al camino por lotes",
+                    t.toString());
+            return null;
+        }
+    }
+
+    /**
      * [DELTA] (2026-10-22) TODOS LOS RUIDOS DE COLUMNA EN UNA PASADA.
      *
      * <p>POR QUE (medido en el desglose `reglas`): con `columnas()` por ruido, la fase `tablas`

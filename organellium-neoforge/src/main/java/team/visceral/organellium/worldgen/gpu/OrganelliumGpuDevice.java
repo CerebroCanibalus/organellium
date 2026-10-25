@@ -57,6 +57,37 @@ public final class OrganelliumGpuDevice {
     private long bgQueue = 0;
     private volatile boolean bgAvisado = false;
 
+    /**
+     * [DELTA] (2026-10-26) COLA POR HILO DE TRABAJO (`organellium.gpu.cola.hilo`).
+     *
+     * <p>POR QUE (medido en `bloque3`, 1800x3): la produccion de celdas corre en
+     * `organellium-corazon-*` (N rondas) y TODAS caian en `queue()`. Cada lote de densidad
+     * termina en `clFinish`, que sobre una cola in-order es una BARRERA GLOBAL: un lote propio de
+     * ~1,2 ms (sonda `LoteDensidadCurvaTest`) se mide a 20-45 ms en partida porque espera el
+     * trabajo encolado por las otras rondas. El cubo `rinon` son 19-45 ms con el kernel en
+     * 0,35 ms: la diferencia es backlog ajeno. Aqui cada hilo productor tiene SU cola y su
+     * `finish` solo espera lo suyo.
+     *
+     * <p>ORDEN: cada cola es in-order y el resultado del lote cruza por el HOST (`double[]` de un
+     * readback bloqueante), asi que no hay dependencia entre colas. Lo que SI se comparte son los
+     * buffers estaticos del arbol (perms/oxys/amps/leafParams): son READ-ONLY => seguro. El
+     * scratch de columna (`col_fill`) es READ_WRITE y por eso pasa a ser POR HILO
+     * (`DfKernels.scratchDeHilo`): hoy lo salvaba la serializacion de la cola unica.
+     *
+     * <p>FUGAS: cada mundo lanza sus rondas, asi que las colas de hilos muertos se liberan al
+     * pedir la siguiente (poda por `isAlive`): un handle por hilo vivo, no por mundo cargado.
+     */
+    private final java.util.concurrent.ConcurrentHashMap<Thread, Long> colasHilo =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile boolean colaHiloAvisada = false;
+
+    /**
+     * [DELTA] (2026-10-26) Kill-switch de la cola por hilo. DEFAULT OFF hasta que su A/B de
+     * partida de verde (regla del proyecto: ningun camino nuevo ON sin medida).
+     */
+    public static final boolean COLA_HILO =
+            Boolean.parseBoolean(System.getProperty("organellium.gpu.cola.hilo", "false"));
+
     // Info del dispositivo (para telemetría/logs).
     private String deviceName = "unknown";
     private String deviceVendor = "unknown";
@@ -272,6 +303,52 @@ public final class OrganelliumGpuDevice {
         return queue;
     }
 
+    /**
+     * [DELTA] (2026-10-26) La cola de ESTE hilo productor (ver `COLA_HILO`). Con el flag apagado
+     * (o sin device) devuelve la principal, asi que llamarla siempre es seguro.
+     *
+     * <p>La cola es in-order como la principal; lo unico que cambia es de quien es el backlog que
+     * paga un `clFinish`.
+     */
+    public long colaHilo() {
+        if (!COLA_HILO || queue == 0) {
+            return queue;
+        }
+        Thread yo = Thread.currentThread();
+        Long ya = colasHilo.get(yo);
+        if (ya != null) {
+            return ya;
+        }
+        podarColasDeHilosMuertos();
+        IntBuffer qErr = BufferUtils.createIntBuffer(1);
+        long q = clCreateCommandQueue(context, device, GpuPerfil.propiedadesCola(), qErr);
+        if (q == 0 || qErr.get(0) != CL_SUCCESS) {
+            if (!colaHiloAvisada) {
+                colaHiloAvisada = true;
+                LOGGER.warn("[W-GPU] cola por hilo fallo (err={}): se usa la principal",
+                        qErr.get(0));
+            }
+            return queue;
+        }
+        Long antes = colasHilo.putIfAbsent(yo, q);
+        if (antes != null) {
+            clReleaseCommandQueue(q);      // otro hilo gano la carrera: no se filtra el handle
+            return antes;
+        }
+        return q;
+    }
+
+    /** [DELTA] (2026-10-26) Suelta las colas de hilos terminados (rondas de un mundo descargado). */
+    private void podarColasDeHilosMuertos() {
+        for (var e : colasHilo.entrySet()) {
+            if (!e.getKey().isAlive() && colasHilo.remove(e.getKey(), e.getValue())) {
+                if (e.getValue() != 0) {
+                    clReleaseCommandQueue(e.getValue());
+                }
+            }
+        }
+    }
+
     /** [DELTA] (2026-10-24) La cola de fondo (lazy; fallback a la principal si falla). */
     public synchronized long bgQueue() {
         if (bgQueue == 0 && queue != 0) {
@@ -312,6 +389,17 @@ public final class OrganelliumGpuDevice {
                 }
                 bgQueue = 0;
             }
+            // [DELTA] (2026-10-26) Las colas por hilo mueren con la principal (mismo driver,
+            // mismo sintoma que la de fondo): se sueltan y se recrean lazy al pedirlas.
+            for (Long q : colasHilo.values()) {
+                if (q != null && q != 0) {
+                    try {
+                        clReleaseCommandQueue(q);
+                    } catch (Throwable ignore) {
+                    }
+                }
+            }
+            colasHilo.clear();
             IntBuffer qErr = BufferUtils.createIntBuffer(1);
             long q = clCreateCommandQueue(context, device, GpuPerfil.propiedadesCola(), qErr);
             if (q != 0 && qErr.get(0) == CL_SUCCESS) {

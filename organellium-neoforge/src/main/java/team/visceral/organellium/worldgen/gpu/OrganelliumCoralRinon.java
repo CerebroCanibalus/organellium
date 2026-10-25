@@ -402,6 +402,18 @@ public final class OrganelliumCoralRinon {
             System.getProperty("organellium.coral.batch.coarse", "true"));
 
     /**
+     * [DELTA] (2026-10-26) PIEZAS 2-4 del modelo de concurrencia (`organellium.coral.lote.celda`,
+     * default ON con kill-switch): las 5 hojas del acuifero se evaluan en **un solo drenaje** con
+     * los buffers de la arena, en vez de una onda de 3 + `spread` + `lava` sueltas y encadenadas
+     * por `== null` (3 drenajes y 3 readbacks, sin dependencia real entre ellas).
+     *
+     * <p>El fallback (flag apagado) es el camino ANTERIOR exacto, asi que el flag aisla el cambio
+     * en una sola corrida. Puerta: `HojasGpuTest.loteDeCeldaDaLoMismo`.
+     */
+    public static volatile boolean LOTE_CELDA = !"false".equalsIgnoreCase(
+            System.getProperty("organellium.coral.lote.celda", "true"));
+
+    /**
      * [DELTA] (2026-10-23) Gate del KERNEL del barrido de superficies
      * (`organellium.coral.rinon.kernel`). <b>APAGADO por defecto</b> hasta que
      * {@code SuperficieGpuTest} de verde con numeros: es el camino que decide donde empieza el agua.
@@ -898,24 +910,45 @@ public final class OrganelliumCoralRinon {
         double[] e;
         double[] d;
         double[] f;
-        java.util.List<double[]> onda3 = OrganelliumCoralRuidosGpu.onda(
+        double[] s;
+        double[] l;
+        // [DELTA] (2026-10-26) LAS 5 HOJAS EN UN DRENAJE (piezas 2-4 del modelo de concurrencia).
+        // Antes: una onda de 3 + `spread` + `lava` sueltas = 3 drenajes y 3 readbacks, encadenados
+        // por `== null` sin dependencia real. `lotes()` encola los 5 kernels y espera UNA vez, con
+        // los buffers de la arena. El camino viejo queda como fallback exacto.
+        java.util.List<double[]> lote5 = LOTE_CELDA ? OrganelliumCoralRuidosGpu.lotes(
                 java.util.Arrays.asList(router.erosion(), router.depth(),
-                        router.fluidLevelFloodednessNoise()),
-                mx, my, mz);
-        if (onda3 != null) {
-            e = onda3.get(0);
-            d = onda3.get(1);
-            f = onda3.get(2);
+                        router.fluidLevelFloodednessNoise(),
+                        router.fluidLevelSpreadNoise(), router.lavaNoise()),
+                java.util.Arrays.asList(mx, mx, mx, sx, lx),
+                java.util.Arrays.asList(my, my, my, sy, ly),
+                java.util.Arrays.asList(mz, mz, mz, sz, lz)) : null;
+        if (lote5 != null) {
+            e = lote5.get(0);
+            d = lote5.get(1);
+            f = lote5.get(2);
+            s = lote5.get(3);
+            l = lote5.get(4);
         } else {
-            e = loteDensidad(router.erosion(), mx, my, mz);
-            d = e == null ? null : loteDensidad(router.depth(), mx, my, mz);
-            f = d == null ? null
-                    : loteDensidad(router.fluidLevelFloodednessNoise(), mx, my, mz);
+            java.util.List<double[]> onda3 = OrganelliumCoralRuidosGpu.onda(
+                    java.util.Arrays.asList(router.erosion(), router.depth(),
+                            router.fluidLevelFloodednessNoise()),
+                    mx, my, mz);
+            if (onda3 != null) {
+                e = onda3.get(0);
+                d = onda3.get(1);
+                f = onda3.get(2);
+            } else {
+                e = loteDensidad(router.erosion(), mx, my, mz);
+                d = e == null ? null : loteDensidad(router.depth(), mx, my, mz);
+                f = d == null ? null
+                        : loteDensidad(router.fluidLevelFloodednessNoise(), mx, my, mz);
+            }
+            s = f == null ? null
+                    : loteDensidad(router.fluidLevelSpreadNoise(), sx, sy, sz);
+            l = s == null ? null : loteDensidad(router.lavaNoise(), lx, ly, lz);
         }
-        double[] s = f == null ? null
-                : loteDensidad(router.fluidLevelSpreadNoise(), sx, sy, sz);
-        double[] l = s == null ? null : loteDensidad(router.lavaNoise(), lx, ly, lz);
-        if (l == null) {
+        if (e == null || d == null || f == null || s == null || l == null) {
             return null;
         }
         Hojas h = new Hojas(n);
@@ -1003,24 +1036,42 @@ public final class OrganelliumCoralRinon {
         double[] e;
         double[] d;
         double[] f;
-        java.util.List<double[]> onda3 = OrganelliumCoralRuidosGpu.onda(
+        double[] s;
+        double[] l;
+        // [DELTA] (2026-10-26) LAS 5 HOJAS EN UN DRENAJE (ver el otro sitio de hojas).
+        java.util.List<double[]> lote5 = LOTE_CELDA ? OrganelliumCoralRuidosGpu.lotes(
                 java.util.Arrays.asList(router.erosion(), router.depth(),
-                        router.fluidLevelFloodednessNoise()),
-                ex, ey, ez);
-        if (onda3 != null) {
-            e = onda3.get(0);
-            d = onda3.get(1);
-            f = onda3.get(2);
+                        router.fluidLevelFloodednessNoise(),
+                        router.fluidLevelSpreadNoise(), router.lavaNoise()),
+                java.util.Arrays.asList(ex, ex, ex, sx, lx),
+                java.util.Arrays.asList(ey, ey, ey, sy, ly),
+                java.util.Arrays.asList(ez, ez, ez, sz, lz)) : null;
+        if (lote5 != null) {
+            e = lote5.get(0);
+            d = lote5.get(1);
+            f = lote5.get(2);
+            s = lote5.get(3);
+            l = lote5.get(4);
         } else {
-            e = loteDensidad(router.erosion(), ex, ey, ez);
-            d = e == null ? null : loteDensidad(router.depth(), ex, ey, ez);
-            f = d == null ? null
-                    : loteDensidad(router.fluidLevelFloodednessNoise(), ex, ey, ez);
+            java.util.List<double[]> onda3 = OrganelliumCoralRuidosGpu.onda(
+                    java.util.Arrays.asList(router.erosion(), router.depth(),
+                            router.fluidLevelFloodednessNoise()),
+                    ex, ey, ez);
+            if (onda3 != null) {
+                e = onda3.get(0);
+                d = onda3.get(1);
+                f = onda3.get(2);
+            } else {
+                e = loteDensidad(router.erosion(), ex, ey, ez);
+                d = e == null ? null : loteDensidad(router.depth(), ex, ey, ez);
+                f = d == null ? null
+                        : loteDensidad(router.fluidLevelFloodednessNoise(), ex, ey, ez);
+            }
+            s = f == null ? null
+                    : loteDensidad(router.fluidLevelSpreadNoise(), sx, sy, sz);
+            l = s == null ? null : loteDensidad(router.lavaNoise(), lx, ly, lz);
         }
-        double[] s = f == null ? null
-                : loteDensidad(router.fluidLevelSpreadNoise(), sx, sy, sz);
-        double[] l = s == null ? null : loteDensidad(router.lavaNoise(), lx, ly, lz);
-        if (l == null) {
+        if (e == null || d == null || f == null || s == null || l == null) {
             return null;
         }
         Hojas h = new Hojas(celdas);
