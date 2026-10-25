@@ -121,6 +121,31 @@ public final class OrganelliumCoralEnganche {
     private static final long ESPERA_CELDA_NS =
             Math.max(0L, Long.getLong("organellium.corazon.espera", 0L)) * 1_000_000L;
 
+    /**
+     * [DELTA] (2026-10-26, ADR 0017) LA ESPERA DEL MOTOR UNICO.
+     *
+     * <p>ORDEN DEL GENERAL: o sirve el 100 % GPU o el 100 % CPU, nunca los dos, y **el worldgen
+     * manda sobre el render**. Consecuencia: en modo GPU el chunk ESPERA su celda en vez de caer a
+     * vanilla (caer creaba el empalme que rompia el terreno: media celda coral, media vanilla).
+     *
+     * <p>Sweet spot medido antes: 250 ms queda por debajo de un fill de 16 chunks por CPU (~700 ms)
+     * y muy por encima de un acierto de cache. Aqui el default es 250 ms porque esperar es
+     * preferible a mezclar; el valor se puede bajar con `-Dorganellium.coral.motor.espera.ms`.
+     */
+    private static final long ESPERA_MOTOR_NS = Math.max(0L,
+            Long.getLong("organellium.coral.motor.espera.ms",
+                    Long.getLong("organellium.corazon.espera", 250L))) * 1_000_000L;
+
+    /**
+     * [DELTA] (2026-10-26, ADR 0017) Cuantas esperas fallidas seguidas convierten el MUNDO a CPU.
+     *
+     * <p>Es el escape del motor unico: si el coral no puede entregar, el mundo entero pasa a CPU
+     * (una sola frontera, no miles) en vez de seguir sembrando islas de coral. `3` porque una
+     * espera fallida aislada puede ser un pico de carga; tres seguidas ya es un motor que no llega.
+     */
+    private static final int FALLOS_PARA_CPU = Math.max(1,
+            Integer.getInteger("organellium.coral.motor.fallos", 3));
+
     private static final Map<ServerLevel, Estado> ESTADOS = new WeakHashMap<>();
 
     private OrganelliumCoralEnganche() {
@@ -143,6 +168,15 @@ public final class OrganelliumCoralEnganche {
     final Map<Long, Integer> preguntadasPorCelda = new java.util.concurrent.ConcurrentHashMap<>();
     /** [DELTA] 2b: la decision ATOMICA por celda (null sin decidir, TRUE coral, FALSE vanilla). */
     final Map<Long, Boolean> decididas = new java.util.concurrent.ConcurrentHashMap<>();
+    /**
+     * [DELTA] (2026-10-26, ADR 0017) EL MOTOR DEL MUNDO. `false` = GPU (coral), `true` = CPU
+     * (vanilla) para TODO el mundo a partir de aqui. Se enciende UNA vez (flip unico) cuando el
+     * coral encadena `FALLOS_PARA_CPU` esperas sin entregar: una sola frontera en el mundo en vez
+     * de miles de islas de coral. Nunca se apaga: volver atras volveria a mezclar. (¬_¬)
+     */
+    volatile boolean motorCpu;
+    /** [DELTA] (2026-10-26) Esperas fallidas SEGUIDAS del motor GPU (se resetea al entregar). */
+    volatile int fallosMotor;
     /** [DELTA] (2026-10-22) Celdas que llegaron a entregar sus 16 chunks. */
     volatile int celdasCompletas;
         final Set<Long> servidos = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -298,6 +332,15 @@ public final class OrganelliumCoralEnganche {
         if (est.listos != null) {
             est.listos.interes(chunk.getPos().x, chunk.getPos().z);
         }
+        // [DELTA] (2026-10-26, ADR 0017) MUNDO EN CPU: no se pide nada al Corazon. Sin esta salida,
+        // tras el flip se seguirian produciendo celdas que ya nadie va a usar (trabajo de GPU
+        // tirado) y el mundo seguiria "pidiendo" indefinidamente. (￣ε￣＠)
+        if (est.motorCpu) {
+            est.celdaPorCpu++;
+            est.porCuadroNulo++;
+            cederChunk(est, cs, celda, bitChunk);
+            return false;
+        }
         pedirCelda(est, celda);
         // [LAPIDA] (2026-10-24) Aqui se pedian las 8 vecinas (prewarm): eliminado, ver campo.
         // [DELTA] (2026-10-22) 2b LA CELDA ES ATOMICA: se decide UNA VEZ y toda la celda la sigue.
@@ -325,20 +368,31 @@ public final class OrganelliumCoralEnganche {
             // AHORA: si el cuadro no esta, ese chunk va vanilla AL INSTANTE y la CELDA NO SE
             // DECIDE: el siguiente chunk de la misma celda puede servirse cuando el Corazon la
             // entregue (la espera acotada de ESPERA_CELDA_NS queda solo como flag de diagnostico).
-            if (ESPERA_CELDA_NS > 0L) {
-                long limite = System.nanoTime() + ESPERA_CELDA_NS;
-                while (cuadro == null && System.nanoTime() < limite) {
-                    try {
-                        Thread.sleep(1L);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                    cuadro = est.cuadros.get(celda.clave());
+            // [DELTA] (2026-10-26, ADR 0017) MOTOR UNICO: en modo GPU se ESPERA la celda. Si se
+            // agota el plazo se cede LA CELDA (no el chunk) y se cuenta el fallo; a los N fallos
+            // seguidos el MUNDO entero pasa a CPU. Nunca se mezcla dentro de una celda. (•_•)
+            long limite = System.nanoTime() + ESPERA_MOTOR_NS;
+            while (cuadro == null && !est.motorCpu && System.nanoTime() < limite) {
+                try {
+                    Thread.sleep(1L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
                 }
+                cuadro = est.cuadros.get(celda.clave());
             }
             if (cuadro != null) {
                 est.decididas.put(celda.clave(), Boolean.TRUE);
+                est.fallosMotor = 0;
+            } else if (!est.motorCpu) {
+                if (++est.fallosMotor >= FALLOS_PARA_CPU) {
+                    est.motorCpu = true;
+                    org.slf4j.LoggerFactory.getLogger("Organellium-Coral").error(
+                            "[Coral] MOTOR -> CPU en ({},{}) tras {} esperas fallidas: el coral no"
+                                    + " entrega al ritmo del worldgen. El mundo sigue en CPU"
+                                    + " (ADR 0017: nunca dos motores en el mismo mundo).",
+                            celda.clave(), est.fallosMotor);
+                }
             }
         }
         if (cuadro == null) {
