@@ -1493,7 +1493,12 @@ def main():
             if valid:
                 mon = _leer_monitor(os.path.splitext(log_path)[0] + "_monitor.csv")
                 if mon:
-                    m.update(mon)
+                    # [DELTA] (2026-10-26) `merge_metrics` espera dicts por clave
+                    # ({"mean": ..., "n": ...}): meter numeros planos lo reventaba con
+                    # AttributeError: 'int' object has no attribute 'get' (medido: corrida
+                    # completa perdida al final por el reporte).
+                    for _k, _v in mon.items():
+                        m[_k] = {"mean": float(_v), "n": 1}
             if not valid:
                 skipped += 1
                 print(f"[WARN] corrida {config_key.upper()} r{rep} SIN DONE -> EXCLUIDA del analisis",
