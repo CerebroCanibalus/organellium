@@ -142,6 +142,9 @@ public final class OrganelliumCoralEnganche {
             new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong SALIDA_INACTIVO =
             new java.util.concurrent.atomic.AtomicLong();
+    /** [DELTA] (2026-10-26) SURFACE pidio silencio para un chunk que el coral NO escribio. */
+    private static final java.util.concurrent.atomic.AtomicLong SALIDA_SUPERFICIE_SIN_SERVIR =
+            new java.util.concurrent.atomic.AtomicLong();
 
     /**
      * [DELTA] (2026-10-26, ADR 0017) LA ESPERA DEL MOTOR UNICO.
@@ -218,6 +221,14 @@ public final class OrganelliumCoralEnganche {
 
     /** [DELTA] (2026-10-26) Celdas CEDIDAS (decision FALSE), separadas de `porCuadroNulo`. */
     volatile int porCeldaCedida;
+
+    /**
+     * [DELTA] (2026-10-26) Chunks a los que YA se les silencio la etapa SURFACE. Conjunto PROPIO:
+     * `servidos` responde "lo escribio el coral" y NO se consume; este responde "ya silencie la
+     * superficie de vanilla". Mezclarlos (el `remove` de antes) hacia que el resultado dependiera
+     * del orden de `fillFromNoise` vs SURFACE. (￣ε￣＠)
+     */
+    final Set<Long> superficieSilenciada = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** [DELTA] (2026-10-26) Traza de la demanda: cuantas veces se loguea el motivo del null. */
     final java.util.concurrent.atomic.AtomicInteger trazaDemanda =
@@ -572,7 +583,25 @@ public final class OrganelliumCoralEnganche {
             return false;
         }
         Estado est = estado(level);
-        return est != null && est.servidos.remove(clave(chunk.getPos()));
+        if (est == null) {
+            return false;
+        }
+        long k = clave(chunk.getPos());
+        // [DELTA] (2026-10-26) DOS HECHOS, DOS CONJUNTOS. Antes esta funcion hacia
+        // `est.servidos.remove(k)`: usaba EL MISMO Set para "lo escribio el coral" y para "ya
+        // silencie SURFACE", y CONSUMIA el primero al contestar el segundo. Como `fillFromNoise`
+        // se llama ~1,8 veces por chunk y SURFACE una, el resultado dependia del ORDEN: si SURFACE
+        // llegaba antes del segundo fillFromNoise, el chunk dejaba de estar en `servidos` => o se
+        // re-escribia entero, o vanilla aplicaba su superficie a SUS alturas sobre nuestro terreno
+        // fp32. Sintomas medidos por el General: piedra y minerales a la vista donde iba tierra,
+        // "cuevas" en superficie y terreno distinto en cada corrida. (o_O)
+        // `servidos` NO se toca: es la marca de propiedad y solo se limpia con el mundo.
+        est.superficieSilenciada.add(k);
+        if (!est.servidos.contains(k)) {
+            SALIDA_SUPERFICIE_SIN_SERVIR.incrementAndGet();
+            return false;
+        }
+        return true;
     }
 
     /** [DELTA] El nivel de un {@code StructureManager} (campo privado: no hay accesor). */
