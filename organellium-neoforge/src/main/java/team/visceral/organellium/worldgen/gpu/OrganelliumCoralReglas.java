@@ -1240,10 +1240,40 @@ public final class OrganelliumCoralReglas {
     }
 
     /** [DELTA] Los nodos de bioma del arbol, en el ORDEN que usa el emisor (para las tablas). */
+    /**
+     * [DELTA] (2026-10-26) CACHE DE LOS NODOS DEL ARBOL DE REGLAS, por IDENTIDAD del arbol.
+     *
+     * <p>POR QUE: `recogerBiomas`/`recogerRuidos` recorren el arbol de reglas de superficie **con
+     * reflexion** (`getClass().getSimpleName()` + `Ref.llamar(...)` por nodo) y se llamaban EN CADA
+     * CELDA, dos veces (biomas y ruidos). El arbol es el MISMO para todo el mundo, asi que ese
+     * recorrido es trabajo repetido: el cubo `tabla` media 23-184 ms por celda y esto es el
+     * candidato principal (el bioma por si solo son 5-11). Identidad, no equals: el arbol no
+     * redefine equals y queremos "el mismo objeto". (｀・ω・´)
+     */
+    private static final java.util.Map<Object, List<Object>> CACHE_NODOS =
+            java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
+
+    private static List<Object> nodosCache(java.util.function.Consumer<List<Object>> recoger,
+                                           Object reglas) {
+        if (reglas == null) {
+            List<Object> out = new ArrayList<>();
+            recoger.accept(out);
+            return out;
+        }
+        synchronized (CACHE_NODOS) {
+            List<Object> ya = CACHE_NODOS.get(reglas);
+            if (ya != null) {
+                return ya;
+            }
+            List<Object> out = new ArrayList<>();
+            recoger.accept(out);
+            CACHE_NODOS.put(reglas, out);
+            return out;
+        }
+    }
+
     public static List<Object> nodosDeBioma(Object reglas) {
-        List<Object> out = new ArrayList<>();
-        recogerBiomas(reglas, out);
-        return out;
+        return nodosCache(out -> recogerBiomas(reglas, out), reglas);
     }
 
     /**
@@ -1289,9 +1319,7 @@ public final class OrganelliumCoralReglas {
      * (el indice i de la lista = la columna i de la tabla de ruidos).
      */
     public static List<Object> nodosDeRuido(Object reglas) {
-        List<Object> out = new ArrayList<>();
-        recogerRuidos(reglas, out);
-        return out;
+        return nodosCache(out -> recogerRuidos(reglas, out), reglas);
     }
 
     private static void recogerBiomas(Object nodo, List<Object> out) {
