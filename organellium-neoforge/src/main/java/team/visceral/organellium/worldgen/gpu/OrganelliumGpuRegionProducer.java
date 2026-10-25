@@ -186,6 +186,14 @@ public final class OrganelliumGpuRegionProducer {
     // adentro => DOS monitores por llamada con 6 threads. Ahora ConcurrentHashMap: cero locks.
     // La semantica sigue siendo por IDENTIDAD: `Compiled` no anula equals/hashCode, asi que el
     // hash por defecto es el de identidad (Object) => correcto para esta cache.
+    /** [DELTA] (2026-10-26) Trazas del camino en linea (diagnostico, primeras N veces). */
+    private static final java.util.concurrent.atomic.AtomicInteger TRAZA =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger TRAZA_LINEA =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger TRAZA_OK =
+            new java.util.concurrent.atomic.AtomicInteger();
+
     private static final Map<String, Map<Long, Lattice>> REGIONS =
             new java.util.concurrent.ConcurrentHashMap<>();
     /** Regiones en vuelo, para no encolar dos veces lo mismo. */
@@ -641,7 +649,17 @@ public final class OrganelliumGpuRegionProducer {
             }
         }
         if (utiles.isEmpty()) {
+            if (TRAZA.incrementAndGet() <= 4) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                        "[W-GPU region] EN LINEA: sin arboles utiles (todos con columnSlots != 0)"
+                                + " de {}", trees.size());
+            }
             return;
+        }
+        if (TRAZA_LINEA.incrementAndGet() <= 6) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                    "[W-GPU region] EN LINEA: {} arboles, region ({},{}) cw={} ch={} nY={}",
+                    utiles.size(), ox0, oz0, cellW, cellH, countY);
         }
         for (int ox = ox0; ox <= ox1; ox += REGION_BLOCKS) {
             for (int oz = oz0; oz <= oz1; oz += REGION_BLOCKS) {
@@ -669,6 +687,18 @@ public final class OrganelliumGpuRegionProducer {
                 }
                 procesarOndaInterno(java.util.List.of(
                         new Pedido(utiles, ox, oz, cellW, cellH, minYCell, countY)));
+                if (TRAZA_LINEA.get() <= 6 || TRAZA_OK.incrementAndGet() <= 4) {
+                    int dentro = 0;
+                    for (OrganelliumDfClCompiler.Compiled c : utiles) {
+                        Map<Long, Lattice> perTree = REGIONS.get(fuente(c));
+                        if (perTree != null && perTree.get(regionKey(ox, oz)) != null) {
+                            dentro++;
+                        }
+                    }
+                    org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                            "[W-GPU region] EN LINEA tras calcular ({},{}): {}/{} arboles con"
+                                    + " lattice en REGIONS", ox, oz, dentro, utiles.size());
+                }
             }
         }
     }
