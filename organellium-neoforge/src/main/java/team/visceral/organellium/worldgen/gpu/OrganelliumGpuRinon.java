@@ -192,14 +192,13 @@ public final class OrganelliumGpuRinon {
                 int wz = bz0 + z;
 
                 uchar res = (uchar)0;
-                // [DELTA] (2026-10-26) EL SIGNO DEL CAMPO: `field` es SOLIDEZ (positivo = roca),
-                // medido en `signo1`: top(319)=-0.025 [aire], bot(-64)=+0.037 [roca].
-                // El resto de este kernel es vanilla al pie y vanilla espera DENSIDAD (positivo =
-                // aire). Sin negar, `sub <= threshold` (aire) entraba a BUSCAR ACUIFEROS y la roca
-                // no: resultado = AGUA POR ENCIMA DEL TERRENO y sin bolsas subterraneas (el "agua
-                // mal posicionada"). Con `sub = -field` las comparaciones (incluidas `sub + d2`)
-                // quedan en semantica vanilla y el camino CPU (`decidir`) coincide. (o_O)
-                float sub = -field[idx];
+                // [DELTA] (2026-10-26) LA CONVENCION (confirmada en el codigo de vanilla, ver
+                // `decidir`): `field` es SOLIDEZ => positivo = ROCA. `computeSubstance` devuelve
+                // `null` (que `fillFromNoise` convierte en el bloque POR DEFECTO = piedra) cuando
+                // la densidad es positiva, y `at(y)` (agua/lava/aire) cuando no.
+                // Asi que aqui: positivo = sin fluido (la roca la pone `monda`); negativo = el
+                // acuifero decide AGUA/LAVA/AIRE. El `field` NO se niega. (o_O)
+                float sub = field[idx];
                 if (sub <= threshold) {
                     if (global_at(wy, nivelLava, nivelAgua, tipoAgua) == (uchar)2) {
                         res = (uchar)2;                       // la dimension es lava aqui
@@ -701,14 +700,19 @@ public final class OrganelliumGpuRinon {
     /** [DELTA] La decision de UN bloque, en Java (la transcripcion de vanilla). */
     public static byte decidir(float field, Tablas tablas, AguaGlobal global,
                                int wx, int wy, int wz, DensityFunction barrera, double threshold) {
-        // [DELTA] (2026-10-26) EL SIGNO. `field` es SOLIDEZ (positivo = roca), medido:
-        //   top(319)=-0.025 [aire]   mid(128)=-0.458 [aire]   bot(-64)=+0.037 [roca]
-        // El resto de esta funcion es vanilla al pie, y vanilla espera DENSIDAD (positivo = aire).
-        // Sin negar aqui, `if (sub > threshold) return AIRE` devolvia AIRE donde habia ROCA y NO lo
-        // devolvia donde habia aire => el acuifero se ponia a buscar niveles y colocaba AGUA POR
-        // ENCIMA DEL TERRENO (el "agua mal posicionada" del General). Se niega en la entrada para
-        // que todas las comparaciones posteriores (sub + d2, presiones, similitudes) sean vanilla.
-        double sub = -field;
+        // [DELTA] (2026-10-26) LA CONVENCION, CONFIRMADA EN EL CODIGO DE VANILLA (no deducida):
+        // `field` es SOLIDEZ (positivo = roca). La prueba esta en `NoiseChunk` + `Aquifer` +
+        // `NoiseBasedChunkGenerator`:
+        //   - `computeSubstance` NUNCA devuelve piedra: devuelve `null` o `fluidStatus.at(y)`;
+        //   - `at(y)` es AGUA/LAVA si y < nivel y AIRE si no;
+        //   - y el que pone la piedra es `fillFromNoise`, que usa el bloque POR DEFECTO cuando el
+        //     filler devuelve `null`.
+        // => `density > 0` significa PIEDRA, o sea: positivo = roca. Corona y monda ya lo usan asi
+        // (`v > threshold` = solido) y `superficie` tambien (`> 0.390625` = solido).
+        // Aqui, "sin fluido" (AIRE de esta tabla) es lo que vanilla devuelve como `null` (piedra):
+        // la roca la escribe `monda`, y este kernel solo decide AGUA/LAVA/AIRE donde NO hay roca.
+        // (o_O)
+        double sub = field;
         if (sub > threshold) {
             return AIRE;
         }

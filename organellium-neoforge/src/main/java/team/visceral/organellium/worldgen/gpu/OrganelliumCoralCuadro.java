@@ -277,6 +277,7 @@ public final class OrganelliumCoralCuadro {
         // terreno de vanilla pegado al del coral (montanas cortadas a la mitad, escalones).
         // Ahora la barba viaja al device y el chunk se sirve como cualquier otro. (￣ε￣＠)
         float[] barba = OrganelliumCoralBigote.tomar(celda);
+        ULTIMA_BARBA = barba;
         long bufBarba = cons.bufBeard(barba);
         OrganelliumCoralGpu.corona(dev, cons, bufBarba, bx, by, bz, (float) a.threshold());
         long hF1 = hito(dev, "corona", repF, hF0);
@@ -533,6 +534,278 @@ public final class OrganelliumCoralCuadro {
             }
         }
 
+        // [DELTA] (2026-10-26) CENSO DE LA CORONA Y DEL CAMPO. Va FUERA del gate de profiling a
+        // proposito: una corrida NORMAL tambien lo deja en el log, que es donde el General mira el
+        // terreno. Decide entre las dos familias de fallo, y son excluyentes:
+        //   (a) el CAMPO esta sano y la CORONA lo aplana => el fallo es de corona/monda;
+        //   (b) el campo esta DEGENERADO (pegado a cero, o sin variar en un eje) => la isosuperficie
+        //       se vuelve vertical y salen muros, placas y agujas.
+        // Un muro de 2 bloques infinito en Z es, literalmente, una corona que NO varia en Z: los
+        // dos perfiles de abajo lo dicen sin ambiguedad. (o_O)
+        if (SONDA_CENSO.incrementAndGet() <= 8) {
+            int hMin = Integer.MAX_VALUE;
+            int hMax = Integer.MIN_VALUE;
+            int hSin = 0;
+            long hSuma = 0L;
+            for (int q = 0; q < bx * bz; q++) {
+                int h = cons.alturas[q];
+                if (h < 0) {
+                    hSin++;
+                    continue;
+                }
+                if (h < hMin) {
+                    hMin = h;
+                }
+                if (h > hMax) {
+                    hMax = h;
+                }
+                hSuma += h;
+            }
+            int hCon = bx * bz - hSin;
+            StringBuilder cx = new StringBuilder();
+            for (int x = 0; x < bx; x += 8) {
+                cx.append(cons.alturas[x] < 0 ? "- " : (by0 + cons.alturas[x]) + " ");
+            }
+            StringBuilder cz = new StringBuilder();
+            for (int z = 0; z < bz; z += 8) {
+                cz.append(cons.alturas[bx * z] < 0 ? "- " : (by0 + cons.alturas[bx * z]) + " ");
+            }
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU corona] celda({},{}) min={} max={} media={} sinSuperficie={} de {}",
+                    bx0, bz0,
+                    hMin == Integer.MAX_VALUE ? "-" : String.valueOf(by0 + hMin),
+                    hMax == Integer.MIN_VALUE ? "-" : String.valueOf(by0 + hMax),
+                    hCon == 0 ? "-" : String.valueOf(by0 + (hSuma / hCon)),
+                    hSin, bx * bz);
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU coronaX] celda({},{}) z={}: {}", bx0, bz0, bz0, cx);
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU coronaZ] celda({},{}) x={}: {}", bx0, bz0, bx0, cz);
+            // [DELTA] (2026-10-26) EL DETECTOR DE MUROS: un muro es una columna (o dos) con la
+            // superficie muy distinta de su vecina. Se mide el salto entre columnas CONTIGUAS, que
+            // es lo unico que un mapa de alturas puede producir como pared vertical. (o_O)
+            int saltoX = 0;
+            int saltoZ = 0;
+            int dondeX = 0;
+            int dondeZ = 0;
+            int paresMalos = 0;
+            for (int z = 0; z < bz; z++) {
+                for (int x = 0; x < bx; x++) {
+                    int h = cons.alturas[x + bx * z];
+                    if (h < 0) {
+                        continue;
+                    }
+                    if (x + 1 < bx) {
+                        int h2 = cons.alturas[x + 1 + bx * z];
+                        if (h2 >= 0) {
+                            int d = Math.abs(h - h2);
+                            if (d > saltoX) {
+                                saltoX = d;
+                                dondeX = bx0 + x;
+                            }
+                            if (d > 8) {
+                                paresMalos++;
+                            }
+                        }
+                    }
+                    if (z + 1 < bz) {
+                        int h2 = cons.alturas[x + bx * (z + 1)];
+                        if (h2 >= 0) {
+                            int d = Math.abs(h - h2);
+                            if (d > saltoZ) {
+                                saltoZ = d;
+                                dondeZ = bz0 + z;
+                            }
+                        }
+                    }
+                }
+            }
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU salto] celda({},{}) maxX={} (en x={}) maxZ={} (en z={})"
+                            + " pares>8={} de {}",
+                    bx0, bz0, saltoX, dondeX, saltoZ, dondeZ, paresMalos, bx * bz);
+            // [DELTA] (2026-10-26) CENSO DE LA BARBA. La barba se SUMA al campo en `corona` y en
+            // `monda`: si es positiva por encima del terreno, la CORONA SUBE y la monda rellena
+            // roca hasta ahi => un muro de piedra sobre el suelo, que es lo que se ve. Vanilla da
+            // barba POSITIVA debajo del suelo de la estructura (para apoyarla) y NEGATIVA encima
+            // (para no enterrarla). Si aqui sale positiva muy por encima de la corona, es eso. (o_O)
+            float[] b = ULTIMA_BARBA; if (b != null) {
+                float mnB = Float.MAX_VALUE;
+                float mxB = -Float.MAX_VALUE;
+                int nzB = 0;
+                int yMinB = Integer.MAX_VALUE;
+                int yMaxB = Integer.MIN_VALUE;
+                int xMinB = Integer.MAX_VALUE;
+                int xMaxB = Integer.MIN_VALUE;
+                int zMinB = Integer.MAX_VALUE;
+                int zMaxB = Integer.MIN_VALUE;
+                for (int q = 0; q < b.length; q++) {
+                    float v = b[q];
+                    if (v == 0.0f) {
+                        continue;
+                    }
+                    nzB++;
+                    if (v < mnB) {
+                        mnB = v;
+                    }
+                    if (v > mxB) {
+                        mxB = v;
+                    }
+                    int x = q % bx;
+                    int y = (q / bx) % by;
+                    int z = q / (bx * by);
+                    yMinB = Math.min(yMinB, by0 + y);
+                    yMaxB = Math.max(yMaxB, by0 + y);
+                    xMinB = Math.min(xMinB, bx0 + x);
+                    xMaxB = Math.max(xMaxB, bx0 + x);
+                    zMinB = Math.min(zMinB, bz0 + z);
+                    zMaxB = Math.max(zMaxB, bz0 + z);
+                }
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU barba] celda({},{}) noCero={} de {} min={} max={}"
+                                + " y=[{}..{}] x=[{}..{}] z=[{}..{}]",
+                        bx0, bz0, nzB, b.length,
+                        nzB == 0 ? "-" : String.valueOf(mnB),
+                        nzB == 0 ? "-" : String.valueOf(mxB),
+                        nzB == 0 ? "-" : String.valueOf(yMinB),
+                        nzB == 0 ? "-" : String.valueOf(yMaxB),
+                        nzB == 0 ? "-" : String.valueOf(xMinB),
+                        nzB == 0 ? "-" : String.valueOf(xMaxB),
+                        nzB == 0 ? "-" : String.valueOf(zMinB),
+                        nzB == 0 ? "-" : String.valueOf(zMaxB));
+            }
+        }
+        // [DELTA] (2026-10-26) LA COLUMNA DEL MURO, Y POR Y: campo, barba, suma, mascara y bloque.
+        // Es la unica forma de saber QUIEN puso la roca en el aire: si `barba` es grande donde el
+        // campo es negativo, el muro es de la barba; si `roca=0` y `id` no es aire, el que escribe
+        // de mas son las reglas de superficie. (o_O)
+        // [DELTA] (2026-10-26) AUTOCONTENIDA: calcula aqui el peor salto (4096 columnas, gratis) y
+        // vuelca esa columna. No depende de flags que no llegan ni de coordenadas que hay que
+        // adivinar: la primera celda con muro se vuelca sola. (o_O)
+        int saltoX = 0;
+        int saltoZ = 0;
+        int dondeX = 0;
+        int dondeZ = 0;
+        for (int z = 0; z < bz; z++) {
+            for (int x = 0; x < bx; x++) {
+                int h = cons.alturas[x + bx * z];
+                if (h < 0) {
+                    continue;
+                }
+                if (x + 1 < bx) {
+                    int h2 = cons.alturas[x + 1 + bx * z];
+                    if (h2 >= 0 && Math.abs(h - h2) > saltoX) {
+                        saltoX = Math.abs(h - h2);
+                        dondeX = bx0 + x;
+                    }
+                }
+                if (z + 1 < bz) {
+                    int h2 = cons.alturas[x + bx * (z + 1)];
+                    if (h2 >= 0 && Math.abs(h - h2) > saltoZ) {
+                        saltoZ = Math.abs(h - h2);
+                        dondeZ = bz0 + z;
+                    }
+                }
+            }
+        }
+        if ((saltoX > 16 || saltoZ > 16) && SONDA_COLUMNA.incrementAndGet() <= 3) {
+            try {
+                // La barba vive en `faseEnviar`; se recupera por celda (solo diagnostico).
+                float[] barba = ULTIMA_BARBA;
+                int lx = Math.max(0, Math.min(bx - 1, dondeX - bx0));
+                int lz = Math.max(0, Math.min(bz - 1, dondeZ - bz0));
+                java.nio.ByteBuffer ids = org.lwjgl.BufferUtils.createByteBuffer(bx * by * bz);
+                org.lwjgl.opencl.CL10.clEnqueueReadBuffer(dev.queue(), cons.bufIds(), true, 0L,
+                        ids, (org.lwjgl.PointerBuffer) null, (org.lwjgl.PointerBuffer) null);
+                java.nio.FloatBuffer fld =
+                        org.lwjgl.BufferUtils.createFloatBuffer(bx * by * bz);
+                org.lwjgl.opencl.CL10.clEnqueueReadBuffer(dev.queue(), cons.bufField(), true, 0L,
+                        fld, (org.lwjgl.PointerBuffer) null, (org.lwjgl.PointerBuffer) null);
+                int h = cons.alturas[lx + bx * lz];
+                int ly = h < 0 ? by / 2 : h;
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU columna] ({},{},{}) celda({},{}) corona={} (local {})"
+                                + " threshold={} saltoX={} saltoZ={}",
+                        bx0 + lx, by0 + ly, bz0 + lz, bx0, bz0,
+                        h < 0 ? "-" : String.valueOf(by0 + h), h, a.threshold(), saltoX, saltoZ);
+                int desde = Math.max(0, Math.min(by - 1, ly) - 22);
+                int hasta = Math.min(by, Math.max(0, ly) + 22);
+                for (int y = desde; y < hasta; y++) {
+                    int q = lx + bx * (y + by * lz);
+                    float v = fld.get(q);
+                    float b = barba == null ? 0.0f : barba[q];
+                    org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                            "[W-GPU columna] y={} campo={} barba={} suma={} roca={} id={}",
+                            by0 + y, v, b, v + b, (v + b) > a.threshold() ? 1 : 0,
+                            ids.get(q) & 0xFF);
+                }
+            } catch (Throwable t) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                        "[W-GPU columna] sonda fallo: {}", t.toString());
+            }
+        }
+        if (SONDA_CENSO_CAMPO.incrementAndGet() <= 2) {
+            try {
+                java.nio.FloatBuffer campo =
+                        org.lwjgl.BufferUtils.createFloatBuffer(bx * by * bz);
+                org.lwjgl.opencl.CL10.clEnqueueReadBuffer(dev.queue(), cons.bufField(), true, 0L,
+                        campo, (org.lwjgl.PointerBuffer) null, (org.lwjgl.PointerBuffer) null);
+                int nCampo = bx * by * bz;
+                double suma = 0.0;
+                int ceros = 0;
+                int casi = 0;
+                float mn = Float.MAX_VALUE;
+                float mx = -Float.MAX_VALUE;
+                for (int q = 0; q < nCampo; q++) {
+                    float v = campo.get(q);
+                    suma += v;
+                    if (v == 0.0f) {
+                        ceros++;
+                    }
+                    if (Math.abs(v) < 1.0e-3f) {
+                        casi++;
+                    }
+                    if (v < mn) {
+                        mn = v;
+                    }
+                    if (v > mx) {
+                        mx = v;
+                    }
+                }
+                int yM = by / 2;
+                int zM = bz / 2;
+                int xM = bx / 2;
+                StringBuilder px = new StringBuilder();
+                for (int x = 0; x < bx; x += 8) {
+                    px.append(String.format("%.2f ", campo.get(x + bx * (yM + by * zM))));
+                }
+                StringBuilder pz = new StringBuilder();
+                for (int z = 0; z < bz; z += 8) {
+                    pz.append(String.format("%.2f ", campo.get(xM + bx * (yM + by * z))));
+                }
+                StringBuilder py = new StringBuilder();
+                for (int y = 0; y < by; y += 32) {
+                    py.append(String.format("%.2f ", campo.get(xM + bx * (y + by * zM))));
+                }
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU campo] celda({},{}) min={} max={} media={} ceros={} casiCero={}"
+                                + " de {}",
+                        bx0, bz0, mn, mx, (float) (suma / nCampo), ceros, casi, nCampo);
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU campoX] celda({},{}) y={} z={}: {}",
+                        bx0, bz0, by0 + yM, bz0 + zM, px);
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU campoY] celda({},{}) x={} z={}: {}",
+                        bx0, bz0, bx0 + xM, bz0 + zM, py);
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU campoZ] celda({},{}) x={} y={}: {}",
+                        bx0, bz0, bx0 + xM, by0 + yM, pz);
+            } catch (Throwable t) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                        "[W-GPU campo] sonda fallo: {}", t.toString());
+            }
+        }
+
         // 6) EL EMPAQUETADO: ids => long[] (el formato de SimpleBitStorage) + las cuentas de
         // vanilla. La CPU ya no recorre un solo bloque.
         int[][] cuentas = OrganelliumCoralGpu.tablasDeCuentas(paleta.estados());
@@ -573,6 +846,51 @@ public final class OrganelliumCoralCuadro {
     /** [DELTA] (2026-10-26) Cuantas lineas de la sonda "agua en el cielo" se emiten. */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_AGUA =
             new java.util.concurrent.atomic.AtomicInteger();
+
+    /** [DELTA] (2026-10-26) Cuantas coronas se vuelcan (la geometria que se VE: gratis, en RAM). */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_CENSO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** [DELTA] (2026-10-26) Cuantos CAMPOS se vuelcan (6 MB de lectura de VRAM por celda: 2). */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_CENSO_CAMPO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** [DELTA] (2026-10-26) Cuantas COLUMNAS con muro se vuelcan (12 MB de VRAM cada una: 3). */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_COLUMNA =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * [DELTA] (2026-10-26) SONDA DE COLUMNA: {@code -Dorganellium.coral.sonda=x,y,z} vuelca una
+     * columna vertical (campo, barba, mascara y bloque final) de la celda que la contiene.
+     *
+     * <p>POR QUE: con la retícula, la interpolación, el campo y la corona ya verificados contra
+     * vanilla, lo único que puede poner roca EN EL AIRE es la barba o las reglas de superficie. Y
+     * "roca en el aire" es, literalmente, el muro que reporta el General. Esta sonda dice cual de
+     * las dos es, Y por Y, en la coordenada exacta del muro. (o_O)
+     */
+    private static final int[] SONDA_COL = sondaCol();
+
+    /** [DELTA] (2026-10-26) La barba de la celda que esta procesando ESTE hilo (solo la sonda).
+     *  `static` a secas era una carrera: varias celdas vuelan en paralelo y la ultima en escribir
+     *  ganaba, asi que la guarda por celda fallaba casi siempre. (o_O) */
+    private static volatile float[] ULTIMA_BARBA;
+
+    private static int[] sondaCol() {
+        String s = System.getProperty("organellium.coral.sonda", "");
+        if (s.isEmpty()) {
+            return null;
+        }
+        String[] p = s.split(",");
+        if (p.length != 3) {
+            return null;
+        }
+        try {
+            return new int[]{Integer.parseInt(p[0].trim()), Integer.parseInt(p[1].trim()),
+                    Integer.parseInt(p[2].trim())};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
 
     /** [DELTA] (2026-10-26) Mapa de bioma 4x4x4 por hilo, reutilizado entre celdas (ver `hostPorColumna`). */
     private static final ThreadLocal<java.util.Map<Long, Integer>> BIOMAS_CELDA =

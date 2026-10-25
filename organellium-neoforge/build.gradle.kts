@@ -110,6 +110,9 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.coral.sync", it) }
     providers.systemProperty("organellium.coral.lead.ms").orNull
         ?.let { systemProperty("organellium.coral.lead.ms", it) }
+    // [DELTA] (2026-10-26) SONDA DE COLUMNA: vuelca campo/barba/mascara/bloque de una coordenada.
+    providers.systemProperty("organellium.coral.sonda").orNull
+        ?.let { systemProperty("organellium.coral.sonda", it) }
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true
