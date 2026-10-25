@@ -185,8 +185,14 @@ public final class OrganelliumCoral {
          * verde: calcular en el hilo que pide es lo que convierte "pedido en curso -> vanilla" en
          * "el chunk sale del coral". Con el OFF queda la espera acotada de abajo.
          */
+        /**
+         * [DELTA] (2026-10-26, ADR 0017) LATTICE EN LINEA. **DEFAULT ON desde el 2026-10-26**: salio
+         * verde su puerta funcional (`run18`: 637 chunks servidos, `cuadroNulo=0`, los 38 de CPU
+         * fueron solo `barba`) y es lo que convierte "pedido en curso -> vanilla" en "el chunk sale
+         * del coral". `LatticeParidadTest.lineaCalculaSinEsperarAlPool` cubre el calculo.
+         */
         private static final boolean LATTICE_LINEA = !"false".equalsIgnoreCase(
-                System.getProperty("organellium.coral.lattice.linea", "false"));
+                System.getProperty("organellium.coral.lattice.linea", "true"));
 
         /**
          * [DELTA] (2026-10-26, ADR 0017) Cuanto se espera el lattice de la celda antes de rendirse.

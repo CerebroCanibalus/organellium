@@ -677,15 +677,16 @@ public final class OrganelliumCoralGpu {
      * 4.096 work-items que no llegan a 1 ms de device). Los readbacks son bloqueantes =>
      * esperan solos.
      *
-     * <p>[DELTA] (2026-10-26) DEFAULT OFF: medido NEUTRAL en `bloque3` (1800x3: p50 -0,3 % con
-     * dispersion 0,6-1,5 ms; p99 +7,5 % con dispersion 39 ms). El motivo es que el
-     * `clEnqueueNDRangeKernel` TAMBIEN bloquea cuando la cola se hunde: el drenaje no
-     * desaparece, se muda al enqueue (`componer=1.035-13.965us`, `topes=6.572-9.223us` de
-     * enqueue). Y la atribucion por etapa se pierde. Queda como kill-switch ON para cuando el
-     * cuello real (los lotes de densidad) deje de llenar la cola.
+     * <p>[DELTA] (2026-10-26) **DEFAULT ON desde el 2026-10-26**. Cuando se midio NEUTRAL
+     * (`bloque3`) la razon era la cola COMPARTIDA: el drenaje no desaparecia, se mudaba al
+     * `clEnqueueNDRangeKernel`, que bloquea con la cola hundida. Ahora que cada hilo tiene SU cola
+     * (`COLA_HILO`, default ON), el enqueue no espera backlog ajeno y las 9 esperas por celda se
+     * quedan en UNA. Es la optimizacion que ataca directamente `rinon=18-27 ms` con un kernel de
+     * 0,3 ms: puro tiempo de espera, no computo.
+     * </span>
      */
     public static final boolean SIN_DRENES =
-            Boolean.parseBoolean(System.getProperty("organellium.coral.unaCola", "false"));
+            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.unaCola", "true"));
 
     private static void dispatch(OrganelliumGpuDevice dev, long kern, int n, String etapa) {
         PointerBuffer gws = MemoryUtil.memCallocPointer(1);

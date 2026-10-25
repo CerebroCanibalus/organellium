@@ -495,6 +495,10 @@ public final class OrganelliumCoralCuadro {
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_CUADRO =
             new java.util.concurrent.atomic.AtomicInteger();
 
+    /** [DELTA] (2026-10-26) Mapa de bioma 4x4x4 por hilo, reutilizado entre celdas (ver `hostPorColumna`). */
+    private static final ThreadLocal<java.util.Map<Long, Integer>> BIOMAS_CELDA =
+            ThreadLocal.withInitial(java.util.HashMap::new);
+
     /**
      * [DELTA] (2026-10-26) REPARTO SOLO-CPU. Los hitos con `clFinish` atribuian pero
      * serializaban (ms/celda 129 -> 418 solo por medir): ahora la verdad GPU sale de
@@ -903,7 +907,11 @@ public final class OrganelliumCoralCuadro {
         // regla del bioma equivocado a las demas => bandas de 4 bloques: la mesa en la playa y las
         // alturas cambiando por parches. Ahora la clave incluye la celda de Y de cada columna, o sea
         // el valor es el de vanilla para esa columna por construccion. (｀・ω・´)
-        java.util.Map<Long, Integer> biomasCelda = new java.util.HashMap<>();
+        // [DELTA] (2026-10-26) El mapa de biomas es POR HILO y se REUTILIZA: con cache por celda
+        // 4x4x4 son miles de entradas por celda, o sea basura en cada una si se aloca aqui. Mismo
+        // patron que la arena y el scratch. (⌒‿⌒)
+        java.util.Map<Long, Integer> biomasCelda = BIOMAS_CELDA.get();
+        biomasCelda.clear();
         net.minecraft.core.BlockPos.MutableBlockPos posTemp =
                 new net.minecraft.core.BlockPos.MutableBlockPos();
         long nJitter = 0L;

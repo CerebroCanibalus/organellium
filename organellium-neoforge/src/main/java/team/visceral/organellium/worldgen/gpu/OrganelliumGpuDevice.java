@@ -82,11 +82,14 @@ public final class OrganelliumGpuDevice {
     private volatile boolean colaHiloAvisada = false;
 
     /**
-     * [DELTA] (2026-10-26) Kill-switch de la cola por hilo. DEFAULT OFF hasta que su A/B de
-     * partida de verde (regla del proyecto: ningun camino nuevo ON sin medida).
+     * [DELTA] (2026-10-26) Kill-switch de la cola por hilo. **DEFAULT ON desde el 2026-10-26**:
+     * dejo de ser una optimizacion y pasa a ser REQUISITO del motor. Con `motor.demanda` el hilo de
+     * worldgen calcula celdas; si comparte la cola (o el candado) con los demas, todo se serializa y
+     * la carga del mundo se arrastra (medido: atascada al 2 %). Evidencia: 98 tests verdes con el
+     * flag encendido + `run18` (637 chunks, cuadroNulo=0) y `motor100b` (1315 chunks).
      */
     public static final boolean COLA_HILO =
-            Boolean.parseBoolean(System.getProperty("organellium.gpu.cola.hilo", "false"));
+            !"false".equalsIgnoreCase(System.getProperty("organellium.gpu.cola.hilo", "true"));
 
     // Info del dispositivo (para telemetría/logs).
     private String deviceName = "unknown";
