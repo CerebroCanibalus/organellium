@@ -285,6 +285,11 @@ public final class OrganelliumCoralCuadro {
             int nzB = 0;
             float mxB = 0.0f;
             int mxQ = -1;
+            // [DELTA] (2026-10-26) EL MAXIMO DE ARRIBA (y > 200) es el numero que decide: en el
+            // techo el campo vale -0,025, asi que una barba de +0,027 basta para volver la columna
+            // entera roca (la corona salta al techo y `monda` rellena todo). (o_O)
+            float mxAlto = 0.0f;
+            int mxAltoQ = -1;
             for (int q = 0; q < barba.length; q++) {
                 if (barba[q] != 0.0f) {
                     nzB++;
@@ -292,14 +297,24 @@ public final class OrganelliumCoralCuadro {
                         mxB = barba[q];
                         mxQ = q;
                     }
+                    int yy = a.minY() + (q / bx) % by;
+                    if (yy > 200 && Math.abs(barba[q]) > Math.abs(mxAlto)) {
+                        mxAlto = barba[q];
+                        mxAltoQ = q;
+                    }
                 }
             }
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
-                    "[W-GPU barba] celda({},{}) noCero={} de {} max={} en ({},{},{})",
-                    celda.startX(), celda.startZ(), nzB, barba.length, mxB,
+                    "[W-GPU barba] celda({},{}) noCero={} max={} en ({},{},{})"
+                            + " | maxArriba(y>200)={} en ({},{},{})",
+                    celda.startX(), celda.startZ(), nzB, mxB,
                     mxQ < 0 ? "-" : String.valueOf(celda.startX() + mxQ % bx),
                     mxQ < 0 ? "-" : String.valueOf(a.minY() + (mxQ / bx) % by),
-                    mxQ < 0 ? "-" : String.valueOf(celda.startZ() + mxQ / (bx * by)));
+                    mxQ < 0 ? "-" : String.valueOf(celda.startZ() + mxQ / (bx * by)),
+                    mxAlto,
+                    mxAltoQ < 0 ? "-" : String.valueOf(celda.startX() + mxAltoQ % bx),
+                    mxAltoQ < 0 ? "-" : String.valueOf(a.minY() + (mxAltoQ / bx) % by),
+                    mxAltoQ < 0 ? "-" : String.valueOf(celda.startZ() + mxAltoQ / (bx * by)));
         }
         long bufBarba = cons.bufBeard(barba);
         OrganelliumCoralGpu.corona(dev, cons, bufBarba, bx, by, bz, (float) a.threshold());

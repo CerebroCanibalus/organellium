@@ -1638,8 +1638,10 @@ public final class OrganelliumDfClCompiler {
             // aparte) => la medula salia en fp64 mientras el resto del camino era fp32 (mezclar
             // precisiones en la misma magnitud es la forma mas sutil de romper la coherencia).
             srcOutSlots = aplicarFp32(srcOutSlots);
-            LOGGER.info("[W-GPU dfcl] modo SLOTS: fillers={} latSize={} programa={} chars",
-                    fillerOrder.size(), slotParams.latSize(), srcOutSlots.length());
+            LOGGER.info("[W-GPU dfcl] modo SLOTS: fillers={} latSize={} programa={} chars"
+                            + " colSlots={} (0 = ColCache no tendria NADA que cachear)",
+                    fillerOrder.size(), slotParams.latSize(), srcOutSlots.length(),
+                    colSlotInnerFns.size());
             java.util.List<DensityFunction> innerDfsSlots = new java.util.ArrayList<>();
             for (String fn : colSlotInnerFns) {
                 for (var e : funcCache.entrySet()) {
