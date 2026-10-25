@@ -500,22 +500,17 @@ public final class OrganelliumCoralCuadro {
                                 + " coronaMax={} bloques={}",
                         bx0, bz0, sobre, maxY == Integer.MIN_VALUE ? "-" : String.valueOf(maxY),
                         nivelMar, by0 + coronaMax, bx * by * bz);
-                // [DELTA] (2026-10-26) SONDA DE COSTURA: la altura real del terreno en la PRIMERA y
-                // la ULTIMA columna de la celda (en Y de mundo). Dos celdas vecinas comparten esa
-                // frontera: si sus numeros no encajan, el escalon es del motor (reticula/origen) y
-                // NO del render ni de la ceda. Comparar en el log: celda(X,Z) ultima vs celda(X+64,Z)
-                // primera, y celda(X,Z) primera vs celda(X-64,Z) ultima.
-                // OJO: `cons.topes` NO se copia al host (el kernel lo deja en VRAM), hay que leerlo.
-                java.nio.IntBuffer topesH = org.lwjgl.BufferUtils.createIntBuffer(bx * bz);
-                org.lwjgl.opencl.CL10.clEnqueueReadBuffer(dev.queue(), cons.bufTopes(), true, 0L,
-                        topesH, (org.lwjgl.PointerBuffer) null, (org.lwjgl.PointerBuffer) null);
-                int x0 = by0 + topesH.get(0);
-                int xN = by0 + topesH.get(bx - 1);
-                int z0 = by0 + topesH.get(bx * (bz - 1));
-                int zN = by0 + topesH.get(bx * bz - 1);
+                // [DELTA] (2026-10-26) SONDA DE COSTURA, v2: usa la CORONA (`cons.alturas`), que es el
+                // cruce de DENSIDAD por columna (sin fluidos ni reglas de superficie). Asi se mide la
+                // GEOMETRIA: si dos celdas vecinas no coinciden aqui, el fallo es de la reticula o de
+                // su origen. `topes` mezclaba agua y superficie (y el acuifero es por celda).
+                int x0 = by0 + cons.alturas[0];
+                int xN = by0 + cons.alturas[bx - 1];
+                int z0 = by0 + cons.alturas[bx * (bz - 1)];
+                int zN = by0 + cons.alturas[bx * bz - 1];
                 org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                         "[W-GPU costura] celda({},{}) mundoX[{}..{}] mundoZ[{}..{}]"
-                                + " alturas x0={} xN={} z0={} zN={}",
+                                + " corona x0={} xN={} z0={} zN={}",
                         bx0, bz0, bx0, bx0 + bx - 1, bz0, bz0 + bz - 1, x0, xN, z0, zN);
             } catch (Throwable t) {
                 org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(

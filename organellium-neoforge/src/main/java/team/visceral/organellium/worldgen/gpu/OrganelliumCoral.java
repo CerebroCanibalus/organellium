@@ -102,6 +102,10 @@ public final class OrganelliumCoral {
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_MEDULA =
             new java.util.concurrent.atomic.AtomicInteger();
 
+    /** [DELTA] (2026-10-26) Sonda de reticula: cuantas celdas registran su esquina compartida. */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_RETICULA =
+            new java.util.concurrent.atomic.AtomicInteger();
+
     public static final class Session {
 
         private final Cell cell;
@@ -346,6 +350,27 @@ public final class OrganelliumCoral {
                         REINTENTANDO_LATTICE.set(Boolean.FALSE);
                     }
                 }
+            }
+            // [DELTA] (2026-10-26) SONDA DE RETICULA: el valor del CAMPO en la esquina compartida.
+            // La esquina x=nx-1 de esta celda y la x=0 de su vecina son EL MISMO punto del mundo:
+            // si no coinciden, el terreno se parte ahi (escalones de 16-24 bloques medidos en la
+            // corona entre celdas vecinas). Comparar en el log por mundoX.
+            if (!falta && SONDA_RETICULA.incrementAndGet() <= 40) {
+                int nx = cell.nx();
+                int ny = cell.ny();
+                int nz = cell.nz();
+                // A MEDIA ALTURA (y=0 es fondo: el campo ahi es constante y no dice nada).
+                int j = ny / 2;
+                int k = nz / 2;
+                int idx0 = j * (nx * nz) + k * nx;
+                int idxN = idx0 + (nx - 1);
+                int mundoY = cell.minYCell() * cell.cellH() + j * cell.cellH();
+                int mundoZ = cell.startZ() + k * cell.cellW();
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU reticula] celda({},{}) filler0 y={} z={}: x0(x={})={} xN(x={})={}",
+                        cell.startX(), cell.startZ(), mundoY, mundoZ,
+                        cell.startX(), packed[idx0],
+                        cell.startX() + (nx - 1) * cell.cellW(), packed[idxN]);
             }
             return !falta;
         }
