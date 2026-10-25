@@ -278,6 +278,29 @@ public final class OrganelliumCoralCuadro {
         // Ahora la barba viaja al device y el chunk se sirve como cualquier otro. (￣ε￣＠)
         float[] barba = OrganelliumCoralBigote.tomar(celda);
         ULTIMA_BARBA = barba;
+        // [DELTA] (2026-10-26) CENSO DE LA BARBA AQUI, donde esta en la mano (en el otro metodo es
+        // null por hilo). La corona se calcula con `field + barba`: si la barba es positiva en lo
+        // alto, la corona sube al techo y la monda rellena roca hasta ahi. Eso es el muro. (o_O)
+        if (barba != null && SONDA_BARBA_N.incrementAndGet() <= 4) {
+            int nzB = 0;
+            float mxB = 0.0f;
+            int mxQ = -1;
+            for (int q = 0; q < barba.length; q++) {
+                if (barba[q] != 0.0f) {
+                    nzB++;
+                    if (Math.abs(barba[q]) > Math.abs(mxB)) {
+                        mxB = barba[q];
+                        mxQ = q;
+                    }
+                }
+            }
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU barba] celda({},{}) noCero={} de {} max={} en ({},{},{})",
+                    celda.startX(), celda.startZ(), nzB, barba.length, mxB,
+                    mxQ < 0 ? "-" : String.valueOf(celda.startX() + mxQ % bx),
+                    mxQ < 0 ? "-" : String.valueOf(a.minY() + (mxQ / bx) % by),
+                    mxQ < 0 ? "-" : String.valueOf(celda.startZ() + mxQ / (bx * by)));
+        }
         long bufBarba = cons.bufBeard(barba);
         OrganelliumCoralGpu.corona(dev, cons, bufBarba, bx, by, bz, (float) a.threshold());
         long hF1 = hito(dev, "corona", repF, hF0);
@@ -685,7 +708,9 @@ public final class OrganelliumCoralCuadro {
         int saltoX = 0;
         int saltoZ = 0;
         int dondeX = 0;
+        int zDeX = 0;
         int dondeZ = 0;
+        int xDeZ = 0;
         for (int z = 0; z < bz; z++) {
             for (int x = 0; x < bx; x++) {
                 int h = cons.alturas[x + bx * z];
@@ -697,6 +722,7 @@ public final class OrganelliumCoralCuadro {
                     if (h2 >= 0 && Math.abs(h - h2) > saltoX) {
                         saltoX = Math.abs(h - h2);
                         dondeX = bx0 + x;
+                        zDeX = bz0 + z;
                     }
                 }
                 if (z + 1 < bz) {
@@ -704,16 +730,17 @@ public final class OrganelliumCoralCuadro {
                     if (h2 >= 0 && Math.abs(h - h2) > saltoZ) {
                         saltoZ = Math.abs(h - h2);
                         dondeZ = bz0 + z;
+                        xDeZ = bx0 + x;
                     }
                 }
             }
         }
-        if ((saltoX > 16 || saltoZ > 16) && SONDA_COLUMNA.incrementAndGet() <= 3) {
+        if ((saltoX > 100 || saltoZ > 100) && SONDA_COLUMNA.incrementAndGet() <= 3) {
             try {
                 // La barba vive en `faseEnviar`; se recupera por celda (solo diagnostico).
                 float[] barba = ULTIMA_BARBA;
-                int lx = Math.max(0, Math.min(bx - 1, dondeX - bx0));
-                int lz = Math.max(0, Math.min(bz - 1, dondeZ - bz0));
+                int lx = Math.max(0, Math.min(bx - 1, (saltoZ >= saltoX ? xDeZ : dondeX) - bx0));
+                int lz = Math.max(0, Math.min(bz - 1, (saltoZ >= saltoX ? dondeZ : zDeX) - bz0));
                 java.nio.ByteBuffer ids = org.lwjgl.BufferUtils.createByteBuffer(bx * by * bz);
                 org.lwjgl.opencl.CL10.clEnqueueReadBuffer(dev.queue(), cons.bufIds(), true, 0L,
                         ids, (org.lwjgl.PointerBuffer) null, (org.lwjgl.PointerBuffer) null);
@@ -730,6 +757,32 @@ public final class OrganelliumCoralCuadro {
                         h < 0 ? "-" : String.valueOf(by0 + h), h, a.threshold(), saltoX, saltoZ);
                 int desde = Math.max(0, Math.min(by - 1, ly) - 22);
                 int hasta = Math.min(by, Math.max(0, ly) + 22);
+                // [DELTA] (2026-10-26) LAS DOS COLUMNAS DEL SALTO, EN PARALELO. El muro es la
+                // frontera entre dos columnas contiguas: una a -4 y la otra a 319. Verlas juntas,
+                // todo el alto, dice en que Y exacta divergen y quien tiene razon. (o_O)
+                int lzB = Math.min(bz - 1, lz + 1);
+                for (int y = 0; y < by; y += 8) {
+                    int qa = lx + bx * (y + by * lz);
+                    int qb = lx + bx * (y + by * lzB);
+                    org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                            "[W-GPU par] y={} A(z={})={} rocaA={} | B(z={})={} rocaB={}",
+                            by0 + y, bz0 + lz, fld.get(qa),
+                            (fld.get(qa) > a.threshold()) ? 1 : 0,
+                            bz0 + lzB, fld.get(qb),
+                            (fld.get(qb) > a.threshold()) ? 1 : 0);
+                }
+                // [DELTA] (2026-10-26) EL TECHO, QUE ES DONDE ESTA EL MURO. El barrido de 8 en 8
+                // terminaba en y=312 y la corona salta a 319: me estaba cortando justo la respuesta.
+                for (int y = Math.max(0, by - 44); y < by; y += 2) {
+                    int qa = lx + bx * (y + by * lz);
+                    int qb = lx + bx * (y + by * lzB);
+                    org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                            "[W-GPU techo] y={} A(z={})={} rocaA={} | B(z={})={} rocaB={}",
+                            by0 + y, bz0 + lz, fld.get(qa),
+                            (fld.get(qa) > a.threshold()) ? 1 : 0,
+                            bz0 + lzB, fld.get(qb),
+                            (fld.get(qb) > a.threshold()) ? 1 : 0);
+                }
                 for (int y = desde; y < hasta; y++) {
                     int q = lx + bx * (y + by * lz);
                     float v = fld.get(q);
@@ -855,6 +908,10 @@ public final class OrganelliumCoralCuadro {
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_CENSO_CAMPO =
             new java.util.concurrent.atomic.AtomicInteger();
 
+    /** [DELTA] (2026-10-26) Cuantas barras se censan (gratis, en RAM). */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_BARBA_N =
+            new java.util.concurrent.atomic.AtomicInteger();
+    
     /** [DELTA] (2026-10-26) Cuantas COLUMNAS con muro se vuelcan (12 MB de VRAM cada una: 3). */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_COLUMNA =
             new java.util.concurrent.atomic.AtomicInteger();

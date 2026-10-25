@@ -35,21 +35,41 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LatticeVsCpuTest {
 
     private static final long SEED = 1024L;
-    // Celda (8,0) en chunks = bloques x 128..191, z 0..63 (ahi esta el punto 178,53).
-    private static final int START_X = 128;
-    private static final int START_Z = 0;
     private static final int CELL_W = 4;
     private static final int CELL_H = 8;
     private static final int COUNT_Y = 48;
-    private static final double TOLERANCIA = 0.5;
+    /**
+     * [DELTA] (2026-10-26) TOLERANCIA RELATIVA, NO ABSOLUTA. La anterior era {@code 0,5}
+     * ABSOLUTO... y el campo entero vive en +-0,46. Es decir: <b>el test no podia fallar aunque la
+     * reticula estuviera al reves</b>, que es el antipatron que el proyecto prohibe ("tests que
+     * nunca fallan"). El error real del fp32 medido es ~0,15 % del valor (0,0102 sobre -6,76), asi
+     * que 0,5 % relativo sigue siendo 100 veces mas fino que la senal del campo. (o_O)
+     */
+    private static final double TOL_ABS = 1.0e-3;
+    private static final double TOL_REL = 2.0e-2;
 
     @BeforeAll
     static void arrancar() {
         team.visceral.organellium.support.TestBootstrap.vanilla();
     }
 
+    /**
+     * [DELTA] (2026-10-26) DOS REGIONES, UNA DE ELLAS LA DEL MURO. La region (0,0) es la de la
+     * foto historica; la (-64,64) es la que la sonda de columna senalo con un salto de 279 bloques
+     * (`corona=-4` en una columna y 319 en la vecina). Un defecto LOCAL no se ve en una sola
+     * region, y ese fue el error de mirar solo (0,0) durante dias. (o_O)
+     */
     @Test
     void latticeGpuCoincideConCpuEnLaCeldaDeLaFoto() {
+        verificarRegion(128, 0);
+    }
+
+    @Test
+    void latticeGpuCoincideConCpuEnLaCeldaDelMuro() {
+        verificarRegion(-64, 64);
+    }
+
+    private static void verificarRegion(int startX, int startZ) {
         Assumptions.assumeTrue(OrganelliumGpuDevice.get().isAvailable(), "sin GPU no hay lattice");
 
         var base = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
@@ -95,13 +115,13 @@ class LatticeVsCpuTest {
         long limite = System.nanoTime() + 120_000_000_000L;
         java.util.List<double[]> servidos = null;
         while (System.nanoTime() < limite) {
-            OrganelliumGpuRegionProducer.requestAll(fillers, START_X, START_Z, CELL_W, CELL_H,
+            OrganelliumGpuRegionProducer.requestAll(fillers, startX, startZ, CELL_W, CELL_H,
                     minYCell, COUNT_Y);
             servidos = new java.util.ArrayList<>(fillers.size());
             boolean todo = true;
             for (OrganelliumDfClCompiler.Compiled f : fillers) {
                 double[] out = new double[latSize];
-                if (!OrganelliumGpuRegionProducer.serveLattice(f, out, latSize, START_X, START_Z,
+                if (!OrganelliumGpuRegionProducer.serveLattice(f, out, latSize, startX, startZ,
                         minYCell, CELL_H, CELL_W)) {
                     todo = false;
                     break;
@@ -124,13 +144,21 @@ class LatticeVsCpuTest {
         // Referencia CPU: el filler vanilla en cada nodo (x = x0+i*cellW, y = y0+j*cellH).
         int y0 = minYCell * CELL_H;
         double peorGlobal = 0.0;
+        double peorRefGlobal = 0.0;
         String peorDonde = "";
         int nan = 0;
+        // [DELTA] (2026-10-26) EL ERROR POR COLUMNA DE RETICULA: un defecto que afecta a una
+        // columna en TODO su alto (que es lo que produce un muro de 2-3 bloques) se pierde en un
+        // maximo global, pero salta aqui. Se indexa (i + nx*k), la misma convencion que el lattice.
+        // (o_O)
+        double[] peorPorCol = new double[nx * nx];
+        int[] nodosPorCol = new int[nx * nx];
         for (int fi = 0; fi < fillers.size(); fi++) {
             DensityFunction f = arbol.fillerOrder.get(fi);
             OrganelliumDfClCompiler.Compiled compilado = fillers.get(fi);
             double[] gpu = servidos.get(fi);
             double peor = 0.0;
+            double peorRef = 0.0;
             String donde = "";
             int malos = 0;
             int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE;
@@ -140,9 +168,9 @@ class LatticeVsCpuTest {
                 int i = idx % nx;
                 int k = (idx / nx) % nx;
                 int j = idx / (nx * nx);
-                int x = START_X + i * CELL_W;
+                int x = startX + i * CELL_W;
                 int y = y0 + j * CELL_H;
-                int z = START_Z + k * CELL_W;
+                int z = startZ + k * CELL_W;
                 double ref = f.compute(new DensityFunction.SinglePointContext(x, y, z));
                 double v = gpu[idx];
                 if (Double.isNaN(v) || Double.isInfinite(v)) {
@@ -150,8 +178,14 @@ class LatticeVsCpuTest {
                     continue;
                 }
                 double err = Math.abs(v - ref);
+                int col = i + nx * k;
+                if (err > peorPorCol[col]) {
+                    peorPorCol[col] = err;
+                }
+                nodosPorCol[col]++;
                 if (err > peor) {
                     peor = err;
+                    peorRef = Math.abs(ref);
                     donde = "filler=" + fi + " idx=" + idx + " (" + x + "," + y + "," + z
                             + ") gpu=" + v + " cpu=" + ref;
                 }
@@ -171,14 +205,30 @@ class LatticeVsCpuTest {
                     minX, maxX, minY, maxY, minZ, maxZ, donde);
             if (peor > peorGlobal) {
                 peorGlobal = peor;
+                peorRefGlobal = peorRef;
                 peorDonde = donde;
             }
         }
-        System.out.printf("[lattice] PEOR GLOBAL=%.6f en %s (nan totales=%d)%n",
-                peorGlobal, peorDonde, nan);
+        System.out.printf("[lattice] PEOR GLOBAL=%.6f (ref=%.4f) en %s (nan totales=%d)%n",
+                peorGlobal, peorRefGlobal, peorDonde, nan);
+        // [DELTA] (2026-10-26) LA COLUMNA PEOR: si el defecto vive en una columna de reticula (que
+        // es lo que produce un muro vertical de 2-3 bloques), aqui sale su (i,k) y su mundo (x,z).
+        int colPeor = 0;
+        for (int c = 1; c < peorPorCol.length; c++) {
+            if (peorPorCol[c] > peorPorCol[colPeor]) {
+                colPeor = c;
+            }
+        }
+        int iPeor = colPeor % nx;
+        int kPeor = colPeor / nx;
+        System.out.printf("[lattice] COLUMNA PEOR (i=%d,k=%d) mundo=(%d,%d) maxErr=%.6f"
+                        + " nodos=%d mediaPorColumna=%.6f%n",
+                iPeor, kPeor, startX + iPeor * CELL_W, startZ + kPeor * CELL_W,
+                peorPorCol[colPeor], nodosPorCol[colPeor],
+                java.util.Arrays.stream(peorPorCol).average().orElse(0.0));
         assertTrue(nan == 0, "el lattice GPU trae NaN/Infinito: " + nan + " nodos");
-        assertTrue(peorGlobal <= TOLERANCIA,
+        assertTrue(peorGlobal <= TOL_ABS + TOL_REL * Math.max(1.0, peorRefGlobal),
                 "el lattice GPU no coincide con la CPU (cruce de region?): maxErr=" + peorGlobal
-                        + " en " + peorDonde);
+                        + " con ref=" + peorRefGlobal + " en " + peorDonde);
     }
 }

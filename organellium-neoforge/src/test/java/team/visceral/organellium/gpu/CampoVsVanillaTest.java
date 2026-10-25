@@ -50,8 +50,8 @@ class CampoVsVanillaTest {
     private static final int CELL_H = 8;
     private static final int COUNT_Y = 48;
     /** La celda del muro que el General reporto en (378, 102, -162): 64-alineada a (320,-192). */
-    private static final int CELL_X = 320;
-    private static final int CELL_Z = -192;
+    private static final int CELL_X = -64;
+    private static final int CELL_Z = 64;
 
     private static boolean gpuAvailable() {
         try {

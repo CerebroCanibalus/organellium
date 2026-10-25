@@ -227,35 +227,52 @@ public final class OrganelliumCoralBigote {
         int chunkMaxX = chunkMinX + 15;
         int chunkMaxZ = chunkMinZ + 15;
 
+        // [DELTA] (2026-10-26) LA UNION DE LAS CAJAS, UNA SOLA VEZ POR BLOQUE.
+        // EL BUG QUE ARREGLA (medido): `Beardifier.compute` YA suma TODAS las piezas en el punto.
+        // El bucle anterior llamaba a `sumar` (=> `compute`) una vez por CADA caja de pieza, asi
+        // que un bloque cubierto por N cajas recibia la barba completa N veces: un N^2 de manual.
+        // La barba de vanilla esta acotada por ~0.8 y salia 2018,9 / 387,1 / 107,3 (celdas
+        // (128,128), (128,64), (192,128)), con el maximo en x=143 y x=193 = ULTIMA COLUMNA DE UN
+        // CHUNK (donde mas cajas se solapan). Con `field + 2018 > 0` la corona subia al techo del
+        // mundo y la monda rellenaba roca hasta ahi => LOS MUROS de 2-3 bloques del General, y las
+        // estructuras flotando (la barba es justo lo que las ancla). (o_O)
+        int ux0 = Integer.MAX_VALUE;
+        int ux1 = Integer.MIN_VALUE;
+        int uz0 = Integer.MAX_VALUE;
+        int uz1 = Integer.MIN_VALUE;
+        int uy0 = Integer.MAX_VALUE;
+        int uy1 = Integer.MIN_VALUE;
         for (Beardifier.Rigid rigid : barba.piezas()) {
             BoundingBox box = rigid.box();
-            int x0 = Math.max(chunkMinX, box.minX() - RADIO);
-            int x1 = Math.min(chunkMaxX, box.maxX() + RADIO);
-            int z0 = Math.max(chunkMinZ, box.minZ() - RADIO);
-            int z1 = Math.min(chunkMaxZ, box.maxZ() + RADIO);
-            int y0 = Math.max(minY, box.minY() - RADIO);
-            int y1 = Math.min(maxY - 1, box.maxY() + RADIO);
-            for (int y = y0; y <= y1; y++) {
-                for (int z = z0; z <= z1; z++) {
-                    for (int x = x0; x <= x1; x++) {
-                        sumar(out, blocksX, blocksY, cell, barba.beardifier(), x, y, z);
-                    }
-                }
-            }
+            ux0 = Math.min(ux0, box.minX() - RADIO);
+            ux1 = Math.max(ux1, box.maxX() + RADIO);
+            uz0 = Math.min(uz0, box.minZ() - RADIO);
+            uz1 = Math.max(uz1, box.maxZ() + RADIO);
+            uy0 = Math.min(uy0, box.minY() - RADIO);
+            uy1 = Math.max(uy1, box.maxY() + RADIO);
+        }
+        for (JigsawJunction j : barba.uniones()) {
+            ux0 = Math.min(ux0, j.getSourceX() - RADIO);
+            ux1 = Math.max(ux1, j.getSourceX() + RADIO);
+            uz0 = Math.min(uz0, j.getSourceZ() - RADIO);
+            uz1 = Math.max(uz1, j.getSourceZ() + RADIO);
+            uy0 = Math.min(uy0, j.getSourceGroundY() - RADIO);
+            uy1 = Math.max(uy1, j.getSourceGroundY() + RADIO);
+        }
+        if (ux0 > ux1 || uz0 > uz1 || uy0 > uy1) {
+            return;                       // sin piezas ni uniones: no hay barba
         }
 
-        for (JigsawJunction j : barba.uniones()) {
-            int x0 = Math.max(chunkMinX, j.getSourceX() - RADIO);
-            int x1 = Math.min(chunkMaxX, j.getSourceX() + RADIO);
-            int z0 = Math.max(chunkMinZ, j.getSourceZ() - RADIO);
-            int z1 = Math.min(chunkMaxZ, j.getSourceZ() + RADIO);
-            int y0 = Math.max(minY, j.getSourceGroundY() - RADIO);
-            int y1 = Math.min(maxY - 1, j.getSourceGroundY() + RADIO);
-            for (int y = y0; y <= y1; y++) {
-                for (int z = z0; z <= z1; z++) {
-                    for (int x = x0; x <= x1; x++) {
-                        sumar(out, blocksX, blocksY, cell, barba.beardifier(), x, y, z);
-                    }
+        int x0 = Math.max(chunkMinX, ux0);
+        int x1 = Math.min(chunkMaxX, ux1);
+        int z0 = Math.max(chunkMinZ, uz0);
+        int z1 = Math.min(chunkMaxZ, uz1);
+        int y0 = Math.max(minY, uy0);
+        int y1 = Math.min(maxY - 1, uy1);
+        for (int y = y0; y <= y1; y++) {
+            for (int z = z0; z <= z1; z++) {
+                for (int x = x0; x <= x1; x++) {
+                    sumar(out, blocksX, blocksY, cell, barba.beardifier(), x, y, z);
                 }
             }
         }
