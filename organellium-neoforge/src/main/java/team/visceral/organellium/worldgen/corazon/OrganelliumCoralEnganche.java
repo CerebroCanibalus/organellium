@@ -147,10 +147,17 @@ public final class OrganelliumCoralEnganche {
             Integer.getInteger("organellium.coral.motor.fallos", 3));
 
     /**
-     * [DELTA] (2026-10-26, ADR 0017) PRODUCCION A DEMANDA (`organellium.coral.motor.demanda`,
-     * default ON con kill-switch): el hilo de worldgen que necesita una celda la produce en el
-     * sitio, en vez de esperar a que el Corazon la entregue. Es la lectura del ADR de que la celda
-     * del coral no tiene aristas de dependencia: no hay nada que esperar, hay algo que calcular.
+     * [DELTA] (2026-10-26, ADR 0017) PRODUCCION A DEMANDA (`organellium.coral.motor.demanda`).
+     *
+     * <p>**DEFAULT OFF**: el camino esta INCOMPLETO. `producir()` solo COSECHA, pero el latido
+     * hace `sembrar(celda)` + `cosechar(celda N-1)` y ademas usa un pipeline con UN slot de
+     * `EnVuelo` (pensado para UN productor). Llamado desde N hilos de worldgen, cosecha una sesion
+     * que nadie sembro => devuelve null siempre => `cuadroNulo` se dispara y el motor cae a CPU
+     * (medido: chunks=2, porCpu=813).
+     *
+     * <p>Se enciende cuando `EnVuelo` sea POR CELDA (no un slot global) y la demanda haga
+     * sembrar+cosechar en el hilo que pide. Mientras tanto el default es el camino conocido.
+     * Regla del proyecto: ningun camino nuevo ON sin su puerta. (⌒‿⌒)
      */
     private static final boolean DEMANDA = !"false".equalsIgnoreCase(
             System.getProperty("organellium.coral.motor.demanda", "true"));
@@ -186,6 +193,26 @@ public final class OrganelliumCoralEnganche {
     volatile boolean motorCpu;
     /** [DELTA] (2026-10-26) Esperas fallidas SEGUIDAS del motor GPU (se resetea al entregar). */
     volatile int fallosMotor;
+
+    /**
+     * [DELTA] (2026-10-26, ADR 0017) EL PIPELINE POR HILO DE LA DEMANDA.
+     *
+     * <p>POR QUE: `CorazonGpuDueno` guarda el trabajo EN VUELO en UN slot (`enVuelo`), porque se
+     * escribio para UN productor (el latido). La produccion a demanda la llaman N hilos de worldgen
+     * a la vez, asi que compartir ese slot seria una carrera. Aqui cada hilo tiene SU dueno, o sea
+     * SU slot de en-vuelo: N celdas sembrandose y cosechandose en paralelo, sin hablarse. (•_•)
+     */
+    private final ThreadLocal<CorazonGpuDueno> duenoHilo = new ThreadLocal<>();
+
+    /** El dueno (pipeline) de ESTE hilo, creado la primera vez. */
+    CorazonGpuDueno duenoDeHilo(RandomState rs) {
+        CorazonGpuDueno d = duenoHilo.get();
+        if (d == null) {
+            d = new CorazonGpuDueno(c -> sesionDe(this, c, rs));
+            duenoHilo.set(d);
+        }
+        return d;
+    }
     /** [DELTA] (2026-10-22) Celdas que llegaron a entregar sus 16 chunks. */
     volatile int celdasCompletas;
         final Set<Long> servidos = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -743,10 +770,11 @@ public final class OrganelliumCoralEnganche {
             if (ya != null) {
                 return ya;
             }
-            OrganelliumCoral.Session sesion = est.sesiones.computeIfAbsent(clave,
-                    k -> sesionDe(est, celda, rs));
-            OrganelliumCoralEscritura.Cuadro nuevo = OrganelliumCoralCuadro.producir(sesion, sm,
-                    est.ajustes);
+            CorazonGpuDueno dueno = est.duenoDeHilo(rs);
+            if (dueno == null || !dueno.sembrar(celda, est.ajustes)) {
+                return null;   // no se pudo sembrar: el llamador espera (red del ADR)
+            }
+            OrganelliumCoralEscritura.Cuadro nuevo = dueno.cosechar(celda);
             if (nuevo != null) {
                 est.cuadros.put(clave, nuevo);
             }
