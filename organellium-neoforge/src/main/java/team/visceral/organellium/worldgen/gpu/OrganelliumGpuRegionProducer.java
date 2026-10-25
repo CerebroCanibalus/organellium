@@ -656,6 +656,17 @@ public final class OrganelliumGpuRegionProducer {
                 if (!faltaAlguno) {
                     continue;
                 }
+                // [DELTA] (2026-10-26) COMPILAR EN SERIO, no `prepareAsync`. POR QUE (medido en
+                // `run14`: celdas=0, porCpu=735, "sin lattice" en todas): `procesarOndaInterno`
+                // DESCARTA el pedido si el programa del filler aun no esta compilado
+                // (`prepareAsync` y sigue). Con el latido apagado nadie reintentaba, y el primer
+                // fallo condenaba la celda a vanilla. Aqui se compila y se espera: es el hilo que
+                // NECESITA el lattice, no un prefetch. (•_•)
+                for (OrganelliumDfClCompiler.Compiled c : utiles) {
+                    if (!OrganelliumGpuDfKernels.listo(c)) {
+                        OrganelliumGpuDfKernels.prepare(c);
+                    }
+                }
                 procesarOndaInterno(java.util.List.of(
                         new Pedido(utiles, ox, oz, cellW, cellH, minYCell, countY)));
             }
