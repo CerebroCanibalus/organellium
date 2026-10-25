@@ -672,15 +672,22 @@ public final class OrganelliumCoralEnganche {
         var fuente = noise.getBiomeSource();
         var sampler = rs.sampler();
         int nivelMar = ajustes.seaLevel();
-        // [DELTA] (2026-10-26) EL BIOMA COMO LO PIDE VANILLA: `BiomeManager.getBiome` (con el fuzz
-        // de quart) y EN LA Y DE LA COLUMNA, no al nivel del mar. Antes: `getNoiseBiome(x>>2,
-        // seaLevel>>2, z>>2)`, que ignora el fuzz (parches de bioma de 4x4 en las fronteras) y
-        // devuelve el bioma de OTRA altura (mesa en playas, superficie de costa en la montana).
-        // `getBiome` es calculo puro (fuzz + noiseBiomeSource): no toca chunks, asi que es seguro
-        // antes de que el chunk exista y desde los hilos del coral. (⌒‿⌒)
-        var biomeManager = level.getBiomeManager();
-        OrganelliumCoralCuadro.BiomaDeColumna bioma = (x, z, y) -> biomeManager.getBiome(
-                new net.minecraft.core.BlockPos(x, y, z));
+        // [DELTA] (2026-10-26) BIOMA CON EL FUZZ DE VANILLA, PERO SIN TOCAR CHUNKS.
+        // EL DEADLOCK QUE ESTO ARREGLA (jstack de `sano2`, la causa raiz de TODOS los cuelgues):
+        //   worldgen-4 (con el candado de la celda)
+        //     -> cosechar -> faseCosechar -> tablasDeReglas -> hostPorColumna -> lambda$estado$1
+        //     -> BiomeManager.getBiome -> LevelReader.getNoiseBiome -> Level.getChunk
+        //     -> ServerChunkCache.getChunk -> CompletableFuture.join()   [ESPERANDO UN CHUNK]
+        //   y los otros 3 workers BLOCKED esperando ese mismo candado => deadlock circular.
+        // `BiomeManager.getBiome(BlockPos)` NO es puro en 1.21 (acaba en `getChunk`), aunque el
+        // comentario anterior lo afirmaba. Aqui se replica su algoritmo (8 esquinas + fuzz) sobre
+        // `BiomeSource.getNoiseBiome(..., sampler)`, que es calculo puro. (o_O)
+        final long zoomSeed = net.minecraft.world.level.biome.BiomeManager
+                .obfuscateSeed(level.getSeed());
+        final var fuenteBiomas = noise.getBiomeSource();
+        final var samplerBiomas = rs.sampler();
+        OrganelliumCoralCuadro.BiomaDeColumna bioma = (x, z, y) ->
+                biomaConFuzz(fuenteBiomas, samplerBiomas, zoomSeed, x, y, z);
         var cuadroAjustes = OrganelliumCoralCuadro.Ajustes.de(rs, ajustes, reglas, paleta,
                 0.0, 0, bioma);
         Estado nuevo = new Estado(descriptor, cuadroAjustes,
@@ -941,6 +948,76 @@ public final class OrganelliumCoralEnganche {
     /** [DELTA] (2026-10-26) Plazo de espera por una celda EN PRODUCCION (default 60 ms). */
     private static final long ESPERA_CELDA_DEMANDA_NS = Math.max(0L,
             Long.getLong("organellium.coral.celda.espera.ms", 60L)) * 1_000_000L;
+
+    /**
+     * [DELTA] (2026-10-26) EL BIOMA CON FUZZ, CALCULO PURO (copia de {@code BiomeManager.getBiome}
+     * sin pasar por {@code Level.getChunk}).
+     *
+     * <p>POR QUE: `BiomeManager.getBiome(BlockPos)` acaba en `LevelReader.getNoiseBiome` ->
+     * `Level.getChunk` -> `join()`; llamado desde un worker de worldgen con el candado de la celda
+     * en la mano, eso es un DEADLOCK circular (los otros workers esperan ese candado y el pool no
+     * puede generar el chunk que se espera). Ver el comentario de `estado(...)`.
+     */
+    private static net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> biomaConFuzz(
+            net.minecraft.world.level.biome.BiomeSource fuente,
+            net.minecraft.world.level.biome.Climate.Sampler sampler, long zoomSeed,
+            int x, int y, int z) {
+        int i = x - 2;
+        int j = y - 2;
+        int k = z - 2;
+        int l = i >> 2;
+        int i1 = j >> 2;
+        int j1 = k >> 2;
+        double d0 = (double) (i & 3) / 4.0;
+        double d1 = (double) (j & 3) / 4.0;
+        double d2 = (double) (k & 3) / 4.0;
+        int k1 = 0;
+        double d3 = Double.POSITIVE_INFINITY;
+        for (int l1 = 0; l1 < 8; l1++) {
+            boolean f0 = (l1 & 4) == 0;
+            boolean f1 = (l1 & 2) == 0;
+            boolean f2 = (l1 & 1) == 0;
+            int i2 = f0 ? l : l + 1;
+            int j2 = f1 ? i1 : i1 + 1;
+            int k2 = f2 ? j1 : j1 + 1;
+            double d4 = f0 ? d0 : d0 - 1.0;
+            double d5 = f1 ? d1 : d1 - 1.0;
+            double d6 = f2 ? d2 : d2 - 1.0;
+            double d7 = distanciaFiddle(zoomSeed, i2, j2, k2, d4, d5, d6);
+            if (d3 > d7) {
+                k1 = l1;
+                d3 = d7;
+            }
+        }
+        int l2 = (k1 & 4) == 0 ? l : l + 1;
+        int i3 = (k1 & 2) == 0 ? i1 : i1 + 1;
+        int j3 = (k1 & 1) == 0 ? j1 : j1 + 1;
+        return fuente.getNoiseBiome(l2, i3, j3, sampler);
+    }
+
+    /** [DELTA] vanilla {@code BiomeManager.getFiddledDistance}. */
+    private static double distanciaFiddle(long seed, int x, int y, int z,
+                                          double fx, double fy, double fz) {
+        long s = net.minecraft.util.LinearCongruentialGenerator.next(seed, (long) x);
+        s = net.minecraft.util.LinearCongruentialGenerator.next(s, (long) y);
+        s = net.minecraft.util.LinearCongruentialGenerator.next(s, (long) z);
+        s = net.minecraft.util.LinearCongruentialGenerator.next(s, (long) x);
+        s = net.minecraft.util.LinearCongruentialGenerator.next(s, (long) y);
+        s = net.minecraft.util.LinearCongruentialGenerator.next(s, (long) z);
+        double d0 = fiddle(s);
+        s = net.minecraft.util.LinearCongruentialGenerator.next(s, seed);
+        double d1 = fiddle(s);
+        s = net.minecraft.util.LinearCongruentialGenerator.next(s, seed);
+        double d2 = fiddle(s);
+        return net.minecraft.util.Mth.square(fz + d2) + net.minecraft.util.Mth.square(fy + d1)
+                + net.minecraft.util.Mth.square(fx + d0);
+    }
+
+    /** [DELTA] vanilla {@code BiomeManager.getFiddle}. */
+    private static double fiddle(long seed) {
+        double d0 = (double) Math.floorMod(seed >> 24, 1024) / 1024.0;
+        return (d0 - 0.5) * 0.9;
+    }
 
     /**
      * [DELTA] (2026-10-24) PRE-AVISO EN BIOMES: pide la celda UN ESTADIO ANTES del fill.
