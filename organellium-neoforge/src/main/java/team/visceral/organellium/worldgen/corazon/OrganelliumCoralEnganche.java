@@ -199,6 +199,16 @@ public final class OrganelliumCoralEnganche {
             new java.util.concurrent.atomic.AtomicInteger();
 
     /**
+     * [DELTA] (2026-10-26, ADR 0017) Celdas que YA pagaron su espera.
+     *
+     * <p>POR QUE: la espera del motor es POR CELDA, pero `servir` se llama una vez por CHUNK y una
+     * celda tiene 16. Sin este conjunto, cada chunk pagaba su propio plazo (50 ms x 16 = 800 ms por
+     * celda, en serie) y la carga del mundo se arrastraba hasta parecer un cuelgue (medido: cliente
+     * clavado al 14 %). La primera peticion de la celda espera; las otras 15 no. (￣ε￣＠)
+     */
+    final Set<Long> esperadas = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
      * [DELTA] (2026-10-26, ADR 0017) EL PIPELINE POR HILO DE LA DEMANDA.
      *
      * <p>POR QUE: `CorazonGpuDueno` guarda el trabajo EN VUELO en UN slot (`enVuelo`), porque se
@@ -425,6 +435,10 @@ public final class OrganelliumCoralEnganche {
             // agota el plazo se cede LA CELDA (no el chunk) y se cuenta el fallo; a los N fallos
             // seguidos el MUNDO entero pasa a CPU. Nunca se mezcla dentro de una celda. (•_•)
             long limite = System.nanoTime() + ESPERA_MOTOR_NS;
+            // [DELTA] (2026-10-26) La espera se paga UNA vez por celda (ver `esperadas`).
+            if (!est.esperadas.add(celda.clave())) {
+                limite = System.nanoTime();   // ya espero otro chunk de esta celda: no repetir
+            }
             while (cuadro == null && !est.motorCpu && System.nanoTime() < limite) {
                 try {
                     Thread.sleep(1L);

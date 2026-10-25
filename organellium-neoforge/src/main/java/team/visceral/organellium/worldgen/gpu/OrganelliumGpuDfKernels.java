@@ -209,6 +209,12 @@ public final class OrganelliumGpuDfKernels {
         // Los builds se serializan entre si con `BUILDER` (un hilo), no con el lock de dispatch:
         // crear/compilar un programa NO usa la cola de comandos, asi que no compite con un
         // `clEnqueueNDRangeKernel` en vuelo. (μ_μ)
+        // [DELTA] (2026-10-26) Aviso de compilacion REAL (ver AVISO_COMPILA): una vez por arbol.
+        boolean nuevo = !PROGRAMS.containsKey(keyOf(tree));
+        if (nuevo && AVISO_COMPILA.add(keyOf(tree))) {
+            LOGGER.info("[W-GPU dfcl] COMPILANDO arbol (fuente/driver nuevos; el binario se cachea"
+                    + " en disco para el proximo arranque). Mientras dure, el mundo va a CPU.");
+        }
         getOrBuild(dev, tree);
     }
 
@@ -364,6 +370,15 @@ public final class OrganelliumGpuDfKernels {
                     ? kernelsDeHilo(this)[1] : colKernel;
         }
     }
+
+    /**
+     * [DELTA] (2026-10-26, ADR 0017) Aviso de COMPILACION (una vez por arbol). Los binarios se
+     * cachean en disco (`run/build/organellium-cl-cache`), asi que esto deberia salir UNA vez por
+     * fuente/driver nuevo y nunca mas. Cuando sale, el mundo va a CPU mientras compila: es un
+     * sintoma que hay que VER, no adivinar. (•_•)
+     */
+    private static final java.util.Set<String> AVISO_COMPILA =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private static final java.util.concurrent.ConcurrentHashMap<String, ClProgram> PROGRAMS =
             new java.util.concurrent.ConcurrentHashMap<>();
