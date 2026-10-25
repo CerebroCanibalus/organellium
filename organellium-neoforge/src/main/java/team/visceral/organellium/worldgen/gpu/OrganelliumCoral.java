@@ -201,6 +201,14 @@ public final class OrganelliumCoral {
         private static final long ESPERA_LATTICE_NS = Math.max(0L,
                 Long.getLong("organellium.coral.lattice.espera.ms", 50L)) * 1_000_000L;
 
+        /**
+         * [DELTA] (2026-10-26) Ventana de ESPERA ACTIVA antes de tocar el reloj del SO. El lattice
+         * llega en ~1-3 ms cuando se calcula en linea, asi que girar aqui es mas barato que un
+         * `sleep` (que en Windows cuesta 15,6 ms por vuelta). (o_O)
+         */
+        private static final long SPIN_LATTICE_NS = Math.max(0L,
+                Long.getLong("organellium.coral.lattice.spin.ms", 4L)) * 1_000_000L;
+
         /** [DELTA] (2026-10-26) Guarda de reentrada: la espera re-llama a `empaquetarEsqueleto`. */
         private static final ThreadLocal<Boolean> REINTENTANDO_LATTICE =
                 ThreadLocal.withInitial(() -> Boolean.FALSE);
@@ -310,15 +318,28 @@ public final class OrganelliumCoral {
                     REINTENTANDO_LATTICE.set(Boolean.TRUE);
                     try {
                         long limite = System.nanoTime() + ESPERA_LATTICE_NS;
+                        // [DELTA] (2026-10-26) SIN `Thread.sleep(1)`: LA GRANULARIDAD DEL RELOJ DE
+                        // WINDOWS ES 15,6 ms. Medido: `medula=22-36 ms` y `rinon=18-27 ms` para unos
+                        // kernels de 0,03-0,35 ms; dos vueltas de `sleep(1)` = ~31 ms. No era
+                        // computo, era el temporizador del SO pagado en cada CELDA.
+                        // Ahora: espera activa corta sobre la consulta BARATA (`esqueletoListo`, que
+                        // solo mira `tieneCelda` por filler) y `empaquetarEsqueleto` UNA vez, solo
+                        // cuando ya esta. El `sleep` queda como ultimo recurso para esperas largas.
+                        // (￣ε￣＠)
+                        long finSpin = System.nanoTime() + SPIN_LATTICE_NS;
                         while (System.nanoTime() < limite) {
+                            if (esqueletoListo()) {
+                                return empaquetarEsqueleto();   // rellena `packed` y devuelve true
+                            }
+                            if (System.nanoTime() < finSpin) {
+                                Thread.onSpinWait();
+                                continue;
+                            }
                             try {
                                 Thread.sleep(1L);
                             } catch (InterruptedException e) {
                                 Thread.currentThread().interrupt();
                                 return false;
-                            }
-                            if (empaquetarEsqueleto()) {
-                                return true;   // ya estan todos: `packed` quedo relleno
                             }
                         }
                     } finally {
