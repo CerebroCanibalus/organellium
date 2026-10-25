@@ -198,6 +198,9 @@ public final class OrganelliumCoralEnganche {
     /** [DELTA] (2026-10-26) Esperas fallidas SEGUIDAS del motor GPU (se resetea al entregar). */
     volatile int fallosMotor;
 
+    /** [DELTA] (2026-10-26) Celdas CEDIDAS (decision FALSE), separadas de `porCuadroNulo`. */
+    volatile int porCeldaCedida;
+
     /** [DELTA] (2026-10-26) Traza de la demanda: cuantas veces se loguea el motivo del null. */
     final java.util.concurrent.atomic.AtomicInteger trazaDemanda =
             new java.util.concurrent.atomic.AtomicInteger();
@@ -419,7 +422,10 @@ public final class OrganelliumCoralEnganche {
         Boolean decidida = est.decididas.get(celda.clave());
         if (Boolean.FALSE.equals(decidida)) {
             est.celdaPorCpu++;
-            est.porCuadroNulo++;
+            // [DELTA] (2026-10-26, ADR 0017) CONTADOR PROPIO: antes compartia `porCuadroNulo` con la
+            // rama de "cuadro no listo", asi que el log no distinguia "la celda se condeno" de "no
+            // llego a tiempo" — y en `tabla1`/`tabla2` eso oculto que el motor estaba apagado. (o_O)
+            est.porCeldaCedida++;
             cederChunk(est, cs, celda, bitChunk);
             return false; // celda cedida a vanilla: no se vuelve a intentar
         }
@@ -1028,7 +1034,22 @@ public final class OrganelliumCoralEnganche {
             preguntas += v;
         }
         int celdas = est.preguntadasPorCelda.size();
-        return "coral=" + est.descriptor.motor() + " chunks=" + est.chunksServidos
+        // [DELTA] (2026-10-26, ADR 0017) VEREDICTO UNICO: un motor apagado se lee en UNA palabra, sin
+        // tener que interpretar siete contadores. Es lo que falto en `tabla1`/`tabla2`, donde 0
+        // chunks servidos parecia sano porque `cuadroNulo=0`. (￣ε￣＠)
+        String motor = "SANO";
+        if (est.motorCpu) {
+            motor = "APAGADO(flip a CPU)";
+        } else if (est.chunksServidos == 0 && est.porBarba > 0) {
+            motor = "APAGADO(barba 100%: revisa OrganelliumCoralBigote)";
+        } else if (est.chunksServidos == 0 && est.porCeldaCedida > 0) {
+            motor = "APAGADO(celdas cedidas)";
+        } else if (est.chunksServidos == 0 && est.porCuadroNulo > 0) {
+            motor = "APAGADO(celdas sin cuadro)";
+        } else if (est.celdaPorCpu > est.chunksServidos) {
+            motor = "DEGRADADO(mas CPU que GPU)";
+        }
+        return "coral=" + est.descriptor.motor() + " MOTOR=" + motor + " chunks=" + est.chunksServidos
                 + " celdas=" + est.cuadros.size() + " producidas=" + est.producidas
                 + " listos=" + (est.listos == null ? 0 : est.listos.tamano())
                 + " latido=" + (est.corazon == null ? 0 : est.corazon.pedidas())
@@ -1037,6 +1058,7 @@ public final class OrganelliumCoralEnganche {
                 // por celda y cuantos se sirven. Si preguntas/celda ~16 y servidas/celda ~4, la
                 // puerta pierde chunks; si preguntas/celda ~4, la celda nunca se llega a pedir.
                 + " barba=" + est.porBarba + " cuadroNulo=" + est.porCuadroNulo
+        + " celdaCedida=" + est.porCeldaCedida
                 + " cuadros/celda=" + (celdas == 0 ? 0 : est.producidas / celdas)
                 + " distintos=" + est.servidos.size()
                 + " volcar=" + team.visceral.organellium.worldgen.gpu.OrganelliumCoralEscritura
