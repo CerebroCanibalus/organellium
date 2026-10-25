@@ -407,23 +407,19 @@ public final class OrganelliumCoralEnganche {
             bitChunk = CeldaSync.bit(chunk.getPos().x, chunk.getPos().z);
             cs.pedir(bitChunk, System.nanoTime() + LEAD_NS);
         }
-        if (team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
-                .barbaDelChunk(sm, chunk.getPos()) != null) {
-            // [DELTA] (2026-10-26) CEDA POR ESTRUCTURA (estado que FUNCIONA: `sano1`, 763 chunks).
-            // La aplicacion de la barba (v1/v2/v3) esta implementada y commiteada pero NO activada:
-            //  - v1 (barba de celda en `servir`) => DEADLOCK: pide `startsForStructure` de los 16
-            //    chunks y los vecinos aun no han pasado STRUCTURE_STARTS (cliente al 2 %).
-            //  - v2/v3 (acumular por chunk) destapo el DEADLOCK de `producir`: el monitor se
-            //    retenia mientras `cosechar` esperaba al GPU (jstack: worldgen-2 WAITING en
-            //    CorazonGpuDueno.cosechar:104 con el candado; worldgen-1/3/4 BLOCKED en producir:866).
-            //  - intentar arreglarlo con `enCurso` + espera acotada DEGRADO la produccion
-            //    (`celdas=3`, `cuadroNulo=1029`, MOTOR=APAGADO(flip a CPU)).
-            // ORDEN CORRECTO para activarla: rediseñar la espera de `cosechar` como FUTURO POR
-            // CELDA (nunca un monitor), y solo despues quitar este cede. (o_O)
-            est.celdaPorCpu++;
+        team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote.Barba barbaChunk =
+                team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
+                        .barbaDelChunk(sm, chunk.getPos());
+        if (barbaChunk != null) {
+            // [DELTA] (2026-10-26) LA BARBA SE APLICA (v4). El deadlock que lo impedia NO era del
+            // candado ni de la barba: era el BIOMA pidiendo `getChunk` (ver `estado(...)`). Con eso
+            // arreglado (`biome1`: 0 atascos, MOTOR=SANO, 860 chunks), el chunk con estructura se
+            // sirve como los demas: un solo motor, sin el corte limpio de vanilla contra coral.
+            team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote.acumular(
+                    team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
+                            .claveDeChunk(chunk.getPos().x, chunk.getPos().z),
+                    chunk.getPos(), barbaChunk);
             est.porBarba++;
-            cederChunk(est, cs, celda, bitChunk);
-            return false;
         }
         // [DELTA] (2026-10-22) SONDA DECISIVA: cuantos chunks PREGUNTAN por celda y cuantos se
         // sirven. Sin esto no se distingue "el cuadro cuesta demasiado" (CPU por celda) de "la
