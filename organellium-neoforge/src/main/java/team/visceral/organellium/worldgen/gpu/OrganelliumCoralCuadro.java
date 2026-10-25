@@ -458,6 +458,48 @@ public final class OrganelliumCoralCuadro {
         }
         long t5d = System.nanoTime();
 
+        // [DELTA] (2026-10-26) SONDA "AGUA EN EL CIELO": cuenta los bloques de agua/lava que estan
+        // POR ENCIMA de max(corona, nivel del mar). En un oceano legitimo la corona esta por debajo
+        // del nivel del mar, asi que ese caso NO cuenta: lo que aqui se cuenta es agua flotando.
+        // Es el instrumento que decide si el acuifero (o la superficie que se le pasa) esta mal.
+        if (PROFILING && SONDA_AGUA.incrementAndGet() <= 32) {
+            try {
+                java.nio.ByteBuffer ids = org.lwjgl.BufferUtils.createByteBuffer(bx * by * bz);
+                org.lwjgl.opencl.CL10.clEnqueueReadBuffer(dev.queue(), cons.bufIds(), true, 0L,
+                        ids, (org.lwjgl.PointerBuffer) null, (org.lwjgl.PointerBuffer) null);
+                int nivelMar = a.global().nivelAgua();
+                long sobre = 0;
+                int maxY = Integer.MIN_VALUE;
+                int coronaMax = Integer.MIN_VALUE;
+                for (int z = 0; z < bz; z++) {
+                    for (int x = 0; x < bx; x++) {
+                        int h = cons.alturas[x + bx * z];
+                        if (h > coronaMax) {
+                            coronaMax = h;
+                        }
+                        int lim = Math.max(h, nivelMar);
+                        for (int y = lim + 1; y < by; y++) {
+                            int id = ids.get(x + bx * (y + by * z)) & 0xFF;
+                            if (id == idAgua || id == idLava) {
+                                sobre++;
+                                if (by0 + y > maxY) {
+                                    maxY = by0 + y;
+                                }
+                            }
+                        }
+                    }
+                }
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU agua] celda({},{}) aguaSobreCorona={} maxY={} nivelMar={}"
+                                + " coronaMax={} bloques={}",
+                        bx0, bz0, sobre, maxY == Integer.MIN_VALUE ? "-" : String.valueOf(maxY),
+                        nivelMar, by0 + coronaMax, bx * by * bz);
+            } catch (Throwable t) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                        "[W-GPU agua] sonda fallo: {}", t.toString());
+            }
+        }
+
         // 6) EL EMPAQUETADO: ids => long[] (el formato de SimpleBitStorage) + las cuentas de
         // vanilla. La CPU ya no recorre un solo bloque.
         int[][] cuentas = OrganelliumCoralGpu.tablasDeCuentas(paleta.estados());
@@ -493,6 +535,10 @@ public final class OrganelliumCoralCuadro {
      */
     /** [DELTA] (2026-10-22) El contador del desglose de coste (throttled: las 8 primeras celdas). */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_CUADRO =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** [DELTA] (2026-10-26) Cuantas lineas de la sonda "agua en el cielo" se emiten. */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_AGUA =
             new java.util.concurrent.atomic.AtomicInteger();
 
     /** [DELTA] (2026-10-26) Mapa de bioma 4x4x4 por hilo, reutilizado entre celdas (ver `hostPorColumna`). */
