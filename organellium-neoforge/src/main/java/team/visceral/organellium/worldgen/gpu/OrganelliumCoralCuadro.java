@@ -896,8 +896,14 @@ public final class OrganelliumCoralCuadro {
         // multi-noise) y por columna serian 4.096 consultas por celda (118-243 ms medidos). Se
         // resuelve en el MISMO orden que siempre (columna a columna) => mismos valores.
         int quartZ = bz > 0 ? (nCols / Math.max(1, bx)) / 4 : 0;
-        int[] biomasQuart = new int[Math.max(1, quartX * Math.max(1, quartZ))];
-        java.util.Arrays.fill(biomasQuart, -1);
+        // [DELTA] (2026-10-26) CACHE POR CELDA DE BIOMA 4x4x4 (la resolucion REAL de vanilla), no por
+        // columna 4x4 sin Y. POR QUE: `BiomeManager.getBiome` cuantiza tambien la Y (`(y-2)>>2`), asi
+        // que en un acantilado, una playa o una frontera de meseta las 16 columnas de un quart caen en
+        // celdas de bioma DISTINTAS. Guardar una sola por quart (la de su primera columna) aplicaba la
+        // regla del bioma equivocado a las demas => bandas de 4 bloques: la mesa en la playa y las
+        // alturas cambiando por parches. Ahora la clave incluye la celda de Y de cada columna, o sea
+        // el valor es el de vanilla para esa columna por construccion. (｀・ω・´)
+        java.util.Map<Long, Integer> biomasCelda = new java.util.HashMap<>();
         net.minecraft.core.BlockPos.MutableBlockPos posTemp =
                 new net.minecraft.core.BlockPos.MutableBlockPos();
         long nJitter = 0L;
@@ -914,14 +920,13 @@ public final class OrganelliumCoralCuadro {
                 int idBioma = -1;
                 if (a.bioma() != null) {
                     int qi = ((wx - baseX) >> 2) + quartX * ((wz - baseZ) >> 2);
-                    idBioma = biomasQuart[qi];
-                    if (idBioma < 0) {
-                        // [DELTA] (2026-10-26) A LA ALTURA DE LA COLUMNA, no al nivel del mar: es
-                        // donde vanilla resuelve el bioma para las reglas de superficie. La cache
-                        // por quart guarda el valor de su PRIMERA columna (dentro del quart la Y
-                        // varia menos de 4 bloques; ir a una por bloque costaba 118-243 ms/celda). (^_~)
+                    // [DELTA] (2026-10-26) La Y entra en la clave: misma cuantizacion que vanilla.
+                    long claveBioma = ((long) qi << 32) | ((alturas[col] >> 2) & 0xFFFFFFFFL);
+                    Integer ya = biomasCelda.get(claveBioma);
+                    idBioma = ya != null ? ya : -1;
+                    if (ya == null) {
                         idBioma = tablaBiomas.id(a.bioma().en(wx, wz, alturas[col]));
-                        biomasQuart[qi] = idBioma;
+                        biomasCelda.put(claveBioma, idBioma);
                     }
                 }
                 nBioma += System.nanoTime() - tb;
