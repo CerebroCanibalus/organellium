@@ -873,7 +873,13 @@ public final class OrganelliumCoralEnganche {
         // sostiene un monitor mientras espera, y quien llega tarde NO espera: devuelve null (la
         // celda se pide otra vez en la siguiente ola, que es el modelo del ADR 0017). (o_O)
         if (!est.enCurso.add(clave)) {
-            return est.cuadros.get(clave);
+            // [DELTA] (2026-10-26) ESPERA ACOTADA SIN MONITOR. Devolver null en el acto hacia que
+            // los 4 workers del spawn se rindieran con la MISMA celda en produccion => `porCpu=916`,
+            // `cuadroNulo=940`, `chunks=3` y el motor se apagaba solo (`MOTOR=APAGADO(flip a CPU)`).
+            // Aqui se espera hasta 60 ms SIN sostener ningun candado (nada de `synchronized`): el
+            // productor publica en `cuadros` y los demas lo ven. `parkNanos` en tramos de 0,2 ms
+            // para no pagar la granularidad de 15,6 ms del reloj de Windows. (￣ε￣＠)
+            return esperarCelda(est, clave);
         }
         try {
             ya = est.cuadros.get(clave);
@@ -914,6 +920,27 @@ public final class OrganelliumCoralEnganche {
             est.enCurso.remove(clave);
         }
     }
+
+    /**
+     * [DELTA] (2026-10-26) Espera ACOTADA por la celda que otro hilo esta produciendo.
+     *
+     * <p>SIN monitor y sin `Thread.sleep`: `parkNanos` en tramos cortos para no pagar la
+     * granularidad de 15,6 ms del temporizador de Windows. Si se agota el plazo devuelve lo que
+     * haya (null = la celda se re-pide en la siguiente ola, modelo del ADR 0017).
+     */
+    private static OrganelliumCoralEscritura.Cuadro esperarCelda(Estado est, long clave) {
+        long limite = System.nanoTime() + ESPERA_CELDA_DEMANDA_NS;
+        OrganelliumCoralEscritura.Cuadro c = est.cuadros.get(clave);
+        while (c == null && System.nanoTime() < limite) {
+            java.util.concurrent.locks.LockSupport.parkNanos(200_000L);
+            c = est.cuadros.get(clave);
+        }
+        return c;
+    }
+
+    /** [DELTA] (2026-10-26) Plazo de espera por una celda EN PRODUCCION (default 60 ms). */
+    private static final long ESPERA_CELDA_DEMANDA_NS = Math.max(0L,
+            Long.getLong("organellium.coral.celda.espera.ms", 60L)) * 1_000_000L;
 
     /**
      * [DELTA] (2026-10-24) PRE-AVISO EN BIOMES: pide la celda UN ESTADIO ANTES del fill.
