@@ -682,7 +682,13 @@ public final class OrganelliumGpuRegionProducer {
                 // NECESITA el lattice, no un prefetch. (•_•)
                 for (OrganelliumDfClCompiler.Compiled c : utiles) {
                     if (!OrganelliumGpuDfKernels.listo(c)) {
-                        OrganelliumGpuDfKernels.prepare(c);
+                        // [DELTA] (2026-10-26) NUNCA COMPILAR AQUI. `clBuildProgram` del arbol
+                        // overworld tarda MINUTOS en este driver: con `prepare` sincrono el hilo de
+                        // worldgen se queda dentro y la carga del mundo se atasca (medido: cliente
+                        // clavado al 14 %). Se agenda y se sigue: los programas llegan por el
+                        // precarga (ver `precalentarProgramas`) y mientras tanto el chunk espera su
+                        // turno acotado. (￣ε￣＠)
+                        OrganelliumGpuDfKernels.prepareAsync(c);
                     }
                     // [DELTA] (2026-10-26) CREAR EL BUZON DEL FILLER. `guardar` hace
                     // `REGIONS.get(fuente(c))` y si es null RETORNA EN SILENCIO ("eviction extrema")
