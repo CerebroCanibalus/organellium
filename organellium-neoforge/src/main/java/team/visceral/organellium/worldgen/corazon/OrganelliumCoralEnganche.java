@@ -407,20 +407,23 @@ public final class OrganelliumCoralEnganche {
             bitChunk = CeldaSync.bit(chunk.getPos().x, chunk.getPos().z);
             cs.pedir(bitChunk, System.nanoTime() + LEAD_NS);
         }
-        team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote.Barba barbaChunk =
-                team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
-                        .barbaDelChunk(sm, chunk.getPos());
-        if (barbaChunk != null) {
-            // [DELTA] (2026-10-26) LA BARBA SE APLICA (v3). Se acumula SOLO la de ESTE chunk (la
-            // llamada legal, la de vanilla en su fillFromNoise); la evaluacion con geometria la
-            // hace `faseEnviar`. El chunk se sirve como los demas => un solo motor, sin costuras.
-            // El deadlock que impedia esto (monitor retenido en `producir` mientras `cosechar`
-            // esperaba) esta arreglado con un marcador atomico `enCurso`.
-            team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote.acumular(
-                    team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
-                            .claveDeChunk(chunk.getPos().x, chunk.getPos().z),
-                    chunk.getPos(), barbaChunk);
+        if (team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
+                .barbaDelChunk(sm, chunk.getPos()) != null) {
+            // [DELTA] (2026-10-26) CEDA POR ESTRUCTURA (estado que FUNCIONA: `sano1`, 763 chunks).
+            // La aplicacion de la barba (v1/v2/v3) esta implementada y commiteada pero NO activada:
+            //  - v1 (barba de celda en `servir`) => DEADLOCK: pide `startsForStructure` de los 16
+            //    chunks y los vecinos aun no han pasado STRUCTURE_STARTS (cliente al 2 %).
+            //  - v2/v3 (acumular por chunk) destapo el DEADLOCK de `producir`: el monitor se
+            //    retenia mientras `cosechar` esperaba al GPU (jstack: worldgen-2 WAITING en
+            //    CorazonGpuDueno.cosechar:104 con el candado; worldgen-1/3/4 BLOCKED en producir:866).
+            //  - intentar arreglarlo con `enCurso` + espera acotada DEGRADO la produccion
+            //    (`celdas=3`, `cuadroNulo=1029`, MOTOR=APAGADO(flip a CPU)).
+            // ORDEN CORRECTO para activarla: rediseñar la espera de `cosechar` como FUTURO POR
+            // CELDA (nunca un monitor), y solo despues quitar este cede. (o_O)
+            est.celdaPorCpu++;
             est.porBarba++;
+            cederChunk(est, cs, celda, bitChunk);
+            return false;
         }
         // [DELTA] (2026-10-22) SONDA DECISIVA: cuantos chunks PREGUNTAN por celda y cuantos se
         // sirven. Sin esto no se distingue "el cuadro cuesta demasiado" (CPU por celda) de "la
@@ -872,16 +875,15 @@ public final class OrganelliumCoralEnganche {
         // El mundo se clavaba al 2 %. Ahora: solo UN hilo produce la celda (`enCurso.add`), nadie
         // sostiene un monitor mientras espera, y quien llega tarde NO espera: devuelve null (la
         // celda se pide otra vez en la siguiente ola, que es el modelo del ADR 0017). (o_O)
-        if (!est.enCurso.add(clave)) {
-            // [DELTA] (2026-10-26) ESPERA ACOTADA SIN MONITOR. Devolver null en el acto hacia que
-            // los 4 workers del spawn se rindieran con la MISMA celda en produccion => `porCpu=916`,
-            // `cuadroNulo=940`, `chunks=3` y el motor se apagaba solo (`MOTOR=APAGADO(flip a CPU)`).
-            // Aqui se espera hasta 60 ms SIN sostener ningun candado (nada de `synchronized`): el
-            // productor publica en `cuadros` y los demas lo ven. `parkNanos` en tramos de 0,2 ms
-            // para no pagar la granularidad de 15,6 ms del reloj de Windows. (￣ε￣＠)
-            return esperarCelda(est, clave);
-        }
-        try {
+        // [DELTA] (2026-10-26) VUELTA AL CANDADO (estado `sano1`, el ultimo que sirvio: chunks=763).
+        // El marcador atomico `enCurso` + espera acotada DEGRADO la produccion a `celdas=3`,
+        // `cuadroNulo=1029` y `MOTOR=APAGADO(flip a CPU)`: con 4 workers el que llega tarde se
+        // rendia o esperaba y el lattice no llegaba a producirse. El deadlock que el candado tiene
+        // (retiene el monitor mientras `cosechar` espera) es REAL y esta documentado abajo, pero
+        // arreglarlo exige rediseñar la espera de `cosechar` (futuro por celda, no monitor), y no
+        // se hace a costa de dejar el motor apagado.
+        Object candado = est.candados.computeIfAbsent(clave, k -> new Object());
+        synchronized (candado) {
             ya = est.cuadros.get(clave);
             if (ya != null) {
                 return ya;
@@ -916,8 +918,6 @@ public final class OrganelliumCoralEnganche {
                 est.cuadros.put(clave, nuevo);
             }
             return nuevo;
-        } finally {
-            est.enCurso.remove(clave);
         }
     }
 
