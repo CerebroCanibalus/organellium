@@ -477,7 +477,7 @@ public final class OrganelliumCoralCuadro {
                         if (h > coronaMax) {
                             coronaMax = h;
                         }
-                        int lim = Math.max(h, nivelMar);
+                        int lim = Math.max(h, nivelMar - by0);
                         for (int y = lim + 1; y < by; y++) {
                             int id = ids.get(x + bx * (y + by * z)) & 0xFF;
                             if (id == idAgua || id == idLava) {
