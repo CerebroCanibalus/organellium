@@ -146,6 +146,15 @@ public final class OrganelliumCoralEnganche {
     private static final int FALLOS_PARA_CPU = Math.max(1,
             Integer.getInteger("organellium.coral.motor.fallos", 3));
 
+    /**
+     * [DELTA] (2026-10-26, ADR 0017) PRODUCCION A DEMANDA (`organellium.coral.motor.demanda`,
+     * default ON con kill-switch): el hilo de worldgen que necesita una celda la produce en el
+     * sitio, en vez de esperar a que el Corazon la entregue. Es la lectura del ADR de que la celda
+     * del coral no tiene aristas de dependencia: no hay nada que esperar, hay algo que calcular.
+     */
+    private static final boolean DEMANDA = !"false".equalsIgnoreCase(
+            System.getProperty("organellium.coral.motor.demanda", "true"));
+
     private static final Map<ServerLevel, Estado> ESTADOS = new WeakHashMap<>();
 
     private OrganelliumCoralEnganche() {
@@ -357,6 +366,19 @@ public final class OrganelliumCoralEnganche {
             return false; // celda cedida a vanilla: no se vuelve a intentar
         }
         OrganelliumCoralEscritura.Cuadro cuadro = est.cuadros.get(celda.clave());
+        // [DELTA] (2026-10-26, ADR 0017) PRODUCIR AQUI, NO ESPERAR AL LATIDO. `producir` ya
+        // existia (el hilo que pide, con candado por celda) pero NADIE la llamaba: el latido era el
+        // unico camino y por eso todo chunk "esperaba". La celda es atomica y autocontenida => el
+        // hilo que la necesita puede calcularla; con colas/kernels/scratch POR HILO, varias celdas
+        // se producen en paralelo en el device (la ventaja que el productor unico desperdiciaba).
+        // La espera de abajo queda como red si la produccion falla. (⌒‿⌒)
+        if (cuadro == null && DEMANDA && !est.motorCpu) {
+            cuadro = producir(est, celda, rs, sm);
+            if (cuadro != null) {
+                est.decididas.put(celda.clave(), Boolean.TRUE);
+                est.fallosMotor = 0;
+            }
+        }
         if (cuadro == null && decidida == null) {
             // [DELTA] (2026-10-23) LA CPU NO ESPERA. Se ELIMINA la espera de 250 ms.
             // SINTOMA QUE LO DELATO (reportado por el General): "hay varios segundos donde no se
