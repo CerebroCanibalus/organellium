@@ -198,7 +198,7 @@ public final class OrganelliumGpuDfKernels {
      * BLOQUEA (minutos en primer build) ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â llamar SOLO desde hilos builder/test,
      * NUNCA desde workers de worldgen.
      */
-    public static void prepare(OrganelliumDfClCompiler.Compiled tree) {
+    private static void compilarAhora(OrganelliumDfClCompiler.Compiled tree) {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (!dev.isAvailable() || buildFailedGlobal.get()) return;
         // [DELTA] (2026-10-22) S2-a: EL BUILD NO TOMA `GPU_LOCK`.
@@ -225,6 +225,25 @@ public final class OrganelliumGpuDfKernels {
                 t.setDaemon(true);
                 return t;
             });
+
+    /**
+     * [DELTA] (2026-10-26) `prepare` NO BLOQUEA. Antes llamaba a `getOrBuild` en el hilo que
+     * preguntaba: con la cache de binarios fria, un worker de worldgen se quedaba DENTRO de
+     * `clBuildProgram` durante minutos. MEDIDO (agua2, `jstack` + watchdog): server esperando
+     * 137 s el chunk (-4,6) en `biomes` con "pool: activos=4 cola=85 completados=283" — cuatro
+     * workers activos y nada completaba. Es la misma familia que el cuelgue al 6 %/100 %, pero en
+     * el pool en vez de en el server thread.
+     *
+     * <p>Ahora: si ya esta, vuelve; si no, lo AGENDA en `BUILDER` y vuelve. Los llamadores de
+     * `CoralRuidosGpu` ya tratan el "no listo" como fallo y siguen en CPU (`evalTree` devuelve
+     * null), asi que el mundo carga y la GPU entra cuando el build termina. (o_O)
+     */
+    public static void prepare(OrganelliumDfClCompiler.Compiled tree) {
+        if (tree == null || listo(tree)) {
+            return;
+        }
+        prepareAsync(tree);
+    }
 
     /** Arboles con build en curso (para no encolar dos veces el mismo). */
     private static final java.util.Set<String> PREPARANDOSE =
@@ -253,7 +272,7 @@ public final class OrganelliumGpuDfKernels {
         long t0 = System.nanoTime();
         BUILDER.execute(() -> {
             try {
-                prepare(tree);
+                compilarAhora(tree);
                 LOGGER.info("[W-GPU dfcl] S2-a: build ASINCRONO de {} en {} ms",
                         clave, (System.nanoTime() - t0) / 1_000_000L);
             } catch (Throwable t) {
