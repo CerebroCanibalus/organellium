@@ -1263,12 +1263,16 @@ public final class OrganelliumCoralReglas {
         synchronized (CACHE_NODOS) {
             List<Object> ya = CACHE_NODOS.get(reglas);
             if (ya != null) {
-                return ya;
+                return new ArrayList<>(ya);
             }
             List<Object> out = new ArrayList<>();
             recoger.accept(out);
             CACHE_NODOS.put(reglas, out);
-            return out;
+            // [DELTA] (2026-10-26) COPIA por llamada: el recorrido se cachea, pero el llamador
+            // recibe SU lista. Devolver la cacheada directamente rompio el motor (medido en `tabla1`:
+            // chunks=0, porCpu=76) — algo aguas abajo muta la lista y al compartirla se corrompe.
+            // La copia es barata; el recorrido reflexivo es lo caro. (￣ε￣＠)
+            return new ArrayList<>(out);
         }
     }
 
