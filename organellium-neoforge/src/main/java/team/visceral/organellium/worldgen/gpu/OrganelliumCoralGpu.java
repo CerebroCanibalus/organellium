@@ -676,9 +676,16 @@ public final class OrganelliumCoralGpu {
      * finish por etapa cada etapa pagaba el trabajo de las anteriores (`topes` 18-31 ms para
      * 4.096 work-items que no llegan a 1 ms de device). Los readbacks son bloqueantes =>
      * esperan solos.
+     *
+     * <p>[DELTA] (2026-10-26) DEFAULT OFF: medido NEUTRAL en `bloque3` (1800x3: p50 -0,3 % con
+     * dispersion 0,6-1,5 ms; p99 +7,5 % con dispersion 39 ms). El motivo es que el
+     * `clEnqueueNDRangeKernel` TAMBIEN bloquea cuando la cola se hunde: el drenaje no
+     * desaparece, se muda al enqueue (`componer=1.035-13.965us`, `topes=6.572-9.223us` de
+     * enqueue). Y la atribucion por etapa se pierde. Queda como kill-switch ON para cuando el
+     * cuello real (los lotes de densidad) deje de llenar la cola.
      */
     public static final boolean SIN_DRENES =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.unaCola", "true"));
+            Boolean.parseBoolean(System.getProperty("organellium.coral.unaCola", "false"));
 
     private static void dispatch(OrganelliumGpuDevice dev, long kern, int n, String etapa) {
         PointerBuffer gws = MemoryUtil.memCallocPointer(1);
