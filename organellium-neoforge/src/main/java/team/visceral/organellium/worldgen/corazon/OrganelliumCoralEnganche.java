@@ -126,6 +126,24 @@ public final class OrganelliumCoralEnganche {
             new java.util.concurrent.atomic.AtomicBoolean();
 
     /**
+     * [DELTA] (2026-10-26, ADR 0017) CONTADORES DE LAS SALIDAS MUDAS de `servir`.
+     *
+     * <p>POR QUE estaticos y no en {@code Estado}: dos de las salidas ocurren justo cuando NO hay
+     * {@code Estado} (`!ACTIVO`, `nivel == null`, `estado == null`), asi que no hay donde sumar.
+     * Y son precisamente las que hay que vigilar: en `tabla1`/`tabla2` hubo 1085 chunks generados,
+     * `chunks=0` y solo 71 intentos contados => ~1000 chunks se fueron por una salida invisible.
+     * (￣ε￣＠)
+     */
+    private static final java.util.concurrent.atomic.AtomicLong SALIDA_SIN_NIVEL =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong SALIDA_SIN_ESTADO =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong SALIDA_YA_SERVIDO =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong SALIDA_INACTIVO =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /**
      * [DELTA] (2026-10-26, ADR 0017) LA ESPERA DEL MOTOR UNICO.
      *
      * <p>ORDEN DEL GENERAL: o sirve el 100 % GPU o el 100 % CPU, nunca los dos, y **el worldgen
@@ -330,14 +348,22 @@ public final class OrganelliumCoralEnganche {
      */
     public static boolean servir(ChunkAccess chunk, StructureManager sm, RandomState rs) {
         if (!ACTIVO) {
+            SALIDA_INACTIVO.incrementAndGet();
             return false;
         }
         ServerLevel level = nivel(sm);
         if (level == null) {
+            // [DELTA] (2026-10-26, ADR 0017) SALIDAS MUDAS CON CONTADOR. Estas cuatro ramas
+            // devolvian sin sumar NADA: con 1085 chunks generados y `chunks=0`, el resumen no
+            // decia por donde se habia ido el motor (en `motor100b` los intentos eran 1455 y en
+            // `tabla1`/`tabla2` solo 71 => ~1000 chunks salieron por aqui sin dejar rastro).
+            // Sin estos contadores el veredicto adivina. (o_O)
+            SALIDA_SIN_NIVEL.incrementAndGet();
             return false;
         }
         Estado est = estado(level);
         if (est == null) {
+            SALIDA_SIN_ESTADO.incrementAndGet();
             return false;
         }
         // [DELTA] (2026-10-23) UN CHUNK QUE YA RELLENAMOS NO SE VUELVE A VOLCAR.
@@ -346,6 +372,7 @@ public final class OrganelliumCoralEnganche {
         // (~1,8 veces) y estabamos REESCRIBIENDO sus 98.304 bloques cada vez: el doble de trabajo
         // y el mundo lento. Si ya es nuestro, se CANCELA vanilla igual (true) pero NO se reescribe.
         if (est.servidos.contains(clave(chunk.getPos()))) {
+            SALIDA_YA_SERVIDO.incrementAndGet();
             return true;
         }
 
@@ -1038,8 +1065,14 @@ public final class OrganelliumCoralEnganche {
         // tener que interpretar siete contadores. Es lo que falto en `tabla1`/`tabla2`, donde 0
         // chunks servidos parecia sano porque `cuadroNulo=0`. (￣ε￣＠)
         String motor = "SANO";
+        long sinNivel = SALIDA_SIN_NIVEL.get();
+        long sinEstado = SALIDA_SIN_ESTADO.get();
         if (est.motorCpu) {
             motor = "APAGADO(flip a CPU)";
+        } else if (est.chunksServidos == 0 && sinNivel > 0 && sinNivel > est.porBarba) {
+            motor = "APAGADO(sin nivel: nivel(sm)=null)";
+        } else if (est.chunksServidos == 0 && sinEstado > 0 && sinEstado > est.porBarba) {
+            motor = "APAGADO(sin Estado)";
         } else if (est.chunksServidos == 0 && est.porBarba > 0) {
             motor = "APAGADO(barba 100%: revisa OrganelliumCoralBigote)";
         } else if (est.chunksServidos == 0 && est.porCeldaCedida > 0) {
@@ -1049,7 +1082,10 @@ public final class OrganelliumCoralEnganche {
         } else if (est.celdaPorCpu > est.chunksServidos) {
             motor = "DEGRADADO(mas CPU que GPU)";
         }
-        return "coral=" + est.descriptor.motor() + " MOTOR=" + motor + " chunks=" + est.chunksServidos
+        return "coral=" + est.descriptor.motor() + " MOTOR=" + motor
+                + " salidas[nivel=" + sinNivel + " estado=" + sinEstado
+                + " yaServido=" + SALIDA_YA_SERVIDO.get() + " inactivo=" + SALIDA_INACTIVO.get() + "]"
+                + " chunks=" + est.chunksServidos
                 + " celdas=" + est.cuadros.size() + " producidas=" + est.producidas
                 + " listos=" + (est.listos == null ? 0 : est.listos.tamano())
                 + " latido=" + (est.corazon == null ? 0 : est.corazon.pedidas())
