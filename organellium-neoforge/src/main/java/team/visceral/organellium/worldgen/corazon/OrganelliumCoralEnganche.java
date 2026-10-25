@@ -222,6 +222,9 @@ public final class OrganelliumCoralEnganche {
     /** [DELTA] (2026-10-26) Celdas CEDIDAS (decision FALSE), separadas de `porCuadroNulo`. */
     volatile int porCeldaCedida;
 
+    /** [DELTA] (2026-10-26) Celdas EN PRODUCCION ahora mismo (una por hilo, sin monitores). */
+    final Set<Long> enCurso = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     /**
      * [DELTA] (2026-10-26) Chunks a los que YA se les silencio la etapa SURFACE. Conjunto PROPIO:
      * `servidos` responde "lo escribio el coral" y NO se consume; este responde "ya silencie la
@@ -408,16 +411,16 @@ public final class OrganelliumCoralEnganche {
                 team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
                         .barbaDelChunk(sm, chunk.getPos());
         if (barbaChunk != null) {
-            // [DELTA] (2026-10-26) LA BARBA SE APLICA, NO SE CEDE (v2, sin deadlock).
-            // Se acumula SOLO la barba de ESTE chunk (la llamada legal: es la que vanilla hace en
-            // su propio fillFromNoise) y la evaluacion con geometria se hace al producir la celda.
-            // Pedir los 16 chunks aqui GENERA los vecinos sin STRUCTURE_STARTS => deadlock (medido
-            // al 2 %). Asi el chunk se sirve igual que los demas: un solo motor, sin costuras.
+            // [DELTA] (2026-10-26) LA BARBA SE APLICA (v3). Se acumula SOLO la de ESTE chunk (la
+            // llamada legal, la de vanilla en su fillFromNoise); la evaluacion con geometria la
+            // hace `faseEnviar`. El chunk se sirve como los demas => un solo motor, sin costuras.
+            // El deadlock que impedia esto (monitor retenido en `producir` mientras `cosechar`
+            // esperaba) esta arreglado con un marcador atomico `enCurso`.
             team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote.acumular(
                     team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
                             .claveDeChunk(chunk.getPos().x, chunk.getPos().z),
                     chunk.getPos(), barbaChunk);
-            est.porBarba++;   // cuenta "chunks con barba aplicada", NO cedes
+            est.porBarba++;
         }
         // [DELTA] (2026-10-22) SONDA DECISIVA: cuantos chunks PREGUNTAN por celda y cuantos se
         // sirven. Sin esto no se distingue "el cuadro cuesta demasiado" (CPU por celda) de "la
@@ -861,8 +864,18 @@ public final class OrganelliumCoralEnganche {
         if (ya != null) {
             return ya;
         }
-        Object candado = est.candados.computeIfAbsent(clave, k -> new Object());
-        synchronized (candado) {
+        // [DELTA] (2026-10-26) MARCADOR ATOMICO, NO MONITOR. ANTES:
+        //   synchronized (candado) { ... dueno.cosechar(celda) ... }
+        // y `cosechar` ESPERA (parking) al GPU SIN SOLTAR el monitor: los otros workers de
+        // worldgen quedaban BLOCKED en producir (jstack de `barba2`: worldgen-2 WAITING en
+        // CorazonGpuDueno.cosechar:104 con el candado; worldgen-1/3/4 BLOCKED en producir:866).
+        // El mundo se clavaba al 2 %. Ahora: solo UN hilo produce la celda (`enCurso.add`), nadie
+        // sostiene un monitor mientras espera, y quien llega tarde NO espera: devuelve null (la
+        // celda se pide otra vez en la siguiente ola, que es el modelo del ADR 0017). (o_O)
+        if (!est.enCurso.add(clave)) {
+            return est.cuadros.get(clave);
+        }
+        try {
             ya = est.cuadros.get(clave);
             if (ya != null) {
                 return ya;
@@ -897,6 +910,8 @@ public final class OrganelliumCoralEnganche {
                 est.cuadros.put(clave, nuevo);
             }
             return nuevo;
+        } finally {
+            est.enCurso.remove(clave);
         }
     }
 
