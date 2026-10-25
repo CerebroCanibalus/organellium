@@ -127,7 +127,13 @@ Write-Host "[INFO] request: $reqPath"
 
 # --------------------------- el disparo ---------------------------
 Write-Host "[INFO] runClient (coral) timeout=${TimeoutSec}s"
-& (Join-Path $ScriptRoot 'lib\run_gradle_task.ps1') -Task runClient -TimeoutSec $TimeoutSec -NoConfigCache
+# [DELTA] (2026-10-26) Los flags del MOTOR por -D (build.gradle los reenvia al runClient).
+# `lattice.linea` es el camino nuevo y va OFF por defecto: aqui se enciende para la corrida.
+$flags = @(
+    '-Dorganellium.coral.lattice.linea=true',
+    '-Dorganellium.coral.motor.demanda=true'
+)
+& (Join-Path $ScriptRoot 'lib\run_gradle_task.ps1') -Task runClient -TimeoutSec $TimeoutSec -NoConfigCache -ExtraArgs $flags
 
 # --------------------------- que salio ---------------------------
 $pngs = @(Get-ChildItem $ShotDir -Filter *.png -ErrorAction SilentlyContinue | Sort-Object Name)

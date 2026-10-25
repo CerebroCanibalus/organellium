@@ -594,7 +594,12 @@ public final class OrganelliumCoralEnganche {
         // [DELTA] (2026-10-22) EL CORAZON CABLEADO: el dueno (el coral), la cola con RUTA CRITICA
         // (ordenada por cercania al interes) y el latido en su PROPIO hilo. La ENTREGA del latido
         // es lo que produce el cuadro (corona, monda, riÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±on, base y reglas) POR DELANTE del chunk.
-        if (LATIDO) {
+        // [DELTA] (2026-10-26, ADR 0017) UN MOTOR => UN PRODUCTOR. Con la produccion a demanda
+        // encendida NO se arranca el latido: eran DOS productores peleando por el mismo candado
+        // por celda (medido en `run13`: el latido bajo de 52 celdas a 0 y el mundo se fue a CPU).
+        // Con demanda, el hilo que pide produce; el latido (prefetch) vuelve cuando la linea este
+        // validada y el reparto no se pise.
+        if (LATIDO && !DEMANDA) {
             nuevo.dueno = new CorazonGpuDueno(celda -> sesionDe(nuevo, celda, rs));
             // [DELTA] (2026-10-23) EDF + INERCIA con el plazo de la autoridad unica: se produce
             // ANTES la celda que se necesita antes, y no se produce la que aun no hace falta.
