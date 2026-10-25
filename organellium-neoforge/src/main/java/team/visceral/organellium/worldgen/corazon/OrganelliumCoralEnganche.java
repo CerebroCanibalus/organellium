@@ -121,6 +121,10 @@ public final class OrganelliumCoralEnganche {
     private static final long ESPERA_CELDA_NS =
             Math.max(0L, Long.getLong("organellium.corazon.espera", 0L)) * 1_000_000L;
 
+    /** [DELTA] (2026-10-26) Aviso unico de "motor apagado por barba" (ver el cede de `servir`). */
+    private static final java.util.concurrent.atomic.AtomicBoolean AVISO_BARBA_TODO =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
     /**
      * [DELTA] (2026-10-26, ADR 0017) LA ESPERA DEL MOTOR UNICO.
      *
@@ -363,6 +367,19 @@ public final class OrganelliumCoralEnganche {
                 .barbaDelChunk(sm, chunk.getPos()) != null) {
             est.celdaPorCpu++;
             est.porBarba++;
+            // [DELTA] (2026-10-26) ALARMA DE MOTOR APAGADO. `barba` es un CEDE silencioso que corre
+            // ANTES de todo: si sube al 100 % de los intentos, el coral no sirve NADA y en el log
+            // solo se ve `cuadroNulo=0` (que parece bueno). Paso dos veces (`tabla1`, `tabla2`):
+            // 0 chunks servidos y 71 cedidos, y el resumen parecia sano. Una sola vez, a los 32
+            // cedidos sin haber servido ninguno. (￣ε￣＠)
+            if (est.chunksServidos == 0 && est.porBarba == 32
+                    && AVISO_BARBA_TODO.compareAndSet(false, true)) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-Coral").error(
+                        "[Coral] EL MOTOR NO SIRVE NADA: 32 chunks seguidos cedidos por BARBA"
+                                + " (estructuras) sin uno solo servido. Revisa OrganelliumCoralBigote:"
+                                + " si esto es el 100 % de los intentos, el coral esta apagado de"
+                                + " hecho. (ADR 0017)");
+            }
             cederChunk(est, cs, celda, bitChunk);
             return false;
         }
