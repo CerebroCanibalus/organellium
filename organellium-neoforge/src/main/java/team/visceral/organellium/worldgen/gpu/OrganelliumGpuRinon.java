@@ -482,9 +482,21 @@ public final class OrganelliumGpuRinon {
         // ya escribe `corona`) y `nivelAgua` la cota del mar. Dos args al FINAL para no mover
         // ninguno de los existentes.
         CL10.clSetKernelArg1p(kern, a++, bufAlturas);
-        // [DELTA] (2026-10-26) 3D y `lws = null` (el driver elige). `gws` = {bx, by, bz}.
-        CL10.clEnqueueNDRangeKernel(queue, kern, 3, null, gws, null, null,
-                GpuPerfil.evento("rinon"));
+        // [DELTA] (2026-10-26) 3D con `lws` EXPLICITO. Con `lws = null` el driver elige el tamano
+        // local y en un rango 3D de {64,384,64} puede elegir uno malo (medido: p95 47,8 -> 55,1 y
+        // p99 77,5 -> 99,0 con el MISMO kernel). {64,1,1} = el bloque de 64 hilos de siempre.
+        PointerBuffer lws = MemoryUtil.memCallocPointer(3);
+        // `lws[0]` TIENE que dividir `blocksX` (OpenCL exige gws % lws == 0): con las celdas
+        // pequenas de los tests (16, 8...) un 64 fijo da CL_INVALID_WORK_GROUP_SIZE.
+        lws.put(0, OrganelliumCoralGpu.lwsPara(blocksX));
+        lws.put(1, 1);
+        lws.put(2, 1);
+        try {
+            CL10.clEnqueueNDRangeKernel(queue, kern, 3, null, gws, lws, null,
+                    GpuPerfil.evento("rinon"));
+        } finally {
+            MemoryUtil.memFree(lws);
+        }
     }
 
     /**

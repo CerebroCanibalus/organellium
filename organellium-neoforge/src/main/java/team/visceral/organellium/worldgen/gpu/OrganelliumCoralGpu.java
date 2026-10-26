@@ -794,6 +794,23 @@ public final class OrganelliumCoralGpu {
     public static final boolean SIN_DRENES =
             !"false".equalsIgnoreCase(System.getProperty("organellium.coral.unaCola", "true"));
 
+    /**
+     * [DELTA] (2026-10-26) Tamano local 1D VALIDO para un rango de {@code n}: OpenCL exige
+     * {@code global % local == 0}, asi que se baja de 64 en potencias de 2 hasta que divida.
+     * Con celdas de 64 da 64; con las de los tests (16, 8...) da 16, 8...
+     *
+     * <p>POR QUE EXISTE: al pasar `rinon`/`upsample` a 3D se puso `lws = null` (el driver elige)
+     * y la cola empeoro (p95 47,8 -> 55,1, p99 77,5 -> 99,0). Con `lws` fijo a 64 los tests con
+     * celdas pequenas fallan con `CL_INVALID_WORK_GROUP_SIZE`. Esta es la forma correcta.
+     */
+    public static int lwsPara(int n) {
+        int l = 64;
+        while (l > 1 && n > 0 && (n % l) != 0) {
+            l >>= 1;
+        }
+        return Math.max(1, l);
+    }
+
     private static void dispatch(OrganelliumGpuDevice dev, long kern, int n, String etapa) {
         dispatchLws(dev, kern, ((long) n + 63L) / 64L * 64L, 64, etapa);
     }

@@ -234,8 +234,14 @@ public final class OrganelliumGpuMedula {
                 gws.put(0, origen.blocksX());
                 gws.put(1, origen.blocksY());
                 gws.put(2, origen.blocksZ());
-                // [DELTA] (2026-10-26) 3D y `lws = null`: el driver elige el tamano local valido.
-                CL10.clEnqueueNDRangeKernel(queue, kernel, 3, null, gws, null, null, null);
+                // [DELTA] (2026-10-26) 3D con `lws` EXPLICITO (ver `ejecutarRinon`: con null el
+                // driver elige y puede elegir mal).
+                PointerBuffer lws = MemoryUtil.memCallocPointer(3);
+                lws.put(0, OrganelliumCoralGpu.lwsPara(origen.blocksX()));
+                lws.put(1, 1);
+                lws.put(2, 1);
+                CL10.clEnqueueNDRangeKernel(queue, kernel, 3, null, gws, lws, null, null);
+                MemoryUtil.memFree(lws);
                 MemoryUtil.memFree(gws);
             }
             CL10.clFinish(queue);
@@ -278,13 +284,18 @@ public final class OrganelliumGpuMedula {
 
             // [DELTA] (2026-10-26) 3D tambien AQUI: el kernel paso a 3D y este camino (con
             // readback, el de los tests) seguia despachando 1D => `get_global_id(1/2)` = 0 y solo
-            // se calculaba la primera fila. Lo cazo `MedulaSlotsTest`.
+            // se calculaba la primera fila. Lo cazo `MedulaSlotsTest`. `lws` explicito.
             PointerBuffer gws = MemoryUtil.memCallocPointer(3);
             gws.put(0, origen.blocksX());
             gws.put(1, origen.blocksY());
             gws.put(2, origen.blocksZ());
-            CL10.clEnqueueNDRangeKernel(queue, kernel, 3, null, gws, null, null, null);
+            PointerBuffer lws = MemoryUtil.memCallocPointer(3);
+            lws.put(0, OrganelliumCoralGpu.lwsPara(origen.blocksX()));
+            lws.put(1, 1);
+            lws.put(2, 1);
+            CL10.clEnqueueNDRangeKernel(queue, kernel, 3, null, gws, lws, null, null);
             CL10.clFinish(queue);
+            MemoryUtil.memFree(lws);
             MemoryUtil.memFree(gws);
 
             ByteBuffer out = BufferUtils.createByteBuffer(nBlocks * 4);
