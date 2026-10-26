@@ -94,8 +94,11 @@ public final class OrganelliumGpuSelfTest_Coral {
 
             // La geometria de la celda (la del overworld): celdas de 4 bloques en horizontal y
             // 8 en vertical, y el rango vertical del mundo.
-            int cellW = settings.noiseSettings().getCellWidth();
-            int cellH = settings.noiseSettings().getCellHeight();
+            // [DELTA] (2026-10-26) MISMA fuente que el camino real (OrganelliumCoralCuadro). Si el
+            // self-test leyera `noiseSettings()` a pelo probaria la geometria de vanilla mientras el
+            // juego corre otra => gate verde midiendo lo que no se ejecuta. (￣ε￣＠)
+            int cellW = OrganelliumCoralCuadro.cellW(settings.noiseSettings());
+            int cellH = OrganelliumCoralCuadro.cellH(settings.noiseSettings());
             int minY = settings.noiseSettings().minY();
             int height = settings.noiseSettings().height();
             int cellCountY = Math.floorDiv(height, cellH);

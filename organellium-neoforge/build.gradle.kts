@@ -121,6 +121,14 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.coral.reglas", it) }
     providers.systemProperty("organellium.coral.barba").orNull
         ?.let { systemProperty("organellium.coral.barba", it) }
+    // [DELTA] (2026-10-26) Geometria del lattice y productor, tambien al TEST (misma auditoria de
+    // huerfanos que en el bloque `runs`). o(≧∇≦o)
+    providers.systemProperty("organellium.coral.cellW").orNull
+        ?.let { systemProperty("organellium.coral.cellW", it) }
+    providers.systemProperty("organellium.coral.cellH").orNull
+        ?.let { systemProperty("organellium.coral.cellH", it) }
+    providers.systemProperty("organellium.coral.productor").orNull
+        ?.let { systemProperty("organellium.coral.productor", it) }
     // [DELTA] (2026-10-26) Volcado del fuente CL para comparar el arbol del JUEGO con el del TEST.
     providers.systemProperty("organellium.dfcl.dump").orNull
         ?.let { systemProperty("organellium.dfcl.dump", it) }
@@ -364,6 +372,39 @@ neoForge {
         "organellium.corazon.espera",
         "organellium.corazon.prioridad",
         "organellium.gpu.dispatch.prioridad"
+    ).forEach { clave ->
+        providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
+    }
+    // [DELTA] (2026-10-26) LOS HUERFANOS: flags que el codigo LEE y que esta lista NO reenviaba.
+    // Salieron de una auditoria (grep de getInteger/getBoolean/getProperty en src/main/java contra
+    // las claves de este fichero): 23 claves en el codigo sin reenvio, o sea `--config-a
+    // "-Dorganellium.X=1"` se quedaba en el daemon y el juego corria con el DEFAULT. Consecuencia
+    // medida: los dos A/B del PRODUCTOR del ledger compararon **dos veces la misma configuracion**
+    // (el flag nunca llego) y su "+17,4 %" es variacion entre corridas, no el productor.
+    // La unica excluida de la auditoria es `organellium.cauce.lane.` (prefijo dinamico). (μ_μ)
+    listOf(
+        "organellium.coral.cellW",
+        "organellium.coral.cellH",
+        "organellium.coral.productor",
+        "organellium.coral.fp32",
+        "organellium.coral.gpu.residente",
+        "organellium.coral.rinon.precargar",
+        "organellium.coral.ruidosGpu",
+        "organellium.coral.volcar.skipAir",
+        "organellium.coral.volcar.uniformes",
+        "organellium.corazon.porRonda",
+        "organellium.dfcl.trace",
+        "organellium.gpu.batchAxis",
+        "organellium.gpu.batchMaxSize",
+        "organellium.gpu.dispatch",
+        "organellium.gpu.maxPreflight",
+        "organellium.gpu.region.onda",
+        "organellium.gpu.sonda.agua",
+        "organellium.light.box.step",
+        "organellium.light.cache",
+        "organellium.light.emitterColorLog",
+        "organellium.render.translucency.stats.period",
+        "organellium.update.check"
     ).forEach { clave ->
         providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
     }
