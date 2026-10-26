@@ -615,7 +615,14 @@ public final class OrganelliumCoralCuadro {
         //       se vuelve vertical y salen muros, placas y agujas.
         // Un muro de 2 bloques infinito en Z es, literalmente, una corona que NO varia en Z: los
         // dos perfiles de abajo lo dicen sin ambiguedad. (o_O)
-        if (SONDA_CENSO.incrementAndGet() <= 300) {
+        // [DELTA] (2026-10-26) EL CENSO NO ERA "GRATIS, EN RAM": lleva un `clEnqueueReadBuffer`
+        // BLOQUEANTE de 1,57 MB por celda y DOS recorridos completos de los 1.572.864 bloques en
+        // Java (lineas ~715 y ~730) sobre un ByteBuffer off-heap. No tenia boolean gate, asi que
+        // corriera en TODAS las celdas de TODAS las corridas: es el termino `resto` (media 101 ms
+        // y mediana 24) que hacia que dos sesiones del mismo A/B salieran con signo opuesto.
+        // Mismo error que `SONDA_AGUA` (landmine #9): medir el instrumento creyendo medir el
+        // sistema. Apagado por defecto; `-Dorganellium.gpu.sonda.censo=true` lo enciende. (o_O)
+        if (SONDA_CENSO_ON && SONDA_CENSO.incrementAndGet() <= 300) {
             int hMin = Integer.MAX_VALUE;
             int hMax = Integer.MIN_VALUE;
             int hSin = 0;
@@ -1057,7 +1064,11 @@ public final class OrganelliumCoralCuadro {
                         "[W-GPU columna] sonda fallo: {}", t.toString());
             }
         }
-        if (SONDA_CENSO_CAMPO.incrementAndGet() <= 2) {
+        // [DELTA] (2026-10-26) OTRA SONDA SIN GATE: 6 MB de readback BLOQUEANTE mas un recorrido de
+        // los 1.572.864 floats, en las DOS PRIMERAS CELDAS de cada corrida. Son exactamente las celdas
+        // que salen con `resto` = 260 ms y se comen ~0,5 s de un pregen de 6 s. Apagada por defecto;
+        // `-Dorganellium.gpu.sonda.campo=true`. (¬_¬)
+        if (SONDA_CAMPO_ON && SONDA_CENSO_CAMPO.incrementAndGet() <= 2) {
             try {
                 java.nio.FloatBuffer campo =
                         org.lwjgl.BufferUtils.createFloatBuffer(bx * by * bz);
@@ -1239,9 +1250,25 @@ public final class OrganelliumCoralCuadro {
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_CENSO =
             new java.util.concurrent.atomic.AtomicInteger();
 
+    /**
+     * [DELTA] (2026-10-26) EL GATE QUE FALTABA. Ver el bloque: el censo hace un readback bloqueante
+     * de 1,57 MB y dos escaneos de la celda entera en Java. `-Dorganellium.gpu.sonda.censo=true`.
+     * Default OFF: el diagnostico no puede estar dentro de la medicion. (μ_μ)
+     */
+    private static final boolean SONDA_CENSO_ON =
+            Boolean.parseBoolean(System.getProperty("organellium.gpu.sonda.censo", "false"));
+
     /** [DELTA] (2026-10-26) Cuantos CAMPOS se vuelcan (6 MB de lectura de VRAM por celda: 2). */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_CENSO_CAMPO =
             new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * [DELTA] (2026-10-26) Gate de la sonda de CAMPO: 6 MB de readback bloqueante + recorrido de
+     * 1.572.864 floats. Iba sin interruptor en las dos primeras celdas de cada corrida.
+     * `-Dorganellium.gpu.sonda.campo=true`. Default OFF. (¬_¬)
+     */
+    private static final boolean SONDA_CAMPO_ON =
+            Boolean.parseBoolean(System.getProperty("organellium.gpu.sonda.campo", "false"));
 
     /** [DELTA] (2026-10-26) Cuantas barras se censan (gratis, en RAM). */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_BARBA_N =

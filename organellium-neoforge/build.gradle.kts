@@ -404,6 +404,8 @@ neoForge {
         "organellium.gpu.maxPreflight",
         "organellium.gpu.region.onda",
         "organellium.gpu.sonda.agua",
+        "organellium.gpu.sonda.censo",
+        "organellium.gpu.sonda.campo",
         "organellium.light.box.step",
         "organellium.light.cache",
         "organellium.light.emitterColorLog",
