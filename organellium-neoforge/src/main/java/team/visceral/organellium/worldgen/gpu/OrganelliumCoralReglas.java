@@ -179,7 +179,62 @@ public final class OrganelliumCoralReglas {
      * @param minGenY  el minimo del mundo (para resolver los anclajes de Y)
      * @param genDepth la altura del mundo
      */
+    /**
+     * [DELTA] (2026-10-26) EL PROGRAMA DE REGLAS SE COMPILA UNA VEZ POR MUNDO, NO POR CELDA.
+     *
+     * <p>SINTOMA QUE LO DELATO: la diseccion por celda tenia un AGUJERO de 23-46 ms entre
+     * `componer` y `tabla` sin campo ninguno (las dos sesiones del lattice discrepaban justo
+     * ahi). Al abrirlo era esta llamada, y SUS CUATRO ARGUMENTOS SON CONSTANTES DEL MUNDO
+     * (`reglas`, la paleta, `minGenY`, `genDepth`): el mismo arbol reensamblado 146 veces por
+     * pregen. Es MAS de lo que ahorra el lattice grueso entero (~25 ms/celda).
+     *
+     * <p>CLAVE DE CONTENIDO, NO DE IDENTIDAD: `idPorEstado()` devuelve `Map.copyOf(...)` (otro
+     * mapa cada llamada) y la paleta CRECE perezosamente al ver estados nuevos. Cacheando por
+     * identidad se reutilizaria un programa con IDS OBSOLETOS => terreno roto sin un solo error
+     * (la misma familia de bugs que la mascara `int` de biomas). La firma es CONMUTATIVA (XOR)
+     * para que el orden de `Map.copyOf` no importe. (o_O)
+     *
+     * <p>KILL-SWITCH para el A/B honesto: `-Dorganellium.coral.reglas.cache=false`.
+     */
+    private static final boolean CACHE =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.reglas.cache", "true"));
+
+    /** [DELTA] {reglas, paleta-con-la-que-se-compilo, minGenY, genDepth, Programa}. */
+    private static volatile Object[] memo;
+
+    /**
+     * [DELTA] La clave es el CONTENIDO EXACTO de la paleta, no un hash. `Map.equals` es
+     * content-based (mismo tamaño y mismo valor para toda clave), asi que NO puede colisionar:
+     * un programa cacheado con ids obsoletos es corrupcion de terreno SIN error, y eso ya paso
+     * con la mascara `int` de biomas. Con ~25 entradas cuesta menos que calcular una firma. (o_O)
+     */
+    private static boolean memoVale(Object[] m, Object reglas, Map<BlockState, Integer> paleta,
+                                    int minGenY, int genDepth) {
+        return CACHE && m != null && m[0] == reglas && ((Map<?, ?>) m[1]).equals(paleta)
+                && (Integer) m[2] == minGenY && (Integer) m[3] == genDepth;
+    }
+
     public static Programa compilar(Object reglas, Map<BlockState, Integer> paleta,
+                                    int minGenY, int genDepth) {
+        Object[] m = memo;
+        if (memoVale(m, reglas, paleta, minGenY, genDepth)) {
+            return (Programa) m[4];
+        }
+        synchronized (OrganelliumCoralReglas.class) {
+            m = memo;
+            if (memoVale(m, reglas, paleta, minGenY, genDepth)) {
+                return (Programa) m[4];
+            }
+            Programa p = compilarNuevo(reglas, paleta, minGenY, genDepth);
+            // Se guarda el MAPA RECIBIDO (ya es copia inmutable de `idPorEstado`): retiene ~25
+            // entradas, y garantiza que la comparacion siguiente es contra lo que se compilo.
+            memo = new Object[]{reglas, paleta, minGenY, genDepth, p};
+            return p;
+        }
+    }
+
+    /** [DELTA] El camino de siempre: ensambla el arbol de reglas sin memoria. */
+    private static Programa compilarNuevo(Object reglas, Map<BlockState, Integer> paleta,
                                     int minGenY, int genDepth) {
         Emisor e = new Emisor(paleta, minGenY, genDepth);
         // [DELTA] (2026-10-26) EL BIT DE CADA CONDICION DE BIOMA SALE DE **ESTA** LISTA.

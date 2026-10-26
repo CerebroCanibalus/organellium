@@ -368,6 +368,10 @@ neoForge {
         "organellium.coral.celda.lado",
         "organellium.coral.pipeline",
         "organellium.coral.sondas",
+        // [DELTA] (2026-10-26) La memoria del programa de reglas. Sin esta linea el `-D` muere en
+        // el daemon y el A/B compara dos veces el default: es LA MISMA trampa que invalido los
+        // dos A/B del productor (landmine #15). o(≧∇≦o)
+        "organellium.coral.reglas.cache",
         "organellium.corazon.latido",
         "organellium.corazon.espera",
         "organellium.corazon.prioridad",

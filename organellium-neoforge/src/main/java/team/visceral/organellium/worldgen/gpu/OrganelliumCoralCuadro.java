@@ -1149,10 +1149,11 @@ public final class OrganelliumCoralCuadro {
         if (SONDA_CUADRO.incrementAndGet() <= 512) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU coral] cuadro residente({},{}): medula={} corona+monda={} rinon={}"
-                            + " componer={} tabla={} topes={} reglas={} resto={} empaquetar={}"
-                            + " total={} (ms) bits={} secciones={}",
+                            + " componer={} compilar={} tabla={} topes={} reglas={} resto={}"
+                            + " empaquetar={} total={} (ms) bits={} secciones={}",
                     bx0, bz0, (t1 - t0) / 1_000_000L, (t2 - t1) / 1_000_000L,
-                    (t3 - t2) / 1_000_000L, (t4 - t3) / 1_000_000L, (t5b - t5a) / 1_000_000L,
+                    (t3 - t2) / 1_000_000L, (t4 - t3) / 1_000_000L, (t5a - t4) / 1_000_000L,
+                    (t5b - t5a) / 1_000_000L,
                     (t5c - t5b) / 1_000_000L, (t5d - t5c) / 1_000_000L, (t5e - t5d) / 1_000_000L,
                     (t6 - t5e) / 1_000_000L,
                     (t6 - t0) / 1_000_000L, bits, secTotalCuadro);
