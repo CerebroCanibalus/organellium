@@ -124,6 +124,10 @@ tasks.withType<Test>().configureEach {
     // [DELTA] (2026-10-26) Volcado del fuente CL para comparar el arbol del JUEGO con el del TEST.
     providers.systemProperty("organellium.dfcl.dump").orNull
         ?.let { systemProperty("organellium.dfcl.dump", it) }
+    // [DELTA] (2026-10-26) SONDEAS DE DIAGNOSTICO en el JUEGO NORMAL: sin esto el `-D` muere en
+    // el daemon y las sondas (agua, rojo, bioma, centinela, muro, columna) no se encienden.
+    providers.systemProperty("organellium.gpu.profiling").orNull
+        ?.let { systemProperty("organellium.gpu.profiling", it) }
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true
