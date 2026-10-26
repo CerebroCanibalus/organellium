@@ -205,30 +205,40 @@ public final class OrganelliumGpuMedula {
                 throw new IllegalArgumentException("el lattice empaquetado no llega: "
                         + packedEnviar.length + " < " + (fillerCount * latSize));
             }
-            upload(bufLat, packedEnviar);
+            // [DELTA] (2026-10-26) EL KERNEL ES COMPARTIDO Y `clSetKernelArg` NO ES THREAD-SAFE.
+            // `compartida(compiled, ...)` cachea UNA sesion por ARBOL, y el arbol es el mismo para
+            // todas las celdas; el coral tiene varias celdas en vuelo (ping-pong + pool). Sin este
+            // candado, dos celdas ponian sus argumentos en el MISMO `cl_kernel` y una enqueueaba
+            // con el `bufLat` y el `bufSalida` de la otra => el campo de una celda se calculaba con
+            // la reticula de otra. Sintomas que explica: muros LOCALES (solo las celdas que pierden
+            // la carrera), irreproducibles en el test (monohilo), y distintos entre corridas con la
+            // misma semilla. La cola de OpenCL SI es thread-safe; los ARGUMENTOS no. (o_O)
+            synchronized (this) {
+                upload(bufLat, packedEnviar);
 
-            CL10.clSetKernelArg1p(kernel, 0, bufLat);
-            CL10.clSetKernelArg1p(kernel, 1, bufPerms);
-            CL10.clSetKernelArg1p(kernel, 2, bufOxys);
-            CL10.clSetKernelArg1p(kernel, 3, bufAmps);
-            CL10.clSetKernelArg1p(kernel, 4, bufLeafParams);
-            CL10.clSetKernelArg1i(kernel, 5, origen.firstX());
-            CL10.clSetKernelArg1i(kernel, 6, origen.firstY());
-            CL10.clSetKernelArg1i(kernel, 7, origen.firstZ());
-            CL10.clSetKernelArg1i(kernel, 8, origen.blocksX());
-            CL10.clSetKernelArg1i(kernel, 9, origen.blocksY());
-            CL10.clSetKernelArg1i(kernel, 10, origen.blocksZ());
-            CL10.clSetKernelArg1p(kernel, 11, bufSalida);
-            CL10.clSetKernelArg1i(kernel, 12, nBlocks);
+                CL10.clSetKernelArg1p(kernel, 0, bufLat);
+                CL10.clSetKernelArg1p(kernel, 1, bufPerms);
+                CL10.clSetKernelArg1p(kernel, 2, bufOxys);
+                CL10.clSetKernelArg1p(kernel, 3, bufAmps);
+                CL10.clSetKernelArg1p(kernel, 4, bufLeafParams);
+                CL10.clSetKernelArg1i(kernel, 5, origen.firstX());
+                CL10.clSetKernelArg1i(kernel, 6, origen.firstY());
+                CL10.clSetKernelArg1i(kernel, 7, origen.firstZ());
+                CL10.clSetKernelArg1i(kernel, 8, origen.blocksX());
+                CL10.clSetKernelArg1i(kernel, 9, origen.blocksY());
+                CL10.clSetKernelArg1i(kernel, 10, origen.blocksZ());
+                CL10.clSetKernelArg1p(kernel, 11, bufSalida);
+                CL10.clSetKernelArg1i(kernel, 12, nBlocks);
 
-            PointerBuffer gws = MemoryUtil.memCallocPointer(1);
-            gws.put(0, ((long) nBlocks + 63L) / 64L * 64L);
-            PointerBuffer lws = MemoryUtil.memCallocPointer(1);
-            lws.put(0, 64);
-            CL10.clEnqueueNDRangeKernel(queue, kernel, 1, null, gws, lws, null, null);
+                PointerBuffer gws = MemoryUtil.memCallocPointer(1);
+                gws.put(0, ((long) nBlocks + 63L) / 64L * 64L);
+                PointerBuffer lws = MemoryUtil.memCallocPointer(1);
+                lws.put(0, 64);
+                CL10.clEnqueueNDRangeKernel(queue, kernel, 1, null, gws, lws, null, null);
+                MemoryUtil.memFree(gws);
+                MemoryUtil.memFree(lws);
+            }
             CL10.clFinish(queue);
-            MemoryUtil.memFree(gws);
-            MemoryUtil.memFree(lws);
             return bufSalida;
         }
 

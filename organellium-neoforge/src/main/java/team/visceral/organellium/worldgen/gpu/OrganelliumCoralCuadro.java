@@ -786,13 +786,15 @@ public final class OrganelliumCoralCuadro {
                             bz0 + lzB, fld.get(qb),
                             (fld.get(qb) > a.threshold()) ? 1 : 0);
                 }
-                // [DELTA] (2026-10-26) EL TECHO, QUE ES DONDE ESTA EL MURO. El barrido de 8 en 8
-                // terminaba en y=312 y la corona salta a 319: me estaba cortando justo la respuesta.
-                for (int y = Math.max(0, by - 44); y < by; y += 2) {
+                // [DELTA] (2026-10-26) LA ULTIMA FILA, INCLUIDA. La corona salta a local 383 (mundo
+                // 319) y el barrido anterior terminaba en 382: me cortaba justo la respuesta. Y la
+                // interpolacion de esa fila usa j=47 (local 376) y j=48 (local 384 => y=320, FUERA
+                // del mundo): si el lattice de j=48 esta mal, solo se nota aqui. (o_O)
+                for (int y = Math.max(0, by - 10); y < by; y++) {
                     int qa = lx + bx * (y + by * lz);
                     int qb = lx + bx * (y + by * lzB);
                     org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
-                            "[W-GPU techo] y={} A(z={})={} rocaA={} | B(z={})={} rocaB={}",
+                            "[W-GPU ultima] y={} A(z={})={} rocaA={} | B(z={})={} rocaB={}",
                             by0 + y, bz0 + lz, fld.get(qa),
                             (fld.get(qa) > a.threshold()) ? 1 : 0,
                             bz0 + lzB, fld.get(qb),

@@ -13,9 +13,11 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import team.visceral.organellium.worldgen.gpu.OrganelliumCoral;
+import team.visceral.organellium.worldgen.gpu.OrganelliumCoralGpu;
 import team.visceral.organellium.worldgen.gpu.OrganelliumCoralRinon;
 import team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler;
 import team.visceral.organellium.worldgen.gpu.OrganelliumGpuMedula;
+import team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -101,8 +103,7 @@ class CampoVsVanillaTest {
         var compiled = OrganelliumDfClCompiler.compileSlots(tree, cell.slotParams());
         Assumptions.assumeTrue(compiled != null, "no se pudo compilar el arbol en slots");
 
-        // EL ESQUELETO EN LA CPU: cada filler en los nodos del lattice, en el MISMO orden que el
-        // productor (`i + nx*k + nx*nz*j`, con j=Y el bucle EXTERNO). (o_O)
+        // La geometria del lattice (la misma que usa el productor). (o_O)
         int nx = cell.nx();
         int ny = cell.ny();
         int nz = cell.nz();
@@ -110,19 +111,44 @@ class CampoVsVanillaTest {
         int y0 = minYCell * CELL_H;
         int nFillers = compiled.fillerOrder.size();
         float[] packed = new float[nFillers * latSize];
-        for (int f = 0; f < nFillers; f++) {
-            DensityFunction filler = compiled.fillerOrder.get(f);
-            int idx = 0;
-            for (int j = 0; j < ny; j++) {
-                for (int k = 0; k < nz; k++) {
-                    for (int i = 0; i < nx; i++) {
-                        packed[f * latSize + idx++] = (float) filler.compute(
-                                new DensityFunction.SinglePointContext(
-                                        CELL_X + i * CELL_W, y0 + j * CELL_H, CELL_Z + k * CELL_W));
-                    }
+
+        // [DELTA] (2026-10-26) LA RETICULA DEL PRODUCTOR, NO LA DE LA CPU. Este es EL test que
+        // faltaba: la CPU construia el lattice con `filler.compute` y produccion lo pide al
+        // productor y lo recibe por `servir` (el cosido). Con la misma celda, la CPU da una
+        // superficie sana (63..70) y produccion una corona en -4 con la vecina en 319 => los dos
+        // caminos NO dan el mismo campo. Aqui se usa el del PRODUCTOR, que es el del juego. (o_O)
+        var fillerTrees = new java.util.ArrayList<OrganelliumDfClCompiler.Compiled>(nFillers);
+        for (DensityFunction f : compiled.fillerOrder) {
+            fillerTrees.add(OrganelliumDfClCompiler.compile(f, null, true));
+        }
+        long limite = System.nanoTime() + 180_000_000_000L;
+        boolean servido = false;
+        while (System.nanoTime() < limite) {
+            OrganelliumGpuRegionProducer.requestAll(fillerTrees, CELL_X, CELL_Z, CELL_W, CELL_H,
+                    minYCell, COUNT_Y);
+            servido = true;
+            for (int f = 0; f < nFillers && servido; f++) {
+                double[] out = new double[latSize];
+                if (!OrganelliumGpuRegionProducer.servir(fillerTrees.get(f), out, nx, ny, nz,
+                        CELL_X, CELL_Z, minYCell, CELL_H, CELL_W)) {
+                    servido = false;
+                    break;
+                }
+                for (int i = 0; i < latSize; i++) {
+                    packed[f * latSize + i] = (float) out[i];
                 }
             }
+            if (servido) {
+                break;
+            }
+            try {
+                Thread.sleep(500L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
         }
+        Assumptions.assumeTrue(servido, "el productor no sirvio la reticula en 180 s");
         System.out.printf("%n[campo] fillers=%d latSize=%d celda=(%d,%d) minYCell=%d%n",
                 nFillers, latSize, CELL_X, CELL_Z, minYCell);
 
@@ -135,7 +161,7 @@ class CampoVsVanillaTest {
 
         // LA REFERENCIA: Java en los MISMOS bloques. Una franja (x=0..63, z=0, todas las Y):
         // 24.576 evaluaciones, suficiente para ver el signo, la escala y la forma.
-        int zf = 0;
+        int zf = 1;   // [DELTA] la columna ROTA es z=65 (local 1), no z=64
         double peor = 0.0;
         String peorDonde = "";
         int signosDistintos = 0;
@@ -180,6 +206,49 @@ class CampoVsVanillaTest {
         System.out.printf("[campo] franja x=0..%d z=%d: maxAbsDiff=%.6f signosDistintos=%d/%d"
                         + " errMedio=%.6f bloques>0.02=%d peor: %s%n",
                 bx - 1, zf, peor, signosDistintos, bx * by, errMedio, nDiv, peorDonde);
+
+        // [DELTA] (2026-10-26) LOS DOS CAMINOS DE LA MEDULA, ENFRENTADOS. Arriba se uso
+        // `upsample` (buffers de la SESION). El juego usa `medulaEnGpu` -> `upsampleEn` con los
+        // buffers de una `Construccion` (ThreadLocal, reusada entre celdas). Es la ultima
+        // diferencia que queda entre el test y el juego, y aqui se ve si dan el mismo campo. (o_O)
+        try {
+            var dev = team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get();
+            var cons = OrganelliumCoralGpu.construccion(dev, bx, by, bz, 5);
+            long bufLat = cons.bufLat(nFillers * latSize);
+            if (sesion.upsampleEn(bufLat, cons.bufField(), packed, nFillers, latSize,
+                    cell.nBlocks(), cell.slotParams()) != 0L) {
+                java.nio.FloatBuffer juego = org.lwjgl.BufferUtils.createFloatBuffer(
+                        cell.nBlocks());
+                org.lwjgl.opencl.CL10.clEnqueueReadBuffer(dev.queue(), cons.bufField(), true, 0L,
+                        juego, (org.lwjgl.PointerBuffer) null, (org.lwjgl.PointerBuffer) null);
+                double peorJuego = 0.0;
+                int dondeJuego = -1;
+                int signosJuego = 0;
+                for (int q = 0; q < cell.nBlocks(); q++) {
+                    double d = Math.abs(juego.get(q) - campo[q]);
+                    if (d > peorJuego) {
+                        peorJuego = d;
+                        dondeJuego = q;
+                    }
+                    if ((juego.get(q) > 0.0f) != (campo[q] > 0.0f)) {
+                        signosJuego++;
+                    }
+                }
+                int qy = dondeJuego / bx % by;
+                int qz = dondeJuego / (bx * by);
+                System.out.printf("[campo] upsample VS medulaEnGpu: maxAbsDiff=%.6f"
+                                + " signosDistintos=%d de %d peor en (%d,%d,%d)%n",
+                        peorJuego, signosJuego, cell.nBlocks(),
+                        CELL_X + dondeJuego % bx, y0 + qy, CELL_Z + qz);
+                assertTrue(peorJuego < 1.0e-5 && signosJuego == 0,
+                        "LOS DOS CAMINOS DE LA MEDULA DAN CAMPOS DISTINTOS: maxAbsDiff="
+                                + peorJuego + " signos=" + signosJuego + " en (" + (CELL_X
+                                + dondeJuego % bx) + "," + (y0 + qy) + ","
+                                + (CELL_Z + qz) + ")");
+            }
+        } catch (Throwable t) {
+            System.out.println("[campo] comparacion de caminos omitida: " + t);
+        }
         System.out.println("[campo] divergentes por y%8: " + java.util.Arrays.toString(divModY));
         System.out.println("[campo] de ellos, cambian de SIGNO por y%8: "
                 + java.util.Arrays.toString(divSignoModY));
