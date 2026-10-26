@@ -427,7 +427,7 @@ public final class OrganelliumCoralCuadro {
                         rejillaDev.minGX, rejillaDev.minGY, rejillaDev.minGZ,
                         a.global(), bx0, by0, bz0, bx, by, bz,
                         OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
-                        cons.bufField(), cons.bufFluido());
+                        cons.bufField(), cons.bufHeights(), cons.bufFluido());
             } finally {
                 org.lwjgl.opencl.CL10.clReleaseMemObject(rejillaDev.bufNiveles);
                 org.lwjgl.opencl.CL10.clReleaseMemObject(rejillaDev.bufTipos);
@@ -441,7 +441,7 @@ public final class OrganelliumCoralCuadro {
             hTab = hito(dev, "tablasRinon", reparto, hSup);
             OrganelliumGpuRinon.calcularEn(dev, tablasRinon, a.global(), bx0, by0, bz0, bx, by, bz,
                     OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
-                    cons.bufField(), cons.bufFluido());
+                    cons.bufField(), cons.bufHeights(), cons.bufFluido());
         }
         long hRin = hito(dev, "rinon", reparto, hTab);
         long t3 = System.nanoTime();

@@ -180,7 +180,8 @@ public final class OrganelliumGpuRinon {
                                 __global const float *allAmps,
                                 __global const float *leafParams,
                                 __global const float *colScratch,
-                                const int gBaseX, const int gBaseZ, const int cellW) {
+                                const int gBaseX, const int gBaseZ, const int cellW,
+                                __global const int *alturas) {
                 int idx = get_global_id(0);
                 int n = blocksX * blocksY * blocksZ;
                 if (idx >= n) { return; }
@@ -190,6 +191,18 @@ public final class OrganelliumGpuRinon {
                 int wx = bx0 + x;
                 int wy = by0 + y;
                 int wz = bz0 + z;
+                // [DELTA] (2026-10-26) CULL POR LA CORONA. Por encima de max(corona, nivel del
+                // agua) no hay ni roca ni agua: el acuifero devolveria AIRE. Sin esto, el 70-80 %
+                // de la celda (que esta SOBRE el terreno, en una celda de 384 de alto con la
+                // superficie a y~80) paga la busqueda de los 18 centros Y el arbol de la barrera
+                // para acabar escribiendo 0.
+                // Es EXACTO, no una aproximacion: es la misma cota que usa la sonda "agua en el
+                // cielo". `alturas` es `cons.bufHeights`, el MISMO buffer que ya escribe `corona`
+                // (no cuesta una subida). (⌒‿⌒)
+                if (wy > max(alturas[x + blocksX * z], nivelAgua)) {
+                    out[idx] = (uchar)0;
+                    return;
+                }
 
                 uchar res = (uchar)0;
                 // [DELTA] (2026-10-26) LA CONVENCION (confirmada en el codigo de vanilla, ver
@@ -312,16 +325,24 @@ public final class OrganelliumGpuRinon {
         IntBuffer bErr = BufferUtils.createIntBuffer(1);
         long bufField = bufferDe(ctx, campoBytes(field), bErr, "field");
         long bufOut = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_WRITE_ONLY, (long) n, bErr);
-        if (bufField == 0 || bufOut == 0 || bErr.get(0) != CL10.CL_SUCCESS) {
+        // [DELTA] (2026-10-26) SIN CULL en este camino: es el suelto (tests), no tiene corona.
+        // La tabla se llena con Integer.MAX_VALUE => `wy > max(MAX, nivelAgua)` nunca se cumple y
+        // el kernel se comporta EXACTAMENTE como antes de anadir el cull.
+        int[] alturasMax = new int[blocksX * blocksZ];
+        java.util.Arrays.fill(alturasMax, Integer.MAX_VALUE);
+        long bufAlturas = bufferInts(ctx, alturasMax, bErr);
+        if (bufField == 0 || bufOut == 0 || bufAlturas == 0
+                || bErr.get(0) != CL10.CL_SUCCESS) {
             throw new IllegalStateException("clCreateBuffer(rinon) fallo (err=" + bErr.get(0) + ")");
         }
         calcularEn(dev, tablas, global, bx0, by0, bz0, blocksX, blocksY, blocksZ, barrera,
-                threshold, bufField, bufOut);
+                threshold, bufField, bufAlturas, bufOut);
         ByteBuffer outBytes = BufferUtils.createByteBuffer(n);
         CL10.clEnqueueReadBuffer(queue, bufOut, true, 0L, outBytes, null, null);
         outBytes.get(out);
         CL10.clReleaseMemObject(bufField);
         CL10.clReleaseMemObject(bufOut);
+        CL10.clReleaseMemObject(bufAlturas);
     }
 
     /**
@@ -336,7 +357,7 @@ public final class OrganelliumGpuRinon {
                                   AguaGlobal global, int bx0, int by0, int bz0,
                                   int blocksX, int blocksY, int blocksZ,
                                   OrganelliumDfClCompiler.Compiled barrera, float threshold,
-                                  long bufField, long bufOut) {
+                                  long bufField, long bufAlturas, long bufOut) {
         // [DELTA] (2026-10-24) SPLITS DE PARED del sospechoso nº 1 (rinon 40-174 ms con tablas
         // en ~20 ms: lo que queda es esto). Sin profiling ya separan subidas de ejecucion.
         // Acumulados + log con throttle en la linea de reparto del cuadro.
@@ -383,7 +404,8 @@ public final class OrganelliumGpuRinon {
         ejecutarRinon(dev, kern, est, bufField, bufCentros, bufNiveles, bufTipos,
                 tablas.gsX(), tablas.gsY(), tablas.gsZ(),
                 tablas.minGX(), tablas.minGY(), tablas.minGZ(),
-                bx0, by0, bz0, blocksX, blocksY, blocksZ, global, threshold, bufOut,
+                bx0, by0, bz0, blocksX, blocksY, blocksZ, global, threshold, bufAlturas,
+                bufOut,
                 queue, gws, lws);
         if (!OrganelliumCoralGpu.SIN_DRENES) {
             CL10.clFinish(queue);
@@ -419,7 +441,8 @@ public final class OrganelliumGpuRinon {
                                       int gsX, int gsY, int gsZ, int minGX, int minGY, int minGZ,
                                       int bx0, int by0, int bz0,
                                       int blocksX, int blocksY, int blocksZ,
-                                      AguaGlobal global, float threshold, long bufOut,
+                                      AguaGlobal global, float threshold, long bufAlturas,
+                                      long bufOut,
                                       long queue, PointerBuffer gws, PointerBuffer lws) {
         int a = 0;
         CL10.clSetKernelArg1p(kern, a++, bufField);
@@ -453,6 +476,10 @@ public final class OrganelliumGpuRinon {
         CL10.clSetKernelArg1i(kern, a++, 0);
         CL10.clSetKernelArg1i(kern, a++, 0);
         CL10.clSetKernelArg1i(kern, a++, 4);
+        // [DELTA] (2026-10-26) CULL POR LA CORONA: `alturas` es `cons.bufHeights` (el buffer que
+        // ya escribe `corona`) y `nivelAgua` la cota del mar. Dos args al FINAL para no mover
+        // ninguno de los existentes.
+        CL10.clSetKernelArg1p(kern, a++, bufAlturas);
         CL10.clEnqueueNDRangeKernel(queue, kern, 1, null, gws, lws, null,
                 GpuPerfil.evento("rinon"));
     }
@@ -470,7 +497,8 @@ public final class OrganelliumGpuRinon {
                                              AguaGlobal global, int bx0, int by0, int bz0,
                                              int blocksX, int blocksY, int blocksZ,
                                              OrganelliumDfClCompiler.Compiled barrera,
-                                             float threshold, long bufField, long bufOut) {
+                                             float threshold, long bufField, long bufAlturas,
+                                             long bufOut) {
         if (!barrera.fp32) {
             throw new IllegalStateException("la barrera del rinon TIENE que ser f32");
         }
@@ -492,7 +520,8 @@ public final class OrganelliumGpuRinon {
         try {
             ejecutarRinon(dev, kern, est, bufField, bufCentros, bufNiveles, bufTipos,
                     gsX, gsY, gsZ, minGX, minGY, minGZ,
-                    bx0, by0, bz0, blocksX, blocksY, blocksZ, global, threshold, bufOut,
+                    bx0, by0, bz0, blocksX, blocksY, blocksZ, global, threshold, bufAlturas,
+                    bufOut,
                     queue, gws, lws);
             if (!OrganelliumCoralGpu.SIN_DRENES) {
                 CL10.clFinish(queue);

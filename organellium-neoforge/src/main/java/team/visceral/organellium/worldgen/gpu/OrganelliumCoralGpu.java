@@ -166,9 +166,21 @@ public final class OrganelliumCoralGpu {
             // ---- EL EMPAQUETADO: ids -> long[] con el layout EXACTO de SimpleBitStorage, mas
             // las cuentas que vanilla recalcula con 4.096 `get` por seccion (recalcBlockCounts).
             //
-            // UN work-item por SECCION (no por bloque): el long de destino depende del indice
-            // vanilla (y<<8|z<<4|x), que NO es el orden del cuadro (x + bx*(y + by*z)) => dentro de
-            // la seccion hay que traducir, y eso se hace aqui, en la GPU.
+            // [DELTA] (2026-10-26) UN WORK-GROUP POR SECCION, UN `long` POR WORK-ITEM.
+            //
+            // POR QUE (medido): antes era UN work-item por SECCION => 384 work-items con lws=64
+            // = 6 work-groups en una GPU de 10 SMs = **1,25 % de ocupacion**, y cada uno hacia un
+            // bucle SERIAL de 4.096 bloques con read-modify-write a `longs` (12 bloques comparten
+            // el mismo long). Medido: 135 ms de media y 751 de maximo para 2,6 MB de trafico real
+            // (suelo fisico 0,014 ms).
+            //
+            // AHORA: el `long` lo posee ENTERO un work-item (se arma en un REGISTRO a partir de
+            // `valoresPorLong` ids contiguos) => una escritura, sin RMW y sin atomicos. Los
+            // contadores se reducen en `__local` (un write por seccion, no 131k).
+            //
+            // EL ORDEN ES `((cz * secX + cx) * secY + sy)`: se documenta en Empaquetado.seccion
+            // y el test de la seccion lo comprueba seccion a seccion. Si esto se cambia, el
+            // mundo sale con los trozos intercambiados (y sin ningun error). (o_O)
             __kernel void empaquetar(__global const uchar *ids,
                                      __global const int *tabVacio,
                                      __global const int *tabFluido,
@@ -188,53 +200,100 @@ public final class OrganelliumCoralGpu {
                                      __global int *ticking,
                                      __global int *tickingFluido,
                                      __global int *fluidoCuenta) {
-                int sec = get_global_id(0);
+                // `__local` en el PRIMER nivel del kernel (OpenCL 1.2). Tamano fijo = LWS (128).
+                __local int naL[128];
+                __local int nfL[128];
+                __local int tkL[128];
+                __local int tkfL[128];
+                __local int uniL[128];
+
+                int sec = get_group_id(0);
+                int tid = get_local_id(0);
+                int lws = get_local_size(0);
                 int total = (blocksX / 16) * (blocksY / 16) * (blocksZ / 16);
+                // `sec` es el MISMO para todo el grupo => o salen todos o no sale ninguno, asi
+                // que el `barrier` de abajo nunca queda a medias. (ok)
                 if (sec >= total) { return; }
-                // EL ORDEN ES `((cz * secX + cx) * secY + sy)`: se documenta en Empaquetado.seccion
-                // y el test de la seccion lo comprueba seccion a seccion. Si esto se cambia, el
-                // mundo sale con los trozos intercambiados (y sin ningun error). (o_O)
+
                 int sy = sec % secY;
                 int resto = sec / secY;
                 int cx = resto % secX;
                 int cz = resto / secX;
-
                 int base = sec * longsPorSeccion;
-                for (int i = 0; i < longsPorSeccion; i++) { longs[base + i] = 0L; }
 
-                int primero = -1;
-                int uni = 1;
                 int na = 0;
+                int nf = 0;
                 int tk = 0;
                 int tkf = 0;
-                int nf = 0;
-                for (int i = 0; i < 4096; i++) {
-                    int x = i & 15;
-                    int z = (i >> 4) & 15;
-                    int y = i >> 8;
-                    int lx = cx * 16 + x;
-                    int ly = sy * 16 + y;
-                    int lz = cz * 16 + z;
-                    int id = ids[lx + blocksX * (ly + blocksY * lz)];
-                    if (primero < 0) { primero = id; } else if (id != primero) { uni = 0; }
-                    if (tabVacio[id] != 0) {
-                        na++;
-                        if (tabTickBloque[id] != 0) { tk++; }
+                int primero = -2;        // -2 = este work-item no toco ningun bloque
+                int uniformeItem = 1;
+
+                // `li` recorre los longs con paso `lws`: tids CONSECUTIVOS escriben longs
+                // CONSECUTIVOS => escritura coalescida.
+                for (int li = tid; li < longsPorSeccion; li += lws) {
+                    long v = 0L;
+                    for (int k = 0; k < valoresPorLong; k++) {
+                        int i = li * valoresPorLong + k;
+                        if (i >= 4096) { break; }    // el ultimo long va a medias
+                        int x = i & 15;
+                        int z = (i >> 4) & 15;
+                        int y = i >> 8;
+                        int lx = cx * 16 + x;
+                        int ly = sy * 16 + y;
+                        int lz = cz * 16 + z;
+                        int id = ids[lx + blocksX * (ly + blocksY * lz)];
+                        v |= ((long)id) << (k * bits);
+                        if (primero == -2) {
+                            primero = id;
+                        } else if (id != primero) {
+                            uniformeItem = 0;
+                        }
+                        if (tabVacio[id] != 0) {
+                            na++;
+                            if (tabTickBloque[id] != 0) { tk++; }
+                        }
+                        if (tabFluido[id] != 0) {
+                            na++;
+                            nf++;
+                            if (tabTickFluido[id] != 0) { tkf++; }
+                        }
                     }
-                    if (tabFluido[id] != 0) {
-                        na++;
-                        nf++;
-                        if (tabTickFluido[id] != 0) { tkf++; }
-                    }
-                    int li = i / valoresPorLong;
-                    int sh = (i - li * valoresPorLong) * bits;
-                    longs[base + li] |= ((long)id) << sh;
+                    longs[base + li] = v;
                 }
-                uniforme[sec] = uni == 1 ? primero : -1;
-                noAire[sec] = na;
-                ticking[sec] = tk;
-                tickingFluido[sec] = tkf;
-                fluidoCuenta[sec] = nf;
+
+                naL[tid] = na;
+                nfL[tid] = nf;
+                tkL[tid] = tk;
+                tkfL[tid] = tkf;
+                uniL[tid] = (uniformeItem == 1) ? primero : -1;
+                barrier(CLK_LOCAL_MEM_FENCE);
+                if (tid == 0) {
+                    int a = 0;
+                    int f = 0;
+                    int t = 0;
+                    int tf = 0;
+                    int uni = -2;
+                    for (int w = 0; w < lws; w++) {
+                        a += naL[w];
+                        f += nfL[w];
+                        t += tkL[w];
+                        tf += tkfL[w];
+                        int u = uniL[w];
+                        if (u == -2) { continue; }      // work-item sin longs: neutro
+                        if (u < 0) {
+                            uni = -1;
+                        } else if (uni == -2) {
+                            uni = u;
+                        } else if (uni != u) {
+                            uni = -1;
+                        }
+                    }
+                    uniforme[sec] = (uni == -2) ? -1 : uni;
+                    noAire[sec] = a;
+                    ticking[sec] = t;
+                    tickingFluido[sec] = tf;
+                    fluidoCuenta[sec] = f;
+                }
             }
             """;
 
@@ -455,6 +514,14 @@ public final class OrganelliumCoralGpu {
             return this.bufTopes;
         }
 
+        /**
+         * [DELTA] (2026-10-26) El buffer de ALTURAS de la corona (bx*bz ints). Lo escribe `corona`
+         * y lo lee el cull del `rinon`: no cuesta ninguna subida extra.
+         */
+        public long bufHeights() {
+            return this.bufHeights;
+        }
+
         public int bits() {
             return this.bits;
         }
@@ -658,7 +725,9 @@ public final class OrganelliumCoralGpu {
             CL10.clSetKernelArg1p(kEmpaquetar, 17, cons.bufTickingFluido);
             CL10.clSetKernelArg1p(kEmpaquetar, 18, cons.bufFluidoCuenta);
             int secTotal = cons.secX * cons.secY * cons.secZ;
-            dispatch(dev, kEmpaquetar, secTotal, "empaquetar");
+            // [DELTA] (2026-10-26) UN WORK-GROUP POR SECCION (lws=128): 384 grupos en vez de
+            // 384 work-items sueltos. La reduccion de contadores vive en `__local` del grupo.
+            dispatchLws(dev, kEmpaquetar, (long) secTotal * 128L, 128, "empaquetar");
 
             ByteBuffer crudo = BufferUtils.createByteBuffer(cons.longs.length * 8);
             CL10.clEnqueueReadBuffer(dev.queue(), cons.bufLongs, true, 0L, crudo, null, null);
@@ -726,10 +795,20 @@ public final class OrganelliumCoralGpu {
             !"false".equalsIgnoreCase(System.getProperty("organellium.coral.unaCola", "true"));
 
     private static void dispatch(OrganelliumGpuDevice dev, long kern, int n, String etapa) {
+        dispatchLws(dev, kern, ((long) n + 63L) / 64L * 64L, 64, etapa);
+    }
+
+    /**
+     * [DELTA] (2026-10-26) Dispatch con `gws`/`lws` EXPLICITOS. Lo necesita `empaquetar`, que
+     * trabaja **un work-group por seccion** (la reduccion de contadores es por grupo: el reparto
+     * no puede ser un `n` redondeado).
+     */
+    private static void dispatchLws(OrganelliumGpuDevice dev, long kern, long gwsTotal, int lwsValor,
+                                    String etapa) {
         PointerBuffer gws = MemoryUtil.memCallocPointer(1);
-        gws.put(0, ((long) n + 63L) / 64L * 64L);
+        gws.put(0, gwsTotal);
         PointerBuffer lws = MemoryUtil.memCallocPointer(1);
-        lws.put(0, 64);
+        lws.put(0, lwsValor);
         long tEnq0 = System.nanoTime();
         CL10.clEnqueueNDRangeKernel(dev.queue(), kern, 1, null, gws, lws, null,
                 GpuPerfil.evento(etapa));
@@ -752,7 +831,7 @@ public final class OrganelliumCoralGpu {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU coral] etapa LENTA: {} n={} enq={}ms fin={}ms"
                             + " (medias: enq={}us fin={}us en {} ops)",
-                    etapa, n, msEnq, msFin,
+                    etapa, gwsTotal, msEnq, msFin,
                     GPU_ENQ_NS.get() / Math.max(1, GPU_OPS.get()) / 1000L,
                     GPU_FIN_NS.get() / Math.max(1, GPU_OPS.get()) / 1000L, GPU_OPS.get());
         }
