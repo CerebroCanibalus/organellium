@@ -112,6 +112,14 @@ public final class OrganelliumCoralBigote {
      * Consume lo acumulado: cada celda se produce una vez.
      */
     public static float[] tomar(OrganelliumCoral.Cell cell) {
+        // [DELTA] (2026-10-26) KILL-SWITCH de la barba (biseccion). Si se apaga, `corona`/`monda`
+        // reciben 0 y el terreno es la regla del campo pura. Con esto se separa "el campo esta mal"
+        // de "la barba lo empuja": `monda` suma `field + beard`, asi que una barba positiva arriba
+        // convierte en ROCA una columna cuyo campo es AIRE (y la sonda del campo, que no la suma,
+        // no lo ve). (o_O)
+        if ("false".equalsIgnoreCase(System.getProperty("organellium.coral.barba", "true"))) {
+            return null;
+        }
         java.util.Map<Long, Barba> m = ACUM.remove(claveDeCelda(cell));
         if (m == null || m.isEmpty()) {
             return null;

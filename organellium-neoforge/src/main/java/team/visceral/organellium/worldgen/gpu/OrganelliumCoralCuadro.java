@@ -475,7 +475,7 @@ public final class OrganelliumCoralCuadro {
         OrganelliumCoralGpu.topes(dev, cons, bx, by, bz, idAire);
         long hTop = hito(dev, "topes", reparto, hCom);
         long t5c = System.nanoTime();
-        if (tablasDev != null) {
+        if (REGLAS && tablasDev != null) {
             try {
                 OrganelliumCoralReglas.aplicarEnDispositivo(dev, programa,
                         tablasDev[0], tablasDev[1], tablasDev[2], tablasDev[3], tablasDev[4],
@@ -487,7 +487,7 @@ public final class OrganelliumCoralCuadro {
                     org.lwjgl.opencl.CL10.clReleaseMemObject(b);
                 }
             }
-        } else {
+        } else if (REGLAS) {
             OrganelliumCoralReglas.aplicarEn(dev, programa, tablasReglas, cons.bufIds(),
                     cons.bufTopes(), bx, by, bz, bx0, by0, bz0, idRoca, idAgua, idLava, idAire);
         }
@@ -999,6 +999,10 @@ public final class OrganelliumCoralCuadro {
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_BARBA_N =
             new java.util.concurrent.atomic.AtomicInteger();
     
+    /** [DELTA] (2026-10-26) Kill-switch de las REGLAS DE SUPERFICIE (biseccion, default ON). */
+    private static final boolean REGLAS =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.reglas", "true"));
+
     /** [DELTA] (2026-10-26) Cuantas COLUMNAS con muro se vuelcan (12 MB de VRAM cada una: 3). */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_COLUMNA =
             new java.util.concurrent.atomic.AtomicInteger();

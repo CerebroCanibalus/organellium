@@ -948,6 +948,17 @@ public final class OrganelliumDfClCompiler {
         // MISMA fonction redeclararian ccx/sx/dx (el error del compilador OpenCL: "redefinition
         // of 'ccx'"). El "modo esquinas" tiene ese mismo bug latente (c0..c7).
         String p = "s" + slot + "_";
+        // [DELTA] (2026-10-26) EL ORIGEN DE LA CELDA ESTA HORNEADO, y es el bug del dia. Aqui se
+        // emiten `sp.firstX()/firstY()/firstZ()` como LITERALES en el fuente del kernel, mientras
+        // el kernel `upsample` RECIBE `firstX/firstY/firstZ` como argumentos (los pone
+        // `upsampleEn` por celda). Y la sesion de la medula se cachea POR ARBOL (`compartida`), asi
+        // que la PRIMERA celda compilada deja su origen grabado para TODAS las demas. Medido
+        // volcando el fuente: el juego tenia `(cx - 0) / 4` y el test `(cx - -64) / 4` => para una
+        // celda en (-64,64) el `ccx` salia NEGATIVO y leia nodos de reticula equivocados.
+        // OJO: NO se puede sustituir por los argumentos `firstX/firstY/firstZ` sin mas: este codigo
+        // NO aterriza en el cuerpo de `upsample`, sino en una funcion auxiliar que NO los recibe
+        // (medido: `error: use of undeclared identifier 'firstX'`). El arreglo correcto es pasarlos
+        // a esa funcion, o compilar la sesion POR GEOMETRIA. (o_O)
         sb.append(String.format("    int %sccx = (%s - %d) / %d;\n", p, ix, sp.firstX(), cw));
         sb.append(String.format("    int %sccy = (%s - %d) / %d;\n", p, iy, sp.firstY(), ch));
         sb.append(String.format("    int %sccz = (%s - %d) / %d;\n", p, iz, sp.firstZ(), cw));
@@ -1642,6 +1653,27 @@ public final class OrganelliumDfClCompiler {
                             + " colSlots={} (0 = ColCache no tendria NADA que cachear)",
                     fillerOrder.size(), slotParams.latSize(), srcOutSlots.length(),
                     colSlotInnerFns.size());
+            // [DELTA] (2026-10-26) VOLCADO DEL KERNEL `upsample` (srcOutSlots), donde vive la
+            // EXPRESION del arbol: es lo que dice si el arbol del JUEGO (JSON del jar) y el del
+            // TEST (datagen) son el mismo. Medido: 22.621 chars en el juego y 22.651 en el test.
+            // Se ato a `organellium.gpu.profiling` porque `organellium.dfcl.dump` NO llega al JVM
+            // del juego (landmine del reforward), y a `java.io.tmpdir` porque el juego corre en
+            // `run/` y una ruta relativa se pierde. (o_O)
+            String tag = System.getProperty("organellium.dfcl.dump");
+            if (tag == null && Boolean.getBoolean("organellium.gpu.profiling")) {
+                tag = "juego";
+            }
+            if (tag != null && !tag.isEmpty()) {
+                try {
+                    java.nio.file.Path p = java.nio.file.Path.of(
+                            System.getProperty("java.io.tmpdir"), "upsample_" + tag + ".cl");
+                    java.nio.file.Files.writeString(p, srcOutSlots);
+                    LOGGER.info("[W-GPU dfcl] upsample volcado a {} ({} chars)",
+                            p, srcOutSlots.length());
+                } catch (Throwable t) {
+                    LOGGER.warn("[W-GPU dfcl] volcado de upsample fallo: {}", t.toString());
+                }
+            }
             java.util.List<DensityFunction> innerDfsSlots = new java.util.ArrayList<>();
             for (String fn : colSlotInnerFns) {
                 for (var e : funcCache.entrySet()) {

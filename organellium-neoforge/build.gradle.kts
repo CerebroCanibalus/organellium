@@ -113,6 +113,17 @@ tasks.withType<Test>().configureEach {
     // [DELTA] (2026-10-26) SONDA DE COLUMNA: vuelca campo/barba/mascara/bloque de una coordenada.
     providers.systemProperty("organellium.coral.sonda").orNull
         ?.let { systemProperty("organellium.coral.sonda", it) }
+    // [DELTA] (2026-10-26) KILL-SWITCH del volcado empaquetado (A/B contra el bloque-a-bloque).
+    providers.systemProperty("organellium.coral.volcar.empaquetado").orNull
+        ?.let { systemProperty("organellium.coral.volcar.empaquetado", it) }
+    // [DELTA] (2026-10-26) BISECCION de la cadena del coral: reglas de superficie y barba.
+    providers.systemProperty("organellium.coral.reglas").orNull
+        ?.let { systemProperty("organellium.coral.reglas", it) }
+    providers.systemProperty("organellium.coral.barba").orNull
+        ?.let { systemProperty("organellium.coral.barba", it) }
+    // [DELTA] (2026-10-26) Volcado del fuente CL para comparar el arbol del JUEGO con el del TEST.
+    providers.systemProperty("organellium.dfcl.dump").orNull
+        ?.let { systemProperty("organellium.dfcl.dump", it) }
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true

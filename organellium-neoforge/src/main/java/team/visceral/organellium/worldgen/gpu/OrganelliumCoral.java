@@ -106,6 +106,10 @@ public final class OrganelliumCoral {
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_RETICULA =
             new java.util.concurrent.atomic.AtomicInteger();
 
+    /** [DELTA] (2026-10-26) Sonda de la reticula del TECHO (j=47/j=48) en la celda del muro. */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_LATIZ =
+            new java.util.concurrent.atomic.AtomicInteger();
+
     public static final class Session {
 
         private final Cell cell;
@@ -128,6 +132,24 @@ public final class OrganelliumCoral {
                 fillerTrees.add(OrganelliumDfClCompiler.compile(filler, null, true));
             }
             this.medula = OrganelliumGpuMedula.compartida(tree, cell.slotParams());
+            // [DELTA] (2026-10-26) VOLCADO DEL FUENTE CL DEL JUEGO, para compararlo con el del test.
+            // El test construye el mundo con `NoiseRouterData.bootstrap()` (DATAGEN) y el juego lee
+            // el JSON del jar. Medido: programa=22621 chars en el juego y 22651 en el test => SON
+            // DISTINTOS, o sea que todos los tests de paridad han validado un arbol que el juego NO
+            // usa. Este volcado dice DONDE difieren. (o_O)
+            String dumpDfcl = System.getProperty("organellium.dfcl.dump");
+            if (dumpDfcl != null && !dumpDfcl.isEmpty()) {
+                try {
+                    java.nio.file.Files.writeString(java.nio.file.Path.of(dumpDfcl),
+                            tree.kernelSource);
+                    org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                            "[W-GPU dfcl] fuente del JUEGO volcado a {} ({} chars)",
+                            dumpDfcl, tree.kernelSource.length());
+                } catch (Throwable t) {
+                    org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                            "[W-GPU dfcl] volcado fallo: {}", t.toString());
+                }
+            }
             this.packed = new float[fillerTrees.size() * cell.latSize()];
             this.scratch = new double[cell.latSize()];
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU")
@@ -371,6 +393,28 @@ public final class OrganelliumCoral {
                         cell.startX(), cell.startZ(), mundoY, mundoZ,
                         cell.startX(), packed[idx0],
                         cell.startX() + (nx - 1) * cell.cellW(), packed[idxN]);
+            }
+            if (!falta) {
+                // [DELTA] (2026-10-26) LA RETICULA EN EL TECHO, EN EL JUEGO. Es la ultima pieza que
+                // nunca se volco: el test (con la reticula del productor) da la superficie en 63..70
+                // y el juego un pilar de 3 columnas en y=316..319. Si los nodos j=47/j=48 difieren
+                // aqui de los del test, el problema esta en la reticula que llega al juego.
+                if (Boolean.getBoolean("organellium.gpu.profiling")
+                        && cell.startX() == -64 && cell.startZ() == 64
+                        && SONDA_LATIZ.incrementAndGet() <= 2) {
+                    int nx = cell.nx();
+                    int nz = cell.nz();
+                    for (int f = 0; f < fillerTrees.size(); f++) {
+                        int base = f * cell.latSize();
+                        org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                                "[W-GPU latiz] f={} i=14 k=0: j47={} j48={} | k=1: j47={} j48={}",
+                                f,
+                                packed[base + 14 + nx * 0 + nx * nz * 47],
+                                packed[base + 14 + nx * 0 + nx * nz * 48],
+                                packed[base + 14 + nx * 1 + nx * nz * 47],
+                                packed[base + 14 + nx * 1 + nx * nz * 48]);
+                    }
+                }
             }
             return !falta;
         }

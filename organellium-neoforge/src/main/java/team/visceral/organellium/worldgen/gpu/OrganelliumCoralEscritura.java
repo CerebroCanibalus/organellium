@@ -180,6 +180,16 @@ public final class OrganelliumCoralEscritura {
     /** [DELTA] Gate del salteo aire-sobre-aire (`organellium.coral.volcar.skipAir`). */
     private static final boolean SKIP_AIRE =
             !"false".equalsIgnoreCase(System.getProperty("organellium.coral.volcar.skipAir", "true"));
+
+    /** [DELTA] (2026-10-26) Sonda del TOPE en la escritura (gate: `organellium.gpu.profiling`). */
+    private static final boolean SONDA_TOPE = Boolean.getBoolean("organellium.gpu.profiling");
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_TOPE_N =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** [DELTA] (2026-10-26) Kill-switch del camino empaquetado (default ON). */
+    private static final boolean EMPAQUETADO =
+            !"false".equalsIgnoreCase(
+                    System.getProperty("organellium.coral.volcar.empaquetado", "true"));
     /**
      * [DELTA] Gate del camino de seccion uniforme (`organellium.coral.volcar.uniformes`).
      *
@@ -383,7 +393,16 @@ public final class OrganelliumCoralEscritura {
      * que el llamador las marque ({@code chunk.markPosForPostprocessing}).
      */
     public static List<BlockPos> volcar(Cuadro cuadro, net.minecraft.world.level.chunk.ChunkAccess chunk) {
-        if (cuadro.secciones() != null) {
+        // [DELTA] (2026-10-26) EL CAMINO EMPAQUETADO SE PUEDE APAGAR. Es el cambio fundamental que
+        // el General senala: la celda ya no se escribe bloque a bloque, se empaqueta en `long[]` y
+        // `instalarEmpaquetada` la instala ENTERA. Ahi las coordenadas ya NO son `x + 16z + 256y`:
+        // son aritmetica de bits (`indice * bits`, `>> 6`, `& 63`) sobre el indice de seccion
+        // `((cz*secX+cx)*secY+sy)`. Un error ahi no rompe un bloque: rompe SECCIONES enteras, que es
+        // exactamente lo medido (5120 bloques = 16x16x20 en TODAS las columnas de un chunk, y 0 con
+        // el coral apagado). El camino bloque-a-bloque (`enSeccion`) sigue intacto: con
+        // `-Dorganellium.coral.volcar.empaquetado=false` se usa el, y si el mundo sale limpio, el
+        // culpable es el empaquetado. (o_O)
+        if (cuadro.secciones() != null && EMPAQUETADO) {
             return volcarEmpaquetado(cuadro, chunk);
         }
         List<BlockPos> fluidos = new ArrayList<>();
@@ -454,6 +473,18 @@ public final class OrganelliumCoralEscritura {
             if (e.uniforme()[sec] == aire && seccion.hasOnlyAir()) {
                 SECCIONES_AIRE.incrementAndGet();
                 continue;
+            }
+            // [DELTA] (2026-10-26) SONDA DEL TOPE: que pasa con las secciones de arriba. Si el
+            // campo es AIRE y la seccion del chunk ya es AIRE, el salteo deberia dispararse; si no
+            // se dispara y se instala, el tope entero se vuelve solido (medido: 5120 bloques =
+            // 16x16x20 en TODAS las columnas de un chunk, y 0 con el coral apagado). (o_O)
+            if (SONDA_TOPE && cuadro.startY() + sy * 16 >= 288 && SONDA_TOPE_N.incrementAndGet() <= 24) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-Coral").info(
+                        "[W-GPU volcar] chunk({},{}) sy={} (y={}) sec={} uniforme={} aire={}"
+                                + " hasOnlyAir={} bits={} longsPorSeccion={} longsTotal={}",
+                        chunk.getPos().x, chunk.getPos().z, sy, cuadro.startY() + sy * 16, sec,
+                        e.uniforme()[sec], aire, seccion.hasOnlyAir(), e.bits(),
+                        e.longsPorSeccion(), e.longs() == null ? -1 : e.longs().length);
             }
             instalarEmpaquetada(seccion, estados, e, sec);
             // [DELTA] (2026-10-23) EL CHUNK TIENE QUE QUEDAR MARCADO COMO MODIFICADO.

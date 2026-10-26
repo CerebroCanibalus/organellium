@@ -149,6 +149,18 @@ class CampoVsVanillaTest {
             }
         }
         Assumptions.assumeTrue(servido, "el productor no sirvio la reticula en 180 s");
+
+        // [DELTA] (2026-10-26) LA RETICULA DEL TECHO, LOS MISMOS CUATRO NUMEROS QUE IMPRIME EL
+        // JUEGO (`[W-GPU latiz]`) en la celda del muro. Si aqui coinciden con los del juego y el
+        // campo NO coincide, el fallo esta en la medula; si NO coinciden, el productor da reticulas
+        // distintas al test y al juego con la misma funcion y las mismas coordenadas. (o_O)
+        for (int f = 0; f < nFillers; f++) {
+            int base = f * latSize;
+            System.out.printf("[latiz] f=%d i=14 k=0: j47=%s j48=%s | k=1: j47=%s j48=%s%n", f,
+                    packed[base + 14 + nx * nz * 47], packed[base + 14 + nx * nz * 48],
+                    packed[base + 14 + nx + nx * nz * 47],
+                    packed[base + 14 + nx + nx * nz * 48]);
+        }
         System.out.printf("%n[campo] fillers=%d latSize=%d celda=(%d,%d) minYCell=%d%n",
                 nFillers, latSize, CELL_X, CELL_Z, minYCell);
 
@@ -158,6 +170,17 @@ class CampoVsVanillaTest {
         int bx = cell.blocksX();
         int by = cell.blocksY();
         int bz = cell.blocksZ();
+
+        // [DELTA] (2026-10-26) EL BLOQUE EXACTO DEL PILAR. El juego mide +0,023394167 en
+        // (mundo -7, y=319, z=65) = local (57, 383, 1). Aqui se imprime el de la MISMA celda,
+        // MISMA fila y MISMA columna. Si coincide, el campo es el mismo y el fallo esta en como lo
+        // LEE la corona; si no, la medula da campos distintos con la MISMA reticula (ya comprobada
+        // bit-identica entre juego y test). (o_O)
+        for (int y : new int[]{376, 380, 382, 383}) {
+            System.out.printf("[bloque] local(57,%d,1) mundo(%d,%d,%d) = %s%n",
+                    y, CELL_X + 57, y0 + y, CELL_Z + 1,
+                    campo[57 + bx * (y + by * 1)]);
+        }
 
         // LA REFERENCIA: Java en los MISMOS bloques. Una franja (x=0..63, z=0, todas las Y):
         // 24.576 evaluaciones, suficiente para ver el signo, la escala y la forma.
