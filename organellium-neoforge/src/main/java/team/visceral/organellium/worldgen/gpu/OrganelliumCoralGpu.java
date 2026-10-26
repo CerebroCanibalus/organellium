@@ -305,6 +305,16 @@ public final class OrganelliumCoralGpu {
     private static long kComponer;
     private static long kTopes;
     private static long kEmpaquetar;
+    // [DELTA] (2026-10-26) SUB-MEDICION DEL HOST EN `empaquetar` (ver `empaquetarEncolar`).
+    // La ventana entera no distingue "crear tablas" de "leer de vuelta": estos tres la parten.
+    private static final java.util.concurrent.atomic.AtomicLong EMP_TABLAS_NS =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong EMP_DISPATCH_NS =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong EMP_READS_NS =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong EMP_N =
+            new java.util.concurrent.atomic.AtomicLong();
 
     private OrganelliumCoralGpu() {
     }
@@ -541,9 +551,71 @@ public final class OrganelliumCoralGpu {
             return this.secX * this.secY * this.secZ;
         }
 
+        /**
+         * [DELTA] (2026-10-26) LAS 4 TABLAS DE CUENTAS, UNA VEZ POR CONSTRUCCION.
+         *
+         * <p>POR QUE: `empaquetarEncolar` creaba y liberaba **4 `clCreateBuffer` POR CELDA** para
+         * unas tablas que solo dependen de la PALETA (constante del mundo). `clCreateBuffer` no es
+         * gratis y el driver puede sincronizar con la cola — justo cuando el pipeline va por
+         * delante y mas caro sale. Medido: la ventana de `empaquetar` es 26-40 ms en el lattice
+         * normal y 53-101 en el grueso, con el kernel aislado en 3 ms => casi todo es host, no GPU.
+         *
+         * <p>`hashTablas` identifica el CONTENIDO de las tablas (no la identidad de los arrays, que
+         * se recrean por celda): si cambia la paleta, se rehacen. (μ_μ)
+         */
+        private long bVacio;
+        private long bFluido;
+        private long bTk;
+        private long bTkf;
+        private long hashTablas;
+
+        private static long hashDe(int[] a, int[] b, int[] c, int[] d) {
+            long h = 1125899906842597L;
+            for (int[] x : new int[][]{a, b, c, d}) {
+                for (int v : x) {
+                    h = 31L * h + v;
+                }
+            }
+            return h == 0L ? 1L : h;
+        }
+
+        /** [DELTA] Las 4 tablas en VRAM, creadas la primera vez y reusadas en cada celda. */
+        long[] tablasEnDevice(OrganelliumGpuDevice dev, int[] vacio, int[] fluido,
+                              int[] tickBloque, int[] tickFluido) {
+            long h = hashDe(vacio, fluido, tickBloque, tickFluido);
+            if (this.bVacio != 0 && this.hashTablas == h) {
+                return new long[]{this.bVacio, this.bFluido, this.bTk, this.bTkf};
+            }
+            for (long b : new long[]{this.bVacio, this.bFluido, this.bTk, this.bTkf}) {
+                if (b != 0) {
+                    CL10.clReleaseMemObject(b);
+                }
+            }
+            IntBuffer err = BufferUtils.createIntBuffer(1);
+            this.bVacio = ints(dev.context(), vacio, err);
+            this.bFluido = ints(dev.context(), fluido, err);
+            this.bTk = ints(dev.context(), tickBloque, err);
+            this.bTkf = ints(dev.context(), tickFluido, err);
+            this.hashTablas = h;
+            if (this.bVacio == 0 || this.bFluido == 0 || this.bTk == 0 || this.bTkf == 0) {
+                throw new IllegalStateException("clCreateBuffer(tablas de cuentas) fallo (o_O)");
+            }
+            return new long[]{this.bVacio, this.bFluido, this.bTk, this.bTkf};
+        }
+
         @Override
         public void close() {
             GpuTelemetria.vramBaja(this.vramBytes);
+            for (long b : new long[]{this.bVacio, this.bFluido, this.bTk, this.bTkf}) {
+                if (b != 0) {
+                    CL10.clReleaseMemObject(b);
+                }
+            }
+            this.bVacio = 0;
+            this.bFluido = 0;
+            this.bTk = 0;
+            this.bTkf = 0;
+            this.hashTablas = 0;
             for (long b : new long[]{this.bufField, this.bufLat, this.bufHeights, this.bufRoca,
                     this.bufFluido, this.bufIds, this.bufTopes, this.bufLongs, this.bufUniforme,
                     this.bufNoAire, this.bufTicking, this.bufTickingFluido, this.bufFluidoCuenta}) {
@@ -731,13 +803,14 @@ public final class OrganelliumCoralGpu {
             throw new IllegalStateException("la construccion del coral no cuadra con sus bits ("
                     + bits + ") (o_O)");
         }
-        long ctx = dev.context();
-        IntBuffer err = BufferUtils.createIntBuffer(1);
-        long bVacio = ints(ctx, tabVacio, err);
-        long bFluido = ints(ctx, tabFluido, err);
-        long bTk = ints(ctx, tabTickBloque, err);
-        long bTkf = ints(ctx, tabTickFluido, err);
-        try {
+        long tTab0 = System.nanoTime();
+        long[] tab = cons.tablasEnDevice(dev, tabVacio, tabFluido, tabTickBloque, tabTickFluido);
+        long bVacio = tab[0];
+        long bFluido = tab[1];
+        long bTk = tab[2];
+        long bTkf = tab[3];
+        long tTab = System.nanoTime() - tTab0;
+        {
             CL10.clSetKernelArg1p(kEmpaquetar, 0, cons.bufIds);
             CL10.clSetKernelArg1p(kEmpaquetar, 1, bVacio);
             CL10.clSetKernelArg1p(kEmpaquetar, 2, bFluido);
@@ -758,25 +831,41 @@ public final class OrganelliumCoralGpu {
             CL10.clSetKernelArg1p(kEmpaquetar, 17, cons.bufTickingFluido);
             CL10.clSetKernelArg1p(kEmpaquetar, 18, cons.bufFluidoCuenta);
             int secTotal = cons.secX * cons.secY * cons.secZ;
+            long tDis0 = System.nanoTime();
             dispatchLws(dev, kEmpaquetar, (long) secTotal * 128L, 128, "empaquetar");
+            long tDis = System.nanoTime() - tDis0;
 
+            long tRd0 = System.nanoTime();
             long[] bufs = {cons.bufUniforme, cons.bufNoAire, cons.bufTicking,
                     cons.bufTickingFluido, cons.bufFluidoCuenta};
             for (int i = 0; i < bufs.length; i++) {
                 CL10.clEnqueueReadBuffer(dev.queue(), bufs[i], false, 0L, cuentas[i], null, null);
             }
             PointerBuffer ev = MemoryUtil.memAllocPointer(1);
+            long leido;
             try {
                 CL10.clEnqueueReadBuffer(dev.queue(), cons.bufLongs, false, 0L, staging, null, ev);
-                return ev.get(0);
+                leido = ev.get(0);
             } finally {
                 MemoryUtil.memFree(ev);
             }
-        } finally {
-            liberar(bVacio);
-            liberar(bFluido);
-            liberar(bTk);
-            liberar(bTkf);
+            long tRd = System.nanoTime() - tRd0;
+            // [DELTA] (2026-10-26) LA VENTANA DE `empaquetar` ERA UNA CAJA NEGRA. Se medía entera
+            // (26-40 ms en el lattice normal, 53-101 en el grueso) con el kernel aislado en 3 ms,
+            // asi que el host se lleva casi todo — pero sin saber QUE del host. Estos tres
+            // contadores lo parten: tablas / dispatch / readbacks. (o_O)
+            EMP_TABLAS_NS.addAndGet(tTab);
+            EMP_DISPATCH_NS.addAndGet(tDis);
+            EMP_READS_NS.addAndGet(tRd);
+            long n = EMP_N.incrementAndGet();
+            if ((n & 31L) == 0L) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU empaquetar] host medio en {} celdas: tablas={}us dispatch={}us"
+                                + " readbacks={}us (kernel aparte)",
+                        n, EMP_TABLAS_NS.get() / n / 1000L, EMP_DISPATCH_NS.get() / n / 1000L,
+                        EMP_READS_NS.get() / n / 1000L);
+            }
+            return leido;
         }
     }
 

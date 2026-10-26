@@ -172,6 +172,16 @@ public final class OrganelliumCoralEnganche {
             Integer.getInteger("organellium.coral.motor.fallos", 3));
 
     /**
+     * [DELTA] (2026-10-26) TECHO del presupuesto adaptativo de espera (2 s por defecto).
+     *
+     * <p>Un fill de 16 chunks por CPU son ~700 ms; por encima de 2 s esperar sale peor que ceder
+     * la celda. El techo tambien evita que un motor atascado cuelgue el worldgen sin limite.
+     * `-Dorganellium.coral.motor.espera.max.ms`. (o_O)
+     */
+    private static final long TOPE_ESPERA_MOTOR_NS = Math.max(1L,
+            Long.getLong("organellium.coral.motor.espera.max.ms", 2000L)) * 1_000_000L;
+
+    /**
      * [DELTA] (2026-10-26, ADR 0017) PRODUCCION A DEMANDA (`organellium.coral.motor.demanda`).
      *
      * <p>**DEFAULT OFF**: el camino esta INCOMPLETO. `producir()` solo COSECHA, pero el latido
@@ -238,6 +248,20 @@ public final class OrganelliumCoralEnganche {
     volatile boolean motorCpu;
     /** [DELTA] (2026-10-26) Esperas fallidas SEGUIDAS del motor GPU (se resetea al entregar). */
     volatile int fallosMotor;
+
+    /**
+     * [DELTA] (2026-10-26) PRESUPUESTO DE ESPERA ADAPTATIVO (ns).
+     *
+     * <p>POR QUE: `ESPERA_MOTOR_NS` era un valor FIJO de 250 ms. Un productor que entrega
+     * sistematicamente "una ronda tarde" (el diferido: ~173 ms de produccion + cola) fallaba
+     * siempre, y `FALLOS_PARA_CPU` condenaba el mundo ENTERO a CPU — medido: el 100 % de los
+     * chunks acababan en el fill de CPU (`FastNoise attempts=413`, `sin-arbol=100 %`).
+     *
+     * <p>Con presupuesto adaptativo un fallo lo DOBLA (hasta 2 s) y un acierto lo RECORTA a la
+     * mitad (hasta el suelo): el sistema converge al tiempo real de entrega en vez de rendirse.
+     * Es la diferencia entre "el productor no llega" y "el productor llega 100 ms tarde". (μ_μ)
+     */
+    volatile long esperaMotorNs = ESPERA_MOTOR_NS;
 
     /** [DELTA] (2026-10-26) Celdas CEDIDAS (decision FALSE), separadas de `porCuadroNulo`. */
     volatile int porCeldaCedida;
@@ -539,7 +563,7 @@ public final class OrganelliumCoralEnganche {
             // [DELTA] (2026-10-26, ADR 0017) MOTOR UNICO: en modo GPU se ESPERA la celda. Si se
             // agota el plazo se cede LA CELDA (no el chunk) y se cuenta el fallo; a los N fallos
             // seguidos el MUNDO entero pasa a CPU. Nunca se mezcla dentro de una celda. (•_•)
-            long limite = System.nanoTime() + ESPERA_MOTOR_NS;
+            long limite = System.nanoTime() + est.esperaMotorNs;
             // [DELTA] (2026-10-26) La espera se paga UNA vez por celda (ver `esperadas`).
             if (!est.esperadas.add(celda.clave())) {
                 limite = System.nanoTime();   // ya espero otro chunk de esta celda: no repetir
@@ -556,14 +580,26 @@ public final class OrganelliumCoralEnganche {
             if (cuadro != null) {
                 est.decididas.put(celda.clave(), Boolean.TRUE);
                 est.fallosMotor = 0;
+                // [DELTA] (2026-10-26) EL SISTEMA APRENDE: entrego con holgura => recorto la espera.
+                est.esperaMotorNs = Math.max(ESPERA_MOTOR_NS, est.esperaMotorNs / 2L);
             } else if (!est.motorCpu) {
-                if (++est.fallosMotor >= FALLOS_PARA_CPU) {
-                    est.motorCpu = true;
-                    org.slf4j.LoggerFactory.getLogger("Organellium-Coral").error(
-                            "[Coral] MOTOR -> CPU en ({},{}) tras {} esperas fallidas: el coral no"
-                                    + " entrega al ritmo del worldgen. El mundo sigue en CPU"
-                                    + " (ADR 0017: nunca dos motores en el mismo mundo).",
-                            celda.clave(), est.fallosMotor);
+                est.fallosMotor++;
+                long antes = est.esperaMotorNs;
+                est.esperaMotorNs = Math.min(TOPE_ESPERA_MOTOR_NS, est.esperaMotorNs * 2L);
+                if (est.fallosMotor == FALLOS_PARA_CPU) {
+                    // [DELTA] (2026-10-26, ADR 0017) AQUI SE CONDENABA EL MUNDO A CPU.
+                    // POR QUE YA NO: `motorCpu = true` convertia un PICO DE LATENCIA en un mundo
+                    // entero en CPU para siempre. Con el productor diferido eso era SISTEMATICO:
+                    // 3 esperas de 250 ms y el 100 % de los chunks se iban al fill de CPU
+                    // (`FastNoise attempts=413`, medido). ADR 0017 dice que el motor se elige UNA
+                    // vez, no que lo elija una carrera. Ahora se SUBE EL PRESUPUESTO y se cuenta:
+                    // si el coral no llega ni con 2 s, las celdas se ceden una a una (frontera por
+                    // celda, nunca dos motores a la vez) y el aviso lo dice. (¬_¬)
+                    org.slf4j.LoggerFactory.getLogger("Organellium-Coral").warn(
+                            "[Coral] {} esperas fallidas en ({},{}) SIN condenar el mundo: subo el"
+                                    + " presupuesto de {} a {} ms y sigo en GPU",
+                            est.fallosMotor, celda.clave(), antes / 1_000_000L,
+                            est.esperaMotorNs / 1_000_000L);
                 }
             }
         }
