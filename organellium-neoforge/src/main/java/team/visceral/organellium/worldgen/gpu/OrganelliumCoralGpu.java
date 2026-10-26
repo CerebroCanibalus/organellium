@@ -765,11 +765,10 @@ public final class OrganelliumCoralGpu {
             int[] ticking = new int[secTotal];
             int[] tickingFluido = new int[secTotal];
             int[] fluidoCuenta = new int[secTotal];
-            leerInts(dev, cons.bufUniforme, uniforme);
-            leerInts(dev, cons.bufNoAire, noAire);
-            leerInts(dev, cons.bufTicking, ticking);
-            leerInts(dev, cons.bufTickingFluido, tickingFluido);
-            leerInts(dev, cons.bufFluidoCuenta, fluidoCuenta);
+            leerIntsEnLote(dev,
+                    new long[]{cons.bufUniforme, cons.bufNoAire, cons.bufTicking,
+                            cons.bufTickingFluido, cons.bufFluidoCuenta},
+                    new int[][]{uniforme, noAire, ticking, tickingFluido, fluidoCuenta});
             return new OrganelliumCoralEscritura.Empaquetado(cons.secX, cons.secY, cons.secZ, bits,
                     longsPorSec, longs, uniforme, noAire, ticking, tickingFluido, fluidoCuenta);
         } finally {
@@ -875,6 +874,28 @@ public final class OrganelliumCoralGpu {
         }
         MemoryUtil.memFree(gws);
         MemoryUtil.memFree(lws);
+    }
+
+    /**
+     * [DELTA] (2026-10-26) LAS 5 CUENTAS EN **UNA** ESPERA. Antes eran 5 `leerInts` bloqueantes
+     * seguidos = 5 round-trips, cada uno con su latencia (y en cola in-order, cada uno espera a
+     * todo lo anterior). Ahora: 5 lecturas NO bloqueantes + UN `clFinish`. Mismos datos, una
+     * espera.
+     */
+    private static void leerIntsEnLote(OrganelliumGpuDevice dev, long[] bufs, int[][] dsts) {
+        IntBuffer[] outs = new IntBuffer[bufs.length];
+        long t = System.nanoTime();
+        for (int i = 0; i < bufs.length; i++) {
+            outs[i] = BufferUtils.createIntBuffer(dsts[i].length);
+            CL10.clEnqueueReadBuffer(dev.queue(), bufs[i], false, 0L, outs[i], null, null);
+        }
+        CL10.clFinish(dev.queue());
+        long bytes = 0L;
+        for (int i = 0; i < bufs.length; i++) {
+            outs[i].get(dsts[i]);
+            bytes += dsts[i].length * 4L;
+        }
+        GpuTelemetria.lectura(bytes, System.nanoTime() - t);
     }
 
     private static void leerInts(OrganelliumGpuDevice dev, long buf, int[] dst) {
