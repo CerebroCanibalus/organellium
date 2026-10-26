@@ -998,6 +998,10 @@ public final class OrganelliumCoralCuadro {
     /** [DELTA] (2026-10-26) Cuantas barras se censan (gratis, en RAM). */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_BARBA_N =
             new java.util.concurrent.atomic.AtomicInteger();
+
+    /** [DELTA] (2026-10-26) Cuantos biomas de piel se vuelcan (el sintoma de la arena roja). */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_BIOMA =
+            new java.util.concurrent.atomic.AtomicInteger();
     
     /** [DELTA] (2026-10-26) Kill-switch de las REGLAS DE SUPERFICIE (biseccion, default ON). */
     private static final boolean REGLAS =
@@ -1480,6 +1484,18 @@ public final class OrganelliumCoralCuadro {
                     if (ya == null) {
                         idBioma = tablaBiomas.id(a.bioma().en(wx, wz, alturas[col]));
                         biomasCelda.put(claveBioma, idBioma);
+                        // [DELTA] (2026-10-26) SONDA DEL BIOMA DE LA PIEL: el sintoma que reporta el
+                        // General es "la arena de playa sale arena roja", o sea que estas columnas
+                        // resuelven BADLANDS donde vanilla resuelve BEACH. El fuzz ya se verifico
+                        // fiel (`-2`, 8 esquinas, distanciaFiddle) y la clave del cache ya lleva la
+                        // Y, asi que lo que hay que ver es QUE bioma sale y en QUE Y. (o_O)
+                        if (SONDA_BIOMA.incrementAndGet() <= 10) {
+                            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                                    "[W-GPU bioma] columna({},{}) y={} -> {}",
+                                    wx, wz, alturas[col],
+                                    a.bioma().en(wx, wz, alturas[col]).unwrapKey()
+                                            .map(k -> k.location().toString()).orElse("?"));
+                        }
                     }
                 }
                 nBioma += System.nanoTime() - tb;

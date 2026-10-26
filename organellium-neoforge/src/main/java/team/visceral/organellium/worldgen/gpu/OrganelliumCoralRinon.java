@@ -1266,6 +1266,10 @@ public final class OrganelliumCoralRinon {
             new java.util.concurrent.atomic.AtomicLong();
     public static final java.util.concurrent.atomic.AtomicLong N_SUP_SCAN =
             new java.util.concurrent.atomic.AtomicLong();
+
+    /** [DELTA] (2026-10-26) Cuantas veces el barrido devuelve el centinela MAX_VALUE (throttle). */
+    public static final java.util.concurrent.atomic.AtomicInteger SONDA_CENTINELA =
+            new java.util.concurrent.atomic.AtomicInteger();
     public static final java.util.concurrent.atomic.AtomicLong MS_NIVEL =
             new java.util.concurrent.atomic.AtomicLong();
     public static final java.util.concurrent.atomic.AtomicLong MS_LAVA =
@@ -1359,6 +1363,17 @@ public final class OrganelliumCoralRinon {
             }
         }
         donde.marcar(qx, qz, nivel);
+        // [DELTA] (2026-10-26) SONDA DEL CENTINELA. `Integer.MAX_VALUE` significa "el barrido no
+        // encontro densidad > 0.390625 en NINGUNA Y". Es el centinela de vanilla, pero el acuifero
+        // lo usa como TOPE (`i = Math.min(i, j1)`) y `nivelAleatorio` hace
+        // `Math.min(maxSuperficie, i2)`: sin tope, el nivel sale de la Y de la celda (~300) y el
+        // agua sube al cielo. Ese es el unico camino que produce un pilar de agua por encima del
+        // terreno. Esta sonda dice si ocurre y DONDE, antes de tocar nada. (o_O)
+        if (nivel == Integer.MAX_VALUE && SONDA_CENTINELA.incrementAndGet() <= 12) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                    "[W-GPU centinela] superficie({},{}) = MAX_VALUE (sin densidad > {} en ninguna"
+                            + " Y): el acuifero se queda SIN TOPE aqui", qx, qz, UMBRAL_SUPERFICIE);
+        }
         MS_SUP_SCAN.addAndGet(System.nanoTime() - tScan);
         N_SUP_SCAN.incrementAndGet();
         return nivel;
