@@ -65,6 +65,17 @@ public final class PregenPhaseStats {
 
     private volatile boolean enabled;
 
+    /**
+     * [DELTA] (2026-10-26) CUANTOS HILOS HAY DENTRO DE UN PASO DE CHUNK, a la vez. Es la medida
+     * CRUDA del paralelismo: no se deriva de duraciones (que pueden medir el dispatch y no el
+     * trabajo, o romperse si `begin`/`end` no caen en el mismo hilo), se cuenta al entrar y salir.
+     * `pico` es el maximo visto; si sale 1, el pipeline es de un solo carril de verdad.
+     */
+    private final java.util.concurrent.atomic.AtomicInteger enCurso =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger pico =
+            new java.util.concurrent.atomic.AtomicInteger();
+
     private PregenPhaseStats() {
     }
 
@@ -90,6 +101,7 @@ public final class PregenPhaseStats {
         if (!enabled) {
             return;
         }
+        pico.accumulateAndGet(enCurso.incrementAndGet(), Math::max);
         long[] s = stack.get();
         int depth = (int) s[0];
         if (1 + 2 * (depth + 1) > s.length) {
@@ -109,6 +121,9 @@ public final class PregenPhaseStats {
     public void end(String phase) {
         if (!enabled) {
             return;
+        }
+        if (enCurso.decrementAndGet() < 0) {
+            enCurso.set(0);
         }
         long[] s = stack.get();
         int depth = (int) s[0];
@@ -176,8 +191,9 @@ public final class PregenPhaseStats {
 
         sb.append(String.format(Locale.ROOT,
                 "[Pregen] DISSECTION chunks=%d wall=%.1fs achieved=%.1f chunksPerSec "
-                        + "phaseWork=%.1fs parallelism=%.2f wallPerChunk=%.2fms%n",
-                chunks, wallSec, achieved, totalPhase / 1e9, parallelism, perChunkWallMs));
+                        + "phaseWork=%.1fs parallelism=%.2f wallPerChunk=%.2fms hilosPico=%d%n",
+                chunks, wallSec, achieved, totalPhase / 1e9, parallelism, perChunkWallMs,
+                pico.get()));
 
         // --- por fase ---
         List<Row> pr = rows(phaseNanos, phaseCount);
