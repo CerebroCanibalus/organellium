@@ -808,6 +808,18 @@ public final class OrganelliumCoralCuadro {
                             if (!bm.equals("badlands") && !bm.equals("eroded_badlands")
                                     && !bm.equals("wooded_badlands")) {
                                 malas++;
+                                // [DELTA] (2026-10-26) LA MASCARA DE ESTA MISMA COLUMNA. Es el dato
+                                // que distingue las dos causas: si el bit de badlands viene ENCENDIDO
+                                // en un `beach`, el fallo esta en la mascara (`TablaBiomas` /
+                                // `predicadoDeBioma`); si viene APAGADO y aun sale red_sand, el fallo
+                                // esta en la EVALUACION del kernel de reglas. (o_O)
+                                int[] mc = MASCARA_CELDA;
+                                if (mc != null && MASCARA_X == bx0 && MASCARA_Z == bz0) {
+                                    org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                                            "[W-GPU rojo] columna({},{}) y={} bioma={} mascara={}",
+                                            bx0 + x, bz0 + z, by0 + hi, bm,
+                                            Integer.toBinaryString(mc[x + bx * z]));
+                                }
                             }
                             muestra.append(bm).append(' ');
                         }
@@ -1534,9 +1546,22 @@ public final class OrganelliumCoralCuadro {
                     "[W-GPU coral] reglas/desglose cols={} bioma={} jitter={} (ms)",
                     nCols, nBioma / 1_000_000L, nJitter / 1_000_000L);
         }
+        // [DELTA] (2026-10-26) SONDA: la mascara de ESTA celda queda accesible para el detector de
+        // superficie roja, que corre despues (misma cadena, mismo hilo). Sin esto se comparaban
+        // columnas de celdas distintas y la conclusion salia al reves. (o_O)
+        if (Boolean.getBoolean("organellium.gpu.profiling")) {
+            MASCARA_CELDA = bits;
+            MASCARA_X = baseX;
+            MASCARA_Z = baseZ;
+        }
         return new OrganelliumCoralReglas.Tablas(profundidad, secundario, minSuperficie, bits,
                 ruidos, Math.max(1, ruidosPorCol));
     }
+
+    /** [DELTA] (2026-10-26) La mascara de la ultima celda tabulada (solo para la sonda). */
+    private static volatile int[] MASCARA_CELDA;
+    private static volatile int MASCARA_X = Integer.MIN_VALUE;
+    private static volatile int MASCARA_Z = Integer.MIN_VALUE;
 
     /**
      * [DELTA] (2026-10-26) B1: la parte HOST de las tablas de reglas (jitter posicional, bioma
