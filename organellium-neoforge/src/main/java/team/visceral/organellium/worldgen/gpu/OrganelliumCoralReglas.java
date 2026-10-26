@@ -179,6 +179,14 @@ public final class OrganelliumCoralReglas {
     public static Programa compilar(Object reglas, Map<BlockState, Integer> paleta,
                                     int minGenY, int genDepth) {
         Emisor e = new Emisor(paleta, minGenY, genDepth);
+        // [DELTA] (2026-10-26) EL BIT DE CADA CONDICION DE BIOMA SALE DE **ESTA** LISTA.
+        // EL BUG QUE ARREGLA (la arena roja en parches cuadrados): `TablaBiomas` construye la
+        // mascara con `1 << i` donde `i` es la POSICION EN `nodosDeBioma(reglas)`, mientras el
+        // emisor asignaba el bit con un CONTADOR en el orden en que EMITIA. Dos enumeraciones del
+        // mismo arbol: si no coinciden exactamente, los bits salen barajados y una condicion
+        // `isBiome(BADLANDS, ERODED_BADLANDS, WOODED_BADLANDS)` puede pasar en un `beach` =>
+        // `red_sand` (medido: 464-2748 columnas por celda en biomas forest/plains/beach).
+        e.nodosBioma = nodosDeBioma(reglas);
         String raiz = e.regla(reglas);
         StringBuilder src = new StringBuilder(PRELUDIO).append('\n');
         src.append(e.funciones);
@@ -323,6 +331,9 @@ public final class OrganelliumCoralReglas {
         private int contador;
         private int ruidos;
         private int biomas;
+
+    /** [DELTA] (2026-10-26) Los nodos de bioma en el MISMO orden que usa `TablaBiomas`. */
+    java.util.List<Object> nodosBioma = java.util.List.of();
 
         Emisor(Map<BlockState, Integer> paleta, int minGenY, int genDepth) {
             this.paleta = paleta;
@@ -475,7 +486,12 @@ public final class OrganelliumCoralReglas {
                     c.append("    return (org_siguienteFloat(org_semilla(x, y, z)) < d) ? 1 : 0;\n");
                 }
                 case "BiomeConditionSource" -> {
-                    int bit = this.biomas++;
+                    // [DELTA] (2026-10-26) EL BIT ES LA POSICION EN `nodosBioma`, no un contador:
+                    // `TablaBiomas` construye la mascara con ese mismo indice. Un contador daba
+                    // bits barajados (ver la nota de `compilar`). (o_O)
+                    int idx = this.nodosBioma.indexOf(nodo);
+                    int bit = idx >= 0 ? idx : this.biomas;
+                    this.biomas++;
                     c.append("    return ((b >> ").append(bit).append(") & 1) != 0 ? 1 : 0;\n");
                 }
                 case "NotConditionSource" -> {
@@ -863,7 +879,11 @@ public final class OrganelliumCoralReglas {
                 double dz = convert_double(convert_float(wz & 15) / 16.0f);
                 double l = floor(tb_lerp2(dx, dz, s00, s10, s01, s11));
                 outMin[col] = convert_int_rtz(l) + outProf[col] - 8;
-                int qi = ((wx - baseX) >> 2) + quartX * ((wz - baseZ) >> 2);
+                // [DELTA] (2026-10-26) POR COLUMNA, no por quart: ver la nota de
+                // `tablasReglasEnDispositivo`. Con indice de quart sobre una tabla por columna (o
+                // al reves) la regla del bioma sale de OTRA columna => parches de 4x4 con el bioma
+                // equivocado (medido: red_sand en forest/plains/beach).
+                int qi = (wx - baseX) + bx * (wz - baseZ);
                 int idBioma = quartIds[qi];
                 int mascara = (idBioma < 0) ? 0 : mascaras[idBioma];
                 int lx = wx & 15;

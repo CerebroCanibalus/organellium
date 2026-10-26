@@ -507,7 +507,7 @@ public final class OrganelliumCoralCuadro {
         // POR ENCIMA de max(corona, nivel del mar). En un oceano legitimo la corona esta por debajo
         // del nivel del mar, asi que ese caso NO cuenta: lo que aqui se cuenta es agua flotando.
         // Es el instrumento que decide si el acuifero (o la superficie que se le pasa) esta mal.
-        if (PROFILING && SONDA_AGUA.incrementAndGet() <= 32) {
+        if (PROFILING && SONDA_AGUA.incrementAndGet() <= 300) {
             try {
                 java.nio.ByteBuffer ids = org.lwjgl.BufferUtils.createByteBuffer(bx * by * bz);
                 org.lwjgl.opencl.CL10.clEnqueueReadBuffer(dev.queue(), cons.bufIds(), true, 0L,
@@ -515,6 +515,8 @@ public final class OrganelliumCoralCuadro {
                 int nivelMar = a.global().nivelAgua();
                 long sobre = 0;
                 int maxY = Integer.MIN_VALUE;
+                int mxAgua = 0;
+                int mzAgua = 0;
                 int coronaMax = Integer.MIN_VALUE;
                 for (int z = 0; z < bz; z++) {
                     for (int x = 0; x < bx; x++) {
@@ -529,16 +531,18 @@ public final class OrganelliumCoralCuadro {
                                 sobre++;
                                 if (by0 + y > maxY) {
                                     maxY = by0 + y;
+                                    mxAgua = bx0 + x;
+                                    mzAgua = bz0 + z;
                                 }
                             }
                         }
                     }
                 }
                 org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
-                        "[W-GPU agua] celda({},{}) aguaSobreCorona={} maxY={} nivelMar={}"
+                        "[W-GPU agua] celda({},{}) aguaSobreCorona={} maxY={} en ({},{}) nivelMar={}"
                                 + " coronaMax={} bloques={}",
                         bx0, bz0, sobre, maxY == Integer.MIN_VALUE ? "-" : String.valueOf(maxY),
-                        nivelMar, by0 + coronaMax, bx * by * bz);
+                        mxAgua, mzAgua, nivelMar, by0 + coronaMax, bx * by * bz);
                 // [DELTA] (2026-10-26) SONDA DE COSTURA, v2: usa la CORONA (`cons.alturas`), que es el
                 // cruce de DENSIDAD por columna (sin fluidos ni reglas de superficie). Asi se mide la
                 // GEOMETRIA: si dos celdas vecinas no coinciden aqui, el fallo es de la reticula o de
@@ -580,7 +584,7 @@ public final class OrganelliumCoralCuadro {
         //       se vuelve vertical y salen muros, placas y agujas.
         // Un muro de 2 bloques infinito en Z es, literalmente, una corona que NO varia en Z: los
         // dos perfiles de abajo lo dicen sin ambiguedad. (o_O)
-        if (SONDA_CENSO.incrementAndGet() <= 8) {
+        if (SONDA_CENSO.incrementAndGet() <= 300) {
             int hMin = Integer.MAX_VALUE;
             int hMax = Integer.MIN_VALUE;
             int hSin = 0;
@@ -727,6 +731,92 @@ public final class OrganelliumCoralCuadro {
                         "[W-GPU muro] celda({},{}) BLOQUES: maxX={} (en x={}) maxZ={} (en z={})"
                                 + " pares>8={} columnasVacias={}",
                         bx0, bz0, sIdX, dIdX, sIdZ, dIdZ, malosId, aireTodo);
+
+                // [DELTA] (2026-10-26) DETECTOR DE SUPERFICIE ROJA (el bug de la playa): cuenta las
+                // columnas cuyo bloque MAS ALTO es arena roja o terracota, y da la PRIMERA con sus
+                // coordenadas y su bioma. Asi el bug se encuentra solo, sin que el General tenga que
+                // pasarme la semilla ni la coordenada: juega, pisa una playa, y sale en el log. (o_O)
+                int rojos = 0;
+                int rxR = 0;
+                int ryR = 0;
+                int rzR = 0;
+                String nomR = "";
+                for (int z = 0; z < bz; z++) {
+                    for (int x = 0; x < bx; x++) {
+                        int hi = -1;
+                        for (int y = by - 1; y >= 0; y--) {
+                            if ((idsC.get(x + bx * (y + by * z)) & 0xFF) != 0) {
+                                hi = y;
+                                break;
+                            }
+                        }
+                        if (hi < 0) {
+                            continue;
+                        }
+                        var st = paleta.estado(idsC.get(x + bx * (hi + by * z)) & 0xFF);
+                        if (st.is(net.minecraft.world.level.block.Blocks.RED_SAND)
+                                || st.is(net.minecraft.world.level.block.Blocks.ORANGE_TERRACOTTA)
+                                || st.is(net.minecraft.world.level.block.Blocks.TERRACOTTA)
+                                || st.is(net.minecraft.world.level.block.Blocks.RED_TERRACOTTA)) {
+                            rojos++;
+                            if (rojos == 1) {
+                                rxR = bx0 + x;
+                                ryR = by0 + hi;
+                                rzR = bz0 + z;
+                                nomR = st.getBlock().toString();
+                            }
+                        }
+                    }
+                }
+                if (rojos > 0) {
+                    // [DELTA] (2026-10-26) MUESTREAR VARIAS, NO SOLO LA PRIMERA. El bioma de la
+                    // primera columna roja puede estar en el BORDE (una playa junto a una meseta) y
+                    // hacia parecer bug lo que es correcto: en badlands el `red_sand` ES lo que toca.
+                    // Lo que hay que ver es si las columnas rojas caen en biomas que NO son meseta.
+                    StringBuilder muestra = new StringBuilder();
+                    int malas = 0;
+                    int vistas = 0;
+                    for (int z = 0; z < bz && vistas < 6; z += 7) {
+                        for (int x = 0; x < bx && vistas < 6; x += 7) {
+                            int hi = -1;
+                            for (int y = by - 1; y >= 0; y--) {
+                                if ((idsC.get(x + bx * (y + by * z)) & 0xFF) != 0) {
+                                    hi = y;
+                                    break;
+                                }
+                            }
+                            if (hi < 0) {
+                                continue;
+                            }
+                            var st2 = paleta.estado(idsC.get(x + bx * (hi + by * z)) & 0xFF);
+                            if (!st2.is(net.minecraft.world.level.block.Blocks.RED_SAND)
+                                    && !st2.is(net.minecraft.world.level.block.Blocks.ORANGE_TERRACOTTA)
+                                    && !st2.is(net.minecraft.world.level.block.Blocks.TERRACOTTA)
+                                    && !st2.is(net.minecraft.world.level.block.Blocks.RED_TERRACOTTA)) {
+                                continue;
+                            }
+                            vistas++;
+                            String bm = "?";
+                            try {
+                                if (a.bioma() != null) {
+                                    bm = a.bioma().en(bx0 + x, bz0 + z, by0 + hi).unwrapKey()
+                                            .map(k -> k.location().getPath()).orElse("?");
+                                }
+                            } catch (Throwable ignored) {
+                                // sonda
+                            }
+                            if (!bm.equals("badlands") && !bm.equals("eroded_badlands")
+                                    && !bm.equals("wooded_badlands")) {
+                                malas++;
+                            }
+                            muestra.append(bm).append(' ');
+                        }
+                    }
+                    org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                            "[W-GPU rojo] celda({},{}) ROJA={} muestra de biomas: {} | FUERA de"
+                                    + " meseta={}/{}",
+                            bx0, bz0, rojos, muestra, malas, vistas);
+                }
             } catch (Throwable t) {
                 org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
                         "[W-GPU muro] sonda fallo: {}", t.toString());
@@ -997,6 +1087,10 @@ public final class OrganelliumCoralCuadro {
 
     /** [DELTA] (2026-10-26) Cuantas barras se censan (gratis, en RAM). */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_BARBA_N =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** [DELTA] (2026-10-26) Cuantas mascaras se vuelcan con su bioma (la arena roja). */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_MASCARA =
             new java.util.concurrent.atomic.AtomicInteger();
 
     /** [DELTA] (2026-10-26) Cuantos biomas de piel se vuelcan (el sintoma de la arena roja). */
@@ -1287,8 +1381,7 @@ public final class OrganelliumCoralCuadro {
         // 256 en una celda de 64x64), asi que un `int[]` con -1 = "sin resolver" hace lo mismo con
         // CERO asignaciones y una lectura de array.
         int quartX = bx / 4;
-        int quartZ = bz / 4;
-        int[] biomasQuart = new int[quartX * quartZ];
+        int quartZ = bz / 4;        int[] biomasQuart = new int[quartX * quartZ];
         java.util.Arrays.fill(biomasQuart, -1);
         // [DELTA] (2026-10-23) UN SOLO BlockPos MUTABLE para `coldEnoughToSnow`: eran 4.096
         // objetos por celda (uno por columna) solo para LEER tres enteros.
@@ -1412,6 +1505,22 @@ public final class OrganelliumCoralCuadro {
                     mascara |= 1 << OrganelliumCoralReglas.BIT_PENDIENTE;
                 }
                 bits[col] = mascara;
+                // [DELTA] (2026-10-26) LA MASCARA Y EL BIOMA DE LA MISMA COLUMNA. Si una columna
+                // `beach` trae el bit de badlands encendido, el fallo esta en la mascara
+                // (`TablaBiomas`/`predicadoDeBioma`); si viene apagado y aun sale red_sand, el fallo
+                // esta en la EVALUACION del kernel de reglas. (o_O)
+                if (Boolean.getBoolean("organellium.gpu.profiling")
+                        && SONDA_MASCARA.incrementAndGet() <= 40 && a.bioma() != null) {
+                    try {
+                        String bmM = a.bioma().en(wx, wz, alturas[col]).unwrapKey()
+                                .map(k -> k.location().getPath()).orElse("?");
+                        org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                                "[W-GPU mascara] columna({},{}) y={} bioma={} bits={}",
+                                wx, wz, alturas[col], bmM, Integer.toBinaryString(mascara));
+                    } catch (Throwable ignored) {
+                        // sonda
+                    }
+                }
 
                 for (int i = 0; i < nNodosRuido; i++) {
                     ruidos[col * ruidosPorCol + i] = gNodos[i] != null
@@ -1583,15 +1692,18 @@ public final class OrganelliumCoralCuadro {
         HostReglas host = hostPorColumna(baseX, baseZ, bx, bz, alturas, a,
                 OrganelliumCoralRuidosGpu.azar(ss), quartX, tablaBiomas, nCols);
         long c4 = System.nanoTime();
-        // El kernel indexa el bioma por QUART (el camino CPU lo lleva por columna): se colapsa
-        // con la primera columna de cada quart (todas dan el mismo id por construccion).
-        int quartZ = bz / 4;
-        int[] quartIds = new int[quartX * quartZ];
-        for (int qz = 0; qz < quartZ; qz++) {
-            for (int qx = 0; qx < quartX; qx++) {
-                quartIds[qz * quartX + qx] = host.quartIds[(qx << 2) + bx * (qz << 2)];
-            }
-        }
+        // [DELTA] (2026-10-26) EL KERNEL INDEXA EL BIOMA POR **COLUMNA**, NO POR QUART.
+        // EL BUG QUE ARREGLA (el de la arena roja en parches cuadrados): aqui se COLAPSABA el
+        // bioma a un valor por quart tomando la PRIMERA columna
+        //   quartIds[qz*quartX+qx] = host.quartIds[(qx<<2) + bx*(qz<<2)]
+        // y el kernel lo leia con indice de quart. Pero `BiomeManager.getBiome` cuantiza TAMBIEN la
+        // Y (`(y-2)>>2`), asi que las 16 columnas de un quart caen en celdas de bioma DISTINTAS en
+        // acantilados, playas y fronteras de meseta (lo dice el comentario de `hostPorColumna`).
+        // Resultado medido con la sonda: `red_sand` en biomas `forest`, `plains` y `beach` (464,
+        // 1493, 661, 290 columnas por celda) en cuadrados de 4x4 = la regla de badlands aplicada a
+        // biomas que no lo son. El camino CPU (`host.quartIds[col]`) siempre estuvo bien; el de GPU
+        // es el que estaba roto. (o_O)
+        int[] quartIds = host.quartIds;
         int[] mascaras = tablaBiomas.mascarasPorId();
         int maxId = 0;
         for (int id : quartIds) {
