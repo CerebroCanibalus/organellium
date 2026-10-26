@@ -536,6 +536,11 @@ public final class OrganelliumCoralGpu {
             return this.bits;
         }
 
+        /** [DELTA] (2026-10-26) Secciones totales de la celda (secX * secY * secZ). */
+        public int secTotal() {
+            return this.secX * this.secY * this.secZ;
+        }
+
         @Override
         public void close() {
             GpuTelemetria.vramBaja(this.vramBytes);
@@ -702,10 +707,22 @@ public final class OrganelliumCoralGpu {
      * [DELTA] EL EMPAQUETADO: la ultima etapa. Devuelve la seccion ya en el formato de
      * {@code SimpleBitStorage} y las cuentas de vanilla.
      */
-    public static OrganelliumCoralEscritura.Empaquetado empaquetar(
-            OrganelliumGpuDevice dev, Construccion cons,
-            int bx, int by, int bz,
-            int[] tabVacio, int[] tabFluido, int[] tabTickBloque, int[] tabTickFluido) {
+    /**
+     * [DELTA] (2026-10-26) <b>ENCOLAR `empaquetar` SIN ESPERAR.</b> Devuelve el `cl_event` de la
+     * ultima lectura (la de `bufLongs`).
+     *
+     * <p>POR QUE: el productor hacia `empaquetar` + esperar, y esa espera incluye TODO el trabajo
+     * GPU de la celda (cola in-order). Con el split, el productor encola la celda N, y mientras la
+     * GPU la hace, atiende la N+1; la espera se paga **cuando ya esta cumplida**.
+     *
+     * <p>Las 4 tablas de cuentas se liberan al volver: OpenCL **retiene** el objeto hasta que el
+     * comando encolado termina, asi que liberar aqui es seguro (spec: la liberacion se difiere).
+     */
+    public static long empaquetarEncolar(OrganelliumGpuDevice dev, Construccion cons,
+                                         int bx, int by, int bz,
+                                         int[] tabVacio, int[] tabFluido, int[] tabTickBloque,
+                                         int[] tabTickFluido,
+                                         ByteBuffer staging, IntBuffer[] cuentas) {
         asegurarPrograma(dev);
         int bits = cons.bits;
         int valoresPorLong = 64 / bits;
@@ -741,42 +758,81 @@ public final class OrganelliumCoralGpu {
             CL10.clSetKernelArg1p(kEmpaquetar, 17, cons.bufTickingFluido);
             CL10.clSetKernelArg1p(kEmpaquetar, 18, cons.bufFluidoCuenta);
             int secTotal = cons.secX * cons.secY * cons.secZ;
-            // [DELTA] (2026-10-26) UN WORK-GROUP POR SECCION (lws=128): 384 grupos en vez de
-            // 384 work-items sueltos. La reduccion de contadores vive en `__local` del grupo.
             dispatchLws(dev, kEmpaquetar, (long) secTotal * 128L, 128, "empaquetar");
 
-            ByteBuffer crudo = BufferUtils.createByteBuffer(cons.longs.length * 8);
-            // [DELTA] (2026-10-26) TELEMETRIA: esta es LA lectura que publica el cuadro. Se mide
-            // aparte porque incluye la espera de toda la cadena (cola in-order): si su media sube
-            // y las demas no, el problema esta ANTES de empaquetar.
-            long tLectura = System.nanoTime();
-            CL10.clEnqueueReadBuffer(dev.queue(), cons.bufLongs, true, 0L, crudo, null, null);
-            GpuTelemetria.lectura(cons.longs.length * 8L, System.nanoTime() - tLectura);
-            // [DELTA] (2026-10-23) LOS ARRAYS QUE SE DEVUELVEN SON NUEVOS, POR CELDA.
-            // POR QUE: el `Empaquetado` se guarda en la cache de cuadros mientras sus chunks se
-            // sirven, y la siguiente celda del MISMO hilo reusa los buffers de la construccion =>
-            // si se devolvieran los arrays reusados, los chunks de la celda anterior instalarian
-            // LOS BLOQUES DE OTRA CELDA (sin ningun error). Medido en live: 282 celdas producidas
-            // y ~2.500 chunks servidos desde la cache. (o_O)
-            long[] longs = new long[cons.longs.length];
-            crudo.asLongBuffer().get(longs);
-            int[] uniforme = new int[secTotal];
-            int[] noAire = new int[secTotal];
-            int[] ticking = new int[secTotal];
-            int[] tickingFluido = new int[secTotal];
-            int[] fluidoCuenta = new int[secTotal];
-            leerIntsEnLote(dev,
-                    new long[]{cons.bufUniforme, cons.bufNoAire, cons.bufTicking,
-                            cons.bufTickingFluido, cons.bufFluidoCuenta},
-                    new int[][]{uniforme, noAire, ticking, tickingFluido, fluidoCuenta});
-            return new OrganelliumCoralEscritura.Empaquetado(cons.secX, cons.secY, cons.secZ, bits,
-                    longsPorSec, longs, uniforme, noAire, ticking, tickingFluido, fluidoCuenta);
+            long[] bufs = {cons.bufUniforme, cons.bufNoAire, cons.bufTicking,
+                    cons.bufTickingFluido, cons.bufFluidoCuenta};
+            for (int i = 0; i < bufs.length; i++) {
+                CL10.clEnqueueReadBuffer(dev.queue(), bufs[i], false, 0L, cuentas[i], null, null);
+            }
+            PointerBuffer ev = MemoryUtil.memAllocPointer(1);
+            try {
+                CL10.clEnqueueReadBuffer(dev.queue(), cons.bufLongs, false, 0L, staging, null, ev);
+                return ev.get(0);
+            } finally {
+                MemoryUtil.memFree(ev);
+            }
         } finally {
             liberar(bVacio);
             liberar(bFluido);
             liberar(bTk);
             liberar(bTkf);
         }
+    }
+
+    /**
+     * [DELTA] (2026-10-26) ESPERAR el evento de {@link #empaquetarEncolar} y construir el
+     * {@code Empaquetado}. Si el evento ya se cumplio (lo normal con el pipeline), esto no espera.
+     */
+    public static OrganelliumCoralEscritura.Empaquetado empaquetarCosechar(
+            Construccion cons, ByteBuffer staging, long evento, IntBuffer[] cuentas) {
+        int secTotal = cons.secX * cons.secY * cons.secZ;
+        long t = System.nanoTime();
+        PointerBuffer ev = MemoryUtil.memAllocPointer(1);
+        try {
+            ev.put(0, evento);
+            CL10.clWaitForEvents(ev);
+        } finally {
+            MemoryUtil.memFree(ev);
+        }
+        // [DELTA] (2026-10-23) LOS ARRAYS QUE SE DEVUELVEN SON NUEVOS, POR CELDA.
+        // POR QUE: el `Empaquetado` se guarda en la cache de cuadros mientras sus chunks se
+        // sirven, y la siguiente celda reusa los buffers de la construccion => devolver los
+        // arrays reusados instalaria LOS BLOQUES DE OTRA CELDA (medido en live: 282 celdas y
+        // ~2.500 chunks servidos desde la cache). (o_O)
+        long[] longs = new long[cons.longs.length];
+        staging.asLongBuffer().get(longs);
+        int[] uniforme = new int[secTotal];
+        int[] noAire = new int[secTotal];
+        int[] ticking = new int[secTotal];
+        int[] tickingFluido = new int[secTotal];
+        int[] fluidoCuenta = new int[secTotal];
+        cuentas[0].get(uniforme);
+        cuentas[1].get(noAire);
+        cuentas[2].get(ticking);
+        cuentas[3].get(tickingFluido);
+        cuentas[4].get(fluidoCuenta);
+        GpuTelemetria.lectura(cons.longs.length * 8L + (long) secTotal * 20L,
+                System.nanoTime() - t);
+        return new OrganelliumCoralEscritura.Empaquetado(cons.secX, cons.secY, cons.secZ,
+                cons.bits, cons.longsPorSec, longs, uniforme, noAire, ticking, tickingFluido,
+                fluidoCuenta);
+    }
+
+    /** [DELTA] El camino de siempre: encolar + cosechar (identico a lo de antes). */
+    public static OrganelliumCoralEscritura.Empaquetado empaquetar(
+            OrganelliumGpuDevice dev, Construccion cons,
+            int bx, int by, int bz,
+            int[] tabVacio, int[] tabFluido, int[] tabTickBloque, int[] tabTickFluido) {
+        int secTotal = cons.secX * cons.secY * cons.secZ;
+        ByteBuffer staging = BufferUtils.createByteBuffer(cons.longs.length * 8);
+        IntBuffer[] cuentas = new IntBuffer[5];
+        for (int i = 0; i < cuentas.length; i++) {
+            cuentas[i] = BufferUtils.createIntBuffer(secTotal);
+        }
+        long evento = empaquetarEncolar(dev, cons, bx, by, bz,
+                tabVacio, tabFluido, tabTickBloque, tabTickFluido, staging, cuentas);
+        return empaquetarCosechar(cons, staging, evento, cuentas);
     }
 
     // ---- infraestructura ----

@@ -106,6 +106,21 @@ public final class CorazonGpuDueno implements Corazon.Dueno {
      * del pipeline y el que vigila `SecuenciaTest`).
      */
     public OrganelliumCoralEscritura.Cuadro cosechar(CorazonCeldas.Celda celda) {
+        OrganelliumCoralCuadro.Pendiente p = cosecharEncolar(celda);
+        return p == null ? null : p.cuadro();
+    }
+
+    /**
+     * [DELTA] (2026-10-26) <b>COSECHAR SIN ESPERAR</b>: hace el trabajo de CPU y encola el de GPU,
+     * pero **no espera** a que la GPU termine. Devuelve un {@link OrganelliumCoralCuadro.Pendiente}
+     * que se completa cuando convenga (con el pipeline, en la ronda siguiente, cuando la espera ya
+     * esta cumplida).
+     *
+     * <p>POR QUE: `cosechar` era el punto donde el productor pagaba TODA la espera de la celda
+     * (cola in-order + lecturas bloqueantes). Medido: +9,2 % solo por sacar al worker de ahi; el
+     * productor seguia esperando y `parallelism` se quedo en 1,14.
+     */
+    public OrganelliumCoralCuadro.Pendiente cosecharEncolar(CorazonCeldas.Celda celda) {
         for (int i = 0; i < this.enVuelo.length; i++) {
             OrganelliumCoralCuadro.EnVuelo e = this.enVuelo[i];
             if (e == null) {
@@ -116,7 +131,7 @@ public final class CorazonGpuDueno implements Corazon.Dueno {
                 continue;
             }
             this.enVuelo[i] = null;
-            return OrganelliumCoralCuadro.faseCosechar(e);
+            return OrganelliumCoralCuadro.faseCosecharEncolar(e);
         }
         return null;
     }

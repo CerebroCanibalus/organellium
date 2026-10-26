@@ -373,7 +373,7 @@ public final class OrganelliumCoralCuadro {
      * [DELTA] (2026-10-23) <b>FASE 2 - COSECHAR</b>: el tablero, las tablas (CPU), el rinon, las
      * reglas y el empaquetado. Misma secuencia que antes, con el estado recibido de la fase 1.
      */
-    public static OrganelliumCoralEscritura.Cuadro faseCosechar(EnVuelo e) {
+    public static Pendiente faseCosecharEncolar(EnVuelo e) {
         OrganelliumCoral.Cell celda = e.celda;
         Ajustes a = e.a;
         OrganelliumCoralGpu.Construccion cons = e.cons;
@@ -1090,9 +1090,21 @@ public final class OrganelliumCoralCuadro {
 
         // 6) EL EMPAQUETADO: ids => long[] (el formato de SimpleBitStorage) + las cuentas de
         // vanilla. La CPU ya no recorre un solo bloque.
+        //
+        // [DELTA] (2026-10-26) ENCOLAR SIN ESPERAR. `empaquetar` era el ULTIMO paso y ademas el
+        // punto donde se pagaba toda la espera de la celda (cola in-order). Ahora se encola y se
+        // devuelve un `Pendiente`: el productor lo completa cuando la GPU ya termino, que para
+        // entonces es gratis porque ha estado haciendo otra cosa.
         int[][] cuentas = OrganelliumCoralGpu.tablasDeCuentas(paleta.estados());
-        var emp = OrganelliumCoralGpu.empaquetar(dev, cons, bx, by, bz,
-                cuentas[0], cuentas[1], cuentas[2], cuentas[3]);
+        java.nio.ByteBuffer staging =
+                org.lwjgl.BufferUtils.createByteBuffer(cons.longs.length * 8);
+        java.nio.IntBuffer[] cuentasInt = new java.nio.IntBuffer[5];
+        int secTotalCuadro = cons.secTotal();
+        for (int i = 0; i < cuentasInt.length; i++) {
+            cuentasInt[i] = org.lwjgl.BufferUtils.createIntBuffer(secTotalCuadro);
+        }
+        long evento = OrganelliumCoralGpu.empaquetarEncolar(dev, cons, bx, by, bz,
+                cuentas[0], cuentas[1], cuentas[2], cuentas[3], staging, cuentasInt);
         hito(dev, "empaquetar", reparto, hReg);
         String perfil = GpuPerfil.volcar(dev.queue());
         if (PROFILING && reparto != null) {
@@ -1110,9 +1122,57 @@ public final class OrganelliumCoralCuadro {
                     bx0, bz0, (t1 - t0) / 1_000_000L, (t2 - t1) / 1_000_000L,
                     (t3 - t2) / 1_000_000L, (t4 - t3) / 1_000_000L, (t5b - t5a) / 1_000_000L,
                     (t5c - t5b) / 1_000_000L, (t5d - t5c) / 1_000_000L, (t6 - t5d) / 1_000_000L,
-                    (t6 - t0) / 1_000_000L, bits, emp.secX() * emp.secY() * emp.secZ());
+                    (t6 - t0) / 1_000_000L, bits, secTotalCuadro);
         }
-        return new OrganelliumCoralEscritura.Cuadro(bx0, by0, bz0, bx, by, bz, paleta, null, emp);
+        return new Pendiente(bx0, by0, bz0, bx, by, bz, paleta, cons, staging, cuentasInt, evento);
+    }
+
+    /**
+     * [DELTA] (2026-10-26) UNA CELDA COSECHADA PERO SIN ESPERAR. Guarda lo que hace falta para
+     * construir el {@code Cuadro} cuando la GPU haya terminado. {@link #cuadro()} es la unica
+     * espera, y con el pipeline esta ya cumplida.
+     */
+    public static final class Pendiente {
+        private final int bx0;
+        private final int by0;
+        private final int bz0;
+        private final int bx;
+        private final int by;
+        private final int bz;
+        private final OrganelliumCoralEscritura.Paleta paleta;
+        private final OrganelliumCoralGpu.Construccion cons;
+        private final java.nio.ByteBuffer staging;
+        private final java.nio.IntBuffer[] cuentas;
+        private final long evento;
+
+        Pendiente(int bx0, int by0, int bz0, int bx, int by, int bz,
+                  OrganelliumCoralEscritura.Paleta paleta, OrganelliumCoralGpu.Construccion cons,
+                  java.nio.ByteBuffer staging, java.nio.IntBuffer[] cuentas, long evento) {
+            this.bx0 = bx0;
+            this.by0 = by0;
+            this.bz0 = bz0;
+            this.bx = bx;
+            this.by = by;
+            this.bz = bz;
+            this.paleta = paleta;
+            this.cons = cons;
+            this.staging = staging;
+            this.cuentas = cuentas;
+            this.evento = evento;
+        }
+
+        /** El `Cuadro` de la celda. Espera al evento (que con el pipeline ya esta cumplido). */
+        public OrganelliumCoralEscritura.Cuadro cuadro() {
+            var emp = OrganelliumCoralGpu.empaquetarCosechar(this.cons, this.staging, this.evento,
+                    this.cuentas);
+            return new OrganelliumCoralEscritura.Cuadro(this.bx0, this.by0, this.bz0,
+                    this.bx, this.by, this.bz, this.paleta, null, emp);
+        }
+    }
+
+    /** [DELTA] El camino de siempre: encolar + esperar (identico a lo de antes). */
+    public static OrganelliumCoralEscritura.Cuadro faseCosechar(EnVuelo e) {
+        return faseCosecharEncolar(e).cuadro();
     }
 
     /**

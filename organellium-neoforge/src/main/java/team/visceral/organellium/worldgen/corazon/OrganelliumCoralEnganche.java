@@ -357,6 +357,16 @@ public final class OrganelliumCoralEnganche {
     volatile CorazonCeldas.Celda enVuelo;
 
     /**
+     * [DELTA] (2026-10-26) LA COSECHA ENCOLADA QUE ESPERA SU CUADRO. Con esto el productor no
+     * espera a la GPU: encola la celda N y completa la N-1 en la ronda siguiente, cuando la espera
+     * ya esta cumplida.
+     */
+    volatile OrganelliumCoralCuadro.Pendiente pendiente;
+
+    /** [DELTA] (2026-10-26) A que celda pertenece el {@link #pendiente} (para publicarlo). */
+    volatile CorazonCeldas.Celda pendienteCelda;
+
+    /**
      * [DELTA] (2026-10-26) PUBLICAR un cuadro: el unico sitio que lo hace, para que el camino
      * normal y el flush del straddle no se separen.
      */
@@ -766,9 +776,19 @@ public final class OrganelliumCoralEnganche {
                         // 3) la anterior se publica AQUI, no en su propia entrega.
                         // Sin el flush (`Corazon.setFlush`) la ultima nunca se publicaria.
                         boolean sembradaAhora = nuevo.dueno.sembrar(celda, nuevo.ajustes);
+                        // [DELTA] (2026-10-26) EL PRODUCTOR NO ESPERA. La cosecha de la anterior
+                        // se ENCOLO en la ronda pasada; aqui solo se COMPLETA, y para entonces la
+                        // GPU ya la termino (ha tenido una ronda entera). Si se completara en la
+                        // misma ronda, `cuadro()` esperaria como antes.
+                        OrganelliumCoralCuadro.Pendiente pend = nuevo.pendiente;
+                        if (pend != null) {
+                            nuevo.pendiente = null;
+                            Estado.publicar(nuevo, pend.cuadro(), nuevo.pendienteCelda);
+                        }
                         CorazonCeldas.Celda previa = nuevo.enVuelo;
                         if (previa != null) {
-                            Estado.publicar(nuevo, nuevo.dueno.cosechar(previa), previa);
+                            nuevo.pendienteCelda = previa;
+                            nuevo.pendiente = nuevo.dueno.cosecharEncolar(previa);
                         }
                         nuevo.enVuelo = sembradaAhora ? celda : null;
                         sembrada = sembradaAhora;
@@ -837,10 +857,12 @@ public final class OrganelliumCoralEnganche {
             // [DELTA] (2026-10-26) FLUSH DEL STRADDLE: sin esto la ultima celda sembrada nunca se
             // publica (su chunk esperaria para siempre). La ronda lo llama al quedarse sin trabajo.
             nuevo.corazon.setFlush(() -> {
-                CorazonCeldas.Celda previa = nuevo.enVuelo;
-                if (previa != null) {
-                    nuevo.enVuelo = null;
-                    Estado.publicar(nuevo, nuevo.dueno.cosechar(previa), previa);
+                // [DELTA] (2026-10-26) Se completa la COSECHA ENCOLADA (no la sembrada): con el
+                // pipeline diferido, lo que queda pendiente es el `Pendiente`, no el `enVuelo`.
+                OrganelliumCoralCuadro.Pendiente pend = nuevo.pendiente;
+                if (pend != null) {
+                    nuevo.pendiente = null;
+                    Estado.publicar(nuevo, pend.cuadro(), nuevo.pendienteCelda);
                 }
             });
             nuevo.ronda = new Corazon.CorazonRonda(nuevo.corazon, LATIDO_ESPERA_NS);
