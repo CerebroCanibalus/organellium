@@ -959,16 +959,36 @@ public final class OrganelliumDfClCompiler {
         // NO aterriza en el cuerpo de `upsample`, sino en una funcion auxiliar que NO los recibe
         // (medido: `error: use of undeclared identifier 'firstX'`). El arreglo correcto es pasarlos
         // a esa funcion, o compilar la sesion POR GEOMETRIA. (o_O)
-        sb.append(String.format("    int %sccx = (%s - %d) / %d;\n", p, ix, sp.firstX(), cw));
+        // [DELTA] (2026-10-26) EL ORIGEN DE LA CELDA, SIN NECESITARLO: COORDENADA LOCAL.
+        // EL BUG QUE ARREGLA (el de todo el dia): aqui se horneaban `sp.firstX()/firstZ()` como
+        // LITERALES, mientras la sesion de la medula se cachea POR ARBOL => la PRIMERA celda
+        // compilada dejaba su origen grabado para TODAS las demas. Medido volcando el fuente: el
+        // juego tenia `(cx - 0) / 4` y el test `(cx - -64) / 4`; para una celda en (-64,64) el
+        // `ccx` salia NEGATIVO y leia nodos de reticula equivocados (pilares de roca en el techo,
+        // muros finos, y todo local => sobrevivia a cualquier biseccion de las etapas).
+        // EL ARREGLO: `cx - firstX` es la posicion LOCAL en la celda, y las celdas son de `blocksX`
+        // bloques ALINEADAS a `blocksX`. Se calcula con division entera hacia abajo (C trunca hacia
+        // cero, de ahi el ajuste de los negativos) => no hace falta el origen, ni argumentos
+        // nuevos, ni tocar la firma de ninguna funcion generada. (o_O)
+        // `firstY` SI se queda como literal: es constante (-64) en todas las celdas.
+        int bxCelda = sp.blocksX();
+        int bzCelda = sp.blocksZ();
+        String lx = "((" + ix + ") - " + bxCelda + " * ((" + ix + ") >= 0 ? (" + ix + ") / "
+                + bxCelda + " : ((" + ix + ") - " + (bxCelda - 1) + ") / " + bxCelda + "))";
+        String lz = "((" + iz + ") - " + bzCelda + " * ((" + iz + ") >= 0 ? (" + iz + ") / "
+                + bzCelda + " : ((" + iz + ") - " + (bzCelda - 1) + ") / " + bzCelda + "))";
+        sb.append(String.format("    int %slx = %s;\n", p, lx));
+        sb.append(String.format("    int %slz = %s;\n", p, lz));
+        sb.append(String.format("    int %sccx = %slx / %d;\n", p, p, cw));
         sb.append(String.format("    int %sccy = (%s - %d) / %d;\n", p, iy, sp.firstY(), ch));
-        sb.append(String.format("    int %sccz = (%s - %d) / %d;\n", p, iz, sp.firstZ(), cw));
-        sb.append(String.format("    int %ssx = %d + %sccx * %d;\n", p, sp.firstX(), p, cw));
-        sb.append(String.format("    int %ssy = %d + %sccy * %d;\n", p, sp.firstY(), p, ch));
-        sb.append(String.format("    int %ssz = %d + %sccz * %d;\n", p, sp.firstZ(), p, cw));
-        // deltas EXACTOS de vanilla: (double)(bloque - inicio) / (double)cellSize
-        sb.append(String.format("    double %sdx = (double)(%s - %ssx) / (double)%d;\n", p, ix, p, cw));
-        sb.append(String.format("    double %sdy = (double)(%s - %ssy) / (double)%d;\n", p, iy, p, ch));
-        sb.append(String.format("    double %sdz = (double)(%s - %ssz) / (double)%d;\n", p, iz, p, cw));
+        sb.append(String.format("    int %sccz = %slz / %d;\n", p, p, cw));
+        // deltas EXACTOS de vanilla: (bloque - inicio de su celda) / cellSize, en LOCAL.
+        sb.append(String.format("    double %sdx = (double)(%slx - %sccx * %d) / (double)%d;\n",
+                p, p, p, cw, cw));
+        sb.append(String.format("    double %sdy = (double)(%s - (%d + %sccy * %d)) / (double)%d;\n",
+                p, iy, sp.firstY(), p, ch, ch));
+        sb.append(String.format("    double %sdz = (double)(%slz - %sccz * %d) / (double)%d;\n",
+                p, p, p, cw, cw));
         // las 8 esquinas DEL LATTICE (nombres con el slot: dos interpoladores en la misma
         // funcion NO pueden declarar c0..c7 dos veces).
         int[] offX = {0, 1, 0, 1, 0, 1, 0, 1};
