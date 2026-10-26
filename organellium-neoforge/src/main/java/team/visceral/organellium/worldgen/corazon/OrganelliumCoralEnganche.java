@@ -187,6 +187,26 @@ public final class OrganelliumCoralEnganche {
     private static final boolean DEMANDA = !"false".equalsIgnoreCase(
             System.getProperty("organellium.coral.motor.demanda", "true"));
 
+    /**
+     * [DELTA] (2026-10-26) <b>UN PRODUCTOR (el worker NO produce).</b> Con esto encendido:
+     * <ul>
+     *   <li>el latido corre SIEMPRE (aunque la demanda este encendida);</li>
+     *   <li>{@code producir()} solo LEE el cuadro publicado y, si no esta, <b>ENCOLA</b> la celda
+     *       y devuelve null;</li>
+     *   <li>el worker deja de tocar la GPU: no siembra, no cosecha, no espera.</li>
+     * </ul>
+     *
+     * <p>POR QUE: el worker era quien leia de la GPU, y en una cola in-order su primera lectura
+     * bloqueante espera TODO el trabajo de la celda (27 ms de media) con el hilo parado. Medido:
+     * `conc(NOISE) = 0,88` con 3 hilos dentro y 7 disponibles.
+     *
+     * <p>APAGADO por defecto: el A/B tiene que demostrar que el productor da abasto. El A/B
+     * anterior (`demanda=false`) estaba CONTAMINADO porque cambiaba tambien la via del fill
+     * (`FastNoise`). Este flag NO toca el fill: solo quien produce.
+     */
+    private static final boolean PRODUCTOR =
+            Boolean.parseBoolean(System.getProperty("organellium.coral.productor", "false"));
+
     private static final Map<ServerLevel, Estado> ESTADOS = new WeakHashMap<>();
 
     private OrganelliumCoralEnganche() {
@@ -713,7 +733,7 @@ public final class OrganelliumCoralEnganche {
         // por celda (medido en `run13`: el latido bajo de 52 celdas a 0 y el mundo se fue a CPU).
         // Con demanda, el hilo que pide produce; el latido (prefetch) vuelve cuando la linea este
         // validada y el reparto no se pise.
-        if (LATIDO && !DEMANDA) {
+        if (PRODUCTOR || (LATIDO && !DEMANDA)) {
             nuevo.dueno = new CorazonGpuDueno(celda -> sesionDe(nuevo, celda, rs));
             // [DELTA] (2026-10-23) EDF + INERCIA con el plazo de la autoridad unica: se produce
             // ANTES la celda que se necesita antes, y no se produce la que aun no hace falta.
@@ -895,6 +915,16 @@ public final class OrganelliumCoralEnganche {
         OrganelliumCoralEscritura.Cuadro ya = est.cuadros.get(clave);
         if (ya != null) {
             return ya;
+        }
+        // [DELTA] (2026-10-26) UN PRODUCTOR: el worker NO produce. Lee lo publicado y, si no esta,
+        // ENCOLA la celda para el latido y se va. Antes de esto el worker hacia `sembrar` +
+        // `cosechar` DENTRO de un monitor: mientras `cosechar` esperaba a la GPU, los otros
+        // workers quedaban BLOCKED en este mismo candado y el mundo se clavaba al 2 %.
+        if (PRODUCTOR) {
+            if (est.listos != null) {
+                est.listos.anadir(celda);   // dedup por celda (LinkedHashSet)
+            }
+            return null;
         }
         // [DELTA] (2026-10-26) MARCADOR ATOMICO, NO MONITOR. ANTES:
         //   synchronized (candado) { ... dueno.cosechar(celda) ... }
