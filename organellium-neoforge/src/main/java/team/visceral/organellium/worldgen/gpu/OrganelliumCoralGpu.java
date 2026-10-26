@@ -376,6 +376,8 @@ public final class OrganelliumCoralGpu {
         private long bufBeard;
         private int bufBeardFloats;
         private long bufHeights;
+        /** [DELTA] (2026-10-26) Bytes de VRAM de esta construccion (para {@link GpuTelemetria}). */
+        private long vramBytes;
         private long bufRoca;
         private long bufFluido;
         private long bufIds;
@@ -496,6 +498,14 @@ public final class OrganelliumCoralGpu {
             this.tickingFluido = new int[secTotal];
             this.fluidoCuenta = new int[secTotal];
             this.longs = new long[secTotal * this.longsPorSec];
+            // [DELTA] (2026-10-26) TELEMETRIA: la VRAM de ESTA construccion (una celda). Es la
+            // cifra que hay que vigilar: con el pipeline de dos celdas y el pool de staging, el
+            // total es ~2x esto + staging. Si `vramPico` se acerca a la VRAM de la tarjeta, se
+            // bajan las celdas en vuelo, no se adivina.
+            this.vramBytes = (long) this.nBlocks * 7L            // field(4) + roca + fluido + ids
+                    + (long) this.nCols * 8L                        // heights(4) + topes(4)
+                    + (long) secTotal * ((long) this.longsPorSec * 8L + 20L);   // longs + 5 x int
+            GpuTelemetria.vramAlta(this.vramBytes);
             if (this.bufField == 0 || this.bufLongs == 0 || this.bufIds == 0) {
                 throw new IllegalStateException("clCreateBuffer(coral gpu) fallo: la VRAM no "
                         + "alcanza para la celda (" + this.nBlocks + " bloques) (o_O)");
@@ -528,6 +538,7 @@ public final class OrganelliumCoralGpu {
 
         @Override
         public void close() {
+            GpuTelemetria.vramBaja(this.vramBytes);
             for (long b : new long[]{this.bufField, this.bufLat, this.bufHeights, this.bufRoca,
                     this.bufFluido, this.bufIds, this.bufTopes, this.bufLongs, this.bufUniforme,
                     this.bufNoAire, this.bufTicking, this.bufTickingFluido, this.bufFluidoCuenta}) {
@@ -632,7 +643,12 @@ public final class OrganelliumCoralGpu {
         CL10.clSetKernelArg1p(kCorona, 6, cons.bufHeights);
         dispatch(dev, kCorona, cons.nCols, "corona");
         IntBuffer out = BufferUtils.createIntBuffer(cons.nCols);
+        // [DELTA] (2026-10-26) TELEMETRIA: LA PRIMERA lectura de la cadena. En una cola in-order
+        // esta espera absorbe TODO lo que se haya encolado antes (la medula, por ejemplo) => su
+        // latencia no dice "cuanto tarda corona", dice "cuanto tarda todo lo anterior".
+        long tLectura = System.nanoTime();
         CL10.clEnqueueReadBuffer(dev.queue(), cons.bufHeights, true, 0L, out, null, null);
+        GpuTelemetria.lectura(cons.nCols * 4L, System.nanoTime() - tLectura);
         out.get(cons.alturas);
     }
 
@@ -730,7 +746,12 @@ public final class OrganelliumCoralGpu {
             dispatchLws(dev, kEmpaquetar, (long) secTotal * 128L, 128, "empaquetar");
 
             ByteBuffer crudo = BufferUtils.createByteBuffer(cons.longs.length * 8);
+            // [DELTA] (2026-10-26) TELEMETRIA: esta es LA lectura que publica el cuadro. Se mide
+            // aparte porque incluye la espera de toda la cadena (cola in-order): si su media sube
+            // y las demas no, el problema esta ANTES de empaquetar.
+            long tLectura = System.nanoTime();
             CL10.clEnqueueReadBuffer(dev.queue(), cons.bufLongs, true, 0L, crudo, null, null);
+            GpuTelemetria.lectura(cons.longs.length * 8L, System.nanoTime() - tLectura);
             // [DELTA] (2026-10-23) LOS ARRAYS QUE SE DEVUELVEN SON NUEVOS, POR CELDA.
             // POR QUE: el `Empaquetado` se guarda en la cache de cuadros mientras sus chunks se
             // sirven, y la siguiente celda del MISMO hilo reusa los buffers de la construccion =>
@@ -858,7 +879,12 @@ public final class OrganelliumCoralGpu {
 
     private static void leerInts(OrganelliumGpuDevice dev, long buf, int[] dst) {
         IntBuffer out = BufferUtils.createIntBuffer(dst.length);
+        // [DELTA] (2026-10-26) TELEMETRIA: cada `leerInts` es un ROUND-TRIP BLOQUEANTE. Y se llama
+        // 5 veces por celda (uniforme, noAire, ticking, tickingFluido, fluidoCuenta). Son 5 esperas
+        // mas por celda, ademas de la de `bufLongs`.
+        long t = System.nanoTime();
         CL10.clEnqueueReadBuffer(dev.queue(), buf, true, 0L, out, null, null);
+        GpuTelemetria.lectura(dst.length * 4L, System.nanoTime() - t);
         out.get(dst);
     }
 

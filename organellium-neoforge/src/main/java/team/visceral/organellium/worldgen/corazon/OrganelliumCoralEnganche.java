@@ -1267,6 +1267,9 @@ public final class OrganelliumCoralEnganche {
                 + " enVuelo=" + team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer
                         .CUADROS_EN_VUELO.get()
                 + " " + team.visceral.organellium.worldgen.gpu.OrganelliumGpuDispatcher.resumen()
+                // [DELTA] (2026-10-26) VRAM y PCIe: lo que no se medía. `ratio` = bajado/subido;
+                // si crece, leemos de mas. `pico` es lo que hay que comparar con la VRAM real.
+                + " | " + team.visceral.organellium.worldgen.gpu.GpuTelemetria.resumen()
                 + " latido[tomas=" + est.tomas + " nulos=" + est.nulos
                 + " descartadas=" + (est.corazon == null ? 0 : est.corazon.descartadas())
                 + " rondas=" + Corazon.rondas() + "]"
