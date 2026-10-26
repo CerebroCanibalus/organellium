@@ -527,6 +527,12 @@ public final class OrganelliumCoralCuadro {
             hReg = hito(dev, "reglas", reparto, hTop);
         }
         long t5d = System.nanoTime();
+        // [DELTA] (2026-10-26) EL CAMPO `empaquetar` MENTIA. Se medía `t6 - t5d` con `t5d` puesto
+        // AQUI (antes de las sondas, de las subidas y de todo lo que viene hasta el empaquetado):
+        // 612 lineas de codigo bajo una etiqueta que decia "empaquetar". De ahi los 26-40 ms del
+        // lattice normal y 53-101 en el grueso, con el kernel aislado en 3 ms y el HOST medido en
+        // ~1,9 ms (tablas 12us + dispatch 135us + readbacks 1779us). Se parte en dos campos
+        // disjuntos: `resto` (todo lo de en medio) y `empaquetar` (solo el empaquetado). (o_O)
 
         // [DELTA] (2026-10-26) SONDA "AGUA EN EL CIELO": cuenta los bloques de agua/lava que estan
         // POR ENCIMA de max(corona, nivel del mar). En un oceano legitimo la corona esta por debajo
@@ -1120,6 +1126,7 @@ public final class OrganelliumCoralCuadro {
         // punto donde se pagaba toda la espera de la celda (cola in-order). Ahora se encola y se
         // devuelve un `Pendiente`: el productor lo completa cuando la GPU ya termino, que para
         // entonces es gratis porque ha estado haciendo otra cosa.
+        long t5e = System.nanoTime();
         int[][] cuentas = OrganelliumCoralGpu.tablasDeCuentas(paleta.estados());
         java.nio.ByteBuffer staging =
                 org.lwjgl.BufferUtils.createByteBuffer(cons.longs.length * 8);
@@ -1142,11 +1149,12 @@ public final class OrganelliumCoralCuadro {
         if (SONDA_CUADRO.incrementAndGet() <= 512) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU coral] cuadro residente({},{}): medula={} corona+monda={} rinon={}"
-                            + " componer={} tabla={} topes={} reglas={} empaquetar={} total={} (ms)"
-                            + " bits={} secciones={}",
+                            + " componer={} tabla={} topes={} reglas={} resto={} empaquetar={}"
+                            + " total={} (ms) bits={} secciones={}",
                     bx0, bz0, (t1 - t0) / 1_000_000L, (t2 - t1) / 1_000_000L,
                     (t3 - t2) / 1_000_000L, (t4 - t3) / 1_000_000L, (t5b - t5a) / 1_000_000L,
-                    (t5c - t5b) / 1_000_000L, (t5d - t5c) / 1_000_000L, (t6 - t5d) / 1_000_000L,
+                    (t5c - t5b) / 1_000_000L, (t5d - t5c) / 1_000_000L, (t5e - t5d) / 1_000_000L,
+                    (t6 - t5e) / 1_000_000L,
                     (t6 - t0) / 1_000_000L, bits, secTotalCuadro);
         }
         return new Pendiente(bx0, by0, bz0, bx, by, bz, paleta, cons, staging, cuentasInt, evento);

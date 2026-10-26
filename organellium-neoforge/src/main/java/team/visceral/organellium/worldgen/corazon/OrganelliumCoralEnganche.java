@@ -241,9 +241,14 @@ public final class OrganelliumCoralEnganche {
     final Map<Long, Boolean> decididas = new java.util.concurrent.ConcurrentHashMap<>();
     /**
      * [DELTA] (2026-10-26, ADR 0017) EL MOTOR DEL MUNDO. `false` = GPU (coral), `true` = CPU
-     * (vanilla) para TODO el mundo a partir de aqui. Se enciende UNA vez (flip unico) cuando el
-     * coral encadena `FALLOS_PARA_CPU` esperas sin entregar: una sola frontera en el mundo en vez
-     * de miles de islas de coral. Nunca se apaga: volver atras volveria a mezclar. (¬_¬)
+     * (vanilla) para TODO el mundo a partir de aqui.
+     *
+     * <p>YA NO LO ENCIENDE LA LATENCIA. Antes se ponia a `true` tras `FALLOS_PARA_CPU` esperas
+     * fallidas: un pico de latencia condenaba el mundo entero a CPU para siempre, y con el
+     * productor diferido eso era sistematico (100 % de los chunks al fill de CPU, medido). El
+     * motor se elige UNA vez, al arrancar, por la disponibilidad de la GPU — no por una carrera
+     * contra el reloj. Hoy solo se enciende desde el arranque; el campo se conserva porque las
+     * ramas de `servir` y del latido lo consultan. (¬_¬)
      */
     volatile boolean motorCpu;
     /** [DELTA] (2026-10-26) Esperas fallidas SEGUIDAS del motor GPU (se resetea al entregar). */
@@ -259,9 +264,15 @@ public final class OrganelliumCoralEnganche {
      *
      * <p>Con presupuesto adaptativo un fallo lo DOBLA (hasta 2 s) y un acierto lo RECORTA a la
      * mitad (hasta el suelo): el sistema converge al tiempo real de entrega en vez de rendirse.
-     * Es la diferencia entre "el productor no llega" y "el productor llega 100 ms tarde". (μ_μ)
+     * Es la diferencia entre "el productor no llega" y "el productor llega 100 ms tarde".
+     *
+     * <p>ARRANCA EN EL TECHO, no en el suelo: el ARRANQUE EN FRIO es el peor momento (compilar la
+     * plantilla son ~118 ms y `sesionDe` se lo lleva quien llegue primero — el latido o el hilo de
+     * prewarm, es una carrera). Con el suelo de 250 ms las primeras celdas se cedian solas; medido
+     * en `productor_v2`: 98 de 289 chunks al fill de CPU ≈ 6 celdas enteras. Desde arriba solo se
+     * puede mejorar. (μ_μ)
      */
-    volatile long esperaMotorNs = ESPERA_MOTOR_NS;
+    volatile long esperaMotorNs = TOPE_ESPERA_MOTOR_NS;
 
     /** [DELTA] (2026-10-26) Celdas CEDIDAS (decision FALSE), separadas de `porCuadroNulo`. */
     volatile int porCeldaCedida;
@@ -596,8 +607,8 @@ public final class OrganelliumCoralEnganche {
                     // si el coral no llega ni con 2 s, las celdas se ceden una a una (frontera por
                     // celda, nunca dos motores a la vez) y el aviso lo dice. (¬_¬)
                     org.slf4j.LoggerFactory.getLogger("Organellium-Coral").warn(
-                            "[Coral] {} esperas fallidas en ({},{}) SIN condenar el mundo: subo el"
-                                    + " presupuesto de {} a {} ms y sigo en GPU",
+                            "[Coral] {} esperas fallidas en la celda {} SIN condenar el mundo: subo"
+                                    + " el presupuesto de {} a {} ms y sigo en GPU",
                             est.fallosMotor, celda.clave(), antes / 1_000_000L,
                             est.esperaMotorNs / 1_000_000L);
                 }
