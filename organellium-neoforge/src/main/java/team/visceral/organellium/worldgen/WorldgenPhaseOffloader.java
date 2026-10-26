@@ -90,12 +90,17 @@ public final class WorldgenPhaseOffloader {
         this.phases = parsed;
 
         int cores = Runtime.getRuntime().availableProcessors();
-        // [DELTA] (2026-10-18): override del tamano del pool. El default (min(6, cores-2)) deja
-        // 6 hilos en una maquina de 12 logicos (6 fisicos + HT) => el HT sin usar. Medido:
-        // el pool esta al 21% de ocupacion y el mailbox al 65% con trabajo SERIAL, asi que el
-        // pool NO es el cuello -- pero cuando FEATURES entre al pool (5.05s mas de trabajo) el
-        // tamano pasa a importar. Patron orNull: el default vive aca.
-        int threads = Math.max(2, Math.min(6, cores - 2));
+        // [DELTA] (2026-10-26) EL DEFAULT ES 2, NO `cores-2`. MEDIDO (pregen radio 8, 6 nucleos,
+        // 2 reps): `pool=2` da 48,70 ch/s y `pool=4` da 48,95 => **NEUTRAL**. Pero `pool=4` hace
+        // **+42 % de PhaseWork** (11,25 vs 6,55 s) y **el doble de NOISE** (39,4 vs 17,1 ms): los
+        // 2 hilos de mas no compran tasa, solo meten mas celdas compitiendo por el DEVICE.
+        //
+        // POR QUE el 21 % de ocupacion de 2026-10-18 no lo desmiente: ese numero decia que el pool
+        // NO era el cuello, no que hubiera que darle 4 hilos. Con el coral el fill lo hace la GPU y
+        // el `parallelism` del pipeline es 1,0-1,9 => 2 hilos ya cubren lo que hay.
+        //
+        // El override sigue mandando (`-Dorganellium.threading.pool=N`, 1..32).
+        int threads = 2;
         String poolProp = System.getProperty("organellium.threading.pool");
         if (poolProp != null && !poolProp.isBlank()) {
             try {
