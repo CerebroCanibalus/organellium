@@ -67,8 +67,16 @@ public final class CorazonGpuDueno implements Corazon.Dueno {
     /**
      * [DELTA] (2026-10-23) EL PIPELINE DE DOS CELDAS: la sembrada espera cosecha mientras el latido
      * trabaja en la siguiente. Alterna los juegos de buffers A/B (probados por `ConstruccionDobleTest`).
+     *
+     * <p>[DELTA] (2026-10-26) <b>DOS SLOTS, no uno.</b> El comentario viejo decia que el straddle
+     * (cosechar la anterior mientras se siembra la nueva) volveria "cuando el async llegue". Pues
+     * aqui esta: con UN slot, `sembrar(N+1)` PISABA el `EnVuelo` de N y la anterior se perdia. Con
+     * dos slots, `cosechar` busca por coordenadas (ya lo hacia) y la N sigue viva mientras la N+1
+     * se enciende. Los buffers A/B ya alternan, asi que la construccion tambien aguanta dos.
      */
-    private OrganelliumCoralCuadro.EnVuelo enVuelo;
+    private final OrganelliumCoralCuadro.EnVuelo[] enVuelo =
+            new OrganelliumCoralCuadro.EnVuelo[2];
+    private int siguienteSlot;
     private boolean slotB;
 
     /**
@@ -82,26 +90,40 @@ public final class CorazonGpuDueno implements Corazon.Dueno {
             return false;
         }
         this.slotB = !this.slotB;
-        this.enVuelo = OrganelliumCoralCuadro.sembrarResidente(sesion, a, this.slotB);
-        return this.enVuelo != null;
+        OrganelliumCoralCuadro.EnVuelo e =
+                OrganelliumCoralCuadro.sembrarResidente(sesion, a, this.slotB);
+        if (e == null) {
+            return false;
+        }
+        this.enVuelo[this.siguienteSlot] = e;
+        this.siguienteSlot = (this.siguienteSlot + 1) & 1;
+        return true;
     }
 
     /**
      * [DELTA] (2026-10-23) COSECHAR la celda sembrada. Devuelve {@code null} si la que se pide no es
-     * la sembrada: NUNCA se devuelve el cuadro de otra celda (ese es el fallo tipico del pipeline y
-     * el que vigila `SecuenciaTest`).
+     * ninguna de las sembradas: NUNCA se devuelve el cuadro de otra celda (ese es el fallo tipico
+     * del pipeline y el que vigila `SecuenciaTest`).
      */
     public OrganelliumCoralEscritura.Cuadro cosechar(CorazonCeldas.Celda celda) {
-        OrganelliumCoralCuadro.EnVuelo e = this.enVuelo;
-        if (e == null) {
-            return null;
+        for (int i = 0; i < this.enVuelo.length; i++) {
+            OrganelliumCoralCuadro.EnVuelo e = this.enVuelo[i];
+            if (e == null) {
+                continue;
+            }
+            OrganelliumCoral.Cell c = e.celda();
+            if (c.startX() != celda.minBlockX() || c.startZ() != celda.minBlockZ()) {
+                continue;
+            }
+            this.enVuelo[i] = null;
+            return OrganelliumCoralCuadro.faseCosechar(e);
         }
-        OrganelliumCoral.Cell c = e.celda();
-        if (c.startX() != celda.minBlockX() || c.startZ() != celda.minBlockZ()) {
-            return null;
-        }
-        this.enVuelo = null;
-        return OrganelliumCoralCuadro.faseCosechar(e);
+        return null;
+    }
+
+    /** [DELTA] (2026-10-26) Hay una celda sembrada esperando cosecha (para el straddle). */
+    public boolean hayEnVuelo() {
+        return this.enVuelo[0] != null || this.enVuelo[1] != null;
     }
 
     /** [DELTA] El cuadro de una celda ya servida (con el pipeline residente, o {@code null}). */

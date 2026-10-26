@@ -87,9 +87,27 @@ public final class Corazon {
         this.entrega = entrega;
     }
 
+    /**
+     * [DELTA] (2026-10-26) FLUSH del straddle: cuando no queda trabajo, el productor tiene que
+     * COSECHAR la ultima celda que dejo sembrada. Sin esto, con el pipeline de dos celdas la
+     * ultima nunca se publica y su chunk espera para siempre.
+     */
+    private volatile Runnable flush;
+
+    public void setFlush(Runnable flush) {
+        this.flush = flush;
+    }
+
+    /** [DELTA] (2026-10-26) Cosecha lo que quedara sembrado (lo llama la ronda al quedarse sin trabajo). */
+    public void flush() {
+        Runnable f = this.flush;
+        if (f != null) {
+            f.run();
+        }
+    }
+
     /** [DELTA] Un paso del latido. */
-    public Resultado paso() {
-        // 1. los pendientes: si el dueno ya los tiene, se entregan.
+    public Resultado paso() {        // 1. los pendientes: si el dueno ya los tiene, se entregan.
         // [DELTA] (2026-10-22) INSTANTANEA, NO ITERADOR VIVO. MEDIDO: ConcurrentModificationException
         // en el latido (fallos=2/3 por corrida) y la correlacion es total: r3 con fallos=0 sirvio
         // 351 chunks (50,3 ch/s) y r1/r2 con fallos sirvieron 0-16. La entrega corre codigo de
@@ -220,6 +238,10 @@ public final class Corazon {
             Resultado r = this.corazon.paso();
             this.pasos++;
             if (r == Resultado.SIN_TRABAJO) {
+                // [DELTA] (2026-10-26) FLUSH DEL STRADDLE: no queda nada que entregar, asi que el
+                // productor cosecha la celda que dejo sembrada. Es el UNICO sitio donde se puede
+                // hacer sin bloquear la ruta critica: aqui la cola esta vacia por definicion.
+                this.corazon.flush();
                 // EVENTO, no polling: si no hay nada, el hilo duerme (nunca gira en vacio).
                 java.util.concurrent.locks.LockSupport.parkNanos(this.esperaNanos);
             }

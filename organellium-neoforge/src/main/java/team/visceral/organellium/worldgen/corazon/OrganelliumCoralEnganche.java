@@ -336,6 +336,23 @@ public final class OrganelliumCoralEnganche {
     /** [DELTA] (2026-10-23) La celda SEMBRADA que espera cosecha (pipeline de dos celdas). */
     volatile CorazonCeldas.Celda enVuelo;
 
+    /**
+     * [DELTA] (2026-10-26) PUBLICAR un cuadro: el unico sitio que lo hace, para que el camino
+     * normal y el flush del straddle no se separen.
+     */
+    private static void publicar(Estado est, OrganelliumCoralEscritura.Cuadro cuadro,
+                                 CorazonCeldas.Celda celda) {
+        if (cuadro == null) {
+            return;
+        }
+        est.cuadros.put(celda.clave(), cuadro);
+        est.producidas++;
+        CeldaSync sinA = est.sync.get(celda.clave());
+        if (sinA != null) {
+            sinA.publicar();
+        }
+    }
+
     /** [DELTA] La ultima `producidas` que se logueo (para no inundar el log). */
     volatile int ultimoLog;
 
@@ -720,20 +737,20 @@ public final class OrganelliumCoralEnganche {
                         // entrega produce SU celda entera: siembra, cosecha y publica.
                         // (Cuando el async vuelva con un kernel rapido, el straddle vuelve
                         // con DOS slots de EnVuelo; el slot unico no lo admite.)
-                        nuevo.enVuelo = celda;
-                        OrganelliumCoralEscritura.Cuadro ahora = null;
+                        nuevo.enVuelo = null;
+                        // [DELTA] (2026-10-26) STRADDLE CON DOS SLOTS (ya los hay en el dueno):
+                        // 1) sembrar ESTA (la GPU empieza a trabajar ya);
+                        // 2) mientras la GPU trabaja en esta, COSECHAR la ANTERIOR (su parte de
+                        //    CPU: tablero, tablas de reglas) => el hilo productor no esta parado
+                        //    esperando a la GPU y la GPU no esta parada esperando a la CPU;
+                        // 3) la anterior se publica AQUI, no en su propia entrega.
+                        // Sin el flush (`Corazon.setFlush`) la ultima nunca se publicaria.
                         boolean sembradaAhora = nuevo.dueno.sembrar(celda, nuevo.ajustes);
-                        if (sembradaAhora) {
-                            ahora = nuevo.dueno.cosechar(celda);
+                        CorazonCeldas.Celda previa = nuevo.enVuelo;
+                        if (previa != null) {
+                            Estado.publicar(nuevo, nuevo.dueno.cosechar(previa), previa);
                         }
-                        if (ahora != null) {
-                            nuevo.cuadros.put(celda.clave(), ahora);
-                            nuevo.producidas++;
-                            CeldaSync sinA = nuevo.sync.get(celda.clave());
-                            if (sinA != null) {
-                                sinA.publicar();
-                            }
-                        }
+                        nuevo.enVuelo = sembradaAhora ? celda : null;
                         sembrada = sembradaAhora;
                         c = null;
                     } else {
@@ -795,6 +812,15 @@ public final class OrganelliumCoralEnganche {
                     }
                 } catch (Throwable t) {
                     fallo(t);
+                }
+            });
+            // [DELTA] (2026-10-26) FLUSH DEL STRADDLE: sin esto la ultima celda sembrada nunca se
+            // publica (su chunk esperaria para siempre). La ronda lo llama al quedarse sin trabajo.
+            nuevo.corazon.setFlush(() -> {
+                CorazonCeldas.Celda previa = nuevo.enVuelo;
+                if (previa != null) {
+                    nuevo.enVuelo = null;
+                    Estado.publicar(nuevo, nuevo.dueno.cosechar(previa), previa);
                 }
             });
             nuevo.ronda = new Corazon.CorazonRonda(nuevo.corazon, LATIDO_ESPERA_NS);
