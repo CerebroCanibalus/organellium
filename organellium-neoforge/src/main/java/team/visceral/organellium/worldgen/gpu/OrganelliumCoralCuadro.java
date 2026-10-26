@@ -662,6 +662,75 @@ public final class OrganelliumCoralCuadro {
                     "[W-GPU salto] celda({},{}) maxX={} (en x={}) maxZ={} (en z={})"
                             + " pares>8={} de {}",
                     bx0, bz0, saltoX, dondeX, saltoZ, dondeZ, paresMalos, bx * bz);
+            // [DELTA] (2026-10-26) EL SALTO DE LA CORONA ES UN ARTEFACTO: con h en el techo,
+            // `monda` cae entera en la regla del campo (y > h y y >= h-banda nunca se cumplen), asi
+            // que un salto de 323 en `alturas` puede no cambiar NI UN BLOQUE. Lo que el General ve
+            // son los BLOQUES: se mide el mapa de alturas de `ids` (el bloque final) y su salto
+            // entre columnas contiguas. Este es el detector de muros DE VERDAD. (o_O)
+            try {
+                java.nio.ByteBuffer idsC = org.lwjgl.BufferUtils.createByteBuffer(bx * by * bz);
+                org.lwjgl.opencl.CL10.clEnqueueReadBuffer(dev.queue(), cons.bufIds(), true, 0L,
+                        idsC, (org.lwjgl.PointerBuffer) null, (org.lwjgl.PointerBuffer) null);
+                int sIdX = 0;
+                int sIdZ = 0;
+                int dIdX = 0;
+                int dIdZ = 0;
+                int malosId = 0;
+                int aireTodo = 0;
+                for (int z = 0; z < bz; z++) {
+                    for (int x = 0; x < bx; x++) {
+                        int hi = -1;
+                        for (int y = by - 1; y >= 0; y--) {
+                            if ((idsC.get(x + bx * (y + by * z)) & 0xFF) != 0) {
+                                hi = y;
+                                break;
+                            }
+                        }
+                        if (hi < 0) {
+                            aireTodo++;
+                            continue;
+                        }
+                        if (x + 1 < bx) {
+                            int h2 = -1;
+                            for (int y = by - 1; y >= 0; y--) {
+                                if ((idsC.get(x + 1 + bx * (y + by * z)) & 0xFF) != 0) {
+                                    h2 = y;
+                                    break;
+                                }
+                            }
+                            int d = h2 < 0 ? 400 : Math.abs(hi - h2);
+                            if (d > sIdX) {
+                                sIdX = d;
+                                dIdX = bx0 + x;
+                            }
+                            if (d > 8) {
+                                malosId++;
+                            }
+                        }
+                        if (z + 1 < bz) {
+                            int h2 = -1;
+                            for (int y = by - 1; y >= 0; y--) {
+                                if ((idsC.get(x + bx * (y + by * (z + 1))) & 0xFF) != 0) {
+                                    h2 = y;
+                                    break;
+                                }
+                            }
+                            int d = h2 < 0 ? 400 : Math.abs(hi - h2);
+                            if (d > sIdZ) {
+                                sIdZ = d;
+                                dIdZ = bz0 + z;
+                            }
+                        }
+                    }
+                }
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU muro] celda({},{}) BLOQUES: maxX={} (en x={}) maxZ={} (en z={})"
+                                + " pares>8={} columnasVacias={}",
+                        bx0, bz0, sIdX, dIdX, sIdZ, dIdZ, malosId, aireTodo);
+            } catch (Throwable t) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                        "[W-GPU muro] sonda fallo: {}", t.toString());
+            }
             // [DELTA] (2026-10-26) CENSO DE LA BARBA. La barba se SUMA al campo en `corona` y en
             // `monda`: si es positiva por encima del terreno, la CORONA SUBE y la monda rellena
             // roca hasta ahi => un muro de piedra sobre el suelo, que es lo que se ve. Vanilla da
@@ -794,11 +863,12 @@ public final class OrganelliumCoralCuadro {
                     int qa = lx + bx * (y + by * lz);
                     int qb = lx + bx * (y + by * lzB);
                     org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
-                            "[W-GPU ultima] y={} A(z={})={} rocaA={} | B(z={})={} rocaB={}",
-                            by0 + y, bz0 + lz, fld.get(qa),
-                            (fld.get(qa) > a.threshold()) ? 1 : 0,
-                            bz0 + lzB, fld.get(qb),
-                            (fld.get(qb) > a.threshold()) ? 1 : 0);
+                            "[W-GPU ultima] y={} A: campo={} roca={} id={} | B: campo={} roca={}"
+                                    + " id={}",
+                            by0 + y,
+                            fld.get(qa), (fld.get(qa) > a.threshold()) ? 1 : 0, ids.get(qa) & 0xFF,
+                            fld.get(qb), (fld.get(qb) > a.threshold()) ? 1 : 0,
+                            ids.get(qb) & 0xFF);
                 }
                 for (int y = desde; y < hasta; y++) {
                     int q = lx + bx * (y + by * lz);
