@@ -108,7 +108,7 @@ class ReglasTest {
         int[] prof = new int[n];
         float[] sec = new float[n];
         int[] min = new int[n];
-        int[] bits = new int[n];
+        long[] bits = new long[n];
         java.util.Arrays.fill(prof, 3);
         java.util.Arrays.fill(min, minSuperficie);
         return new OrganelliumCoralReglas.Tablas(prof, sec, min, bits,

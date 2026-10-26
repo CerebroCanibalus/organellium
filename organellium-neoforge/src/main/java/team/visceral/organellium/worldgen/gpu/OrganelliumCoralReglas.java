@@ -116,7 +116,7 @@ public final class OrganelliumCoralReglas {
                                             __global const int *profundidad,
                                             __global const float *secundario,
                                             __global const int *minSuperficie,
-                                            __global const int *bits,
+                                            __global const long *bits,
                                             __global const float *ruidos,
                                             const int blocksX, const int blocksY, const int blocksZ,
                                             const int bx0, const int by0, const int bz0,
