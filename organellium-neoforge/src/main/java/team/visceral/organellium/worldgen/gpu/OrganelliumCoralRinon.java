@@ -346,7 +346,9 @@ public final class OrganelliumCoralRinon {
                 Math.min(-54, nivelMar), nivelMar, aguaEsLava ? OrganelliumGpuRinon.LAVA
                 : OrganelliumGpuRinon.AGUA);
         return new Parametros(global, ajustes.noiseSettings().minY(),
-                ajustes.noiseSettings().height(), ajustes.noiseSettings().getCellHeight());
+                ajustes.noiseSettings().height(),
+                // [DELTA] (2026-10-26) UNA fuente: el mismo `cellH` que usa la `Cell`.
+                OrganelliumCoralCuadro.cellH(ajustes.noiseSettings()));
     }
 
     /**

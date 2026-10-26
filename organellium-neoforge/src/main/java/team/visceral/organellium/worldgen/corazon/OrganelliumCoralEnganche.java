@@ -734,7 +734,8 @@ public final class OrganelliumCoralEnganche {
         var cuadroAjustes = OrganelliumCoralCuadro.Ajustes.de(rs, ajustes, reglas, paleta,
                 0.0, 0, bioma);
         Estado nuevo = new Estado(descriptor, cuadroAjustes,
-                ajustes.noiseSettings().getCellWidth(), ajustes.noiseSettings().getCellHeight());
+                OrganelliumCoralCuadro.cellW(ajustes.noiseSettings()),
+                OrganelliumCoralCuadro.cellH(ajustes.noiseSettings()));
         // [DELTA] (2026-10-22) EL CORAZON CABLEADO: el dueno (el coral), la cola con RUTA CRITICA
         // (ordenada por cercania al interes) y el latido en su PROPIO hilo. La ENTREGA del latido
         // es lo que produce el cuadro (corona, monda, riÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±on, base y reglas) POR DELANTE del chunk.

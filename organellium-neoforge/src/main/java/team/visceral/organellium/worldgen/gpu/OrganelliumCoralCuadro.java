@@ -61,6 +61,31 @@ public final class OrganelliumCoralCuadro {
     }
 
     /** [DELTA] Todo lo que el cuadro necesita del mundo (se arma UNA vez por mundo). */
+    /**
+     * [DELTA] (2026-10-26) LA RESOLUCION DEL LATTICE, EN UN SOLO SITIO.
+     *
+     * <p>POR QUE EXISTE: `cellW`/`cellH` los usan CUATRO componentes (la `Cell` -> `slotParams` ->
+     * `upsample`; `Ajustes.cellHeight` -> el tablero y las tablas; y `Parametros` del rinon). Si se
+     * cambia en uno solo se DESINCRONIZAN y el terreno sale mal **sin un solo error**. Aqui hay una
+     * unica funcion y todos leen de ella.
+     *
+     * <p>EL FLAG: {@code -Dorganellium.coral.cellW=8 -Dorganellium.coral.cellH=16} (vanilla: 4 y 8).
+     * Es un **intercambio de calidad**: el lattice pasa de 17x17x49 = 14.161 puntos a 9x9x25 =
+     * 2.025 => **7x menos trabajo de arbol**, a cambio de una interpolacion mas gruesa (mas error
+     * entre esquinas, terreno un poco mas "cuadriculado" en pendientes).
+     *
+     * <p>CUIDADO: `cellW` TIENE que dividir a `blocksX` (64) y `cellH` a la altura de la celda, o
+     * la geometria del lattice deja de cuadrar. (⌒‿⌒)
+     */
+    public static int cellW(net.minecraft.world.level.levelgen.NoiseSettings s) {
+        return Math.max(1, Integer.getInteger("organellium.coral.cellW", s.getCellWidth()));
+    }
+
+    /** [DELTA] (2026-10-26) Ver {@link #cellW}. */
+    public static int cellH(net.minecraft.world.level.levelgen.NoiseSettings s) {
+        return Math.max(1, Integer.getInteger("organellium.coral.cellH", s.getCellHeight()));
+    }
+
     public record Ajustes(RandomState estado, NoiseRouter router, PositionalRandomFactory azar,
                           OrganelliumGpuRinon.AguaGlobal global,
                           int minY, int altura, int cellHeight,
