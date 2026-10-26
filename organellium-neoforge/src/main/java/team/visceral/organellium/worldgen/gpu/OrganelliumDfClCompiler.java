@@ -246,6 +246,22 @@ public final class OrganelliumDfClCompiler {
     // mismo pero midiendo la multiplicidad REAL del codigo emitido.
     private static final boolean MEMO =
             !"false".equalsIgnoreCase(System.getProperty("organellium.gpu.memo", "true"));
+
+    /**
+     * [DELTA] (2026-10-26) TRAZA DE DESARROLLO del emisor (`-Dorganellium.dfcl.trace=true`).
+     *
+     * <p>POR QUE: cada nodo del arbol emitia DOS lineas de log (`emit` y `fnN &lt;=`) y ademas
+     * pagaba `getClass().getSimpleName()` + `identityHashCode` en los ARGUMENTOS (se evaluan
+     * antes de la llamada, aunque el nivel este filtrado). MEDIDO en el arbol overworld real:
+     * <b>1.209 lineas por compilacion</b> (609 `emit` + 546 `fnN`) y la precarga (A3) tarda
+     * <b>281 ms</b>, de los cuales solo <b>57 ms</b> son el build del driver =&gt; el resto es
+     * Java, y la mayor parte es este log sincrono.
+     *
+     * <p>Es traza de DESARROLLO, no diagnostico: el diagnostico son las lineas de `finish`
+     * (`arbol compilado`, `MEMO`, `splines`), que se quedan siempre. Apagada por defecto. (⌒‿⌒)
+     */
+    private static final boolean TRACE =
+            Boolean.parseBoolean(System.getProperty("organellium.dfcl.trace", "false"));
     /** Aristas del grafo de llamadas: funcion -> (hijo -> sitios de llamada). */
     private final Map<String, Map<String, Integer>> aristas = new HashMap<>();
     /** Sentencias propias de cada funcion (proxy del coste). */
@@ -365,11 +381,22 @@ public final class OrganelliumDfClCompiler {
      * precisiones en la misma magnitud es la forma mas sutil de romper la coherencia del campo).
      */
     public static synchronized Compiled compile(DensityFunction root, CellParams cp, boolean fp32) {
+        // [DELTA] (2026-10-26) EL COSTE PARTIDO (emit vs finish). Sin esto, "el arbol tarda 272 ms"
+        // no dice DONDE: el emisor recursivo y el ensamblado (replace x9 + fp32 + firmas) son dos
+        // sitios distintos y se optimizan distinto. Dos nanoTime, diagnostico permanente. (•_•)
+        long t0 = System.nanoTime();
         OrganelliumDfClCompiler c = new OrganelliumDfClCompiler(cp);
         c.fp32 = fp32;
         c.initFields();
+        long t1 = System.nanoTime();
         String result = c.emitCall(root, "ix", "iy", "iz");
-        return c.finish(result);
+        long t2 = System.nanoTime();
+        Compiled out = c.finish(result);
+        long t3 = System.nanoTime();
+        LOGGER.info("[dfcl] coste: emit={} ms finish={} ms total={} ms ({} chars)",
+                (t2 - t1) / 1_000_000L, (t3 - t2) / 1_000_000L,
+                (t3 - t0) / 1_000_000L, out.kernelSource.length());
+        return out;
     }
 
     /**
@@ -518,7 +545,9 @@ public final class OrganelliumDfClCompiler {
         }
         String fname = "fn" + (funcIdx++);
         funcCache.put(df, fname);
-        LOGGER.info("[dfcl] fn{} <= {}", fname, df.getClass().getSimpleName());
+        if (TRACE) {
+            LOGGER.info("[dfcl] fn{} <= {}", fname, df.getClass().getSimpleName());
+        }
 
         StringBuilder fnBody = new StringBuilder();
         String previo = fnActual;
@@ -534,7 +563,9 @@ public final class OrganelliumDfClCompiler {
             if (fnBody.charAt(i) == ';') stmts++;
         }
         costePropio.put(fname, stmts);
-        LOGGER.info("[dfcl] fn{} body={} chars, expr={}", fname, fnBody.length(), expr);
+        if (TRACE) {
+            LOGGER.info("[dfcl] fn{} body={} chars, expr={}", fname, fnBody.length(), expr);
+        }
         // [DELTA] (2026-10-21) modo SLOTS: la funcion recibe el puntero al lattice.
         // [DELTA] (2026-10-21) MEDIDO Y DESCARTADO: `__attribute__((noinline))` en las funciones
         // generadas. Se probo para matar los spills del arbol grande y salio 4x PEOR (6,6-9,2 s
@@ -561,8 +592,10 @@ public final class OrganelliumDfClCompiler {
 
     /** Emite sentencias + expresion final para df en el contexto actual (px/py/pz). */
     private String emit(DensityFunction df, String ix, String iy, String iz, StringBuilder sb) {
-        LOGGER.info("[dfcl] emit {} ({})", df.getClass().getSimpleName(),
-                Integer.toHexString(System.identityHashCode(df)));
+        if (TRACE) {
+            LOGGER.info("[dfcl] emit {} ({})", df.getClass().getSimpleName(),
+                    Integer.toHexString(System.identityHashCode(df)));
+        }
         if (df instanceof DensityFunctions.Constant c) {
             return lit(c.value());
         }
@@ -1452,19 +1485,87 @@ public final class OrganelliumDfClCompiler {
         return fill.toString();
     }
 
-    /** [DELTA] Sustituye las llamadas a los nodos memoizados por la lectura del slot. */
+    /**
+     * [DELTA] Sustituye las llamadas a los nodos memoizados por la lectura del slot.
+     *
+     * <p>[DELTA] (2026-10-26) <b>UN SOLO BARRIDO.</b> Antes era un {@code replaceAll} POR NODO
+     * MEMOIZADO sobre el texto ENTERO: 32 patrones con dos lookbehinds recorriendo 284 KB cada
+     * uno. MEDIDO en el arbol overworld real (`DfClCompileCostTest`): {@code emit=5-8 ms} y
+     * <b>{@code finish=234-282 ms}</b> de 242-308 totales =&gt; el 90 % del coste de compilar era
+     * esta sustitucion. Ahora se busca {@code fnNN(} una vez y se consulta el mapa.
+     *
+     * <p>Las dos condiciones del regex viejo se conservan a mano: <b>limite de palabra</b> antes
+     * de {@code fn} y <b>no tocar las DEFINICIONES</b> ({@code static float fn11(...)}), que sin
+     * esto se convertian en {@code static float memo[11] {...}} ("expected ';' after top level
+     * declarator", medido). Se exige ademas que no haya parentesis anidados dentro de la llamada
+     * (el {@code [^()]*} del regex viejo tampoco los admitia: reemplazar media llamada rompe el
+     * fuente). (•_•)
+     */
     private String aplicarMemo(String txt) {
-        if (memoSubs.isEmpty()) return txt;
-        String out = txt;
-        for (Map.Entry<String, Integer> e : memoSubs.entrySet()) {
-            // OJO: hay que NO tocar las DEFINICIONES (`static float fn11(...)`). Sin los
-            // lookbehinds, la definicion se convierte en `static float memo[11] { ... }` y el
-            // driver dice "expected ';' after top level declarator" (medido).
-            out = out.replaceAll(
-                    "(?<!static float )(?<!static double )\\b" + e.getKey() + "\\([^()]*\\)",
-                    "memoBuf[mbase + " + e.getValue() + "]");
+        if (memoSubs.isEmpty()) {
+            return txt;
         }
-        return out;
+        StringBuilder out = new StringBuilder(txt.length());
+        final int n = txt.length();
+        int last = 0;
+        int i = 0;
+        while (i < n) {
+            int p = txt.indexOf("fn", i);
+            if (p < 0) {
+                break;
+            }
+            if (p > 0) {
+                char prev = txt.charAt(p - 1);
+                if (Character.isLetterOrDigit(prev) || prev == '_') {
+                    i = p + 2;
+                    continue;
+                }
+            }
+            int q = p + 2;
+            while (q < n && Character.isDigit(txt.charAt(q))) {
+                q++;
+            }
+            if (q == p + 2 || q >= n || txt.charAt(q) != '(') {
+                i = p + 2;
+                continue;
+            }
+            Integer slot = memoSubs.get(txt.substring(p, q));
+            if (slot == null || esDefinicion(txt, p)) {
+                i = q;
+                continue;
+            }
+            int close = txt.indexOf(')', q);
+            if (close < 0) {
+                i = q;
+                continue;
+            }
+            boolean anidado = false;
+            for (int k = q + 1; k < close; k++) {
+                if (txt.charAt(k) == '(') {
+                    anidado = true;
+                    break;
+                }
+            }
+            if (anidado) {
+                i = q;
+                continue;
+            }
+            out.append(txt, last, p);
+            out.append("memoBuf[mbase + ").append(slot.intValue()).append(']');
+            last = close + 1;
+            i = last;
+        }
+        if (last == 0) {
+            return txt;
+        }
+        out.append(txt, last, n);
+        return out.toString();
+    }
+
+    /** true si en {@code p} empieza una DEFINICION ({@code static float fnNN(} / {@code double}). */
+    private static boolean esDefinicion(String txt, int p) {
+        return (p >= 13 && txt.startsWith("static float ", p - 13))
+                || (p >= 14 && txt.startsWith("static double ", p - 14));
     }
 
     // ---------- empaquetado hojas ----------
@@ -1476,8 +1577,11 @@ public final class OrganelliumDfClCompiler {
             double vf = (double) fNNValueFactor.get(nn);
             Packed p1 = packPerlin(first);
             Packed p2 = packPerlin(second);
-            LOGGER.info("[dfcl] hoja {}: nl1={} nl2={} lowIn={} lowVal={} vf={}",
-                    leafOrder.size(), p1.numLevels(), p2.numLevels(), p1.lowIn(), p1.lowVal(), vf);
+            if (TRACE) {
+                LOGGER.info("[dfcl] hoja {}: nl1={} nl2={} lowIn={} lowVal={} vf={}",
+                        leafOrder.size(), p1.numLevels(), p2.numLevels(), p1.lowIn(), p1.lowVal(),
+                        vf);
+            }
             append(p1);
             append(p2);
             leafOrder.add(nn);
@@ -1752,15 +1856,18 @@ public final class OrganelliumDfClCompiler {
                     new java.util.ArrayList<>(), new java.util.ArrayList<>(), fillerOrder, fp32);
         }
 
+        // [DELTA] (2026-10-26) ORDEN DE LOS `replace`: los PEQUENOS primero (sobre la plantilla de
+        // 6,5 KB) y `__FUNCS__`/`__COLFILL_BODY__` AL FINAL. Antes `__FUNCS__` iba primero, asi que
+        // los otros siete recorrian los 284 KB ya expandidos (8 x 284 KB de copia por compilacion).
         String srcOut = KERNEL_TEMPLATE
-                .replace("__FUNCS__", funcsTxt)
                 .replace("__BODY__", "")
-                .replace("__MEMO_FILL__", memoFill)
                 .replace("__MEMO_K__", String.valueOf(memoSubs.size()))
-                .replace("__RESULT__", resultExpr)
-                .replace("__SPLINE_HELPERS__", helpersSplines())
                 .replace("%SPLINE_BASE%", String.valueOf(splineBase))
-                .replace("__COLFILL_BODY__", colFillBody.toString());
+                .replace("__SPLINE_HELPERS__", helpersSplines())
+                .replace("__RESULT__", resultExpr)
+                .replace("__MEMO_FILL__", memoFill)
+                .replace("__COLFILL_BODY__", colFillBody.toString())
+                .replace("__FUNCS__", funcsTxt);
         // Reemplazos globales POST-ensamblado (idempotentes: los nuevos tails ya
         // no contienen el patron original). col_fill es inmune por su param
         // renombrado (leafParamsCol).

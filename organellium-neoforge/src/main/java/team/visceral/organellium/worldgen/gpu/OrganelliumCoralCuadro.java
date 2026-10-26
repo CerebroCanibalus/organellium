@@ -507,7 +507,7 @@ public final class OrganelliumCoralCuadro {
         // POR ENCIMA de max(corona, nivel del mar). En un oceano legitimo la corona esta por debajo
         // del nivel del mar, asi que ese caso NO cuenta: lo que aqui se cuenta es agua flotando.
         // Es el instrumento que decide si el acuifero (o la superficie que se le pasa) esta mal.
-        if (PROFILING && SONDA_AGUA.incrementAndGet() <= 300) {
+        if (SONDA_AGUA_ON && SONDA_AGUA.incrementAndGet() <= 300) {
             try {
                 java.nio.ByteBuffer ids = org.lwjgl.BufferUtils.createByteBuffer(bx * by * bz);
                 org.lwjgl.opencl.CL10.clEnqueueReadBuffer(dev.queue(), cons.bufIds(), true, 0L,
@@ -1124,6 +1124,18 @@ public final class OrganelliumCoralCuadro {
     /** [DELTA] (2026-10-22) El contador del desglose de coste (throttled: las 8 primeras celdas). */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_CUADRO =
             new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * [DELTA] (2026-10-26) La sonda "agua en el cielo" TIENE SU PROPIO FLAG
+     * (`-Dorganellium.gpu.sonda.agua=true`), separado de `profiling`.
+     *
+     * <p>POR QUE: hacia un `clEnqueueReadBuffer` de <b>1,57 MB</b> (todo `bufIds`) MAS un bucle
+     * Java sobre 1,57 M bloques, y lo hacia en las primeras 300 celdas. Colgada de `profiling`
+     * contagiaba TODA la medicion de la celda: los 111-224 ms del reparto incluian el instrumento.
+     * `profiling` queda solo para los `hito` (que son `nanoTime`, coste ~0). (o_O)
+     */
+    private static final boolean SONDA_AGUA_ON =
+            Boolean.parseBoolean(System.getProperty("organellium.gpu.sonda.agua", "false"));
 
     /** [DELTA] (2026-10-26) Cuantas lineas de la sonda "agua en el cielo" se emiten. */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_AGUA =

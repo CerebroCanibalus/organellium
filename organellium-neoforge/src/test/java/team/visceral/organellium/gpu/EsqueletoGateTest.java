@@ -108,14 +108,22 @@ class EsqueletoGateTest {
             // compilados en FP32 (REGLA: el coral es GPU f32 => el esqueleto tambien).
             var fillerTree = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler
                     .compile(filler, null, true);
-            // OJO: sin `prepare()` el productor no tiene el programa CL en el dispositivo
-            // ("evalTree SIN programa preparado") => devuelve null y la region se descarta.
+            // OJO: sin programa CL en el dispositivo el productor descarta el pedido
+            // ("evalTree SIN programa preparado"). Y `prepare()` YA NO BLOQUEA (desde el
+            // 2026-10-26 solo AGENDA el build en `organellium-dfcl-builder`): el pedido de
+            // abajo puede llegar con el build en curso y perderse. El consumidor real
+            // (`empaquetarEsqueleto`) NO pide una vez: vuelve a pedir en cada intento, asi
+            // que el test tiene que hacer lo mismo o mide un contrato que nadie usa.
+            // MEDIDO (2026-10-26): con el `request` fuera del bucle este gate fallaba
+            // SIEMPRE con "la GPU no sirvio el lattice en 90 s" — y fallaba igual con el
+            // compilador sin tocar. (o_O)
             team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(fillerTree);
-            team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer.request(
-                    fillerTree, cell.startX(), cell.startZ(), cellW, cellH, minYCell, cellCountY);
             boolean served = false;
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
             while (System.nanoTime() < deadline) {
+                team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer.request(
+                        fillerTree, cell.startX(), cell.startZ(), cellW, cellH, minYCell,
+                        cellCountY);
                 if (team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer.serveLattice(
                         fillerTree, gpu[f], latSize, cell.startX(), cell.startZ(),
                         minYCell, cellH, cellW)) {
