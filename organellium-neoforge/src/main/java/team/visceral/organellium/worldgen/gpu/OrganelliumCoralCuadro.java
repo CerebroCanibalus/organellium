@@ -732,6 +732,46 @@ public final class OrganelliumCoralCuadro {
                                 + " pares>8={} columnasVacias={}",
                         bx0, bz0, sIdX, dIdX, sIdZ, dIdZ, malosId, aireTodo);
 
+                // [DELTA] (2026-10-26) HISTOGRAMA DEL BLOQUE SUPERIOR: si la superficie sale "toda
+                // tierra plana" (reporte del General) se ve aqui de golpe, por id y por nombre. Es
+                // el instrumento que distingue "las reglas no pintan nada" de "pintan tierra en
+                // todos los biomas". (o_O)
+                int[] hist = new int[256];
+                for (int z = 0; z < bz; z++) {
+                    for (int x = 0; x < bx; x++) {
+                        int hi = -1;
+                        for (int y = by - 1; y >= 0; y--) {
+                            if ((idsC.get(x + bx * (y + by * z)) & 0xFF) != 0) {
+                                hi = y;
+                                break;
+                            }
+                        }
+                        if (hi >= 0) {
+                            hist[idsC.get(x + bx * (hi + by * z)) & 0xFF]++;
+                        }
+                    }
+                }
+                StringBuilder histTxt = new StringBuilder();
+                for (int k = 0; k < 6; k++) {
+                    int mejorId = -1;
+                    int mejorN = 0;
+                    for (int q = 0; q < hist.length; q++) {
+                        if (hist[q] > mejorN) {
+                            mejorN = hist[q];
+                            mejorId = q;
+                        }
+                    }
+                    if (mejorId < 0) {
+                        break;
+                    }
+                    histTxt.append(paleta.estado(mejorId).getBlock().toString()
+                            .replace("Block{minecraft:", "").replace("}", ""))
+                            .append('=').append(mejorN).append(' ');
+                    hist[mejorId] = 0;
+                }
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU superficie] celda({},{}) topes mas comunes: {}", bx0, bz0, histTxt);
+
                 // [DELTA] (2026-10-26) DETECTOR DE SUPERFICIE ROJA (el bug de la playa): cuenta las
                 // columnas cuyo bloque MAS ALTO es arena roja o terracota, y da la PRIMERA con sus
                 // coordenadas y su bioma. Asi el bug se encuentra solo, sin que el General tenga que
@@ -813,12 +853,12 @@ public final class OrganelliumCoralCuadro {
                                 // en un `beach`, el fallo esta en la mascara (`TablaBiomas` /
                                 // `predicadoDeBioma`); si viene APAGADO y aun sale red_sand, el fallo
                                 // esta en la EVALUACION del kernel de reglas. (o_O)
-                                int[] mc = MASCARA_CELDA;
+                                long[] mc = MASCARA_CELDA;
                                 if (mc != null && MASCARA_X == bx0 && MASCARA_Z == bz0) {
                                     org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                                             "[W-GPU rojo] columna({},{}) y={} bioma={} mascara={}",
                                             bx0 + x, bz0 + z, by0 + hi, bm,
-                                            Integer.toBinaryString(mc[x + bx * z]));
+                                            Long.toBinaryString(mc[x + bx * z]));
                                 }
                             }
                             muestra.append(bm).append(' ');
@@ -1101,6 +1141,10 @@ public final class OrganelliumCoralCuadro {
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_BARBA_N =
             new java.util.concurrent.atomic.AtomicInteger();
 
+    /** [DELTA] (2026-10-26) Cuantas veces se caza el bit 3 en un bioma que no es badlands. */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_BIT3 =
+            new java.util.concurrent.atomic.AtomicInteger();
+
     /** [DELTA] (2026-10-26) Cuantas mascaras se vuelcan con su bioma (la arena roja). */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_MASCARA =
             new java.util.concurrent.atomic.AtomicInteger();
@@ -1262,7 +1306,7 @@ public final class OrganelliumCoralCuadro {
     static final class TablaBiomas {
         private final java.util.List<Object> nodos;
         private final java.util.Map<Object, Integer> ids = new java.util.HashMap<>(64);
-        private final java.util.List<Integer> mascaras = new java.util.ArrayList<>(64);
+        private final java.util.List<Long> mascaras = new java.util.ArrayList<>(64);
         private final java.util.List<net.minecraft.core.Holder<Biome>> holders =
                 new java.util.ArrayList<>(64);
 
@@ -1279,20 +1323,42 @@ public final class OrganelliumCoralCuadro {
                 return ya;
             }
             int nuevo = this.holders.size();
-            int mascara = 0;
+            long mascara = 0;
             for (int i = 0; i < this.nodos.size(); i++) {
                 if (clave != null && OrganelliumCoralReglas.predicadoDeBioma(
                         this.nodos.get(i)).test((net.minecraft.resources.ResourceKey<Biome>) clave)) {
-                    mascara |= 1 << i;
+                    mascara |= 1L << i;
                 }
             }
             this.ids.put(llave, nuevo);
             this.holders.add(bioma);
             this.mascaras.add(mascara);
+            // [DELTA] (2026-10-26) CAZAR EL BIT 3 (badlands) EN UN BIOMA QUE NO LO ES. El volcado
+            // del arbol dice que bit=3 = [badlands, eroded_badlands, wooded_badlands] y la mascara
+            // de un `beach` sale con el bit 3 encendido. Aqui se ve si el predicado devuelve true
+            // (fallo del predicado) o si el bit sale de otro indice (fallo de orden). (o_O)
+            if (Boolean.getBoolean("organellium.gpu.profiling") && clave != null
+                    && (mascara & (1 << 3)) != 0
+                    && !clave.toString().contains("badlands")
+                    && SONDA_BIT3.incrementAndGet() <= 8) {
+                StringBuilder que = new StringBuilder();
+                for (int i = 0; i < this.nodos.size() && i < 40; i++) {
+                    if ((mascara & (1 << i)) != 0) {
+                        que.append(i).append(' ');
+                    }
+                }
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                        "[W-GPU bit3] bioma={} tiene el bit 3 (badlands) ENCENDIDO; bits={}"
+                                + " nodos={} | predicado(nodos[3])={} nodo3={}",
+                        clave, que, this.nodos.size(),
+                        OrganelliumCoralReglas.predicadoDeBioma(this.nodos.get(3))
+                                .test((net.minecraft.resources.ResourceKey<Biome>) clave),
+                        this.nodos.get(3).getClass().getSimpleName());
+            }
             return nuevo;
         }
 
-        int mascara(int id) {
+        long mascara(int id) {
             return this.mascaras.get(id);
         }
 
@@ -1300,8 +1366,8 @@ public final class OrganelliumCoralCuadro {
          * [DELTA] (2026-10-26) B1: las mascaras en un array por id (el device necesita la tabla
          * completa; el camino CPU las pide por columna). `id < 0` o fuera de rango => 0.
          */
-        int[] mascarasPorId() {
-            int[] out = new int[this.mascaras.size()];
+        long[] mascarasPorId() {
+            long[] out = new long[this.mascaras.size()];
             for (int i = 0; i < out.length; i++) {
                 out[i] = this.mascaras.get(i);
             }
@@ -1379,7 +1445,7 @@ public final class OrganelliumCoralCuadro {
         int[] profundidad = new int[n];
         float[] secundario = new float[n];
         int[] minSuperficie = new int[n];
-        int[] bits = new int[n];
+        long[] bits = new long[n];
         float[] ruidos = new float[n * Math.max(1, ruidosPorCol)];
         // [DELTA] (2026-10-22) EL BIOMA SE CACHEA POR QUART (x>>2, z>>2).
         // POR QUE (medido): `a.bioma().en(wx,wz)` es `BiomeSource.getNoiseBiome` = 6 ruidos de
@@ -1504,17 +1570,17 @@ public final class OrganelliumCoralCuadro {
                 minSuperficie[col] = (int) l + profundidad[col] - 8;
 
                 int idBioma = host.quartIds[col];
-                int mascara = 0;
+                long mascara = 0;
                 if (idBioma < 0) {
                     avisarSinBioma();
                 } else {
                     mascara = tablaBiomas.mascara(idBioma);
                     if (host.frio[col] != 0) {
-                        mascara |= 1 << OrganelliumCoralReglas.BIT_TEMPERATURA;
+                        mascara |= 1L << OrganelliumCoralReglas.BIT_TEMPERATURA;
                     }
                 }
                 if (esPendiente(baseX, baseZ, bx, bz, alturas, x, z, wx, wz)) {
-                    mascara |= 1 << OrganelliumCoralReglas.BIT_PENDIENTE;
+                    mascara |= 1L << OrganelliumCoralReglas.BIT_PENDIENTE;
                 }
                 bits[col] = mascara;
                 // [DELTA] (2026-10-26) LA MASCARA Y EL BIOMA DE LA MISMA COLUMNA. Si una columna
@@ -1528,7 +1594,7 @@ public final class OrganelliumCoralCuadro {
                                 .map(k -> k.location().getPath()).orElse("?");
                         org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                                 "[W-GPU mascara] columna({},{}) y={} bioma={} bits={}",
-                                wx, wz, alturas[col], bmM, Integer.toBinaryString(mascara));
+                                wx, wz, alturas[col], bmM, Long.toBinaryString(mascara));
                     } catch (Throwable ignored) {
                         // sonda
                     }
@@ -1559,7 +1625,7 @@ public final class OrganelliumCoralCuadro {
     }
 
     /** [DELTA] (2026-10-26) La mascara de la ultima celda tabulada (solo para la sonda). */
-    private static volatile int[] MASCARA_CELDA;
+    private static volatile long[] MASCARA_CELDA;
     private static volatile int MASCARA_X = Integer.MIN_VALUE;
     private static volatile int MASCARA_Z = Integer.MIN_VALUE;
 
@@ -1729,7 +1795,7 @@ public final class OrganelliumCoralCuadro {
         // biomas que no lo son. El camino CPU (`host.quartIds[col]`) siempre estuvo bien; el de GPU
         // es el que estaba roto. (o_O)
         int[] quartIds = host.quartIds;
-        int[] mascaras = tablaBiomas.mascarasPorId();
+        long[] mascaras = tablaBiomas.mascarasPorId();
         int maxId = 0;
         for (int id : quartIds) {
             if (id > maxId) {
@@ -1738,7 +1804,7 @@ public final class OrganelliumCoralCuadro {
         }
         // La tabla se indexa por id: se rellena hasta el mayor id usado y lo que falte queda 0
         // (mismo valor que un id sin mascara en el camino CPU).
-        int[] tabla = new int[Math.max(1, Math.max(mascaras.length, maxId + 1))];
+        long[] tabla = new long[Math.max(1, Math.max(mascaras.length, maxId + 1))];
         System.arraycopy(mascaras, 0, tabla, 0, mascaras.length);
         long[] salida = OrganelliumCoralReglas.tablasEn(OrganelliumGpuDevice.get(), gSup, gSupSec, gNodos,
                 host.jit, esquinas, quartIds, tabla, host.frio, alturas,

@@ -61,9 +61,12 @@ public final class OrganelliumCoralReglas {
     /** El centinela de vanilla para "no hay agua" ({@code Integer.MIN_VALUE}). */
     public static final int SIN_AGUA = Integer.MIN_VALUE;
 
-    /** Los bits reservados de la mascara por columna (los biomas usan los bits 0..23). */
-    public static final int BIT_TEMPERATURA = 24;
-    public static final int BIT_PENDIENTE = 25;
+    /** Los bits reservados de la mascara por columna. [DELTA] (2026-10-26) FUERA del rango de
+     *  biomas: con 24/25 colisionaban con las condiciones de bioma 24 (`jagged_peaks`) y 25
+     *  (`grove`), asi que el frio y la pendiente encendian condiciones ajenas. Ahora van al final
+     *  del int, y `nodosDeBioma` deduplica para que las condiciones quepan por debajo. (o_O) */
+    public static final int BIT_TEMPERATURA = 40;
+    public static final int BIT_PENDIENTE = 41;
 
     /** El centinela de vanilla para "no hay piedra debajo" ({@code WAY_BELOW_MIN_Y}). */
     public static final int MUY_ABAJO = -32512;
@@ -75,7 +78,7 @@ public final class OrganelliumCoralReglas {
      * [DELTA] Las tablas POR COLUMNA de la celda (el indice de columna es {@code x + blocksX*z}).
      */
     public record Tablas(int[] profundidad, float[] secundario, int[] minSuperficie,
-                         int[] bits, float[] ruidos, int ruidosPorColumna) {
+                         long[] bits, float[] ruidos, int ruidosPorColumna) {
     }
 
     /** [DELTA] El programa compilado del arbol de reglas (la fuente CL + cuantos ruidos usa). */
@@ -128,7 +131,7 @@ public final class OrganelliumCoralReglas {
                 int sd = profundidad[col];
                 float sec = secundario[col];
                 int minsurf = minSuperficie[col];
-                int b = bits[col];
+                long b = bits[col];
                 int rbase = col * ruidosPorCol;
                 int sda = 0;
                 int wh = -2147483648;
@@ -191,6 +194,51 @@ public final class OrganelliumCoralReglas {
         StringBuilder src = new StringBuilder(PRELUDIO).append('\n');
         src.append(e.funciones);
         src.append('\n').append(KERNEL.replace("__RAIZ__", raiz));
+        // [DELTA] (2026-10-26) VOLCADO DEL ARBOL DE REGLAS COMPILADO. La arena roja sale en
+        // `beach`/`forest` y el unico emisor de `red_sand` de vanilla esta dentro de
+        // `ifTrue(isBiome(BADLANDS, ERODED_BADLANDS, WOODED_BADLANDS))`. Si el `red_sand` aparece
+        // en el fuente generado FUERA de esa puerta, el bug esta en el emisor y se ve leyendo.
+        // (o_O)
+        String tagReglas = System.getProperty("organellium.dfcl.dump");
+        if (tagReglas == null && Boolean.getBoolean("organellium.gpu.profiling")) {
+            tagReglas = "juego";
+        }
+        if (tagReglas != null && !tagReglas.isEmpty()) {
+            try {
+                // Cabecera con el mapa id -> bloque: el C generado usa IDS de paleta, no nombres,
+                // asi que sin esto no se puede saber cual es el `red_sand` en el fuente. (o_O)
+                StringBuilder cab = new StringBuilder("// MAPA id -> bloque de la paleta\n");
+                paleta.entrySet().stream()
+                        .sorted(java.util.Map.Entry.comparingByValue())
+                        .forEach(en -> cab.append("// id=").append(en.getValue()).append(" = ")
+                                .append(en.getKey().getBlock().toString()).append('\n'));
+                // [DELTA] (2026-10-26) QUE BIOMA ES CADA BIT. Es lo que cierra la arena roja: el
+                // `red_sand` esta gateado por `((b >> 3) & 1)` y ese bit viene encendido en un
+                // `beach`. Aqui se ve a que biomas corresponde el bit 3. (o_O)
+                cab.append("// MAPA bit -> condicion de bioma\n");
+                for (int i = 0; i < e.nodosBioma.size(); i++) {
+                    Object n = e.nodosBioma.get(i);
+                    cab.append("// bit=").append(i).append(" nodo=")
+                            .append(n.getClass().getSimpleName());
+                    try {
+                        java.lang.reflect.Field fb = n.getClass().getDeclaredField("biomes");
+                        fb.setAccessible(true);
+                        cab.append(" biomas=").append(fb.get(n));
+                    } catch (Throwable ignored) {
+                        // si no se puede leer, se deja sin detalle
+                    }
+                    cab.append('\n');
+                }
+                cab.append('\n');
+                java.nio.file.Path p = java.nio.file.Path.of(
+                        System.getProperty("java.io.tmpdir"), "reglas_" + tagReglas + ".cl");
+                java.nio.file.Files.writeString(p, cab + src.toString());
+                LOGGER.info("[W-GPU reglas] arbol de reglas volcado a {} ({} chars)",
+                        p, src.length());
+            } catch (Throwable t) {
+                LOGGER.warn("[W-GPU reglas] volcado fallo: {}", t.toString());
+            }
+        }
         return new Programa(src.toString(), e.ruidos, e.biomas);
     }
 
@@ -245,7 +293,7 @@ public final class OrganelliumCoralReglas {
         long bufProf = ints(ctx, t.profundidad(), err);
         long bufSec = floats(ctx, t.secundario(), err);
         long bufMin = ints(ctx, t.minSuperficie(), err);
-        long bufBits = ints(ctx, t.bits(), err);
+        long bufBits = longs(ctx, t.bits(), err);
         long bufRuidos = floats(ctx, t.ruidos(), err);
         if (bufProf == 0 || bufSec == 0 || bufMin == 0 || bufBits == 0 || bufRuidos == 0
                 || err.get(0) != CL10.CL_SUCCESS) {
@@ -354,7 +402,7 @@ public final class OrganelliumCoralReglas {
         }
 
         private static final String FIRMA = "(int x, int y, int z, int sd, int sda, int sdb, int wh,"
-                + " float sec, int minsurf, int b, __global const float *ruidos, int rbase)";
+                + " float sec, int minsurf, long b, __global const float *ruidos, int rbase)";
 
         private static final String ARGS = "(x, y, z, sd, sda, sdb, wh, sec, minsurf, b, ruidos, rbase)";
 
@@ -560,7 +608,7 @@ public final class OrganelliumCoralReglas {
                 int sd = t.profundidad()[col];
                 float sec = t.secundario()[col];
                 int minsurf = t.minSuperficie()[col];
-                int b = t.bits()[col];
+                long b = t.bits()[col];
                 int rbase = col * Math.max(1, t.ruidosPorColumna());
                 int sda = 0;
                 int wh = SIN_AGUA;
@@ -606,7 +654,7 @@ public final class OrganelliumCoralReglas {
 
     private static Integer evalRegla(Object nodo, Map<BlockState, Integer> paleta,
                                      int x, int y, int z, int sd, int sda, int sdb,
-                                     int wh, float sec, int minsurf, int b, float[] ruidos,
+                                     int wh, float sec, int minsurf, long b, float[] ruidos,
                                      int rbase,
                                      java.util.function.Function<ResourceLocation,
                                              PositionalRandomFactory> factorias,
@@ -647,7 +695,7 @@ public final class OrganelliumCoralReglas {
     }
 
     private static boolean evalCond(Object nodo, int x, int y, int z, int sd, int sda, int sdb,
-                                    int wh, float sec, int minsurf, int b, float[] ruidos,
+                                    int wh, float sec, int minsurf, long b, float[] ruidos,
                                     int rbase,
                                     java.util.function.Function<ResourceLocation,
                                             PositionalRandomFactory> factorias,
@@ -851,14 +899,14 @@ public final class OrganelliumCoralReglas {
                     __global const double *jit,
                     __global const double *esquinas,
                     __global const int *quartIds,
-                    __global const int *mascaras,
+                    __global const long *mascaras,
                     __global const uchar *frio,
                     __global const int *alturas,
                     int baseX, int baseZ, int bx, int bz, int quartX,
                     int celdaBaseX, int celdaBaseZ, int celdasX,
                     int nNodos, int rpc, int nCols,
                     __global int *outProf, __global float *outSec,
-                    __global int *outMin, __global int *outBits,
+                    __global int *outMin, __global long *outBits,
                     __global float *outRuidos) {
                 int col = get_global_id(0);
                 if (col >= nCols) return;
@@ -885,7 +933,7 @@ public final class OrganelliumCoralReglas {
                 // equivocado (medido: red_sand en forest/plains/beach).
                 int qi = (wx - baseX) + bx * (wz - baseZ);
                 int idBioma = quartIds[qi];
-                int mascara = (idBioma < 0) ? 0 : mascaras[idBioma];
+                long mascara = (idBioma < 0) ? 0L : mascaras[idBioma];
                 int lx = wx & 15;
                 int lz = wz & 15;
                 int bX = (wx & ~15) - baseX;
@@ -902,7 +950,7 @@ public final class OrganelliumCoralReglas {
                     int h4 = tb_tope(alturas, bx, bz, bX + l1, bZ + lz);
                     pend = (h3 >= h4 + 4);
                 }
-                outBits[col] = mascara | (frio[col] << 24) | (pend ? (1 << 25) : 0);
+                outBits[col] = mascara | ((long) frio[col] << 40) | (pend ? (1L << 41) : 0);
                 for (int iN = 0; iN < rpc; iN++) {
                     outRuidos[col * rpc + iN] =
                             (iN < nNodos) ? convert_float(gNodos[iN * nCols + col]) : 0.0f;
@@ -965,7 +1013,7 @@ public final class OrganelliumCoralReglas {
     static long[] tablasEn(OrganelliumGpuDevice dev,
                            double[] gSup, double[] gSupSec, double[] gNodosPlano,
                            double[] jit, double[] esquinas,
-                           int[] quartIds, int[] mascaras, byte[] frio, int[] alturas,
+                           int[] quartIds, long[] mascaras, byte[] frio, int[] alturas,
                            int baseX, int baseZ, int bx, int bz, int quartX,
                            int celdaBaseX, int celdaBaseZ, int celdasX,
                            int nNodos, int rpc, int nCols) {
@@ -998,7 +1046,7 @@ public final class OrganelliumCoralReglas {
             bJit = doubles(ctx, jit, bErr);
             bEsq = doubles(ctx, esquinas, bErr);
             bQui = ints(ctx, quartIds, bErr);
-            bMas = ints(ctx, mascaras, bErr);
+            bMas = longs(ctx, mascaras, bErr);
             bFri = bytesBuf(ctx, frio);
             bAlt = ints(ctx, alturas, bErr);
             oProf = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE,
@@ -1152,6 +1200,13 @@ public final class OrganelliumCoralReglas {
                 (long) CL10.CL_MEM_READ_ONLY | (long) CL10.CL_MEM_COPY_HOST_PTR, bb, err);
     }
 
+    private static long longs(long ctx, long[] arr, IntBuffer err) {
+        ByteBuffer bb = BufferUtils.createByteBuffer(Math.max(8, arr.length * 8));
+        bb.asLongBuffer().put(arr);
+        return CL10.clCreateBuffer(ctx,
+                (long) CL10.CL_MEM_READ_ONLY | (long) CL10.CL_MEM_COPY_HOST_PTR, bb, err);
+    }
+
     private static long floats(long ctx, float[] arr, IntBuffer err) {
         ByteBuffer bb = BufferUtils.createByteBuffer(Math.max(4, arr.length * 4));
         bb.asFloatBuffer().put(arr);
@@ -1263,7 +1318,27 @@ public final class OrganelliumCoralReglas {
     public static List<Object> nodosDeBioma(Object reglas) {
         List<Object> out = new ArrayList<>();
         recogerBiomas(reglas, out);
-        return out;
+        // [DELTA] (2026-10-26) SIN DUPLICADOS, Y ES UN ARREGLO DE UN BUG REAL: la mascara es un
+        // `int` de 32 bits y el arbol tiene 39 nodos de bioma porque el MISMO nodo aparece en varias
+        // ramas. `1 << 35` en Java es `1 << (35 % 32)` = `1 << 3`, o sea que el nodo 35 (que casa con
+        // `beach`) encendia el bit 3 (que es `badlands`) => la regla de la meseta disparaba en la
+        // playa y ponia `red_sand`. Medido: `predicado(nodos[3])=false` con el bit 3 encendido.
+        // Deduplicando por IDENTIDAD los indices bajan y caben en el int (ver BIT_TEMPERATURA).
+        // (o_O)
+        List<Object> unicos = new ArrayList<>(out.size());
+        for (Object n : out) {
+            boolean ya = false;
+            for (Object u : unicos) {
+                if (u == n) {
+                    ya = true;
+                    break;
+                }
+            }
+            if (!ya) {
+                unicos.add(n);
+            }
+        }
+        return unicos;
     }
 
     /**
