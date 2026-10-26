@@ -635,13 +635,28 @@ public final class OrganelliumCoralRinon {
     }
 
     /**
-     * [DELTA] (2026-10-26) B1: kill-switch del ensamblaje en device (default OFF).
-     * Enciende el camino `rejillaEnDispositivo` + `calcularEnDispositivo` (el bucle CPU de
-     * `estadoDeHojas` y los 3 uploads de tablas desaparecen; el fallback CPU queda intacto).
-     * `volatile` a proposito: la puerta de paridad alterna los dos caminos en el mismo JVM.
+     * [DELTA] (2026-10-26) B1: kill-switch del ensamblaje en device (<b>default ON</b> desde
+     * 2026-10-26; `-Dorganellium.coral.ensamble.gpu=false` lo apaga).
+     *
+     * <p>QUE HACE: enciende `rejillaEnDispositivo` + `calcularEnDispositivo` (el bucle CPU de
+     * `estadoDeHojas` y los 3 uploads de tablas desaparecen) y tambien las tablas de las REGLAS
+     * (`tablasReglasEnDispositivo`). El fallback CPU queda intacto: si `rejillaEnDispositivo`
+     * devuelve null (sin GPU, tablero incompleto, build fallido) se paga el camino de siempre.
+     *
+     * <p>POR QUE ON (medido, ledger 2026-10-26): `fusion1` NO paga en ms/celda (124,4 vs 114,1) y
+     * `fusion2` (precarga dirigida) es PEOR (135-162 ms) =&gt; las dos descartadas CON NUMEROS.
+     * Pero `fusion3`, con la mesa de faltantes EN LOTE (43 ms -&gt; ~4 ms), da <b>p50 NEUTRAL
+     * (+1,8 %), p95 -10,8 % y pico -52,1 %</b>. O sea: no acelera la mediana, <b>quita el atasco</b>
+     * (la GPU deja de esperar a la CPU entre kernels), que es lo que se pide al encenderla.
+     *
+     * <p>PARIDAD: `EnsambleGpuTest` (rejilla device == CPU, `assertArrayEquals` de centros/niveles/
+     * tipos + la mesa de faltantes ejercitada) y `EnsambleTablasGpuTest` (kernel de tablas ==
+     * formula Java, 4096 columnas) son <b>bit-exactos</b>. (⌒‿⌒)
+     *
+     * <p>`volatile` a proposito: la puerta de paridad alterna los dos caminos en el mismo JVM.
      */
     public static volatile boolean ENSAMBLE_RINON =
-            Boolean.getBoolean("organellium.coral.ensamble.gpu");
+            !"false".equalsIgnoreCase(System.getProperty("organellium.coral.ensamble.gpu", "true"));
 
     /** [DELTA] (2026-10-26) Columnas fuera del tablero resueltas por la mesa (sonda). */
     public static final java.util.concurrent.atomic.AtomicLong N_EXTRA =

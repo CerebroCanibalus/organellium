@@ -1856,18 +1856,22 @@ public final class OrganelliumDfClCompiler {
                     new java.util.ArrayList<>(), new java.util.ArrayList<>(), fillerOrder, fp32);
         }
 
-        // [DELTA] (2026-10-26) ORDEN DE LOS `replace`: los PEQUENOS primero (sobre la plantilla de
-        // 6,5 KB) y `__FUNCS__`/`__COLFILL_BODY__` AL FINAL. Antes `__FUNCS__` iba primero, asi que
-        // los otros siete recorrian los 284 KB ya expandidos (8 x 284 KB de copia por compilacion).
+        // [DELTA] (2026-10-26) ORDEN ORIGINAL, A PROPOSITO: `%SPLINE_BASE%` TIENE que sustituirse
+        // DESPUES de insertar `__SPLINE_HELPERS__` (los helpers llevan ese marcador dentro) y
+        // `__FUNCS__` se queda donde estaba. Se probo a mover `__FUNCS__` al final para no
+        // recorrer 8 veces los 284 KB ya expandidos: ROMPIO el esqueleto (`rejillaEnDispositivo`
+        // devolvia null y `EnsambleGpuTest` caia) porque el `%SPLINE_BASE%` de dentro de los
+        // helpers se quedaba sin sustituir => OpenCL invalido. Medido: el reorden ahorraba ~5 ms
+        // de 20; no compensa el riesgo. (o_O)
         String srcOut = KERNEL_TEMPLATE
+                .replace("__FUNCS__", funcsTxt)
                 .replace("__BODY__", "")
-                .replace("__MEMO_K__", String.valueOf(memoSubs.size()))
-                .replace("%SPLINE_BASE%", String.valueOf(splineBase))
-                .replace("__SPLINE_HELPERS__", helpersSplines())
-                .replace("__RESULT__", resultExpr)
                 .replace("__MEMO_FILL__", memoFill)
-                .replace("__COLFILL_BODY__", colFillBody.toString())
-                .replace("__FUNCS__", funcsTxt);
+                .replace("__MEMO_K__", String.valueOf(memoSubs.size()))
+                .replace("__RESULT__", resultExpr)
+                .replace("__SPLINE_HELPERS__", helpersSplines())
+                .replace("%SPLINE_BASE%", String.valueOf(splineBase))
+                .replace("__COLFILL_BODY__", colFillBody.toString());
         // Reemplazos globales POST-ensamblado (idempotentes: los nuevos tails ya
         // no contienen el patron original). col_fill es inmune por su param
         // renombrado (leafParamsCol).

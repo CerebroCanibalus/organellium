@@ -44,7 +44,7 @@ class EnsambleGpuTest {
     }
 
     @Test
-    void rejillaDelDeviceIgualALaCpu() {
+    void rejillaDelDeviceIgualALaCpu() throws Exception {
         Assumptions.assumeTrue(OrganelliumGpuDevice.get().isAvailable(), "sin GPU no hay device");
 
         var base = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
@@ -90,13 +90,27 @@ class EnsambleGpuTest {
                         tope, tab);
 
                 // Device (la fusion).
+                // [DELTA] (2026-10-26) REINTENTO CON DEADLINE. `rejillaEnDispositivo` devuelve
+                // null si las 5 hojas de ruido no tienen programa listo, y los programas se
+                // construyen ASINCRONOS (`organellium-dfcl-builder`). El test llamaba UNA vez y
+                // pasaba por suerte: al acelerar el compilador (315 -> 20 ms) llega antes y el
+                // build ya no ha terminado => null. Mismo patron que `EsqueletoGateTest`.
                 OrganelliumCoralRinon.ENSAMBLE_RINON = true;
-                var dev = OrganelliumCoralRinon.rejillaEnDispositivo(OrganelliumGpuDevice.get(),
-                        estado.router(), estado.aquiferRandom(), params,
-                        new OrganelliumCoralRinon.Memoria(), tab,
-                        bx0, params.minY(), bz0, 64, params.altura(), 64, tope);
+                OrganelliumCoralRinon.RejillaDev dev = null;
+                long plazo = System.nanoTime()
+                        + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+                while (System.nanoTime() < plazo) {
+                    dev = OrganelliumCoralRinon.rejillaEnDispositivo(OrganelliumGpuDevice.get(),
+                            estado.router(), estado.aquiferRandom(), params,
+                            new OrganelliumCoralRinon.Memoria(), tab,
+                            bx0, params.minY(), bz0, 64, params.altura(), 64, tope);
+                    if (dev != null) {
+                        break;
+                    }
+                    Thread.sleep(25);
+                }
                 assertNotNull(dev, "el device devolvio null en celda (" + cc[0] + "," + cc[1]
-                        + "): el test no probo el camino nuevo");
+                        + ") tras 60 s: el test no probo el camino nuevo");
                 int[] centrosDev;
                 int[] nivelesDev;
                 byte[] tiposDev;

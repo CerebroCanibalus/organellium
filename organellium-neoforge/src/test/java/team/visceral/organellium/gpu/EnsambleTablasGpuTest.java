@@ -14,6 +14,7 @@ import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.nio.LongBuffer;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -80,22 +81,27 @@ class EnsambleTablasGpuTest {
         for (int i = 0; i < esquinas.length; i++) {
             esquinas[i] = r.nextDouble() * 128.0 - 16.0;
         }
-        int[] mascaras = new int[6];
+        // [DELTA] (2026-10-26) La mascara de biomas es `long` en la firma real (landmine #2:
+        // 39 condiciones de bioma no caben en 32 bits). Este test pasaba `int[]` y llevaba tiempo
+        // roto por eso (`NoSuchMethodException`): el gate de las tablas estaba MUERTO.
+        long[] mascaras = new long[6];
         for (int i = 0; i < mascaras.length; i++) {
             mascaras[i] = r.nextInt(1 << 12);
         }
-        int[] quartIds = new int[QUART_X * quartZ];
-        for (int qz = 0; qz < quartZ; qz++) {
-            for (int qx = 0; qx < QUART_X; qx++) {
-                quartIds[qz * QUART_X + qx] = r.nextInt(mascaras.length);
-            }
+        // [DELTA] (2026-10-26) POR COLUMNA, no por quart. El kernel indexa `quartIds` con
+        // `(wx-baseX) + bx*(wz-baseZ)` (ver la nota de `tablasReglasEnDispositivo`); el test lo
+        // construia por quart (256 entradas) y el kernel leia hasta 4096 => lectura FUERA DE
+        // RANGO y `mascaras[idBioma]` con basura => el kernel devolvia CERO en todo.
+        int[] quartIds = new int[BX * BZ];
+        for (int i = 0; i < quartIds.length; i++) {
+            quartIds[i] = r.nextInt(mascaras.length);
         }
 
         // La referencia de Java: la MISMA formula que el kernel, columna a columna.
         int[] refProf = new int[NCOL];
         float[] refSec = new float[NCOL];
         int[] refMin = new int[NCOL];
-        int[] refBits = new int[NCOL];
+        long[] refBits = new long[NCOL];
         float[] refRuidos = new float[NCOL * RPC];
         for (int z = 0; z < BZ; z++) {
             for (int x = 0; x < BX; x++) {
@@ -114,8 +120,8 @@ class EnsambleTablasGpuTest {
                         (double) (float) (wx & 15) / 16.0,
                         (double) (float) (wz & 15) / 16.0, s00, s10, s01, s11));
                 refMin[col] = (int) l + refProf[col] - 8;
-                int qi = ((wx - BASE_X) >> 2) + QUART_X * ((wz - BASE_Z) >> 2);
-                int mascara = mascaras[quartIds[qi]];
+                int qi = (wx - BASE_X) + BX * (wz - BASE_Z);
+                long mascara = mascaras[quartIds[qi]];
                 int lx = wx & 15;
                 int lz = wz & 15;
                 int bX = (wx & ~15) - BASE_X;
@@ -128,8 +134,12 @@ class EnsambleTablasGpuTest {
                     int h4 = tope(alturas, bX + Math.min(lx + 1, 15), bZ + lz);
                     pend = h3 >= h4 + 4;
                 }
-                refBits[col] = mascara | ((frio[col] & 0xFF) << 24)
-                        | (pend ? (1 << OrganelliumCoralReglas.BIT_PENDIENTE) : 0);
+                // MISMA formula que el kernel: `outBits[col] = mascara | ((long) frio[col] << 40)
+                // | (pend ? (1L << 41) : 0)`. El `<< 24` y el `1 << BIT_PENDIENTE` de antes eran
+                // del formato viejo (32 bits): con la mascara en `long` el frio va al bit 40 y la
+                // pendiente al 41.
+                refBits[col] = mascara | ((long) (frio[col] & 0xFF) << 40)
+                        | (pend ? (1L << OrganelliumCoralReglas.BIT_PENDIENTE) : 0L);
                 for (int i = 0; i < RPC; i++) {
                     refRuidos[col * RPC + i] = i < NNODOS ? (float) gNodos[i * NCOL + col] : 0.0f;
                 }
@@ -138,7 +148,7 @@ class EnsambleTablasGpuTest {
 
         Method m = OrganelliumCoralReglas.class.getDeclaredMethod("tablasEn",
                 OrganelliumGpuDevice.class, double[].class, double[].class, double[].class,
-                double[].class, double[].class, int[].class, int[].class, byte[].class,
+                double[].class, double[].class, int[].class, long[].class, byte[].class,
                 int[].class, int.class, int.class, int.class, int.class, int.class,
                 int.class, int.class, int.class, int.class, int.class, int.class);
         m.setAccessible(true);
@@ -151,7 +161,7 @@ class EnsambleTablasGpuTest {
             int[] prof = leerInts(bufs[0], NCOL);
             float[] sec = leerFloats(bufs[1], NCOL);
             int[] min = leerInts(bufs[2], NCOL);
-            int[] bits = leerInts(bufs[3], NCOL);
+            long[] bits = leerLongs(bufs[3], NCOL);
             float[] rui = leerFloats(bufs[4], NCOL * RPC);
             int dif = 0;
             for (int i = 0; i < NCOL; i++) {
@@ -198,6 +208,16 @@ class EnsambleTablasGpuTest {
                 null);
         int[] r = new int[n];
         out.get(r);
+        return r;
+    }
+
+    private static long[] leerLongs(long buf, int n) {
+        ByteBuffer bb = BufferUtils.createByteBuffer(n * 8);
+        CL10.clEnqueueReadBuffer(OrganelliumGpuDevice.get().queue(), buf, true, 0L, bb, null,
+                null);
+        LongBuffer lb = bb.asLongBuffer();
+        long[] r = new long[n];
+        lb.get(r);
         return r;
     }
 

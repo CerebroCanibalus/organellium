@@ -1055,8 +1055,14 @@ public final class OrganelliumCoralReglas {
                     (long) nCols * 4L, bErr);
             oMin = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE,
                     (long) nCols * 4L, bErr);
+            // [DELTA] (2026-10-26) BUG: se reservaba 4 B/columna pero el kernel escribe
+            // `__global long *outBits` (8 B): `outBits[col] = mascara | (frio << 40) | ...`.
+            // O sea, el kernel escribia el DOBLE de la reserva => escritura FUERA DE RANGO en la
+            // GPU. Estaba DORMIDO porque `tablasEn` solo lo llamaba el test, y ese test estaba
+            // muerto por la firma. Al encender `ENSAMBLE_RINON` por defecto se activaba en
+            // produccion. (o_O)
             oBits = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE,
-                    (long) nCols * 4L, bErr);
+                    (long) nCols * 8L, bErr);
             oRui = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE,
                     (long) nCols * rpc * 4L, bErr);
             if (bSup == 0 || bSec == 0 || bNod == 0 || bJit == 0 || bEsq == 0 || bQui == 0
