@@ -2093,11 +2093,19 @@ public final class OrganelliumDfClCompiler {
                                    const int blocksZ,
                                    __global double *out,
                                    const int n) {
-                int gid = get_global_id(0);
+                // [DELTA] (2026-10-26) DISPATCH 3D: (x,y,z) sale de los ids. Antes era 1D y
+                // reconstruia la posicion con `gid % blocksX` y dos `/` — y el divisor es un
+                // ARGUMENTO (no constante), asi que en GPU son ~20-40 ciclos cada uno y NO se
+                // pueden plegar: 3 modulos + 2 divisiones por work-item en 1,57 M work-items.
+                // `gid` se reconstruye para indexar `out` (MISMO orden que antes: x + bx*(y + by*z)).
+                int gx = get_global_id(0);
+                int gy = get_global_id(1);
+                int gz = get_global_id(2);
+                int gid = gx + blocksX * (gy + blocksY * gz);
                 if (gid >= n) return;
-                int ix = firstX + (gid % blocksX);
-                int iy = firstY + ((gid / blocksX) % blocksY);
-                int iz = firstZ + (gid / (blocksX * blocksY));
+                int ix = firstX + gx;
+                int iy = firstY + gy;
+                int iz = firstZ + gz;
                 out[gid] = __RESULT__;
             }
             """;

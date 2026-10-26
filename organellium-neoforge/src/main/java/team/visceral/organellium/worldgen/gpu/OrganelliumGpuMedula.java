@@ -230,13 +230,13 @@ public final class OrganelliumGpuMedula {
                 CL10.clSetKernelArg1p(kernel, 11, bufSalida);
                 CL10.clSetKernelArg1i(kernel, 12, nBlocks);
 
-                PointerBuffer gws = MemoryUtil.memCallocPointer(1);
-                gws.put(0, ((long) nBlocks + 63L) / 64L * 64L);
-                PointerBuffer lws = MemoryUtil.memCallocPointer(1);
-                lws.put(0, 64);
-                CL10.clEnqueueNDRangeKernel(queue, kernel, 1, null, gws, lws, null, null);
+                PointerBuffer gws = MemoryUtil.memCallocPointer(3);
+                gws.put(0, origen.blocksX());
+                gws.put(1, origen.blocksY());
+                gws.put(2, origen.blocksZ());
+                // [DELTA] (2026-10-26) 3D y `lws = null`: el driver elige el tamano local valido.
+                CL10.clEnqueueNDRangeKernel(queue, kernel, 3, null, gws, null, null, null);
                 MemoryUtil.memFree(gws);
-                MemoryUtil.memFree(lws);
             }
             CL10.clFinish(queue);
             return bufSalida;
@@ -276,14 +276,16 @@ public final class OrganelliumGpuMedula {
             CL10.clSetKernelArg1p(kernel, 11, bufOut);
             CL10.clSetKernelArg1i(kernel, 12, nBlocks);
 
-            PointerBuffer gws = MemoryUtil.memCallocPointer(1);
-            gws.put(0, nBlocks);
-            PointerBuffer lws = MemoryUtil.memCallocPointer(1);
-            lws.put(0, 64);
-            CL10.clEnqueueNDRangeKernel(queue, kernel, 1, null, gws, lws, null, null);
+            // [DELTA] (2026-10-26) 3D tambien AQUI: el kernel paso a 3D y este camino (con
+            // readback, el de los tests) seguia despachando 1D => `get_global_id(1/2)` = 0 y solo
+            // se calculaba la primera fila. Lo cazo `MedulaSlotsTest`.
+            PointerBuffer gws = MemoryUtil.memCallocPointer(3);
+            gws.put(0, origen.blocksX());
+            gws.put(1, origen.blocksY());
+            gws.put(2, origen.blocksZ());
+            CL10.clEnqueueNDRangeKernel(queue, kernel, 3, null, gws, null, null, null);
             CL10.clFinish(queue);
             MemoryUtil.memFree(gws);
-            MemoryUtil.memFree(lws);
 
             ByteBuffer out = BufferUtils.createByteBuffer(nBlocks * 4);
             CL10.clEnqueueReadBuffer(queue, bufOut, true, 0L, out.asFloatBuffer(), null, null);

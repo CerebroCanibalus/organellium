@@ -267,13 +267,33 @@ public final class OrganelliumCoral {
          * (corona, monda, rinon) = 30 MB por celda de PCIe que no hacian falta para nada.
          */
         public boolean medulaEnGpu(long bufLat, long bufSalida) {
+            // [DELTA] (2026-10-26) PARTIR EL HITO. `medula` del reparto son DOS cosas MUY distintas
+            // y se optimizan distinto: (a) `empaquetarEsqueleto` = el LATTICE (5 kernels de arbol,
+            // 14.161 puntos cada uno, + su drain, y ademas la espera acotada si no estaba listo);
+            // (b) `upsampleEn` = el kernel por bloque (1,57 M work-items) + SU drain. Sin esta
+            // particion, "medula=55 ms" no dice cual de las dos manda. Solo con profiling. (•_•)
+            long t0 = System.nanoTime();
             if (!empaquetarEsqueleto()) {
                 return false;
             }
+            long t1 = System.nanoTime();
             this.medula.upsampleEn(bufLat, bufSalida, this.packed, fillerTrees.size(),
                     cell.latSize(), cell.nBlocks(), cell.slotParams());
+            long t2 = System.nanoTime();
+            if (Boolean.getBoolean("organellium.gpu.profiling")
+                    && SONDA_MEDULA_SPLIT.incrementAndGet() <= 60) {
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                        "[W-GPU coral] medula: esqueleto={} ms upsample={} ms"
+                                + " ({} fillers, {} puntos de lattice)",
+                        (t1 - t0) / 1_000_000L, (t2 - t1) / 1_000_000L,
+                        fillerTrees.size(), cell.latSize());
+            }
             return true;
         }
+
+        /** [DELTA] (2026-10-26) Cuantas lineas de la particion de `medula` se emiten. */
+        private static final java.util.concurrent.atomic.AtomicInteger SONDA_MEDULA_SPLIT =
+                new java.util.concurrent.atomic.AtomicInteger();
 
         /**
          * [DELTA] (2026-10-23) EL ESQUELETO A {@code packed}. Devuelve {@code false} si falta

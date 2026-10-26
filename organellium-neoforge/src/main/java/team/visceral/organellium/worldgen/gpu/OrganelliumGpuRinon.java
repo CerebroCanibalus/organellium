@@ -182,12 +182,13 @@ public final class OrganelliumGpuRinon {
                                 __global const float *colScratch,
                                 const int gBaseX, const int gBaseZ, const int cellW,
                                 __global const int *alturas) {
-                int idx = get_global_id(0);
-                int n = blocksX * blocksY * blocksZ;
-                if (idx >= n) { return; }
-                int x = idx % blocksX;
-                int y = (idx / blocksX) % blocksY;
-                int z = idx / (blocksX * blocksY);
+                // [DELTA] (2026-10-26) DISPATCH 3D: (x,y,z) sale de los ids, sin `%` ni `/` por
+                // enteros (divisor NO constante). Antes: 2 modulos + 2 divisiones por work-item
+                // en 1,57 M work-items, y se pagaban ANTES del cull de la corona.
+                int x = get_global_id(0);
+                int y = get_global_id(1);
+                int z = get_global_id(2);
+                int idx = x + blocksX * (y + blocksY * z);
                 int wx = bx0 + x;
                 int wy = by0 + y;
                 int wz = bz0 + z;
@@ -396,17 +397,19 @@ public final class OrganelliumGpuRinon {
         // INMUTABLES por barrera => se cachean (antes se subian 4 buffers por celda).
         long[] est = estaticos(dev, barrera);
 
-        PointerBuffer gws = MemoryUtil.memCallocPointer(1);
-        gws.put(0, ((long) n + 63L) / 64L * 64L);
-        PointerBuffer lws = MemoryUtil.memCallocPointer(1);
-        lws.put(0, 64);
+        // [DELTA] (2026-10-26) 3D: `gws` = {bx, by, bz}. El kernel saca (x,y,z) de los ids, sin
+        // modulos ni divisiones por work-item (y el cull de la corona ya no se paga despues).
+        PointerBuffer gws = MemoryUtil.memCallocPointer(3);
+        gws.put(0, blocksX);
+        gws.put(1, blocksY);
+        gws.put(2, blocksZ);
         long tGpu0 = System.nanoTime();
         ejecutarRinon(dev, kern, est, bufField, bufCentros, bufNiveles, bufTipos,
                 tablas.gsX(), tablas.gsY(), tablas.gsZ(),
                 tablas.minGX(), tablas.minGY(), tablas.minGZ(),
                 bx0, by0, bz0, blocksX, blocksY, blocksZ, global, threshold, bufAlturas,
                 bufOut,
-                queue, gws, lws);
+                queue, gws);
         if (!OrganelliumCoralGpu.SIN_DRENES) {
             CL10.clFinish(queue);
         }
@@ -422,7 +425,6 @@ public final class OrganelliumGpuRinon {
                     N_RINON.get());
         }
         MemoryUtil.memFree(gws);
-        MemoryUtil.memFree(lws);
 
         CL10.clReleaseMemObject(bufCentros);
         CL10.clReleaseMemObject(bufNiveles);
@@ -443,7 +445,7 @@ public final class OrganelliumGpuRinon {
                                       int blocksX, int blocksY, int blocksZ,
                                       AguaGlobal global, float threshold, long bufAlturas,
                                       long bufOut,
-                                      long queue, PointerBuffer gws, PointerBuffer lws) {
+                                      long queue, PointerBuffer gws) {
         int a = 0;
         CL10.clSetKernelArg1p(kern, a++, bufField);
         CL10.clSetKernelArg1p(kern, a++, bufCentros);
@@ -480,7 +482,8 @@ public final class OrganelliumGpuRinon {
         // ya escribe `corona`) y `nivelAgua` la cota del mar. Dos args al FINAL para no mover
         // ninguno de los existentes.
         CL10.clSetKernelArg1p(kern, a++, bufAlturas);
-        CL10.clEnqueueNDRangeKernel(queue, kern, 1, null, gws, lws, null,
+        // [DELTA] (2026-10-26) 3D y `lws = null` (el driver elige). `gws` = {bx, by, bz}.
+        CL10.clEnqueueNDRangeKernel(queue, kern, 3, null, gws, null, null,
                 GpuPerfil.evento("rinon"));
     }
 
@@ -513,22 +516,22 @@ public final class OrganelliumGpuRinon {
         long[] est = estaticos(dev, barrera);
         long queue = dev.queue();
         int n = blocksX * blocksY * blocksZ;
-        PointerBuffer gws = MemoryUtil.memCallocPointer(1);
-        gws.put(0, ((long) n + 63L) / 64L * 64L);
-        PointerBuffer lws = MemoryUtil.memCallocPointer(1);
-        lws.put(0, 64);
+        // [DELTA] (2026-10-26) 3D (ver `calcularEn`).
+        PointerBuffer gws = MemoryUtil.memCallocPointer(3);
+        gws.put(0, blocksX);
+        gws.put(1, blocksY);
+        gws.put(2, blocksZ);
         try {
             ejecutarRinon(dev, kern, est, bufField, bufCentros, bufNiveles, bufTipos,
                     gsX, gsY, gsZ, minGX, minGY, minGZ,
                     bx0, by0, bz0, blocksX, blocksY, blocksZ, global, threshold, bufAlturas,
                     bufOut,
-                    queue, gws, lws);
+                    queue, gws);
             if (!OrganelliumCoralGpu.SIN_DRENES) {
                 CL10.clFinish(queue);
             }
         } finally {
             MemoryUtil.memFree(gws);
-            MemoryUtil.memFree(lws);
         }
     }
 
