@@ -182,17 +182,22 @@ public final class PregenPhaseStats {
         // --- por fase ---
         List<Row> pr = rows(phaseNanos, phaseCount);
         double sumMeanMs = 0.0;
-        sb.append("  PHASE            count       total_ms    mean_ms   %work   1thr_ch/s  where%n");
+        sb.append("  PHASE            count       total_ms    mean_ms   %work   1thr_ch/s  where%   conc%n");
         for (Row r : pr) {
             double totalMs = r.nanos / 1e6;
             double meanMs = r.count > 0 ? totalMs / r.count : 0.0;
             double pct = totalPhase > 0 ? 100.0 * r.nanos / totalPhase : 0.0;
             double oneThreadRate = meanMs > 0 ? 1000.0 / meanMs : 0.0;
             sumMeanMs += meanMs;
+            // [DELTA] (2026-10-26) CONCURRENCIA MEDIA de la fase = trabajo de la fase / pared.
+            // Es LA medida del LOCKSTEP: si `conc` < 1 en todas las fases y suman ~1, el pipeline
+            // es una fila india (un chunk por capa a la vez) aunque haya 128 en vuelo y 7 hilos.
+            // Medido (radio 8, 4 nucleos): NOISE 6292,7/8700 = 0,72 y suma 1,07.
+            double conc = r.nanos / (double) Math.max(wallNanos, 1L);
             sb.append(String.format(Locale.ROOT,
-                    "  %-14s %10d %12.1f %10.3f %7.1f%% %11.1f  %5.1f%%%n",
+                    "  %-14s %10d %12.1f %10.3f %7.1f%% %11.1f  %5.1f%% %6.2f%n",
                     r.name, r.count, totalMs, meanMs, pct, oneThreadRate,
-                    perChunkWallMs > 0 ? 100.0 * meanMs / perChunkWallMs : 0.0));
+                    perChunkWallMs > 0 ? 100.0 * meanMs / perChunkWallMs : 0.0, conc));
         }
         // El cuello: la fase con mayor mean_ms (la que mas aporta al camino serial).
         Row cap = null;
