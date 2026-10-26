@@ -66,6 +66,25 @@ class GpuDispatchCostTest {
         System.out.printf("prepare (build CL o cache): %d ms%n",
                 (System.nanoTime() - t0) / 1_000_000);
 
+        // [DELTA] (2026-10-26) `prepare` YA NO BLOQUEA: solo AGENDA el build en el hilo
+        // `organellium-dfcl-builder` (landmine #8). El contrato real es "reintentar hasta que el
+        // programa exista". Este test asumia lo contrario: `evalTree` devolvia null en la primera
+        // vuelta del calentamiento y el assertNotNull reventaba sin decir por que (linea 81).
+        // Ahora se espera `listo` con plazo finito y el fallo nombra la causa real. (⌒‿⌒)
+        long plazo = System.nanoTime() + 120_000_000_000L;   // arbol gigante: hasta 2 min
+        while (!team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.listo(compiled)
+                && System.nanoTime() < plazo) {
+            try {
+                Thread.sleep(50L);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        assertTrue(team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.listo(compiled),
+                "el programa CL no llego en 120 s: el build async (organellium-dfcl-builder)"
+                        + " no termino o fallo");
+
         // 1225 puntos = una tabla de esquinas de chunk (5x5x49)
         int n = 1225;
         int[] xs = new int[n], ys = new int[n], zs = new int[n];
