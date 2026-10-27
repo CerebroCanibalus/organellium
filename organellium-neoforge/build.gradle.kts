@@ -375,7 +375,10 @@ neoForge {
         "organellium.corazon.latido",
         "organellium.corazon.espera",
         "organellium.corazon.prioridad",
-        "organellium.gpu.dispatch.prioridad"
+        "organellium.gpu.dispatch.prioridad",
+        // [DELTA] (2026-10-26) R2-c1: optimizar los arboles dfcl CHICOS (censo `tabla`:
+        // rejilla+ruidos = 58 % del cubo). Sin esta linea el -D muere en el daemon (L9). (o_O)
+        "organellium.gpu.build.opt.small"
     ).forEach { clave ->
         providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
     }

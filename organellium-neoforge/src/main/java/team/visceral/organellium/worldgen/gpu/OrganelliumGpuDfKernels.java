@@ -1488,7 +1488,8 @@ public final class OrganelliumGpuDfKernels {
             // Clave: sha256(fuente) + identidad device/driver -> invalidacion automatica
             // si cambia kernel, GPU o driver. Cualquier fallo => fallback transparente
             // a compilacion desde fuente (nunca rompe el pipeline).
-            byte[] diskBin = loadCachedBinary(dev, source);
+            final String opciones = opcionesPara(source);
+            byte[] diskBin = loadCachedBinary(dev, source, opciones);
             if (diskBin != null) {
                 ByteBuffer binBuf = BufferUtils.createByteBuffer(diskBin.length).put(diskBin).flip();
                 IntBuffer binStatus = BufferUtils.createIntBuffer(1);
@@ -1502,7 +1503,10 @@ public final class OrganelliumGpuDfKernels {
                     if (bErr == CL_SUCCESS) {
                         memFree(devBuf);
                         // PROGRAMS lo registra getOrBuild
-                        LOGGER.info("[W-GPU dfcl] programa arbol cargado desde CACHE DE BINARIOS ({} bytes)", diskBin.length);
+                        // [DELTA] (2026-10-26) L9: la opcion REAL tambien en el cache-hit (el
+                        // A/B de `build.opt.small` exige ver el estado en TODOS los arranques).
+                        LOGGER.info("[W-GPU dfcl] programa arbol cargado desde CACHE DE BINARIOS"
+                                + " ({} bytes, opciones='{}')", diskBin.length, opciones);
                         return progBin;
                     }
                 }
@@ -1524,7 +1528,7 @@ public final class OrganelliumGpuDfKernels {
             // PERO la ejecucion del kernel gigante cae de 1.07 s/dispatch a orden ms
             // (micro-bench GpuDispatchCostTest: opt-disable era 42x sobre presupuesto).
             // El cache de binarios absorbe el build caro: se paga una sola vez.
-            int buildErr = clBuildProgram(prog, devBuf, BUILD_OPTIONS, null, 0);
+            int buildErr = clBuildProgram(prog, devBuf, opciones, null, 0);
             memFree(devBuf);
             if (buildErr != CL_SUCCESS) {
                 dev.logBuildError(prog, buildErr);
@@ -1532,9 +1536,12 @@ public final class OrganelliumGpuDfKernels {
                 buildFailedGlobal.set(true);
                 return 0;
             }
-            saveCachedBinary(dev, source, prog);
+            saveCachedBinary(dev, source, prog, opciones);
             // PROGRAMS lo registra getOrBuild
-            LOGGER.info("[W-GPU dfcl] programa arbol compilado OK ({} chars)", source.length());
+            // [DELTA] (2026-10-26) L9: la linea que delata las opciones REALES con las que
+            // este programa concreto se compilo (el A/B de `build.opt.small` exige verla).
+            LOGGER.info("[W-GPU dfcl] programa arbol compilado OK ({} chars, opciones='{}')",
+                    source.length(), opciones);
             return prog;
         } catch (Throwable t) {
             LOGGER.error("[W-GPU dfcl] carga/compilacion fallo: {}", t.toString());
@@ -1563,10 +1570,40 @@ public final class OrganelliumGpuDfKernels {
                     ? "-cl-opt-disable"
                     : "-cl-fp32-correctly-rounded-divide-sqrt -cl-opt-disable";
 
-    /** Marca de opciones de build en la clave de cache de binarios. */
-    private static final String BUILD_OPTIONS_MARKER =
-            "\nBUILD_OPTS:" + BUILD_OPTIONS
-                    + (OrganelliumDfClCompiler.FP32 ? "|fp32" : "|fp64") + "\n";
+    /**
+     * [DELTA] (2026-10-26) R2-c1: OPTIMIZAR LOS ARBOLES PEQUENOS. El censo de `tabla`
+     * (`censo_tabla`) dijo que `rejilla+ruidos` es el 58 % del cubo, y ese muestreo son
+     * programas dfcl CHICOS (un NormalNoise envuelto) que heredaron `-cl-opt-disable` de la
+     * muerte de NVIDIA (err=-11) sobre el arbol GIGANTE de 284 KB (95663fe52, 26-08-2026).
+     * La pena era solo para el gigante; los chicos pueden optimizar.
+     *
+     * <p>KEY: el binario en disco se clavea por las opciones REALES, asi que ON y OFF conviven
+     * en la cache sin canibalizarse. El primer arranque con el flag paga el build de cada
+     * fuente chica (segundos, NVIDIA clang); despues es cache. TODO: si el A/B lo valida,
+     * invertir el default y borrar la rama heredada. (⌒‿⌒)
+     */
+    private static final boolean OPT_SMALL =
+            Boolean.parseBoolean(System.getProperty("organellium.gpu.build.opt.small", "false"));
+    private static final int OPT_SMALL_UMBRAL = 64 * 1024;   // chars de fuente; el gigante ~284 KB
+
+    /** Opciones REALES para una fuente dada (la unica fuente de verdad, tambien para la cache). */
+    static String opcionesPara(String source) {
+        if (!OPT_SMALL) {
+            return BUILD_OPTIONS;
+        }
+        if (source != null && source.length() >= OPT_SMALL_UMBRAL) {
+            return BUILD_OPTIONS;   // el gigante: camino estable (NVIDIA muere optimizando)
+        }
+        // FIX 1-ULP: correctamente-rounded tambien en la rama optimizada (la contraccion
+        // mul+add a FMA sigue siendo potestad del driver; el censo lo verificara por pares).
+        return "-cl-fp32-correctly-rounded-divide-sqrt";
+    }
+
+    /** Marca de opciones de build EN LA CLAVE de cache de binarios (por opciones reales). */
+    private static String marcadorOpciones(String opciones) {
+        return "\nBUILD_OPTS:" + opciones
+                + (OrganelliumDfClCompiler.FP32 ? "|fp32" : "|fp64") + "\n";
+    }
 
     /** sha256 hex de un string (clave de cache). */
     private static String sha256(String s) {
@@ -1605,10 +1642,10 @@ public final class OrganelliumGpuDfKernels {
         }
     }
 
-    private static byte[] loadCachedBinary(OrganelliumGpuDevice dev, String source) {
+    private static byte[] loadCachedBinary(OrganelliumGpuDevice dev, String source, String opciones) {
         try {
             Path f = cacheDir().resolve(
-                    sha256(source + BUILD_OPTIONS_MARKER + deviceIdentity(dev)) + ".clbin");
+                    sha256(source + marcadorOpciones(opciones) + deviceIdentity(dev)) + ".clbin");
             if (Files.isRegularFile(f)) {
                 byte[] data = Files.readAllBytes(f);
                 if (data.length > 0) return data;
@@ -1618,7 +1655,8 @@ public final class OrganelliumGpuDfKernels {
         return null;
     }
 
-    private static void saveCachedBinary(OrganelliumGpuDevice dev, String source, long program) {
+    private static void saveCachedBinary(OrganelliumGpuDevice dev, String source, long program,
+                                         String opciones) {
         long dst = 0;
         PointerBuffer ptrArray = null;
         try {
@@ -1645,7 +1683,8 @@ public final class OrganelliumGpuDfKernels {
 
             Path dir = cacheDir();
             Files.createDirectories(dir);
-            Path f = dir.resolve(sha256(source + BUILD_OPTIONS_MARKER + deviceIdentity(dev)) + ".clbin");
+            Path f = dir.resolve(
+                    sha256(source + marcadorOpciones(opciones) + deviceIdentity(dev)) + ".clbin");
             Files.write(f, data);
             LOGGER.info("[W-GPU dfcl] binario guardado en cache ({} bytes): {}", data.length, f.getFileName());
         } catch (Throwable t) {
