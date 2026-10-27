@@ -579,7 +579,7 @@ public final class OrganelliumGpuDfKernels {
         if (otra != null) return otra;
         if (buildFailedGlobal.get()) return null;
 
-        long program = clProgramFromSourceOrDisk(dev, tree.kernelSource);
+        long program = clProgramFromSourceOrDisk(dev, tree.kernelSource, tree.fp32);
         if (program == 0) return null;
 
         IntBuffer kErr = BufferUtils.createIntBuffer(1);
@@ -642,7 +642,9 @@ public final class OrganelliumGpuDfKernels {
         if (!dev.isAvailable() || buildFailedGlobal.get()) return null;
         
         synchronized (candado()) {
-            long program = clProgramFromSourceOrDisk(dev, source);
+            // [DELTA] (2026-10-26) Sin `Compiled` a la vista (reglas de surface por fuente suelta):
+            // camino HEREDADO (arbolFp32=false) => mismo binario y misma clave de cache de siempre.
+            long program = clProgramFromSourceOrDisk(dev, source, false);
             if (program == 0) return null;
             
             IntBuffer kErr = BufferUtils.createIntBuffer(1);
@@ -1475,7 +1477,8 @@ public final class OrganelliumGpuDfKernels {
         return Math.max(p, 1);
     }
 
-    private static long clProgramFromSourceOrDisk(OrganelliumGpuDevice dev, String source) {
+    private static long clProgramFromSourceOrDisk(OrganelliumGpuDevice dev, String source,
+                                                  boolean arbolFp32) {
         if (buildFailedGlobal.get()) return 0;
         try {
             IntBuffer sErr = BufferUtils.createIntBuffer(1);
@@ -1488,7 +1491,7 @@ public final class OrganelliumGpuDfKernels {
             // Clave: sha256(fuente) + identidad device/driver -> invalidacion automatica
             // si cambia kernel, GPU o driver. Cualquier fallo => fallback transparente
             // a compilacion desde fuente (nunca rompe el pipeline).
-            final String opciones = opcionesPara(source);
+            String opciones = opcionesPara(source, arbolFp32);
             byte[] diskBin = loadCachedBinary(dev, source, opciones);
             if (diskBin != null) {
                 ByteBuffer binBuf = BufferUtils.createByteBuffer(diskBin.length).put(diskBin).flip();
@@ -1529,6 +1532,22 @@ public final class OrganelliumGpuDfKernels {
             // (micro-bench GpuDispatchCostTest: opt-disable era 42x sobre presupuesto).
             // El cache de binarios absorbe el build caro: se paga una sola vez.
             int buildErr = clBuildProgram(prog, devBuf, opciones, null, 0);
+            if (buildErr != CL_SUCCESS && !opciones.equals(BUILD_OPTIONS)) {
+                // [DELTA] (2026-10-26) RETRY ESTABLE: el err=-11 de NVIDIA matando un build
+                // OPTIMIZADO no puede tumbar la GPU entera (buildFailedGlobal = mundo a CPU).
+                // El mismo handle se re-builda con las opciones heredadas; si eso pasa, el
+                // binario estable manda y la cache lo recuerda. La falsacion del gigante
+                // (umbral subido) necesita este seguro. (⌒‿⌒)
+                LOGGER.warn("[W-GPU dfcl] build optimizado fallo (err={}) en fuente {} chars;"
+                        + " reintento con opciones estables", buildErr, source.length());
+                dev.logBuildError(prog, buildErr);
+                opciones = BUILD_OPTIONS;
+                buildErr = clBuildProgram(prog, devBuf, opciones, null, 0);
+                if (buildErr == CL_SUCCESS) {
+                    LOGGER.info("[W-GPU dfcl] RETRY estable OK: este programa queda"
+                            + " opt-disable para siempre (clave de cache propia)");
+                }
+            }
             memFree(devBuf);
             if (buildErr != CL_SUCCESS) {
                 dev.logBuildError(prog, buildErr);
@@ -1589,18 +1608,40 @@ public final class OrganelliumGpuDfKernels {
      */
     private static final boolean OPT_SMALL =
             Boolean.parseBoolean(System.getProperty("organellium.gpu.build.opt.small", "true"));
-    private static final int OPT_SMALL_UMBRAL = 64 * 1024;   // chars de fuente; el gigante ~284 KB
+    /** [DELTA] (2026-10-26) UMBRAL=64 KB es el REINO DE contract=off. Medido en la bateria
+     *  (26-10, con `contract=off` en TODO): las fuentes chicas optimizan Y conservan la puerta
+     *  bit-exacta (`BlendedNoiseBitExactTest` verde); el gigante (273 K chars) muere con
+     *  err=-11 CON `contract=off` (el driver lo rechaza en fuentes grandes) y el retry desde
+     *  fuente tarda ~4 min. Con la opcion pelada (sin contract) el gigante SII compila (54 s,
+     *  dispatch -88 % en `GpuDispatchCostTest`) pero rompe la bit-exactitud chica. HONESTO:
+     *  default 64 KB (lo verificado en verde). La OPTIMIZACION DEL GIGANTE es hipotesis viva
+     *  con umbral subido por flag - su gate (ResidenteParidad + ReadbackParity + bit-exactas)
+     *  se dirime en corridas aparte, no a mitad de campana. TODO: si el gate del gigante da
+     *  verde con opcion pelada, subir el default y borrar la duda. (μ_μ) */
+    private static final int OPT_SMALL_UMBRAL = Integer.getInteger(
+            "organellium.gpu.build.opt.umbral", 64 * 1024);
 
-    /** Opciones REALES para una fuente dada (la unica fuente de verdad, tambien para la cache). */
-    static String opcionesPara(String source) {
-        if (OPT_SMALL && OrganelliumDfClCompiler.FP32
-                && source != null && source.length() < OPT_SMALL_UMBRAL) {
-            // FIX 1-ULP: correctamente-rounded tambien en la rama optimizada (la contraccion
-            // mul+add a FMA sigue siendo potestad del driver; la paridad de la rama chica la
-            // vigilan ResidenteParidadTest y las puertas bit-exactas de ensamble).
+    /** Opciones REALES para una fuente y la PRECISION DEL ARBOL (unica clave de cache).
+     *  [DELTA] (2026-10-26) La guarda correcta es POR ARBOL (`Compiled.fp32`), no el flag
+     *  global ni el tamano a secas. Medido en la bateria:
+     *  - optimizar un arbol fp64 (el de `BlendedNoiseBitExactTest`, `compile(bn)`) ROMPE su
+     *    contrato 1:1 (FMA del clang) => rojo. Los fp64 son los gates bit-exactos: quietos.
+     *  - los arboles del coral se compilan EXPLICITOS fp32 (`compile(df, null, true)` en
+     *    RuidosGpu/Coral): su producto YA solto la paridad 1:1 al elegir f32 (regla 19), y son
+     *    los que valen el +9,5 % de `opt_small_r16`. A ellos va la optimizacion.
+     *  - el GIGANTE va por `compile(root)` = global FP32 = FALSE en el juego => fp64 =>
+     *    opt-disable estable, ni lo roza. (Adios a la tormenta err=-11 que tumbo
+     *    `LatticeParidad` y `GpuReadbackParity` en la bateria con contract=off.)
+     *  `buildProgramFromSource(source)` (CornerCache/SurfaceRuleKernels, sin Compiled) pasa
+     *  false: camino heredado intacto, cero cambio de comportamiento ahi. (μ_μ)
+     */
+    static String opcionesPara(String source, boolean arbolFp32) {
+        if (OPT_SMALL && arbolFp32 && source != null && source.length() < OPT_SMALL_UMBRAL) {
+            // FIX 1-ULP: correctamente-rounded en la rama optimizada; la contraccion mul+add
+            // a FMA es ACCEPTABLE aqui (arbol fp32: contrato = determinismo + compatibilidad).
             return "-cl-fp32-correctly-rounded-divide-sqrt";
         }
-        // gigante, fp64, o flag apagado: camino heredado (estable / contrato 1:1).
+        // fp64 (contrato 1:1) o bandera apagada: camino heredado (estable / bit-exacto).
         return BUILD_OPTIONS;
     }
 

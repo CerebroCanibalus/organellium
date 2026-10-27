@@ -138,6 +138,23 @@ class GpuReadbackParityTest {
 
         var compiled = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(tree);
         team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(compiled);
+        // [DELTA] (2026-10-26) `prepare` es ASINCRONO (solo agenda el build en
+        // organellium-dfcl-builder; landmine #8). El contrato real es "reintentar hasta que el
+        // programa exista". Sin este espera acotada, `evalTree` llegaba antes de que el builder
+        // terminara y devolvia null: FALSO positivo de "paridad rota" que no era del producto,
+        // sino del test girando en frio. Mismo arreglo que `GpuDispatchCostTest`. (⌒‿⌒)
+        long plazo = System.nanoTime() + 120_000_000_000L;   // gigante: hasta 2 min
+        while (!team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.listo(compiled)
+                && System.nanoTime() < plazo) {
+            try {
+                Thread.sleep(50L);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        assertTrue(team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.listo(compiled),
+                "el programa CL del gigante no llego en 120 s (build async)");
 
         double[] ref = new double[CASE_N];
         for (int i = 0; i < CASE_N; i++) {
