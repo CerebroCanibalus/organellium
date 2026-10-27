@@ -79,6 +79,7 @@ public abstract class ChunkGenerationTaskBarrierMixin {
         if (!ORG_RELAX) {
             return;
         }
+        INTENTOS.incrementAndGet();
         ChunkStatus parent = this.scheduledStatus;
         // Sin capa previa (EMPTY inicial) o capa FINAL (drenaje obligatorio): vanilla.
         if (parent == null || parent == this.targetStatus) {
@@ -130,6 +131,19 @@ public abstract class ChunkGenerationTaskBarrierMixin {
         }
         // Todo el cuadrado de la capa siguiente ya tiene el status actual: avanzar SIN esperar
         // el resto del cuadrado grande de la capa previa.
+        RELAJADAS.incrementAndGet();
+        long tot = RELAJADAS.get();
+        if (tot % 2048 == 1) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[BarrierRelax] disparada {} veces (intentos ~{})", tot, tot + INTENTOS.get());
+        }
         cir.setReturnValue(null);
     }
+
+    /** [DELTA] 27-10: ⊘ verificar que la relajacion SE DISPARA (el NEUTRAL de `barrier_relax_r16`
+     *  podria estar midiendo un mixin aplicado pero inerte - contador de fuego real). */
+    private static final java.util.concurrent.atomic.AtomicLong RELAJADAS =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong INTENTOS =
+            new java.util.concurrent.atomic.AtomicLong();
 }
