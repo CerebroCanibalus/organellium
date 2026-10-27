@@ -1,0 +1,28 @@
+# ============================================================================
+# REQUEST DE REPRO PARA TU PARTIDA (Regions Unexplored).
+#
+# QUE HACE: el autopilot (que ya viene en el mod) teletransporta al jugador a
+# 8000 bloques (terreno FRESCO), espera y toma una foto. Con eso el log queda
+# con TODOS los numeros del caso:
+#   - [Pipeline] server request->ready  = latencia SERVER de los chunks (p50/p95/p99)
+#   - [Watchdog] ATASCO + VEREDICTO    = si el server se traba (y por que)
+#   - [Cauce] ESLABONES                 = si los chunks LLEGAN al cliente
+#   - "Can't keep up! N ticks behind"   = el lag de ticks tras el teletransporte
+#
+# COMO USARLO (1) copia este archivo como `benchmark-request.txt` en la CARPETA
+# DE JUEGO (la que tiene `mods/` y `logs/`) (2) arranca el juego y sal al mundo
+# (3) el autopilot lo consume solo (se borra al leerlo) y teletransporta solo.
+#
+# PARA VOLVER A JUGAR NORMAL: borra el `benchmark-request.txt` (si no, cada
+# arranque vuelve a teletransportar).
+# ============================================================================
+mode=screenshot
+name=teleport_far
+daytime=6000
+wait=200
+cmds=tp @s 8000 120 8000
+settle=600
+shots=1
+shotstep=20
+view=8
+seed=1024

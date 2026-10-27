@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: cytoplasm
 package team.visceral.cytoplasm.profiling;
 
 import java.util.ArrayList;
@@ -17,7 +18,7 @@ import java.util.Map;
  *
  * <p>Attribution model:</p>
  * <ul>
- *   <li>A handler frame looks like {@code team.visceral.organellium.impl.mixin.X.MixinX.organellium$onY}
+ *   <li>A handler frame looks like {@code team.visceral.organellium.mixin.X.MixinX.organellium$onY}
  *       (mod prefix + {@code $} + handler name).</li>
  *   <li>Non-handler frames inside a known mod package are attributed to that mod as "direct".</li>
  *   <li>Everything else is "minecraft/other".</li>
@@ -26,7 +27,6 @@ import java.util.Map;
  * <p>Pure logic: sampling is driven by the caller; {@link #consumeSample(String[])} accepts
  * any stack trace. The sampler never touches threads or agents itself.</p>
  */
-// [DELTA] — Cytoplasm: mixin runtime attribution (F7).
 public class MixinRuntimeSampler {
 
     /** Mod prefixes we recognise as handler owners (the "modid$" part of handler names). */

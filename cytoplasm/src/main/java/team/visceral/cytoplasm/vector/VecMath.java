@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: cytoplasm
 package team.visceral.cytoplasm.vector;
 
 /**
@@ -12,7 +13,6 @@ package team.visceral.cytoplasm.vector;
  * vectorized loop and a scalar loop over the same data produce identical
  * results (the engine requires internal determinism).</p>
  */
-// [DELTA] — Cytoplasm: primitivas branchless para auto-vectorización JIT.
 public final class VecMath {
 
     private VecMath() {

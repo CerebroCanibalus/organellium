@@ -1,0 +1,246 @@
+#version 450
+
+// [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA AL MISMO VOLUMEN QUE LA DEL MUNDO.
+// [DELTA] P3 (2026-10-20): Y EL FAR TIER (la luz TRANSPORTADA) se suma en la MISMA pasada.
+//
+// QUE HACE: escribe, para cada muestra del campo, la luz que llega de (a) las fuentes DINAMICAS (la
+// antorcha EN LA MANO, los mobs con antorcha, los items, los mobs ardiendo) y (b) la luz TRANSPORTADA
+// del far tier (la que ya reboto: dobla esquinas y tiÃ±e de color). El resultado se suma al campo
+// horneado (A) y se escribe en el composito (B), que es lo que lee el vertex.
+//
+// POR QUE ESTO Y NO EL DDA POR PIXEL (que es lo que habia antes):
+//   El DDA era un SEGUNDO camino de luz (por fragment, con su propio modelo de color y su propia
+//   sombra) => la luz de la mano se veia PEPSIMA comparada con la del mundo (el reporte del General).
+//   Con el splat, la luz de la mano pasa por el MISMO volumen, el MISMO falloff, la MISMA oclusion y
+//   el MISMO muestreo que la de las antorchas COLOCADAS => se ve igual POR CONSTRUCCION.
+//   Y el DDA por pixel (el termino mas caro del fragment) desaparece.
+//
+// LA REGLA DE COMBINACION: manda la mas fuerte (la de vanilla). Si el campo horneado tiene mas
+// intensidad que la fuente dinamica, se queda el horneado; si la dinamica es mas fuerte, se queda la
+// dinamica (con SU color). Es la misma regla que usa el horneado entre emisores ("la intensidad es
+// el MAXIMO y el color es el de la fuente que mas aporta").
+//
+// LA LUZ TRANSPORTADA (P3) se suma SIEMPRE (no compite): es la que YA REBOto, y el near tier no la
+// tiene (su march es en linea recta y no dobla esquinas). Lo que se suma es `L - E` (el TOTAL del
+// far tier menos su fuente): si se sumara el total, la luz directa contaria dos veces.
+//
+// EL COSTO: un dispatch sobre la CAJA entera (256 secciones x 512 muestras = 131.072) por frame. El
+// march de oclusion solo corre para las muestras que estan DENTRO del alcance de una fuente (~3.400
+// por fuente) => ~400.000 pasos de march por frame con 8 fuentes. El resto es una copia.
+
+layout (local_size_x = 64) in;
+
+// A = el campo horneado (se LEE). B = el composito (se ESCRIBE).
+layout (binding = 0, rgba8ui) readonly uniform uimage2D fieldA;
+layout (binding = 1, rgba8ui) writeonly uniform uimage2D fieldB;
+
+// Las fuentes dinamicas de este frame (ver `DynLightSplatSources` en Java): 8 uints por fuente.
+//   [0..2] = la posicion en BLOQUES DE MUNDO (enteros, no floats: en un float un(world x de 30
+//            millones) tiene precision de 2 bloques).
+//   [3]    = nivel (0..15) | factor de intensidad (0..255) << 8
+//   [4]    = color rgb (8 bits cada uno)
+//   [5..7] = relleno
+layout (std430, binding = 2) readonly buffer DynSources {
+    uint dyn[];
+};
+
+// La grilla de ocupacion (la MISMA que el horneado): la oclusion.
+layout (std430, binding = 3) readonly buffer OccupancyData {
+    uint words[];
+};
+
+// [DELTA] P5: el far tier. `farGather` = LA LUZ TRANSPORTADA (el gather del paper: solo lo que llega
+// desde mas lejos que el radio del near tier) => lo que se suma es ESO DIRECTO (antes era
+// `farLight - farSource`, porque el far tier era una difusion con una fuente que restar; ahora el
+// gather ya devuelve SOLO la parte transportada => no hay doble cuenta y no hace falta restar).
+layout (binding = 4, rgba8) readonly uniform image2D farGather;
+
+// La caja (en secciones de MUNDO) + cuantas fuentes hay + el peso de la luz transportada.
+layout (push_constant) uniform SplatPush {
+    uint orgX;
+    uint orgY;
+    uint orgZ;
+    uint count;
+    float kFar;
+    // [DELTA] P7.4: el peso del REBOTE (float, no uint: el rebote es una fraccion).
+    float pad0;
+    uint pad1;
+    uint pad2;
+} pc;
+
+// [DELTA] P2: la oclusion, el anillo y el layout del atlas, en un include COMPARTIDO con el
+// horneado (las dos copias tienen que decir EXACTAMENTE lo mismo, o la luz de la mano se ve distinta
+// de la del mundo).
+#include "organellium_occlusion.glsl"
+
+// [DELTA] P3: la celda gruesa y su anillo (compartido con el compute del far tier).
+#include "organellium_far.glsl"
+
+// [DELTA] P4-fix (2026-10-20): la mascara de tiles validos (el include compartido con el far tier).
+#define ORG_MASK_BINDING 5
+#include "organellium_mask.glsl"
+
+// [DELTA] P7.4 (2026-10-20): EL REBOTE (la luz que dobla una esquina, con el color de la fuente).
+// Es el segundo compute del far tier (`field_bounce.csh`): cada celda junta la luz que le llega de
+// sus 26 vecinas (con la visibilidad del march) => la que dobla una esquina. Se SUMA al termino
+// elegido (es luz EXTRA, no una segunda luz: el rebote ES la misma luz, la que bounced).
+layout(binding = 6, rgba8) readonly uniform image2D farBounce;
+
+// [DELTA] P8-bis (2026-10-21): LA SOMBRA DE LAS ENTIDADES YA NO SE APLICA AQUI.
+// Antes este compute multiplicaba el total por `1 - k * sh` (con `sh` = el atlas de sombra, que era
+// de 1 byte por MUESTRA de 2x2x2 => la silueta del mob salia quantizada a 2 bloques: "lo que mas
+// duele"). Ahora el atlas de sombra es de 1 byte por BLOQUE y lo aplica el VERTEX del terreno
+// (`organellium_shadow.glsl`), sobre el mismo termino (el campo) => la misma semantica, el doble de
+// resolucion y el splat sale mas barato (ya no carga el atlas).
+// OJO: la DECLARACION del atlas desaparece de este shader (no solo deja de usarse): los recursos del
+// compute se bindean por POSICION (la lista de `bindResources` = los bindings 0..N-1 del GLSL) => si
+// el shader declarara el binding 7 sin que nadie lo bindee, el descriptor set queda incompleto.
+
+void main() {
+    // El workgroup ES una seccion de la caja: dispatch(BOX_X, BOX_Y, BOX_Z).
+    ivec3 boxPos = ivec3(gl_WorkGroupID.xyz);
+    if (boxPos.x >= BOX_X || boxPos.y >= BOX_Y || boxPos.z >= BOX_Z) {
+        return;
+    }
+    ivec3 org = ivec3(int(pc.orgX), int(pc.orgY), int(pc.orgZ));
+    ivec3 sec = org + boxPos;                 // la seccion de MUNDO de esta celda
+    uint slot = uint(orgRingSlot(sec));
+    if (slot >= SLOTS) {
+        return;
+    }
+    int tileX = int(slot) % TILES_PER_ROW;
+    int tileY = int(slot) / TILES_PER_ROW;
+
+    // La celda gruesa de esta seccion (la de la esquina, para el rango de la luz transportada).
+    ivec3 orgCell = org * 2;                  // la caja en celdas (8 bloques por celda)
+
+    int count = int(pc.count);
+    for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
+        int lx = int(s & 7u);
+        int lz = int((s >> 3) & 7u);
+        int ly = int((s >> 6) & 7u);
+        ivec3 blk = sec * 16 + ivec3(lx * 2, ly * 2, lz * 2);
+        ivec2 texel = ivec2(tileX * TILE_W + ly * 8 + lx, tileY * TILE_H + lz);
+
+        // [DELTA] P4-fix (2026-10-20): LA MASCARA DE TILES VALIDOS. El atlas es un anillo por seccion
+        // de mundo: cuando la caja se mueve, el tile de un slot lo hereda la seccion que entra (con la
+        // luz de OTRO sitio) => se ve luz filtrada lejos y luego la correcta (el parpadeo). Con la
+        // mascara, un tile sin hornear vale 0 (oscuro) en vez de la luz ajena.
+        // (OJO: la luz DINAMICA si se splatea igual: no depende del horneado.)
+        uvec4 baked = uvec4(0u);
+        if (tileValido(int(slot))) {
+            baked = imageLoad(fieldA, texel);
+        }
+        uint bakedMax = max(baked.r, max(baked.g, baked.b));
+
+        // El aporte de las fuentes dinamicas: el que MAS aporta manda (el resto se descartan).
+        uint best = 0u;
+        uint bestR = 0u;
+        uint bestG = 0u;
+        uint bestB = 0u;
+        for (int e = 0; e < count; e++) {
+            int base = e * 8;
+            ivec3 ep = ivec3(int(dyn[base]), int(dyn[base + 1]), int(dyn[base + 2]));
+            int level = int(dyn[base + 3] & 255u);
+            int factor = int(dyn[base + 3] >> 8);
+            if (level <= 0 || factor <= 0) {
+                continue;
+            }
+            // [DELTA] P1: el alcance es el NIVEL de la fuente (el de vanilla) y el brillo cae
+            // linealmente: `i255 = (nivel - d) * 255 / nivel`. El `factor` es la intensidad (la
+            // ganancia de la luz dinamica) escalada a 0..255.
+            // [DELTA] P1-fix (2026-10-20): CHEBYSHEV, igual que el horneado. Con Manhattan la luz
+            // dinamica (la antorcha en la mano) era un DIAMANTE y la del mundo tambien => si uno
+            // de los dos cambia, la luz de la mano se ve distinta de la de la antorcha colocada.
+            int dist = max(abs(blk.x - ep.x), max(abs(blk.y - ep.y), abs(blk.z - ep.z)));
+            if (dist >= level) {
+                continue;
+            }
+            uint w = uint(level - dist);
+            uint i255 = w * 255u / uint(level);
+            i255 = i255 * uint(factor) / 255u;
+            if (i255 == 0u) {
+                continue;
+            }
+            // La MISMA oclusion que el horneado (el include compartido): la fuente no ilumina a
+            // traves de la pared, y la luz llega desde la superficie (no desde dentro del bloque).
+            if (occluded(ep, blk, org, pc.pad1 != 0u)) {
+                continue;
+            }
+            if (i255 > best) {
+                best = i255;
+                uint col = dyn[base + 4];
+                bestR = col & 255u;
+                bestG = (col >> 8) & 255u;
+                bestB = (col >> 16) & 255u;
+            }
+        }
+
+        uvec4 outv = baked;
+        if (best > bakedMax) {
+            outv = uvec4(best * bestR / 255u, best * bestG / 255u, best * bestB / 255u, 0u);
+        }
+
+        // [DELTA] P7 (2026-10-20): EL MAXIMO, NO LA SUMA (una sola luz).
+        //
+        // EL FAR TIER ahora calcula la MISMA ley que el near tier (la de vanilla hasta el nivel del
+        // emisor y despues la cola, `orgEmitterWeight`) y en las MISMAS unidades => el composito toma
+        // el MAXIMO de las dos capas: (a) no hay doble cuenta, (b) donde el near tier se apaga (su
+        // ultimo bloque) el far tier vale EXACTAMENTE lo mismo => no hay costura ni anillo, y (c) se
+        // ve UNA sola luz (la de antes: el near + el far con OTRAS unidades = dos luces encimadas).
+        //
+        // EL MAXIMO SE ELIGE POR LUMINOSIDAD, no canal a canal: un rojo cerca y un azul lejos darian
+        // un morado mezclado, que no es ninguna de las dos luces (el color va con SU luz).
+        //
+        // `pc.kFar` es la escala global del far tier (0 = apagado; 1 = el valor tal cual).
+        ivec3 local = blk - org * 16;                       // la posicion dentro de la caja, en bloques
+        ivec3 cell = ivec3(farEighth(local.x), farEighth(local.y), farEighth(local.z));
+        int farSlot = farRingSlot(orgCell + cell);
+        // [DELTA] P8 (2026-10-21): LA AUTORIDAD, POR MUESTRA (el fix de raiz del "la luz atraviesa
+        // los muros").
+        //
+        // EL ALFA DE `fieldA` (el campo horneado) es la COBERTURA del near tier: 255 = hay un emisor
+        // dentro del alcance de ESTA MUESTRA (2x2x2 bloques) => el near tier MANDA (su sombra es la
+        // verdad, muestra a muestra) y el far tier calla. 0 = el near tier calla aqui (no hay emisor
+        // que alcance) => el far tier (la cola) y el rebote pueden hablar.
+        //
+        // POR QUE POR MUESTRA Y NO POR CELDA: el far tier y el rebote son de CELDA de 8 bloques y
+        // su visibilidad se evalua en el CENTRO de la celda => 8 veces mas gruesa que la del near
+        // tier => aunque la celda entera se silencie, el borde (donde el near tiene alcance y la
+        // celda no) dejaba entrar la luz del far tier => la "media sombra" y la luz que atraviesa.
+        // Con la cobertura POR MUESTRA, el near tier decide en cada muestra y el far tier solo
+        // aporta donde de verdad no hay nadie (la cola de la luz lejana).
+        //
+        // OJO: la cobertura se marca ANTES de la oclusion (en el horneado) => un emisor tapado por
+        // un muro SIGUE contando => el near tier manda ahi => EL MURO TAPA.
+        float farAllowed = (baked.a == 0u) ? 1.0 : 0.0;
+        vec4 farSample = imageLoad(farGather, farTexel(farSlot));
+        vec3 farVal = farSample.rgb * pc.kFar * farAllowed;
+        vec3 nearVal = vec3(float(outv.r), float(outv.g), float(outv.b)) / 255.0;
+        const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+        vec3 chosen = (dot(farVal, LUMA) > dot(nearVal, LUMA)) ? farVal : nearVal;
+        // [DELTA] P7.4: EL REBOTE se SUMA (es la misma luz, la que bounced: no es una segunda luz).
+        // `pc.pad0` es el peso del rebote (0 = sin rebote).
+        //
+        // [DELTA] P8 (2026-10-21): EL REBOTE TAMBIEN RESPETA LA AUTORIDAD DEL NEAR TIER (y ahora POR
+        // MUESTRA, no por celda). El bug (el "no se arreglo en absoluto" del General del 2026-10-21):
+        // el rebote se sumaba SIN gate y su SEMILLA era la luz DIRECTA de la celda vecina (la ley
+        // completa, no la cola) => repartia luz de emisor como si fuera luz lejana, en celdas de 8
+        // BLOQUES, y como el rebote es un ping-pong que se autoalimenta (cada frame siembra un salto
+        // mas) => la luz se extendia a ~8 bloques POR FRAME => el "todo plano" y la luz a traves de
+        // los muros. EL ARREGLO: (a) aqui el rebote se multiplica por `farAllowed` (la misma marca
+        // por muestra que el far directo) => el rebote solo habla donde el near tier no tiene
+        // cobertura; y (b) en el compute del rebote la semilla se multiplica por el alfa del vecino
+        // => la luz DIRECTA no entra al pipeline del rebote (solo la cola).
+        vec3 bounce = imageLoad(farBounce, farTexel(farSlot)).rgb * pc.pad0 * farAllowed;
+        vec3 total = chosen + bounce;
+        // [DELTA] P8-bis (2026-10-21): aqui YA NO se recorta la luz con la sombra de las entidades: la
+        // aplica el VERTEX del terreno, con el atlas de 1 byte por BLOQUE (aqui era por muestra de
+        // 2x2x2 => la silueta del mob salia gruesa). Mismo termino y misma semantica.
+        outv.r = uint(clamp(total.r, 0.0, 1.0) * 255.0 + 0.5);
+        outv.g = uint(clamp(total.g, 0.0, 1.0) * 255.0 + 0.5);
+        outv.b = uint(clamp(total.b, 0.0, 1.0) * 255.0 + 0.5);
+
+        imageStore(fieldB, texel, outv);
+    }
+}

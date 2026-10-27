@@ -1,0 +1,34 @@
+#version 450
+
+// [DELTA] L3-Vulkan: composite final de glow/bloom sobre la escena. Suma ADITIVA con
+// ganancia SEPARADA por efecto (los parametros se calibran por flag de sesion, sin recompilar).
+//
+// Sampler0 (binding 1 / slot 0) = escena (color del mundo ya resuelto).
+// Sampler1 (binding 2 / slot 1) = glow  (Dual-Kawase radio chico, umbral de brillo alto).
+// Sampler2 (binding 3 / slot 2) = bloom (Dual-Kawase radio grande, umbral bajo, intensidad baja).
+//
+// UBO (binding 0): KawaseComposite = (glow.gain, bloom.gain, glow ON, bloom ON).
+
+layout(binding = 0) uniform UBO {
+    vec4 KawaseComposite;
+};
+
+layout(binding = 1) uniform sampler2D Sampler0;
+layout(binding = 2) uniform sampler2D Sampler1;
+layout(binding = 3) uniform sampler2D Sampler2;
+
+layout(location = 0) in vec2 texCoord;
+layout(location = 0) out vec4 fragColor;
+
+void main() {
+    vec3 color = texture(Sampler0, texCoord).rgb;
+
+    if (KawaseComposite.z > 0.5) {
+        color += texture(Sampler1, texCoord).rgb * KawaseComposite.x;
+    }
+    if (KawaseComposite.w > 0.5) {
+        color += texture(Sampler2, texCoord).rgb * KawaseComposite.y;
+    }
+
+    fragColor = vec4(color, 1.0);
+}

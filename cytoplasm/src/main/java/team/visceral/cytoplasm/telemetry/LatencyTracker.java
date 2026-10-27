@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: cytoplasm
 package team.visceral.cytoplasm.telemetry;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -11,10 +12,11 @@ import java.util.Locale;
  * {@code ChunkLifecycleMetrics} in the renderer, extracted so any subsystem
  * (server tick, worldgen phases, audio) can reuse it.</p>
  *
- * <p>Not thread-safe. Synchronize externally or call from a single thread
- * (the pattern used by callers is a {@code synchronized} facade).</p>
+ * <p>Thread-safe since 2026-08-22 (W2 threading): worldgen phases now run
+ * concurrently on offloader workers, so multiple threads call {@code addNanos}
+ * on the SAME tracker. All public methods synchronize on {@code this}. The
+ * overhead is negligible at telemetry volume (~12 samples per chunk).</p>
  */
-// [DELTA] — Cytoplasm: telemetría transversal de latencias (percentiles).
 public class LatencyTracker {
     private static final double MS_PER_NS = 1.0 / 1_000_000.0;
 
@@ -24,7 +26,7 @@ public class LatencyTracker {
      * Records a latency in nanoseconds. Values where {@code end <= start} are ignored
      * (defensive: stale or non-monotonic clocks should never corrupt the report).
      */
-    public void addNanos(long startNanos, long endNanos) {
+    public synchronized void addNanos(long startNanos, long endNanos) {
         if (endNanos <= startNanos) {
             return;
         }
@@ -32,29 +34,29 @@ public class LatencyTracker {
     }
 
     /** Records a latency already expressed in nanoseconds. */
-    public void addSampleNanos(long nanos) {
+    public synchronized void addSampleNanos(long nanos) {
         if (nanos <= 0) {
             return;
         }
         this.samples.add(nanos);
     }
 
-    public void clear() {
+    public synchronized void clear() {
         this.samples.clear();
     }
 
-    public boolean isEmpty() {
+    public synchronized boolean isEmpty() {
         return this.samples.isEmpty();
     }
 
-    public int size() {
+    public synchronized int size() {
         return this.samples.size();
     }
 
     /**
      * Returns the given percentile in milliseconds, or {@code 0.0} when no samples exist.
      */
-    public double percentileMs(double p) {
+    public synchronized double percentileMs(double p) {
         if (this.samples.isEmpty()) {
             return 0.0;
         }
@@ -82,7 +84,7 @@ public class LatencyTracker {
      * Formats the current distribution as {@code p50=… p95=… p99=… n=…}.
      * Returns {@code "n/a"} when there are no samples.
      */
-    public String format() {
+    public synchronized String format() {
         if (this.samples.isEmpty()) {
             return "n/a";
         }

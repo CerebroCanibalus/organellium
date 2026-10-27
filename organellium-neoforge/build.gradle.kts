@@ -20,6 +20,8 @@ java {
 tasks.withType<JavaCompile> {
     options.encoding = "UTF-8"
     options.release = 21
+    // FFM API es preview en Java 21
+    options.compilerArgs.add("--enable-preview")
 }
 
 sourceSets {
@@ -33,9 +35,139 @@ sourceSets {
 dependencies {
     implementation(project(":organellium-api"))
     implementation(project(":cytoplasm"))
-    // Organellium Engine (F8): worldgen server-side. Lógica pura en subproyecto,
-    // puente fino en impl/server/ (patrón Cytoplasm — el engine no importa NeoForge).
+    // Organellium Engine (F8): worldgen server-side. LÃƒÆ’Ã‚Â³gica pura en subproyecto,
+    // puente fino en worldgen/ (patrÃƒÆ’Ã‚Â³n Cytoplasm ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â el engine no importa NeoForge).
     implementation(project(":organellium-engine"))
+    // W-GPU (G1): bindings OpenCL para aceleraciÃƒÆ’Ã‚Â³n worldgen. MISMA versiÃƒÆ’Ã‚Â³n que MC.
+    // NO necesita natives: bindea contra el OpenCL.dll del sistema (ICD loader del driver).
+    implementation("org.lwjgl:lwjgl-opencl:3.3.3")
+    // FASE 1 VULKAN: Flywheel backend SPI para el mixin de compat (vendor jar, LGPL del fork).
+    compileOnly(files("libs/flywheel-neoforge-1.21.1-1.0.6.jar"))
+    // FASE 1 VULKAN (2026-10-12): renderer Volcanic vendored (net/vulkanmod, LGPL-3.0).
+    // lwjgl-vulkan/shaderc/vma - MISMA version 3.3.3 que la base LWJGL de NeoForge.
+    // lwjgl-vulkan NO lleva natives en Windows: vulkan-1.dll es del sistema.
+    implementation("org.lwjgl:lwjgl-vulkan:3.3.3")
+    implementation("org.lwjgl:lwjgl-shaderc:3.3.3")
+    implementation("org.lwjgl:lwjgl-vma:3.3.3")
+    // ModDevGradle: los runs usan legacyClasspath generado de additionalRuntimeClasspath
+    // (NO hereda de runtimeClasspath). Sin esta lÃƒÆ’Ã‚Â­nea, NoClassDefFoundError en runtime.
+    // Declarada DESPUÃƒÆ’Ã¢â‚¬Â°S del bloque neoForge: la configuraciÃƒÆ’Ã‚Â³n la crea el plugin lazy.
+}
+
+// W-GPU G2: tests JUnit (gate bit-exacto ImprovedNoise GPU vs Java).
+dependencies {
+    testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // [DELTA] DepthEdgeAA: el test que compila los shaders con shaderc (mismo
+    // compilador que PipelineFactory en runtime) necesita los natives en la JVM de
+    // tests; sin ellos SPIRVUtils no puede inicializar. Solo Windows (mismo contrato
+    // .bat del repo) - en otro OS el test se omite via Assumptions.
+    testRuntimeOnly("org.lwjgl:lwjgl:3.3.3:natives-windows")
+    testRuntimeOnly("org.lwjgl:lwjgl-shaderc:3.3.3:natives-windows")
+}
+
+// ModDevGradle no conecta las librerias de MC al test sourceSet por defecto:
+// extender testCompileClasspath/testRuntimeClasspath desde main trae MC + NeoForge.
+configurations.named("testCompileClasspath") {
+    extendsFrom(configurations.compileClasspath.get())
+}
+configurations.named("testRuntimeClasspath") {
+    extendsFrom(configurations.runtimeClasspath.get())
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
+    // FFM API (Ferrumius) es preview en Java 21: las clases marcadas (minor=0xFFFF)
+    // exigen este flag en runtime; sin el, UnsupportedClassVersionError al cargar.
+    jvmArgs("--enable-preview")
+    // GPU-R: el modo FP32 del compilador de DF debe ser REPRODUCIBLE desde el test.
+    // Default = el del CODIGO (false): el modo fp64 es el que tiene contrato 1:1.
+    // Reproducir la config del JUEGO (que hoy fuerza fp32 -- ver la nota del reforward):
+    //   gradlew.bat :organellium-neoforge:test -Dorganellium.gpu.fp32=true --tests "*GpuReadbackParityTest*"
+    systemProperty("organellium.gpu.fp32",
+        System.getProperty("organellium.gpu.fp32", "false"))
+    // [DELTA] (2026-10-22) El A/B de splines tambien desde el test (sin esto el flag muere en el
+    // daemon y las DOS ramas corren con el default => medicion de humo).
+    providers.systemProperty("organellium.gpu.splines").orNull
+        ?.let { systemProperty("organellium.gpu.splines", it) }
+    providers.systemProperty("organellium.gpu.colcache").orNull
+        ?.let { systemProperty("organellium.gpu.colcache", it) }
+    // [DELTA] (2026-10-26) La cola por hilo tambien desde el test: la puerta de paridad tiene que
+    // poder correr CON el scratch por hilo (es donde vive el riesgo de carrera).
+    providers.systemProperty("organellium.gpu.cola.hilo").orNull
+        ?.let { systemProperty("organellium.gpu.cola.hilo", it) }
+    // [DELTA] (2026-10-23) LOS FLAGS DEL KERNEL DEL CORAL, TAMBIEN AL TEST (medido: sin esto el `-D`
+    // muere en el daemon y las DOS ramas corren con el default => A/B de humo).
+    providers.systemProperty("organellium.coral.rinon.kernel").orNull
+        ?.let { systemProperty("organellium.coral.rinon.kernel", it) }
+    providers.systemProperty("organellium.coral.rinon.kernel.fast").orNull
+        ?.let { systemProperty("organellium.coral.rinon.kernel.fast", it) }
+    providers.systemProperty("organellium.gpu.compat.force").orNull
+        ?.let { systemProperty("organellium.gpu.compat.force", it) }
+    providers.systemProperty("organellium.coral.celda.ms").orNull
+        ?.let { systemProperty("organellium.coral.celda.ms", it) }
+    providers.systemProperty("organellium.coral.sync").orNull
+        ?.let { systemProperty("organellium.coral.sync", it) }
+    providers.systemProperty("organellium.coral.lead.ms").orNull
+        ?.let { systemProperty("organellium.coral.lead.ms", it) }
+    // [DELTA] (2026-10-26) SONDA DE COLUMNA: vuelca campo/barba/mascara/bloque de una coordenada.
+    providers.systemProperty("organellium.coral.sonda").orNull
+        ?.let { systemProperty("organellium.coral.sonda", it) }
+    // [DELTA] (2026-10-26) KILL-SWITCH del volcado empaquetado (A/B contra el bloque-a-bloque).
+    providers.systemProperty("organellium.coral.volcar.empaquetado").orNull
+        ?.let { systemProperty("organellium.coral.volcar.empaquetado", it) }
+    // [DELTA] (2026-10-26) BISECCION de la cadena del coral: reglas de superficie y barba.
+    providers.systemProperty("organellium.coral.reglas").orNull
+        ?.let { systemProperty("organellium.coral.reglas", it) }
+    providers.systemProperty("organellium.coral.barba").orNull
+        ?.let { systemProperty("organellium.coral.barba", it) }
+    // [DELTA] (2026-10-26) Geometria del lattice y productor, tambien al TEST (misma auditoria de
+    // huerfanos que en el bloque `runs`). o(≧∇≦o)
+    providers.systemProperty("organellium.coral.cellW").orNull
+        ?.let { systemProperty("organellium.coral.cellW", it) }
+    providers.systemProperty("organellium.coral.cellH").orNull
+        ?.let { systemProperty("organellium.coral.cellH", it) }
+    providers.systemProperty("organellium.coral.productor").orNull
+        ?.let { systemProperty("organellium.coral.productor", it) }
+    // [DELTA] (2026-10-26) R2-c1 al TEST tambien: la falsacion del gigante se corre primero
+    // como test (umbral subido = que el optimizador de NVIDIA muera o no sobre 273 KB) y el
+    // retry estable lo recoge. Misma trampa L9 si falta esta linea: el -D muere en el daemon.
+    providers.systemProperty("organellium.gpu.build.opt.small").orNull
+        ?.let { systemProperty("organellium.gpu.build.opt.small", it) }
+    providers.systemProperty("organellium.gpu.build.opt.umbral").orNull
+        ?.let { systemProperty("organellium.gpu.build.opt.umbral", it) }
+    // [DELTA] (2026-10-26) S2-M2: el organo de biomas en el device (flag del kernel).
+    providers.systemProperty("organellium.coral.biomas").orNull
+        ?.let { systemProperty("organellium.coral.biomas", it) }
+    // [DELTA] (2026-10-27) M3.5b: capacidad LRU de regiones de clima. Mismo patron orNull.
+    providers.systemProperty("organellium.coral.biomas.regiones").orNull
+        ?.let { systemProperty("organellium.coral.biomas.regiones", it) }
+    // [DELTA] (2026-10-27) Brazo C1 del diagnostico S2: productor noop (el organo solo cede).
+    providers.systemProperty("organellium.coral.biomas.productor").orNull
+        ?.let { systemProperty("organellium.coral.biomas.productor", it) }
+    // [DELTA] (2026-10-26) Volcado del fuente CL para comparar el arbol del JUEGO con el del TEST.
+    providers.systemProperty("organellium.dfcl.dump").orNull
+        ?.let { systemProperty("organellium.dfcl.dump", it) }
+    // [DELTA] (2026-10-26) SONDEAS DE DIAGNOSTICO en el JUEGO NORMAL: sin esto el `-D` muere en
+    // el daemon y las sondas (agua, rojo, bioma, centinela, muro, columna) no se encienden.
+    providers.systemProperty("organellium.gpu.profiling").orNull
+        ?.let { systemProperty("organellium.gpu.profiling", it) }
+    testLogging {
+        events("passed", "skipped", "failed")
+        showStandardStreams = true
+    }
+}
+
+// W-GPU (G1): lwjgl-opencl en el classpath de los runs. La configuraciÃƒÆ’Ã‚Â³n
+// 'additionalRuntimeClasspath' es creada por ModDevGradle al configurar runs,
+// por eso se referencia aquÃƒÆ’Ã‚Â­ (lazy) y no en el bloque dependencies.
+configurations.matching { it.name == "additionalRuntimeClasspath" }.configureEach {
+    dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-opencl:3.3.3"))
+    dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-vulkan:3.3.3"))
+    dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-shaderc:3.3.3"))
+    dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-vma:3.3.3"))
+    dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-shaderc:3.3.3:natives-windows"))
+    dependencies.add(project.dependencies.create("org.lwjgl:lwjgl-vma:3.3.3:natives-windows"))
 }
 
 neoForge {
@@ -62,15 +194,87 @@ neoForge {
             sourceSet(project(":cytoplasm").sourceSets["main"])
             sourceSet(project(":organellium-engine").sourceSets["main"])
         }
+        // Ferrumius: segundo modId en el MISMO jar (modulo de organellium-neoforge).
+        // Declarado aca para que el dev runtime lo descubra junto con organellium.
+        create("ferrumius") {
+            sourceSet(sourceSets["main"])
+        }
     }
 
     runs {
         create("client") {
             client()
-            gameDirectory = project.file("run")
-            // Memoria baja: dos instancias en paralelo (harness A/B). 1G heap por cliente.
-            jvmArguments.add("-Xmx1G")
-            // Benchmark harness: forzar ventana completa para renderizar píxeles reales.
+            // Ferrumius: clases FFM marcadas como preview (minor=0xFFFF) exigen el
+            // flag en runtime; sin el, UnsupportedClassVersionError al cargar.
+            jvmArguments.add("--enable-preview")
+            // [DELTA] P7 (2026-10-20): EL DIRECTORIO DE JUEGO PUEDE CAMBIAR (-Dorg.gameDir=...).
+        //
+        // POR QUE: el directorio `run` es COMPARTIDO con el arnÃƒÆ’Ã‚Â©s de worldgen (que escribe el
+        // `benchmark-request.txt` ahi y arranca el pregen). Cuando el arnÃƒÆ’Ã‚Â©s esta activo, un cliente
+        // de la PRUEBA DE LUZ arranca el pregen y se cierra solo => la prueba de luz no se puede
+        // hacer (medido el 2026-10-20: el cliente arranco, armo el pregen de radio 22 y salio; la
+        // telemetria de luz salio de un mundo de pregen, sin emisores, y no probaba nada).
+        // Con un directorio propio, la prueba de luz no se pisa con el arnÃƒÆ’Ã‚Â©s.
+        val orgGameDir = providers.systemProperty("org.gameDir").orNull
+        gameDirectory = if (orgGameDir != null) project.file(orgGameDir) else project.file("run")
+        // [DELTA] P7 (2026-10-20): EL MUNDO QUE SE CARGA AL ARRANCAR.
+        //
+        // POR QUE NO: el `--quickPlaySingleplayer` falla con un DIALOGO si el mundo no existe
+        // ("Failed to Quick Play: Could not find world with the provided identifier") y ese dialogo
+        // BLOQUEA el cliente: el `LightTestRunner` (que es quien abre o CREA el mundo) nunca llega a
+        // correr (medido el 2026-10-20: el cliente se quedo en el error y no hizo nada).
+        // Ahora el mundo lo abre/crea el `LightTestRunner` desde la pantalla de titulo.
+        // providers.systemProperty("org.world").orNull?.let { w ->
+        //     programArguments.add("--quickPlaySingleplayer")
+        //     programArguments.add(w)
+        // }
+        // [DELTA] P7 (2026-10-20): REENVIO DE LAS PROPS DE LA PRUEBA DE LUZ.
+        //
+        // POR QUE: `JavaExec` NO hereda las system properties del daemon de Gradle (landmine
+        // general del proyecto). Sin este reenvio, `-Dorg.world=...` y `-Dorg.lightScene=1` se
+        // quedaban en el daemon => el `LightTestRunner` los leia VACIOS => `WORLD.isBlank()` =>
+        // return temprano => el mundo NO se abria, la escena NO se montaba y no habia ni una sola
+        // linea `[LightTest]` en el log (medido el 2026-10-20: 3 minutos de cliente sin hacer nada;
+        // el log solo mostraba `JugadorEnLaCaja=(4,1,4)` de la corrida del arnÃƒÆ’Ã‚Â©s de worldgen).
+        //
+        // PATRON: `orNull` (solo se reenvia lo que el usuario paso). El default vive en el codigo
+        // (WORLD = "" / SCENE = false), asi que acÃƒÆ’Ã‚Â¡ no se fuerza nada.
+        providers.systemProperty("org.world").orNull?.let {
+            systemProperty("org.world", it)
+        }
+        providers.systemProperty("org.lightScene").orNull?.let {
+            systemProperty("org.lightScene", it)
+        }
+            // Heap del game JVM. Default 4G. FIX 2026-09-19: con 1G (eleccion vieja
+            // "dos instancias A/B en paralelo") el pregen se quedaba SIN heap:
+            // medido heap=984/1024MB -> GC thrashing -> 1.5 chunks/s en vez de ~100.
+            // El harness ahora corre secuencial, asi que no hace falta racionar.
+            // Override: -Dorganellium.jvm.xmx=8G
+            jvmArguments.add("-Xmx" + providers.systemProperty("organellium.jvm.xmx").getOrElse("4G"))
+            // Gancho generico de JVM args (mismo patron que jvm.xmx). Ej real:
+            // arrancar JFR para atribuir MSPT (campana F1.5, 2026-10-07):
+            //   -Dorganellium.jvm.extra="-XX:StartFlightRecording=settings=profile,dumponexit=true"
+            // providers.systemProperty: la configuration cache se invalida al cambiar.
+            val jvmExtra = providers.systemProperty("organellium.jvm.extra").getOrElse("")
+            if (jvmExtra.isNotBlank()) {
+                jvmArguments.addAll(jvmExtra.trim().split(Regex("\\s+")))
+            }
+            // [DELTA] 2026-10-21 - MARCADOR DE CORRIDA del arnes A/B.
+            // El JVM del juego (runClient) lo lanza el DAEMON de Gradle, no el cliente
+            // `gradlew`: `taskkill /T /PID <gradlew>` NO lo mata => el cliente de la corrida
+            // anterior sigue vivo durante la siguiente (CPU compartida + el
+            // benchmark-request.txt compartido "comido" por el cliente rezagado).
+            // El arnes mete este marcador UNICO en el cmdline del JVM y al terminar mata
+            // SOLO esos PIDs (nunca un kill masivo de java).
+            systemProperty("organellium.abrun",
+                providers.systemProperty("organellium.abrun").orNull ?: "")
+            // [DELTA] 2026-10-21 - Args de JVM extra del arnes A/B (JFR para la atribucion
+            // de CPU por hilo). Va en su PROPIA propiedad porque `gradlew.bat` parte los
+            // argumentos con espacios: un valor con espacios llegaria troceado.
+            providers.systemProperty("organellium.jvm.jfr").orNull?.let {
+                jvmArguments.addAll(it.trim().split(Regex("\\s+")))
+            }
+            // Benchmark harness: forzar ventana completa para renderizar pÃƒÆ’Ã‚Â­xeles reales.
             // Propiedades propagables por -D (benchmark.bat las pasa si se desea override).
             programArgument("--width=" + System.getProperty("organellium.window.width", "1920"))
             programArgument("--height=" + System.getProperty("organellium.window.height", "1080"))
@@ -91,31 +295,1098 @@ neoForge {
             // configuration cache cuando la propiedad cambia entre invocaciones.
             systemProperty("organellium.benchmark", providers.systemProperty("organellium.benchmark").getOrElse(""))
             systemProperty("organellium.benchmark.seed", providers.systemProperty("organellium.benchmark.seed").getOrElse("1024"))
-            // F8.3b: activación del autopilot vía request file (-Dorganellium.benchmark.file=true,
-            // benchmark.bat la pasa). Sin esta línea el -D quedaba en el daemon de Gradle y
+            // F8.3b: activaciÃƒÆ’Ã‚Â³n del autopilot vÃƒÆ’Ã‚Â­a request file (-Dorganellium.benchmark.file=true,
+            // benchmark.bat la pasa). Sin esta lÃƒÆ’Ã‚Â­nea el -D quedaba en el daemon de Gradle y
             // el Boolean.getBoolean() del BenchmarkAutoPilot era siempre false -> el cliente
-            // se quedaba en el menú (bug encontrado en la validación 2026-08-14).
+            // se quedaba en el menÃƒÆ’Ã‚Âº (bug encontrado en la validaciÃƒÆ’Ã‚Â³n 2026-08-14).
             systemProperty("organellium.benchmark.file", providers.systemProperty("organellium.benchmark.file").getOrElse("false"))
-            // F8.3b: desvío del doFill al engine (-Dorganellium.engine.fill=true, OPT-IN).
-            // Sin esta línea el flag no llegaba al JVM del juego -> el fill nunca se activaba.
+    // [DELTA] Lenin F0.2: sonda de atascos del hilo server. OJO el patron: se reenvia SOLO si
+    // el usuario lo paso (orNull), NO se fuerza un default aca -- el default vive en el codigo
+    // (ChunkJamProbe.ENABLED) y pisarlo desde Gradle es exactamente el bug sistemico de flags.
+    providers.systemProperty("organellium.chunkjam.enabled").orNull?.let {
+        systemProperty("organellium.chunkjam.enabled", it)
+    }
+    providers.systemProperty("organellium.chunkjam.thresholdMs").orNull?.let {
+        systemProperty("organellium.chunkjam.thresholdMs", it)
+    }
+    // [DELTA] 2026-10-20: SONDA SERVER-SIDE del pipeline de chunks (request -> FULL) + WATCHDOG
+    // de atasco (el server thread bloqueado esperando un chunk). Mismo patron orNull: el default
+    // vive en el codigo (ServerChunkPipeline / ServerStallWatchdog).
+    providers.systemProperty("organellium.probe.pipeline").orNull?.let {
+        systemProperty("organellium.probe.pipeline", it)
+    }
+    providers.systemProperty("organellium.watchdog.enabled").orNull?.let {
+        systemProperty("organellium.watchdog.enabled", it)
+    }
+    providers.systemProperty("organellium.watchdog.thresholdMs").orNull?.let {
+        systemProperty("organellium.watchdog.thresholdMs", it)
+    }
+    providers.systemProperty("organellium.watchdog.periodMs").orNull?.let {
+        systemProperty("organellium.watchdog.periodMs", it)
+    }
+    // [DELTA] TRANSPARENCIA EN VULKAN (2026-10-22): el analizador NONE/STATIC/DYNAMIC y su
+    // instrumento (`stats` cuenta builds por nivel, APAGADO por defecto). Mismo patron orNull:
+    // el default vive en el CODIGO (TranslucentSortVulkan.ANALYZER = true) y forzarlo desde
+    // Gradle seria el bug sistemico de flags. Sin estas lineas el -D muere en el daemon.
+    providers.systemProperty("organellium.render.translucency.analyzer").orNull?.let {
+        systemProperty("organellium.render.translucency.analyzer", it)
+    }
+    providers.systemProperty("organellium.render.translucency.stats").orNull?.let {
+        systemProperty("organellium.render.translucency.stats", it)
+    }
+    // [DELTA] PANTALLA DE CARGA VISCERAL (2026-10-22): kill-switch de la escena (vasos, celulas y el
+    // electro de la barra). Mismo patron orNull: el default vive en el CODIGO
+    // (SplashVisceral.ENABLED = true); forzarlo desde Gradle pisaria el default. (o_o)
+    providers.systemProperty("organellium.render.loading.visceral").orNull?.let {
+        systemProperty("organellium.render.loading.visceral", it)
+    }
+    // [DELTA] CORAL + CORAZON (2026-10-21): EL ENGANCHE Y SUS GATES. Mismo patron orNull: el
+    // default vive en el CODIGO (OrganelliumCoralEnganche.ACTIVO = false, OrganelliumPoolUnico
+    // .UN_POOL = false, CorazonListos.RUTA_CRITICA = false) y forzarlo desde Gradle seria el
+    // bug sistemico de flags. Sin esta linea el `-D` muere en el daemon de Gradle (medido:
+    // la primera corrida del smoke se quedo sin el flag y el enganche no se activo).
+    listOf(
+        "organellium.coral.enabled",
+        "organellium.gpu.g3c",
+        "organellium.gpu.coralgate",
+        "organellium.gpu.puntosPorHilo",
+        "organellium.gpu.region.prewarm",
+        "organellium.gpu.region.inflight",
+        "organellium.gpu.region.lookahead",
+        "organellium.corazon.poolUnico",
+        "organellium.corazon.rutaCritica",
+        "organellium.corazon.rondas",
+        "organellium.corazon.valvula",
+        "organellium.valvula.base",
+        "organellium.coral.rinon.kernel",
+        "organellium.coral.rinon.kernel.fast",
+        "organellium.gpu.compat.force",
+        "organellium.coral.celda.ms",
+        "organellium.coral.sync",
+        "organellium.coral.lead.ms",
+        "organellium.coral.alarma.ms",
+        "organellium.gpu.profiling",
+        "organellium.gpu.bgqueue",
+        "organellium.gpu.cola.hilo",
+        "organellium.coral.batch.direct",
+        "organellium.coral.batch.coarse",
+        "organellium.coral.lote.celda",
+        "organellium.coral.lattice.linea",
+        "organellium.coral.lattice.espera.ms",
+        "organellium.coral.motor.demanda",
+        "organellium.coral.motor.espera.ms",
+        "organellium.coral.motor.fallos",
+        "organellium.coral.rejilla.gpu",
+        "organellium.coral.ensamble.gpu",
+        "organellium.coral.unaCola",
+        "organellium.coral.preaviso",
+        "organellium.coral.preaviso.max",
+        "organellium.coral.celda.lado",
+        "organellium.coral.pipeline",
+        "organellium.coral.sondas",
+        // [DELTA] (2026-10-26) La memoria del programa de reglas. Sin esta linea el `-D` muere en
+        // el daemon y el A/B compara dos veces el default: es LA MISMA trampa que invalido los
+        // dos A/B del productor (landmine #15). o(≧∇≦o)
+        "organellium.coral.reglas.cache",
+        "organellium.corazon.latido",
+        "organellium.corazon.espera",
+        "organellium.corazon.prioridad",
+        "organellium.gpu.dispatch.prioridad",
+        // [DELTA] (2026-10-26) R2-c1: optimizar los arboles dfcl CHICOS (censo `tabla`:
+        // rejilla+ruidos = 58 % del cubo). Sin esta linea el -D muere en el daemon (L9). (o_O)
+        "organellium.gpu.build.opt.small",
+        "organellium.coral.biomas",
+        "organellium.gpu.build.opt.umbral",
+        // [DELTA] (2026-10-27) C1/C2 del diagnostico S2: los DOS knobs nuevos del organo. La
+        // primera corrida C1 fue INVALIDA por esta falta exacta (los reenvies del bloque TEST no
+        // valen para runClient - landmine #15 en acto: el "productor=noop" murio en el daemon y
+        // el A/B comparo el organo vivo dos veces). La evidencia exigida ahora: linea
+        // "PRODUCTOR NOOP" + servidos=0 en el brazo que lo lleve. (u_u)
+        "organellium.coral.biomas.productor",
+        "organellium.coral.biomas.regiones"
+    ).forEach { clave ->
+        providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
+    }
+    // [DELTA] (2026-10-26) LOS HUERFANOS: flags que el codigo LEE y que esta lista NO reenviaba.
+    // Salieron de una auditoria (grep de getInteger/getBoolean/getProperty en src/main/java contra
+    // las claves de este fichero): 23 claves en el codigo sin reenvio, o sea `--config-a
+    // "-Dorganellium.X=1"` se quedaba en el daemon y el juego corria con el DEFAULT. Consecuencia
+    // medida: los dos A/B del PRODUCTOR del ledger compararon **dos veces la misma configuracion**
+    // (el flag nunca llego) y su "+17,4 %" es variacion entre corridas, no el productor.
+    // La unica excluida de la auditoria es `organellium.cauce.lane.` (prefijo dinamico). (μ_μ)
+    listOf(
+        "organellium.coral.cellW",
+        "organellium.coral.cellH",
+        "organellium.coral.productor",
+        "organellium.coral.fp32",
+        "organellium.coral.gpu.residente",
+        "organellium.coral.rinon.precargar",
+        "organellium.coral.ruidosGpu",
+        "organellium.coral.volcar.skipAir",
+        "organellium.coral.volcar.uniformes",
+        "organellium.corazon.porRonda",
+        "organellium.dfcl.trace",
+        "organellium.gpu.batchAxis",
+        "organellium.gpu.batchMaxSize",
+        "organellium.gpu.dispatch",
+        "organellium.gpu.maxPreflight",
+        "organellium.gpu.region.onda",
+        "organellium.gpu.sonda.agua",
+        "organellium.gpu.sonda.censo",
+        "organellium.gpu.sonda.campo",
+        "organellium.light.box.step",
+        "organellium.light.cache",
+        "organellium.light.emitterColorLog",
+        "organellium.render.translucency.stats.period",
+        "organellium.update.check"
+    ).forEach { clave ->
+        providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
+    }
+    // [DELTA] FASE W (2026-10-17): pase plano de STRUCTURE_STARTS. Mismo patron orNull:
+    // el default vive en el codigo (FastStructureStartsPass.ENABLED) y pisarlo desde
+    // Gradle seria el bug sistemico de flags.
+    providers.systemProperty("organellium.fastss.enabled").orNull?.let {
+        systemProperty("organellium.fastss.enabled", it)
+    }
+    // [DELTA] FASE W v2 (2026-10-17): frente barato (EMPTY->SS->SR->BIOMES->NOISE). Mismo patron
+    // orNull: el default vive en el codigo (CheapFrontPass.ENABLED).
+    providers.systemProperty("organellium.front.enabled").orNull?.let {
+        systemProperty("organellium.front.enabled", it)
+    }
+    // [DELTA] FASE W v4 (2026-10-17): etapas puras SINCRONAS (BIOMES inline en vez de supplyAsync).
+    // Mismo patron orNull: el default vive en el codigo (MixinNoiseBasedChunkGeneratorSync.ENABLED).
+    providers.systemProperty("organellium.syncbiomes.enabled").orNull?.let {
+        systemProperty("organellium.syncbiomes.enabled", it)
+    }
+    // [DELTA] G0 (2026-10-17): memoiza `NoiseChunk.cachedClimateSampler` (el mapAll x6 se
+    // reconstruia 3.8 veces por chunk = 43% del paso BIOMES, medido). Mismo patron orNull: el
+    // default vive en el codigo (NoiseChunkSamplerCacheMixin.ENABLED).
+    providers.systemProperty("organellium.sampler.memo").orNull?.let {
+        systemProperty("organellium.sampler.memo", it)
+    }
+    // [DELTA] STEPWORK (2026-10-17): timers de TRABAJO por paso (NOISE/SURFACE/CARVERS) en el hilo
+    // que los corre. Reemplaza la pared de fase, que es ciega a las fases async (NOISE = 0.049ms
+    // cuando su trabajo es invisible ahi). Default OFF en el codigo.
+    providers.systemProperty("organellium.stepwork").orNull?.let {
+        systemProperty("organellium.stepwork", it)
+    }
+    // [DELTA] Breakdown de la creacion del NoiseChunk (2026-10-17): cronometra el mapAll del ctor.
+    providers.systemProperty("organellium.stepwork.c").orNull?.let {
+        systemProperty("organellium.stepwork.c", it)
+    }
+    // [DELTA] Modo de medicion del fill (2026-10-17): none|write|eval|iter (un solo par por bloque).
+    providers.systemProperty("organellium.stepwork.fill").orNull?.let {
+        systemProperty("organellium.stepwork.fill", it)
+    }
+    // [DELTA] Trabajo real de SURFACE (2026-10-17): total por chunk + getBiome por columna.
+    providers.systemProperty("organellium.stepwork.surface").orNull?.let {
+        systemProperty("organellium.stepwork.surface", it)
+    }
+    // [DELTA] Espacio de entradas del arbol de reglas (2026-10-17): tuplas distintas por chunk.
+    providers.systemProperty("organellium.stepwork.surface.tuples").orNull?.let {
+        systemProperty("organellium.stepwork.surface.tuples", it)
+    }
+    // [DELTA] G3 (2026-10-17): modo verificacion del memo (compara el sampler memoizado contra el
+    // fresco, en vivo). Necesario porque `compare-parity.ps1` tiene 62% de ruido en su CONTROL.
+    providers.systemProperty("organellium.sampler.memo.verify").orNull?.let {
+        systemProperty("organellium.sampler.memo.verify", it)
+    }
+    // [DELTA] D2 vetas (noche 2026-10-18): filler de VETAS de ruido (`OreVeinifier`). `veinYGate`
+    // es kill-switch con default TRUE en el CODIGO (el early-out por rango Y es BIT-EXACTO) y
+    // `probe` es la sonda de atribucion del ~29% del fill sin dueno (default FALSE en el codigo).
+    // Mismo patron orNull: los defaults viven en el codigo (OreVeinFillerGate/OreVeinProbe) y
+    // forzarlos desde Gradle seria el bug sistemico de flags.
+    providers.systemProperty("organellium.ores.veinYGate").orNull?.let {
+        systemProperty("organellium.ores.veinYGate", it)
+    }
+    providers.systemProperty("organellium.ores.probe").orNull?.let {
+        systemProperty("organellium.ores.probe", it)
+    }
+    // [DELTA] L7 (noche 2026-10-18): luz diferida en pregen (kill-switch `?`, default TRUE en el
+    // gate Y en el codigo). Con esto el A/B puede comparar "luz en el camino critico" vs "diferida"
+    // sin tocar el resto del stack. Mismo patron orNull.
+    providers.systemProperty("organellium.light.deferPregen").orNull?.let {
+        systemProperty("organellium.light.deferPregen", it)
+    }
+    // [DELTA] L1+L2 (noche 2026-10-18): disciplina de drenaje del motor de luz (kill-switch `?`,
+    // default TRUE). L2 saca el BFS del hilo del sorter (correccion de carrera); L1 auto-kickea el
+    // mailbox al terminar cada lote en vez de esperar al tick. Mismo patron orNull.
+    providers.systemProperty("organellium.light.drain").orNull?.let {
+        systemProperty("organellium.light.drain", it)
+    }
+    // [DELTA] L1 (2026-10-19): sombreado direccional de MODELOS/entidades (default FALSE en el codigo).
+    // Mismo patron orNull: el default vive en el codigo y forzarlo desde Gradle seria el bug de flags.
+    providers.systemProperty("organellium.render.entityShading").orNull?.let {
+        systemProperty("organellium.render.entityShading", it)
+    }
+    // [DELTA] L4 (2026-10-19): luz dinamica render-only (la fuente en la mano). Default FALSE.
+    providers.systemProperty("organellium.render.dynamicLight").orNull?.let {
+        systemProperty("organellium.render.dynamicLight", it)
+    }
+    // [DELTA] L4 (2026-10-19): item que se pone en la MANO en el modo captura, para que la luz
+    // dinamica tenga fuente y sea VERIFICABLE en una foto. Sin este reforward el -D se queda en el
+    // daemon de Gradle y el comando no se envia (landmine del proyecto: JavaExec no hereda props).
+    providers.systemProperty("organellium.shot.hand").orNull?.let {
+        systemProperty("organellium.shot.hand", it)
+    }
+    // [DELTA] 2026-10-19: comando de particulas del modo captura (verificacion del shader de particula).
+    providers.systemProperty("organellium.shot.particles").orNull?.let {
+        systemProperty("organellium.shot.particles", it)
+    }
+    // [DELTA] L2b (2026-10-19): ganancia de la luz dinamica. Perilla de brillo FUERA del build: la
+    // iteracion visual cuesta una corrida por captura, asi que ajustarla por -D es lo que permite
+    // calibrarla sin recompilar.
+    providers.systemProperty("organellium.render.dynamicLight.gain").orNull?.let {
+        systemProperty("organellium.render.dynamicLight.gain", it)
+    }
+
+    // [DELTA] L1/L3 (2026-10-19): luz por FASES (docs/plans/luz-fases.md). Mismo patron orNull: los
+    // defaults viven en el CODIGO (VoxelOccupancy.ENABLED, VoxelOccupancyProbe.PROBE,
+    // DynLightSource.ENTITY_SOURCES) y forzarlos desde Gradle seria exactamente el bug de flags --
+    // el gate con default opuesto al codigo. Sin este bloque el -D se queda en Gradle y el juego corre
+    // con el default: un A/B de eso mide dos veces lo mismo.
+    providers.systemProperty("organellium.light.occupancy").orNull?.let {
+        systemProperty("organellium.light.occupancy", it)
+    }
+    providers.systemProperty("organellium.light.occupancy.probe").orNull?.let {
+        systemProperty("organellium.light.occupancy.probe", it)
+    }
+    providers.systemProperty("organellium.light.occupancy.budget").orNull?.let {
+        systemProperty("organellium.light.occupancy.budget", it)
+    }
+    providers.systemProperty("organellium.light.occupancy.slotsPerFrame").orNull?.let {
+        systemProperty("organellium.light.occupancy.slotsPerFrame", it)
+    }
+    providers.systemProperty("organellium.light.entitySources").orNull?.let {
+        systemProperty("organellium.light.entitySources", it)
+    }
+    providers.systemProperty("organellium.light.shadow").orNull?.let {
+        systemProperty("organellium.light.shadow", it)
+    }
+    providers.systemProperty("organellium.light.lightmap").orNull?.let {
+        systemProperty("organellium.light.lightmap", it)
+    }
+    providers.systemProperty("organellium.light.lightmap.blockWeight").orNull?.let {
+        systemProperty("organellium.light.lightmap.blockWeight", it)
+    }
+    providers.systemProperty("organellium.light.lightmap.skyWeight").orNull?.let {
+        systemProperty("organellium.light.lightmap.skyWeight", it)
+    }
+    providers.systemProperty("organellium.light.lightmap.gammaBlock").orNull?.let {
+        systemProperty("organellium.light.lightmap.gammaBlock", it)
+    }
+    providers.systemProperty("organellium.light.lightmap.gammaSky").orNull?.let {
+        systemProperty("organellium.light.lightmap.gammaSky", it)
+    }
+    providers.systemProperty("organellium.light.lightmap.ambient").orNull?.let {
+        systemProperty("organellium.light.lightmap.ambient", it)
+    }
+    providers.systemProperty("organellium.light.lightmap.max").orNull?.let {
+        systemProperty("organellium.light.lightmap.max", it)
+    }
+    // [DELTA] C1 (2026-10-19): el campo de irradiancia. Kill-switch `?` (default TRUE) => `orNull`
+    // para no pisar el default que vive en el CODIGO (el bug de los 23 flags).
+    providers.systemProperty("organellium.light.field").orNull?.let {
+        systemProperty("organellium.light.field", it)
+    }
+    providers.systemProperty("organellium.light.field.probe").orNull?.let {
+        systemProperty("organellium.light.field.probe", it)
+    }
+    providers.systemProperty("organellium.light.field.sample").orNull?.let {
+        systemProperty("organellium.light.field.sample", it)
+    }
+    // [DELTA] P7 (2026-10-20): la oclusion ESTRICTA (el A/B de la fuga de luz: con ella, un muro de
+    // un bloque tapa siempre, como en vanilla, donde la luz no se propaga en diagonal).
+    providers.systemProperty("organellium.light.field.strictOcclusion").orNull?.let {
+        systemProperty("organellium.light.field.strictOcclusion", it)
+    }
+    // [DELTA] C3 (2026-10-19): alcance del campo y cuantas secciones sucias se hornean por frame.
+    // Los dos con `orNull`: el default vive en el CODIGO (sigue el radio del jugador / 8).
+    providers.systemProperty("organellium.light.field.range").orNull?.let {
+        systemProperty("organellium.light.field.range", it)
+    }
+    providers.systemProperty("organellium.light.field.bakesPerFrame").orNull?.let {
+        systemProperty("organellium.light.field.bakesPerFrame", it)
+    }
+    // [DELTA] C2-fix: modo debug del campo (pinta su luz cruda). Instrumento, default OFF.
+    providers.systemProperty("organellium.light.field.debug").orNull?.let {
+        systemProperty("organellium.light.field.debug", it)
+    }
+    // [DELTA] F0 (2026-10-19): el halo de la columna que SALE (ver `OrganelliumField.RING_TRAILING`).
+    // Kill-switch `?` (default TRUE): con `false` solo se re-hornea la columna que entra (32-64
+    // secciones) => mas rapido, pero la sonda [FieldProbe] puede dar DESAJUSTES. Con `orNull` (el
+    // default vive en el CODIGO).
+    providers.systemProperty("organellium.light.field.ring.trailing").orNull?.let {
+        systemProperty("organellium.light.field.ring.trailing", it)
+    }
+    // [DELTA] P7/P8 (2026-10-20/21): el far tier (la luz transportada). Mismo patron orNull: los
+    // defaults viven en el codigo (OrganelliumFarField) y forzarlos desde Gradle seria el bug sistemico.
+    providers.systemProperty("organellium.light.far").orNull?.let {
+        systemProperty("organellium.light.far", it)
+    }
+    providers.systemProperty("organellium.light.far.gain").orNull?.let {
+        systemProperty("organellium.light.far.gain", it)
+    }
+    providers.systemProperty("organellium.light.far.reach").orNull?.let {
+        systemProperty("organellium.light.far.reach", it)
+    }
+    providers.systemProperty("organellium.light.far.weight").orNull?.let {
+        systemProperty("organellium.light.far.weight", it)
+    }
+    providers.systemProperty("organellium.light.far.bounce").orNull?.let {
+        systemProperty("organellium.light.far.bounce", it)
+    }
+    providers.systemProperty("organellium.light.far.bounceScale").orNull?.let {
+        systemProperty("organellium.light.far.bounceScale", it)
+    }
+    // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES (un mob que proyecta su silueta). Default
+    // OFF (es un A/B) y NO baja FPS por si sola (todo el calculo es de GPU).
+    providers.systemProperty("organellium.light.entityShadow").orNull?.let {
+        systemProperty("organellium.light.entityShadow", it)
+    }
+    providers.systemProperty("organellium.light.entityShadow.strength").orNull?.let {
+        systemProperty("organellium.light.entityShadow.strength", it)
+    }
+    // [DELTA] P8-bis (2026-10-21): EL MODO DEBUG DE LA SOMBRA (pinta la mascara de sombra). Es un
+    // INSTRUMENTO (off por defecto) => lo que lo enciende va en un -D (y hay que reenviarlo, o el
+    // `JavaExec` no lo hereda y el flag se queda en el daemon: landmine del proyecto).
+    providers.systemProperty("organellium.light.shadow.debug").orNull?.let {
+        systemProperty("organellium.light.shadow.debug", it)
+    }
+    // [DELTA] P8-ter (2026-10-21): LA RESOLUCION DE LA SOMBRA (los sub-bloques por bloque: 1, 2 o 4).
+    // El default (1) vive en el codigo (`OrganelliumField.SHADOW_LATTICE`) => patron `orNull` (si se
+    // forzara aqui, el default del codigo quedaria pisado: el bug sistemico de flags del proyecto).
+    // OJO: el atlas se CREA al arrancar con este tamano => el nivel se fija al arrancar (no se puede
+    // cambiar en caliente).
+    providers.systemProperty("organellium.light.shadow.lattice").orNull?.let {
+        systemProperty("organellium.light.shadow.lattice", it)
+    }
+    // [DELTA] LUMINA (2026-10-21): LAS CUATRO PERILLAS DE LA ILUMINACION (las del menu de opciones
+    // y del archivo del jugador). Los defaults viven en el codigo (`LuminaConfig`) => patron `orNull`
+    // (si se forzaran aqui, el default del codigo quedaria pisado: el bug sistemico de flags).
+    providers.systemProperty("organellium.lumina.enabled").orNull?.let {
+        systemProperty("organellium.lumina.enabled", it)
+    }
+    providers.systemProperty("organellium.lumina.resolution").orNull?.let {
+        systemProperty("organellium.lumina.resolution", it)
+    }
+    providers.systemProperty("organellium.lumina.entityShadows").orNull?.let {
+        systemProperty("organellium.lumina.entityShadows", it)
+    }
+    providers.systemProperty("organellium.lumina.blockShadows").orNull?.let {
+        systemProperty("organellium.lumina.blockShadows", it)
+    }
+    // [DELTA] P8 (2026-10-21): la luz DINAMICA (la antorcha en la mano). El default vive en el
+    // codigo (`DynLightSource.ENABLED`, OFF) => con `orNull` no se pisa (bug sistemico de flags).
+    providers.systemProperty("organellium.render.dynamicLight.gain").orNull?.let {
+        systemProperty("organellium.render.dynamicLight.gain", it)
+    }
+    providers.systemProperty("organellium.light.far.exclusive").orNull?.let {
+        systemProperty("organellium.light.far.exclusive", it)
+    }
+    // [DELTA] 2026-10-19: "este run ES de harness" => el autopilot falla RAPIDO si no hay request.
+    // Sin esto (juego normal) el autopilot queda INERTE y el juego NO se cierra (ver BenchmarkAutoPilot).
+    providers.systemProperty("organellium.benchmark.expected").orNull?.let {
+        systemProperty("organellium.benchmark.expected", it)
+    }
+    // [DELTA] 2026-10-19: escala del POM (paralaje) del terreno. Mismo patron orNull: el default (1.0)
+    // vive en `PomScale`; pisarlo desde Gradle seria el bug sistemico de flags.
+    providers.systemProperty("organellium.render.pom").orNull?.let {
+        systemProperty("organellium.render.pom", it)
+    }
+    // [DELTA] 2026-10-19: zona muerta del ancla de la caja de luz (bloques dentro de la seccion nueva
+    // antes de mover la caja). Default 6 en `VoxelOccupancyProbe`.
+    providers.systemProperty("organellium.light.box.sticky").orNull?.let {
+        systemProperty("organellium.light.box.sticky", it)
+    }
+    // [DELTA] F-SUN (2026-10-19): sombra del sol/luna (el CSM del vendor) proyectada en el terreno.
+    // Mismo patron orNull: el default vive en `SunShadow` (por ahora APAGADO) y forzarlo desde Gradle
+    // seria el bug sistemico de flags.
+    providers.systemProperty("organellium.render.sunShadow").orNull?.let {
+        systemProperty("organellium.render.sunShadow", it)
+    }
+    // [DELTA] ORACULO (2026-10-17): libro mayor de estados del worldgen. Mismo patron
+    // orNull: el default vive en el codigo (ChunkOracle.ENABLED) y forzarlo desde Gradle
+    // seria el bug sistemico de flags (ver AGENTS.md).
+    providers.systemProperty("organellium.oracle.enabled").orNull?.let {
+        systemProperty("organellium.oracle.enabled", it)
+    }
+            // F8.3b: desvÃƒÆ’Ã‚Â­o del doFill al engine (-Dorganellium.engine.fill=true, OPT-IN).
+            // Sin esta lÃƒÆ’Ã‚Â­nea el flag no llegaba al JVM del juego -> el fill nunca se activaba.
             systemProperty("organellium.engine.fill", providers.systemProperty("organellium.engine.fill").getOrElse("false"))
             systemProperty("organellium.engine.parallel", providers.systemProperty("organellium.engine.parallel").getOrElse("false"))
+            // W2-SURFACE: micro-profiler de buildSurface (sampling del server thread).
+            systemProperty("organellium.profile.surface", providers.systemProperty("organellium.profile.surface").getOrElse("false"))
+            // LazyCondition profiler ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â mide constancia por columna Y.
+            systemProperty("organellium.profile.lazycondition", providers.systemProperty("organellium.profile.lazycondition").getOrElse("false"))
+            // LazyCondition memoizer ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â skip llamadas redundantes (threshold=3).
+            systemProperty("organellium.memoize.lazycondition", providers.systemProperty("organellium.memoize.lazycondition").getOrElse("false"))
+            // W2.6/W2.7: kill switches de telemetrÃƒÆ’Ã‚Â­a y bypass (SÃƒÆ’Ã‚Â llega al JVM forked).
+            // Sin systemProperty el flag se perdÃƒÆ’Ã‚Â­a en el fork (lecciÃƒÆ’Ã‚Â³n B15).
+            // W3.11+: fastsetter DEFAULT OFF ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â veredicto W2.9: DESCARTADO (+3% SURFACE,
+            // ganancia cero) y causÃƒÆ’Ã‚Â³ 2 bugs de producciÃƒÆ’Ã‚Â³n (setUnsaved perdido -> pasto
+            // perdido en saves; stale storage tras resize de paleta -> piedra en superficie).
+            // Re-activable solo experimental: -Dorganellium.fastsetter=true.
+            systemProperty("organellium.fastsetter", providers.systemProperty("organellium.fastsetter").getOrElse("false"))
+            systemProperty("organellium.fastsetter.metrics", providers.systemProperty("organellium.fastsetter.metrics").getOrElse("true"))
+            systemProperty("organellium.surface.analysis", providers.systemProperty("organellium.surface.analysis").getOrElse("true"))
+            // S1 SURFACE (2026-09-19): reemplaza el Suppliers.memoize(lambda) por bloque de
+            // SurfaceRules$Context.updateY (~66K allocations/chunk) por un supplier reusado.
+            // Kill switch REAL: con OFF el mixin NO se aplica -> baseline vanilla puro.
+            systemProperty("organellium.surface.noAllocBiome", providers.systemProperty("organellium.surface.noAllocBiome").getOrElse("false"))
+
+            systemProperty("organellium.surface.compiledRules", providers.systemProperty("organellium.surface.compiledRules").getOrElse("false"))
+            // I1 R3: sonda de paridad por bloque (eval vanilla + bytecode en la
+            // misma posicion, log de divergencias). Debug, default OFF.
+            systemProperty("organellium.surface.parityProbe", providers.systemProperty("organellium.surface.parityProbe").getOrElse("false"))
+            // W4.0 (2026-10-08): sonda de luz - timer del BFS real (hilo light) y su
+            // batch. Gate de mixins [MixinGate] + salida [LightStats]. Default OFF.
+            systemProperty("organellium.light.stats", providers.systemProperty("organellium.light.stats").getOrElse("false"))
+            // W4.1 ataque 3 (2026-10-08): partir el batch del light engine (vanilla
+            // 1000). batchSize solo tiene efecto con batchSplit=true; clamp 32..1000.
+            systemProperty("organellium.light.batchSplit", providers.systemProperty("organellium.light.batchSplit").getOrElse("false"))
+            systemProperty("organellium.light.batchSize", providers.systemProperty("organellium.light.batchSize").getOrElse("1000"))
+            // W4.1 gate diseno 2a (2026-10-08): probe hit/miss de getLayer (1 corrida
+            // diagnostica; los adders por llamada inflan los ms de prop: leer solo la tasa).
+            systemProperty("organellium.light.layerProbe", providers.systemProperty("organellium.light.layerProbe").getOrElse("false"))
+            // LUX-1.1 (ADR 0013): seeding de cielo columnar (misma semantica/orden que
+            // vanilla, primitivas baratas). Gate de paridad obligatorio antes de default ON.
+            systemProperty("organellium.lux.skySeeding", providers.systemProperty("organellium.lux.skySeeding").getOrElse("false"))
+            // LUX-1.2a (ADR 0013): absorber del flood INTRA-chunk dentro de la lamina de
+            // seeding (requiere skySeeding=true). Runtime check dentro del @Overwrite;
+            // el aceptacion G0 = floodIncrease DEBE caer en la re-corrida del probe.
+            systemProperty("organellium.lux.skySpread", providers.systemProperty("organellium.lux.skySpread").getOrElse("false"))
+            // LUX-1.2b-early (B0): re-seed de vecinos al llegar = punto de fijo para los
+            // edges faltantes (raiz del wobble: franja de superficie estable-corta).
+            systemProperty("organellium.lux.reseedNeighbors", providers.systemProperty("organellium.lux.reseedNeighbors").getOrElse("false"))
+            // LUX-1.G0 (ADR 0013): probe de procedencia de enqueues (corrida diagnostica
+            // con light.stats=true; decide el corte de LUX-1.2).
+            systemProperty("organellium.lux.skyProbe", providers.systemProperty("organellium.lux.skyProbe").getOrElse("false"))
+            // W3.10: kill switch FastNoise-style bypass (default ON, vive en el CODIGO).
+            // [DELTA] 2026-10-20: reforward con `orNull` (NO getOrElse): el default vive en el
+            // codigo (`OrganelliumNoiseFillDispatcher`), asi el dev y el JAR INSTALADO se
+            // comportan igual. Con getOrElse("true") el jar (sin Gradle) quedaba OFF.
+            providers.systemProperty("organellium.fastnoise").orNull?.let {
+                systemProperty("organellium.fastnoise", it)
+            }
+            // SmoothChunkSending (antes SIN reforward -> con EngineAutoConfig el archivo
+            // lo pondria ON en dev y cambiaria el baseline de todos los benches).
+            //
+            // [DELTA] 2026-10-20 - reforward con `orNull` (NO getOrElse("false")): el default
+            // (ON) vive en el CODIGO (`SmoothChunkSendingMixin`) y en el auto-config. Antes el
+            // Gradle lo forzaba a OFF en DEV mientras el JAR INSTALADO lo dejaba ON =>
+            // **dev != jar** (el bench media un build que el jugador no tiene). Ahora el -D
+            // explicito manda y si no viene manda el codigo => DEV == JAR.
+            // NOTA: el baseline de los benches cambia (smoothSending ahora ON en dev):
+            // los numeros viejos del ledger son de un build que ya no existe.
+            providers.systemProperty("organellium.smoothSending").orNull?.let {
+                systemProperty("organellium.smoothSending", it)
+            }
+            // W-GPU G3c-wire: llenado de esquinas del interpolador via GPU (default OFF).
+            systemProperty("organellium.gpu.fill", providers.systemProperty("organellium.gpu.fill").getOrElse("false"))
+            // GPU-R (2026-10-18): `getOrElse("true")` PISABA el default del CODIGO
+            // (OrganelliumDfClCompiler.FP32 lee "false") => el juego corria un modo
+            // experimental que NINGUN test ejecutaba, con el readback roto (host 8 B/entrada
+            // vs kernel float 4 B/entrada) => terreno CORRUPTO in-game (96% mismatches,
+            // denormales constantes 1.587e-314). Reproducir: GpuReadbackParityTest con
+            // -Dorganellium.gpu.fp32=true. Patron correcto (regla de flags de AGENTS.md):
+            // orNull -> sin -D explicito, manda el default del codigo.
+            providers.systemProperty("organellium.gpu.fp32").orNull
+                ?.let { systemProperty("organellium.gpu.fp32", it) }
+            systemProperty("organellium.gpu.batch4x4", providers.systemProperty("organellium.gpu.batch4x4").getOrElse("false"))
+            systemProperty("organellium.gpu", providers.systemProperty("organellium.gpu").getOrElse("auto"))
+            systemProperty("organellium.gpu.surface", providers.systemProperty("organellium.gpu.surface").getOrElse("false"))
+            // W-S5: kill switch GPU OreFeature MVP (default OFF; -Dorganellium.gpu.orefeature=true).
+            systemProperty("organellium.gpu.orefeature", providers.systemProperty("organellium.gpu.orefeature").getOrElse("false"))
+            // W-Batching: batching general para fases worldgen (default OFF; -Dorganellium.batch.enabled=true).
+            systemProperty("organellium.batch.enabled", providers.systemProperty("organellium.batch.enabled").getOrElse("false"))
+            systemProperty("organellium.batch.size", providers.systemProperty("organellium.batch.size").getOrElse("4"))
+            systemProperty("organellium.batch.timeoutMs", providers.systemProperty("organellium.batch.timeoutMs").getOrElse("5"))
+systemProperty("organellium.profile.timeline", providers.systemProperty("organellium.profile.timeline").getOrElse("false"))
+            // W-S4: kill switch FEATURES profiler (default OFF; -Dorganellium.profile.features=true).
+            systemProperty("organellium.profile.features", providers.systemProperty("organellium.profile.features").getOrElse("false"))
+// Ribosoma (ADR 0010): kill switches del modulo FEATURES - REGLA: todo flag
+// organellium.* nuevo DEBE estar aqui, sino Gradle no lo pasa al juego y el
+// A/B mide humo (bug de los 23 flags fantasma).
+systemProperty("organellium.ribosome.planner", providers.systemProperty("organellium.ribosome.planner").getOrElse("false"))
+systemProperty("organellium.ribosome.placeloop", providers.systemProperty("organellium.ribosome.placeloop").getOrElse("false"))
+systemProperty("organellium.ribosome.regionio", providers.systemProperty("organellium.ribosome.regionio").getOrElse("false"))
+systemProperty("organellium.ribosome.ore", providers.systemProperty("organellium.ribosome.ore").getOrElse("false"))
+systemProperty("organellium.ribosome.stats", providers.systemProperty("organellium.ribosome.stats").getOrElse("false"))
+systemProperty("organellium.ribosome.orerust", providers.systemProperty("organellium.ribosome.orerust").getOrElse("false"))
+systemProperty("organellium.profile.timeline.out",
+    providers.systemProperty("organellium.profile.timeline.out")
+        .getOrElse(rootProject.layout.buildDirectory.file("cpu-gpu-timeline.csv").get().asFile.absolutePath))
+systemProperty("organellium.vertigo", providers.systemProperty("organellium.vertigo").getOrElse("true"))
+systemProperty("organellium.vertigo.yWeight", providers.systemProperty("organellium.vertigo.yWeight").getOrElse("4.0"))
+systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organellium.vertigo.minQueue").getOrElse("8"))
+            // P1 SUPERFICIE: comparador de paridad de chunks (dump post-SURFACE).
+            val parityLabel = providers.systemProperty("organellium.parity.label").getOrElse("run")
+            systemProperty("organellium.parity.dump", providers.systemProperty("organellium.parity.dump").getOrElse("false"))
+            systemProperty("organellium.parity.label", parityLabel)
+            systemProperty("organellium.parity.out",
+                providers.systemProperty("organellium.parity.out")
+                    .getOrElse(rootProject.layout.buildDirectory.file("parity-$parityLabel.txt").get().asFile.absolutePath))
+            // LUX-0 (2026-10-08): paridad de LUZ - label vacio = OFF (dump en la salida
+            // del autopilot, tras DRAIN). out por defecto en build/ (mismo patron arriba).
+            val lightParityLabel = providers.systemProperty("organellium.light.parity").getOrElse("")
+            systemProperty("organellium.light.parity", lightParityLabel)
+            systemProperty("organellium.light.parity.out",
+                providers.systemProperty("organellium.light.parity.out")
+                    .getOrElse(rootProject.layout.buildDirectory.file("light-parity-$lightParityLabel.txt").get().asFile.absolutePath))
+            // B0 de LUX-1.2b (2026-10-08): chunks con vertido de celdas crudas (sky) para
+            // ver la divergencia de atractores a nivel celda. Default vacio = OFF.
+            systemProperty("organellium.light.parity.detail", providers.systemProperty("organellium.light.parity.detail").getOrElse(""))
+            // D1 del plan D (ADR 0013): probe de reparacion canonica (requiere
+            // parity activo + detail con los chunks; corre al final del dump).
+            systemProperty("organellium.lux.repairProbe", providers.systemProperty("organellium.lux.repairProbe").getOrElse("false"))
+            // Q-1 (ADR 0013 / light-quality s.1): termino direccional del sol en los
+            // shaders de chunks (USE_SUN_DIRECTIONAL; sesion constante, RESTART).
+            systemProperty("organellium.render.sunDirectional", providers.systemProperty("organellium.render.sunDirectional").getOrElse("false"))
+                          // [DELTA] 2026-10-19: el backend CANONICO es VULKAN (declarado por el General). El
+              // default de esta tarea era `gl` => una corrida de desarrollo normal (sin -D) NO mostraba
+              // NADA de la luz nueva: el campo de irradiancia, la grilla de ocupacion y los shaders del
+              // terreno viven en el arbol de Vulkan, y con `gl` el MixinPlugin apaga sus mixins. El
+              // sintoma habria sido "el sistema de luz no hace nada", que es el peor sintoma posible.
+              // Se puede volver atras con -Dorganellium.render.backend=gl (el camino GL queda como
+              // legacy, no se borra).
+              systemProperty("organellium.render.backend", providers.systemProperty("organellium.render.backend").getOrElse("vulkan"))
+            systemProperty("organellium.render.gaussianAA", providers.systemProperty("organellium.render.gaussianAA").getOrElse("false"))
+            // [DELTA] D-3 -> BASE (2026-10-12): dynamic rendering (VK_KHR_dynamic_rendering) es
+            // la BASE del renderer; DEFAULT ON. La property es ahora KILL-SWITCH:
+            // -Dorganellium.render.dynamicRendering=false vuelve al render pass clasico.
+            systemProperty("organellium.render.dynamicRendering", providers.systemProperty("organellium.render.dynamicRendering").getOrElse("true"))
+            // [DELTA] U1 R4: samples MSAA del Gaussian AA (solo 2|4 validos; otro => 4).
+            systemProperty("organellium.render.aaSamples", providers.systemProperty("organellium.render.aaSamples").getOrElse("4"))
+            // [DELTA] debug (2026-10-13): repro automatico de la banda del atardecer
+            // (fuerza horas de sunset + captura sola en run/screenshots). Default OFF.
+            systemProperty("organellium.debug.sunsetShot", providers.systemProperty("organellium.debug.sunsetShot").getOrElse("false"))
+            // [DELTA] DepthEdgeAA v5: post fullscreen guiado por depth resuelta
+            // (default OFF => camino vanilla byte-identico). SELECTIVO: el clasificador
+            // mide el paso de depth linealizada en UNIDADES DE BLOQUE; low/high =
+            // rampa smoothstep (nitido < low, blend >= high). Los viejos knobs t0/t1
+            // (ratio adimensional) fueron REEMPLAZADOS. debug = off|mask|delta.
+            // [DELTA 2026-10-14] FIX: se reenviaba con getOrElse("false") => la property
+            // estaba SIEMPRE materializada en el JVM del juego (en "false" cuando el
+            // usuario no la paso). Eso rompio el default-ON de gateEnabled() (que
+            // esperaba null para "ausente") => el GATE QUEDO APAGADO en toda corrida dev
+            // y el build 9112014f promediaba en TODOS los pixeles (el artefacto
+            // original). Ahora solo se reenvia si el usuario la paso (patron orNull, como
+            // aaLevel); ausente => null => gate ON por defecto. flagOn() sigue leyendo
+            // "false" por su default, asi que active()/Off no cambian.
+            providers.systemProperty("organellium.render.depthEdgeAA").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA", it)
+            }
+            // [DELTA] AA: override de nivel para pruebas (0..3). Si la sesion NO lo setea
+            // no se envia => manda el nivel del menu/config (AaOptions.mode()).
+            providers.systemProperty("organellium.render.aaLevel").orNull?.let {
+                systemProperty("organellium.render.aaLevel", it)
+            }
+
+            // [DELTA 2026-10-14] AA nuevos (FXAA + MSAA de diagnostico). SIN ESTO el flag NO
+            // llega al juego (JavaExec no hereda system properties) y el A/B mide humo: paso
+            // exactamente eso en la primera corrida de FXAA (corrio el GAA, no el FXAA).
+            providers.systemProperty("organellium.render.fxaa").orNull?.let {
+                systemProperty("organellium.render.fxaa", it)
+            }
+
+            providers.systemProperty("organellium.render.msaa").orNull?.let {
+                systemProperty("organellium.render.msaa", it)
+            }
+
+            providers.systemProperty("organellium.render.hqaa").orNull?.let {
+                systemProperty("organellium.render.hqaa", it)
+            }
+
+            providers.systemProperty("organellium.render.hqaa.debug").orNull?.let {
+                systemProperty("organellium.render.hqaa.debug", it)
+            }
+            // [DELTA v10] Reparto espacial/temporal del resolve por SELECCION
+            // (docs/architecture/aa-gaussian.md). Solo se reenvia si la sesion lo setea.
+            providers.systemProperty("organellium.render.aaSpatial").orNull?.let {
+                systemProperty("organellium.render.aaSpatial", it)
+            }
+            providers.systemProperty("organellium.render.aaTemporal").orNull?.let {
+                systemProperty("organellium.render.aaTemporal", it)
+            }
+
+            providers.systemProperty("organellium.render.aaJitter").orNull?.let {
+                systemProperty("organellium.render.aaJitter", it)
+            }
+
+            providers.systemProperty("organellium.render.aaDither").orNull?.let {
+                systemProperty("organellium.render.aaDither", it)
+            }
+            // [DELTA v10] Render scale por launch (supersampling para el smoke/A-B del AA).
+            providers.systemProperty("organellium.render.renderScale").orNull?.let {
+                systemProperty("organellium.render.renderScale", it)
+            }
+            // [DELTA v10] Traza del estado de cada clear (caza el crash del gametest Vulkan).
+            providers.systemProperty("organellium.debug.clearTrace").orNull?.let {
+                systemProperty("organellium.debug.clearTrace", it)
+            }
+            providers.systemProperty("organellium.debug.transitionTrace").orNull?.let {
+                systemProperty("organellium.debug.transitionTrace", it)
+            }
+            // [DELTA] Diagnostico del TAA (peso del acumulador pintado en pantalla).
+            providers.systemProperty("organellium.render.vsrDebug").orNull?.let {
+                systemProperty("organellium.render.vsrDebug", it)
+            }
+            // [DELTA] AA: estos dos NO fuerzan default -> el default vive en el CODIGO
+            // (DepthEdgeAA.DEFAULT_EDGE_BLOCKS_*). Forzar "1.5"/"3.0" aca SIEMPRE seteaba
+            // la property y pisaba el default del codigo (bug sistemico de flags: el A/B
+            // medÃƒÆ’Ã‚Â­a humo). Ahora solo se reenvia si la sesion la setea explicitamente.
+            providers.systemProperty("organellium.render.depthEdgeAA.edgeBlocksLow").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA.edgeBlocksLow", it)
+            }
+            providers.systemProperty("organellium.render.depthEdgeAA.edgeBlocksHigh").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA.edgeBlocksHigh", it)
+            }
+
+            providers.systemProperty("organellium.render.depthEdgeAA.curvNoise").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA.curvNoise", it)
+            }
+
+            providers.systemProperty("organellium.render.depthEdgeAA.curvRel").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA.curvRel", it)
+            }
+            providers.systemProperty("organellium.render.depthEdgeAA.msaaCurvRel").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA.msaaCurvRel", it)
+            }
+
+            providers.systemProperty("organellium.render.depthEdgeAA.response").orNull?.let {
+                systemProperty("organellium.render.depthEdgeAA.response", it)
+            }
+
+            // [DELTA PlaneEdgeAA 2026-10-14] mascara por IDENTIDAD DE PLANO
+            // (docs/architecture/aa-plane-edge.md). Mismo patron orNull: el default vive en
+            // el CODIGO (PlaneEdgeAA.enabled() = true), asi que forzarlo aca lo pisaria.
+            providers.systemProperty("organellium.render.planeEdgeAA").orNull?.let {
+                systemProperty("organellium.render.planeEdgeAA", it)
+            }
+            providers.systemProperty("organellium.render.planeEdgeAA.stepThreshold").orNull?.let {
+                systemProperty("organellium.render.planeEdgeAA.stepThreshold", it)
+            }
+            providers.systemProperty("organellium.render.planeEdgeAA.perpendicularAA").orNull?.let {
+                systemProperty("organellium.render.planeEdgeAA.perpendicularAA", it)
+            }
+            providers.systemProperty("organellium.render.planeEdgeAA.debug").orNull?.let {
+                systemProperty("organellium.render.planeEdgeAA.debug", it)
+            }
+            // [DELTA] L3-Vulkan: glow/bloom (post-proceso Dual-Kawase, default OFF). Mismo
+            // patron orNull: el default vive en el CODIGO (KawaseOptions) y forzarlo aca lo
+            // pisaria (bug sistemico de flags). Sin el reforward el -D se queda en el build y
+            // el juego corre con el DEFAULT => todo lo medido es humo.
+            providers.systemProperty("organellium.render.glow").orNull?.let {
+                systemProperty("organellium.render.glow", it)
+            }
+            providers.systemProperty("organellium.render.bloom").orNull?.let {
+                systemProperty("organellium.render.bloom", it)
+            }
+            providers.systemProperty("organellium.render.glow.gain").orNull?.let {
+                systemProperty("organellium.render.glow.gain", it)
+            }
+            providers.systemProperty("organellium.render.bloom.gain").orNull?.let {
+                systemProperty("organellium.render.bloom.gain", it)
+            }
+            providers.systemProperty("organellium.render.glow.threshold").orNull?.let {
+                systemProperty("organellium.render.glow.threshold", it)
+            }
+            providers.systemProperty("organellium.render.bloom.threshold").orNull?.let {
+                systemProperty("organellium.render.bloom.threshold", it)
+            }
+            systemProperty("organellium.render.depthEdgeAA.debug", providers.systemProperty("organellium.render.depthEdgeAA.debug").getOrElse("off"))
+            // P1 SUPERFICIE: fast-paths de SurfaceSystem (I2-I4). I1 REVERTIDO
+            // (fiddle de biomas = paridad imposible por celda; ganancia cero).
+            // W2 threading: fases desviadas del hilo worldgen a pool propio (default OFF desde 2026-08-27).
+            // A/B final mostrÃƒÆ’Ã‚Â³ +36.7% tiempo por chunk individual con threading ON ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â la contenciÃƒÆ’Ã‚Â³n del pool
+            // supera la ganancia de paralelismo para singleplayer. Para multiplayer, usar:
+            // -Dorganellium.threading.phases=surface,carvers
+            systemProperty("organellium.threading.phases", providers.systemProperty("organellium.threading.phases").getOrElse("off"))
+            // M1 (docs/perf/plan-own-flow.md): driver de generacion propio. Vanilla dirige TODA
+            // la generacion desde un hilo (worldgenMailbox); con esto las tasks van a nuestro
+            // pool. Default OFF.
+            systemProperty("organellium.driver.parallel", providers.systemProperty("organellium.driver.parallel").getOrElse("false"))
+        // M1': exclusion mutua REAL en la escritura del PalettedContainer, en vez del detector de
+        // vanilla (que aborta y filtra el permiso -> contenedor envenenado). Kill switch REAL:
+        // con OFF el mixin NO se aplica y queda el detector original.
+        systemProperty("organellium.section.lock", providers.systemProperty("organellium.section.lock").getOrElse("false"))
+        // Modo MEDICION de techo: el mixin aplica pero acquire/release son no-ops (ni lock ni
+        // detector). Sirve para medir cuanto ganaria el driver si las escrituras fueran gratis.
+        systemProperty("organellium.section.lock.noop", providers.systemProperty("organellium.section.lock.noop").getOrElse("false"))
+        // Override de la separacion de admision, solo para EXPERIMENTOS de techo. -1 = usar la
+        // huella medida de la piramide (valor correcto de produccion).
+        systemProperty("organellium.driver.separation", providers.systemProperty("organellium.driver.separation").getOrElse("-1"))
+        // Hilos PROPIOS del driver (0 = compartir el pool de fases, que es el default y esta
+        // medido como error: el driver le roba los hilos al trabajo pesado).
+        systemProperty("organellium.driver.threads", providers.systemProperty("organellium.driver.threads").getOrElse("0"))
+        // E1 (2026-10-06): ventana de admision del pregen (chunks en vuelo). Default
+        // 128 = calibrado; el A/B 128 vs 256 mide si el ancho del frente de onda paga.
+        systemProperty("organellium.pregen.window", providers.systemProperty("organellium.pregen.window").getOrElse("128"))
+        // [DELTA] (2026-10-18): demanda MULTI-OLA (regiones separadas admitidas intercaladas).
+        providers.systemProperty("organellium.pregen.split").orNull?.let {
+            systemProperty("organellium.pregen.split", it)
+        }
+        providers.systemProperty("organellium.pregen.split.stride").orNull?.let {
+            systemProperty("organellium.pregen.split.stride", it)
+        }
+        // E2b: ventana ADAPTATIVA - sonda de escalera (base*2/base*4/base/2) con veto
+        // de heap, deja la mejor medida. Default OFF.
+        systemProperty("organellium.pregen.window.auto", providers.systemProperty("organellium.pregen.window.auto").getOrElse("false"))
+        // E3 spike: prewarm de SS por delante del frente (atiaca D=99%).
+        // Valores: off | ahead (o "true") | all. Screening: D -46%, 0 errores.
+        systemProperty("organellium.pregen.sswarm", providers.systemProperty("organellium.pregen.sswarm").getOrElse("off"))
+        // E2b: duracion de la sonda y warmup en segundos (ventana adaptativa).
+        systemProperty("organellium.pregen.window.probeSec", providers.systemProperty("organellium.pregen.window.probeSec").getOrElse("10"))
+        systemProperty("organellium.pregen.window.warmupSec", providers.systemProperty("organellium.pregen.window.warmupSec").getOrElse("10"))
+        // L1 (muro de luz): purga activa del carril liberado (re-dispara la recomputa
+        // de niveles que vanilla congela) para que los chunks atras del frente se
+        // [DELTA] 2026-10-20: reforward con `orNull` (NO getOrElse): el default (ON) vive en el
+        // codigo (`OrganelliumPregenDriver`), para que dev y JAR INSTALADO coincidan.
+        providers.systemProperty("organellium.pregen.purge").orNull?.let {
+            systemProperty("organellium.pregen.purge", it)
+        }
+        // L1: liberacion SINCOLA de tareas canceladas (fuera del sorter, cuyo bucket
+        // de queueLevel 42+ se starvea todo el pregen) - desatoca generationRefCount
+        // y permite descargas mid-run.
+        // [DELTA] 2026-10-20: reforward con `orNull` (NO getOrElse): el default (ON) vive en el
+        // codigo (`ChunkMapDispatchMixin` + `ChunkGenerationTaskMixin`), para que dev y JAR
+        // INSTALADO coincidan. Con getOrElse("true") el muro anti-claims-huerfanos quedaba OFF
+        // en el jar => los chunks viejos no se descargaban => area nueva que no llegaba.
+        providers.systemProperty("organellium.pregen.syncRelease").orNull?.let {
+            systemProperty("organellium.pregen.syncRelease", it)
+        }
+        // [DELTA] (2026-10-27) S3-a LA BOMBA: rondas extra de orquestacion dentro del mismo
+        // tick del pregen (decidir si el metronomo del W~2.1s era el compas del tick). Default
+        // 0 en el codigo; ⊘ forzar aqui. orNull porque vive en el codigo. (mu_mu)
+        providers.systemProperty("organellium.pregen.pump.rounds").orNull?.let {
+            systemProperty("organellium.pregen.pump.rounds", it)
+        }
+        // [DELTA] (2026-10-27) S3-c cell-warm: pedir las celdas del frente EN la admision.
+        providers.systemProperty("organellium.coral.celda.warm").orNull?.let {
+            systemProperty("organellium.coral.celda.warm", it)
+        }
+        providers.systemProperty("organellium.coral.celda.warm.max").orNull?.let {
+            systemProperty("organellium.coral.celda.warm.max", it)
+        }
+        // [DELTA] (2026-10-27) S3-d robo de cohorte (wake batch por bloque 4x4).
+        providers.systemProperty("organellium.dispatch.cohorte").orNull?.let {
+            systemProperty("organellium.dispatch.cohorte", it)
+        }
+        providers.systemProperty("organellium.dispatch.cohorte.lado").orNull?.let {
+            systemProperty("organellium.dispatch.cohorte.lado", it)
+        }
+        // [DELTA] (2026-10-27) S3-e sonda de wait-set (corrida diagnostica).
+        providers.systemProperty("organellium.probe.waitset").orNull?.let {
+            systemProperty("organellium.probe.waitset", it)
+        }
+        // [DELTA] (2026-10-27) S3-g override de simulation distance (test near/far) y margen.
+        providers.systemProperty("organellium.pregen.simdist").orNull?.let {
+            systemProperty("organellium.pregen.simdist", it)
+        }
+        providers.systemProperty("organellium.pregen.margin").orNull?.let {
+            systemProperty("organellium.pregen.margin", it)
+        }
+        // [DELTA] (2026-10-27) Cronometro de fases del beat (diagnostico del batch).
+        providers.systemProperty("organellium.coral.latido.fases").orNull?.let {
+            systemProperty("organellium.coral.latido.fases", it)
+        }
+        // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
+        // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
+        systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
+        // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
+        // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
+        systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
+        // [DELTA] 2026-10-21 - LA VALVULA (F1 del Corazon): el SS en sombra => el SR ya no
+        // espera al status SS de los 17x17 vecinos => la OLA (radio 8) se rompe.
+        // Default OFF (vive en el codigo) => patron orNull.
+        providers.systemProperty("organellium.corazon.valvula").orNull?.let {
+            systemProperty("organellium.corazon.valvula", it)
+        }
+        // [DELTA] 2026-10-21 - EL CORAZON (ADR 0016): la continuacion de la tarea vuelve al
+        // SET LOCAL del drain => 0 vueltas a la cola (medido: 8,1 por chunk antes).
+        // Default OFF (vive en el codigo) => patron orNull (forzar aqui pisaria el default).
+        providers.systemProperty("organellium.scheduler.corazon").orNull?.let {
+            systemProperty("organellium.scheduler.corazon", it)
+        }
+            // FEATURES paralelo (2026-09-21): area lock 3x3 por blockStateWriteRadius(1).
+            // Requiere motor ON. Default OFF: el lock evita corrupcion, pero el ORDEN entre
+            // escrituras solapadas de chunks vecinos queda a merced del scheduler.
+            systemProperty("organellium.threading.features", providers.systemProperty("organellium.threading.features").getOrElse("false"))
+        // [DELTA] (2026-10-18) MEDICION: FEATURES con area lock pero SIN FeaturesOrderGate.
+        // Separa "FEATURES se puede paralelizar" de "el gate lo mata". Patron orNull: el
+        // default (false) vive en el codigo.
+        providers.systemProperty("organellium.threading.features.lock").orNull?.let {
+            systemProperty("organellium.threading.features.lock", it)
+        }
+        // [DELTA] (2026-10-18): tamano del pool de offload. Default en el codigo (min(6, cores-2)).
+        providers.systemProperty("organellium.threading.pool").orNull?.let {
+            systemProperty("organellium.threading.pool", it)
+        }
+        // [DELTA] (2026-10-18): SS+SR (fases sincronicas de vanilla) al pool.
+        providers.systemProperty("organellium.threading.mailbox").orNull?.let {
+            systemProperty("organellium.threading.mailbox", it)
+        }
+        // [DELTA] (2026-10-18): caminata server-side del harness live + su lookahead.
+        providers.systemProperty("organellium.live.serverwalk").orNull?.let {
+            systemProperty("organellium.live.serverwalk", it)
+        }
+        providers.systemProperty("organellium.live.lookahead").orNull?.let {
+            systemProperty("organellium.live.lookahead", it)
+        }
+        // [DELTA] (2026-10-18) F1b.2: diseccion de fases durante el run LIVE (default FALSE:
+        // la sonda contiende, y encenderla cambia el numero publicado).
+        providers.systemProperty("organellium.live.phasedissect").orNull?.let {
+            systemProperty("organellium.live.phasedissect", it)
+        }
+        // [DELTA] (2026-10-18) F1b.3: corredor de pre-generacion por delante del jugador (default OFF).
+        listOf(
+            "organellium.live.corridor",
+            "organellium.live.corridor.ahead",
+            "organellium.live.corridor.width",
+            "organellium.live.corridor.half",
+        ).forEach { name ->
+            providers.systemProperty(name).orNull?.let { value -> systemProperty(name, value) }
+        }
+        // [DELTA] (2026-10-18): relajacion de la barrera de capa de ChunkGenerationTask.
+        providers.systemProperty("organellium.barrier.relax").orNull?.let {
+            systemProperty("organellium.barrier.relax", it)
+        }
+        // [DELTA] (2026-10-18): vectorizacion del fill de densidad.
+        providers.systemProperty("organellium.fill.vector").orNull?.let {
+            systemProperty("organellium.fill.vector", it)
+        }
+        // [DELTA] (2026-10-18) F1c: evaluador PLANO (CPU) del arbol de densidad. El default (FALSE)
+        // vive en el CODIGO (DensityFunctionAp2ProgramMixin): patron orNull para no pisarlo.
+        providers.systemProperty("organellium.df.cpuprogram").orNull?.let {
+            systemProperty("organellium.df.cpuprogram", it)
+        }
+        // [DELTA] (2026-10-18) F1b.9: sonda del acuifero (default FALSE en el codigo del mixin).
+        providers.systemProperty("organellium.aquifer.probe").orNull?.let {
+            systemProperty("organellium.aquifer.probe", it)
+        }
+        // [DELTA] (2026-10-18) F1b.13: contador de evaluaciones de interpolador (default FALSE).
+        providers.systemProperty("organellium.fill.probe.interp").orNull?.let {
+            systemProperty("organellium.fill.probe.interp", it)
+        }
+        // [DELTA] (2026-10-18) F1b.13: hoisting del lerp3 en el interpolador (default FALSE).
+        providers.systemProperty("organellium.fill.lerp3hoist").orNull?.let {
+            systemProperty("organellium.fill.lerp3hoist", it)
+        }
+        // [DELTA] (2026-10-18) F1b.24: salteo de celdas uniformes (CellBounds). El flag de la FEATURE
+        // esta reservado; la sonda es la que se usa primero (mide sin cambiar comportamiento).
+        providers.systemProperty("organellium.fill.cellbounds.probe").orNull?.let {
+            systemProperty("organellium.fill.cellbounds.probe", it)
+        }
+        providers.systemProperty("organellium.fill.cellbounds").orNull?.let {
+            systemProperty("organellium.fill.cellbounds", it)
+        }
+        // [DELTA] (2026-10-18) F1b.28: loops indexados en updateForY/X/Z (bit-exacto).
+        providers.systemProperty("organellium.fill.indexedloops").orNull?.let {
+            systemProperty("organellium.fill.indexedloops", it)
+        }
+        // Kill-switch del modo SOLID del salteo (la rama que ESCRIBE bloques => se valida aparte).
+        providers.systemProperty("organellium.fill.cellbounds.solid").orNull?.let {
+            systemProperty("organellium.fill.cellbounds.solid", it)
+        }
+        // F1b.29: sharing de slices entre chunks vecinos.
+        providers.systemProperty("organellium.fill.sharednoise").orNull?.let {
+            systemProperty("organellium.fill.sharednoise", it)
+        }
+        // [DELTA] (2026-10-18) F1b.15: salida temprana "high air" del acuifero (default FALSE).
+        providers.systemProperty("organellium.aquifer.highair").orNull?.let {
+            systemProperty("organellium.aquifer.highair", it)
+        }
+        // [DELTA] (2026-10-18) F1b.16: drenaje mid-tick (default FALSE) + su intervalo.
+        providers.systemProperty("organellium.midtick.drain").orNull?.let {
+            systemProperty("organellium.midtick.drain", it)
+        }
+        providers.systemProperty("organellium.midtick.interval").orNull?.let {
+            systemProperty("organellium.midtick.interval", it)
+        }
+        // [DELTA] (2026-10-18) F1b.19: area lock no bloqueante para FEATURES (default FALSE).
+        providers.systemProperty("organellium.features.asyncLock").orNull?.let {
+            systemProperty("organellium.features.asyncLock", it)
+        }
+        // [DELTA] (2026-10-18) F1b.20: cap de tareas en vuelo del LayerScheduler (0 = sin cap).
+        providers.systemProperty("organellium.scheduler.maxInFlight").orNull?.let {
+            systemProperty("organellium.scheduler.maxInFlight", it)
+        }
             systemProperty("organellium.engine.parallelPhases", providers.systemProperty("organellium.engine.parallelPhases").getOrElse("biomes,structure_references"))
             systemProperty("organellium.engine.force", providers.systemProperty("organellium.engine.force").getOrElse("false"))
-            // F8.4.C: parallel NOISE phase — submit EngineChunkFiller.fill() to worker pool.
+            // F8.4.C: parallel NOISE phase ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â submit EngineChunkFiller.fill() to worker pool.
             systemProperty("organellium.engine.noiseParallel", providers.systemProperty("organellium.engine.noiseParallel").getOrElse("false"))
             systemProperty("organellium.engine.parity.dimensions", providers.systemProperty("organellium.engine.parity.dimensions").getOrElse(""))
+            // FASE 2.9: motor de worldgen (scheduler-driven) + prioridad por jugador.
+            // CRITICO: sin estos systemProperty los -D se quedan en el daemon de Gradle y
+            // el cliente REAL corre con motor OFF -> la inversion de control nunca se
+            // ejecuta ni se mide en graficos (solo en gametest, que la activa por runtime).
+            //
+            // [DELTA] 2026-10-20 - REFORWARD CON `orNull` (NO getOrElse("false")):
+            // el default del MOTOR lo decide `EngineAutoConfig` (config/organellium-engine.properties:
+            // motor ON si cores>=4). Con getOrElse("false") el build de DEV corria con el motor
+            // APAGADO mientras el JAR INSTALADO (sin Gradle) lo corria ENCENDIDO => **el juego
+            // que se juega NO es el que se mide** (y al revÃƒÆ’Ã‚Â©s: el area con FEATURES offloaded al
+            // pool con el area lock BLOQUEANTE solo existe en el jar => ahi es donde puede
+            // aparecer el deadlock del pool documentado en `ChunkAreaLock`).
+            // Con `orNull`: el -D explicito manda; si no viene, decide el auto-config => DEV == JAR.
+            // (El motor OFF en dev se sigue pidiendo con -Dorganellium.motor.enabled=false.)
+            providers.systemProperty("organellium.motor.enabled").orNull?.let {
+                systemProperty("organellium.motor.enabled", it)
+            }
+            // P6b/G2: kill-switch de Ferrumius (requisito para el gate end-to-end).
+            // [DELTA] (2026-10-18) patron orNull: el default (TRUE) vive en el CODIGO
+            // (FerrumiusConfig.init); el getOrElse("false") de antes PISABA ese default.
+            providers.systemProperty("ferrumius.enabled").orNull?.let {
+                systemProperty("ferrumius.enabled", it)
+            }
+            providers.systemProperty("organellium.cyt.schedulerDriven").orNull?.let {
+                systemProperty("organellium.cyt.schedulerDriven", it)
+            }
+            providers.systemProperty("organellium.cyt.playerPriority").orNull?.let {
+                systemProperty("organellium.cyt.playerPriority", it)
+            }
+            providers.systemProperty("organellium.cyt.ownScheduling").orNull?.let {
+                systemProperty("organellium.cyt.ownScheduling", it)
+            }
+            providers.systemProperty("organellium.cyt.gpuRouting").orNull?.let {
+                systemProperty("organellium.cyt.gpuRouting", it)
+            }
+            // FIX 2026-09-19 (bug sistemico): flags leidos en Java pero NO reenviados al
+            // JVM del juego -> el A/B corria AMBOS lados con el default y reportaba un
+            // NEUTRAL espurio. Descubierto con `organellium.cyt.lithiumPalette` (FASE C:
+            // el "NEUTRAL" era que el flag nunca llego). Se reenvian SIN default (solo si
+            // el usuario los paso) para no alterar el comportamiento por defecto.
+            // REGLA: todo flag nuevo `organellium.*` DEBE listarse aqui o no llega.
+            listOf(
+                "organellium.cyt.lithiumPalette",
+                "organellium.cyt.intraChunkParallel",
+                "organellium.smoothSending",
+                "organellium.terrain.opensimplex",
+                "organellium.compat.force",
+                "organellium.cauce.force",
+                "organellium.cauce.cpuTarget",
+                "organellium.cauce.heapPressureTarget",
+                "organellium.cauce.maxPrefetchDistance",
+                "organellium.gpu.colcache",
+                // [DELTA] (2026-10-22) SPLINES COMO DATOS (default en el CODIGO = "data";
+                // `-Dorganellium.gpu.splines=code` vuelve al arbol emitido como codigo).
+                "organellium.gpu.splines",
+                // [DELTA] (2026-10-22) MEMOIZACION POR PUNTO (default true en el CODIGO).
+                "organellium.gpu.memo",
+                // [DELTA] (2026-10-22) EL CORAZON cableado al enganche (default false; ver
+                // docs/plans/pipeline-atascos-2026-10-22.md).
+                "organellium.corazon.latido",
+                "organellium.corazon.prewarm",
+                "organellium.gpu.verify",
+                "organellium.gpu.verify.fix",
+                "organellium.gpu.syncTable",
+                "organellium.gpu.puntosPorHilo",
+        "organellium.gpu.region.prewarm",
+                "organellium.gpu.region.cache",
+                "organellium.gpu.region.inflight",
+                "organellium.gpu.region.lookahead",
+                "organellium.gpu.cacheDir",
+                "organellium.render.programcache",
+                "organellium.render.texture_pipeline",
+                "organellium.render.texture_pipeline.anisotropic",
+                "organellium.render.indirect_draw.indexBufferMb",
+                "organellium.render.indirect_draw.initialCapacity",
+                "organellium.render.indirect_draw.vertexBufferMb",
+                "organellium.logBadVertexConsumers",
+                "organellium.mixinTaintEnforceLevel",
+                "organellium.parity.phase",
+                "organellium.benchmark.regen",
+                // [DELTA] (2026-10-18) F1b.1: el costo del CLIENTE (render + mesh) como variable
+                // del A/B intercalado. Sin reforward quedan en el daemon de Gradle (bug de clase).
+                "organellium.bench.view",
+                "organellium.bench.fps",
+                // (2026-10-18) preservacion de identidad en mapAll ÃƒÂ¢Ã…Â Ã¢â‚¬Â¢ mapa por identidad del NoiseChunk.
+                // RETIRADOS el mismo dia por techo de llamadas (documentado en MixinPlugin):
+                // `organellium.df.hash` (cache de hashCode) y `organellium.df.wrapmap` (salteo del mapa).
+                "organellium.df.identity",
+                // (2026-10-18) Beardifier por arrays (port MIT de C2ME, adaptado a 1.21.1).
+                "organellium.beardifier.fast",
+                // (2026-10-18) reduccion de alocaciones en SURFACE/features (port MIT de FastChunkGen).
+                "organellium.allocs.reduce",
+                // (2026-10-18) cache de celdas cuartales uniformes para el biome getter del SURFACE.
+                "organellium.surface.uniformBiome",
+                // RETIRADO el mismo dia: `organellium.rng.simple` (los sitios redirigidos son frios:
+                // ~50 creaciones de RNG por chunk => ~0,001% del fill). Ver MixinPlugin.
+            ).forEach { name ->
+                providers.systemProperty(name).orNull?.let { value -> systemProperty(name, value) }
+            }
         }
         create("gameTestClient") {
             type = "client"
+            // Ferrumius: clases FFM preview requieren el flag en runtime.
+            jvmArguments.add("--enable-preview")
             systemProperty("organellium.enableGameTest", "true")
+            // P6 (2026-10-05): sin estos systemProperty el flag se queda en el daemon de
+            // Gradle y el gametest prueba el DEFAULT (mismo bug que los 23 flags).
+            systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
+        // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
+        // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
+        systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
+        // [DELTA] 2026-10-21 - LA VALVULA (F1 del Corazon): el SS en sombra => el SR ya no
+        // espera al status SS de los 17x17 vecinos => la OLA (radio 8) se rompe.
+        // Default OFF (vive en el codigo) => patron orNull.
+        providers.systemProperty("organellium.corazon.valvula").orNull?.let {
+            systemProperty("organellium.corazon.valvula", it)
+        }
+        // [DELTA] 2026-10-21 - EL CORAZON (ADR 0016): la continuacion de la tarea vuelve al
+        // SET LOCAL del drain => 0 vueltas a la cola (medido: 8,1 por chunk antes).
+        // Default OFF (vive en el codigo) => patron orNull (forzar aqui pisaria el default).
+        providers.systemProperty("organellium.scheduler.corazon").orNull?.let {
+            systemProperty("organellium.scheduler.corazon", it)
+        }
+            systemProperty("organellium.motor.enabled", providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
+            // P6b/G2: kill-switch de Ferrumius (bug de clase 23 flags: sin esto
+            // el A/B y el gametest nunca podrian encender el motor real).
+            providers.systemProperty("ferrumius.enabled").orNull?.let {
+                systemProperty("ferrumius.enabled", it)
+            }
             programArgument("--gametest")
+            // [DELTA v10] Los gametests corren sobre el renderer NUEVO (Vulkan), no gl/Embeddium.
+            systemProperty("organellium.render.backend",
+                providers.systemProperty("organellium.render.backend").getOrElse("vulkan"))
             ideName = "Run Game Tests (Client)"
         }
         create("gameTestCiClient") {
             type = "client"
+            // Ferrumius: clases FFM preview requieren el flag en runtime.
+            jvmArguments.add("--enable-preview")
             systemProperty("organellium.enableGameTest", "true")
             systemProperty("organellium.runAutomatedTests", "true")
+            // [DELTA v10] Los gametests deben correr sobre el renderer NUEVO (Vulkan), no
+            // sobre el default gl/Embeddium del reforward. Override de sesion disponible.
+            systemProperty("organellium.render.backend",
+                providers.systemProperty("organellium.render.backend").getOrElse("vulkan"))
+            systemProperty("organellium.debug.clearTrace",
+                providers.systemProperty("organellium.debug.clearTrace").getOrElse("false"))
+            systemProperty("organellium.debug.transitionTrace",
+                providers.systemProperty("organellium.debug.transitionTrace").getOrElse("false"))
+            // P6 (2026-10-05): mismos flags que gameTestClient ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â el CI es donde corre P6.
+            systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
+        // F2 (ADR 0012): orden por CRITICIDAD en la cola del LayerScheduler
+        // (capa ASC primero = servir la banda-ahead de SS que todos esperan).
+        systemProperty("organellium.scheduler.critical", providers.systemProperty("organellium.scheduler.critical").getOrElse("false"))
+        // [DELTA] 2026-10-21 - LA VALVULA (F1 del Corazon): el SS en sombra => el SR ya no
+        // espera al status SS de los 17x17 vecinos => la OLA (radio 8) se rompe.
+        // Default OFF (vive en el codigo) => patron orNull.
+        providers.systemProperty("organellium.corazon.valvula").orNull?.let {
+            systemProperty("organellium.corazon.valvula", it)
+        }
+        // [DELTA] 2026-10-21 - EL CORAZON (ADR 0016): la continuacion de la tarea vuelve al
+        // SET LOCAL del drain => 0 vueltas a la cola (medido: 8,1 por chunk antes).
+        // Default OFF (vive en el codigo) => patron orNull (forzar aqui pisaria el default).
+        providers.systemProperty("organellium.scheduler.corazon").orNull?.let {
+            systemProperty("organellium.scheduler.corazon", it)
+        }
+            systemProperty("organellium.motor.enabled", providers.systemProperty("organellium.motor.enabled").getOrElse("false"))
+            providers.systemProperty("ferrumius.enabled").orNull?.let {
+                systemProperty("ferrumius.enabled", it)
+            }
             // F8.4.D.1: pass through the DFC profile flag via JVM -D so we don't depend
             // on Gradle property propagation (which doesn't reach the child JVM).
             systemProperty("organellium.dfc.profile",
@@ -123,12 +1394,24 @@ neoForge {
                 ?: providers.systemProperty("organellium.dfc.profile").getOrElse("false"))
             programArgument("--gametest")
             // Filtro opcional: -Porganellium.testPrefix=<prefix> corre solo los
-            // tests cuyo nombre empiece por el prefijo (útil para validar un test
-            // sin que los tests heredados frágiles aborten el batch).
+            // tests cuyo nombre empiece por el prefijo (ÃƒÆ’Ã‚Âºtil para validar un test
+            // sin que los tests heredados frÃƒÆ’Ã‚Â¡giles aborten el batch).
             providers.gradleProperty("organellium.testPrefix").orNull?.let { prefix ->
                 programArgument("--gameTestPrefix=$prefix")
             }
-            // F8.4.D.1: JFR profiling — activado con -Porganellium.jfr.enabled=true.
+            // [DELTA] 2026-10-19: EL FILTRO NO FILTRABA NADA. El runner custom (TestRegistry) lee la
+            // SYSTEM PROPERTY `organellium.testPrefix`, no el `--gameTestPrefix` de vanilla: el
+            // argumento se pasaba pero nadie lo leia => `gametest --filter X` corria los 20 tests.
+            // Se reenvia la property (patron orNull: el default vive en el codigo).
+            providers.systemProperty("organellium.testPrefix").orNull?.let {
+                systemProperty("organellium.testPrefix", it)
+            }
+            // Y el puente desde la propiedad de GRADLE: el dispatcher (`organellium.ps1`) pasa
+            // `-Porganellium.testPrefix=<prefijo>` => sin este puente el `--filter` sigue sin filtrar.
+            providers.gradleProperty("organellium.testPrefix").orNull?.let {
+                systemProperty("organellium.testPrefix", it)
+            }
+            // F8.4.D.1: JFR profiling ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â activado con -Porganellium.jfr.enabled=true.
             // Los flags se pasan via systemProperty porque el DSL de gameTest no expone jvmArgs.
             providers.gradleProperty("organellium.jfr.enabled").orNull?.let { _ ->
                 val jfrFile = project.findProperty("organellium.jfr.file")?.toString() ?: "build/gametest-profile.jfr"
@@ -137,7 +1420,7 @@ neoForge {
                 // Activar JFR via system properties (los flags -XX: funcionan como properties en NeoForge)
                 systemProperty("jdk.jfr.filename", jfrFileAbs)
                 systemProperty("jdk.jfr.duration", jfrDuration)
-                // Pasamos los flags JVM via GRADLE_OPTS al daemon — los -XX: se heredan
+                // Pasamos los flags JVM via GRADLE_OPTS al daemon ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â los -XX: se heredan
                 environment("GRADLE_OPTS",
                     "-XX:+UnlockCommercialFeatures -XX:+FlightRecorder " +
                     "-XX:StartFlightRecording=duration=$jfrDuration,filename=$jfrFileAbs,settings=profile " +
@@ -166,5 +1449,56 @@ publishing {
     }
     repositories {
         maven("file://${System.getenv("local_maven")}")
+    }
+}
+
+// Ferrumius Fase 8: compilar librerÃƒÆ’Ã‚Â­a Rust nativa
+// FIX P6b (2026-10-06): la version anterior capturaba `Project`/`rootProject`
+// dentro de doLast -> INCOMPATIBLE con el configuration cache de Gradle 8.10
+// ("Cannot invoke Build_gradle.file(Object)") y la copia del DLL nunca corria.
+// Ahora todo lo que captura la accion son Strings absolutos + java.io.File.
+tasks.register<Exec>("buildRustLib") {
+    group = "build"
+    description = "Compila la librerÃƒÆ’Ã‚Â­a Rust de Ferrumius"
+
+    val rustDir = rootProject.file("ferrumius/ferrumius-rust").absolutePath
+    val releaseDir = "$rustDir${File.separator}target${File.separator}release"
+    val nativesDir = file("src/main/resources/natives").absolutePath
+
+    workingDir = File(rustDir)
+
+    // Windows usa cargo.exe directamente
+    if (System.getProperty("os.name").lowercase().contains("win")) {
+        commandLine("cargo", "build", "--release")
+    } else {
+        commandLine("./gradlew", "--version") // placeholder, no funciona en Unix
+    }
+
+    // Copiar librerÃƒÆ’Ã‚Â­a nativa a resources/natives/
+    doLast {
+        val osName = System.getProperty("os.name").lowercase()
+        val libFile = when {
+            osName.contains("win") -> "ferrumius.dll"
+            osName.contains("mac") -> "libferrumius.dylib"
+            else -> "libferrumius.so"
+        }
+
+        val srcFile = File(releaseDir, libFile)
+        if (srcFile.exists()) {
+            val dstDir = File(nativesDir)
+            dstDir.mkdirs()
+            srcFile.copyTo(File(dstDir, libFile), overwrite = true)
+            println("Ferrumius native library copied: $libFile")
+        } else {
+            println("WARNING: Rust library not found at $srcFile")
+        }
+    }
+}
+
+// Compilar Rust antes de compilar Java si hay natives
+tasks.named("compileJava") {
+    // Solo si el usuario lo pide explÃƒÆ’Ã‚Â­citamente
+    if (project.hasProperty("ferrumius.rust")) {
+        dependsOn("buildRustLib")
     }
 }

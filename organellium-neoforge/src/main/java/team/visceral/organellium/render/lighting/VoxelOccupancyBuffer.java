@@ -1,0 +1,457 @@
+// [DELTA] L1 (2026-10-19): la grilla de ocupacion EN LA GPU. Ver docs/plans/luz-fases.md.
+// [DELTA] 2026-10-19: LA GRILLA REFLEJA LOS CAMBIOS DE BLOQUE (antes se congelaba: la cache por
+// seccion no se invalidaba NUNCA) y hay un refresco instantaneo de una seccion (`refreshSection`).
+//
+// POR QUE UNA CAJA FIJA Y NO UN HASH:
+//   El shader tiene que encontrar la seccion que contiene una posicion de MUNDO. Con un hash habria
+//   que implementarlo en GLSL (y que coincida EXACTAMENTE con el de Java: dos verdades). Con una caja
+//   de NX x NY x NZ secciones el indice es aritmetica directa:
+//       sx = floor((worldX - originX) / 16)  =>  slot = ((sy * BOX_Z) + sz) * BOX_X + sx
+//   Sin busqueda, sin hash, sin desajuste posible entre los dos lados.
+//
+// POR QUE 128 KB Y NO MAS: 256 secciones x 128 uint32 x 4 B = 131.072 B. El presupuesto de luz puntual
+// es LOCAL (la luz llega ~32 bloques) => una caja de 128x64x128 bloques sobra, y 128 KB es calderilla
+// al lado de la geometria (cientos de MB).
+//
+// POR QUE SE SUBE POR EVENTO Y NO POR FRAME: la caja solo cambia cuando el JUGADOR cambia de seccion.
+// Reconstruirla por frame seria pagar 256 x 128 lecturas de chunk 60 veces por segundo para escribir
+// lo mismo. `dirty` es todo el control de flujo que hace falta.
+//
+// [DELTA] F0 (2026-10-19): EL INDICE ES EL ANILLO DE LA SECCION DE MUNDO, NO LA POSICION EN LA CAJA.
+// El slot de una seccion de mundo es una FUNCION de la seccion (periodo BOX en cada eje) => cada
+// seccion del mundo cae SIEMPRE en el mismo slot. Al mover la caja, las secciones que SIGUEN dentro
+// no cambian de slot => su luz no hay que re-hornear (eso era el 0,53 s medido y el "la luz fluctua").
+// Espejo exacto: `orgRingSlot` del include `organellium_field.glsl` y del compute `field_bake.csh`.
+package team.visceral.organellium.render.lighting;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
+import java.util.Arrays;
+
+import net.minecraft.world.level.LevelReader;
+import net.vulkanmod.vulkan.memory.MemoryTypes;
+import net.vulkanmod.vulkan.memory.StorageBuffer;
+import org.lwjgl.vulkan.VkCommandBuffer;
+
+/**
+ * La {@link VoxelOccupancy} empaquetada en un {@link StorageBuffer} para que el shader la lea.
+ *
+ * <p>Layout (std430): {@code uint words[256][128]} — 128 uint32 por seccion, en el MISMO orden de bits
+ * que el {@code long[]} de CPU (vista little-endian). El indice de slot lo calcula el shader con la
+ * formula del encabezado.
+ */
+public final class VoxelOccupancyBuffer {
+
+    public static final int BOX_X = 8;
+    public static final int BOX_Y = 4;
+    public static final int BOX_Z = 8;
+    /** 256 secciones: 128x64x128 bloques. */
+    public static final int SLOTS = BOX_X * BOX_Y * BOX_Z;
+    public static final int INTS_PER_SLOT = VoxelOccupancy.WORDS32_PER_SECTION;
+    /** 131.072 B. */
+    public static final int BYTES = SLOTS * INTS_PER_SLOT * Integer.BYTES;
+
+    private static StorageBuffer buffer;
+
+    /** Staging reusado: ⊘se asigna por subida (la subida ya es rara, pero ⊘hay razon para basura). */
+    private static final ByteBuffer STAGING_BYTES =
+            ByteBuffer.allocateDirect(BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    /**
+     * Vista de ints del MISMO contenido que {@link #STAGING_BYTES}. Son dos objetos con posicion y
+     * limite INDEPENDIENTES pero memoria COMPARTIDA: por eso hay que rebobinar los dos. (⊘se puede
+     * castear uno al otro: son clases hermanas, el cast ni compila.)
+     */
+    private static final IntBuffer STAGING = STAGING_BYTES.asIntBuffer();
+
+    private static final int[] SCRATCH = new int[INTS_PER_SLOT];
+
+    private static int originSx = Integer.MIN_VALUE;
+    private static int originSy;
+    private static int originSz;
+    private static boolean dirty = true;
+    /** Slot por el que va el refresco incremental. -1 = la caja cambio y hay que rehacerla. */
+    private static int rebuildCursor;
+
+    /**
+     * [DELTA] P7 (2026-10-20): TELEMETRIA DEL CAMBIO DE BLOQUE.
+     *
+     * <p>`refreshCalls` = cuantas veces se refresco una seccion de la grilla; `solidityChanges` = en
+     * cuantas de esas la solidez CAMBIO de verdad (=> el campo se re-hornea). Es el instrumento del
+     * reporte del General: "la luz atraviesa el muro que construi yo y nunca se actualizan las
+     * sombras" => si `refreshCalls` no sube cuando el jugador construye, el hook no llega; si sube y
+     * `solidityChanges` no, la grilla no se esta invalidando.
+     */
+    private static long refreshCalls;
+    private static long solidityChanges;
+
+    public static long refreshCalls() {
+        return refreshCalls;
+    }
+
+    public static long solidityChanges() {
+        return solidityChanges;
+    }
+
+    /**
+     * [DELTA] P6 (2026-10-20): EL SELLO DE CADA SECCION EN SU SLOT DEL ANILLO.
+     *
+     * <p>Mismo mecanismo que en {@link SectionEmitters}: el anillo conserva, en cada slot, los datos de
+     * la seccion de MUNDO que le toca por el modulo. Cuando la caja se mueve, las secciones que SIGUEN
+     * dentro conservan su grilla (no hay que releer 4096 bloques) y las que ENTRAN tienen la grilla de
+     * la que SALE (VIEJA: la luz se cuela por las paredes de la seccion nueva hasta que se refresca).
+     *
+     * <p>POR QUE EL SELLO Y NO UN CURSOR QUE SE REINICIE: el barrido entero son 256 secciones y el
+     * presupuesto son 4 por frame; si la caja se mueve cada pocos segundos, reiniciar el cursor hacia
+     * que el barrido no terminase nunca =&gt; la grilla se quedaba con los datos de secciones viejas
+     * (y de secciones que ya no existian) =&gt; la luz atravesaba las paredes.
+     */
+    private static final long[] slotStamp = new long[SLOTS];
+    /** Cursor de la busqueda de secciones viejas (recorre las 256 posiciones de la caja). */
+    private static int staleCursor;
+
+    private static long uploads;
+    private static long missingSections;
+
+    private VoxelOccupancyBuffer() {
+    }
+
+    /**
+     * Fija la caja centrada en la seccion dada. Si el origen cambio, marca sucio.
+     *
+     * @return {@code true} si la caja cambio
+     */
+    public static boolean ensureAnchor(int anchorSx, int anchorSy, int anchorSz) {
+        int ox = anchorSx - BOX_X / 2;
+        int oy = anchorSy - BOX_Y / 2;
+        int oz = anchorSz - BOX_Z / 2;
+        if (ox != originSx || oy != originSy || oz != originSz) {
+            originSx = ox;
+            originSy = oy;
+            originSz = oz;
+            dirty = true;
+            rebuildCursor = 0;
+            return true;
+        }
+        return false;
+    }
+
+    public static int originSx() {
+        return originSx;
+    }
+
+    public static int originSy() {
+        return originSy;
+    }
+
+    public static int originSz() {
+        return originSz;
+    }
+
+    /**
+     * El trabajo por frame: refresca {@code slotsPerFrame} slots (round-robin) y sube el buffer.
+     *
+     * <p><b>Por que incremental y ⊘"por evento"</b>: la version anterior subia la caja solo cuando el
+     * jugador cambiaba de seccion, y eso deja la grilla VIEJA cuando cambia el mundo (poner un bloque,
+     * romperlo, una explosion). Rehacerla entera de golpe son 256 x 4096 = 1,05M lecturas de bloque
+     * (~7 ms): ⊘se puede por frame. Repartida en 4 slots/frame son ~16k lecturas (~0,1 ms), y la caja
+     * entera se refresca en ~1 segundo a 60 fps. El mundo ⊘cambia mas rapido que eso.
+     *
+     * <p><b>Por que la subida SIEMPRE</b>: {@code recordCopyCmd} APPENDEA ({@code usedBytes += size}),
+     * asi que sin {@code reset()} el buffer crece sin techo. 128 KB de memcpy son ~10 us contra un
+     * frame de 16 ms = 0,06%. Es el mismo patron que el vendor en {@code LodCulling.prepareAabbFrame}.
+     */
+    public static void tick(LevelReader level, int anchorSx, int anchorSy, int anchorSz,
+                            VkCommandBuffer cb, int slotsPerFrame) {
+        ensureAnchor(anchorSx, anchorSy, anchorSz);
+        int n = Math.max(1, Math.min(slotsPerFrame, SLOTS));
+        int done = 0;
+        // [DELTA] P6 (2026-10-20): LAS SECCIONES VIEJAS PRIMERO (las que ENTRARON en la caja: su slot
+        // del anillo tiene la grilla de la seccion que salio). Es lo que hace que la grilla (y por
+        // tanto la SOMBRA de bloques) sea correcta en las secciones nuevas sin releer las 256.
+        // El presupuesto DOBLE es solo durante la recuperacion (el regimen normal sigue en 4/frame).
+        while (done < n * 2) {
+            int pos = nextStaleSlot();
+            if (pos < 0) {
+                break;
+            }
+            writeSlot(level, pos);
+            done++;
+        }
+        // El barrido de seguridad (los cambios del mundo que no pasan por un evento).
+        while (done < n) {
+            writeSlot(level, rebuildCursor);
+            rebuildCursor = (rebuildCursor + 1) % SLOTS;
+            done++;
+        }
+        if (cb != null) {
+            buffer().reset();
+            buffer().recordCopyCmd(staging());
+            uploads++;
+        }
+    }
+
+    /**
+     * [DELTA] P6 (2026-10-20): LA SIGUIENTE SECCION VIEJA de la caja (-1 si no hay).
+     *
+     * <p>"Vieja" = su slot del anillo tiene la grilla de otra seccion de mundo.
+     */
+    private static int nextStaleSlot() {
+        if (originSx == Integer.MIN_VALUE) {
+            return -1;
+        }
+        for (int i = 0; i < SLOTS; i++) {
+            int pos = (staleCursor + i) % SLOTS;
+            int x = pos % BOX_X;
+            int rest = pos / BOX_X;
+            int z = rest % BOX_Z;
+            int y = rest / BOX_Z;
+            int sx = originSx + x;
+            int sy = originSy + y;
+            int sz = originSz + z;
+            int rslot = ringSlot(sx, sy, sz);
+            if (slotStamp[rslot] != SectionEmitters.sectionStamp(sx, sy, sz)) {
+                staleCursor = (pos + 1) % SLOTS;
+                return pos;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * [DELTA] F0 (2026-10-19): EL ANILLO. El slot del atlas (y de esta grilla) de una seccion de MUNDO.
+     *
+     * <p>POR QUE UN ANILLO Y NO LA POSICION EN LA CAJA: con la posicion en la caja, mover la caja
+     * cambiaba el slot de TODAS las secciones =&gt; habia que re-hornear las 256 (0,53 s medidos) y
+     * durante ese tiempo el atlas describia OTRA seccion =&gt; "la luz fluctua" y "se filtra luz cerca
+     * mio" (los dos reportes del General). Con el anillo, el slot es una funcion de la seccion de
+     * MUNDO: al mover la caja, las secciones que siguen dentro conservan su slot (y su luz) y solo
+     * hay que re-hornear la columna que entra.
+     *
+     * <p>LAS MASCARAS EXIGEN QUE LAS CAJAS SEAN POTENCIAS DE 2 (hoy 8/4/8). En Java el {@code &} sobre
+     * int funciona igual para negativos (two's complement) y en GLSL tambien =&gt; las dos formulas
+     * coinciden (espejo: `orgRingSlot` del include y del compute).
+     *
+     * <p>El orden es el mismo que el de la caja (y = el mas significantemente lento): el slot del
+     * atlas es {@code ((sy * BOX_Z) + sz) * BOX_X + sx}, o sea el MISMO numero que antes, solo que
+     * ahora con la seccion de MUNDO en vez de la posicion dentro de la caja.
+     */
+    public static int ringSlot(int sx, int sy, int sz) {        return (((sy & (BOX_Y - 1)) * BOX_Z) + (sz & (BOX_Z - 1))) * BOX_X + (sx & (BOX_X - 1));
+    }
+
+    /**
+     * Escribe un slot del staging desde la grilla de CPU.
+     *
+     * <p>[DELTA] F0 (2026-10-19): el `slot` es la POSICION DENTRO DE LA CAJA (la de siempre: el cursor
+     * recorre las 256), pero el dato se ESCRIBE en el slot del ANILLO de la seccion de MUNDO que
+     * corresponde. El mapeo (posicion en la caja -&gt; seccion de mundo -&gt; anillo) es el del shader.
+     */
+    private static void writeSlot(LevelReader level, int slot) {
+        int x = slot % BOX_X;
+        int rest = slot / BOX_X;
+        int z = rest % BOX_Z;
+        int y = rest / BOX_Z;
+        // [DELTA] 2026-10-19: el trabajo real esta en `refreshSection` (que invalida la cache antes de
+        // copiar: sin eso el barrido comparaba contra una copia VIEJA y NUNCA detectaba un cambio del
+        // mundo => la grilla se congelaba => "la luz atraviesa las paredes", no un segundo: para
+        // siempre). El costo es el que ya estaba PRESUPUESTADO en el encabezado de `tick` (16k
+        // lecturas de bloque por frame, ~0,1 ms).
+        //
+        // [DELTA] P8 (2026-10-21): el barrido USA LA CACHE (no invalida): la cache esta al dia
+        // (la invalida el cambio de bloque, que es el unico que puede ensuciarla) => el barrido no
+        // relee el mundo => el costo del barrido es el de antes (copiar 128 ints por seccion).
+        refreshSection(level, originSx + x, originSy + y, originSz + z, false);
+    }
+
+    /**
+     * [DELTA] 2026-10-19: REFRESCA UNA SECCION DE MUNDO EN EL STAGING, AL INSTANTE.
+     *
+     * <p>POR QUE HACE FALTA (el bug de "la luz atraviesa las paredes"): la grilla se refrescaba con
+     * un barrido de 4 secciones por frame (=> ~1 s para dar la vuelta) y, ADEMAS, la copia venia de
+     * una CACHE por seccion que NUNCA se invalidaba => la grilla no reflejaba un cambio de bloque
+     * NUNCA (ni en un segundo, ni en un minuto). Con este metodo, el cambio de bloque se refleja en
+     * el MISMO frame.
+     *
+     * <p>POR QUE LA SECCION ENTERA Y NO UN BIT: el staging esta indexado por el ANILLO de la seccion
+     * de mundo, y el anillo tiene periodo BOX => un slot del anillo lo ocupa UNA seccion de la caja.
+     * Cuando la caja se mueve, el slot del anillo de la seccion que entra todavia tiene los datos de
+     * la que sale => parchear UN bit ahi mezclaria dos secciones. La seccion entera no tiene ese
+     * problema (y son 4096 lecturas, ~0,1 ms: un cambio de bloque es un evento RARO).
+     *
+     * <p>EL ESPEJO: el staging es lo que lee el shader (subida por `vkCmdCopyBuffer`) Y lo que lee el
+     * espejo de CPU (`solidRel`) => los dos lados ven el mismo dato sin ningun paso intermedio.
+     *
+     * @param invalidateCache {@code true} = la cache de CPU de esta seccion se invalida ANTES de
+     *        copiar (=> se relee el mundo: es lo que hace falta cuando el mundo cambio). {@code false}
+     *        = se copia desde la cache (BARATO: no relee el mundo). El barrido de seguridad usa
+     *        {@code false} (la cache esta al dia: la invalida el cambio de bloque) => sin el, el
+     *        barrido releeria 4-8 secciones x 4096 bloques POR FRAME (~1-2 ms) para nada.
+     */
+    public static void refreshSection(LevelReader level, int wx, int wy, int wz, boolean invalidateCache) {
+        refreshCalls++;
+        if (originSx == Integer.MIN_VALUE) {
+            return;                           // la caja todavia no existe
+        }
+        int rx = wx - originSx;
+        int ry = wy - originSy;
+        int rz = wz - originSz;
+        if (rx < 0 || rx >= BOX_X || ry < 0 || ry >= BOX_Y || rz < 0 || rz >= BOX_Z) {
+            return;                           // fuera de la caja: sin dato (y la luz no la cubre)
+        }
+        // [DELTA] 2026-10-19: SE INVALIDA LA CACHE ANTES DE COPIAR. Sin esto la copia venia de una
+        // version VIEJA de la seccion (la cache por seccion no se invalidaba nunca) => la grilla se
+        // congelaba con lo que habia la primera vez que se vio cada seccion.
+        //
+        // [DELTA] P8 (2026-10-21): OJO CON LAS COORDENADAS. `wx,wy,wz` son de SECCION (esta clase
+        // trabaja en secciones) => hay que llamar a `invalidateSection` (que NO convierte). La
+        // version anterior llamaba a `invalidate(x,y,z)` (que espera BLOQUES y hace
+        // `blockToSectionCoord` por dentro) => invalidaba la seccion 16x16x16 bloques mas alla =>
+        // la cache real NUNCA se invalidaba => el bloque nuevo del jugador NUNCA entraba en la
+        // grilla => LA LUZ LO ATRAVESABA (y la dinamica tambien: comparten el march).
+        if (invalidateCache) {
+            VoxelOccupancy.invalidateSection(wx, wy, wz);
+        }
+        if (!VoxelOccupancy.copySection32(level, wx, wy, wz, SCRATCH)) {
+            // Chunk ⊘cargado: se manda la seccion VACIA, ⊘se deja el contenido anterior. Motivo:
+            // dejar lo anterior pone bloques fantasma de otro lado del mundo; el vacio solo pierde
+            // sombra, que es el error que se ve y se puede diagnosticar.
+            missingSections++;
+            Arrays.fill(SCRATCH, 0);
+        }
+        // [DELTA] C3 (2026-10-19): DETECCION DE CAMBIO -> el CAMPO se re-hornea SOLO si la solidez
+        // cambio. Importa aunque no haya ningun emisor nuevo: una pared nueva cambia las SOMBRAS (es
+        // el termino de oclusion del horneado). Se compara contra el staging, que ES el estado
+        // anterior. [DELTA] F0: la comparacion es contra el slot del ANILLO.
+        int base = ringSlot(wx, wy, wz) * INTS_PER_SLOT;
+        boolean changed = false;
+        for (int i = 0; i < INTS_PER_SLOT; i++) {
+            if (STAGING.get(base + i) != SCRATCH[i]) {
+                changed = true;
+                break;
+            }
+        }
+        STAGING.position(base);
+        STAGING.put(SCRATCH);
+        // [DELTA] P6 (2026-10-20): EL SELLO. Este slot del anillo tiene ahora la grilla de ESTA
+        // seccion de mundo => el barrido no la tiene que volver a leer (hasta que la caja se mueva y
+        // otra seccion le robe el slot).
+        slotStamp[ringSlot(wx, wy, wz)] = SectionEmitters.sectionStamp(wx, wy, wz);
+        if (changed) {
+            solidityChanges++;
+            OrganelliumField.markDirtyAroundWorld(wx, wy, wz);
+        }
+    }
+
+    /**
+     * Checksum del contenido ACTUAL del staging: {@code {suma de palabras, bits solidos, palabras no
+     * cero}}. Es contra lo que se compara lo que la GPU leyo.
+     *
+     * <p>Se calcula sobre el STAGING y no sobre la grilla de CPU a proposito: lo que hay que verificar
+     * es lo que <b>se subio</b>, no lo que hay en la cache.
+     */
+    public static long[] checksum() {
+        // [DELTA] L1: la suma se acumula en 32 BITS (int, con vuelta), NO en 64.
+        //
+        // MEDIDO (costo 1 corrida): el shader suma en `uint` (32 bits, con vuelta) y la CPU sumaba en
+        // 64 => los dos numeros NO PUEDEN coincidir. El sintoma fue exactamente ese y es diagnostico
+        // por si solo: `bits` y `nonZero` coincidian EXACTO (no tienen vuelta) y `sum` no. O sea: la
+        // verificacion estaba mal, el transporte estaba bien. (o_O)
+        int sum32 = 0;
+        long bits = 0L;
+        long nonZero = 0L;
+        for (int i = 0; i < SLOTS * INTS_PER_SLOT; i++) {
+            int w = STAGING.get(i);
+            sum32 += w;
+            bits += Integer.bitCount(w);
+            if (w != 0) {
+                nonZero++;
+            }
+        }
+        return new long[]{Integer.toUnsignedLong(sum32), bits, nonZero};
+    }
+
+    public static StorageBuffer buffer() {
+        if (buffer == null) {
+            buffer = new StorageBuffer(BYTES, MemoryTypes.HOST_MEM);
+        }
+        return buffer;
+    }
+
+    /**
+     * [DELTA] P4 (2026-10-20): EL HASH DE CONTENIDO DE UNA SECCION (64 bits).
+     *
+     * <p>Es lo que hace VALIDO el cache de la iluminacion: el near tier es una funcion pura de
+     * (geometria, emisores), asi que si este hash no cambio, el valor horneado sigue siendo exacto.
+     * Se calcula sobre el STAGING (lo que se subio a la GPU), no sobre la grilla de CPU: lo que hay que
+     * comparar es lo que la GPU tiene.
+     */
+    public static long sectionHash(int sx, int sy, int sz) {
+        if (originSx == Integer.MIN_VALUE) {
+            return 0L;
+        }
+        int slot = ringSlot(sx, sy, sz);
+        if (slot < 0 || slot >= SLOTS) {
+            return 0L;
+        }
+        long h = 0x9E3779B97F4A7C15L;
+        int base = slot * INTS_PER_SLOT;
+        for (int i = 0; i < INTS_PER_SLOT; i++) {
+            h = (h ^ (STAGING.get(base + i) & 0xFFFFFFFFL)) * 0x100000001B3L;
+        }
+        return h;
+    }
+
+    /**
+     * [DELTA] C1b (2026-10-19): solidez de un bloque, leyendo el STAGING.
+     *
+     * <p>Es el ESPEJO de {@code orgSolid} del {@code terrain.fsh} y del {@code solidRel} del
+     * {@code field_bake.csh}: mismo orden de bits ({@code idx = (y << 8) | (z << 4) | x}), misma formula
+     * de slot (el ANILLO) y misma politica para lo que cae FUERA de la caja (sin dato = no ocluye, que
+     * es mejor que ocluir de mas).
+     *
+     * <p>[DELTA] F0 (2026-10-19): las coordenadas son DE MUNDO (no relativas a la caja). Motivo: el
+     * slot del atlas es el anillo de la SECCION DE MUNDO, y para calcularlo hay que saber que seccion
+     * del mundo es. Los tres lados (este, el shader del terreno y el compute) tienen que usar MUNDO.
+     *
+     * <p>Existe para la REFERENCIA de CPU del horneado: si el march de la oclusion difiere un solo
+     * bloque entre los dos lados, la sonda reporta un DESAJUSTE que no es un bug de transporte.
+     */
+    public static boolean solidRel(int bx, int by, int bz) {
+        if (originSx == Integer.MIN_VALUE) {
+            return false;                   // la caja todavia no existe: sin dato = no ocluye
+        }
+        int wx = bx >> 4;                   // >> sobre int es aritmetico (floor) en Java
+        int wy = by >> 4;
+        int wz = bz >> 4;
+        int rx = wx - originSx;
+        int ry = wy - originSy;
+        int rz = wz - originSz;
+        if (rx < 0 || rx >= BOX_X || ry < 0 || ry >= BOX_Y || rz < 0 || rz >= BOX_Z) {
+            return false;                   // fuera de la caja: sin dato = no ocluye
+        }
+        int slot = ringSlot(wx, wy, wz);
+        int idx = (((by & 15) << 8) | ((bz & 15) << 4) | (bx & 15));
+        int w = STAGING.get(slot * INTS_PER_SLOT + (idx >> 5));
+        return (w & (1 << (idx & 31))) != 0;
+    }
+
+    /** El ByteBuffer listo para {@code recordCopyCmd} (posicion 0, limite = BYTES). */
+    public static ByteBuffer staging() {
+        STAGING_BYTES.position(0).limit(BYTES);
+        return STAGING_BYTES;
+    }
+
+    public static void clear() {
+        dirty = true;
+        originSx = Integer.MIN_VALUE;
+    }
+
+    public static String stats() {
+        return "ssbo grilla: origen=(" + originSx + "," + originSy + "," + originSz + ")"
+                + " slots=" + SLOTS
+                + " bytes=" + BYTES
+                + " subidas=" + uploads
+                + " secciones_faltantes=" + missingSections
+                + " dirty=" + dirty;
+    }
+}

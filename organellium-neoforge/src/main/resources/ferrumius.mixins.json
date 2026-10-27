@@ -1,0 +1,11 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "team.visceral.organellium.ferrumius.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "FerrumiusSurfaceMixin"
+  ],
+  "client": [],
+  "server": []
+}

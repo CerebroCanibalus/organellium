@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/api/MeshAppender.java
+// Organellium module: api
 package team.visceral.organellium.api;
 
 import net.minecraft.client.renderer.RenderType;

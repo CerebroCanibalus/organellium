@@ -1,0 +1,17 @@
+{
+  "package" : "team.visceral.organellium.worldgen.mixin",
+  "refmap": "organellium-refmap.json",
+  "required" : true,
+  "minVersion": "0.8",
+  "compatibilityLevel" : "JAVA_21",
+  "plugin" : "team.visceral.organellium.mixin.MixinPlugin",
+  "injectors" : {
+    "defaultRequire" : 1
+  },
+  "overwrites": {
+    "conformVisibility": true
+  },
+  "server": [
+    "server.SurfaceCompiledRuleMixin"
+  ]
+}

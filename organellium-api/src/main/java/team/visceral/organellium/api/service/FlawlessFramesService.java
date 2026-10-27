@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/api/service/FlawlessFramesService.java
+// Organellium module: api
 package team.visceral.organellium.api.service;
 
 import java.util.function.Consumer;

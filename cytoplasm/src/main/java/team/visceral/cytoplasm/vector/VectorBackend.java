@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: cytoplasm
 package team.visceral.cytoplasm.vector;
 
 import java.util.Locale;
@@ -21,7 +22,6 @@ import java.util.Locale;
  * <p>Detection is by reflection so this library compiles and runs on any JVM
  * without incubator modules present.</p>
  */
-// [DELTA] — Cytoplasm: detección de SIMD (Vector API) con fallback a auto-vectorización.
 public final class VectorBackend {
 
     /** The incubating Vector API module/class, if present. */

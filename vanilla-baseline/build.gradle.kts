@@ -72,3 +72,11 @@ tasks.processResources {
         expand("version" to modVersion)
     }
 }
+
+// Alias para el dispatcher (organellium run --vanilla llama a :vanilla-baseline:runVanillaClient).
+// Sin esto el modo --vanilla del dispatcher fallaba con "Task not found" (2026-08-24).
+tasks.register("runVanillaClient") {
+    group = "organellium"
+    description = "Alias de runClient para el dispatcher A/B (baseline Embeddium)."
+    dependsOn("runClient")
+}

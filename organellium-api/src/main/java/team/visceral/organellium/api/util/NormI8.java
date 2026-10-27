@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/api/util/NormI8.java
+// Organellium module: api
 package team.visceral.organellium.api.util;
 
 import net.minecraft.util.Mth;

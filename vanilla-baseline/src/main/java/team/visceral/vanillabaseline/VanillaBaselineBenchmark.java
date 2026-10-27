@@ -1,3 +1,5 @@
+// [DELTA] Organellium (2026-10-15) - Module: vanilla-baseline
+
 package team.visceral.vanillabaseline;
 
 import net.minecraft.client.Minecraft;
@@ -30,7 +32,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * [BENCHMARK-AGENT] — FPS sampler + deterministic spectator autopilot for the A/B harness.
+ * [BENCHMARK-AGENT] ??? FPS sampler + deterministic spectator autopilot for the A/B harness.
  *
  * <p>This is a DUPLICATE of Organellium's {@code BenchmarkAutoPilot} (decision A, 2026-08-12):
  * vanilla-baseline intentionally has ZERO Organellium code, so it carries its own minimal
@@ -38,7 +40,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@code scripts/benchmark.bat} can cross-reference the two logs. Any format change here
  * must be mirrored there (and vice-versa).</p>
  *
- * <p>This file is NOT part of the Organellium delta and NOT part of the render pipeline —
+ * <p>This file is NOT part of the Organellium delta and NOT part of the render pipeline ???
  * it only moves the (spectator) player and samples {@code getFps()}. The cost is identical
  * and negligible on both sides, so the A/B delta stays clean.</p>
  */
@@ -48,19 +50,19 @@ public final class VanillaBaselineBenchmark {
     /** Default speed in blocks/second. */
     public static final double DEFAULT_SPEED = 32.0;
 
-    /** Fixed altitude — above most terrain so the render distance is exercised.
-     *  NOT 200: a y=200 la cámara está EN la capa de nubes (cloudHeight=192) y con pitch
-     *  horizontal solo ve cielo → el frustum no tiene geometría y el benchmark mide "nada".
-     *  120 queda debajo de las nubes y sobre la mayoría del terreno. */
+    /** Fixed altitude ??? above most terrain so the render distance is exercised.
+     *  NOT 200: a y=200 la c??mara est?? EN la capa de nubes (cloudHeight=192) y con pitch
+     *  horizontal solo ve cielo ??? el frustum no tiene geometr??a y el benchmark mide "nada".
+     *  120 queda debajo de las nubes y sobre la mayor??a del terreno. */
     public static final double DEFAULT_ALTITUDE = 120.0;
 
     /** Pitch base hacia el terreno (grados). En MC pitch positivo = mirar abajo.
-     *  Sin esto la cámara mira al horizonte/cielo y no renderiza geometría. */
+     *  Sin esto la c??mara mira al horizonte/cielo y no renderiza geometr??a. */
     public static final double LOOK_DOWN_PITCH_DEG = 20.0;
 
-    /** Coordenadas fijas de partida del benchmark — MISMAS en ambos lados del A/B.
-     *  Sin esto cada lado puede medir terreno distinto si el mundo se guardó en posiciones
-     *  diferentes (spawn del jugador persistido en level.dat) → A/B injusto. */
+    /** Coordenadas fijas de partida del benchmark ??? MISMAS en ambos lados del A/B.
+     *  Sin esto cada lado puede medir terreno distinto si el mundo se guard?? en posiciones
+     *  diferentes (spawn del jugador persistido en level.dat) ??? A/B injusto. */
     public static final double BENCH_START_X = 0.0;
     public static final double BENCH_START_Z = 0.0;
 
@@ -94,8 +96,8 @@ public final class VanillaBaselineBenchmark {
     private volatile double lastX;
     private volatile double lastZ;
     private volatile int tickCount;
-    // Movimiento orgánico (2026-08-12): sway lateral + bob vertical sinusoidales con
-    // frecuencias/fases derivadas de la seed → misma trayectoria en ambos lados del A/B.
+    // Movimiento org??nico (2026-08-12): sway lateral + bob vertical sinusoidales con
+    // frecuencias/fases derivadas de la seed ??? misma trayectoria en ambos lados del A/B.
     private volatile double swayAmp;
     private volatile double swayFreq;
     private volatile double swayPhase;
@@ -130,12 +132,12 @@ public final class VanillaBaselineBenchmark {
      * Loads the request from the harness request file ({@code benchmark-request.txt} in the
      * game dir, written by {@code scripts/benchmark.bat}). Preferred entry point for the A/B
      * harness: the file is on disk so this NEVER depends on Gradle daemon / JVM system-property
-     * propagation (which is unreliable across daemon reuse — see AGENTS.md Fase 1).
+     * propagation (which is unreliable across daemon reuse ??? see AGENTS.md Fase 1).
      * <p>Format (key=value, one per line): {@code dir=+X}, {@code dur=30}, {@code seed=1024}.
      * Returns true when a complete request was loaded.</p>
      * 
      * <p>ROBUSTNESS (2026-08-20): Always attempts to load the file, regardless of system
-     * properties. The file presence is the authoritative signal — if it exists, we're in
+     * properties. The file presence is the authoritative signal ??? if it exists, we're in
      * benchmark mode. This eliminates configuration cache issues.</p>
      */
     private boolean loadRequestFile() {
@@ -206,12 +208,12 @@ public final class VanillaBaselineBenchmark {
     private volatile Long pendingSeed;
 
     /**
-     * [BENCHMARK-AGENT] — Opens (reuses) a world with the SAME fixed seed as the Organellium
+     * [BENCHMARK-AGENT] ??? Opens (reuses) a world with the SAME fixed seed as the Organellium
      * side ({@code 1024} unless overridden via request file or {@code vanillabaseline.benchmark.seed}).
      * Both sides must render identical terrain for a fair A/B.
      * 
      * <p>ROBUSTNESS (2026-08-20): Always attempts to load the request file if present.
-     * The file presence is the authoritative signal — eliminates configuration cache issues
+     * The file presence is the authoritative signal ??? eliminates configuration cache issues
      * and system property propagation problems.</p>
      */
     @SubscribeEvent
@@ -254,7 +256,7 @@ public final class VanillaBaselineBenchmark {
         mc.forceSetScreen(messageScreen);
         String levelName = "vanillabaseline-bench-" + seed;
         if (mc.getLevelSource().levelExists(levelName)) {
-            // World already generated by a previous run → reuse it. No chunk-gen stutter,
+            // World already generated by a previous run ??? reuse it. No chunk-gen stutter,
             // deterministic terrain, same seed on both A/B sides (decision 2026-08-12).
             mc.createWorldOpenFlows().openWorld(levelName, () -> {
             });
@@ -297,11 +299,11 @@ public final class VanillaBaselineBenchmark {
         VanillaServerHarness.getInstance().setEnabled(true);
         VanillaServerHarness.getInstance().reset();
 
-        // Parámetros del movimiento orgánico (2026-08-12): derivados de la seed del mundo
+        // Par??metros del movimiento org??nico (2026-08-12): derivados de la seed del mundo
         // para que AMBOS lados del A/B generen la MISMA trayectoria.
-        // DIMENSIONADO (fix 2): sway ±2-3 bloques y bob ±1-2 bloques con frecuencias MUY
-        // bajas. La primera versión (sway 8-20, bob 3-10) hizo que la cámara volara como
-        // dron errático, se separara del jugador y los chunks no cargaran (solo nubes).
+        // DIMENSIONADO (fix 2): sway ??2-3 bloques y bob ??1-2 bloques con frecuencias MUY
+        // bajas. La primera versi??n (sway 8-20, bob 3-10) hizo que la c??mara volara como
+        // dron err??tico, se separara del jugador y los chunks no cargaran (solo nubes).
         long seed = pendingSeed != null ? pendingSeed : DEFAULT_SEED;
         java.util.Random rng = new java.util.Random(seed);
         this.swayAmp = 2.0 + rng.nextDouble() * 1.0;   // 2-3 bloques lateral (sutil)
@@ -316,7 +318,7 @@ public final class VanillaBaselineBenchmark {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
             mc.player.connection.sendCommand("gamemode spectator");
-            // Coordenadas fijas de partida (BENCH_START_X/Z) — NO la posición persistida
+            // Coordenadas fijas de partida (BENCH_START_X/Z) ??? NO la posici??n persistida
             // del jugador: ambos lados del A/B deben medir el MISMO tramo de terreno.
             double x = BENCH_START_X;
             double z = BENCH_START_Z;
@@ -327,13 +329,13 @@ public final class VanillaBaselineBenchmark {
         }
 
         // PREGEN PASS (2026-08-12): volar el trayecto completo 1 vez SIN muestrear para
-        // generar el terreno. El mundo persistente se explora más lejos en cada corrida ->
-        // world-gen stutter asimétrico contamina el A/B (run 1: Org 1.19x, run 2: Org 0.80x
+        // generar el terreno. El mundo persistente se explora m??s lejos en cada corrida ->
+        // world-gen stutter asim??trico contamina el A/B (run 1: Org 1.19x, run 2: Org 0.80x
         // = ruido, no renderer). Con pregen: primera pasada genera, segunda mide sobre
         // terreno ya existente. Determinista.
         // SETTLE: antes del pregen, esperar 6s quietos para que el servidor genere el
-        // mundo alrededor (sim distance 32). El test NO avanza hasta que el mundo está
-        // generado — así sabemos si quedan problemas de rendimiento del lado del server.
+        // mundo alrededor (sim distance 32). El test NO avanza hasta que el mundo est??
+        // generado ??? as?? sabemos si quedan problemas de rendimiento del lado del server.
         this.settleTicksLeft = 120; // 6 segundos a 20 TPS
         this.pregenPass = true;
         this.pregenStartX = this.lastX;
@@ -401,13 +403,13 @@ public final class VanillaBaselineBenchmark {
         tickCount++;
         long elapsed = (System.nanoTime() - startTimeNanos) / 1_000_000L;
 
-        // Liberar el ratón para que el benchmark NO bloquee el cursor del usuario.
-        // El autopilot fija yaw/pitch él mismo (abajo), así que no necesita el mouse.
+        // Liberar el rat??n para que el benchmark NO bloquee el cursor del usuario.
+        // El autopilot fija yaw/pitch ??l mismo (abajo), as?? que no necesita el mouse.
         mc.mouseHandler.releaseMouse();
 
-        // No pausar al perder foco (minimizar / ALT+TAB): el benchmark seguiría corriendo
-        // pero sin muestrear y el run se contaminaría. Forzado cada tick como defensa
-        // extra además del pauseOnLostFocus=false del options.txt del harness.
+        // No pausar al perder foco (minimizar / ALT+TAB): el benchmark seguir??a corriendo
+        // pero sin muestrear y el run se contaminar??a. Forzado cada tick como defensa
+        // extra adem??s del pauseOnLostFocus=false del options.txt del harness.
         mc.options.pauseOnLostFocus = false;
 
         // SETTLE (2026-08-12): esperar quieto mientras el servidor genera el mundo.
@@ -420,12 +422,12 @@ public final class VanillaBaselineBenchmark {
             return;
         }
 
-        // MOVIMIENTO ORGÁNICO (2026-08-12, fix 2): posición paramétrica pura desde el
-        // origen (pregenStartX/Z) — NO incremental: evita que el jugador se desvíe
-        // acumulativamente y que la cámara se "separe" del jugador. Fase inicial en 0 →
-        // sway(0)=0 y derivada(0)=0 → arranque limpio sin salto. Avance recto base +
-        // sway/bob sutiles (2-3 bloques, frecuencias muy bajas) → se ve como un jugador
-        // que vuela con una deriva suave, NO como un dron errático.
+        // MOVIMIENTO ORG??NICO (2026-08-12, fix 2): posici??n param??trica pura desde el
+        // origen (pregenStartX/Z) ??? NO incremental: evita que el jugador se desv??e
+        // acumulativamente y que la c??mara se "separe" del jugador. Fase inicial en 0 ???
+        // sway(0)=0 y derivada(0)=0 ??? arranque limpio sin salto. Avance recto base +
+        // sway/bob sutiles (2-3 bloques, frecuencias muy bajas) ??? se ve como un jugador
+        // que vuela con una deriva suave, NO como un dron err??tico.
         double t = tickCount / 20.0; // segundos desde el inicio de la pasada
         double step = DEFAULT_SPEED / 20.0;
         double baseX = pregenStartX + dirX * step * tickCount;
@@ -451,7 +453,7 @@ public final class VanillaBaselineBenchmark {
         lastZ = posZ;
 
         // PREGEN PASS: vuela el trayecto sin muestrear; al terminar, reinicia al spawn
-        // y arranca la medición real (segunda pasada sobre terreno ya generado).
+        // y arranca la medici??n real (segunda pasada sobre terreno ya generado).
         if (pregenPass) {
             if (elapsed >= durationMillis) {
                 pregenPass = false;
@@ -480,7 +482,7 @@ public final class VanillaBaselineBenchmark {
             }
         }
 
-        // IMPORTANTE: apagar running AQUÍ para que finish() no se re-dispare cada tick.
+        // IMPORTANTE: apagar running AQU?? para que finish() no se re-dispare cada tick.
         if (elapsed >= durationMillis) {
             running = false;
             LOGGER.info("Vanilla benchmark duration reached ({}ms), {} samples", elapsed, fpsSamples.size());
@@ -524,7 +526,7 @@ public final class VanillaBaselineBenchmark {
                     Thread.sleep(3000);
                 } catch (InterruptedException ignored) {
                 }
-                LOGGER.info("Benchmark complete — exiting for harness.");
+                LOGGER.info("Benchmark complete ??? exiting for harness.");
                 System.exit(0);
             }, "benchmark-exit").start();
         }

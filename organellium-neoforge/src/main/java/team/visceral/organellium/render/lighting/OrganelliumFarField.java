@@ -1,0 +1,402 @@
+// [DELTA] P3 (2026-10-20): EL FAR TIER - el grafo de celdas con propagacion (el "cluster" del paper).
+// [DELTA] P5 (2026-10-20): REESCRITO COMO "GATHER" (el algoritmo del paper, ver el shader).
+// Ver docs/plans/luz-diseno-final-2026-10-20.md (P3, P5) y
+// docs/plans/luz-paper-gap-2026-10-20.md (lo que nos falta del paper).
+package team.visceral.organellium.render.lighting;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+import net.vulkanmod.Initializer;
+import net.vulkanmod.vulkan.memory.StorageBuffer;
+import net.vulkanmod.vulkan.shader.ComputePipeline;
+import net.vulkanmod.vulkan.texture.VulkanImage;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VkBufferMemoryBarrier;
+import org.lwjgl.vulkan.VkCommandBuffer;
+
+import static org.lwjgl.system.MemoryStack.stackPush;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_MEMORY_READ_BIT;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_MEMORY_WRITE_BIT;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_SHADER_READ_BIT;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_SHADER_WRITE_BIT;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_TRANSFER_WRITE_BIT;
+import static org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+import static org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+import static org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_UNORM;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_SAMPLED_BIT;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_STORAGE_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_TRANSFER_BIT;
+import static org.lwjgl.vulkan.VK10.VK_QUEUE_FAMILY_IGNORED;
+import static org.lwjgl.vulkan.VK10.VK_WHOLE_SIZE;
+import static org.lwjgl.vulkan.VK10.vkCmdPipelineBarrier;
+
+/**
+ * EL FAR TIER: una segunda volumen de luz, COARSO (celdas de 8x8x8 bloques), que TRANSPORTA la luz
+ * por el mundo.
+ *
+ * <p><b>Como funciona (P5, el algoritmo del paper)</b>: cada celda hace un <b>gather</b> de los
+ * emisores de las 27 secciones vecinas: por cada emisor a mas de 15 bloques (el radio del near tier)
+ * se suma su radiancia con el <b>form factor</b> del paper (1/d^2) y <b>solo si la luz llega
+ * (el march de visibilidad)</b>. El resultado es la luz transportada (con color) de esa celda.
+ *
+ * <p><b>Por que NO es una difusion</b>: la version anterior era una difusion de Jacobi sobre el
+ * grafo de 6 vecinos. Con att=0.94 el factor por paso era 6*0,94 = 5,6 =&gt; DIVERGIA =&gt; todo el
+ * volumen se saturaba =&gt; el "velo gris" que seguia al jugador y las cuevas sin oscuridad. El
+ * paper no itera: hace un gather (estable por construccion).
+ *
+ * <p><b>Lo que esta version ya NO hace</b> (y por que): no lee el atlas del near tier (asi que no
+ * arrastra los "tiles viejos" del anillo =&gt; no hay fugas ni luces incompletas por culpa del near
+ * tier), no necesita la mascara de tiles validos, no tiene apertura por caras (usa visibilidad), no
+ * necesita ping-pong ni reset, y no difunde (el blur del paper es un filtro sobre el campo, y se
+ * puede aÃ±adir aparte).
+ */
+public final class OrganelliumFarField {
+
+    /**
+     * Kill-switch del far tier (default ON).
+     *
+     * <p>[DELTA] LUMINA (2026-10-21): con el motor LUMINA OFF, el far tier esta OFF (el juego va
+     * a la luz de vanilla).</p>
+     */
+    public static final boolean ENABLED =
+            team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
+                    && !"false".equalsIgnoreCase(System.getProperty("organellium.light.far", "true"));
+
+    /**
+     * [DELTA] P7 (2026-10-20): LA ESCALA GLOBAL DEL FAR TIER. Default 1.0.
+     *
+     * <p>ANTES era 60 (el "gain" del form factor 1/d^2, con el que se compensaba a ojo el hecho de que
+     * el far tier vivia en otra escala que el near tier). AHORA las dos capas usan LA MISMA ley
+     * ({@code orgEmitterWeight}: la curva de vanilla y despues la cola normalizada) y en las MISMAS
+     * unidades => la escala la da la ley, no un numero a ojo. Este knob queda como el multiplicador
+     * global (0 = el far tier no aporta; 1 = tal cual) para el A/B.
+     */
+    public static final float GAIN =
+            Float.parseFloat(System.getProperty("organellium.light.far.gain", "1.0"));
+
+    /** El alcance maximo del gather (en bloques): a mas de esto, la luz no llega. */
+    public static final int REACH =
+            Math.max(16, Math.min(96, Integer.getInteger("organellium.light.far.reach", 32)));
+
+    /**
+     * [DELTA] P7 (2026-10-20): EL PESO DEL FAR TIER en la composicion. Default 1.0.
+     *
+     * <p>Antes era 0.45 porque el far tier era un termino ADITIVO con su propia escala. Ahora el
+     * composito toma el MAXIMO de las dos capas (una sola luz) y este valor es la escala global de la
+     * capa del far tier (0 = apagado; 1 = tal cual).
+     */
+    public static final float K_FAR =
+            Float.parseFloat(System.getProperty("organellium.light.far.weight", "1.0"));
+
+    /**
+     * [DELTA] P8 (2026-10-21): el A/B de la autoridad del near tier. Default TRUE (el fix activo):
+     * el far tier solo habla donde el near tier calla (la luz no atraviesa los muros). Con
+     * `-Dorganellium.light.far.exclusive=false` se restaura el comportamiento viejo (el far compite
+     * con el near por el maximo => la luz puede atravesar los muros).
+     */
+    public static final boolean EXCLUSIVE =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.far.exclusive", "true"));
+
+    /**
+     * [DELTA] P8 (2026-10-21): EL PESO DEL REBOTE EN LA COMPOSICION (no el de salto, que es
+     * {@link #BOUNCE_WEIGHT}). Default 1.0. 0 = sin rebote (la luz que dobla una esquina
+     * desaparece y el muro tapa siempre) => es el A/B del rebote.
+     */
+    public static final float BOUNCE_SCALE =
+            Float.parseFloat(System.getProperty("organellium.light.far.bounceScale", "1.0"));
+
+    /** El radio del NEAR TIER (el del emisor): a partir de aqui, el gather actua. Se actualiza con
+     *  `OrganelliumField.range()` (el tope real del near tier) en cada gather. */
+    public static int NEAR_REACH = 15;
+
+    /** El atlas: 64 x 32 texeles = 2048 celdas (16 x 8 x 16). */
+    public static final int ATLAS_W = 64;
+    public static final int ATLAS_H = 32;
+
+    private static final int PUSH_SIZE = 8 * Integer.BYTES;
+    private static final ByteBuffer PUSH = ByteBuffer.allocateDirect(PUSH_SIZE).order(ByteOrder.nativeOrder());
+
+    private static VulkanImage gather;
+    private static ComputePipeline pipeline;
+    private static boolean failed;
+
+    private static long sourceRuns;
+
+    private OrganelliumFarField() {
+    }
+
+    /** La luz TRANSPORTADA de cada celda (la que se suma al near tier). */
+    public static VulkanImage gatherImage() {
+        return gather;
+    }
+
+    // ============================================================================================
+    // [DELTA] P7.4 (2026-10-20): EL REBOTE (la luz que dobla una esquina).
+    //
+    // QUE ES: un SEGUNDO compute (field_bounce.csh) que junta, en cada celda, la luz que llega desde
+    // sus 26 vecinas (la directa de la vecina MAS el rebote de la vecina del frame anterior) =>
+    // (a) la luz que dobla una esquina (la visibilidad del march es lo que decide si pasa), y (b) el
+    // color: la celda fuente aporta su RGB, asi que la luz que llega sigue siendo del color de la
+    // fuente.
+    //
+    // EL PING-PONG: dos imagenes (bounceA y bounceB); este frame lee una y escribe la otra, y se
+    // intercambian. Sin eso, leer y escribir la misma imagen en un dispatch es una carrera.
+    //
+    // POR QUE UN SALTO POR FRAME: el rebote de 2, 3 y 4 saltos sale GRATIS (cada frame se acumula un
+    // salto mas), y el retardo del far tier es justo lo que el General acepto ("el retardo del far
+    // tier es aceptable").
+    // ============================================================================================
+
+    /** La atenuacion por salto y por vecina. Con 26 vecinas, el total por salto es 26*weight. */
+    public static final float BOUNCE_WEIGHT =
+            Float.parseFloat(System.getProperty("organellium.light.far.bounce", "0.01"));
+
+    private static VulkanImage bounceA;
+    private static VulkanImage bounceB;
+    /** true = este frame se escribe en bounceA (y se lee de bounceB). */
+    private static boolean bounceToA = true;
+    private static ComputePipeline bouncePipeline;
+    private static long bounceRuns;
+
+    /** El rebote ACTUAL (el que se suma en el composito). */
+    public static VulkanImage bounceImage() {
+        return bounceToA ? bounceA : bounceB;
+    }
+
+    private static boolean ensureBounceImages() {
+        if (bounceA != null) {
+            return true;
+        }
+        try {
+            bounceA = newImage();
+            bounceB = newImage();
+            return true;
+        } catch (Throwable t) {
+            failed = true;
+            Initializer.LOGGER.error("[OrganelliumFarField] no se pudo crear el atlas del rebote", t);
+            return false;
+        }
+    }
+
+    private static boolean ensureBouncePipeline() {
+        if (bouncePipeline != null) {
+            return true;
+        }
+        if (failed) {
+            return false;
+        }
+        try {
+            // 3 imagenes (la directa, el rebote previo, el rebote de este frame) + la grilla.
+            bouncePipeline = new ComputePipeline("basic/field_bounce/field_bounce",
+                    new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                            VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                    8 * Integer.BYTES);
+            return true;
+        } catch (Throwable t) {
+            failed = true;
+            Initializer.LOGGER.error("[OrganelliumFarField] no se pudo crear el pipeline del rebote", t);
+            return false;
+        }
+    }
+
+    /**
+     * [DELTA] P7.4: EL REBOTE de este frame (corre TODOS los frames: es lo que acumula los saltos).
+     */
+    public static void updateBounce(VkCommandBuffer cb) {
+        if (!ENABLED || cb == null || !ensureImages() || !ensureBounceImages() || !ensureBouncePipeline()) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            VulkanImage prev = bounceToA ? bounceB : bounceA;
+            VulkanImage cur = bounceToA ? bounceA : bounceB;
+            VulkanImage.transitionLayout(stack, cb, prev, 0, prev.getCurrentLayout(),
+                    VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            VulkanImage.transitionLayout(stack, cb, cur, 0, cur.getCurrentLayout(),
+                    VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            PUSH.clear();
+            PUSH.putInt(VoxelOccupancyBuffer.originSx());
+            PUSH.putInt(VoxelOccupancyBuffer.originSy());
+            PUSH.putInt(VoxelOccupancyBuffer.originSz());
+            PUSH.putFloat(BOUNCE_WEIGHT);
+            PUSH.putInt(0);
+            PUSH.putInt(0);
+            PUSH.putInt(0);
+            PUSH.flip();
+            // La barrera de la GRILLA (la sube el tick de la grilla por TRANSFERENCIA y este compute la
+            // lee => sin la barrera, la GPU lee ceros y no hay rebote).
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            inBarrier.get(0).sType$Default();
+            inBarrier.get(0).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(0).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(0).buffer(VoxelOccupancyBuffer.buffer().getId());
+            inBarrier.get(0).offset(0L);
+            inBarrier.get(0).size(VK_WHOLE_SIZE);
+            inBarrier.get(0).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
+            inBarrier.get(0).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+
+            bouncePipeline.bind(cb);
+            bouncePipeline.pushConstants(cb, PUSH);
+            bouncePipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(gather.getImageView()),
+                    new ComputePipeline.StorageImageResource(prev.getImageView()),
+                    new ComputePipeline.StorageImageResource(cur.getImageView()),
+                    new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
+                            VK_WHOLE_SIZE));
+            // 2048 celdas = 32 workgroups de 64 hilos.
+            bouncePipeline.dispatch(cb, 32, 1, 1);
+            bounceToA = !bounceToA;
+            bounceRuns++;
+        } catch (Throwable t) {
+            failed = true;
+            Initializer.LOGGER.error("[OrganelliumFarField] fallo el rebote", t);
+        }
+    }
+
+    public static boolean ready() {
+        return gather != null;
+    }
+
+    private static boolean ensureImages() {
+        if (gather != null) {
+            return true;
+        }
+        try {
+            gather = newImage();
+            Initializer.LOGGER.info("[OrganelliumFarField] far tier (gather) listo: {} celdas (16x8x16), "
+                            + "atlas {}x{}, gain={} reach={} near={} k_far={}",
+                    ATLAS_W * ATLAS_H, ATLAS_W, ATLAS_H, GAIN, REACH, NEAR_REACH, K_FAR);
+            return true;
+        } catch (Throwable t) {
+            failed = true;
+            Initializer.LOGGER.error("[OrganelliumFarField] no se pudo crear el atlas del far tier", t);
+            return false;
+        }
+    }
+
+    private static VulkanImage newImage() {
+        // UNORM (no UINT): el far tier trabaja en floats (el form factor es fraccionario).
+        // El filtro lineal esta DESACTIVADO: el atlas haria sangrar entre celdas (que son zonas del
+        // mundo distintas).
+        return VulkanImage.builder(ATLAS_W, ATLAS_H)
+                .setFormat(VK_FORMAT_R8G8B8A8_UNORM)
+                .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
+                .setLinearFiltering(false)
+                .setClamp(false)
+                .createVulkanImage();
+    }
+
+    private static boolean ensurePipeline() {
+        if (pipeline != null) {
+            return true;
+        }
+        if (failed) {
+            return false;
+        }
+        try {
+            // [DELTA] P5: 3 bindings (la salida, la grilla de ocupacion y los emisores). Antes eran
+            // 9 (la fuente, la apertura, el ping-pong de la luz, el near tier, ...) => menos
+            // superficie donde un binding se pueda desincronizar.
+            pipeline = new ComputePipeline("basic/field_far/field_far",
+                    new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                    PUSH_SIZE);
+            return true;
+        } catch (Throwable t) {
+            failed = true;
+            Initializer.LOGGER.error("[OrganelliumFarField] no se pudo crear el pipeline del far tier", t);
+            return false;
+        }
+    }
+
+    /**
+     * EL GATHER: la luz transportada de cada celda.
+     *
+     * @param changed si el near tier cambio (o la caja se movio): si no cambio, no hay que rehacerlo.
+     */
+    public static void updateSource(VkCommandBuffer cb, boolean changed) {
+        if (!ENABLED || cb == null || !ensureImages() || !ensurePipeline()) {
+            return;
+        }
+        if (!changed) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            VulkanImage.transitionLayout(stack, cb, gather, 0,
+                    gather.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            PUSH.clear();
+            PUSH.putInt(VoxelOccupancyBuffer.originSx());
+            PUSH.putInt(VoxelOccupancyBuffer.originSy());
+            PUSH.putInt(VoxelOccupancyBuffer.originSz());
+            PUSH.putFloat(GAIN);
+            PUSH.putInt(REACH);
+            // [DELTA] P8 (2026-10-21): el alcance REAL del near tier (el tope, no el 15 fijo) => la
+            // marca de autoridad coincide con el alcance real del near tier (no pisar donde el near
+            // calla por el tope del A/B).
+            int nearReach = OrganelliumField.range();
+            NEAR_REACH = nearReach;
+            PUSH.putInt(nearReach);
+            // [DELTA] P7 (2026-10-20): el flag de oclusion ESTRICTA (pad0). Ver
+            // `OrganelliumField.STRICT_OCCLUSION`.
+            PUSH.putInt(OrganelliumField.STRICT_OCCLUSION ? 1 : 0);
+            // [DELTA] P8 (2026-10-21): el flag de exclusividad (pad1). 1 = el fix activo (el far
+            // tier solo habla donde el near tier calla); 0 = comportamiento viejo.
+            PUSH.putInt(EXCLUSIVE ? 1 : 0);
+            PUSH.flip();
+
+            // La barrera de la GRILLA y de los EMISORES (los sube el tick de la grilla por
+            // TRANSFERENCIA y este compute los lee => sin la barrera, la GPU lee ceros).
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(2, stack);
+            inBarrier.get(0).sType$Default();
+            inBarrier.get(0).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(0).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(0).buffer(VoxelOccupancyBuffer.buffer().getId());
+            inBarrier.get(0).offset(0L);
+            inBarrier.get(0).size(VK_WHOLE_SIZE);
+            inBarrier.get(0).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
+            inBarrier.get(0).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+            inBarrier.get(1).sType$Default();
+            inBarrier.get(1).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(1).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(1).buffer(SectionEmitters.buffer().getId());
+            inBarrier.get(1).offset(0L);
+            inBarrier.get(1).size(VK_WHOLE_SIZE);
+            inBarrier.get(1).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
+            inBarrier.get(1).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+
+            pipeline.bind(cb);
+            pipeline.pushConstants(cb, PUSH);
+            pipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(gather.getImageView()),
+                    new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(SectionEmitters.buffer().getId(), 0, VK_WHOLE_SIZE));
+            // 2048 celdas = 32 workgroups de 64 hilos.
+            pipeline.dispatch(cb, 32, 1, 1);
+            sourceRuns++;
+        } catch (Throwable t) {
+            failed = true;
+            Initializer.LOGGER.error("[OrganelliumFarField] fallo el gather del far tier", t);
+        }
+    }
+
+    /** La telemetria (el "info" del comando del General). */
+    public static String stats() {
+        return "farTier: gather celdas=" + (ATLAS_W * ATLAS_H) + " gain=" + GAIN + " reach=" + REACH
+                + " near=" + NEAR_REACH + " k_far=" + K_FAR + " exclusive=" + EXCLUSIVE
+                + " gathers=" + sourceRuns + " listo=" + ready();
+    }
+}

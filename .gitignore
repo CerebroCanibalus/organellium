@@ -16,8 +16,12 @@ classes/
 fabric/fabricloader.log
 fabric/test_run
 
-# Changelog
-CHANGELOG.md
+# Game logs (run-time, no commitean)
+organellium-neoforge/logs/*.log
+organellium-neoforge/logs/*.log.gz
+organellium-neoforge/logs/*.log.lck
+organellium-neoforge/logs/debug*.log
+organellium-neoforge/logs/latest.log
 
 # Benchmark logs (harness A/B — temporales, no se commitean)
 build-bench-*.log
@@ -27,7 +31,11 @@ benchmark-request.txt
 
 ### Gradle ###
 .gradle
-build/
+# [DELTA] Anclado: la regla "build/" sin anclar se comia el paquete fuente
+# net/vulkanmod/render/chunk/build/ (28 archivos nunca commiteados - landmine
+# descubierto 2026-10-12). Cobertura equivalente para outputs: raiz + modulos.
+/build/
+*/build/
 
 # Ignore Gradle GUI config
 gradle-app.setting
@@ -193,3 +201,29 @@ Temporary Items
 # Linux trash folder which might appear on any partition or disk
 .Trash-*
 
+build-profile.log
+
+# Artefactos de build de Rust (Ferrumius)
+# [DELTA] Anclado a ferrumius/: la regla "target/" sin anclar se comia el paquete
+# fuente mixin/render/target/ (2 mixins nunca commiteados).
+ferrumius/**/target/
+
+# Test server local (mundos, configs, mods copiados - nunca se sube)
+test-server/
+
+# Estado del editor heren
+.heren/
+
+# [DELTA 2026-10-14] Settings locales generados por el cliente dev (aaLevel, etc.):
+# datos de usuario de cada sesion, nunca se suben.
+organellium-neoforge/config/
+
+# Memoria viva LOCAL (no va al repo). Snapshots completos -> docs/history/AGENTS-*-full.md
+AGENTS.md
+
+# [DELTA] P7 (2026-10-20): el directorio de juego AISLADO de la prueba de luz (no va al repo)
+organellium-neoforge/run-light/
+
+# [DELTA] logs de ejecucion (rotados por el servidor de dev)
+logs/
+organellium-neoforge/runshot/

@@ -1,0 +1,2760 @@
+// [DELTA] C1 (2026-10-19): EL CAMPO DE IRRADIANCIA en la GPU -- horneado + referencia de CPU.
+// [DELTA] C3 (2026-10-19): AMORTIZADO POR SECCION + FALLOFF LARGO.
+// [DELTA] F0 (2026-10-19): EL ATLAS COMO ANILLO -- el slot lo decide la SECCION DE MUNDO.
+// [DELTA] 2026-10-19: LA ESQUINA DE LA OCLUSION + EL CAMBIO DE BLOQUE AL INSTANTE (latencia).
+// Ver docs/plans/luz-vigente.md (C1, C3, F0).
+//
+// QUE ES: el reemplazo del lightmap. En vez de una tabla 2D (nivelBloque, nivelCielo) que NO PUEDE
+// llevar color (la tabla es 2D: aplica el mismo color a todas las posiciones con ese nivel), un
+// volumen espacial con RGB. El color sale del propio bloque, la oclusion sale de la grilla de L1 y los
+// rebotes salen de iterar con el albedo.
+//
+// POR QUE MEDIA RESOLUCION (1 muestra cada 2 bloques) Y NO ES UN COMPROMISO: es la resolucion EFECTIVA
+// del smooth lighting de vanilla, que promedia 4 voxeles por vertice. El atlas OBLIGA a `texelFetch`
+// (con filtrado del hardware un texel del borde interpola con el tile VECINO, que es otra zona del
+// mundo => costura); la SUAVIDAD la da la interpolacion MANUAL en el fragment (ver terrain.fsh).
+//
+// ARITMETICA ENTERA: la verificacion compara la textura contra esta referencia. Con enteros la
+// comparacion es EXACTA. Con floats seria una tolerancia, y una tolerancia esconde justo el bug que
+// hay que encontrar (leccion #3 de L1).
+//
+// [DELTA] C3: POR QUE AMORTIZADO. El horneado original recorria el atlas ENTERO (131.072 muestras)
+// TODOS los frames para reescribir el mismo resultado: la luz cambia poco (premisa de todo el plan) y
+// volver a hornear lo que no cambio es trabajo tirado. Con el falloff largo (que multiplica el costo
+// por muestra) deja de ser despreciable => la CPU mantiene la lista de SECCIONES SUCIAS y se manda UN
+// dispatch por seccion (con el slot en un push constant). El costo por frame pasa a ser proporcional a
+// lo que cambio, que casi siempre es nada.
+package team.visceral.organellium.render.lighting;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.level.LevelReader;
+import net.vulkanmod.Initializer;
+import net.vulkanmod.vulkan.memory.StorageBuffer;
+import net.vulkanmod.vulkan.shader.ComputePipeline;
+import net.vulkanmod.vulkan.texture.VTextureSelector;
+import net.vulkanmod.vulkan.texture.VulkanImage;
+import net.vulkanmod.vulkan.util.MappedBuffer;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VkBufferMemoryBarrier;
+import org.lwjgl.vulkan.VkClearColorValue;
+import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkImageSubresourceRange;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+import static org.lwjgl.system.MemoryStack.stackPush;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_HOST_READ_BIT;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_MEMORY_READ_BIT;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_MEMORY_WRITE_BIT;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_SHADER_READ_BIT;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_SHADER_WRITE_BIT;
+import static org.lwjgl.vulkan.VK10.VK_ACCESS_TRANSFER_WRITE_BIT;
+import static org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+import static org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+import static org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_UINT;
+import static org.lwjgl.vulkan.VK10.VK_FORMAT_R8_UNORM;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_SAMPLED_BIT;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_STORAGE_BIT;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_HOST_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_TRANSFER_BIT;
+import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
+import static org.lwjgl.vulkan.VK10.VK_QUEUE_FAMILY_IGNORED;
+import static org.lwjgl.vulkan.VK10.VK_WHOLE_SIZE;
+import static org.lwjgl.vulkan.VK10.vkCmdPipelineBarrier;
+import static org.lwjgl.vulkan.VK10.vkCmdClearColorImage;
+
+/**
+ * El campo de irradiancia: la textura que va a reemplazar al lightmap.
+ *
+ * <p>Layout del atlas (1024 x 128, {@code R8G8B8A8_UINT}): 256 tiles de 64x8. Un tile = los 8 cortes
+ * de 8x8 de una seccion, puestos en fila. La seccion de un slot sale de la MISMA formula que
+ * {@link VoxelOccupancyBuffer} y que {@code orgSolid} del {@code terrain.fsh}: si divergen, la luz cae
+ * en la seccion equivocada.
+ *
+ * <p>[DELTA] F0 (2026-10-19): el slot de un tile es el ANILLO de la seccion de MUNDO
+ * ({@link VoxelOccupancyBuffer#ringSlot}), no la posicion de la seccion dentro de la caja. El anillo
+ * tiene periodo BOX =&gt; cada seccion del mundo cae SIEMPRE en el mismo slot =&gt; al mover la caja
+ * (que sigue al jugador) NO hay que re-hornear las 256 secciones: solo lo que cambio de verdad.
+ */
+public final class OrganelliumField {
+
+    /**
+     * [DELTA] P7 (2026-10-20): LA OCLUSION ESTRICTA (el A/B de la fuga de luz).
+     *
+     * <p>EL BUG (el reporte del General del 2026-10-20: "la luz atraviesa el muro que construi yo" y
+     * "la altura hace variar la luminancia"): con la regla de vanilla de la esquina ("hacen falta DOS
+     * vecinos opacos para tapar la diagonal"), un muro de UN bloque cruzado en DIAGONAL deja pasar la
+     * luz (la rozada en X es el muro, la rozada en Y es aire => la luz se cuela). A la misma altura el
+     * muro SI tapa => el signo de la fuga depende de la ALTURA (justo lo que reporto).
+     *
+     * <p>En VANILLA la luz no se propaga en diagonal (solo por caras) => un muro de un bloque tapa
+     * SIEMPRE. La regla estricta se acerca: en un paso de dos ejes, la luz NO pasa si CUALQUIER
+     * rozada esta solida.
+     *
+     * <p>POR QUE ES UN FLAG Y NO UN CAMBIO FIJO: con la regla estricta, un cuerpo sobre el suelo
+     * bloquea la luz diagonal del suelo => la escena se ve mas oscura (el riesgo que el General vio
+     * hace dias). El A/B lo decide con los ojos, no con una teoria.
+     *
+     * <p>COMO VIAJA AL GPU: por el push constant (el relleno del horneado y del splat) => los shaders
+     * leen el flag y el include tiene las DOS reglas (`organellium_occlusion.glsl`).
+     */
+    public static final boolean STRICT_OCCLUSION =
+            Boolean.getBoolean("organellium.light.field.strictOcclusion");
+
+    /**
+     * Kill-switch con el patron `?` del proyecto: default TRUE, `-D...=false` lo apaga.
+     *
+     * <p>[DELTA] LUMINA (2026-10-21): el motor de iluminacion LUMINA entero lo apaga. Si esta OFF,
+     * el juego usa la luz de VANILLA (el campo no se hornea ni se muestrea, y las sombras de
+     * entidades, la del sol y la luz dinamica tambien estan OFF).</p>
+     */
+    public static final boolean ENABLED =
+            team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
+                    && !"false".equalsIgnoreCase(System.getProperty("organellium.light.field", "true"));
+
+    /**
+     * Kill-switch del MUESTREO (no del horneado): {@code -Dorganellium.light.field.sample=false} deja el
+     * horneado corriendo pero el fragment vuelve a leer el lightmap de vanilla.
+     *
+     * <p>Existe para poder A/B el efecto VISUAL sin apagar el compute. Y esta ACOPLADO con el VERTEX del
+     * terreno: con el muestreo apagado, el vertex vuelve a leer el eje de BLOQUE de la tabla (uniform
+     * {@code u_FieldSky}), o el mundo quedaria sin luz de bloque (el terreno no la lee cuando el campo
+     * es dueno de ella).
+     */
+    public static final boolean SAMPLE =
+            team.visceral.organellium.glue.config.LuminaConfig.engineEnabled()
+                    && !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.sample", "true"));
+
+    /**
+     * MODO DEBUG (instrumento, default OFF): el fragment pinta la luz del campo CRUDA, sin composicion
+     * ni lightmap. Existe para separar dos fallos que se ven IDENTICO (pantalla negra):
+     * <b>"el campo no llega al shader"</b> y <b>"llega y la composicion lo tapa"</b>.
+     *
+     * <p>SeÃ±aliza por {@code u_OrgField.w} = 2 (el mismo uniform del origen): no agrega ni un uniform
+     * nuevo, que en este backend son TRES lugares coordinados (campo Java + entrada en Uniforms +
+     * miembro GLSL) y un cuarto lugar es una cuarta forma de romperlo.
+     */
+    // [DELTA] 2026-10-19 (noche): MUTABLE y con interruptor EN VIVO (lo enciende el comando
+    // `/organellium light debug on`). Antes era `final` y solo se activaba con
+    // `-Dorganellium.light.field.debug=true` al arrancar => para verlo habia que relanzar el juego
+    // entero cada vez (y el General prueba en juego normal: pedirle un reinicio por cada prueba es
+    // justo lo que hace que el instrumento no se use).
+    private static volatile boolean debug =
+            Boolean.getBoolean("organellium.light.field.debug");
+
+    /**
+     * [DELTA] P8-bis (2026-10-21): EL MODO DEBUG DE LA SOMBRA (pinta la mascara de sombra).
+     * Instrumento (default OFF). Se enciende con {@code -Dorganellium.light.shadow.debug=true}.
+     *
+     * <p>[DELTA] P8-ter (2026-10-21): se lee con {@link #flagString(String)} => tambien vale la clave
+     * en {@code config/organellium-engine.properties} (el camino que no depende del cache de Gradle:
+     * medido el 2026-10-21, el -D del modo debug se perdia en algunas corridas).</p>
+     */
+    private static volatile boolean shadowDebug =
+            "true".equalsIgnoreCase(flagString("organellium.light.shadow.debug"));
+
+    /** Enciende/apaga el modo debug DEL CAMPO en vivo (instrumento de juego). */
+    public static void setDebug(boolean on) {
+        debug = on;
+        Initializer.LOGGER.info("[OrganelliumField] modo debug del campo: {}", on ? "ON" : "OFF");
+    }
+
+    /** Â¿El modo debug del campo esta encendido? */
+    public static boolean debug() {
+        return debug;
+    }
+
+    /**
+     * TOPE del alcance de la luz directa, en bloques. Override de instrumento.
+     *
+     * <p>[DELTA] P1 (2026-10-20): antes este valor era el RADIO que el jugador configura para la luz
+     * dinamica ({@code DynLightRadius}, 16..512) y el campo usaba un falloff largo con ese radio. Con
+     * la decision D1 (fisico, radio de VANILLA) el alcance de un emisor es su NIVEL (14-15 bloques) y
+     * este valor pasa a ser solo el TOPE (por defecto 15 = el nivel maximo de vanilla).
+     *
+     * <p>POR QUE 15 Y NO 16: el nivel maximo de vanilla es 15 (la lava) y el de una antorcha 14; con
+     * el tope en 15 el alcance de cada emisor es exactamente el suyo y el halo de un cambio de bloque
+     * cae de 125 secciones a **27** (~4 frames de latencia en vez de ~16).
+     */
+    private static final int RANGE_OVERRIDE = Integer.getInteger("organellium.light.field.range", -1);
+
+    /** Tope del alcance: mas alla, la caja (128x64x128) no alcanza a contener la luz. */
+    public static final int RANGE_MAX = 48;
+
+    /**
+     * [DELTA] P1 (2026-10-20): el nivel maximo de luz de bloque de vanilla (15). Es el tope por
+     * defecto del alcance de la luz directa: el alcance real de un emisor es SU nivel.
+     */
+    public static final int LIGHT_LEVEL_MAX = 15;
+
+    /**
+     * Cuantas secciones sucias se hornean por frame. El trabajo total de un cambio (el halo, ver
+     * {@link #markDirtyAroundWorld}) es de decenas de secciones => se termina en decimas de segundo.
+     */
+    private static final int BAKES_PER_FRAME =
+            Integer.getInteger("organellium.light.field.bakesPerFrame", 8);
+
+    public static final int BOX_X = VoxelOccupancyBuffer.BOX_X;
+    public static final int BOX_Y = VoxelOccupancyBuffer.BOX_Y;
+    public static final int BOX_Z = VoxelOccupancyBuffer.BOX_Z;
+    public static final int SLOTS = VoxelOccupancyBuffer.SLOTS;
+
+    /** 8 x 8 x 8 por seccion: media resolucion (1 muestra cada 2 bloques). */
+    public static final int LATTICE = 8;
+    public static final int SAMPLES_PER_SECTION = LATTICE * LATTICE * LATTICE;
+    public static final int TOTAL_SAMPLES = SLOTS * SAMPLES_PER_SECTION;
+
+    /** El atlas: 16 tiles por fila, cada tile de 64x8. */
+    public static final int TILES_PER_ROW = 16;
+    public static final int TILE_W = 64;
+    public static final int TILE_H = 8;
+    public static final int ATLAS_W = TILES_PER_ROW * TILE_W;
+    public static final int ATLAS_H = TILES_PER_ROW * TILE_H;
+    public static final int TEXELS = ATLAS_W * ATLAS_H;
+
+    /** 131.072 muestras x 4 B = 512 KB. Es calderilla al lado de la geometria. */
+    public static final int BYTES = TEXELS * Integer.BYTES;
+
+    /** Slot del selector de texturas = binding del `@Sampler` en TerrainPipelineBase. */
+    public static final int SLOT = 6;
+
+    /**
+     * [DELTA] P8-bis (2026-10-21): EL SLOT DE LA SOMBRA DE LAS ENTIDADES (1 byte por BLOQUE).
+     *
+     * <p>Es un slot APARTE del campo (6): la sombra tiene su propia resolucion (bloque) y su propio
+     * atlas (1 MB), asi que no puede vivir en el atlas del campo (que es de 2x2x2).</p>
+     *
+     * <p>El binding (10) y el indice de textura (10, por el nombre {@code Sampler10}) son cosas
+     * distintas: el binding es el hueco del descriptor set y el indice lo resuelve
+     * {@code SamplerTextureSlot}. Ver {@code TerrainPipelineBase}.</p>
+     */
+    public static final int SLOT_SHADOW = 10;
+
+    // [DELTA] P8-ter (2026-10-21): LA RESOLUCION DE LA SOMBRA (CONFIGURABLE).
+    //
+    // QUE ES EL "LATTICE" (N): cuantos SUB-BLOQUES tiene cada bloque en el atlas de sombra. El
+    // General (2026-10-21): "la sombra esta algo distanciada del modelo" => porque la silueta se
+    // cuantiza al BLOQUE (hasta 1 bloque de error). Con N=2 la sombra pega al modelo a 1/2 de
+    // bloque; con N=4, a 1/4 (pero el atlas pesa 67 MB).
+    //
+    // EL PRECIO (medido el 2026-10-21 con `scripts/fps_measure.ps1`, 30 mobs): ver `CHANGELOG.md`.
+    // El default (1) es el que salio como "el rendimiento excelente" del General.
+    //
+    // EL LAYOUT (un SOLO layout parametrizado por N, no dos):
+    //   - una seccion = 16^3 bloques = (16N)^3 sub-bloques;
+    //   - el tile = una seccion: las rebanadas de z (16N) en una rejilla de GRID x GRID, cada celda
+    //     de (16N) x (16N) => el tile = (GRID * 16N) de lado, con GRID = ceil(sqrt(16N));
+    //   - el atlas = 16 tiles por fila (el anillo) => 16 * GRID * 16N de lado.
+    //     N=1 => GRID=4 => tile 64  => atlas 1024  (1 MB)
+    //     N=2 => GRID=6 => tile 192 => atlas 3072  (9,4 MB)
+    //     N=4 => GRID=8 => tile 512 => atlas 8192  (67 MB)
+    //
+    // ESPEJO EXACTO del compute `field_shadow.csh` y del include de lectura `organellium_shadow.glsl`:
+    // si divergen, la sombra sale corrida (un bloque).
+    //
+    // POR QUE NO SON `static final`: el nivel se LEЕ al arrancar (el atlas se crea con ese tamano) y
+    // la lectura del archivo del jugador necesita `FMLPaths` (que en el inicializador estatico de
+    // la clase todavia no esta listo) => se calculan en `init()` (ver `initShadowLayout`).
+    public static int SHADOW_LATTICE = 1;
+    /** Los sub-bloques por eje dentro de una seccion (16 bloques * N). */
+    public static int SHADOW_SUB = 16;
+    /** La rejilla de rebanadas de z (ceil(sqrt(SHADOW_SUB)): 4, 6, 8). */
+    public static int SHADOW_GRID = 4;
+    /** El tile = una seccion de sub-bloques (GRID * SUB de lado). */
+    public static int SHADOW_TILE_W = 64;
+    public static int SHADOW_TILE_H = 64;
+    public static int SHADOW_ATLAS_W = TILES_PER_ROW * 64;
+    public static int SHADOW_ATLAS_H = TILES_PER_ROW * 64;
+    public static int SHADOW_TEXELS = SHADOW_ATLAS_W * SHADOW_ATLAS_H;
+
+    /**
+     * [DELTA] P8-ter (2026-10-21): calcula el layout de la sombra con el lattice pedido.
+     *
+     * <p>Se llama UNA vez, al principio de {@link #init()} (antes de crear el atlas).</p>
+     */
+    private static void initShadowLayout() {
+        // [DELTA] LUMINA (2026-10-21): la resolucion la pide el USUARIO (`organellium.lumina.resolution`,
+        // o la clave vieja `organellium.light.shadow.lattice`); el valor effective lo decide
+        // `LuminaConfig.lightResolution()` (que ya aplica el -D > archivo > default y recorta a 1/2/4).
+        int n = team.visceral.organellium.glue.config.LuminaConfig.lightResolution();
+        SHADOW_LATTICE = n;
+        SHADOW_SUB = 16 * n;
+        SHADOW_GRID = (int) Math.ceil(Math.sqrt(SHADOW_SUB));
+        SHADOW_TILE_W = SHADOW_GRID * SHADOW_SUB;
+        SHADOW_TILE_H = SHADOW_TILE_W;
+        SHADOW_ATLAS_W = TILES_PER_ROW * SHADOW_TILE_W;
+        SHADOW_ATLAS_H = TILES_PER_ROW * SHADOW_TILE_H;
+        SHADOW_TEXELS = SHADOW_ATLAS_W * SHADOW_ATLAS_H;
+        // El modo debug de la sombra (instrumento): el mismo camino de lectura (el -D manda).
+        shadowDebug = "true".equalsIgnoreCase(flagString("organellium.light.shadow.debug"));
+    }
+
+    /**
+     * [DELTA] P8-ter (2026-10-21): lee un flag de la LUZ: -D explicito, luego el archivo del
+     * jugador, luego null.
+     *
+     * <p>POR QUE EL ARCHIVO (ademas del -D): el camino de pruebas (los scripts) pasa los flags por
+     * -D al GRADLE, y el CACHE DE CONFIGURACION de Gradle puede reusar una configuracion vieja =>
+     * el cliente recibe el valor de la corrida que creo la cache (medido el 2026-10-21: el flag del
+     * lattice 2 llego como 1). Escribiendo la clave en {@code config/organellium-engine.properties}
+     * (el archivo que el propio juego escribe) el instrumento queda INMUNE a eso: el cliente lo lee
+     * al arrancar.</p>
+     *
+     * <p>EL ORDEN: el -D explicito MANDA (es el contrato del archivo: "los flags -D explicitos
+     * tienen prioridad sobre este archivo").</p>
+     */
+    private static String flagString(String key) {
+        return team.visceral.organellium.glue.config.OrganelliumFlags.get(key);
+    }
+
+    /** Nombre del uniform por el que se resuelve el origen (vec4f_uniformMap). */
+    public static final String UNIFORM = "u_OrgField";
+
+    /** xyz = origen de la caja en bloques RELATIVO A CAMARA; w = habilitado. */
+    private static final MappedBuffer ORG = new MappedBuffer(4 * Float.BYTES);
+
+    /**
+     * [DELTA] F0 (2026-10-19): xyz = origen de la caja en SECCIONES DE MUNDO (exacta, entera); w = 0.
+     *
+     * <p>POR QUE OTRO UNIFORM Y NO REUSAR {@code u_OrgField}: el shader muestrea por posicion de
+     * MUNDO y el indice del anillo depende de la SECCION DE MUNDO. Si el shader dedujera la seccion a
+     * partir de la camara (que es lo que hay en {@code u_OrgField}), la luz se correria un bloque en el
+     * borde de seccion cuando la camara de la CPU y la de la GPU difieren un instante. Con la origen
+     * en secciones EXACTAS, la cuenta es entera y no hay coma flotante en el medio.
+     *
+     * <p>Es el tercer lugar coordinado (campo Java + entrada en {@code Uniforms} + miembro GLSL): los
+     * tres o ninguno.
+     */
+    private static final MappedBuffer ORG_SEC = new MappedBuffer(4 * Float.BYTES);
+
+    private static final int WORKGROUP = 64;
+    /**
+     * [DELTA] F0 (2026-10-19): push constant del horneado = 8 ints = 32 bytes:
+     * {@code secX, secY, secZ} (la seccion de MUNDO que se hornea), {@code range} (el alcance en
+     * bloques), {@code orgX, orgY, orgZ} (la origen de la CAJA en secciones de mundo) y el relleno.
+     *
+     * <p>POR QUE LA CAJA VIAJA EN EL PUSH CONSTANT: la caja se mueve con el jugador y puede moverse
+     * entre el frame que encola el horneado y el dispatch. Si el shader la dedujera, hornearia la
+     * seccion equivocada. Con la caja explicita, el compute DESCARTA (return) la seccion que ya no
+     * esta en la caja.
+     */
+    private static final int PUSH_SIZE = 8 * Integer.BYTES;
+    private static final ByteBuffer PUSH = ByteBuffer.allocateDirect(PUSH_SIZE).order(ByteOrder.nativeOrder());
+
+    private static VulkanImage image;
+    /**
+     * [DELTA] P2 (2026-10-20): EL COMPOSITO (B) = el campo horneado (A) + la luz DINAMICA.
+     *
+     * <p>El VERTEX lee ESTA (es la que se bindea al slot {@link #SLOT}): asi la luz de la antorcha en
+     * la mano pasa por el MISMO volumen, el mismo falloff y la misma oclusion que la de las antorchas
+     * colocadas, y se ve igual POR CONSTRUCCION (antes era un segundo camino por pixel, y se veia
+     * "pesima" comparado con el del mundo: el reporte del General).
+     *
+     * <p>El splat ({@code basic/field_splat/field_splat.csh}) lee A y escribe B, cada frame entero =>
+     * la luz dinamica NO se acumula de un frame a otro.
+     */
+    private static VulkanImage composite;
+    private static ComputePipeline bakePipeline;
+    private static ComputePipeline splatPipeline;
+
+    // ---- [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES ----
+    //
+    // El atlas de sombra: 1 byte por MUESTRA (la misma grilla que el campo), con lo que la entidad
+    // tapa. Lo escribe el compute `basic/field_shadow/field_shadow` (que proyecta la silueta de cada
+    // entidad a lo largo de la luz que la ilumina) y lo lee el composito (`field_splat.csh`), que
+    // hace `luz *= (1 - sombra * k)`.
+    //
+    // TODO EL CALCULO DE LA SOMBRA ES DE GPU: la CPU solo publica la lista de entidades (un memcpy de
+    // un par de KB; el General lo dijo claro: la luz es para GPU, la CPU esta en el worldgen).
+    private static VulkanImage shadowAtlas;
+    private static ComputePipeline shadowPipeline;
+    // [DELTA] P8-ter (2026-10-21): 12 palabras (48 bytes): orgX, orgY, orgZ, range, count, k, strict,
+    // mode, lattice, atlasW, atlasH, pad1. TIENE QUE COINCIDIR con el bloque de push constant de
+    // `field_shadow.csh` (los tres o ninguno).
+    private static final int SHADOW_PUSH_SIZE = 12 * Integer.BYTES;
+    private static final ByteBuffer SHADOW_PUSH =
+            ByteBuffer.allocateDirect(SHADOW_PUSH_SIZE).order(ByteOrder.nativeOrder());
+    private static long shadowRuns;
+
+    // ---- [DELTA] P4 (2026-10-20): EL CACHE DE LA ILUMINACION ----
+        // [DELTA] P4 (2026-10-20): LA SUBIDA (una seccion del cache al atlas) y el READBACK
+    // guardarlo). Los dos son computes propios: el atlas es una imagen de la GPU, y la CPU no
+    // puede escribir en ella ni leerla directamente.
+    private static ComputePipeline uploadPipeline;
+    private static ComputePipeline readbackPipeline;
+    /** El buffer de la subida: los 512 valores de UNA seccion (2 KB). */
+    private static StorageBuffer uploadBuffer;
+    private static final ByteBuffer UPLOAD_STAGING =
+            ByteBuffer.allocateDirect(512 * Integer.BYTES).order(ByteOrder.nativeOrder());
+    /** El buffer del readback: el atlas entero (131.072 uints = 512 KB), legible por la CPU. */
+    private static StorageBuffer readbackBuffer;
+    private static ByteBuffer readbackStaging;
+    /** Las secciones que se suben desde el cache (no se hornean). */
+    private static final int[] CACHED_QUEUE = new int[SLOTS * 3];
+    private static int cachedCount;
+    /** Las secciones horneadas (con su hash de contenido), para guardarlas en el cache. */
+    private static final int[] SAVE_QUEUE = new int[SLOTS * 3];
+    private static final long[] SAVE_HASH = new long[SLOTS * 3];
+    private static int saveCount;
+    /** [DELTA] P4: los frames que faltan para leer el readback (la GPU necesita tiempo). */
+    private static int readbackFrames = -1;
+    /** [DELTA] P4: cuantas secciones havia en la cola cuando se despacho el readback (las que se
+     * leen son esas: las que se anadieron despues todavia no estan en el buffer). */
+    private static int readbackSaveCount;
+    private static long cacheUploads;
+    private static long cacheSaves;
+    private static boolean pipelineFailed;
+    private static boolean layoutReady;
+    private static long bakes;
+    /**
+     * [DELTA] P2 (2026-10-20): CUANTOS SPLATS CORRIERON (telemetria) y cuantas fuentes dinamicas
+     * habia en el ULTIMO. El ultimo numero se usa para decidir si hay que correr el splat con CERO
+     * fuentes (para resetear el composito) o si se puede saltar (el caso normal: la luz dinamica esta
+     * apagada por defecto y el composito ya es el campo horneado).
+     */
+    private static long splats;
+    private static int lastSplatSources;
+
+    /**
+     * [DELTA] P2 (2026-10-19): push constant del SPLAT = 8 ints = 32 bytes:
+     * {@code orgX, orgY, orgZ} (la origen de la CAJA en secciones de mundo) y {@code count} (cuantas
+     * fuentes dinamicas hay). Los rellenos sobran (el compute los exige a 4 bytes).
+     * [DELTA] P3 (2026-10-20): despues del `count` va `kFar` (el peso de la luz TRANSPORTADA, un
+     * float) => el push pasa a {orgX, orgY, orgZ, count, kFar, pad, pad, pad}.
+     */
+    private static final int SPLAT_PUSH_SIZE = 8 * Integer.BYTES;
+    private static final ByteBuffer SPLAT_PUSH =
+            ByteBuffer.allocateDirect(SPLAT_PUSH_SIZE).order(ByteOrder.nativeOrder());
+
+    /** [DELTA] P4 (2026-10-20): los push constants de la SUBIDA (la seccion) y del READBACK (el tamano del atlas). */
+    // [DELTA] P4-fix (2026-10-20): el push de la SUBIDA es de 10 ints (40 bytes), NO de 8: el shader
+    // (`field_upload.csh`) declara 10 uints y el codigo escribia 9 en un buffer de 8 => el noveno
+    // putInt reventaba con BufferOverflowException, y como pasaba en CADA frame, el log se llenaba
+    // de stack traces (eso era parte del "lag" que reporto el General).
+    private static final int UPLOAD_PUSH_SIZE = 10 * Integer.BYTES;
+    private static final ByteBuffer UPLOAD_PUSH =
+            ByteBuffer.allocateDirect(UPLOAD_PUSH_SIZE).order(ByteOrder.nativeOrder());
+    private static final ByteBuffer READBACK_PUSH =
+            ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
+
+    /** Los datos de cada seccion subida (el int[] de 512 muestras). */
+    private static final int[][] CACHED_DATA = new int[SLOTS][];
+
+    /** El hilo que escribe el cache en disco (nunca el del render). */
+    private static final java.util.concurrent.ExecutorService CACHE_WRITER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "OrganelliumCache");
+                t.setDaemon(true);
+                return t;
+            });
+
+    // ---- [DELTA] C3: la lista de secciones sucias ----
+    /**
+     * [DELTA] F0 (2026-10-19): una bandera por slot del ATLAS (o sea, por anillo). La cola es la lista
+     * compacta (el barrido de 256 es gratis, pero la cola evita recorrer las 256 por frame solo para
+     * encontrar las pocas sucias).
+     */
+    private static final boolean[] DIRTY = new boolean[SLOTS];
+
+    /**
+     * [DELTA] P7-fix (2026-10-20): EL TOPE DE LA COLA DE HORNEADO.
+     *
+     * <p>SON 2 x SLOTS, no SLOTS: la cola puede tener DOS entradas del mismo slot (la de la seccion
+     * que salio y la de la que entro, si el mundo cambio entre medias) => con el tope viejo (256) la
+     * cola se llenaba antes de tiempo y las secciones que sobraban se perdian (con el tile
+     * invalidado => NEGRO PARA SIEMPRE).
+     */
+    private static final int QUEUE_MAX = SLOTS * 2;
+
+    /**
+     * [DELTA] P3-fix (2026-10-20): QUE TILES DEL ATLAS TIENEN DATO VALIDO (uno por slot del anillo).
+     *
+     * <p>POR QUE ESTE DATO HACE FALTA: el atlas es un ANILLO por seccion de MUNDO, asi que el tile de
+     * un slot lo hereda la seccion que entra en la caja (con la luz que tenia antes, de otro sitio) y
+     * las secciones que todavia no se han horneado tienen lo que hubiera en la imagen (basura). El
+     * NEAR TIER no le importa (solo lee los tiles cerca de la camara, que estan horneados), pero el FAR
+     * TIER lee TODO el atlas (2048 celdas x 64 muestras) => transportaba esa basura por todo el
+     * volumen: el "velo gris fluctuante" en la noche y las cuevas que no estaban oscuras.
+     *
+     * <p>El far tier consulta esta mascara (un bit por slot) y las celdas cuyo tile no es valido no
+     * aportan luz ni abren sus caras => la luz no se cuela por donde no hay dato.
+     */
+    private static final boolean[] BAKED = new boolean[SLOTS];
+    /** La mascara empaquetada (256 bits = 8 uints), que es lo que se sube a la GPU. */
+    private static final int[] BAKED_MASK = new int[8];
+    private static final ByteBuffer BAKED_STAGING =
+            ByteBuffer.allocateDirect(8 * Integer.BYTES).order(ByteOrder.nativeOrder());
+    private static StorageBuffer bakedMaskBuffer;
+    /** [DELTA] P4-fix: el ultimo numero de tiles validos que se logueo (para no spamear). */
+    private static int lastValidosLog = -1;
+    private static long lastValidosLogNs;
+    /**
+     * [DELTA] F0 (2026-10-19): la cola guarda la SECCION DE MUNDO de cada entrada (3 ints), no el slot.
+     *
+     * <p>POR QUE LA SECCION Y NO EL SLOT: si la caja se mueve entre el marcado y el horneado, un slot
+     * relativo a la caja apuntaria a otra seccion (la luz caeria en el lugar equivocado). Con la
+     * seccion de mundo, el horneado usa la seccion que se marco, y el compute la descarta si ya no esta
+     * dentro de la caja.
+     */
+    private static final int[] QUEUE = new int[QUEUE_MAX * 3];
+    private static int queueCount;
+    private static long bakesTotal;
+    private static long bakesSkippedFrames;
+    /** [DELTA] 2026-10-19: cuantas veces se movio la caja (telemetria del ancla; ver `tick`). */
+    private static long boxMoves;
+
+    /** Ultimo origen visto: si la caja se movio, el mapeo slot -> seccion es OTRO => todo sucio. */
+    private static int lastOriginSx = Integer.MIN_VALUE;
+    private static int lastOriginSy;
+    private static int lastOriginSz;
+    /** Ultimo alcance horneado: si cambia, TODOS los valores guardados son de otro falloff. */
+    private static int lastRange = -1;
+
+    /**
+     * [DELTA] C3: candado de la cola de sucios. Los EVENTOS de bloque (colocar/romper) llegan en el
+     * hilo del SERVIDOR y el horneado corre en el del RENDER (mismo JVM en singleplayer): sin candado,
+     * `queueCount` se corrompe y una seccion marcada se pierde (o el indice se sale del array). El
+     * candado se toma pocas veces por cambio, no por frame.
+     */
+    private static final Object DIRTY_LOCK = new Object();
+
+    /**
+     * [DELTA] C3: posiciones de bloque que cambiaron, pendientes de traducir a secciones sucias.
+     *
+     * <p><b>Por que una cola y no marcar directo desde el evento</b>: `BlockEvent.BreakEvent` y
+     * `EntityPlaceEvent` se disparan ANTES del cambio. Marcar ahi haria hornear el estado VIEJO y la
+     * actualizacion real volveria a esperar el barrido de la grilla (~1 s). Con la cola, el drenado
+     * ocurre en el tick del render SIGUIENTE, cuando el mundo ya cambio.
+     */
+    private static final int[] PENDING_BLOCKS = new int[256 * 3];
+    private static int pendingBlocks;
+
+    // ---- [DELTA] 2026-10-19: LATENCIA (el instrumento) ----
+    /**
+     * [DELTA] 2026-10-19: contador de FRAMES. Sirve para medir la latencia entre "el cambio de bloque
+     * se aplico" y "su seccion se horneo" (que es lo que el General ve como "la luz tarda un
+     * segundo"). No es un invento: es el unico numero que responde la pregunta.
+     */
+    private static long frame;
+    /** [DELTA] 2026-10-19: cambios de bloque aplicados AL INSTANTE (por el drenado). */
+    private static long changesInstant;
+    /** [DELTA] 2026-10-19: frame en el que se aplico el ULTIMO cambio de bloque. */
+    private static long changeFrame = -1;
+    /** [DELTA] 2026-10-19: seccion del ultimo cambio (para poder medir cuando se horneo). */
+    private static int changeSecX = Integer.MIN_VALUE;
+    private static int changeSecY;
+    private static int changeSecZ;
+    /** [DELTA] 2026-10-19: latencia medida (en frames) del ultimo cambio: -1 = todavia no se horneo. */
+    private static long changeLatencyFrames = -1;
+    /** [DELTA] 2026-10-19: cuantas latencias se han medido (y cuantas salieron en el mismo frame). */
+    private static long latencySamples;
+    private static long latencySameFrame;
+
+    private static boolean traced;
+    /**
+     * [DELTA] P7 (2026-10-20): LA VERSION DEL MUNDO (los emisores o la geometria cambiaron).
+     *
+     * <p>Se incrementa cada vez que se marca una seccion como sucia (que pasa cuando cambian los
+     * emisores de una seccion, cuando cambia su solidez, o cuando el jugador coloca/rompe un bloque).
+     * El far tier depende SOLO de eso (no de los valores horneados) => con esta version el gather no
+     * se recalcula frame a frame para obtener el mismo resultado.
+     */
+    private static long worldVersion;
+    /** La ultima version del mundo que vio el far tier (para no recalcularlo si no cambio nada). */
+    private static long lastFarVersion = -1;
+    /**
+     * [DELTA] P6 (2026-10-20): ultima vez que se imprimio la telemetria periodica (ns).
+     *
+     * <p>EMPIEZA EN 0, NO EN {@code Long.MIN_VALUE}: con {@code Long.MIN_VALUE} la resta
+     * {@code nowNs - lastTelemetryNs} DESBORDA (el resultado es negativo) => la comparacion
+     * {@code > 3e9} nunca es cierta => la telemetria se imprimia UNA vez y jamas mas (medido: el
+     * primer log trajo los numeros del primer tick y despues silencio).
+     */
+    private static long lastTelemetryNs;
+    /** Traza de `u_OrgField`: se loguea cuando CAMBIA (bounded), para poder verificarlo en el momento
+     * de la foto y no solo en el primer frame. */
+    private static int originLogs;
+    private static int lastLoggedX = Integer.MIN_VALUE;
+    private static int lastLoggedY;
+    private static int lastLoggedZ;
+
+    private OrganelliumField() {
+    }
+
+    public static VulkanImage image() {
+        return image;
+    }
+
+    public static boolean ready() {
+        return image != null && layoutReady;
+    }
+
+    /**
+     * El TOPE del alcance de la luz directa, en bloques.
+     *
+     * <p>[DELTA] P1 (2026-10-20): antes era el radio de la luz DINAMICA (el slider del jugador). Ahora
+     * es el tope: el alcance real de un emisor es su NIVEL (14-15, el de vanilla) y este valor solo lo
+     * recorta (sirve para el A/B). Con 15 el halo de un cambio son 27 secciones, no 125.
+     */
+    public static int range() {
+        if (RANGE_OVERRIDE > 0) {
+            return Math.max(4, Math.min(RANGE_MAX, RANGE_OVERRIDE));
+        }
+        return LIGHT_LEVEL_MAX;
+    }
+
+    /** Cuantos anillos de secciones hay que mirar (y marcar sucios) para cubrir el alcance. */
+    public static int halo() {
+        int nb = (range() + 15) / 16;
+        return Math.max(1, Math.min(4, nb));
+    }
+
+    /**
+     * El trabajo por frame: asegura la textura y hornea las secciones SUCIAS (hasta
+     * {@link #BAKES_PER_FRAME}).
+     *
+     * <p>[DELTA] P2 (2026-10-20): ademas del horneado, corre el SPLAT de la luz dinamica (la
+     * antorcha en la mano y los mobs van al MISMO volumen que la luz del mundo). Por eso el metodo
+     * necesita el numero de fuentes dinamicas y la posicion de la camara (las fuentes llegan
+     * RELATIVAS a la camara y el campo trabaja en mundo).
+     *
+     * @param dynSources cuantas fuentes dinamicas hay este frame (0 = ninguna).
+     * @param camX la posicion de la camara en el mundo.
+     */
+    public static void tick(VkCommandBuffer cb, int dynSources, double camX, double camY, double camZ) {
+        if (!ENABLED || cb == null) {
+            return;
+        }
+        try {
+            if (!ensureImage() || !ensurePipeline()) {
+                return;
+            }
+            int sx = VoxelOccupancyBuffer.originSx();
+            int sy = VoxelOccupancyBuffer.originSy();
+            int sz = VoxelOccupancyBuffer.originSz();
+            int range = range();
+            boolean firstTime = (lastOriginSx == Integer.MIN_VALUE);
+            boolean originMoved = (sx != lastOriginSx || sy != lastOriginSy || sz != lastOriginSz);
+            boolean rangeMoved = (range != lastRange);
+            if (originMoved || rangeMoved) {
+                int oldX = lastOriginSx;
+                int oldY = lastOriginSy;
+                int oldZ = lastOriginSz;
+                lastOriginSx = sx;
+                lastOriginSy = sy;
+                lastOriginSz = sz;
+                lastRange = range;
+                // [DELTA] F0 (2026-10-19): QUE HAY QUE RE-HORNear. El alcance cambia => TODOS los
+                // valores guardados son de otro falloff. La caja se mueve => con el ANILLO las
+                // secciones que siguen dentro conservan su luz: solo hay que re-hornear la columna que
+                // entra (y el halo de la que sale, que es la que pierde a su vecino).
+                int marked;
+                if (firstTime || rangeMoved) {
+                    marked = markDirtyAllSections();
+                } else {
+                    marked = markDirtyOnBoxMove(oldX, oldY, oldZ);
+                }
+                // [DELTA] 2026-10-19: TELEMETRIA del movimiento de caja. Es el instrumento del bug
+                // "formas de bloques que fluctuan": el ancla (VoxelOccupancyProbe) puede OSCILAR en un
+                // borde de seccion y esto se dispara por frame (256 secciones sucias cada vez). Sin esta
+                // linea, "se mueve cada 16 bloques" y "se mueve cada frame" se ven IDENTICO desde afuera
+                // (las dos son "el campo se ve raro"). Bounded: 20 lineas + 1 cada 50.
+                boxMoves++;
+                if (boxMoves <= 20 || boxMoves % 50 == 0) {
+                    Initializer.LOGGER.info("[OrganelliumField] caja movida #{}: origen=({},{},{}) "
+                                    + "alcance={} => {} secciones sucias (si esto aparece muchas veces por "
+                                    + "segundo, el ANCLA esta oscilando: -Dorganellium.light.box.sticky)",
+                            boxMoves, sx, sy, sz, range, marked);
+                }
+            }
+            // [DELTA] 2026-10-19: EL CAMBIO DE BLOQUE, AL INSTANTE. El camino normal es el tick de la
+            // grilla (`VoxelOccupancyProbe.tick`), que corre ANTES que este y deja el dato ya subido
+            // a la GPU; esta llamada es el CAMINO DE RESERVA (si la grilla no corrio este frame, el
+            // cambio se aplica ahora y la GPU lo ve en el siguiente: un frame de diferencia, no un
+            // segundo).
+            // [DELTA] 2026-10-19: LA SEGUNDA LLAMADA A `applyPendingBlockChanges` SE QUITA.
+            // Escribe los emisores en el staging DESPUES de que `SectionEmitters.tick` los subiera a
+            // la GPU => el staging y la GPU quedan con distinto contenido, y el compute puede hornear
+            // con los emisores VIEJOS (la sonda [FieldProbe] lo delata: la GPU con menos luz que el
+            // espejo de CPU). El camino correcto es el de `VoxelOccupancyProbe.tick`, que corre
+            // ANTES de las dos subidas.
+            long bakesBefore = bakes;
+            // [DELTA] P4 (2026-10-20): PRIMERO LAS SECCIONES DEL CACHE (aparecen al instante, sin
+            // hornear), y despues el horneado de las que no estan en el cache.
+            int cachedBefore = cachedCount;
+            uploadCached(cb);
+            bake(cb, range);
+            // [DELTA] P3 (2026-10-20): EL FAR TIER (el grafo de celdas con propagacion).
+            //
+            // EL ORDEN importa: (1) el near tier esta al dia (el horneado); (2) el far tier recalcula
+            // su FUENTE y la APERTURA si el near cambio (o si la caja se movio => las celdas del mundo
+            // cambiaron de slot => hay que resetear la luz); (3) las iteraciones de Jacobi (la
+            // propagacion, K por frame); (4) el composito, que suma la luz transportada al near tier.
+            //
+            // La fuente se recalcula SOLO cuando el near cambio: el costo son 2048 celdas x 64
+            // muestras => 131.000 lecturas (no es gratis, pero tampoco es por frame).
+            // [DELTA] P4: las secciones del cache tambien cambian el near tier (se suben tal cual) => el far
+            // tier tiene que recalcular su fuente.
+            boolean nearChanged = (bakes != bakesBefore) || (cachedBefore > 0);
+            // [DELTA] P7 (2026-10-20): EL FAR TIER YA NO SE RECALCULA CADA FRAME.
+            //
+            // QUE DEPENDE EL FAR TIER DE: los EMISORES y la GEOMETRIA (la visibilidad). NO depende de
+            // los valores horneados del near tier (que cambian cada vez que se re-hornea una seccion,
+            // o sea, casi siempre). Antes se recalculaba con cada horneado => 2048 celdas x 27
+            // secciones x la visibilidad, frame a frame, para obtener el MISMO resultado.
+            // AHORA: se recalcula cuando el MUNDO cambia de verdad (un emisor nuevo, un bloque
+            // colocado/roto) o cuando la caja se mueve (las celdas son de mundo).
+            boolean worldChanged = (worldVersion != lastFarVersion);
+            // [DELTA] P3-fix: la mascara de tiles validos se sube ANTES de que la lean el far tier y
+            // el composito (los dos la necesitan). Va fuera del `if` del far tier porque el composito
+            // la usa siempre.
+            uploadBakedMask(cb);
+            if (OrganelliumFarField.ENABLED) {
+                // [DELTA] P5: el far tier ahora es un GATHER (no una difusion): se recalcula cuando
+                // cambia el near tier o la caja (no hace falta reset ni iteraciones).
+                OrganelliumFarField.updateSource(cb, worldChanged || originMoved || firstTime);
+                lastFarVersion = worldVersion;
+                // [DELTA] P7.4 (2026-10-20): EL REBOTE corre TODOS los frames (es lo que acumula los
+                // saltos: cada frame la luz recorre una celda mas => los rebotes de 2, 3 y 4 saltos
+                // salen gratis, con un frame de retardo por salto, que es el retardo que aceptamos).
+                OrganelliumFarField.updateBounce(cb);
+            }
+            // [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (despues del horneado: lee el campo
+            // horneado y escribe el composito). Las fuentes se suben por transferencia y el compute las
+            // lee; la barrera de la subida la pone el propio splat.
+            if (dynSources > 0) {
+                DynLightSplatSources.upload(cb, camX, camY, camZ);
+            }
+            // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES (antes del splat, que la lee).
+            // La CPU solo publica la lista de entidades (un memcpy); el calculo de la sombra es TODO
+            // de GPU (el compute `field_shadow`).
+            if (EntityShadowSources.ENABLED) {
+                EntityShadowSources.upload(cb, camX, camY, camZ);
+            }
+            shadowEntities(cb);
+            splat(cb, dynSources);
+            // [DELTA] P4 (2026-10-20): GUARDAR EL CACHE. Solo con la cola de horneado VACIA (el juego
+            // quieto): el readback del atlas es un STALL (la CPU espera a la GPU) y hacerlo mientras
+            // se camina costaria FPS. La escritura al disco va en un hilo aparte.
+            saveToCache(cb);
+            // El fragment lo lee como sampler: el binding tiene que estar puesto CADA frame (el
+            // selector puede rebindearse, y `bindShaderTextures` corre antes de cada dibujo del
+            // terreno). `bindOwnedTexture` marca el slot para que ese rebind NO lo pise con blanco.
+            // [DELTA] P2 (2026-10-20): lo que se bindea es el COMPOSITO (B = campo + luz dinamica),
+            // no el horneado (A). El codigo de muestreo del shader no cambia: es la misma textura.
+            VTextureSelector.bindOwnedTexture(SLOT, composite);
+            // [DELTA] P8-bis (2026-10-21): EL ATLAS DE SOMBRA (1 byte por BLOQUE) al slot 10, que es
+            // el que lee el VERTEX del terreno. Mismo mecanismo que el composite: `bindOwnedTexture`
+            // lo marca como "de Organellium" para que el rebind del vendor no lo pise con blanco.
+            if (shadowAtlas != null) {
+                VTextureSelector.bindOwnedTexture(SLOT_SHADOW, shadowAtlas);
+            }
+            // [DELTA] P6 (2026-10-20): LA TELEMETRIA PERIODICA.
+            //
+            // POR QUE UN LOG Y NO SOLO UN COMANDO: el General prueba en JUEGO NORMAL y no quiere
+            // comandos que recordar. Con esta linea, el log dice SOLO lo que hace falta para saber si
+            // el near tier tiene materia prima:
+            //   emisores=0            => no hay ninguna luz colocada en la caja => el campo esta
+            //                             NECESARIAMENTE negro (no hay luz de bloques ni color).
+            //   seccionesViejas>0     => hay secciones de la caja con el dato de otra => la luz que
+            //                             se ve es de otro sitio (la "filtracion").
+            //   tilesValidos=0        => la mascara no llega a la GPU => el composito BORRA la luz
+            //                             horneada (el sintoma: "no hay luz en absoluto").
+            long nowNs = System.nanoTime();
+            if (nowNs - lastTelemetryNs > 3_000_000_000L) {
+                lastTelemetryNs = nowNs;
+                // [DELTA] P6 (2026-10-20): EL INDICE DEL JUGADOR DENTRO DE LA CAJA. Es EL numero que
+                // demuestra si el campo lo cubre: si sale fuera (o negativo), el campo NO existe para el
+                // jugador (su luz y sus sombras son 0) y el mundo se ve 100% vanilla. La caja es de
+                // 8x4x8 secciones => los indices validos son 0..7, 0..3, 0..7.
+                int pxs = (int) Math.floor(camX / 16.0);
+                int pys = (int) Math.floor(camY / 16.0);
+                int pzs = (int) Math.floor(camZ / 16.0);
+                Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
+                                + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
+                                + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
+                                + "jugadorEnLaCaja=({},{},{})",
+                        SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
+                        staleSections(), tilesValidos(), bakes, queueCount,
+                        invalidosEnCaja(), huerfanos(),
+                        VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
+                        pxs - VoxelOccupancyBuffer.originSx(),
+                        pys - VoxelOccupancyBuffer.originSy(),
+                        pzs - VoxelOccupancyBuffer.originSz());
+            }
+        } catch (Throwable t) {
+            pipelineFailed = true;
+            Initializer.LOGGER.error("[OrganelliumField] el horneado fallo", t);
+        } finally {
+            // [DELTA] 2026-10-19: EL FRAME SE CUENTA AL FINAL, no al principio. Motivo: el drenado
+            // de los cambios de bloque corre ANTES de este metodo (en el tick de la grilla) y el
+            // horneado corre aqui => si el contador subiera al principio, el drenado y el horneado
+            // verian numeros distintos y la latencia mediria 1 frame de mas. Con el contador al
+            // final, "latencia=0" significa exactamente "el cambio se ve en el MISMO frame".
+            frame++;
+        }
+    }
+
+    /**
+     * Anota un bloque que cambio. NO marca sucio todavia: ver {@link #PENDING_BLOCKS}.
+     *
+     * <p>[DELTA] 2026-10-19: QUIEN LLAMA ESTO. El camino real es el cliente: el mixin
+     * {@code render/mixin/lighting/MixinClientLevelBlockChange} engancha
+     * {@code ClientLevel.setServerVerifiedBlockState} (la unica escritura de bloque verificada por el
+     * servidor que llega al cliente). Los eventos de bloque de NeoForge ({@code BlockEvent.BreakEvent}
+     * y {@code BlockEvent.EntityPlaceEvent}) NO sirven para esto: se disparan en el SERVIDOR
+     * (comprobado en las fuentes de NeoForge 21.1.250) y el subscriber era {@code Dist.CLIENT} =&gt;
+     * nunca se ejecutaban en el cliente (codigo muerto).
+     */
+    public static void noteBlockChange(int x, int y, int z) {
+        if (!ENABLED) {
+            return;                           // el sistema de luz esta apagado: no encolar nada
+        }
+        synchronized (DIRTY_LOCK) {
+            if (pendingBlocks + 3 <= PENDING_BLOCKS.length) {
+                PENDING_BLOCKS[pendingBlocks++] = x;
+                PENDING_BLOCKS[pendingBlocks++] = y;
+                PENDING_BLOCKS[pendingBlocks++] = z;
+            }
+        }
+    }
+
+    /**
+     * [DELTA] 2026-10-19: APLICA LOS CAMBIOS DE BLOQUE AL INSTANTE. Es el arreglo de la LATENCIA
+     * ("al colocar un bloque, la luz tarda un segundo en aparecer").
+     *
+     * <p>POR QUE ESTO Y NO SOLO MARCAR SUCIO: el horneado lee DOS datos que vivian en un barrido
+     * AMORTIZADO de 4 secciones por frame (=> 256/4 = 64 frames = ~1 s a 60 fps):
+     * <ul>
+     *   <li>la GRILLA de ocupacion (que bloque ocluye): si el muro que pone el jugador no esta en la
+     *       grilla, la luz lo ATRAVIESA (el reporte "sigue iluminando a traves");</li>
+     *   <li>los EMISORES de la seccion: si la antorcha que acaba de poner no esta en la lista, el
+     *       shader no la ve y la luz tarda ~1 s en aparecer.</li>
+     * </ul>
+     * Marcar la seccion como sucia solo hace que se RE-HORNEE, pero con el dato viejo => el mismo
+     * resultado. Por eso el cambio se aplica aqui, en el tick de la grilla, ANTES de subirla a la GPU.
+     *
+     * <p>POR QUE SE LLAMA DESDE EL TICK DE LA GRILLA ({@code VoxelOccupancyProbe.tick}) Y NO DESDE
+     * ESTE: el orden del frame es grilla -> emisores -> horneado. Si el cambio se aplicara aqui (en el
+     * horneado), la grilla y los emisores se{subieron} con el dato viejo y el efecto tardaria UN frame
+     * mas. Con este orden, el cambio se ve en el MISMO frame en que se aplica.
+     *
+     * <p>EL COSTO: un cambio de bloque cuesta DOS refrescos de seccion (la grilla y los emisores:
+     * 2 x 4096 lecturas de bloque, ~0,2 ms) y SOLO si la seccion es nueva en esta pasada. Los
+     * eventos de bloque son raros (el jugador coloca/rompe), asi que no hay presupuesto que repartir.
+     * Un muro de 20 bloques en la misma seccion = 1 refresco, no 20.
+     */
+    public static void applyPendingBlockChanges(LevelReader level) {
+        if (level == null) {
+            return;                           // sin mundo: no hay nada que leer (se intenta luego)
+        }
+        int[] scratch = new int[3 * 64];
+        // Las secciones ya barreadas en esta pasada (un muro de 20 bloques = 1 barrido, no 20).
+        long[] doneSections = new long[64];
+        int doneCount = 0;
+        while (true) {
+            int n;
+            synchronized (DIRTY_LOCK) {
+                n = Math.min(64, pendingBlocks / 3);
+                if (n == 0) {
+                    return;
+                }
+                System.arraycopy(PENDING_BLOCKS, 0, scratch, 0, n * 3);
+                int rest = pendingBlocks - n * 3;
+                System.arraycopy(PENDING_BLOCKS, n * 3, PENDING_BLOCKS, 0, rest);
+                pendingBlocks = rest;
+            }
+            for (int i = 0; i < n; i++) {
+                int x = scratch[i * 3];
+                int y = scratch[i * 3 + 1];
+                int z = scratch[i * 3 + 2];
+                int sx = x >> 4;
+                int sy = y >> 4;
+                int sz = z >> 4;
+                // Una seccion se trabaja UNA SOLA VEZ por pasada (un muro de 20 bloques en la misma
+                // seccion = 1 refresco, no 20).
+                long key = sectionKey(sx, sy, sz);
+                boolean already = false;
+                for (int k = 0; k < doneCount; k++) {
+                    if (doneSections[k] == key) {
+                        already = true;
+                        break;
+                    }
+                }
+                if (!already) {
+                    if (doneCount < doneSections.length) {
+                        doneSections[doneCount++] = key;
+                    }
+                    // (1) LA GRILLA: la seccion entera del bloque, YA. Antes esto tardaba hasta 1 s
+                    // (el barrido de 4 secciones por frame) y, peor, NUNCA reflejaba el cambio (la
+                    // cache por seccion no se invalidaba). `refreshSection` invalida la cache y
+                    // reescribe la seccion en el staging (que es lo que se sube a la GPU y lo que lee
+                    // el espejo de CPU).
+                    //
+                    // [DELTA] P8 (2026-10-21): `invalidateCache = true` => la cache de esta seccion
+                    // se invalida y se RELEE EL MUNDO => el bloque nuevo entra en la grilla => el
+                    // march de oclusion lo ve => EL MURO TAPA (era el bug: la cache no se invalidaba
+                    // nunca, asi que la luz atravesaba todo lo que el jugador ponia).
+                    VoxelOccupancyBuffer.refreshSection(level, sx, sy, sz, true);
+                    // (2) LOS EMISORES de la seccion, ya: si no, la antorcha recien puesta no existe
+                    // para el shader hasta el siguiente barrido (~1 s).
+                    SectionEmitters.writeSlot(level, VoxelOccupancyBuffer.ringSlot(sx, sy, sz), sx, sy, sz);
+                }
+                // (3) EL CAMPO: la seccion cambiada y su halo. `markDirtyAroundWorld` los empuja del
+                // mas lejos al mas cerca => la seccion cambiada se hornea PRIMERO (en este frame).
+                markDirtyAroundWorld(sx, sy, sz);
+                changesInstant++;
+                changeFrame = frame;
+                changeSecX = sx;
+                changeSecY = sy;
+                changeSecZ = sz;
+                changeLatencyFrames = -1;
+            }
+        }
+    }
+
+    /**
+     * Clave de seccion para deduplicar los barridos de emisores de una misma pasada.
+     *
+     * <p>[DELTA] 2026-10-19: NO SE PUEDE EMPAQUETAR CON SHIFTS. La version anterior
+     * ({@code (sx << 42) | (sy << 21) | sz}) rompe con coordenadas NEGATIVAS: el signo de {@code sx}
+     * llena los bits altos y el OR se come los de {@code sy} y {@code sz} =&gt; dos secciones
+     * distintas podem dar la MISMA clave =&gt; se saltaria el barrido de emisores de una seccion
+     * =&gt; la antorcha recien puesta no aparece hasta el barrido (la latencia que se queria
+     * arreglar). Aqui se mezcla con multiplicadores impares (un hash): lo unico que hace falta es
+     * que dos secciones distintas NO den la misma clave.
+     */
+    private static long sectionKey(int sx, int sy, int sz) {
+        long h = (long) sx * 0x9E3779B97F4A7C15L;
+        h ^= (long) sy * 0xC2B2AE3D27D4EB4FL;
+        h ^= (long) sz * 0x165667B19E3779F9L;
+        return h;
+    }
+
+    /**
+     * [DELTA] F0 (2026-10-19): marca una seccion de MUNDO (y su halo) como sucia: su luz y su
+     * oclusion cambiaron.
+     *
+     * <p>La seccion es de MUNDO (no la posicion dentro de la caja) y la bandera va por el ANILLO (una
+     * bandera por slot del atlas). El halo se recorta a la CAJA: fuera de la caja no hay dato (ni de
+     * emisores ni de solidez) => hornearlo seria trabajo tirado.
+     *
+     * <p>[DELTA] 2026-10-19: ORDEN POR DISTANCIA (del halo mas LEJOS al mas cerca). La cola se
+     * consume del FONDO (LIFO) => lo ULTIMO que se empuja es lo PRIMERO que se hornea. Con este
+     * orden, la seccion que cambio (la que el jugador esta mirando) se hornea en el PRIMER frame y
+     * sus vecinas en los siguientes. Antes el orden era el del bucle (dx,dy,dz) y la seccion
+     * cambiada podia quedar en medio de la cola => el cambio se notaba ~0,3 s tarde (que es lo que
+     * el General ve como "la luz tarda un segundo": el halo son cientos de secciones y el
+     * presupuesto por frame son 8).
+     */
+    public static void markDirtyAroundWorld(int wx, int wy, int wz) {
+        // [DELTA] P7 (2026-10-20): EL MUNDO CAMBIO (los emisores o la geometria). El far tier depende
+        // de esto => su gather se recalcula. Sin esta seÃ±al, el far tier se recalculaba en cada
+        // horneado (frame a frame) para obtener el mismo resultado.
+        worldVersion++;
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return;                       // la caja todavia no existe
+        }
+        int nb = halo();
+        // [DELTA] 2026-10-19: una CORTEZA por iteracion (de lejos a cerca). La distancia es la de
+        // CHEBYSHEV (la de las secciones: el halo son anillos de secciones, no una esfera).
+        for (int shell = nb; shell >= 0; shell--) {
+            for (int dy = -shell; dy <= shell; dy++) {
+                for (int dz = -shell; dz <= shell; dz++) {
+                    for (int dx = -shell; dx <= shell; dx++) {
+                        int adx = dx < 0 ? -dx : dx;
+                        int ady = dy < 0 ? -dy : dy;
+                        int adz = dz < 0 ? -dz : dz;
+                        int d = adx > ady ? (adx > adz ? adx : adz) : (ady > adz ? ady : adz);
+                        if (d != shell) {
+                            continue;       // solo la corteza de este radio
+                        }
+                        int nx = wx + dx;
+                        int ny = wy + dy;
+                        int nz = wz + dz;
+                        int rx = nx - ox;
+                        int ry = ny - oy;
+                        int rz = nz - oz;
+                        if (rx < 0 || rx >= BOX_X || ry < 0 || ry >= BOX_Y || rz < 0 || rz >= BOX_Z) {
+                            continue;       // fuera de la caja: sin dato
+                        }
+                        pushDirty(nx, ny, nz);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Marca sucio por POSICION DE BLOQUE de MUNDO. Lo usan los eventos de colocacion/ruptura (via
+     * instantanea, sin esperar el barrido de la grilla) y el refresco de la grilla.
+     */
+    public static void markDirtyAtBlock(int worldX, int worldY, int worldZ) {
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return;
+        }
+        int sx = (worldX >> 4) - ox;
+        int sy = (worldY >> 4) - oy;
+        int sz = (worldZ >> 4) - oz;
+        if (sx < 0 || sx >= BOX_X || sy < 0 || sy >= BOX_Y || sz < 0 || sz >= BOX_Z) {
+            return;                       // fuera de la caja: el campo no la cubre
+        }
+        markDirtyAroundWorld(worldX >> 4, worldY >> 4, worldZ >> 4);
+    }
+
+    /**
+     * [DELTA] F0 (2026-10-19): TODAS las secciones de la caja. Se usa solo cuando el ALCANCE de la luz
+     * cambia (el falloff guardado es de otro) y en la PRIMERA vez (no hay nada horneado todavia).
+     *
+     * <p>ORDEN POR DISTANCIA AL JUGADOR. La cola se consume del FONDO (LIFO), asi que para que lo
+     * PRIMERO que se hornee sea lo que el jugador esta mirando, se empuja del mas LEJOS al mas cerca.
+     * El centro de la caja ES el jugador (el ancla es su seccion) => no hace falta Minecraft aca.
+     *
+     * @return cuantas secciones quedaron marcadas
+     */
+    public static int markDirtyAllSections() {
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return 0;
+        }
+        int cx = ox + BOX_X / 2;
+        int cy = oy + BOX_Y / 2;
+        int cz = oz + BOX_Z / 2;
+        int[] order = new int[SLOTS];
+        for (int i = 0; i < SLOTS; i++) {
+            order[i] = i;
+        }
+        // Selection sort por distancia DESCENDENTE (n = 256 => 32K comparaciones: una vez cada
+        // varios segundos, 0,1 ms: irrelevante al lado del re-horneado que dispara).
+        for (int i = 0; i < SLOTS; i++) {
+            int best = i;
+            int bestD = -1;
+            for (int j = i; j < SLOTS; j++) {
+                int s = order[j];
+                int x = s % BOX_X;
+                int rest = s / BOX_X;
+                int z = rest % BOX_Z;
+                int y = rest / BOX_Z;
+                int dx = x - cx;
+                int dy = y - cy;
+                int dz = z - cz;
+                int d = dx * dx + dy * dy + dz * dz;
+                if (d > bestD) {
+                    bestD = d;
+                    best = j;
+                }
+            }
+            int tmp = order[i];
+            order[i] = order[best];
+            order[best] = tmp;
+        }
+        synchronized (DIRTY_LOCK) {
+            queueCount = 0;
+            for (int i = 0; i < SLOTS; i++) {
+                DIRTY[i] = false;
+            }
+            // Del mas lejos al mas cerca => el LIFO saca primero lo mas cerca del jugador.
+            for (int i = 0; i < SLOTS; i++) {
+                int s = order[i];
+                int bx = s % BOX_X;
+                int rest = s / BOX_X;
+                int bz = rest % BOX_Z;
+                int by = rest / BOX_Z;
+                pushDirty(ox + bx, oy + by, oz + bz);
+            }
+        }
+        return SLOTS;
+    }
+
+    /**
+     * [DELTA] F0 (2026-10-19): el halo de la COLUMNA QUE SALE (las secciones que pierden a su
+     * vecino) es parte del arreglo.
+     *
+     * <p>POR QUE: el compute solo mira vecinos DENTRO de la caja. Al mover la caja, la seccion que
+     * SALE ya no es vecina de nadie =&gt; las secciones que quedan (y que estaban a su alcance)
+     * PIERDEN su luz =&gt; su valor cambia y hay que re-hornearlas. Sin re-hornearlas, el atlas queda
+     * con la luz de la ventana anterior y la sonda [FieldProbe] reporta un DESAJUSTE (la suma del
+     * atlas no es la de la referencia). El costo: el halo son `2*halo()+1` columnas en vez de una.
+     *
+     * <p>El kill-switch {@code -Dorganellium.light.field.ring.trailing=false} apaga ese halo (solo se
+     * re-hornea la columna que entra: 32-64 secciones). Es mas rapido, pero la sonda PUEDE dar
+     * DESAJUSTES =&gt; es un instrumento de MEDIDA, no un modo de produccion.
+     */
+    private static final boolean RING_TRAILING =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.ring.trailing", "true"));
+
+    /**
+     * [DELTA] F0 (2026-10-19): LA CAJA SE MOVIO. Que hay que re-hornear (y que NO).
+     *
+     * <p>Con el ANILLO, el slot de una seccion de MUNDO no depende de la caja => las secciones que
+     * SIGUEN dentro de la caja conservan su luz (no hay que re-hornear las 256: eso era el 0,53 s
+     * medido, y durante ese tiempo el atlas describia OTRA seccion =&gt; "la luz fluctua" y "se filtra
+     * luz cerca mio", los dos reportes del General).
+     *
+     * <p>Lo que SI hay que re-hornear:
+     * <ul>
+     *   <li>La COLUMNA QUE ENTRA: son las secciones nuevas de la caja. Su dato (emisores y solidez)
+     *       no estaba, y ademas aporta a sus vecinas (de ahi el halo).</li>
+     *   <li>El HALO DE LA COLUMNA QUE SALE: las secciones que quedan dentro de la caja pero que
+     *       TENIAN en cuenta a la seccion que sale cambian de valor, porque el compute solo mira
+     *       vecinos DENTRO de la caja (fuera no hay dato). Sin re-hornearlas, el atlas queda con la
+     *       luz de la ventana anterior y la sonda [FieldProbe] reportaria un DESAJUSTE.</li>
+     * </ul>
+     *
+     * <p>Devuelve cuantas secciones quedan marcadas (telemetria: "se movio la caja" y "se marcaron
+     * 32" es el dato que dice si el arreglo funciona).
+     */
+    private static int markDirtyOnBoxMove(int oldX, int oldY, int oldZ) {
+        int nx = VoxelOccupancyBuffer.originSx();
+        int ny = VoxelOccupancyBuffer.originSy();
+        int nz = VoxelOccupancyBuffer.originSz();
+        if (nx == Integer.MIN_VALUE) {
+            return 0;
+        }
+        int[] marks = new int[SLOTS * 3];
+        int[] dist = new int[SLOTS];
+        int n = 0;
+        for (int bx = 0; bx < BOX_X; bx++) {
+            for (int by = 0; by < BOX_Y; by++) {
+                for (int bz = 0; bz < BOX_Z; bz++) {
+                    int wx = nx + bx;
+                    int wy = ny + by;
+                    int wz = nz + bz;
+                    // (1) LA SECCION QUE SIGUE DENTRO DE LA CAJA NO SE TOCA.
+                    //
+                    // POR QUE (el bug del 2026-10-20: "tras poner una antorcha la luz desaparece
+                    // permanentemente tras unos segundos y la luz parpadea cada tanto antes de
+                    // desaparecer, el parpadeo es lento y de oscuridad a luz total"):
+                    // el slot del ANILLO de una seccion es funcion de la seccion de MUNDO => una
+                    // seccion que sigue dentro conserva su slot Y su tile horneado. Y su LUZ no
+                    // cambio: la luz de una seccion es una propiedad del MUNDO (los emisores de su
+                    // halo), no de la caja.
+                    // ANTES se marcaba el "halo del eje que se movio" => en una caja de 8x4x8
+                    // secciones, cualquier movimiento vertical marcaba las 256 => la MASCARA de
+                    // tiles validos se ponia a CERO en toda la caja => el composito (que borra el
+                    // tile invalido) dejaba el mundo SIN LUZ DE BLOQUES => y el horneado (8
+                    // secciones por frame) tardaba 32 frames en volver => con el juego a 5-20 fps
+                    // eran de 1 a 6 SEGUNDOS de oscuridad que volvian DE A POCO (el "parpadeo
+                    // lento de oscuridad a luz total"). Y si la caja se movia otra vez en medio,
+                    // la cola se llenaba y algunas secciones se perdian => su tile quedaba NEGRO
+                    // PARA SIEMPRE ("la luz desaparece y no vuelve").
+                    if (wx >= oldX && wx < oldX + BOX_X
+                            && wy >= oldY && wy < oldY + BOX_Y
+                            && wz >= oldZ && wz < oldZ + BOX_Z) {
+                        continue;
+                    }
+                    // (2) LA QUE ENTRA: su slot del anillo lo hereda la que salio (datos de otro
+                    // sitio) => hay que re-hornearla. Y SOLO ella.
+                    int dx = bx - BOX_X / 2;
+                    int dy = by - BOX_Y / 2;
+                    int dz = bz - BOX_Z / 2;
+                    dist[n] = dx * dx + dy * dy + dz * dz;
+                    marks[n * 3] = wx;
+                    marks[n * 3 + 1] = wy;
+                    marks[n * 3 + 2] = wz;
+                    n++;
+                }
+            }
+        }
+        // Selection sort por distancia DESCENDENTE (el LIFO saca primero lo mas cerca del jugador).
+        for (int i = 0; i < n; i++) {
+            int best = i;
+            int bestD = -1;
+            for (int j = i; j < n; j++) {
+                if (dist[j] > bestD) {
+                    bestD = dist[j];
+                    best = j;
+                }
+            }
+            if (best != i) {
+                int t0 = marks[i * 3];
+                int t1 = marks[i * 3 + 1];
+                int t2 = marks[i * 3 + 2];
+                marks[i * 3] = marks[best * 3];
+                marks[i * 3 + 1] = marks[best * 3 + 1];
+                marks[i * 3 + 2] = marks[best * 3 + 2];
+                marks[best * 3] = t0;
+                marks[best * 3 + 1] = t1;
+                marks[best * 3 + 2] = t2;
+                int td = dist[i];
+                dist[i] = dist[best];
+                dist[best] = td;
+            }
+        }
+        synchronized (DIRTY_LOCK) {
+            // [DELTA] P6 (2026-10-20): EL SCROLL DE LA MASCARA (la pieza que faltaba).
+            //
+            // EL ATLAS ES UN ANILLO (el "scroll"): el slot de una seccion es su posicion de MUNDO
+            // modulo el tamano de la caja => cuando la caja se mueve, la seccion que ENTRA recibe el
+            // slot de la que SALIO => SU TILE TIENE LA LUZ DE OTRO SITIO.
+            //
+            // El ANILLO (el scroll) es lo que hace barato el movimiento (las secciones que siguen
+            // dentro conservan su luz, sin re-hornear las 256). Lo que faltaba era el LIBRO DE CUENTAS
+            // del scroll: la MASCARA de tiles validos. Sin invalidarla, el composito leia el tile
+            // ajeno como si fuera el suyo => la luz filtrada de otra seccion (el reporte del General:
+            // "filtraciones de color rojo al sobrevolar, muy esporadicas y sin origen aparente") y los
+            // parches que aparecen y desaparecen.
+            //
+            // EL ARREGLO: al moverse la caja, los tiles de las secciones que ENTRAN se INVALIDAN (la
+            // mascara los pone a 0 => sin luz filtrada) y se re-hornEAN (el horneado los vuelve a
+            // marcar como validos). Es el scroll completo: los datos se mueven con la caja Y el libro
+            // de cuentas se actualiza con ellos.
+            // [DELTA] P7-fix (2026-10-20): SOLO LAS QUE ENTRAN. Las que siguen dentro conservan su
+            // tile (y su luz) => la mascara NO se toca ahi => el mundo no se apaga cuando la caja se
+            // mueve (el bug: "la luz desaparece y no vuelve", con parpadeo lento).
+            // La mascara de las que ENTRAN se invalida aqui (una vez por seccion, con su slot).
+            // Primero se sacan las entradas que ya no estan en la caja: hornearlas es trabajo tirado
+            // (el compute las descarta) y ocupan el slot del anillo de la seccion que ENTRO.
+            dropStaleQueue(nx, ny, nz);
+            for (int i = 0; i < n; i++) {
+                int wx = marks[i * 3];
+                int wy = marks[i * 3 + 1];
+                int wz = marks[i * 3 + 2];
+                int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+                // La entrada VIEJA de ese slot (la de la seccion que salio) se saca: si se dejara,
+                // la seccion que entra no se podria encolar (la bandera DIRTY sigue levantada) y su
+                // luz no se calcularia NUNCA (su tile se queda NEGRO PARA SIEMPRE).
+                removeQueueSlot(slot);
+                BAKED[slot] = false;
+                pushDirty(wx, wy, wz);
+            }        }
+        return n;
+    }
+
+    /**
+     * [DELTA] F0 (2026-10-19): los valores de UN eje que quedan afectados por el movimiento de la
+     * caja en ese eje. El array es de posiciones RELATIVAS a la caja nueva.
+     *
+     * <p>Se marcan los valores que ENTRAN (no estaban en la caja vieja: su dato es nuevo) y, solo si
+     * {@code markLeaving} esta puesto, los valores que SALEN (estaban en la vieja y ya no: sus vecinas
+     * pierden a su vecino). El halo (los {@code nb} anillos de secciones de alcance) se aplica a los
+     * dos.
+     */
+    private static boolean[] axisAffected(int oldOrigin, int newOrigin, int size, int nb,
+                                          boolean markLeaving) {
+        boolean[] flags = new boolean[size];
+        if (oldOrigin == newOrigin) {
+            return flags;
+        }
+        int enterLo;
+        int enterHi;
+        int leaveLo;
+        int leaveHi;
+        if (newOrigin > oldOrigin) {
+            enterLo = oldOrigin + size;      // el primero que entra
+            enterHi = newOrigin + size - 1;  // el ultimo
+            leaveLo = oldOrigin;             // el primero que sale
+            leaveHi = newOrigin - 1;         // el ultimo
+        } else {
+            enterLo = newOrigin;
+            enterHi = oldOrigin - 1;
+            leaveLo = newOrigin + size;
+            leaveHi = oldOrigin + size - 1;
+        }
+        // ENTRA: se recorta al rango de la caja nueva.
+        for (int v = Math.max(enterLo, newOrigin); v <= Math.min(enterHi, newOrigin + size - 1); v++) {
+            markAxisRange(flags, newOrigin, v, nb, size);
+        }
+        // SALE: se recorta al rango de la caja vieja.
+        if (markLeaving) {
+            for (int v = Math.max(leaveLo, oldOrigin); v <= Math.min(leaveHi, oldOrigin + size - 1); v++) {
+                markAxisRange(flags, newOrigin, v, nb, size);
+            }
+        }
+        return flags;
+    }
+
+    /** Marca las posiciones de la caja nueva que estan a `nb` secciones (o menos) de `worldValue`. */
+    private static void markAxisRange(boolean[] flags, int newOrigin, int worldValue, int nb, int size) {
+        int rlo = worldValue - nb - newOrigin;
+        int rhi = worldValue + nb - newOrigin;
+        for (int r = Math.max(0, rlo); r <= Math.min(size - 1, rhi); r++) {
+            flags[r] = true;
+        }
+    }
+
+    /**
+     * Saca de la cola las secciones que ya no estan en la caja (la caja se movio entre el marcado y el
+     * horneado) y libera su bandera.
+     *
+     * <p>POR QUE IMPORTA: una entrada vieja ocupa el slot del ANILLO de la seccion que ENTRO (el
+     * anillo tiene periodo BOX). Si se dejara, la seccion nueva no se podria encolar (la bandera
+     * sigue levantada) y su luz nunca se calcularia.
+     */
+    private static void dropStaleQueue(int ox, int oy, int oz) {
+        int w = 0;
+        for (int i = 0; i < queueCount; i++) {
+            int wx = QUEUE[i * 3];
+            int wy = QUEUE[i * 3 + 1];
+            int wz = QUEUE[i * 3 + 2];
+            int rx = wx - ox;
+            int ry = wy - oy;
+            int rz = wz - oz;
+            if (rx < 0 || rx >= BOX_X || ry < 0 || ry >= BOX_Y || rz < 0 || rz >= BOX_Z) {
+                DIRTY[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = false;
+                continue;
+            }
+            if (w != i) {
+                QUEUE[w * 3] = wx;
+                QUEUE[w * 3 + 1] = wy;
+                QUEUE[w * 3 + 2] = wz;
+            }
+            w++;
+        }
+        queueCount = w;
+    }
+
+    /**
+     * [DELTA] P7-fix (2026-10-20): SACA DE LA COLA TODAS LAS ENTRADAS DE UN SLOT DEL ANILLO.
+     *
+     * <p>POR QUE: el anillo tiene periodo BOX => el slot de la seccion que ENTRA es el mismo que
+     * tenia la seccion que SALIO. Si la entrada vieja se quedara, la seccion nueva no se podria
+     * encolar (la bandera DIRTY sigue levantada) => su tile se queda NEGRO PARA SIEMPRE (el
+     * sintoma "la luz desaparece y no vuelve").
+     */
+    private static void removeQueueSlot(int slot) {
+        int w = 0;
+        for (int i = 0; i < queueCount; i++) {
+            int wx = QUEUE[i * 3];
+            int wy = QUEUE[i * 3 + 1];
+            int wz = QUEUE[i * 3 + 2];
+            if (VoxelOccupancyBuffer.ringSlot(wx, wy, wz) == slot) {
+                continue;                       // la entrada vieja de este slot
+            }
+            if (w != i) {
+                QUEUE[w * 3] = wx;
+                QUEUE[w * 3 + 1] = wy;
+                QUEUE[w * 3 + 2] = wz;
+            }
+            w++;
+        }
+        queueCount = w;
+        DIRTY[slot] = false;
+    }
+
+    // ------------------------------------------------------------------ [DELTA] P4: EL CACHE
+
+    /**
+     * [DELTA] P4 (2026-10-20): LA SUBIDA DE LAS SECCIONES QUE VIENEN DEL CACHE.
+     *
+     * <p>Una seccion que se marco sucia puede venir del cache (si su hash de contenido coincide con
+     * el del mundo de ahora). Entonces NO se hornea: se sube tal cual al atlas => la luz aparece AL
+     * INSTANTE en vez de esperar su turno en la cola de horneado.
+     *
+     * <p>La subida es un compute: la CPU pone los 512 valores en un SSBO y el compute los coloca en
+     * el tile de la seccion (el atlas es una imagen de la GPU: la CPU no puede escribir en ella).
+     */
+    private static void uploadCached(VkCommandBuffer cb) {
+        if (cachedCount == 0 || uploadPipeline == null) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            // La imagen a GENERAL (la escribe este compute).
+            VulkanImage.transitionLayout(stack, cb, image, 0,
+                    image.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+
+            for (int i = 0; i < cachedCount; i++) {
+                int wx = CACHED_QUEUE[i * 3];
+                int wy = CACHED_QUEUE[i * 3 + 1];
+                int wz = CACHED_QUEUE[i * 3 + 2];
+                int[] samples = CACHED_DATA[i];
+                if (samples == null) {
+                    continue;
+                }
+                UPLOAD_STAGING.clear();
+                // [DELTA] P4-fix (2026-10-20): PUT RELATIVO (el absoluto no avanza la posicion => el
+                // flip dejaba remaining=0 => se subian 0 bytes => el cache no subia nada).
+                for (int s = 0; s < samples.length && s < SAMPLES_PER_SECTION; s++) {
+                    UPLOAD_STAGING.putInt(samples[s]);
+                }
+                UPLOAD_STAGING.flip();
+                if (uploadBuffer == null) {
+                    uploadBuffer = new StorageBuffer(SAMPLES_PER_SECTION * Integer.BYTES,
+                            net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+                }
+                uploadBuffer.reset();
+                uploadBuffer.recordCopyCmd(UPLOAD_STAGING);
+
+                // La barrera de la subida (TRANSFERENCIA -> COMPUTE).
+                VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+                fillBarrier(inBarrier.get(0), uploadBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+                vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+
+                UPLOAD_PUSH.clear();
+                UPLOAD_PUSH.putInt(wx);
+                UPLOAD_PUSH.putInt(wy);
+                UPLOAD_PUSH.putInt(wz);
+                // La origen de la caja: el compute comprueba que la seccion siga siendo de la caja
+                // (si no, el slot del anillo es de otra seccion y se corromperia el atlas).
+                UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSx());
+                UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSy());
+                UPLOAD_PUSH.putInt(VoxelOccupancyBuffer.originSz());
+                UPLOAD_PUSH.putInt(0);
+                UPLOAD_PUSH.putInt(0);
+                UPLOAD_PUSH.putInt(0);
+                // [DELTA] P4-fix: el shader declara 10 uints (secX, secY, secZ, orgX, orgY, orgZ y
+                // 4 de relleno) => hay que escribir 10, no 9 (con 9 el noveno putInt reventaba el
+                // buffer y la subida NUNCA ocurria).
+                UPLOAD_PUSH.putInt(0);
+                UPLOAD_PUSH.flip();
+                uploadPipeline.bind(cb);
+                uploadPipeline.pushConstants(cb, UPLOAD_PUSH);
+                uploadPipeline.bindResources(cb,
+                        new ComputePipeline.StorageImageResource(image.getImageView()),
+                        new ComputePipeline.BufferResource(uploadBuffer.getId(), 0, VK_WHOLE_SIZE));
+                // 512 muestras = 8 grupos de 64 hilos.
+                uploadPipeline.dispatch(cb, 8, 1, 1);
+                cacheUploads++;
+            }
+            cachedCount = 0;
+        } catch (Throwable t) {
+            cachedCount = 0;
+            Initializer.LOGGER.error("[OrganelliumField] fallo la subida del cache", t);
+        }
+    }
+
+    /**
+     * [DELTA] P4 (2026-10-20): GUARDAR EL CACHE (el near tier ya horneado, en disco).
+     *
+     * <p>SOLO con la cola de horneado VACIA (el juego quieto): el readback del atlas es un **STALL**
+     * (la CPU espera a la GPU) y hacerlo mientras se camina costaria FPS.
+     *
+     * <p>El readback copia el atlas entero (512 KB) a un buffer legible por la CPU; despues se extraen
+     * los tiles de las secciones horneadas y se guardan (en un hilo aparte: el disco no puede bloquear
+     * el render).
+     */
+    private static void saveToCache(VkCommandBuffer cb) {
+        if (!OrganelliumFieldCache.ENABLED || readbackPipeline == null) {
+            return;
+        }
+        // [DELTA] P4: LA LECTURA VA CON RETRASO. El dispatch del readback se encola AHORA, pero la
+        // GPU puede no haberlo ejecutado todavia => leer en el mismo frame devolveria el dato viejo
+        // (o bloquearia hasta que la GPU llegue). Por eso la lectura se hace 2 frames despues (el
+        // mismo truco que la sonda [FieldProbe], que espera 3 frames).
+        if (readbackFrames > 0) {
+            readbackFrames--;
+            if (readbackFrames == 0) {
+                readReadback();
+            }
+            return;
+        }
+        if (saveCount == 0 || pending() > 0) {
+            return;                     // no hay nada que guardar, o hay trabajo pendiente: se espera
+        }
+        try (MemoryStack stack = stackPush()) {
+            if (readbackBuffer == null) {
+                readbackBuffer = new StorageBuffer(TEXELS * Integer.BYTES,
+                        net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+                readbackStaging = java.nio.ByteBuffer.allocateDirect(TEXELS * Integer.BYTES)
+                        .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            }
+            READBACK_PUSH.clear();
+            READBACK_PUSH.putInt(ATLAS_W);
+            READBACK_PUSH.putInt(ATLAS_H);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.putInt(0);
+            READBACK_PUSH.flip();
+            readbackPipeline.bind(cb);
+            readbackPipeline.pushConstants(cb, READBACK_PUSH);
+            readbackPipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(image.getImageView()),
+                    new ComputePipeline.BufferResource(readbackBuffer.getId(), 0, VK_WHOLE_SIZE));
+            // 131.072 texeles = 2048 grupos de 64 hilos.
+            readbackPipeline.dispatch(cb, TEXELS / 64, 1, 1);
+
+            // LA BARRERA DE LA SALIDA (despues del dispatch, no antes): lo que escriba el compute
+            // tiene que ser visible a la CPU (que la lee con un memcpy del buffer mapeado).
+            VkBufferMemoryBarrier.Buffer outBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            fillBarrier(outBarrier.get(0), readbackBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK_PIPELINE_STAGE_HOST_BIT, 0, null, outBarrier, null);
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[OrganelliumField] fallo el readback del cache", t);
+            return;
+        }
+        // La lectura se hara dentro de 2 frames (cuando la GPU ya termino).
+        readbackSaveCount = saveCount;
+        readbackFrames = 2;
+    }
+
+    /**
+     * [DELTA] P4: LA LECTURA DEL READBACK (el stall) y la escritura al disco (en un hilo aparte).
+     */
+    private static void readReadback() {
+        try {
+            readbackBuffer.readInto(readbackStaging, TEXELS * Integer.BYTES);
+            readbackStaging.rewind();
+            java.nio.IntBuffer ints = readbackStaging.asIntBuffer();
+            for (int i = 0; i < readbackSaveCount; i++) {
+                int wx = SAVE_QUEUE[i * 3];
+                int wy = SAVE_QUEUE[i * 3 + 1];
+                int wz = SAVE_QUEUE[i * 3 + 2];
+                long hash = SAVE_HASH[i];
+                int[] samples = extractTile(ints, wx, wy, wz);
+                if (samples == null) {
+                    continue;
+                }
+                cacheSaves++;
+                final int fx = wx;
+                final int fy = wy;
+                final int fz = wz;
+                final long fhash = hash;
+                CACHE_WRITER.execute(() -> OrganelliumFieldCache.save(fx, fy, fz, fhash, samples));
+            }
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[OrganelliumField] fallo la lectura del cache", t);
+        } finally {
+            saveCount = 0;
+        }
+    }
+
+    /**
+     * [DELTA] P4: el tile de una seccion (sus 512 muestras) del atlas leido, en el orden
+     * (lx, ly, lz) que espera el compute de subida.
+     */
+    private static int[] extractTile(java.nio.IntBuffer ints, int wx, int wy, int wz) {
+        int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+        if (slot < 0 || slot >= SLOTS) {
+            return null;
+        }
+        int tileX = slot % TILES_PER_ROW;
+        int tileY = slot / TILES_PER_ROW;
+        int[] out = new int[SAMPLES_PER_SECTION];
+        for (int s = 0; s < SAMPLES_PER_SECTION; s++) {
+            int lx = s & 7;
+            int lz = (s >> 3) & 7;
+            int ly = (s >> 6) & 7;
+            int texelX = tileX * TILE_W + ly * 8 + lx;
+            int texelY = tileY * TILE_H + lz;
+            out[s] = ints.get(texelY * ATLAS_W + texelX);
+        }
+        return out;
+    }
+
+    private static void pushDirty(int wx, int wy, int wz) {
+        synchronized (DIRTY_LOCK) {
+            int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+            // [DELTA] P7-fix (2026-10-20): LA MASCARA NO SE TOCA AQUI.
+            //
+            // POR QUE: el tile de esta seccion SIGUE SIENDO SU LUZ (es la luz de ESTA seccion, la
+            // que ya estaba horneada) => no hay que apagarlo. Antes se apagaba (BAKED=false) y el
+            // composito BORRABA la luz de la seccion mientras esperaba su turno en la cola => cada
+            // cambio de bloque (y cada movimiento de caja) dejaba un parche NEGRO que tardaba
+            // frames en volver => el "parpadeo lento de oscuridad a luz total" del General.
+            //
+            // LA MASCARA SOLO SE APAGA CUANDO EL TILE PERTENECE A OTRA SECCION (el scroll del anillo
+            // = el movimiento de la caja), que es `markDirtyOnBoxMove`. Ahi si: el tile es de otro
+            // sitio y hay que apagarlo hasta re-hornearlo.
+            if (DIRTY[slot]) {
+                return;                       // ya esta en la cola
+            }
+            // [DELTA] P7-fix (2026-10-20): LA COLA NUNCA PIERDE UNA SECCION.
+            //
+            // ANTES: `if (queueCount >= SLOTS) return;` => la seccion se perdia CON EL TILE INVALIDADO
+            // (BAKED=false) y sin estar en la cola => NADA la iba a hornear nunca mas => su tile
+            // quedaba NEGRO PARA SIEMPRE. Eso es el "la luz desaparece y no vuelve" del General: la
+            // cola se llenaba (256) porque el movimiento de caja marcaba las 256 secciones, y lo que
+            // se marcaba DESPUES se perdia.
+            //
+            // AHORA: si la cola esta llena, la seccion va a una lista de REINTENTO (no se pierde) y
+            // en cuanto hay hueco, se encola normal.
+            if (queueCount >= QUEUE_MAX) {
+                overflowAdd(wx, wy, wz);
+                return;
+            }
+            DIRTY[slot] = true;
+            // [DELTA] P4 (2026-10-20): EL CACHE. Si la seccion esta en el cache Y su hash de
+            // contenido coincide con el del mundo de ahora, NO se hornea: se sube tal cual (la luz
+            // aparece al instante). El hash cubre el HALO (geometria + emisores): si alguien
+            // toco un bloque, el hash cambia y la entrada se descarta => se hornea normal.
+            if (OrganelliumFieldCache.ENABLED && cachedCount < SLOTS) {
+                long h = OrganelliumFieldCache.hash(wx, wy, wz);
+                int[] samples = OrganelliumFieldCache.load(wx, wy, wz, h);
+                if (samples != null) {
+                    CACHED_QUEUE[cachedCount * 3] = wx;
+                    CACHED_QUEUE[cachedCount * 3 + 1] = wy;
+                    CACHED_QUEUE[cachedCount * 3 + 2] = wz;
+                    CACHED_DATA[cachedCount] = samples;
+                    cachedCount++;
+                    // [DELTA] P3-fix: la seccion viene DEL CACHE (no se hornea) => su tile va a
+                    // quedar valido (lo sube el compute de subida) => el far tier puede usarlo.
+                    BAKED[slot] = true;
+                    // [DELTA] P7-fix (2026-10-20): LA BANDERA SE BAJA. La seccion NO esta esperando un
+                    // horneado (la sube el compute de subida) => si la bandera se quedaba levantada,
+                    // esta seccion NUNCA MAS podria volver a encolarse => su luz se CONGELABA para
+                    // siempre (un cambio de bloque en ella no se veria nunca mas).
+                    DIRTY[slot] = false;
+                    return;                  // no hace falta hornear: ya esta
+                }
+            }
+            QUEUE[queueCount * 3] = wx;
+            QUEUE[queueCount * 3 + 1] = wy;
+            QUEUE[queueCount * 3 + 2] = wz;
+            queueCount++;
+        }
+    }
+
+    /**
+     * [DELTA] P7-fix (2026-10-20): LA LISTA DE REINTENTO (las secciones que no entraron en la cola
+     * porque estaba llena). NO se pierden: en cuanto la cola tiene hueco, entran.
+     */
+    private static final int[] OVERFLOW = new int[SLOTS * 3];
+    private static int overflowCount;
+
+    private static void overflowAdd(int wx, int wy, int wz) {
+        if (overflowCount >= SLOTS) {
+            return;                       // no hay mas lugar (imposible en la practica)
+        }
+        OVERFLOW[overflowCount * 3] = wx;
+        OVERFLOW[overflowCount * 3 + 1] = wy;
+        OVERFLOW[overflowCount * 3 + 2] = wz;
+        overflowCount++;
+    }
+
+    /**
+     * [DELTA] P7-fix (2026-10-20): PASA LA LISTA DE REINTENTO A LA COLA (cuando hay hueco).
+     *
+     * <p>Solo las secciones que SIGUEN en la caja: las demas ya no las necesita nadie (su slot lo
+     * tiene la seccion que entro, que ya esta encolada).
+     */
+    private static void drainOverflow() {
+        if (overflowCount == 0) {
+            return;
+        }
+        synchronized (DIRTY_LOCK) {
+            int ox = VoxelOccupancyBuffer.originSx();
+            int oy = VoxelOccupancyBuffer.originSy();
+            int oz = VoxelOccupancyBuffer.originSz();
+            if (ox == Integer.MIN_VALUE) {
+                return;
+            }
+            int w = 0;
+            for (int i = 0; i < overflowCount; i++) {
+                int wx = OVERFLOW[i * 3];
+                int wy = OVERFLOW[i * 3 + 1];
+                int wz = OVERFLOW[i * 3 + 2];
+                int rx = wx - ox;
+                int ry = wy - oy;
+                int rz = wz - oz;
+                boolean enCaja = rx >= 0 && rx < BOX_X && ry >= 0 && ry < BOX_Y && rz >= 0 && rz < BOX_Z;
+                int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+                boolean encolada = DIRTY[slot] || enCola(wx, wy, wz);
+                if (enCaja && !encolada && queueCount < QUEUE_MAX) {
+                    BAKED[slot] = false;
+                    DIRTY[slot] = true;
+                    QUEUE[queueCount * 3] = wx;
+                    QUEUE[queueCount * 3 + 1] = wy;
+                    QUEUE[queueCount * 3 + 2] = wz;
+                    queueCount++;
+                    continue;               // entro en la cola: no hace falta reintentarlo
+                }
+                if (!enCaja) {
+                    continue;               // salio de la caja: no hace falta
+                }
+                // Se queda en la lista de reintento (la cola sigue llena o ya estaba encolada).
+                OVERFLOW[w * 3] = wx;
+                OVERFLOW[w * 3 + 1] = wy;
+                OVERFLOW[w * 3 + 2] = wz;
+                w++;
+            }
+            overflowCount = w;
+        }
+    }
+
+    /** Â¿Esta seccion (de mundo) esta en la cola de horneado? */
+    private static boolean enCola(int wx, int wy, int wz) {
+        for (int i = 0; i < queueCount; i++) {
+            if (QUEUE[i * 3] == wx && QUEUE[i * 3 + 1] == wy && QUEUE[i * 3 + 2] == wz) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Secciones pendientes de hornear (telemetria: sin esto, "no hay luz" y "no se horneo" se ven
+     * IDENTICO desde afuera). */
+    public static int pending() {
+        synchronized (DIRTY_LOCK) {
+            return queueCount;
+        }
+    }
+
+    private static boolean ensureImage() {
+        if (image != null) {
+            return true;
+        }
+        // [DELTA] P8-ter (2026-10-21): EL LAYOUT DE LA SOMBRA se resuelve AQUI (no en el inicializador
+        // estatico de la clase): el nivel se lee del -D o del archivo del jugador, y el archivo
+        // necesita `FMLPaths` (que todavia no esta listo en el class-init). Esto va ANTES de crear el
+        // atlas de sombra (que se dimensiona con este nivel).
+        initShadowLayout();
+        // SAMPLED (lo lee el fragment) | STORAGE (lo escribe el compute). La `usage` va en la
+        // IMAGEN, no en el view: por eso alcanza con `getImageView()` para el storage image, sin
+        // `setLevelViews` (eso es para imagenes con mips, y esta no tiene).
+        image = VulkanImage.builder(ATLAS_W, ATLAS_H)
+                .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
+                // Textura ENTERA: el filtrado lineal es invalido, y ademas el atlas lo haria sangrar
+                // entre tiles vecinos (que son otra zona del mundo).
+                .setLinearFiltering(false)
+                .setClamp(false)
+                .createVulkanImage();
+        // [DELTA] P2 (2026-10-20): EL COMPOSITO (B). Mismo formato y mismo tamano que A; la escribe
+        // el horneado (copiando A) y el splat (A + la luz dinamica). LA QUE LEE EL VERTEX.
+        composite = VulkanImage.builder(ATLAS_W, ATLAS_H)
+                .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
+                .setLinearFiltering(false)
+                .setClamp(false)
+                .createVulkanImage();
+        // [DELTA] P8 (2026-10-21): EL ATLAS DE SOMBRA DE LAS ENTIDADES.
+        // [DELTA] P8-bis (2026-10-21): A RESOLUCION DE BLOQUE (1 byte por bloque, NO por muestra de
+        // 2x2x2): la silueta del mob se ve con el detalle real (era "lo que mas duele"). 1 MB.
+        // Lo escribe el compute de la sombra y lo lee el VERTEX del terreno (el splat ya no lo lee:
+        // el shadow se aplica al campo en el terreno, a resolucion de bloque).
+        // OJO: R8_UNORM y NO R8_UINT: el `VulkanImage.Builder.formatSize()` solo conoce R8_UNORM (1
+        // byte) y cualquier otro cae en `default -> 0` => la imagen se crea con un tamano de 0 => una
+        // image invalida => DEVICE LOST en el primer frame (medido el 2026-10-21, dos veces).
+        // OJO: el usage necesita TRANSFER_DST porque se limpia con `vkCmdClearColorImage` (la spec lo
+        // exige: sin ese usage, el driver tira DEVICE_LOST al primer clear).
+        shadowAtlas = VulkanImage.builder(SHADOW_ATLAS_W, SHADOW_ATLAS_H)
+                .setFormat(VK_FORMAT_R8_UNORM)
+                .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT
+                        | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+                .setLinearFiltering(false)
+                .setClamp(false)
+                .createVulkanImage();
+        Initializer.LOGGER.info("[OrganelliumField] campo {}x{} ({}) listo: {} muestras, {} B, slot {}",
+                ATLAS_W, ATLAS_H, "R8G8B8A8_UINT", TOTAL_SAMPLES, BYTES, SLOT);
+        // [DELTA] P8-ter (2026-10-21): el nivel de la sombra (el flag `organellium.light.shadow.lattice`).
+        // Se loguea SIEMPRE (no es un instrumento): es el valor con el que se creo el atlas, y sin el
+        // no se puede explicar un "la sombra sale corrida" (el sintoma de un layout divergente).
+        Initializer.LOGGER.info("[OrganelliumField] sombra: lattice={} ({} sub-bloques por bloque), "
+                        + "atlas {}x{} ({} MB), tile {}", SHADOW_LATTICE, SHADOW_LATTICE,
+                SHADOW_ATLAS_W, SHADOW_ATLAS_H,
+                (SHADOW_ATLAS_W * (long) SHADOW_ATLAS_H) / (1024 * 1024), SHADOW_TILE_W);
+        return true;
+    }
+
+    /**
+     * [DELTA] P2 (2026-10-20): EL COMPOSITO (la imagen que lee el vertex: el campo horneado + la luz
+     * dinamica). El campo horneado (A) lo expone {@link #image()} (lo usa la sonda).
+     */
+    public static VulkanImage composite() {
+        return composite;
+    }
+
+    /** El MappedBuffer del origen. Lo resuelve `Uniforms` por NOMBRE al construir el pipeline. */
+    public static MappedBuffer org() {
+        return ORG;
+    }
+
+    /**
+     * [DELTA] F0 (2026-10-19): el MappedBuffer de la origen de la caja en SECCIONES DE MUNDO. Lo
+     * resuelve `Uniforms` por NOMBRE (`u_OrgFieldSec`) al construir el pipeline.
+     */
+    public static MappedBuffer orgSec() {
+        return ORG_SEC;
+    }
+
+    /**
+     * Publica el origen de la caja (en BLOQUES, relativo a la camara) + el flag de habilitado.
+     *
+     * <p>La conversion a relativo-a-camara se hace ACA y no en el shader porque {@code worldPos} del
+     * fragment ya es relativo a la camara: restar el origen de mundo en la CPU es una resta por frame, y
+     * hacerlo en el shader exigiria pasar tambien la posicion de la camara (mismo criterio que
+     * {@link VoxelOccupancyTexture#setOrigin}).
+     */
+    public static void setOrigin(double originBlockX, double originBlockY, double originBlockZ,
+                                 double camX, double camY, double camZ, boolean enabled) {
+        // OJO: `MappedBuffer.putFloat(idx, f)` toma `idx` como OFFSET EN BYTES (hace
+        // `UNSAFE.putFloat(ptr + idx, f)`), NO como indice de float. Con 0/1/2/3 las escrituras 2..4
+        // quedan DESALINEADAS y se pisan entre si => el vec4 queda con basura.
+        //
+        // MEDIDO (2026-10-19, costo 3 corridas): este era el bug que dejaba el CAMPO INVISIBLE y las
+        // SOMBRAS DEL DDA apagadas -- el origen llegaba como denormales (1.42e-38) => `local` caia
+        // fuera de la caja => `orgField` devolvia 0 SIEMPRE y `orgSolid` devolvia false SIEMPRE ("sin
+        // dato = no ocluye"). El sintoma era "no hay luz" y "no hay sombras", los DOS sin ningun error.
+        // Y el log lo tapaba: la unica pista estaba en el VALOR (que nadie miraba) porque el formato
+        // del log se veia perfecto. => Todo `putFloat` de un vec4 en este arbol va 0, 4, 8, 12.
+        ORG.putFloat(0, (float) (originBlockX - camX));
+        ORG.putFloat(4, (float) (originBlockY - camY));
+        ORG.putFloat(8, (float) (originBlockZ - camZ));
+        // w: 0 = sin dato, 1 = normal, 2 = MODO DEBUG (el fragment pinta el campo crudo). Ver DEBUG.
+        // [DELTA] P8-bis (2026-10-21): EL MODO DEBUG DE LA SOMBRA (w = 3) es un instrumento
+        // APARTE del debug del campo (w = 2): pinta la MASCARA de sombra (1 = sin sombra; 0,35 = en
+        // la sombra) => se ve DIRECTO donde esta la silueta proyectada, sin el ruido de la luz.
+        // LO ENCONTRO EL BUG DE "la sombra es un punto" (medido el 2026-10-21: con el modo debug
+        // del campo la sombra no se distingue; con la mascara se ve que la sombra se queda PEGADA al
+        // mob => las cajas del modelo estan mal colocadas).
+        // OJO: es un INSTRUMENTO (default OFF) => avisa al General antes de usarlo en una corrida
+        // de juego (no baja el FPS: solo cambia lo que se pinta).
+        ORG.putFloat(12, shadowDebug ? 3.0f : (debug ? 2.0f : (enabled ? 1.0f : 0.0f)));
+        // [DELTA] F0 (2026-10-19): la MISMA origen, en SECCIONES DE MUNDO (exacta). Es lo que usa el
+        // shader para calcular el ANILLO del atlas. Los offsets van en BYTES (0, 4, 8, 12): el mismo
+        // bug medido que arriba (el `putFloat` toma el offset en bytes, no el indice de float).
+        int secX = VoxelOccupancyBuffer.originSx();
+        int secY = VoxelOccupancyBuffer.originSy();
+        int secZ = VoxelOccupancyBuffer.originSz();
+        ORG_SEC.putFloat(0, secX == Integer.MIN_VALUE ? 0.0f : (float) secX);
+        ORG_SEC.putFloat(4, secY == Integer.MIN_VALUE ? 0.0f : (float) secY);
+        ORG_SEC.putFloat(8, secZ == Integer.MIN_VALUE ? 0.0f : (float) secZ);
+        // [DELTA] P8-ter (2026-10-21): EL .w = EL LATTICE DE LA SOMBRA (los sub-bloques por bloque).
+        // El .w no lo usaba nadie (era un 0 de relleno) => es el sitio gratis para que el VERTEX
+        // sepa el nivel del atlas de sombra que lee (`organellium_shadow.glsl`).
+        // OJO: el valor es el MISMO para el UBO del vertex y el del fragment (los dos resuelven el
+        // nombre `u_OrgFieldSec` contra este buffer) => los dos lados o ninguno.
+        ORG_SEC.putFloat(12, (float) SHADOW_LATTICE);
+        if (originLogs < 30) {
+            // Se loguea cuando CAMBIA la CAJA (en secciones de mundo), no cuando cambia el valor
+            // relativo a la camara: ese cambia en CADA frame en que la camara se mueve (=> 30 lineas
+            // de ruido en el log, que es justo el log que hay que leer). Lo que importa es "la caja
+            // se movio a tales secciones" (el evento), no "la camara se movio un bloque".
+            int qx = secX;
+            int qy = secY;
+            int qz = secZ;
+            if (qx != lastLoggedX || qy != lastLoggedY || qz != lastLoggedZ) {
+                originLogs++;
+                lastLoggedX = qx;
+                lastLoggedY = qy;
+                lastLoggedZ = qz;
+                Initializer.LOGGER.info("[OrganelliumField] u_OrgField = ({}, {}, {}) w={} "
+                                + "(caja en secciones ({}, {}, {}); origen de mundo ({}, {}, {}) "
+                                + "menos camara ({}, {}, {}))",
+                        ORG.getFloat(0), ORG.getFloat(4), ORG.getFloat(8), ORG.getFloat(12),
+                        qx, qy, qz, originBlockX, originBlockY, originBlockZ, camX, camY, camZ);
+            }
+        }
+    }
+
+    private static boolean ensurePipeline() {
+        if (bakePipeline != null) {
+            return true;
+        }
+        if (pipelineFailed) {
+            return false;
+        }
+        if (SLOTS != 256) {
+            // El shader hardcodea SLOTS = 256. Si la caja cambia hay que cambiarlo en los DOS lados;
+            // fallar fuerte y temprano es mejor que escribir fuera de rango en silencio.
+            throw new IllegalStateException("SLOTS=" + SLOTS + " pero field_bake.csh hardcodea 256");
+        }
+        bakePipeline = new ComputePipeline("basic/field_bake/field_bake",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}, PUSH_SIZE);
+        // [DELTA] P2 (2026-10-20): EL SPLAT (la luz dinamica al mismo volumen). Los mismos 4 tipos:
+        // A (se lee), B (se escribe), las fuentes (SSBO) y la ocupacion (SSBO).
+        splatPipeline = new ComputePipeline("basic/field_splat/field_splat",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                        // [DELTA] P5: la mascara de tiles validos (binding 5 del shader).
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        // [DELTA] P7.4 (2026-10-20): EL REBOTE (binding 6 del shader).
+                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                SPLAT_PUSH_SIZE);
+        // [DELTA] P8-bis (2026-10-21): el binding 7 (la sombra) YA NO esta en el splat: la sombra la
+        // aplica el VERTEX del terreno (a resolucion de bloque). OJO: los computes declaran su lista
+        // de descriptores A MANO (el `ComputePipeline` los recibe por parametro) => los tres sitios
+        // tienen que coincidir: el GLSL (los bindings), esta lista y el `bindResources`. Si esta
+        // lista tiene un descriptor de mas, el `bindResources` tira "Expected 8 resources, got 7".
+        // [DELTA] P4 (2026-10-20): LA SUBIDA (una seccion del cache al atlas) y el READBACK
+        // (el atlas a la CPU, para poder guardarlo). Los dos son computes de una imagen + un buffer.
+        uploadPipeline = new ComputePipeline("basic/field_upload/field_upload",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                UPLOAD_PUSH_SIZE);
+        readbackPipeline = new ComputePipeline("basic/field_readback/field_readback",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                8 * Integer.BYTES);
+        // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES. Cuatro recursos: el atlas (se escribe),
+        // las entidades (SSBO), los emisores (SSBO) y la ocupacion (SSBO, para la oclusion del emisor
+        // dominante).
+        shadowPipeline = new ComputePipeline("basic/field_shadow/field_shadow",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                SHADOW_PUSH_SIZE);
+        return true;
+    }
+
+    /**
+     * [DELTA] P3-fix (2026-10-20): SUBE LA MASCARA DE TILES VALIDOS (un bit por slot del anillo).
+     *
+     * <p>Va ANTES de que el far tier lea el atlas: si no, el compute leeria la mascara del frame
+     * anterior (un frame de luz de mas, no es grave) pero, peor, si el buffer no existiera el far tier
+     * no tendria que leer.
+     */
+    private static void uploadBakedMask(VkCommandBuffer cb) {
+        try (MemoryStack stack = stackPush()) {
+            for (int i = 0; i < BAKED_MASK.length; i++) {
+                BAKED_MASK[i] = 0;
+            }
+            synchronized (DIRTY_LOCK) {
+                for (int i = 0; i < SLOTS; i++) {
+                    if (BAKED[i]) {
+                        BAKED_MASK[i >> 5] |= (1 << (i & 31));
+                    }
+                }
+            }
+            BAKED_STAGING.clear();
+            // [DELTA] P4-fix (2026-10-20): PUT RELATIVO, NO ABSOLUTO. Este es el bug que hacia que
+            // NO HUBIERA LUZ DE LOS BLOQUES: con `putInt(indice, valor)` la POSICION no avanza => el
+            // `flip()` dejaba `remaining = 0` => `recordCopyCmd` copiaba 0 BYTES => la mascara
+            // llegaba toda a CERO en la GPU => el composito veia "ningun tile es valido" => BORRABA
+            // la luz horneada (la dinamica no depende de la mascara => ahi si se veia).
+            // Con `putInt(valor)` la posicion avanza y el flip deja los 32 bytes.
+            for (int i = 0; i < BAKED_MASK.length; i++) {
+                BAKED_STAGING.putInt(BAKED_MASK[i]);
+            }
+            BAKED_STAGING.flip();
+            // [DELTA] P4-fix (2026-10-20): TELEMETRIA. Si la mascara no llega a la GPU, el composito
+            // BORRA la luz de los bloques (el sintoma: "no hay luz en absoluto"). Esta linea dice cuantos
+            // tiles son validos => desde el log se ve si el numero es sensato (0 = la mascara no llega).
+            int validos = 0;
+            for (int i = 0; i < BAKED_MASK.length; i++) {
+                validos += Integer.bitCount(BAKED_MASK[i]);
+            }
+            if (validos != lastValidosLog) {
+                lastValidosLog = validos;
+                // [DELTA] P4-fix: rate-limit (el numero cambia cada frame => el log se llenaba).
+                long now = System.nanoTime();
+                if (now - lastValidosLogNs > 2_000_000_000L) {
+                    lastValidosLogNs = now;
+                    Initializer.LOGGER.info("[OrganelliumField] mascara de tiles: {}/{} validos",
+                            validos, SLOTS);
+                }
+            }
+            if (bakedMaskBuffer == null) {
+                bakedMaskBuffer = new StorageBuffer(8 * Integer.BYTES,
+                        net.vulkanmod.vulkan.memory.MemoryTypes.HOST_MEM);
+            }
+            bakedMaskBuffer.reset();
+            bakedMaskBuffer.recordCopyCmd(BAKED_STAGING);
+            // La barrera de la subida (TRANSFERENCIA -> COMPUTE). Sin ella la GPU lee ceros => el far
+            // tier creeria que NINGUN tile es valido => no transportaria luz (y el cache tampoco).
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            fillBarrier(inBarrier.get(0), bakedMaskBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[OrganelliumField] fallo la subida de la mascara de tiles", t);
+        }
+    }
+
+    /** El buffer de la mascara (lo lee el far tier). */
+    static StorageBuffer bakedMaskBuffer() {
+        return bakedMaskBuffer;
+    }
+
+    /**
+     * [DELTA] P3-fix (2026-10-20): TELEMETRIA de la mascara. `tilesValidos` = cuantos de los 256
+     * tiles del anillo tienen dato hornedeado (o sea, el far tier puede usarlos). Si esto es 0, el far
+     * tier no transporta nada; si es 256, todo vale.
+     */
+    static int tilesValidos() {
+        int n = 0;
+        synchronized (DIRTY_LOCK) {
+            for (int i = 0; i < SLOTS; i++) {
+                if (BAKED[i]) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    /**
+     * [DELTA] P7-fix (2026-10-20): CUANTAS SECCIONES DE LA CAJA TIENEN EL TILE INVALIDO.
+     *
+     * <p>El composito BORRA el tile invalido => esas zonas se ven SIN LUZ DE BLOQUES. Es el numero
+     * que explica "la luz desaparece": si es grande, hay zonas apagadas.
+     */
+    static int invalidosEnCaja() {
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return 0;
+        }
+        int n = 0;
+        synchronized (DIRTY_LOCK) {
+            for (int bx = 0; bx < BOX_X; bx++) {
+                for (int by = 0; by < BOX_Y; by++) {
+                    for (int bz = 0; bz < BOX_Z; bz++) {
+                        if (!BAKED[VoxelOccupancyBuffer.ringSlot(ox + bx, oy + by, oz + bz)]) {
+                            n++;
+                        }
+                    }
+                }
+            }
+        }
+        return n;
+    }
+
+    /**
+     * [DELTA] P7-fix (2026-10-20): LAS SECCIONES "HUERFANAS" = con el tile invalido y NADIE las va a
+     * hornear (no estan en la cola y no estan sucias).
+     *
+     * <p>Este numero DEBE SER 0: si no lo es, hay zonas que quedaron apagadas PARA SIEMPRE (el
+     * "la luz desaparece y no vuelve" del General). Es el instrumento que demuestra el arreglo.
+     */
+    static int huerfanos() {
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return 0;
+        }
+        int n = 0;
+        synchronized (DIRTY_LOCK) {
+            for (int bx = 0; bx < BOX_X; bx++) {
+                for (int by = 0; by < BOX_Y; by++) {
+                    for (int bz = 0; bz < BOX_Z; bz++) {
+                        int wx = ox + bx;
+                        int wy = oy + by;
+                        int wz = oz + bz;
+                        int slot = VoxelOccupancyBuffer.ringSlot(wx, wy, wz);
+                        if (BAKED[slot] || DIRTY[slot] || enCola(wx, wy, wz)) {
+                            continue;
+                        }
+                        n++;
+                    }
+                }
+            }
+        }
+        return n;
+    }
+
+    private static void bake(VkCommandBuffer cb, int range) {
+        // [DELTA] P7-fix (2026-10-20): la lista de REINTENTO entra en la cola antes de hornear (si
+        // quedo una seccion afuera porque la cola estaba llena, ahora tiene su turno).
+        drainOverflow();
+        if (pending() == 0) {
+            bakesSkippedFrames++;
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            // [DELTA] C2-fix (2026-10-19): LA IMAGEN VUELVE A GENERAL ANTES DE ESCRIBIRLA.
+            //
+            // MEDIDO (costo 2 corridas, y es el ultimo eslabon del "el campo no se ve"): el vendor
+            // transiciona la imagen a SHADER_READ_ONLY_OPTIMAL al BINDEARLA como sampler
+            // (`Pipeline.DescriptorSets.needsUpdate` -> `image.readOnlyLayout()`). Un `imageStore`
+            // sobre una imagen en ese layout es INVALIDO: la escritura se DESCARTA EN SILENCIO y el
+            // campo queda CONGELADO en el estado de los primeros frames (antes de que existiera
+            // ninguna antorcha de la escena) => pantalla negra, cero errores, y la sonda OK (porque
+            // compara el contenido viejo contra la referencia vieja).
+            // El ciclo correcto es GENERAL (compute escribe) <-> SHADER_READ_ONLY (fragment lee), y el
+            // `currentLayout` del vendor se mantiene en sincronia porque `transitionLayout` lo asigna.
+            VulkanImage.transitionLayout(stack, cb, image, 0,
+                    image.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            // [DELTA] P2 (2026-10-20): EL COMPOSITO (B) tambien va a GENERAL (lo escribe este compute
+            // y despues el splat). El layout lo lleva el vendor cuando lo bindea como sampler.
+            VulkanImage.transitionLayout(stack, cb, composite, 0,
+                    composite.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            layoutReady = true;
+
+            // [DELTA] C1c: LA BARRERA QUE L1 YA PAGO. Los DOS SSBO (emisores + grilla de ocupacion) se
+            // suben por TRANSFERENCIA (vkCmdCopyBuffer) y este compute los LEE. Sin barrera, la GPU lee
+            // CEROS: no es un detalle de rendimiento, es requisito de Vulkan, y su ausencia se ve como
+            // "no hay luz" o "no hay sombras", nunca como error (medido en L1: gpu=(sum=0,...) con el
+            // dato a un memcpy de distancia).
+            StorageBuffer emitterBuffer = SectionEmitters.buffer();
+            StorageBuffer occupancyBuffer = VoxelOccupancyBuffer.buffer();
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(2, stack);
+            fillBarrier(inBarrier.get(0), emitterBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            fillBarrier(inBarrier.get(1), occupancyBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+
+            bakePipeline.bind(cb);
+            // [DELTA] 2026-10-19: PRESUPUESTO ADAPTATIVO. Cuando hay muchas secciones sucias (la
+            // tormenta del primer arranque o un cambio de alcance) el presupuesto se sube a 2x: el
+            // trabajo TOTAL es el mismo (solo se reparte en menos frames), asi que el costo promedio no
+            // sube.
+            int budget = BAKES_PER_FRAME;
+            if (pending() > BAKES_PER_FRAME * 4) {
+                budget = BAKES_PER_FRAME * 2;
+            }
+            // [DELTA] P4-fix (2026-10-20): CON LA CAJA EN MOVIMIENTO (volando) el presupuesto sube
+            // mas: la cola se LLENA de secciones que entran (96-192 por movimiento) y mientras no se
+            // horneen, su tile es oscuro => se ve un parche que aparece y desaparece (el reporte del
+            // General: "en ciertas posiciones da pura sombra, pero justo despues da luz"). El trabajo
+            // TOTAL es el mismo (solo se reparte en menos frames) => el costo promedio no sube.
+            if (pending() > BAKES_PER_FRAME * 8) {
+                budget = BAKES_PER_FRAME * 4;
+            }
+            // [DELTA] P7-fix (2026-10-20): LA RAFAJA (el movimiento de caja se hornea ENTERO).
+            //
+            // POR QUE: cuando la caja se mueve, la capa que ENTRA tiene el tile de otra seccion =>
+            // su mascara se apaga (hasta que se re-hornea) => el composito la deja NEGRA. Con 8
+            // secciones por frame, esa capa (64-128) tardaba 8-16 frames en volver => con el juego
+            // a 5-20 fps eran de medio segundo a 3 segundos de PARCHE NEGRO alrededor del jugador =>
+            // el "parpadeo lento de oscuridad a luz total" del General.
+            //
+            // ACA NO HAY NINGUN HUECO: la mascara se sube DESPUES del horneado (en el mismo frame)
+            // => si la capa que entra se hornea en este frame, la mascara sale completa => el
+            // jugador NO VE NADA (ni un frame de negro).
+            //
+            // EL TOPE (128) ES POR EL COSTO: 128 dispatches = 65.536 muestras con march en un
+            // frame. Es un pico de GPU de unos pocos ms, UNA vez por movimiento de caja (no cada
+            // frame). Lo que NO entra en la rafaja (la cascada de los vecinos) se drena al ritmo
+            // normal: esas secciones NO se apagan (su tile sigue siendo su luz) => no se ven.
+            if (pending() > 32) {
+                budget = Math.min(pending(), 128);
+            }
+            // [DELTA] F0 (2026-10-19): la origen de la caja en secciones de MUNDO (para el push constant).
+            int orgX = VoxelOccupancyBuffer.originSx();
+            int orgY = VoxelOccupancyBuffer.originSy();
+            int orgZ = VoxelOccupancyBuffer.originSz();
+            for (int i = 0; i < budget; i++) {
+                int wx;
+                int wy;
+                int wz;
+                synchronized (DIRTY_LOCK) {
+                    if (queueCount == 0) {
+                        break;
+                    }
+                    // La cola se consume del FONDO: si una seccion se vuelve a marcar mientras se
+                    // hornea, entra de nuevo y se re-hornea (no se pierde).
+                    queueCount--;
+                    wx = QUEUE[queueCount * 3];
+                    wy = QUEUE[queueCount * 3 + 1];
+                    wz = QUEUE[queueCount * 3 + 2];
+                    DIRTY[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = false;
+                }
+
+                // [DELTA] C3: UN dispatch = UNA seccion (512 muestras / 64 hilos = 8 iteraciones).
+                // [DELTA] F0: el push constant lleva la SECCION DE MUNDO que se hornea y la ORIGEN DE
+                // LA CAJA en secciones de mundo (8 ints = 32 bytes). El compute usa el ANILLO para el
+                // slot del atlas y descarta la seccion si ya no esta en la caja.
+                PUSH.clear();
+                PUSH.putInt(wx);
+                PUSH.putInt(wy);
+                PUSH.putInt(wz);
+                PUSH.putInt(range);
+                PUSH.putInt(orgX);
+                PUSH.putInt(orgY);
+                PUSH.putInt(orgZ);
+                PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
+                PUSH.flip();
+                bakePipeline.pushConstants(cb, PUSH);
+
+                bakePipeline.bindResources(cb,
+                        new ComputePipeline.StorageImageResource(image.getImageView()),
+                        new ComputePipeline.StorageImageResource(composite.getImageView()),
+                        new ComputePipeline.BufferResource(emitterBuffer.getId(), 0, VK_WHOLE_SIZE),
+                        new ComputePipeline.BufferResource(occupancyBuffer.getId(), 0, VK_WHOLE_SIZE));
+                bakePipeline.dispatch(cb, 1, 1, 1);
+                bakesTotal++;
+                // [DELTA] P3-fix (2026-10-20): EL TILE DE ESTA SECCION YA ES VALIDO. El far tier solo
+                // usa los tiles horneados (los demas son basura o la luz de otra seccion).
+                // OJO: si la seccion salio de la caja entre el marcado y el horneado, el compute la
+                // DESCARTA (no escribe nada) => el tile sigue sin ser valido y no hay que marcarlo.
+                int bx = wx - orgX;
+                int by = wy - orgY;
+                int bz = wz - orgZ;
+                if (bx >= 0 && bx < BOX_X && by >= 0 && by < BOX_Y && bz >= 0 && bz < BOX_Z) {
+                    synchronized (DIRTY_LOCK) {
+                        BAKED[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = true;
+                    }
+                }
+                // [DELTA] P4 (2026-10-20): EL HASH DE CONTENIDO de la seccion horneada. Se calcula
+                // AQUI (despues del horneado) => corresponde al contenido que se horneo => el cache
+                // guarda el dato CON SU HASH, y al cargar se comprueba que el mundo no haya cambiado.
+                if (OrganelliumFieldCache.ENABLED && saveCount < SLOTS) {
+                    SAVE_QUEUE[saveCount * 3] = wx;
+                    SAVE_QUEUE[saveCount * 3 + 1] = wy;
+                    SAVE_QUEUE[saveCount * 3 + 2] = wz;
+                    SAVE_HASH[saveCount] = OrganelliumFieldCache.hash(wx, wy, wz);
+                    saveCount++;
+                }
+                // [DELTA] 2026-10-19: LA LATENCIA, MEDIDA. Cuando se hornea la seccion que cambio,
+                // se mide cuantos frames tardo el cambio en verse. Es el numero que responde
+                // "la luz tarda un segundo en aparecer": si es 0, el cambio se ve en el frame
+                // siguiente al del cambio de bloque.
+                if (changeLatencyFrames < 0 && wx == changeSecX && wy == changeSecY && wz == changeSecZ) {
+                    changeLatencyFrames = frame - changeFrame;
+                    latencySamples++;
+                    if (changeLatencyFrames == 0) {
+                        latencySameFrame++;
+                    }
+                    if (latencySamples <= 20 || latencySamples % 50 == 0) {
+                        Initializer.LOGGER.info("[OrganelliumField] cambio de bloque en ({},{},{}) "
+                                        + "horneado en {} frame(s) (mismoFrame={}/{})",
+                                changeSecX, changeSecY, changeSecZ, changeLatencyFrames,
+                                latencySameFrame, latencySamples);
+                    }
+                }
+            }
+
+            // OJO: NO se deja la imagen lista para el fragment aca. La deja `publishToShaders`, que
+            // corre DESPUES de la sonda del campo -- la sonda tambien es un compute y necesita la
+            // imagen en GENERAL (su descriptor de storage image lo exige).
+            bakes++;
+        }
+    }
+
+    /**
+     * [DELTA] P2 (2026-10-20): EL SPLAT DE LA LUZ DINAMICA (la antorcha en la mano, los mobs con
+     * antorcha, los items, los mobs ardiendo).
+     *
+     * <p>Lee el campo horneado (A) y escribe el COMPOSITO (B) = A + el aporte de las fuentes
+     * dinamicas, con el MISMO falloff y la MISMA oclusion que el horneado => la luz de la mano se ve
+     * igual que la del mundo (antes era un DDA por pixel: un segundo camino, y se veia "pesima").
+     *
+     * <p>Corre TODOS los frames (la fuente se mueve con el jugador) y reescribe B entero => la luz
+     * dinamica NO se acumula de un frame a otro.
+     *
+     * <p>EL COSTO: un dispatch de 256 workgroups (uno por seccion de la caja) x 512 muestras = 131.072
+     * muestras leidas y escritas; el march de oclusion solo corre para las muestras que estan DENTRO
+     * del alcance de una fuente (~3.400 por fuente) => ~400.000 pasos por frame con 8 fuentes.
+     */
+    /**
+     * [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES (el compute que la proyecta).
+     *
+     * <p><b>QUE HACE</b>: limpia el atlas de sombra y lanza el compute {@code field_shadow}, que por
+     * cada entidad busca su emisor dominante (en GPU, con el SSBO de emisores) y barre su caja a lo
+     * largo de la luz =&gt; el factor de sombra por muestra.</p>
+     *
+     * <p><b>POR QUE ESTO ES BARATO</b>: no hay ningun rayo por muestra (serian 131.072 por frame):
+     * el barrido lo hace la entidad (unas 30.000 escrituras en total). Y la CPU no calcula NADA de
+     * luz: solo publica la lista de entidades (un memcpy).</p>
+     *
+     * <p><b>EL ORDEN</b>: va ANTES del splat (que es quien lee el atlas) y DESPUES de la subida de las
+     * entidades (que es una copia por transferencia =&gt; necesita su barrera).</p>
+     */
+    private static void shadowEntities(VkCommandBuffer cb) {
+        if (shadowAtlas == null || shadowPipeline == null) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            // [DELTA] P8-bis (2026-10-21): EL ATLAS DE SOMBRA VUELVE A GENERAL ANTES DE ESCRIBIRLO.
+            //
+            // MISMO MOTIVO que el campo (el fix C2-fix): el vendor transiciona a
+            // SHADER_READ_ONLY_OPTIMAL la imagen que se bindea como sampler, y ahora el atlas de
+            // sombra TAMBIÉN se bindea (el terreno lo lee) => sin esta transicion, el `imageStore` del
+            // compute se DESCARTARIA en silencio => la sombra se congelaria en el primer frame (el
+            // sintoma: "no se ve ninguna sombra", sin ningun error).
+            VulkanImage.transitionLayout(stack, cb, shadowAtlas, 0,
+                    shadowAtlas.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            // [DELTA] P8 (2026-10-21): EL LIMPIE Y LA PROYECCION, LOS DOS EN EL MISMO COMPUTE
+            // (`field_shadow`, con el modo en el push constant).
+            //
+            // POR QUE NO `vkCmdClearColorImage`: con el clear nativo (y sus transiciones de layout)
+            // la GPU muria en el PRIMER frame (VK_ERROR_DEVICE_LOST). El aislaje lo tiene: con el
+            // compute apagado (pero el clear vivo) => sigue crasheando => el culpable es el clear, no
+            // el compute. Ademas, el clear nativo exige el usage TRANSFER_DST y es una API con
+            // transiciones que aqui no hacen falta. El clear DENTRO del compute es un dispatch
+            // trivial (131.072 texeles) y no depende de nada de la API.
+            SHADOW_PUSH.clear();
+            SHADOW_PUSH.putInt(VoxelOccupancyBuffer.originSx());
+            SHADOW_PUSH.putInt(VoxelOccupancyBuffer.originSy());
+            SHADOW_PUSH.putInt(VoxelOccupancyBuffer.originSz());
+            SHADOW_PUSH.putInt(range());
+            SHADOW_PUSH.putInt(0);
+            SHADOW_PUSH.putFloat(EntityShadowSources.STRENGTH);
+            SHADOW_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
+            SHADOW_PUSH.putInt(0);       // mode 0 = limpiar
+            SHADOW_PUSH.putInt(SHADOW_LATTICE);
+            SHADOW_PUSH.putInt(SHADOW_ATLAS_W);
+            SHADOW_PUSH.putInt(SHADOW_ATLAS_H);
+            SHADOW_PUSH.putInt(0);
+            SHADOW_PUSH.flip();
+
+            shadowPipeline.bind(cb);
+            shadowPipeline.pushConstants(cb, SHADOW_PUSH);
+            shadowPipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(shadowAtlas.getImageView()),
+                    new ComputePipeline.BufferResource(EntityShadowSources.buffer().getId(), 0,
+                            VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(SectionEmitters.buffer().getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
+                            VK_WHOLE_SIZE));
+            // 1) EL LIMPIE: [DELTA] P8-bis (2026-10-21): el atlas es de 1.048.576 texeles (1 byte por
+            // BLOQUE) => 16.384 workgroups de 64 hilos.
+            // [DELTA] P8-ter (2026-10-21): EL DISPATCH ES 2D (x = columnas, y = filas). Con el
+            // lattice 4 el atlas es de 67 MB (67 millones de texeles) => en 1D serian 1.048.576
+            // workgroups, y el limite de `maxComputeWorkGroupCount[0]` es 65535 (el minimo que
+            // garantiza la spec) => en 1D podria fallar en un driver. En 2D son 128x128 = 16.384.
+            shadowPipeline.dispatch(cb, SHADOW_ATLAS_W / 64, SHADOW_ATLAS_H / 64, 1);
+
+            int n = EntityShadowSources.count();
+            // [DELTA] P8-bis (2026-10-21): LA PROYECCION SOLO SI HAY ENTIDADES, PERO LA
+            // TRANSICION FINAL (abajo) HACE FALTA SIEMPRE.
+            //
+            // POR QUE: el `VulkanImage.transitionImageLayout` DEL VENDOR **NO CONOCE
+            // VK_IMAGE_LAYOUT_GENERAL** (su switch no tiene ese caso => "Unexpected value:1" =>
+            // CRASH al primer dibujo). O sea: una imagen que se bindea como sampler NO puede
+            // quedarse en GENERAL. Y el compute la deja en GENERAL (para poder escribir) => hay que
+            // devolverla a SHADER_READ_ONLY_OPTIMAL ANTES de que el vendor la bindee.
+            // (medido el 2026-10-21: con el flag de la sombra OFF el `return` temprano dejaba el
+            // atlas en GENERAL => el cliente CRASHEABA al primer frame del terreno => la corrida
+            // del A/B no sacaba ninguna captura.)
+            if (EntityShadowSources.ENABLED && n > 0) {
+            // La barrera de la subida de las entidades (transfer) al compute (shader read). Y LA DE
+            // LOS EMISORES Y LA OCUPACION: este compute los lee y su barrera no puede depender de
+            // que el horneado o el far tier hayan corrido este frame (pueden no correr).
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(3, stack);
+            fillBarrier(inBarrier.get(0), EntityShadowSources.buffer().getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            fillBarrier(inBarrier.get(1), SectionEmitters.buffer().getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            fillBarrier(inBarrier.get(2), VoxelOccupancyBuffer.buffer().getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+
+            // 2) LA PROYECCION: 64 entidades = 1 workgroup de 64 hilos. El push se reescribe entero
+            // (es mas claro que parchearlo: el modo va en el mismo bloque).
+            SHADOW_PUSH.clear();
+            SHADOW_PUSH.putInt(VoxelOccupancyBuffer.originSx());
+            SHADOW_PUSH.putInt(VoxelOccupancyBuffer.originSy());
+            SHADOW_PUSH.putInt(VoxelOccupancyBuffer.originSz());
+            SHADOW_PUSH.putInt(range());
+            SHADOW_PUSH.putInt(n);
+            SHADOW_PUSH.putFloat(EntityShadowSources.STRENGTH);
+            SHADOW_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
+            SHADOW_PUSH.putInt(1);       // mode 1 = proyectar
+            SHADOW_PUSH.putInt(SHADOW_LATTICE);
+            SHADOW_PUSH.putInt(SHADOW_ATLAS_W);
+            SHADOW_PUSH.putInt(SHADOW_ATLAS_H);
+            SHADOW_PUSH.putInt(0);
+            SHADOW_PUSH.flip();
+            shadowPipeline.pushConstants(cb, SHADOW_PUSH);
+            shadowPipeline.dispatch(cb, 1, 1, 1);
+            shadowRuns++;
+            // [DELTA] P8 (2026-10-21): TELEMETRIA (cada 60 frames). Sin esto no se puede distinguir
+            // "el compute no corrio" de "corrio pero no escribio nada" (medido el 2026-10-21: la sombra
+            // del mob no se veía y no habia ni un numero que dijera por que).
+            if (shadowRuns % 60 == 1) {
+                Initializer.LOGGER.info("[EntityShadow] entidades={} cajas={} (ultimo frame) -> se "
+                        + "proyectan {} silueta(s) [ultima pos={}]", EntityShadowSources.count(),
+                        EntityShadowSources.cubes(), n, EntityShadowSources.lastPos());
+            }
+            }   // fin del "si hay entidades"
+            // [DELTA] P8-bis (2026-10-21): LA BARRERA Y EL LAYOUT DE LA SOMBRA. El compute la
+            // escribe (GENERAL) y el VERTEX del terreno la lee (SHADER_READ_ONLY_OPTIMAL) => el ciclo
+            // de layouts es el mismo que el del campo (que lo escribe el bake y lo lee el splat).
+            //
+            // **ESTA TRANSICION HACE FALTA SIEMPRE** (no solo cuando hay entidades): el vendor NO
+            // puede transicionar DESDE GENERAL ("Unexpected value:1" => CRASH), y el compute deja la
+            // imagen en GENERAL => si se queda ahi, el primer dibujo del terreno revienta.
+            VulkanImage.transitionLayout(stack, cb, shadowAtlas, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    VK_ACCESS_SHADER_READ_BIT);
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[OrganelliumField] fallo la sombra de las entidades", t);
+        }
+    }
+
+    private static void splat(VkCommandBuffer cb, int sourceCount) {
+        if (composite == null) {
+            return;
+        }
+        // [DELTA] P2 (2026-10-20): SIN CAJA NO HAY SPLAT. Si la grilla todavia no tiene origen (el
+        // MIN_VALUE del arranque), la seccion de MUNDO seria basura => el anillo llevaria el splat a
+        // una seccion equivocada y CORRUPTRIA el atlas (el sintoma: "la luz aparece corrida" en una
+        // zona que no es de la fuente).
+        if (VoxelOccupancyBuffer.originSx() == Integer.MIN_VALUE) {
+            return;
+        }
+        if (sourceCount <= 0 && lastSplatSources <= 0 && !OrganelliumFarField.ENABLED) {
+            // No hay luz dinamica, el frame anterior tampoco, y el far tier esta apagado: B ya es A (el
+            // horneado escribe los dos) => no hay nada que hacer.
+            return;
+        }
+        lastSplatSources = sourceCount;
+        try (MemoryStack stack = stackPush()) {
+            // [DELTA] 2026-10-19: LA BARRERA ENTRE EL HORNEADO Y EL SPLAT. El horneado escribe A (y B)
+            // y el splat LEE A: sin la barrera, el splat puede leer A a medias => la luz dinamica sale
+            // de otro sitio (el sintoma seria "la luz de la mano parpadea" al caminar).
+            // `transitionLayout` con el MISMO layout emite la barrera de memoria igual (en Vulkan,
+            // oldLayout == newLayout es una barrera pura) => no hace falta un VkImageMemoryBarrier a mano.
+            VulkanImage.transitionLayout(stack, cb, image, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            // El COMPOSITO lo escribe este compute => a GENERAL (el fragment lo lee como sampler).
+            VulkanImage.transitionLayout(stack, cb, composite, 0,
+                    composite.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+
+            // Las fuentes dinamicas se suben por TRANSFERENCIA (vkCmdCopyBuffer) y este compute las LEE.
+            StorageBuffer dynBuffer = DynLightSplatSources.buffer();
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            fillBarrier(inBarrier.get(0), dynBuffer.getId(), 0L, VK_WHOLE_SIZE,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+
+            SPLAT_PUSH.clear();
+            SPLAT_PUSH.putInt(VoxelOccupancyBuffer.originSx());
+            SPLAT_PUSH.putInt(VoxelOccupancyBuffer.originSy());
+            SPLAT_PUSH.putInt(VoxelOccupancyBuffer.originSz());
+            SPLAT_PUSH.putInt(sourceCount);
+            // [DELTA] P3 (2026-10-20): el peso de la luz TRANSPORTADA (el far tier). Con 0, el far tier
+            // no aporta (kill-switch real).
+            SPLAT_PUSH.putFloat(OrganelliumFarField.K_FAR);
+            // [DELTA] P7.4 (2026-10-20): el peso del REBOTE en la composicion (float). 1.0 = tal cual
+            // (el rebote ya trae su propia atenuacion por salto, que es el knob del compute).
+            // [DELTA] P8 (2026-10-21): sale de una PROPIEDAD (el A/B del rebote: 0 = sin rebote).
+            SPLAT_PUSH.putFloat(OrganelliumFarField.BOUNCE_SCALE);
+            // [DELTA] P7 (2026-10-20): el flag de oclusion ESTRICTA (pad1). Ver `STRICT_OCCLUSION`.
+            SPLAT_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
+            // [DELTA] P8-bis (2026-10-21): YA NO HAY pad2. La sombra de las entidades la aplica ahora
+            // el VERTEX del terreno (a resolucion de BLOQUE, con su propio atlas): el splat ya no la
+            // lee => el atlas de sombra y su binding salen de aqui.
+            SPLAT_PUSH.putInt(0);
+            SPLAT_PUSH.flip();
+            // [DELTA] P2-fix (2026-10-20): EL PIPELINE TIENE QUE BINDearSE (si no, el dispatch corre
+            // con el pipeline que quedara bindeado antes, con el descriptor set de otro => crash).
+            splatPipeline.bind(cb);
+            splatPipeline.pushConstants(cb, SPLAT_PUSH);
+
+            splatPipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(image.getImageView()),
+                    new ComputePipeline.StorageImageResource(composite.getImageView()),
+                    new ComputePipeline.BufferResource(dynBuffer.getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(VoxelOccupancyBuffer.buffer().getId(), 0,
+                            VK_WHOLE_SIZE),
+                    // [DELTA] P5: el far tier (el GATHER del paper: la luz transportada).
+                    new ComputePipeline.StorageImageResource(OrganelliumFarField.gatherImage().getImageView()),
+                    // [DELTA] P4-fix: la mascara de tiles validos (binding 5 del shader).
+                    new ComputePipeline.BufferResource(bakedMaskBuffer.getId(), 0, VK_WHOLE_SIZE),
+                    // [DELTA] P7.4 (2026-10-20): EL REBOTE (binding 6 del shader).
+                    new ComputePipeline.StorageImageResource(OrganelliumFarField.bounceImage().getImageView()));
+            // [DELTA] P8-bis (2026-10-21): el atlas de sombra (binding 7) YA NO se bindea aqui: la
+            // sombra la aplica el VERTEX del terreno (a resolucion de bloque), no el splat.
+            // Un workgroup por seccion de la caja: el compute deduce la seccion de MUNDO del
+            // `gl_WorkGroupID` + la origen de la caja.
+            splatPipeline.dispatch(cb, BOX_X, BOX_Y, BOX_Z);
+            splats++;
+        }
+    }
+
+    /**
+     * Deja la imagen en el layout que el FRAGMENT espera ({@code SHADER_READ_ONLY_OPTIMAL}) y con la
+     * escritura del horneado visible. La llama el feed por frame DESPUES de la sonda.
+     *
+     * <p>Se hace aca y no dentro de {@link #bake} porque entre los dos corre la sonda del campo, que es
+     * otro COMPUTE que la lee como storage image (y eso exige GENERAL).
+     *
+     * <p>[DELTA] P2 (2026-10-20): lo que se deja listo es el COMPOSITO (B), que es lo que lee el
+     * vertex. El campo horneado (A) se queda en GENERAL (lo leen la sonda y el splat).
+     */
+    public static void publishToShaders(VkCommandBuffer cb) {
+        if (!ENABLED || cb == null || image == null || composite == null) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            // [DELTA] P2 (2026-10-20): lo que lee el vertex es el COMPOSITO (B). El campo horneado (A)
+            // NO se transiciona: se queda en GENERAL, que es lo que necesitan la sonda y el splat
+            // (los dos son computes que la leen como storage image).
+            VulkanImage.transitionLayout(stack, cb, composite, 0,
+                    composite.getCurrentLayout(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_SHADER_READ_BIT);
+        }
+    }
+
+    /** Estructura de barrera de buffer: misma forma que usa el vendor en LodCulling.fillBufferBarrier. */
+    private static void fillBarrier(VkBufferMemoryBarrier barrier, long buffer, long offset, long size,
+                                    int srcAccess, int dstAccess) {
+        barrier.sType$Default();
+        barrier.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+        barrier.dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+        barrier.buffer(buffer);
+        barrier.offset(offset);
+        barrier.size(size);
+        barrier.srcAccessMask(srcAccess);
+        barrier.dstAccessMask(dstAccess);
+    }
+
+    /**
+     * EL MARCH DE OCLUSION, en enteros. ESPEJO EXACTO de {@code occluded} del {@code field_bake.csh}.
+     *
+     * <p>EL ALGORITMO VIVE EN {@link VoxelOcclusion} (que es lo que el test ejercita con una rejilla
+     * de mentira); aqui solo se le pasa la grilla real. El ESPEJO EN GLSL es
+     * {@code field_bake.csh}: los tres tienen que decir EXACTAMENTE lo mismo.
+     *
+     * <p>Con floats la sonda compararia con TOLERANCIA, y una tolerancia esconde el bug que hay que
+     * encontrar (leccion #3 de L1). Con enteros es exacto.
+     *
+     * <p>Los extremos NO se muestrean: arranca a 1 bloque del origen y termina a 1 del destino, asi un
+     * bloque solido no se sombrea a si mismo.
+     *
+     * <p>[DELTA] F0 (2026-10-19): las coordenadas son BLOQUES DE MUNDO (no relativos a la caja): el
+     * `solidRel` que consulta es el espejo del compute y ahora trabaja en mundo.
+     *
+     * <p>[DELTA] 2026-10-19: LA ESQUINA. El walk por ejes es "sparse": cuando DOS ejes cruzan en el
+     * mismo paso, la recta pasa por la arista y las dos celdas que SOLO roza no se visitan => la luz
+     * se colaba entre dos paredes que se encuentran en una esquina ("sigue iluminando a traves" del
+     * General). Se comprueban esas celdas ROZADAS y, si DOS de ellas estan solidas, la luz no pasa
+     * (la regla de vanilla para la diagonal: hacen falta DOS vecinos opacos para taparla).
+     */
+    private static boolean occluded(int ax, int ay, int az, int bx, int by, int bz) {
+        return VoxelOcclusion.occluded(GRID, ax, ay, az, bx, by, bz, STRICT_OCCLUSION);
+    }
+
+    /** La grilla real como predicado de solidez (el mismo que usa el espejo de CPU). */
+    private static final VoxelOcclusion.Solid GRID = VoxelOccupancyBuffer::solidRel;
+
+    /**
+     * LA REFERENCIA DE CPU del horneado: la MISMA formula que {@code field_bake.csh}, en enteros.
+     *
+     * <p>El checksum no agrupa igual que el shader (el shader suma de a 64 texeles por grupo y despues
+     * se suman los grupos), y esta bien: la suma en {@code uint} es conmutativa y asociativa modulo
+     * 2^32, asi que el resultado es el mismo numero. Lo que NO se puede cambiar es la aritmetica.
+     *
+     * <p>[DELTA] F0 (2026-10-19): se recorre la caja por SECCION DE MUNDO (no por posicion en la caja)
+     * y los emisores se leen por el ANILLO (`VoxelOccupancyBuffer.ringSlot`): el mismo slot para la
+     * misma seccion de mundo, exactamente como hace el compute.
+     */
+    public static long[] referenceChecksum() {
+        int range = range();
+        int nb = halo();
+        // [DELTA] P1 (2026-10-20): `den` ya no existe (el falloff es lineal: el de vanilla).
+        int sum32 = 0;
+        long bits = 0L;
+        long nonZero = 0L;
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return new long[]{0L, 0L, 0L};
+        }
+        for (int by = 0; by < BOX_Y; by++) {
+            for (int bz = 0; bz < BOX_Z; bz++) {
+                for (int bx = 0; bx < BOX_X; bx++) {
+                    // La seccion de MUNDO que se hornea (el atlas guarda, en su slot del anillo, la luz
+                    // de EXACTAMENTE esta seccion).
+                    int sx = ox + bx;
+                    int sy = oy + by;
+                    int sz = oz + bz;
+                    for (int s = 0; s < SAMPLES_PER_SECTION; s++) {
+                        int lx = s & 7;
+                        int lz = (s >> 3) & 7;
+                        int ly = (s >> 6) & 7;
+                        // TODO EN MUNDO (el compute tambien): la muestra es un bloque del mundo.
+                        int blkX = sx * 16 + lx * 2;
+                        int blkY = sy * 16 + ly * 2;
+                        int blkZ = sz * 16 + lz * 2;
+
+                        // ESPEJO EXACTO de field_bake.csh: los (2nb+1)^3 vecinos, el mismo falloff
+                        // entero, la intensidad = MAXIMO y el color = promedio pesado por aporte.
+                        // Cualquier diferencia aca no es "un poco distinta": es un DESAJUSTE, y la
+                        // sonda lo reporta como fallo.
+                        long sumW = 0L;
+                        long sumR = 0L;
+                        long sumG = 0L;
+                        long sumB = 0L;
+                        long maxW = 0L;
+                        // [DELTA] P8 (2026-10-21): LA COBERTURA DEL NEAR TIER (el alfa del atlas).
+                        // ESPEJO EXACTO de `field_bake.csh`: se marca cuando hay un emisor dentro del
+                        // alcance de la muestra y ANTES del test de oclusion (un emisor tapado por
+                        // un muro sigue contando: el near tier manda ahi => el muro tapa).
+                        long covered = 0L;
+                        for (int dy = -nb; dy <= nb; dy++) {
+                            for (int dz = -nb; dz <= nb; dz++) {
+                                for (int dx = -nb; dx <= nb; dx++) {
+                                    int nsx = sx + dx;
+                                    int nsy = sy + dy;
+                                    int nsz = sz + dz;
+                                    // La seccion vecina tiene que estar DENTRO de la caja: fuera no hay
+                                    // dato (el compute hace lo mismo).
+                                    if (nsx < ox || nsx >= ox + BOX_X || nsy < oy || nsy >= oy + BOX_Y
+                                            || nsz < oz || nsz >= oz + BOX_Z) {
+                                        continue;
+                                    }
+                                    int nslot = VoxelOccupancyBuffer.ringSlot(nsx, nsy, nsz);
+                                    int count = Math.min(SectionEmitters.count(nslot),
+                                            SectionEmitters.MAX_PER_SECTION);
+                                    for (int e = 0; e < count; e++) {
+                                        int u0 = SectionEmitters.packed(nslot, 1 + e * 2);
+                                        int u1 = SectionEmitters.packed(nslot, 2 + e * 2);
+                                        int ex = nsx * 16 + (u0 & 15);
+                                        int ey = nsy * 16 + ((u0 >> 4) & 15);
+                                        int ez = nsz * 16 + ((u0 >> 8) & 15);
+                                        int level = (u0 >> 12) & 15;
+                                        // [DELTA] P1 (2026-10-20): EL ALCANCE ES EL NIVEL (el de
+                                        // vanilla) y el tope `range` solo recorta. ESPEJO EXACTO de
+                                        // `field_bake.csh`: si divergen, la sonda [FieldProbe] da
+                                        // DESAJUSTES y el transporte parece roto cuando lo que esta
+                                        // mal es el espejo.
+                                        int reach = Math.min(level, range);
+                                        if (reach <= 0) {
+                                            continue;
+                                        }
+                                        // [DELTA] P1-fix (2026-10-20): LA DISTANCIA ES CHEBYSHEV
+                                        // (el maximo de los ejes), NO Manhattan. ESPEJO EXACTO de
+                                        // `field_bake.csh`: con Manhattan la luz era un DIAMANTE (la
+                                        // lava no iluminaba las paredes de al lado) => el reporte del
+                                        // General "la lava ilumina parcialmente". En vanilla el nivel
+                                        // baja 1 por bloque en cualquier direccion => la luz es un
+                                        // cubo.
+                                        int dist = Math.max(Math.abs(blkX - ex),
+                                                Math.max(Math.abs(blkY - ey), Math.abs(blkZ - ez)));
+                                        if (dist >= reach) {
+                                            continue;
+                                        }
+                                        // [DELTA] P8 (2026-10-21): la cobertura (el alfa) se marca
+                                        // aqui y ANTES de la oclusion. ESPEJO de `field_bake.csh`.
+                                        covered = 1L;
+                                        // [DELTA] P1 (2026-10-20): LA CURVA DE VANILLA: el nivel baja 1
+                                        // por bloque => `i255 = (nivel - d) * 255 / nivel`.
+                                        int w = reach - dist;
+                                        long i255 = (long) w * 255L / reach;
+                                        if (i255 == 0L) {
+                                            continue;
+                                        }
+                                        // [DELTA] C1b: ESPEJO del `occluded` del shader. Mismo walk por
+                                        // ejes, mismos enteros, mismos extremos NO muestreados.
+                                        // OJO: `occluded` y `solidRel` trabajan en BLOQUES DE MUNDO.
+                                        // [DELTA] 2026-10-19 (noche): EL MARCH VA DEL EMISOR A LA
+                                        // MUESTRA (espejo del compute). El DDA por ejes NO es
+                                        // simetrico: desde la muestra (dentro de un bloque solido) la
+                                        // primera celda es la del propio bloque => el bloque se tapa a
+                                        // si mismo => el suelo nunca se ilumina. Desde el emisor la
+                                        // celda es de aire => la superficie recibe la luz.
+                                        if (occluded(ex, ey, ez, blkX, blkY, blkZ)) {
+                                            continue;
+                                        }
+                                        sumW += i255;
+                                        sumR += i255 * (u1 & 255);
+                                        sumG += i255 * ((u1 >> 8) & 255);
+                                        sumB += i255 * ((u1 >> 16) & 255);
+                                        maxW = Math.max(maxW, i255);
+                                    }
+                                }
+                            }
+                        }
+
+                        int r = 0;
+                        int g = 0;
+                        int b = 0;
+                        if (sumW > 0) {
+                            r = (int) ((maxW * (sumR / sumW)) / 255L);
+                            g = (int) ((maxW * (sumG / sumW)) / 255L);
+                            b = (int) ((maxW * (sumB / sumW)) / 255L);
+                        }
+                        // [DELTA] P8 (2026-10-21): EL ALFA ENTRA EN EL CHECKSUM (la cobertura del
+                        // near tier). La sonda (GPU) empaqueta `t.r | (t.g << 8) | (t.b << 16) |
+                        // (t.a << 24)` => si aca no se mete el alfa, los dos lados dejan de coincidir
+                        // y la sonda reporta DESAJUSTES que no son de transporte.
+                        int packed = r | (g << 8) | (b << 16) | (int) (covered << 24);
+                        sum32 += packed;
+                        bits += Integer.bitCount(packed);
+                        if (packed != 0) {
+                            nonZero++;
+                        }
+                    }
+                }
+            }
+        }
+        return new long[]{Integer.toUnsignedLong(sum32), bits, nonZero};
+    }
+
+    /** Grupos del dispatch de la sonda: un `uint` por cada uno de los 3 valores. */
+    public static int probeGroups() {
+        return (TEXELS + WORKGROUP - 1) / WORKGROUP;
+    }
+
+    /**
+     * [DELTA] P6 (2026-10-20): CUANTAS SECCIONES DE LA CAJA TIENEN EL DATO DE OTRA SECCION.
+     *
+     * <p>Es el numero que hace falta para distinguir "el near tier no tiene los datos del mundo" de
+     * "el near tier los tiene y aun asi no se ve". Con el anillo (el scroll), los datos se conservan
+     * para las secciones que siguen dentro; las que entran se refrescan por el sello. Si este numero
+     * no baja a 0, la luz que se ve es de secciones que ya no estan ahi.
+     */
+    private static int staleSections() {
+        int ox = VoxelOccupancyBuffer.originSx();
+        if (ox == Integer.MIN_VALUE) {
+            return -1;
+        }
+        return SectionEmitters.staleInBox(ox, VoxelOccupancyBuffer.originSy(),
+                VoxelOccupancyBuffer.originSz());
+    }
+
+    public static String stats() {        return "campo: atlas=" + ATLAS_W + "x" + ATLAS_H + " muestras=" + TOTAL_SAMPLES
+                + " bytes=" + BYTES + " alcance=" + range() + " halo=" + halo()
+                + " horneados=" + bakes + " seccionesHorneadas=" + bakesTotal
+                + " pendientes=" + queueCount + " framesSinSucios=" + bakesSkippedFrames
+                + " imagen=" + (image != null) + " layout=" + layoutReady
+                // [DELTA] P3-fix: los tiles del anillo con dato valido (la mascara del far tier).
+                + " tilesValidos=" + tilesValidos()
+                // [DELTA] P2 (2026-10-20): LA LUZ DINAMICA (el splat). `splats` = quantos splats
+                // corrieron; `fuentesDinamicas` = cuantas havia en el ultimo (0 = la luz
+                // dinamica esta apagada y el composito ES el campo horneado).
+                + " splats=" + splats + " fuentesDinamicas=" + lastSplatSources
+                // [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES. `shadowRuns` = quantas veces
+                // se proyectaron las siluetas; `entidadesSombra` = cuantas entidades havia en el
+                // ultimo frame (0 = no hay mobs cerca, o el flag esta OFF).
+                + " sombraRuns=" + shadowRuns + " entidadesSombra=" + EntityShadowSources.count()
+                + " cajasSombra=" + EntityShadowSources.cubes()
+                // [DELTA] 2026-10-19: LA LATENCIA. `cambiosInstantaneos` = cambios de bloque
+                // aplicados sin esperar al barrido; `latencia` = frames entre el cambio y su
+                // horneado (0 = en el mismo frame); `enElMismoFrame` = cuantos de esos salieron a 0.
+                + " cambiosInstantaneos=" + changesInstant
+                + " latencia=" + changeLatencyFrames + " enElMismoFrame=" + latencySameFrame
+                + "/" + latencySamples
+                // El conteo de emisores va ACA y no en otra traza: sin el, un mundo sin antorchas cerca
+                // da texelesNoCero=0 y la sonda compara CERO CONTRA CERO => un gate trivialmente
+                // verdadero, que es peor que no tener gate. (o_o)
+                + " | " + SectionEmitters.stats()
+                // [DELTA] P6 (2026-10-20): EL ESTADO ACTUAL de los emisores (no el acumulado). Son los
+                // numeros que dicen si el near tier TIENE materia prima: sin emisores, el campo esta
+                // necesariamente negro (y con el, no hay luz de bloques, ni sombras de bloques, ni color).
+                // `seccionesViejas` = las secciones de la caja cuyo dato es de otra seccion (el anillo
+                // todavia no las ha refrescado): si no baja a 0, el near tier va con datos viejos.
+                + " | emisoresAhora=" + SectionEmitters.totalInBox()
+                + " seccionesConEmisores=" + SectionEmitters.sectionsWithEmittersInBox()
+                + " seccionesViejas=" + staleSections()
+                // [DELTA] P3 (2026-10-20): el far tier (el grafo de celdas con la propagacion).
+                + " | " + OrganelliumFarField.stats()
+                  + " | " + OrganelliumFieldCache.stats();
+    }
+}

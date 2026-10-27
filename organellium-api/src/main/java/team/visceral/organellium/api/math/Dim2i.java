@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/api/math/Dim2i.java
+// Organellium module: api
 package team.visceral.organellium.api.math;
 
 public record Dim2i(int x, int y, int width, int height) implements Point2i {

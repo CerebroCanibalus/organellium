@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.scheduler;
 
 import team.visceral.cytoplasm.scheduler.TaskGraph;
@@ -17,10 +18,9 @@ import java.util.Map;
  * drains {@link #readyTasks()} in priority order (closest to the player first).</p>
  *
  * <p>Pure logic, no executor, no Minecraft dependency — execution strategy is the
- * caller's (the NeoForge bridge in {@code impl/server/} plugs the worker pool in).
+ * caller's (the NeoForge bridge in {@code worldgen/} plugs the worker pool in).
  * Backed by {@link TaskGraph} from Cytoplasm: reuse, do not reinvent.</p>
  */
-// [DELTA] — Organellium Engine (F8): scheduler de chunks por statuses reales.
 public class ChunkScheduler {
 
     private final TaskGraph<ChunkTask> graph = new TaskGraph<>();
@@ -127,5 +127,47 @@ public class ChunkScheduler {
     /** Number of registered chunk columns (taskCount / 12). */
     public int chunkCount() {
         return graph.size() / ChunkPhaseOrder.phases().size();
+    }
+
+    /**
+     * FASE 2.9.B — registra UNA fase individual de un chunk (no la cadena completa).
+     *
+     * <p>El scheduler vanilla-driven path (FASE 2.9.B) no conoce la cadena completa:
+     * vanilla pide fases una por una via {@code ChunkStep.apply}. Este metodo
+     * registra solo la fase solicitada, con su dependencia de la fase inmediata
+     * anterior SOLO si esa anterior ya fue registrada. Asi el scheduler puede
+     * ejecutar la fase en paralelo sin bloquearse esperando fases que vanilla
+     * jamas pidio (p.ej. FEATURES si el motor no la controla).</p>
+     *
+     * <p>Idempotente: registrar dos veces la misma fase es no-op (el nodo ya existe).</p>
+     *
+     * @return true si la fase fue registrada por primera vez
+     */
+    public synchronized boolean registerPhase(ChunkPosition pos, String phase, int priority) {
+        ChunkTaskKey key = ChunkTaskKey.of(pos, phase);
+        if (graph.node(key, null) != null) {
+            // Already registered; refresh priority only.
+            priorityByKey.put(key, priority);
+            return false;
+        }
+        priorityByKey.put(key, priority);
+        graph.node(key, new ChunkTask(pos, phase, priority));
+        // Depend on the immediately-preceding phase ONLY if it is already
+        // registered. Vanilla-driven registration is sparse (only the phases
+        // the motor controls); chaining to a phase that will never be
+        // registered would deadlock the task.
+        String previous = ChunkPhaseOrder.previous(phase);
+        if (previous != null) {
+            ChunkTaskKey prevKey = ChunkTaskKey.of(pos, previous);
+            if (graph.node(prevKey, null) != null) {
+                graph.dependsOn(key, prevKey);
+            }
+        }
+        return true;
+    }
+
+    /** True si la fase esta registrada (nodo existe). */
+    public synchronized boolean isPhaseRegistered(ChunkPosition pos, String phase) {
+        return graph.node(ChunkTaskKey.of(pos, phase), null) != null;
     }
 }

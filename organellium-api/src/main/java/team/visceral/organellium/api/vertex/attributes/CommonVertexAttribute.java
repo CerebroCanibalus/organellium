@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/api/vertex/attributes/CommonVertexAttribute.java
+// Organellium module: api
 package team.visceral.organellium.api.vertex.attributes;
 
 import com.mojang.blaze3d.vertex.VertexFormatElement;

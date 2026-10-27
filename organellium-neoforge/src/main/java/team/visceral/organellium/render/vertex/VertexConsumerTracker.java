@@ -1,0 +1,25 @@
+// [DELTA] Organellium (2026-08-28) - Module: neoforge
+package team.visceral.organellium.render.vertex;
+
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ReferenceSet;
+import it.unimi.dsi.fastutil.objects.ReferenceSets;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import static team.visceral.organellium.Organellium.MODNAME;
+
+import com.mojang.blaze3d.vertex.VertexConsumer;
+
+public class VertexConsumerTracker {
+    private static final Logger LOGGER = LoggerFactory.getLogger(MODNAME + "-VertexConsumerTracker");
+    private static final ReferenceSet<Class<? extends VertexConsumer>> BAD_CONSUMERS = ReferenceSets.synchronize(new ReferenceOpenHashSet<>());
+    private static final boolean WARN_NON_VBW_CONSUMERS = Boolean.getBoolean("organellium.logBadVertexConsumers");
+
+    public static void logBadConsumer(VertexConsumer consumer) {
+        if (WARN_NON_VBW_CONSUMERS && BAD_CONSUMERS.add(consumer.getClass())) {
+            LOGGER.warn("Class {} does not support optimized vertex writing code paths, which may cause reduced rendering performance",
+                    consumer.getClass().getName());
+        }
+    }
+}

@@ -1,0 +1,167 @@
+// [DELTA] Organellium (2026-10-15) - Modificado sobre Volcanic (vendor net/vulkanmod): ver diff contra volcanic-upstream.
+
+package net.vulkanmod.vulkan.shader;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
+import net.vulkanmod.compat.external.ExternalTerrainRenderBridge;
+import net.vulkanmod.vulkan.VRenderSystem;
+import net.vulkanmod.vulkan.util.MappedBuffer;
+
+import java.util.function.Supplier;
+
+public class Uniforms {
+
+    public static Object2ReferenceOpenHashMap<String, Supplier<Integer>> vec1i_uniformMap = new Object2ReferenceOpenHashMap<>();
+
+    public static Object2ReferenceOpenHashMap<String, Supplier<Float>> vec1f_uniformMap = new Object2ReferenceOpenHashMap<>();
+    public static Object2ReferenceOpenHashMap<String, Supplier<MappedBuffer>> vec2f_uniformMap = new Object2ReferenceOpenHashMap<>();
+    public static Object2ReferenceOpenHashMap<String, Supplier<MappedBuffer>> vec3f_uniformMap = new Object2ReferenceOpenHashMap<>();
+    public static Object2ReferenceOpenHashMap<String, Supplier<MappedBuffer>> vec4f_uniformMap = new Object2ReferenceOpenHashMap<>();
+
+    public static Object2ReferenceOpenHashMap<String, Supplier<MappedBuffer>> mat4f_uniformMap = new Object2ReferenceOpenHashMap<>();
+
+    public static Object2ReferenceOpenHashMap<String, Supplier<MappedBuffer>> floatArr_uniformMap = new Object2ReferenceOpenHashMap<>();
+
+    public static void setupDefaultUniforms() {
+
+        mat4f_uniformMap.put("ModelViewMat", VRenderSystem::getModelViewMatrix);
+        mat4f_uniformMap.put("ProjMat", VRenderSystem::getProjectionMatrix);
+        mat4f_uniformMap.put("MVP", VRenderSystem::getMVP);
+        mat4f_uniformMap.put("TextureMat", VRenderSystem::getTextureMatrix);
+        mat4f_uniformMap.put("ExternalLodCombinedMatrix", ExternalTerrainRenderBridge::getCombinedMatrix);
+        floatArr_uniformMap.put("ExternalLodCellOrigins", net.vulkanmod.api.CalderaBridge::getCellOrigins);
+
+        vec1i_uniformMap.put("EndPortalLayers", () -> 15);
+        vec1i_uniformMap.put("FogShape", () -> RenderSystem.getShaderFogShape().getIndex());
+
+        vec1f_uniformMap.put("FogStart", RenderSystem::getShaderFogStart);
+        vec1f_uniformMap.put("FogEnd", RenderSystem::getShaderFogEnd);
+        vec1f_uniformMap.put("LineWidth", RenderSystem::getShaderLineWidth);
+        vec1f_uniformMap.put("GameTime", RenderSystem::getShaderGameTime);
+        vec1f_uniformMap.put("SunAngle", () -> {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc.level == null) return 0.0f;
+            return VRenderSystem.smoothTimeOfDay(mc) * (float) (Math.PI * 2.0);
+        });
+        vec1f_uniformMap.put("GlintAlpha", RenderSystem::getShaderGlintAlpha);
+        vec1f_uniformMap.put("AlphaCutout", () -> VRenderSystem.alphaCutout);
+        vec1f_uniformMap.put("SableSkyLightScale", () -> VRenderSystem.sableSkyLightScale);
+        vec1f_uniformMap.put("SableEnableNormalLighting", () -> VRenderSystem.sableEnableNormalLighting);
+        vec1f_uniformMap.put("PbrDebug", () -> net.vulkanmod.Initializer.CONFIG.pbrDebugNormals ? 1.0f : 0.0f);
+        vec1f_uniformMap.put("CamilleActive", () -> {
+            var cfg = net.vulkanmod.Initializer.CONFIG;
+            return cfg.shadersEnabled && cfg.isCamille() ? 1.0f : 0.0f;
+        });
+
+        mat4f_uniformMap.put("FogInvMVPMat", VRenderSystem::getCapturedInverseMVP);
+        mat4f_uniformMap.put("FogMVPMat", VRenderSystem::getCapturedMVP);
+        mat4f_uniformMap.put("FogPrevMVP", VRenderSystem::getCapturedPrevMVP);
+        mat4f_uniformMap.put("FogShadowMVP0", VRenderSystem::getCapturedShadowMVP0);
+        mat4f_uniformMap.put("FogShadowMVP1", VRenderSystem::getCapturedShadowMVP1);
+        mat4f_uniformMap.put("FogShadowMVP2", VRenderSystem::getCapturedShadowMVP2);
+        vec3f_uniformMap.put("FogShadowSplits", VRenderSystem::getCapturedShadowSplits);
+        vec1f_uniformMap.put("FogShadowResolution", () -> (float) net.vulkanmod.vulkan.pass.ShadowMap.cascadeResolution());
+        vec3f_uniformMap.put("FogShadowCameraPos", VRenderSystem::getCapturedShadowCameraPos);
+        vec1f_uniformMap.put("FogShadowIntensity", VRenderSystem::getCapturedShadowIntensity);
+        vec3f_uniformMap.put("FogCameraPos", VRenderSystem::getCapturedCameraPos);
+        vec3f_uniformMap.put("FogPrevCameraPos", VRenderSystem::getCapturedPrevCameraPos);
+        vec3f_uniformMap.put("FogSunDir", VRenderSystem::getCapturedSunDir);
+
+        vec1f_uniformMap.put("AaMode", () -> (float) net.vulkanmod.Initializer.CONFIG.aaMode);
+        vec1f_uniformMap.put("FogColoredShadows", () -> net.vulkanmod.Initializer.CONFIG.coloredShadows ? 1.0f : 0.0f);
+
+        vec1f_uniformMap.put("WindTime", VRenderSystem::getWindTime);
+        vec1f_uniformMap.put("WindStrength", () -> {
+            var cfg = net.vulkanmod.Initializer.CONFIG;
+            return cfg.windEnabled && cfg.shadersEnabled && cfg.isCamille() ? cfg.windStrength : 0.0f;
+        });
+        vec3f_uniformMap.put("CameraWorldPos", VRenderSystem::getCapturedCameraPos);
+
+        vec2f_uniformMap.put("ScreenSize", VRenderSystem::getScreenSize);
+
+        vec3f_uniformMap.put("Light0_Direction", () -> VRenderSystem.lightDirection0);
+        vec3f_uniformMap.put("Light1_Direction", () -> VRenderSystem.lightDirection1);
+        vec3f_uniformMap.put("ChunkOffset", () -> VRenderSystem.ChunkOffset);
+
+        vec4f_uniformMap.put("ColorModulator", VRenderSystem::getShaderColor);
+        // [DELTA] L2 (2026-10-19): origen de la caja de ocupacion (grilla de L1) para el DDA del
+        // fragment. TIENE que registrarse ACA y no en la primera subida: `AlignedStruct` resuelve el
+        // supplier cuando se CONSTRUYE el pipeline (al arrancar), asi que registrarlo en el primer frame
+        // llega tarde. Medido con crash report:
+        //   NullPointerException: "this.values" is null
+        //     at layout.Uniform.update(Uniform.java:47) <- AlignedStruct.update <- bindSets
+        vec4f_uniformMap.put("u_OrgGrid", team.visceral.organellium.render.lighting.VoxelOccupancyTexture::org);
+        // [DELTA] C2 (2026-10-19): el origen de la caja del CAMPO. Tiene que estar en el mapa ANTES de que
+        // se construyan los pipelines (`Renderer.init` llama a esto antes de `pipelineManager.initialize`)
+        // o el supplier llega tarde y el uniform queda en null (crash medido: "this.values is null").
+        vec4f_uniformMap.put("u_OrgField", team.visceral.organellium.render.lighting.OrganelliumField::org);
+        // [DELTA] F0 (2026-10-19): la MISMA origen de la caja, en SECCIONES DE MUNDO. El shader
+        // muestrea el campo por posicion de mundo y el indice del ANILLO depende de la seccion de
+        // mundo: con esta origen (entera y exacta) no hace falta la camara => la luz no se corre un
+        // bloque en el borde de seccion. Mismo patron que `u_OrgField`: los TRES lugares (campo Java +
+        // esta entrada + miembro GLSL) o ninguno.
+        vec4f_uniformMap.put("u_OrgFieldSec", team.visceral.organellium.render.lighting.OrganelliumField::orgSec);
+        // [DELTA] C2-fix (2026-10-19): 1 = el campo es dueno del nivel de bloque => el VERTEX del
+        // terreno muestrea la COLUMNA DE CIELO de la tabla. Sin este flag el kill-switch del campo
+        // dejaria el mundo sin luz de bloque (el terreno ya no la lee).
+        vec1f_uniformMap.put("u_FieldSky",
+                () -> team.visceral.organellium.render.lighting.OrganelliumField.SAMPLE ? 1.0f : 0.0f);
+        // [DELTA] 2026-10-19: escala del POM (paralaje) del terreno. Mismo mecanismo que `u_FieldSky`:
+        // un float del FragmentUbo. Va en ESTE mapa (no en el de vec4) porque el espejo Java lo declara
+        // como `float` y std140 lo deja en un solo slot. Ver `PomScale`.
+        vec1f_uniformMap.put("u_OrgPom", team.visceral.organellium.render.chunk.PomScale::value);
+    // [DELTA] F-SUN (2026-10-19): 1 = la sombra del sol/luna (el CSM del vendor) se aplica en el
+    // terreno; 0 = apagado. Lo lee el fragment (los dos shaders del terreno).
+    vec1f_uniformMap.put("u_OrgSunShadow", team.visceral.organellium.render.lighting.SunShadow::value);
+        vec4f_uniformMap.put("FogColor", VRenderSystem::getShaderFogColor);
+        vec4f_uniformMap.put("ExternalLodModelOffsetAndYOffset", ExternalTerrainRenderBridge::getModelOffsetAndYOffset);
+        vec4f_uniformMap.put("ExternalLodRenderParams", ExternalTerrainRenderBridge::getRenderParams);
+        vec4f_uniformMap.put("ExternalLodFogColor", net.vulkanmod.api.CalderaBridge::getFogColor);
+        vec4f_uniformMap.put("ExternalLodFogParams", net.vulkanmod.api.CalderaBridge::getFogParams);
+
+        vec4f_uniformMap.put("VsrInputInfo", net.vulkanmod.render.vsr.Vsr::getInputInfo);
+        vec4f_uniformMap.put("VsrOutputInfo", net.vulkanmod.render.vsr.Vsr::getOutputInfo);
+        vec4f_uniformMap.put("VsrUvBounds", net.vulkanmod.render.vsr.Vsr::getUvBounds);
+        vec4f_uniformMap.put("VsrParams", net.vulkanmod.render.vsr.Vsr::getParams);
+        vec4f_uniformMap.put("VsrJitter", net.vulkanmod.render.vsr.Vsr::getJitter);
+
+        // [DELTA] DepthEdgeAA v5: params del present guiado por profundidad
+        // (enable/edgeBlocksLow/edgeBlocksHigh/CURV_NOISE + A/B de la linealizacion
+        // y modo debug). Solo lo lee depth_edge_present.fsh.
+        vec4f_uniformMap.put("DepthEdgeParams", net.vulkanmod.render.aa.DepthEdgeUniforms::params);
+        vec4f_uniformMap.put("DepthEdgeProj", net.vulkanmod.render.aa.DepthEdgeUniforms::proj);
+        // [DELTA] AA v6: kernel gaussiano (radio px / sigma / strength) del nivel del menu.
+        vec4f_uniformMap.put("DepthEdgeKernel", net.vulkanmod.render.aa.DepthEdgeUniforms::kernel);
+        // [DELTA PlaneEdgeAA 2026-10-14] mascara por identidad de plano: enable + umbral
+        // de escalon + perpendiculares + debug. Solo lo lee msaa_select.fsh.
+        vec4f_uniformMap.put("PlaneEdgeParams", net.vulkanmod.render.aa.DepthEdgeUniforms::plane);
+        // [DELTA 2026-10-14] FxaaFlags: 5o vec4 del UBO de fxaa.fsh (fusion HQAA).
+        vec4f_uniformMap.put("FxaaFlags", net.vulkanmod.render.aa.DepthEdgeUniforms::fxaaFlags);
+
+        // [DELTA] L2-Vulkan (2026-10-19): LUZ DINAMICA/COLOREADA en el UBO de Vulkan. Los dos vec4
+        // van AL FINAL del bloque `layout(binding = 1) uniform UBO` del fragment del terreno (y de
+        // cualquier otro shader que los declare con esos nombres):
+        //   u_DynLight       xyz = fuente en MUNDO RELATIVO A CAMARA (SIN rotar), w = intensidad (0 = inerte)
+        //   u_DynLightParams x = radio en bloques, yzw = color rgb
+        // El valor se refresca UNA vez por frame (feed del backend Vulkan); el supplier solo devuelve
+        // el buffer. Nombres EXACTOS: `Uniform.setSupplier` (layout/Uniform.java:23-32) resuelve el
+        // supplier por NOMBRE contra estos mapas, y `PipelineFactory` arma el struct por reflexion de
+        // los campos de la clase @Ubo => nombre aca == nombre del campo Java == nombre en el GLSL.
+        // OJO: el espacio lo fija el shader que lo consume (ver DynLightUniforms); NO es view space.
+        vec4f_uniformMap.put("u_DynLight", net.vulkanmod.render.lighting.DynLightUniforms::dynLight);
+        vec4f_uniformMap.put("u_DynLightParams", net.vulkanmod.render.lighting.DynLightUniforms::dynLightParams);
+        // [DELTA] L2-Vulkan multi-fuente (2026-10-19): los DOS arrays paralelos de las K = 8 fuentes
+        // mas cercanas. Se registran en `floatArr_uniformMap` (NO en vec4f): un array de vec4 en
+        // std140 se espeja como `float[]` + `@Uniform(count = 32)` (ver ExternalLodCellOrigins), y
+        // `AlignedStruct` lo trata como un bloque `float_array` (align 16 B, 128 B) = `vec4[8]`.
+        floatArr_uniformMap.put("u_DynLightArray", net.vulkanmod.render.lighting.DynLightUniforms::dynLightArray);
+        floatArr_uniformMap.put("u_DynLightParamsArray", net.vulkanmod.render.lighting.DynLightUniforms::dynLightParamsArray);
+
+        // [DELTA] L3-Vulkan: UBOs del post-proceso Dual-Kawase (glow/bloom). Los leen
+        // kawase_down.fsh (umbral de brillo) y kawase_composite.fsh (ganancias + ON/OFF).
+        vec4f_uniformMap.put("KawaseParams", net.vulkanmod.render.post.KawaseUniforms::params);
+        vec4f_uniformMap.put("KawaseComposite", net.vulkanmod.render.post.KawaseUniforms::composite);
+
+    }
+}

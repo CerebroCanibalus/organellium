@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: api
 package team.visceral.organellium.api.options.structure;
 
 import team.visceral.organellium.api.OrganelliumConstants;
@@ -17,6 +18,7 @@ public final class StandardOptions {
         public static final ResourceLocation CPU_SAVING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "cpu_saving");
         public static final ResourceLocation SORTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "sorting");
         public static final ResourceLocation LIGHTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lighting");
+        public static final ResourceLocation WORLDGEN = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen");
     }
 
     public static class Pages {
@@ -24,6 +26,9 @@ public final class StandardOptions {
         public static final OptionIdentifier<Void> QUALITY = OptionIdentifier.create(OrganelliumConstants.MODID, "quality");
         public static final OptionIdentifier<Void> PERFORMANCE = OptionIdentifier.create(OrganelliumConstants.MODID, "performance");
         public static final OptionIdentifier<Void> ADVANCED = OptionIdentifier.create(OrganelliumConstants.MODID, "advanced");
+        public static final OptionIdentifier<Void> WORLDGEN = OptionIdentifier.create(OrganelliumConstants.MODID, "worldgen");
+        // [DELTA] LUMINA (2026-10-21): la pagina del motor de iluminacion.
+        public static final OptionIdentifier<Void> LUMINA = OptionIdentifier.create(OrganelliumConstants.MODID, "lumina");
     }
 
     public static class Option {
@@ -60,7 +65,27 @@ public final class StandardOptions {
         public static final ResourceLocation PERSISTENT_MAPPING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "persistent_mapping");
         public static final ResourceLocation CPU_FRAMES_AHEAD = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "cpu_render_ahead_limit");
         public static final ResourceLocation TRANSLUCENT_FACE_SORTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "translucent_face_sorting");
+        // [DELTA] 2026-10-22: el analizador NONE/STATIC/DYNAMIC del backend Vulkan (perilla de
+        // jugador; ver TranslucentSortVulkan). (^-^)
+        public static final ResourceLocation TRANSLUCENT_QUAD_ANALYZER = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "translucent_quad_analyzer");
         public static final ResourceLocation USE_QUAD_NORMALS_FOR_LIGHTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "use_quad_normals_for_lighting");
         public static final ResourceLocation RENDER_PASS_OPTIMIZATION = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "render_pass_optimization");
+        // [DELTA] L2-Vulkan (2026-10-19): radio de la luz dinamica/coloreada (perilla de jugador).
+        public static final ResourceLocation DYNAMIC_LIGHT_RADIUS = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "dynamic_light_radius");
+        // [DELTA] C2b (2026-10-19): las DOS escaleras de luz de CIELO (perillas de jugador, 4 pasos
+        // cada una). Son UNA sola cosa: dia y noche son las dos mitades del mismo termino. La escalera
+        // concreta vive en `SkyLuminosity` (neoforge) porque este modulo no puede importar de alla.
+        public static final ResourceLocation NIGHT_LUMINOSITY = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "night_luminosity");
+        public static final ResourceLocation DAY_LUMINOSITY = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "day_luminosity");
+        // Seccion Worldgen del menu de opciones (2026-10-08) - opciones de motor.
+        public static final ResourceLocation WORLDGEN_ENGINE_MOTOR = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_engine_motor");
+        public static final ResourceLocation WORLDGEN_RUST_SURFACE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_rust_surface");
+        public static final ResourceLocation WORLDGEN_FAST_NOISE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_fast_noise");
+        public static final ResourceLocation WORLDGEN_SMOOTH_SENDING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_smooth_sending");
+        // [DELTA] LUMINA (2026-10-21): las cuatro perillas del motor de iluminacion.
+        public static final ResourceLocation LUMINA_ENGINE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_engine");
+        public static final ResourceLocation LUMINA_RESOLUTION = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_resolution");
+        public static final ResourceLocation LUMINA_ENTITY_SHADOWS = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_entity_shadows");
+        public static final ResourceLocation LUMINA_BLOCK_SHADOWS = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_block_shadows");
     }
 }

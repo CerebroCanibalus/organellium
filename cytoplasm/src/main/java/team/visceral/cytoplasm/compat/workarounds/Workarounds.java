@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: cytoplasm
 package team.visceral.cytoplasm.compat.workarounds;
 
 import java.util.EnumSet;
@@ -13,7 +14,6 @@ import java.util.concurrent.atomic.AtomicReference;
  * library free of Minecraft/LWJGL/oshi dependencies. This is the shared core that
  * previously lived inside the host mod's {@code Workarounds} class.</p>
  */
-// [DELTA] — Cytoplasm: núcleo de workarounds de hardware/driver (F7).
 public class Workarounds {
     private static final AtomicReference<Set<Reference>> ACTIVE_WORKAROUNDS =
             new AtomicReference<>(EnumSet.noneOf(Reference.class));

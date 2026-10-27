@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/api/memory/MemoryIntrinsics.java
+// Organellium module: api
 package team.visceral.organellium.api.memory;
 
 import sun.misc.Unsafe;

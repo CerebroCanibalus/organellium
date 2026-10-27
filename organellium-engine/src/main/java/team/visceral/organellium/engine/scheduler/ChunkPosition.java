@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.scheduler;
 
 /**
@@ -7,7 +8,6 @@ package team.visceral.organellium.engine.scheduler;
  * {@code ChunkPos} so it stays testable without a server (pattern validated with
  * Cytoplasm and SectionRenderDataUnsafe).</p>
  */
-// [DELTA] — Organellium Engine (F8): scheduler puro.
 public record ChunkPosition(int x, int z) {
     /** Manhattan distance in chunks to another position. */
     public int manhattanDistanceTo(ChunkPosition other) {

@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.light;
 
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -13,7 +14,6 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
  * whole row; the scalar loop pays a branch per block. JIT matters — run at least
  * 3 iterations and ignore the first (warmup).</p>
  */
-// [DELTA] — Organellium Engine (F8): micromedición WLP.
 public final class WlpBenchmark {
 
     private WlpBenchmark() {

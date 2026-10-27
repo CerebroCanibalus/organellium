@@ -1,3 +1,5 @@
+// [UPSTREAM via rebrand] (2026-08-28) - Original: org/embeddedt/embeddium/api/options/structure/OptionFlag.java
+// Organellium module: api
 package team.visceral.organellium.api.options.structure;
 
 public enum OptionFlag {

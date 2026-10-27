@@ -19,6 +19,11 @@ out float v_MaterialMipBias;
 out float v_MaterialAlphaCutoff;
 #endif
 
+#ifdef USE_SUN_DIRECTIONAL
+// Q-1: posicion en espacio de vista (la normal por cara se deriva con dFdx/dFdy).
+out vec3 v_FragViewPos;
+#endif
+
 #ifdef USE_FOG
 out float v_FragDistance;
 #endif
@@ -80,6 +85,10 @@ void main() {
 
     // Transform the vertex position into model-view-projection space
     gl_Position = u_ProjectionMatrix * u_ModelViewMatrix * vec4(position, 1.0);
+
+#ifdef USE_SUN_DIRECTIONAL
+    v_FragViewPos = (u_ModelViewMatrix * vec4(position, 1.0)).xyz;
+#endif
 
     // Add the light color to the vertex color, and pass the texture coordinates to the fragment shader
     v_Color = _vert_color * _sample_lightmap(u_LightTex, _vert_tex_light_coord);

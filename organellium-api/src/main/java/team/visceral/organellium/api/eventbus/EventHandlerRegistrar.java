@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: api
 package team.visceral.organellium.api.eventbus;
 
 import net.neoforged.neoforge.common.NeoForge;

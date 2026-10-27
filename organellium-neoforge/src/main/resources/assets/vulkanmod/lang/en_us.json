@@ -1,0 +1,133 @@
+{
+  "vulkanmod.options.unknown": "Unknown",
+
+  "vulkanmod.options.pages.video": "Video",
+  "vulkanmod.options.pages.graphics": "Graphics",
+  "vulkanmod.options.pages.optimizations": "Optimizations",
+  "vulkanmod.options.pages.other": "Other",
+
+  "vulkanmod.options.buttons.apply": "Apply",
+  "vulkanmod.options.buttons.undo": "Undo",
+  "vulkanmod.options.buttons.kofi": "Support Organellium",
+  "vulkanmod.options.buttons.update_available": "Update available!",
+
+  "vulkanmod.options.searchFieldPlaceholder": "Search Graphics Settings",
+
+  "vulkanmod.options.performanceImpact": "Performance impact: %s",
+  "vulkanmod.options.performanceImpact.low": "Low",
+  "vulkanmod.options.performanceImpact.medium": "Medium",
+  "vulkanmod.options.performanceImpact.high": "High",
+
+  "vulkanmod.options.windowMode": "Window Mode",
+  "vulkanmod.options.windowMode.windowed": "Windowed",
+  "vulkanmod.options.windowMode.windowedFullscreen": "Windowed Fullscreen",
+
+  "vulkanmod.options.performancePreset": "Performance Preset",
+  "vulkanmod.options.performancePreset.tooltip": "Applies a group of Minecraft and VulkanMod settings for the selected performance target.",
+  "vulkanmod.options.performancePreset.custom": "Custom",
+  "vulkanmod.options.performancePreset.potato": "Potato",
+  "vulkanmod.options.performancePreset.balanced": "Balanced",
+  "vulkanmod.options.performancePreset.quality": "Quality",
+
+  "vulkanmod.options.advCulling": "Advanced Chunk Culling",
+  "vulkanmod.options.advCulling.aggressive": "Aggressive",
+  "vulkanmod.options.advCulling.conservative": "Conservative",
+  "vulkanmod.options.advCulling.normal": "Normal",
+  "vulkanmod.options.advCulling.tooltip": "Use a culling algorithm that might improve performance by reducing the number of non visible chunk sections rendered.",
+
+  "vulkanmod.options.ao.subBlock": "ON (Sub-block)",
+  "vulkanmod.options.ao.subBlock.tooltip": "ON (Sub-block): Enables smooth lighting for non full block (experimental).",
+
+  "vulkanmod.options.deviceSelector": "Device selector",
+  "vulkanmod.options.deviceSelector.auto": "Auto",
+  "vulkanmod.options.deviceSelector.tooltip": "Current device",
+
+  "vulkanmod.options.entityCulling": "Entity Culling",
+  "vulkanmod.options.entityCulling.tooltip": "Enables culling for entities on not visible sections.",
+
+  "vulkanmod.options.frameQueue": "Render queue size",
+  "vulkanmod.options.frameQueue.tooltip": "Higher values might help stabilize frametime but will increase input lag.",
+
+  "vulkanmod.options.indirectDraw": "Indirect Draw",
+  "vulkanmod.options.indirectDraw.tooltip": "Reduces CPU overhead but increases GPU overhead. Enabling it might help in CPU limited systems. Unavailable on Intel GPUs and devices without multi-draw-indirect support.",
+  "vulkanmod.options.lodGpuCulling": "LOD GPU Culling",
+  "vulkanmod.options.lodGpuCulling.tooltip": "Culls distant LOD terrain cells on the GPU using frustum and depth-based occlusion tests before vertex shading. Only applies when a LOD companion mod is active and Indirect Draw is enabled.",
+  "vulkanmod.options.occlusionCulling": "Occlusion Culling",
+  "vulkanmod.options.occlusionCulling.tooltip": "Skips rendering terrain, entities and LOD that are fully hidden behind other geometry, using a small depth grid of the previous frame. Replaces the old culling toggles.",
+  "vulkanmod.options.adaptiveChunkUploads": "Adaptive Chunk Uploads",
+  "vulkanmod.options.adaptiveChunkUploads.tooltip": "Adjusts chunk upload work from recent frame time to reduce stutter while moving or flying.",
+  "vulkanmod.options.chunkFadeIn": "Chunk Fade-In",
+  "vulkanmod.options.chunkFadeIn.tooltip": "Newly loaded chunks dither in smoothly over the distant terrain instead of appearing instantly.",
+
+  "vulkanmod.options.refreshRate": "Refresh Rate",
+
+  "vulkanmod.options.uniqueOpaqueLayer": "Unique opaque layer",
+  "vulkanmod.options.uniqueOpaqueLayer.tooltip": "Use a unique render layer for opaque terrain to improve performance.",
+
+  "vulkanmod.options.windowedFullscreen": "Windowed Fullscreen",
+  "vulkanmod.options.particleCulling": "Particle Culling",
+  "vulkanmod.options.particleCulling.quality": "Quality",
+  "vulkanmod.options.particleCulling.balanced": "Balanced",
+  "vulkanmod.options.particleCulling.performance": "Performance",
+  "vulkanmod.options.particleCulling.tooltip": "Cull redundant particles based on distance, player FOV, and maximum same-type count budgets.",
+  "vulkanmod.options.blockEntityCulling": "Block Entity Culling",
+  "vulkanmod.options.blockEntityCulling.tooltip": "Cull block entities (chests, signs, spawners, etc.) that are outside the camera frustum or further than 96 blocks.",
+  "vulkanmod.options.leavesCulling": "Leaves Culling",
+  "vulkanmod.options.leavesCulling.tooltip": "Cull adjacent interior faces of leaf blocks to significantly improve performance in forests.",
+  "vulkanmod.options.textureAnimations": "Texture Animations",
+  "vulkanmod.options.renderScale": "Internal Resolution",
+  "vulkanmod.options.renderScale.tooltip": "The resolution the world is rendered at, as a percentage of the window. Lower means more frames and a softer image.",
+
+  "vulkanmod.options.category.vsr": "Organellium Resolution Scaling",
+
+  "vulkanmod.options.vsrPreset": "Resolution Scaling",
+  "vulkanmod.options.vsrPreset.off": "Off",
+  "vulkanmod.options.vsrPreset.quality": "Quality",
+  "vulkanmod.options.vsrPreset.balanced": "Balanced",
+  "vulkanmod.options.vsrPreset.performance": "Performance",
+  "vulkanmod.options.vsrPreset.custom": "Custom",
+  "vulkanmod.options.vsrPreset.tooltip": "Renders the world below the window resolution, then reconstructs it to full size. Quality renders at 77%, Balanced at 67%, Performance at 50%, each with the sharpening that suits it. Custom lets you set the internal resolution and the sharpening yourself.\n\nThis only helps when the GPU is the bottleneck, which in practice means with shaders enabled. On vanilla rendering the GPU is barely loaded and lowering the internal resolution costs image quality for no frame rate at all.",
+
+  "vulkanmod.options.vsrBackend": "Upscaler",
+  "vulkanmod.options.vsrBackend.bilinear": "Bilinear",
+  "vulkanmod.options.vsrBackend.fsr1": "FSR 1",
+  "vulkanmod.options.vsrBackend.sharpen": "Sharpen only",
+  "vulkanmod.options.vsrBackend.vtu": "VTU (temporal)",
+  "vulkanmod.options.vsrBackend.tooltip": "How the internal resolution is reconstructed.\n\nBilinear is the plain reference filter: cheapest and softest.\nFSR 1 reconstructs edges before sharpening: the crispest single frame, but high contrast edges can shimmer while the camera moves.\nVTU accumulates several frames to rebuild detail: the most stable in motion, and it needs shaders to be enabled. Without them it falls back to FSR 1.",
+
+  "vulkanmod.options.vsrSharpness": "Sharpening",
+  "vulkanmod.options.vsrSharpness.tooltip": "Contrast adaptive sharpening applied after reconstruction. It only affects edges, never flat areas, and never overshoots into halos. Set it to 0% to disable it.",
+
+  "vulkanmod.options.pages.shaders": "Shaders",
+  "vulkanmod.options.shadersEnabled": "Enable Shaders",
+  "vulkanmod.options.shadersEnabled.tooltip": "Enable Organellium's native Vulkan post-processing effects.",
+  "vulkanmod.options.selectedShader": "Shader",
+  "vulkanmod.options.shader.off": "Off",
+  "vulkanmod.options.shader.radiance": "Camille Radiance - dev-v0.1",
+  "vulkanmod.options.category.shadows": "Shadows",
+  "vulkanmod.options.category.vegetation": "Vegetation",
+  "vulkanmod.options.category.antialiasing": "Anti-aliasing",
+  "vulkanmod.options.antialiasing": "Anti-aliasing",
+  "vulkanmod.options.category.atmosphere": "Atmosphere",
+  "vulkanmod.options.horizonFog": "Horizon Fog",
+  "vulkanmod.options.horizonFog.tooltip": "Smoothly fades distant terrain into the sky right at the render distance edge to hide chunk borders. Lower values pull the fog closer to the edge and make it thinner; Off disables it entirely.",
+  "vulkanmod.options.aa": "Anti-Aliasing",
+  "vulkanmod.options.aa.tooltip": "Off | Bajo (MSAA 2x) | Alto (MSAA 4x): MSAA + depth-guided AA. A depth classifier decides per pixel where to blend the MSAA samples (block-cluster edges, horizon, leaf cutouts) and where to keep the pixel untouched (coplanar seams, single-block steps) so blocks stay sharp. ~1x fill cost.",
+  "vulkanmod.options.category.shaderPack": "Shader Pack",
+  "vulkanmod.options.shaderSettings": "Shader Settings",
+  "vulkanmod.options.shadowsEnabled": "Sun Shadows",
+  "vulkanmod.options.entityShadows": "Entity Shadows",
+  "vulkanmod.options.coloredShadows": "Colored Shadows",
+  "vulkanmod.options.optimizedShadows": "Optimized Shadows",
+  "vulkanmod.options.optimizedShadows.tooltip": "Render shadows at half resolution for a large performance gain. Slightly softer shadow edges.",
+  "vulkanmod.options.shadowQuality": "Shadow Definition",
+  "vulkanmod.options.shadowDistance": "Shadow Distance",
+
+  "vulkanmod.options.wind": "Wind",
+  "vulkanmod.options.windStrength": "Wind Strength",
+  "vulkanmod.options.disableHiDPI": "Reduce Resolution (HiDPI)",
+  "vulkanmod.options.disableHiDPI.tooltip": "macOS: render at the display's logical resolution instead of the full Retina resolution. Much faster, slightly softer image. Requires restart.",
+
+  "vulkanmod.keybind.toggle_debug_overlay": "Toggle Debug Overlay",
+  "vulkanmod.keybind.toggle_framegraph_overlay": "Toggle Framegraph Overlay"
+}

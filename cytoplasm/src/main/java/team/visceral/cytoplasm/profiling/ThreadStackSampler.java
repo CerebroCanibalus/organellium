@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: cytoplasm
 package team.visceral.cytoplasm.profiling;
 
 /**
@@ -13,7 +14,6 @@ package team.visceral.cytoplasm.profiling;
  * <p>Pure Java: no Minecraft/NeoForge dependency. The caller decides which thread to
  * sample (render thread, server thread) and when to start/stop.</p>
  */
-// [DELTA] — Cytoplasm: sampler de hilos para mixin runtime attribution (F7).
 public class ThreadStackSampler {
 
     private final Thread target;

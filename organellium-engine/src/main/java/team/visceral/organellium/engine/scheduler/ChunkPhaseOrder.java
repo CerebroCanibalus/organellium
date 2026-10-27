@@ -1,3 +1,4 @@
+// [DELTA] Organellium (2026-08-28) - Module: engine
 package team.visceral.organellium.engine.scheduler;
 
 import team.visceral.cytoplasm.telemetry.ServerChunkMetrics;
@@ -12,9 +13,8 @@ import java.util.List;
  * <p>The single source of truth is {@link ServerChunkMetrics#vanillaChunkStatusPhases()}
  * from Cytoplasm — do NOT duplicate the 12-phase chain anywhere else (AGENTS.md F8).
  * The Engine maps the MC {@code ChunkStatus} enum onto these opaque names via the
- * NeoForge bridge in {@code impl/server/}.</p>
+ * NeoForge bridge in {@code worldgen/}.</p>
  */
-// [DELTA] — Organellium Engine (F8): cadena de statuses 1.21.1.
 public final class ChunkPhaseOrder {
     private static final List<String> PHASES =
             Collections.unmodifiableList(Arrays.asList(ServerChunkMetrics.vanillaChunkStatusPhases()));

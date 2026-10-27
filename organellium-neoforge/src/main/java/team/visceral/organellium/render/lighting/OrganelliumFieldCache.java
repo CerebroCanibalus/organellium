@@ -1,0 +1,417 @@
+// [DELTA] P4 (2026-10-20): EL CACHE VIVO DE LA ILUMINACION (la idea del General, del estilo de la
+// KV cache de los LLM).
+// Ver docs/plans/luz-diseno-final-2026-10-20.md (sec.10: el mecanismo exacto).
+package team.visceral.organellium.render.lighting;
+
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.zip.Deflater;
+import java.util.zip.Inflater;
+
+import net.minecraft.client.Minecraft;
+import net.vulkanmod.Initializer;
+
+/**
+ * EL CACHE DE LA ILUMINACION: el near tier ya horneado, guardado en disco (comprimido) para que las
+ * secciones que no cambian se carguen AL INSTANTE en vez de hornearse.
+ *
+ * <p><b>La idea</b> (del General): "los chunks ya se guardan todos en disco; que guardemos la
+ * iluminacion comprimida (quantizada) en cache de lo que lleva rato sin actualizarse. Asi lo que no se
+ * mueve (los chunks lejanos) es baratissimo, casi instantaneo de renderizar". Es la KV cache de un
+ * LLM: el dato ya calculado se guarda y se reutiliza.
+ *
+ * <p><b>POR QUE ES VALIDO</b>: el near tier es una funcion PURA de (geometria, emisores) del halo de
+ * ±1 seccion. Si el hash de ese halo no cambio, el valor horneado sigue siendo exacto. Por eso la
+ * clave del cache es un HASH DE CONTENIDO, no una marca de tiempo: un cambio hecho por otro jugador
+ * (o en otra sesion) invalida solo las secciones afectadas.
+ *
+ * <p><b>EL FORMATO</b>: un archivo por chunk (<code>&lt;cx&gt;.&lt;cz&gt;.bin</code>):
+ * <pre>
+ *   cabecera : magic "ORGL" (4) + version (4) + cx (4) + cz (4) + reservado (4)   = 20 B
+ *   entradas : 16 x {secY (4) + hash (8) + offset (4) + len (4)}                   = 320 B
+ *   datos    : cada seccion, 512 ints (2 KB) con Deflater =&gt; ~600-900 B
+ * </pre>
+ *
+ * <p><b>EL RELLENO</b>: hace falta un readback de la GPU (un stall). Por eso SOLO se hace con la cola
+ * de horneado VACIA (el juego quieto) y la escritura al disco va en un hilo aparte.
+ */
+public final class OrganelliumFieldCache {
+
+    /** Kill-switch del cache (default ON). */
+    public static final boolean ENABLED =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.cache", "true"));
+
+    /** La carpeta del cache, DENTRO de la carpeta del mundo (lo decidio el General). */
+    private static final String FOLDER = "organellium-lightcache";
+
+    private static final int MAGIC = 0x4C47424F;      // "ORGL" en little-endian
+    // [DELTA] P8 (2026-10-21): la version SUBE a 3. El alfa del atlas ahora es la COBERTURA del
+    // near tier (0 = el near tier calla => el far tier habla; 255 = el near tier manda). Los
+    // caches de la version 2 tienen el alfa en 0 (era "la visibilidad de cielo, todavia no
+    // horneada") => al cargarlos, el far tier creeria que el near tier no cubre NADA => la luz
+    // atravesaria los muros en los mundos con cache viejo. Con la version 3 esos archivos se
+    // ignoran y se re-hornEAN (el cache es una optimizacion, no una fuente de verdad).
+    private static final int VERSION = 3;
+    private static final int HEADER_BYTES = 20;
+    private static final int ENTRY_BYTES = 20;        // secY(4) + hash(8) + offset(4) + len(4)
+
+    private static final long HASH_SEED = 0x9E3779B97F4A7C15L;
+    private static final long HASH_PRIME = 0x100000001B3L;
+
+    private static Path dir;
+    private static boolean dirChecked;
+
+    /** Los chunks YA LEIDOS (con sus entradas comprimidas en memoria). */
+    private static final Map<Long, Chunk> MEMO = new HashMap<>();
+
+    private static long saved;
+    private static long loaded;
+    private static long rejected;
+    /** [DELTA] P4-fix (2026-10-20): los errores de escritura (para el log rate-limitado). */
+    private static long writeErrors;
+
+    private OrganelliumFieldCache() {
+    }
+
+    /** Una entrada: el hash del contenido y los datos comprimidos de la seccion. */
+    private static final class Entry {
+        long hash;
+        byte[] packed;
+    }
+
+    /** Un chunk: las 16 entradas (por secY local, 0..15). */
+    private static final class Chunk {
+        final Map<Integer, Entry> entries = new HashMap<>();
+    }
+
+    // ------------------------------------------------------------------ EL HASH DE CONTENIDO
+
+    /**
+     * El hash de 64 bits de la seccion: el plegado de (la ocupacion + los emisores) de su HALO.
+     *
+     * <p>El halo son las secciones que pueden cambiar el valor horneado: el march de oclusion pasa por
+     * ellas y los emisores de ellas aportan. Con el radio de vanilla (15) el halo es de ±1 seccion
+     * (3x3x3 = 27).
+     */
+    public static long hash(int sx, int sy, int sz) {
+        long h = HASH_SEED;
+        // El alcance (el falloff) tambien cambia el valor: va en el hash.
+        h = mix(h, OrganelliumField.range());
+        int nb = OrganelliumField.halo();
+        for (int dy = -nb; dy <= nb; dy++) {
+            for (int dz = -nb; dz <= nb; dz++) {
+                for (int dx = -nb; dx <= nb; dx++) {
+                    int nsx = sx + dx;
+                    int nsy = sy + dy;
+                    int nsz = sz + dz;
+                    h = mix(h, VoxelOccupancyBuffer.sectionHash(nsx, nsy, nsz));
+                    h = mix(h, SectionEmitters.sectionHash(nsx, nsy, nsz));
+                }
+            }
+        }
+        return h;
+    }
+
+    private static long mix(long h, long v) {
+        return (h ^ v) * HASH_PRIME;
+    }
+
+    // ------------------------------------------------------------------ EL DISCO
+
+    /** La carpeta del cache: DENTRO de la carpeta del mundo (lo decidio el General). */
+    public static synchronized Path dir() {
+        if (dirChecked) {
+            return dir;
+        }
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level == null) {
+                // Todavia no hay mundo (el arranque): NO se marca como resuelto, se reintenta en el
+                // proximo frame (si no, el cache no funcionaria en toda la sesion).
+                return null;
+            }
+            dirChecked = true;
+            // El nombre del mundo: en singleplayer lo da el servidor integrado (el Level del
+            // cliente tiene un LevelData de mentira, sin nombre).
+            String name = "mundo";
+            if (mc.getSingleplayerServer() != null) {
+                name = mc.getSingleplayerServer().getWorldData().getLevelName();
+            }
+            Path base = mc.gameDirectory.toPath().resolve("saves");
+            Path world = base.resolve(name);
+            if (!Files.isDirectory(world)) {
+                // Un servidor dedicado no tiene carpeta local: el cache va al lado del juego, con el
+                // nombre del nivel (para que dos servidores no se pisen).
+                world = mc.gameDirectory.toPath().resolve("saves-remote").resolve(name);
+            }
+            String dim = mc.level.dimension().location().toString().replace(":", "_");
+            dir = world.resolve(FOLDER).resolve(dim);
+            Files.createDirectories(dir);
+        } catch (Exception t) {
+            Initializer.LOGGER.warn("[OrganelliumFieldCache] no se pudo preparar la carpeta del cache: {}",
+                    t.toString());
+            dir = null;
+        }
+        return dir;
+    }
+
+    private static Path fileOf(int cx, int cz) {
+        Path d = dir();
+        return d == null ? null : d.resolve(cx + "." + cz + ".bin");
+    }
+
+    private static long chunkKey(int cx, int cz) {
+        return ((long) cx << 32) ^ (cz & 0xFFFFFFFFL);
+    }
+
+    // ------------------------------------------------------------------ EL LADO DE LECTURA
+
+    /**
+     * La seccion del cache, o <code>null</code> si no hay o si el hash NO coincide.
+     *
+     * <p>El hash se recalcula con los datos VIVOS (la ocupacion y los emisores de ahora): si alguien
+     * toco un bloque (o lo toco otro jugador en otra sesion), el hash cambia y la entrada se descarta
+     * => la seccion se hornea normal. Esa es toda la invalidacion.
+     */
+    public static synchronized int[] load(int sx, int sy, int sz, long hash) {
+        if (!ENABLED) {
+            return null;
+        }
+        int cx = sx >> 4;
+        int cz = sz >> 4;
+        int secY = sy & 15;
+        Chunk chunk = chunkOf(cx, cz);
+        if (chunk == null) {
+            return null;
+        }
+        Entry e = chunk.entries.get(secY);
+        if (e == null || e.packed == null) {
+            return null;
+        }
+        if (e.hash != hash) {
+            rejected++;
+            return null;                   // el mundo cambio: esta seccion ya no vale
+        }
+        int[] out = new int[OrganelliumField.SAMPLES_PER_SECTION];
+        try {
+            byte[] raw = decompress(e.packed);
+            if (raw == null || raw.length < out.length * 4) {
+                // [DELTA] P4-fix: un archivo corrupto (o de otra version) NO puede reventar la subida:
+                // se ignora la entrada y la seccion se hornea normal.
+                return null;
+            }
+            ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < out.length; i++) {
+                out[i] = bb.getInt(i * 4);
+            }
+        } catch (RuntimeException ex) {
+            return null;
+        }
+        loaded++;
+        return out;
+    }
+
+    /** El chunk (leido del archivo la primera vez; despues, en memoria). */
+    private static Chunk chunkOf(int cx, int cz) {
+        Chunk c = MEMO.get(chunkKey(cx, cz));
+        if (c != null) {
+            return c;
+        }
+        c = readChunk(cx, cz);
+        if (c == null) {
+            c = new Chunk();
+        }
+        MEMO.put(chunkKey(cx, cz), c);
+        return c;
+    }
+
+    private static Chunk readChunk(int cx, int cz) {
+        Path f = fileOf(cx, cz);
+        if (f == null || !Files.isRegularFile(f)) {
+            return null;
+        }
+        Chunk c = new Chunk();
+        try (RandomAccessFile raf = new RandomAccessFile(f.toFile(), "r")) {
+            long len = raf.length();
+            if (len < HEADER_BYTES + 16 * ENTRY_BYTES) {
+                return null;
+            }
+            byte[] head = new byte[HEADER_BYTES];
+            raf.readFully(head);
+            ByteBuffer hb = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
+            if (hb.getInt(0) != MAGIC || hb.getInt(4) != VERSION) {
+                return null;                   // version vieja o archivo raro: se ignora
+            }
+            for (int i = 0; i < 16; i++) {
+                byte[] eb = new byte[ENTRY_BYTES];
+                raf.readFully(eb);
+                ByteBuffer bb = ByteBuffer.wrap(eb).order(ByteOrder.LITTLE_ENDIAN);
+                int secY = bb.getInt(0);
+                long hash = bb.getLong(4);
+                long off = bb.getInt(12) & 0xFFFFFFFFL;
+                int dataLen = bb.getInt(16);
+                if (dataLen <= 0 || off + dataLen > len) {
+                    continue;
+                }
+                byte[] data = new byte[dataLen];
+                raf.seek(off);
+                raf.readFully(data);
+                Entry e = new Entry();
+                e.hash = hash;
+                e.packed = data;
+                c.entries.put(secY & 15, e);
+            }
+        } catch (IOException e) {
+            return null;
+        }
+        return c;
+    }
+
+    // ------------------------------------------------------------------ EL LADO DE ESCRITURA
+
+    /**
+     * Guarda una seccion en el archivo de su chunk.
+     *
+     * <p>Se llama DESPUES del readback (o sea, con el dato ya en la CPU). La escritura al disco va en
+     * un hilo aparte (el que llama decide): el render no puede bloquear por un archivo.
+     */
+    public static synchronized void save(int sx, int sy, int sz, long hash, int[] samples) {
+        if (!ENABLED || samples == null) {
+            return;
+        }
+        int cx = sx >> 4;
+        int cz = sz >> 4;
+        int secY = sy & 15;
+        Path f = fileOf(cx, cz);
+        if (f == null) {
+            return;
+        }
+        try {
+            byte[] raw = new byte[samples.length * 4];
+            ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < samples.length; i++) {
+                bb.putInt(i * 4, samples[i]);
+            }
+            Chunk c = chunkOf(cx, cz);
+            Entry e = new Entry();
+            e.hash = hash;
+            e.packed = compress(raw);
+            c.entries.put(secY, e);
+            writeChunk(f, cx, cz, c);
+            saved++;
+        } catch (Exception t) {
+            // [DELTA] P4-fix (2026-10-20): el error se rate-limita. Antes se logueaba en cada
+            // intento (y el intento es por frame) => miles de lineas de stack trace por segundo:
+            // eso solo ya era lag. Ahora: el primero, y luego uno cada 200.
+            writeErrors++;
+            if (writeErrors == 1 || (writeErrors % 200) == 0) {
+                Initializer.LOGGER.warn("[OrganelliumFieldCache] no se pudo guardar la seccion ({} veces): {}",
+                        writeErrors, t.toString());
+            }
+        }
+    }
+
+    /** Escribe el archivo del chunk: cabecera + 16 entradas + los datos. */
+    private static void writeChunk(Path f, int cx, int cz, Chunk c) throws IOException {
+        int dataSize = 0;
+        for (Entry e : c.entries.values()) {
+            dataSize += e.packed.length;
+        }
+        ByteBuffer out = ByteBuffer.allocate(HEADER_BYTES + 16 * ENTRY_BYTES + dataSize)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        out.putInt(0, MAGIC);
+        out.putInt(4, VERSION);
+        out.putInt(8, cx);
+        out.putInt(12, cz);
+        out.putInt(16, 0);
+        int pos = HEADER_BYTES;
+        int dataOff = HEADER_BYTES + 16 * ENTRY_BYTES;
+        for (int i = 0; i < 16; i++) {
+            Entry e = c.entries.get(i);
+            if (e == null) {
+                out.putInt(pos, i);
+                out.putLong(pos + 4, 0L);
+                out.putInt(pos + 12, 0);
+                out.putInt(pos + 16, 0);
+            } else {
+                out.putInt(pos, i);
+                out.putLong(pos + 4, e.hash);
+                out.putInt(pos + 12, dataOff);
+                out.putInt(pos + 16, e.packed.length);
+                dataOff += e.packed.length;
+            }
+            pos += ENTRY_BYTES;
+        }
+        for (int i = 0; i < 16; i++) {
+            Entry e = c.entries.get(i);
+            if (e != null) {
+                out.put(e.packed);
+            }
+        }
+        // [DELTA] P4-fix (2026-10-20): la carpeta se (re)crea en cada escritura. Si alguien borra la
+        // carpeta del cache con el juego corriendo, `dir()` la devuelve cacheada y TODAS las
+        // escrituras fallaban con NoSuchFileException (una por frame => el log Filling up).
+        Path parent = f.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Files.write(f, out.array(), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+    }
+    // ------------------------------------------------------------------ LA COMPRESION
+
+    private static byte[] compress(byte[] raw) {
+        Deflater def = new Deflater(Deflater.BEST_SPEED);
+        try {
+            def.setInput(raw);
+            def.finish();
+            ByteBuffer buf = ByteBuffer.allocate(raw.length + 512);
+            while (!def.finished()) {
+                int n = def.deflate(buf.array(), buf.position(), buf.remaining());
+                if (n == 0) {
+                    break;
+                }
+                buf.position(buf.position() + n);
+            }
+            byte[] out = new byte[buf.position()];
+            System.arraycopy(buf.array(), 0, out, 0, out.length);
+            return out;
+        } finally {
+            def.end();
+        }
+    }
+
+    private static byte[] decompress(byte[] packed) {
+        Inflater inf = new Inflater();
+        try {
+            inf.setInput(packed);
+            ByteBuffer out = ByteBuffer.allocate(OrganelliumField.SAMPLES_PER_SECTION * 4 + 1024);
+            while (!inf.finished()) {
+                int n = inf.inflate(out.array(), out.position(), out.remaining());
+                if (n == 0) {
+                    break;
+                }
+                out.position(out.position() + n);
+            }
+            byte[] res = new byte[out.position()];
+            System.arraycopy(out.array(), 0, res, 0, res.length);
+            return res;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            inf.end();
+        }
+    }
+
+    /** La telemetria (el "info" del comando del General). */
+    public static String stats() {
+        return "cache: " + (ENABLED ? "ON" : "OFF") + " guardadas=" + saved + " cargadas=" + loaded
+                + " rechazadas=" + rejected + " chunksEnMemoria=" + MEMO.size();
+    }
+}
