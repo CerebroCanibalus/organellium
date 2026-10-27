@@ -212,6 +212,83 @@ public final class OrganelliumGpuBiomas {
         tablaCargada = bufMins != 0 && bufMaxs != 0 && bufPen != 0 ? tabla : null;
     }
 
+    /** Requests async vivos que leen la tabla subida (guarda del swap, ver seleccionarAsync). */
+    private static final java.util.concurrent.atomic.AtomicLong PENDIENTES_TABLA =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * [DELTA] (2026-10-27) M3.5a: la MISMA seleccion, sin espera. Encola kernel + readback
+     * no-bloqueante bajo `CANDADO` (los args del kernel se fotografian en el enqueue, y encolar
+     * el read dentro de la seccion mantiene el par kernel/read contiguo en la cola in-order) y
+     * devuelve el future que completa el callback del driver. `null` = no disponible (contrato
+     * identico al sincronico: el llamador cede).
+     *
+     * <p>LA GUARDA DE LA TABLA: los buffers `bufMins/Maxs/Pen` son COMPARTIDOS por todos los
+     * requests. En el camino sincronico el `clFinish` garantiza que no queda kernel vivo cuando
+     * `asegurarTabla` libera la tabla vieja; en el async eso deja de ser cierto, asi que el
+     * SWAP solo puede ocurrir con `PENDIENTES_TABLA == 0` (si no, se cede el chunk y ya). Es la
+     * unica forma de que una segunda dimension no libere memoria que un kernel en vuelo aun
+     * esta leyendo (use-after-free en device = AV de driver, familia landmine).
+     */
+    public static java.util.concurrent.CompletableFuture<int[]> seleccionarAsync(
+            OrganelliumGpuDevice dev, OrganelliumRejillaClima<?> tabla, int[] q6, int n) {
+        if (!activo() || n <= 0 || !preparar(dev)) {
+            return null;
+        }
+        synchronized (CANDADO) {
+            if (tablaCargada != null && tablaCargada != tabla && PENDIENTES_TABLA.get() > 0) {
+                // Tabla distinta con requests en vuelo sobre la actual: ceder (⊘ liberar).
+                return null;
+            }
+            asegurarTabla(dev, tabla);
+            if (tablaCargada != tabla) {
+                return null;
+            }
+            long bufQ;
+            long bufOut;
+            try {
+                bufQ = subirInts(dev, q6);
+                bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY, (long) n * 2,
+                        org.lwjgl.BufferUtils.createIntBuffer(1));
+                if (bufQ == 0 || bufOut == 0) {
+                    if (bufQ != 0) {
+                        clReleaseMemObject(bufQ);
+                    }
+                    if (bufOut != 0) {
+                        clReleaseMemObject(bufOut);
+                    }
+                    return null;
+                }
+                org.lwjgl.opencl.CL10.clSetKernelArg1p(kernel, 0, bufQ);
+                org.lwjgl.opencl.CL10.clSetKernelArg1p(kernel, 1, bufMins);
+                org.lwjgl.opencl.CL10.clSetKernelArg1p(kernel, 2, bufMaxs);
+                org.lwjgl.opencl.CL10.clSetKernelArg1p(kernel, 3, bufPen);
+                org.lwjgl.opencl.CL10.clSetKernelArg1p(kernel, 4, bufOut);
+                org.lwjgl.opencl.CL10.clSetKernelArg1i(kernel, 5, tabla.hojas());
+                org.lwjgl.opencl.CL10.clSetKernelArg1i(kernel, 6, n);
+                PointerBuffer gws = MemoryUtil.memCallocPointer(1);
+                gws.put(0, nextPow2(n));
+                int enq = clEnqueueNDRangeKernel(dev.queue(), kernel, 1, (PointerBuffer) null,
+                        gws, (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null);
+                MemoryUtil.memFree(gws);
+                if (enq != CL_SUCCESS) {
+                    LOGGER.warn("[W-GPU biomas] enqueue async fallo (err={})", enq);
+                    clReleaseMemObject(bufQ);
+                    clReleaseMemObject(bufOut);
+                    return null;
+                }
+                PENDIENTES_TABLA.incrementAndGet();
+                java.util.concurrent.CompletableFuture<int[]> fut =
+                        OrganelliumGpuAsyncLane.readbackShortsAsync(dev.queue(), bufOut, n,
+                                false, bufQ, bufOut);
+                return fut.whenComplete((r, e) -> PENDIENTES_TABLA.decrementAndGet());
+            } catch (Throwable t) {
+                LOGGER.warn("[W-GPU biomas] seleccionarAsync fallo: {}", t.toString());
+                return null;
+            }
+        }
+    }
+
     /**
      * El scan en el device: `q6` = n quarts x 6 enteros cuantizados (orden t,h,c,e,d,w).
      * `null` = no disponible (el llamador cae a la replica CPU, misma formula).
