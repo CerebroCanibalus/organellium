@@ -1056,6 +1056,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         providers.systemProperty("organellium.pregen.syncRelease").orNull?.let {
             systemProperty("organellium.pregen.syncRelease", it)
         }
+        // [DELTA] (2026-10-27) S3-a LA BOMBA: rondas extra de orquestacion dentro del mismo
+        // tick del pregen (decidir si el metronomo del W~2.1s era el compas del tick). Default
+        // 0 en el codigo; ⊘ forzar aqui. orNull porque vive en el codigo. (mu_mu)
+        providers.systemProperty("organellium.pregen.pump.rounds").orNull?.let {
+            systemProperty("organellium.pregen.pump.rounds", it)
+        }
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
         systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))

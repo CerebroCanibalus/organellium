@@ -324,6 +324,60 @@ public final class OrganelliumPregenDriver {
         total = 0;
     }
 
+    /**
+     * [DELTA] (2026-10-27) S3-a LA BOMBA del despacho (orden del General: el scheduler es la
+     * maxima prioridad). El JFR de pregen (`dispatch_jfr_r16`) midio: workers al 60 % PARK con
+     * la cola vacia, productores ociosos, y W ~2.1 s por chunk para ~24 ms de trabajo, con el
+     * server tickando a ~4.8 TPS. La orquestacion del mundo (admision = este driver en
+     * ServerTickEvent; liberacion de tareas bulk = `ChunkMap.runGenerationTasks()` una ronda por
+     * tick; promociones FULL = `pollTask` del procesador principal en el bucle del tick) vive
+     * ATADA AL COMPAS DEL TICK: cada hop de la cadena de un chunk espera, en el mejor caso, al
+     * siguiente tick (~200 ms). Con ~8-10 hops eso ES el W medido.
+     *
+     * <p>La bomba no toca la cadena ni primitive ajena: REPITE las mismas vueltas de
+     * orquestacion dentro del mismo tick (pollTasks hasta agotar con tope, `runGenerationTasks`,
+     * ronda del driver) hasta completar o gastar rondas. Prediccion falsable: si el reloj era
+     * el tick, la tasa del pregen sube hacia el techo de computo (150+ ch/s con los nucleos que
+     * YA estan libres); si no se mueve, el metrodomo es otro (admission, ventana, o espera
+     * genuine de dependencias) y S3 se rediseña con ese dato. ⊘ default: `organellium.pregen.
+     * pump.rounds` = 0 (la corrida A/B lo sube). Reentrada protegida (`pumping`), solo-hilo del
+     * servidor (ServerTickEvent.Post corre en el hilo del servidor: todo lo bombdo es legal ahi).
+     */
+    private static final int PUMP_ROUNDS = Math.max(0,
+            Integer.getInteger("organellium.pregen.pump.rounds", 0));
+    private static final int PUMP_POLL_CAP = 4096;
+    private boolean pumping;
+
+    private void pump(ServerLevel lvl) {
+        if (PUMP_ROUNDS == 0 || pumping || isDone()) {
+            return;
+        }
+        pumping = true;
+        try {
+            long t0 = System.nanoTime();
+            int rounds = 0;
+            for (int r = 0; r < PUMP_ROUNDS && !isDone(); r++, rounds++) {
+                int polled = 0;
+                while (polled < PUMP_POLL_CAP && lvl.getChunkSource().pollTask()) {
+                    polled++;
+                }
+                lastPolled = polled;
+                lvl.getChunkSource().chunkMap.runGenerationTasks();
+                tick(lvl);
+            }
+            if (rounds > 0 && (roundsTaken % 64) == 0) {
+                LOGGER.info("[PregenPump] {} rondas en {} ms (polls ultimos={} )",
+                        rounds, (System.nanoTime() - t0) / 1_000_000L, lastPolled);
+            }
+            roundsTaken += rounds;
+        } finally {
+            pumping = false;
+        }
+    }
+
+    private int roundsTaken;
+    private int lastPolled;
+
     @SubscribeEvent
     public void onServerTick(ServerTickEvent.Post event) {
         if (!active) {
@@ -334,6 +388,7 @@ public final class OrganelliumPregenDriver {
             return;
         }
         tick(overworld);
+        pump(overworld);
     }
 
     private void tick(ServerLevel lvl) {
