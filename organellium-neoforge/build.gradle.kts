@@ -396,7 +396,14 @@ neoForge {
         // rejilla+ruidos = 58 % del cubo). Sin esta linea el -D muere en el daemon (L9). (o_O)
         "organellium.gpu.build.opt.small",
         "organellium.coral.biomas",
-        "organellium.gpu.build.opt.umbral"
+        "organellium.gpu.build.opt.umbral",
+        // [DELTA] (2026-10-27) C1/C2 del diagnostico S2: los DOS knobs nuevos del organo. La
+        // primera corrida C1 fue INVALIDA por esta falta exacta (los reenvies del bloque TEST no
+        // valen para runClient - landmine #15 en acto: el "productor=noop" murio en el daemon y
+        // el A/B comparo el organo vivo dos veces). La evidencia exigida ahora: linea
+        // "PRODUCTOR NOOP" + servidos=0 en el brazo que lo lleve. (u_u)
+        "organellium.coral.biomas.productor",
+        "organellium.coral.biomas.regiones"
     ).forEach { clave ->
         providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
     }
