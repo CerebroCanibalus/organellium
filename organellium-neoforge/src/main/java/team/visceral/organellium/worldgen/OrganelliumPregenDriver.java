@@ -122,6 +122,19 @@ public final class OrganelliumPregenDriver {
     private static final int VIEW_PIN_CHEB = 18;
     /** Ventana efectiva: la sonda la mueve con auto; si no = MAX_INFLIGHT. */
     private volatile int windowLimit = MAX_INFLIGHT;
+    /** [DELTA] ADR-0019 W1.2: radio del anillo de dependencias que el driver ticketea+ofrece. */
+    private static final int RING =
+            Math.max(0, Math.min(6, Integer.getInteger("organellium.paseo.ring", 4)));
+    private static final int RING_TARGET_IDX = net.minecraft.world.level.chunk.status.ChunkStatus
+            .getStatusList().indexOf(
+                    net.minecraft.world.level.chunk.status.ChunkStatus.STRUCTURE_STARTS);
+    private static final net.minecraft.server.level.TicketType<net.minecraft.util.Unit>
+            PASEO_ANILLO_TICKET = net.minecraft.server.level.TicketType
+                    .create("organellium-paseo-anillo", (a, b) -> 0);
+    private final java.util.Set<Long> anilloVistos =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    private int anilloTickets;
+    private int nivelAnilloMuestra = -99;
     /** Duracion de cada sonda de ventana (WALL clock: la TPS varia con carga). */
     private static final long PROBE_NANOS =
             Integer.getInteger("organellium.pregen.window.probeSec", 10) * 1_000_000_000L;
@@ -322,6 +335,7 @@ public final class OrganelliumPregenDriver {
         // E3: estado del prewarm de SS.
         prewarmFrontier = 0;
         prewarmRings.clear();
+        anilloVistos.clear(); // S3-W1.2: el registro de anillos es por corrida
         if (sswarmEnabled() && prewarmSsLevel < 0) {
             prewarmSsLevel = net.minecraft.server.level.ChunkLevel.byStatus(
                     net.minecraft.world.level.chunk.status.ChunkStatus.STRUCTURE_STARTS);
@@ -336,12 +350,23 @@ public final class OrganelliumPregenDriver {
             level.getServer().getPlayerList().setSimulationDistance(simOverride);
             LOGGER.info("[Pregen] simulationDistance override = {}", simOverride);
         }
+        // [DELTA] (2026-10-27) ADR-0019: el PASEADOR arranca con el run (flag OFF = el hilo ni
+        // nace; ⊘ server thread - hilo daemon propio clase-worker).
+        team.visceral.organellium.worldgen.paseo.OrganelliumPaseador.arrancar(
+                level.getChunkSource().chunkMap,
+                level.getChunkSource().chunkMap.getDistanceManager());
         Runtime rt = Runtime.getRuntime();
         LOGGER.info("[Pregen] START radius={} total={} chunks (Chebyshev view; vanilla cap 32) "
                         + "window={} auto={} prewarm={} heap={}/{}MB",
                 r, this.total, windowLimit, WINDOW_AUTO, SS_PREWARM,
                 (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L),
                 rt.maxMemory() / (1024L * 1024L));
+        // [DELTA] ADR-0019: nivel real de la escalera del anillo (44? 43? lo dice el vendor).
+        LOGGER.info("[Pregen] paseo anillo: radio={} targetIdx={} nivelAnillo={} maxLevel={}",
+                RING, RING_TARGET_IDX,
+                net.minecraft.server.level.ChunkLevel.byStatus(
+                        net.minecraft.world.level.chunk.status.ChunkStatus.STRUCTURE_STARTS),
+                net.minecraft.server.level.ChunkLevel.MAX_LEVEL);
         return true;
     }
 
@@ -356,6 +381,23 @@ public final class OrganelliumPregenDriver {
             }
         }
         LOGGER.info("[Pregen] STOP (released {} tickets, completed {}/{})", released, completed, total);
+        // [DELTA] ADR-0019: el paseo tambien se para aqui (cancel del run).
+        team.visceral.organellium.worldgen.paseo.OrganelliumPaseador.parar();
+        // [DELTA] ADR-0019 W1.2: liberar los tickets del anillo (⊘ huerfanos tras cancel).
+        if (level != null && !anilloVistos.isEmpty()) {
+            int nivelAnillo = net.minecraft.server.level.ChunkLevel.byStatus(
+                    net.minecraft.world.level.chunk.status.ChunkStatus.STRUCTURE_STARTS);
+            var dmAnillo = level.getChunkSource().chunkMap.getDistanceManager();
+            for (long rk : anilloVistos) {
+                try {
+                    dmAnillo.removeTicket(PASEO_ANILLO_TICKET, new ChunkPos(rk), nivelAnillo,
+                            net.minecraft.util.Unit.INSTANCE);
+                } catch (Throwable t) {
+                    break; // ⊘ romper el cancel por la limpieza
+                }
+            }
+        }
+        anilloVistos.clear();
         // S3-g-2: el margen escalonado se libera con SU nivel de anillo (removeTicket empareja
         // por (type,level,key); ⊘ tickets huerfanos).
         if (!marginRings.isEmpty()) {
@@ -514,6 +556,44 @@ public final class OrganelliumPregenDriver {
             // entran a la EDF del latido EN la admision (flag OFF = coste: un getProperty).
             team.visceral.organellium.worldgen.corazon.OrganelliumCoralEnganche
                     .avisarWarm(lvl, p.x, p.z);
+            // [DELTA] (2026-10-27) ADR-0019 W1.2: EL ANILLO SE TICKETEA (y se ofrece) DESDE EL
+            // DRIVER en el momento de admitir, sobre el ChunkMap REAL: el acquireGeneration del
+            // paseador creaba holders-huerfano nivel 63 y escalarlos contra ellos era un bucle
+            // SIN_PERMISO eterno (smoke5: escaladas=42, sinPermiso=675, pasos=0). Nivel unico
+            // byStatus(SS)=44: dentro del cuadrado el gradiente del player ya deja pasar al SS
+            // (un ticket 44 encima de uno 33 NO debilita - holder level = MIN de tickets), y
+            // fuera es exactamente lo que el SR del interior necesita. ⊘ mas generosidad: SS
+            // cuesta 2.6 ms y no toca celdas.
+            if (RING > 0 && team.visceral.organellium.worldgen.paseo.OrganelliumPaseador.vivo()) {
+                for (int dz = -RING; dz <= RING; dz++) {
+                    for (int dx = -RING; dx <= RING; dx++) {
+                        long rk = ChunkPos.asLong(p.x + dx, p.z + dz);
+                        if (!anilloVistos.add(rk)) {
+                            continue;
+                        }
+                        lvl.getChunkSource().chunkMap.getDistanceManager().addTicket(
+                                PASEO_ANILLO_TICKET, new ChunkPos(p.x + dx, p.z + dz),
+                                net.minecraft.server.level.ChunkLevel.byStatus(
+                                        net.minecraft.world.level.chunk.status
+                                        .ChunkStatus.STRUCTURE_STARTS),
+                                net.minecraft.util.Unit.INSTANCE);
+                        // EL ANILLO NO CUENTA EN LA VENTANA: estos tickets no viven en el
+                        // registro `ours` del driver (se veian como other=1682 y la ventana
+                        // CREIA haber liberado huecos -> dejaba de admitir -> starvation,
+                        // smoke6 con rate 29.5). Se cuentan aparte para poder liberarlos.
+                        anilloTickets++;
+                        nivelAnilloMuestra = net.minecraft.server.level.ChunkLevel.byStatus(
+                                net.minecraft.world.level.chunk.status.ChunkStatus
+                                        .STRUCTURE_STARTS);
+                        team.visceral.organellium.worldgen.paseo.OrganelliumPaseador
+                                .ofrecerClave(rk, RING_TARGET_IDX);
+                    }
+                }
+            }
+            // [DELTA] (2026-10-27) ADR-0019 W1.1: el frente admitido entra al MANIFIESTO con
+            // su objetivo completo (el anillo, arriba, con SS). El humo de `pasos=0` enseno:
+            // el interior ya lo conduce vanilla - el valor del paseo es el CIERRE.
+            team.visceral.organellium.worldgen.paseo.OrganelliumPaseador.ofrecer(p.x, p.z);
             remainingIdx[remainingCount++] = idx;
             // E2-debug: linea de admision para cruzar contra [GapSample] (¿el ancla
             // del gap es ANTERIOR a la admision? = espera fuera de la ventana).
@@ -673,6 +753,8 @@ public final class OrganelliumPregenDriver {
         long wallNanos = now - startNanos;
         double elapsedSec = wallNanos / 1e9;
         chunksPerSec = total / Math.max(elapsedSec, 1e-9);
+        // [DELTA] (2026-10-27) ADR-0019: parado del paseador + liberacion de escaladas + sumario.
+        team.visceral.organellium.worldgen.paseo.OrganelliumPaseador.parar();
         LOGGER.info("[Pregen] DONE radius={} total={} elapsed={}s chunksPerSec={}",
                 radius, total, fmt(elapsedSec), fmt(chunksPerSec));
         // [DELTA] (2026-10-18) F1b.4: MEDIDOR GLOBAL DE TRABAJO (inmune a los puntos ciegos).

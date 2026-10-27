@@ -129,6 +129,12 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.coral.cellH", it) }
     providers.systemProperty("organellium.coral.productor").orNull
         ?.let { systemProperty("organellium.coral.productor", it) }
+    // [DELTA] (2026-10-27) ADR-0019 PASEO al TEST (PaseoParityTest y familia lo leen; ley L9:
+    // flag nuevo = ambas zonas, mismo commit).
+    providers.systemProperty("organellium.paseo").orNull
+        ?.let { systemProperty("organellium.paseo", it) }
+    providers.systemProperty("organellium.paseo.objetivo").orNull
+        ?.let { systemProperty("organellium.paseo.objetivo", it) }
     // [DELTA] (2026-10-26) R2-c1 al TEST tambien: la falsacion del gigante se corre primero
     // como test (umbral subido = que el optimizador de NVIDIA muera o no sobre 273 KB) y el
     // retry estable lo recoge. Misma trampa L9 si falta esta linea: el -D muere en el daemon.
@@ -1090,6 +1096,20 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // [DELTA] (2026-10-27) Cronometro de fases del beat (diagnostico del batch).
         providers.systemProperty("organellium.coral.latido.fases").orNull?.let {
             systemProperty("organellium.coral.latido.fases", it)
+        }
+        // [DELTA] (2026-10-27) ADR-0019 PASEO (generacion push): set completo al game JVM.
+        listOf(
+            "organellium.paseo",
+            "organellium.paseo.pasos",
+            "organellium.paseo.ms",
+            "organellium.paseo.beatMs",
+            "organellium.paseo.max",
+            "organellium.paseo.objetivo",
+            "organellium.paseo.radio",
+            "organellium.paseo.ring",
+            "organellium.paseador.prioridad",
+        ).forEach { clave ->
+            providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
         }
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
