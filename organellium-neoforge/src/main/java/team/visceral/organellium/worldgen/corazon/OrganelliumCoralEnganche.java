@@ -1190,6 +1190,87 @@ public final class OrganelliumCoralEnganche {
     }
 
     /**
+     * [DELTA] (2026-10-27) S3-c CELL-WARM EN LA ADMISION (GPULAND §1: «CPU sube REGIONES
+     * deseadas», orden del General: atacar el scheduler). La autopsia (`b695cc70`/plan §7-8):
+     * el D de BIOMES->NOISE (2,3 s) NO es el tick ni la ventana ni el orden de mailbox (bomba:
+     * polls=0; E1/E3: NEUTRALes) - es la COHORTE del cuadrado: si el paso de UN vecino cae
+     * async (cell cache-miss), el waiter suelta la cola y vuelve por el bucle de re-encolados,
+     * y con hit~0.67 la probabilidad de que los 9 del cuadrado r=1 sean todos sincronos es ~6 %
+     * (coherente con el 12 % de fuego del relax).
+     *
+     * <p>La cura NO toca bookkeeping de holders (el pantano de claims/bumps que mató sagas):
+     * pide al latido las celdas que cubren el cuadrado r=1 del chunk EN SU ADMISION (unas
+     * decenas de ticks antes de que exista holder, task o pregunta). La celda llega a la cola
+     * EDF (`CorazonListos`, plazo=ahora+LEAD, inercia intacta) y el latido - que el JFR de hoy
+     * mostro OCIOSO el 90 % del tiempo (41 s park) con capacidad ~8 celdas/s frente a los ~4/s
+     * que exige el frente - la produce antes de que ningun hop la nombre. Si todo el cuadrado
+     * encuentra su celda hecha, los applyStep devuelven futuros ya hechos y
+     * `waitForScheduledLayer` hace pop-sin-wait: el hop cuesta 0 en el mailbox.
+     *
+     * <p>Idempotencia espejo de `pedirCelda` (mismo `pedidas`/`cuadros`, orden CAS equivalente).
+     * Presupuesto de especulacion: celdas pendientes (pedidas - cuadros) sobre `warm.max` se
+     * saltan con contador (⊘ el flood que curó PREAVISO_MAX: esto es admision acotada por
+     * ventana, no por tick). Flag VIGENTE ⊘ static final (landmine 26-10): default OFF.
+     */
+    public static void avisarWarm(ServerLevel level, int chunkX, int chunkZ) {
+        try {
+            if (!Boolean.getBoolean("organellium.coral.celda.warm")) {
+                return;
+            }
+            if (!ACTIVO) {
+                if (WARM_AVISADO.compareAndSet(false, true)) {
+                    LOGGER.info("[W-GPU coral] cell-warm: flag ON pero motor no-coral (ACTIVO="
+                            + "false): nada encolado");
+                }
+                return;
+            }
+            Estado est = estado(level);
+            if (est == null || est.listos == null) {
+                if (WARM_AVISADO.compareAndSet(false, true)) {
+                    LOGGER.info("[W-GPU coral] cell-warm: sin Estado/listos aun (se reintenta "
+                            + "por chunk)");
+                }
+                return;
+            }
+            final int max = Integer.getInteger("organellium.coral.celda.warm.max", 64);
+            long pendientes = (long) est.pedidas.size() - est.cuadros.size();
+            if (pendientes > max) {
+                WARM_SALTOS.incrementAndGet();
+                return;
+            }
+            if (WARM_AVISADO.compareAndSet(false, true)) {
+                LOGGER.info("[W-GPU coral] cell-warm VIVO: primer encolado desde admision "
+                        + "(chunk {},{}; pedidas={} cuadros={} pendientes={} max={})",
+                        chunkX, chunkZ, est.pedidas.size(), est.cuadros.size(), pendientes, max);
+            }
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    CorazonCeldas.Celda c = CorazonCeldas.de(chunkX + dx, chunkZ + dz);
+                    long clave = c.clave();
+                    if (est.cuadros.containsKey(clave) || !est.pedidas.add(clave)) {
+                        continue;
+                    }
+                    est.listos.anadir(c);
+                    long n = WARM_ENCOLADAS.incrementAndGet();
+                    if (n % 64 == 0) {
+                        LOGGER.info("[W-GPU coral] cell-warm: encoladas={} saltos_presupuesto={}",
+                                n, WARM_SALTOS.get());
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            fallo(t);
+        }
+    }
+
+    private static final java.util.concurrent.atomic.AtomicLong WARM_ENCOLADAS =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong WARM_SALTOS =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicBoolean WARM_AVISADO =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
      * [DELTA] (2026-10-22) PIDE una celda al Corazon. Es fire-and-forget: NO produce y NO espera
      * (el latido la produce en su hilo). Si el cuadro ya esta, no se vuelve a pedir.
      */

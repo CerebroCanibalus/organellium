@@ -446,6 +446,10 @@ public final class OrganelliumPregenDriver {
             int idx = admitted++;
             ChunkPos p = targets.get(idx);
             lvl.getChunkSource().addRegionTicket(PREGEN_TICKET, p, 0, p);
+            // [DELTA] (2026-10-27) S3-c cell-warm: las celdas del cuadrado r=1 de este chunk
+            // entran a la EDF del latido EN la admision (flag OFF = coste: un getProperty).
+            team.visceral.organellium.worldgen.corazon.OrganelliumCoralEnganche
+                    .avisarWarm(lvl, p.x, p.z);
             remainingIdx[remainingCount++] = idx;
             // E2-debug: linea de admision para cruzar contra [GapSample] (¿el ancla
             // del gap es ANTERIOR a la admision? = espera fuera de la ventana).
