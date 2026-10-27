@@ -99,6 +99,10 @@ public class MixinConfig {
             "light",
             "server",
             "server.fastnoise",
+            // [DELTA] 2026-10-27 S2-M3: el grupo del motor de biomas en device. La regla-prefijo
+            // `server` ya lo habilita, pero se pone propia por coherencia con `server.fastnoise`
+            // (cada subgrupo con regla propia = apagable independiente y el intent legible). (mu_mu)
+            "server.motor",
             "world",
             "world.chunk",
             "worldgen_threading",
