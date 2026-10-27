@@ -1571,32 +1571,37 @@ public final class OrganelliumGpuDfKernels {
                     : "-cl-fp32-correctly-rounded-divide-sqrt -cl-opt-disable";
 
     /**
-     * [DELTA] (2026-10-26) R2-c1: OPTIMIZAR LOS ARBOLES PEQUENOS. El censo de `tabla`
+     * [DELTA] (2026-10-26) R2-c1: optimizar los arboles dfcl PEQUENOS. El censo de `tabla`
      * (`censo_tabla`) dijo que `rejilla+ruidos` es el 58 % del cubo, y ese muestreo son
      * programas dfcl CHICOS (un NormalNoise envuelto) que heredaron `-cl-opt-disable` de la
      * muerte de NVIDIA (err=-11) sobre el arbol GIGANTE de 284 KB (95663fe52, 26-08-2026).
      * La pena era solo para el gigante; los chicos pueden optimizar.
      *
-     * <p>KEY: el binario en disco se clavea por las opciones REALES, asi que ON y OFF conviven
-     * en la cache sin canibalizarse. El primer arranque con el flag paga el build de cada
-     * fuente chica (segundos, NVIDIA clang); despues es cache. TODO: si el A/B lo valida,
-     * invertir el default y borrar la rama heredada. (⌒‿⌒)
+     * <p>MEDIDO (`opt_small_ab` r8 NEUTRAL; `opt_small_r16` OK_B): tabla mediana -28 %,
+     * celda total mediana -10 %, tasa **+9,5 %** (60,0 vs 54,8, sigma A 1,5) cuando el device
+     * se acerca a la rodilla. A r8 no compraba: con CONCURRENCIA ~3 de 5 el GPU-ms extra no
+     * se convertia en tasa (L0: menos TRABAJO, mismo MURO si no llenas el server).
+     *
+     * <p>DEFAULT ON (2026-10-26) tras el A/B de r16; kill switch por si un driver nuevo revive
+     * el err=-11 en fuentes chicas. SOLO EN FP32: el modo fp64 conserva el contrato 1:1
+     * bit-exacto de los tests (`BlendedNoiseBitExactTest`), que una contraccion FMA del
+     * optimizador podria romper.
      */
     private static final boolean OPT_SMALL =
-            Boolean.parseBoolean(System.getProperty("organellium.gpu.build.opt.small", "false"));
+            Boolean.parseBoolean(System.getProperty("organellium.gpu.build.opt.small", "true"));
     private static final int OPT_SMALL_UMBRAL = 64 * 1024;   // chars de fuente; el gigante ~284 KB
 
     /** Opciones REALES para una fuente dada (la unica fuente de verdad, tambien para la cache). */
     static String opcionesPara(String source) {
-        if (!OPT_SMALL) {
-            return BUILD_OPTIONS;
+        if (OPT_SMALL && OrganelliumDfClCompiler.FP32
+                && source != null && source.length() < OPT_SMALL_UMBRAL) {
+            // FIX 1-ULP: correctamente-rounded tambien en la rama optimizada (la contraccion
+            // mul+add a FMA sigue siendo potestad del driver; la paridad de la rama chica la
+            // vigilan ResidenteParidadTest y las puertas bit-exactas de ensamble).
+            return "-cl-fp32-correctly-rounded-divide-sqrt";
         }
-        if (source != null && source.length() >= OPT_SMALL_UMBRAL) {
-            return BUILD_OPTIONS;   // el gigante: camino estable (NVIDIA muere optimizando)
-        }
-        // FIX 1-ULP: correctamente-rounded tambien en la rama optimizada (la contraccion
-        // mul+add a FMA sigue siendo potestad del driver; el censo lo verificara por pares).
-        return "-cl-fp32-correctly-rounded-divide-sqrt";
+        // gigante, fp64, o flag apagado: camino heredado (estable / contrato 1:1).
+        return BUILD_OPTIONS;
     }
 
     /** Marca de opciones de build EN LA CLAVE de cache de binarios (por opciones reales). */
