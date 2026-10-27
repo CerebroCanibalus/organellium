@@ -1076,6 +1076,14 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         providers.systemProperty("organellium.dispatch.cohorte.lado").orNull?.let {
             systemProperty("organellium.dispatch.cohorte.lado", it)
         }
+        // [DELTA] (2026-10-27) S3-e sonda de wait-set (corrida diagnostica).
+        providers.systemProperty("organellium.probe.waitset").orNull?.let {
+            systemProperty("organellium.probe.waitset", it)
+        }
+        // [DELTA] (2026-10-27) S3-f override de simulation distance (test near/far).
+        providers.systemProperty("organellium.pregen.simdist").orNull?.let {
+            systemProperty("organellium.pregen.simdist", it)
+        }
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
         systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))

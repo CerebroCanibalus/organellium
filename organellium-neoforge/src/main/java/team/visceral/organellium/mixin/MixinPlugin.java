@@ -178,6 +178,10 @@ public class MixinPlugin implements IMixinConfigPlugin {
             "organellium.dispatch.cohorte"),
             Map.entry("team.visceral.organellium.worldgen.mixin.server.ChunkGenerationTaskCohortObserveMixin",
             "organellium.dispatch.cohorte"),
+            // S3-e (2026-10-27): sonda de wait-set - cuando un task se aparca, quien bloquea
+            // su cuadrado y en que estado (lectura pura; corrida diagnostica).
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.ChunkGenerationTaskWaitSetProbeMixin",
+            "organellium.probe.waitset"),
             // GPU-R noche (2026-10-18): vectorizacion del fill de densidad (hot loop per-bloque).
             Map.entry("team.visceral.organellium.worldgen.mixin.server.NoiseChunkVectorFillMixin",
             "?organellium.fill.vector"),

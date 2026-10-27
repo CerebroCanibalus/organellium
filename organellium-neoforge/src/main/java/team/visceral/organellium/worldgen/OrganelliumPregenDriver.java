@@ -287,6 +287,16 @@ public final class OrganelliumPregenDriver {
             prewarmSsLevel = net.minecraft.server.level.ChunkLevel.byStatus(
                     net.minecraft.world.level.chunk.status.ChunkStatus.STRUCTURE_STARTS);
         }
+        // [DELTA] (2026-10-27) S3-f: override de SIMULATION DISTANCE para la corrida. El
+        // waitset de hoy probo que el muro es el near/far vanilla: los completados se congelan
+        // en EXACTAMENTE (2*sim+1)^2 (sim=5 -> 121 clavados en window 512 y 4096) porque todo
+        // lo "far" llega throttled por distance. Flag `organellium.pregen.simdist` (<=0 = no
+        // tocar, default). (⌒‿⌒)
+        int simOverride = Integer.getInteger("organellium.pregen.simdist", 0);
+        if (simOverride > 0) {
+            level.getServer().getPlayerList().setSimulationDistance(simOverride);
+            LOGGER.info("[Pregen] simulationDistance override = {}", simOverride);
+        }
         Runtime rt = Runtime.getRuntime();
         LOGGER.info("[Pregen] START radius={} total={} chunks (Chebyshev view; vanilla cap 32) "
                         + "window={} auto={} prewarm={} heap={}/{}MB",
