@@ -63,9 +63,15 @@ public final class OrganelliumGpuBiomas {
     private static final org.slf4j.Logger LOGGER =
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU");
 
-    /** Kill switch del organo (regla 9): default OFF hasta que el A/B de M3 lo valide. */
-    public static final boolean ACTIVO =
-            Boolean.parseBoolean(System.getProperty("organellium.coral.biomas", "false"));
+    /**
+     * Kill switch del organo (regla 9), LEIDO POR LLAMADA: la version `static final` quedo
+     * FALSA en la suite completa - otra clase toco la clase primero (el fidelidad llama a
+     * funcionesClima) y el flag se horneo con la propiedad aun ausente (26-10, misma familia
+     * de la landmine de flags al init de clase). `Boolean.getBoolean` lee el valor vigente.
+     */
+    public static boolean activo() {
+        return Boolean.getBoolean("organellium.coral.biomas");
+    }
 
     /** `dist(i) = max(q - max, min - q, 0)`; `dist > dist` y el cuadrado, en long. */
     private static final String FUENTE = """
@@ -212,7 +218,7 @@ public final class OrganelliumGpuBiomas {
      */
     public static int[] seleccionar(OrganelliumGpuDevice dev, OrganelliumRejillaClima<?> tabla,
                                     int[] q6, int n) {
-        if (!ACTIVO || n <= 0 || !preparar(dev)) {
+        if (!activo() || n <= 0 || !preparar(dev)) {
             return null;
         }
         synchronized (CANDADO) {
