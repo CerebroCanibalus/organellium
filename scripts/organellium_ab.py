@@ -667,8 +667,19 @@ def _jfr_capture(run_id, state):
                    capture_output=True, text=True)
     print(f"[INFO] JFR arrancado en el JVM {pid}", flush=True)
     deadline = time.time() + 300
+    # [DELTA] (2026-10-27) EL BUG PAGADO: el dump se intentaba SOLO tras `stop`, pero el
+    # pregen termina y el JVM se va antes (jcmd contestaba "19320:" = proceso muerto, y el
+    # WARN lo confirmo en escalera_jfr2). Ahora se vuelca cada 12 s MIENTRAS vive: el ultimo
+    # dump exitoso queda en el fichero y cubre la ventana del pregen. (⌒‿⌒)
+    last_dump = 0.0
     while not state.get("stop") and time.time() < deadline:
-        time.sleep(1)
+        time.sleep(2)
+        if time.time() - last_dump >= 12.0:
+            r = subprocess.run([jcmd, str(pid), "JFR.dump", "name=ab",
+                                "filename=" + state["path"]],
+                               capture_output=True, text=True)
+            if r.returncode == 0:
+                last_dump = time.time()
     out = subprocess.run([jcmd, str(pid), "JFR.dump", "name=ab",
                           "filename=" + state["path"]], capture_output=True, text=True)
     if os.path.exists(state["path"]):
