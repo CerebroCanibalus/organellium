@@ -41,16 +41,24 @@ public final class OrganelliumGpuMedula {
     }
 
     /**
-     * [DELTA] (2026-10-21) LAS SESIONES COMPARTIDAS: el programa depende SOLO del arbol (el origen
-     * va en los argumentos del kernel) =&gt; una sesion por arbol sirve a todas las celdas.
+     * [DELTA] (2026-10-27) LA SESION TAMBIEN POR COLA (necesario para el LATIDO PLURAL): el
+     * `queue` se hornea con el hilo que construye y `bufLat/bufOut` son mutables por sesion; con
+     * UNA sesion por arbol, dos latidos encolarian en la cola del primero (OpenCL: una cola es
+     * mono-hilo) y pisarian el lattice ajeno. La clave pasa a ser (arbol, cola-del-hilo): el
+     * programa caro sigue siendo Uno Por Arbol Por Hilo (coste de arranque: build extra por
+     * latido, en el prewarm, ⊘ en el beat).
      */
-    private static final java.util.Map<OrganelliumDfClCompiler.Compiled, Session> COMPARTIDAS =
-            new java.util.IdentityHashMap<>();
+    private static final java.util.Map<OrganelliumDfClCompiler.Compiled,
+            java.util.Map<Long, Session>> COMPARTIDAS =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     /** [DELTA] La sesion compartida del arbol (se construye UNA vez: el programa es caro). */
-    public static synchronized Session compartida(OrganelliumDfClCompiler.Compiled compiled,
-                                                  OrganelliumDfClCompiler.SlotParams geometria) {
-        return COMPARTIDAS.computeIfAbsent(compiled, k -> new Session(k, geometria));
+    public static Session compartida(OrganelliumDfClCompiler.Compiled compiled,
+                                     OrganelliumDfClCompiler.SlotParams geometria) {
+        final long q = OrganelliumGpuDevice.get().queue();
+        return COMPARTIDAS.computeIfAbsent(compiled, k ->
+                        new java.util.concurrent.ConcurrentHashMap<>())
+                .computeIfAbsent(q, k -> new Session(compiled, geometria));
     }
 
     /**

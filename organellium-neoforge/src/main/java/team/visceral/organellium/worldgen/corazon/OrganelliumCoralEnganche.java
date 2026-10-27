@@ -345,6 +345,14 @@ public final class OrganelliumCoralEnganche {
         CorazonGpuDueno dueno;
         Corazon corazon;
         Corazon.CorazonRonda ronda;
+        /** [DELTA] (2026-10-27) LATIDO PLURAL (eje A, `organellium.corazon.rondas`): el latido
+         *  era UN hilo y el beat ~104 ms de CPU honesta (rinon 40-52 + tabla 34 - los eventos
+         *  GPU dicen que el device solo come ~7 ms/celda: ⊘ GPU-bound, CPU-bound de un hilo).
+         *  Las celdas son INDEPENDIENTES y deterministas entre si -> el paralelismo natural es
+         *  N rondas sobre el MISMO Corazon (listos/pendientes ya sincronizados; COLA_HILO da
+         *  cola propia por productor; Construccion A/B por hilo). Default 1 = exacto hoy. */
+        java.util.List<Corazon.CorazonRonda> rondasPlurales;
+        java.util.List<Thread> hilosLatido;
         Thread hiloLatido;
 
         /** [DELTA] Celdas producidas por el latido (para el resumen; no es lo mismo que servidas). */
@@ -805,6 +813,17 @@ public final class OrganelliumCoralEnganche {
                     // SIN `sm`: la barba es por chunk (F8); el latido no tiene el region de un chunk.
                     nuevo.tomas++;
                     long tCelda = System.nanoTime();
+                    // [DELTA] (2026-10-27) CRONOMETRO DE FASES DEL BEAT (flag
+                    // `organellium.coral.latido.fases`, default OFF): deltas PUROS de nanoTime,
+                    // sin sincronizacion interna - la unica forma honesta de saber QUIEN come los
+                    // ~110 ms por celda: `sembrar` (esqueleto/medula/subidas), `completar` (la
+                    // espera del cuadro sembrado hace una ronda = GPU) o `encolar` (CPU: tablas,
+                    // rejilla, encolados). El batch de celdas solo tiene sentido si el beat lo
+                    // come la CPU o los turn-around de launch; si lo come `completar` con la GPU
+                    // saturada, la guerra es otra (kernels/trees). (μ_μ)
+                    final boolean fasesOn = Boolean
+                            .getBoolean("organellium.coral.latido.fases");
+                    long fs1 = 0L, fs2 = 0L, fs3 = 0L;
                     OrganelliumCoralEscritura.Cuadro c;
                     boolean sembrada = false;
                     if (PIPELINE) {
@@ -824,6 +843,7 @@ public final class OrganelliumCoralEnganche {
                         // 3) la anterior se publica AQUI, no en su propia entrega.
                         // Sin el flush (`Corazon.setFlush`) la ultima nunca se publicaria.
                         boolean sembradaAhora = nuevo.dueno.sembrar(celda, nuevo.ajustes);
+                        if (fasesOn) { fs1 = System.nanoTime(); }
                         // [DELTA] (2026-10-26) EL PRODUCTOR NO ESPERA. La cosecha de la anterior
                         // se ENCOLO en la ronda pasada; aqui solo se COMPLETA, y para entonces la
                         // GPU ya la termino (ha tenido una ronda entera). Si se completara en la
@@ -833,16 +853,41 @@ public final class OrganelliumCoralEnganche {
                             nuevo.pendiente = null;
                             Estado.publicar(nuevo, pend.cuadro(), nuevo.pendienteCelda);
                         }
+                        if (fasesOn) { fs2 = System.nanoTime(); }
                         CorazonCeldas.Celda previa = nuevo.enVuelo;
                         if (previa != null) {
                             nuevo.pendienteCelda = previa;
                             nuevo.pendiente = nuevo.dueno.cosecharEncolar(previa);
                         }
+                        if (fasesOn) {
+                            fs3 = System.nanoTime();
+                            SUM_SEMBRAR.addAndGet((fs1 - tCelda) / 1_000_000L);
+                            SUM_COMPLETAR.addAndGet((fs2 - fs1) / 1_000_000L);
+                            SUM_ENCOLAR.addAndGet((fs3 - fs2) / 1_000_000L);
+                            long beats = BEATS_FASES.incrementAndGet();
+                            if (beats % 64 == 0) {
+                                LOGGER.info("[W-GPU coral] beatFases acum {}: sembrar={}ms "
+                                                + "completar={}ms encolar={}ms por beat",
+                                        beats, SUM_SEMBRAR.get() / beats,
+                                        SUM_COMPLETAR.get() / beats, SUM_ENCOLAR.get() / beats);
+                            }
+                        }
                         nuevo.enVuelo = sembradaAhora ? celda : null;
                         sembrada = sembradaAhora;
                         c = null;
                     } else {
+                        long tp0 = System.nanoTime();
                         c = nuevo.dueno.cuadro(celda, null, nuevo.ajustes);
+                        if (fasesOn) {
+                            long ms = (System.nanoTime() - tp0) / 1_000_000L;
+                            long tot = SUM_PRODUCIR.addAndGet(ms);
+                            long beats = BEATS_FASES.incrementAndGet();
+                            if (beats % 32 == 0) {
+                                LOGGER.info("[W-GPU coral] beatFases(no-pipeline) {}: "
+                                                + "producir={} ms/beat (acum {} ms sobre {} celdas)",
+                                        beats, tot / beats, tot, nuevo.producidas);
+                            }
+                        }
                     }
                     nuevo.msCelda.addAndGet((System.nanoTime() - tCelda) / 1_000_000L);
                     // [DELTA] (2026-10-23) LA SONDA FUERA DE LAS RAMAS: en el camino del pipeline el
@@ -914,10 +959,32 @@ public final class OrganelliumCoralEnganche {
                 }
             });
             nuevo.ronda = new Corazon.CorazonRonda(nuevo.corazon, LATIDO_ESPERA_NS);
+            int nPlurales = Math.max(1, Math.min(4, Corazon.rondas()));
             nuevo.hiloLatido = Thread.ofPlatform()
                     .name("organellium-corazon-" + level.dimension().location())
                     .daemon(true).unstarted(nuevo.ronda);
             nuevo.hiloLatido.start();
+            if (nPlurales > 1) {
+                // [DELTA] (2026-10-27) las rondas EXTRA (2..N) comparten Corazon; la primera es
+                // la de siempre. Prioridad regulable (`organellium.corazon.prioridad`, default
+                // NORM - la vida real pisa MIN cuando el tick compite; el bench no). (⌒‿⌒)
+                nuevo.rondasPlurales = new java.util.ArrayList<>(nPlurales - 1);
+                nuevo.hilosLatido = new java.util.ArrayList<>(nPlurales);
+                nuevo.hilosLatido.add(nuevo.hiloLatido);
+                int pr = Integer.getInteger("organellium.corazon.prioridad", Thread.NORM_PRIORITY);
+                for (int i = 1; i < nPlurales; i++) {
+                    Corazon.CorazonRonda r = new Corazon.CorazonRonda(nuevo.corazon,
+                            LATIDO_ESPERA_NS);
+                    Thread t = Thread.ofPlatform()
+                            .name("organellium-corazon-" + level.dimension().location() + "-" + i)
+                            .daemon(true).unstarted(r);
+                    t.setPriority(Math.max(Thread.MIN_PRIORITY, Math.min(Thread.MAX_PRIORITY, pr)));
+                    nuevo.rondasPlurales.add(r);
+                    nuevo.hilosLatido.add(t);
+                    t.start();
+                }
+                LOGGER.info("[W-GPU coral] LATIDO PLURAL: {} rondas (prioridad {})", nPlurales, pr);
+            }
         }
         ESTADOS.put(level, nuevo);
         // [DELTA] (2026-10-22) A3: el arbol del acuifero se compila AHORA, en su hilo (5,4 s en
@@ -1270,6 +1337,18 @@ public final class OrganelliumCoralEnganche {
     private static final java.util.concurrent.atomic.AtomicBoolean WARM_AVISADO =
             new java.util.concurrent.atomic.AtomicBoolean();
 
+    /** [DELTA] (2026-10-27) Cronometro de fases del beat (ver entrega del latido). */
+    private static final java.util.concurrent.atomic.AtomicLong SUM_SEMBRAR =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong SUM_COMPLETAR =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong SUM_ENCOLAR =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong BEATS_FASES =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong SUM_PRODUCIR =
+            new java.util.concurrent.atomic.AtomicLong();
+
     /**
      * [DELTA] (2026-10-22) PIDE una celda al Corazon. Es fire-and-forget: NO produce y NO espera
      * (el latido la produce en su hilo). Si el cuadro ya esta, no se vuelve a pedir.
@@ -1481,8 +1560,18 @@ public final class OrganelliumCoralEnganche {
             if (est.ronda != null) {
                 est.ronda.parar();
             }
+            if (est.rondasPlurales != null) {
+                for (Corazon.CorazonRonda r : est.rondasPlurales) {
+                    r.parar();
+                }
+            }
             if (est.hiloLatido != null) {
                 est.hiloLatido.interrupt();
+            }
+            if (est.hilosLatido != null) {
+                for (Thread t : est.hilosLatido) {
+                    t.interrupt();
+                }
             }
         }
     }

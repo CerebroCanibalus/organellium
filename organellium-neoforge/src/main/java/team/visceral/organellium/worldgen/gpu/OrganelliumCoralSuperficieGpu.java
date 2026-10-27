@@ -112,7 +112,54 @@ public final class OrganelliumCoralSuperficieGpu {
      * esta clase, que devuelve 0 y el llamador sigue por el camino por lotes (que funciona).
      */
     private static long ctxPropio;
-    private static long colaPropia;
+    /**
+     * [DELTA] (2026-10-27) UNA COLA DEL CONTEXTO PROPIO POR HILO (requisito del LATIDO PLURAL):
+     * una `cl_command_queue` no es thread-safe; con la cola unica, dos latidos encolaban/leian
+     * en la misma cola (undefined behavior + lecturas cruzadas). El contexto si se comparte.
+     */
+    private static final ThreadLocal<Long> COLA_PROPIA_HILO = new ThreadLocal<>();
+
+    private static long colaPropiaDe(OrganelliumGpuDevice dev) {
+        Long c = COLA_PROPIA_HILO.get();
+        if (c != null) {
+            return c;
+        }
+        IntBuffer err = BufferUtils.createIntBuffer(1);
+        long cola = CL10.clCreateCommandQueue(ctxPropio, dev.device(), 0, err);
+        if (cola == 0 || err.get(0) != CL10.CL_SUCCESS) {
+            return 0L;
+        }
+        COLA_PROPIA_HILO.set(cola);
+        return cola;
+    }
+
+    /**
+     * [DELTA] (2026-10-27) KERNEL POR HILO: `cl_kernel` NO es thread-safe (los `clSetKernelArg`
+     * escriben en el objeto kernel compartido -> dos latidos pondrían argumentos ajenos y el
+     * enqueue del tercero vería basura). El programa si se comparte (inmutable tras build); el
+     * kernel se clona UNA vez por (programa, hilo) y se reusa. (⌒‿⌒)
+     */
+    private static final ThreadLocal<java.util.HashMap<Long, Long>> KERN_HILO =
+            new ThreadLocal<>();
+
+    private static long kernelDelHilo(long prog) {
+        java.util.HashMap<Long, Long> m = KERN_HILO.get();
+        if (m == null) {
+            m = new java.util.HashMap<>(4);
+            KERN_HILO.set(m);
+        }
+        Long k = m.get(prog);
+        if (k != null) {
+            return k;
+        }
+        IntBuffer ke = BufferUtils.createIntBuffer(1);
+        long kern = CL10.clCreateKernel(prog, "barrido_superficie", ke);
+        if (kern == 0 || ke.get(0) != CL10.CL_SUCCESS) {
+            return 0L;
+        }
+        m.put(prog, kern);
+        return kern;
+    }
 
     /**
      * [DELTA] (2026-10-24) POR QUE `enviar` NO ENCOLO (la ultima vez). El async devolvia null
@@ -126,7 +173,7 @@ public final class OrganelliumCoralSuperficieGpu {
     }
 
     private static synchronized boolean asegurarContexto(OrganelliumGpuDevice dev) {
-        if (colaPropia != 0) {
+        if (ctxPropio != 0) {
             return true;
         }
         IntBuffer err = BufferUtils.createIntBuffer(1);
@@ -136,16 +183,8 @@ public final class OrganelliumCoralSuperficieGpu {
                     + " se queda en el camino por lotes", err.get(0));
             return false;
         }
-        long cola = CL10.clCreateCommandQueue(ctx, dev.device(), 0, err);
-        if (cola == 0 || err.get(0) != CL10.CL_SUCCESS) {
-            LOGGER.warn("[W-GPU superficie] NO se pudo crear la cola propia (err={})",
-                    err.get(0));
-            CL10.clReleaseContext(ctx);
-            return false;
-        }
         ctxPropio = ctx;
-        colaPropia = cola;
-        LOGGER.info("[W-GPU superficie] contexto y cola PROPIOS creados (aislados del motor)");
+        LOGGER.info("[W-GPU superficie] contexto PROPIO creado (colas por hilo, aislado del motor)");
         return true;
     }
 
@@ -179,7 +218,7 @@ public final class OrganelliumCoralSuperficieGpu {
         long[] pk = programaDe(dev, densidad);
         long msBuild = (System.nanoTime() - t0) / 1_000_000L;
         long prog = pk[0];
-        long kern = pk[1];
+        long kern = kernelDelHilo(prog);
         if (prog == 0 || kern == 0) {
             return 0;
         }
@@ -235,7 +274,11 @@ public final class OrganelliumCoralSuperficieGpu {
             // el driver reparte los work-items como quiera y no hay restriccion de grupo.
             lws.put(0, 1);
             long tDispatch = System.nanoTime();
-            int errKernel = CL10.clEnqueueNDRangeKernel(colaPropia, kern, 1, null, gws, lws,
+            long colaS = colaPropiaDe(dev);
+            if (colaS == 0) {
+                return 0;
+            }
+            int errKernel = CL10.clEnqueueNDRangeKernel(colaS, kern, 1, null, gws, lws,
                     null, null);
             MemoryUtil.memFree(gws);
             MemoryUtil.memFree(lws);
@@ -250,7 +293,7 @@ public final class OrganelliumCoralSuperficieGpu {
             // espera la terminacion del kernel por contrato y ademas trae el dato => si ella
             // funciona, el -36 del finish es un artefacto que no hay que creerse. (o_O)
             IntBuffer leido = BufferUtils.createIntBuffer(n);
-            int errRead = CL10.clEnqueueReadBuffer(colaPropia, bufSalida, true, 0L, leido, null,
+            int errRead = CL10.clEnqueueReadBuffer(colaS, bufSalida, true, 0L, leido, null,
                     null);
             long msDispatch = (System.nanoTime() - tDispatch) / 1_000_000L;
             if (errRead != CL10.CL_SUCCESS) {
@@ -510,8 +553,9 @@ public final class OrganelliumCoralSuperficieGpu {
         long t0 = System.nanoTime();
         long[] pk = programaDe(dev, densidad);
         long msBuild = (System.nanoTime() - t0) / 1_000_000L;
-        long kern = pk[1];
-        if (pk[0] == 0 || kern == 0) {
+        long kern = kernelDelHilo(pk[0]);
+        long colaE = colaPropiaDe(dev);
+        if (pk[0] == 0 || kern == 0 || colaE == 0) {
             return null;
         }
         IntBuffer err = BufferUtils.createIntBuffer(1);
@@ -557,7 +601,7 @@ public final class OrganelliumCoralSuperficieGpu {
         gws.put(0, ((long) n + 63L) / 64L * 64L);
         PointerBuffer lws = MemoryUtil.memCallocPointer(1);
         lws.put(0, 1);   // LWS=1: medido, con 64 el driver da -5 (memoria privada por work-item)
-        int errKernel = CL10.clEnqueueNDRangeKernel(colaPropia, kern, 1, null, gws, lws, null,
+        int errKernel = CL10.clEnqueueNDRangeKernel(colaE, kern, 1, null, gws, lws, null,
                 null);
         MemoryUtil.memFree(gws);
         MemoryUtil.memFree(lws);
@@ -572,7 +616,7 @@ public final class OrganelliumCoralSuperficieGpu {
         // LA LECTURA NO BLOQUEANTE, con EVENTO: es lo que permite solapar con la celda siguiente.
         IntBuffer leido = BufferUtils.createIntBuffer(n);
         PointerBuffer evento = MemoryUtil.memCallocPointer(1);
-        int errRead = CL10.clEnqueueReadBuffer(colaPropia, bufSalida, false, 0L, leido, null,
+        int errRead = CL10.clEnqueueReadBuffer(colaE, bufSalida, false, 0L, leido, null,
                 evento);
         if (OrganelliumCoralCuadro.PROFILING) {
             long eRead = System.nanoTime();

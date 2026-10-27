@@ -1087,6 +1087,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         providers.systemProperty("organellium.pregen.margin").orNull?.let {
             systemProperty("organellium.pregen.margin", it)
         }
+        // [DELTA] (2026-10-27) Cronometro de fases del beat (diagnostico del batch).
+        providers.systemProperty("organellium.coral.latido.fases").orNull?.let {
+            systemProperty("organellium.coral.latido.fases", it)
+        }
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
         systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
