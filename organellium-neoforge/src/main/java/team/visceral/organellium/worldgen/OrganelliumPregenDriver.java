@@ -201,6 +201,8 @@ public final class OrganelliumPregenDriver {
 
     private ServerLevel level;
     private List<ChunkPos> targets = List.of();
+    private List<ChunkPos> marginTargets = List.of();
+    private int marginLevel;
     /** Indices de targets admitidos que aun NO alcanzaron FULL (swap-remove O(1)). */
     private int[] remainingIdx = new int[0];
     /** Indices de targets liberados pendientes de purga (solo con PURGE). */
@@ -247,6 +249,31 @@ public final class OrganelliumPregenDriver {
         this.radius = r;
         this.targets = buildTargets(r);
         this.total = this.targets.size();
+        // [DELTA] (2026-10-27) S3-g MARGEN DE DEPENDENCIAS: el wait-set de hoy probo que los
+        // blockers viejos (PADRE_HECHO con sin-task) son los chunks del ANILLO EXTERIOR al
+        // cuadrado del bench: las visitas de cuadrado (r=1..3) los necesitan pero nunca se
+        // admiten -> nadie empuja sus cadenas -> el borde entero espera la visita lenta.
+        // El margen los admite PERMANENTES (fuera de la ventana, nunca completan el objetivo
+        // de conteo): cada blocker pasa a tener task propia y su ola se auto-empuja.
+        // Flag `organellium.pregen.margin` (anillo extra; default 0 = vanilla del bench).
+        this.marginTargets = buildMargin(r, Integer.getInteger("organellium.pregen.margin", 0));
+        if (!this.marginTargets.isEmpty()) {
+            // El nivel TOPE es SURFACE: la cadena del margen avanza EMPTY->SURFACE y TERMINA
+            // alli (releaseClaim limpio, ⊘ zombie persiguiendo LIGHT/FEATURES hacia un anillo
+            // que tampoco existe - el error medido en `margen_r16` r16: FULL-cap = 432 cadenas
+            // colgadas hacia afuera = wall x3). byStatus(SURFACE) vive en ChunkLevel.
+            this.marginLevel = net.minecraft.server.level.ChunkLevel.byStatus(
+                    net.minecraft.world.level.chunk.status.ChunkStatus.SURFACE);
+            net.minecraft.server.level.DistanceManager dm =
+                    level.getChunkSource().chunkMap.getDistanceManager();
+            for (ChunkPos p : this.marginTargets) {
+                dm.addTicket(PREGEN_TICKET, p, this.marginLevel, p);
+            }
+            LOGGER.info("[Pregen] margen: {} chunks (r+1..r+{}) con ticket nivel {} (tope "
+                    + "SURFACE) - los blockers del anillo tendran task propia acotada",
+                    this.marginTargets.size(), Integer.getInteger("organellium.pregen.margin", 0),
+                    this.marginLevel);
+        }
         this.remainingIdx = new int[this.total];
         this.purgeIdx = new int[this.total];
         this.purgeCount = 0;
@@ -317,6 +344,19 @@ public final class OrganelliumPregenDriver {
             }
         }
         LOGGER.info("[Pregen] STOP (released {} tickets, completed {}/{})", released, completed, total);
+        // S3-g: el margen tambien se libera (con SU nivel - removeTicket empareja por level;
+        // ⊘ dejar 432 tickets huerfanos tras el stop).
+        if (marginLevel > 0) {
+            net.minecraft.server.level.DistanceManager dm =
+                    level != null ? level.getChunkSource().chunkMap.getDistanceManager() : null;
+            if (dm != null) {
+                for (ChunkPos p : marginTargets) {
+                    dm.removeTicket(PREGEN_TICKET, p, marginLevel, p);
+                }
+            }
+        }
+        marginLevel = 0;
+        marginTargets = List.of();
         PregenPhaseStats.getInstance().disable();
         PhaseGapStats.getInstance().disable();
         ChunkDispatchStats.getInstance().disable();
@@ -916,8 +956,40 @@ public final class OrganelliumPregenDriver {
     private static final int SPLIT_STRIDE =
             Math.max(32, Integer.getInteger("organellium.pregen.split.stride", 256));
 
-    private static List<ChunkPos> buildTargets(int r) {
-        int side = 2 * r + 1;
+    /**
+     * [DELTA] (2026-10-27) S3-g anillo de margen por region: chunks con Chebyshev al cuadrado
+     * de la region en (r, r+margin], excluyendo nucleos de otras regions (esos los admite la
+     * ventana). Default margin=0 => lista vacia => comportamiento historico exacto. (⌒‿⌒)
+     */
+    private static List<ChunkPos> buildMargin(int r, int margin) {
+        List<ChunkPos> out = new ArrayList<>();
+        if (margin <= 0) {
+            return out;
+        }
+        for (int s = 0; s < SPLIT; s++) {
+            int ox = s * SPLIT_STRIDE;
+            for (int x = ox - r - margin; x <= ox + r + margin; x++) {
+                for (int z = -r - margin; z <= r + margin; z++) {
+                    if (Math.max(Math.abs(x - ox), Math.abs(z)) <= r) {
+                        continue;
+                    }
+                    boolean enNucleoOtro = false;
+                    for (int o = 0; o < SPLIT && !enNucleoOtro; o++) {
+                        int o2 = o * SPLIT_STRIDE;
+                        if (o != s && Math.max(Math.abs(x - o2), Math.abs(z)) <= r) {
+                            enNucleoOtro = true;
+                        }
+                    }
+                    if (!enNucleoOtro) {
+                        out.add(new ChunkPos(x, z));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static List<ChunkPos> buildTargets(int r) {        int side = 2 * r + 1;
         List<ChunkPos> list = new ArrayList<>(side * side * SPLIT);
         List<List<ChunkPos>> perRegion = new ArrayList<>(SPLIT);
         for (int s = 0; s < SPLIT; s++) {

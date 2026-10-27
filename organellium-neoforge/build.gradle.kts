@@ -1080,9 +1080,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         providers.systemProperty("organellium.probe.waitset").orNull?.let {
             systemProperty("organellium.probe.waitset", it)
         }
-        // [DELTA] (2026-10-27) S3-f override de simulation distance (test near/far).
+        // [DELTA] (2026-10-27) S3-g override de simulation distance (test near/far) y margen.
         providers.systemProperty("organellium.pregen.simdist").orNull?.let {
             systemProperty("organellium.pregen.simdist", it)
+        }
+        providers.systemProperty("organellium.pregen.margin").orNull?.let {
+            systemProperty("organellium.pregen.margin", it)
         }
         // Scheduler completo (P2+P3): dirige a nivel de STEP con el DAG + orden de color.
         // Kill switch REAL: con OFF el @Overwrite corre el camino de vanilla exacto.
