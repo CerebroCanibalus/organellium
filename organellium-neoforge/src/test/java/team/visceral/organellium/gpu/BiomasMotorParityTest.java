@@ -30,8 +30,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * [DELTA] (2026-10-26) ADR-0018 S2-M3: gate end-to-end del MOTOR de biomas por chunk.
@@ -199,5 +201,104 @@ class BiomasMotorParityTest {
             }
         }
         assertEquals(0, diffsDeterminismo, "el motor no es determinista entre serviciones");
+    }
+
+    /**
+     * CONCURRENCIA real: el bug que mato el smoke del juego (27-00: `est.comps` null - el
+     * Estado se publicaba a medio construir y el worker #2 lo leia) NO era visible monohilo.
+     * Este test lanza 4 hilos al MISMO router (el de verdad: 5 workers de BIOMES corren
+     * concurrentes) y exige que todos sirvan rejillas correctas sin excepcion.
+     */
+    @Test
+    void cuatroWorkersSimultaneosNoRompenNada() throws Exception {
+        Assumptions.assumeTrue(OrganelliumGpuDevice.get().isAvailable(), "sin GPU no hay motor");
+        TestBootstrap.vanilla();
+        var base = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        var clonerFactory = new net.minecraft.core.Cloner.Factory();
+        net.neoforged.neoforge.registries.DataPackRegistriesHooks
+                .getDataPackRegistriesWithDimensions()
+                .forEach(entry -> entry.runWithArguments(clonerFactory::addCodec));
+        var patched = new net.minecraft.core.RegistrySetBuilder()
+                .add(Registries.NOISE, net.minecraft.data.worldgen.NoiseData::bootstrap)
+                .add(Registries.DENSITY_FUNCTION,
+                        net.minecraft.world.level.levelgen.NoiseRouterData::bootstrap)
+                .add(Registries.NOISE_SETTINGS, NoiseGeneratorSettings::bootstrap)
+                .add(Registries.BIOME, net.minecraft.data.worldgen.biome.BiomeData::bootstrap)
+                .buildPatch(base, base, clonerFactory);
+        var provider = patched.full();
+        NoiseGeneratorSettings settings = provider.lookupOrThrow(Registries.NOISE_SETTINGS)
+                .getOrThrow(ResourceKey.create(Registries.NOISE_SETTINGS,
+                        ResourceLocation.withDefaultNamespace("overworld"))).value();
+        RandomState state = RandomState.create(settings,
+                provider.lookupOrThrow(Registries.NOISE), SEED);
+
+        Climate.ParameterList<ResourceKey<Biome>> plKeys =
+                MultiNoiseBiomeSourceParameterList.knownPresets()
+                        .get(MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD);
+        var biomes = provider.lookupOrThrow(Registries.BIOME);
+        List<Pair<Climate.ParameterPoint, Holder<Biome>>> reales = new ArrayList<>();
+        for (Pair<Climate.ParameterPoint, ResourceKey<Biome>> p : plKeys.values()) {
+            reales.add(Pair.of(p.getFirst(), biomes.getOrThrow(p.getSecond())));
+        }
+        Climate.ParameterList<Holder<Biome>> pl = new Climate.ParameterList<>(reales);
+        MultiNoiseBiomeSource mns = MultiNoiseBiomeSource.createFromList(pl);
+        OrganelliumRejillaClima<Holder<Biome>> tablaRef = OrganelliumRejillaClima.desde(pl);
+        List<DensityFunction> seis = OrganelliumGpuBiomas.funcionesClima(state.router());
+        Climate.Sampler sampler = new Climate.Sampler(seis.get(0), seis.get(1), seis.get(2),
+                seis.get(3), seis.get(4), seis.get(5), List.of());
+        final int qy = (MAX_BUILD - MIN_BUILD) >> 2;
+
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        var tareas = new java.util.ArrayList<java.util.concurrent.Future<int[]>>();
+        for (int t = 0; t < 4; t++) {
+            final int tc = t;
+            tareas.add(pool.submit(() -> {
+                ChunkPos cp = new ChunkPos(200 + tc, 300 + tc);
+                OrganelliumGpuBiomasMotor.Rejilla r = null;
+                long plazo = System.nanoTime() + 180_000_000_000L;
+                while (System.nanoTime() < plazo && r == null) {
+                    r = OrganelliumGpuBiomasMotor.rejillaDeChunk(mns, cp, MIN_BUILD, MAX_BUILD,
+                            state);
+                    if (r == null) {
+                        try {
+                            Thread.sleep(50L);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            return new int[]{-1, -1};
+                        }
+                    }
+                }
+                if (r == null) {
+                    return new int[]{-1, -1};
+                }
+                int diffs = 0;
+                int[] hojas = r.hojas.clone();
+                for (int lz = 0; lz < 4; lz++) {
+                    for (int ly = 0; ly < qy; ly++) {
+                        for (int lx = 0; lx < 4; lx++) {
+                            int p = lx + 4 * (ly + qy * lz);
+                            Climate.TargetPoint tp = sampler.sample(r.bx + lx, r.byBase + ly,
+                                    r.bz + lz);
+                            int esperado = tablaRef.mejorIndice(tp.temperature(), tp.humidity(),
+                                    tp.continentalness(), tp.erosion(), tp.depth(), tp.weirdness());
+                            if (hojas[p] != esperado) {
+                                diffs++;
+                            }
+                        }
+                    }
+                }
+                return new int[]{diffs, 1};
+            }));
+        }
+        pool.shutdown();
+        assertTrue(pool.awaitTermination(300, java.util.concurrent.TimeUnit.SECONDS),
+                "el concurrente no termino en 300 s");
+        int totalDiffs = 0;
+        for (var f : tareas) {
+            int[] res = f.get();
+            assertNotEquals(-1, res[0], "un worker no sirvio (timeout/cedido eterno)");
+            totalDiffs += res[0];
+        }
+        assertEquals(0, totalDiffs, "bajo concurrencia el motor movio la hoja elegida");
     }
 }

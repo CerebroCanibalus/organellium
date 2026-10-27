@@ -299,36 +299,54 @@ public final class OrganelliumGpuBiomasMotor {
         };
     }
 
-    /** Estado por router; construye arboles+tabla al primer contacto (build async, retry por intento). */
+    /**
+     * Estado por router; construye arboles+tabla al primer contacto (build async, retry por
+     * intento). REGLA DE PUBLICACION (cazada en el primer encendido en juego, 27-00: un worker
+     * vio `est.comps == null` porque el esqueleto se publicaba ANTES de construir - race entre
+     * los 5 workers de BIOMES que el test unitario, monohilo, no podia ver): el Estado se
+     * construye del todo FUERA del mapa y se publica terminado, bajo un lock de construccion.
+     */
+    private static final Object CANDADO_ESTADO = new Object();
+
     private static Estado estadoDe(NoiseRouter router, MultiNoiseBiomeSource mns) {
         Estado est = POR_ROUTER.get(router);
         if (est == null) {
-            est = new Estado();
-            est.fuente = mns;
-            POR_ROUTER.put(router, est);
-            try {
-                List<DensityFunction> seis = OrganelliumGpuBiomas.funcionesClima(router);
-                for (DensityFunction df : seis) {
-                    if (df == null) {
-                        est.noApto = true;
-                        return null;
+            synchronized (CANDADO_ESTADO) {
+                est = POR_ROUTER.get(router);
+                if (est == null) {
+                    Estado nuevo = new Estado();
+                    nuevo.fuente = mns;
+                    try {
+                        List<DensityFunction> seis = OrganelliumGpuBiomas.funcionesClima(router);
+                        for (DensityFunction df : seis) {
+                            if (df == null) {
+                                nuevo.noApto = true;
+                                break;
+                            }
+                        }
+                        if (!nuevo.noApto) {
+                            nuevo.oraculoCrudo = new Climate.Sampler(seis.get(0), seis.get(1),
+                                    seis.get(2), seis.get(3), seis.get(4), seis.get(5), List.of());
+                            nuevo.tabla = OrganelliumRejillaClima.desde(mns.parameters());
+                            var comps = new java.util.ArrayList<OrganelliumDfClCompiler.Compiled>(6);
+                            for (DensityFunction df : seis) {
+                                OrganelliumDfClCompiler.Compiled c =
+                                        OrganelliumDfClCompiler.compile(df, null, true);
+                                OrganelliumGpuDfKernels.prepare(c);   // idempotente, async (LM #8)
+                                comps.add(c);
+                            }
+                            nuevo.comps = comps;
+                        }
+                    } catch (Throwable t) {
+                        nuevo.noApto = true;
+                        LOGGER.warn("[BiomasMotor] estado no apto ({}): {}",
+                                t.getClass().getSimpleName(), String.valueOf(t.getMessage()));
                     }
+                    // El noApto TAMBIEN se publica (terminado): asi el cede es permanente y
+                    // barato, no se re-intenta la construicion por chunk eternamente.
+                    POR_ROUTER.put(router, nuevo);
+                    est = nuevo;
                 }
-                est.oraculoCrudo = new Climate.Sampler(seis.get(0), seis.get(1), seis.get(2),
-                        seis.get(3), seis.get(4), seis.get(5), List.of());
-                est.tabla = OrganelliumRejillaClima.desde(mns.parameters());
-                var comps = new java.util.ArrayList<OrganelliumDfClCompiler.Compiled>(6);
-                for (DensityFunction df : seis) {
-                    OrganelliumDfClCompiler.Compiled c = OrganelliumDfClCompiler.compile(df, null, true);
-                    OrganelliumGpuDfKernels.prepare(c);   // idempotente, async (landmine #8)
-                    comps.add(c);
-                }
-                est.comps = comps;
-            } catch (Throwable t) {
-                est.noApto = true;
-                LOGGER.warn("[BiomasMotor] estado no apto ({}): {}", t.getClass().getSimpleName(),
-                        String.valueOf(t.getMessage()));
-                return null;
             }
         }
         if (est.noApto) {
