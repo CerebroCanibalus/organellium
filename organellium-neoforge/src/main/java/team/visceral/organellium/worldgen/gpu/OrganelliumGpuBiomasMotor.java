@@ -102,6 +102,21 @@ public final class OrganelliumGpuBiomasMotor {
     private static final int CAP_REGIONES =
             Integer.getInteger("organellium.coral.biomas.regiones", 96);
 
+    /**
+     * [DELTA] (27-10) BRAZO C1 del diagnostico: `organellium.coral.biomas.productor=noop`
+     * desactiva SOLO la produccion (el gate y la via de cache quedan vivos: todo-miss-todo-cede
+     * ≈ A con el overhead del camino). Si pregen C1 ≈ A, el coste del B completo ES el trabajo
+     * del productor (cola/CPU/GC); luego C2 (cola dedicada) separa cual de los tres.
+     * Leido VIGENTE ⊘ static final (landmine de init de clase 26-10).
+     */
+    private static boolean productorVivo() {
+        return !"noop".equalsIgnoreCase(System.getProperty("organellium.coral.biomas.productor",
+                "vivo"));
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean AVISO_NOOP =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
     /** Grid de hoja de una region: `16 x qy x 16` quarts (x mas rapido, layout del motor). */
     private static final class Region {
         final short[] indices;
@@ -403,10 +418,14 @@ public final class OrganelliumGpuBiomasMotor {
         boolean encolar;
         synchronized (est.regiones) {
             reg = est.regiones.get(key);
-            encolar = (reg == null) && est.enCola.add(key);   // add==true: yo lo disparo
+            encolar = (reg == null) && productorVivo() && est.enCola.add(key);   // add==true: yo lo disparo
         }
         if (reg == null) {
             CEDE_REGION.incrementAndGet();
+            if (!productorVivo() && !AVISO_NOOP.getAndSet(true)) {
+                LOGGER.info("[BiomasMotor] PRODUCTOR NOOP (brazo C1): el organo solo cede, ⊘ "
+                        + "produce - linea de prueba del knob en este brazo");
+            }
             if (encolar) {
                 final int rx2 = rx, rz2 = rz, mn = minBuild, mx = maxBuild;
                 final Estado e2 = est;
