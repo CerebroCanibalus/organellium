@@ -27,26 +27,28 @@ public final class OrganelliumDispatchCohorte {
     public static final ConcurrentHashMap<Long, ChunkGenerationTask> VISTOS =
             new ConcurrentHashMap<>();
 
-    public static final ReentrantLock[] TIRAS = new ReentrantLock[64];
+    /**
+     * Lock EXACTO por chunk-key (⊘ tiras compartidas: con 64 tiras sobre ~1089 chunks el
+     * convoy de falsa contenido era sospecha viva - mensajes de chunks distintos se bloqueaban
+     * entre si al compartir franja). Un lock por pos-long, creado a demanda bajo computeIfAbsent.
+     */
+    public static final ConcurrentHashMap<Long, ReentrantLock> LOCKS = new ConcurrentHashMap<>();
 
-    static {
-        for (int i = 0; i < TIRAS.length; i++) {
-            TIRAS[i] = new ReentrantLock();
-        }
+    public static ReentrantLock lockDe(long key) {
+        return LOCKS.computeIfAbsent(key, k -> new ReentrantLock());
     }
 
     public static final AtomicLong ROBOS = new AtomicLong();
     public static final AtomicLong SALTOS_POR_OCUPADO = new AtomicLong();
     public static final AtomicLong SIN_TAREA = new AtomicLong();
     public static final AtomicLong FALLOS = new AtomicLong();
+    /** Robos que DE VERDAD avanzaron la cadena del vecino (persisted status nuevo). */
+    public static final AtomicLong AVANZADOS = new AtomicLong();
+    /** Robos no-op (la cabeza seguia incompleta): caridad barata, ⊘ ahorro. */
+    public static final AtomicLong NOOPS = new AtomicLong();
 
     private static int orgLado() {
         int p = Integer.getInteger("organellium.dispatch.cohorte.lado", 4);
         return (p == 2 || p == 4 || p == 8) ? p : 4;
-    }
-
-    public static int tiraDe(long key) {
-        int h = (int) (key ^ (key >>> 32));
-        return Math.floorMod(h ^ (h >>> 7), TIRAS.length);
     }
 }

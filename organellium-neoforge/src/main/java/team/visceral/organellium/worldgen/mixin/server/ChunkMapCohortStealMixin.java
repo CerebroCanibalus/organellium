@@ -57,8 +57,7 @@ public abstract class ChunkMapCohortStealMixin {
         ChunkPos p = center.getPos();
         long key = ChunkPos.asLong(p.x, p.z);
         Runnable compuesta = () -> {
-            ReentrantLock l = OrganelliumDispatchCohorte.TIRAS[
-                    OrganelliumDispatchCohorte.tiraDe(key)];
+            ReentrantLock l = OrganelliumDispatchCohorte.lockDe(key);
             l.lock();
             try {
                 vanilla.run();
@@ -90,8 +89,7 @@ public abstract class ChunkMapCohortStealMixin {
                     continue;
                 }
                 long k = ChunkPos.asLong(sx, sz);
-                ReentrantLock l = OrganelliumDispatchCohorte.TIRAS[
-                        OrganelliumDispatchCohorte.tiraDe(k)];
+                ReentrantLock l = OrganelliumDispatchCohorte.lockDe(k);
                 if (!l.tryLock()) {
                     OrganelliumDispatchCohorte.SALTOS_POR_OCUPADO.incrementAndGet();
                     continue;
@@ -102,12 +100,29 @@ public abstract class ChunkMapCohortStealMixin {
                         OrganelliumDispatchCohorte.SIN_TAREA.incrementAndGet();
                         continue;
                     }
+                    // Progresso real = el status persistido del holder AVANZA por el robo.
+                    // Contar llamadas (robos) sin esto es el hermano del "BIOMES mide SUBMIT":
+                    // actividad no es avance. (μ_μ)
+                    net.minecraft.world.level.chunk.status.ChunkStatus antes =
+                            t.getCenter().getPersistedStatus();
                     t.runUntilWait();
+                    net.minecraft.world.level.chunk.status.ChunkStatus despues =
+                            t.getCenter().getPersistedStatus();
+                    boolean avanza = despues != null && despues != antes
+                            && (antes == null || despues.isAfter(antes));
+                    if (avanza) {
+                        OrganelliumDispatchCohorte.AVANZADOS.incrementAndGet();
+                    } else {
+                        OrganelliumDispatchCohorte.NOOPS.incrementAndGet();
+                    }
                     long tot = OrganelliumDispatchCohorte.ROBOS.incrementAndGet();
                     if (tot % 4096 == 1) {
                         OrganelliumDispatchCohorte.LOGGER.info(
-                                "[cohorte] robos={} omisiones={} sin_tarea={} lado={}",
-                                tot, OrganelliumDispatchCohorte.SALTOS_POR_OCUPADO.get(),
+                                "[cohorte] robos={} AVANZADOS={} noops={} ocupados={} "
+                                        + "sin_tarea={} lado={}",
+                                tot, OrganelliumDispatchCohorte.AVANZADOS.get(),
+                                OrganelliumDispatchCohorte.NOOPS.get(),
+                                OrganelliumDispatchCohorte.SALTOS_POR_OCUPADO.get(),
                                 OrganelliumDispatchCohorte.SIN_TAREA.get(), lado);
                     }
                 } catch (Throwable e) {
