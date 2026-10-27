@@ -134,6 +134,8 @@ public final class OrganelliumGpuBiomas {
     private static long bufMaxs;
     private static long bufPen;
     private static OrganelliumRejillaClima<?> tablaCargada;
+    /** Un solo aviso para la guarda anti-truncamiento (M3.5b). */
+    private static volatile boolean HOJAS_GUARD_AVISADA;
 
     private OrganelliumGpuBiomas() {
     }
@@ -195,6 +197,20 @@ public final class OrganelliumGpuBiomas {
     /** La tabla aplanada se sube UNA vez por lista de parámetros (por identidad de la replica). */
     private static void asegurarTabla(OrganelliumGpuDevice dev, OrganelliumRejillaClima<?> tabla) {
         if (tablaCargada == tabla && bufMins != 0) {
+            return;
+        }
+        // [DELTA] M3.5b GUARDA ANTI-TRUNCAMIENTO (no fallo silencioso): el kernel y la cache de
+        // region escriben indices de hoja en 16 bits. Una lista de datapack con >65.536 hojas
+        // truncaria indices en silencio y daria biomas equivocados POR SIEMPRE. La casa no
+        // conoce lista vanilla que llegue (overworld: 7.593 leido), pero el perimetro anti-mods
+        // exige nombrarlo: tabla no cargable => el organo cede, vanilla manda, aviso visible.
+        if (tabla.hojas() > 65536) {
+            if (!HOJAS_GUARD_AVISADA) {
+                HOJAS_GUARD_AVISADA = true;
+                LOGGER.warn("[W-GPU biomas] tabla con {} hojas excede el indice de 16 bits: "
+                        + "el organo se cede (vanilla manda)", tabla.hojas());
+            }
+            tablaCargada = null;
             return;
         }
         if (bufMins != 0) {

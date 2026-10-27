@@ -139,6 +139,9 @@ tasks.withType<Test>().configureEach {
     // [DELTA] (2026-10-26) S2-M2: el organo de biomas en el device (flag del kernel).
     providers.systemProperty("organellium.coral.biomas").orNull
         ?.let { systemProperty("organellium.coral.biomas", it) }
+    // [DELTA] (2026-10-27) M3.5b: capacidad LRU de regiones de clima. Mismo patron orNull.
+    providers.systemProperty("organellium.coral.biomas.regiones").orNull
+        ?.let { systemProperty("organellium.coral.biomas.regiones", it) }
     // [DELTA] (2026-10-26) Volcado del fuente CL para comparar el arbol del JUEGO con el del TEST.
     providers.systemProperty("organellium.dfcl.dump").orNull
         ?.let { systemProperty("organellium.dfcl.dump", it) }
