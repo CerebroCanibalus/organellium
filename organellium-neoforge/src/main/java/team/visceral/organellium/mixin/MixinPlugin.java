@@ -171,6 +171,13 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // GPU-R noche (2026-10-18): relajacion de la barrera de capa de ChunkGenerationTask.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.ChunkGenerationTaskBarrierMixin",
             "organellium.barrier.relax"),
+            // S3-d (2026-10-27): ROBO DE COHORTE - el wake del DAG deja de ser depth-first
+            // serial; una barrida mueve el bloque 4x4 (Little: W = capas x drenaje de cola).
+            // 2 mixins comparten flag: el wrap de ChunkMap + el observador de tasks.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.ChunkMapCohortStealMixin",
+            "organellium.dispatch.cohorte"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.ChunkGenerationTaskCohortObserveMixin",
+            "organellium.dispatch.cohorte"),
             // GPU-R noche (2026-10-18): vectorizacion del fill de densidad (hot loop per-bloque).
             Map.entry("team.visceral.organellium.worldgen.mixin.server.NoiseChunkVectorFillMixin",
             "?organellium.fill.vector"),
