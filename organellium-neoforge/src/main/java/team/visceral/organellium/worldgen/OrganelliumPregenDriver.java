@@ -201,8 +201,16 @@ public final class OrganelliumPregenDriver {
 
     private ServerLevel level;
     private List<ChunkPos> targets = List.of();
-    private List<ChunkPos> marginTargets = List.of();
-    private int marginLevel;
+    /** rings[k] = chunks a distancia Chebyshev k del cuadrado (k=1..), ticket nivel 33+k. */
+    private List<List<ChunkPos>> marginRings = List.of();
+
+    private int marginTotal() {
+        int n = 0;
+        for (List<ChunkPos> ring : marginRings) {
+            n += ring.size();
+        }
+        return n;
+    }
     /** Indices de targets admitidos que aun NO alcanzaron FULL (swap-remove O(1)). */
     private int[] remainingIdx = new int[0];
     /** Indices de targets liberados pendientes de purga (solo con PURGE). */
@@ -256,23 +264,27 @@ public final class OrganelliumPregenDriver {
         // El margen los admite PERMANENTES (fuera de la ventana, nunca completan el objetivo
         // de conteo): cada blocker pasa a tener task propia y su ola se auto-empuja.
         // Flag `organellium.pregen.margin` (anillo extra; default 0 = vanilla del bench).
-        this.marginTargets = buildMargin(r, Integer.getInteger("organellium.pregen.margin", 0));
-        if (!this.marginTargets.isEmpty()) {
-            // El nivel TOPE es SURFACE: la cadena del margen avanza EMPTY->SURFACE y TERMINA
-            // alli (releaseClaim limpio, ⊘ zombie persiguiendo LIGHT/FEATURES hacia un anillo
-            // que tampoco existe - el error medido en `margen_r16` r16: FULL-cap = 432 cadenas
-            // colgadas hacia afuera = wall x3). byStatus(SURFACE) vive en ChunkLevel.
-            this.marginLevel = net.minecraft.server.level.ChunkLevel.byStatus(
-                    net.minecraft.world.level.chunk.status.ChunkStatus.SURFACE);
+        this.marginRings = buildMargin(r, Integer.getInteger("organellium.pregen.margin", 0));
+        if (this.marginTotal() > 0) {
+            // La escalera: ring +k recibe nivel 33+k = el status que el paso FULL exige al
+            // radio k (ChunkLevel.generationStatus(level)=accDep.get(level-33)). ⊘FULL-cap
+            // (zombis con cancel-storm, medido: 14.2 ch/s) y ⊘ nivel plano 35 (no cubria el
+            // FEATURES@r1 del interior, medido: gap sin tocar).
             net.minecraft.server.level.DistanceManager dm =
                     level.getChunkSource().chunkMap.getDistanceManager();
-            for (ChunkPos p : this.marginTargets) {
-                dm.addTicket(PREGEN_TICKET, p, this.marginLevel, p);
+            for (int k = 1; k < this.marginRings.size(); k++) {
+                int ticketLevel = 33 + k;
+                for (ChunkPos p : this.marginRings.get(k)) {
+                    dm.addTicket(PREGEN_TICKET, p, ticketLevel, p);
+                }
             }
-            LOGGER.info("[Pregen] margen: {} chunks (r+1..r+{}) con ticket nivel {} (tope "
-                    + "SURFACE) - los blockers del anillo tendran task propia acotada",
-                    this.marginTargets.size(), Integer.getInteger("organellium.pregen.margin", 0),
-                    this.marginLevel);
+            LOGGER.info("[Pregen] margen escalonado: {} chunks anillos r+1..r+{} niveles 34..{} "
+                    + "(ring1={} ring2={} ring3={})",
+                    this.marginTotal(), this.marginRings.size() - 1,
+                    32 + this.marginRings.size(),
+                    this.marginRings.get(1).size(),
+                    this.marginRings.size() > 2 ? this.marginRings.get(2).size() : 0,
+                    this.marginRings.size() > 3 ? this.marginRings.get(3).size() : 0);
         }
         this.remainingIdx = new int[this.total];
         this.purgeIdx = new int[this.total];
@@ -344,19 +356,21 @@ public final class OrganelliumPregenDriver {
             }
         }
         LOGGER.info("[Pregen] STOP (released {} tickets, completed {}/{})", released, completed, total);
-        // S3-g: el margen tambien se libera (con SU nivel - removeTicket empareja por level;
-        // ⊘ dejar 432 tickets huerfanos tras el stop).
-        if (marginLevel > 0) {
+        // S3-g-2: el margen escalonado se libera con SU nivel de anillo (removeTicket empareja
+        // por (type,level,key); ⊘ tickets huerfanos).
+        if (!marginRings.isEmpty()) {
             net.minecraft.server.level.DistanceManager dm =
                     level != null ? level.getChunkSource().chunkMap.getDistanceManager() : null;
             if (dm != null) {
-                for (ChunkPos p : marginTargets) {
-                    dm.removeTicket(PREGEN_TICKET, p, marginLevel, p);
+                for (int k = 1; k < marginRings.size(); k++) {
+                    int ticketLevel = 33 + k;
+                    for (ChunkPos p : marginRings.get(k)) {
+                        dm.removeTicket(PREGEN_TICKET, p, ticketLevel, p);
+                    }
                 }
             }
         }
-        marginLevel = 0;
-        marginTargets = List.of();
+        marginRings = List.of();
         PregenPhaseStats.getInstance().disable();
         PhaseGapStats.getInstance().disable();
         ChunkDispatchStats.getInstance().disable();
@@ -957,20 +971,31 @@ public final class OrganelliumPregenDriver {
             Math.max(32, Integer.getInteger("organellium.pregen.split.stride", 256));
 
     /**
-     * [DELTA] (2026-10-27) S3-g anillo de margen por region: chunks con Chebyshev al cuadrado
-     * de la region en (r, r+margin], excluyendo nucleos de otras regions (esos los admite la
-     * ventana). Default margin=0 => lista vacia => comportamiento historico exacto. (⌒‿⌒)
+     * [DELTA] (2026-10-27) S3-g-2 MARGEN ESCALONADO (la diseccion del Ticket lo dicta):
+     * `addRegionTicket` es un ticket PUNTO sin falloff (el gradiente del jugador vive en el
+     * playerTicketTracker, ⊘ en nuestro tipo) -> el borde del cuadrado era un ACANTILADO:
+     * nivel 33 en la ultima fila admitida y nada detras. La escalera que vanilla se pone a si
+     * misma alrededor del jugador: ring +k admite el status que el paso FULL exige al radio k
+     * (ChunkLevel: byStatus(S)=33+radioAcumulado(S)) => nivel(33+k). El cierre EXACTO son
+     * RADIUS_AROUND_FULL_CHUNK=11 anillos (byStatus(SS)=44: el SS local es el ultimo peldano;
+     * ⊘ parar antes deja un acantilado nuevo). Rings devueltos POR DISTANCIA (indice 1..m).
+     * Default margin=0 => lista vacia => comportamiento historico exacto. (⌒‿⌒)
      */
-    private static List<ChunkPos> buildMargin(int r, int margin) {
-        List<ChunkPos> out = new ArrayList<>();
-        if (margin <= 0) {
-            return out;
+    private static List<List<ChunkPos>> buildMargin(int r, int margin) {
+        List<List<ChunkPos>> rings = new ArrayList<>();
+        for (int i = 0; i <= Math.max(margin, 0); i++) {
+            rings.add(new ArrayList<>());
         }
+        if (margin <= 0) {
+            return rings;
+        }
+        int depth = Math.min(margin, net.minecraft.server.level.ChunkLevel.RADIUS_AROUND_FULL_CHUNK);
         for (int s = 0; s < SPLIT; s++) {
             int ox = s * SPLIT_STRIDE;
-            for (int x = ox - r - margin; x <= ox + r + margin; x++) {
-                for (int z = -r - margin; z <= r + margin; z++) {
-                    if (Math.max(Math.abs(x - ox), Math.abs(z)) <= r) {
+            for (int x = ox - r - depth; x <= ox + r + depth; x++) {
+                for (int z = -r - depth; z <= r + depth; z++) {
+                    int d = Math.max(Math.abs(x - ox), Math.abs(z));
+                    if (d <= r || d > r + depth) {
                         continue;
                     }
                     boolean enNucleoOtro = false;
@@ -981,12 +1006,12 @@ public final class OrganelliumPregenDriver {
                         }
                     }
                     if (!enNucleoOtro) {
-                        out.add(new ChunkPos(x, z));
+                        rings.get(d - r).add(new ChunkPos(x, z));
                     }
                 }
             }
         }
-        return out;
+        return rings;
     }
 
     private static List<ChunkPos> buildTargets(int r) {        int side = 2 * r + 1;
