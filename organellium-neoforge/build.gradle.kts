@@ -129,6 +129,13 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.coral.cellH", it) }
     providers.systemProperty("organellium.coral.productor").orNull
         ?.let { systemProperty("organellium.coral.productor", it) }
+    // [DELTA] (2026-10-26) R2-c1 al TEST tambien: la falsacion del gigante se corre primero
+    // como test (umbral subido = que el optimizador de NVIDIA muera o no sobre 273 KB) y el
+    // retry estable lo recoge. Misma trampa L9 si falta esta linea: el -D muere en el daemon.
+    providers.systemProperty("organellium.gpu.build.opt.small").orNull
+        ?.let { systemProperty("organellium.gpu.build.opt.small", it) }
+    providers.systemProperty("organellium.gpu.build.opt.umbral").orNull
+        ?.let { systemProperty("organellium.gpu.build.opt.umbral", it) }
     // [DELTA] (2026-10-26) Volcado del fuente CL para comparar el arbol del JUEGO con el del TEST.
     providers.systemProperty("organellium.dfcl.dump").orNull
         ?.let { systemProperty("organellium.dfcl.dump", it) }
@@ -378,7 +385,8 @@ neoForge {
         "organellium.gpu.dispatch.prioridad",
         // [DELTA] (2026-10-26) R2-c1: optimizar los arboles dfcl CHICOS (censo `tabla`:
         // rejilla+ruidos = 58 % del cubo). Sin esta linea el -D muere en el daemon (L9). (o_O)
-        "organellium.gpu.build.opt.small"
+        "organellium.gpu.build.opt.small",
+        "organellium.gpu.build.opt.umbral"
     ).forEach { clave ->
         providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
     }
