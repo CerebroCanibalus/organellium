@@ -146,4 +146,45 @@ public final class OrganelliumRejillaClima<T> {
     public int hojas() {
         return valores.size();
     }
+
+    // ---- vistas int[] para el upload del kernel (OrganelliumGpuBiomas) ----
+    // El kernel trabaja con distancias long y estos valores caben en int32 SOLO si las
+    // coordenadas cuantizadas estan en ±20000 (el codec de vanilla acota los parametros a
+    // [-2,2]: ExtraCodecs.intervalCodec(Codec.floatRange(-2,2))). Se COMPRUEBA aqui y se
+    // lanza: un datapack fuera de cota cae al camino CPU (el llamador captura), ⊘ valores
+    // envueltos en silencio. (mu_mu)
+
+    /** mins aplana dos en int32 (orden dim-major por hoja: hoja*6 + dim). */
+    public int[] minsInt() {
+        return aInt(mins, "mins");
+    }
+
+    public int[] maxsInt() {
+        return aInt(maxs, "maxs");
+    }
+
+    /** square(offset) por hoja: offset cuantizado <= 10000 -> pen <= 1e8, cabe en int. */
+    public int[] penInt() {
+        int[] out = new int[penOffset.length];
+        for (int i = 0; i < out.length; i++) {
+            long v = penOffset[i];
+            if (v < 0 || v > Integer.MAX_VALUE) {
+                throw new IllegalStateException("pen desborda int32 (offset?) en hoja " + i);
+            }
+            out[i] = (int) v;
+        }
+        return out;
+    }
+
+    private static int[] aInt(long[] src, String que) {
+        int[] out = new int[src.length];
+        for (int i = 0; i < src.length; i++) {
+            long v = src[i];
+            if (v < Integer.MIN_VALUE || v > Integer.MAX_VALUE) {
+                throw new IllegalStateException(que + " desborda int32 en " + i + " (" + v + ")");
+            }
+            out[i] = (int) v;
+        }
+        return out;
+    }
 }

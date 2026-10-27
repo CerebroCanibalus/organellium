@@ -136,6 +136,9 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.gpu.build.opt.small", it) }
     providers.systemProperty("organellium.gpu.build.opt.umbral").orNull
         ?.let { systemProperty("organellium.gpu.build.opt.umbral", it) }
+    // [DELTA] (2026-10-26) S2-M2: el organo de biomas en el device (flag del kernel).
+    providers.systemProperty("organellium.coral.biomas").orNull
+        ?.let { systemProperty("organellium.coral.biomas", it) }
     // [DELTA] (2026-10-26) Volcado del fuente CL para comparar el arbol del JUEGO con el del TEST.
     providers.systemProperty("organellium.dfcl.dump").orNull
         ?.let { systemProperty("organellium.dfcl.dump", it) }
@@ -386,6 +389,7 @@ neoForge {
         // [DELTA] (2026-10-26) R2-c1: optimizar los arboles dfcl CHICOS (censo `tabla`:
         // rejilla+ruidos = 58 % del cubo). Sin esta linea el -D muere en el daemon (L9). (o_O)
         "organellium.gpu.build.opt.small",
+        "organellium.coral.biomas",
         "organellium.gpu.build.opt.umbral"
     ).forEach { clave ->
         providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
