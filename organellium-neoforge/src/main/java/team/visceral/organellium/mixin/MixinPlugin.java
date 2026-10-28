@@ -396,7 +396,15 @@ public class MixinPlugin implements IMixinConfigPlugin {
             Map.entry("team.visceral.organellium.worldgen.mixin.server.ChunkMapBombaMixin",
             "organellium.pastor.bomba"),
             Map.entry("team.visceral.organellium.worldgen.mixin.server.ChunkGenerationTaskCamadaMixin",
-            "organellium.pastor.bomba"));
+            "organellium.pastor.bomba"),
+            // [DELTA] (2026-10-28) F0-bis: CENSO de features por tipo (dos nanoTime, sin pilas).
+            // SIN prefijo `?`: con la bandera ausente el gate da FALSE y los mixins NI SE APLICAN,
+            // asi que el coste es cero de verdad. El `FeaturesProfiler` costaba la MITAD de la
+            // tasa (31,1 vs 56,5 ch/s, medido) por muestrear la pila: L5 en estado puro. (^o^)
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.ConfiguredFeatureCensoMixin",
+            "organellium.features.censo"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.PlacedFeatureCensoMixin",
+            "organellium.features.censo"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

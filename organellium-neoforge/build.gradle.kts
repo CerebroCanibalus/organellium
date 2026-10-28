@@ -424,6 +424,12 @@ neoForge {
             ).forEach { clave ->
                 providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
             }
+            // [DELTA] (2026-10-28) F0-bis: CENSO de features por tipo. El harness de pregen corre
+            // `runClient` (medido en organellium_ab.py:765), asi que la clave tiene que estar AQUI
+            // y no solo en la zona TEST, o el `-D` muere antes del JVM del juego (L9). (^o^)
+            providers.systemProperty("organellium.features.censo").orNull?.let {
+                systemProperty("organellium.features.censo", it)
+            }
             systemProperty("organellium.render.thigl", System.getProperty("organellium.render.thigl", "false"))
             systemProperty("organellium.render.thigl.metrics", System.getProperty("organellium.render.thigl.metrics", "false"))
             systemProperty("organellium.render.indirect_draw", System.getProperty("organellium.render.indirect_draw", "true"))

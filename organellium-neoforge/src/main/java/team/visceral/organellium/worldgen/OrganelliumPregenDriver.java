@@ -385,6 +385,12 @@ public final class OrganelliumPregenDriver {
             }
         }
         LOGGER.info("[Pregen] STOP (released {} tickets, completed {}/{})", released, completed, total);
+        // [DELTA] (2026-10-28) F0-bis: informe FINAL del censo de features. El periodico salta cada
+        // 20 s, y un pregen de 60 s puede terminar entre dos => sin esta linea la corrida se queda
+        // sin respuesta y el dato se pierde. (o_-)
+        if (FeaturesCenso.ON) {
+            FeaturesCenso.informe();
+        }
         // [DELTA] ADR-0019: el paseo tambien se para aqui (cancel del run).
         team.visceral.organellium.worldgen.paseo.OrganelliumPaseador.parar();
         team.visceral.organellium.worldgen.pastor.PastorPuente.parar(); // [DELTA] ADR-0020 pastor (u_u)
