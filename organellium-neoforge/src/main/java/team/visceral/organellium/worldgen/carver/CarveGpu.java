@@ -313,6 +313,153 @@ public final class CarveGpu {
         }
     }
 
+
+    // ================================================================== LOTE
+    //
+    // Medido 28/10 (maquina limpia, pareado r10): despachar POR CHUNK cuesta ~3,2 ms, que es
+    // exactamente lo que cuesta el carver en CPU => -19,4 % y cero ganancia. Este despachador
+    // agrupa hasta LOTE_MAX chunks por despacho en UN hilo propio (una cola, un kernel: landmine
+    // 19 se cumple porque solo ese hilo toca su cola).
+    //
+    // Los hilos de worldgen que llaman a `grafoEnLote` BLOQUEAN hasta tener su array: es lo que
+    // exige `applyCarvers` (necesita las posiciones para aplicarlas en orden). El hilo del lote es
+    // independiente del pool de worldgen, asi que no puede haber deadlock por saturacion.
+    public static final int LOTE_MAX = 16;
+
+    private static final java.util.concurrent.LinkedBlockingQueue<Solicitud> COLA_LOTE =
+            new java.util.concurrent.LinkedBlockingQueue<>();
+    private static volatile boolean loteArrancado;
+    private static final AtomicLong LOTE_DESPACHOS = new AtomicLong();
+
+    /** Peticion de un chunk: quien la envia espera su array. (o_-) */
+    private static final class Solicitud {
+        final double[] elipsoides;
+        final double[] anchuras;
+        final int chunkX;
+        final int chunkZ;
+        final int minY;
+        final int genDepth;
+        final java.util.concurrent.CountDownLatch listo = new java.util.concurrent.CountDownLatch(1);
+        volatile long[] resultado;
+
+        Solicitud(double[] elipsoides, double[] anchuras, int chunkX, int chunkZ, int minY,
+                  int genDepth) {
+            this.elipsoides = elipsoides;
+            this.anchuras = anchuras;
+            this.chunkX = chunkX;
+            this.chunkZ = chunkZ;
+            this.minY = minY;
+            this.genDepth = genDepth;
+        }
+    }
+
+    /**
+     * Encola el chunk y BLOQUEA hasta que el hilo del lote devuelve su geometria. null = sin GPU o
+     * fallo (el llamador usa CPU). (o_O)
+     */
+    public static long[] grafoEnLote(double[] elipsoides, double[] anchuras, int chunkX, int chunkZ,
+                                     int minY, int genDepth) {
+        if (!disponible()) {
+            return null;
+        }
+        arrancarLote();
+        Solicitud sol = new Solicitud(elipsoides, anchuras, chunkX, chunkZ, minY, genDepth);
+        COLA_LOTE.add(sol);
+        try {
+            sol.listo.await();
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        return sol.resultado;
+    }
+
+    private static synchronized void arrancarLote() {
+        if (loteArrancado) {
+            return;
+        }
+        loteArrancado = true;
+        Thread t = new Thread(CarveGpu::bucleLote, "organellium-carve-gpu");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Toma lo que haya (al menos 1, hasta LOTE_MAX) y lo despacha de UNA vez. (o_-) */
+    private static void bucleLote() {
+        java.util.List<Solicitud> lote = new java.util.ArrayList<>(LOTE_MAX);
+        while (true) {
+            try {
+                lote.clear();
+                Solicitud primera = COLA_LOTE.take();
+                lote.add(primera);
+                COLA_LOTE.drainTo(lote, LOTE_MAX - 1);
+
+                int n = lote.size();
+                double[] elip;
+                double[] anch;
+                int[] rango = new int[n * 2];
+                int[] coords = new int[n * 2];
+                int totalDobles = 0;
+                for (Solicitud sol : lote) {
+                    totalDobles += sol.elipsoides.length;
+                }
+                elip = new double[totalDobles];
+                int totalAnch = 0;
+                for (Solicitud sol : lote) {
+                    totalAnch += sol.anchuras.length;
+                }
+                anch = new double[totalAnch];
+                int posE = 0;
+                int posA = 0;
+                int celdas = 0;
+                for (int i = 0; i < n; i++) {
+                    Solicitud sol = lote.get(i);
+                    System.arraycopy(sol.elipsoides, 0, elip, posE, sol.elipsoides.length);
+                    posE += sol.elipsoides.length;
+                    // Las anchuras se concatenan y los indices de tunel se remapean por chunk.
+                    int baseTunel = posA / Math.max(1, sol.genDepth);
+                    if (baseTunel > 0) {
+                        for (int k = 7; k < sol.elipsoides.length; k += CarveGraph.CAMPOS) {
+                            if (elip[posE - sol.elipsoides.length + k] >= 0) {
+                                elip[posE - sol.elipsoides.length + k] += baseTunel;
+                            }
+                        }
+                    }
+                    System.arraycopy(sol.anchuras, 0, anch, posA, sol.anchuras.length);
+                    posA += sol.anchuras.length;
+                    rango[2 * i] = celdas;
+                    celdas += sol.elipsoides.length / CarveGraph.CAMPOS;
+                    rango[2 * i + 1] = celdas;
+                    coords[2 * i] = sol.chunkX;
+                    coords[2 * i + 1] = sol.chunkZ;
+                }
+
+                long[][] salida = grafos(elip, anch, rango, coords, lote.get(0).minY,
+                        lote.get(0).genDepth);
+                LOTE_DESPACHOS.incrementAndGet();
+                for (int i = 0; i < n; i++) {
+                    Solicitud sol = lote.get(i);
+                    sol.resultado = (salida == null || i >= salida.length) ? null : salida[i];
+                    sol.listo.countDown();
+                }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (Throwable t) {
+                CAIDAS.incrementAndGet();
+                for (Solicitud sol : lote) {
+                    sol.resultado = null;
+                    sol.listo.countDown();
+                }
+            }
+        }
+    }
+
+    /** Despachos reales del hilo de lote (para saber el tamano medio de lote). (mu_mu) */
+    public static long despachosLote() {
+        return LOTE_DESPACHOS.get();
+    }
+
     public static String resumen() {
         return "carversGpu lotes=" + LOTES.get() + " chunks=" + CHUNKS.get() + " caidas="
                 + CAIDAS.get() + " desbordes=" + DESBORDES.get();

@@ -148,18 +148,16 @@ public abstract class NoiseBasedChunkGeneratorCarversMixin {
             return false; // nada que tallar: que decida vanilla (barato)
         }
 
-        int[] rango = {0, acumulador.celdas()};
-        int[] coords = {centro.x, centro.z};
-        long[][] grafos = CarveGpu.grafos(acumulador.elipsoides(), acumulador.anchuras(), rango, coords,
-                minY, depth);
-        if (grafos == null || grafos.length != 1 || grafos[0] == null) {
+        long[] posiciones = CarveGpu.grafoEnLote(acumulador.elipsoides(), acumulador.anchuras(),
+                centro.x, centro.z, minY, depth);
+        if (posiciones == null) {
             return false; // GPU no disponible ahora mismo: vanilla
         }
 
         Function<BlockPos, Holder<Biome>> biomas = biomeManager.withDifferentSource(
                 (x, y, z) -> ((NoiseBasedChunkGenerator) (Object) this).getBiomeSource()
                         .getNoiseBiome(x, y, z, randomState.sampler()))::getBiome;
-        CarveApply.aplicar(grafos[0], cfg, ctx, chunk, biomas, aquifer, mask);
+        CarveApply.aplicar(posiciones, cfg, ctx, chunk, biomas, aquifer, mask);
         return true;
     }
 
