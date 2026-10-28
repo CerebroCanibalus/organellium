@@ -247,6 +247,10 @@ tasks.withType<Test>().configureEach {
     // daemon y el brazo corre sin instrumento (landmine #15). (x_x)
     providers.systemProperty("organellium.gpu.peajes").orNull
         ?.let { systemProperty("organellium.gpu.peajes", it) }
+    // [DELTA] 2026-10-28 ADR-0027 D1: cola de descarga. Sin esta linea el -D muere en el
+    // daemon (L9) y el brazo corre el camino de siempre. (x_x)
+    providers.systemProperty("organellium.gpu.descarga.async").orNull
+        ?.let { systemProperty("organellium.gpu.descarga.async", it) }
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true
@@ -464,6 +468,8 @@ neoForge {
         // [DELTA] 2026-10-28 Instrumento de peajes (buffers/finish/esperas por celda). Zona RUNS:
         // sin esta entrada el -D no llega al juego (L9). (x_x)
         "organellium.gpu.peajes",
+        // [DELTA] 2026-10-28 ADR-0027 D1: cola de descarga (zona RUNS). (x_x)
+        "organellium.gpu.descarga.async",
         "organellium.gpu.bgqueue",
         "organellium.gpu.cola.hilo",
         "organellium.coral.batch.direct",

@@ -258,11 +258,14 @@ public final class OrganelliumCoralCuadro {
         private final long t2;
         /** [DELTA] El barrido de superficies EN VUELO (su cola es propia: solapa de verdad). */
         private final OrganelliumCoralSuperficieGpu.Pendiente sup;
+        /** [DELTA] (2026-10-28) La copia de alturas EN VUELO (ADR-0027 D1). */
+        private final OrganelliumCoralGpu.CopiaAlturas alturas;
 
         private EnVuelo(OrganelliumCoral.Cell celda, Ajustes a,
                         OrganelliumCoralGpu.Construccion cons,
                         OrganelliumCoralRinon.Tablero tablero, long t0, long t1, long t2,
-                        OrganelliumCoralSuperficieGpu.Pendiente sup) {
+                        OrganelliumCoralSuperficieGpu.Pendiente sup,
+                        OrganelliumCoralGpu.CopiaAlturas alturas) {
             this.celda = celda;
             this.a = a;
             this.cons = cons;
@@ -271,6 +274,7 @@ public final class OrganelliumCoralCuadro {
             this.t1 = t1;
             this.t2 = t2;
             this.sup = sup;
+            this.alturas = alturas;
         }
 
         /** La celda que se esta cociendo (para la sonda y para el que la pida). */
@@ -351,7 +355,14 @@ public final class OrganelliumCoralCuadro {
                     mxAltoQ < 0 ? "-" : String.valueOf(celda.startZ() + mxAltoQ / (bx * by)));
         }
         long bufBarba = cons.bufBeard(barba);
-        OrganelliumCoralGpu.corona(dev, cons, bufBarba, bx, by, bz, (float) a.threshold());
+        // [DELTA] (2026-10-28, ADR-0027 D1) LA CORONA NO SE ESPERA AQUI: el kernel se encola con
+        // evento y la copia va por la cola de descarga; se recoge en la cosecha, cuando el host
+        // necesita las alturas. Con el flag apagado, `corona` bloqueante de siempre.
+        OrganelliumCoralGpu.CopiaAlturas alturas = OrganelliumCoralGpu.coronaAsync(dev, cons,
+                bufBarba, bx, by, bz, (float) a.threshold());
+        if (alturas == null) {
+            OrganelliumCoralGpu.corona(dev, cons, bufBarba, bx, by, bz, (float) a.threshold());
+        }
         long hF1 = hito(dev, "corona", repF, hF0);
         OrganelliumCoralGpu.monda(dev, cons, bufBarba, bx, by, bz, a.banda(), (float) a.threshold());
         long hF2 = hito(dev, "monda", repF, hF1);
@@ -393,7 +404,7 @@ public final class OrganelliumCoralCuadro {
                     "[W-GPU coral] repartoFase celda({},{}) {}",
                     celda.startX(), celda.startZ(), repF);
         }
-        return new EnVuelo(celda, a, cons, tablero, t0, t1, t2, sup);
+        return new EnVuelo(celda, a, cons, tablero, t0, t1, t2, sup, alturas);
     }
 
     /** [DELTA] La cadena residente (el campo ya esta en {@code cons.bufField()}). */
@@ -447,6 +458,11 @@ public final class OrganelliumCoralCuadro {
         // rinon consume sus buffers (los 3 uploads de tablas y el bucle CPU desaparecen).
         // Cualquier fallo (tablero incompleto, build, kernel) cae al camino CPU integro: los
         // valores son los mismos, el camino nuevo solo se salta idas y vueltas.
+        // [DELTA] (2026-10-28, ADR-0027 D1) PRIMER USO DE LAS ALTURAS EN EL HOST: la copia lleva
+        // desde faseEnviar solapando con el tablero y las superficies. Aqui se paga, una vez.
+        if (e.alturas != null) {
+            OrganelliumCoralGpu.recogerAlturas(cons, e.alturas);
+        }
         long pRin = GpuPeajes.t0();
         var rejillaDev = OrganelliumCoralRinon.ENSAMBLE_RINON
                 ? OrganelliumCoralRinon.rejillaEnDispositivo(dev, a.router(), a.azar(),

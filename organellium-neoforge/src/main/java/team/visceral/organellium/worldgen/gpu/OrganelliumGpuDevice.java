@@ -79,6 +79,25 @@ public final class OrganelliumGpuDevice {
      */
     private final java.util.concurrent.ConcurrentHashMap<Thread, Long> colasHilo =
             new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * [DELTA] (2026-10-28, ADR-0027 D1) LA COLA DE DESCARGA: las copias device->host van por SU
+     * cola, no por la de computo.
+     *
+     * <p>POR QUE: en una cola in-order una lectura espera TODO lo que se encolo antes (medido: 0 de
+     * 37 lecturas llevan dependencia por evento). Con la copia en otra cola y `event_wait_list`
+     * apuntando SOLO al kernel que la produce, la copia deja de ser una barrera de la cola de
+     * computo. OpenCL 1.2 NO garantiza que sea otro MOTOR (D3D12 si): eso se MIDE con
+     * `[peajes] msEsperar`, no se asume. (x_x)
+     *
+     * <p>In-order tambien: las copias de este hilo se ordenan entre si, que es lo que queremos.
+     */
+    public static final boolean DESCARGA_ASYNC =
+            Boolean.parseBoolean(System.getProperty("organellium.gpu.descarga.async", "false"));
+
+    private final java.util.concurrent.ConcurrentHashMap<Thread, Long> colasBajada =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile boolean bajadaAvisada;
     private volatile boolean colaHiloAvisada = false;
 
     /**
@@ -341,10 +360,50 @@ public final class OrganelliumGpuDevice {
         return q;
     }
 
+    /**
+     * [DELTA] (2026-10-28) La cola de DESCARGA de este hilo (ADR-0027 D1). Con el flag apagado (o
+     * sin device) devuelve la cola del hilo: llamarla siempre es seguro y el camino es el de antes.
+     */
+    public long colaBajada() {
+        if (queue == 0 || !DESCARGA_ASYNC) {
+            return colaHilo();
+        }
+        Thread yo = Thread.currentThread();
+        Long ya = colasBajada.get(yo);
+        if (ya != null) {
+            return ya;
+        }
+        podarColasDeHilosMuertos();
+        IntBuffer qErr = BufferUtils.createIntBuffer(1);
+        long q = clCreateCommandQueue(context, device, 0L, qErr);
+        if (q == 0 || qErr.get(0) != CL_SUCCESS) {
+            if (!bajadaAvisada) {
+                bajadaAvisada = true;
+                LOGGER.warn("[W-GPU] cola de descarga fallo (err={}): se usa la del hilo",
+                        qErr.get(0));
+            }
+            return colaHilo();
+        }
+        Long antes = colasBajada.putIfAbsent(yo, q);
+        if (antes != null) {
+            clReleaseCommandQueue(q);      // otro hilo gano la carrera: no se filtra el handle
+            return antes;
+        }
+        LOGGER.info("[W-GPU] cola de DESCARGA creada para {} (ADR-0027 D1)", yo.getName());
+        return q;
+    }
+
     /** [DELTA] (2026-10-26) Suelta las colas de hilos terminados (rondas de un mundo descargado). */
     private void podarColasDeHilosMuertos() {
         for (var e : colasHilo.entrySet()) {
             if (!e.getKey().isAlive() && colasHilo.remove(e.getKey(), e.getValue())) {
+                if (e.getValue() != 0) {
+                    clReleaseCommandQueue(e.getValue());
+                }
+            }
+        }
+        for (var e : colasBajada.entrySet()) {
+            if (!e.getKey().isAlive() && colasBajada.remove(e.getKey(), e.getValue())) {
                 if (e.getValue() != 0) {
                     clReleaseCommandQueue(e.getValue());
                 }
