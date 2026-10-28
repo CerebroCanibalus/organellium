@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import net.minecraft.server.level.ChunkGenerationTask;
+import net.minecraft.server.level.ChunkLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.junit.jupiter.api.AfterEach;
@@ -262,20 +263,23 @@ class AvanzaTest {
 
     @Test
     void techoDelNivelNoSeConfundeConPermiso() {
+        // El tope por NIVEL se aplica como profundidad de CORONA (barrera) antes de tocar el
+        // permiso: el chunk se para limpio y NO se cuenta como rechazo. Antes este caso esperaba
+        // SR con nivel 40; la tabla del vendor dice que a radio 7 solo se permite SS - la premisa
+        // era falsa y el barrier la corrige. (o_O)
         Marcas marcas = new Marcas();
         HolderFalso holder = this.cm.crear(0, 0);
-        cobertura(0, 0);
         holder.techo(SR);
-        holder.nivel(33 + 7); // generationStatus = techo bajo: ni con ticket propio (o_-)
+        holder.nivel(33 + 7);
         long clave = alta(0, 0, SURFACE);
         PastorAvanza avanza = motor(1, 0, true);
 
         avanza.impulsar(clave);
         assertTrue(avanza.esperarOciosos(5000L));
 
-        assertEquals(idx(SR), this.estado.status(clave), "se para en el techo");
-        assertTrue(marcas.sinPermiso() >= 1L && marcas.sinPermiso() <= 9L,
-                "1 intento + 8 reintentos acotados: el techo no se cruza, pero se reintenta");
+        int esperado = ChunkLevel.generationStatus(33 + 7).getIndex();
+        assertEquals(esperado, this.estado.status(clave), "se para en la profundidad de su nivel");
+        assertEquals(0L, marcas.sinPermiso(), "la corona no es un rechazo de permiso");
         assertEquals(-1, this.estado.enVuelo(clave));
     }
 
@@ -609,5 +613,26 @@ class AvanzaTest {
     /** Cicatrices globales (lectura directa: el caso no usa Marcas por claridad). (mu_mu) */
     private static long marcasCicatrices() {
         return PastorContadores.CICATRICES.get();
+    }
+    @Test
+    void barreraPorNivelDeTicketLimitaLaCorona() {
+        // El NIVEL DE TICKET manda: a 33+8 la unica profundidad legal es generationStatus(41), que
+        // en 1.21.1 es STRUCTURE_STARTS (accDep del paso FULL a radio 8). Demandar SURFACE a TODO
+        // viola la escalera y deja ciclos en el borde (p4e/p4f: 1325 esperantes, 0 claims).
+        HolderFalso holder = this.cm.crear(0, 0);
+        holder.nivel(33 + 8);
+        long clave = alta(0, 0, SURFACE);
+        PastorAvanza avanza = motor(1, 0, true);
+
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+
+        int esperado = ChunkLevel.generationStatus(33 + 8).getIndex();
+        assertEquals(ChunkStatus.STRUCTURE_STARTS.getIndex(), esperado,
+                "33+8 debe ser STRUCTURE_STARTS: si no, la tabla del vendor cambio");
+        assertEquals(esperado, this.estado.status(clave), "la corona se para en su nivel");
+        assertEquals(0, this.cm.ejecuciones(0, 0, ChunkStatus.STRUCTURE_REFERENCES),
+                "no se pasa de la profundidad del nivel");
+        assertEquals(-1, this.estado.enVuelo(clave), "claim suelto");
     }
 }

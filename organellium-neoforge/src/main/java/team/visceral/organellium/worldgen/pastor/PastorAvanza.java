@@ -401,8 +401,8 @@ public final class PastorAvanza {
             return; // nadie lo exige: el impulso se suelta (regla 1) (o_-).
         }
         int status = this.estado.status(clave);
-        if (status < 0 || status >= objetivo) {
-            return; // no registrado o ya llego (regla 2) (^-^).
+        if (status < 0) {
+            return; // no registrado (^-^).
         }
 
         GenerationChunkHolder holder;
@@ -426,9 +426,37 @@ public final class PastorAvanza {
         }
 
 
+        // BARRERA POR CAPAS (27/10): el NIVEL DE TICKET ya contiene la corona. ChunkLevel
+        // .generationStatus(33+k) == accDep del paso FULL a radio k (leido en el vendor L17-30),
+        // asi que a 8 chunks de un centro FULL el nivel 41 exige exactamente STRUCTURE_STARTS.
+        // Demandar FULL plano a TODO viola la escalera: los vecinos del borde se quedan esperando
+        // BIOMES/CARVERS que nadie va a generar (p4e/p4f: 1325 esperantes, 0 claims, ciclo).
+        // Con este tope, cada posicion conduce hasta su profundidad de corona y el grafo es un DAG
+        // por construccion, igual que en vanilla. El `objetivo` de la bandera sigue siendo el techo
+        // (min). (o_O)
+        ChunkStatus techo = ChunkLevel.generationStatus(holder.getTicketLevel());
+        if (techo == null) {
+            PastorContadores.SIN_PERMISO.incrementAndGet();
+            reintentarTransitorio(clave);
+            return; // nivel fuera de la escalera: no hay status que conducir (o_-).
+        }
+        int objetivoCorona = Math.min(objetivo, techo.getIndex());
+        if (status >= objetivoCorona) {
+            return; // ya esta a la profundidad que su nivel permite (regla 2) (^-^).
+        }
+
+        // CON EL BARRIER, EL ESPECTADOR ES INCONDICIONAL: el motor conduce exactamente hasta la
+        // profundidad que el nivel de ticket permite (objetivoCorona), asi que todo chunk cuya
+        // tarea se calla sigue teniendo quien lo lleve. La excepcion del anillo que hubo que meter
+        // en p4f existia porque el motor pedia FULL plano a chunks de nivel 40 (imposible) y los
+        // dejaba muertos: eso ya no ocurre. (o_O)
+        if (this.espectador) {
+            callarTareaVanilla(holder);
+        }
+
         ChunkStatus siguiente = siguiente(holder);
-        if (siguiente == null || siguiente.getIndex() > objetivo) {
-            return; // startedWork en FULL o el objetivo YA se alcanzo (regla 2) (mu_mu).
+        if (siguiente == null || siguiente.getIndex() > objetivoCorona) {
+            return; // startedWork en FULL o la corona ya se alcanzo (regla 2) (mu_mu).
         }
 
         // Status YA pagado pero bump atrasado (promo/vanilla): se adelanta el bookkeeping por
@@ -475,10 +503,6 @@ public final class PastorAvanza {
             // (permiso y dependencias ya verificados). Callarla antes castigaba a los chunks que el
             // motor NO puede mover (nivel 34 de la escalera: pedido=LIGHT sin permiso) y los dejaba
             // sin nadie: medido en p4c (143/1089 en 93 s). (x_x)
-            // SOLO CORE: el anillo/margen tiene objetivo SS y su cadena la conduce vanilla con sus
-            // tickets de margen. Callarlo dejaba a los vecinos del borde sin nadie que les diera
-            // BIOMES/CARVERS (sonda p4e: espera[(17,17)@3 (14,14)@6]) => 48 chunks muertos en las
-            // esquinas. Espectador = quitar a vanilla del volante DEL CORE, no de todo. (x_x)
             if (this.espectador && this.tickets.objetivo(clave) > IDX_SS) {
                 callarTareaVanilla(holder);
             }

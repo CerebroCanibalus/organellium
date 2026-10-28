@@ -197,7 +197,11 @@ public final class PastorPuente {
         int ss = ssIdx();
         for (long k : ringDe(chunkX, chunkZ, ring)) {
             if (anillo.add(k)) { // primera vez en la sesion: ticket + demanda + alta (o_O)
-                tix.exigir(k, ss);
+                // DEMANDA = TECHO (no SS): la profundidad real de la corona la pone el NIVEL DE
+                // TICKET del chunk (ChunkLevel.generationStatus = accDep del FULL a ese radio) y el
+                // motor la aplica como tope. Pedir SS plano dejaba sin BIOMES/CARVERS a los vecinos
+                // del borde que el core necesita a r1. (o_O)
+                tix.exigir(k, objetivo);
                 dm.addTicket(ANILLO_TICKET, new ChunkPos(k), nivelTicket, Unit.INSTANCE);
                 // [DELTA] (2026-10-27) ADR-0020 P3: el anillo TAMBIEN lo conduce el pastor. Dejarlo
                 // solo al ticket dm reimporta la cadencia ajena (ChunkGenerationTask) justo en el
