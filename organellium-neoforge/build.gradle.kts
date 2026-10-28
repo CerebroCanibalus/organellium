@@ -1450,6 +1450,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.gpu.puntosPorHilo",
         "organellium.gpu.region.prewarm",
                 "organellium.gpu.region.cache",
+        // [DELTA] 2026-10-28 C3: el lattice vive en VRAM. (x_x)
+        "organellium.gpu.lattice.device",
                 "organellium.gpu.region.inflight",
                 "organellium.gpu.region.lookahead",
                 "organellium.gpu.cacheDir",
