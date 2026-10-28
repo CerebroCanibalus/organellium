@@ -7,6 +7,7 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
+import team.visceral.organellium.render.bridge.cauce.vk.CauceFrameSync;
 
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.vulkan.VK10.vkCmdCopyBuffer;
@@ -32,8 +33,11 @@ public class TransferQueue extends Queue {
 
             vkCmdCopyBuffer(commandBuffer.getHandle(), srcBuffer, dstBuffer, copyRegion);
 
-            this.submitCommands(commandBuffer);
-            Synchronization.INSTANCE.addCommandBuffer(commandBuffer);
+            // [DELTA] (2026-10-28) Cauce-V C0: sin bandera, submitCommands(cb, 0) y
+            // afterTransferSubmit delegan en Synchronization => camino de siempre. (^_^)
+            long semaphore = CauceFrameSync.acquireSemaphore();
+            this.submitCommands(commandBuffer, semaphore);
+            CauceFrameSync.afterTransferSubmit(commandBuffer, semaphore);
 
             return commandBuffer.fence;
         }

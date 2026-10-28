@@ -83,7 +83,14 @@ public class AreaBuffer {
         segment.drawParameters = drawParameters;
 
         Buffer dst = this.buffer;
-        UploadManager.INSTANCE.recordUpload(dst, segment.offset, size, byteBuffer);
+
+        // [DELTA] (2026-10-28) Cauce-V C2: con el carril de subida el memcpy lo hace un worker y
+        // el ByteBuffer pasa a su poder (lo libera el). Sin bandera, camino de siempre. (^_^)
+        if (UploadManager.INSTANCE.deferring()) {
+            UploadManager.INSTANCE.deferUpload(dst.getId(), segment.offset, size, byteBuffer);
+        } else {
+            UploadManager.INSTANCE.recordUpload(dst, segment.offset, size, byteBuffer);
+        }
 
         this.used += size;
 

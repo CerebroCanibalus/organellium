@@ -5,6 +5,7 @@ import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.queue.CommandPool;
 import net.vulkanmod.vulkan.queue.TransferQueue;
+import team.visceral.organellium.render.bridge.cauce.vk.CauceFrameSync;
 
 import java.nio.ByteBuffer;
 
@@ -53,8 +54,10 @@ public class IndirectBuffer extends Buffer {
         if (commandBuffer == null)
             return;
 
-        DeviceManager.getTransferQueue().submitCommands(commandBuffer);
-        Synchronization.INSTANCE.addCommandBuffer(commandBuffer);
+        // [DELTA] (2026-10-28) Cauce-V C0: registro por frame + semaforo (sin bandera, legacy). (^_^)
+        long semaphore = CauceFrameSync.acquireSemaphore();
+        DeviceManager.getTransferQueue().submitCommands(commandBuffer, semaphore);
+        CauceFrameSync.afterTransferSubmit(commandBuffer, semaphore);
         commandBuffer = null;
     }
 

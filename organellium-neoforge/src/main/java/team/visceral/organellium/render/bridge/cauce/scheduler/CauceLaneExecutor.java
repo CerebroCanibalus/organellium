@@ -19,7 +19,10 @@ public final class CauceLaneExecutor {
      */
     public enum Priority {
         IMPORTANT(0),
-        NORMAL(1);
+        // [DELTA] (2026-10-28) Cauce-V C1: tercer nivel = anillo de distancia. El booleano
+        // highPriority deja de ser la unica clave. (o_o)
+        NEAR(1),
+        NORMAL(2);
 
         final int order;
 
@@ -233,6 +236,17 @@ public final class CauceLaneExecutor {
     public void shutdown() {
         this.shutdown = true;
         this.executor.shutdown();
+    }
+
+    // [DELTA] (2026-10-28) Cauce-V C1: el que apaga el carril necesita saber cuando TERMINO para
+    // soltar los builder de cada hilo (memoria off-heap). (u_u)
+    public boolean awaitTermination(long timeout, TimeUnit unit) {
+        try {
+            return this.executor.awaitTermination(timeout, unit);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     public boolean isShutdown() {

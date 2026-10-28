@@ -143,6 +143,13 @@ public class ProfilerOverlay {
 
     private String getBuildStats() {
         BuilderResources[] resourcesArray = WorldRenderer.getInstance().getTaskDispatcher().getResourcesArray();
+
+        // [DELTA] (2026-10-28) Cauce-V C1: con carriles, los builder nacen por hilo bajo demanda;
+        // antes del primer build el array llega vacio (o null). (o_o)
+        if (resourcesArray == null || resourcesArray.length == 0) {
+            return "Builders time: 0ms (0 builds)";
+        }
+
         int totalTime = 0;
         int buildCount = 0;
 

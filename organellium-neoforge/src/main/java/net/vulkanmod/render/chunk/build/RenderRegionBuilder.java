@@ -18,6 +18,10 @@ public class RenderRegionBuilder {
     private static final int MAX_CACHE_ENTRIES = 256;
     private final Long2ReferenceLinkedOpenHashMap<LevelChunk> levelChunkCache = new Long2ReferenceLinkedOpenHashMap<>(MAX_CACHE_ENTRIES);
 
+    // [DELTA] (2026-10-28) Cauce-V C1: copias de seccion reutilizables (27 por region y por
+    // reconstruccion). Solo se usa con organellium.cauce.vk.snapshots=true. (^_^)
+    private final SectionSnapshotCache snapshotCache = new SectionSnapshotCache();
+
     public RenderRegion createRegion(Level level, int secX, int secY, int secZ) {
         LevelChunk levelChunk = getLevelChunk(level, secX, secZ);
         var sections = levelChunk.getSections();
@@ -39,6 +43,8 @@ public class RenderRegionBuilder {
 
         DataLayer[][] lightData = new DataLayer[RenderRegion.SIZE][2 /* Light types */];
 
+        final boolean useSnapshots = SectionSnapshotCache.enabled();
+
         final int minHeightSec = level.getMinBuildHeight() >> 4;
         for (int x = minSecX; x <= maxSecX; ++x) {
             for (int z = minSecZ; z <= maxSecZ; ++z) {
@@ -52,13 +58,28 @@ public class RenderRegionBuilder {
                     final int relX = (x - minSecX), relY = (y - minSecY), relZ = (z - minSecZ);
                     final int idx = (relY * RenderRegion.WIDTH + relZ) * RenderRegion.WIDTH + relX;
 
-                    PalettedContainer<BlockState> values = section == null || section.hasOnlyAir() ? null : section.getStates().copy();
-
-                    blockData[idx] = values;
-
                     SectionPos pos = SectionPos.of(x, y, z);
+
+                    if (useSnapshots) {
+                        SectionSnapshotCache.Snapshot snapshot = this.snapshotCache.peek(pos);
+
+                        if (snapshot == null) {
+                            PalettedContainer<BlockState> values = section == null || section.hasOnlyAir()
+                                    ? null
+                                    : section.getStates().copy();
+
+                            snapshot = this.snapshotCache.store(pos, values, getSectionDataLayers(level, pos));
+                        }
+
+                        blockData[idx] = snapshot.states();
+                        lightData[idx] = snapshot.light();
+
+                        continue;
+                    }
+
                     DataLayer[] dataLayers = getSectionDataLayers(level, pos);
 
+                    blockData[idx] = section == null || section.hasOnlyAir() ? null : section.getStates().copy();
                     lightData[idx] = dataLayers;
                 }
             }
@@ -111,9 +132,14 @@ public class RenderRegionBuilder {
 
     public void remove(int x, int z) {
         levelChunkCache.remove(ChunkPos.asLong(x, z));
+
+        // [DELTA] (2026-10-28) Cauce-V C1: mismo enganche, ahora tambien invalida las copias de
+        // seccion de esa columna (cambios de bloque y de luz pasan por aqui). (o_o)
+        this.snapshotCache.invalidateColumn(x, z);
     }
 
     public void clear() {
         this.levelChunkCache.clear();
+        this.snapshotCache.clear();
     }
 }
