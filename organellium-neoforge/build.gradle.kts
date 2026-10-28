@@ -208,6 +208,12 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.polisoma.heightmap.par", it) }
     providers.systemProperty("organellium.polisoma.heightmap.hilos").orNull
         ?.let { systemProperty("organellium.polisoma.heightmap.hilos", it) }
+
+    // ADR-0022/0024 LUZ G1: seeding de cielo en GPU (data-parallel puro). OFF por defecto.
+    providers.systemProperty("organellium.gpu.luz.seeding").orNull
+        ?.let { systemProperty("organellium.gpu.luz.seeding", it) }
+    providers.systemProperty("organellium.gpu.luz.seeding.probe").orNull
+        ?.let { systemProperty("organellium.gpu.luz.seeding.probe", it) }
     // [DELTA] (2026-10-26) R2-c1 al TEST tambien: la falsacion del gigante se corre primero
     // como test (umbral subido = que el optimizador de NVIDIA muera o no sobre 273 KB) y el
     // retry estable lo recoge. Misma trampa L9 si falta esta linea: el -D muere en el daemon.
@@ -1211,6 +1217,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             "organellium.polisoma.sonda",
             "organellium.polisoma.heightmap.par",
             "organellium.polisoma.heightmap.hilos",
+            "organellium.gpu.luz.seeding",
+            "organellium.gpu.luz.seeding.probe",
             // [DELTA] (2026-10-28) G2-bis VOLCADO POR SECCIONES del NOISE: interruptor + sonda.
             // Mismo patron orNull (el default OFF vive en el codigo). (o_o)
             "organellium.noise.volcado",
