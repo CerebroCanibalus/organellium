@@ -129,6 +129,12 @@ public final class PastorAvanza {
     private final int hilos;
     private final ExecutorService pool;
     private final boolean poolPropio;
+    /**
+     * [DELTA] (2026-10-27) ADR-0020 P5: si el CORAL ya tiene el cuadro de la celda, el paso NOISE
+     * se PAGA con el producto en vez de ejecutar el cuerpo de vanilla. null = apagado (el motor
+     * se comporta exactamente como antes). (o_O)
+     */
+    private final PastorProducto producto;
 
     private volatile boolean vivo = true;
 
@@ -185,7 +191,18 @@ public final class PastorAvanza {
     public PastorAvanza(GeneratingChunkMap cm, PastorEstado estado, PastorTickets tickets,
                         int radioCache, int hilos, ExecutorService poolExterno) {
         this(cm, buscadorDe(cm), estado, tickets, radioCache, hilos, poolExterno,
-                Math.max(0, Integer.getInteger("organellium.pastor.reimpulso", 8)), true);
+                Math.max(0, Integer.getInteger("organellium.pastor.reimpulso", 8)), true, null);
+    }
+
+    /**
+     * [DELTA] (2026-10-27) ADR-0020 P5: la PUERTA DEL PUENTE. Es el constructor publico con la
+     * misma firma mas el producto del coral al final, para que `PastorPuente.arrancar` solo tenga
+     * que anadir un argumento (sin construir el buscador ni conocer la costura del motor). (^o^)
+     */
+    PastorAvanza(GeneratingChunkMap cm, PastorEstado estado, PastorTickets tickets,
+                 int radioCache, int hilos, ExecutorService poolExterno, PastorProducto producto) {
+        this(cm, buscadorDe(cm), estado, tickets, radioCache, hilos, poolExterno,
+                Math.max(0, Integer.getInteger("organellium.pastor.reimpulso", 8)), true, producto);
     }
 
     /**
@@ -195,6 +212,18 @@ public final class PastorAvanza {
     PastorAvanza(GeneratingChunkMap cm, Buscador buscador, PastorEstado estado,
                  PastorTickets tickets, int radioCache, int hilos, ExecutorService poolExterno,
                  int radioReimpulso, boolean arrancarYa) {
+        this(cm, buscador, estado, tickets, radioCache, hilos, poolExterno, radioReimpulso,
+                arrancarYa, null); // [DELTA] (2026-10-27) P5: sin producto = motor de siempre (o_-)
+    }
+
+    /**
+     * [DELTA] (2026-10-27) ADR-0020 P5: el MISMO motor con el producto del coral enchufado. Lo
+     * construye el puente (que es quien tiene el ServerLevel); `producto` null deja el
+     * comportamiento intacto. (o_O)
+     */
+    PastorAvanza(GeneratingChunkMap cm, Buscador buscador, PastorEstado estado,
+                 PastorTickets tickets, int radioCache, int hilos, ExecutorService poolExterno,
+                 int radioReimpulso, boolean arrancarYa, PastorProducto producto) {
         if (cm == null || buscador == null || estado == null || tickets == null) {
             throw new IllegalArgumentException("pastor: avanzador sin mapa/estado/tickets");
         }
@@ -202,6 +231,7 @@ public final class PastorAvanza {
         this.buscador = buscador;
         this.estado = estado;
         this.tickets = tickets;
+        this.producto = producto;
         this.radioCache = Math.max(RADIO_DEPENDENCIAS, Math.max(1, radioCache));
         this.radioReimpulso = Math.max(0, radioReimpulso);
         // ESPECTADOR: si esta ON, la tarea de vanilla del chunk que conducimos se calla
@@ -513,6 +543,18 @@ public final class PastorAvanza {
                 return; // otro lo llevaba: exclusion ganada por el (regla 6) (o_o).
             }
             this.reintentos.remove(clave); // park superado: los transitorios vuelven a cero (o_-)
+            // [DELTA] (2026-10-27) ADR-0020 P5: si el CORAL tiene el cuadro de la celda, el paso
+            // NOISE se PAGA con el producto (bump CAS + servir + completeFuture) y el cuerpo de
+            // vanilla NO se ejecuta: el bump ya esta gastado, applyStep lanzaria ISE. El producto
+            // nunca deja el futuro huesco (ley anti-hueco de W1) y devuelve false sin tocar nada
+            // cuando no le compete, asi que el motor sigue su camino normal. (o_O)
+            if (this.producto != null && this.producto.intentar(clave, holder, siguiente)) {
+                this.estado.completado(clave, siguiente.getIndex());
+                reimpulsar(clave, siguiente);
+                cedida = false;
+                PastorContadores.PASOS.incrementAndGet(); // un paso "ejecutado" por el producto
+                return;
+            }
             cedida = ejecutar(clave, holder, siguiente, cache);
         } finally {
             if (!cedida) {
