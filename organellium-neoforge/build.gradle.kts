@@ -164,6 +164,10 @@ tasks.withType<Test>().configureEach {
     // NOISE a GPU completo: sin producto se PARQUEA (no se ejecuta el cuerpo de CPU). (o_O)
     providers.systemProperty("organellium.pastor.producto.estricto").orNull
         ?.let { systemProperty("organellium.pastor.producto.estricto", it) }
+
+    // CARVERS/G1: enumeracion de cuevas en GPU (kernel carve.cl). OFF por defecto. (o_O)
+    providers.systemProperty("organellium.gpu.carvers").orNull
+        ?.let { systemProperty("organellium.gpu.carvers", it) }
     // [DELTA] (2026-10-26) R2-c1 al TEST tambien: la falsacion del gigante se corre primero
     // como test (umbral subido = que el optimizador de NVIDIA muera o no sobre 273 KB) y el
     // retry estable lo recoge. Misma trampa L9 si falta esta linea: el -D muere en el daemon.
@@ -1155,6 +1159,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             "organellium.pastor.espectador",
             "organellium.pastor.producto",
             "organellium.pastor.producto.estricto",
+            "organellium.gpu.carvers",
         ).forEach { clave ->
             providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
         }

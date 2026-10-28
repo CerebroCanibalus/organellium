@@ -1,20 +1,19 @@
-// [DELTA] (2026-10-27) ORACULO DE CARVERS (G1, paso 1): geometria de cuevas como DATOS.
+// [DELTA] (2026-10-27) CARVERS/G1 - ORACULO partido en las dos piezas que pide la GPU:
 //
-// Por que existe: para pasar CARVERS a GPU hay que separar GEOMETRIA (GPU) de APLICACION (CPU).
-// Este fichero reproduce la geometria de `CaveWorldCarver.carve` -> `createRoom`/`createTunnel` ->
-// `WorldCarver.carveEllipsoid`, pero en vez de escribir bloques emite la LISTA ORDENADA de
-// posiciones candidatas (elipsoide Y !shouldSkip), en el MISMO orden que vanilla. La mascara de
-// tallado y `carveBlock` (predicado + aquifer + setBlockState) NO se tocan aqui: se aplican
-// despues, en CPU, en ese orden. Mismo orden + misma semilla => mismo resultado que vanilla.
+//   1. ELIPSOIDES (CPU, secuencial y barato): reproduce la CAMINATA de vanilla
+//      (CaveWorldCarver.carve -> createRoom/createTunnel) y emite los elipsoides que hay que
+//      tallar. Aqui vive TODO el RNG, asi que el kernel no necesita portar ni un solo sorteo:
+//      cero riesgo de divergencia por RNG.
+//   2. POSICIONES (enumerable, el 90 % del trabajo): reproduce WorldCarver.carveEllipsoid, el
+//      bucle triple de distancia y clipping al chunk centro. Es lo que se manda a la GPU; esta
+//      funcion es el ORACULO contra el que se valida el kernel, y el camino de respaldo en CPU.
 //
-// Es el ORACULO: la version GPU tendra que producir el MISMO array (test JUnit de paridad entre
-// oraculo y kernel sobre miles de chunks sinteticos, sin mundo).
+// Contrato: `posiciones(elipsoides(...))` debe dar EXACTAMENTE el mismo long[] que el kernel
+// (mismo orden: x asc -> z asc -> y DESC, con el mismo skip y el mismo clipping). El orden manda
+// porque la aplicacion usa la mascara de tallado y el "ultimo gana" de carveBlock.
 //
-// NO reproduce `isStartChunk` ni el bucle de 289 vecinos: eso lo decide el llamador (el chunk es
-// el centro; el RNG ya viene sembrado con setLargeFeatureSeed(semilla + indice, chunkX, chunkZ)).
-//
-// Todo lo que se copia de vanilla esta leido en build/_extract (CaveWorldCarver L25-100,
-// WorldCarver L61-129 y L222-229). Ni una formula inventada. (o_O)
+// Todo copiado del vendor (CaveWorldCarver L25-100/L106-123/L125-233, WorldCarver L61-129/L222-229).
+// (o_O)
 package team.visceral.organellium.worldgen.carver;
 
 import java.util.Arrays;
@@ -30,6 +29,9 @@ public final class CarveGraph {
     /** getRange() de WorldCarver: 4 secciones => 112 bloques de longitud maxima de tunel. (o_-) */
     private static final int RANGO = 4;
 
+    /** Campos por elipsoide en el array plano: cx, cy, cz, rx (x/z), rz (y), piso. (mu_mu) */
+    public static final int CAMPOS = 6;
+
     private CarveGraph() {
     }
 
@@ -43,21 +45,18 @@ public final class CarveGraph {
         int sample(RandomSource rng);
     }
 
+    // ------------------------------------------------------------------ 1) la caminata
+
     /**
-     * Geometria de cuevas para UN chunk centro, en el ORDEN de aplicacion de vanilla: este array
-     * es el que se aplica tal cual (la mascara y el "ultimo gana" viven en la aplicacion). (o_O)
-     *
-     * @param cfg       configuracion del carver (los FloatProvider consumen RNG en orden)
-     * @param semilla   semilla del carver PARA ESTE CHUNK (vanilla: seed + indice del carver)
-     * @param minGenY   CarvingContext.getMinGenY()
-     * @param genDepth  CarvingContext.getGenDepth()
+     * Elipsoides a tallar para el chunk centro, en orden de vanilla (array plano de {@link #CAMPOS}
+     * doubles por elipsoide). (o_O)
      */
-    public static long[] cuevasEnOrden(CaveCarverConfiguration cfg, long semilla, int chunkX, int chunkZ,
-                                       int minGenY, int genDepth, MuestreoY muestreoY) {
+    public static double[] elipsoides(CaveCarverConfiguration cfg, long semilla, int chunkX, int chunkZ,
+                                      int minGenY, int genDepth, MuestreoY muestreoY) {
         Salida salida = new Salida();
         RandomSource rng = RandomSource.create(0L);
         sembrarLargeFeature(rng, semilla, chunkX, chunkZ);
-        new Cuevas(cfg, new ChunkPos(chunkX, chunkZ), minGenY, genDepth, muestreoY, salida).carve(rng);
+        new Caminata(cfg, new ChunkPos(chunkX, chunkZ), minGenY, genDepth, muestreoY, salida).carve(rng);
         return salida.aArray();
     }
 
@@ -69,29 +68,29 @@ public final class CarveGraph {
         rng.setSeed((long) chunkX * l ^ (long) chunkZ * i ^ semilla);
     }
 
-    // ------------------------------------------------------------------ salida
-
-    /** Acumulador de posiciones (crece por duplicado; el consumidor no necesita dedupe). (^o^) */
     private static final class Salida {
-        private long[] datos = new long[1024];
+        private double[] datos = new double[64];
         private int n;
 
-        void add(int x, int y, int z) {
-            if (this.n == this.datos.length) {
+        void add(double cx, double cy, double cz, double rx, double rz, double piso) {
+            if (this.n + CAMPOS > this.datos.length) {
                 this.datos = Arrays.copyOf(this.datos, this.datos.length * 2);
             }
-            this.datos[this.n++] = BlockPos.asLong(x, y, z);
+            this.datos[this.n++] = cx;
+            this.datos[this.n++] = cy;
+            this.datos[this.n++] = cz;
+            this.datos[this.n++] = rx;
+            this.datos[this.n++] = rz;
+            this.datos[this.n++] = piso;
         }
 
-        long[] aArray() {
+        double[] aArray() {
             return Arrays.copyOf(this.datos, this.n);
         }
     }
 
-    // ------------------------------------------------------------------ el caminante
-
-    /** Copia fiel de CaveWorldCarver.carve + createRoom + createTunnel + carveEllipsoid. (o_O) */
-    private static final class Cuevas {
+    /** Copia fiel de CaveWorldCarver.carve + createRoom + createTunnel (sin enumerar). (o_O) */
+    private static final class Caminata {
         private final CaveCarverConfiguration cfg;
         private final ChunkPos centro;
         private final int minGenY;
@@ -99,8 +98,8 @@ public final class CarveGraph {
         private final MuestreoY muestreoY;
         private final Salida salida;
 
-        Cuevas(CaveCarverConfiguration cfg, ChunkPos centro, int minGenY, int genDepth,
-               MuestreoY muestreoY, Salida salida) {
+        Caminata(CaveCarverConfiguration cfg, ChunkPos centro, int minGenY, int genDepth,
+                 MuestreoY muestreoY, Salida salida) {
             this.cfg = cfg;
             this.centro = centro;
             this.minGenY = minGenY;
@@ -124,10 +123,8 @@ public final class CarveGraph {
                 if (rng.nextInt(4) == 0) {
                     double d6 = this.cfg.yScale.sample(rng);
                     float f1 = 1.0F + rng.nextFloat() * 6.0F;
-                    // createRoom
-                    double d0room = 1.5 + Mth.sin((float) (Math.PI / 2)) * f1;
-                    double d1room = d0room * d6;
-                    this.elipsoide(d0 + 1.0, d1, d2, d0room, d1room, d5);
+                    double rx = 1.5 + Mth.sin((float) (Math.PI / 2)) * f1;
+                    this.alta(d0 + 1.0, d1, d2, rx, rx * d6, d5);
                     l += rng.nextInt(4);
                 }
 
@@ -141,7 +138,6 @@ public final class CarveGraph {
             }
         }
 
-        /** CaveWorldCarver.getThickness. (mu_mu) */
         private float grosor(RandomSource rng) {
             float f = rng.nextFloat() * 2.0F + rng.nextFloat();
             if (rng.nextInt(10) == 0) {
@@ -150,7 +146,7 @@ public final class CarveGraph {
             return f;
         }
 
-        /** CaveWorldCarver.createTunnel (incluye la recursion con dos nextLong y el return). (o_-) */
+        /** La recursion con dos nextLong() y el return es parte del stream de RNG: asi va. (x_x) */
         private void tunel(long semilla, double x, double y, double z, double hRadio, double vRadio,
                            float grosor, float guinada, float cabeceo, int desde, int hasta,
                            double yScale, double piso) {
@@ -188,9 +184,13 @@ public final class CarveGraph {
                     if (!puedeAlcanzar(this.centro, x, z, j, hasta, grosor)) {
                         return;
                     }
-                    this.elipsoide(x, y, z, d0 * hRadio, d1 * vRadio, piso);
+                    this.alta(x, y, z, d0 * hRadio, d1 * vRadio, piso);
                 }
             }
+        }
+
+        private void alta(double cx, double cy, double cz, double rx, double rz, double piso) {
+            this.salida.add(cx, cy, cz, rx, rz, piso);
         }
 
         /** WorldCarver.canReach (L222-229). (o_-) */
@@ -204,51 +204,86 @@ public final class CarveGraph {
             double d5 = grosor + 2.0F + 16.0F;
             return d2 * d2 + d3 * d3 - d4 * d4 <= d5 * d5;
         }
+    }
 
-        /**
-         * WorldCarver.carveEllipsoid (L61-129) SIN mascara y SIN carveBlock: solo enumera las
-         * posiciones del centro chunk que pasan el skip checker, en el orden de vanilla. (o_O)
-         */
-        private void elipsoide(double cx, double cy, double cz, double rx, double rz, double piso) {
-            ChunkPos pos = this.centro;
-            double d0 = pos.getMiddleBlockX();
-            double d1 = pos.getMiddleBlockZ();
-            double d2 = 16.0 + rx * 2.0;
-            if (Math.abs(cx - d0) > d2 || Math.abs(cz - d1) > d2) {
-                return;
-            }
-            int i = pos.getMinBlockX();
-            int j = pos.getMinBlockZ();
-            int k = Math.max(Mth.floor(cx - rx) - i - 1, 0);
-            int l = Math.min(Mth.floor(cx + rx) - i, 15);
-            int i1 = Math.max(Mth.floor(cy - rz) - 1, this.minGenY + 1);
-            int k1 = Math.min(Mth.floor(cy + rz) + 1, this.minGenY + this.genDepth - 8);
-            int l1 = Math.max(Mth.floor(cz - rx) - j - 1, 0);
-            int i2 = Math.min(Mth.floor(cz + rx) - j, 15);
+    // ------------------------------------------------------------------ 2) la enumeracion
 
-            for (int j2 = k; j2 <= l; j2++) {
-                int k2 = pos.getBlockX(j2);
-                double d3 = ((double) k2 + 0.5 - cx) / rx;
-                for (int l2 = l1; l2 <= i2; l2++) {
-                    int i3 = pos.getBlockZ(l2);
-                    double d4 = ((double) i3 + 0.5 - cz) / rx;
-                    if (d3 * d3 + d4 * d4 >= 1.0) {
+    /**
+     * Enumeracion de posiciones de un elipsoide (WorldCarver.carveEllipsoid L61-129) con el
+     * clipping al chunk centro, SIN mascara. Es la funcion que el kernel replica: cualquier
+     * cambio aqui hay que reflejarlo en `carve.cl` o la paridad se rompe. (o_O)
+     */
+    public static long[] posiciones(double[] elipsoides, int chunkX, int chunkZ, int minGenY,
+                                    int genDepth) {
+        Posiciones out = new Posiciones();
+        int celdas = elipsoides.length / CAMPOS;
+        for (int e = 0; e < celdas; e++) {
+            int b = e * CAMPOS;
+            enumerar(elipsoides[b], elipsoides[b + 1], elipsoides[b + 2], elipsoides[b + 3],
+                    elipsoides[b + 4], elipsoides[b + 5], chunkX, chunkZ, minGenY, genDepth, out);
+        }
+        return out.aArray();
+    }
+
+    /** El bucle de carveEllipsoid, identico (double, orden x->z->y desc). (mu_mu) */
+    static void enumerar(double cx, double cy, double cz, double rx, double rz, double piso,
+                         int chunkX, int chunkZ, int minGenY, int genDepth, Posiciones out) {
+        int minBlockX = chunkX << 4;
+        int minBlockZ = chunkZ << 4;
+        double medioX = (double) minBlockX + 8.0;
+        double medioZ = (double) minBlockZ + 8.0;
+        double d2 = 16.0 + rx * 2.0;
+        if (Math.abs(cx - medioX) > d2 || Math.abs(cz - medioZ) > d2) {
+            return;
+        }
+        int k = Math.max(Mth.floor(cx - rx) - minBlockX - 1, 0);
+        int l = Math.min(Mth.floor(cx + rx) - minBlockX, 15);
+        int i1 = Math.max(Mth.floor(cy - rz) - 1, minGenY + 1);
+        int k1 = Math.min(Mth.floor(cy + rz) + 1, minGenY + genDepth - 8);
+        int l1 = Math.max(Mth.floor(cz - rx) - minBlockZ - 1, 0);
+        int i2 = Math.min(Mth.floor(cz + rx) - minBlockZ, 15);
+
+        for (int j2 = k; j2 <= l; j2++) {
+            int x = minBlockX + j2;
+            double d3 = ((double) x + 0.5 - cx) / rx;
+            for (int l2 = l1; l2 <= i2; l2++) {
+                int z = minBlockZ + l2;
+                double d4 = ((double) z + 0.5 - cz) / rx;
+                if (d3 * d3 + d4 * d4 >= 1.0) {
+                    continue;
+                }
+                for (int j3 = k1; j3 > i1; j3--) {
+                    double d5 = ((double) j3 - 0.5 - cy) / rz;
+                    if (d5 <= piso || d3 * d3 + d5 * d5 + d4 * d4 >= 1.0) {
                         continue;
                     }
-                    for (int j3 = k1; j3 > i1; j3--) {
-                        double d5 = ((double) j3 - 0.5 - cy) / rz;
-                        if (skipCueva(d3, d5, d4, piso)) {
-                            continue;
-                        }
-                        this.salida.add(k2, j3, i3);
-                    }
+                    out.add(x, j3, z);
                 }
             }
         }
+    }
 
-        /** CaveWorldCarver.shouldSkip (L235-237). (mu_mu) */
-        private static boolean skipCueva(double dx, double dy, double dz, double piso) {
-            return dy <= piso || dx * dx + dy * dy + dz * dz >= 1.0;
+    /** Acumulador de posiciones (crece por duplicado; el consumidor no necesita dedupe). (^o^) */
+    public static final class Posiciones {
+        private long[] datos = new long[4096];
+        private int n;
+
+        void add(int x, int y, int z) {
+            if (this.n == this.datos.length) {
+                this.datos = Arrays.copyOf(this.datos, this.datos.length * 2);
+            }
+            this.datos[this.n++] = BlockPos.asLong(x, y, z);
         }
+
+        long[] aArray() {
+            return Arrays.copyOf(this.datos, this.n);
+        }
+    }
+
+    /** Oracolo completo: caminata + enumeracion en el orden de vanilla. (o_O) */
+    public static long[] cuevasEnOrden(CaveCarverConfiguration cfg, long semilla, int chunkX, int chunkZ,
+                                       int minGenY, int genDepth, MuestreoY muestreoY) {
+        return posiciones(elipsoides(cfg, semilla, chunkX, chunkZ, minGenY, genDepth, muestreoY),
+                chunkX, chunkZ, minGenY, genDepth);
     }
 }
