@@ -92,8 +92,8 @@ public final class StackCanonico {
             // mision #1 y #3 (no necesitan device)
             {"organellium.fastss.enabled", "true"},
             {"organellium.features.heightmemo", "true"},
-            // carvers CPU optimizados (resolutor por secciones, ADR-0024): camino CPU puro. (o_-)
-            {"organellium.gpu.carvers.resolutor", "true"},
+            // OJO: `carvers.resolutor` NO va aqui. Es camino GPU (Lenin) y en Marx (CPU) es
+            // perjudicial por criterio del General (28/10). Solo en el stack GPU. (x_x)
     };
 
     /** Bandera cuyo valor NO es booleano y se deriva del hardware. (o_O) */
