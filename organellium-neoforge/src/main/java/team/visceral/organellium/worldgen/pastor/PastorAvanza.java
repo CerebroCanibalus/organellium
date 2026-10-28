@@ -65,6 +65,9 @@ public final class PastorAvanza {
      */
     private static final int RADIO_DEPENDENCIAS = radioMaximoDependencias();
 
+    /** Indice de STRUCTURE_STARTS: el objetivo del ANILLO (cobertura). El CORE va a FULL. (o_-) */
+    private static final int IDX_SS = ChunkStatus.STRUCTURE_STARTS.getIndex();
+
     private static int radioMaximoDependencias() {
         int max = 0;
         for (ChunkStatus status : ESTADOS) {
@@ -472,7 +475,11 @@ public final class PastorAvanza {
             // (permiso y dependencias ya verificados). Callarla antes castigaba a los chunks que el
             // motor NO puede mover (nivel 34 de la escalera: pedido=LIGHT sin permiso) y los dejaba
             // sin nadie: medido en p4c (143/1089 en 93 s). (x_x)
-            if (this.espectador) {
+            // SOLO CORE: el anillo/margen tiene objetivo SS y su cadena la conduce vanilla con sus
+            // tickets de margen. Callarlo dejaba a los vecinos del borde sin nadie que les diera
+            // BIOMES/CARVERS (sonda p4e: espera[(17,17)@3 (14,14)@6]) => 48 chunks muertos en las
+            // esquinas. Espectador = quitar a vanilla del volante DEL CORE, no de todo. (x_x)
+            if (this.espectador && this.tickets.objetivo(clave) > IDX_SS) {
                 callarTareaVanilla(holder);
             }
             if (!dependenciasListas(clave, holder, cache, siguiente)) {

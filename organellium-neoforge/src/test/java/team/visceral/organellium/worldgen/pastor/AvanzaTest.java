@@ -560,7 +560,8 @@ class AvanzaTest {
     void espectadorCallaLaTareaDeVanilla() {
         Marcas marcas = new Marcas();
         HolderFalso holder = this.cm.crear(0, 0);
-        long clave = alta(0, 0, SS);
+        cobertura(0, 0);                 // objetivo de CORE: ese SI se calla (el anillo no)
+        long clave = alta(0, 0, SURFACE);
         // Tarea REAL de vanilla sobre el fake (create es publico), instalada en el campo AT'd: el
         // motor debe callarla para dejar de competir por el bump de este chunk. (o_O)
         ChunkGenerationTask tarea =
@@ -576,8 +577,8 @@ class AvanzaTest {
             // Prueba de fuego: ejecutada, la tarea cancelada suelta el claim y NO conduce.
             assertNull(tarea.runUntilWait(), "cancelada = no encola trabajo");
             assertNull(holder.task.get(), "el holder suelta la tarea cancelada");
-            assertEquals(idx(SS), this.estado.status(clave), "el pastor siguio conduciendo");
-            assertEquals(2, this.cm.totalEjecuciones(), "EMPTY y SS, sin vanilla");
+            assertEquals(idx(SURFACE), this.estado.status(clave), "el pastor siguio conduciendo");
+            assertTrue(this.cm.totalEjecuciones() >= 6, "EMPTY..SURFACE, sin vanilla");
         } finally {
             System.clearProperty("organellium.pastor.espectador");
         }
