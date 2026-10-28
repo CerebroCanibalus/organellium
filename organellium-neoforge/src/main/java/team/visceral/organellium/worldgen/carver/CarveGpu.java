@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.PointerBuffer;
 import team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice;
+import team.visceral.organellium.worldgen.gpu.OrganelliumGpuDispatcher;
 
 import static org.lwjgl.opencl.CL10.*;
 import static org.lwjgl.system.MemoryUtil.memCallocPointer;
@@ -362,13 +363,47 @@ public final class CarveGpu {
     }
 
     /** Despacha el kernel con `gws = n` y espera. (o_-) */
+    /**
+     * [DELTA] (2026-10-28) ARBITRAJE (A1 de docs/plans/arbitro-gpu.md): el lote de carvers ya NO
+     * despacha por su cuenta. Pasa por `OrganelliumGpuDispatcher` con prioridad ESQUELETO, que es
+     * MAS BAJA que el CUADRO del coral.
+     *
+     * A1-bis (MEDIDO): la primera version metia `clFinish` DENTRO del consumidor y fue PEOR
+     * (`CARVERS` 16,641 ms y el coral caducando igual). Un arbitro de un solo hilo no puede
+     * esperar a nadie: mientras hacia `clFinish` no podia atender al coral. Ahora:
+     *   1) el consumidor solo ENCOLA (`clEnqueueNDRangeKernel`, microsegundos) y sale;
+     *   2) el que espera hace su `clFinish` en SU hilo (la cola es del hilo del lote, landmine 19).
+     * Encolar y esperar en hilos distintos es seguro porque la cola se usa EN SECUENCIA.
+     */
     private static boolean despachar(Recursos r, int n) {
+        Boolean encolado = OrganelliumGpuDispatcher.ejecutar(
+                OrganelliumGpuDispatcher.PRIO_ESQUELETO, () -> encolar(r, n));
+        if (encolado == null) {
+            // Timeout del arbitro: la peticion pudo quedar en vuelo => se abandona el camino GPU.
+            roto = true;
+            CAIDAS.incrementAndGet();
+            return false;
+        }
+        if (!encolado) {
+            return false;
+        }
+        // La espera es de ESTE hilo, nunca del consumidor.
+        if (clFinish(r.cola) != CL_SUCCESS) {
+            roto = true;
+            CAIDAS.incrementAndGet();
+            return false;
+        }
+        return true;
+    }
+
+    /** Solo encola (lo llama el consumidor del arbitro). No espera. (o_O) */
+    private static boolean encolar(Recursos r, int n) {
         PointerBuffer gws = memCallocPointer(1);
         gws.put(0, n);
         int e = clEnqueueNDRangeKernel(r.cola, r.kernel, 1, (PointerBuffer) null, gws,
                 (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null);
         memFree(gws);
-        if (e != CL_SUCCESS || clFinish(r.cola) != CL_SUCCESS) {
+        if (e != CL_SUCCESS) {
             roto = true;
             CAIDAS.incrementAndGet();
             return false;
