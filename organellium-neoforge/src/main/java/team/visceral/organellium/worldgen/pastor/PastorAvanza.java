@@ -1,0 +1,595 @@
+// [DELTA] (2026-10-27) ADR-0020 P2/P3 MOTOR: PastorAvanza, el avanzador DIRECTO de estados.
+// Sustituye el reloj ajeno (ChunkGenerationTask + mailbox + wake-tell) por una cola propia:
+// un impulso por clave, un paso por impulso, y al completarse el futuro se re-impulsa el
+// cuadrado de vecinos (que incluye la propia clave: asi encadena el siguiente status sin hop).
+//
+// CONTRATOS DEL VENDOR QUE ESTE MOTOR PISA (leidos en build/_extract, ninguno inventado):
+//  * applyStep(GenerationChunkHolder L60-75) = isStatusDisallowed -> acquireStatusBump (CAS de
+//    startedWork parent->target) -> chunkMap.applyStep -> .handle -> completeFuture. El GANADOR
+//    del CAS es el unico que ejecuta cuerpo; el perdedor recibe el futuro existente SIN tocar
+//    nada (L73). Por eso la exclusion de mutacion es DOBLE: estado.reclamar (nuestra) y el CAS
+//    (vanilla); ninguna de las dos se puede saltar (ley W2).
+//  * acquireStatusBump EXIGE que startedWork sea EXACTAMENTE el padre del status pedido; si va
+//    por detras lanza ISE (L223) y quema el bump para siempre. De ahi que el siguiente status se
+//    derive de startedWork y jamas de un salto (sangre de la campana paseo).
+//  * completeFuture lanza ISE si el futuro ya estaba completo con exito (L182): conducir un
+//    status YA pagado es un tiro en el pie; se detecta con `hecho` antes del bump.
+//  * StaticCache2D.get FUERA DE RANGO LANZA (no devuelve null) -> el radio del cache no se
+//    negocia y el loader es null-safe (holder ausente = celda vacia, no excepcion).
+//  * releaseGeneration pareado con cada increaseGenerationRefCount del loader y con los nulls
+//    que el loader null-safe deja en la tabla (releaseGeneration(null) seria NPE).
+//  * ChunkLevel.generationStatus(nivelTicket) es la funcion PUBLICA del techo: si el status
+//    pedido la pasa, no hay ticket que lo arregle (es el gradiente del jugador, no un permiso).
+//
+// SIN BLOQUEO: nunca managedBlock, nunca esperar un futuro, nunca tocar el worldgenMailbox.
+// Un paso que queda pendiente se continua con un whenComplete que (a) completa el estado del
+// pastor, (b) re-impulsa el cuadrado y (c) jamas propaga (CICATRICES). (o_O)
+package team.visceral.organellium.worldgen.pastor;
+
+import java.util.PriorityQueue;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import net.minecraft.server.level.ChunkLevel;
+import net.minecraft.server.level.ChunkMap;
+import net.minecraft.server.level.ChunkResult;
+import net.minecraft.server.level.GenerationChunkHolder;
+import net.minecraft.server.level.GeneratingChunkMap;
+import net.minecraft.util.StaticCache2D;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkPyramid;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.chunk.status.ChunkStep;
+
+public final class PastorAvanza {
+
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger("Organellium/pastor");
+
+    /** La escalera de estados UNA vez (ChunkStatus.getStatusList construye una lista nueva) (mu_mu). */
+    private static final List<ChunkStatus> ESTADOS = ChunkStatus.getStatusList();
+    /** Valor por defecto de getNow: "todavia no hay nada" (no se confunde con un ChunkAccess) (o_o). */
+    private static final ChunkResult<ChunkAccess> NADA = ChunkResult.error("pastor: no listo");
+
+    // ------------------------------------------------------------------ costura de test
+    /**
+     * COSTURA INTERNA (documentada en el informe de la rama motor): la busqueda del holder NO
+     * esta en la interfaz `GeneratingChunkMap` (vive en `ChunkMap.getUpdatingChunkIfPresent`,
+     * AT'd, protected) y por tanto no es falseable implementando la interfaz. El constructor
+     * publico del contrato sigue con la firma congelada y construye este buscador; el
+     * constructor package-private permite inyectar el de los fakes. (^-^)
+     */
+    @FunctionalInterface
+    public interface Buscador {
+        /** Holder del chunk o null si el mapa no lo tiene (incluye la carrera de rehash) (~_~). */
+        GenerationChunkHolder buscar(long clave);
+    }
+
+    // ------------------------------------------------------------------ estado del motor
+    private final GeneratingChunkMap cm;
+    private final Buscador buscador;
+    private final PastorEstado estado;
+    private final PastorTickets tickets;
+    private final int radioCache;
+    private final int radioReimpulso;
+    private final int hilos;
+    private final ExecutorService pool;
+    private final boolean poolPropio;
+
+    private volatile boolean vivo = true;
+
+    /** Un solo candado para cola, dedupe, cuarentena, workers activos y aviso de ociosidad (o_-). */
+    private final Object candado = new Object();
+
+    /**
+     * Turno en la cola: (nivel de re-impulso, clave). El orden natural es nivel ASC y, dentro del
+     * nivel, clave ASC. Esto es la regla 11 del contrato al pie de la letra: la cola es una
+     * PriorityQueue (no un insert ordenado a mano) y los re-impulsos van DETRAS del nivel que los
+     * genero, nunca delante. Consecuencia util: la ola avanza por capas (todas las claves hacen
+     * su paso N antes de que ninguna haga el N+1) y la SECUENCIA de claves es determinista aunque
+     * cambie el numero de hilos (^-^).
+     */
+    private record Turno(long nivel, long clave) implements Comparable<Turno> {
+        @Override
+        public int compareTo(Turno otro) {
+            int porNivel = Long.compare(this.nivel, otro.nivel);
+            return porNivel != 0 ? porNivel : Long.compare(this.clave, otro.clave);
+        }
+    }
+
+    private final PriorityQueue<Turno> cola = new PriorityQueue<>();
+    /** Dedupe: una clave encolada NO se repite; al tomarla sale del set y ya puede re-impulsarse (^-^). */
+    private final Set<Long> enCola = new HashSet<>();
+    /** Nivel de re-impulso que se esta drenando (los nuevos empujones entran al nivel vigente) (o_-). */
+    private long nivel;
+    /** Claves ENVENENADAS: su applyStep exploto; no se reintentan jamas (ley 4 del plan) (x_x). */
+    private final Set<Long> envenenadas = new HashSet<>();
+    /** Claves tomadas y todavia en procesar(): esperarOciosos las espera (mu_mu). */
+    private int activos;
+    private final List<Future<?>> workers = new ArrayList<>();
+    /** Avisos de iteracion fallida acotados (un bucle roto no puede inundar el log) (x_x). */
+    private final AtomicInteger fallosWorker = new AtomicInteger();
+    /** Avisos de explosion acotados por la misma razon (x_x). */
+    private final AtomicInteger avisosExplosion = new AtomicInteger();
+
+    // ------------------------------------------------------------------ construccion
+    /**
+     * Constructor PUBLICO congelado (contrato 2.4). `radioCache` es el semilado de la tabla del
+     * paso (el del paseo: 16, cubre el radio acumulado real del FULL, 11). `hilos` es el tamano
+     * del pool propio cuando `poolExterno == null`. (o_o)
+     */
+    public PastorAvanza(GeneratingChunkMap cm, PastorEstado estado, PastorTickets tickets,
+                        int radioCache, int hilos, ExecutorService poolExterno) {
+        this(cm, buscadorDe(cm), estado, tickets, radioCache, hilos, poolExterno,
+                Math.max(0, Integer.getInteger("organellium.pastor.reimpulso", 8)), true);
+    }
+
+    /**
+     * Constructor de la casa: el unico sitio donde se decide pool, radio de re-impulso y si los
+     * hilos arrancan ya: los tests de orden encienden la cola DESPUES de encolar (o_-).
+     */
+    PastorAvanza(GeneratingChunkMap cm, Buscador buscador, PastorEstado estado,
+                 PastorTickets tickets, int radioCache, int hilos, ExecutorService poolExterno,
+                 int radioReimpulso, boolean arrancarYa) {
+        if (cm == null || buscador == null || estado == null || tickets == null) {
+            throw new IllegalArgumentException("pastor: avanzador sin mapa/estado/tickets");
+        }
+        this.cm = cm;
+        this.buscador = buscador;
+        this.estado = estado;
+        this.tickets = tickets;
+        this.radioCache = Math.max(1, radioCache);
+        this.radioReimpulso = Math.max(0, radioReimpulso);
+        this.hilos = Math.max(1, hilos);
+        this.poolPropio = poolExterno == null;
+        if (this.poolPropio) {
+            // Hilos PROPIOS y daemon con nombre fijo: si el server cae, no lo retienen (o_o).
+            AtomicInteger n = new AtomicInteger();
+            this.pool = Executors.newFixedThreadPool(this.hilos, r -> {
+                Thread t = new Thread(r, "organellium-pastor-" + n.incrementAndGet());
+                t.setDaemon(true);
+                return t;
+            });
+        } else {
+            this.pool = poolExterno;
+        }
+        if (arrancarYa) {
+            this.arrancar();
+        }
+    }
+
+    /**
+     * Buscador por defecto: SOLO un `ChunkMap` expone holders (via el AT de
+     * getUpdatingChunkIfPresent). Cualquier otro `GeneratingChunkMap` contesta null, y el motor
+     * lo cuenta como SIN_HOLDER en vez de inventarse un camino (jerarquia: AT, no reflection). (o_o)
+     */
+    private static Buscador buscadorDe(GeneratingChunkMap cm) {
+        if (cm instanceof ChunkMap real) {
+            return clave -> {
+                try {
+                    return real.getUpdatingChunkIfPresent(clave);
+                } catch (RuntimeException rehash) {
+                    // fastutil abierto + rehash del main thread: se pierde un impulso, no la
+                    // cadena (la admision re-empuja) (x_x).
+                    return null;
+                }
+            };
+        }
+        return clave -> null;
+    }
+
+    /** Arranca los workers (idempotente). En produccion lo hace el constructor (o_o). */
+    synchronized void arrancar() {
+        if (!this.workers.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < this.hilos; i++) {
+            this.workers.add(this.pool.submit(this::trabajar));
+        }
+    }
+
+    // ------------------------------------------------------------------ API congelada
+
+    /**
+     * Encola un impulso para la clave. NO bloquea y es idempotente por clave en cola: dos
+     * impulsos iguales seguidos = un solo trabajo (el segundo se descarta) (^-^).
+     */
+    public void impulsar(long clave) {
+        if (!this.vivo) {
+            return;
+        }
+        if (encolar(clave, false)) {
+            PastorContadores.IMPULSOS.incrementAndGet();
+        }
+    }
+
+    /** Apaga el motor. Los workers propios terminan; el pool externo NO se apaga (es ajeno) (o_o). */
+    public void parar() {
+        if (!this.vivo) {
+            return;
+        }
+        this.vivo = false;
+        synchronized (this.candado) {
+            this.candado.notifyAll();
+        }
+        if (this.poolPropio) {
+            this.pool.shutdownNow();
+        }
+        LOGGER.info("[pastor] avanzador parado");
+    }
+
+    /**
+     * SOLO tests: true si la cola quedo vacia y ningun worker tiene una clave en la mano. Los
+     * futuros pendientes NO cuentan como ociosidad (por diseno no bloquean) (mu_mu).
+     */
+    public boolean esperarOciosos(long timeoutMs) {
+        long limite = System.nanoTime() + Math.max(0L, timeoutMs) * 1_000_000L;
+        synchronized (this.candado) {
+            while (this.vivo && (this.activos > 0 || !this.cola.isEmpty())) {
+                long resto = limite - System.nanoTime();
+                if (resto <= 0L) {
+                    return this.activos == 0 && this.cola.isEmpty();
+                }
+                try {
+                    this.candado.wait(resto / 1_000_000L, (int) (resto % 1_000_000L));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+            return this.activos == 0 && this.cola.isEmpty();
+        }
+    }
+
+    // ------------------------------------------------------------------ hilo de trabajo
+
+    /** Ley 5 del plan: el hilo es INMORTAL - atrapa Throwable por iteracion y sigue (x_x). */
+    private void trabajar() {
+        while (this.vivo) {
+            Long clave = tomar();
+            if (clave == null) {
+                return;
+            }
+            try {
+                procesar(clave);
+            } catch (Throwable t) {
+                if (this.fallosWorker.incrementAndGet() <= 5) {
+                    LOGGER.warn("[pastor] iteracion fallo (el hilo SIGUE): {}", t.toString());
+                    LOGGER.warn("detalle", t);
+                }
+            } finally {
+                terminar();
+            }
+        }
+    }
+
+    /** Toma el turno MENOR (nivel, clave); null = motor parado. (o_o) */
+    private Long tomar() {
+        synchronized (this.candado) {
+            while (this.vivo && this.cola.isEmpty()) {
+                try {
+                    this.candado.wait(2L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            }
+            if (!this.vivo) {
+                return null;
+            }
+            Turno turno = this.cola.poll();
+            if (turno == null) {
+                return null;
+            }
+            this.nivel = turno.nivel();
+            this.enCola.remove(turno.clave());
+            this.activos++;
+            return turno.clave();
+        }
+    }
+
+    /** Suelta la clave y avisa a esperarOciosos si ya no queda nada (mu_mu). */
+    private void terminar() {
+        synchronized (this.candado) {
+            this.activos--;
+            if (this.activos == 0 && this.cola.isEmpty()) {
+                this.candado.notifyAll();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ el paso
+
+    /** Un impulso = como mucho UN paso de la cadena (ley: un paso a la vez; bump CAS) (o_o). */
+    private void procesar(long clave) {
+        if (esEnvenenada(clave)) {
+            return;
+        }
+        int objetivo = this.tickets.objetivo(clave);
+        if (objetivo < 0) {
+            return; // nadie lo exige: el impulso se suelta (regla 1) (o_-).
+        }
+        int status = this.estado.status(clave);
+        if (status < 0 || status >= objetivo) {
+            return; // no registrado o ya llego (regla 2) (^-^).
+        }
+
+        GenerationChunkHolder holder;
+        try {
+            holder = this.buscador.buscar(clave);
+        } catch (RuntimeException rehash) {
+            holder = null;
+        }
+        if (holder == null) {
+            PastorContadores.SIN_HOLDER.incrementAndGet(); // la admision lo re-registrara (regla 3).
+            return;
+        }
+
+        ChunkStatus siguiente = siguiente(holder);
+        if (siguiente == null || siguiente.getIndex() > objetivo) {
+            return; // startedWork en FULL o el objetivo YA se alcanzo (regla 2) (mu_mu).
+        }
+
+        // Status YA pagado pero bump atrasado (promo/vanilla): se adelanta el bookkeeping por
+        // CAS y NO se conduce (completeFuture lanzaria ISE, L182) (o_O).
+        if (hecho(holder, siguiente)) {
+            adelantar(holder, siguiente);
+            this.estado.completado(clave, siguiente.getIndex());
+            reimpulsar(clave);
+            return;
+        }
+
+        if (despermitido(holder, siguiente)) {
+            PastorContadores.SIN_PERMISO.incrementAndGet(); // el puente escala el ticket (regla 4).
+            return;
+        }
+
+        // LEY ANTI-HUERFANO (sangre W1): sin el futuro del PADRE completo, applyStep consume el
+        // bump y deja la cadena huerfana para siempre. El padre en vuelo re-empuja al terminar
+        // (regla 5) (x_x).
+        if (siguiente != ChunkStatus.EMPTY) {
+            ChunkStatus padre = siguiente.getParent();
+            if (padre == null || !hecho(holder, padre)) {
+                return;
+            }
+        }
+
+        if (!this.estado.reclamar(clave, siguiente.getIndex())) {
+            return; // otro lo llevaba: exclusion ganada por el (regla 6) (o_o).
+        }
+
+        ejecutar(clave, holder, siguiente);
+    }
+
+    /** Ejecuta el paso reclamado: cache, applyStep, releases parejos y destino del futuro (o_o). */
+    private void ejecutar(long clave, GenerationChunkHolder holder, ChunkStatus siguiente) {
+        final int cx = ChunkPos.getX(clave);
+        final int cz = ChunkPos.getZ(clave);
+        CompletableFuture<ChunkResult<ChunkAccess>> futuro = null;
+        StaticCache2D<GenerationChunkHolder> cache = null;
+        try {
+            // Loader NULL-SAFE (regla 7): holder ausente = celda vacia; el refcount SOLO se
+            // incrementa si el holder existe, y el release del finally ignora los nulls (diag12).
+            // AVISO DE SANGRE (ChunkMap L617-644): con una celda null el cuerpo del paso NPEa y
+            // ChunkMap convierte eso en ReportedException, que ADEMAS se relanza en el main
+            // thread (L640-642) = server muerto. La red de seguridad de verdad es la COBERTURA
+            // de tickets (ley 4 del plan): el motor NO inventa holders, el puente los cubre.
+            cache = StaticCache2D.create(cx, cz, this.radioCache, (x, z) -> {
+                GenerationChunkHolder g;
+                try {
+                    g = this.buscador.buscar(ChunkPos.asLong(x, z));
+                } catch (RuntimeException rehash) {
+                    return null;
+                }
+                if (g == null) {
+                    return null;
+                }
+                g.increaseGenerationRefCount();
+                return g;
+            });
+            ChunkStep paso = ChunkPyramid.GENERATION_PYRAMID.getStepTo(siguiente);
+            futuro = holder.applyStep(paso, this.cm, cache);
+        } catch (Throwable explosivo) {
+            PastorContadores.EXPLOSIONES.incrementAndGet();
+            this.estado.caido(clave, siguiente.getIndex());
+            envenenar(clave);
+            if (this.avisosExplosion.incrementAndGet() <= 8) {
+                LOGGER.warn("[pastor] applyStep({}) en ({},{}) EXPLOTO: la clave queda "
+                        + "ENVENENADA (sin reintento): {}", siguiente, cx, cz,
+                        explosivo.toString());
+            }
+            return;
+        } finally {
+            if (cache != null) {
+                // Espejo de ChunkGenerationTask.releaseClaim: releases PAREJOS con los creates
+                // (y null-safe: los huecos del loader no llevan release) (mu_mu).
+                cache.forEach(g -> {
+                    if (g != null) {
+                        try {
+                            this.cm.releaseGeneration(g);
+                        } catch (Throwable t) {
+                            LOGGER.warn("[pastor] releaseGeneration fallo: {}", t.toString());
+                        }
+                    }
+                });
+            }
+        }
+        if (futuro == null) {
+            this.estado.caido(clave, siguiente.getIndex());
+            return;
+        }
+        PastorContadores.PASOS.incrementAndGet();
+
+        ChunkResult<ChunkAccess> ahora;
+        try {
+            ahora = futuro.getNow(null);
+        } catch (Throwable t) {
+            // Futuro completado de forma excepcional (completeFuture ISE dentro del handle,
+            // ReportedException...): se cuenta y se suelta el claim (regla 9) (x_x).
+            PastorContadores.CICATRICES.incrementAndGet();
+            this.estado.caido(clave, siguiente.getIndex());
+            return;
+        }
+        if (ahora == null) {
+            // PENDIENTE: no se espera. La continuacion es OTRO impulso, armado aqui mismo (regla 9).
+            PastorContadores.EN_VUELO.incrementAndGet();
+            futuro.whenComplete((resultado, error) -> cerrarEnVuelo(clave, holder, siguiente,
+                    resultado, error));
+            return;
+        }
+        if (!ahora.isSuccess()) {
+            this.estado.caido(clave, siguiente.getIndex()); // fallo del paso: status NO cambia.
+            return;
+        }
+        if (!hecho(holder, siguiente)) {
+            // Exito en la copia pero el futuro del holder no quedo pagado: no es nuestro (x_x).
+            PastorContadores.CICATRICES.incrementAndGet();
+            this.estado.caido(clave, siguiente.getIndex());
+            return;
+        }
+        PastorContadores.COMPLETADOS.incrementAndGet();
+        this.estado.completado(clave, siguiente.getIndex());
+        reimpulsar(clave);
+    }
+
+    /** Cierre de un futuro pendiente: completa el estado, re-impulsa y JAMAS propaga (regla 9). */
+    private void cerrarEnVuelo(long clave, GenerationChunkHolder holder, ChunkStatus siguiente,
+                               ChunkResult<ChunkAccess> resultado, Throwable error) {
+        try {
+            if (error != null || resultado == null || !resultado.isSuccess()
+                    || !hecho(holder, siguiente)) {
+                // Cicatriz: el bump se gano pero el status no quedo pagado (W1/W2) (x_x).
+                PastorContadores.CICATRICES.incrementAndGet();
+                this.estado.caido(clave, siguiente.getIndex());
+                return;
+            }
+            this.estado.completado(clave, siguiente.getIndex());
+            reimpulsar(clave);
+        } catch (Throwable t) {
+            PastorContadores.CICATRICES.incrementAndGet();
+            LOGGER.warn("[pastor] cierre de futuro fallo en ({},{}): {}",
+                    ChunkPos.getX(clave), ChunkPos.getZ(clave), t.toString());
+        }
+    }
+
+    // ------------------------------------------------------------------ piezas
+
+    /**
+     * Siguiente status legal para el bump: startedWork + 1 (parent EXACTO, ISE si se salta).
+     * null = startedWork ya es FULL (nada que conducir) (o_o).
+     */
+    private static ChunkStatus siguiente(GenerationChunkHolder holder) {
+        ChunkStatus started = holder.startedWork.get();
+        int idx = started == null ? -1 : started.getIndex();
+        int n = idx + 1;
+        return n >= 0 && n < ESTADOS.size() ? ESTADOS.get(n) : null;
+    }
+
+    /**
+     * "El status esta pagado": su futuro existe y completo con exito. Se pregunta por el FUTURO
+     * (no por getChunkIfPresentUnchecked, que devuelve null con exito de valor null y ademas
+     * esconde el caso de un futuro Fail ya resuelto) (mu_mu).
+     */
+    private static boolean hecho(GenerationChunkHolder holder, ChunkStatus status) {
+        AtomicReferenceArray<CompletableFuture<ChunkResult<ChunkAccess>>> ranuras = holder.futures;
+        if (ranuras == null) {
+            return false;
+        }
+        CompletableFuture<ChunkResult<ChunkAccess>> f = ranuras.get(status.getIndex());
+        if (f == null) {
+            return false;
+        }
+        try {
+            return f.getNow(NADA).isSuccess();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Espejo del CAS de vanilla para un status YA pagado: mueve el bump sin ejecutar cuerpo (^-^). */
+    private static void adelantar(GenerationChunkHolder holder, ChunkStatus siguiente) {
+        ChunkStatus actual = holder.startedWork.get();
+        holder.startedWork.compareAndSet(actual, siguiente);
+    }
+
+    /**
+     * Capa no permitida (regla 4). El techo de `ChunkLevel.generationStatus` se consulta para
+     * distinguir "falta ticket" (el puente escala) de "el gradiente ya no da mas" (nada que
+     * escalar): en ambos casos el motor SUELTA, solo cambia el aviso (o_-).
+     */
+    private static boolean despermitido(GenerationChunkHolder holder, ChunkStatus siguiente) {
+        boolean no;
+        try {
+            no = holder.isStatusDisallowed(siguiente);
+        } catch (RuntimeException t) {
+            no = true;
+        }
+        if (!no) {
+            return false;
+        }
+        ChunkStatus techo = ChunkLevel.generationStatus(holder.getTicketLevel());
+        if (techo != null && siguiente.isAfter(techo) && LOGGER.isDebugEnabled()) {
+            LOGGER.debug("[pastor] techo: ({},{}) nivel={} techo={} pedido={}",
+                    holder.getPos().x, holder.getPos().z, holder.getTicketLevel(), techo, siguiente);
+        }
+        return true;
+    }
+
+    /** Re-impulsa el cuadrado `radioReimpulso` (centro incluido: asi encadena el chunk) (^-^). */
+    private void reimpulsar(long clave) {
+        int cx = ChunkPos.getX(clave);
+        int cz = ChunkPos.getZ(clave);
+        int r = this.radioReimpulso;
+        for (int dz = -r; dz <= r; dz++) {
+            for (int dx = -r; dx <= r; dx++) {
+                long k = ChunkPos.asLong(cx + dx, cz + dz);
+                if (!this.estado.contiene(k)) {
+                    continue; // solo claves registradas: el pastor no inventa demanda (o_o).
+                }
+                if (encolar(k, true)) {
+                    PastorContadores.REIMPULSOS.incrementAndGet();
+                }
+            }
+        }
+    }
+
+    /** Encolado interno con dedupe; true si la clave entro de verdad (se usa para contar) (^-^). */
+    private boolean encolar(long clave, boolean nivelSiguiente) {
+        if (!this.vivo) {
+            return false;
+        }
+        synchronized (this.candado) {
+            if (this.envenenadas.contains(clave)) {
+                return false;
+            }
+            if (!this.enCola.add(clave)) {
+                return false;
+            }
+            this.cola.add(new Turno(nivelSiguiente ? this.nivel + 1 : this.nivel, clave));
+            this.candado.notifyAll();
+            return true;
+        }
+    }
+
+    private boolean esEnvenenada(long clave) {
+        synchronized (this.candado) {
+            return this.envenenadas.contains(clave);
+        }
+    }
+
+    private void envenenar(long clave) {
+        synchronized (this.candado) {
+            this.envenenadas.add(clave);
+            this.cola.removeIf(turno -> turno.clave() == clave);
+            this.enCola.remove(clave);
+        }
+    }
+}

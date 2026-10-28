@@ -1,0 +1,479 @@
+// [DELTA] (2026-10-27) ADR-0020 P2/P3 MOTOR (test): la puerta de PastorAvanza.
+// Todo lo que se afirma aqui se mide contra un GeneratingChunkMap FALSO (fake/CmFalso) cuyos
+// holders son GenerationChunkHolder VANILLA: el bump CAS, el .handle y el completeFuture son los
+// de verdad; solo se falsea el cuerpo del paso (que en el juego ejecuta worldgen) y el techo de
+// permisos. Casos: cadena completa, padre incompleto, capa prohibida, explosion+cuarentena,
+// futuro pendiente + continuacion, objetivo del ticket, orden determinista, drenaje, dedupe y
+// 4 hilos sin doble ejecucion del mismo (chunk, status). (o_o)
+package team.visceral.organellium.worldgen.pastor;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import team.visceral.organellium.support.TestBootstrap;
+import team.visceral.organellium.worldgen.pastor.fake.CmFalso;
+import team.visceral.organellium.worldgen.pastor.fake.HolderFalso;
+
+class AvanzaTest {
+
+    /**
+     * Escalera de referencia. Se resuelve EN @BeforeAll y no en el <clinit> del test: ChunkStatus
+     * registra sus 12 estados en BuiltInRegistries y esa clase EXIGE el arranque de vanilla
+     * (Bootstrap.checkBootstrapCalled) - cargarla antes de TestBootstrap.vanilla() revienta el
+     * <clinit> del test con ExceptionInInitializerError (medido en la primera corrida) (x_x).
+     */
+    private static ChunkStatus EMPTY;
+    private static ChunkStatus SS;
+    private static ChunkStatus SR;
+    private static ChunkStatus BIOMES;
+    private static ChunkStatus NOISE;
+    private static ChunkStatus SURFACE;
+    private static ChunkStatus CARVERS;
+
+    /** Indice de la escalera (mu_mu). */
+    private static int idx(ChunkStatus status) {
+        return status.getIndex();
+    }
+
+    /** Foto de los contadores globales para medir DELTAS (no absolutos: son estaticos) (o_-). */
+    private static final class Marcas {
+        private final long impulsos = PastorContadores.IMPULSOS.get();
+        private final long pasos = PastorContadores.PASOS.get();
+        private final long completados = PastorContadores.COMPLETADOS.get();
+        private final long enVuelo = PastorContadores.EN_VUELO.get();
+        private final long sinHolder = PastorContadores.SIN_HOLDER.get();
+        private final long sinPermiso = PastorContadores.SIN_PERMISO.get();
+        private final long explosiones = PastorContadores.EXPLOSIONES.get();
+        private final long cicatrices = PastorContadores.CICATRICES.get();
+        private final long reimpulsos = PastorContadores.REIMPULSOS.get();
+
+        long impulsos() {
+            return PastorContadores.IMPULSOS.get() - this.impulsos;
+        }
+
+        long pasos() {
+            return PastorContadores.PASOS.get() - this.pasos;
+        }
+
+        long completados() {
+            return PastorContadores.COMPLETADOS.get() - this.completados;
+        }
+
+        long enVuelo() {
+            return PastorContadores.EN_VUELO.get() - this.enVuelo;
+        }
+
+        long sinHolder() {
+            return PastorContadores.SIN_HOLDER.get() - this.sinHolder;
+        }
+
+        long sinPermiso() {
+            return PastorContadores.SIN_PERMISO.get() - this.sinPermiso;
+        }
+
+        long explosiones() {
+            return PastorContadores.EXPLOSIONES.get() - this.explosiones;
+        }
+
+        long cicatrices() {
+            return PastorContadores.CICATRICES.get() - this.cicatrices;
+        }
+
+        long reimpulsos() {
+            return PastorContadores.REIMPULSOS.get() - this.reimpulsos;
+        }
+    }
+
+    private PastorEstado estado;
+    private PastorTickets tickets;
+    private CmFalso cm;
+    private final List<PastorAvanza> motores = new ArrayList<>();
+
+    @BeforeAll
+    static void arranqueVanilla() {
+        TestBootstrap.vanilla();
+        EMPTY = ChunkStatus.EMPTY;
+        SS = ChunkStatus.STRUCTURE_STARTS;
+        SR = ChunkStatus.STRUCTURE_REFERENCES;
+        BIOMES = ChunkStatus.BIOMES;
+        NOISE = ChunkStatus.NOISE;
+        SURFACE = ChunkStatus.SURFACE;
+        CARVERS = ChunkStatus.CARVERS;
+    }
+
+    @BeforeEach
+    void preparar() {
+        this.estado = new PastorEstado(4096);
+        this.tickets = new PastorTickets();
+        this.cm = new CmFalso();
+    }
+
+    @AfterEach
+    void cerrar() {
+        for (PastorAvanza motor : this.motores) {
+            motor.esperarOciosos(5000L);
+            motor.parar();
+        }
+        this.motores.clear();
+        // Releases parejos: si un paso dejo refcounts vivos o solto de mas, se ve aqui (x_x).
+        assertEquals(0, this.cm.refsVivos(), "refcounts de generacion vivos al cerrar");
+        assertEquals(0, this.cm.desequilibrios(), "releases descuadrados al cerrar");
+    }
+
+    /** Motor con la costura del fake; radioReimpulso 0 salvo que el caso pida vecinos (o_o). */
+    private PastorAvanza motor(int hilos, int radioReimpulso, boolean arrancarYa) {
+        PastorAvanza motor = new PastorAvanza(this.cm, this.cm::buscar, this.estado, this.tickets,
+                1, hilos, null, radioReimpulso, arrancarYa);
+        this.motores.add(motor);
+        return motor;
+    }
+
+    private long alta(int x, int z, ChunkStatus objetivo) {
+        long clave = ChunkPos.asLong(x, z);
+        this.estado.registrar(clave, 0);
+        this.tickets.exigir(clave, idx(objetivo));
+        return clave;
+    }
+
+    // ------------------------------------------------------------------ casos
+
+    @Test
+    void cadenaAvanzaHastaElObjetivo() {
+        Marcas marcas = new Marcas();
+        HolderFalso holder = this.cm.crear(0, 0);
+        long clave = alta(0, 0, SURFACE);
+        PastorAvanza avanza = motor(1, 0, true);
+
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+
+        assertEquals(idx(SURFACE), this.estado.status(clave));
+        assertEquals(SURFACE, holder.iniciado());
+        assertEquals(6, this.cm.totalEjecuciones());
+        for (ChunkStatus capa : List.of(EMPTY, SS, SR, BIOMES, NOISE, SURFACE)) {
+            assertEquals(1, this.cm.ejecuciones(0, 0, capa), "capa " + capa);
+        }
+        assertEquals(0, this.cm.ejecuciones(0, 0, CARVERS), "no se pasa del objetivo");
+        assertEquals(1, this.cm.maxEjecucionesMismoPar());
+        assertEquals(6L, marcas.pasos());
+        assertEquals(6L, marcas.completados());
+        assertEquals(0L, marcas.cicatrices());
+        assertEquals(-1, this.estado.enVuelo(clave));
+    }
+
+    @Test
+    void padreIncompletoNoConduce() {
+        Marcas marcas = new Marcas();
+        this.cm.crear(0, 0);
+        this.cm.modo(0, 0, CmFalso.Modo.PENDIENTE_UNA);
+        long clave = alta(0, 0, SURFACE);
+        PastorAvanza avanza = motor(1, 0, true);
+
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+        assertEquals(1, this.cm.totalEjecuciones(), "solo el primer paso");
+        assertEquals(idx(EMPTY), this.estado.enVuelo(clave), "el paso quedo en vuelo");
+        assertTrue(this.cm.hayPendiente(0, 0));
+        assertEquals(1L, marcas.enVuelo());
+        assertEquals(0L, marcas.completados());
+
+        // Se suelta el claim a mano: el UNICO guard que queda es el PADRE incompleto (regla 5).
+        this.estado.caido(clave, idx(EMPTY));
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+        assertEquals(1, this.cm.totalEjecuciones(), "sin padre completo no se conduce SS");
+        assertEquals(0, this.cm.ejecuciones(0, 0, SS));
+
+        // El cuerpo termina: el whenComplete completa el estado y re-impulsa. La cadena sigue.
+        assertTrue(this.cm.completar(0, 0));
+        assertTrue(avanza.esperarOciosos(5000L));
+        assertEquals(idx(SURFACE), this.estado.status(clave));
+        assertEquals(6, this.cm.totalEjecuciones());
+        assertEquals(0L, marcas.cicatrices());
+        assertEquals(-1, this.estado.enVuelo(clave));
+    }
+
+    @Test
+    void capaProhibidaCuentaYSuelta() {
+        Marcas marcas = new Marcas();
+        HolderFalso holder = this.cm.crear(0, 0);
+        holder.techo(EMPTY);
+        long clave = alta(0, 0, SURFACE);
+        PastorAvanza avanza = motor(1, 0, true);
+
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+
+        assertEquals(idx(EMPTY), this.estado.status(clave));
+        assertEquals(1, this.cm.totalEjecuciones(), "solo EMPTY esta permitido");
+        assertEquals(1L, marcas.sinPermiso());
+        assertEquals(-1, this.estado.enVuelo(clave), "el claim se suelta");
+    }
+
+    @Test
+    void techoDelNivelNoSeConfundeConPermiso() {
+        Marcas marcas = new Marcas();
+        HolderFalso holder = this.cm.crear(0, 0);
+        holder.techo(SR);
+        holder.nivel(33 + 7); // generationStatus = techo bajo: ni con ticket propio (o_-)
+        long clave = alta(0, 0, SURFACE);
+        PastorAvanza avanza = motor(1, 0, true);
+
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+
+        assertEquals(idx(SR), this.estado.status(clave), "se para en el techo");
+        assertEquals(1L, marcas.sinPermiso());
+        assertEquals(-1, this.estado.enVuelo(clave));
+    }
+
+    @Test
+    void explosionCuentaYEncuarentena() {
+        Marcas marcas = new Marcas();
+        this.cm.crear(0, 0);
+        this.cm.modo(0, 0, CmFalso.Modo.EXPLOTA);
+        long clave = alta(0, 0, SURFACE);
+        PastorAvanza avanza = motor(1, 0, true);
+
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+        assertEquals(1L, marcas.explosiones());
+        assertEquals(1, this.cm.totalEjecuciones());
+        assertEquals(-1, this.estado.enVuelo(clave), "el claim se suelta");
+
+        // ENVENENADA: el re-impulso no la vuelve a tocar (regla 8).
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+        assertEquals(1, this.cm.totalEjecuciones(), "no se reintenta");
+        assertEquals(idx(EMPTY), this.estado.status(clave));
+    }
+
+    @Test
+    void futuroPendienteSeCompletaYLaCadenaSigue() {
+        Marcas marcas = new Marcas();
+        this.cm.crear(0, 0);
+        this.cm.modo(0, 0, CmFalso.Modo.PENDIENTE_UNA);
+        long clave = alta(0, 0, SURFACE);
+        PastorAvanza avanza = motor(1, 0, true);
+
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+        assertEquals(1L, marcas.enVuelo());
+        assertEquals(0L, marcas.completados());
+        assertTrue(this.cm.hayPendiente(0, 0));
+
+        assertTrue(this.cm.completar(0, 0));
+        assertTrue(avanza.esperarOciosos(5000L));
+
+        assertEquals(idx(SURFACE), this.estado.status(clave));
+        assertEquals(6, this.cm.totalEjecuciones());
+        assertEquals(5L, marcas.completados(), "el pendiente no cuenta como completado in-situ");
+        assertEquals(0L, marcas.cicatrices());
+    }
+
+    @Test
+    void objetivoDelTicketManda() {
+        this.cm.crear(0, 0);
+        long clave = alta(0, 0, BIOMES);
+        PastorAvanza avanza = motor(1, 0, true);
+
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+
+        assertEquals(idx(BIOMES), this.estado.status(clave));
+        assertEquals(4, this.cm.totalEjecuciones());
+        assertEquals(1, this.cm.ejecuciones(0, 0, BIOMES));
+        assertEquals(0, this.cm.ejecuciones(0, 0, NOISE));
+    }
+
+    @Test
+    void sinObjetivoNoSeTrabaja() {
+        Marcas marcas = new Marcas();
+        this.cm.crear(0, 0);
+        long clave = ChunkPos.asLong(0, 0);
+        this.estado.registrar(clave, 0); // registrado pero SIN ticket (regla 1)
+        PastorAvanza avanza = motor(1, 0, true);
+
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+        assertEquals(0, this.cm.totalEjecuciones());
+        assertEquals(0L, marcas.pasos());
+    }
+
+    @Test
+    void sinHolderCuentaYNoRompe() {
+        Marcas marcas = new Marcas();
+        long clave = alta(3, -7, SURFACE); // registrado pero el mapa no tiene holder (regla 3)
+        PastorAvanza avanza = motor(1, 0, true);
+
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+        assertEquals(0, this.cm.totalEjecuciones());
+        assertEquals(1L, marcas.sinHolder());
+    }
+
+    @Test
+    void ordenDeterministaPorClave() {
+        PastorAvanza diferido = motor(1, 0, false);
+        int[][] posiciones = {{5, 0}, {-3, 2}, {0, 0}, {9, -4}, {1, 1}};
+        List<Long> esperadas = new ArrayList<>();
+        for (int[] p : posiciones) {
+            this.cm.crear(p[0], p[1]);
+            esperadas.add(alta(p[0], p[1], SS)); // objetivo SS = dos pasos (EMPTY y SS)
+        }
+        // Impulsos en orden CAOTICO: la cola manda (ASCENDENTE por clave) (^-^).
+        for (int i = posiciones.length - 1; i >= 0; i--) {
+            diferido.impulsar(ChunkPos.asLong(posiciones[i][0], posiciones[i][1]));
+        }
+        diferido.arrancar();
+        assertTrue(diferido.esperarOciosos(5000L));
+
+        long[] ordenadas = esperadas.stream().mapToLong(Long::longValue).sorted().toArray();
+        long[] secuencia = this.cm.secuencia();
+        assertEquals(posiciones.length * 2, secuencia.length);
+        // La primera ola (un paso por chunk) sale en orden ASCENDENTE de clave; la segunda
+        // (el paso SS que re-impulsa el centro) tambien (mu_mu).
+        assertArrayEquals(ordenadas, Arrays.copyOfRange(secuencia, 0, posiciones.length));
+        assertArrayEquals(ordenadas, Arrays.copyOfRange(secuencia, posiciones.length,
+                posiciones.length * 2));
+        assertEquals(posiciones.length * 2, this.cm.totalEjecuciones());
+    }
+
+    @Test
+    void impulsarDeduplicaPorClave() {
+        Marcas marcas = new Marcas();
+        this.cm.crear(0, 0);
+        long clave = alta(0, 0, SURFACE);
+        PastorAvanza diferido = motor(1, 0, false);
+
+        diferido.impulsar(clave);
+        diferido.impulsar(clave);
+        diferido.impulsar(clave);
+        assertEquals(1L, marcas.impulsos(), "idempotente por chunk en cola");
+
+        diferido.arrancar();
+        assertTrue(diferido.esperarOciosos(5000L));
+        assertEquals(idx(SURFACE), this.estado.status(clave));
+    }
+
+    @Test
+    void esperarOciososDrenaLaCola() {
+        PastorAvanza avanza = motor(1, 0, true);
+        long[] claves = new long[3];
+        for (int i = 0; i < 3; i++) {
+            this.cm.crear(i, 0);
+            claves[i] = alta(i, 0, SURFACE);
+        }
+        for (long clave : claves) {
+            avanza.impulsar(clave);
+        }
+        assertTrue(avanza.esperarOciosos(5000L));
+        assertEquals(18, this.cm.totalEjecuciones());
+        for (long clave : claves) {
+            assertEquals(idx(SURFACE), this.estado.status(clave));
+        }
+        assertTrue(avanza.esperarOciosos(0L), "cola ya drenada");
+    }
+
+    @Test
+    void reimpulsaElCuadradoDeVecinosRegistrados() {
+        Marcas marcas = new Marcas();
+        this.cm.crear(0, 0);
+        this.cm.crear(1, 0);
+        this.cm.crear(0, 1);
+        long centro = alta(0, 0, SS);
+        long vecinoA = alta(1, 0, SS);
+        long vecinoB = alta(0, 1, SS);
+        PastorAvanza avanza = motor(1, 1, true); // radioReimpulso = 1
+
+        avanza.impulsar(centro);
+        assertTrue(avanza.esperarOciosos(5000L));
+
+        // El cuadrado (r=1) incluye centro + 2 vecinos registrados: todos terminados (^-^).
+        assertEquals(idx(SS), this.estado.status(centro));
+        assertEquals(idx(SS), this.estado.status(vecinoA));
+        assertEquals(idx(SS), this.estado.status(vecinoB));
+        assertTrue(marcas.reimpulsos() >= 3L);
+    }
+
+    @Test
+    void cuatroHilosNoDuplicanElMismoPar() {
+        Marcas marcas = new Marcas();
+        PastorAvanza avanza = motor(4, 0, true);
+        List<Long> claves = new ArrayList<>();
+        for (int i = 0; i < 48; i++) {
+            int x = i % 8;
+            int z = i / 8;
+            this.cm.crear(x, z);
+            claves.add(alta(x, z, SURFACE));
+        }
+        for (long clave : claves) {
+            avanza.impulsar(clave);
+        }
+        assertTrue(avanza.esperarOciosos(20000L));
+
+        assertEquals(1, this.cm.maxEjecucionesMismoPar(), "dos hilos jamas el mismo (chunk,status)");
+        assertEquals(48 * 6, this.cm.paresEjecutados(), "48 chunks x 6 capas distintas");
+        assertEquals(48 * 6, this.cm.totalEjecuciones());
+        for (long clave : claves) {
+            assertEquals(idx(SURFACE), this.estado.status(clave));
+        }
+        assertEquals(0L, marcas.cicatrices());
+        assertEquals(0L, marcas.explosiones());
+    }
+
+    @Test
+    void futuroFallidoLiberaElClaim() {
+        HolderFalso holder = this.cm.crear(0, 0);
+        holder.fallo(true);
+        long clave = alta(0, 0, SURFACE);
+        PastorAvanza avanza = motor(1, 0, true);
+
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+
+        assertEquals(-1, this.estado.enVuelo(clave), "fallo = status NO cambia y claim suelto");
+        assertEquals(0, this.cm.ejecuciones(0, 0, EMPTY), "el cuerpo ni se ejecuto");
+    }
+
+    @Test
+    void pararCortaLosImpulsos() {
+        Marcas marcas = new Marcas();
+        this.cm.crear(0, 0);
+        long clave = alta(0, 0, SURFACE);
+        PastorAvanza avanza = motor(1, 0, true);
+
+        avanza.parar();
+        avanza.impulsar(clave);
+        assertEquals(0L, marcas.impulsos(), "parado = no se encola nada");
+        assertEquals(0, this.cm.totalEjecuciones());
+    }
+
+    @Test
+    void statusPagoNoSeVuelveAEjecutar() {
+        Marcas marcas = new Marcas();
+        HolderFalso holder = this.cm.crear(0, 0);
+        holder.hecho(EMPTY); // futuro ya pagado (promo/vanilla) con el bump todavia atras (o_O)
+        long clave = alta(0, 0, SURFACE);
+        PastorAvanza avanza = motor(1, 0, true);
+
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+
+        assertEquals(0, this.cm.ejecuciones(0, 0, EMPTY), "no se re-ejecuta un status pagado");
+        assertEquals(5, this.cm.totalEjecuciones(), "se conduce desde SS");
+        assertEquals(idx(SURFACE), this.estado.status(clave));
+        assertEquals(SURFACE, holder.iniciado());
+        assertEquals(0L, marcas.cicatrices());
+    }
+}
