@@ -22,6 +22,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.levelgen.carver.CanyonCarverConfiguration;
 import net.minecraft.world.level.levelgen.carver.CaveCarverConfiguration;
 
 public final class CarveGraph {
@@ -206,7 +207,7 @@ public final class CarveGraph {
         }
 
         /** WorldCarver.canReach (L222-229). (o_-) */
-        private static boolean puedeAlcanzar(ChunkPos pos, double x, double z, int desde, int hasta,
+        static boolean puedeAlcanzar(ChunkPos pos, double x, double z, int desde, int hasta,
                                              float grosor) {
             double d0 = pos.getMiddleBlockX();
             double d1 = pos.getMiddleBlockZ();
@@ -289,6 +290,214 @@ public final class CarveGraph {
 
         long[] aArray() {
             return Arrays.copyOf(this.datos, this.n);
+        }
+    }
+
+
+    // ================================================================== CANONES
+    //
+    // CanyonWorldCarver (L29-105 carve + doCarve, L111-126 initWidthFactors, L128-132
+    // updateVerticalRadius, L134-137 shouldSkip). Misma caminata que las cuevas, pero:
+    //   * el radio vertical se modula por altura (updateVerticalRadius) y
+    //   * el skip usa una TABLA DE ANCHURAS por nivel y (widths[y - minGenY - 1]) en vez del
+    //     piso. La tabla se genera por tunel (initWidthFactors) y consume RNG.
+    // Se emite como elipsoide tipo 1 con indice de tunel; las anchuras van en su propia tabla.
+    // El orden de emision es el de vanilla (necesario para la mascara). (o_O)
+
+    /** Tipo de elipsoide: cueva (skip por piso) o canon (skip por tabla de anchuras). (mu_mu) */
+    public static final double TIPO_CUEVA = 0.0;
+    public static final double TIPO_CANON = 1.0;
+
+    /** Campos por elipsoide cuando hay canones: + tipo + indice de tunel. (o_-) */
+    public static final int CAMPOS_TIPO = CAMPOS + 2;
+
+    /** Resultado combinado: elipsoides (CAMPOS_TIPO doubles) + tabla de anchuras + genDepth. (o_O) */
+    public record Grafo(double[] elipsoides, double[] anchuras, int genDepth) {
+    }
+
+    /** Anexa la caminata de CANON al grafo (aditivo: no cambia el camino de cuevas). (o_-) */
+    public static Grafo canon(CanyonCarverConfiguration cfg, RandomSource rng, int chunkX, int chunkZ,
+                              int minGenY, int genDepth, MuestreoY muestreoY) {
+        SalidaCanon salida = new SalidaCanon(genDepth);
+        new CaminataCanon(cfg, new ChunkPos(chunkX, chunkZ), minGenY, genDepth, muestreoY, salida).carve(rng);
+        return new Grafo(salida.elipsoides(), salida.anchuras(), genDepth);
+    }
+
+    private static final class SalidaCanon {
+        private final java.util.List<double[]> trozos = new java.util.ArrayList<>();
+        private double[] anchuras = new double[0];
+        private final int genDepth;
+
+        SalidaCanon(int genDepth) {
+            this.genDepth = genDepth;
+        }
+
+        void nuevoTunel(float[] tabla, int tunel) {
+            int base = this.anchuras.length;
+            this.anchuras = Arrays.copyOf(this.anchuras, base + tabla.length);
+            for (int i = 0; i < tabla.length; i++) {
+                this.anchuras[base + i] = tabla[i];
+            }
+        }
+
+        void add(double cx, double cy, double cz, double rx, double rz, double piso, int tunel) {
+            this.trozos.add(new double[]{cx, cy, cz, rx, rz, piso, TIPO_CANON, tunel});
+        }
+
+        double[] elipsoides() {
+            double[] out = new double[this.trozos.size() * CAMPOS_TIPO];
+            int n = 0;
+            for (double[] t : this.trozos) {
+                System.arraycopy(t, 0, out, n, CAMPOS_TIPO);
+                n += CAMPOS_TIPO;
+            }
+            return out;
+        }
+
+        double[] anchuras() {
+            return this.anchuras;
+        }
+    }
+
+    private static final class CaminataCanon {
+        private final CanyonCarverConfiguration cfg;
+        private final ChunkPos centro;
+        private final int minGenY;
+        private final int genDepth;
+        private final MuestreoY muestreoY;
+        private final SalidaCanon salida;
+        private int tuneles;
+
+        CaminataCanon(CanyonCarverConfiguration cfg, ChunkPos centro, int minGenY, int genDepth,
+                      MuestreoY muestreoY, SalidaCanon salida) {
+            this.cfg = cfg;
+            this.centro = centro;
+            this.minGenY = minGenY;
+            this.genDepth = genDepth;
+            this.muestreoY = muestreoY;
+            this.salida = salida;
+        }
+
+        void carve(RandomSource rng) {
+            int i = (RANGO * 2 - 1) * 16; // 112 * 16
+            double d0 = this.centro.getBlockX(rng.nextInt(16));
+            int j = this.muestreoY.sample(rng);
+            double d1 = this.centro.getBlockZ(rng.nextInt(16));
+            float f = rng.nextFloat() * (float) (Math.PI * 2);
+            float f1 = this.cfg.verticalRotation.sample(rng);
+            double d2 = this.cfg.yScale.sample(rng);
+            float f2 = this.cfg.shape.thickness.sample(rng);
+            int k = (int) ((float) i * this.cfg.shape.distanceFactor.sample(rng));
+            this.doCarve(rng.nextLong(), d0, j, d1, f2, f, f1, 0, k, d2);
+        }
+
+        private void doCarve(long semilla, double x, double y, double z, float grosor, float guinada,
+                             float cabeceo, int desde, int hasta, double yScale) {
+            RandomSource rnd = RandomSource.create(semilla);
+            float[] anchuras = this.initWidthFactors(rnd);
+            int tunel = this.tuneles++;
+            this.salida.nuevoTunel(anchuras, tunel);
+            float f = 0.0F;
+            float f1 = 0.0F;
+
+            for (int i = desde; i < hasta; i++) {
+                double d0 = 1.5 + Mth.sin((float) i * (float) Math.PI / (float) hasta) * grosor;
+                double d1 = d0 * yScale;
+                d0 *= this.cfg.shape.horizontalRadiusFactor.sample(rnd);
+                d1 = this.updateVerticalRadius(rnd, d1, (float) hasta, (float) i);
+                float f2 = Mth.cos(cabeceo);
+                float f3 = Mth.sin(cabeceo);
+                x += Mth.cos(guinada) * f2;
+                y += f3;
+                z += Mth.sin(guinada) * f2;
+                cabeceo *= 0.7F;
+                cabeceo += f1 * 0.05F;
+                guinada += f * 0.05F;
+                f1 *= 0.8F;
+                f *= 0.5F;
+                f1 += (rnd.nextFloat() - rnd.nextFloat()) * rnd.nextFloat() * 2.0F;
+                f += (rnd.nextFloat() - rnd.nextFloat()) * rnd.nextFloat() * 4.0F;
+                if (rnd.nextInt(4) != 0) {
+                    if (!Caminata.puedeAlcanzar(this.centro, x, z, i, hasta, grosor)) {
+                        return;
+                    }
+                    this.salida.add(x, y, z, d0, d1, 0.0, tunel);
+                }
+            }
+        }
+
+        private float[] initWidthFactors(RandomSource rnd) {
+            float[] tabla = new float[this.genDepth];
+            float f = 1.0F;
+            for (int j = 0; j < this.genDepth; j++) {
+                if (j == 0 || rnd.nextInt(this.cfg.shape.widthSmoothness) == 0) {
+                    f = 1.0F + rnd.nextFloat() * rnd.nextFloat();
+                }
+                tabla[j] = f * f;
+            }
+            return tabla;
+        }
+
+        private double updateVerticalRadius(RandomSource rnd, double radio, float total, float i) {
+            float f = 1.0F - Mth.abs(0.5F - i / total) * 2.0F;
+            float f1 = this.cfg.shape.verticalRadiusDefaultFactor + this.cfg.shape.verticalRadiusCenterFactor * f;
+            return (double) f1 * radio * (double) Mth.randomBetween(rnd, 0.75F, 1.0F);
+        }
+    }
+
+    /** Enumeracion de un elipsoide de CANON (skip por anchuras). (o_O) */
+    public static long[] posicionesCanon(double[] elipsoides, double[] anchuras, int genDepth,
+                                         int chunkX, int chunkZ, int minGenY) {
+        Posiciones out = new Posiciones();
+        int celdas = elipsoides.length / CAMPOS_TIPO;
+        for (int e = 0; e < celdas; e++) {
+            int b = e * CAMPOS_TIPO;
+            int tunel = (int) elipsoides[b + 7];
+            enumerarCanon(elipsoides[b], elipsoides[b + 1], elipsoides[b + 2], elipsoides[b + 3],
+                    elipsoides[b + 4], anchuras, tunel, genDepth, chunkX, chunkZ, minGenY, out);
+        }
+        return out.aArray();
+    }
+
+    /** carveEllipsoid con el shouldSkip de canon: (dx2+dz2)*anchura[y-minY-1] + dy2/6 >= 1. (mu_mu) */
+    static void enumerarCanon(double cx, double cy, double cz, double rx, double rz, double[] anchuras,
+                              int tunel, int genDepth, int chunkX, int chunkZ, int minGenY,
+                              Posiciones out) {
+        int minBlockX = chunkX << 4;
+        int minBlockZ = chunkZ << 4;
+        double medioX = (double) minBlockX + 8.0;
+        double medioZ = (double) minBlockZ + 8.0;
+        double d2 = 16.0 + rx * 2.0;
+        if (Math.abs(cx - medioX) > d2 || Math.abs(cz - medioZ) > d2) {
+            return;
+        }
+        int k = Math.max(Mth.floor(cx - rx) - minBlockX - 1, 0);
+        int l = Math.min(Mth.floor(cx + rx) - minBlockX, 15);
+        int i1 = Math.max(Mth.floor(cy - rz) - 1, minGenY + 1);
+        int k1 = Math.min(Mth.floor(cy + rz) + 1, minGenY + genDepth - 8);
+        int l1 = Math.max(Mth.floor(cz - rx) - minBlockZ - 1, 0);
+        int i2 = Math.min(Mth.floor(cz + rx) - minBlockZ, 15);
+        int base = tunel * genDepth;
+
+        for (int j2 = k; j2 <= l; j2++) {
+            int x = minBlockX + j2;
+            double d3 = ((double) x + 0.5 - cx) / rx;
+            for (int l2 = l1; l2 <= i2; l2++) {
+                int z = minBlockZ + l2;
+                double d4 = ((double) z + 0.5 - cz) / rx;
+                double horiz = d3 * d3 + d4 * d4;
+                for (int j3 = k1; j3 > i1; j3--) {
+                    int fila = j3 - minGenY - 1;
+                    if (fila < 0 || fila >= genDepth) {
+                        continue;
+                    }
+                    double d5 = ((double) j3 - 0.5 - cy) / rz;
+                    if (horiz * anchuras[base + fila] + d5 * d5 / 6.0 >= 1.0) {
+                        continue;
+                    }
+                    out.add(x, j3, z);
+                }
+            }
         }
     }
 
