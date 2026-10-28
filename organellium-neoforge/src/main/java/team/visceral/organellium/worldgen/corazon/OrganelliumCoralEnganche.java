@@ -702,7 +702,11 @@ public final class OrganelliumCoralEnganche {
             return false;
         }
         long tVolcar = System.nanoTime();
-        List<net.minecraft.core.BlockPos> fluidos = OrganelliumCoralEscritura.volcar(cuadro, chunk);
+        // [DELTA] (2026-10-28) G2-bis: el volcado puede ir POR SECCIONES (`organellium.noise.volcado`).
+        // Con la bandera APAGADA (default) esto es la MISMA llamada de antes, literal: el camino de
+        // produccion no cambia ni un byte y el A/B puede aislar el cambio. (o_o)
+        List<net.minecraft.core.BlockPos> fluidos =
+                team.visceral.organellium.worldgen.gpu.OrganelliumNoiseVolcado.volcar(cuadro, chunk);
         OrganelliumCoralEscritura.MS_VOLCAR.addAndGet((System.nanoTime() - tVolcar) / 1_000_000L);
         for (net.minecraft.core.BlockPos p : fluidos) {
             chunk.markPosForPostprocessing(p);

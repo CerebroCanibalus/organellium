@@ -116,6 +116,14 @@ tasks.withType<Test>().configureEach {
     // [DELTA] (2026-10-26) KILL-SWITCH del volcado empaquetado (A/B contra el bloque-a-bloque).
     providers.systemProperty("organellium.coral.volcar.empaquetado").orNull
         ?.let { systemProperty("organellium.coral.volcar.empaquetado", it) }
+    // [DELTA] (2026-10-28) G2-bis: volcado POR SECCIONES del NOISE (OFF por defecto; con OFF el
+    // camino es el de siempre). Ley L9: flag nuevo = AMBAS zonas, mismo commit, o el `-D` muere en
+    // el daemon y las dos ramas corren el default.
+    providers.systemProperty("organellium.noise.volcado").orNull
+        ?.let { systemProperty("organellium.noise.volcado", it) }
+    // La sonda del volcado: cuenta bloques y tiempo del tramo. NO usar en un A/B de tasa (L5).
+    providers.systemProperty("organellium.noise.volcado.probe").orNull
+        ?.let { systemProperty("organellium.noise.volcado.probe", it) }
     // [DELTA] (2026-10-26) BISECCION de la cadena del coral: reglas de superficie y barba.
     providers.systemProperty("organellium.coral.reglas").orNull
         ?.let { systemProperty("organellium.coral.reglas", it) }
@@ -1188,6 +1196,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             "organellium.gpu.carvers",
             "organellium.gpu.carvers.ventana.us",
             "organellium.gpu.carvers.tramos",
+            // [DELTA] (2026-10-28) G2-bis VOLCADO POR SECCIONES del NOISE: interruptor + sonda.
+            // Mismo patron orNull (el default OFF vive en el codigo). (o_o)
+            "organellium.noise.volcado",
+            "organellium.noise.volcado.probe",
         ).forEach { clave ->
             providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
         }
