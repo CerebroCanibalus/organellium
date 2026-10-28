@@ -102,6 +102,9 @@ public final class EstructurasFlags {
                 // "la bandera no llego" de "la bandera llego y no basto". (x_x)
                 + " piramide.ss8=" + Boolean.parseBoolean(System.getProperty("organellium.piramide.ss8", "true"))
                 + " piramide.blender=" + Boolean.getBoolean("organellium.piramide.blender.opcional")
+                // [DELTA] (2026-10-28) Y el CONTADOR de rebajas: sin el, "rebajo 6 requisitos" y
+                // "no rebajo ninguno" son indistinguibles desde el log de un run que no termina.
+                + " piramide.rebajas=[" + team.visceral.organellium.worldgen.piramide.PiramideSS8.resumen() + "]"
                 + " paridad=" + PARIDAD
                 + " celda=" + LADO_CELDA
                 + " halo=" + HALO
