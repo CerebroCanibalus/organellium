@@ -168,6 +168,12 @@ public final class PastorAvanza {
     private final PastorEspera espera = new PastorEspera();
     /** Claves parqueadas esperando PRODUCTO (NOISE estricto): las re-empuja el tick del puente. (o_-) */
     private final Set<Long> parqueadosProducto = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /**
+     * Claves aparcadas esperando una DEPENDENCIA (los sin-task del waitset del 28/10: ~1300-1800
+     * chunks con las deps casi listas y SIN tarea de vanilla, o sea sin nadie que los despierte).
+     * El tick del puente re-impulsa un lote acotado; si siguen faltando, vuelven a aparcar barato. (x_x)
+     */
+    private final Set<Long> parqueadosDep = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Marca del ultimo aviso de ocio (instrumento de atasco). (o_-) */
     private volatile long ultimoAvisoOcio;
     /** Claves tomadas y todavia en procesar(): esperarOciosos las espera (mu_mu). */
@@ -309,16 +315,29 @@ public final class PastorAvanza {
      * si no, vuelve a parquearse sin ejecutar cuerpo. (o_-)
      */
     public void reimpulsarParqueados(int max) {
-        if (this.parqueadosProducto.isEmpty()) {
-            return;
-        }
+        int tope = Math.max(1, max);
         int n = 0;
+        // 1) los que esperan PRODUCTO (NOISE estricto)
         java.util.Iterator<Long> it = this.parqueadosProducto.iterator();
-        while (it.hasNext() && n < Math.max(1, max)) {
+        while (it.hasNext() && n < tope) {
             long k = it.next();
             it.remove();
-            encolar(k, false);
-            n++;
+            if (encolar(k, false)) {
+                n++;
+            }
+        }
+        // 2) los aparcados por DEPENDENCIA: son los `sin-task` del waitset del 28/10 (nadie los
+        //    despierta porque el mailbox de vanilla solo reentra con un futuro pendiente).
+        java.util.Iterator<Long> it2 = this.parqueadosDep.iterator();
+        while (it2.hasNext() && n < tope) {
+            long k = it2.next();
+            it2.remove();
+            if (encolar(k, false)) {
+                n++;
+            }
+        }
+        if (n > 0) {
+            PastorContadores.REIMPULSOS.addAndGet(n);
         }
     }
 
@@ -336,6 +355,7 @@ public final class PastorAvanza {
         this.reintentos.clear();
         this.espera.limpiar();
         this.parqueadosProducto.clear();
+        this.parqueadosDep.clear();
         synchronized (this.candado) {
             this.candado.notifyAll();
         }
@@ -662,7 +682,8 @@ public final class PastorAvanza {
                 ChunkStatus exigido = deps.get(d);
                 if (vecino == null) {
                     PastorContadores.SIN_DEPENDENCIA.incrementAndGet();
-                    return false; // sin holder no hay a quien esperar: lo cubre la cobertura (o_-).
+                    this.parqueadosDep.add(clave); // sin holder: que el tick lo reintente (o_-)
+                    return false;
                 }
                 if (hecho(vecino, exigido)) {
                     continue;
@@ -674,7 +695,8 @@ public final class PastorAvanza {
                 this.espera.esperar(clave, vecino.getPos().toLong(), exigido.getIndex());
                 if (!hecho(vecino, exigido)) {
                     PastorContadores.SIN_DEPENDENCIA.incrementAndGet();
-                    return false; // park CON esperante registrado: alguien nos despertara (o_-).
+                    this.parqueadosDep.add(clave); // ademas del esperante, el tick lo reintenta (o_-)
+                    return false;
                 }
                 // Llego en la ventana: seguimos (el esperante sobrante se limpia al dispararse).
             }
