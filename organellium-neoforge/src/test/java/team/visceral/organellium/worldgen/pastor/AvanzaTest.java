@@ -56,6 +56,7 @@ class AvanzaTest {
         private final long explosiones = PastorContadores.EXPLOSIONES.get();
         private final long cicatrices = PastorContadores.CICATRICES.get();
         private final long reimpulsos = PastorContadores.REIMPULSOS.get();
+        private final long sinDependencia = PastorContadores.SIN_DEPENDENCIA.get();
 
         long impulsos() {
             return PastorContadores.IMPULSOS.get() - this.impulsos;
@@ -91,6 +92,10 @@ class AvanzaTest {
 
         long reimpulsos() {
             return PastorContadores.REIMPULSOS.get() - this.reimpulsos;
+        }
+
+        long sinDependencia() {
+            return PastorContadores.SIN_DEPENDENCIA.get() - this.sinDependencia;
         }
     }
 
@@ -145,12 +150,38 @@ class AvanzaTest {
         return clave;
     }
 
+    /**
+     * Cobertura minima del guardia 5-bis para poder conducir hasta SURFACE: SS en la corona r8 y
+     * BIOMES en r1 (los radios que exige la piramide). NUNCA se le paga un status a un chunk que
+     * el pastor conduce: eso saltaria su cuerpo y falsearia el caso. (o_o)
+     */
+    private void cobertura(int x, int z) {
+        pagarAnillo(x, z, 8, SS);
+        pagarAnillo(x, z, 1, BIOMES);
+    }
+
+    private void pagarAnillo(int x, int z, int radio, ChunkStatus status) {
+        for (int dz = -radio; dz <= radio; dz++) {
+            for (int dx = -radio; dx <= radio; dx++) {
+                if (dx == 0 && dz == 0) {
+                    continue; // el centro se conduce de verdad (mu_mu).
+                }
+                long clave = ChunkPos.asLong(x + dx, z + dz);
+                if (this.estado.contiene(clave)) {
+                    continue; // es otro chunk CONDUCIDO: no se le falsea el cuerpo (x_x).
+                }
+                this.cm.pagar(clave, status);
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ casos
 
     @Test
     void cadenaAvanzaHastaElObjetivo() {
         Marcas marcas = new Marcas();
         HolderFalso holder = this.cm.crear(0, 0);
+        cobertura(0, 0);
         long clave = alta(0, 0, SURFACE);
         PastorAvanza avanza = motor(1, 0, true);
 
@@ -175,6 +206,7 @@ class AvanzaTest {
     void padreIncompletoNoConduce() {
         Marcas marcas = new Marcas();
         this.cm.crear(0, 0);
+        cobertura(0, 0);
         this.cm.modo(0, 0, CmFalso.Modo.PENDIENTE_UNA);
         long clave = alta(0, 0, SURFACE);
         PastorAvanza avanza = motor(1, 0, true);
@@ -224,6 +256,7 @@ class AvanzaTest {
     void techoDelNivelNoSeConfundeConPermiso() {
         Marcas marcas = new Marcas();
         HolderFalso holder = this.cm.crear(0, 0);
+        cobertura(0, 0);
         holder.techo(SR);
         holder.nivel(33 + 7); // generationStatus = techo bajo: ni con ticket propio (o_-)
         long clave = alta(0, 0, SURFACE);
@@ -262,6 +295,7 @@ class AvanzaTest {
     void futuroPendienteSeCompletaYLaCadenaSigue() {
         Marcas marcas = new Marcas();
         this.cm.crear(0, 0);
+        cobertura(0, 0);
         this.cm.modo(0, 0, CmFalso.Modo.PENDIENTE_UNA);
         long clave = alta(0, 0, SURFACE);
         PastorAvanza avanza = motor(1, 0, true);
@@ -284,6 +318,7 @@ class AvanzaTest {
     @Test
     void objetivoDelTicketManda() {
         this.cm.crear(0, 0);
+        cobertura(0, 0);
         long clave = alta(0, 0, BIOMES);
         PastorAvanza avanza = motor(1, 0, true);
 
@@ -353,6 +388,7 @@ class AvanzaTest {
     void impulsarDeduplicaPorClave() {
         Marcas marcas = new Marcas();
         this.cm.crear(0, 0);
+        cobertura(0, 0);
         long clave = alta(0, 0, SURFACE);
         PastorAvanza diferido = motor(1, 0, false);
 
@@ -368,10 +404,11 @@ class AvanzaTest {
 
     @Test
     void esperarOciososDrenaLaCola() {
-        PastorAvanza avanza = motor(1, 0, true);
+        PastorAvanza avanza = motor(1, 8, true);
         long[] claves = new long[3];
         for (int i = 0; i < 3; i++) {
             this.cm.crear(i, 0);
+            cobertura(i, 0);
             claves[i] = alta(i, 0, SURFACE);
         }
         for (long clave : claves) {
@@ -409,12 +446,13 @@ class AvanzaTest {
     @Test
     void cuatroHilosNoDuplicanElMismoPar() {
         Marcas marcas = new Marcas();
-        PastorAvanza avanza = motor(4, 0, true);
+        PastorAvanza avanza = motor(4, 8, true);
         List<Long> claves = new ArrayList<>();
         for (int i = 0; i < 48; i++) {
             int x = i % 8;
             int z = i / 8;
             this.cm.crear(x, z);
+            cobertura(x, z);
             claves.add(alta(x, z, SURFACE));
         }
         for (long clave : claves) {
@@ -448,6 +486,7 @@ class AvanzaTest {
 
     @Test
     void pararCortaLosImpulsos() {
+        cobertura(0, 0);
         Marcas marcas = new Marcas();
         this.cm.crear(0, 0);
         long clave = alta(0, 0, SURFACE);
@@ -460,9 +499,40 @@ class AvanzaTest {
     }
 
     @Test
+    void sinDependenciaDirectaParqueaYNoConduce() {
+        Marcas marcas = new Marcas();
+        this.cm.crear(0, 0);
+        long clave = alta(0, 0, SURFACE);
+        // BIOMES r1 presente, SS r8 AUSENTE: el primer paso con dependencia por anillo (SR) no
+        // se puede conducir. En el juego esto seria el ReportedException del main thread (x_x).
+        pagarAnillo(0, 0, 1, BIOMES);
+        PastorAvanza avanza = motor(1, 8, true);
+
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+
+        assertEquals(idx(SS), this.estado.status(clave), "se para donde falta la dependencia");
+        assertEquals(0, this.cm.ejecuciones(0, 0, SR), "SR exige SS r8: jamas se conduce");
+        assertEquals(0, this.cm.ejecuciones(0, 0, BIOMES));
+        assertEquals(-1, this.estado.enVuelo(clave), "park = claim suelto, no colgado");
+        assertTrue(marcas.sinDependencia() >= 1L, "el park se cuenta");
+
+        // Aparece la cobertura: el chunk se re-impulsa y la cadena termina.
+        cobertura(0, 0);
+        avanza.impulsar(clave);
+        assertTrue(avanza.esperarOciosos(5000L));
+
+        assertEquals(idx(SURFACE), this.estado.status(clave));
+        assertEquals(1, this.cm.ejecuciones(0, 0, SR));
+        assertEquals(0L, marcas.explosiones());
+        assertEquals(0L, marcas.cicatrices());
+    }
+
+    @Test
     void statusPagoNoSeVuelveAEjecutar() {
         Marcas marcas = new Marcas();
         HolderFalso holder = this.cm.crear(0, 0);
+        cobertura(0, 0);
         holder.hecho(EMPTY); // futuro ya pagado (promo/vanilla) con el bump todavia atras (o_O)
         long clave = alta(0, 0, SURFACE);
         PastorAvanza avanza = motor(1, 0, true);

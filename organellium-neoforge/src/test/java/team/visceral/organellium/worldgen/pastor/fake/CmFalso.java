@@ -60,6 +60,17 @@ public final class CmFalso implements GeneratingChunkMap {
         return this.holders.get(clave);
     }
 
+    /**
+     * Paga un status en UNA posicion (crea el holder si falta). Es la COBERTURA que el guardia
+     * 5-bis exige: WorldGenRegion lee vecinos por anillo y lanza si falta uno. (o_o)
+     */
+    public CmFalso pagar(long clave, ChunkStatus status) {
+        HolderFalso holder = (HolderFalso) this.holders.computeIfAbsent(clave,
+                k -> new HolderFalso(ChunkPos.getX(k), ChunkPos.getZ(k)));
+        holder.hecho(status);
+        return this;
+    }
+
     public CmFalso modo(int x, int z, Modo modo) {
         this.modos.put(ChunkPos.asLong(x, z), modo);
         return this;

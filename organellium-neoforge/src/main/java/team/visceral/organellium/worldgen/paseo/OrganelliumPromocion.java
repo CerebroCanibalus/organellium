@@ -158,8 +158,12 @@ public final class OrganelliumPromocion {
 
     /** Intento de promo sobre una entrada. Consume 1 unidad del presupuesto del beat. */
     static void intento(OrganelliumManifiesto.Entrada e, ChunkMap cm, ServerLevel level) {
-        int x = (int) (e.clave >> 32);
-        int z = (int) e.clave;
+        // [DELTA] (2026-10-27) SCAR DEL ESCUADRÓN: `clave >> 32` es Z y `(int) clave` es X (asLong
+        // = x | z<<32). La transposicion hacia que productoListo/radiografiaCelda preguntaran por
+        // la celda (z,x) del coral: fuera de la diagonal la promo se retiraba sola
+        // (PROMO_SIN_PRODUCTO) con el producto ESTANDO ahi. (x_x)
+        int x = ChunkPos.getX(e.clave);
+        int z = ChunkPos.getZ(e.clave);
         ChunkHolder h;
         try {
             h = cm.getUpdatingChunkIfPresent(e.clave);

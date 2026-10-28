@@ -12,7 +12,7 @@ public final class PastorEstado {
 
     /**
      * Celda de un chunk. `status` solo avanza (nunca retrocede) y `enVuelo` es el candado del
-     * vuelo: -1 = nadie conduce. (μ_μ)
+     * vuelo: -1 = nadie conduce. (mu_mu)
      */
     private static final class Celda {
 
@@ -77,7 +77,7 @@ public final class PastorEstado {
 
     /**
      * CAS logico del vuelo: -1 -> objetivo. Exactamente UN hilo gana por clave; el resto recibe
-     * false y suelta (ley W2: la mutacion es del ganador). Clave ausente = false. (⌒‿⌒)
+     * false y suelta (ley W2: la mutacion es del ganador). Clave ausente = false. (^_^)
      */
     public boolean reclamar(long clave, int objetivo) {
         Celda c = celdas.get(clave);
@@ -90,7 +90,7 @@ public final class PastorEstado {
     /**
      * Cierre bueno del vuelo: status = max(status, objetivo) y enVuelo = -1. Idempotente y nunca
      * retrocede (un completado tardio de un objetivo viejo no rebaja el status). Si la clave ya no
-     * existe no resucita la celda (parar/limpiar manda). (μ_μ)
+     * existe no resucita la celda (parar/limpiar manda). (mu_mu)
      */
     public void completado(long clave, int objetivo) {
         Celda c = celdas.get(clave);
@@ -143,7 +143,7 @@ public final class PastorEstado {
         return buf;
     }
 
-    /** Snapshot ASCENDENTE de las claves con vuelo vivo (enVuelo != -1). (⌒‿⌒) */
+    /** Snapshot ASCENDENTE de las claves con vuelo vivo (enVuelo != -1). (^_^) */
     public long[] clavesEnVuelo() {
         long[] buf = new long[Math.max(4, celdas.size())];
         int n = 0;

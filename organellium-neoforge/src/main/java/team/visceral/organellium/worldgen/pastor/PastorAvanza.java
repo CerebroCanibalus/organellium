@@ -45,6 +45,7 @@ import net.minecraft.server.level.GeneratingChunkMap;
 import net.minecraft.util.StaticCache2D;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkDependencies;
 import net.minecraft.world.level.chunk.status.ChunkPyramid;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.status.ChunkStep;
@@ -56,6 +57,22 @@ public final class PastorAvanza {
 
     /** La escalera de estados UNA vez (ChunkStatus.getStatusList construye una lista nueva) (mu_mu). */
     private static final List<ChunkStatus> ESTADOS = ChunkStatus.getStatusList();
+
+    /**
+     * Radio MAXIMO de las dependencias directas de la piramide de generacion (8 en 1.21.1: SS en
+     * BIOMES/NOISE/SURFACE/CARVERS/FEATURES). El cache NUNCA puede ser menor que esto: la regla
+     * 5-bis pregunta por anillos y `StaticCache2D.get` FUERA DE RANGO LANZA (o_O).
+     */
+    private static final int RADIO_DEPENDENCIAS = radioMaximoDependencias();
+
+    private static int radioMaximoDependencias() {
+        int max = 0;
+        for (ChunkStatus status : ESTADOS) {
+            max = Math.max(max,
+                    ChunkPyramid.GENERATION_PYRAMID.getStepTo(status).directDependencies().size() - 1);
+        }
+        return max;
+    }
     /** Valor por defecto de getNow: "todavia no hay nada" (no se confunde con un ChunkAccess) (o_o). */
     private static final ChunkResult<ChunkAccess> NADA = ChunkResult.error("pastor: no listo");
 
@@ -146,7 +163,7 @@ public final class PastorAvanza {
         this.buscador = buscador;
         this.estado = estado;
         this.tickets = tickets;
-        this.radioCache = Math.max(1, radioCache);
+        this.radioCache = Math.max(RADIO_DEPENDENCIAS, Math.max(1, radioCache));
         this.radioReimpulso = Math.max(0, radioReimpulso);
         this.hilos = Math.max(1, hilos);
         this.poolPropio = poolExterno == null;
@@ -362,39 +379,107 @@ public final class PastorAvanza {
             }
         }
 
-        if (!this.estado.reclamar(clave, siguiente.getIndex())) {
-            return; // otro lo llevaba: exclusion ganada por el (regla 6) (o_o).
+        // REGLA 5-BIS (enmienda 1 del contrato): el padre NO es la unica dependencia. El cuerpo
+        // del paso lee vecinos POR ANILLO (WorldGenRegion usa step.directDependencies()) y si
+        // falta uno lanza ReportedException; ChunkMap.applyStep la relanza en el hilo principal
+        // (L640-642) y ademas setFatalException en el handle. El catch de abajo NO desactiva esa
+        // bomba: la unica defensa es no llamar. (x_x)
+        final StaticCache2D<GenerationChunkHolder> cache =
+                crearCache(ChunkPos.getX(clave), ChunkPos.getZ(clave));
+        boolean cedida = false;
+        try {
+            if (!dependenciasListas(holder, cache, siguiente)) {
+                return; // PARK: el vecino que falto re-impulsa el cuadrado r8 al completarse (o_-).
+            }
+            if (!this.estado.reclamar(clave, siguiente.getIndex())) {
+                return; // otro lo llevaba: exclusion ganada por el (regla 6) (o_o).
+            }
+            cedida = ejecutar(clave, holder, siguiente, cache);
+        } finally {
+            if (!cedida) {
+                liberar(cache);
+            }
         }
-
-        ejecutar(clave, holder, siguiente);
     }
 
-    /** Ejecuta el paso reclamado: cache, applyStep, releases parejos y destino del futuro (o_o). */
-    private void ejecutar(long clave, GenerationChunkHolder holder, ChunkStatus siguiente) {
+    /**
+     * Cache del paso con loader NULL-SAFE (regla 7): holder ausente = celda vacia; el refcount
+     * SOLO se incrementa si el holder existe. AVISO DE SANGRE (ChunkMap L617-644): con una celda
+     * null el cuerpo NPEa y ChunkMap lo convierte en ReportedException relanzada en el main
+     * thread = server muerto. La red de verdad es la COBERTURA de tickets (ley 4 del plan): el
+     * motor NO inventa holders, el puente los cubre. (o_o)
+     */
+    private StaticCache2D<GenerationChunkHolder> crearCache(int cx, int cz) {
+        return StaticCache2D.create(cx, cz, this.radioCache, (x, z) -> {
+            GenerationChunkHolder g;
+            try {
+                g = this.buscador.buscar(ChunkPos.asLong(x, z));
+            } catch (RuntimeException rehash) {
+                return null;
+            }
+            if (g == null) {
+                return null;
+            }
+            g.increaseGenerationRefCount();
+            return g;
+        });
+    }
+
+    /**
+     * Releases PAREJOS con los creates del loader y null-safe (los huecos no llevan release):
+     * espejo de ChunkGenerationTask.releaseClaim (mu_mu).
+     */
+    private void liberar(StaticCache2D<GenerationChunkHolder> cache) {
+        cache.forEach(g -> {
+            if (g != null) {
+                try {
+                    this.cm.releaseGeneration(g);
+                } catch (Throwable t) {
+                    LOGGER.warn("[pastor] releaseGeneration fallo: {}", t.toString());
+                }
+            }
+        });
+    }
+
+    /**
+     * REGLA 5-BIS: todas las dependencias DIRECTAS del paso presentes, por anillo Chebyshev
+     * (ChunkDependencies trae el status exigido a cada distancia; el anillo 0 es el propio
+     * chunk). Se pregunta por el FUTURO (hecho) y no por el ChunkAccess: un exito de valor null
+     * tambien cuenta como pagado. (x_x)
+     */
+    private boolean dependenciasListas(GenerationChunkHolder holder,
+            StaticCache2D<GenerationChunkHolder> cache, ChunkStatus siguiente) {
+        ChunkDependencies deps =
+                ChunkPyramid.GENERATION_PYRAMID.getStepTo(siguiente).directDependencies();
+        int radio = deps.size() - 1;
+        if (radio < 0) {
+            return true; // EMPTY no exige nada (o_o).
+        }
+        int cx = holder.getPos().x;
+        int cz = holder.getPos().z;
+        for (int dz = -radio; dz <= radio; dz++) {
+            for (int dx = -radio; dx <= radio; dx++) {
+                int d = Math.max(Math.abs(dx), Math.abs(dz));
+                GenerationChunkHolder vecino = d == 0 ? holder : cache.get(cx + dx, cz + dz);
+                if (vecino == null || !hecho(vecino, deps.get(d))) {
+                    PastorContadores.SIN_DEPENDENCIA.incrementAndGet();
+                    return false; // park, jamas applyStep (o_-).
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Ejecuta el paso reclamado. Devuelve true si el cache queda CEDIDO al cierre diferido del
+     * futuro (el cuerpo puede seguir leyendo vecinos en vuelo); false = ya lo solto aqui. (o_o)
+     */
+    private boolean ejecutar(long clave, GenerationChunkHolder holder, ChunkStatus siguiente,
+                             StaticCache2D<GenerationChunkHolder> cache) {
         final int cx = ChunkPos.getX(clave);
         final int cz = ChunkPos.getZ(clave);
         CompletableFuture<ChunkResult<ChunkAccess>> futuro = null;
-        StaticCache2D<GenerationChunkHolder> cache = null;
         try {
-            // Loader NULL-SAFE (regla 7): holder ausente = celda vacia; el refcount SOLO se
-            // incrementa si el holder existe, y el release del finally ignora los nulls (diag12).
-            // AVISO DE SANGRE (ChunkMap L617-644): con una celda null el cuerpo del paso NPEa y
-            // ChunkMap convierte eso en ReportedException, que ADEMAS se relanza en el main
-            // thread (L640-642) = server muerto. La red de seguridad de verdad es la COBERTURA
-            // de tickets (ley 4 del plan): el motor NO inventa holders, el puente los cubre.
-            cache = StaticCache2D.create(cx, cz, this.radioCache, (x, z) -> {
-                GenerationChunkHolder g;
-                try {
-                    g = this.buscador.buscar(ChunkPos.asLong(x, z));
-                } catch (RuntimeException rehash) {
-                    return null;
-                }
-                if (g == null) {
-                    return null;
-                }
-                g.increaseGenerationRefCount();
-                return g;
-            });
             ChunkStep paso = ChunkPyramid.GENERATION_PYRAMID.getStepTo(siguiente);
             futuro = holder.applyStep(paso, this.cm, cache);
         } catch (Throwable explosivo) {
@@ -406,25 +491,11 @@ public final class PastorAvanza {
                         + "ENVENENADA (sin reintento): {}", siguiente, cx, cz,
                         explosivo.toString());
             }
-            return;
-        } finally {
-            if (cache != null) {
-                // Espejo de ChunkGenerationTask.releaseClaim: releases PAREJOS con los creates
-                // (y null-safe: los huecos del loader no llevan release) (mu_mu).
-                cache.forEach(g -> {
-                    if (g != null) {
-                        try {
-                            this.cm.releaseGeneration(g);
-                        } catch (Throwable t) {
-                            LOGGER.warn("[pastor] releaseGeneration fallo: {}", t.toString());
-                        }
-                    }
-                });
-            }
+            return false;
         }
         if (futuro == null) {
             this.estado.caido(clave, siguiente.getIndex());
-            return;
+            return false;
         }
         PastorContadores.PASOS.incrementAndGet();
 
@@ -436,33 +507,37 @@ public final class PastorAvanza {
             // ReportedException...): se cuenta y se suelta el claim (regla 9) (x_x).
             PastorContadores.CICATRICES.incrementAndGet();
             this.estado.caido(clave, siguiente.getIndex());
-            return;
+            return false;
         }
         if (ahora == null) {
-            // PENDIENTE: no se espera. La continuacion es OTRO impulso, armado aqui mismo (regla 9).
+            // PENDIENTE: no se espera. La continuacion es OTRO impulso, armado aqui mismo (regla
+            // 9). El cache viaja con el futuro: el cuerpo puede seguir leyendo vecinos y sus
+            // refcounts no se pueden soltar antes de que termine (mu_mu).
             PastorContadores.EN_VUELO.incrementAndGet();
             futuro.whenComplete((resultado, error) -> cerrarEnVuelo(clave, holder, siguiente,
-                    resultado, error));
-            return;
+                    resultado, error, cache));
+            return true;
         }
         if (!ahora.isSuccess()) {
             this.estado.caido(clave, siguiente.getIndex()); // fallo del paso: status NO cambia.
-            return;
+            return false;
         }
         if (!hecho(holder, siguiente)) {
             // Exito en la copia pero el futuro del holder no quedo pagado: no es nuestro (x_x).
             PastorContadores.CICATRICES.incrementAndGet();
             this.estado.caido(clave, siguiente.getIndex());
-            return;
+            return false;
         }
         PastorContadores.COMPLETADOS.incrementAndGet();
         this.estado.completado(clave, siguiente.getIndex());
         reimpulsar(clave);
+        return false;
     }
 
     /** Cierre de un futuro pendiente: completa el estado, re-impulsa y JAMAS propaga (regla 9). */
     private void cerrarEnVuelo(long clave, GenerationChunkHolder holder, ChunkStatus siguiente,
-                               ChunkResult<ChunkAccess> resultado, Throwable error) {
+                               ChunkResult<ChunkAccess> resultado, Throwable error,
+                               StaticCache2D<GenerationChunkHolder> cache) {
         try {
             if (error != null || resultado == null || !resultado.isSuccess()
                     || !hecho(holder, siguiente)) {
@@ -477,6 +552,8 @@ public final class PastorAvanza {
             PastorContadores.CICATRICES.incrementAndGet();
             LOGGER.warn("[pastor] cierre de futuro fallo en ({},{}): {}",
                     ChunkPos.getX(clave), ChunkPos.getZ(clave), t.toString());
+        } finally {
+            liberar(cache); // el claim del cache termina cuando termina el cuerpo (o_o).
         }
     }
 

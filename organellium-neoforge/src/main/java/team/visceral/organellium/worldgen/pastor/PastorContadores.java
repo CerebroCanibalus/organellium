@@ -14,9 +14,9 @@ public final class PastorContadores {
     public static final AtomicLong IMPULSOS = new AtomicLong();
     /** applyStep ejecutados (el paso se pidio de verdad). (o_O) */
     public static final AtomicLong PASOS = new AtomicLong();
-    /** Pasos cuyo futuro se completo in-situ (sin quedar pendiente). (⌒‿⌒) */
+    /** Pasos cuyo futuro se completo in-situ (sin quedar pendiente). (^_^) */
     public static final AtomicLong COMPLETADOS = new AtomicLong();
-    /** Pasos que quedaron pendientes: thenRun armado, el chunk sigue en vuelo. (μ_μ) */
+    /** Pasos que quedaron pendientes: thenRun armado, el chunk sigue en vuelo. (mu_mu) */
     public static final AtomicLong EN_VUELO = new AtomicLong();
     /** Holder ausente: se suelta, la admision lo re-registrara. (-_-) */
     public static final AtomicLong SIN_HOLDER = new AtomicLong();
@@ -30,6 +30,11 @@ public final class PastorContadores {
     public static final AtomicLong TICKETS_ALTA = new AtomicLong();
     /** Re-empujes de vecinos disparados por una dependencia satisfecha. (^_^) */
     public static final AtomicLong REIMPULSOS = new AtomicLong();
+    /**
+     * Park por DEPENDENCIA DIRECTA ausente (regla 5-bis): el cuerpo habria lanzado y
+     * ChunkMap habria matado el servidor, asi que no se conduce. (x_x)
+     */
+    public static final AtomicLong SIN_DEPENDENCIA = new AtomicLong();
 
     /**
      * Resumen en UNA sola linea, con TODAS las claves (el ledger y el DONE del driver lo leen
@@ -45,6 +50,7 @@ public final class PastorContadores {
                 + " explosiones=" + EXPLOSIONES.get()
                 + " cicatrices=" + CICATRICES.get()
                 + " ticketsAlta=" + TICKETS_ALTA.get()
-                + " reimpulsos=" + REIMPULSOS.get();
+                + " reimpulsos=" + REIMPULSOS.get()
+                + " sinDependencia=" + SIN_DEPENDENCIA.get();
     }
 }

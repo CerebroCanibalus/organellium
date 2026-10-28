@@ -175,12 +175,22 @@ public final class PastorPuente {
                 : ChunkLevel.byStatus(ChunkStatus.STRUCTURE_STARTS);
         int ss = ssIdx();
         for (long k : ringDe(chunkX, chunkZ, ring)) {
-            if (!anillo.add(k)) {
-                continue; // ya exigido en esta sesion (el set es el registro de liberacion). (o_O)
+            if (anillo.add(k)) { // primera vez en la sesion: ticket + demanda + alta (o_O)
+                tix.exigir(k, ss);
+                dm.addTicket(ANILLO_TICKET, new ChunkPos(k), nivelTicket, Unit.INSTANCE);
+                // [DELTA] (2026-10-27) ADR-0020 P3: el anillo TAMBIEN lo conduce el pastor. Dejarlo
+                // solo al ticket dm reimporta la cadencia ajena (ChunkGenerationTask) justo en el
+                // anillo donde el CORE lee (dependencia SS r8 del guardia 5-bis): el borde parquea
+                // esperando a vanilla y el plateau vuelve por la puerta de atras. El ticket sigue
+                // siendo lo que CREA el holder; el impulso es lo que lo mueve. (o_-)
+                est.registrar(k, STATUS_EMPTY);
+                PastorContadores.TICKETS_ALTA.incrementAndGet();
             }
-            tix.exigir(k, ss);
-            PastorContadores.TICKETS_ALTA.incrementAndGet();
-            dm.addTicket(ANILLO_TICKET, new ChunkPos(k), nivelTicket, Unit.INSTANCE);
+            // LATIDO DE ADMISION: se re-impulsa en CADA admision, no solo la primera. Es lo que
+            // reanima un park (SIN_HOLDER porque el holder aun no habia nacido, SIN_PERMISO por el
+            // techo aun sin actualizar) sin timers ni contadores de reintento: el driver admite
+            // decenas de chunks por segundo y el dedupe de la cola hace que esto sea barato. (^o^)
+            av.impulsar(k);
         }
     }
 

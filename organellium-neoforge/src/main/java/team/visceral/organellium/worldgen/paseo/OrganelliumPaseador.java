@@ -238,8 +238,13 @@ public final class OrganelliumPaseador implements Runnable {
     /** Devuelve los pasos (applyStep) gastados por esta entrada en este beat. */
     private int pasear(OrganelliumManifiesto.Entrada e) {
         int pasos = 0;
-        long x = (int) (e.clave >> 32);
-        long z = (int) e.clave;
+        // [DELTA] (2026-10-27) SCAR DEL ESCUADRON: aqui se leia `x = clave >> 32; z = clave` y
+        // ChunkPos.asLong mete X en los 32 BAJOS (asLong = x | z<<32): las coordenadas salian
+        // TRANSPUESTAS. Consecuencia medida en el codigo: el cache se centraba en (z,x) y la
+        // promo preguntaba `productoListo(x,z)` por la celda equivocada -> PROMO_SIN_PRODUCTO en
+        // toda la mitad lejos de la diagonal. Se usa la API de vanilla y se acabo. (x_x)
+        long x = ChunkPos.getX(e.clave);
+        long z = ChunkPos.getZ(e.clave);
         ChunkHolder h;
         try {
             h = this.cm.getUpdatingChunkIfPresent(e.clave);
@@ -417,8 +422,11 @@ public final class OrganelliumPaseador implements Runnable {
             this.escaladas.clear();
         }
         for (Map.Entry<Long, java.util.List<Integer>> en : copia.entrySet()) {
-            int x = (int) ((long) en.getKey() >> 32);
-            int z = (int) (long) en.getKey();
+            // [DELTA] (2026-10-27) mismo scar: clave >> 32 es Z, no X. Con la transposicion se
+            // RETIRABA el ticket de (z,x) y el de (x,z) quedaba HUERFANO en el DistanceManager.
+            // (x_x)
+            int x = ChunkPos.getX(en.getKey());
+            int z = ChunkPos.getZ(en.getKey());
             for (int nivel : en.getValue()) {
                 try {
                     this.dm.removeTicket(PASEO_TICKET, new ChunkPos(x, z), nivel, Unit.INSTANCE);

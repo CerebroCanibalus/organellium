@@ -11,7 +11,7 @@ public final class PastorTickets {
 
     /**
      * Demanda inmutable: el refcount y el objetivo vigente. Inmutable a proposito: dos hilos que
-     * lean la misma entrada nunca ven una pareja a medias. (μ_μ)
+     * lean la misma entrada nunca ven una pareja a medias. (mu_mu)
      */
     private record Demanda(int cuenta, int objetivo) {
     }
@@ -53,7 +53,7 @@ public final class PastorTickets {
         return d == null ? -1 : d.objetivo();
     }
 
-    /** Snapshot ASCENDENTE de claves exigidas (copia: mutar el array no toca el estado). (⌒‿⌒) */
+    /** Snapshot ASCENDENTE de claves exigidas (copia: mutar el array no toca el estado). (^_^) */
     public long[] vivos() {
         long[] buf = new long[Math.max(4, exigidos.size())];
         int n = 0;
