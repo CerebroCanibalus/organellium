@@ -107,6 +107,10 @@ public final class EstructurasSombra {
 
     private static final AtomicInteger NOMBRE = new AtomicInteger();
 
+    /** Posiciones que alguien esta produciendo AHORA (reclamacion: una produccion por posicion). */
+    private static final java.util.Set<Long> EN_CURSO =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private static final java.util.concurrent.ExecutorService HILOS =
             java.util.concurrent.Executors.newFixedThreadPool(4, r -> {
                 Thread t = new Thread(r, "organellium-sombra-" + NOMBRE.incrementAndGet());
@@ -128,11 +132,23 @@ public final class EstructurasSombra {
         long t0 = System.nanoTime();
         for (int x = desdeX; x <= hastaX; x++) {
             for (int z = desdeZ; z <= hastaZ; z++) {
+                long clave = net.minecraft.world.level.ChunkPos.asLong(x, z);
                 if (indice.cubierto(x, z)) {
                     continue;
                 }
-                if (producir(nivel, generador, indice, x, z)) {
-                    hechas++;
+                // [DELTA] (2026-10-28) RECLAMACION: el pre-pase (4 hilos) y el `cubrir` local pueden
+                // ver la misma posicion sin cubrir y producirla LOS DOS. Medido en G19: eso subio
+                // `STRUCTURE_REFERENCES` de 0,804 a 2,111 ms. Con el set de "en curso" cada posicion
+                // se produce UNA vez y el que llega segundo se va sin esperar. (x_x)
+                if (!EN_CURSO.add(clave)) {
+                    continue;
+                }
+                try {
+                    if (!indice.cubierto(x, z) && producir(nivel, generador, indice, x, z)) {
+                        hechas++;
+                    }
+                } finally {
+                    EN_CURSO.remove(clave);
                 }
             }
         }
