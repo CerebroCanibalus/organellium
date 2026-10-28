@@ -107,6 +107,26 @@ public final class OrganelliumGpuRegionProducer {
     public static final String[] MISS_REASONS =
             {"sin-mapa", "sin-lattice", "geometria", "desalineado", "fuera-de-limites"};
 
+    /**
+     * [DELTA] (2026-10-28) ACIERTOS y FALLOS del cache de lattice, contados en el UNICO sitio
+     * donde se consulta. La pregunta que responde: con `REGION_AXIS=4` una "region" es
+     * EXACTAMENTE una celda, asi que si el acierto es ~0 el cache solo ocupa memoria. (x_x)
+     */
+    public static final java.util.concurrent.atomic.AtomicLong ACIERTOS =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong FALLOS =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    private static Lattice latDe(Map<Long, Lattice> perTree, long clave) {
+        Lattice l = perTree.get(clave);   // OJO: NO latDe -> recursion infinita (landmine 26)
+        if (l == null) {
+            FALLOS.incrementAndGet();
+        } else {
+            ACIERTOS.incrementAndGet();
+        }
+        return l;
+    }
+
     private static void miss(int reason) {
         MISS[reason].incrementAndGet();
     }
@@ -129,6 +149,19 @@ public final class OrganelliumGpuRegionProducer {
         for (Map<Long, Lattice> m : REGIONS.values()) {
             vivas += m.size();
         }
+        long bytes = 0L;
+        for (Map<Long, Lattice> m : REGIONS.values()) {
+            for (Lattice l : m.values()) {
+                bytes += (long) l.values.length * 4L;   // float (C1)
+            }
+        }
+        long ac = ACIERTOS.get();
+        long fa = FALLOS.get();
+        // [DELTA] (2026-10-28) EL NUMERO QUE DECIDE el tamano del cache: si `hits` ~ 0, las 48
+        // entradas por filler son memoria muerta y el rediseno es "sin cache". (x_x)
+        sb.append(" hits=").append(ac).append(" misses=").append(fa)
+                .append(" acierto=").append(ac + fa == 0 ? "-" : (100L * ac / (ac + fa)) + "%")
+                .append(" MB=").append(bytes / 1048576L);
         sb.append(" vivas=").append(vivas).append(" arbolesVivos=").append(REGIONS.size())
                 .append(" onda=").append(ONDA.size())
                 .append(" yaEsta=").append(PASADAS_YA_ESTA.get())
@@ -144,7 +177,13 @@ public final class OrganelliumGpuRegionProducer {
      * con idx = i + nx*k + nx*nz*j.
      */
     private static final class Lattice {
-        final double[] values;
+        /**
+         * [DELTA] (2026-10-28) FLOAT, no double: el kernel `upsample` recibe `float*` y
+         * `empaquetarEsqueleto` casteaba a float DESPUES de copiar. Guardabamos el doble de
+         * precision de la que se usa => 113 KB -> 57 KB por entrada (-50 % de los 24 MB medidos).
+         * `float -> double` es implicito, asi que ningun consumidor cambia. (x_x)
+         */
+        final float[] values;
         final int x0, z0, y0;
         final int cellW, cellH;
         final int nx, nz, ny;
@@ -154,9 +193,15 @@ public final class OrganelliumGpuRegionProducer {
          *  monitor: `serve` corre ~1.384 veces por chunk en la ruta critica). */
         volatile long ultimoUso = System.nanoTime();
 
-        Lattice(double[] values, int x0, int z0, int y0, int cellW, int cellH,
+        Lattice(double[] valores, int x0, int z0, int y0, int cellW, int cellH,
                 int nx, int nz, int ny, int minYCell, int countY) {
-            this.values = values;
+            // [DELTA] (2026-10-28) la conversion double->float se hace AQUI, UNA vez por lattice,
+            // en vez de en cada celda que lo sirve. (x_x)
+            float[] f = new float[valores.length];
+            for (int i = 0; i < valores.length; i++) {
+                f[i] = (float) valores[i];
+            }
+            this.values = f;
             this.x0 = x0;
             this.z0 = z0;
             this.y0 = y0;
@@ -232,7 +277,7 @@ public final class OrganelliumGpuRegionProducer {
         if (perTree == null) {
             return false;
         }
-        Lattice lat = perTree.get(regionKey(originOf(startX), originOf(startZ)));
+        Lattice lat = latDe(perTree, regionKey(originOf(startX), originOf(startZ)));
         if (lat == null) {
             return false;
         }
@@ -266,7 +311,7 @@ public final class OrganelliumGpuRegionProducer {
         int oz1 = originOf(startZ + Math.max(0, spanZ - 1));
         for (int ox = ox0; ox <= ox1; ox += REGION_BLOCKS) {
             for (int oz = oz0; oz <= oz1; oz += REGION_BLOCKS) {
-                Lattice lat = perTree.get(regionKey(ox, oz));
+                Lattice lat = latDe(perTree, regionKey(ox, oz));
                 if (lat == null || lat.cellH != cellH || lat.cellW != cellW
                         || lat.minYCell != minYCell || lat.x0 != ox || lat.z0 != oz
                         || lat.ny != nyT) {
@@ -306,7 +351,7 @@ public final class OrganelliumGpuRegionProducer {
         // LA CLAVE ES EL ORIGEN DE LA REGION, no la columna cruda: `x >> 4` solo coincide con
         // `origin >> 4` dentro de los primeros 16 bloques de la region (techo 6,25%, medido
         // 0,17%). Bug encontrado con el sondeo de prewarm 2026-10-18. Lock-free: sin monitor.
-        Lattice lat = perTree.get(regionKey(originOf(startX), originOf(startZ)));
+        Lattice lat = latDe(perTree, regionKey(originOf(startX), originOf(startZ)));
         if (lat == null) {
             miss(1);
             return false;
@@ -413,7 +458,7 @@ public final class OrganelliumGpuRegionProducer {
         // 1) VALIDAR todo antes de escribir una sola celda (todo-o-nada).
         for (int ox = ox0; ox <= ox1; ox += REGION_BLOCKS) {
             for (int oz = oz0; oz <= oz1; oz += REGION_BLOCKS) {
-                Lattice lat = perTree.get(regionKey(ox, oz));
+                Lattice lat = latDe(perTree, regionKey(ox, oz));
                 if (lat == null) {
                     miss(1);
                     sonda("MISS sin-lattice(multi)", compiled, startX, startZ,
@@ -435,7 +480,7 @@ public final class OrganelliumGpuRegionProducer {
         // 2) COSER: cada region escribe su slab (los bordes coinciden: misma densidad).
         for (int ox = ox0; ox <= ox1; ox += REGION_BLOCKS) {
             for (int oz = oz0; oz <= oz1; oz += REGION_BLOCKS) {
-                Lattice lat = perTree.get(regionKey(ox, oz));
+                Lattice lat = latDe(perTree, regionKey(ox, oz));
                 lat.ultimoUso = System.nanoTime();
                 int iBase = (ox - startX) / cellW;
                 int kBase = (oz - startZ) / cellW;
@@ -666,7 +711,7 @@ public final class OrganelliumGpuRegionProducer {
                 boolean faltaAlguno = false;
                 for (OrganelliumDfClCompiler.Compiled c : utiles) {
                     Map<Long, Lattice> perTree = REGIONS.get(fuente(c));
-                    if (perTree == null || perTree.get(regionKey(ox, oz)) == null) {
+                    if (perTree == null || latDe(perTree, regionKey(ox, oz)) == null) {
                         faltaAlguno = true;
                         break;
                     }
@@ -704,7 +749,7 @@ public final class OrganelliumGpuRegionProducer {
                     int dentro = 0;
                     for (OrganelliumDfClCompiler.Compiled c : utiles) {
                         Map<Long, Lattice> perTree = REGIONS.get(fuente(c));
-                        if (perTree != null && perTree.get(regionKey(ox, oz)) != null) {
+                        if (perTree != null && latDe(perTree, regionKey(ox, oz)) != null) {
                             dentro++;
                         }
                     }
