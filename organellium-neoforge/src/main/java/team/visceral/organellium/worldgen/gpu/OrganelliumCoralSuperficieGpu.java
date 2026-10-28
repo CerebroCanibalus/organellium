@@ -573,6 +573,7 @@ public final class OrganelliumCoralSuperficieGpu {
                 (long) CL10.CL_MEM_READ_ONLY | (long) CL10.CL_MEM_COPY_HOST_PTR, bb, err);
         long bufSalida = CL10.clCreateBuffer(ctxPropio, (long) CL10.CL_MEM_WRITE_ONLY,
                 (long) n * 4L, err);
+        GpuPeajes.buffers(2);   // [DELTA] 28/10 peaje: 2 buffers por celda del barrido (x_x)
         if (bufPrevios == 0 || bufSalida == 0 || err.get(0) != CL10.CL_SUCCESS) {
             throw new IllegalStateException("clCreateBuffer(superficie/enviar) fallo (err="
                     + err.get(0) + ")");
@@ -618,6 +619,7 @@ public final class OrganelliumCoralSuperficieGpu {
         PointerBuffer evento = MemoryUtil.memCallocPointer(1);
         int errRead = CL10.clEnqueueReadBuffer(colaE, bufSalida, false, 0L, leido, null,
                 evento);
+        GpuPeajes.lectura((long) n * 4L, 0L);   // [DELTA] 28/10 peaje (x_x)
         if (OrganelliumCoralCuadro.PROFILING) {
             long eRead = System.nanoTime();
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
@@ -645,7 +647,9 @@ public final class OrganelliumCoralSuperficieGpu {
         }
         int cargadas = 0;
         try {
+            long tEsp = GpuPeajes.t0();
             int err = CL10.clWaitForEvents(p.evento);
+            GpuPeajes.espera(tEsp);   // [DELTA] 28/10 peaje: la espera del barrido (x_x)
             if (err != CL10.CL_SUCCESS) {
                 LOGGER.error("[W-GPU superficie] RECOGER: clWaitForEvents fallo con {} ({} ms en"
                         + " vuelo, {} columnas)", err, p.msEnVuelo(), p.n);

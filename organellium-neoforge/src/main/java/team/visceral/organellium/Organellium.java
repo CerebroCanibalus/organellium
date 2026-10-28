@@ -38,6 +38,12 @@ public class Organellium {
     private static String MOD_VERSION;
 
     public Organellium(IEventBus modEventBus) {
+        // [DELTA] (2026-10-28) STACK CANONICO (ley L18): PRIMERA linea del constructor, antes de
+        // que ninguna clase evalue `static final boolean X = getBoolean(...)` (landmine 18: hay
+        // que escribir el valor VIGENTE). Una bandera (-Dorganellium.stack=gpu|cpu) enciende
+        // todas las capas probadas; lo que el usuario pase explicito se respeta.
+        team.visceral.organellium.worldgen.StackCanonico.aplicar(); // (^o^)
+
         var modContainer = ModList.get().getModContainerById(MODID).orElseThrow();
         MOD_VERSION = modContainer.getModInfo().getVersion().toString();
         modContainer.registerExtensionPoint(IConfigScreenFactory.class, (mc, screen) -> new OrganelliumVideoOptionsScreen(screen, OrganelliumVideoOptionsScreen.makePages()));

@@ -837,11 +837,14 @@ public final class OrganelliumCoralRinon {
             }
             N_EXTRA.addAndGet(nF);
         }
+        long pHoj = GpuPeajes.t0();
         Hojas hojas = REJILLA_GPU ? loteHojasTodo(minGX, minGY, minGZ, gsX, gsY, gsZ,
                 router, random) : null;
+        GpuPeajes.hito(GpuPeajes.HOJAS, pHoj);   // [DELTA] 28/10 peaje: GPU + readback (x_x)
         if (hojas == null) {
             return null;
         }
+        long pRan = GpuPeajes.t0();
         int[] centros = new int[celdas * 3];
         int[] c = new int[3];
         for (int j = 0; j < gsY; j++) {
@@ -855,7 +858,9 @@ public final class OrganelliumCoralRinon {
                 }
             }
         }
+        GpuPeajes.hito(GpuPeajes.RANGO, pRan);   // [DELTA] 28/10 peaje: RNG posicional en el HOST (x_x)
         OrganelliumGpuRinon.AguaGlobal g = params.global();
+        long pEns = GpuPeajes.t0();
         long[] bufs = OrganelliumGpuRinon.ensamblarEn(dev, centros,
                 hojas.erosion, hojas.depth, hojas.flood, hojas.spread, hojas.lava,
                 tab.plano(), tab.origenX(), tab.origenZ(), tab.lado(), tab.nx(), tab.nz(),
@@ -863,6 +868,7 @@ public final class OrganelliumCoralRinon {
                 g.nivelLava(), g.nivelAgua(), g.tipoAgua(),
                 net.minecraft.world.level.dimension.DimensionType.WAY_BELOW_MIN_Y,
                 celdas);
+        GpuPeajes.hito(GpuPeajes.ENSAMBLAR, pEns);
         if (bufs == null) {
             return null;
         }

@@ -1,0 +1,13 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "team.visceral.organellium.polisoma.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "IHeightmapWriter",
+    "MixinPolisomaHeightmap",
+    "MixinPolisomaOre"
+  ],
+  "client": [],
+  "server": []
+}

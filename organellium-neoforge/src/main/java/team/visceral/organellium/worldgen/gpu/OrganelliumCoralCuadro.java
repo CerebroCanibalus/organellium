@@ -175,7 +175,10 @@ public final class OrganelliumCoralCuadro {
         OrganelliumCoralGpu.Construccion cons =
                 OrganelliumCoralGpu.construccion(dev, bx, by, bz, bits);
         long bufLat = cons.bufLat(sesion.fillerCount() * celda.latSize());
-        if (!sesion.medulaEnGpu(bufLat, cons.bufField())) {
+        long pMed = GpuPeajes.t0();   // [DELTA] 28/10 peaje: la medula por celda (x_x)
+        boolean medOk = sesion.medulaEnGpu(bufLat, cons.bufField());
+        GpuPeajes.hito(GpuPeajes.MEDULA, pMed);
+        if (!medOk) {
             return null;
         }
         long t1 = System.nanoTime();
@@ -222,7 +225,10 @@ public final class OrganelliumCoralCuadro {
         // asi que los ~20 s por entrega estan AQUI (esqueleto, subida, corona, monda o enviar).
         StringBuilder repS = PROFILING ? new StringBuilder(128) : null;
         long hMed0 = hito(dev, "arranqueS", repS, 0);
-        if (!sesion.medulaEnGpu(bufLat, cons.bufField())) {
+        long pMed = GpuPeajes.t0();   // [DELTA] 28/10 peaje: la medula por celda (x_x)
+        boolean medOk = sesion.medulaEnGpu(bufLat, cons.bufField());
+        GpuPeajes.hito(GpuPeajes.MEDULA, pMed);
+        if (!medOk) {
             return null;
         }
         long hMed1 = hito(dev, "medulaGpu", repS, hMed0);
@@ -252,11 +258,14 @@ public final class OrganelliumCoralCuadro {
         private final long t2;
         /** [DELTA] El barrido de superficies EN VUELO (su cola es propia: solapa de verdad). */
         private final OrganelliumCoralSuperficieGpu.Pendiente sup;
+        /** [DELTA] (2026-10-28) La copia de alturas EN VUELO (ADR-0027 D1). */
+        private final OrganelliumCoralGpu.CopiaAlturas alturas;
 
         private EnVuelo(OrganelliumCoral.Cell celda, Ajustes a,
                         OrganelliumCoralGpu.Construccion cons,
                         OrganelliumCoralRinon.Tablero tablero, long t0, long t1, long t2,
-                        OrganelliumCoralSuperficieGpu.Pendiente sup) {
+                        OrganelliumCoralSuperficieGpu.Pendiente sup,
+                        OrganelliumCoralGpu.CopiaAlturas alturas) {
             this.celda = celda;
             this.a = a;
             this.cons = cons;
@@ -265,6 +274,7 @@ public final class OrganelliumCoralCuadro {
             this.t1 = t1;
             this.t2 = t2;
             this.sup = sup;
+            this.alturas = alturas;
         }
 
         /** La celda que se esta cociendo (para la sonda y para el que la pida). */
@@ -291,6 +301,9 @@ public final class OrganelliumCoralCuadro {
      */
     public static EnVuelo faseEnviar(OrganelliumCoral.Cell celda, Ajustes a,
                                      OrganelliumCoralGpu.Construccion cons, long t0, long t1) {
+        // [DELTA] 28/10 peaje: denominador de los ratios. Va AQUI porque el camino vivo del
+        // latido entra por `sembrarResidente` -> `faseEnviar`, no por `producir()`. (x_x)
+        GpuPeajes.celda();
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         int bx = celda.blocksX();
         int by = celda.blocksY();
@@ -342,7 +355,14 @@ public final class OrganelliumCoralCuadro {
                     mxAltoQ < 0 ? "-" : String.valueOf(celda.startZ() + mxAltoQ / (bx * by)));
         }
         long bufBarba = cons.bufBeard(barba);
-        OrganelliumCoralGpu.corona(dev, cons, bufBarba, bx, by, bz, (float) a.threshold());
+        // [DELTA] (2026-10-28, ADR-0027 D1) LA CORONA NO SE ESPERA AQUI: el kernel se encola con
+        // evento y la copia va por la cola de descarga; se recoge en la cosecha, cuando el host
+        // necesita las alturas. Con el flag apagado, `corona` bloqueante de siempre.
+        OrganelliumCoralGpu.CopiaAlturas alturas = OrganelliumCoralGpu.coronaAsync(dev, cons,
+                bufBarba, bx, by, bz, (float) a.threshold());
+        if (alturas == null) {
+            OrganelliumCoralGpu.corona(dev, cons, bufBarba, bx, by, bz, (float) a.threshold());
+        }
         long hF1 = hito(dev, "corona", repF, hF0);
         OrganelliumCoralGpu.monda(dev, cons, bufBarba, bx, by, bz, a.banda(), (float) a.threshold());
         long hF2 = hito(dev, "monda", repF, hF1);
@@ -384,7 +404,7 @@ public final class OrganelliumCoralCuadro {
                     "[W-GPU coral] repartoFase celda({},{}) {}",
                     celda.startX(), celda.startZ(), repF);
         }
-        return new EnVuelo(celda, a, cons, tablero, t0, t1, t2, sup);
+        return new EnVuelo(celda, a, cons, tablero, t0, t1, t2, sup, alturas);
     }
 
     /** [DELTA] La cadena residente (el campo ya esta en {@code cons.bufField()}). */
@@ -419,6 +439,7 @@ public final class OrganelliumCoralCuadro {
         // (corona+monda encoladas sin finish): ese "arrastre" tambien es coste de la celda.
         StringBuilder reparto = PROFILING ? new StringBuilder(128) : null;
         long hFase = hito(dev, "arranque", reparto, 0);
+        long pSup = GpuPeajes.t0();
         int precargadasTablero = e.sup != null
                 ? OrganelliumCoralSuperficieGpu.recoger(e.sup)
                 : (OrganelliumCoralRinon.PRECARGAR
@@ -426,6 +447,7 @@ public final class OrganelliumCoralCuadro {
                                 new OrganelliumCoralRinon.Parametros(a.global(), a.minY(),
                                         a.altura(), a.cellHeight()), tablero)
                         : 0);
+        GpuPeajes.hito(GpuPeajes.SUPERFICIES, pSup);
         long hSup = hito(dev, "superficies", reparto, hFase);
         if (SONDA_CUADRO.get() <= 8) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
@@ -436,6 +458,12 @@ public final class OrganelliumCoralCuadro {
         // rinon consume sus buffers (los 3 uploads de tablas y el bucle CPU desaparecen).
         // Cualquier fallo (tablero incompleto, build, kernel) cae al camino CPU integro: los
         // valores son los mismos, el camino nuevo solo se salta idas y vueltas.
+        // [DELTA] (2026-10-28, ADR-0027 D1) PRIMER USO DE LAS ALTURAS EN EL HOST: la copia lleva
+        // desde faseEnviar solapando con el tablero y las superficies. Aqui se paga, una vez.
+        if (e.alturas != null) {
+            OrganelliumCoralGpu.recogerAlturas(cons, e.alturas);
+        }
+        long pRin = GpuPeajes.t0();
         var rejillaDev = OrganelliumCoralRinon.ENSAMBLE_RINON
                 ? OrganelliumCoralRinon.rejillaEnDispositivo(dev, a.router(), a.azar(),
                         new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
@@ -468,6 +496,7 @@ public final class OrganelliumCoralCuadro {
                     OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
                     cons.bufField(), cons.bufHeights(), cons.bufFluido());
         }
+        GpuPeajes.hito(GpuPeajes.RINON, pRin);
         long hRin = hito(dev, "rinon", reparto, hTab);
         long t3 = System.nanoTime();
 
@@ -482,6 +511,7 @@ public final class OrganelliumCoralCuadro {
 
         // 5) las reglas de superficie: las tablas por columna en la CPU (son decisiones
         // discretas y memoizables) y la maquina de estados en la GPU.
+        long pReg = GpuPeajes.t0();
         var programa = OrganelliumCoralReglas.compilar(a.reglas(), paleta.idPorEstado(),
                 a.minGenY(), a.genDepth());
         long t5a = System.nanoTime();
@@ -516,6 +546,7 @@ public final class OrganelliumCoralCuadro {
             OrganelliumCoralReglas.aplicarEn(dev, programa, tablasReglas, cons.bufIds(),
                     cons.bufTopes(), bx, by, bz, bx0, by0, bz0, idRoca, idAgua, idLava, idAire);
         }
+        GpuPeajes.hito(GpuPeajes.REGLAS, pReg);   // [DELTA] 28/10 peaje: tabla+topes+reglas (x_x)
         long hReg;
         if (OrganelliumCoralGpu.SIN_DRENES) {
             // [DELTA] (2026-10-26) EL UNICO DRENaje de la cadena: los kernels de la celda se
@@ -1146,8 +1177,10 @@ public final class OrganelliumCoralCuadro {
         for (int i = 0; i < cuentasInt.length; i++) {
             cuentasInt[i] = org.lwjgl.BufferUtils.createIntBuffer(secTotalCuadro);
         }
+        long pEmp = GpuPeajes.t0();
         long evento = OrganelliumCoralGpu.empaquetarEncolar(dev, cons, bx, by, bz,
                 cuentas[0], cuentas[1], cuentas[2], cuentas[3], staging, cuentasInt);
+        GpuPeajes.hito(GpuPeajes.EMPAQUETAR, pEmp);
         hito(dev, "empaquetar", reparto, hReg);
         String perfil = GpuPerfil.volcar(dev.queue());
         if (PROFILING && reparto != null) {
@@ -1650,8 +1683,10 @@ public final class OrganelliumCoralCuadro {
         for (int i = 0; i < nNodosRuido; i++) {
             pedidos.add(ruidosNodo[i]);
         }
+        long pRui = GpuPeajes.t0();
         java.util.List<double[]> varias = OrganelliumCoralRuidosGpu.columnasVarias(
                 pedidos, colX, colZ);
+        GpuPeajes.hito(GpuPeajes.TABLA_RUIDOS, pRui);
         double[] gSup = varias == null ? null : varias.get(0);
         double[] gSupSec = varias == null ? null : varias.get(1);
         net.minecraft.world.level.levelgen.PositionalRandomFactory azar = OrganelliumCoralRuidosGpu.azar(ss);
@@ -1858,6 +1893,7 @@ public final class OrganelliumCoralCuadro {
         // [DELTA] (2026-10-26) CENSO DEL CUBO `tabla` (23-184 ms): antes se medía entero y no se
         // sabía qué parte era arbol, rejilla, ruidos, bioma o kernel. Con estas 5 marcas el censo
         // dice cuál manda y deja de adivinar. (o_O)
+        long tCpuReglas = GpuPeajes.t0();   // [DELTA] 28/10: prologo de CPU por celda (x_x)
         long c0 = System.nanoTime();
         var sistema = a.estado().surfaceSystem();
         List<Object> nodosBioma = OrganelliumCoralReglas.nodosDeBioma(a.reglas());
@@ -1901,8 +1937,32 @@ public final class OrganelliumCoralCuadro {
         for (int i = 0; i < nNodosRuido; i++) {
             pedidos.add(ruidosNodo[i]);
         }
-        java.util.List<double[]> varias = OrganelliumCoralRuidosGpu.columnasVarias(
-                pedidos, colX, colZ);
+        GpuPeajes.hito(GpuPeajes.TABLA_CPU, tCpuReglas);
+        long pRui = GpuPeajes.t0();
+        // [DELTA] (2026-10-28, ADR-0027 E3) DOS CAMINOS, y el de siempre NO se toca:
+        //  - sin `lote.async`: `columnasVarias` (bloqueante) y LUEGO `hostPorColumna`, igual que
+        //    antes de este cambio (el orden importa: se midio romper la paridad al reordenarlo).
+        //  - con `lote.async`: encolar -> `hostPorColumna` -> una sola lectura (el solape).
+        OrganelliumGpuDfKernels.Lote ruidosEnVuelo = OrganelliumGpuDfKernels.LOTE_ASYNC
+                ? OrganelliumCoralRuidosGpu.columnasVariasEncolar(pedidos, colX, colZ)
+                : null;
+        java.util.List<double[]> varias = null;
+        HostReglas host;
+        if (ruidosEnVuelo == null) {
+            varias = OrganelliumCoralRuidosGpu.columnasVarias(pedidos, colX, colZ);
+            GpuPeajes.hito(GpuPeajes.TABLA_RUIDOS, pRui);
+            long pHost = GpuPeajes.t0();
+            host = hostPorColumna(baseX, baseZ, bx, bz, alturas, a,
+                    OrganelliumCoralRuidosGpu.azar(ss), quartX, tablaBiomas, nCols);
+            GpuPeajes.hito(GpuPeajes.TABLA_HOST, pHost);
+        } else {
+            GpuPeajes.hito(GpuPeajes.TABLA_RUIDOS, pRui);
+            long pHost = GpuPeajes.t0();
+            host = hostPorColumna(baseX, baseZ, bx, bz, alturas, a,
+                    OrganelliumCoralRuidosGpu.azar(ss), quartX, tablaBiomas, nCols);
+            GpuPeajes.hito(GpuPeajes.TABLA_HOST, pHost);
+            varias = OrganelliumGpuDfKernels.recogerLote(ruidosEnVuelo);
+        }
         if (varias == null) {
             return null;
         }
@@ -1913,8 +1973,6 @@ public final class OrganelliumCoralCuadro {
         for (int i = 0; i < nNodosRuido; i++) {
             System.arraycopy(varias.get(2 + i), 0, gNodos, i * nCols, nCols);
         }
-        HostReglas host = hostPorColumna(baseX, baseZ, bx, bz, alturas, a,
-                OrganelliumCoralRuidosGpu.azar(ss), quartX, tablaBiomas, nCols);
         long c4 = System.nanoTime();
         // [DELTA] (2026-10-26) EL KERNEL INDEXA EL BIOMA POR **COLUMNA**, NO POR QUART.
         // EL BUG QUE ARREGLA (el de la arena roja en parches cuadrados): aqui se COLAPSABA el
@@ -1939,10 +1997,12 @@ public final class OrganelliumCoralCuadro {
         // (mismo valor que un id sin mascara en el camino CPU).
         long[] tabla = new long[Math.max(1, Math.max(mascaras.length, maxId + 1))];
         System.arraycopy(mascaras, 0, tabla, 0, mascaras.length);
+        long pKer = GpuPeajes.t0();
         long[] salida = OrganelliumCoralReglas.tablasEn(OrganelliumGpuDevice.get(), gSup, gSupSec, gNodos,
                 host.jit, esquinas, quartIds, tabla, host.frio, alturas,
                 baseX, baseZ, bx, bz, quartX, celdaBaseX, celdaBaseZ, celdasX,
                 nNodosRuido, rpc, nCols);
+        GpuPeajes.hito(GpuPeajes.TABLA_KERNEL, pKer);
         if (Boolean.getBoolean("organellium.gpu.profiling")
                 && CENSO_TABLA.incrementAndGet() <= 24) {
             long c5 = System.nanoTime();

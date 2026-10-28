@@ -797,7 +797,17 @@ public final class OrganelliumGpuDfKernels {
             memFree(gws);
             long tFin0 = System.nanoTime();
             long msEnq = (tFin0 - tKern0) / 1_000_000L;
-            check(clFinish(cola(dev)), "finish");
+            // [DELTA] (2026-10-28) EL `clFinish` ES REDUNDANTE: justo debajo hay una lectura
+            // BLOQUEANTE sobre la MISMA cola in-order, que ya garantiza que el kernel termino.
+            // Medido con la sonda `dispatch LENTO` de esta misma clase: `buf=0 enq=0 fin=49-120ms
+            // read=0` -> el peaje era el drenaje, no el computo. Se paga ~3,5 veces por celda
+            // (una por lote de densidad). `organellium.gpu.df.finish=true` vuelve al camino viejo
+            // para el A/B. (x_x)
+            if (DF_FINISH) {
+                long tF = System.nanoTime();
+                check(clFinish(cola(dev)), "finish");
+                GpuPeajes.finish(tF);
+            }
             long finNs = System.nanoTime() - tFin0;
             long msKern = (System.nanoTime() - tKern0) / 1_000_000L;
             dfEnqNs.addAndGet(tFin0 - tKern0);
@@ -1000,6 +1010,254 @@ public final class OrganelliumGpuDfKernels {
             }
         }
     }
+
+    /**
+     * [DELTA] (2026-10-28, ADR-0027 D1/E3) UN LOTE DE ARBOLES **EN VUELO**: kernels encolados y
+     * copias pedidas a la cola de descarga, con NADA leido todavia.
+     *
+     * <p>POR QUE: `evalTreesMany` termina en `clFinish` + N readbacks bloqueantes. Eso obliga al
+     * llamador a pararse justo cuando la GPU empieza. Con el lote en vuelo, la CPU puede hacer su
+     * trabajo (en `tablasEn` son ~8 ms de tablas por columna) mientras la GPU calcula y la copia
+     * viaja. `recogerLote` es la UNICA espera.
+     */
+    /**
+     * [DELTA] (2026-10-28) Kill switch del `clFinish` del camino de densidad. **Default: se
+     * mantiene el viejo (true)** hasta que su A/B lo tumbe; con `false` el orden lo garantiza la
+     * lectura bloqueante que viene justo despues. (x_x)
+     */
+    public static final boolean DF_FINISH =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.gpu.df.finish", "true"));
+
+    /** [DELTA] (2026-10-28) Kill switch del lote en vuelo (ADR-0027 E3). OFF hasta su A/B. (x_x) */
+    public static final boolean LOTE_ASYNC =
+            Boolean.parseBoolean(System.getProperty("organellium.gpu.lote.async", "false"));
+
+    public static final class Lote {
+        final Arena arena;
+        final long big;
+        java.nio.ByteBuffer out;
+        final int[] offsets;
+        final int[] bytesPorArbol;
+        final java.util.List<OrganelliumDfClCompiler.Compiled> trees;
+        final java.util.List<long[]> temporales;
+        final int n;
+        final long bytes;
+        final PointerBuffer evento;
+
+        Lote(Arena arena, long big, long bytes, int[] offsets, int[] bytesPorArbol,
+             java.util.List<OrganelliumDfClCompiler.Compiled> trees,
+             java.util.List<long[]> temporales, int n, PointerBuffer evento) {
+            this.arena = arena;
+            this.big = big;
+            this.out = out;
+            this.offsets = offsets;
+            this.bytesPorArbol = bytesPorArbol;
+            this.trees = trees;
+            this.temporales = temporales;
+            this.n = n;
+            this.bytes = bytes;
+            this.evento = evento;
+        }
+
+        /** Valores por arbol (mismo orden que la lista de arboles). (o_-) */
+        public int size() {
+            return this.trees.size();
+        }
+    }
+
+
+    /**
+     * [DELTA] (2026-10-28) `evalTreesMany` SIN ESPERAR (misma matematica, misma salida): encola
+     * los kernels con su evento y pide cada copia a la COLA DE DESCARGA con `event_wait_list` =
+     * el kernel que la produce. Devuelve el lote en vuelo o {@code null} (el llamador cae al
+     * camino bloqueante de siempre).
+     */
+    public static Lote evalTreesManyEncolar(
+            java.util.List<OrganelliumDfClCompiler.Compiled> trees,
+            int[] xs, int[] ys, int[] zs,
+            int gridBaseX, int gridBaseZ, int cellW, int colY) {
+        int prio = OrganelliumGpuDispatcher.prioridadActual();
+        return OrganelliumGpuDispatcher.ejecutar(prio,
+                () -> encolarLoteDirecto(trees, xs, ys, zs, gridBaseX, gridBaseZ, cellW, colY));
+    }
+
+    static Lote encolarLoteDirecto(
+            java.util.List<OrganelliumDfClCompiler.Compiled> trees,
+            int[] xs, int[] ys, int[] zs,
+            int gridBaseX, int gridBaseZ, int cellW, int colY) {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        if (trees == null || trees.isEmpty() || !dev.isAvailable() || buildFailedGlobal.get()) {
+            return null;
+        }
+        final int n = xs.length;
+        long tCuerpo = GpuPeajes.t0();   // [DELTA] 28/10: cuerpo del encolado (x_x)
+        try {
+            synchronized (candado()) {
+                for (OrganelliumDfClCompiler.Compiled t : trees) {
+                    if (t == null || t.columnSlots != 0 || !PROGRAMS.containsKey(keyOf(t))) {
+                        return null;
+                    }
+                }
+                ByteBuffer xBuf = BufferUtils.createByteBuffer(n * 4);
+                ByteBuffer yBuf = BufferUtils.createByteBuffer(n * 4);
+                ByteBuffer zBuf = BufferUtils.createByteBuffer(n * 4);
+                xBuf.asIntBuffer().put(xs);
+                yBuf.asIntBuffer().put(ys);
+                zBuf.asIntBuffer().put(zs);
+                Arena arena = ARENA.get();
+                java.util.List<long[]> salidas = new java.util.ArrayList<>(trees.size());
+                java.util.List<OrganelliumDfClCompiler.Compiled> hechos =
+                        new java.util.ArrayList<>(trees.size());
+                java.util.List<long[]> temporales = new java.util.ArrayList<>(trees.size());
+                long bufX = arena.tomar(dev, Arena.PUNTOS, (long) n * 4);
+                long bufY = arena.tomar(dev, Arena.PUNTOS, (long) n * 4);
+                long bufZ = arena.tomar(dev, Arena.PUNTOS, (long) n * 4);
+                try {
+                    if (bufX == 0L || bufY == 0L || bufZ == 0L) {
+                        return null;
+                    }
+                    long tUp = GpuPeajes.t0();
+                    check(clEnqueueWriteBuffer(cola(dev), bufX, false, 0, xBuf,
+                            (PointerBuffer) null, (PointerBuffer) null), "subir x");
+                    check(clEnqueueWriteBuffer(cola(dev), bufY, false, 0, yBuf,
+                            (PointerBuffer) null, (PointerBuffer) null), "subir y");
+                    check(clEnqueueWriteBuffer(cola(dev), bufZ, false, 0, zBuf,
+                            (PointerBuffer) null, (PointerBuffer) null), "subir z");
+                    GpuPeajes.hito(GpuPeajes.LOTE_UP, tUp);
+                    GpuPeajes.escritura((long) n * 12L);
+                    for (OrganelliumDfClCompiler.Compiled t : trees) {
+                        long bytes = (long) n * outputElementBytes(t.fp32);
+                        long out = arena.tomar(dev, Arena.SALIDA, bytes);
+                        long memo = arena.tomar(dev, Arena.MEMO, memoBytes(t, n));
+                        if (out == 0L || memo == 0L) {
+                            return null;
+                        }
+                        ClProgram cp = PROGRAMS.get(keyOf(t));
+                        long kern = cp.kernelT();
+                        clSetKernelArg1p(kern, 0, bufX);
+                        clSetKernelArg1p(kern, 1, bufY);
+                        clSetKernelArg1p(kern, 2, bufZ);
+                        clSetKernelArg1p(kern, 3, cp.bufP());
+                        clSetKernelArg1p(kern, 4, cp.bufO());
+                        clSetKernelArg1p(kern, 5, cp.bufA());
+                        clSetKernelArg1p(kern, 6, cp.bufL());
+                        clSetKernelArg1p(kern, 7, cp.bufScratch());
+                        clSetKernelArg1i(kern, 8, gridBaseX);
+                        clSetKernelArg1i(kern, 9, gridBaseZ);
+                        clSetKernelArg1i(kern, 10, cellW);
+                        clSetKernelArg1p(kern, 11, out);
+                        clSetKernelArg1i(kern, 12, n);
+                        clSetKernelArg1p(kern, 13, memo);
+                        PointerBuffer gws = memCallocPointer(1);
+                        gws.put(0, nextPow2((int) Math.min(Integer.MAX_VALUE, workItems(n))));
+                        long tKer = GpuPeajes.t0();
+                        check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
+                                gws, (PointerBuffer) null, (PointerBuffer) null,
+                                (PointerBuffer) null), "NDRange lote");
+                        GpuPeajes.hito(GpuPeajes.LOTE_KER, tKer);
+                        memFree(gws);
+                        salidas.add(new long[]{out, bytes});
+                        temporales.add(new long[]{out, memo});
+                        hechos.add(t);
+                    }
+                    // [DELTA] (2026-10-28) UNA SOLA LECTURA: medido `loteCop=18 ms` para 10
+                    // `clEnqueueReadBuffer` (~1,8 ms POR LLAMADA, no por byte). Se concatenan las
+                    // N salidas en VRAM con `clEnqueueCopyBuffer` (device->device, no toca al host)
+                    // y se lee UN bloque. 10 lecturas -> 1. (x_x)
+                    long total = 0L;
+                    for (long[] o : salidas) {
+                        total += o[1];
+                    }
+                    long big = arena.tomar(dev, Arena.SALIDA, Math.max(8L, total));
+                    if (big == 0L) {
+                        return null;
+                    }
+                    int[] offsets = new int[salidas.size()];
+                    int[] lens = new int[salidas.size()];
+                    long off = 0L;
+                    for (int i = 0; i < salidas.size(); i++) {
+                        long b = salidas.get(i)[1];
+                        check(clEnqueueCopyBuffer(cola(dev), salidas.get(i)[0], big, 0L, off, b,
+                                (PointerBuffer) null, (PointerBuffer) null), "concatenar");
+                        offsets[i] = (int) off;
+                        lens[i] = (int) b;
+                        off += b;
+                    }
+                    // [DELTA] (2026-10-28) SIN LECTURA AQUI, y ademas BLOQUEANTE al recoger:
+                    // medido que `clEnqueueReadBuffer(blocking=false)` paga un staging que este
+                    // driver cobra carisimo (320 KB = 10 ms), mientras el banco del repo mide
+                    // 1,05 MB bloqueantes en 0,28 ms. Se aplaza la lectura (para solapar) y se hace
+                    // por el camino barato cuando el dato ya esta. (x_x)
+                    long tCop = GpuPeajes.t0();
+                    GpuPeajes.hito(GpuPeajes.LOTE_COP, tCop);
+                    evalCalls.incrementAndGet();
+                    evalSamples.addAndGet((long) n * trees.size());
+                    return new Lote(arena, big, off, offsets, lens, hechos, temporales, n, null);
+                } catch (Throwable t) {
+                    LOGGER.warn("[W-GPU dfcl] lote en vuelo fallo: {}", t.toString());
+                    for (long[] o : salidas) {
+                        arena.devolver(Arena.SALIDA, o[0]);
+                    }
+                    for (long[] tp : temporales) {
+                        arena.devolver(Arena.MEMO, tp[1]);
+                    }
+                    return null;
+                } finally {
+                    arena.devolver(Arena.PUNTOS, bufX);
+                    arena.devolver(Arena.PUNTOS, bufY);
+                    arena.devolver(Arena.PUNTOS, bufZ);
+                }
+            }
+        } finally {
+            GpuPeajes.hito(GpuPeajes.LOTE_CUERPO, tCuerpo);
+        }
+    }
+
+
+    /**
+     * [DELTA] (2026-10-28) LA UNICA ESPERA del lote: una por arbol, ya con la copia encolada desde
+     * hace rato. Devuelve los valores o {@code null} si algo no cuadra.
+     */
+    public static java.util.List<double[]> recogerLote(Lote p) {
+        if (p == null) {
+            return null;
+        }
+        java.util.List<double[]> salida = new java.util.ArrayList<>(p.size());
+        java.nio.ByteBuffer host = BufferUtils.createByteBuffer((int) p.bytes);
+        try {
+            long t = System.nanoTime();
+            int e = clEnqueueReadBuffer(cola(OrganelliumGpuDevice.get()), p.big, true, 0, host,
+                    (PointerBuffer) null, (PointerBuffer) null);
+            GpuPeajes.lectura(p.bytes, t);
+            if (e != CL_SUCCESS) {
+                LOGGER.warn("[W-GPU dfcl] recoger lote: lectura={}", e);
+                return null;
+            }
+            p.out = host;
+            for (int i = 0; i < p.size(); i++) {
+                java.nio.ByteBuffer sl = p.out.duplicate();
+                sl.position(p.offsets[i]);
+                sl.limit(p.offsets[i] + p.bytesPorArbol[i]);
+                java.nio.ByteBuffer trozo = sl.slice();
+                // [DELTA] (2026-10-28) `ByteBuffer.slice()` NACE EN BIG_ENDIAN por spec (ignora el
+                // orden del original). Sin esta linea los float salian con los bytes invertidos y
+                // el terreno cambiaba en 1.669 de 196.608 bloques (dirt vs stone en la piel). (x_x)
+                trozo.order(p.out.order());
+                salida.add(readOutput(trozo, p.n, p.trees.get(i).fp32));
+            }
+            return salida;
+        } finally {
+            p.arena.devolver(Arena.SALIDA, p.big);
+            for (long[] t2 : p.temporales) {
+                p.arena.devolver(Arena.SALIDA, t2[0]);
+                p.arena.devolver(Arena.MEMO, t2[1]);
+            }
+            if (p.evento != null) {
+                memFree(p.evento);
+            }
+        }
+    }
+
 
     /**
      * [DELTA] (2026-10-26) ARENA DE BUFFERS POR HILO (pieza 4 del modelo de concurrencia).

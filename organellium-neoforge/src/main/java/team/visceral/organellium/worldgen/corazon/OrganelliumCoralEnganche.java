@@ -58,7 +58,7 @@ public final class OrganelliumCoralEnganche {
 
     /** El interruptor del enganche (ausente = false: el coral NO toca el pipeline). */
     public static final boolean ACTIVO =
-            Boolean.parseBoolean(System.getProperty("organellium.coral.enabled", "false"));
+            Boolean.parseBoolean(System.getProperty("organellium.coral.enabled", "true"));
 
     // [LAPIDA] (2026-10-24) El PREWARM del Corazon (las 8 vecinas) ELIMINADO por orden del
     // General: MEDIDO hit 0,45 con el vs 0,62 sin el (prewarmoff) — multiplicaba la demanda
@@ -215,7 +215,7 @@ public final class OrganelliumCoralEnganche {
      * (`FastNoise`). Este flag NO toca el fill: solo quien produce.
      */
     private static final boolean PRODUCTOR =
-            Boolean.parseBoolean(System.getProperty("organellium.coral.productor", "false"));
+            Boolean.parseBoolean(System.getProperty("organellium.coral.productor", "true"));
 
     private static final Map<ServerLevel, Estado> ESTADOS = new WeakHashMap<>();
 
@@ -420,10 +420,24 @@ public final class OrganelliumCoralEnganche {
         }
         est.cuadros.put(celda.clave(), cuadro);
         est.producidas++;
+        // [DELTA] (2026-10-27) ADR-0019 W2-fix (cicatrices w2ab fl=2): CON PRODUCTO EN LA MANO
+        // LA CELDA YA NO PUEDE SER CONDENADA. El camino de espera-con-plazo hacia
+        // putIfAbsent(FALSE) despues de agotarse; si el cuadro caia en ese Milisegundo, la
+        // celda quedaba "decidida vanilla" CON cuadro residente - y la promo (u otro chunk por
+        // el gancho) leia FALSE y cedia lo que ya tenia producto. putIfAbsent(TRUE) aqui: la
+        // condena solo puede nacer de una espera que NUNCA vio producto (decidida sigue null),
+        // y nuestra publicacion la gana por CAS. Invariante "la celda es atomica" reforzado.
+        est.decididas.putIfAbsent(celda.clave(), Boolean.TRUE);
         CeldaSync sinA = est.sync.get(celda.clave());
         if (sinA != null) {
             sinA.publicar();
         }
+        // [DELTA] (2026-10-27) ADR-0019 W2: EL MOMENTO PROMO. El cuadro ES el producto:
+        // ofrecer las 16 claves al manifiesto aqui = los futuros NOISE/SURFACE se completan
+        // en el beat del paseador ANTES de que la cadena reactiva pague sus hops de mailbox.
+        // ⊘ trabajo de producto aqui (O(16) map-ops; el flag OFF = return en la 1a linea).
+        team.visceral.organellium.worldgen.paseo.OrganelliumPromocion
+                .ofrecerCeldaPublicada(celda.chunkX(), celda.chunkZ());
     }
 
     /** [DELTA] La ultima `producidas` que se logueo (para no inundar el log). */
@@ -441,6 +455,54 @@ public final class OrganelliumCoralEnganche {
     /** [DELTA] Si el enganche esta encendido y el mundo declaro el motor coral. */
     public static boolean activo(ServerLevel level) {
         return ACTIVO && estado(level) != null;
+    }
+
+    /**
+     * [DELTA] (2026-10-27) ADR-0019 W2: ¿Hay producto RESIDENTE para el chunk (chunkX,chunkZ)?
+     * La promo pregunta AQUI antes de ganar un bump: el contrato de la casa (landmine #8) es
+     * "el cuadro esta o se pide", nunca "se espera dentro del bump". TRUE = el cuadro de la
+     * celda esta publicado y la celda no fue condenada a CPU: `servir()` tiene garantizado el
+     * camino feliz (⊘ el wait acotado dentro de servir con el bump ganado = muerte en vida).
+     */
+    public static boolean productoListo(ServerLevel level, int chunkX, int chunkZ) {
+        if (!ACTIVO) {
+            return false;
+        }
+        Estado est = estado(level);
+        if (est == null || est.motorCpu) {
+            return false;
+        }
+        long clave = CorazonCeldas.de(chunkX, chunkZ).clave();
+        // W2-fix: exige CELDA COMPROMETIDA-CORAL (TRUE), no "no-condenada" (null). Con
+        // publicacion+CAS TRUE (ver `publicar`) la ventana undecided+cuadro esta cerrada;
+        // servir() post-bump ya no tiene rama FALSE (condena) que pisar: la unica restante
+        // es `motorCpu` (flip global, se loguea SOLO). El contador fl=2 de w2ab nacia aqui.
+        if (!Boolean.TRUE.equals(est.decididas.get(clave))) {
+            return false;
+        }
+        return est.cuadros.containsKey(clave);
+    }
+
+    /**
+     * [DELTA] (2026-10-27) ADR-0019 W2 DIAGNOSTICO DE CICATRIZ (regla 17: mecanica +
+     * informacion + instrumento): ring0 arrojo fl=5 TODOS en la misma celda (4,16) - hay una
+     * contienda real entre publicar/ceder/purgar-CeldaSync y nuestro bump que aun no tiene
+     * nombre. Esta function snapshot del estado de la celda EN EL INSTANTE del fallo permite
+     * nombrarla con UNA corrida: que se fue primero, el cuadro o la decision o el sync.
+     */
+    public static String radiografiaCelda(ServerLevel level, int chunkX, int chunkZ) {
+        Estado est = estado(level);
+        if (est == null) {
+            return "sin-estado";
+        }
+        long clave = CorazonCeldas.de(chunkX, chunkZ).clave();
+        StringBuilder sb = new StringBuilder(96);
+        sb.append("decidida=").append(est.decididas.get(clave))
+          .append(" cuadro=").append(est.cuadros.containsKey(clave))
+          .append(" sync=").append(est.sync.get(clave) != null)
+          .append(" nServCelda=").append(est.servidosPorCelda.getOrDefault(clave, 0))
+          .append(" motorCpu=").append(est.motorCpu);
+        return sb.toString();
     }
 
     /**
@@ -640,7 +702,11 @@ public final class OrganelliumCoralEnganche {
             return false;
         }
         long tVolcar = System.nanoTime();
-        List<net.minecraft.core.BlockPos> fluidos = OrganelliumCoralEscritura.volcar(cuadro, chunk);
+        // [DELTA] (2026-10-28) G2-bis: el volcado puede ir POR SECCIONES (`organellium.noise.volcado`).
+        // Con la bandera APAGADA (default) esto es la MISMA llamada de antes, literal: el camino de
+        // produccion no cambia ni un byte y el A/B puede aislar el cambio. (o_o)
+        List<net.minecraft.core.BlockPos> fluidos =
+                team.visceral.organellium.worldgen.gpu.OrganelliumNoiseVolcado.volcar(cuadro, chunk);
         OrganelliumCoralEscritura.MS_VOLCAR.addAndGet((System.nanoTime() - tVolcar) / 1_000_000L);
         for (net.minecraft.core.BlockPos p : fluidos) {
             chunk.markPosForPostprocessing(p);
@@ -916,12 +982,20 @@ public final class OrganelliumCoralEnganche {
                     } else if (c != null) {
                         nuevo.cuadros.put(celda.clave(), c);
                         nuevo.producidas++;
+                        // [DELTA] W2-fix: mismo candado TRUE que `Estado.publicar` (vease alla).
+                        nuevo.decididas.putIfAbsent(celda.clave(), Boolean.TRUE);
                         // [DELTA] (2026-10-23) PUBLICAR en la autoridad unica: desde este instante
                         // los chunks de la celda ya pueden servirse.
                         CeldaSync sin = nuevo.sync.get(celda.clave());
                         if (sin != null) {
                             sin.publicar();
                         }
+                        // [DELTA] (2026-10-27) ADR-0019 W2: este es el SEGUNDO punto de publicacion
+                        // (camino directo del latido, ⊘ pipeline): la promo debe nacer en AMBOS o
+                        // nunca llega (promo_smoke1: g=p=ec=sp=yd=fl=0 con el flag ON - el hook de
+                        // `Estado.publicar` no cubria esta via).
+                        team.visceral.organellium.worldgen.paseo.OrganelliumPromocion
+                                .ofrecerCeldaPublicada(celda.chunkX(), celda.chunkZ());
                         // [DELTA] (2026-10-23) LA SONDA DE FRECUENCIA, cada 16 celdas: es el unico
                         // sitio donde se ve el TIPO DE CAMBIO (celdas/s contra chunks/s) sin esperar
                         // al final de la corrida.
@@ -1530,6 +1604,9 @@ public final class OrganelliumCoralEnganche {
                 // [DELTA] (2026-10-26) VRAM y PCIe: lo que no se medía. `ratio` = bajado/subido;
                 // si crece, leemos de mas. `pico` es lo que hay que comparar con la VRAM real.
                 + " | " + team.visceral.organellium.worldgen.gpu.GpuTelemetria.resumen()
+                // [DELTA] 28/10 PEAJES: buffers/encolados/esperas POR CELDA. Vacio si el flag
+                // `organellium.gpu.peajes` esta apagado (el instrumento no vive en la medicion). (x_x)
+                + " " + team.visceral.organellium.worldgen.gpu.GpuPeajes.resumen()
                 + " latido[tomas=" + est.tomas + " nulos=" + est.nulos
                 + " descartadas=" + (est.corazon == null ? 0 : est.corazon.descartadas())
                 + " rondas=" + Corazon.rondas() + "]"

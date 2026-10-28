@@ -575,6 +575,10 @@ public final class OrganelliumGpuRinon {
         long ctx = dev.context();
         long queue = dev.queue();
         IntBuffer bErr = BufferUtils.createIntBuffer(1);
+        // [DELTA] 28/10 peaje: 11 clCreateBuffer POR CELDA, 9 con COPY_HOST_PTR (transferencia
+        // sincrona implicita). Es el churn que el arena va a quitar. (x_x)
+        GpuPeajes.buffers(11);
+        long pBuf = GpuPeajes.t0();
         long bufC = 0L;
         long bufE = 0L;
         long bufD = 0L;
@@ -611,6 +615,7 @@ public final class OrganelliumGpuRinon {
             if (pk[0] == 0 || kern == 0) {
                 return null;
             }
+            GpuPeajes.hito(GpuPeajes.BUFFERS_RINON, pBuf);   // [DELTA] 28/10 coste del churn (x_x)
             int a = 0;
             CL10.clSetKernelArg1p(kern, a++, bufC);
             CL10.clSetKernelArg1p(kern, a++, bufE);
@@ -639,13 +644,17 @@ public final class OrganelliumGpuRinon {
             PointerBuffer lws = MemoryUtil.memCallocPointer(1);
             lws.put(0, 64);
             try {
+                long tE = GpuPeajes.t0();   // [DELTA] 28/10 peaje (x_x)
                 int err = CL10.clEnqueueNDRangeKernel(queue, kern, 1, null, gws, lws, null,
                         GpuPerfil.evento("ensamblar"));
+                GpuPeajes.encolar(tE);
                 if (err != CL10.CL_SUCCESS) {
                     return null;
                 }
                 if (!OrganelliumCoralGpu.SIN_DRENES) {
+                    long tF = System.nanoTime();
                     CL10.clFinish(queue);
+                    GpuPeajes.finish(tF);
                 }
             } finally {
                 MemoryUtil.memFree(gws);
@@ -665,17 +674,16 @@ public final class OrganelliumGpuRinon {
             LOGGER.warn("[W-GPU rinon] ensamblar fallo ({}); fallback CPU", t.toString());
             return null;
         } finally {
-            if (bufC != 0) CL10.clReleaseMemObject(bufC);
-            if (bufE != 0) CL10.clReleaseMemObject(bufE);
-            if (bufD != 0) CL10.clReleaseMemObject(bufD);
-            if (bufF != 0) CL10.clReleaseMemObject(bufF);
-            if (bufS != 0) CL10.clReleaseMemObject(bufS);
-            if (bufL != 0) CL10.clReleaseMemObject(bufL);
-            if (bufT != 0) CL10.clReleaseMemObject(bufT);
-            if (bufN != 0) CL10.clReleaseMemObject(bufN);
-            if (bufTy != 0) CL10.clReleaseMemObject(bufTy);
-            if (bufK != 0) CL10.clReleaseMemObject(bufK);
-            if (bufV != 0) CL10.clReleaseMemObject(bufV);
+            // [DELTA] 28/10 peaje: los temporales de la rejilla se liberan AQUI, cada celda. (x_x)
+            int lib = 0;
+            for (long b : new long[]{bufC, bufE, bufD, bufF, bufS, bufL, bufT, bufN, bufTy,
+                    bufK, bufV}) {
+                if (b != 0) {
+                    CL10.clReleaseMemObject(b);
+                    lib++;
+                }
+            }
+            GpuPeajes.liberados(lib);
         }
     }
 

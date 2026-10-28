@@ -423,6 +423,52 @@ public final class OrganelliumCoralRuidosGpu {
         }
     }
 
+    /**
+     * [DELTA] (2026-10-28, ADR-0027 E3) LOS RUIDOS DE COLUMNA SIN LEER: mismo trabajo que
+     * `columnasVarias`, pero devuelve el lote en vuelo. Quien llama hace su trabajo de CPU y
+     * recoge despues con {@link OrganelliumGpuDfKernels#recogerLote}.
+     */
+    public static OrganelliumGpuDfKernels.Lote columnasVariasEncolar(
+            java.util.List<NormalNoise> ruidos, int[] xs, int[] zs) {
+        if (!OrganelliumGpuDfKernels.LOTE_ASYNC || ruidos == null || ruidos.isEmpty()
+                || xs.length == 0 || !disponible()) {
+            return null;
+        }
+        java.util.List<Compiled> comps = new java.util.ArrayList<>(ruidos.size());
+        synchronized (PROGRAMAS) {
+            for (NormalNoise ruido : ruidos) {
+                if (ruido == null) {
+                    return null;
+                }
+                Compiled comp = PROGRAMAS.get(ruido);
+                if (comp == null) {
+                    DensityFunction df = envolver(ruido);
+                    if (df == null) {
+                        return null;
+                    }
+                    comp = OrganelliumDfClCompiler.compile(df);
+                    PROGRAMAS.put(ruido, comp);
+                }
+                comps.add(comp);
+            }
+        }
+        try {
+            for (Compiled comp : comps) {
+                OrganelliumGpuDfKernels.prepare(comp); // idempotente (PREPARADOS)
+            }
+            int[] ceros = new int[xs.length];
+            long tLote = GpuPeajes.t0();   // [DELTA] 28/10: total del encolado del lote (x_x)
+            try {
+                return OrganelliumGpuDfKernels.evalTreesManyEncolar(comps, xs, ceros, zs, 0, 0, 4, 0);
+            } finally {
+                GpuPeajes.hito(GpuPeajes.LOTE_COLA, tLote);
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU coral] P1: encolar los ruidos de columna fallo ({})", t.toString());
+            return null;
+        }
+    }
+
     /** [DELTA] Un aviso por proceso (el fallo es el mismo en cada celda). */
     private static final java.util.concurrent.atomic.AtomicBoolean AVISO_GUARD =
             new java.util.concurrent.atomic.AtomicBoolean();

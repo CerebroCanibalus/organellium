@@ -210,7 +210,7 @@ public final class OrganelliumGpuBiomasMotor {
         // 26-10). En el juego la propiedad se pone antes de cargar nada, asi que lectura vigente
         // == ACTIVO horneado SIEMPRE; en la suite el test manda con la propiedad y el orden
         // deja de importar.
-        if (!Boolean.getBoolean("organellium.coral.enabled") || !OrganelliumGpuBiomas.activo()) {
+        if (!Boolean.parseBoolean(System.getProperty("organellium.coral.enabled", "true")) || !OrganelliumGpuBiomas.activo()) {
             CEDE_INACTIVO.incrementAndGet();
             return false;
         }

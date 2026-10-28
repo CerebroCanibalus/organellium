@@ -726,7 +726,79 @@ public final class OrganelliumCoralGpu {
         long tLectura = System.nanoTime();
         CL10.clEnqueueReadBuffer(dev.queue(), cons.bufHeights, true, 0L, out, null, null);
         GpuTelemetria.lectura(cons.nCols * 4L, System.nanoTime() - tLectura);
+        // [DELTA] 28/10 peaje: EL readback bloqueante de la cadena (drena todo lo anterior). (x_x)
+        GpuPeajes.lectura(cons.nCols * 4L, tLectura);
         out.get(cons.alturas);
+    }
+
+    /**
+     * [DELTA] (2026-10-28, ADR-0027 D1) UNA COPIA DE ALTURAS EN VUELO: destino + evento de la
+     * copia. El que la recibe la consume cuando el HOST necesita las alturas, no antes. (x_x)
+     */
+    public static final class CopiaAlturas {
+        private final IntBuffer dst;
+        private final PointerBuffer evento;
+
+        CopiaAlturas(IntBuffer dst, PointerBuffer evento) {
+            this.dst = dst;
+            this.evento = evento;
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-28) `corona` SIN BLOQUEAR (ADR-0027 D1): el kernel se encola con su evento y
+     * la copia va a la COLA DE DESCARGA con `event_wait_list` = ese kernel, `blocking=false`.
+     *
+     * <p>Devuelve {@code null} si el flag esta apagado o algo falla: el llamador usa `corona`, la
+     * de siempre. Nunca cambia el resultado, solo CUANDO se espera.
+     */
+    public static CopiaAlturas coronaAsync(OrganelliumGpuDevice dev, Construccion cons,
+                                           long bufBeard, int bx, int by, int bz, float threshold) {
+        if (!OrganelliumGpuDevice.DESCARGA_ASYNC) {
+            return null;
+        }
+        asegurarPrograma(dev);
+        CL10.clSetKernelArg1p(kCorona, 0, cons.bufField);
+        CL10.clSetKernelArg1p(kCorona, 1, bufBeard);
+        CL10.clSetKernelArg1i(kCorona, 2, bx);
+        CL10.clSetKernelArg1i(kCorona, 3, by);
+        CL10.clSetKernelArg1i(kCorona, 4, bz);
+        CL10.clSetKernelArg1f(kCorona, 5, threshold);
+        CL10.clSetKernelArg1p(kCorona, 6, cons.bufHeights);
+        PointerBuffer evK = MemoryUtil.memAllocPointer(1);
+        PointerBuffer gws = MemoryUtil.memCallocPointer(1);
+        gws.put(0, ((long) cons.nCols + 63L) / 64L * 64L);
+        PointerBuffer lws = MemoryUtil.memCallocPointer(1);
+        lws.put(0, 64);
+        long tEnq = GpuPeajes.t0();
+        int e = CL10.clEnqueueNDRangeKernel(dev.queue(), kCorona, 1, null, gws, lws, null, evK);
+        GpuPeajes.encolar(tEnq);
+        MemoryUtil.memFree(gws);
+        MemoryUtil.memFree(lws);
+        if (e != CL10.CL_SUCCESS) {
+            MemoryUtil.memFree(evK);
+            return null;
+        }
+        IntBuffer out = BufferUtils.createIntBuffer(cons.nCols);
+        PointerBuffer evC = MemoryUtil.memAllocPointer(1);
+        // LA COPIA: otra cola, dependencia SOLO del kernel de la corona. (o_-)
+        int r = CL10.clEnqueueReadBuffer(dev.colaBajada(), cons.bufHeights, false, 0L, out, evK, evC);
+        MemoryUtil.memFree(evK);
+        if (r != CL10.CL_SUCCESS) {
+            MemoryUtil.memFree(evC);
+            return null;
+        }
+        GpuPeajes.lectura(cons.nCols * 4L, 0L);
+        return new CopiaAlturas(out, evC);
+    }
+
+    /** [DELTA] (2026-10-28) Espera la copia y deja `cons.alturas` listo (la UNICA espera de D1). */
+    public static void recogerAlturas(Construccion cons, CopiaAlturas p) {
+        long t = System.nanoTime();
+        CL10.clWaitForEvents(p.evento);
+        GpuPeajes.espera(t);
+        p.dst.get(cons.alturas);
+        MemoryUtil.memFree(p.evento);
     }
 
     /** [DELTA] monda: la mascara de roca en la VRAM. */
@@ -841,11 +913,14 @@ public final class OrganelliumCoralGpu {
             for (int i = 0; i < bufs.length; i++) {
                 CL10.clEnqueueReadBuffer(dev.queue(), bufs[i], false, 0L, cuentas[i], null, null);
             }
+            // [DELTA] 28/10 peaje: 5 lecturas no bloqueantes; la espera se paga en el evento. (x_x)
+            GpuPeajes.lectura((long) bufs.length * cons.secTotal() * 4L, 0L);
             PointerBuffer ev = MemoryUtil.memAllocPointer(1);
             long leido;
             try {
                 CL10.clEnqueueReadBuffer(dev.queue(), cons.bufLongs, false, 0L, staging, null, ev);
                 leido = ev.get(0);
+                GpuPeajes.lectura((long) cons.longs.length * 8L, 0L);   // [DELTA] 28/10 peaje (x_x)
             } finally {
                 MemoryUtil.memFree(ev);
             }
@@ -881,6 +956,7 @@ public final class OrganelliumCoralGpu {
         try {
             ev.put(0, evento);
             CL10.clWaitForEvents(ev);
+            GpuPeajes.espera(t);   // [DELTA] 28/10 peaje: la espera del empaquetado (x_x)
         } finally {
             MemoryUtil.memFree(ev);
         }
@@ -995,6 +1071,7 @@ public final class OrganelliumCoralGpu {
         CL10.clEnqueueNDRangeKernel(dev.queue(), kern, 1, null, gws, lws, null,
                 GpuPerfil.evento(etapa));
         long tFin0 = System.nanoTime();
+        GpuPeajes.encolar(tEnq0);   // [DELTA] 28/10 peaje: coste del encolado en el HOST (x_x)
         long msEnq = (tFin0 - tEnq0) / 1_000_000L;
         if (SIN_DRENES) {
             GPU_ENQ_NS.addAndGet(tFin0 - tEnq0);
@@ -1004,6 +1081,7 @@ public final class OrganelliumCoralGpu {
             return;   // el que lea del device espera (readback bloqueante / finish final)
         }
         CL10.clFinish(dev.queue());
+        GpuPeajes.finish(tFin0);   // [DELTA] 28/10 peaje: la barrera del drenaje (x_x)
         long finNs = System.nanoTime() - tFin0;
         long msFin = finNs / 1_000_000L;
         GPU_ENQ_NS.addAndGet(tFin0 - tEnq0);

@@ -12,6 +12,8 @@
     "conformVisibility": true
   },
   "server": [
-    "server.SurfaceCompiledRuleMixin"
+    "server.NoiseBasedChunkGeneratorCarversMixin",
+    "server.SurfaceCompiledRuleMixin",
+    "server.WorldGenRegionHeightMemoMixin"
   ]
 }

@@ -17,6 +17,11 @@ config="ferrumius.mixins.json"
 [[mixins]]
 config="ribosome.mixins.json"
 
+# [DELTA] (2026-10-28) POLISOMA (ADR-0023): config PROPIO. Ribosoma se queda como camino CPU
+# intacto y Polisoma trae sus propios mixins, para que apagar uno no obligue a tocar el otro. (o_o)
+[[mixins]]
+config="polisoma.mixins.json"
+
 [[mixins]]
 config="vulkanmod.mixins.json"
 

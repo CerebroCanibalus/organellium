@@ -435,8 +435,13 @@ public final class OrganelliumCoralEscritura {
      * <p><b>ESTA ES LA ETAPA QUE SE COME EL COSTE</b> y por eso se hace asi: el formato de la
      * seccion ({@code long[]} con los ids de la paleta) ES el del juego, que la GPU ya produce.
      * La CPU no recorre ni un bloque: envuelve los longs, pone la paleta y asigna.
+     *
+     * <p>[DELTA] (2026-10-28) VISIBLE para {@link OrganelliumNoiseVolcado}: el volcado por secciones
+     * ({@code organellium.noise.volcado}) tiene que poder usar el MISMO memcpy en vez de escribir una
+     * segunda version del recorrido de secciones (una copia de mas es una copia que se puede
+     * desincronizar). (o_O)
      */
-    private static List<BlockPos> volcarEmpaquetado(Cuadro cuadro, net.minecraft.world.level.chunk.ChunkAccess chunk) {
+    public static List<BlockPos> volcarEmpaquetado(Cuadro cuadro, net.minecraft.world.level.chunk.ChunkAccess chunk) {
         Empaquetado e = cuadro.secciones();
         int baseX = chunk.getPos().getMinBlockX();
         int baseZ = chunk.getPos().getMinBlockZ();
