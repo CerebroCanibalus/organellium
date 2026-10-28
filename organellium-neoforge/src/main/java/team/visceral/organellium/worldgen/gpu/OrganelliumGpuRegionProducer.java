@@ -152,7 +152,7 @@ public final class OrganelliumGpuRegionProducer {
         long bytes = 0L;
         for (Map<Long, Lattice> m : REGIONS.values()) {
             for (Lattice l : m.values()) {
-                bytes += (long) l.values.length * 4L;   // float (C1)
+                bytes += (long) (l.values == null ? l.puntos() : l.values.length) * 4L;  // float (C1/C3)
             }
         }
         long ac = ACIERTOS.get();
@@ -184,6 +184,12 @@ public final class OrganelliumGpuRegionProducer {
          * `float -> double` es implicito, asi que ningun consumidor cambia. (x_x)
          */
         final float[] values;
+
+        /** [DELTA] (2026-10-28, C3) El MISMO lattice en VRAM (0 = solo host). Es lo que permite
+         *  que la celda lo consuma sin que cruce al host. (x_x) */
+        long bufDev;
+        /** Byte offset dentro de {@link #bufDev} (0: buffer propio). */
+        int offBytes;
         final int x0, z0, y0;
         final int cellW, cellH;
         final int nx, nz, ny;
@@ -202,6 +208,7 @@ public final class OrganelliumGpuRegionProducer {
                 f[i] = (float) valores[i];
             }
             this.values = f;
+            this.bufDev = 0L;
             this.x0 = x0;
             this.z0 = z0;
             this.y0 = y0;
@@ -212,6 +219,37 @@ public final class OrganelliumGpuRegionProducer {
             this.ny = ny;
             this.minYCell = minYCell;
             this.countY = countY;
+        }
+
+        /** [DELTA] (2026-10-28, C3) Lattice que SOLO vive en VRAM (sin copia en host). (x_x) */
+        Lattice(long bufDev, int x0, int z0, int y0, int cellW, int cellH,
+                int nx, int nz, int ny, int minYCell, int countY) {
+            this.values = null;
+            this.bufDev = bufDev;
+            this.offBytes = 0;
+            this.x0 = x0;
+            this.z0 = z0;
+            this.y0 = y0;
+            this.cellW = cellW;
+            this.cellH = cellH;
+            this.nx = nx;
+            this.nz = nz;
+            this.ny = ny;
+            this.minYCell = minYCell;
+            this.countY = countY;
+        }
+
+        /** [DELTA] (2026-10-28, C3) Suelta el buffer de VRAM (al desalojar). (x_x) */
+        void liberar() {
+            if (this.bufDev != 0L) {
+                org.lwjgl.opencl.CL10.clReleaseMemObject(this.bufDev);
+                this.bufDev = 0L;
+            }
+        }
+
+        /** Valores por punto del lattice (para contabilidad de memoria). (o_-) */
+        int puntos() {
+            return this.nx * this.nz * this.ny;
         }
     }
 
@@ -324,6 +362,32 @@ public final class OrganelliumGpuRegionProducer {
 
     private static long regionKey(int originX, int originZ) {
         return ((long) (originX >> 4) << 32) | ((originZ >> 4) & 0xFFFFFFFFL);
+    }
+
+    /**
+     * [DELTA] (2026-10-28, C3) LOS VALORES DEL LATTICE, EN HOST, BAJO DEMANDA.
+     *
+     * <p>Con C3 el cache no guarda `float[]`: guarda el `cl_mem`. Un consumidor de CPU (los tests de
+     * paridad y el camino de respaldo) pide aqui y se paga UNA lectura bloqueante. En el camino
+     * caliente no se llama nunca. (x_x)
+     */
+    static float[] valoresDe(Lattice lat) {
+        if (lat.values != null) {
+            return lat.values;
+        }
+        int total = lat.nx * lat.nz * lat.ny;
+        java.nio.ByteBuffer bb = org.lwjgl.BufferUtils.createByteBuffer(total * 4);
+        int e = org.lwjgl.opencl.CL10.clEnqueueReadBuffer(
+                OrganelliumGpuDevice.get().colaHilo(), lat.bufDev, true, lat.offBytes, bb,
+                null, null);
+        if (e != org.lwjgl.opencl.CL10.CL_SUCCESS) {
+            LOGGER.warn("[W-GPU region] valoresDe: lectura={} (region {},{} {})",
+                    e, lat.x0, lat.z0, lat.nx);
+            return new float[0];
+        }
+        float[] out = new float[total];
+        bb.asFloatBuffer().get(out);
+        return out;
     }
 
     /** Origen de la region (en bloques) que contiene este bloque, alineado a 64. */
@@ -478,6 +542,9 @@ public final class OrganelliumGpuRegionProducer {
             }
         }
         // 2) COSER: cada region escribe su slab (los bordes coinciden: misma densidad).
+        // [DELTA] (2026-10-28, C3) con el lattice en VRAM, `values` es null y se materializa AQUI
+        // (una lectura bloqueante) solo si alguien pide el camino de CPU.
+        float[] vals;
         for (int ox = ox0; ox <= ox1; ox += REGION_BLOCKS) {
             for (int oz = oz0; oz <= oz1; oz += REGION_BLOCKS) {
                 Lattice lat = latDe(perTree, regionKey(ox, oz));
@@ -497,7 +564,8 @@ public final class OrganelliumGpuRegionProducer {
                             if (i < 0 || i >= nxT) {
                                 continue;
                             }
-                            out[dstRow + i] = lat.values[srcRow + ii];
+                            out[dstRow + i] = lat.values == null
+                                    ? valoresDe(lat)[srcRow + ii] : lat.values[srcRow + ii];
                         }
                     }
                 }
@@ -1055,7 +1123,10 @@ public final class OrganelliumGpuRegionProducer {
             entradas.sort(java.util.Comparator.comparingLong(e -> e.getValue().ultimoUso));
             int toDrop = entradas.size() - MAX_REGIONS_PER_FILLER / 2;
             for (int d = 0; d < toDrop && d < entradas.size(); d++) {
-                perTree.remove(entradas.get(d).getKey());
+                Lattice fuera = perTree.remove(entradas.get(d).getKey());
+                if (fuera != null) {
+                    fuera.liberar();   // [DELTA] C3: no dejar VRAM huerfana (x_x)
+                }
             }
         }
         long total = regionsProduced.incrementAndGet();
