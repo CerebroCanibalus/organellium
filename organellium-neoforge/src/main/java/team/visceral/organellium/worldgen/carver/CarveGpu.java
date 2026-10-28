@@ -11,6 +11,7 @@ package team.visceral.organellium.worldgen.carver;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.nio.LongBuffer;
 import java.util.concurrent.atomic.AtomicLong;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.PointerBuffer;
@@ -25,8 +26,23 @@ public final class CarveGpu {
     public static final String FLAG = "organellium.gpu.carvers";
     private static final String KERNEL = "/assets/organellium/gpu/carve.cl";
 
+    /**
+     * [DELTA] (2026-10-28) PRECISION: fp32 por defecto (REGLA del proyecto: la GPU va en fp32).
+     * En Pascal (GTX 1060) fp64 es 1/32 de fp32: el kernel medido en fp64 costaba 1.396 us/chunk.
+     * Marcha atras: {@code -Dorganellium.gpu.carvers.fp64=true} (paridad 1:1 con el oraculo).
+     * Se LEE VIGENTE (landmine 18): los tests conmutan la precision en caliente. (o_-)
+     */
+    public static final String FLAG_FP64 = "organellium.gpu.carvers.fp64";
+
+    /** true = fp32 (default). (mu_mu) */
+    public static boolean fp32() {
+        return !Boolean.getBoolean(FLAG_FP64);
+    }
+
     /** Capacidad por chunk (un chunk tallado rara vez pasa de miles; desborde -> CPU). (mu_mu) */
     public static final int CAP = 16384;
+    /** Tope del buffer plano de salida (8 M posiciones = 64 MB). Por encima, CPU. (o_-) */
+    private static final int TOPE_TOTAL = 8_000_000;
 
     public static final AtomicLong LOTES = new AtomicLong();
     public static final AtomicLong CHUNKS = new AtomicLong();
@@ -42,7 +58,8 @@ public final class CarveGpu {
     public static final AtomicLong NS_KERNEL = new AtomicLong();
     public static final AtomicLong NS_BAJADA = new AtomicLong();
 
-    private static volatile long programa;
+    private static volatile long programaF32;
+    private static volatile long programaF64;
     private static volatile boolean roto;
 
     /** Recursos POR HILO: cola, kernel y buffers. (landmine 19) (x_x) */
@@ -94,20 +111,35 @@ public final class CarveGpu {
     private static final class Recursos {
         long cola;
         long kernel;
+        boolean kernelFp32;
         long bufElip;
         long bufAnch;
-        long bufRango;
+        long bufChunkDe;
         long bufCoords;
         long bufOut;
-        long bufCount;
+        long bufCuenta;
+        long bufOff;
         ByteBuffer hostElip;
         ByteBuffer hostAnch;
-        ByteBuffer hostRango;
+        ByteBuffer hostChunkDe;
         ByteBuffer hostCoords;
-        ByteBuffer hostCount;
         ByteBuffer hostOut;
+        ByteBuffer hostCuenta;
+        ByteBuffer hostOff;
     }
 
+    /**
+     * [DELTA] (2026-10-28) DOS PASADAS INDEXADAS POR ELIPSOIDE (landmine 22).
+     *
+     * <p><b>ANTES</b>: `gws = nChunks` y el kernel recorria los elipsoides del chunk en un bucle
+     * interno =&gt; con lote 1 el despacho tenia UN work-item (10,2 ms/chunk medidos, y con ello el
+     * -21 % de tasa). <b>AHORA</b>: `gws = nElipsoides` y cada work-item procesa UN elipsoide.</p>
+     *
+     * <p><b>ORDEN = MASCARA</b>: la salida es un buffer PLANO con un rango por elipsoide asignado
+     * en el orden global de elipsoides (pasada 0 cuenta, el host calcula el prefijo, pasada 1
+     * escribe). Es exactamente el orden que producia el bucle por chunk (elipsoide, x, z, y
+     * descendente), asi que la mascara no cambia. (^o^)</p>
+     */
     public static long[][] grafos(double[] elipsoides, double[] anchuras, int[] rango, int[] coords,
                                   int minY, int genDepth) {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
@@ -118,12 +150,26 @@ public final class CarveGpu {
         if (nChunks == 0) {
             return new long[0][];
         }
-        long prog = programa(dev);
+        int nElip = elipsoides.length / CarveGraph.CAMPOS;
+        if (nElip == 0) {
+            return vacio(nChunks);
+        }
+        boolean fp32 = fp32();
+        long prog = programa(dev, fp32);
         if (prog == 0) {
             return null;
         }
         if (anchuras.length == 0) {
             anchuras = new double[]{1.0}; // OpenCL no admite buffers de tamano 0 (o_-)
+        }
+        // El kernel indexado por elipsoide necesita saber a que centro pertenece cada uno.
+        int[] chunkDe = new int[nElip];
+        for (int c = 0; c < nChunks; c++) {
+            int desde = Math.max(0, rango[2 * c]);
+            int hasta = Math.min(nElip, rango[2 * c + 1]);
+            for (int e = desde; e < hasta; e++) {
+                chunkDe[e] = c;
+            }
         }
 
         long t_despacho = TRAMOS ? System.nanoTime() : 0L;
@@ -131,6 +177,12 @@ public final class CarveGpu {
         try {
             if (r.cola == 0) {
                 r.cola = dev.colaHilo();
+            }
+            // Recrear si cambia la PRECISION: el kernel esta compilado contra un tipo REAL
+            // concreto y reusarlo con los buffers del otro seria leer basura (medido en el test).
+            if (r.kernel != 0 && r.kernelFp32 != fp32) {
+                clReleaseKernel(r.kernel);
+                r.kernel = 0;
             }
             if (r.kernel == 0) {
                 IntBuffer kErr = BufferUtils.createIntBuffer(1);
@@ -141,40 +193,44 @@ public final class CarveGpu {
                     return null;
                 }
                 r.kernel = k;
+                r.kernelFp32 = fp32;
             }
 
             // --- buffers (crecen, se reusan) ---
-            long tamElip = (long) elipsoides.length * 8L;
-            long tamAnch = (long) anchuras.length * 8L;
-            long tamRango = (long) rango.length * 4L;
+            long tamElip = (long) elipsoides.length * (fp32 ? 4L : 8L);
+            long tamAnch = (long) anchuras.length * (fp32 ? 4L : 8L);
+            long tamPorElip = (long) nElip * 4L;
             long tamCoords = (long) coords.length * 4L;
-            long tamOut = (long) nChunks * CAP * 8L;
-            long tamCount = (long) nChunks * 4L;
             r.bufElip = dimensionar(dev, r.bufElip, tamElip, (long) CL_MEM_READ_ONLY | (long) CL_MEM_ALLOC_HOST_PTR);
             r.bufAnch = dimensionar(dev, r.bufAnch, tamAnch, (long) CL_MEM_READ_ONLY | (long) CL_MEM_ALLOC_HOST_PTR);
-            r.bufRango = dimensionar(dev, r.bufRango, tamRango, (long) CL_MEM_READ_ONLY | (long) CL_MEM_ALLOC_HOST_PTR);
+            r.bufChunkDe = dimensionar(dev, r.bufChunkDe, tamPorElip, (long) CL_MEM_READ_ONLY | (long) CL_MEM_ALLOC_HOST_PTR);
             r.bufCoords = dimensionar(dev, r.bufCoords, tamCoords, (long) CL_MEM_READ_ONLY | (long) CL_MEM_ALLOC_HOST_PTR);
-            r.bufOut = dimensionar(dev, r.bufOut, tamOut, (long) CL_MEM_READ_WRITE);
-            r.bufCount = dimensionar(dev, r.bufCount, tamCount, (long) CL_MEM_READ_WRITE);
-            if (r.bufElip == 0 || r.bufAnch == 0 || r.bufRango == 0 || r.bufCoords == 0
-                    || r.bufOut == 0 || r.bufCount == 0) {
+            r.bufCuenta = dimensionar(dev, r.bufCuenta, tamPorElip, (long) CL_MEM_READ_WRITE);
+            r.bufOff = dimensionar(dev, r.bufOff, tamPorElip, (long) CL_MEM_READ_ONLY | (long) CL_MEM_ALLOC_HOST_PTR);
+            r.bufOut = dimensionar(dev, r.bufOut, 8L, (long) CL_MEM_READ_WRITE);
+            if (r.bufElip == 0 || r.bufAnch == 0 || r.bufChunkDe == 0 || r.bufCoords == 0
+                    || r.bufCuenta == 0 || r.bufOff == 0 || r.bufOut == 0) {
                 CAIDAS.incrementAndGet();
                 return null;
             }
 
             long t_subida = TRAMOS ? System.nanoTime() : 0L;
-            // --- subida de argumentos (write directo, sin crear buffers) ---
-            r.hostElip = subir(r.hostElip, elipsoides, tamElip);
-            r.hostAnch = subir(r.hostAnch, anchuras, tamAnch);
-            r.hostRango = subirInt(r.hostRango, rango, tamRango);
+            if (fp32) {
+                r.hostElip = subirF(r.hostElip, aFloat(elipsoides), tamElip);
+                r.hostAnch = subirF(r.hostAnch, aFloat(anchuras), tamAnch);
+            } else {
+                r.hostElip = subir(r.hostElip, elipsoides, tamElip);
+                r.hostAnch = subir(r.hostAnch, anchuras, tamAnch);
+            }
+            r.hostChunkDe = subirInt(r.hostChunkDe, chunkDe, tamPorElip);
             r.hostCoords = subirInt(r.hostCoords, coords, tamCoords);
-            if (clEnqueueWriteBuffer(r.cola, r.bufElip, true, 0, r.hostElip, (PointerBuffer) null,
+            if (clEnqueueWriteBuffer(r.cola, r.bufElip, false, 0, r.hostElip, (PointerBuffer) null,
                     (PointerBuffer) null) != CL_SUCCESS
-                    || clEnqueueWriteBuffer(r.cola, r.bufAnch, true, 0, r.hostAnch, (PointerBuffer) null,
+                    || clEnqueueWriteBuffer(r.cola, r.bufAnch, false, 0, r.hostAnch, (PointerBuffer) null,
                     (PointerBuffer) null) != CL_SUCCESS
-                    || clEnqueueWriteBuffer(r.cola, r.bufRango, true, 0, r.hostRango, (PointerBuffer) null,
+                    || clEnqueueWriteBuffer(r.cola, r.bufChunkDe, false, 0, r.hostChunkDe, (PointerBuffer) null,
                     (PointerBuffer) null) != CL_SUCCESS
-                    || clEnqueueWriteBuffer(r.cola, r.bufCoords, true, 0, r.hostCoords, (PointerBuffer) null,
+                    || clEnqueueWriteBuffer(r.cola, r.bufCoords, false, 0, r.hostCoords, (PointerBuffer) null,
                     (PointerBuffer) null) != CL_SUCCESS) {
                 roto = true;
                 CAIDAS.incrementAndGet();
@@ -186,23 +242,83 @@ public final class CarveGpu {
 
             clSetKernelArg1p(r.kernel, 0, r.bufElip);
             clSetKernelArg1p(r.kernel, 1, r.bufAnch);
-            clSetKernelArg1p(r.kernel, 2, r.bufRango);
+            clSetKernelArg1p(r.kernel, 2, r.bufChunkDe);
             clSetKernelArg1p(r.kernel, 3, r.bufCoords);
             clSetKernelArg1p(r.kernel, 4, r.bufOut);
-            clSetKernelArg1p(r.kernel, 5, r.bufCount);
-            clSetKernelArg1i(r.kernel, 6, CAP);
-            clSetKernelArg1i(r.kernel, 7, minY);
-            clSetKernelArg1i(r.kernel, 8, genDepth);
+            clSetKernelArg1p(r.kernel, 5, r.bufCuenta);
+            clSetKernelArg1p(r.kernel, 6, r.bufOff);
+            clSetKernelArg1i(r.kernel, 7, CAP);
+            clSetKernelArg1i(r.kernel, 8, minY);
+            clSetKernelArg1i(r.kernel, 9, genDepth);
 
             long t_kernel = TRAMOS ? System.nanoTime() : 0L;
-            PointerBuffer gws = memCallocPointer(1);
-            gws.put(0, nChunks);
-            int e = clEnqueueNDRangeKernel(r.cola, r.kernel, 1, (PointerBuffer) null, gws,
-                    (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null);
-            memFree(gws);
-            if (e != CL_SUCCESS || clFinish(r.cola) != CL_SUCCESS) {
+
+            // ---------------- PASADA 0: contar (mismo codigo que la escritura) ----------------
+            clSetKernelArg1i(r.kernel, 10, 0);
+            if (!despachar(r, nElip)) {
+                return null;
+            }
+            if (r.hostCuenta == null || r.hostCuenta.capacity() < tamPorElip) {
+                r.hostCuenta = BufferUtils.createByteBuffer((int) tamPorElip);
+            }
+            if (clEnqueueReadBuffer(r.cola, r.bufCuenta, true, 0, r.hostCuenta, (PointerBuffer) null,
+                    (PointerBuffer) null) != CL_SUCCESS) {
                 roto = true;
                 CAIDAS.incrementAndGet();
+                return null;
+            }
+            IntBuffer cuenta = r.hostCuenta.asIntBuffer();
+            int[] cuentaArr = new int[nElip];
+            int[] off = new int[nElip];
+            int total = 0;
+            for (int e = 0; e < nElip; e++) {
+                int n = cuenta.get(e);
+                if (n < 0 || n >= CAP) {
+                    DESBORDES.incrementAndGet(); // un elipsoide truncado romperia la mascara: CPU
+                    return null;
+                }
+                cuentaArr[e] = n;
+                off[e] = total;
+                total += n;
+                if (total > TOPE_TOTAL) {
+                    DESBORDES.incrementAndGet();
+                    return null;
+                }
+            }
+            if (total == 0) {
+                LOTES.incrementAndGet();
+                CHUNKS.addAndGet(nChunks);
+                return vacio(nChunks);
+            }
+
+            // n por chunk y offset inicial (los elipsoides de un chunk son contiguos)
+            int[] porChunk = new int[nChunks];
+            int[] inicioChunk = new int[nChunks];
+            for (int c = 0; c < nChunks; c++) {
+                int desde = Math.max(0, rango[2 * c]);
+                int hasta = Math.min(nElip, rango[2 * c + 1]);
+                inicioChunk[c] = desde < nElip ? off[desde] : 0;
+                int n = 0;
+                for (int e = desde; e < hasta; e++) {
+                    n += cuentaArr[e];
+                }
+                porChunk[c] = n;
+            }
+
+            // ---------------- PASADA 1: escribir en su rango ----------------
+            long tamOut = (long) total * 8L;
+            r.bufOut = dimensionar(dev, r.bufOut, tamOut, (long) CL_MEM_READ_WRITE);
+            r.hostOff = subirInt(r.hostOff, off, tamPorElip);
+            if (r.bufOut == 0
+                    || clEnqueueWriteBuffer(r.cola, r.bufOff, false, 0, r.hostOff, (PointerBuffer) null,
+                    (PointerBuffer) null) != CL_SUCCESS) {
+                roto = true;
+                CAIDAS.incrementAndGet();
+                return null;
+            }
+            clSetKernelArg1p(r.kernel, 4, r.bufOut);
+            clSetKernelArg1i(r.kernel, 10, 1);
+            if (!despachar(r, nElip)) {
                 return null;
             }
             long t_bajada = TRAMOS ? System.nanoTime() : 0L;
@@ -210,42 +326,26 @@ public final class CarveGpu {
                 NS_KERNEL.addAndGet(t_bajada - t_kernel);
             }
 
-            if (r.hostCount == null || r.hostCount.capacity() < tamCount) {
-                r.hostCount = BufferUtils.createByteBuffer((int) tamCount);
+            if (r.hostOut == null || r.hostOut.capacity() < tamOut) {
+                r.hostOut = BufferUtils.createByteBuffer((int) tamOut);
             }
-            if (clEnqueueReadBuffer(r.cola, r.bufCount, true, 0, r.hostCount, (PointerBuffer) null,
+            if (clEnqueueReadBuffer(r.cola, r.bufOut, true, 0, r.hostOut, (PointerBuffer) null,
                     (PointerBuffer) null) != CL_SUCCESS) {
                 roto = true;
                 CAIDAS.incrementAndGet();
                 return null;
             }
-            IntBuffer counts = r.hostCount.asIntBuffer();
-            int total = 0;
-            for (int i = 0; i < nChunks; i++) {
-                int c = counts.get(i);
-                if (c > CAP || c < 0) {
-                    DESBORDES.incrementAndGet();
-                    return null;
+            LongBuffer plano = r.hostOut.asLongBuffer();
+            long[][] salida = new long[nChunks][];
+            for (int c = 0; c < nChunks; c++) {
+                long[] trozo = new long[porChunk[c]];
+                if (trozo.length > 0) {
+                    plano.position(inicioChunk[c]);
+                    plano.get(trozo);
                 }
-                total += c;
+                salida[c] = trozo;
             }
 
-            long[][] salida = new long[nChunks][];
-            for (int i = 0; i < nChunks; i++) {
-                int c = counts.get(i);
-                long[] trozo = new long[c];
-                if (c > 0) {
-                    ByteBuffer buf = BufferUtils.createByteBuffer(c * 8);
-                    if (clEnqueueReadBuffer(r.cola, r.bufOut, true, (long) i * CAP * 8L, buf,
-                            (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
-                        roto = true;
-                        CAIDAS.incrementAndGet();
-                        return null;
-                    }
-                    buf.asLongBuffer().get(trozo);
-                }
-                salida[i] = trozo;
-            }
             LOTES.incrementAndGet();
             CHUNKS.addAndGet(nChunks);
             if (TRAMOS) {
@@ -261,7 +361,50 @@ public final class CarveGpu {
         }
     }
 
+    /** Despacha el kernel con `gws = n` y espera. (o_-) */
+    private static boolean despachar(Recursos r, int n) {
+        PointerBuffer gws = memCallocPointer(1);
+        gws.put(0, n);
+        int e = clEnqueueNDRangeKernel(r.cola, r.kernel, 1, (PointerBuffer) null, gws,
+                (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null);
+        memFree(gws);
+        if (e != CL_SUCCESS || clFinish(r.cola) != CL_SUCCESS) {
+            roto = true;
+            CAIDAS.incrementAndGet();
+            return false;
+        }
+        return true;
+    }
+
+    /** Salida vacia por chunk (nada que tallar). (mu_mu) */
+    private static long[][] vacio(int nChunks) {
+        long[][] v = new long[nChunks][];
+        for (int i = 0; i < nChunks; i++) {
+            v[i] = new long[0];
+        }
+        return v;
+    }
+
     /** Host buffer de doubles reutilizado. (o_-) */
+    /** Sube floats (camino fp32). (o_-) */
+    private static ByteBuffer subirF(ByteBuffer buf, float[] datos, long bytes) {
+        if (buf == null || buf.capacity() < bytes) {
+            buf = BufferUtils.createByteBuffer((int) bytes);
+        }
+        buf.clear();
+        buf.asFloatBuffer().put(datos);
+        return buf;
+    }
+
+    /** double[] -> float[] (la conversion se paga una vez por lote, no por bloque). (mu_mu) */
+    private static float[] aFloat(double[] v) {
+        float[] f = new float[v.length];
+        for (int i = 0; i < v.length; i++) {
+            f[i] = (float) v[i];
+        }
+        return f;
+    }
+
     private static ByteBuffer subir(ByteBuffer buf, double[] datos, long bytes) {
         if (buf == null || buf.capacity() < bytes) {
             buf = BufferUtils.createByteBuffer((int) bytes);
@@ -280,9 +423,10 @@ public final class CarveGpu {
         return buf;
     }
 
-    private static synchronized long programa(OrganelliumGpuDevice dev) {
-        if (programa != 0) {
-            return programa;
+    private static synchronized long programa(OrganelliumGpuDevice dev, boolean fp32) {
+        long cache = fp32 ? programaF32 : programaF64;
+        if (cache != 0) {
+            return cache;
         }
         if (roto) {
             return 0;
@@ -301,7 +445,8 @@ public final class CarveGpu {
             }
             PointerBuffer devs = memCallocPointer(1);
             devs.put(0, dev.device());
-            int build = clBuildProgram(p, devs, "", null, 0);
+            // fp32 = default del host; sin opcion, el #ifndef del .cl deja double. (o_O)
+            int build = clBuildProgram(p, devs, fp32 ? "-DREAL=float" : "", null, 0);
             memFree(devs);
             if (build != CL_SUCCESS) {
                 System.err.println("[carversGpu] clBuildProgram fallo err=" + build
@@ -309,7 +454,11 @@ public final class CarveGpu {
                 roto = true;
                 return 0;
             }
-            programa = p;
+            if (fp32) {
+                programaF32 = p;
+            } else {
+                programaF64 = p;
+            }
             return p;
         } catch (Throwable t) {
             roto = true;
@@ -535,7 +684,7 @@ public final class CarveGpu {
         long lotes = LOTES.get();
         long chunks = CHUNKS.get();
         long medio = lotes == 0 ? 0 : (chunks * 100 / lotes);
-        String base = "carversGpu lotes=" + lotes + " chunks=" + chunks + " caidas="
+        String base = "carversGpu(" + (fp32() ? "f32" : "f64") + ") lotes=" + lotes + " chunks=" + chunks + " caidas="
                 + CAIDAS.get() + " desbordes=" + DESBORDES.get()
                 + " loteMedio=" + (medio / 100) + "." + (medio % 100) + " ventanaUs=" + (VENTANA_NS / 1_000L);
         if (!TRAMOS || chunks == 0) {

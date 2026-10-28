@@ -1,17 +1,26 @@
 // [DELTA] (2026-10-27) CARVERS/G1 - PUERTA DE PARIDAD: kernel == oraculo.
+// [DELTA] (2026-10-28) fp32 por defecto: la paridad EXACTA se prueba en fp64 (marcha atras viva) y
+// en fp32 se prueba DETERMINISMO + cota de divergencia. Motivo: en Pascal fp64 es 1/32 de fp32 y
+// el kernel era el cuello; el criterio del proyecto es determinismo y compatibilidad, no
+// bit-exactitud (L11-12), pero eso hay que MEDIRLO, no suponerlo. (o_o)
 //
-// Lo que se afirma: para cada chunk del lote, el kernel de GPU devuelve EXACTAMENTE el mismo
-// long[] (mismas posiciones, MISMO ORDEN) que la enumeracion CPU (CarveGraph.posiciones). Si
-// esto pasa, la geometria que se manda a GPU es la de vanilla y lo unico que queda por validar
-// en juego es la aplicacion (mascara + carveBlock).
+// Lo que se afirma:
+//  - fp64: para cada chunk, el kernel devuelve EXACTAMENTE el mismo long[] (mismas posiciones,
+//    MISMO ORDEN) que la enumeracion CPU (CarveGraph.posiciones).
+//  - fp32: dos ejecuciones dan el MISMO resultado (determinismo) y el conjunto de posiciones
+//    difiere del oraculo en menos de una cota medida (bordes de elipsoide).
 //
-// Sin GPU el test se SALTA (assumeTrue), igual que el resto de puertas GPU de la casa: la
-// maquina de desarrollo la tiene y aqui es donde se ejerce.
+// Sin GPU el test se SALTA (assumeTrue), igual que el resto de puertas GPU de la casa.
 package team.visceral.organellium.worldgen.carver;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import net.minecraft.core.HolderSet;
 import net.minecraft.util.valueproviders.ConstantFloat;
 import net.minecraft.world.level.block.Blocks;
@@ -29,6 +38,9 @@ class CarveGpuTest {
     private static final int MIN_Y = -64;
     private static final int DEPTH = 384;
     private static final int LADO = 4; // 4x4 chunks por lote
+
+    /** Cota de divergencia admitida en fp32 (fraccion de posiciones del oraculo). (mu_mu) */
+    private static final double COTA_FP32 = 0.02;
 
     @BeforeAll
     static void arranqueVanilla() {
@@ -49,51 +61,111 @@ class CarveGpuTest {
 
     private static final CarveGraph.MuestreoY Y_FIJA = rng -> 32;
 
+    /** Lote de 4x4 chunks con elipsoides distintos (posiciones con signo). (o_-) */
+    private record Lote(double[] elipsoides, int[] rango, int[] coords, List<double[]> porChunk) {
+    }
+
+    private static Lote lote() {
+        CaveCarverConfiguration cfg = config();
+        int n = LADO * LADO;
+        int[] rango = new int[n * 2];
+        int[] coords = new int[n * 2];
+        List<double[]> porChunk = new ArrayList<>();
+        double[] acumulado = new double[4096];
+        int dobles = 0;
+        int indice = 0;
+        int i = 0;
+        for (int dx = 0; dx < LADO; dx++) {
+            for (int dz = 0; dz < LADO; dz++) {
+                int cx = dx * 7 - 3; // posiciones distintas y con signo
+                int cz = dz * 5 - 3;
+                double[] e = CarveGraph.elipsoides(cfg, 4242L + i, cx, cz, MIN_Y, DEPTH, Y_FIJA);
+                if (dobles + e.length > acumulado.length) {
+                    acumulado = java.util.Arrays.copyOf(acumulado, (dobles + e.length) * 2);
+                }
+                System.arraycopy(e, 0, acumulado, dobles, e.length);
+                dobles += e.length;
+                porChunk.add(e);
+                rango[2 * i] = indice;
+                indice += e.length / CarveGraph.CAMPOS;
+                rango[2 * i + 1] = indice;
+                coords[2 * i] = cx;
+                coords[2 * i + 1] = cz;
+                i++;
+            }
+        }
+        return new Lote(java.util.Arrays.copyOf(acumulado, dobles), rango, coords, porChunk);
+    }
+
     @Test
-    void elKernelDevuelveLoMismoQueElOraculo() {
+    void enFp64ElKernelDevuelveLoMismoQueElOraculo() {
         Assumptions.assumeTrue(OrganelliumGpuDevice.get().isAvailable(), "sin GPU no hay kernel");
         System.setProperty(CarveGpu.FLAG, "true");
+        System.setProperty(CarveGpu.FLAG_FP64, "true");
         try {
-            CaveCarverConfiguration cfg = config();
-            int n = LADO * LADO;
-            int[] rango = new int[n * 2];
-            int[] coords = new int[n * 2];
-            java.util.List<double[]> porChunk = new java.util.ArrayList<>();
-            double[] acumulado = new double[4096];
-            int dobles = 0;
-            int indice = 0;
-            int i = 0;
-
-            for (int dx = 0; dx < LADO; dx++) {
-                for (int dz = 0; dz < LADO; dz++) {
-                    int cx = dx * 7 - 3; // posiciones distintas y con signo
-                    int cz = dz * 5 - 3;
-                    double[] e = CarveGraph.elipsoides(cfg, 4242L + i, cx, cz, MIN_Y, DEPTH, Y_FIJA);
-                    if (dobles + e.length > acumulado.length) {
-                        acumulado = java.util.Arrays.copyOf(acumulado, (dobles + e.length) * 2);
-                    }
-                    System.arraycopy(e, 0, acumulado, dobles, e.length);
-                    dobles += e.length;
-                    porChunk.add(e);
-                    rango[2 * i] = indice;
-                    indice += e.length / CarveGraph.CAMPOS;
-                    rango[2 * i + 1] = indice;
-                    coords[2 * i] = cx;
-                    coords[2 * i + 1] = cz;
-                    i++;
-                }
-            }
-
-            double[] elipsoides = java.util.Arrays.copyOf(acumulado, dobles);
-            long[][] gpu = CarveGpu.grafos(elipsoides, new double[0], rango, coords, MIN_Y, DEPTH);
+            Lote lote = lote();
+            long[][] gpu = CarveGpu.grafos(lote.elipsoides(), new double[0], lote.rango(),
+                    lote.coords(), MIN_Y, DEPTH);
             assertNotNull(gpu, "el host GPU devolvio null (build/buffers): " + CarveGpu.resumen());
 
-            for (int c = 0; c < n; c++) {
-                int cx = coords[2 * c];
-                int cz = coords[2 * c + 1];
-                long[] cpu = CarveGraph.posiciones(porChunk.get(c), cx, cz, MIN_Y, DEPTH);
+            for (int c = 0; c < lote.porChunk().size(); c++) {
+                int cx = lote.coords()[2 * c];
+                int cz = lote.coords()[2 * c + 1];
+                long[] cpu = CarveGraph.posiciones(lote.porChunk().get(c), cx, cz, MIN_Y, DEPTH);
                 assertArrayEquals(cpu, gpu[c], "chunk (" + cx + "," + cz + ") difiere del oraculo");
             }
+        } finally {
+            System.clearProperty(CarveGpu.FLAG);
+            System.clearProperty(CarveGpu.FLAG_FP64);
+        }
+    }
+
+    @Test
+    void enFp32EsDeterministaYNoSeVaDelOraculo() {
+        Assumptions.assumeTrue(OrganelliumGpuDevice.get().isAvailable(), "sin GPU no hay kernel");
+        System.setProperty(CarveGpu.FLAG, "true");
+        System.clearProperty(CarveGpu.FLAG_FP64); // fp32 = default
+        try {
+            Lote lote = lote();
+            long[][] a = CarveGpu.grafos(lote.elipsoides(), new double[0], lote.rango(),
+                    lote.coords(), MIN_Y, DEPTH);
+            long[][] b = CarveGpu.grafos(lote.elipsoides(), new double[0], lote.rango(),
+                    lote.coords(), MIN_Y, DEPTH);
+            assertNotNull(a, "el host GPU devolvio null en fp32: " + CarveGpu.resumen());
+            assertNotNull(b, "segunda pasada null: " + CarveGpu.resumen());
+
+            // (1) DETERMINISMO: dos ejecuciones identicas (lo unico que el juego necesita).
+            for (int c = 0; c < a.length; c++) {
+                assertArrayEquals(a[c], b[c], "fp32 no es determinista en el chunk " + c);
+            }
+
+            // (2) DIVERGENCIA acotada contra el oraculo double (bordes de elipsoide).
+            long total = 0;
+            long distintos = 0;
+            for (int c = 0; c < a.length; c++) {
+                int cx = lote.coords()[2 * c];
+                int cz = lote.coords()[2 * c + 1];
+                long[] cpu = CarveGraph.posiciones(lote.porChunk().get(c), cx, cz, MIN_Y, DEPTH);
+                Set<Long> setCpu = new HashSet<>(cpu.length * 2);
+                for (long v : cpu) {
+                    setCpu.add(v);
+                }
+                Set<Long> setGpu = new HashSet<>(a[c].length * 2);
+                for (long v : a[c]) {
+                    setGpu.add(v);
+                }
+                for (long v : setCpu) {
+                    if (!setGpu.contains(v)) {
+                        distintos++;
+                    }
+                }
+                total += setCpu.size();
+            }
+            double frac = total == 0 ? 0.0 : (double) distintos / (double) total;
+            System.out.printf("[carve fp32] divergencia vs oraculo = %d/%d = %.4f%%%n",
+                    distintos, total, frac * 100.0);
+            assertTrue(frac <= COTA_FP32,
+                    "fp32 diverge " + (frac * 100.0) + "% del oraculo (cota " + (COTA_FP32 * 100.0) + "%)");
         } finally {
             System.clearProperty(CarveGpu.FLAG);
         }
