@@ -33,22 +33,78 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# [DELTA] (2026-10-28) el diagnostico de seleccion tambien va a fichero: si el monitor elige mal,
+# el motivo tiene que quedar. (o_-)
+$script:diagRuta = "build\_mon_diag.txt"
+function mon-diag { param([string]$t)
+    $linea = "[mon] $t"
+    Write-Host $linea
+    try {
+        $d = Split-Path -Parent $script:diagRuta
+        if ($d -and -not (Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+        Add-Content -Path $script:diagRuta -Value $linea -Encoding ASCII
+    } catch { }
+}
 $nucleos = [Environment]::ProcessorCount
+
+function Probar-Consumo {
+    # El juego consume CPU; un lanzador/worker ocioso no. Devuelve el primer PID que la mueva.
+    param($candidatos)
+    foreach ($c in $candidatos) {
+        $p1 = Get-Process -Id $c.ProcessId -ErrorAction SilentlyContinue
+        if (-not $p1) { continue }
+        $antes = $p1.TotalProcessorTime
+        Start-Sleep -Milliseconds 700
+        $p2 = Get-Process -Id $c.ProcessId -ErrorAction SilentlyContinue
+        if (-not $p2) { continue }
+        $movido = ($p2.TotalProcessorTime - $antes).TotalSeconds
+        mon-diag ("  pid {0} ({1}MB): +{2:N2}s CPU en 0.7s" -f $c.ProcessId,
+            [math]::Round($c.WorkingSetSize / 1MB), $movido)
+        if ($movido -gt 0.05) { return $c.ProcessId }
+    }
+    return 0
+}
 
 function Buscar-Proceso {
     param([string]$patron)
-    # OJO (medido 2026-10-26): buscar solo por el marcador engancha el JVM del LANZADOR de Gradle
-    # (tambien lleva el -D en su cmdline) y se mide un proceso ocioso: CPU 0,06 %, VRAM 0 MB.
-    # El JVM DEL JUEGO es el unico con `fml.modFolders` y con `net.minecraft` en la linea.
-    $todos = Get-CimInstance Win32_Process -Filter "Name='java.exe'" |
-        Where-Object { $_.CommandLine -and $_.CommandLine -like "*$patron*" }
-    if (-not $todos) { return 0 }
-    $juego = $todos | Where-Object {
-        $_.CommandLine -like "*fml.modFolders*" -or $_.CommandLine -like "*net.minecraft*"
+    # [DELTA] (2026-10-28) SELECCION EN CASCADA + PRUEBA VIVA.
+    #
+    # Medido hoy: el monitor midio 0,01-0,03 % de CPU durante corridas que generaban 441 chunks en
+    # 8 s, con GPU 0 % y VRAM 0 MB: estaba midiendo un proceso OCIOSO. El marcador no basta
+    # (el lanzador/worker de Gradle puede llevarlo, o el juego no llevarlo en su cmdline: los -D
+    # viajan en un ARGFILE @...txt).
+    #
+    # Cascada:
+    #   1. java con VENTANA "Minecraft" (solo el juego abre ventana; el lanzador no).
+    #   2. java cuyo cmdline lleva el marcador de la corrida.
+    #   3. todos los java.exe.
+    # En cada nivel se elige por CONSUMO REAL de CPU (0.7 s de prueba), no por tamano ni por nombre.
+    $todos = @(Get-CimInstance Win32_Process -Filter "Name='java.exe'")
+    mon-diag ("java.exe vivos: {0}" -f $todos.Count)
+    if ($todos.Count -eq 0) { return 0 }
+
+    $conVentana = @($todos | Where-Object {
+        $pr = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
+        $pr -and $pr.MainWindowTitle -and $pr.MainWindowTitle -like "*Minecraft*"
+    })
+    $conMarcador = @($todos | Where-Object { $_.CommandLine -and $_.CommandLine -like "*$patron*" })
+
+    foreach ($nivel in @(
+            @{ nombre = "ventana Minecraft"; lista = $conVentana },
+            @{ nombre = "marcador $patron"; lista = $conMarcador },
+            @{ nombre = "todos los java"; lista = $todos })) {
+        $lista = @($nivel.lista | Sort-Object -Property WorkingSetSize -Descending)
+        if ($lista.Count -eq 0) { continue }
+        mon-diag ("nivel '{0}': {1} candidato(s)" -f $nivel.nombre, $lista.Count)
+        $pid_ = Probar-Consumo -candidatos $lista
+        if ($pid_ -ne 0) {
+            mon-diag ("ELEGIDO pid {0} por nivel '{1}'" -f $pid_, $nivel.nombre)
+            return $pid_
+        }
     }
-    $candidatos = if ($juego) { $juego } else { $todos }
-    return ($candidatos | Sort-Object -Property WorkingSetSize -Descending |
-        Select-Object -First 1).ProcessId
+    mon-diag "AVISO: ningun java consumio CPU; devuelvo el de mayor memoria (puede mentir)."
+    return ($todos | Sort-Object -Property WorkingSetSize -Descending | Select-Object -First 1).ProcessId
 }
 
 function Leer-Gpu {
@@ -78,11 +134,34 @@ function Leer-Gpu {
 
 if ($Proceso -eq 0) {
     if ($Marcador -eq "") { $Marcador = "fml.modFolders" }
-    Write-Host "[mon] esperando un java con '$Marcador'..."
-    for ($i = 0; $i -lt 300; $i++) {
-        $Proceso = Buscar-Proceso -patron $Marcador
-        if ($Proceso -ne 0) { break }
+    # [DELTA] (2026-10-28) La ventana del juego es el criterio FUERTE: el lanzador de Gradle tambien
+    # es un java.exe y tambien consume CPU (mientras compila), pero NO abre ventana. El juego si.
+    # Medido: con el marcador se eligio un java de 56 MB con 0,92 s de CPU en 0,7 s (el lanzador) y
+    # el CSV salio a 0,05 % porque ese proceso se queda ocioso en cuanto arranca el juego.
+    mon-diag "esperando la VENTANA del juego (hasta 90 s)..."
+    $porVentana = 0
+    for ($i = 0; $i -lt 180; $i++) {
+        $c = @(Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object {
+            $pr = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
+            $pr -and $pr.MainWindowTitle -and $pr.MainWindowTitle -like "*Minecraft*"
+        })
+        if ($c.Count -gt 0) {
+            $porVentana = ($c | Sort-Object -Property WorkingSetSize -Descending |
+                Select-Object -First 1).ProcessId
+            break
+        }
         Start-Sleep -Milliseconds 500
+    }
+    if ($porVentana -ne 0) {
+        $Proceso = $porVentana
+        mon-diag "ELEGIDO pid $Proceso por VENTANA Minecraft"
+    } else {
+        mon-diag "sin ventana (servidor dedicado?): cascada por marcador/prueba viva"
+        for ($i = 0; $i -lt 300; $i++) {
+            $Proceso = Buscar-Proceso -patron $Marcador
+            if ($Proceso -ne 0) { break }
+            Start-Sleep -Milliseconds 500
+        }
     }
     if ($Proceso -eq 0) {
         Write-Host "[mon] no aparecio ningun proceso; nada que medir."
