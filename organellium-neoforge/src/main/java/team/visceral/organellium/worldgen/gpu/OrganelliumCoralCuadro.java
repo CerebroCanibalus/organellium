@@ -1937,9 +1937,30 @@ public final class OrganelliumCoralCuadro {
             pedidos.add(ruidosNodo[i]);
         }
         long pRui = GpuPeajes.t0();
-        java.util.List<double[]> varias = OrganelliumCoralRuidosGpu.columnasVarias(
-                pedidos, colX, colZ);
-        GpuPeajes.hito(GpuPeajes.TABLA_RUIDOS, pRui);
+        // [DELTA] (2026-10-28, ADR-0027 E3) DOS CAMINOS, y el de siempre NO se toca:
+        //  - sin `lote.async`: `columnasVarias` (bloqueante) y LUEGO `hostPorColumna`, igual que
+        //    antes de este cambio (el orden importa: se midio romper la paridad al reordenarlo).
+        //  - con `lote.async`: encolar -> `hostPorColumna` -> una sola lectura (el solape).
+        OrganelliumGpuDfKernels.Lote ruidosEnVuelo = OrganelliumGpuDfKernels.LOTE_ASYNC
+                ? OrganelliumCoralRuidosGpu.columnasVariasEncolar(pedidos, colX, colZ)
+                : null;
+        java.util.List<double[]> varias = null;
+        HostReglas host;
+        if (ruidosEnVuelo == null) {
+            varias = OrganelliumCoralRuidosGpu.columnasVarias(pedidos, colX, colZ);
+            GpuPeajes.hito(GpuPeajes.TABLA_RUIDOS, pRui);
+            long pHost = GpuPeajes.t0();
+            host = hostPorColumna(baseX, baseZ, bx, bz, alturas, a,
+                    OrganelliumCoralRuidosGpu.azar(ss), quartX, tablaBiomas, nCols);
+            GpuPeajes.hito(GpuPeajes.TABLA_HOST, pHost);
+        } else {
+            GpuPeajes.hito(GpuPeajes.TABLA_RUIDOS, pRui);
+            long pHost = GpuPeajes.t0();
+            host = hostPorColumna(baseX, baseZ, bx, bz, alturas, a,
+                    OrganelliumCoralRuidosGpu.azar(ss), quartX, tablaBiomas, nCols);
+            GpuPeajes.hito(GpuPeajes.TABLA_HOST, pHost);
+            varias = OrganelliumGpuDfKernels.recogerLote(ruidosEnVuelo);
+        }
         if (varias == null) {
             return null;
         }
@@ -1950,10 +1971,6 @@ public final class OrganelliumCoralCuadro {
         for (int i = 0; i < nNodosRuido; i++) {
             System.arraycopy(varias.get(2 + i), 0, gNodos, i * nCols, nCols);
         }
-        long pHost = GpuPeajes.t0();
-        HostReglas host = hostPorColumna(baseX, baseZ, bx, bz, alturas, a,
-                OrganelliumCoralRuidosGpu.azar(ss), quartX, tablaBiomas, nCols);
-        GpuPeajes.hito(GpuPeajes.TABLA_HOST, pHost);
         long c4 = System.nanoTime();
         // [DELTA] (2026-10-26) EL KERNEL INDEXA EL BIOMA POR **COLUMNA**, NO POR QUART.
         // EL BUG QUE ARREGLA (el de la arena roja en parches cuadrados): aqui se COLAPSABA el

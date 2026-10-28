@@ -251,6 +251,9 @@ tasks.withType<Test>().configureEach {
     // daemon (L9) y el brazo corre el camino de siempre. (x_x)
     providers.systemProperty("organellium.gpu.descarga.async").orNull
         ?.let { systemProperty("organellium.gpu.descarga.async", it) }
+    // [DELTA] 2026-10-28 ADR-0027 E3: lote de densidad en vuelo. (x_x)
+    providers.systemProperty("organellium.gpu.lote.async").orNull
+        ?.let { systemProperty("organellium.gpu.lote.async", it) }
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true
@@ -470,6 +473,8 @@ neoForge {
         "organellium.gpu.peajes",
         // [DELTA] 2026-10-28 ADR-0027 D1: cola de descarga (zona RUNS). (x_x)
         "organellium.gpu.descarga.async",
+        // [DELTA] 2026-10-28 ADR-0027 E3: lote de densidad en vuelo (zona RUNS). (x_x)
+        "organellium.gpu.lote.async",
         "organellium.gpu.bgqueue",
         "organellium.gpu.cola.hilo",
         "organellium.coral.batch.direct",

@@ -69,13 +69,20 @@ public final class GpuPeajes {
     /** [DELTA] 28/10 lo que cuesta CREAR los temporales de una celda (churn de buffers). (x_x) */
     public static final int BUFFERS_RINON = 12;
     public static final int BUFFERS_REGLAS = 13;
+    /** [DELTA] 28/10 el lote de ruidos: espera del despachador vs cuerpo del encolado. (x_x) */
+    public static final int LOTE_COLA = 14;
+    public static final int LOTE_CUERPO = 15;
+    /** [DELTA] 28/10 del cuerpo: subidas / kernels / copias (cada `clEnqueue*` se paga). (x_x) */
+    public static final int LOTE_UP = 16;
+    public static final int LOTE_KER = 17;
+    public static final int LOTE_COP = 18;
 
-    private static final int N_HITOS = 14;
+    private static final int N_HITOS = 19;
 
     public static final String[] NOMBRES = {
             "superficies", "rinon", "reglas", "empaquetar", "hojas", "rango",
             "ensamblar", "tablaRuidos", "tablaHost", "tablaKernel", "medula", "otros",
-            "buffersRinon", "buffersReglas"};
+            "buffersRinon", "buffersReglas", "loteCola", "loteCuerpo", "loteUp", "loteKer", "loteCop"};
 
     private static final AtomicLong[] NS = new AtomicLong[N_HITOS];
 
