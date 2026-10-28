@@ -355,6 +355,7 @@ public final class OrganelliumPregenDriver {
         team.visceral.organellium.worldgen.paseo.OrganelliumPaseador.arrancar(
                 level.getChunkSource().chunkMap,
                 level.getChunkSource().chunkMap.getDistanceManager(), level);
+        team.visceral.organellium.worldgen.pastor.PastorPuente.arrancar(level); // [DELTA] ADR-0020 pastor (o_o)
         Runtime rt = Runtime.getRuntime();
         LOGGER.info("[Pregen] START radius={} total={} chunks (Chebyshev view; vanilla cap 32) "
                         + "window={} auto={} prewarm={} heap={}/{}MB",
@@ -383,6 +384,7 @@ public final class OrganelliumPregenDriver {
         LOGGER.info("[Pregen] STOP (released {} tickets, completed {}/{})", released, completed, total);
         // [DELTA] ADR-0019: el paseo tambien se para aqui (cancel del run).
         team.visceral.organellium.worldgen.paseo.OrganelliumPaseador.parar();
+        team.visceral.organellium.worldgen.pastor.PastorPuente.parar(); // [DELTA] ADR-0020 pastor (u_u)
         // [DELTA] ADR-0019 W1.2: liberar los tickets del anillo (⊘ huerfanos tras cancel).
         if (level != null && !anilloVistos.isEmpty()) {
             int nivelAnillo = net.minecraft.server.level.ChunkLevel.byStatus(
@@ -594,6 +596,7 @@ public final class OrganelliumPregenDriver {
             // su objetivo completo (el anillo, arriba, con SS). El humo de `pasos=0` enseno:
             // el interior ya lo conduce vanilla - el valor del paseo es el CIERRE.
             team.visceral.organellium.worldgen.paseo.OrganelliumPaseador.ofrecer(p.x, p.z);
+            team.visceral.organellium.worldgen.pastor.PastorPuente.exigirAdmitido(p.x, p.z); // [DELTA] ADR-0020 pastor (mu_mu)
             remainingIdx[remainingCount++] = idx;
             // E2-debug: linea de admision para cruzar contra [GapSample] (¿el ancla
             // del gap es ANTERIOR a la admision? = espera fuera de la ventana).

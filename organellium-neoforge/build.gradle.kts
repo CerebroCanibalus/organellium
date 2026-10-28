@@ -137,6 +137,21 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.paseo.promo", it) }
     providers.systemProperty("organellium.paseo.objetivo").orNull
         ?.let { systemProperty("organellium.paseo.objetivo", it) }
+    // [DELTA] (2026-10-27) ADR-0020 PASTOR al TEST (misma ley L9: flag nuevo = AMBAS zonas, mismo
+    // commit). PuenteTest lee `pastor` y `pastor.objetivo` para probar el cero-efectos y la
+    // resolucion por nombre; sin estas lineas el -D muere en el daemon y el test miente. (o_o)
+    providers.systemProperty("organellium.pastor").orNull
+        ?.let { systemProperty("organellium.pastor", it) }
+    providers.systemProperty("organellium.pastor.hilos").orNull
+        ?.let { systemProperty("organellium.pastor.hilos", it) }
+    providers.systemProperty("organellium.pastor.ring").orNull
+        ?.let { systemProperty("organellium.pastor.ring", it) }
+    providers.systemProperty("organellium.pastor.objetivo").orNull
+        ?.let { systemProperty("organellium.pastor.objetivo", it) }
+    providers.systemProperty("organellium.pastor.radio").orNull
+        ?.let { systemProperty("organellium.pastor.radio", it) }
+    providers.systemProperty("organellium.pastor.reimpulso").orNull
+        ?.let { systemProperty("organellium.pastor.reimpulso", it) }
     // [DELTA] (2026-10-26) R2-c1 al TEST tambien: la falsacion del gigante se corre primero
     // como test (umbral subido = que el optimizador de NVIDIA muera o no sobre 273 KB) y el
     // retry estable lo recoge. Misma trampa L9 si falta esta linea: el -D muere en el daemon.
@@ -1111,6 +1126,20 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             "organellium.paseo.radio",
             "organellium.paseo.ring",
             "organellium.paseador.prioridad",
+        ).forEach { clave ->
+            providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
+        }
+        // [DELTA] (2026-10-27) ADR-0020 PASTOR (scheduler propio): las 6 banderas del contrato 2.5
+        // al game JVM. Patron orNull: el default vive en el CODIGO (arranque apagado, 4 hilos,
+        // ring 12, surface, radio 16, reimpulso 8) y forzarlo desde Gradle seria el bug sistemico
+        // de flags que ya convirtio dos A/B en "dos veces la misma configuracion" (L9). (mu_mu)
+        listOf(
+            "organellium.pastor",
+            "organellium.pastor.hilos",
+            "organellium.pastor.ring",
+            "organellium.pastor.objetivo",
+            "organellium.pastor.radio",
+            "organellium.pastor.reimpulso",
         ).forEach { clave ->
             providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
         }
