@@ -53,10 +53,7 @@ import team.visceral.organellium.worldgen.carver.CarveGraph;
 @Mixin(NoiseBasedChunkGenerator.class)
 public abstract class NoiseBasedChunkGeneratorCarversMixin {
 
-    /** Sombras del target (el mixin se funde con la clase: no hacen falta ATs). (o_-) */
-    @Shadow
-    protected abstract BiomeGenerationSettings getBiomeGenerationSettings(Holder<Biome> biome);
-
+    /** createNoiseChunk SI es privado del target: @Shadow normal. (o_-) */
     @Shadow
     protected abstract NoiseChunk createNoiseChunk(ChunkAccess chunk, StructureManager structures,
                                                    Blender blender, RandomState randomState);
@@ -87,7 +84,17 @@ public abstract class NoiseBasedChunkGeneratorCarversMixin {
     private boolean organellium$carversGpu(WorldGenRegion region, long seed, RandomState randomState,
                                            BiomeManager biomeManager, StructureManager structures,
                                            ChunkAccess chunk, GenerationStep.Carving step) {
-        if (!CarveGpu.disponible() || !(chunk instanceof ProtoChunk proto)) {
+        if (!CarveGpu.disponible()) {
+            return false;
+        }
+        // BAIL BARATO (medido 00:08: el fallback pagaba el setup completo y la tasa caia a 7,5 ch/s):
+        // antes de construir NoiseChunk/CarvingContext/mascara, mirar el carver de cada bioma del
+        // vecindario 3x3. Si aparece un carver que no sabemos caminar (canyon), nos vamos SIN
+        // gastar nada: vanilla hara el chunk y el coste es ~9 consultas de registro. (x_x)
+        if (!this.organellium$soloCuevas(region, step, chunk.getPos(), randomState)) {
+            return false;
+        }
+        if (!(chunk instanceof ProtoChunk proto)) {
             return false;
         }
         int minY = chunk.getMinBuildHeight();
@@ -111,7 +118,7 @@ public abstract class NoiseBasedChunkGeneratorCarversMixin {
             for (int k = -8; k <= 8; k++) {
                 ChunkPos pos = new ChunkPos(centro.x + j, centro.z + k);
                 ChunkAccess vecino = region.getChunk(pos.x, pos.z);
-                BiomeGenerationSettings ajustes = vecino.carverBiome(() -> this.getBiomeGenerationSettings(
+                BiomeGenerationSettings ajustes = vecino.carverBiome(() -> ((NoiseBasedChunkGenerator) (Object) this).getBiomeGenerationSettings(
                         ((NoiseBasedChunkGenerator) (Object) this).getBiomeSource().getNoiseBiome(
                                 QuartPos.fromBlock(pos.getMinBlockX()), 0,
                                 QuartPos.fromBlock(pos.getMinBlockZ()), randomState.sampler())));
@@ -158,6 +165,28 @@ public abstract class NoiseBasedChunkGeneratorCarversMixin {
                 (x, y, z) -> ((NoiseBasedChunkGenerator) (Object) this).getBiomeSource()
                         .getNoiseBiome(x, y, z, randomState.sampler()))::getBiome;
         CarveApply.aplicar(grafos[0], cfg, ctx, chunk, biomas, aquifer, mask);
+        return true;
+    }
+
+    /** true si TODOS los carvers del vecindario 3x3 son cuevas (si no, ni empezamos). (o_-) */
+    @Unique
+    private boolean organellium$soloCuevas(WorldGenRegion region, GenerationStep.Carving step,
+                                           ChunkPos centro, RandomState randomState) {
+        for (int j = -1; j <= 1; j++) {
+            for (int k = -1; k <= 1; k++) {
+                ChunkPos pos = new ChunkPos(centro.x + j, centro.z + k);
+                ChunkAccess vecino = region.getChunk(pos.x, pos.z);
+                BiomeGenerationSettings ajustes = vecino.carverBiome(() -> ((NoiseBasedChunkGenerator) (Object) this)
+                        .getBiomeGenerationSettings(((NoiseBasedChunkGenerator) (Object) this).getBiomeSource()
+                                .getNoiseBiome(QuartPos.fromBlock(pos.getMinBlockX()), 0,
+                                        QuartPos.fromBlock(pos.getMinBlockZ()), randomState.sampler())));
+                for (Holder<ConfiguredWorldCarver<?>> holder : ajustes.getCarvers(step)) {
+                    if (!(holder.value().worldCarver() instanceof CaveWorldCarver)) {
+                        return false;
+                    }
+                }
+            }
+        }
         return true;
     }
 
