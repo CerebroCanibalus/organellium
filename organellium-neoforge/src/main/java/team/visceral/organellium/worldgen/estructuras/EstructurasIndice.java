@@ -77,6 +77,11 @@ public final class EstructurasIndice {
         return this.porChunk.containsKey(net.minecraft.world.level.ChunkPos.asLong(x, z));
     }
 
+    /** Las entradas de UN chunk (posiblemente vacias), o `null` si no esta cubierto. (o_-) */
+    public Entrada[] del(long chunk) {
+        return this.porChunk.get(chunk);
+    }
+
     /** La PRIMERA posicion que falta del cuadrado, empaquetada; `Long.MIN_VALUE` si no falta
      *  ninguna. Existe para que un fallo diga DONDE, en vez de "declino" a secas. (x_x) */
     public long primeraFalta(int centroX, int centroZ, int radio) {

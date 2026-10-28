@@ -461,6 +461,11 @@ neoForge {
             providers.systemProperty("organellium.gpu.region.cache").orNull?.let {
                 systemProperty("organellium.gpu.region.cache", it)
             }
+            // [DELTA] (2026-10-28) FEATURES pide el SS de cada chunk REFERENCIADO via StructureManager.
+            // Se sirve del indice (mismo patron que SR). Default OFF. (o_-)
+            providers.systemProperty("organellium.piramide.features.starts").orNull?.let {
+                systemProperty("organellium.piramide.features.starts", it)
+            }
             // [DELTA] (2026-10-28) S2 FEATURES: las banderas que el A/B necesita EN EL JVM DEL JUEGO.
             // Estan en la zona TEST del kts, pero el harness lanza `runClient` (organellium_ab.py:765)
             // y alli solo llega lo de este bloque: sin esto el A/B mide dos veces el default (L9,

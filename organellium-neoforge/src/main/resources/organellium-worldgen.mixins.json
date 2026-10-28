@@ -18,7 +18,8 @@
     "worldgen_threading.MixinEstructurasPlantillaAcceso",
     "server.ChunkStepPiramideMixin",
     "server.ChunkStatusTasksBlenderMixin",
-    "server.NoiseBasedChunkGeneratorCarversBiomaMixin"
+    "server.NoiseBasedChunkGeneratorCarversBiomaMixin",
+    "server.StructureManagerStartsMixin"
   ],
   "server": [
     "server.NoiseBasedChunkGeneratorCarversMixin",

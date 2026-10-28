@@ -21,6 +21,7 @@ package team.visceral.organellium.worldgen.estructuras;
 
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -108,6 +109,43 @@ public final class EstructurasRefs {
         }
         REFERENCIAS.addAndGet(escritas);
         return true;
+    }
+
+    /**
+     * [DELTA] (2026-10-28) LOS STARTS DE LAS REFERENCIAS, desde el INDICE.
+     *
+     * <p>PARA QUE: `StructureManager.fillStartsForStructure` (que llama `applyBiomeDecoration`, o sea
+     * FEATURES) hace, por cada referencia, `this.level.getChunk(x, z, ChunkStatus.STRUCTURE_STARTS)`.
+     * O sea: exige el SS del chunk REFERENCIADO, en medio de FEATURES. Con el candado puesto existen;
+     * sin el, no, y lanza (con su CrashReport + WMI de ~3 s).</p>
+     *
+     * <p>Y los starts ya los tenemos: son lo que produce el sombreado y lo que ya sirve SR. Esto es el
+     * MISMO patron que SR: sustituir una lectura de vecino por una consulta al producto.</p>
+     *
+     * @return la lista resuelta, o `null` si a alguna referencia le falta el indice (=> que decida
+     *         vanilla, nunca se inventa un start). (mu_mu)
+     */
+    public static java.util.List<StructureStart> startsDeRefs(ServerLevel nivel,
+                                                              Structure estructura,
+                                                              it.unimi.dsi.fastutil.longs.LongSet refs) {
+        EstructurasIndice indice = EstructurasIndice.siExiste(nivel);
+        if (indice == null) {
+            return null;
+        }
+        java.util.List<StructureStart> salida = new java.util.ArrayList<>(refs.size());
+        for (long ref : refs) {
+            EstructurasIndice.Entrada[] delChunk = indice.del(ref);
+            if (delChunk == null) {
+                return null;
+            }
+            for (EstructurasIndice.Entrada e : delChunk) {
+                if (e.start().getStructure() == estructura && e.start().isValid()) {
+                    salida.add(e.start());
+                    break;
+                }
+            }
+        }
+        return salida;
     }
 
     /** Cierra el cronometro y publica. `viaGpu` decide en que cubeta cae. (o_-) */
