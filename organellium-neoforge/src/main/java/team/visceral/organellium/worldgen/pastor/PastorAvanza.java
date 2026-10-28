@@ -157,6 +157,8 @@ public final class PastorAvanza {
     private final Set<Long> envenenadas = new HashSet<>();
     /** Esperantes por (chunk, status): el callback de un solo uso (patron Moonrise). (o_O) */
     private final PastorEspera espera = new PastorEspera();
+    /** Marca del ultimo aviso de ocio (instrumento de atasco). (o_-) */
+    private volatile long ultimoAvisoOcio;
     /** Claves tomadas y todavia en procesar(): esperarOciosos las espera (mu_mu). */
     private int activos;
     private final List<Future<?>> workers = new ArrayList<>();
@@ -316,6 +318,7 @@ public final class PastorAvanza {
         while (this.vivo) {
             Long clave = tomar();
             if (clave == null) {
+                avisarOcio();
                 return;
             }
             try {
@@ -329,6 +332,23 @@ public final class PastorAvanza {
                 terminar();
             }
         }
+    }
+
+    /**
+     * INSTRUMENTO DE ATASCO: con la cola vacia y sin workers activos, publica el estado
+     * (contadores + esperantes + reintentos + claves en vuelo). Se dispara SOLO en el ocio: no es
+     * un timer del scheduler, es una sonda del socavon. (o_O)
+     */
+    private void avisarOcio() {
+        long ahora = System.nanoTime();
+        if (ahora - this.ultimoAvisoOcio < 3_000_000_000L) {
+            return;
+        }
+        this.ultimoAvisoOcio = ahora;
+        long[] enVuelo = this.estado.clavesEnVuelo();
+        LOGGER.info("[pastor] ocioso {} esperantes={} reintentos={} enVuelo={}",
+                PastorContadores.resumen(), this.espera.tamano(), this.reintentos.size(),
+                enVuelo.length);
     }
 
     /** Toma el turno MENOR (nivel, clave); null = motor parado. (o_o) */
@@ -402,9 +422,6 @@ public final class PastorAvanza {
             return;
         }
 
-        if (this.espectador) {
-            callarTareaVanilla(holder); // deja de competir por los bumps de ESTE chunk (o_O).
-        }
 
         ChunkStatus siguiente = siguiente(holder);
         if (siguiente == null || siguiente.getIndex() > objetivo) {
@@ -451,6 +468,13 @@ public final class PastorAvanza {
                 crearCache(ChunkPos.getX(clave), ChunkPos.getZ(clave));
         boolean cedida = false;
         try {
+            // ESPECTADOR TARDIO: la tarea de vanilla se calla SOLO si de verdad vamos a conducir
+            // (permiso y dependencias ya verificados). Callarla antes castigaba a los chunks que el
+            // motor NO puede mover (nivel 34 de la escalera: pedido=LIGHT sin permiso) y los dejaba
+            // sin nadie: medido en p4c (143/1089 en 93 s). (x_x)
+            if (this.espectador) {
+                callarTareaVanilla(holder);
+            }
             if (!dependenciasListas(clave, holder, cache, siguiente)) {
                 return; // PARK: el vecino que falto re-impulsa el cuadrado r8 al completarse (o_-).
             }
