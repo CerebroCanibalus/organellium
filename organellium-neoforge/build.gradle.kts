@@ -430,6 +430,22 @@ neoForge {
             providers.systemProperty("organellium.features.censo").orNull?.let {
                 systemProperty("organellium.features.censo", it)
             }
+            // [DELTA] (2026-10-28) S2 FEATURES: las banderas que el A/B necesita EN EL JVM DEL JUEGO.
+            // Estan en la zona TEST del kts, pero el harness lanza `runClient` (organellium_ab.py:765)
+            // y alli solo llega lo de este bloque: sin esto el A/B mide dos veces el default (L9,
+            // ya costo el veredicto de carvers). Todas default OFF; `orNull` respeta el default del
+            // codigo cuando no se pasa nada. (x_x)
+            listOf(
+                "organellium.polisoma",
+                "organellium.polisoma.sonda",
+                "organellium.ribosome.planner",
+                "organellium.ribosome.placeloop",
+                "organellium.ribosome.regionio",
+                "organellium.ribosome.ore",
+                "organellium.ribosome.stats",
+            ).forEach { clave ->
+                providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
+            }
             systemProperty("organellium.render.thigl", System.getProperty("organellium.render.thigl", "false"))
             systemProperty("organellium.render.thigl.metrics", System.getProperty("organellium.render.thigl.metrics", "false"))
             systemProperty("organellium.render.indirect_draw", System.getProperty("organellium.render.indirect_draw", "true"))
