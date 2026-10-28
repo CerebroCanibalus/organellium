@@ -12,6 +12,8 @@ import net.vulkanmod.render.chunk.build.thread.ThreadBuilderPack;
 import net.vulkanmod.render.chunk.build.thread.BuilderResources;
 import net.vulkanmod.render.optimization.AdaptiveChunkUploadBudget;
 import net.vulkanmod.render.vertex.TerrainRenderType;
+import team.visceral.organellium.render.bridge.cauce.vk.CauceVkConfig;
+import team.visceral.organellium.render.bridge.cauce.vk.VkBuildLanes;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -29,6 +31,9 @@ public class TaskDispatcher {
     private int idleThreads;
     private final Queue<ChunkTask> highPriorityTasks = Queues.newConcurrentLinkedQueue();
     private final Queue<ChunkTask> lowPriorityTasks = Queues.newConcurrentLinkedQueue();
+
+    // [DELTA] (2026-10-28) Cauce-V C1: ejecutor alternativo (carriles). null = pool clasico. (o_o)
+    private volatile VkBuildLanes lanes;
 
     public TaskDispatcher() {
         this.fixedBuffers = new ThreadBuilderPack();
@@ -50,6 +55,23 @@ public class TaskDispatcher {
 
         if(this.resources != null) {
             closeResources(this.resources);
+        }
+
+        // [DELTA] (2026-10-28) Cauce-V C1: con carriles, el pool de hilos es el de Cauce
+        // (CauceLaneExecutor) y no se crean los Builder-i. Sin bandera, exactamente lo de antes. (^_^)
+        if (CauceVkConfig.LANES) {
+            if (this.lanes != null) {
+                this.lanes.shutdown();
+            }
+
+            int workers = CauceVkConfig.LANES_BUILD_WORKERS > 0 ? CauceVkConfig.LANES_BUILD_WORKERS : Math.max(1, n);
+
+            this.threads = null;
+            this.resources = null;
+            this.idleThreads = 1;
+            this.lanes = new VkBuildLanes(workers);
+
+            return;
         }
 
         this.threads = new Thread[n];
@@ -91,8 +113,22 @@ public class TaskDispatcher {
     }
 
     public void schedule(ChunkTask chunkTask) {
+        scheduleTask(chunkTask);
+    }
+
+    /**
+     * [DELTA] (2026-10-28) Cauce-V C1: devuelve false cuando la presion de vuelta rechaza la tarea
+     * (la seccion sigue sucia y se reintenta el frame siguiente). Sin carriles siempre true.
+     */
+    public boolean scheduleTask(ChunkTask chunkTask) {
         if(chunkTask == null)
-            return;
+            return false;
+
+        VkBuildLanes lanes = this.lanes;
+
+        if (lanes != null) {
+            return lanes.submit(chunkTask);
+        }
 
         if (chunkTask.highPriority) {
             this.highPriorityTasks.offer(chunkTask);
@@ -103,6 +139,8 @@ public class TaskDispatcher {
         synchronized (this) {
             this.notify();
         }
+
+        return true;
     }
 
     @Nullable
@@ -116,6 +154,15 @@ public class TaskDispatcher {
     }
 
     public void stopThreads() {
+        // [DELTA] (2026-10-28) Cauce-V C1: los carriles se apagan y se esperan antes de soltar
+        // los builder de cada hilo (memoria off-heap). (u_u)
+        VkBuildLanes lanes = this.lanes;
+        this.lanes = null;
+
+        if (lanes != null) {
+            lanes.shutdown();
+        }
+
         if(this.stopThreads)
             return;
 
@@ -125,11 +172,13 @@ public class TaskDispatcher {
             this.notifyAll();
         }
 
-        for (Thread thread : this.threads) {
-            try {
-                thread.join();
-            } catch (InterruptedException e) {
-                throw new RuntimeException(e);
+        if (this.threads != null) {
+            for (Thread thread : this.threads) {
+                try {
+                    thread.join();
+                } catch (InterruptedException e) {
+                    throw new RuntimeException(e);
+                }
             }
         }
 
@@ -238,7 +287,24 @@ public class TaskDispatcher {
         }
     }
 
-    public boolean isIdle() { return this.idleThreads == this.threads.length && this.compileResults.isEmpty(); }
+    /**
+     * true si cabe mas trabajo de meshing (con carriles). Se consulta ANTES de
+     * {@code createCompileTask}, que es donde se paga la region.
+     */
+    public boolean canSchedule() {
+        VkBuildLanes lanes = this.lanes;
+        return lanes == null || lanes.canAccept();
+    }
+
+    public boolean isIdle() {
+        VkBuildLanes lanes = this.lanes;
+
+        if (lanes != null) {
+            return lanes.isIdle() && this.compileResults.isEmpty();
+        }
+
+        return this.threads != null && this.idleThreads == this.threads.length && this.compileResults.isEmpty();
+    }
 
     public void clearBatchQueue() {
         while(!this.highPriorityTasks.isEmpty()) {
@@ -262,11 +328,23 @@ public class TaskDispatcher {
     }
 
     public String getStats() {
+        VkBuildLanes lanes = this.lanes;
+
+        if (lanes != null) {
+            return String.format("iT: %d Ts: %d uQ: %d (lanes)", lanes.workers(), lanes.inFlight(), this.compileResults.size());
+        }
+
         int taskCount = highPriorityTasks.size() + lowPriorityTasks.size();
         return String.format("iT: %d Ts: %d uQ: %d", this.idleThreads, taskCount, this.compileResults.size());
     }
 
     public BuilderResources[] getResourcesArray() {
+        VkBuildLanes lanes = this.lanes;
+
+        if (lanes != null) {
+            return lanes.resourcesSnapshot();
+        }
+
         return resources;
     }
 }

@@ -3,6 +3,7 @@ package net.vulkanmod.render.chunk.buffer;
 import net.vulkanmod.render.pipeline.RenderPipeline;
 import net.vulkanmod.render.chunk.ChunkArea;
 import net.vulkanmod.render.chunk.RenderSection;
+import net.vulkanmod.render.chunk.WorldRenderer;
 import net.vulkanmod.render.chunk.build.UploadBuffer;
 import net.vulkanmod.render.chunk.util.StaticQueue;
 import net.vulkanmod.render.culling.DepthOcclusion;
@@ -15,6 +16,7 @@ import org.joml.Vector3i;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VkCommandBuffer;
+import team.visceral.organellium.render.bridge.cauce.vk.CauceVkConfig;
 
 import java.nio.ByteBuffer;
 import java.util.EnumMap;
@@ -24,6 +26,7 @@ import static org.lwjgl.vulkan.VK10.*;
 public class DrawBuffers {
     private static final int VERTEX_SIZE = Renderer.getInstance().getPipelineManager().TERRAIN_VERTEX_FORMAT.getVertexSize();
     private static final int INDEX_SIZE = Short.BYTES;
+    private static final int INDIRECT_COMMAND_BYTES = 20;
     private static final int SOLID_VERTEX_BUFFER_BYTES = 1_048_576;
     private static final int CUTOUT_VERTEX_BUFFER_BYTES = 1_048_576;
     private static final int CUTOUT_MIPPED_VERTEX_BUFFER_BYTES = 2_097_152;
@@ -36,6 +39,18 @@ public class DrawBuffers {
     private boolean allocated = false;
     AreaBuffer indexBuffer;
     private final EnumMap<TerrainRenderType, AreaBuffer> vertexBuffers = new EnumMap<>(TerrainRenderType.class);
+
+    // [DELTA] (2026-10-28) Cauce-V C3-lite: listas de comandos indirectos cacheadas por capa.
+    private final IndirectCommandCache[] indirectCaches = new IndirectCommandCache[TerrainRenderType.VALUES.length];
+
+    private static long cacheHits;
+    private static long cacheMisses;
+
+    static {
+        if (team.visceral.organellium.render.bridge.cauce.vk.CauceVkConfig.INDIRECT_CACHE) {
+            team.visceral.organellium.render.bridge.cauce.vk.CauceVkStats.register(DrawBuffers::indirectStatsAndReset);
+        }
+    }
 
     public DrawBuffers(int index, Vector3i origin, int minHeight) {
         this.index = index;
@@ -67,7 +82,11 @@ public class DrawBuffers {
         drawParameters.firstIndex = firstIndex;
         drawParameters.vertexOffset = vertexOffset;
 
-        buffer.release();
+        // [DELTA] (2026-10-28) Cauce-V C2: con el carril encendido el ByteBuffer ya es del worker
+        // (lo libera tras el memcpy); liberarlo aqui seria un use-after-free. (x_x)
+        if (!UploadManager.INSTANCE.deferring()) {
+            buffer.release();
+        }
     }
 
     private AreaBuffer getAreaBufferOrAlloc(TerrainRenderType renderType) {
@@ -135,19 +154,50 @@ public class DrawBuffers {
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
 
-            ByteBuffer byteBuffer = stack.malloc(20 * queue.size());
-            long bufferPtr = MemoryUtil.memAddress0(byteBuffer);
-
             boolean isTranslucent = terrainRenderType == TerrainRenderType.TRANSLUCENT;
             boolean fadeFilter = fadeNow != 0L;
             boolean occlusionActive = occlusion && DepthOcclusion.active();
 
+            // [DELTA] (2026-10-28) Cauce-V C3-lite: en capas opacas, sin fade y sin oclusion, la
+            // lista de comandos SOLO depende de (secciones compiladas, pertenencia a la cola). Se
+            // cachea y por frame solo se copia. Con la bandera apagada, cache == null y el camino
+            // es el de antes. (^_^)
+            IndirectCommandCache cache = CauceVkConfig.INDIRECT_CACHE
+                    && !isTranslucent && !fadeFilter && !occlusionActive
+                    ? indirectCache(terrainRenderType)
+                    : null;
+
+            long geometryVersion = WorldRenderer.getGeometryVersion();
+            long graphVersion = WorldRenderer.getGraphVersion();
+            int queueSize = queue.size();
+
+            if (cache != null && cache.matches(geometryVersion, graphVersion, queueSize)) {
+                if (cache.drawCount <= 0)
+                    return false;
+
+                cacheHits++;
+                indirectBuffer.recordCopyCmd(cache.view());
+                vkCmdDrawIndexedIndirect(Renderer.getCommandBuffer(), indirectBuffer.getId(), indirectBuffer.getOffset(), cache.drawCount, 20);
+
+                return false;
+            }
+
+            ByteBuffer byteBuffer;
+
+            if (cache != null) {
+                byteBuffer = cache.reserve(queueSize);
+            } else {
+                byteBuffer = stack.malloc(INDIRECT_COMMAND_BYTES * queue.size());
+            }
+
+            long bufferPtr = MemoryUtil.memAddress0(byteBuffer);
+
             int drawCount = 0;
 
-            final int queueSize = queue.size();
-            for (int idx = 0; idx < queueSize; idx++) {
+            final int queueSize1 = queue.size();
+            for (int idx = 0; idx < queueSize1; idx++) {
 
-                final RenderSection section = queue.get(isTranslucent ? queueSize - 1 - idx : idx);
+                final RenderSection section = queue.get(isTranslucent ? queueSize1 - 1 - idx : idx);
                 final DrawParameters drawParameters = section.getDrawParameters(terrainRenderType);
 
                 if (drawParameters.indexCount <= 0)
@@ -181,9 +231,14 @@ public class DrawBuffers {
                 drawCount++;
             }
 
+            if (cache != null) {
+                cache.commit(drawCount, geometryVersion, graphVersion, queueSize);
+                cacheMisses++;
+            }
+
             if (drawCount == 0) return sawFading;
 
-            indirectBuffer.recordCopyCmd(byteBuffer.position(0));
+            indirectBuffer.recordCopyCmd(cache != null ? cache.view() : byteBuffer.position(0));
 
             vkCmdDrawIndexedIndirect(Renderer.getCommandBuffer(), indirectBuffer.getId(), indirectBuffer.getOffset(), drawCount, 20);
         }
@@ -276,6 +331,12 @@ public class DrawBuffers {
             this.indexBuffer.freeBuffer();
         this.indexBuffer = null;
 
+        for (IndirectCommandCache cache : this.indirectCaches) {
+            if (cache != null) {
+                cache.free();
+            }
+        }
+
         this.allocated = false;
     }
 
@@ -289,6 +350,94 @@ public class DrawBuffers {
 
     public AreaBuffer getIndexBuffer() {
         return indexBuffer;
+    }
+
+    private static String indirectStatsAndReset() {
+        long hits = cacheHits;
+        long misses = cacheMisses;
+        long total = hits + misses;
+
+        String line = String.format("[indirect] cache aciertos=%d fallos=%d acierto=%.1f%%",
+                hits, misses, total == 0 ? 0.0d : (hits * 100.0d) / total);
+
+        cacheHits = 0L;
+        cacheMisses = 0L;
+
+        return line;
+    }
+
+    private IndirectCommandCache indirectCache(TerrainRenderType terrainRenderType) {
+        IndirectCommandCache cache = this.indirectCaches[terrainRenderType.ordinal()];
+
+        if (cache == null) {
+            cache = new IndirectCommandCache();
+            this.indirectCaches[terrainRenderType.ordinal()] = cache;
+        }
+
+        return cache;
+    }
+
+    /**
+     * C3-lite: lista de {@code VkDrawIndexedIndirectCommand} ya construida para esta area y capa.
+     * Vive mientras la version de geometria y la del grafo no cambien.
+     */
+    private static final class IndirectCommandCache {
+        private ByteBuffer bytes;
+        private ByteBuffer view;
+        private int drawCount = -1;
+        private long geometryVersion = Long.MIN_VALUE;
+        private long graphVersion = Long.MIN_VALUE;
+        private int queueSize = -1;
+
+        ByteBuffer reserve(int queueSize) {
+            int needed = Math.max(1, queueSize) * INDIRECT_COMMAND_BYTES;
+
+            if (this.bytes == null || this.bytes.capacity() < needed) {
+                if (this.bytes != null) {
+                    MemoryUtil.memFree(this.bytes);
+                }
+
+                this.bytes = MemoryUtil.memAlloc(needed);
+                this.view = this.bytes.duplicate();
+            }
+
+            this.view.clear();
+
+            return this.bytes;
+        }
+
+        ByteBuffer view() {
+            this.view.clear();
+            this.view.limit(this.drawCount * INDIRECT_COMMAND_BYTES);
+            return this.view;
+        }
+
+        void commit(int drawCount, long geometryVersion, long graphVersion, int queueSize) {
+            this.drawCount = drawCount;
+            this.geometryVersion = geometryVersion;
+            this.graphVersion = graphVersion;
+            this.queueSize = queueSize;
+        }
+
+        boolean matches(long geometryVersion, long graphVersion, int queueSize) {
+            return this.drawCount >= 0
+                    && this.geometryVersion == geometryVersion
+                    && this.graphVersion == graphVersion
+                    && this.queueSize == queueSize;
+        }
+
+        void free() {
+            if (this.bytes != null) {
+                MemoryUtil.memFree(this.bytes);
+                this.bytes = null;
+                this.view = null;
+            }
+
+            this.drawCount = -1;
+            this.geometryVersion = Long.MIN_VALUE;
+            this.graphVersion = Long.MIN_VALUE;
+            this.queueSize = -1;
+        }
     }
 
     public static class DrawParameters {
@@ -313,6 +462,10 @@ public class DrawBuffers {
             this.indexCount = 0;
             this.firstIndex = -1;
             this.vertexOffset = -1;
+
+            // [DELTA] (2026-10-28) Cauce-V C3-lite: los parametros de dibujo cambiaron; las listas
+            // indirectas cacheadas dejan de valer (misma moneda que un upload). (o_o)
+            net.vulkanmod.render.chunk.WorldRenderer.bumpGeometryVersion();
         }
     }
 

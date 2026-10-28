@@ -241,12 +241,24 @@ public class RenderSection {
     }
 
     public boolean rebuildChunkAsync(TaskDispatcher dispatcher, RenderRegionBuilder renderRegionCache) {
+        // [DELTA] (2026-10-28) Cauce-V C1: la presion de vuelta se consulta ANTES de crear la
+        // region; si no cabe, no se paga la copia de 27 secciones para tirarla. (o_o)
+        if (!dispatcher.canSchedule()) {
+            return false;
+        }
+
         BuildTask chunkCompileTask = this.createCompileTask(renderRegionCache);
 
         if (chunkCompileTask == null)
             return false;
 
-        dispatcher.schedule(chunkCompileTask);
+        // [DELTA] (2026-10-28) Cauce-V C1: si la presion de vuelta rechaza, se suelta el payload
+        // (las copias de paleta) y la seccion se queda sucia para el frame siguiente. (o_o)
+        if (!dispatcher.scheduleTask(chunkCompileTask)) {
+            chunkCompileTask.discard();
+            return false;
+        }
+
         return true;
     }
 

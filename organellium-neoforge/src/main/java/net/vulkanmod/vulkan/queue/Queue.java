@@ -46,6 +46,11 @@ public abstract class Queue {
         return this.commandPool.submitCommands(commandBuffer, queue);
     }
 
+    // [DELTA] (2026-10-28) Cauce-V C0: submit con semaforo de senalizado (0 = camino de siempre). (^_^)
+    public synchronized long submitCommands(CommandPool.CommandBuffer commandBuffer, long signalSemaphore) {
+        return this.commandPool.submitCommands(commandBuffer, queue, signalSemaphore);
+    }
+
     public VkQueue queue() {
         return this.queue;
     }

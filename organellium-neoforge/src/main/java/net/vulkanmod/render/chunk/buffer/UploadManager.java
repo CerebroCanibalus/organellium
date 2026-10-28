@@ -1,6 +1,7 @@
 package net.vulkanmod.render.chunk.buffer;
 
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.Synchronization;
 import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.device.DeviceManager;
@@ -16,6 +17,10 @@ import org.lwjgl.vulkan.VkMemoryBarrier;
 
 import java.nio.ByteBuffer;
 
+import team.visceral.organellium.render.bridge.cauce.vk.CauceFrameSync;
+import team.visceral.organellium.render.bridge.cauce.vk.CauceVkConfig;
+import team.visceral.organellium.render.bridge.cauce.vk.VkUploadCarousel;
+
 import static org.lwjgl.vulkan.VK10.*;
 
 public class UploadManager {
@@ -30,16 +35,63 @@ public class UploadManager {
 
     LongOpenHashSet dstBuffers = new LongOpenHashSet();
 
+    // [DELTA] (2026-10-28) Cauce-V C2: carril de subida (memcpy fuera del hilo de render).
+    // null = camino de siempre. (^_^)
+    private final VkUploadCarousel uploadCarousel;
+
+    private UploadManager() {
+        this.uploadCarousel = VkUploadCarousel.enabled()
+                ? new VkUploadCarousel(CauceVkConfig.UPLOAD_WORKERS, Renderer.getFramesNum(),
+                        Math.max(1, CauceVkConfig.UPLOAD_ARENA_MB) * 1024 * 1024)
+                : null;
+    }
+
+    /** true si las subidas se preparan en el carril (y por tanto el que entrega cede el ByteBuffer). */
+    public boolean deferring() {
+        return this.uploadCarousel != null;
+    }
+
     public void submitUploads() {
+        if (this.uploadCarousel != null) {
+            // Union del carril + grabado de las copias ya staged en ESTE command buffer. (^_^)
+            this.uploadCarousel.drain((long) (CauceVkConfig.UPLOAD_JOIN_MS * 1_000_000.0d));
+            this.uploadCarousel.record(this::recordStagedCopy);
+        }
+
         if (this.commandBuffer == null)
             return;
 
-        this.queue.submitCommands(this.commandBuffer);
-
-        Synchronization.INSTANCE.addCommandBuffer(this.commandBuffer);
+        // [DELTA] (2026-10-28) Cauce-V C0: registro por frame + semaforo transfer->graphics.
+        // Sin bandera: submitCommands(cb, 0) y afterTransferSubmit delegan en Synchronization. (^_^)
+        long semaphore = CauceFrameSync.acquireSemaphore();
+        this.queue.submitCommands(this.commandBuffer, semaphore);
+        CauceFrameSync.afterTransferSubmit(this.commandBuffer, semaphore);
 
         this.commandBuffer = null;
         this.dstBuffers.clear();
+    }
+
+    /** Recicla las arenas del carril para el frame que C0 acaba de declarar libre. */
+    public void resetUploadFrame(int frame) {
+        if (this.uploadCarousel != null) {
+            this.uploadCarousel.resetFrame(frame);
+        }
+    }
+
+    public void shutdownUploadLanes() {
+        if (this.uploadCarousel != null) {
+            this.uploadCarousel.shutdown();
+        }
+    }
+
+    /** Entrega una subida al carril. Toma posesion de {@code src}. */
+    public void deferUpload(long dstBufferId, long dstOffset, int size, ByteBuffer src) {
+        this.uploadCarousel.submit(dstBufferId, dstOffset, size, src, true);
+    }
+
+    private void recordStagedCopy(long stagingBufferId, long stagingOffset, long dstBufferId, long dstOffset, int size) {
+        beginCommands();
+        recordCopy(this.commandBuffer.getHandle(), stagingBufferId, stagingOffset, dstBufferId, dstOffset, size);
     }
 
     public void recordUpload(Buffer buffer, long dstOffset, long bufferSize, ByteBuffer src) {
@@ -50,7 +102,17 @@ public class UploadManager {
         StagingBuffer stagingBuffer = Vulkan.getStagingBuffer();
         stagingBuffer.copyBuffer((int) bufferSize, src);
 
-        if (!this.dstBuffers.add(buffer.getId())) {
+        recordCopy(commandBuffer, stagingBuffer.getId(), stagingBuffer.getOffset(), buffer.getId(), dstOffset, bufferSize);
+    }
+
+    /**
+     * [DELTA] (2026-10-28) Cauce-V C2: barrera entre escrituras de transferencia al mismo buffer
+     * destino + {@code vkCmdCopyBuffer}. Es exactamente la logica que estaba dentro de
+     * {@code recordUpload}, extraida para que la use tambien el carril. (o_o)
+     */
+    private void recordCopy(VkCommandBuffer commandBuffer, long srcBufferId, long srcOffset,
+                            long dstBufferId, long dstOffset, long bufferSize) {
+        if (!this.dstBuffers.add(dstBufferId)) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 VkMemoryBarrier.Buffer barrier = VkMemoryBarrier.calloc(1, stack);
                 barrier.sType$Default();
@@ -68,7 +130,7 @@ public class UploadManager {
             this.dstBuffers.clear();
         }
 
-        TransferQueue.uploadBufferCmd(commandBuffer, stagingBuffer.getId(), stagingBuffer.getOffset(), buffer.getId(), dstOffset, bufferSize);
+        TransferQueue.uploadBufferCmd(commandBuffer, srcBufferId, srcOffset, dstBufferId, dstOffset, bufferSize);
     }
 
     public void copyBuffer(Buffer src, Buffer dst) {
@@ -108,7 +170,13 @@ public class UploadManager {
     public void syncUploads() {
         submitUploads();
 
-        Synchronization.INSTANCE.waitFences();
+        // [DELTA] (2026-10-28) Cauce-V C0: con el marco por frame hay que drenar todos los frames
+        // (el pool legacy ya no es el dueno de estas fences). Sin bandera: lo de siempre. (^_^)
+        if (CauceFrameSync.enabled()) {
+            CauceFrameSync.get().waitAllFrames();
+        } else {
+            Synchronization.INSTANCE.waitFences();
+        }
     }
 
     private void beginCommands() {

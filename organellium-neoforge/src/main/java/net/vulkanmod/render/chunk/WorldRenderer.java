@@ -550,6 +550,19 @@ public class WorldRenderer {
         return geometryVersion;
     }
 
+    // [DELTA] (2026-10-28) Cauce-V C3-lite: version del grafo (que secciones estan en la cola de
+    // cada area). Se bumpea en cada SectionGraph.update; junto a geometryVersion define cuando la
+    // lista de comandos indirectos de una capa opaca deja de ser valida. (o_o)
+    private static int graphVersion;
+
+    public static void bumpGraphVersion() {
+        graphVersion++;
+    }
+
+    public static int getGraphVersion() {
+        return graphVersion;
+    }
+
     private final StaticQueue<RenderSection> shadowScratchQueue =
             new StaticQueue<>(4096);
 

@@ -26,6 +26,9 @@ import net.vulkanmod.vulkan.texture.VulkanImage;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
 import net.vulkanmod.vulkan.util.VUtil;
 import net.vulkanmod.vulkan.util.VkResult;
+import team.visceral.organellium.render.bridge.cauce.vk.CauceFrameSync;
+import team.visceral.organellium.render.bridge.cauce.vk.CauceVkConfig;
+import team.visceral.organellium.render.bridge.cauce.vk.CauceVkStats;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -230,6 +233,10 @@ public class Renderer {
 
         vkWaitForFences(device, inFlightFences.get(currentFrame), true, VUtil.UINT64_MAX);
 
+        // [DELTA] (2026-10-28) Cauce-V C0: el submit de este frame ya termino => los semaforos que
+        // espero no tienen operaciones pendientes y se pueden volver a senalar. (^-^)
+        CauceFrameSync.onFrameWaited(inFlightFences.get(currentFrame));
+
         if (FrameTimer.instance() != null) {
             FrameTimer.instance().onBeginFrame(currentFrame);
             frameTimestampArmed = true;
@@ -344,9 +351,33 @@ public class Renderer {
             VkSubmitInfo submitInfo = VkSubmitInfo.calloc(stack);
             submitInfo.sType(VK_STRUCTURE_TYPE_SUBMIT_INFO);
 
-            submitInfo.waitSemaphoreCount(1);
-            submitInfo.pWaitSemaphores(stack.longs(imageAvailableSemaphores.get(currentFrame)));
-            submitInfo.pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT));
+            // [DELTA] (2026-10-28) Cauce-V C0: la dependencia transfer->graphics viaja en el
+            // submit como semaforo (senalizado por la cola de transferencia en ESTE frame), no
+            // como espera de CPU. Sin la bandera el numero de semaforos extra es 0 y el submit
+            // es identico al de antes. (^_^)
+            CauceFrameSync frameSync = CauceFrameSync.enabled() ? CauceFrameSync.get() : null;
+            int transferSemaphores = frameSync == null ? 0 : frameSync.pendingSemaphoreCount(currentFrame);
+
+            if (transferSemaphores == 0) {
+                submitInfo.waitSemaphoreCount(1);
+                submitInfo.pWaitSemaphores(stack.longs(imageAvailableSemaphores.get(currentFrame)));
+                submitInfo.pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT));
+            } else {
+                LongBuffer waitSemaphores = stack.mallocLong(1 + transferSemaphores);
+                IntBuffer waitStages = stack.mallocInt(1 + transferSemaphores);
+
+                waitSemaphores.put(0, imageAvailableSemaphores.get(currentFrame));
+                waitStages.put(0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+
+                for (int i = 0; i < transferSemaphores; i++) {
+                    waitSemaphores.put(1 + i, frameSync.pendingSemaphore(currentFrame, i));
+                    waitStages.put(1 + i, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+                }
+
+                submitInfo.waitSemaphoreCount(1 + transferSemaphores);
+                submitInfo.pWaitSemaphores(waitSemaphores);
+                submitInfo.pWaitDstStageMask(waitStages);
+            }
 
             submitInfo.pSignalSemaphores(stack.longs(renderFinishedSemaphores.get(currentFrame)));
 
@@ -354,11 +385,17 @@ public class Renderer {
 
             vkResetFences(device, inFlightFences.get(currentFrame));
 
-            Synchronization.INSTANCE.waitFences();
+            if (CauceFrameSync.takeLegacyWait(currentFrame)) {
+                Synchronization.INSTANCE.waitFences();
+            }
 
             if ((vkResult = vkQueueSubmit(DeviceManager.getGraphicsQueue().queue(), submitInfo, inFlightFences.get(currentFrame))) != VK_SUCCESS) {
                 vkResetFences(device, inFlightFences.get(currentFrame));
                 throw new RuntimeException("Failed to submit draw command buffer: %s".formatted(VkResult.decode(vkResult)));
+            }
+
+            if (frameSync != null) {
+                frameSync.clearPendingSemaphores(currentFrame, inFlightFences.get(currentFrame));
             }
 
             VkPresentInfoKHR presentInfo = VkPresentInfoKHR.calloc(stack);
@@ -399,13 +436,38 @@ public class Renderer {
 
             submitInfo.pCommandBuffers(stack.pointers(currentCmdBuffer));
 
+            // [DELTA] (2026-10-28) Cauce-V C0: misma dependencia por semaforo que submitFrame.
+            // flushCmds tiene que esperar su propio fence igual (necesita el cb de vuelta). (^_^)
+            CauceFrameSync frameSync = CauceFrameSync.enabled() ? CauceFrameSync.get() : null;
+            int transferSemaphores = frameSync == null ? 0 : frameSync.pendingSemaphoreCount(currentFrame);
+
+            if (transferSemaphores > 0) {
+                LongBuffer waitSemaphores = stack.mallocLong(transferSemaphores);
+                IntBuffer waitStages = stack.mallocInt(transferSemaphores);
+
+                for (int i = 0; i < transferSemaphores; i++) {
+                    waitSemaphores.put(i, frameSync.pendingSemaphore(currentFrame, i));
+                    waitStages.put(i, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+                }
+
+                submitInfo.waitSemaphoreCount(transferSemaphores);
+                submitInfo.pWaitSemaphores(waitSemaphores);
+                submitInfo.pWaitDstStageMask(waitStages);
+            }
+
             vkResetFences(device, inFlightFences.get(currentFrame));
 
-            Synchronization.INSTANCE.waitFences();
+            if (CauceFrameSync.takeLegacyWait(currentFrame)) {
+                Synchronization.INSTANCE.waitFences();
+            }
 
             if ((vkResult = vkQueueSubmit(DeviceManager.getGraphicsQueue().queue(), submitInfo, inFlightFences.get(currentFrame))) != VK_SUCCESS) {
                 vkResetFences(device, inFlightFences.get(currentFrame));
                 throw new RuntimeException("Failed to submit draw command buffer: %s".formatted(VkResult.decode(vkResult)));
+            }
+
+            if (frameSync != null) {
+                frameSync.clearPendingSemaphores(currentFrame, inFlightFences.get(currentFrame));
             }
 
             vkWaitForFences(device, inFlightFences.get(currentFrame), true, VUtil.UINT64_MAX);
@@ -474,10 +536,23 @@ public class Renderer {
             net.vulkanmod.compat.observer.CompatProfiler.cpuFrameStart = System.nanoTime();
         }
 
-        if (lastReset == currentFrame) {
+        // [DELTA] (2026-10-28) Cauce-V C0: espera ACOTADA del frame que se recicla, en vez del
+        // pool global de 50 fences con UINT64_MAX. Si el presupuesto se agota la linea [sync]
+        // lo canta como huerfano y se espera sin limite (no se puede reciclar staging en uso).
+        // Sin la bandera: exactamente el guard de antes. (^_^)
+        if (CauceFrameSync.enabled()) {
+            CauceFrameSync.get().waitFrame(currentFrame, budgetNanos());
+        } else if (lastReset == currentFrame) {
             Synchronization.INSTANCE.waitFences();
         }
+
         lastReset = currentFrame;
+
+        CauceVkStats.tick();
+
+        // [DELTA] (2026-10-28) Cauce-V C2: las arenas del carril de subida se reciclan aqui, justo
+        // despues de confirmar que las copias de este frame estan hechas. (^_^)
+        UploadManager.INSTANCE.resetUploadFrame(currentFrame);
 
         drawer.resetBuffers(currentFrame);
 
@@ -487,6 +562,10 @@ public class Renderer {
         WorldRenderer.getInstance().uploadSections();
         UploadManager.INSTANCE.submitUploads();
         if (FrameTimer.instance() != null) FrameTimer.instance().addUploadNanos(System.nanoTime() - _t);
+    }
+
+    private static long budgetNanos() {
+        return (long) (CauceVkConfig.SYNC_BUDGET_MS * 1_000_000.0d);
     }
 
     public void addUsedPipeline(Pipeline pipeline) {
@@ -527,7 +606,14 @@ public class Renderer {
     }
 
     private void recreateSwapChain() {
-        Synchronization.INSTANCE.waitFences();
+        // [DELTA] (2026-10-28) Cauce-V C0: con el marco por frame hay que drenar TODOS los frames;
+        // sin la bandera, el pool global de siempre. (^_^)
+        if (CauceFrameSync.enabled()) {
+            CauceFrameSync.get().waitAllFrames();
+        } else {
+            Synchronization.INSTANCE.waitFences();
+        }
+
         Vulkan.waitIdle();
 
         commandBuffers.forEach(commandBuffer -> vkResetCommandBuffer(commandBuffer, 0));
@@ -564,6 +650,16 @@ public class Renderer {
         FrameTimer.destroy();
 
         destroySyncObjects();
+
+        // [DELTA] (2026-10-28) Cauce-V C0/C2: el device ya esta idle (Vulkan.cleanUp), se pueden
+        // soltar los semaforos del marco por frame y parar el carril de subida. (^_^)
+        if (UploadManager.INSTANCE != null) {
+            UploadManager.INSTANCE.shutdownUploadLanes();
+        }
+
+        if (CauceFrameSync.enabled()) {
+            CauceFrameSync.get().destroy();
+        }
 
         drawer.cleanUpResources();
         mainPass.cleanup();

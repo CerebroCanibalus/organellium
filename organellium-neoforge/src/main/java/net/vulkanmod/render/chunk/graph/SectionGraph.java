@@ -80,6 +80,10 @@ public class SectionGraph {
 
         this.scheduleRebuilds();
 
+        // [DELTA] (2026-10-28) Cauce-V C3-lite: la pertenencia de secciones a la cola de cada area
+        // acaba de cambiar; invalida las listas indirectas cacheadas. (o_o)
+        WorldRenderer.bumpGraphVersion();
+
         this.minecraft.getProfiler().pop();
     }
 

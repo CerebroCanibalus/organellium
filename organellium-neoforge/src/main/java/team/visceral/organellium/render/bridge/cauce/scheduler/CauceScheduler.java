@@ -162,6 +162,17 @@ public final class CauceScheduler {
         return this.started;
     }
 
+    // [DELTA] (2026-10-28) Cauce-V C1: espera de terminacion del carril (cierre ordenado). (u_u)
+    public boolean awaitTermination(CauceLane lane, long timeout, java.util.concurrent.TimeUnit unit) {
+        CauceLaneExecutor executor = this.executors.get(lane);
+
+        if (executor == null) {
+            return true;
+        }
+
+        return executor.awaitTermination(timeout, unit);
+    }
+
     public boolean isShutdown() {
         return !this.started;
     }

@@ -21,11 +21,20 @@ public abstract class ChunkTask {
     protected final RenderSection section;
     public boolean highPriority = false;
 
+    // [DELTA] (2026-10-28) Cauce-V C1: instante de encolado (nanos) para medir la latencia
+    // encolado -> fin de la seccion. Sin carriles nadie lo lee. (o_o)
+    public volatile long scheduledNanos = System.nanoTime();
+
     ChunkTask(RenderSection renderSection) {
         this.section = renderSection;
     }
 
     public abstract String name();
+
+    /** Seccion duena de la tarea (para prioridad por distancia y trazas). */
+    public RenderSection getSection() {
+        return this.section;
+    }
 
     public abstract Result runTask(BuilderResources builderResources);
 

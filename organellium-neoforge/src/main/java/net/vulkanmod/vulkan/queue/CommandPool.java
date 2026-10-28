@@ -89,6 +89,13 @@ public class CommandPool {
     }
 
     public long submitCommands(CommandBuffer commandBuffer, VkQueue queue) {
+        return submitCommands(commandBuffer, queue, 0L);
+    }
+
+    // [DELTA] (2026-10-28) Cauce-V C0: submit con semaforo de senalizado opcional (0 = sin
+    // semaforo, comportamiento de siempre). El par signal/wait es la dependencia transfer->graphics
+    // que sustituye a la espera de CPU. (^_^)
+    public long submitCommands(CommandBuffer commandBuffer, VkQueue queue, long signalSemaphore) {
 
         try (MemoryStack stack = stackPush()) {
             long fence = commandBuffer.fence;
@@ -100,6 +107,10 @@ public class CommandPool {
             VkSubmitInfo submitInfo = VkSubmitInfo.calloc(stack);
             submitInfo.sType(VK_STRUCTURE_TYPE_SUBMIT_INFO);
             submitInfo.pCommandBuffers(stack.pointers(commandBuffer.handle));
+
+            if (signalSemaphore != 0L) {
+                submitInfo.pSignalSemaphores(stack.longs(signalSemaphore));
+            }
 
             vkQueueSubmit(queue, submitInfo, fence);
 
