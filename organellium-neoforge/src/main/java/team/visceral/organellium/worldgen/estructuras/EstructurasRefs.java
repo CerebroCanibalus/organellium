@@ -187,6 +187,14 @@ public final class EstructurasRefs {
         if (!EstructurasFlags.gpuRefs()) {
             return;
         }
-        EstructurasIndice.de(nivel).registrar(chunk);
+        EstructurasIndice indice = EstructurasIndice.de(nivel);
+        indice.registrar(chunk);
+        // [DELTA] (2026-10-28) EL PRE-PASE ARRANCA EN EL PRIMER SS, no en el primer SR.
+        // Medido en G18: disparandolo en SR, cuando el indice ya se usaba, quedaba red de seguridad
+        // local (SR 0,804 ms frente a los 0,122 de A). En SS vamos ~1 s por delante de la ola y el
+        // sombreado tiene todo el tiempo de la fase SS para llenar el area. (o_-)
+        if (EstructurasFlags.refsSombra()) {
+            EstructurasSombra.prefill(nivel, indice, chunk.getPos().x, chunk.getPos().z);
+        }
     }
 }
