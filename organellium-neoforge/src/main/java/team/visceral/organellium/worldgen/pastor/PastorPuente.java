@@ -207,11 +207,14 @@ public final class PastorPuente {
                 est.registrar(k, STATUS_EMPTY);
                 PastorContadores.TICKETS_ALTA.incrementAndGet();
             }
-            // LATIDO DE ADMISION: se re-impulsa en CADA admision, no solo la primera. Es lo que
-            // reanima un park (SIN_HOLDER porque el holder aun no habia nacido, SIN_PERMISO por el
-            // techo aun sin actualizar) sin timers ni contadores de reintento: el driver admite
-            // decenas de chunks por segundo y el dedupe de la cola hace que esto sea barato. (^o^)
-            av.impulsar(k);
+            // LATIDO DE ADMISION ACOTADO: solo se re-impulsa lo que AUN no llego a SS. Antes se
+            // empujaban las 624 claves de anillo en CADA admision (523 k impulsos medidos en p4,
+            // 124 por paso ejecutado) para reanimar parks; ahora los parks por dependencia tienen
+            // esperante con callback (PastorEspera) y esto queda como red para SIN_HOLDER (holder
+            // que aun no ha nacido). Coste cuando ya esta todo: una lectura de mapa. (o_-)
+            if (est.status(k) < ss) {
+                av.impulsar(k);
+            }
         }
     }
 

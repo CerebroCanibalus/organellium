@@ -255,7 +255,8 @@ class AvanzaTest {
 
         assertEquals(idx(EMPTY), this.estado.status(clave));
         assertEquals(1, this.cm.totalEjecuciones(), "solo EMPTY esta permitido");
-        assertEquals(1L, marcas.sinPermiso());
+        assertTrue(marcas.sinPermiso() >= 1L && marcas.sinPermiso() <= 9L,
+                "1 intento + 8 reintentos ACOTADOS (sin vanilla de respaldo, un park debe reintentarse)");
         assertEquals(-1, this.estado.enVuelo(clave), "el claim se suelta");
     }
 
@@ -273,7 +274,8 @@ class AvanzaTest {
         assertTrue(avanza.esperarOciosos(5000L));
 
         assertEquals(idx(SR), this.estado.status(clave), "se para en el techo");
-        assertEquals(1L, marcas.sinPermiso());
+        assertTrue(marcas.sinPermiso() >= 1L && marcas.sinPermiso() <= 9L,
+                "1 intento + 8 reintentos acotados: el techo no se cruza, pero se reintenta");
         assertEquals(-1, this.estado.enVuelo(clave));
     }
 
@@ -361,7 +363,8 @@ class AvanzaTest {
         avanza.impulsar(clave);
         assertTrue(avanza.esperarOciosos(5000L));
         assertEquals(0, this.cm.totalEjecuciones());
-        assertEquals(1L, marcas.sinHolder());
+        assertTrue(marcas.sinHolder() >= 1L && marcas.sinHolder() <= 9L,
+                "1 intento + 8 reintentos acotados (holder transitorio, no bucle)");
     }
 
     @Test
@@ -578,5 +581,32 @@ class AvanzaTest {
         } finally {
             System.clearProperty("organellium.pastor.espectador");
         }
+    }
+    @Test
+    void esperanteDespiertaAlDependienteSinBarrido() {
+        // El caso que mato a p4b: A parquea esperando SS de B a distancia 8 y el barrido geometrico
+        // (radioReimpulso=0 aqui, como en el motor desnudo) NO lo despertaria si el evento llega en
+        // la ventana. El esperante registrado con callback SI. (o_O)
+        this.cm.crear(0, 0);
+        cobertura(0, 0);                    // SS r8 y BIOMES r1 de A, pagados...
+        long claveA = alta(0, 0, SURFACE);
+        long claveB = alta(8, 0, SS);       // B es la dep SS de A a r8
+        // ...menos B: se le deja el futuro SS PENDIENTE (no "pagado") antes de arrancar.
+        HolderFalso holderB = (HolderFalso) this.cm.buscar(claveB);
+        holderB.futures.set(idx(SS), new java.util.concurrent.CompletableFuture<>());
+
+        PastorAvanza avanza = motor(1, 0, true);   // radioReimpulso = 0: sin barrido de vecinos
+        avanza.impulsar(claveA);
+        avanza.impulsar(claveB);
+        assertTrue(avanza.esperarOciosos(5000L));
+
+        assertEquals(idx(SURFACE), this.estado.status(claveA), "A termino gracias al esperante");
+        assertEquals(idx(SS), this.estado.status(claveB));
+        assertEquals(0L, marcasCicatrices(), "sin cicatrices");
+    }
+
+    /** Cicatrices globales (lectura directa: el caso no usa Marcas por claridad). (mu_mu) */
+    private static long marcasCicatrices() {
+        return PastorContadores.CICATRICES.get();
     }
 }

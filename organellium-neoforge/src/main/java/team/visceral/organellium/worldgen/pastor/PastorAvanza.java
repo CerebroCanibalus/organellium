@@ -155,6 +155,8 @@ public final class PastorAvanza {
     private long nivel;
     /** Claves ENVENENADAS: su applyStep exploto; no se reintentan jamas (ley 4 del plan) (x_x). */
     private final Set<Long> envenenadas = new HashSet<>();
+    /** Esperantes por (chunk, status): el callback de un solo uso (patron Moonrise). (o_O) */
+    private final PastorEspera espera = new PastorEspera();
     /** Claves tomadas y todavia en procesar(): esperarOciosos las espera (mu_mu). */
     private int activos;
     private final List<Future<?>> workers = new ArrayList<>();
@@ -162,6 +164,12 @@ public final class PastorAvanza {
     private final AtomicInteger fallosWorker = new AtomicInteger();
     /** Avisos de explosion acotados por la misma razon (x_x). */
     private final AtomicInteger avisosExplosion = new AtomicInteger();
+    /** Avisos de park transitorio (sin holder / sin permiso): acotados, y con coordenadas (x_x). */
+    private final AtomicInteger avisosSinHolder = new AtomicInteger();
+    private final AtomicInteger avisosSinPermiso = new AtomicInteger();
+    /** Reintentos por clave de parks TRANSITORIOS (techo 8). Los parks de dependencia NO. (o_-) */
+    private final java.util.concurrent.ConcurrentHashMap<Long, AtomicInteger> reintentos =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     // ------------------------------------------------------------------ construccion
     /**
@@ -264,6 +272,8 @@ public final class PastorAvanza {
             return;
         }
         this.vivo = false;
+        this.reintentos.clear();
+        this.espera.limpiar();
         synchronized (this.candado) {
             this.candado.notifyAll();
         }
@@ -379,7 +389,16 @@ public final class PastorAvanza {
             holder = null;
         }
         if (holder == null) {
-            PastorContadores.SIN_HOLDER.incrementAndGet(); // la admision lo re-registrara (regla 3).
+            // PARK TRANSITORIO: el holder puede nacer en el proximo tick (ticket dm). Sin vanilla
+            // de respaldo (espectador) un park sin reintento es un chunk MUERTO: medido en p4b
+            // (972/1089 y 117 en vuelo para siempre porque las admisiones ya habian terminado y el
+            // latido de admision se apago). Reintento ACOTADO, no bucle. (x_x)
+            PastorContadores.SIN_HOLDER.incrementAndGet();
+            if (this.avisosSinHolder.incrementAndGet() <= 8) {
+                LOGGER.warn("[pastor] sin holder en ({},{}) -> reintento acotado",
+                        ChunkPos.getX(clave), ChunkPos.getZ(clave));
+            }
+            reintentarTransitorio(clave);
             return;
         }
 
@@ -402,7 +421,14 @@ public final class PastorAvanza {
         }
 
         if (despermitido(holder, siguiente)) {
-            PastorContadores.SIN_PERMISO.incrementAndGet(); // el puente escala el ticket (regla 4).
+            // Tambien puede ser TRANSITORIO: highestAllowedStatus lo pone el hilo principal y el
+            // worker puede leerlo un tick antes. Con vanilla callado, no reintentar = chunk muerto.
+            PastorContadores.SIN_PERMISO.incrementAndGet();
+            if (this.avisosSinPermiso.incrementAndGet() <= 8) {
+                LOGGER.warn("[pastor] sin permiso en ({},{}) nivel={} pedido={} -> reintento acotado",
+                        ChunkPos.getX(clave), ChunkPos.getZ(clave), holder.getTicketLevel(), siguiente);
+            }
+            reintentarTransitorio(clave);
             return;
         }
 
@@ -425,12 +451,13 @@ public final class PastorAvanza {
                 crearCache(ChunkPos.getX(clave), ChunkPos.getZ(clave));
         boolean cedida = false;
         try {
-            if (!dependenciasListas(holder, cache, siguiente)) {
+            if (!dependenciasListas(clave, holder, cache, siguiente)) {
                 return; // PARK: el vecino que falto re-impulsa el cuadrado r8 al completarse (o_-).
             }
             if (!this.estado.reclamar(clave, siguiente.getIndex())) {
                 return; // otro lo llevaba: exclusion ganada por el (regla 6) (o_o).
             }
+            this.reintentos.remove(clave); // park superado: los transitorios vuelven a cero (o_-)
             cedida = ejecutar(clave, holder, siguiente, cache);
         } finally {
             if (!cedida) {
@@ -484,7 +511,7 @@ public final class PastorAvanza {
      * chunk). Se pregunta por el FUTURO (hecho) y no por el ChunkAccess: un exito de valor null
      * tambien cuenta como pagado. (x_x)
      */
-    private boolean dependenciasListas(GenerationChunkHolder holder,
+    private boolean dependenciasListas(long clave, GenerationChunkHolder holder,
             StaticCache2D<GenerationChunkHolder> cache, ChunkStatus siguiente) {
         ChunkDependencies deps =
                 ChunkPyramid.GENERATION_PYRAMID.getStepTo(siguiente).directDependencies();
@@ -498,10 +525,24 @@ public final class PastorAvanza {
             for (int dx = -radio; dx <= radio; dx++) {
                 int d = Math.max(Math.abs(dx), Math.abs(dz));
                 GenerationChunkHolder vecino = d == 0 ? holder : cache.get(cx + dx, cz + dz);
-                if (vecino == null || !hecho(vecino, deps.get(d))) {
+                ChunkStatus exigido = deps.get(d);
+                if (vecino == null) {
                     PastorContadores.SIN_DEPENDENCIA.incrementAndGet();
-                    return false; // park, jamas applyStep (o_-).
+                    return false; // sin holder no hay a quien esperar: lo cubre la cobertura (o_-).
                 }
+                if (hecho(vecino, exigido)) {
+                    continue;
+                }
+                // ESPERANTE CON CALLBACK (patron Moonrise `scheduleChunkLoad(complete)`): se
+                // registra ANTES de re-comprobar. Si el vecino completo entre el check y el
+                // registro, la re-comprobacion lo ve; si completa despues, el que completa nos
+                // encuentra. Sin esto hay wake perdido y el chunk muere (p4b: 117 muertos). (x_x)
+                this.espera.esperar(clave, vecino.getPos().toLong(), exigido.getIndex());
+                if (!hecho(vecino, exigido)) {
+                    PastorContadores.SIN_DEPENDENCIA.incrementAndGet();
+                    return false; // park CON esperante registrado: alguien nos despertara (o_-).
+                }
+                // Llego en la ventana: seguimos (el esperante sobrante se limpia al dispararse).
             }
         }
         return true;
@@ -688,6 +729,17 @@ public final class PastorAvanza {
     private void reimpulsar(long clave, ChunkStatus completado) {
         int cx = ChunkPos.getX(clave);
         int cz = ChunkPos.getZ(clave);
+        // 1) ESPERANTES EXACTOS: los que se registraron esperando (clave, completado). Es el
+        //    callback de un solo uso; quitar el barrido pierde ~4 M de encolados (L7: delta, no
+        //    barrido) y elimina el wake perdido por construccion. (o_O)
+        long[] despiertos = this.espera.despertar(clave, completado.getIndex());
+        for (long k : despiertos) {
+            if (encolar(k, true)) {
+                PastorContadores.REIMPULSOS.incrementAndGet();
+            }
+        }
+        // 2) El barrido geometrico se queda como RED DE SEGURIDAD del radio exacto (dependencias
+        //    de pasos que no pasan por el registro: re-comprobaciones y veinos no registrados).
         int r = Math.min(this.radioReimpulso, RADIO_DE_DEPENDENCIA[completado.getIndex()]);
         for (int dz = -r; dz <= r; dz++) {
             for (int dx = -r; dx <= r; dx++) {
@@ -717,6 +769,19 @@ public final class PastorAvanza {
             this.cola.add(new Turno(nivelSiguiente ? this.nivel + 1 : this.nivel, clave));
             this.candado.notifyAll();
             return true;
+        }
+    }
+
+    /**
+     * Reintento ACOTADO para parks TRANSITORIOS (holder aun sin nacer, techo aun sin actualizar):
+     * maximo 8 vueltas por clave. Los parks por DEPENDENCIA no entran aqui: tienen su evento
+     * (el completado del blocker) y reintentarlos seria un bucle caliente. (o_-)
+     */
+    private void reintentarTransitorio(long clave) {
+        java.util.concurrent.atomic.AtomicInteger n =
+                this.reintentos.computeIfAbsent(clave, k -> new java.util.concurrent.atomic.AtomicInteger());
+        if (n.incrementAndGet() <= 8) {
+            encolar(clave, true);
         }
     }
 
