@@ -35,6 +35,11 @@ public final class PastorContadores {
      * ChunkMap habria matado el servidor, asi que no se conduce. (x_x)
      */
     public static final AtomicLong SIN_DEPENDENCIA = new AtomicLong();
+    /**
+     * Tareas de generacion de vanilla CALLADAS (`markForCancellation`) porque el pastor ya
+     * conduce ese chunk: la diferencia entre competidor y espectador. (o_O)
+     */
+    public static final AtomicLong TAREAS_CALLADAS = new AtomicLong();
 
     /**
      * Resumen en UNA sola linea, con TODAS las claves (el ledger y el DONE del driver lo leen
@@ -51,6 +56,7 @@ public final class PastorContadores {
                 + " cicatrices=" + CICATRICES.get()
                 + " ticketsAlta=" + TICKETS_ALTA.get()
                 + " reimpulsos=" + REIMPULSOS.get()
-                + " sinDependencia=" + SIN_DEPENDENCIA.get();
+                + " sinDependencia=" + SIN_DEPENDENCIA.get()
+                + " tareasCalladas=" + TAREAS_CALLADAS.get();
     }
 }

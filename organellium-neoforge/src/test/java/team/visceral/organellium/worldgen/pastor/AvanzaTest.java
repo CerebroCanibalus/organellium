@@ -9,11 +9,13 @@ package team.visceral.organellium.worldgen.pastor;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import net.minecraft.server.level.ChunkGenerationTask;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.junit.jupiter.api.AfterEach;
@@ -57,6 +59,7 @@ class AvanzaTest {
         private final long cicatrices = PastorContadores.CICATRICES.get();
         private final long reimpulsos = PastorContadores.REIMPULSOS.get();
         private final long sinDependencia = PastorContadores.SIN_DEPENDENCIA.get();
+        private final long tareasCalladas = PastorContadores.TAREAS_CALLADAS.get();
 
         long impulsos() {
             return PastorContadores.IMPULSOS.get() - this.impulsos;
@@ -96,6 +99,10 @@ class AvanzaTest {
 
         long sinDependencia() {
             return PastorContadores.SIN_DEPENDENCIA.get() - this.sinDependencia;
+        }
+
+        long tareasCalladas() {
+            return PastorContadores.TAREAS_CALLADAS.get() - this.tareasCalladas;
         }
     }
 
@@ -545,5 +552,31 @@ class AvanzaTest {
         assertEquals(idx(SURFACE), this.estado.status(clave));
         assertEquals(SURFACE, holder.iniciado());
         assertEquals(0L, marcas.cicatrices());
+    }
+    @Test
+    void espectadorCallaLaTareaDeVanilla() {
+        Marcas marcas = new Marcas();
+        HolderFalso holder = this.cm.crear(0, 0);
+        long clave = alta(0, 0, SS);
+        // Tarea REAL de vanilla sobre el fake (create es publico), instalada en el campo AT'd: el
+        // motor debe callarla para dejar de competir por el bump de este chunk. (o_O)
+        ChunkGenerationTask tarea =
+                ChunkGenerationTask.create(this.cm, ChunkStatus.FULL, new ChunkPos(0, 0));
+        holder.task.set(tarea);
+        System.setProperty("organellium.pastor.espectador", "true");
+        try {
+            PastorAvanza avanza = motor(1, 0, true);
+            avanza.impulsar(clave);
+            assertTrue(avanza.esperarOciosos(5000L));
+            assertTrue(marcas.tareasCalladas() >= 1L, "la tarea de vanilla se callo");
+
+            // Prueba de fuego: ejecutada, la tarea cancelada suelta el claim y NO conduce.
+            assertNull(tarea.runUntilWait(), "cancelada = no encola trabajo");
+            assertNull(holder.task.get(), "el holder suelta la tarea cancelada");
+            assertEquals(idx(SS), this.estado.status(clave), "el pastor siguio conduciendo");
+            assertEquals(2, this.cm.totalEjecuciones(), "EMPTY y SS, sin vanilla");
+        } finally {
+            System.clearProperty("organellium.pastor.espectador");
+        }
     }
 }

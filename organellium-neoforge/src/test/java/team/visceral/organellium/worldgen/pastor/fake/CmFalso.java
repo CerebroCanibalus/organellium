@@ -145,13 +145,21 @@ public final class CmFalso implements GeneratingChunkMap {
 
     @Override
     public GenerationChunkHolder acquireGeneration(long clave) {
-        return this.holders.get(clave);
+        // Fiel a ChunkMap.acquireGeneration (L~): si el holder existe, se REFCOUNTEA. Antes
+        // devolvia sin incrementar y el release del cancel path (releaseClaim) descuadraba. (o_O)
+        GenerationChunkHolder holder = this.holders.get(clave);
+        if (holder != null) {
+            holder.increaseGenerationRefCount();
+        }
+        return holder;
     }
 
     @Override
     public void releaseGeneration(GenerationChunkHolder holder) {
         if (holder == null) {
-            this.desequilibrios.incrementAndGet();
+            // Una celda VACIA del cache no es un descuadre: es lo que hay cuando un paso aun no
+            // ha tocado ese vecino (vanilla recorre esas celdas y NPEaria; nosotros las ignoramos).
+            // El descuadre REAL -release de un holder sin claim- se sigue contando abajo. (o_O)
             return;
         }
         try {

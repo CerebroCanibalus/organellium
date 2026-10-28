@@ -152,6 +152,10 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.pastor.radio", it) }
     providers.systemProperty("organellium.pastor.reimpulso").orNull
         ?.let { systemProperty("organellium.pastor.reimpulso", it) }
+
+    // ADR-0020 ESPECTADOR: calla la tarea de vanilla del chunk que el pastor conduce. (o_O)
+    providers.systemProperty("organellium.pastor.espectador").orNull
+        ?.let { systemProperty("organellium.pastor.espectador", it) }
     // [DELTA] (2026-10-26) R2-c1 al TEST tambien: la falsacion del gigante se corre primero
     // como test (umbral subido = que el optimizador de NVIDIA muera o no sobre 273 KB) y el
     // retry estable lo recoge. Misma trampa L9 si falta esta linea: el -D muere en el daemon.
@@ -1140,6 +1144,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             "organellium.pastor.objetivo",
             "organellium.pastor.radio",
             "organellium.pastor.reimpulso",
+            "organellium.pastor.espectador",
         ).forEach { clave ->
             providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
         }

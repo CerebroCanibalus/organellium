@@ -141,8 +141,9 @@ public final class PastorPuente {
         anillo.clear(); // sesion nueva = dedupe nuevo (los tickets viejos murieron en parar). (T_T)
         avanza = av;    // ULTIMA escritura: desde aqui el puente esta vivo. (^o^)
 
-        LOGGER.info("[pastor] arrancado hilos={} ring={} objetivo={} radio={} reimpulso={} idx={}",
-                hilos, ring, objetivo, radio, reimpulso, objetivoIdx(objetivo));
+        LOGGER.info("[pastor] arrancado hilos={} ring={} objetivo={} radio={} reimpulso={} idx={} espectador={}",
+                hilos, ring, objetivo, radio, reimpulso, objetivoIdx(objetivo),
+                Boolean.getBoolean("organellium.pastor.espectador"));
         return true;
     }
 

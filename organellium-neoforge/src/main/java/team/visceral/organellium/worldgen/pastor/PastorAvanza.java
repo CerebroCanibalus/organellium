@@ -122,6 +122,7 @@ public final class PastorAvanza {
     private final PastorTickets tickets;
     private final int radioCache;
     private final int radioReimpulso;
+    private final boolean espectador;
     private final int hilos;
     private final ExecutorService pool;
     private final boolean poolPropio;
@@ -190,6 +191,10 @@ public final class PastorAvanza {
         this.tickets = tickets;
         this.radioCache = Math.max(RADIO_DEPENDENCIAS, Math.max(1, radioCache));
         this.radioReimpulso = Math.max(0, radioReimpulso);
+        // ESPECTADOR: si esta ON, la tarea de vanilla del chunk que conducimos se calla
+        // (markForCancellation) para que deje de competir por los bumps. Se lee VIGENTE aqui, una
+        // vez por motor (no static final: landmine 18). (o_O)
+        this.espectador = Boolean.getBoolean("organellium.pastor.espectador");
         this.hilos = Math.max(1, hilos);
         this.poolPropio = poolExterno == null;
         if (this.poolPropio) {
@@ -376,6 +381,10 @@ public final class PastorAvanza {
         if (holder == null) {
             PastorContadores.SIN_HOLDER.incrementAndGet(); // la admision lo re-registrara (regla 3).
             return;
+        }
+
+        if (this.espectador) {
+            callarTareaVanilla(holder); // deja de competir por los bumps de ESTE chunk (o_O).
         }
 
         ChunkStatus siguiente = siguiente(holder);
@@ -623,6 +632,26 @@ public final class PastorAvanza {
     private static void adelantar(GenerationChunkHolder holder, ChunkStatus siguiente) {
         ChunkStatus actual = holder.startedWork.get();
         holder.startedWork.compareAndSet(actual, siguiente);
+    }
+
+    /**
+     * ESPECTADOR: calla la tarea de generacion de vanilla de ESTE chunk para que deje de competir
+     * por los bumps. Se usa su API PUBLICA (`markForCancellation`): su `runUntilWait` suelta el
+     * claim y sale sin conducir. El campo `task` (AtomicReference) solo se LEE - el
+     * compareAndSet es de vanilla. Si vanilla vuelve a crear tarea (cambio de nivel de ticket),
+     * el siguiente impulso la vuelve a callar: es idempotente y se autocura. (o_O)
+     */
+    private static void callarTareaVanilla(GenerationChunkHolder holder) {
+        java.util.concurrent.atomic.AtomicReference<net.minecraft.server.level.ChunkGenerationTask> ref =
+                holder.task;
+        if (ref == null) {
+            return;
+        }
+        net.minecraft.server.level.ChunkGenerationTask tarea = ref.get();
+        if (tarea != null) {
+            tarea.markForCancellation();
+            PastorContadores.TAREAS_CALLADAS.incrementAndGet();
+        }
     }
 
     /**
