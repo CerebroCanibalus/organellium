@@ -86,6 +86,32 @@ public final class PolisomaBuffer {
         return this.ofertas;
     }
 
+    /**
+     * [DELTA] (2026-10-28) SIEMBRA con el estado PREVIO (ADR-0023 s2-bis). Rellena las 4096 celdas
+     * de una seccion con `orden = 0`, de forma que:
+     * <ul>
+     *   <li>la seccion queda COMPLETA por construccion (el `memcpy` es legal siempre);</li>
+     *   <li>cualquier feature (con `orden >= 1`) pisa el terreno, que es lo que hace vanilla.</li>
+     * </ul>
+     * Sin esto, una vena que toca 40 celdas de 4096 deja la seccion incompleta y el instalador
+     * tendria que superponer celda a celda: la deuda que venimos a pagar. (^o^)
+     *
+     * @param estadoPorCelda estado actual (id) de la celda con indice `x + 16z + 256y`
+     */
+    public void sembrar(int seccionX, int seccionY, int seccionZ,
+                        java.util.function.IntUnaryOperator estadoPorCelda) {
+        long claveSeccion = SectionPos.asLong(seccionX, seccionY, seccionZ);
+        ResolutorCeldas.Seccion seccion = this.secciones.get(claveSeccion);
+        if (seccion == null) {
+            seccion = new ResolutorCeldas.Seccion(CELDAS_SECCION);
+            this.secciones.put(claveSeccion, seccion);
+        }
+        for (int celda = 0; celda < CELDAS_SECCION; celda++) {
+            seccion.ofrecerUltimo(celda, 0, estadoPorCelda.applyAsInt(celda));
+        }
+        this.ofertas += CELDAS_SECCION;
+    }
+
     /** Secciones tocadas (las que tienen al menos un candidato). (mu_mu) */
     public int secciones() {
         return this.secciones.size();
