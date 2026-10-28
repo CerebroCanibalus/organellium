@@ -118,7 +118,7 @@ public final class PolisomaP0 {
         }
         if (!elegible(config)) {
             if (PolisomaSonda.on()) {
-                PolisomaSonda.declinada();
+                PolisomaSonda.declinada(0); // no elegible
             }
             return null;
         }
@@ -131,13 +131,13 @@ public final class PolisomaP0 {
         // deformaria en silencio. Se comprueba ANTES de emitir. (x_x)
         if (PolisomaVena.celdasMaximas(vena) >= (1 << PolisomaVena.BITS_SUBORDEN)) {
             if (PolisomaSonda.on()) {
-                PolisomaSonda.declinada();
+                PolisomaSonda.declinada(1); // caja fuera de subOrden
             }
             return null;
         }
         if (PolisomaVena.claveDeOrden(paso, featureIdx, 0) < 0) {
             if (PolisomaSonda.on()) {
-                PolisomaSonda.declinada();
+                PolisomaSonda.declinada(2); // clave fuera de rango
             }
             return null;
         }

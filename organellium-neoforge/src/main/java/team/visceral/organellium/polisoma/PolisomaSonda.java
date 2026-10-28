@@ -30,6 +30,15 @@ public final class PolisomaSonda {
     /** Llamadas a `primeHeightmaps` resueltas por el camino repartido (G3.1). (o_-) */
     public static final AtomicLong HEIGHTMAPS = new AtomicLong();
 
+    /** [DELTA] 28/10 MOTIVOS del declive: sin esto, 127k declinadas no dicen nada. (x_x) */
+    public static final AtomicLong DECL_ELEGIBLE = new AtomicLong();
+    public static final AtomicLong DECL_CAJA = new AtomicLong();
+    public static final AtomicLong DECL_CLAVE = new AtomicLong();
+
+    /** [DELTA] 28/10 TIEMPO: nanos dentro de `planificar` y de la aplicacion. (o_O) */
+    public static final AtomicLong NS_PLAN = new AtomicLong();
+    public static final AtomicLong NS_APLICAR = new AtomicLong();
+
     private PolisomaSonda() {
     }
 
@@ -51,6 +60,18 @@ public final class PolisomaSonda {
         DECLINADAS.incrementAndGet();
     }
 
+    /** [DELTA] 28/10 declive CON MOTIVO: 0=elegibilidad, 1=caja, 2=clave. (o_-) */
+    public static void declinada(int motivo) {
+        DECLINADAS.incrementAndGet();
+        if (motivo == 0) {
+            DECL_ELEGIBLE.incrementAndGet();
+        } else if (motivo == 1) {
+            DECL_CAJA.incrementAndGet();
+        } else {
+            DECL_CLAVE.incrementAndGet();
+        }
+    }
+
     /** Anota una llamada de `primeHeightmaps` (G3.1). (o_-) */
     public static void heightmap() {
         HEIGHTMAPS.incrementAndGet();
@@ -62,7 +83,13 @@ public final class PolisomaSonda {
             return "";
         }
         return "[Polisoma] venas=" + VENAS.get() + " declinadas=" + DECLINADAS.get()
+                + " [elegible=" + DECL_ELEGIBLE.get() + " caja=" + DECL_CAJA.get()
+                + " clave=" + DECL_CLAVE.get() + "]"
                 + " ofertas=" + OFERTAS.get() + " secciones=" + SECCIONES.get()
-                + " celdas=" + CELDAS.get() + " heightmaps=" + HEIGHTMAPS.get();
+                + " celdas=" + CELDAS.get() + " heightmaps=" + HEIGHTMAPS.get()
+                + " planMs=" + (NS_PLAN.get() / 1_000_000L)
+                + " aplicarMs=" + (NS_APLICAR.get() / 1_000_000L)
+                + " usVena=" + (VENAS.get() == 0L ? 0L
+                : (NS_PLAN.get() + NS_APLICAR.get()) / VENAS.get() / 1_000L);
     }
 }

@@ -65,15 +65,20 @@ public abstract class MixinPolisomaOre {
         if (semilla == 0L) {
             return false; // sin semilla no hay plan determinista
         }
-        // `place` no recibe el paso ni el indice de la feature: se deriva del ORIGEN para que dos
-        // venas distintas no compartan clave de orden (y siga siendo funcion pura de la posicion).
-        int derivado = (origen.getX() * 31 + origen.getZ()) & 0xFFFF;
+        // `place` no recibe el paso ni el indice de la feature. RANGOS (PolisomaVena): `paso` 5 bits
+// (0..31) y `featureIdx` 10 bits (0..1023). Pasar 16 bits en ambos hacia que `claveDeOrden`
+// devolviera negativo y el 83 % de las colocaciones declinaran por "clave" (medido: 105.251 de
+// 127.268). El indice se deriva del ORIGEN para que dos venas no compartan clave. (x_x)
+        int pasoVena = 0;
+        int featureIdx = (origen.getX() * 31 + origen.getZ()) & 0x3FF;
         PolisomaP0.Mundo mundo = (x, y, z) -> nivel.getBlockState(new BlockPos(x, y, z));
 
+        long t0 = System.nanoTime();
         List<PolisomaBuffer.SeccionResuelta> secciones = PolisomaP0.planificar(
                 semilla, origen.getX(), origen.getY(), origen.getZ(), ctx.config(), mundo,
-                derivado, derivado, nivel.getMinBuildHeight(), nivel.getHeight());
+                pasoVena, featureIdx, nivel.getMinBuildHeight(), nivel.getHeight());
 
+        PolisomaSonda.NS_PLAN.addAndGet(System.nanoTime() - t0); // [DELTA] coste del plan
         if (secciones == null || secciones.isEmpty()) {
             return false;
         }
@@ -97,6 +102,7 @@ public abstract class MixinPolisomaOre {
                 escritos++;
             }
         }
+        PolisomaSonda.NS_APLICAR.addAndGet(System.nanoTime() - t0); // [DELTA] plan+aplicar
         if (escritos == 0) {
             return false; // el plan existio pero no escribio nada: que decida vanilla
         }
