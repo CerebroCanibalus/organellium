@@ -106,6 +106,7 @@ public abstract class NoiseBasedChunkGeneratorCarversMixin {
         CarvingMask mask = proto.getOrCreateCarvingMask(step);
         ChunkPos centro = chunk.getPos();
 
+        long t_caminar = CarveGpu.TRAMOS ? System.nanoTime() : 0L;
         CarveGraph.Acumulador acumulador = new CarveGraph.Acumulador();
         CarverConfiguration cfg = null;
         WorldgenRandom rng = new WorldgenRandom(new LegacyRandomSource(RandomSupport.generateUniqueSeed()));
@@ -148,6 +149,10 @@ public abstract class NoiseBasedChunkGeneratorCarversMixin {
             return false; // nada que tallar: que decida vanilla (barato)
         }
 
+        if (CarveGpu.TRAMOS) {
+            CarveGpu.NS_CAMINAR.addAndGet(System.nanoTime() - t_caminar);
+        }
+        long t_buscar = CarveGpu.TRAMOS ? System.nanoTime() : 0L;
         long[] posiciones = CarveGpu.grafoEnLote(acumulador.elipsoides(), acumulador.anchuras(),
                 centro.x, centro.z, minY, depth);
         if (posiciones == null) {
@@ -157,7 +162,14 @@ public abstract class NoiseBasedChunkGeneratorCarversMixin {
         Function<BlockPos, Holder<Biome>> biomas = biomeManager.withDifferentSource(
                 (x, y, z) -> ((NoiseBasedChunkGenerator) (Object) this).getBiomeSource()
                         .getNoiseBiome(x, y, z, randomState.sampler()))::getBiome;
+        if (CarveGpu.TRAMOS) {
+            CarveGpu.NS_BUSCAR.addAndGet(System.nanoTime() - t_buscar);
+        }
+        long t_aplicar = CarveGpu.TRAMOS ? System.nanoTime() : 0L;
         CarveApply.aplicar(posiciones, cfg, ctx, chunk, biomas, aquifer, mask);
+        if (CarveGpu.TRAMOS) {
+            CarveGpu.NS_APLICAR.addAndGet(System.nanoTime() - t_aplicar);
+        }
         return true;
     }
 

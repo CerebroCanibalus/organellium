@@ -32,6 +32,15 @@ public final class CarveGpu {
     public static final AtomicLong CHUNKS = new AtomicLong();
     public static final AtomicLong CAIDAS = new AtomicLong();
     public static final AtomicLong DESBORDES = new AtomicLong();
+    /** [DELTA] sonda de tramos (gate `organellium.gpu.carvers.tramos`): nanos por tramo. (o_-) */
+    public static final boolean TRAMOS = Boolean.getBoolean("organellium.gpu.carvers.tramos");
+    public static final AtomicLong NS_CAMINAR = new AtomicLong();
+    public static final AtomicLong NS_DESPACHO = new AtomicLong();
+    public static final AtomicLong NS_APLICAR = new AtomicLong();
+    public static final AtomicLong NS_BUSCAR = new AtomicLong();
+    public static final AtomicLong NS_SUBIDA = new AtomicLong();
+    public static final AtomicLong NS_KERNEL = new AtomicLong();
+    public static final AtomicLong NS_BAJADA = new AtomicLong();
 
     private static volatile long programa;
     private static volatile boolean roto;
@@ -117,6 +126,7 @@ public final class CarveGpu {
             anchuras = new double[]{1.0}; // OpenCL no admite buffers de tamano 0 (o_-)
         }
 
+        long t_despacho = TRAMOS ? System.nanoTime() : 0L;
         Recursos r = RECURSOS.get();
         try {
             if (r.cola == 0) {
@@ -152,6 +162,7 @@ public final class CarveGpu {
                 return null;
             }
 
+            long t_subida = TRAMOS ? System.nanoTime() : 0L;
             // --- subida de argumentos (write directo, sin crear buffers) ---
             r.hostElip = subir(r.hostElip, elipsoides, tamElip);
             r.hostAnch = subir(r.hostAnch, anchuras, tamAnch);
@@ -169,6 +180,9 @@ public final class CarveGpu {
                 CAIDAS.incrementAndGet();
                 return null;
             }
+            if (TRAMOS) {
+                NS_SUBIDA.addAndGet(System.nanoTime() - t_subida);
+            }
 
             clSetKernelArg1p(r.kernel, 0, r.bufElip);
             clSetKernelArg1p(r.kernel, 1, r.bufAnch);
@@ -180,6 +194,7 @@ public final class CarveGpu {
             clSetKernelArg1i(r.kernel, 7, minY);
             clSetKernelArg1i(r.kernel, 8, genDepth);
 
+            long t_kernel = TRAMOS ? System.nanoTime() : 0L;
             PointerBuffer gws = memCallocPointer(1);
             gws.put(0, nChunks);
             int e = clEnqueueNDRangeKernel(r.cola, r.kernel, 1, (PointerBuffer) null, gws,
@@ -189,6 +204,10 @@ public final class CarveGpu {
                 roto = true;
                 CAIDAS.incrementAndGet();
                 return null;
+            }
+            long t_bajada = TRAMOS ? System.nanoTime() : 0L;
+            if (TRAMOS) {
+                NS_KERNEL.addAndGet(t_bajada - t_kernel);
             }
 
             if (r.hostCount == null || r.hostCount.capacity() < tamCount) {
@@ -229,6 +248,11 @@ public final class CarveGpu {
             }
             LOTES.incrementAndGet();
             CHUNKS.addAndGet(nChunks);
+            if (TRAMOS) {
+                long ahora = System.nanoTime();
+                NS_BAJADA.addAndGet(ahora - t_bajada);
+                NS_DESPACHO.addAndGet(ahora - t_despacho);
+            }
             return salida;
         } catch (Throwable t) {
             roto = true;
@@ -511,8 +535,22 @@ public final class CarveGpu {
         long lotes = LOTES.get();
         long chunks = CHUNKS.get();
         long medio = lotes == 0 ? 0 : (chunks * 100 / lotes);
-        return "carversGpu lotes=" + lotes + " chunks=" + chunks + " caidas="
+        String base = "carversGpu lotes=" + lotes + " chunks=" + chunks + " caidas="
                 + CAIDAS.get() + " desbordes=" + DESBORDES.get()
                 + " loteMedio=" + (medio / 100) + "." + (medio % 100) + " ventanaUs=" + (VENTANA_NS / 1_000L);
+        if (!TRAMOS || chunks == 0) {
+            return base;
+        }
+        // [DELTA] tramos por chunk en microsegundos: separa coste de CPU de coste de round-trip. (x_x)
+        long bus = NS_BUSCAR.get() / chunks / 1_000L;
+        long cam = NS_CAMINAR.get() / chunks / 1_000L;
+        long des = NS_DESPACHO.get() / chunks / 1_000L;
+        long apl = NS_APLICAR.get() / chunks / 1_000L;
+        long sub = NS_SUBIDA.get() / chunks / 1_000L;
+        long ker = NS_KERNEL.get() / chunks / 1_000L;
+        long baj = NS_BAJADA.get() / chunks / 1_000L;
+        return base + " us/chunk buscar=" + bus + " caminar=" + cam + " despacho=" + des
+                + " [subida=" + sub + " kernel=" + ker + " bajada=" + baj + "]"
+                + " aplicar=" + apl + " suma=" + (bus + cam + des + apl);
     }
 }

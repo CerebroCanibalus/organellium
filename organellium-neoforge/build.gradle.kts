@@ -180,6 +180,8 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.gpu.carvers", it) }
     providers.systemProperty("organellium.gpu.carvers.ventana.us").orNull
         ?.let { systemProperty("organellium.gpu.carvers.ventana.us", it) }
+    providers.systemProperty("organellium.gpu.carvers.tramos").orNull
+        ?.let { systemProperty("organellium.gpu.carvers.tramos", it) }
     // [DELTA] (2026-10-26) R2-c1 al TEST tambien: la falsacion del gigante se corre primero
     // como test (umbral subido = que el optimizador de NVIDIA muera o no sobre 273 KB) y el
     // retry estable lo recoge. Misma trampa L9 si falta esta linea: el -D muere en el daemon.
@@ -1176,6 +1178,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             "organellium.pastor.bomba.hilos",
             "organellium.gpu.carvers",
             "organellium.gpu.carvers.ventana.us",
+            "organellium.gpu.carvers.tramos",
         ).forEach { clave ->
             providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
         }
