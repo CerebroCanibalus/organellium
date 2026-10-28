@@ -197,6 +197,17 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.gpu.carvers.ventana.us", it) }
     providers.systemProperty("organellium.gpu.carvers.tramos").orNull
         ?.let { systemProperty("organellium.gpu.carvers.tramos", it) }
+
+    // ADR-0023 POLISOMA (GPU, sistema nuevo): plan de emision con CBRNG. Ribosoma (CPU) intacto.
+    // Todo OFF: el mundo cambia respecto a vanilla cuando se enciende. (o_o)
+    providers.systemProperty("organellium.polisoma").orNull
+        ?.let { systemProperty("organellium.polisoma", it) }
+    providers.systemProperty("organellium.polisoma.sonda").orNull
+        ?.let { systemProperty("organellium.polisoma.sonda", it) }
+    providers.systemProperty("organellium.polisoma.heightmap.par").orNull
+        ?.let { systemProperty("organellium.polisoma.heightmap.par", it) }
+    providers.systemProperty("organellium.polisoma.heightmap.hilos").orNull
+        ?.let { systemProperty("organellium.polisoma.heightmap.hilos", it) }
     // [DELTA] (2026-10-26) R2-c1 al TEST tambien: la falsacion del gigante se corre primero
     // como test (umbral subido = que el optimizador de NVIDIA muera o no sobre 273 KB) y el
     // retry estable lo recoge. Misma trampa L9 si falta esta linea: el -D muere en el daemon.
@@ -1196,6 +1207,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             "organellium.gpu.carvers",
             "organellium.gpu.carvers.ventana.us",
             "organellium.gpu.carvers.tramos",
+            "organellium.polisoma",
+            "organellium.polisoma.sonda",
+            "organellium.polisoma.heightmap.par",
+            "organellium.polisoma.heightmap.hilos",
             // [DELTA] (2026-10-28) G2-bis VOLCADO POR SECCIONES del NOISE: interruptor + sonda.
             // Mismo patron orNull (el default OFF vive en el codigo). (o_o)
             "organellium.noise.volcado",
