@@ -202,7 +202,14 @@ public final class PastorPuente {
                 // motor la aplica como tope. Pedir SS plano dejaba sin BIOMES/CARVERS a los vecinos
                 // del borde que el core necesita a r1. (o_O)
                 tix.exigir(k, objetivo);
-                dm.addTicket(ANILLO_TICKET, new ChunkPos(k), nivelTicket, Unit.INSTANCE);
+                // SIN TICKET PROPIO PARA EL ANILLO (27/10): un ticket a nivel 44 NO radia la
+                // escalera (solo aporta el holder). La profundidad de la corona la radia vanilla
+                // desde cada ticket 33: 33+d = accDep del FULL a radio d. Con nuestro 44 clavado,
+                // la esquina del anillo creia merecer EMPTY y el vecino que le pedia SS a r8 se
+                // quedaba esperando para siempre (sonda p4g: espera[(27,27)@1 (19,19)@3]).
+                // Se deja que la propagacion de los 33 del CORE cree los holders con su nivel REAL.
+                // El set `anillo` se mantiene: es la lista de posiciones que el pastor registra y
+                // conduce, y liberarAnillo() queda como no-op (nada que retirar). (o_O)
                 // [DELTA] (2026-10-27) ADR-0020 P3: el anillo TAMBIEN lo conduce el pastor. Dejarlo
                 // solo al ticket dm reimporta la cadencia ajena (ChunkGenerationTask) justo en el
                 // anillo donde el CORE lee (dependencia SS r8 del guardia 5-bis): el borde parquea
