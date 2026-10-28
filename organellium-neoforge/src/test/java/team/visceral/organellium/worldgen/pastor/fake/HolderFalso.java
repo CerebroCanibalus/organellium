@@ -90,4 +90,38 @@ public final class HolderFalso extends GenerationChunkHolder {
     public ChunkStatus iniciado() {
         return this.startedWork.get();
     }
+
+    /**
+     * [DELTA] (2026-10-27) P5: fuerza startedWork (simula que OTRO ya gano el bump de ese status
+     * sin pagar el futuro: el caso del perdedor de la carrera). (o_-)
+     */
+    public HolderFalso iniciar(ChunkStatus status) {
+        this.startedWork.set(status);
+        return this;
+    }
+
+    /**
+     * [DELTA] (2026-10-27) P5: paga un status CON un chunk de verdad (el padre ProtoChunk que el
+     * producto necesita para servir). `hecho` de arriba paga con valor null, que sirve para el
+     * motor pero NO para `getChunkIfPresentUnchecked`. (o_O)
+     */
+    public HolderFalso pagar(ChunkStatus status, ChunkAccess chunk) {
+        this.futures.set(status.getIndex(),
+                CompletableFuture.completedFuture(ChunkResult.of(chunk)));
+        return this;
+    }
+
+    /** [DELTA] (2026-10-27) P5: el futuro de ese status esta completo con exito (o_-). */
+    public boolean pagado(ChunkStatus status) {
+        CompletableFuture<ChunkResult<ChunkAccess>> f = this.futures.get(status.getIndex());
+        if (f == null) {
+            return false;
+        }
+        try {
+            ChunkResult<ChunkAccess> r = f.getNow(null);
+            return r != null && r.isSuccess();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 }
