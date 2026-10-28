@@ -65,6 +65,11 @@ public final class StackCanonico {
             // --- mision #3: memo de altura en WorldGenRegion ---
             // Mata las 10.893.711 llamadas a getChunk de las features (OreFeature.getHeight).
             {"organellium.features.heightmemo", "true"},
+            // --- CARVERS EN CPU (decision 28/10): la version optimizada de Marx ---
+            // Resolutor por SECCIONES en vez de bloque a bloque (ADR-0024). Es camino CPU: no usa
+            // el device y por eso va en LOS DOS stacks. El carver GPU queda pendiente a futuro
+            // (con lote 1 no puede ganar a los 5,1 ms de CPU: ver docs/plans/arbitro-gpu.md §7).
+            {"organellium.gpu.carvers.resolutor", "true"},
             // --- capa 5: cadencia (bomba) ---
             {"organellium.pastor.bomba", "true"},
     };
@@ -87,6 +92,8 @@ public final class StackCanonico {
             // mision #1 y #3 (no necesitan device)
             {"organellium.fastss.enabled", "true"},
             {"organellium.features.heightmemo", "true"},
+            // carvers CPU optimizados (resolutor por secciones, ADR-0024): camino CPU puro. (o_-)
+            {"organellium.gpu.carvers.resolutor", "true"},
     };
 
     /** Bandera cuyo valor NO es booleano y se deriva del hardware. (o_O) */
