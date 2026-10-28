@@ -1,33 +1,23 @@
 // [DELTA] (2026-10-28) - Module: neoforge
 //
-// EL SEGUNDO CONSUMIDOR DEL ANILLO: el `Blender` de CARVERS.
+// EL SEGUNDO CONSUMIDOR DEL ANILLO (el `Blender` de CARVERS), ahora SIN lanzar excepciones.
 //
-// QUE HACE VANILLA (`ChunkStatusTasks.generateCarvers`, linea 129; verificado en el extracto):
+// POR QUE CAMBIO (medido con volcado de hilos, 28/10): la version anterior hacia
+// `try { llamar } catch (Throwable) { degradar }`. Funcionaba... y costaba **2-3 SEGUNDOS por chunk**.
+// La pila del worker lo dijo todo:
 //
-//     if (chunk instanceof ProtoChunk proto) {
-//         Blender.addAroundOldChunksCarvingMaskFilter(worldgenregion, proto);
-//     }
+//     WorldGenRegion.getChunk(:129)  <- lanza
+//       -> CrashReport.forThrowable -> new CrashReport -> SystemReport.<init>
+//         -> putHardware -> putProcessor -> oshi WMI query   (COM/WMI de Windows)
 //
-// y dentro (`Blender`):
+// **Vanilla construye un `CrashReport` COMPLETO — con consulta WMI al hardware — solo para lanzar
+// la excepcion.** Capturarla no evita haberla construido. Y aqui se lanzaba por cada chunk.
 //
-//     for (Direction8 d : Direction8.values()) {
-//         BlendingData bd = level.getChunk(i, j).getBlendingData();   // <-- 8 vecinos, SIEMPRE
-//         if (bd != null) { builder.put(d, bd); }
-//     }
+// LA REGLA QUE SALE DE AHI (landmine 32): en el camino de `WorldGenRegion` **no se usa
+// excepcion como sonda**. Se pregunta ANTES con el cache de holders, que es gratis:
 //
-// O sea: pide los OCHO vecinos ANTES de mirar si siquiera hay datos de blending. Y el blending
-// existe para una sola cosa: suavizar la frontera cuando un mundo generado por una version vieja
-// se amplia. En un mundo NUEVO no hay `BlendingData` en ningun chunk, `immutablemap` sale vacio y
-// `isOldNoiseGeneration()` es false => la mascara no se aplica => **la llamada entera es un no-op
-// que cuesta 8 chunks**.
-//
-// CON EL CANDADO PUESTO esos 8 vecinos existen (la piramide los pidio) y el no-op se paga en
-// silencio. Con `piramide.ss8=false` NO existen y `WorldGenRegion.getChunk` lanza:
-// `IllegalStateException: Requested chunk unavailable` (medido: 5 de 7 fallos de la corrida G4).
-//
-// QUE HACE ESTE MIXIN: envuelve la llamada y, si lanza porque el vecino no esta, sigue sin mascara.
-// Es **degradacion honesta**: en un mundo nuevo el resultado es identico (no habia nada que
-// aplicar); en un mundo viejo los vecinos SI estan y el camino de vanilla corre entero.
+//     WorldGenRegionAccess.getHolderCache().get(x,z)  ->  holder == null  => el vecino no esta
+//     holder.getChunkIfPresentUnchecked(ChunkStatus.EMPTY) == null       => no esta creado
 //
 // Kill switch: -Dorganellium.piramide.blender.opcional=true (default OFF: vanilla exacto). (^o^)
 package team.visceral.organellium.worldgen.mixin.server;
@@ -35,8 +25,13 @@ package team.visceral.organellium.worldgen.mixin.server;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import java.util.concurrent.atomic.AtomicInteger;
+import net.minecraft.core.Direction8;
+import net.minecraft.server.level.GenerationChunkHolder;
+import net.minecraft.server.level.WorldGenRegion;
+import net.minecraft.util.StaticCache2D;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -63,39 +58,39 @@ public abstract class ChunkStatusTasksBlenderMixin {
             original.call(nivel, proto);
             return;
         }
-        try {
-            original.call(nivel, proto);
-        } catch (Throwable ex) {
-            // NO se filtra por tipo: la excepcion llega ENVUELTA (`ReportedException`) unas veces y
-            // cruda (`IllegalStateException`) otras, y filtrar por la clase equivocada deja pasar el
-            // crash creyendo que se degrado. Se comprueba la CADENA DE CAUSAS por el mensaje, que es
-            // lo unico estable aqui. (x_x)
-            if (!organellium$vecinoAusente(ex)) {
-                throw ex;
-            }
+        // SE PREGUNTA ANTES. Si falta un vecino, no se llama: llamar construiria un CrashReport
+        // (con WMI) solo para lanzar, y eso cuesta segundos por chunk. (x_x)
+        if (!organellium$vecinosPresentes(nivel, proto)) {
             int n = organellium$DEGRADADO.incrementAndGet();
             if (organellium$AVISOS.incrementAndGet() <= 5) {
                 org.slf4j.LoggerFactory.getLogger("Organellium/Piramide").info(
                         "[piramide] blender sin vecinos en {} => sin mascara de blending (vanilla "
-                                + "habria pedido 8 chunks para un no-op). degradados={} tipo={}",
-                        proto.getPos(), n, ex.getClass().getSimpleName());
+                                + "habria pedido 8 chunks para un no-op). degradados={}", proto.getPos(), n);
             }
+            return;
         }
+        original.call(nivel, proto);
     }
 
-    /** El anillo no estaba: es el unico caso en que degradar es correcto. Cualquier otra excepcion
-     *  se propaga (no se tapan bugs con un catch generico). (o_-) */
+    /** Los 8 vecinos del `Blender`, consultados por el cache de holders (gratis, sin excepciones). */
     @Unique
-    private static boolean organellium$vecinoAusente(Throwable ex) {
-        for (Throwable t = ex; t != null; t = t.getCause()) {
-            String m = t.getMessage();
-            if (m != null && m.contains("unavailable during world generation")) {
-                return true;
+    private static boolean organellium$vecinosPresentes(WorldGenLevel nivel, ProtoChunk proto) {
+        if (!(nivel instanceof WorldGenRegion region)) {
+            return true; // no es una region de generacion: que decida vanilla
+        }
+        StaticCache2D<GenerationChunkHolder> cache = ((WorldGenRegionAccess) region).getHolderCache();
+        var pos = proto.getPos();
+        for (Direction8 d : Direction8.values()) {
+            GenerationChunkHolder holder;
+            try {
+                holder = cache.get(pos.x + d.getStepX(), pos.z + d.getStepZ());
+            } catch (Throwable fueraDeRango) {
+                return false; // StaticCache2D.get LANZA fuera de rango (no devuelve null)
             }
-            if (t.getCause() == t) {
-                break;
+            if (holder == null || holder.getChunkIfPresentUnchecked(ChunkStatus.EMPTY) == null) {
+                return false;
             }
         }
-        return false;
+        return true;
     }
 }

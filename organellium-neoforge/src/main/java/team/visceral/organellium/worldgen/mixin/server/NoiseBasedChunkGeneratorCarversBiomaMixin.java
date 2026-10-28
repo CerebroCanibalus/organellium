@@ -29,8 +29,10 @@ package team.visceral.organellium.worldgen.mixin.server;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import java.util.function.Supplier;
+import net.minecraft.server.level.GenerationChunkHolder;
 import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -60,14 +62,20 @@ public abstract class NoiseBasedChunkGeneratorCarversBiomaMixin {
         if (!organellium$activo()) {
             return original.call(nivel, x, z);
         }
+        // SE PREGUNTA ANTES, NO SE PROVOCA Y SE CAPTURA. Medido con volcado de hilos: cuando el
+        // vecino falta, `WorldGenRegion.getChunk` construye un `CrashReport` COMPLETO —que consulta
+        // el hardware por WMI (oshi/COM, cientos de ms)— solo para lanzar. Capturar la excepcion no
+        // evita haberla construido: costaba ~3 s por chunk. El cache de holders es gratis. (x_x)
+        GenerationChunkHolder holder;
         try {
-            return original.call(nivel, x, z);
-        } catch (Throwable ex) {
-            if (organellium$vecinoAusente(ex)) {
-                return null;
-            }
-            throw ex;
+            holder = ((WorldGenRegionAccess) nivel).getHolderCache().get(x, z);
+        } catch (Throwable fueraDeRango) {
+            return null;
         }
+        if (holder == null || holder.getChunkIfPresentUnchecked(ChunkStatus.EMPTY) == null) {
+            return null;
+        }
+        return original.call(nivel, x, z);
     }
 
     /**
@@ -85,19 +93,5 @@ public abstract class NoiseBasedChunkGeneratorCarversBiomaMixin {
             return supplier.get();
         }
         return chunk.carverBiome(supplier);
-    }
-
-    @Unique
-    private static boolean organellium$vecinoAusente(Throwable ex) {
-        for (Throwable t = ex; t != null; t = t.getCause()) {
-            String m = t.getMessage();
-            if (m != null && m.contains("unavailable during world generation")) {
-                return true;
-            }
-            if (t.getCause() == t) {
-                break;
-            }
-        }
-        return false;
     }
 }
