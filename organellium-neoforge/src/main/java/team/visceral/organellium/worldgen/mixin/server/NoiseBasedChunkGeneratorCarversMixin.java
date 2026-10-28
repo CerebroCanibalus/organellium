@@ -47,6 +47,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import team.visceral.organellium.worldgen.carver.CarveApply;
+import team.visceral.organellium.worldgen.carver.CarveCelda;
 import team.visceral.organellium.worldgen.carver.CarveGpu;
 import team.visceral.organellium.worldgen.carver.CarveGraph;
 
@@ -63,6 +64,25 @@ public abstract class NoiseBasedChunkGeneratorCarversMixin {
                                              BiomeManager biomeManager, StructureManager structures,
                                              ChunkAccess chunk, GenerationStep.Carving step,
                                              CallbackInfo ci) {
+        // [DELTA] (2026-10-28) CAMINO CELDA: la geometria ya la produjo el hilo de la celda
+        // (16 chunks por despacho). Aqui SOLO se aplica. Un fallo de cache NO cae al camino por
+        // chunk: devuelve el chunk a vanilla, que es lo mismo que hacia antes de existir la GPU,
+        // y deja limpio el `loteMedio` de `CarveGpu` (que pasa a medir solo despachos de celda).
+        // (o_O)
+        if (CarveCelda.activo()) {
+            boolean hecho;
+            try {
+                hecho = this.organellium$carversCelda(region, seed, randomState, biomeManager,
+                        structures, chunk, step);
+            } catch (Throwable t) {
+                CarveCelda.FALLIDAS.incrementAndGet();
+                hecho = false;
+            }
+            if (hecho) {
+                ci.cancel();
+            }
+            return;
+        }
         if (!CarveGpu.encendido()) {
             return; // cero efectos (kill switch)
         }
@@ -77,6 +97,59 @@ public abstract class NoiseBasedChunkGeneratorCarversMixin {
         if (hecho) {
             ci.cancel();
         }
+    }
+
+    /**
+     * [DELTA] (2026-10-28) EL CAMINO CELDA: mira el producto de la celda y lo aplica. Nada mas.
+     *
+     * <p>Lo que NO hace, a proposito: no camina cuevas, no despacha a la GPU y no espera. Si la
+     * celda no esta, la PIDE (fire-and-forget) y devuelve {@code false} para que vanilla haga
+     * este chunk; sus 15 hermanos de celda llegan despues y ya la encuentran. (^o^)</p>
+     */
+    @Unique
+    private boolean organellium$carversCelda(WorldGenRegion region, long seed, RandomState randomState,
+                                             BiomeManager biomeManager, StructureManager structures,
+                                             ChunkAccess chunk, GenerationStep.Carving step) {
+        if (!(chunk instanceof ProtoChunk proto)) {
+            return false;
+        }
+        ChunkPos centro = chunk.getPos();
+        if (!this.organellium$carversConocidos(region, step, centro, randomState)) {
+            return false;
+        }
+        NoiseBasedChunkGenerator self = (NoiseBasedChunkGenerator) (Object) this;
+        int minY = chunk.getMinBuildHeight();
+        int depth = chunk.getHeight();
+        int lado = team.visceral.organellium.worldgen.corazon.CorazonCeldas.LADO;
+        CarveCelda.FuenteCarvers fuente = pos -> this.organellium$ajustes(pos, randomState)
+                .getCarvers(step);
+        CarveCelda.Peticion peticion = new CarveCelda.Peticion(seed,
+                Math.floorDiv(centro.x, lado), Math.floorDiv(centro.z, lado), lado, minY, depth,
+                step, fuente, CarveCelda.alturas(self, minY, depth));
+        CarveCelda.Mascara mascara = CarveCelda.servir(peticion, centro.x, centro.z);
+        if (mascara == null) {
+            return false; // pedida: este chunk lo hace vanilla (1 de cada 16 con LADO=4) (o_-)
+        }
+        if (mascara.cfg() == null) {
+            return true; // la celda no tiene NADA que tallar: cancelar es lo mismo que vanilla (mu_mu)
+        }
+        // [DELTA] la MASCARA ADICIONAL del blender: `ChunkStatusTasks.generateCarvers` la pone
+        // antes de llamar aqui (L129) y el camino por chunk de abajo la pierde. Se replica, que
+        // es lo correcto respecto de vanilla. (x_x)
+        Blender.addAroundOldChunksCarvingMaskFilter(region, proto);
+        CarvingMask carvingMask = proto.getOrCreateCarvingMask(step);
+        NoiseChunk noise = chunk.getOrCreateNoiseChunk(
+                c -> this.createNoiseChunk(c, structures, Blender.of(region), randomState));
+        Aquifer aquifer = noise.aquifer();
+        CarvingContext ctx = new CarvingContext(self, region.registryAccess(),
+                chunk.getHeightAccessorForGeneration(), noise, randomState,
+                self.generatorSettings().value().surfaceRule());
+        Function<BlockPos, Holder<Biome>> biomas = biomeManager.withDifferentSource(
+                (x, y, z) -> self.getBiomeSource().getNoiseBiome(x, y, z, randomState.sampler()))
+                ::getBiome;
+        CarveApply.aplicar(mascara.de(centro.x, centro.z), mascara.cfg(), ctx, chunk, biomas,
+                aquifer, carvingMask);
+        return true;
     }
 
     @Unique

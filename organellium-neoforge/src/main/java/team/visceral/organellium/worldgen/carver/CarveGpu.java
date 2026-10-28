@@ -362,6 +362,65 @@ public final class CarveGpu {
         }
     }
 
+    /**
+     * [DELTA] (2026-10-28) LOTE DE CELDA: N chunks (16 con LADO=4) en UN SOLO despacho.
+     *
+     * <p><b>QUE ARREGLA</b>: el lote de {@code grafoEnLote} junta lo que llegue en la ventana, y
+     * medido el lote medio fue 1,10-1,16 porque el pipeline nunca tiene mas de un chunk dentro de
+     * CARVERS. Esta entrada NO depende de la cadencia: el que llama ya tiene los N chunks en la
+     * mano (la celda entera), asi que el lote es N por construccion. (^o^)</p>
+     *
+     * <p><b>ORDEN</b>: replica el concatenado de {@code bucleLote}, incluido el REMAPEO de los
+     * indices de tunel de canon (la tabla de anchuras es comun, cada chunk aporta la suya). El
+     * rango por chunk es contiguo, que es lo que indexa el kernel. (mu_mu)</p>
+     *
+     * <p>Devuelve {@code null} si el device no esta o el kernel falla: el llamador decide (aqui
+     * se cae al oraculo de CPU, nunca a geometria a medias). (o_-)</p>
+     */
+    public static long[][] grafoDeLote(double[][] elipsoidesPorChunk, double[][] anchurasPorChunk,
+                                       int[] coords, int minY, int genDepth) {
+        int n = coords.length / 2;
+        if (n == 0) {
+            return new long[0][];
+        }
+        if (elipsoidesPorChunk.length < n || anchurasPorChunk.length < n) {
+            return null;
+        }
+        int totalE = 0;
+        int totalA = 0;
+        for (int c = 0; c < n; c++) {
+            totalE += elipsoidesPorChunk[c].length;
+            totalA += anchurasPorChunk[c].length;
+        }
+        double[] elip = new double[totalE];
+        double[] anch = new double[totalA];
+        int[] rango = new int[n * 2];
+        int posE = 0;
+        int posA = 0;
+        int celdas = 0;
+        for (int c = 0; c < n; c++) {
+            int largo = elipsoidesPorChunk[c].length;
+            System.arraycopy(elipsoidesPorChunk[c], 0, elip, posE, largo);
+            // [DELTA] el tunel de canon apunta a la tabla COMUN: se desplaza por el offset
+            // acumulado, igual que en `bucleLote` (si difiere, la mascara cambia). (x_x)
+            int baseTunel = posA / Math.max(1, genDepth);
+            if (baseTunel > 0) {
+                for (int k = 7; k < largo; k += CarveGraph.CAMPOS) {
+                    if (elip[posE + k] >= 0) {
+                        elip[posE + k] += baseTunel;
+                    }
+                }
+            }
+            posE += largo;
+            System.arraycopy(anchurasPorChunk[c], 0, anch, posA, anchurasPorChunk[c].length);
+            posA += anchurasPorChunk[c].length;
+            rango[2 * c] = celdas;
+            celdas += largo / CarveGraph.CAMPOS;
+            rango[2 * c + 1] = celdas;
+        }
+        return grafos(elip, anch, rango, coords, minY, genDepth);
+    }
+
     /** Despacha el kernel con `gws = n` y espera. (o_-) */
     /**
      * [DELTA] (2026-10-28) ARBITRAJE (A1 de docs/plans/arbitro-gpu.md): el lote de carvers ya NO
