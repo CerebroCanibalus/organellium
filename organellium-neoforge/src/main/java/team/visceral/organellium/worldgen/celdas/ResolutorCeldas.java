@@ -12,8 +12,14 @@
 //   - `propagar`        = atomic_max sobre el valor (Luz: la propagacion es un max conmutativo).
 //   - `resolver` produce paleta + indices por celda, en el formato que instala `memcpy`.
 //
-// La clase es PURA (sin vanilla, sin OpenCL): se puede probar sin arrancar el juego y es el mismo
-// codigo con el que se valida el kernel. (o_o)
+// COSTE (medido con `ResolutorCeldasBenchTest`, 28/10): la primera version usaba
+// `HashMap<Integer,Integer>` y costaba 53-60 us por seccion (2573 celdas tocadas) por el BOXING.
+// Ahora la paleta es primitiva y el indice de estado es una TABLA DIRECTA (`int[]` por id), con
+// fallback a mapa solo si el id se sale del rango. El bitset de tocadas evita barrer 4096 celdas
+// cuando la seccion esta dispersa (el caso real).
+//
+// La clase es PURA (sin vanilla, sin OpenCL): se prueba sin arrancar el juego y es el mismo codigo
+// con el que se valida el kernel. (o_o)
 package team.visceral.organellium.worldgen.celdas;
 
 /**
@@ -24,6 +30,15 @@ public final class ResolutorCeldas {
 
     /** Clave que marca "nadie ha escrito aqui". (mu_mu) */
     public static final int VACIA = Integer.MIN_VALUE;
+
+    /**
+     * Rango de ids con tabla directa. MC 1.21 sin mods ronda los 2-3 mil estados; con mods de
+     * bloques puede crecer. Por encima, `resolver` cae a mapa (lento pero correcto). (o_-)
+     */
+    private static final int LIMITE_ID = 16384;
+
+    /** Tope de estados distintos por seccion (una paleta de seccion no llega ni de lejos). (mu_mu) */
+    private static final int PALETA_MAX = 512;
 
     private ResolutorCeldas() {
     }
@@ -44,11 +59,21 @@ public final class ResolutorCeldas {
          */
         private final long[] marca;
 
+        // --- paleta primitiva (sin boxing) ---
+        private final int[] indicePorEstado = new int[LIMITE_ID];
+        private final int[] paleta = new int[PALETA_MAX];
+        private final short[] indices;
+        private int nPaleta;
+        /** Estados fuera de LIMITE_ID (raro): se resuelven por mapa. (x_x) */
+        private java.util.HashMap<Integer, Integer> fueraRango;
+
         public Seccion(int celdas) {
             this.clave = new int[celdas];
             this.valor = new int[celdas];
-            java.util.Arrays.fill(this.clave, VACIA);
             this.marca = new long[(celdas + 63) >> 6];
+            this.indices = new short[celdas];
+            java.util.Arrays.fill(this.clave, VACIA);
+            java.util.Arrays.fill(this.indicePorEstado, -1);
         }
 
         /** Gana la clave MENOR (primero gana). Carvers: mascara. (x_x) */
@@ -86,16 +111,50 @@ public final class ResolutorCeldas {
             return this.clave[celda] != VACIA;
         }
 
+        /** Indice de paleta de un estado, creandolo si hace falta. O(1) por tabla directa. (^o^) */
+        private int indiceDe(int estado) {
+            if (estado >= 0 && estado < LIMITE_ID) {
+                int idx = this.indicePorEstado[estado];
+                if (idx >= 0) {
+                    return idx;
+                }
+                idx = this.nPaleta++;
+                this.indicePorEstado[estado] = idx;
+                if (idx < PALETA_MAX) {
+                    this.paleta[idx] = estado;
+                }
+                return idx;
+            }
+            if (this.fueraRango == null) {
+                this.fueraRango = new java.util.HashMap<>();
+            }
+            Integer idx = this.fueraRango.get(estado);
+            if (idx == null) {
+                idx = this.nPaleta++;
+                this.fueraRango.put(estado, idx);
+            }
+            return idx;
+        }
+
         /**
-         * Resuelve a paleta + indices. La paleta se construye por ORDEN DE CELDA (determinista:
-         * dos ejecuciones con los mismos candidatos dan la misma paleta, se llamen como se
-         * llamen). (^o^)
+         * Resuelve a paleta + indices. Recorre SOLO las celdas tocadas, en orden de celda
+         * (determinista: dos ejecuciones con los mismos candidatos dan la misma paleta, se llamen
+         * como se llamen). (^o^)
          */
         public Resuelta resolver() {
-            java.util.HashMap<Integer, Integer> indice = new java.util.HashMap<>();
-            java.util.ArrayList<Integer> paleta = new java.util.ArrayList<>();
-            short[] indices = new short[this.clave.length];
-            java.util.Arrays.fill(indices, (short) -1);
+            // limpiar SOLO lo que uso la vez anterior (O(nPaleta), no O(LIMITE_ID))
+            for (int i = 0; i < this.nPaleta; i++) {
+                int estado = this.paleta[i];
+                if (estado >= 0 && estado < LIMITE_ID) {
+                    this.indicePorEstado[estado] = -1;
+                }
+            }
+            if (this.fueraRango != null) {
+                this.fueraRango.clear();
+            }
+            this.nPaleta = 0;
+
+            java.util.Arrays.fill(this.indices, (short) -1);
             int tocadas = 0;
             for (int w = 0; w < this.marca.length; w++) {
                 long bits = this.marca[w];
@@ -103,21 +162,12 @@ public final class ResolutorCeldas {
                     int c = (w << 6) + Long.numberOfTrailingZeros(bits);
                     bits &= bits - 1L; // apaga el bit bajo: recorre en ORDEN DE CELDA (determinista)
                     tocadas++;
-                    int estado = this.valor[c];
-                    Integer idx = indice.get(estado);
-                    if (idx == null) {
-                        idx = paleta.size();
-                        indice.put(estado, idx);
-                        paleta.add(estado);
-                    }
-                    indices[c] = (short) (int) idx;
+                    this.indices[c] = (short) indiceDe(this.valor[c]);
                 }
             }
-            int[] salida = new int[paleta.size()];
-            for (int i = 0; i < salida.length; i++) {
-                salida[i] = paleta.get(i);
-            }
-            return new Resuelta(salida, indices, tocadas);
+            int[] salida = java.util.Arrays.copyOf(this.paleta, this.nPaleta);
+            return new Resuelta(salida, java.util.Arrays.copyOf(this.indices, this.indices.length),
+                    tocadas);
         }
     }
 }
