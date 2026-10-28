@@ -57,7 +57,7 @@ public final class OrganelliumGpuRegionProducer {
      *  produccion por thrash; 48 cubre el working set. Memoria: 48 x 113 KB x 11 fillers ~= 60 MB.
      *  Ajustable para el sondeo de techo (que necesita que NADA se evicta). */
     private static final int MAX_REGIONS_PER_FILLER =
-            Integer.getInteger("organellium.gpu.region.cache", 48);
+            Integer.getInteger("organellium.gpu.region.cache", 8);
 
     /**
      * SONDEO DE TECHO (2026-10-18): al primer pedido de un filler, producir TODA la zona
