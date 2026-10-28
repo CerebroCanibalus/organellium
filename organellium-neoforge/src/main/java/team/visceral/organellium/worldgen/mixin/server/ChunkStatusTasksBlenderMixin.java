@@ -65,14 +65,37 @@ public abstract class ChunkStatusTasksBlenderMixin {
         }
         try {
             original.call(nivel, proto);
-        } catch (IllegalStateException ex) {
+        } catch (Throwable ex) {
+            // NO se filtra por tipo: la excepcion llega ENVUELTA (`ReportedException`) unas veces y
+            // cruda (`IllegalStateException`) otras, y filtrar por la clase equivocada deja pasar el
+            // crash creyendo que se degrado. Se comprueba la CADENA DE CAUSAS por el mensaje, que es
+            // lo unico estable aqui. (x_x)
+            if (!organellium$vecinoAusente(ex)) {
+                throw ex;
+            }
             int n = organellium$DEGRADADO.incrementAndGet();
             if (organellium$AVISOS.incrementAndGet() <= 5) {
                 org.slf4j.LoggerFactory.getLogger("Organellium/Piramide").info(
                         "[piramide] blender sin vecinos en {} => sin mascara de blending (vanilla "
-                                + "habria pedido 8 chunks para un no-op). degradados={}",
-                        proto.getPos(), n);
+                                + "habria pedido 8 chunks para un no-op). degradados={} tipo={}",
+                        proto.getPos(), n, ex.getClass().getSimpleName());
             }
         }
+    }
+
+    /** El anillo no estaba: es el unico caso en que degradar es correcto. Cualquier otra excepcion
+     *  se propaga (no se tapan bugs con un catch generico). (o_-) */
+    @Unique
+    private static boolean organellium$vecinoAusente(Throwable ex) {
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            String m = t.getMessage();
+            if (m != null && m.contains("unavailable during world generation")) {
+                return true;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return false;
     }
 }

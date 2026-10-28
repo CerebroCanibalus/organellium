@@ -97,6 +97,11 @@ public final class EstructurasFlags {
                 + " gpu.start=" + GPU_START
                 + " gpu.refs=" + GPU_REFS
                 + " refs.sombra=" + refsSombra()
+                // [DELTA] (2026-10-28) La piramide se publica AQUI (arranque) y no solo al final: un
+                // brazo que se atasca nunca llega al final, y sin este dato no se puede distinguir
+                // "la bandera no llego" de "la bandera llego y no basto". (x_x)
+                + " piramide.ss8=" + Boolean.parseBoolean(System.getProperty("organellium.piramide.ss8", "true"))
+                + " piramide.blender=" + Boolean.getBoolean("organellium.piramide.blender.opcional")
                 + " paridad=" + PARIDAD
                 + " celda=" + LADO_CELDA
                 + " halo=" + HALO

@@ -119,8 +119,13 @@ public final class EstructurasSombra {
             return true;
         } catch (Throwable ex) {
             ERRORES.increment();
+            // SE ANOTA VACIO: si no, el indice queda incompleto, el chunk declina y declinar sin
+            // candado mata la corrida entera (medido dos veces). La perdida se DECLARA como numero.
+            indice.registrarVacio(x, z);
             if (AVISOS.incrementAndGet() <= 3) {
-                LOGGER.warn("[refs] SOMBRA fallo en ({},{}): {}", x, z, ex.toString());
+                // CON TRAZA, no con toString(): un NPE de una linea no dice donde, y ya nos costo una
+                // corrida entera no poder verlo. Solo las 3 primeras para no inundar. (x_x)
+                LOGGER.warn("[refs] SOMBRA fallo en ({},{}) => anotado VACIO", x, z, ex);
             }
             return false;
         }

@@ -45,6 +45,8 @@ public final class EstructurasIndice {
     private final AtomicInteger entradas = new AtomicInteger();
     private final AtomicInteger vaciados = new AtomicInteger();
     private final AtomicInteger registros = new AtomicInteger();
+    /** Chunks que la sombra no pudo producir y quedaron como VACIO (deuda visible, no silenciosa). */
+    private final AtomicInteger faltantes = new AtomicInteger();
 
     private EstructurasIndice() {
     }
@@ -86,6 +88,30 @@ public final class EstructurasIndice {
             }
         }
         return Long.MIN_VALUE;
+    }
+
+    /**
+     * [DELTA] (2026-10-28) Anota un chunk como "producido SIN starts" cuando la sombra fallo.
+     *
+     * <p>POR QUE EXISTE: si el sombreado no puede producir un vecino (p. ej. un jigsaw cuya
+     * plantilla aun no esta cargada => `FrontAndTop` con `top` nulo), el indice queda incompleto y
+     * el chunk DECLINA, y declinar sin candado MATA la corrida entera. Con esto la corrida sigue y
+     * la perdida se declara como numero (`faltantes`), que es infinitamente mas util que un cero.</p>
+     *
+     * <p>COSTE DECLARADO: ese vecino pierde sus references (una estructura puede faltar en la
+     * frontera). Es deuda VISIBLE, no silenciosa: se cuenta y se publica. (x_x)</p>
+     */
+    public void registrarVacio(int x, int z) {
+        if (this.porChunk.putIfAbsent(net.minecraft.world.level.ChunkPos.asLong(x, z), VACIO) == null) {
+            this.entradas.incrementAndGet();
+            this.faltantes.incrementAndGet();
+        }
+    }
+
+    /** Chunks que la sombra NO pudo producir y se anotaron vacios. Si sube, hay estructuras
+     *  perdiendose en la frontera. (x_x) */
+    public int faltantes() {
+        return this.faltantes.get();
     }
 
     /**
@@ -147,7 +173,7 @@ public final class EstructurasIndice {
 
     public String describe() {
         return "chunks=" + this.entradas.get() + " registros=" + this.registros.get()
-                + " vaciados=" + this.vaciados.get();
+                + " vaciados=" + this.vaciados.get() + " faltantes=" + this.faltantes.get();
     }
 
     /** Solo para el log de arranque: confirma que el indice existe y que dimension. */
