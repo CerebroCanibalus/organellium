@@ -175,6 +175,13 @@ tasks.withType<Test>().configureEach {
     providers.systemProperty("organellium.pastor.bomba.hilos").orNull
         ?.let { systemProperty("organellium.pastor.bomba.hilos", it) }
 
+    // ADR-0021 v2 CAPA PARALELA (ley L16): despacho de las posiciones de UNA capa (radio de
+    // escritura 0). OFF por defecto. (o_o)
+    providers.systemProperty("organellium.pastor.bomba.capa").orNull
+        ?.let { systemProperty("organellium.pastor.bomba.capa", it) }
+    providers.systemProperty("organellium.pastor.bomba.capa.hilos").orNull
+        ?.let { systemProperty("organellium.pastor.bomba.capa.hilos", it) }
+
     // CARVERS/G1: enumeracion de cuevas en GPU (kernel carve.cl). OFF por defecto. (o_O)
     providers.systemProperty("organellium.gpu.carvers").orNull
         ?.let { systemProperty("organellium.gpu.carvers", it) }
@@ -1176,6 +1183,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             "organellium.pastor.oleada",
             "organellium.pastor.bomba",
             "organellium.pastor.bomba.hilos",
+            "organellium.pastor.bomba.capa",
+            "organellium.pastor.bomba.capa.hilos",
             "organellium.gpu.carvers",
             "organellium.gpu.carvers.ventana.us",
             "organellium.gpu.carvers.tramos",

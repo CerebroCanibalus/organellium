@@ -36,6 +36,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import net.minecraft.server.level.ChunkResult;
+import net.minecraft.server.level.GenerationChunkHolder;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.server.level.ChunkGenerationTask;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.status.ChunkPyramid;
@@ -156,6 +163,142 @@ public final class PastorBomba {
         this.drenaje.parar();
         this.celdas.limpiar();
     }
+
+    // ------------------------------------------------------- CAPA PARALELA (ley L16)
+    /**
+     * [DELTA] (2026-10-28) CAPA PARALELA. Las posiciones de una capa son independientes cuando el
+     * step escribe solo su chunk (`blockStateWriteRadius <= 0`): despacharlas juntas da 8-16
+     * unidades simultaneas CON UN SOLO CENTRO, que es lo que la GPU necesita (L14) y lo que no se
+     * consigue con mas hilos (L16: 32 hilos => loteMedio 1,42). (o_O)
+     */
+    public static final String FLAG_CAPA = "organellium.pastor.bomba.capa";
+    public static final String FLAG_CAPA_HILOS = "organellium.pastor.bomba.capa.hilos";
+
+    /** true si la capa paralela esta encendida (lectura vigente). (mu_mu) */
+    public static boolean capaParalela() {
+        return Boolean.getBoolean(FLAG_CAPA);
+    }
+
+    /**
+     * [DELTA] (2026-10-28) QUE capas se paralelizan. MEDIDO: paralelizar TODAS las de radio de
+     * escritura 0 ahoga el pool con las grandes (EMPTY y SS son 529 posiciones cada una) y los
+     * carvers esperan detras: `loteMedio` 1,1 y -28,6 % de tasa. Por defecto SOLO CARVERS, que es
+     * la fase que necesita >=8 unidades por despacho (L14). (x_x)
+     */
+    public static boolean capaParaleliza(ChunkStatus status) {
+        if (!capaParalela()) {
+            return false;
+        }
+        String solo = System.getProperty("organellium.pastor.bomba.capa.estados", "carvers");
+        String nombre = status.getName();
+        for (String parte : solo.split(",")) {
+            String p = parte.trim();
+            if (!p.isEmpty() && nombre.contains(p)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static int hilosCapa() {
+        int porDefecto = Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
+        return Math.min(MAX_HILOS, Math.max(1, Integer.getInteger(FLAG_CAPA_HILOS, porDefecto)));
+    }
+
+    /** Futuros pendientes de la capa + si alguna posicion fallo (hay que cancelar la tarea). (x_x) */
+    public record ResultadoCapa(List<CompletableFuture<ChunkResult<ChunkAccess>>> pendientes,
+                                boolean fallo) {
+    }
+
+    private static volatile ExecutorService poolCapa;
+
+    private static ExecutorService poolCapa() {
+        ExecutorService p = poolCapa;
+        if (p == null) {
+            synchronized (PastorBomba.class) {
+                if (poolCapa == null) {
+                    poolCapa = Executors.newFixedThreadPool(hilosCapa(), r -> {
+                        Thread t = new Thread(r, "organellium-capa");
+                        t.setDaemon(true);
+                        return t;
+                    });
+                }
+                p = poolCapa;
+            }
+        }
+        return p;
+    }
+
+    /**
+     * Despacha el cuerpo de UNA capa sobre sus posiciones. Mantiene el orden de `miembros` al
+     * recoger los futuros (array por indice) y jamas lanza: devuelve `fallo` para que el llamador
+     * cancele como haria vanilla. (^o^)
+     */
+    @SuppressWarnings("unchecked")
+    public static ResultadoCapa enCapa(List<GenerationChunkHolder> miembros,
+            Function<GenerationChunkHolder, CompletableFuture<ChunkResult<ChunkAccess>>> cuerpo) {
+        int n = miembros.size();
+        if (n == 0) {
+            return new ResultadoCapa(List.of(), false);
+        }
+        if (!capaParalela() || n == 1) {
+            List<CompletableFuture<ChunkResult<ChunkAccess>>> pendientes = new ArrayList<>(n);
+            for (GenerationChunkHolder h : miembros) {
+                try {
+                    CompletableFuture<ChunkResult<ChunkAccess>> f = cuerpo.apply(h);
+                    ChunkResult<ChunkAccess> ahora = f.getNow(null);
+                    if (ahora == null) {
+                        pendientes.add(f);
+                    } else if (!ahora.isSuccess()) {
+                        return new ResultadoCapa(List.of(), true);
+                    }
+                } catch (Throwable t) {
+                    return new ResultadoCapa(List.of(), true);
+                }
+            }
+            return new ResultadoCapa(pendientes, false);
+        }
+        CompletableFuture<ChunkResult<ChunkAccess>>[] arr = new CompletableFuture[n];
+        AtomicBoolean fallo = new AtomicBoolean();
+        CountDownLatch listo = new CountDownLatch(n);
+        ExecutorService p = poolCapa();
+        for (int i = 0; i < n; i++) {
+            final int idx = i;
+            final GenerationChunkHolder h = miembros.get(i);
+            p.execute(() -> {
+                try {
+                    CompletableFuture<ChunkResult<ChunkAccess>> f = cuerpo.apply(h);
+                    ChunkResult<ChunkAccess> ahora = f.getNow(null);
+                    if (ahora == null) {
+                        arr[idx] = f;
+                    } else if (!ahora.isSuccess()) {
+                        fallo.set(true);
+                    }
+                } catch (Throwable t) {
+                    fallo.set(true);
+                } finally {
+                    listo.countDown();
+                }
+            });
+        }
+        try {
+            listo.await();
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            fallo.set(true);
+        }
+        if (fallo.get()) {
+            return new ResultadoCapa(List.of(), true);
+        }
+        List<CompletableFuture<ChunkResult<ChunkAccess>>> pendientes = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            if (arr[i] != null) {
+                pendientes.add(arr[i]);
+            }
+        }
+        return new ResultadoCapa(pendientes, false);
+    }
+
 
     // ------------------------------------------------------------------------------- claims
     /** Reclama las celdas de escritura de UNA capa antes de ejecutarla. (mu_mu) */
@@ -389,6 +532,6 @@ public final class PastorBomba {
                 + " capas=" + CAPAS.get() + " enVuelo=" + EN_VUELO.get()
                 + " maxEnVuelo=" + MAX_EN_VUELO.get() + " esperasClaim=" + CLAIM_ESPERAS.get()
                 + " ocupadoMs=" + (OCUPADO_NANOS.get() / 1_000_000L)
-                + " hilos=" + (viva == null ? 0 : viva.hilos);
+                + " hilos=" + (viva == null ? 0 : viva.hilos) + " capa=" + (capaParalela() ? "ON" : "OFF");
     }
 }
