@@ -215,7 +215,7 @@ public final class OrganelliumCoralEnganche {
      * (`FastNoise`). Este flag NO toca el fill: solo quien produce.
      */
     private static final boolean PRODUCTOR =
-            Boolean.parseBoolean(System.getProperty("organellium.coral.productor", "false"));
+            Boolean.parseBoolean(System.getProperty("organellium.coral.productor", "true"));
 
     private static final Map<ServerLevel, Estado> ESTADOS = new WeakHashMap<>();
 
