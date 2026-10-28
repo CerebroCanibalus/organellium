@@ -1,0 +1,168 @@
+// [DELTA] (2026-10-28) - Module: neoforge
+//
+// STACK CANONICO GLOBAL: una sola bandera (-Dorganellium.stack=gpu|cpu|auto) enciende de golpe
+// todos los sistemas YA PROBADOS, en el orden que fija docs/plans/stacks.md.
+//
+// POR QUE EXISTE (ley L18): las piezas se median sueltas y salian neutras porque aislada se mide
+// el hueco que la pieza necesitaba para pagar. El valor esta en la COMBINACION. Esto convierte el
+// protocolo ("el stack en AMBOS brazos") en algo que no se puede olvidar: una bandera y el A/B
+// mide el sistema, no la pieza. (^o^)
+//
+// RESPETA LO EXPLICITO: solo escribe una propiedad si el usuario NO la paso. Asi se puede hacer
+//   -Dorganellium.stack=gpu -Dorganellium.gpu.carvers=false
+// para apagar UNA capa sin perder el resto. Lo que el usuario pisa se reporta como "respetada".
+//
+// SE APLICA EN EL CONSTRUCTOR DEL MOD, antes de que ninguna clase evalue
+// `static final boolean X = Boolean.getBoolean(...)` (landmine 18: hay que escribir el valor
+// VIGENTE, no el de un static ya inicializado). (mu_mu)
+package team.visceral.organellium.worldgen;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+public final class StackCanonico {
+
+    public static final String FLAG = "organellium.stack";
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/Stack");
+
+    /**
+     * Stack GPU (docs/plans/stacks.md, capas 1-5) + las tres piezas de la mision 28/10.
+     * Orden = el del documento: de abajo arriba, cada capa se puede apagar sola.
+     */
+    private static final String[][] GPU = {
+            // --- capa 1: coral (NOISE en GPU) ---
+            {"organellium.coral.enabled", "true"},
+            {"organellium.coral.reglas", "true"},
+            {"organellium.coral.barba", "true"},
+            // --- capa 3: superficie ---
+            // [MEDIDO 28/10, NO ENTRA EN EL STACK] `gpu.surface` + `surface.compiledRules` sustituyen
+            // el CPU fast path (`SurfaceFastSetter`, 0,249 ms/chunk) por el camino GPU (11,153 ms) y
+            // ADEMAS hacen caducar al coral (NOISE salta a 161 ms/chunk = densidad en CPU). Medido:
+            // stack CON surface GPU = 12,3 ch/s; stack SIN el = 75,4 ch/s. Es un 45x en un eslabon
+            // SERIE (SURFACE esta entre NOISE y CARVERS), no "un poco peor": fuera hasta que el
+            // camino GPU de superficie se mida fuera de la cadena o se arregle. (x_x)
+            // --- capa 4: construccion de densidad / build ---
+            {"organellium.gpu.build.opt.small", "true"},
+            // --- mision #1: STRUCTURE_STARTS plano por delante ---
+            // Ataca la ESPERA (74 % de la pared medida en promo_aisla_ring0), no el computo.
+            {"organellium.fastss.enabled", "true"},
+            // --- mision #2: carvers en GPU ---
+            // [MEDIDO 28/10, gate 3 reps] FUERA DEL STACK HASTA EL ARBITRO. Con el stack puesto,
+            // `CARVERS` = 9,898 ms/chunk contra 3,783 del camino CPU: `grafoEnLote` BLOQUEA al hilo
+            // de worldgen (loteMedio 1,2) y el despacho se convierte en latencia DENTRO de la fase,
+            // que esta en la cadena. Vuelve cuando exista lote amortizado (A2 de
+            // docs/plans/arbitro-gpu.md). (x_x)
+            // {"organellium.gpu.carvers", "true"},
+            // --- luz G1 seeding: misma razon ---
+            // Compite por el device y contribuye a que el coral caduque: con ella, `NOISE` =
+            // 5,076 ms/chunk contra 0,243 del default. Vuelve con el arbitro (A1). (x_x)
+            // {"organellium.gpu.luz.seeding", "true"},
+            // --- mision #3: memo de altura en WorldGenRegion ---
+            // Mata las 10.893.711 llamadas a getChunk de las features (OreFeature.getHeight).
+            {"organellium.features.heightmemo", "true"},
+            // --- capa 5: cadencia (bomba) ---
+            {"organellium.pastor.bomba", "true"},
+    };
+
+    /** Stack CPU: lo que no necesita device. Mismas capas salvo las que exigen OpenCL. (o_-) */
+    private static final String[][] CPU = {
+            // cadencia: la palanca mas grande que no necesita GPU
+            {"organellium.pastor.bomba", "true"},
+            // fill
+            {"organellium.fill.cellbounds", "true"},
+            {"organellium.fill.sharednoise", "true"},
+            {"organellium.fill.indexedloops", "true"},
+            // acuifero / alocaciones / beardifier / superficie / sampler
+            {"organellium.aquifer.highair", "true"},
+            {"organellium.allocs.reduce", "true"},
+            {"organellium.beardifier.fast", "true"},
+            {"organellium.surface.uniformBiome", "true"},
+            {"organellium.surface.noAllocBiome", "true"},
+            {"organellium.sampler.memo", "true"},
+            // mision #1 y #3 (no necesitan device)
+            {"organellium.fastss.enabled", "true"},
+            {"organellium.features.heightmemo", "true"},
+    };
+
+    /** Bandera cuyo valor NO es booleano y se deriva del hardware. (o_O) */
+    private static final String HILOS_BOMBA = "organellium.pastor.bomba.hilos";
+
+    private static volatile boolean aplicado = false;
+
+    private StackCanonico() {
+    }
+
+    /**
+     * Idempotente. Se llama desde el constructor del mod; llamarlo otra vez no hace nada.
+     *
+     * @return el modo efectivo ({@code off}, {@code gpu}, {@code cpu}) o {@code null} si el mod
+     *         no lo aplico (bandera ausente o apagada)
+     */
+    public static synchronized String aplicar() {
+        if (aplicado) {
+            return ultimoModo;
+        }
+        aplicado = true;
+
+        String pedido = System.getProperty(FLAG, "").trim().toLowerCase(Locale.ROOT);
+        if (pedido.isEmpty() || pedido.equals("off") || pedido.equals("false") || pedido.equals("0")) {
+            ultimoModo = null;
+            return null;
+        }
+
+        boolean cpu = pedido.equals("cpu");
+        if (!cpu && !pedido.equals("gpu") && !pedido.equals("auto") && !pedido.equals("true")) {
+            LOGGER.warn("[stack] modo '{}' desconocido; se usa 'gpu'. Valores: gpu | cpu | auto | off",
+                    pedido);
+        }
+
+        String[][] tabla = cpu ? CPU : GPU;
+        String modo = cpu ? "cpu" : "gpu";
+
+        List<String> aplicadas = new ArrayList<>();
+        List<String> respetadas = new ArrayList<>();
+
+        for (String[] kv : tabla) {
+            if (poner(kv[0], kv[1])) {
+                aplicadas.add(kv[0] + "=" + kv[1]);
+            } else {
+                respetadas.add(kv[0] + "=" + System.getProperty(kv[0]));
+            }
+        }
+
+        // Derivadas del hardware (APC respeta -XX:ActiveProcessorCount).
+        int nucleos = Math.max(1, Runtime.getRuntime().availableProcessors());
+        if (poner(HILOS_BOMBA, Integer.toString(Math.max(1, nucleos - 1)))) {
+            aplicadas.add(HILOS_BOMBA + "=" + Math.max(1, nucleos - 1));
+        } else {
+            respetadas.add(HILOS_BOMBA + "=" + System.getProperty(HILOS_BOMBA));
+        }
+
+        ultimoModo = modo;
+        // L9/L18: el valor de cada bandera va en el log. Sin esto el brazo miente.
+        LOGGER.info("[stack] modo={} aplicadas={} respetadas={} | aplicadas: {} | respetadas: {}",
+                modo, aplicadas.size(), respetadas.size(),
+                String.join(" ", aplicadas), respetadas.isEmpty() ? "-" : String.join(" ", respetadas));
+        return modo;
+    }
+
+    /** Escribe la propiedad SOLO si el usuario no la paso. true = la puso el stack. (o_-) */
+    private static boolean poner(String clave, String valor) {
+        if (System.getProperty(clave) != null) {
+            return false;
+        }
+        System.setProperty(clave, valor);
+        return true;
+    }
+
+    private static volatile String ultimoModo;
+
+    public static String modo() {
+        return ultimoModo;
+    }
+}

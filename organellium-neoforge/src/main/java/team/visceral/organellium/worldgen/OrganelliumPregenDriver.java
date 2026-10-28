@@ -773,6 +773,10 @@ public final class OrganelliumPregenDriver {
                 radius, total, fmt(elapsedSec), fmt(chunksPerSec));
         // [DELTA] (2026-10-28) fila de CARVERS-GPU: lotes/chunks/caidas/desbordes (0 con la bandera OFF). (o_-)
         LOGGER.info("[Pregen] CARVERS-GPU {}", team.visceral.organellium.worldgen.carver.CarveGpu.resumen());
+        // [DELTA] (2026-10-28) mision #3: acierto del memo de altura (0/0 con la bandera OFF).
+        LOGGER.info("[Pregen] HEIGHTMEMO {}", team.visceral.organellium.worldgen.HeightMemoStats.resumen());
+        // [DELTA] (2026-10-28) L18: que stack se aplico y cual respeto el usuario.
+        LOGGER.info("[Pregen] STACK modo={}", team.visceral.organellium.worldgen.StackCanonico.modo());
         // [DELTA] (2026-10-28) fila de la OLEADA (capas aplicadas; 0 con la bandera OFF). (o_-)
         LOGGER.info("[Pregen] OLEADA {}", team.visceral.organellium.worldgen.pastor.PastorOleada.resumen());
         // [DELTA] (2026-10-28) fila de la BOMBA (N drains; hilos=0 con la bandera OFF). (o_o)

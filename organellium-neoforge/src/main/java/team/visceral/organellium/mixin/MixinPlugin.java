@@ -70,6 +70,14 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void onLoad(String mixinPackage) {
+        // [DELTA] (2026-10-28) STACK CANONICO (ley L18/L19) ANTES QUE NADA. Los gates de mixin se
+        // evaluan en el arranque de Mixin, ANTES del constructor del mod: si el stack se aplicara
+        // alli, `ChunkGenerationTaskCamadaMixin`/`ChunkMapBombaMixin` ya habrian decidido con el
+        // default (medido 28/10: `[MixinGate] ... pastor.bomba=false` 8 segundos ANTES de
+        // `[stack] modo=gpu`, la bomba aplicada y el mixin sin enganchar). Aqui llega a tiempo
+        // para todas las banderas gateadas. Idempotente, asi que el constructor puede repetirlo.
+        team.visceral.organellium.worldgen.StackCanonico.aplicar(); // (^o^)
+
         this.domain = DOMAIN_PACKAGES.entrySet().stream()
                 .filter(e -> e.getValue().equals(mixinPackage))
                 .map(Map.Entry::getKey)

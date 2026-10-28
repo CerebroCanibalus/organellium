@@ -13,6 +13,7 @@
   },
   "server": [
     "server.NoiseBasedChunkGeneratorCarversMixin",
-    "server.SurfaceCompiledRuleMixin"
+    "server.SurfaceCompiledRuleMixin",
+    "server.WorldGenRegionHeightMemoMixin"
   ]
 }
