@@ -60,6 +60,18 @@ public final class CarveGraph {
         return salida.aArray();
     }
 
+    /**
+     * Variante para el ENGANCHE: el RNG ya viene sembrado y AVANZADO (`isStartChunk` consume un
+     * sorteo antes de `carve`). Volver a sembrar aqui desincronizaria el stream y la cueva seria
+     * otra. (x_x)
+     */
+    public static double[] elipsoidesConRng(CaveCarverConfiguration cfg, RandomSource rng, int chunkX,
+                                            int chunkZ, int minGenY, int genDepth, MuestreoY muestreoY) {
+        Salida salida = new Salida();
+        new Caminata(cfg, new ChunkPos(chunkX, chunkZ), minGenY, genDepth, muestreoY, salida).carve(rng);
+        return salida.aArray();
+    }
+
     /** Espejo de WorldgenRandom.setLargeFeatureSeed. (o_-) */
     private static void sembrarLargeFeature(RandomSource rng, long semilla, int chunkX, int chunkZ) {
         rng.setSeed(semilla);

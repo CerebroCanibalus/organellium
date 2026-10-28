@@ -768,6 +768,8 @@ public final class OrganelliumPregenDriver {
         team.visceral.organellium.worldgen.pastor.PastorPuente.parar();
         LOGGER.info("[Pregen] DONE radius={} total={} elapsed={}s chunksPerSec={}",
                 radius, total, fmt(elapsedSec), fmt(chunksPerSec));
+        // [DELTA] (2026-10-28) fila de CARVERS-GPU: lotes/chunks/caidas/desbordes (0 con la bandera OFF). (o_-)
+        LOGGER.info("[Pregen] CARVERS-GPU {}", team.visceral.organellium.worldgen.carver.CarveGpu.resumen());
         // [DELTA] (2026-10-18) F1b.4: MEDIDOR GLOBAL DE TRABAJO (inmune a los puntos ciegos).
         // Por que: la tabla `phases:` mide DESPACHO, no trabajo (BIOMES figura 0,10ms y su trabajo
         // real es ~10,5ms segun [SyncBiomes]; NOISE=0,049ms es ceguera, no un dato). Con eso,

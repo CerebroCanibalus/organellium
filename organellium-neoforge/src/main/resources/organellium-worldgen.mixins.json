@@ -12,6 +12,7 @@
     "conformVisibility": true
   },
   "server": [
+    "server.NoiseBasedChunkGeneratorCarversMixin",
     "server.SurfaceCompiledRuleMixin"
   ]
 }
