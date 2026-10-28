@@ -783,6 +783,12 @@ public final class OrganelliumPregenDriver {
         LOGGER.info("[Pregen] HEIGHTMEMO {}", team.visceral.organellium.worldgen.HeightMemoStats.resumen());
         // [DELTA] (2026-10-28) L18: que stack se aplico y cual respeto el usuario.
         LOGGER.info("[Pregen] STACK modo={}", team.visceral.organellium.worldgen.StackCanonico.modo());
+        // [DELTA] (2026-10-28) F0-bis: informe FINAL del censo. Va AQUI y no solo en STOP porque el
+        // pregen que COMPLETA termina en DONE (medido: el run de F0bis no paso nunca por STOP y el
+        // informe se perdio). El STOP se conserva para el caso de cancelacion. (x_x)
+        if (FeaturesCenso.ON) {
+            FeaturesCenso.informe();
+        }
         // [DELTA] (2026-10-28) fila de la OLEADA (capas aplicadas; 0 con la bandera OFF). (o_-)
         LOGGER.info("[Pregen] OLEADA {}", team.visceral.organellium.worldgen.pastor.PastorOleada.resumen());
         // [DELTA] (2026-10-28) fila de la BOMBA (N drains; hilos=0 con la bandera OFF). (o_o)

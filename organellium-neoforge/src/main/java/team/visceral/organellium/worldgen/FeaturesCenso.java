@@ -43,8 +43,8 @@ public final class FeaturesCenso {
     /** Cada cuantas colocaciones se mira el reloj: 2048 es potencia de dos, la mascara es un AND. */
     private static final long VENTANA = 2048L;
 
-    /** Un informe cada 20 s: en un pregen corto da 2-3 lineas y la ultima es la respuesta. */
-    private static final long PERIODO_NS = 20_000_000_000L;
+    /** Un informe cada 3 s: un pregen dura 4-5 s, asi que con 20 s NUNCA disparaba. (x_x) */
+    private static final long PERIODO_NS = 3_000_000_000L;
 
     /** Una casilla por TIPO de feature: colocaciones y nanosegundos acumulados. (mu_mu) */
     public static final class Casilla {
@@ -76,7 +76,8 @@ public final class FeaturesCenso {
     private static final Casilla UBICACION = new Casilla("(ubicacion)");
 
     private static final AtomicLong COLOCACIONES = new AtomicLong();
-    private static final AtomicLong ULTIMO_INFORME = new AtomicLong(System.nanoTime());
+    /** Arranca en 0 a proposito: el PRIMER cruce de ventana informa siempre, aunque el run sea corto. */
+    private static final AtomicLong ULTIMO_INFORME = new AtomicLong(0L);
 
     private FeaturesCenso() {
     }
