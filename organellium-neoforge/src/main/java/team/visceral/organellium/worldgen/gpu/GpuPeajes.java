@@ -76,13 +76,15 @@ public final class GpuPeajes {
     public static final int LOTE_UP = 16;
     public static final int LOTE_KER = 17;
     public static final int LOTE_COP = 18;
+    /** [DELTA] 28/10 prologo CPU de las reglas (nodos, biomas, esquinas). (x_x) */
+    public static final int TABLA_CPU = 19;
 
-    private static final int N_HITOS = 19;
+    private static final int N_HITOS = 20;
 
     public static final String[] NOMBRES = {
             "superficies", "rinon", "reglas", "empaquetar", "hojas", "rango",
             "ensamblar", "tablaRuidos", "tablaHost", "tablaKernel", "medula", "otros",
-            "buffersRinon", "buffersReglas", "loteCola", "loteCuerpo", "loteUp", "loteKer", "loteCop"};
+            "buffersRinon", "buffersReglas", "loteCola", "loteCuerpo", "loteUp", "loteKer", "loteCop", "tablaCpu"};
 
     private static final AtomicLong[] NS = new AtomicLong[N_HITOS];
 

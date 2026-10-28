@@ -251,6 +251,9 @@ tasks.withType<Test>().configureEach {
     // daemon (L9) y el brazo corre el camino de siempre. (x_x)
     providers.systemProperty("organellium.gpu.descarga.async").orNull
         ?.let { systemProperty("organellium.gpu.descarga.async", it) }
+    // [DELTA] 2026-10-28: quitar el clFinish redundante del camino de densidad (A/B).
+    providers.systemProperty("organellium.gpu.df.finish").orNull
+        ?.let { systemProperty("organellium.gpu.df.finish", it) }
     // [DELTA] 2026-10-28 ADR-0027 E3: lote de densidad en vuelo. (x_x)
     providers.systemProperty("organellium.gpu.lote.async").orNull
         ?.let { systemProperty("organellium.gpu.lote.async", it) }
@@ -473,6 +476,8 @@ neoForge {
         "organellium.gpu.peajes",
         // [DELTA] 2026-10-28 ADR-0027 D1: cola de descarga (zona RUNS). (x_x)
         "organellium.gpu.descarga.async",
+        // [DELTA] 2026-10-28: quitar el clFinish redundante del camino de densidad (A/B). (x_x)
+        "organellium.gpu.df.finish",
         // [DELTA] 2026-10-28 ADR-0027 E3: lote de densidad en vuelo (zona RUNS). (x_x)
         "organellium.gpu.lote.async",
         "organellium.gpu.bgqueue",

@@ -1893,6 +1893,7 @@ public final class OrganelliumCoralCuadro {
         // [DELTA] (2026-10-26) CENSO DEL CUBO `tabla` (23-184 ms): antes se medía entero y no se
         // sabía qué parte era arbol, rejilla, ruidos, bioma o kernel. Con estas 5 marcas el censo
         // dice cuál manda y deja de adivinar. (o_O)
+        long tCpuReglas = GpuPeajes.t0();   // [DELTA] 28/10: prologo de CPU por celda (x_x)
         long c0 = System.nanoTime();
         var sistema = a.estado().surfaceSystem();
         List<Object> nodosBioma = OrganelliumCoralReglas.nodosDeBioma(a.reglas());
@@ -1936,6 +1937,7 @@ public final class OrganelliumCoralCuadro {
         for (int i = 0; i < nNodosRuido; i++) {
             pedidos.add(ruidosNodo[i]);
         }
+        GpuPeajes.hito(GpuPeajes.TABLA_CPU, tCpuReglas);
         long pRui = GpuPeajes.t0();
         // [DELTA] (2026-10-28, ADR-0027 E3) DOS CAMINOS, y el de siempre NO se toca:
         //  - sin `lote.async`: `columnasVarias` (bloqueante) y LUEGO `hostPorColumna`, igual que

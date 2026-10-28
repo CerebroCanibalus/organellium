@@ -797,7 +797,17 @@ public final class OrganelliumGpuDfKernels {
             memFree(gws);
             long tFin0 = System.nanoTime();
             long msEnq = (tFin0 - tKern0) / 1_000_000L;
-            check(clFinish(cola(dev)), "finish");
+            // [DELTA] (2026-10-28) EL `clFinish` ES REDUNDANTE: justo debajo hay una lectura
+            // BLOQUEANTE sobre la MISMA cola in-order, que ya garantiza que el kernel termino.
+            // Medido con la sonda `dispatch LENTO` de esta misma clase: `buf=0 enq=0 fin=49-120ms
+            // read=0` -> el peaje era el drenaje, no el computo. Se paga ~3,5 veces por celda
+            // (una por lote de densidad). `organellium.gpu.df.finish=true` vuelve al camino viejo
+            // para el A/B. (x_x)
+            if (DF_FINISH) {
+                long tF = System.nanoTime();
+                check(clFinish(cola(dev)), "finish");
+                GpuPeajes.finish(tF);
+            }
             long finNs = System.nanoTime() - tFin0;
             long msKern = (System.nanoTime() - tKern0) / 1_000_000L;
             dfEnqNs.addAndGet(tFin0 - tKern0);
@@ -1010,6 +1020,14 @@ public final class OrganelliumGpuDfKernels {
      * trabajo (en `tablasEn` son ~8 ms de tablas por columna) mientras la GPU calcula y la copia
      * viaja. `recogerLote` es la UNICA espera.
      */
+    /**
+     * [DELTA] (2026-10-28) Kill switch del `clFinish` del camino de densidad. **Default: se
+     * mantiene el viejo (true)** hasta que su A/B lo tumbe; con `false` el orden lo garantiza la
+     * lectura bloqueante que viene justo despues. (x_x)
+     */
+    public static final boolean DF_FINISH =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.gpu.df.finish", "true"));
+
     /** [DELTA] (2026-10-28) Kill switch del lote en vuelo (ADR-0027 E3). OFF hasta su A/B. (x_x) */
     public static final boolean LOTE_ASYNC =
             Boolean.parseBoolean(System.getProperty("organellium.gpu.lote.async", "false"));
