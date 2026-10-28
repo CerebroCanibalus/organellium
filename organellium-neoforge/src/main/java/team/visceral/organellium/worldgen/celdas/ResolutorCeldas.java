@@ -47,7 +47,7 @@ public final class ResolutorCeldas {
 
         /** Gana la clave MENOR (primero gana). Carvers: mascara. (x_x) */
         public void ofrecerPrimero(int celda, int orden, int estado) {
-            if (orden < this.clave[celda]) {
+            if (this.clave[celda] == VACIA || orden < this.clave[celda]) {
                 this.clave[celda] = orden;
                 this.valor[celda] = estado;
             }
