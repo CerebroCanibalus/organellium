@@ -59,6 +59,26 @@ public final class PastorPuente {
     private static final int MAX_RADIO_CACHE = 33;
     private static final int MAX_REIMPULSO = 32;
 
+    /**
+     * Objetivo por defecto: **FULL**, no SURFACE. Motivo medido en el driver (2026-10-27):
+     * `chunksPerSec` cuenta chunks que alcanzaron **FULL** (`getChunkNow != null`, L508-524).
+     * Parar el pastor en SURFACE deja la banda CARVERS/FEATURES/LIGHT/FULL en manos del mailbox
+     * de vanilla, que es exactamente el reloj que este ADR viene a sustituir: la metrica no se
+     * moveria por construccion. `-Dorganellium.pastor.objetivo=surface` sigue disponible como
+     * experimento controlado. (o_O)
+     */
+    private static final String OBJETIVO_POR_DEFECTO = "full";
+
+    /**
+     * Hilos por defecto = APC-1 (el mismo presupuesto que usa el worldgen de vanilla, que ya
+     * respeta `-XX:ActiveProcessorCount`). Los hilos del pastor son ADICIONALES al pool del
+     * worldgen: los cuerpos se ejecutan en el hilo que llama a applyStep, asi que este numero es
+     * el que decide cuantos cuerpos corren a la vez. Con 4 fijos y APC=6 el techo de trabajo
+     * queda por debajo del presupuesto de CPU. (mu_mu)
+     */
+    private static final int HILOS_POR_DEFECTO =
+            Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
+
     /** EMPTY es el estado 0 de {@code ChunkStatus.getStatusList()} (el primero de la cadena). */
     private static final int STATUS_EMPTY = 0;
 
@@ -100,8 +120,8 @@ public final class PastorPuente {
         }
         // Lectura VIGENTE de cada bandera (una vez por arranque: el resto de la sesion usa estos
         // valores, y el log de abajo los publica como prueba L9). (o_o)
-        String objetivo = System.getProperty(FLAG_OBJETIVO, "surface");
-        int hilos = clamp(Integer.getInteger(FLAG_HILOS, 4), 1, MAX_HILOS);
+        String objetivo = System.getProperty(FLAG_OBJETIVO, OBJETIVO_POR_DEFECTO);
+        int hilos = clamp(Integer.getInteger(FLAG_HILOS, HILOS_POR_DEFECTO), 1, MAX_HILOS);
         int ring = clamp(Integer.getInteger(FLAG_RING, 12), 0, MAX_RING);
         int radio = clamp(Integer.getInteger(FLAG_RADIO, 16), 1, MAX_RADIO_CACHE);
         // reimpulso lo consume el MOTOR (parametro suyo, default 8); aqui solo se lee para que el
@@ -248,7 +268,7 @@ public final class PastorPuente {
      * Desconocido = aviso + SURFACE (nunca deja el pastor sin objetivo). (mu_mu)
      */
     static int objetivoIdx() {
-        return objetivoIdx(System.getProperty(FLAG_OBJETIVO, "surface"));
+        return objetivoIdx(System.getProperty(FLAG_OBJETIVO, OBJETIVO_POR_DEFECTO));
     }
 
     /** Variante pura (sin propiedades) para el test y para el log del arranque. (u_u) */

@@ -72,10 +72,12 @@ class PuenteTest {
     // === OBJETIVO: resolucion por NOMBRE sobre la lista de estados de vanilla. (^o^) ===
 
     @Test
-    void objetivoPorDefectoEsSurface() {
-        int esperado = ChunkStatus.getStatusList().indexOf(ChunkStatus.SURFACE);
+    void objetivoPorDefectoEsFull() {
+        // La metrica del driver cuenta FULL (getChunkNow != null, L508-524): parar en SURFACE
+        // dejaria la banda final al mailbox de vanilla y el rate no se moveria. (o_O)
+        int esperado = ChunkStatus.getStatusList().indexOf(ChunkStatus.FULL);
         assertEquals(esperado, PastorPuente.objetivoIdx(),
-                "sin -Dorganellium.pastor.objetivo el objetivo es surface");
+                "sin -Dorganellium.pastor.objetivo el objetivo es FULL");
     }
 
     @Test

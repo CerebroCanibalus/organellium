@@ -73,6 +73,31 @@ public final class PastorAvanza {
         }
         return max;
     }
+
+    /**
+     * Radio EXACTO al que cada status es dependencia directa de algun paso: `RADIO_DE[S]` = mayor
+     * r tal que algun paso T pide `deps.get(r) <= S` (es decir, un chunk que acaba de alcanzar S
+     * desbloquea a T a esa distancia). Sustituye el barrido del cuadrado completo por status. (o_O)
+     */
+    private static final int[] RADIO_DE_DEPENDENCIA = radiosDeDependencia();
+
+    private static int[] radiosDeDependencia() {
+        int[] radios = new int[ESTADOS.size()];
+        for (ChunkStatus completado : ESTADOS) {
+            int max = 0;
+            for (ChunkStatus paso : ESTADOS) {
+                ChunkDependencies deps =
+                        ChunkPyramid.GENERATION_PYRAMID.getStepTo(paso).directDependencies();
+                for (int r = 1; r < deps.size(); r++) {
+                    if (deps.get(r).isOrBefore(completado) && r > max) {
+                        max = r;
+                    }
+                }
+            }
+            radios[completado.getIndex()] = max;
+        }
+        return radios;
+    }
     /** Valor por defecto de getNow: "todavia no hay nada" (no se confunde con un ChunkAccess) (o_o). */
     private static final ChunkResult<ChunkAccess> NADA = ChunkResult.error("pastor: no listo");
 
@@ -238,7 +263,10 @@ public final class PastorAvanza {
             this.candado.notifyAll();
         }
         if (this.poolPropio) {
-            this.pool.shutdownNow();
+            // ⊘ shutdownNow: interrumpiria un worker DENTRO de un cuerpo de vanilla, el cuerpo
+            // lanzaria y ChunkMap.applyStep convertiria eso en crash del hilo principal en pleno
+            // DONE. Los workers salen solos (vivo=false + wait de 2 ms en tomar()). (x_x)
+            this.pool.shutdown();
         }
         LOGGER.info("[pastor] avanzador parado");
     }
@@ -360,7 +388,7 @@ public final class PastorAvanza {
         if (hecho(holder, siguiente)) {
             adelantar(holder, siguiente);
             this.estado.completado(clave, siguiente.getIndex());
-            reimpulsar(clave);
+            reimpulsar(clave, siguiente);
             return;
         }
 
@@ -530,7 +558,7 @@ public final class PastorAvanza {
         }
         PastorContadores.COMPLETADOS.incrementAndGet();
         this.estado.completado(clave, siguiente.getIndex());
-        reimpulsar(clave);
+        reimpulsar(clave, siguiente);
         return false;
     }
 
@@ -547,7 +575,7 @@ public final class PastorAvanza {
                 return;
             }
             this.estado.completado(clave, siguiente.getIndex());
-            reimpulsar(clave);
+            reimpulsar(clave, siguiente);
         } catch (Throwable t) {
             PastorContadores.CICATRICES.incrementAndGet();
             LOGGER.warn("[pastor] cierre de futuro fallo en ({},{}): {}",
@@ -620,11 +648,18 @@ public final class PastorAvanza {
         return true;
     }
 
-    /** Re-impulsa el cuadrado `radioReimpulso` (centro incluido: asi encadena el chunk) (^-^). */
-    private void reimpulsar(long clave) {
+    /**
+     * Re-impulsa SOLO el radio en el que el status recien completado es dependencia DIRECTA de
+     * algun paso (formula exacta; `radioReimpulso` es el tope de seguridad). Antes se barria el
+     * cuadrado 17x17 entero en cada completado: 289 encolados por status con UN candado global
+     * detras (~4 M de secciones criticas por pregen r16). Ahora SS empuja r8 (289) y el resto
+     * r0/r1: ~330 k en total. Misma semantica: un chunk solo puede desbloquearse donde la
+     * dependencia existe. (o_O)
+     */
+    private void reimpulsar(long clave, ChunkStatus completado) {
         int cx = ChunkPos.getX(clave);
         int cz = ChunkPos.getZ(clave);
-        int r = this.radioReimpulso;
+        int r = Math.min(this.radioReimpulso, RADIO_DE_DEPENDENCIA[completado.getIndex()]);
         for (int dz = -r; dz <= r; dz++) {
             for (int dx = -r; dx <= r; dx++) {
                 long k = ChunkPos.asLong(cx + dx, cz + dz);
