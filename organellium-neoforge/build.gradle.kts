@@ -242,6 +242,11 @@ tasks.withType<Test>().configureEach {
     // el daemon y las sondas (agua, rojo, bioma, centinela, muro, columna) no se encienden.
     providers.systemProperty("organellium.gpu.profiling").orNull
         ?.let { systemProperty("organellium.gpu.profiling", it) }
+    // [DELTA] 2026-10-28 INSTRUMENTO DE PEAJES (`-Dorganellium.gpu.peajes=true`): buffers,
+    // finish, esperas, lecturas y hitos por etapa, POR CELDA. Sin esta linea el -D muere en el
+    // daemon y el brazo corre sin instrumento (landmine #15). (x_x)
+    providers.systemProperty("organellium.gpu.peajes").orNull
+        ?.let { systemProperty("organellium.gpu.peajes", it) }
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true
@@ -456,6 +461,9 @@ neoForge {
         "organellium.coral.lead.ms",
         "organellium.coral.alarma.ms",
         "organellium.gpu.profiling",
+        // [DELTA] 2026-10-28 Instrumento de peajes (buffers/finish/esperas por celda). Zona RUNS:
+        // sin esta entrada el -D no llega al juego (L9). (x_x)
+        "organellium.gpu.peajes",
         "organellium.gpu.bgqueue",
         "organellium.gpu.cola.hilo",
         "organellium.coral.batch.direct",

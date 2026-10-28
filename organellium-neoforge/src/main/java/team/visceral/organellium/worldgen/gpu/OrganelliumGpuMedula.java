@@ -252,7 +252,9 @@ public final class OrganelliumGpuMedula {
                 MemoryUtil.memFree(lws);
                 MemoryUtil.memFree(gws);
             }
+            long tF = System.nanoTime();   // [DELTA] 28/10 peaje: finish POR CELDA (x_x)
             CL10.clFinish(queue);
+            GpuPeajes.finish(tF);
             return bufSalida;
         }
 
@@ -340,7 +342,10 @@ public final class OrganelliumGpuMedula {
         private void upload(long buf, float[] data) {
             ByteBuffer bb = BufferUtils.createByteBuffer(data.length * 4);
             bb.asFloatBuffer().put(data);
+            // [DELTA] 28/10 peaje: ESCRITURA BLOQUEANTE del lattice, por celda. Cuando el lattice
+            // viva en VRAM (hojas -> ensamblar encadenados) esto desaparece. (x_x)
             CL10.clEnqueueWriteBuffer(queue, buf, true, 0L, bb.asFloatBuffer(), null, null);
+            GpuPeajes.escritura((long) data.length * 4L);
         }
     }
 }

@@ -726,6 +726,8 @@ public final class OrganelliumCoralGpu {
         long tLectura = System.nanoTime();
         CL10.clEnqueueReadBuffer(dev.queue(), cons.bufHeights, true, 0L, out, null, null);
         GpuTelemetria.lectura(cons.nCols * 4L, System.nanoTime() - tLectura);
+        // [DELTA] 28/10 peaje: EL readback bloqueante de la cadena (drena todo lo anterior). (x_x)
+        GpuPeajes.lectura(cons.nCols * 4L, tLectura);
         out.get(cons.alturas);
     }
 
@@ -841,11 +843,14 @@ public final class OrganelliumCoralGpu {
             for (int i = 0; i < bufs.length; i++) {
                 CL10.clEnqueueReadBuffer(dev.queue(), bufs[i], false, 0L, cuentas[i], null, null);
             }
+            // [DELTA] 28/10 peaje: 5 lecturas no bloqueantes; la espera se paga en el evento. (x_x)
+            GpuPeajes.lectura((long) bufs.length * cons.secTotal() * 4L, 0L);
             PointerBuffer ev = MemoryUtil.memAllocPointer(1);
             long leido;
             try {
                 CL10.clEnqueueReadBuffer(dev.queue(), cons.bufLongs, false, 0L, staging, null, ev);
                 leido = ev.get(0);
+                GpuPeajes.lectura((long) cons.longs.length * 8L, 0L);   // [DELTA] 28/10 peaje (x_x)
             } finally {
                 MemoryUtil.memFree(ev);
             }
@@ -881,6 +886,7 @@ public final class OrganelliumCoralGpu {
         try {
             ev.put(0, evento);
             CL10.clWaitForEvents(ev);
+            GpuPeajes.espera(t);   // [DELTA] 28/10 peaje: la espera del empaquetado (x_x)
         } finally {
             MemoryUtil.memFree(ev);
         }
@@ -995,6 +1001,7 @@ public final class OrganelliumCoralGpu {
         CL10.clEnqueueNDRangeKernel(dev.queue(), kern, 1, null, gws, lws, null,
                 GpuPerfil.evento(etapa));
         long tFin0 = System.nanoTime();
+        GpuPeajes.encolar(tEnq0);   // [DELTA] 28/10 peaje: coste del encolado en el HOST (x_x)
         long msEnq = (tFin0 - tEnq0) / 1_000_000L;
         if (SIN_DRENES) {
             GPU_ENQ_NS.addAndGet(tFin0 - tEnq0);
@@ -1004,6 +1011,7 @@ public final class OrganelliumCoralGpu {
             return;   // el que lea del device espera (readback bloqueante / finish final)
         }
         CL10.clFinish(dev.queue());
+        GpuPeajes.finish(tFin0);   // [DELTA] 28/10 peaje: la barrera del drenaje (x_x)
         long finNs = System.nanoTime() - tFin0;
         long msFin = finNs / 1_000_000L;
         GPU_ENQ_NS.addAndGet(tFin0 - tEnq0);

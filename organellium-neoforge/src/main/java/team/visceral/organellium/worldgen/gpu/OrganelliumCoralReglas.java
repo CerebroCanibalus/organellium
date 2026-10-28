@@ -1079,6 +1079,9 @@ public final class OrganelliumCoralReglas {
         long ctx = dev.context();
         long queue = dev.queue();
         java.nio.IntBuffer bErr = BufferUtils.createIntBuffer(1);
+        // [DELTA] 28/10 peaje: 14 clCreateBuffer POR CELDA (9 entradas + 5 salidas). (x_x)
+        GpuPeajes.buffers(14);
+        long pBuf = GpuPeajes.t0();
         long bSup = 0L;
         long bSec = 0L;
         long bNod = 0L;
@@ -1131,6 +1134,7 @@ public final class OrganelliumCoralReglas {
             if (pk[0] == 0 || kern == 0) {
                 return null;
             }
+            GpuPeajes.hito(GpuPeajes.BUFFERS_REGLAS, pBuf);   // [DELTA] 28/10 coste del churn (x_x)
             int a = 0;
             CL10.clSetKernelArg1p(kern, a++, bSup);
             CL10.clSetKernelArg1p(kern, a++, bSec);
@@ -1162,13 +1166,17 @@ public final class OrganelliumCoralReglas {
             PointerBuffer lws = MemoryUtil.memCallocPointer(1);
             lws.put(0, 64);
             try {
+                long tE = GpuPeajes.t0();   // [DELTA] 28/10 peaje (x_x)
                 int err = CL10.clEnqueueNDRangeKernel(queue, kern, 1, null, gws, lws, null,
                         GpuPerfil.evento("tablas"));
+                GpuPeajes.encolar(tE);
                 if (err != CL10.CL_SUCCESS) {
                     return null;
                 }
                 if (!OrganelliumCoralGpu.SIN_DRENES) {
+                    long tF = System.nanoTime();
                     CL10.clFinish(queue);
+                    GpuPeajes.finish(tF);
                 }
             } finally {
                 MemoryUtil.memFree(gws);
@@ -1184,15 +1192,14 @@ public final class OrganelliumCoralReglas {
             LOGGER.warn("[W-GPU reglas] tablasEn fallo ({}); fallback CPU", t.toString());
             return null;
         } finally {
-            CL10.clReleaseMemObject(bSup);
-            CL10.clReleaseMemObject(bSec);
-            CL10.clReleaseMemObject(bNod);
-            CL10.clReleaseMemObject(bJit);
-            CL10.clReleaseMemObject(bEsq);
-            CL10.clReleaseMemObject(bQui);
-            CL10.clReleaseMemObject(bMas);
-            CL10.clReleaseMemObject(bFri);
-            CL10.clReleaseMemObject(bAlt);
+            int lib = 0;
+            for (long b : new long[]{bSup, bSec, bNod, bJit, bEsq, bQui, bMas, bFri, bAlt}) {
+                if (b != 0) {
+                    CL10.clReleaseMemObject(b);
+                    lib++;
+                }
+            }
+            GpuPeajes.liberados(lib);   // [DELTA] 28/10 peaje (x_x)
             // Las salidas solo se liberan si NO se entregaron (sin esto, un fallo a mitad de
             // camino dejaba 5 buffers colgados por celda: fuga lenta pero fuga).
             if (!transferidas) {

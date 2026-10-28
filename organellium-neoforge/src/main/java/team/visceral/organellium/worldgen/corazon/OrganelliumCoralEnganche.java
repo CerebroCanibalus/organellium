@@ -1604,6 +1604,9 @@ public final class OrganelliumCoralEnganche {
                 // [DELTA] (2026-10-26) VRAM y PCIe: lo que no se medía. `ratio` = bajado/subido;
                 // si crece, leemos de mas. `pico` es lo que hay que comparar con la VRAM real.
                 + " | " + team.visceral.organellium.worldgen.gpu.GpuTelemetria.resumen()
+                // [DELTA] 28/10 PEAJES: buffers/encolados/esperas POR CELDA. Vacio si el flag
+                // `organellium.gpu.peajes` esta apagado (el instrumento no vive en la medicion). (x_x)
+                + " " + team.visceral.organellium.worldgen.gpu.GpuPeajes.resumen()
                 + " latido[tomas=" + est.tomas + " nulos=" + est.nulos
                 + " descartadas=" + (est.corazon == null ? 0 : est.corazon.descartadas())
                 + " rondas=" + Corazon.rondas() + "]"
