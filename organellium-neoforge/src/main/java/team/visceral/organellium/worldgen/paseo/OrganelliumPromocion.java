@@ -310,8 +310,10 @@ public final class OrganelliumPromocion {
                 if (!OrganelliumCoralEnganche.servir(proto, level.structureManager(),
                         level.getChunkSource().randomState())) {
                     if (PaseoContadores.PROMO_FALLOS.incrementAndGet() <= 5) {
-                        LOGGER.warn("[paseo] promo NOISE ({},{}): servir=false POST-BUMP "
-                                + "(cicatriz - contendiente a nombrar en el log de salidas)", x, z);
+                        // Regla 17: el instrumento ANTES de la cura - la radiografia nombra la
+                        // contienda (ring0: fl=5 todas en celda (4,16): cuadro? decision? sync?).
+                        LOGGER.warn("[paseo] promo NOISE ({},{}): servir=false POST-BUMP | {}",
+                                x, z, OrganelliumCoralEnganche.radiografiaCelda(level, x, z));
                     }
                 } else {
                     // La piel viene EN el volcar (CoralFillMixin doc): bookkeeping para que

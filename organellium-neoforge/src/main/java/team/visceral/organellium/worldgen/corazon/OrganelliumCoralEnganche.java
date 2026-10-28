@@ -484,6 +484,28 @@ public final class OrganelliumCoralEnganche {
     }
 
     /**
+     * [DELTA] (2026-10-27) ADR-0019 W2 DIAGNOSTICO DE CICATRIZ (regla 17: mecanica +
+     * informacion + instrumento): ring0 arrojo fl=5 TODOS en la misma celda (4,16) - hay una
+     * contienda real entre publicar/ceder/purgar-CeldaSync y nuestro bump que aun no tiene
+     * nombre. Esta function snapshot del estado de la celda EN EL INSTANTE del fallo permite
+     * nombrarla con UNA corrida: que se fue primero, el cuadro o la decision o el sync.
+     */
+    public static String radiografiaCelda(ServerLevel level, int chunkX, int chunkZ) {
+        Estado est = estado(level);
+        if (est == null) {
+            return "sin-estado";
+        }
+        long clave = CorazonCeldas.de(chunkX, chunkZ).clave();
+        StringBuilder sb = new StringBuilder(96);
+        sb.append("decidida=").append(est.decididas.get(clave))
+          .append(" cuadro=").append(est.cuadros.containsKey(clave))
+          .append(" sync=").append(est.sync.get(clave) != null)
+          .append(" nServCelda=").append(est.servidosPorCelda.getOrDefault(clave, 0))
+          .append(" motorCpu=").append(est.motorCpu);
+        return sb.toString();
+    }
+
+    /**
      * [DELTA] SIRVE el chunk desde el cuadro de su celda.
      *
      * @return {@code true} si el chunk se relleno (y su superficie no hay que hacerla);
