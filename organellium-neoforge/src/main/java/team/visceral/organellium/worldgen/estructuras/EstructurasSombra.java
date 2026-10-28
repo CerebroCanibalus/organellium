@@ -65,6 +65,58 @@ public final class EstructurasSombra {
      */
     public static int cubrir(ServerLevel nivel, EstructurasIndice indice,
                              int centroX, int centroZ, int radio) {
+        return cubrirTira(nivel, indice, centroX - radio, centroX + radio, centroZ - radio, centroZ + radio);
+    }
+
+    /**
+     * [DELTA] (2026-10-28) PRE-PASE POR AREA: llena el indice en HILOS PROPIOS, por delante de la ola.
+     *
+     * <p>POR QUE: medido en el gate r16 — con el sombreado por chunk, `STRUCTURE_REFERENCES` pasaba
+     * de 0,122 a **19,847 ms** por chunk (163x, 55,8 % de todo el trabajo), porque cada chunk nuevo
+     * aportaba ~17 posiciones y las pagaba EN EL CAMINO CRITICO. El total de producciones no cambia
+     * (~2.400 para un pregen r16): lo que cambia es DONDE se paga.</p>
+     *
+     * <p>Se lanza UNA vez (Atomico) desde la primera peticion y cubre un cuadrado de
+     * `organellium.estructuras.sombra.radio` (default 24 = area r16 + halo) repartido en tiras entre
+     * 4 hilos daemon. El que pide sigue teniendo su `cubrir` local como red de seguridad: si el
+     * pre-pase no ha llegado, produce lo suyo y no espera a nadie. (^o^)</p>
+     */
+    public static void prefill(ServerLevel nivel, EstructurasIndice indice, int centroX, int centroZ) {
+        if (!PREFILL.compareAndSet(false, true)) {
+            return;
+        }
+        int radio = Math.max(8, Integer.getInteger("organellium.estructuras.sombra.radio", 24));
+        int hilos = Math.max(1, Math.min(6, Integer.getInteger("organellium.estructuras.sombra.hilos", 4)));
+        int ancho = 2 * radio + 1;
+        for (int i = 0; i < hilos; i++) {
+            final int desde = centroX - radio + (int) ((long) ancho * i / hilos);
+            final int hasta = centroX - radio + (int) ((long) ancho * (i + 1) / hilos) - 1;
+            HILOS.submit(() -> {
+                try {
+                    cubrirTira(nivel, indice, desde, hasta, centroZ - radio, centroZ + radio);
+                } catch (Throwable ex) {
+                    ERRORES.increment();
+                }
+            });
+        }
+        LOGGER.info("[refs] PREPASE lanzado: radio={} hilos={} centro=({},{})", radio, hilos, centroX, centroZ);
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean PREFILL =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static final AtomicInteger NOMBRE = new AtomicInteger();
+
+    private static final java.util.concurrent.ExecutorService HILOS =
+            java.util.concurrent.Executors.newFixedThreadPool(4, r -> {
+                Thread t = new Thread(r, "organellium-sombra-" + NOMBRE.incrementAndGet());
+                t.setDaemon(true);
+                return t;
+            });
+
+    /** Una tira del cuadrado: `x` en [desdeX, hastaX] y `z` en [desdeZ, hastaZ]. (o_-) */
+    private static int cubrirTira(ServerLevel nivel, EstructurasIndice indice,
+                                  int desdeX, int hastaX, int desdeZ, int hastaZ) {
         ChunkGenerator generador;
         try {
             generador = nivel.getChunkSource().getGenerator();
@@ -74,8 +126,8 @@ public final class EstructurasSombra {
         }
         int hechas = 0;
         long t0 = System.nanoTime();
-        for (int x = centroX - radio; x <= centroX + radio; x++) {
-            for (int z = centroZ - radio; z <= centroZ + radio; z++) {
+        for (int x = desdeX; x <= hastaX; x++) {
+            for (int z = desdeZ; z <= hastaZ; z++) {
                 if (indice.cubierto(x, z)) {
                     continue;
                 }
@@ -89,8 +141,8 @@ public final class EstructurasSombra {
         PRODUCIDAS.add(hechas);
         if (hechas > 0 && total / AVISO_CADA != (total - hechas) / AVISO_CADA) {
             if (AVISOS.incrementAndGet() <= 8) {
-                LOGGER.info("[refs] SOMBRA producidas={} errores={} ms={} (vecindario de ({},{}))",
-                        total, ERRORES.sum(), ms(), centroX, centroZ);
+                LOGGER.info("[refs] SOMBRA producidas={} errores={} ms={} (tira x={}..{})",
+                        total, ERRORES.sum(), ms(), desdeX, hastaX);
             }
         }
         return hechas;

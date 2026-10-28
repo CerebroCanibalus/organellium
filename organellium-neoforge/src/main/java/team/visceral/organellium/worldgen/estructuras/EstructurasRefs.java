@@ -77,6 +77,7 @@ public final class EstructurasRefs {
             if (!EstructurasFlags.refsSombra()) {
                 return false;
             }
+            EstructurasSombra.prefill(nivel, indice, cx, cz);
             EstructurasSombra.cubrir(nivel, indice, cx, cz, RADIO);
             ventana = indice.vecindario(cx, cz, RADIO);
             if (ventana == null) {
