@@ -131,8 +131,10 @@ public final class PastorPuente {
         // Construccion completa en locales: nada se publica hasta que todo existe. (o_O)
         PastorEstado est = new PastorEstado(TOPE_ESTADO);
         PastorTickets tix = new PastorTickets();
+        // [DELTA] (2026-10-27) ADR-0020 P5: el producto del CORAL viaja con el motor. Con la
+        // bandera OFF el objeto existe pero `disponible()` es false: cero efecto. (o_O)
         PastorAvanza av = new PastorAvanza(level.getChunkSource().chunkMap, est, tix,
-                radio, hilos, null);
+                radio, hilos, null, new PastorProducto(level));
 
         estado = est;
         tickets = tix;
@@ -258,7 +260,8 @@ public final class PastorPuente {
         tickets = null;
         nivel = null;
         nivelAnillo = -1;
-        LOGGER.info("[pastor] parado anillo={} {}", liberados, PastorContadores.resumen());
+        LOGGER.info("[pastor] parado anillo={} {} {}",
+                liberados, PastorContadores.resumen(), PastorProducto.resumen());
     }
 
     /** Hay motor vivo (el driver no declara demanda si no). (o_o) */
