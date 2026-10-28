@@ -381,7 +381,14 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // SS de los vecinos. Default OFF (el gate es el flag, SIN prefijo `?`): la paridad la
             // decide el volcado de paridad, no el flag.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.ChunkGeneratorValvulaMixin",
-            "organellium.corazon.valvula"));
+            "organellium.corazon.valvula"),
+            // [DELTA] (2026-10-28) ADR-0021 v2 BOMBA: N drains sobre la tarea de vanilla.
+            // Gate por bandera: con OFF los mixins NI SE APLICAN (vanilla byte a byte). Con ON
+            // el primer arranque ES el test de la inyeccion (defaultRequire 1 => falla ruidoso). (x_x)
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.ChunkMapBombaMixin",
+            "organellium.pastor.bomba"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.ChunkGenerationTaskCamadaMixin",
+            "organellium.pastor.bomba"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

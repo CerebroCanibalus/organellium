@@ -169,6 +169,12 @@ tasks.withType<Test>().configureEach {
     providers.systemProperty("organellium.pastor.oleada").orNull
         ?.let { systemProperty("organellium.pastor.oleada", it) }
 
+    // ADR-0021 v2 BOMBA: N drains sobre la tarea de vanilla (capas por centro). OFF. (o_O)
+    providers.systemProperty("organellium.pastor.bomba").orNull
+        ?.let { systemProperty("organellium.pastor.bomba", it) }
+    providers.systemProperty("organellium.pastor.bomba.hilos").orNull
+        ?.let { systemProperty("organellium.pastor.bomba.hilos", it) }
+
     // CARVERS/G1: enumeracion de cuevas en GPU (kernel carve.cl). OFF por defecto. (o_O)
     providers.systemProperty("organellium.gpu.carvers").orNull
         ?.let { systemProperty("organellium.gpu.carvers", it) }
@@ -1164,6 +1170,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             "organellium.pastor.producto",
             "organellium.pastor.producto.estricto",
             "organellium.pastor.oleada",
+            "organellium.pastor.bomba",
+            "organellium.pastor.bomba.hilos",
             "organellium.gpu.carvers",
         ).forEach { clave ->
             providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
