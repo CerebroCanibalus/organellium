@@ -455,6 +455,12 @@ neoForge {
             providers.systemProperty("organellium.threading.pool").orNull?.let {
                 systemProperty("organellium.threading.pool", it)
             }
+            // [DELTA] (2026-10-28) El working set del productor. El default 8 se dimensiono con el
+            // candado puesto (frente de ola = pocas celdas). SIN candado el working set se multiplica
+            // y la propia nota del productor dice que 48 es lo que lo cubre (16 daba 4x de thrash). (x_x)
+            providers.systemProperty("organellium.gpu.region.cache").orNull?.let {
+                systemProperty("organellium.gpu.region.cache", it)
+            }
             // [DELTA] (2026-10-28) S2 FEATURES: las banderas que el A/B necesita EN EL JVM DEL JUEGO.
             // Estan en la zona TEST del kts, pero el harness lanza `runClient` (organellium_ab.py:765)
             // y alli solo llega lo de este bloque: sin esto el A/B mide dos veces el default (L9,
