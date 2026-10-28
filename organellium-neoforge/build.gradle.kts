@@ -447,6 +447,17 @@ neoForge {
                 "organellium.ribosome.regionio",
                 "organellium.ribosome.ore",
                 "organellium.ribosome.stats",
+                // [TERRITORIO A] ESTRUCTURAS (9 claves declaradas por el agente A, rama
+                // feat/estructuras-gpu). Sin esto el `-D` muere y el gate del 74 % mide humo. (x_x)
+                "organellium.estructuras.plantillas.vram",
+                "organellium.estructuras.gpu.start",
+                "organellium.estructuras.paridad",
+                "organellium.estructuras.paridad.radio",
+                "organellium.estructuras.gpu.refs",
+                "organellium.estructuras.refs.probe",
+                "organellium.estructuras.celda",
+                "organellium.estructuras.halo",
+                "organellium.estructuras.indice.max",
             ).forEach { clave ->
                 providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
             }
