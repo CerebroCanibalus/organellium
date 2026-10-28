@@ -758,6 +758,11 @@ public final class OrganelliumPregenDriver {
         chunksPerSec = total / Math.max(elapsedSec, 1e-9);
         // [DELTA] (2026-10-27) ADR-0019: parado del paseador + liberacion de escaladas + sumario.
         team.visceral.organellium.worldgen.paseo.OrganelliumPaseador.parar();
+        // [DELTA] (2026-10-27) ADR-0020: el DONE tambien para al PASTOR (simetria con stop()).
+        // Sin esto el motor seguia conduciendo despues del DONE (churn post-pregen) y el harness
+        // mataba el JVM antes de volcar los contadores: una corrida sin numeros no es evidencia.
+        // El parar() loguea `[pastor] parado <tickets> <resumen>` = la fila del ledger. (o_O)
+        team.visceral.organellium.worldgen.pastor.PastorPuente.parar();
         LOGGER.info("[Pregen] DONE radius={} total={} elapsed={}s chunksPerSec={}",
                 radius, total, fmt(elapsedSec), fmt(chunksPerSec));
         // [DELTA] (2026-10-18) F1b.4: MEDIDOR GLOBAL DE TRABAJO (inmune a los puntos ciegos).
