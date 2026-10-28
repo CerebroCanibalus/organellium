@@ -83,7 +83,14 @@ public abstract class MixinPolisomaOre {
             return false;
         }
         int escritos = 0;
+        // [DELTA] (2026-10-28) TOPE DE VENA = `size`, como vanilla. Sin esto el plan escribia
+        // ~54 celdas por vena donde vanilla pone ~9: 12.947 bloques de mena por chunk (6x mas),
+        // que SE VE. El tope recorta celdas y tiempo a la vez. (x_x)
+        int limite = Math.max(1, ctx.config().size);
         for (PolisomaBuffer.SeccionResuelta sec : secciones) {
+            if (escritos >= limite) {
+                break;
+            }
             int[] paleta = sec.paleta();
             short[] indices = sec.indices();
             int baseX = sec.seccionX() << 4;
