@@ -178,6 +178,8 @@ tasks.withType<Test>().configureEach {
     // CARVERS/G1: enumeracion de cuevas en GPU (kernel carve.cl). OFF por defecto. (o_O)
     providers.systemProperty("organellium.gpu.carvers").orNull
         ?.let { systemProperty("organellium.gpu.carvers", it) }
+    providers.systemProperty("organellium.gpu.carvers.ventana.us").orNull
+        ?.let { systemProperty("organellium.gpu.carvers.ventana.us", it) }
     // [DELTA] (2026-10-26) R2-c1 al TEST tambien: la falsacion del gigante se corre primero
     // como test (umbral subido = que el optimizador de NVIDIA muera o no sobre 273 KB) y el
     // retry estable lo recoge. Misma trampa L9 si falta esta linea: el -D muere en el daemon.
@@ -1173,6 +1175,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             "organellium.pastor.bomba",
             "organellium.pastor.bomba.hilos",
             "organellium.gpu.carvers",
+            "organellium.gpu.carvers.ventana.us",
         ).forEach { clave ->
             providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
         }

@@ -326,6 +326,24 @@ public final class CarveGpu {
     // independiente del pool de worldgen, asi que no puede haber deadlock por saturacion.
     public static final int LOTE_MAX = 16;
 
+    /**
+     * [DELTA] (2026-10-28) VENTANA DE COALESCENCIA en microsegundos. Con 0 se comporta como
+     * antes (drainTo sin esperar) y el lote medio es 1,02 (medido). Con ventana, el hilo del
+     * lote espera hasta N us a que otras solicitudes entren en la cola antes de despachar: es
+     * la unica forma de tener >=8 unidades por despacho cuando los drains estan desincronizados
+     * (ley L14). Coste: hasta N us de latencia por despacho; ahorro: un despacho de ~3,2 ms
+     * repartido entre los chunks del lote. (o_O)
+     *
+     * <p><b>MEDIDO 28/10: la ventana NO sirve con drains desincronizados.</b> Con 10 drains y
+     * 400 us el lote medio paso de 1,10 a 1,16 (y la tasa -7,5 %): la cola esta vacia porque un
+     * hilo pasa solo el ~12 % de su tiempo dentro de CARVERS, asi que el numero esperado de
+     * solicitudes simultaneas es ~1. Concurrencia ENTRE centros != concurrencia DENTRO de la
+     * fase. La palanca real es la CAPA (25 posiciones independientes por centro, radio de
+     * escritura 0): paralelizarla da >=8 unidades con UN solo centro. Default 0 = sin coste.</p>
+     */
+    public static final long VENTANA_NS = Math.max(0L,
+            Long.getLong("organellium.gpu.carvers.ventana.us", 0L)) * 1_000L;
+
     private static final java.util.concurrent.LinkedBlockingQueue<Solicitud> COLA_LOTE =
             new java.util.concurrent.LinkedBlockingQueue<>();
     private static volatile boolean loteArrancado;
@@ -384,6 +402,35 @@ public final class CarveGpu {
         t.start();
     }
 
+    /**
+     * Rellena el lote hasta LOTE_MAX o hasta que venza la ventana. Sin ventana se comporta como
+     * el `drainTo` de antes (una pasada, sin esperar). (mu_mu)
+     */
+    private static void coalescer(java.util.List<Solicitud> lote) {
+        if (VENTANA_NS <= 0L) {
+            COLA_LOTE.drainTo(lote, LOTE_MAX - 1);
+            return;
+        }
+        long limite = System.nanoTime() + VENTANA_NS;
+        while (lote.size() < LOTE_MAX) {
+            long resto = limite - System.nanoTime();
+            if (resto <= 0L) {
+                break;
+            }
+            Solicitud s;
+            try {
+                s = COLA_LOTE.poll(resto, java.util.concurrent.TimeUnit.NANOSECONDS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (s == null) {
+                break;
+            }
+            lote.add(s);
+        }
+    }
+
     /** Toma lo que haya (al menos 1, hasta LOTE_MAX) y lo despacha de UNA vez. (o_-) */
     private static void bucleLote() {
         java.util.List<Solicitud> lote = new java.util.ArrayList<>(LOTE_MAX);
@@ -392,7 +439,7 @@ public final class CarveGpu {
                 lote.clear();
                 Solicitud primera = COLA_LOTE.take();
                 lote.add(primera);
-                COLA_LOTE.drainTo(lote, LOTE_MAX - 1);
+                coalescer(lote); // [DELTA] ventana: deja entrar a los demas antes de despachar (o_-)
 
                 int n = lote.size();
                 double[] elip;
@@ -461,7 +508,11 @@ public final class CarveGpu {
     }
 
     public static String resumen() {
-        return "carversGpu lotes=" + LOTES.get() + " chunks=" + CHUNKS.get() + " caidas="
-                + CAIDAS.get() + " desbordes=" + DESBORDES.get();
+        long lotes = LOTES.get();
+        long chunks = CHUNKS.get();
+        long medio = lotes == 0 ? 0 : (chunks * 100 / lotes);
+        return "carversGpu lotes=" + lotes + " chunks=" + chunks + " caidas="
+                + CAIDAS.get() + " desbordes=" + DESBORDES.get()
+                + " loteMedio=" + (medio / 100) + "." + (medio % 100) + " ventanaUs=" + (VENTANA_NS / 1_000L);
     }
 }
