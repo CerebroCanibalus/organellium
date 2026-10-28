@@ -197,6 +197,11 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.gpu.carvers.ventana.us", it) }
     providers.systemProperty("organellium.gpu.carvers.tramos").orNull
         ?.let { systemProperty("organellium.gpu.carvers.tramos", it) }
+    // ADR-0024 paso 2: aplicacion de carvers por resolutor (secciones) en vez de bloque a bloque.
+    providers.systemProperty("organellium.gpu.carvers.resolutor").orNull
+        ?.let { systemProperty("organellium.gpu.carvers.resolutor", it) }
+    providers.systemProperty("organellium.gpu.carvers.resolutor.probe").orNull
+        ?.let { systemProperty("organellium.gpu.carvers.resolutor.probe", it) }
 
     // ADR-0023 POLISOMA (GPU, sistema nuevo): plan de emision con CBRNG. Ribosoma (CPU) intacto.
     // Todo OFF: el mundo cambia respecto a vanilla cuando se enciende. (o_o)
@@ -1213,6 +1218,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             "organellium.gpu.carvers",
             "organellium.gpu.carvers.ventana.us",
             "organellium.gpu.carvers.tramos",
+            "organellium.gpu.carvers.resolutor",
+            "organellium.gpu.carvers.resolutor.probe",
             "organellium.polisoma",
             "organellium.polisoma.sonda",
             "organellium.polisoma.heightmap.par",

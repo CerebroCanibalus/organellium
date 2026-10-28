@@ -10,6 +10,13 @@
 // escritura), consulta el acuifero y puede tocar el material superior. Es estado compartido con
 // orden; la GPU no puede decidirlo sin duplicar el mundo.
 //
+// [DELTA] (2026-10-28) ADR-0024: DOS CAMINOS, UN CONTRATO. `aplicar` es el DISPATCHER. Con
+// `organellium.gpu.carvers.resolutor` APAGADA (default) corre `aplicarSecuencial`, que es el camino
+// de siempre BYTE A BYTE. Con la bandera ENCENDIDA delega en `CarveApplyResolutor`, que hace el
+// mismo recorrido en orden pero resuelve las celdas por seccion (un memcpy por seccion en vez de un
+// `setBlockState` por bloque). El camino nuevo SOLO se usa con ProtoChunk antes de la luz: ahi es
+// donde el camino viejo no toca el motor de luz y por tanto es replicable. (o_-)
+//
 // Modo debug de carvers NO se reproduce (no existe en produccion: `debugSettings.isDebugMode()`).
 // (o_O)
 package team.visceral.organellium.worldgen.carver;
@@ -22,6 +29,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.CarvingMask;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.carver.CarvingContext;
@@ -37,10 +46,36 @@ public final class CarveApply {
     /**
      * Aplica las posiciones EN ORDEN (mismo contrato que la mascara de vanilla). Devuelve true si
      * se tallo algo (equivalente al `flag` de carveEllipsoid). (o_-)
+     *
+     * <p>[DELTA] (2026-10-28) DISPATCHER: con la bandera apagada esto es exactamente el camino de
+     * siempre; con la bandera encendida y un ProtoChunk sin luz, el resolutor de celdas. (^o^)</p>
      */
     public static boolean aplicar(long[] posiciones, CarverConfiguration cfg, CarvingContext ctx,
                                   ChunkAccess chunk, Function<BlockPos, Holder<Biome>> biomas,
                                   Aquifer acuifero, CarvingMask mascara) {
+        if (CarveApplyResolutor.activo() && puedeResolver(chunk)) {
+            return CarveApplyResolutor.aplicar(posiciones, cfg, ctx, chunk, biomas, acuifero,
+                    mascara);
+        }
+        return aplicarSecuencial(posiciones, cfg, ctx, chunk, biomas, acuifero, mascara);
+    }
+
+    /**
+     * El resolutor escribe la SECCION entera, asi que solo vale donde el camino viejo no tiene
+     * efectos fuera de la seccion: un ProtoChunk ANTES de INITIALIZE_LIGHT (a partir de ahi
+     * `setBlockState` tambien avisa al motor de luz y eso no se puede replicar por seccion). (x_x)
+     */
+    private static boolean puedeResolver(ChunkAccess chunk) {
+        return chunk instanceof ProtoChunk
+                && !chunk.getPersistedStatus().isOrAfter(ChunkStatus.INITIALIZE_LIGHT);
+    }
+
+    /**
+     * El camino de SIEMPRE: bloque a bloque, en orden. (o_O)
+     */
+    static boolean aplicarSecuencial(long[] posiciones, CarverConfiguration cfg, CarvingContext ctx,
+                                     ChunkAccess chunk, Function<BlockPos, Holder<Biome>> biomas,
+                                     Aquifer acuifero, CarvingMask mascara) {
         boolean flag = false;
         MutableBoolean mutado = new MutableBoolean(false);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
@@ -96,8 +131,8 @@ public final class CarveApply {
     }
 
     /** WorldCarver.getCarveState (L176-190): lava por debajo del nivel, si no el acuifero. (mu_mu) */
-    private static BlockState getCarveState(CarverConfiguration cfg, CarvingContext ctx,
-                                            BlockPos.MutableBlockPos pos, Aquifer acuifero) {
+    static BlockState getCarveState(CarverConfiguration cfg, CarvingContext ctx,
+                                    BlockPos.MutableBlockPos pos, Aquifer acuifero) {
         if (pos.getY() <= cfg.lavaLevel.resolveY(ctx)) {
             return Blocks.LAVA.defaultBlockState(); // == createLegacyBlock (nivel 0) (mu_mu)
         }
