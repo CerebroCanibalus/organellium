@@ -72,8 +72,10 @@ public final class CarveCelda {
             "organellium.carvers.gpu.celda.cola", 64));
 
     public static final AtomicLong CELDAS = new AtomicLong();
-    /** Chunks servidos por celdas producidas (denominador del lote medio de la celda). (o_-) */
+    /** Chunks producidos, por cualquier camino (GPU u oraculo de CPU). (o_-) */
     public static final AtomicLong CHUNKS = new AtomicLong();
+    /** Chunks DESPACHADOS a la GPU: es el numerador del lote medio de verdad. (o_-) */
+    public static final AtomicLong CHUNKS_GPU = new AtomicLong();
     public static final AtomicLong UNIDADES = new AtomicLong();
     public static final AtomicLong LOTES = new AtomicLong();
     public static final AtomicLong NS = new AtomicLong();
@@ -309,11 +311,13 @@ public final class CarveCelda {
             // publica igual para que sus 16 chunks no vuelvan a pedirla. (o_-)
             posiciones = vacias(n);
             LOTES.incrementAndGet();
+            CHUNKS_GPU.addAndGet(n);
         } else if (CarveGpu.disponible()) {
             posiciones = CarveGpu.grafoDeLote(elip, anch, coords, p.minY(), p.genDepth());
             if (posiciones != null) {
                 POR_GPU.incrementAndGet();
                 LOTES.incrementAndGet();
+                CHUNKS_GPU.addAndGet(n);
             }
         } else {
             posiciones = null;
@@ -362,21 +366,22 @@ public final class CarveCelda {
         long celdas = CELDAS.get();
         long lotes = LOTES.get();
         long ms = celdas == 0L ? 0L : NS.get() / celdas / 1_000_000L;
-        long loteMedio = lotes == 0L ? 0L : CHUNKS.get() / lotes;
+        long loteMedio = lotes == 0L ? 0L : CHUNKS_GPU.get() / lotes;
         LOGGER.info("[carvers-celda] celdas={} unidades={} lotes={} ms={} lado={} chunks={}"
-                        + " loteMedio={} gpu={} cpu={} aciertos={} fallos={} incompat={}"
+                        + " chunkGpu={} loteMedio={} gpu={} cpu={} aciertos={} fallos={} incompat={}"
                         + " enVuelo={} cola={}",
-                celdas, UNIDADES.get(), lotes, ms, p.lado(), CHUNKS.get(), loteMedio,
-                POR_GPU.get(), POR_CPU.get(), ACIERTOS.get(), FALLOS.get(), INCOMPATIBLES.get(),
-                EN_VUELO.size(), COLA.size());
+                celdas, UNIDADES.get(), lotes, ms, p.lado(), CHUNKS.get(), CHUNKS_GPU.get(),
+                loteMedio, POR_GPU.get(), POR_CPU.get(), ACIERTOS.get(), FALLOS.get(),
+                INCOMPATIBLES.get(), EN_VUELO.size(), COLA.size());
     }
 
     /** Resumen de una linea (para el volcado de fin de corrida). (o_-) */
     public static String resumen() {
         long lotes = LOTES.get();
         return "carversCelda celdas=" + CELDAS.get() + " chunks=" + CHUNKS.get()
-                + " unidades=" + UNIDADES.get() + " lotes=" + lotes
-                + " loteMedio=" + (lotes == 0L ? 0L : CHUNKS.get() / lotes)
+                + " chunkGpu=" + CHUNKS_GPU.get() + " unidades=" + UNIDADES.get()
+                + " lotes=" + lotes
+                + " loteMedio=" + (lotes == 0L ? 0L : CHUNKS_GPU.get() / lotes)
                 + " gpu=" + POR_GPU.get() + " cpu=" + POR_CPU.get()
                 + " aciertos=" + ACIERTOS.get() + " fallos=" + FALLOS.get()
                 + " incompat=" + INCOMPATIBLES.get() + " fallidas=" + FALLIDAS.get();
@@ -390,6 +395,7 @@ public final class CarveCelda {
         EN_VUELO.clear();
         CELDAS.set(0L);
         CHUNKS.set(0L);
+        CHUNKS_GPU.set(0L);
         UNIDADES.set(0L);
         LOTES.set(0L);
         NS.set(0L);

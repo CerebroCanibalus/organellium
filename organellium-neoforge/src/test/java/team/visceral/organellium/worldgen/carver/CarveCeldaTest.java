@@ -226,6 +226,8 @@ class CarveCeldaTest {
         }
         assertEquals(1L, CarveCelda.CELDAS.get(), "se produjo la celda mas de una vez");
         assertEquals((long) (lado * lado), CarveCelda.CHUNKS.get(), "chunks contados != lado^2");
+        assertEquals(0L, CarveCelda.CHUNKS_GPU.get(), "sin device no puede haber chunks despachados");
+        assertEquals(0L, CarveCelda.LOTES.get(), "sin device no hay despachos que contar");
         assertTrue(CarveCelda.POR_CPU.get() >= 1L, "sin device la celda tiene que salir por el "
                 + "oraculo de CPU: " + CarveCelda.resumen());
     }
