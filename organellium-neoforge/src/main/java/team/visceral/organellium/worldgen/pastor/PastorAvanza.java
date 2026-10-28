@@ -166,6 +166,8 @@ public final class PastorAvanza {
     private final Set<Long> envenenadas = new HashSet<>();
     /** Esperantes por (chunk, status): el callback de un solo uso (patron Moonrise). (o_O) */
     private final PastorEspera espera = new PastorEspera();
+    /** Claves parqueadas esperando PRODUCTO (NOISE estricto): las re-empuja el tick del puente. (o_-) */
+    private final Set<Long> parqueadosProducto = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Marca del ultimo aviso de ocio (instrumento de atasco). (o_-) */
     private volatile long ultimoAvisoOcio;
     /** Claves tomadas y todavia en procesar(): esperarOciosos las espera (mu_mu). */
@@ -301,6 +303,30 @@ public final class PastorAvanza {
         }
     }
 
+    /**
+     * Re-empuja hasta `max` claves parqueadas esperando producto. Lo llama el TICK del puente
+     * (~200 ms), no un timer del scheduler: si el productor publico la celda, el chunk despierta;
+     * si no, vuelve a parquearse sin ejecutar cuerpo. (o_-)
+     */
+    public void reimpulsarParqueados(int max) {
+        if (this.parqueadosProducto.isEmpty()) {
+            return;
+        }
+        int n = 0;
+        java.util.Iterator<Long> it = this.parqueadosProducto.iterator();
+        while (it.hasNext() && n < Math.max(1, max)) {
+            long k = it.next();
+            it.remove();
+            encolar(k, false);
+            n++;
+        }
+    }
+
+    /** Solo tests: claves parqueadas esperando producto. (mu_mu) */
+    int parqueadosParaPrueba() {
+        return this.parqueadosProducto.size();
+    }
+
     /** Apaga el motor. Los workers propios terminan; el pool externo NO se apaga (es ajeno) (o_o). */
     public void parar() {
         if (!this.vivo) {
@@ -309,6 +335,7 @@ public final class PastorAvanza {
         this.vivo = false;
         this.reintentos.clear();
         this.espera.limpiar();
+        this.parqueadosProducto.clear();
         synchronized (this.candado) {
             this.candado.notifyAll();
         }
@@ -549,10 +576,20 @@ public final class PastorAvanza {
             // nunca deja el futuro huesco (ley anti-hueco de W1) y devuelve false sin tocar nada
             // cuando no le compete, asi que el motor sigue su camino normal. (o_O)
             if (this.producto != null && this.producto.intentar(clave, holder, siguiente)) {
+                this.parqueadosProducto.remove(clave);
                 this.estado.completado(clave, siguiente.getIndex());
                 reimpulsar(clave, siguiente);
                 cedida = false;
                 PastorContadores.PASOS.incrementAndGet(); // un paso "ejecutado" por el producto
+                return;
+            }
+            if (this.producto != null && this.producto.faltaProducto(clave, holder, siguiente)) {
+                // NOISE A GPU COMPLETO: sin producto NO se ejecuta el cuerpo de CPU. Se parquea y
+                // el tick del puente re-empuja (el coral no notifica publicaciones). Park = claim
+                // suelto, no colgado: si el productor no llega, el reloj lo delata. (x_x)
+                this.parqueadosProducto.add(clave);
+                this.estado.caido(clave, siguiente.getIndex());
+                PastorContadores.SIN_DEPENDENCIA.incrementAndGet();
                 return;
             }
             cedida = ejecutar(clave, holder, siguiente, cache);

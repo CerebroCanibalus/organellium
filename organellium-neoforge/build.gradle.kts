@@ -160,6 +160,10 @@ tasks.withType<Test>().configureEach {
     // ADR-0020 P5: producto del coral en NOISE (OFF por defecto). (o_O)
     providers.systemProperty("organellium.pastor.producto").orNull
         ?.let { systemProperty("organellium.pastor.producto", it) }
+
+    // NOISE a GPU completo: sin producto se PARQUEA (no se ejecuta el cuerpo de CPU). (o_O)
+    providers.systemProperty("organellium.pastor.producto.estricto").orNull
+        ?.let { systemProperty("organellium.pastor.producto.estricto", it) }
     // [DELTA] (2026-10-26) R2-c1 al TEST tambien: la falsacion del gigante se corre primero
     // como test (umbral subido = que el optimizador de NVIDIA muera o no sobre 273 KB) y el
     // retry estable lo recoge. Misma trampa L9 si falta esta linea: el -D muere en el daemon.
@@ -1150,6 +1154,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             "organellium.pastor.reimpulso",
             "organellium.pastor.espectador",
             "organellium.pastor.producto",
+            "organellium.pastor.producto.estricto",
         ).forEach { clave ->
             providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
         }

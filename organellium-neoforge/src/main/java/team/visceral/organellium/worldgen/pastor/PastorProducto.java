@@ -94,6 +94,36 @@ public final class PastorProducto {
         return Boolean.getBoolean(FLAG);
     }
 
+    /**
+     * NOISE A GPU COMPLETO: con esto encendido, un NOISE sin producto NO ejecuta el cuerpo de CPU
+     * (el motor parquea y el tick del puente lo re-empuja). Sin esta bandera el producto compite
+     * con el cuerpo de vanilla y paga la mitad. (o_O)
+     */
+    public static final String FLAG_ESTRICTO = "organellium.pastor.producto.estricto";
+
+    public static boolean estricto() {
+        return Boolean.getBoolean(FLAG_ESTRICTO);
+    }
+
+    /**
+     * true si ESTE paso debe pagarse con el producto y ahora mismo no lo hay. Solo lee: no toca
+     * el holder ni cuenta (el motor decide parquear). Excluye los casos que NO son del producto
+     * (padre no listo o mundo ya terminado): esos los resuelve el motor por su via. (o_-)
+     */
+    public boolean faltaProducto(long clave, GenerationChunkHolder holder, ChunkStatus status) {
+        if (!disponible() || !estricto() || holder == null || status != ChunkStatus.NOISE) {
+            return false;
+        }
+        if (pagado(holder, status)) {
+            return false;
+        }
+        ChunkAccess padre = holder.getChunkIfPresentUnchecked(status.getParent());
+        if (!(padre instanceof ProtoChunk)) {
+            return false;
+        }
+        return !this.servidor.listo(ChunkPos.getX(clave), ChunkPos.getZ(clave));
+    }
+
     /** Encendido Y con un camino real al coral (sin nivel no hay nada que servir). (o_o) */
     public boolean disponible() {
         return encendido() && this.servidor != null;

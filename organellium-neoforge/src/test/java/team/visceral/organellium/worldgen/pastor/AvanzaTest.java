@@ -635,4 +635,50 @@ class AvanzaTest {
                 "no se pasa de la profundidad del nivel");
         assertEquals(-1, this.estado.enVuelo(clave), "claim suelto");
     }
+    @Test
+    void estrictoParqueaSinProductoYNoEjecutaCuerpo() {
+        // NOISE A GPU COMPLETO: con `producto.estricto`, un NOISE sin producto NO ejecuta el cuerpo
+        // de CPU. Parquea, suelta el claim y el tick del puente lo re-empuja. Sin bucle: el
+        // re-empuje es por tick. (o_O)
+        this.cm.crear(0, 0);
+        this.cm.modo(0, 0, CmFalso.Modo.PROTO); // padre ProtoChunk real (el producto lo exige)
+        cobertura(0, 0);
+        long clave = alta(0, 0, NOISE);
+        System.setProperty(PastorProducto.FLAG, "true");
+        System.setProperty(PastorProducto.FLAG_ESTRICTO, "true");
+        try {
+            PastorProducto producto = new PastorProducto(new PastorProducto.ServidorCoral() {
+                @Override
+                public boolean listo(int x, int z) {
+                    return false; // el productor aun no publico la celda
+                }
+
+                @Override
+                public boolean servir(net.minecraft.world.level.chunk.ProtoChunk proto) {
+                    return false;
+                }
+            });
+            PastorAvanza avanza = new PastorAvanza(this.cm, this.cm::buscar, this.estado,
+                    this.tickets, 16, 1, null, 8, true, producto);
+            this.motores.add(avanza);
+
+            avanza.impulsar(clave);
+            assertTrue(avanza.esperarOciosos(5000L));
+
+            assertEquals(idx(BIOMES), this.estado.status(clave), "se para antes de NOISE");
+            assertEquals(0, this.cm.ejecuciones(0, 0, NOISE), "el cuerpo de NOISE NO se ejecuta");
+            assertTrue(avanza.parqueadosParaPrueba() >= 1, "quedo parqueado esperando producto");
+            assertEquals(-1, this.estado.enVuelo(clave), "claim suelto, no colgado");
+
+            // El tick re-empuja: sin producto sigue sin ejecutar cuerpo.
+            avanza.reimpulsarParqueados(64);
+            assertTrue(avanza.esperarOciosos(5000L));
+            assertEquals(0, this.cm.ejecuciones(0, 0, NOISE), "sigue sin ejecutar cuerpo");
+            assertTrue(avanza.parqueadosParaPrueba() >= 1, "vuelve a parquearse");
+            assertEquals(-1, this.estado.enVuelo(clave));
+        } finally {
+            System.clearProperty(PastorProducto.FLAG);
+            System.clearProperty(PastorProducto.FLAG_ESTRICTO);
+        }
+    }
 }

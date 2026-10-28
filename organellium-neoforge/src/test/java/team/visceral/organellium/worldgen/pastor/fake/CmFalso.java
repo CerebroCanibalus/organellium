@@ -34,7 +34,10 @@ public final class CmFalso implements GeneratingChunkMap {
         /** La PRIMERA llamada de ese chunk queda pendiente; el resto, exito in-situ. */
         PENDIENTE_UNA,
         /** applyStep lanza RuntimeException (explosion del cuerpo). */
-        EXPLOTA
+        EXPLOTA,
+        /** Devuelve un ProtoChunk REAL: el camino del producto exige padre ProtoChunk (no exito de
+         *  valor null, que `getChunkIfPresentUnchecked` traduce a null). (o_-) */
+        PROTO
     }
 
     /** Clave de conteo: (chunk, status) exacto; NADA de promedios (mu_mu). */
@@ -183,6 +186,9 @@ public final class CmFalso implements GeneratingChunkMap {
             throw new IllegalStateException("explosion de prueba en (" + holder.getPos().x
                     + "," + holder.getPos().z + ") status=" + objetivo);
         }
+        if (modo == Modo.PROTO) {
+            return CompletableFuture.completedFuture(protoDe(holder.getPos()));
+        }
         if (modo == Modo.PENDIENTE_UNA
                 && this.modos.replace(clave, Modo.PENDIENTE_UNA, Modo.EXITO)) {
             CompletableFuture<ChunkAccess> futuro = new CompletableFuture<>();
@@ -190,6 +196,13 @@ public final class CmFalso implements GeneratingChunkMap {
             return futuro;
         }
         return CompletableFuture.completedFuture(null);
+    }
+
+    /** ProtoChunk de ALTURA CERO: sin secciones no hace falta Registry&lt;Biome&gt;. (o_O) */
+    private static ChunkAccess protoDe(ChunkPos pos) {
+        return new net.minecraft.world.level.chunk.ProtoChunk(pos,
+                net.minecraft.world.level.chunk.UpgradeData.EMPTY,
+                net.minecraft.world.level.LevelHeightAccessor.create(0, 0), null, null);
     }
 
     @Override

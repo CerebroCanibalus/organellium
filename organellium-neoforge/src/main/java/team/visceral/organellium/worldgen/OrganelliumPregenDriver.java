@@ -504,6 +504,9 @@ public final class OrganelliumPregenDriver {
 
         // ORACULO: un censo por tick (no-op si el flag esta OFF). SOLO observa.
         ChunkOracle.tick();
+        // [DELTA] (2026-10-27) ADR-0020: latido del pastor (no-op con el flag apagado). Despierta
+        // los chunks parqueados esperando el producto del coral (NOISE a GPU completo). (o_-)
+        team.visceral.organellium.worldgen.pastor.PastorPuente.tick();
 
         // 1. Contar los admitidos que llegaron a FULL y LIBERAR su ticket. El chunk
         //    queda sostenido por la propagacion de los vecinos aun en vuelo (justo

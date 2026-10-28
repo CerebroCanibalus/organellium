@@ -264,6 +264,19 @@ public final class PastorPuente {
                 liberados, PastorContadores.resumen(), PastorProducto.resumen());
     }
 
+    /**
+     * LATIDO DEL PUENTE (una vez por tick del servidor): re-empuja los chunks parqueados esperando
+     * producto. Es el despertar del NOISE A GPU COMPLETO - el coral no notifica cuando publica una
+     * celda, asi que el unico evento barato y honesto es el tick. (o_-)
+     */
+    public static void tick() {
+        PastorAvanza av = avanza;
+        if (av == null) {
+            return;
+        }
+        av.reimpulsarParqueados(64);
+    }
+
     /** Hay motor vivo (el driver no declara demanda si no). (o_o) */
     public static boolean vivo() {
         return avanza != null;
