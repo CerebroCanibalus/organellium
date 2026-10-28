@@ -1,13 +1,16 @@
 // [DELTA] (2026-10-28) - Module: neoforge
 //
-// F0-bis, mitad de abajo: cuanto cuesta CADA feature concreto.
+// F0-bis, mitad de abajo: cuanto cuesta CADA feature concreto, y cuanto los ANIDADOS.
 //
 // `ConfiguredFeature` es un record `(feature, config)`, asi que `feature()` es publico y NO hace
 // falta accessor ni `@Shadow`: se castea por `(Object)` y listo (landmine 18: el cast a la clase
 // del mixin no compila; el que si compila es este). (mu_mu)
 //
-// El descriptor se escribe UNA vez en una constante: si se repite a mano en el HEAD y en el
-// RETURN, en cuanto uno cambie el otro se cae en silencio y el censo miente. (x_x)
+// POR QUE UNA PILA DE TIEMPOS Y NO UN SLOT: `RandomSelectorFeature` ejecuta a otro feature DENTRO
+// de su propio `place`. Con un solo slot, el hijo pisaba el inicio del padre y el tiempo del padre
+// salia mal. Medido (F0bis, 182.272 colocaciones): el selector daba 425 us por llamada con solo
+// 3.283 llamadas - imposible para un selector, era el hijo. Con la pila: profundidad 0 = feature
+// raiz, profundidad 1 = lo que el selector ejecuta, y las dos tablas no se suman. (x_x)
 //
 // Kill switch: -Dorganellium.features.censo=true (default OFF => el mixin ni se aplica).
 package team.visceral.organellium.worldgen.mixin.server;
@@ -29,28 +32,42 @@ public abstract class ConfiguredFeatureCensoMixin {
             "place(Lnet/minecraft/world/level/WorldGenLevel;Lnet/minecraft/world/level/chunk/ChunkGenerator;"
                     + "Lnet/minecraft/util/RandomSource;Lnet/minecraft/core/BlockPos;)Z";
 
+    /** Profundidad maxima que se rastrea: por encima se deja de medir, no se rompe nada. */
+    @Unique
+    private static final int organellium$TOPE = 32;
+
     /**
-     * Un `long[2]` por hilo reutilizado: `{inicio_ns, profundidad}`. La profundidad cubre la
-     * reentrada (un feature que coloca otro), que hoy no ocurre pero no cuesta nada prever. (o_-)
+     * `long[TOPE + 1]`: `[0..TOPE-1]` = inicio de cada nivel, `[TOPE]` = profundidad actual.
+     * Un array por hilo reutilizado: cero asignacion en el camino caliente. (o_-)
      */
     @Unique
-    private static final ThreadLocal<long[]> organellium$TIEMPO = ThreadLocal.withInitial(() -> new long[2]);
+    private static final ThreadLocal<long[]> organellium$PILA =
+            ThreadLocal.withInitial(() -> new long[organellium$TOPE + 1]);
 
     @Inject(method = "place", at = @At("HEAD"))
     private void organellium$entra(CallbackInfoReturnable<Boolean> cir) {
-        long[] s = organellium$TIEMPO.get();
-        if (s[1]++ == 0L) {
-            s[0] = System.nanoTime();
+        long[] s = organellium$PILA.get();
+        int d = (int) s[organellium$TOPE];
+        if (d < organellium$TOPE) {
+            s[d] = System.nanoTime();
         }
+        s[organellium$TOPE] = d + 1L;
     }
 
     @Inject(method = "place", at = @At("RETURN"))
     private void organellium$sale(CallbackInfoReturnable<Boolean> cir) {
-        long[] s = organellium$TIEMPO.get();
-        if (--s[1] != 0L) {
+        long[] s = organellium$PILA.get();
+        int d = (int) s[organellium$TOPE] - 1;
+        s[organellium$TOPE] = d;
+        if (d < 0 || d >= organellium$TOPE) {
             return;
         }
-        FeaturesCenso.feature(((ConfiguredFeature<?, ?>) (Object) this).feature().getClass(),
-                System.nanoTime() - s[0]);
+        long dt = System.nanoTime() - s[d];
+        Class<?> tipo = ((ConfiguredFeature<?, ?>) (Object) this).feature().getClass();
+        if (d == 0) {
+            FeaturesCenso.feature(tipo, dt);
+        } else if (d == 1) {
+            FeaturesCenso.hijo(tipo, dt);
+        }
     }
 }

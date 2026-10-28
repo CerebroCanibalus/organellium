@@ -51,9 +51,16 @@ public final class FeaturesCenso {
         final String nombre;
         final LongAdder n = new LongAdder();
         final LongAdder ns = new LongAdder();
+        /** Cuantas de esas llamadas fueron ANIDADAS (un selector ejecutando a otro). (o_-) */
+        final LongAdder anidadas = new LongAdder();
 
         Casilla(String nombre) {
             this.nombre = nombre;
+        }
+
+        /** Tiempo propio sin contar a los hijos. (o_-) */
+        long propio() {
+            return ns.sum();
         }
     }
 
@@ -68,6 +75,25 @@ public final class FeaturesCenso {
         protected Casilla computeValue(Class<?> tipo) {
             Casilla c = new Casilla(tipo.getSimpleName());
             REGISTRO.put(c.nombre, c);
+            return c;
+        }
+    };
+
+    /**
+     * Los HIJOS: lo que ejecuta un selector DENTRO de su propio `place` (`RandomSelectorFeature`).
+     *
+     * <p>POR QUE HACE FALTA: medido, `RandomSelectorFeature` cuesta 425 us por llamada con solo
+     * 3.283 llamadas. Ese tiempo es de un feature ANIDADO, y el censo de arriba se lo apunta al
+     * padre. Sin esta tabla, "selector 30 %" no dice si son arboles, vegetacion u otra cosa, y la
+     * decision de S2 se toma a ciegas. Las dos tablas NO se suman: la del padre es INCLUSIVA. (x_x)
+     */
+    private static final Map<String, Casilla> REGISTRO_HIJOS = new ConcurrentHashMap<>();
+
+    private static final ClassValue<Casilla> HIJOS = new ClassValue<>() {
+        @Override
+        protected Casilla computeValue(Class<?> tipo) {
+            Casilla c = new Casilla(">" + tipo.getSimpleName());
+            REGISTRO_HIJOS.put(c.nombre, c);
             return c;
         }
     };
@@ -88,6 +114,13 @@ public final class FeaturesCenso {
         c.n.increment();
         c.ns.add(nanos);
         marca();
+    }
+
+    /** Coste de un feature ANIDADO (un selector ejecutando a otro). Se cuenta aparte, no se suma. (o_-) */
+    public static void hijo(Class<?> tipo, long nanos) {
+        Casilla c = HIJOS.get(tipo);
+        c.n.increment();
+        c.ns.add(nanos);
     }
 
     /** Coste de UNA ubicacion completa (`PlacedFeature.placeWithBiomeCheck`). (o_-) */
@@ -130,8 +163,25 @@ public final class FeaturesCenso {
                     .append(pct(ns, total)).append("%(n=").append(c.n.sum()).append(')');
         }
 
+        // Los ANIDADOS, aparte: es lo que ejecuta un selector por dentro. NO se suma a lo de arriba.
+        List<Casilla> hijos = new ArrayList<>(REGISTRO_HIJOS.values());
+        hijos.sort(Comparator.comparingLong((Casilla c) -> -c.ns.sum()));
+        long totalHijos = 0L;
+        for (Casilla c : hijos) {
+            totalHijos += c.ns.sum();
+        }
+        StringBuilder sbH = new StringBuilder();
+        for (int i = 0; i < Math.min(5, hijos.size()); i++) {
+            Casilla c = hijos.get(i);
+            long ns = c.ns.sum();
+            sbH.append(' ').append(c.nombre).append('=')
+                    .append(ms(ns)).append("ms/")
+                    .append(pct(ns, totalHijos)).append("%(n=").append(c.n.sum()).append(')');
+        }
+
         LOGGER.info("[features] colocaciones={} ubicacion={}ms feature_total={}ms modificadores={}ms |{}",
                 COLOCACIONES.get(), ms(ubic), ms(total), ms(ubic - total), sb);
+        LOGGER.info("[features-anidados] total={}ms (INCLUSIVO en el padre, no sumar) |{}", ms(totalHijos), sbH);
     }
 
     private static String ms(long nanos) {
