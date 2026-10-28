@@ -356,6 +356,9 @@ public final class OrganelliumPregenDriver {
                 level.getChunkSource().chunkMap,
                 level.getChunkSource().chunkMap.getDistanceManager(), level);
         team.visceral.organellium.worldgen.pastor.PastorPuente.arrancar(level); // [DELTA] ADR-0020 pastor (o_o)
+        // [DELTA] (2026-10-28) ADR-0021: campana de CAPAS (barrera global por status). Da la
+        // concurrencia masiva que exige L14; no-op con la bandera apagada. (o_O)
+        team.visceral.organellium.worldgen.pastor.PastorPuente.oleada(level, radius, 5);
         Runtime rt = Runtime.getRuntime();
         LOGGER.info("[Pregen] START radius={} total={} chunks (Chebyshev view; vanilla cap 32) "
                         + "window={} auto={} prewarm={} heap={}/{}MB",
@@ -770,6 +773,8 @@ public final class OrganelliumPregenDriver {
                 radius, total, fmt(elapsedSec), fmt(chunksPerSec));
         // [DELTA] (2026-10-28) fila de CARVERS-GPU: lotes/chunks/caidas/desbordes (0 con la bandera OFF). (o_-)
         LOGGER.info("[Pregen] CARVERS-GPU {}", team.visceral.organellium.worldgen.carver.CarveGpu.resumen());
+        // [DELTA] (2026-10-28) fila de la OLEADA (capas aplicadas; 0 con la bandera OFF). (o_-)
+        LOGGER.info("[Pregen] OLEADA {}", team.visceral.organellium.worldgen.pastor.PastorOleada.resumen());
         // [DELTA] (2026-10-18) F1b.4: MEDIDOR GLOBAL DE TRABAJO (inmune a los puntos ciegos).
         // Por que: la tabla `phases:` mide DESPACHO, no trabajo (BIOMES figura 0,10ms y su trabajo
         // real es ~10,5ms segun [SyncBiomes]; NOISE=0,049ms es ceguera, no un dato). Con eso,

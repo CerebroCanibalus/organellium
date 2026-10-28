@@ -165,6 +165,10 @@ tasks.withType<Test>().configureEach {
     providers.systemProperty("organellium.pastor.producto.estricto").orNull
         ?.let { systemProperty("organellium.pastor.producto.estricto", it) }
 
+    // ADR-0021 OLEADAS: scheduler por capas (barrera global). OFF por defecto. (o_O)
+    providers.systemProperty("organellium.pastor.oleada").orNull
+        ?.let { systemProperty("organellium.pastor.oleada", it) }
+
     // CARVERS/G1: enumeracion de cuevas en GPU (kernel carve.cl). OFF por defecto. (o_O)
     providers.systemProperty("organellium.gpu.carvers").orNull
         ?.let { systemProperty("organellium.gpu.carvers", it) }
@@ -1159,6 +1163,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             "organellium.pastor.espectador",
             "organellium.pastor.producto",
             "organellium.pastor.producto.estricto",
+            "organellium.pastor.oleada",
             "organellium.gpu.carvers",
         ).forEach { clave ->
             providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }

@@ -82,7 +82,7 @@ public final class PastorAvanza {
      * r tal que algun paso T pide `deps.get(r) <= S` (es decir, un chunk que acaba de alcanzar S
      * desbloquea a T a esa distancia). Sustituye el barrido del cuadrado completo por status. (o_O)
      */
-    private static final int[] RADIO_DE_DEPENDENCIA = radiosDeDependencia();
+    static final int[] RADIO_DE_DEPENDENCIA = radiosDeDependencia(); // visible para la OLEADA (o_-)
 
     private static int[] radiosDeDependencia() {
         int[] radios = new int[ESTADOS.size()];

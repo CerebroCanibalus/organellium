@@ -282,6 +282,75 @@ public final class PastorPuente {
         return avanza != null;
     }
 
+
+    // ------------------------------------------------------------------ OLEADA (ADR-0021)
+    /** Bandera de la campana de capas (ambas zonas del kts; default OFF). (o_-) */
+    public static final String FLAG_OLEADA = "organellium.pastor.oleada";
+
+    private static volatile Thread hiloOleada;
+
+    /**
+     * Arranca la oleada sobre el cuadrado de radio `radio` (hilo PROPIO: bloquea por capas, no puede
+     * correr en el del servidor ni en el pool de worldgen). (o_O)
+     */
+    public static synchronized void oleada(net.minecraft.server.level.ServerLevel level, int radio,
+                                           int hilos) {
+        if (!Boolean.getBoolean(FLAG_OLEADA) || level == null || hiloOleada != null) {
+            return;
+        }
+        final PastorEstado est = new PastorEstado(16384);
+        final PastorAvanza.Buscador buscador = clave -> {
+            try {
+                return level.getChunkSource().chunkMap.getUpdatingChunkIfPresent(clave);
+            } catch (RuntimeException rehash) {
+                return null;
+            }
+        };
+        final java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(Math.max(2, hilos), r -> {
+                    Thread t = new Thread(r, "organellium-oleada-" + System.nanoTime() % 1000);
+                    t.setDaemon(true);
+                    return t;
+                });
+        // Se registra el area INFLADA por el mayor radio de dependencia (8: SS): la capa de
+        // SS toca la corona y necesita celda en el estado. (o_O)
+        final long[] posiciones = cuadro(radio);
+        final long[] corona = cuadro(radio + 8);
+        for (long k : corona) {
+            est.registrar(k, -1);
+        }
+        final int objetivo = objetivoIdx();
+        Thread t = new Thread(() -> {
+            try {
+                PastorOleada oleada = new PastorOleada(level.getChunkSource().chunkMap, buscador, est,
+                        pool, 16);
+                oleada.correrHasta(posiciones, objetivo, 180_000L);
+            } catch (Throwable ex) {
+                LOGGER.warn("[pastor] oleada termino con {}", ex.toString());
+            } finally {
+                pool.shutdownNow();
+            }
+        }, "organellium-oleada");
+        t.setDaemon(true);
+        hiloOleada = t;
+        t.start();
+        LOGGER.info("[pastor] OLEADA arrancada radio={} objetivo={} posiciones={} hilos={}", radio,
+                objetivo, posiciones.length, hilos);
+    }
+
+    /** Cuadrado Chebyshev del area (claves), orden determinista. (mu_mu) */
+    private static long[] cuadro(int radio) {
+        int r = Math.max(1, radio);
+        long[] salida = new long[(2 * r + 1) * (2 * r + 1)];
+        int i = 0;
+        for (int dz = -r; dz <= r; dz++) {
+            for (int dx = -r; dx <= r; dx++) {
+                salida[i++] = ChunkPos.asLong(dx, dz);
+            }
+        }
+        return salida;
+    }
+
     /** Linea unica para el log del driver: estado del puente + contadores de la sesion. (^o^) */
     public static String resumen() {
         PastorEstado est = estado;
