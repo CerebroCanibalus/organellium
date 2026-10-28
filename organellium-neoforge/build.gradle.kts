@@ -402,6 +402,28 @@ neoForge {
             // UNICA imprescindible: sin ella el -D muere en el daemon y el A/B corre dos veces el
             // default (medido 28/10: `[Pregen] STACK modo=null` en ambos brazos). (^o^)
             systemProperty("organellium.stack", System.getProperty("organellium.stack", ""))
+            // [DELTA] (2026-10-28) CAUCE-V: las 15 banderas del port a Vulkan. Sin esta lista
+            // blanca el `-D` muere en el daemon y el A/B mide dos veces el default (L9: ya paso).
+            // Todas default OFF menos `vk.log`. Detalle: docs/plans/cauce-vulkan-port.md §6. (^o^)
+            listOf(
+                "organellium.cauce.vk.sync",
+                "organellium.cauce.vk.sync.budgetMs",
+                "organellium.cauce.vk.lanes",
+                "organellium.cauce.vk.lanes.buildWorkers",
+                "organellium.cauce.vk.lanes.sortWorkers",
+                "organellium.cauce.vk.lanes.inflightFactor",
+                "organellium.cauce.vk.snapshots",
+                "organellium.cauce.vk.snapshots.ttlMs",
+                "organellium.cauce.vk.snapshots.max",
+                "organellium.cauce.vk.upload",
+                "organellium.cauce.vk.upload.workers",
+                "organellium.cauce.vk.upload.arenaMb",
+                "organellium.cauce.vk.upload.joinMs",
+                "organellium.cauce.vk.indirectCache",
+                "organellium.cauce.vk.log",
+            ).forEach { clave ->
+                providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
+            }
             systemProperty("organellium.render.thigl", System.getProperty("organellium.render.thigl", "false"))
             systemProperty("organellium.render.thigl.metrics", System.getProperty("organellium.render.thigl.metrics", "false"))
             systemProperty("organellium.render.indirect_draw", System.getProperty("organellium.render.indirect_draw", "true"))
