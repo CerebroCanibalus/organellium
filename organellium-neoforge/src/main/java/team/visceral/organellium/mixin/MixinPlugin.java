@@ -404,7 +404,13 @@ public class MixinPlugin implements IMixinConfigPlugin {
             Map.entry("team.visceral.organellium.worldgen.mixin.server.ConfiguredFeatureCensoMixin",
             "organellium.features.censo"),
             Map.entry("team.visceral.organellium.worldgen.mixin.server.PlacedFeatureCensoMixin",
-            "organellium.features.censo"));
+            "organellium.features.censo"),
+            // [DELTA] (2026-10-28) S2/arboles: contadores de I/O del WorldGenRegion (getBlockState,
+            // setBlock, getChunk). Mismo criterio SIN `?`: ausente = FALSE = el mixin ni se aplica.
+            // Existe porque `ribosome.regionio` (H3) resulto ser una BANDERA FANTASMA sin consumidor:
+            // primero se instrumenta, despues se escribe el arreglo. (x_x)
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.WorldGenRegionIoCensoMixin",
+            "organellium.features.iocenso"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

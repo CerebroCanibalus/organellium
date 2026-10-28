@@ -26,7 +26,20 @@ public final class RibosomeEngine {
         return Boolean.getBoolean("organellium.ribosome.placeloop");
     }
 
-    /** H3: acceso directo a seccion cuando el bloque esta en el chunk central. */
+    /**
+     * H3: acceso directo a seccion cuando el bloque esta en el chunk central.
+     *
+     * <p><b>NO IMPLEMENTADA (auditado 2026-10-28).</b> Cero consumidores: esta bandera y su getter
+     * existen, y nada los llama. Encenderla no hace NADA y un A/B contra ella mide dos veces el
+     * mismo default (la clase de bug de los "23 flags fantasma" que este proyecto ya pago).
+     *
+     * <p>Lo que H3 pretendia arreglar sigue abierto y ahora tiene numero: los arboles cuestan
+     * **722 us por colocacion** (censo F0-bis: 1327 ms, 38 % de FEATURES, 1838 arboles). La
+     * hipotesis a probar es que un arbol hace cientos de `getBlockState` y cada uno resuelve chunk
+     * en `WorldGenRegion`; el analogo de {@code WorldGenRegionHeightMemoMixin} pero para lecturas.
+     * <b>Antes de escribirlo: instrumentar</b> (contar getBlockState por chunk), porque si el coste
+     * viene de reintentos fallidos la memo no arregla nada. (x_x)
+     */
     public static boolean regionIoEnabled() {
         return Boolean.getBoolean("organellium.ribosome.regionio");
     }

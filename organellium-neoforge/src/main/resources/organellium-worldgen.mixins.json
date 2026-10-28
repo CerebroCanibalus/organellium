@@ -16,6 +16,7 @@
     "server.SurfaceCompiledRuleMixin",
     "server.WorldGenRegionHeightMemoMixin",
     "server.ConfiguredFeatureCensoMixin",
-    "server.PlacedFeatureCensoMixin"
+    "server.PlacedFeatureCensoMixin",
+    "server.WorldGenRegionIoCensoMixin"
   ]
 }

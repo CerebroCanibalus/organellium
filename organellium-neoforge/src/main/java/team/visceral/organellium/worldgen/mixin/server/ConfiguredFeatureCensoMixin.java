@@ -65,7 +65,9 @@ public abstract class ConfiguredFeatureCensoMixin {
         long dt = System.nanoTime() - s[d];
         Class<?> tipo = ((ConfiguredFeature<?, ?>) (Object) this).feature().getClass();
         if (d == 0) {
-            FeaturesCenso.feature(tipo, dt);
+            // El boolean es ORO: si hay muchas colocaciones y pocos `ok`, el coste esta en el
+            // REINTENTO y no en la escritura - y entonces una memo de lecturas no arregla nada. (x_x)
+            FeaturesCenso.feature(tipo, dt, Boolean.TRUE.equals(cir.getReturnValue()));
         } else if (d == 1) {
             FeaturesCenso.hijo(tipo, dt);
         }

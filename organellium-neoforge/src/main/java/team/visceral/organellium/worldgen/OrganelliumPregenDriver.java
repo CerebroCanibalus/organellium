@@ -789,6 +789,11 @@ public final class OrganelliumPregenDriver {
         if (FeaturesCenso.ON) {
             FeaturesCenso.informe();
         }
+        // [DELTA] (2026-10-28) S2/arboles: I/O del WorldGenRegion. Si `getChunk` explota por lectura,
+        // los 722 us por arbol son RESOLUCION; si no, es escritura o reintento fallido. (o_-)
+        if (RegionIoCenso.ON) {
+            LOGGER.info("[Pregen] IOCENSO {}", RegionIoCenso.resumen());
+        }
         // [DELTA] (2026-10-28) fila de la OLEADA (capas aplicadas; 0 con la bandera OFF). (o_-)
         LOGGER.info("[Pregen] OLEADA {}", team.visceral.organellium.worldgen.pastor.PastorOleada.resumen());
         // [DELTA] (2026-10-28) fila de la BOMBA (N drains; hilos=0 con la bandera OFF). (o_o)

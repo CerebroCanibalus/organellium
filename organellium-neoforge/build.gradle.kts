@@ -430,6 +430,10 @@ neoForge {
             providers.systemProperty("organellium.features.censo").orNull?.let {
                 systemProperty("organellium.features.censo", it)
             }
+            // [DELTA] (2026-10-28) S2/arboles: censo de I/O del WorldGenRegion. Mismo motivo. (o_-)
+            providers.systemProperty("organellium.features.iocenso").orNull?.let {
+                systemProperty("organellium.features.iocenso", it)
+            }
             // [DELTA] (2026-10-28) S2 FEATURES: las banderas que el A/B necesita EN EL JVM DEL JUEGO.
             // Estan en la zona TEST del kts, pero el harness lanza `runClient` (organellium_ab.py:765)
             // y alli solo llega lo de este bloque: sin esto el A/B mide dos veces el default (L9,

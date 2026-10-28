@@ -51,8 +51,8 @@ public final class FeaturesCenso {
         final String nombre;
         final LongAdder n = new LongAdder();
         final LongAdder ns = new LongAdder();
-        /** Cuantas de esas llamadas fueron ANIDADAS (un selector ejecutando a otro). (o_-) */
-        final LongAdder anidadas = new LongAdder();
+        /** Cuantas de esas colocaciones DEVOLVIERON true (plantado de verdad). (o_-) */
+        final LongAdder exitos = new LongAdder();
 
         Casilla(String nombre) {
             this.nombre = nombre;
@@ -108,11 +108,14 @@ public final class FeaturesCenso {
     private FeaturesCenso() {
     }
 
-    /** Coste de UN feature concreto (`ConfiguredFeature.place`). (^o^) */
-    public static void feature(Class<?> tipo, long nanos) {
+    /** Coste de UN feature raiz (`ConfiguredFeature.place`), con su resultado. (^o^) */
+    public static void feature(Class<?> tipo, long nanos, boolean exito) {
         Casilla c = TIPOS.get(tipo);
         c.n.increment();
         c.ns.add(nanos);
+        if (exito) {
+            c.exitos.increment();
+        }
         marca();
     }
 
@@ -160,7 +163,8 @@ public final class FeaturesCenso {
             long ns = c.ns.sum();
             sb.append(' ').append(c.nombre).append('=')
                     .append(ms(ns)).append("ms/")
-                    .append(pct(ns, total)).append("%(n=").append(c.n.sum()).append(')');
+                    .append(pct(ns, total)).append("%(n=").append(c.n.sum())
+                    .append(",ok=").append(pct(c.exitos.sum(), c.n.sum())).append("%)");
         }
 
         // Los ANIDADOS, aparte: es lo que ejecuta un selector por dentro. NO se suma a lo de arriba.
