@@ -449,6 +449,12 @@ neoForge {
             providers.systemProperty("organellium.piramide.carvers.bioma").orNull?.let {
                 systemProperty("organellium.piramide.carvers.bioma", it)
             }
+            // [DELTA] (2026-10-28) El ANCHO del pool de fases. Se dimensiono a 2 porque
+            // `parallelism` era 1,0-1,9... que era el SINTOMA del candado. Sin candado, esa
+            // justificacion caduca y hay que re-medirlo. (x_x)
+            providers.systemProperty("organellium.threading.pool").orNull?.let {
+                systemProperty("organellium.threading.pool", it)
+            }
             // [DELTA] (2026-10-28) S2 FEATURES: las banderas que el A/B necesita EN EL JVM DEL JUEGO.
             // Estan en la zona TEST del kts, pero el harness lanza `runClient` (organellium_ab.py:765)
             // y alli solo llega lo de este bloque: sin esto el A/B mide dos veces el default (L9,
