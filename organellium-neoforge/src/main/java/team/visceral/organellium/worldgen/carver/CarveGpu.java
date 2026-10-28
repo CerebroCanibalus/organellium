@@ -1,17 +1,16 @@
-// [DELTA] (2026-10-27) CARVERS/G1 - HOST del kernel de enumeracion (carve.cl).
+// [DELTA] (2026-10-28) CARVERS/G1 - HOST con RECURSOS POR HILO (landmine 19) y buffers reusados.
 //
-// Contrato: `grafos(...)` devuelve, por chunk, EXACTAMENTE el mismo long[] que
-// `CarveGraph.posiciones(...)` (mismo orden). Si la GPU no esta, el programa no compila o un
-// chunk desborda su capacidad, devuelve null (o el slot a null) y el llamador usa la CPU: nunca
-// se entrega geometria a medias.
+// Por que reescrito: medido el 28/10, el camino GPU daba ~59 ms POR DESPACHO. La casa ya tiene la
+// ley (landmine 19): `cl_command_queue` y `cl_kernel` NO son thread-safe y hay que tenerlos POR
+// HILO; y crear 6 buffers por chunk (uno de ellos de 131 KB) es pagar asignacion de driver 625
+// veces. Aqui: cola `dev.colaHilo()`, kernel y buffers cacheados en un ThreadLocal que solo crece.
 //
-// La caminata (RNG) NO se hace aqui: el llamador pasa los elipsoides ya caminados. Esa es la
-// razon de que la paridad sea exacta y de que este fichero no toque ni un sorteo. (o_O)
+// Contrato intacto: `grafos(...)` devuelve, por chunk, el MISMO long[] que CarveGraph.posiciones.
+// Si algo falla -> null y el llamador usa CPU (nunca geometria a medias). (o_O)
 package team.visceral.organellium.worldgen.carver;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
-import java.nio.LongBuffer;
 import java.util.concurrent.atomic.AtomicLong;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.PointerBuffer;
@@ -23,17 +22,10 @@ import static org.lwjgl.system.MemoryUtil.memFree;
 
 public final class CarveGpu {
 
-    /** Bandera del experimento (ambas zonas del kts; default OFF). (o_-) */
     public static final String FLAG = "organellium.gpu.carvers";
-
     private static final String KERNEL = "/assets/organellium/gpu/carve.cl";
 
-    /**
-     * Capacidad por chunk. NO es el maximo teorico (98304): medido 28/10, reservar eso por chunk
-     * son 786 KB de buffer + 786 KB de readback POR CHUNK (625 chunks = ~1 GB de trafico, tasa
-     * 10,6 ch/s). Un chunk tallado suele producir cientos de posiciones; 16k es holgado y si se
-     * desborda se cae a CPU y se cuenta. (x_x)
-     */
+    /** Capacidad por chunk (un chunk tallado rara vez pasa de miles; desborde -> CPU). (mu_mu) */
     public static final int CAP = 16384;
 
     public static final AtomicLong LOTES = new AtomicLong();
@@ -43,6 +35,9 @@ public final class CarveGpu {
 
     private static volatile long programa;
     private static volatile boolean roto;
+
+    /** Recursos POR HILO: cola, kernel y buffers. (landmine 19) (x_x) */
+    private static final ThreadLocal<Recursos> RECURSOS = ThreadLocal.withInitial(Recursos::new);
 
     private CarveGpu() {
     }
@@ -55,16 +50,57 @@ public final class CarveGpu {
         return encendido() && !roto && OrganelliumGpuDevice.get().isAvailable();
     }
 
-    /**
-     * Enumeracion en GPU.
-     *
-     * @param elipsoides array plano (CAMPOS doubles por elipsoide, en ORDEN global)
-     * @param rango      [inicio, fin) por chunk (2 ints por chunk)
-     * @param coords     chunkX, chunkZ por chunk
-     * @return un long[] por chunk (en orden de vanilla), o null si la GPU no puede
-     */
-    public static long[][] grafos(double[] elipsoides, double[] anchuras, int[] rango,
-                                  int[] coords, int minY, int genDepth) {
+    /** Ajusta el buffer a `bytes` (crece; nunca se encoge). (o_-) */
+    private static long dimensionar(OrganelliumGpuDevice dev, long actual, long tam, long flags) {
+        if (actual != 0 && tam <= Buf.tamano(actual)) {
+            return actual;
+        }
+        if (actual != 0) {
+            clReleaseMemObject(actual);
+        }
+        IntBuffer err = BufferUtils.createIntBuffer(1);
+        long nuevo = clCreateBuffer(dev.context(), flags, tam, err);
+        if (nuevo == 0 || err.get(0) != CL_SUCCESS) {
+            return 0;
+        }
+        Buf.anotar(nuevo, tam);
+        return nuevo;
+    }
+
+    /** Tamano anotado por buffer (LWJGL no lo expone): mapa minimo. (o_-) */
+    private static final class Buf {
+        private static final java.util.Map<Long, Long> TAMANOS = new java.util.concurrent.ConcurrentHashMap<>();
+
+        static void anotar(long id, long tam) {
+            TAMANOS.put(id, tam);
+        }
+
+        static long tamano(long id) {
+            Long t = TAMANOS.get(id);
+            return t == null ? 0L : t;
+        }
+    }
+
+    /** Recursos de un hilo de worldgen. (o_O) */
+    private static final class Recursos {
+        long cola;
+        long kernel;
+        long bufElip;
+        long bufAnch;
+        long bufRango;
+        long bufCoords;
+        long bufOut;
+        long bufCount;
+        ByteBuffer hostElip;
+        ByteBuffer hostAnch;
+        ByteBuffer hostRango;
+        ByteBuffer hostCoords;
+        ByteBuffer hostCount;
+        ByteBuffer hostOut;
+    }
+
+    public static long[][] grafos(double[] elipsoides, double[] anchuras, int[] rango, int[] coords,
+                                  int minY, int genDepth) {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (!dev.isAvailable() || roto) {
             return null;
@@ -77,135 +113,147 @@ public final class CarveGpu {
         if (prog == 0) {
             return null;
         }
-
-        IntBuffer err = BufferUtils.createIntBuffer(1);
         if (anchuras.length == 0) {
-            anchuras = new double[]{1.0}; // buffer no vacio: OpenCL no admite tamano 0 (o_-)
+            anchuras = new double[]{1.0}; // OpenCL no admite buffers de tamano 0 (o_-)
         }
-        ByteBuffer bAnch = BufferUtils.createByteBuffer(anchuras.length * 8);
-        bAnch.asDoubleBuffer().put(anchuras);
-        ByteBuffer bElip = BufferUtils.createByteBuffer(elipsoides.length * 8);
-        bElip.asDoubleBuffer().put(elipsoides);
-        ByteBuffer bRango = BufferUtils.createByteBuffer(rango.length * 4);
-        bRango.asIntBuffer().put(rango);
-        ByteBuffer bCoords = BufferUtils.createByteBuffer(coords.length * 4);
-        bCoords.asIntBuffer().put(coords);
 
-        long bufElip = 0;
-        long bufAnch = 0;
-        long bufRango = 0;
-        long bufCoords = 0;
-        long bufOut = 0;
-        long bufCount = 0;
-        long kern = 0;
+        Recursos r = RECURSOS.get();
         try {
-            bufAnch = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                    bAnch, err);
-            bufElip = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                    bElip, err);
-            bufRango = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                    bRango, err);
-            bufCoords = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                    bCoords, err);
-            bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
-                    (long) nChunks * CAP * 8L, err);
-            bufCount = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY, (long) nChunks * 4L, err);
-            if (bufAnch == 0 || bufElip == 0 || bufRango == 0 || bufCoords == 0 || bufOut == 0 || bufCount == 0
-                    || err.get(0) != CL_SUCCESS) {
-                CAIDAS.incrementAndGet();
-                return null;
+            if (r.cola == 0) {
+                r.cola = dev.colaHilo();
             }
-
-            IntBuffer kErr = BufferUtils.createIntBuffer(1);
-            long k = clCreateKernel(prog, "carve", kErr);
-            if (k == 0 || kErr.get(0) != CL_SUCCESS) {
-                roto = true;
-                CAIDAS.incrementAndGet();
-                return null;
-            }
-            kern = k;
-            clSetKernelArg1p(k, 0, bufElip);
-            clSetKernelArg1p(k, 1, bufAnch);
-            clSetKernelArg1p(k, 2, bufRango);
-            clSetKernelArg1p(k, 3, bufCoords);
-            clSetKernelArg1p(k, 4, bufOut);
-            clSetKernelArg1p(k, 5, bufCount);
-            clSetKernelArg1i(k, 6, CAP);
-            clSetKernelArg1i(k, 7, minY);
-            clSetKernelArg1i(k, 8, genDepth);
-            return lanzar(dev, k, nChunks, bufOut, bufCount);
-        } catch (Throwable t) {
-            roto = true;
-            CAIDAS.incrementAndGet();
-            return null;
-        } finally {
-            if (kern != 0) {
-                clReleaseKernel(kern);
-            }
-            for (long b : new long[]{bufAnch, bufElip, bufRango, bufCoords, bufOut, bufCount}) {
-                if (b != 0) {
-                    clReleaseMemObject(b);
-                }
-            }
-        }
-    }
-
-    private static long[][] lanzar(OrganelliumGpuDevice dev, long kern, int nChunks, long bufOut,
-                                   long bufCount) {
-        PointerBuffer gws = memCallocPointer(1);
-        gws.put(0, nChunks);
-        int e = clEnqueueNDRangeKernel(dev.queue(), kern, 1, (PointerBuffer) null, gws,
-                (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null);
-        memFree(gws);
-        if (e != CL_SUCCESS) {
-            roto = true;
-            CAIDAS.incrementAndGet();
-            return null;
-        }
-        if (clFinish(dev.queue()) != CL_SUCCESS) {
-            roto = true;
-            CAIDAS.incrementAndGet();
-            return null;
-        }
-
-        ByteBuffer bCount = BufferUtils.createByteBuffer(nChunks * 4);
-        if (clEnqueueReadBuffer(dev.queue(), bufCount, true, 0, bCount, (PointerBuffer) null,
-                (PointerBuffer) null) != CL_SUCCESS) {
-            roto = true;
-            CAIDAS.incrementAndGet();
-            return null;
-        }
-        IntBuffer counts = bCount.asIntBuffer();
-        int total = 0;
-        for (int i = 0; i < nChunks; i++) {
-            int c = counts.get(i);
-            if (c > CAP || c < 0) {
-                DESBORDES.incrementAndGet();
-                return null; // un solo desbordamiento invalida el lote (x_x)
-            }
-            total += c;
-        }
-
-        long[][] salida = new long[nChunks][];
-        for (int i = 0; i < nChunks; i++) {
-            int c = counts.get(i);
-            long[] chunk = new long[c];
-            if (c > 0) {
-                // Solo se copian los c longs usados del slot i: el resto del buffer no se toca.
-                ByteBuffer trozo = BufferUtils.createByteBuffer(c * 8);
-                if (clEnqueueReadBuffer(dev.queue(), bufOut, true, (long) i * CAP * 8L, trozo,
-                        (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
+            if (r.kernel == 0) {
+                IntBuffer kErr = BufferUtils.createIntBuffer(1);
+                long k = clCreateKernel(prog, "carve", kErr);
+                if (k == 0 || kErr.get(0) != CL_SUCCESS) {
                     roto = true;
                     CAIDAS.incrementAndGet();
                     return null;
                 }
-                trozo.asLongBuffer().get(chunk);
+                r.kernel = k;
             }
-            salida[i] = chunk;
+
+            // --- buffers (crecen, se reusan) ---
+            long tamElip = (long) elipsoides.length * 8L;
+            long tamAnch = (long) anchuras.length * 8L;
+            long tamRango = (long) rango.length * 4L;
+            long tamCoords = (long) coords.length * 4L;
+            long tamOut = (long) nChunks * CAP * 8L;
+            long tamCount = (long) nChunks * 4L;
+            r.bufElip = dimensionar(dev, r.bufElip, tamElip, (long) CL_MEM_READ_ONLY | (long) CL_MEM_ALLOC_HOST_PTR);
+            r.bufAnch = dimensionar(dev, r.bufAnch, tamAnch, (long) CL_MEM_READ_ONLY | (long) CL_MEM_ALLOC_HOST_PTR);
+            r.bufRango = dimensionar(dev, r.bufRango, tamRango, (long) CL_MEM_READ_ONLY | (long) CL_MEM_ALLOC_HOST_PTR);
+            r.bufCoords = dimensionar(dev, r.bufCoords, tamCoords, (long) CL_MEM_READ_ONLY | (long) CL_MEM_ALLOC_HOST_PTR);
+            r.bufOut = dimensionar(dev, r.bufOut, tamOut, (long) CL_MEM_READ_WRITE);
+            r.bufCount = dimensionar(dev, r.bufCount, tamCount, (long) CL_MEM_READ_WRITE);
+            if (r.bufElip == 0 || r.bufAnch == 0 || r.bufRango == 0 || r.bufCoords == 0
+                    || r.bufOut == 0 || r.bufCount == 0) {
+                CAIDAS.incrementAndGet();
+                return null;
+            }
+
+            // --- subida de argumentos (write directo, sin crear buffers) ---
+            r.hostElip = subir(r.hostElip, elipsoides, tamElip);
+            r.hostAnch = subir(r.hostAnch, anchuras, tamAnch);
+            r.hostRango = subirInt(r.hostRango, rango, tamRango);
+            r.hostCoords = subirInt(r.hostCoords, coords, tamCoords);
+            if (clEnqueueWriteBuffer(r.cola, r.bufElip, true, 0, r.hostElip, (PointerBuffer) null,
+                    (PointerBuffer) null) != CL_SUCCESS
+                    || clEnqueueWriteBuffer(r.cola, r.bufAnch, true, 0, r.hostAnch, (PointerBuffer) null,
+                    (PointerBuffer) null) != CL_SUCCESS
+                    || clEnqueueWriteBuffer(r.cola, r.bufRango, true, 0, r.hostRango, (PointerBuffer) null,
+                    (PointerBuffer) null) != CL_SUCCESS
+                    || clEnqueueWriteBuffer(r.cola, r.bufCoords, true, 0, r.hostCoords, (PointerBuffer) null,
+                    (PointerBuffer) null) != CL_SUCCESS) {
+                roto = true;
+                CAIDAS.incrementAndGet();
+                return null;
+            }
+
+            clSetKernelArg1p(r.kernel, 0, r.bufElip);
+            clSetKernelArg1p(r.kernel, 1, r.bufAnch);
+            clSetKernelArg1p(r.kernel, 2, r.bufRango);
+            clSetKernelArg1p(r.kernel, 3, r.bufCoords);
+            clSetKernelArg1p(r.kernel, 4, r.bufOut);
+            clSetKernelArg1p(r.kernel, 5, r.bufCount);
+            clSetKernelArg1i(r.kernel, 6, CAP);
+            clSetKernelArg1i(r.kernel, 7, minY);
+            clSetKernelArg1i(r.kernel, 8, genDepth);
+
+            PointerBuffer gws = memCallocPointer(1);
+            gws.put(0, nChunks);
+            int e = clEnqueueNDRangeKernel(r.cola, r.kernel, 1, (PointerBuffer) null, gws,
+                    (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null);
+            memFree(gws);
+            if (e != CL_SUCCESS || clFinish(r.cola) != CL_SUCCESS) {
+                roto = true;
+                CAIDAS.incrementAndGet();
+                return null;
+            }
+
+            if (r.hostCount == null || r.hostCount.capacity() < tamCount) {
+                r.hostCount = BufferUtils.createByteBuffer((int) tamCount);
+            }
+            if (clEnqueueReadBuffer(r.cola, r.bufCount, true, 0, r.hostCount, (PointerBuffer) null,
+                    (PointerBuffer) null) != CL_SUCCESS) {
+                roto = true;
+                CAIDAS.incrementAndGet();
+                return null;
+            }
+            IntBuffer counts = r.hostCount.asIntBuffer();
+            int total = 0;
+            for (int i = 0; i < nChunks; i++) {
+                int c = counts.get(i);
+                if (c > CAP || c < 0) {
+                    DESBORDES.incrementAndGet();
+                    return null;
+                }
+                total += c;
+            }
+
+            long[][] salida = new long[nChunks][];
+            for (int i = 0; i < nChunks; i++) {
+                int c = counts.get(i);
+                long[] trozo = new long[c];
+                if (c > 0) {
+                    ByteBuffer buf = BufferUtils.createByteBuffer(c * 8);
+                    if (clEnqueueReadBuffer(r.cola, r.bufOut, true, (long) i * CAP * 8L, buf,
+                            (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
+                        roto = true;
+                        CAIDAS.incrementAndGet();
+                        return null;
+                    }
+                    buf.asLongBuffer().get(trozo);
+                }
+                salida[i] = trozo;
+            }
+            LOTES.incrementAndGet();
+            CHUNKS.addAndGet(nChunks);
+            return salida;
+        } catch (Throwable t) {
+            roto = true;
+            CAIDAS.incrementAndGet();
+            return null;
         }
-        LOTES.incrementAndGet();
-        CHUNKS.addAndGet(nChunks);
-        return salida;
+    }
+
+    /** Host buffer de doubles reutilizado. (o_-) */
+    private static ByteBuffer subir(ByteBuffer buf, double[] datos, long bytes) {
+        if (buf == null || buf.capacity() < bytes) {
+            buf = BufferUtils.createByteBuffer((int) bytes);
+        }
+        buf.clear();
+        buf.asDoubleBuffer().put(datos);
+        return buf;
+    }
+
+    private static ByteBuffer subirInt(ByteBuffer buf, int[] datos, long bytes) {
+        if (buf == null || buf.capacity() < bytes) {
+            buf = BufferUtils.createByteBuffer((int) bytes);
+        }
+        buf.clear();
+        buf.asIntBuffer().put(datos);
+        return buf;
     }
 
     private static synchronized long programa(OrganelliumGpuDevice dev) {
@@ -232,7 +280,6 @@ public final class CarveGpu {
             int build = clBuildProgram(p, devs, "", null, 0);
             memFree(devs);
             if (build != CL_SUCCESS) {
-                // Sin el log de build esto se depura a ciegas: se imprime el error del driver. (x_x)
                 System.err.println("[carversGpu] clBuildProgram fallo err=" + build
                         + " log=" + logBuild(p, dev.device()));
                 roto = true;
@@ -246,20 +293,16 @@ public final class CarveGpu {
         }
     }
 
-    /** Log del compilador de kernels (diagnostico de build). (o_-) */
-    private static String logBuild(long programa, long device) {
+    private static String logBuild(long prog, long device) {
         try {
-            org.lwjgl.PointerBuffer tam = org.lwjgl.BufferUtils.createPointerBuffer(1);
-            if (org.lwjgl.opencl.CL10.clGetProgramBuildInfo(programa, device,
-                    org.lwjgl.opencl.CL10.CL_PROGRAM_BUILD_LOG, (java.nio.ByteBuffer) null, tam)
-                    != org.lwjgl.opencl.CL10.CL_SUCCESS) {
+            PointerBuffer tam = BufferUtils.createPointerBuffer(1);
+            if (clGetProgramBuildInfo(prog, device, CL_PROGRAM_BUILD_LOG, (ByteBuffer) null, tam)
+                    != CL_SUCCESS) {
                 return "(sin log)";
             }
             int bytes = (int) tam.get(0);
-            java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(Math.max(bytes, 1));
-            if (org.lwjgl.opencl.CL10.clGetProgramBuildInfo(programa, device,
-                    org.lwjgl.opencl.CL10.CL_PROGRAM_BUILD_LOG, buf, null)
-                    != org.lwjgl.opencl.CL10.CL_SUCCESS) {
+            ByteBuffer buf = BufferUtils.createByteBuffer(Math.max(bytes, 1));
+            if (clGetProgramBuildInfo(prog, device, CL_PROGRAM_BUILD_LOG, buf, null) != CL_SUCCESS) {
                 return "(sin log)";
             }
             byte[] b = new byte[buf.remaining()];
