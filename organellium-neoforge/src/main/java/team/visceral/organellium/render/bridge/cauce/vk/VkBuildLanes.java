@@ -230,7 +230,7 @@ public final class VkBuildLanes {
         return this.scheduler.inFlight(CauceLane.BUILD) + this.scheduler.inFlight(CauceLane.SORT);
     }
 
-    /** ¿Cabe una tarea de build ahora? Se consulta ANTES de crear la region (que es lo caro). */
+    /** Cabe una tarea de build ahora? Se consulta ANTES de crear la region (que es lo caro). (o_o) */
     public boolean canAccept() {
         return this.scheduler.inFlight(CauceLane.BUILD) < this.buildInFlightLimit;
     }
