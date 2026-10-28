@@ -96,10 +96,23 @@ public final class EstructurasFlags {
         return "plantillas.vram=" + PLANTILLAS_VRAM
                 + " gpu.start=" + GPU_START
                 + " gpu.refs=" + GPU_REFS
+                + " refs.sombra=" + refsSombra()
                 + " paridad=" + PARIDAD
                 + " celda=" + LADO_CELDA
                 + " halo=" + HALO
                 + " radioParidad=" + RADIO_PARIDAD
                 + " refs.probe=" + REFS_PROBE;
+    }
+
+    /**
+     * [DELTA] (2026-10-28) EL CONTRATO NUEVO: en vez de declinar cuando falta un vecino, cubrirlo.
+     *
+     * <p>Default OFF: el camino viejo (declinar => vanilla) sigue siendo el de produccion mientras el
+     * candado `SS @ 8` este puesto, porque ahi vanilla SI tiene a los vecinos. Solo tiene sentido con
+     * `-Dorganellium.piramide.ss8=false`, y entonces es OBLIGATORIO: sin esto, declinar mata el
+     * worldgen (medido: `IllegalStateException: Requested chunk unavailable`, atasco al 0 %).</p>
+     */
+    public static boolean refsSombra() {
+        return Boolean.getBoolean("organellium.estructuras.refs.sombra");
     }
 }

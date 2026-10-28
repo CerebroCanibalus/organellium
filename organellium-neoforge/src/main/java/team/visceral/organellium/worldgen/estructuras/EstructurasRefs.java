@@ -39,6 +39,9 @@ public final class EstructurasRefs {
     private static final AtomicLong REFERENCIAS = new AtomicLong();
     private static final AtomicLong NS_GPU = new AtomicLong();
     private static final AtomicLong NS_CPU = new AtomicLong();
+    /** Limita los avisos de "falta un chunk" (un mundo roto escupiria miles). (x_x) */
+    private static final java.util.concurrent.atomic.AtomicInteger FALTA_AVISADA =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     private static final ThreadLocal<long[]> MEDICION = ThreadLocal.withInitial(() -> new long[]{0L});
 
@@ -65,7 +68,28 @@ public final class EstructurasRefs {
         int cz = chunk.getPos().z;
         EstructurasIndice.Entrada[] ventana = indice.vecindario(cx, cz, RADIO);
         if (ventana == null) {
-            return false;
+            // [DELTA] (2026-10-28) EL CONTRATO NUEVO. Declinar (devolver false) delega en vanilla, y
+            // vanilla construye un WorldGenRegion que EXIGE a los vecinos: sin el candado `SS @ 8`
+            // esos vecinos no existen y `getChunk` lanza IllegalStateException (medido: atasco al
+            // 0 %). Con `refs.sombra` el hueco se CUBRE calculando los starts en un ProtoChunk
+            // desacoplado; el indice no inventa, CALCULA (los starts son puros). (x_x)
+            if (!EstructurasFlags.refsSombra()) {
+                return false;
+            }
+            EstructurasSombra.cubrir(nivel, indice, cx, cz, RADIO);
+            ventana = indice.vecindario(cx, cz, RADIO);
+            if (ventana == null) {
+                // Declinar aqui es lo que mata (vanilla pedira los vecinos y no estan). Si pasa,
+                // hay que saber DONDE: sin esto el sintoma es "declino" y no se puede depurar. (x_x)
+                long falta = indice.primeraFalta(cx, cz, RADIO);
+                if (falta != Long.MIN_VALUE && FALTA_AVISADA.getAndIncrement() < 5) {
+                    LOGGER.warn("[refs] FALTA el chunk ({},{}) en el vecindario de ({},{}) tras cubrir"
+                                    + " => se declina en este chunk",
+                            net.minecraft.world.level.ChunkPos.getX(falta),
+                            net.minecraft.world.level.ChunkPos.getZ(falta), cx, cz);
+                }
+                return false;
+            }
         }
         int minX = chunk.getPos().getMinBlockX();
         int minZ = chunk.getPos().getMinBlockZ();

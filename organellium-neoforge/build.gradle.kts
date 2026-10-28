@@ -439,6 +439,11 @@ neoForge {
             providers.systemProperty("organellium.piramide.ss8").orNull?.let {
                 systemProperty("organellium.piramide.ss8", it)
             }
+            // [DELTA] (2026-10-28) El Blender de CARVERS pide 8 vecinos para un no-op en mundo
+            // nuevo. `true` = si el vecino no esta, se sigue sin mascara de blending. (o_-)
+            providers.systemProperty("organellium.piramide.blender.opcional").orNull?.let {
+                systemProperty("organellium.piramide.blender.opcional", it)
+            }
             // [DELTA] (2026-10-28) S2 FEATURES: las banderas que el A/B necesita EN EL JVM DEL JUEGO.
             // Estan en la zona TEST del kts, pero el harness lanza `runClient` (organellium_ab.py:765)
             // y alli solo llega lo de este bloque: sin esto el A/B mide dos veces el default (L9,
@@ -465,6 +470,9 @@ neoForge {
                 "organellium.estructuras.paridad.radio",
                 "organellium.estructuras.gpu.refs",
                 "organellium.estructuras.refs.probe",
+                // [DELTA] (2026-10-28) El contrato nuevo: cubrir el hueco en sombra en vez de
+                // declinar. Obligatorio con piramide.ss8=false; sin el, declinar MATA (medido). (x_x)
+                "organellium.estructuras.refs.sombra",
                 "organellium.estructuras.celda",
                 "organellium.estructuras.halo",
                 "organellium.estructuras.indice.max",

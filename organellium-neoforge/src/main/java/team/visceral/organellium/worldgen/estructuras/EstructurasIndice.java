@@ -69,6 +69,25 @@ public final class EstructurasIndice {
         return this.vaciados.get();
     }
 
+    /** Ya se anoto este chunk? (producido, aunque sea SIN starts). Es la pregunta que hace el
+     *  sombreado para saber que huecos le quedan por cubrir. (o_-) */
+    public boolean cubierto(int x, int z) {
+        return this.porChunk.containsKey(net.minecraft.world.level.ChunkPos.asLong(x, z));
+    }
+
+    /** La PRIMERA posicion que falta del cuadrado, empaquetada; `Long.MIN_VALUE` si no falta
+     *  ninguna. Existe para que un fallo diga DONDE, en vez de "declino" a secas. (x_x) */
+    public long primeraFalta(int centroX, int centroZ, int radio) {
+        for (int x = centroX - radio; x <= centroX + radio; x++) {
+            for (int z = centroZ - radio; z <= centroZ + radio; z++) {
+                if (!this.porChunk.containsKey(net.minecraft.world.level.ChunkPos.asLong(x, z))) {
+                    return net.minecraft.world.level.ChunkPos.asLong(x, z);
+                }
+            }
+        }
+        return Long.MIN_VALUE;
+    }
+
     /**
      * Anota el resultado de STRUCTURE_STARTS para ese chunk. Se guarda un array (posiblemente
      * vacio) para distinguir "producido y sin starts" de "no producido", que es la unica
