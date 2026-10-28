@@ -542,6 +542,14 @@ public class Renderer {
         // Sin la bandera: exactamente el guard de antes. (^_^)
         if (CauceFrameSync.enabled()) {
             CauceFrameSync.get().waitFrame(currentFrame, budgetNanos());
+            // [DELTA] (2026-10-28) LA CARRERA HEREDADA, CERRADA AQUI (detras de vk.sync): las
+            // subidas de este frame escriben en memoria que el uso ANTERIOR de esta ranura
+            // todavia puede estar leyendo por la cola de graphics; su fence solo se esperaba en
+            // `beginFrame`, que llega DESPUES de `uploadSections`. Se espera antes, y el
+            // instrumento lo publica aparte (`graficos_*`) para que un frame atascado no se
+            // esconda detras de un `espera_media_ms` limpio. Sin la bandera, nada de esto corre.
+            // (^-^)
+            esperarFenceGraficos(currentFrame);
         } else if (lastReset == currentFrame) {
             Synchronization.INSTANCE.waitFences();
         }
@@ -566,6 +574,35 @@ public class Renderer {
 
     private static long budgetNanos() {
         return (long) (CauceVkConfig.SYNC_BUDGET_MS * 1_000_000.0d);
+    }
+
+    /**
+     * [DELTA] (2026-10-28) Espera el fence de graphics de la ranura que se va a reescribir, con
+     * un `vkGetFenceStatus` barato por delante: en regimen el fence ya esta senalado y esto no
+     * cuesta nada; cuando la CPU va por delante, se paga lo que hay que pagar (no se puede
+     * escribir memoria que la GPU lee). Los fences nacen senalados
+     * (`VK_FENCE_CREATE_SIGNALED_BIT`), asi que el primer frame no bloquea. (^o^)
+     */
+    private void esperarFenceGraficos(int frame) {
+        long fence = inFlightFences.get(frame);
+
+        if (vkGetFenceStatus(device, fence) == VK_SUCCESS) {
+            return;
+        }
+
+        long start = System.nanoTime();
+        long consulta = budgetNanos();
+        boolean huerfano = false;
+
+        if (consulta > 0L) {
+            huerfano = vkWaitForFences(device, fence, true, consulta) != VK_SUCCESS;
+        }
+
+        if (consulta == 0L || huerfano) {
+            vkWaitForFences(device, fence, true, VUtil.UINT64_MAX);
+        }
+
+        CauceFrameSync.get().waitGraphicsFence(System.nanoTime() - start, huerfano);
     }
 
     public void addUsedPipeline(Pipeline pipeline) {

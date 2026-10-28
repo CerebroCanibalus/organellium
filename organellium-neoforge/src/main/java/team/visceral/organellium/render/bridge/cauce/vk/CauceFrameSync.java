@@ -38,6 +38,13 @@ import static org.lwjgl.vulkan.VK10.*;
  * submit de graphics que lo espero, y solo vuelve a FREE cuando <b>ese</b> fence senala. Se recicla
  * por estado real, no por suposicion.</p>
  *
+ * <p>[DELTA] (2026-10-28) <b>EL ENLACE</b> ({@link Enlace}): las seis llamadas a Vulkan de esta
+ * clase pasan por una interfaz. Con el enlace real el comportamiento es exactamente el de antes
+ * (y es lo unico que se usa en el juego); con un enlace falso la MAQUINA DE ESTADOS -- el pool de
+ * semaforos con propiedad, los fences por frame y los huerfanos -- se puede ejercitar en un JUnit
+ * sin GPU. Motivo: C0 tenia CERO verificacion de runtime y la spec no se puede leer como si fuera
+ * evidencia (`CauceFrameSyncTest`). (o_O)</p>
+ *
  * <p>Solo se usa cuando {@link CauceVkConfig#SYNC} esta encendido; con la bandera apagada todos los
  * puntos de entrada delegan en {@link Synchronization} (camino identico al de hoy).</p>
  */
@@ -60,8 +67,102 @@ public final class CauceFrameSync {
 
     private static volatile CauceFrameSync INSTANCE;
 
+    /**
+     * [DELTA] (2026-10-28) LAS SEIS LLAMADAS A VULKAN, detras de una interfaz. No es abstraccion
+     * por gusto: es lo unico que separa "compila" de "la maquina de estados esta probada".
+     * (x_x)
+     */
+    public interface Enlace {
+        /** Crea un semaforo binario y devuelve su handle. (o_-) */
+        long crearSemaforo();
+
+        /** Destruye un semaforo (en cierre, con el device ya idle). (o_-) */
+        void destruirSemaforo(long handle);
+
+        /** true si el fence YA senalo. (o_-) */
+        boolean fenceSenalado(long fence);
+
+        /**
+         * Espera los primeros {@code n} fences. Devuelve true si TODOS senalaron antes de
+         * {@code timeoutNanos} ({@code UINT64_MAX} = sin limite). (o_-)
+         */
+        boolean esperarFences(long[] fences, int n, long timeoutNanos);
+
+        /** El fence con el que se puede saber que un command buffer termino. (o_-) */
+        long fenceDe(CommandPool.CommandBuffer commandBuffer);
+
+        /** Devuelve el command buffer a la cola de disponibles. (o_-) */
+        void reiniciar(CommandPool.CommandBuffer commandBuffer);
+    }
+
+    /** El enlace de produccion: exactamente las llamadas que habia antes de existir la interfaz. */
+    private static final Enlace VULKAN = new Enlace() {
+        @Override
+        public long crearSemaforo() {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VkSemaphoreCreateInfo info = VkSemaphoreCreateInfo.calloc(stack);
+                info.sType(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
+
+                LongBuffer handle = stack.mallocLong(1);
+
+                if (vkCreateSemaphore(Vulkan.getVkDevice(), info, null, handle) != VK_SUCCESS) {
+                    throw new IllegalStateException(
+                            "[cauce] no se pudo crear el semaforo de transferencia");
+                }
+
+                return handle.get(0);
+            }
+        }
+
+        @Override
+        public void destruirSemaforo(long handle) {
+            VkDevice device = Vulkan.getVkDevice();
+
+            if (device == null) {
+                return;
+            }
+
+            vkDestroySemaphore(device, handle, null);
+        }
+
+        @Override
+        public boolean fenceSenalado(long fence) {
+            if (fence == 0L) {
+                return true;
+            }
+
+            return vkGetFenceStatus(Vulkan.getVkDevice(), fence) == VK_SUCCESS;
+        }
+
+        @Override
+        public boolean esperarFences(long[] fences, int n, long timeoutNanos) {
+            VkDevice device = Vulkan.getVkDevice();
+
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                LongBuffer buffer = stack.mallocLong(n);
+
+                for (int i = 0; i < n; i++) {
+                    buffer.put(i, fences[i]);
+                }
+
+                return vkWaitForFences(device, buffer, true, timeoutNanos) == VK_SUCCESS;
+            }
+        }
+
+        @Override
+        public long fenceDe(CommandPool.CommandBuffer commandBuffer) {
+            return commandBuffer.getFence();
+        }
+
+        @Override
+        public void reiniciar(CommandPool.CommandBuffer commandBuffer) {
+            commandBuffer.reset();
+        }
+    };
+
     private final int frames;
     private final FrameRing[] rings;
+    private final Enlace enlace;
 
     private long[] semaphoreHandles;
     private long[] semaphoreConsumerFence;
@@ -79,21 +180,34 @@ public final class CauceFrameSync {
     private long forcedReuse;
     private long overflowed;
     private long legacySubmits;
-    private int pendingSemaphoresMax;
+    private long pendingSemaphoresMax;
     private int semaphorePoolMax;
 
+    // [DELTA] (2026-10-28) LA ESPERA DEL FENCE DE GRAFICOS (ver `Renderer.preInitFrame`): se
+    // cuenta aparte porque NO es la espera de C0. C0 mide las copias de transferencia; esta mide
+    // que la ranura de frame que se va a reescribir ya no la lee la GPU. Sumarlas en
+    // `espera_media_ms` esconderia un frame atascado detras de un numero limpio. (x_x)
+    private long graphicsWaits;
+    private long graphicsWaitNanos;
+    private long graphicsMaxNanos;
+    private long graphicsOrphans;
+
     private CauceFrameSync(int frames) {
-        this.frames = frames;
-        this.rings = new FrameRing[frames];
+        this(frames, VULKAN);
+    }
+
+    /** [DELTA] (2026-10-28) Constructor con enlace: el que usa el test, sin device. (o_-) */
+    CauceFrameSync(int frames, Enlace enlace) {
+        this.frames = Math.max(1, frames);
+        this.enlace = enlace;
+        this.rings = new FrameRing[this.frames];
         this.semaphoreHandles = new long[8];
         this.semaphoreConsumerFence = new long[8];
         this.semaphoreState = new int[8];
 
-        for (int i = 0; i < frames; i++) {
+        for (int i = 0; i < this.frames; i++) {
             this.rings[i] = new FrameRing(4);
         }
-
-        CauceVkStats.register(this::statsAndReset);
     }
 
     public static boolean enabled() {
@@ -109,7 +223,12 @@ public final class CauceFrameSync {
 
         synchronized (CauceFrameSync.class) {
             if (INSTANCE == null) {
-                INSTANCE = new CauceFrameSync(Math.max(1, Renderer.getFramesNum()));
+                // [DELTA] (2026-10-28) el registro del instrumento se mueve AQUI (antes vivia en
+                // el constructor): una instancia de test no puede apuntarse al bucle de metricas
+                // del juego ni retener su supplier. (mu_mu)
+                CauceFrameSync nuevo = new CauceFrameSync(Math.max(1, Renderer.getFramesNum()));
+                CauceVkStats.register(nuevo::statsAndReset);
+                INSTANCE = nuevo;
             }
 
             return INSTANCE;
@@ -171,7 +290,7 @@ public final class CauceFrameSync {
         get().releaseConsumedBy(fence);
     }
 
-    private synchronized void releaseConsumedBy(long fence) {
+    synchronized void releaseConsumedBy(long fence) {
         for (int i = 0; i < this.semaphorePoolSize; i++) {
             if (this.semaphoreState[i] == CONSUMED && this.semaphoreConsumerFence[i] == fence) {
                 this.semaphoreState[i] = FREE;
@@ -183,7 +302,7 @@ public final class CauceFrameSync {
     // Pool de semaforos con propiedad real (o_o)
     // ------------------------------------------------------------------
 
-    private synchronized long reserveSemaphore(int frame) {
+    synchronized long reserveSemaphore(int frame) {
         FrameRing ring = ring(frame);
 
         if (ring.pendingSemaphoreCount >= MAX_SEMAPHORES_PER_FRAME) {
@@ -214,7 +333,7 @@ public final class CauceFrameSync {
 
     private int takeFreeSlot() {
         for (int i = 0; i < this.semaphorePoolSize; i++) {
-            if (this.semaphoreState[i] == CONSUMED && isFenceSignalled(this.semaphoreConsumerFence[i])) {
+            if (this.semaphoreState[i] == CONSUMED && this.enlace.fenceSenalado(this.semaphoreConsumerFence[i])) {
                 this.semaphoreState[i] = FREE;
             }
 
@@ -230,7 +349,8 @@ public final class CauceFrameSync {
         // Techo del pool: se fuerza la espera del consumidor mas viejo una sola vez. (x_x)
         for (int i = 0; i < this.semaphorePoolSize; i++) {
             if (this.semaphoreState[i] == CONSUMED) {
-                vkWaitForFences(Vulkan.getVkDevice(), this.semaphoreConsumerFence[i], true, VUtil.UINT64_MAX);
+                long[] uno = {this.semaphoreConsumerFence[i]};
+                this.enlace.esperarFences(uno, 1, VUtil.UINT64_MAX);
                 this.semaphoreState[i] = FREE;
                 this.forcedReuse++;
                 return i;
@@ -252,7 +372,7 @@ public final class CauceFrameSync {
             this.semaphoreState = grow(this.semaphoreState, newSize);
         }
 
-        this.semaphoreHandles[slot] = createSemaphore();
+        this.semaphoreHandles[slot] = this.enlace.crearSemaforo();
         this.semaphoreState[slot] = FREE;
 
         if (this.semaphorePoolSize > this.semaphorePoolMax) {
@@ -260,14 +380,6 @@ public final class CauceFrameSync {
         }
 
         return slot;
-    }
-
-    private static boolean isFenceSignalled(long fence) {
-        if (fence == 0L) {
-            return true;
-        }
-
-        return vkGetFenceStatus(Vulkan.getVkDevice(), fence) == VK_SUCCESS;
     }
 
     private static long[] grow(long[] array, int size) {
@@ -282,31 +394,16 @@ public final class CauceFrameSync {
         return grown;
     }
 
-    private static long createSemaphore() {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkSemaphoreCreateInfo info = VkSemaphoreCreateInfo.calloc(stack);
-            info.sType(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
-
-            LongBuffer handle = stack.mallocLong(1);
-
-            if (vkCreateSemaphore(Vulkan.getVkDevice(), info, null, handle) != VK_SUCCESS) {
-                throw new IllegalStateException("[cauce] no se pudo crear el semaforo de transferencia");
-            }
-
-            return handle.get(0);
-        }
-    }
-
     // ------------------------------------------------------------------
     // Estado por frame
     // ------------------------------------------------------------------
 
-    private synchronized void track(int frame, CommandPool.CommandBuffer commandBuffer, long semaphore) {
+    synchronized void track(int frame, CommandPool.CommandBuffer commandBuffer, long semaphore) {
         FrameRing ring = ring(frame);
 
         // El fence se apunta SIEMPRE: es la garantia de que la copia termino antes de reciclar
         // el staging de este frame. (^-^)
-        ring.fences.add(commandBuffer.getFence());
+        ring.fences.add(this.enlace.fenceDe(commandBuffer));
         this.transferSubmits++;
 
         if (semaphore == 0L) {
@@ -321,7 +418,7 @@ public final class CauceFrameSync {
         ring.commandBuffers.add(commandBuffer);
     }
 
-    private synchronized boolean takeLegacyWaitFor(int frame) {
+    synchronized boolean takeLegacyWaitFor(int frame) {
         FrameRing ring = ring(frame);
         boolean legacy = ring.legacyWait;
         ring.legacyWait = false;
@@ -401,7 +498,10 @@ public final class CauceFrameSync {
         }
 
         synchronized (this) {
-            ring.commandBuffers.forEach(CommandPool.CommandBuffer::reset);
+            for (int i = 0; i < ring.commandBuffers.size(); i++) {
+                this.enlace.reiniciar(ring.commandBuffers.get(i));
+            }
+
             ring.commandBuffers.clear();
             ring.fences.clear();
         }
@@ -416,32 +516,48 @@ public final class CauceFrameSync {
         }
     }
 
-    private static boolean waitAll(FrameRing ring, long timeoutNanos) {
-        VkDevice device = Vulkan.getVkDevice();
+    private boolean waitAll(FrameRing ring, long timeoutNanos) {
         int count = ring.fences.size();
+        long[] fences = new long[count];
 
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            LongBuffer fences = stack.mallocLong(count);
+        for (int i = 0; i < count; i++) {
+            fences[i] = ring.fences.getLong(i);
+        }
 
-            for (int i = 0; i < count; i++) {
-                fences.put(i, ring.fences.getLong(i));
+        return this.enlace.esperarFences(fences, count, timeoutNanos);
+    }
+
+    /**
+     * [DELTA] (2026-10-28) LA ESPERA QUE CIERRA LA CARRERA HEREDADA. Se llama al principio de
+     * {@code Renderer.preInitFrame}, ANTES de subir geometria: el segmento que se va a escribir
+     * lo puede estar leyendo el uso anterior de esta misma ranura de frame, cuyo fence de
+     * graphics solo se esperaba en {@code beginFrame} (o sea, DESPUES de las subidas).
+     *
+     * <p>Devuelve los nanosegundos esperados (0 si el fence ya estaba senalado, que es el caso
+     * comun: los fences nacen con {@code VK_FENCE_CREATE_SIGNALED_BIT}). (^-^)</p>
+     */
+    public long waitGraphicsFence(long nanosEsperados, boolean huerfano) {
+        synchronized (this) {
+            this.graphicsWaits++;
+            this.graphicsWaitNanos += nanosEsperados;
+
+            if (nanosEsperados > this.graphicsMaxNanos) {
+                this.graphicsMaxNanos = nanosEsperados;
             }
 
-            return vkWaitForFences(device, fences, true, timeoutNanos) == VK_SUCCESS;
+            if (huerfano) {
+                this.graphicsOrphans++;
+            }
         }
+
+        return nanosEsperados;
     }
 
     /** Libera los semaforos (Vulkan ya esta idle cuando se llama). */
     public synchronized void destroy() {
-        VkDevice device = Vulkan.getVkDevice();
-
-        if (device == null) {
-            return;
-        }
-
         for (int i = 0; i < this.semaphorePoolSize; i++) {
             if (this.semaphoreHandles[i] != 0L) {
-                vkDestroySemaphore(device, this.semaphoreHandles[i], null);
+                this.enlace.destruirSemaforo(this.semaphoreHandles[i]);
                 this.semaphoreHandles[i] = 0L;
             }
         }
@@ -465,10 +581,14 @@ public final class CauceFrameSync {
 
         String line = String.format(
                 "[sync] submits_transfer=%d sems=%d pool=%d/%d sems_max=%d esperas=%d huerfanos=%d "
-                        + "espera_media_ms=%.3f espera_max_ms=%.3f fences=%d legacy=%d reuso_forzado=%d desbordes=%d",
+                        + "espera_media_ms=%.3f espera_max_ms=%.3f fences=%d legacy=%d reuso_forzado=%d desbordes=%d "
+                        + "graficos_esperas=%d graficos_media_ms=%.3f graficos_max_ms=%.3f graficos_huerfanos=%d",
                 this.transferSubmits, this.semaphoresSignalled, this.semaphorePoolSize, this.semaphorePoolMax,
                 this.pendingSemaphoresMax, calls, timeouts, avgMs, this.maxWaitNanos * 1.0e-6d,
-                this.fencesWaited, this.legacySubmits, this.forcedReuse, this.overflowed);
+                this.fencesWaited, this.legacySubmits, this.forcedReuse, this.overflowed,
+                this.graphicsWaits,
+                this.graphicsWaits == 0L ? 0.0d : (this.graphicsWaitNanos * 1.0e-6d) / this.graphicsWaits,
+                this.graphicsMaxNanos * 1.0e-6d, this.graphicsOrphans);
 
         this.transferSubmits = 0L;
         this.waitCalls = 0L;
@@ -481,6 +601,10 @@ public final class CauceFrameSync {
         this.overflowed = 0L;
         this.legacySubmits = 0L;
         this.pendingSemaphoresMax = 0;
+        this.graphicsWaits = 0L;
+        this.graphicsWaitNanos = 0L;
+        this.graphicsMaxNanos = 0L;
+        this.graphicsOrphans = 0L;
 
         return line;
     }

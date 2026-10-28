@@ -23,8 +23,11 @@ import java.util.List;
 import java.util.Set;
 import net.minecraft.core.HolderSet;
 import net.minecraft.util.valueproviders.ConstantFloat;
+import net.minecraft.util.valueproviders.UniformFloat;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.VerticalAnchor;
+import net.minecraft.world.level.levelgen.carver.CanyonCarverConfiguration;
+import net.minecraft.world.level.levelgen.carver.CarverDebugSettings;
 import net.minecraft.world.level.levelgen.carver.CaveCarverConfiguration;
 import net.minecraft.world.level.levelgen.heightproviders.ConstantHeight;
 import org.junit.jupiter.api.Assumptions;
@@ -60,6 +63,63 @@ class CarveGpuTest {
     }
 
     private static final CarveGraph.MuestreoY Y_FIJA = rng -> 32;
+
+    /** Canones: `distanceFactor` corto para que la caminata no se eternice. (mu_mu) */
+    private static CanyonCarverConfiguration canones() {
+        CanyonCarverConfiguration.CanyonShapeConfiguration forma =
+                new CanyonCarverConfiguration.CanyonShapeConfiguration(
+                        ConstantFloat.of(0.5F), UniformFloat.of(0.5F, 1.5F), 1,
+                        ConstantFloat.of(1.0F), 0.5F, 1.0F);
+        return new CanyonCarverConfiguration(1.0F,
+                ConstantHeight.of(VerticalAnchor.absolute(32)), ConstantFloat.of(0.1F),
+                VerticalAnchor.aboveBottom(8), CarverDebugSettings.DEFAULT,
+                HolderSet.direct(Blocks.STONE.builtInRegistryHolder()), ConstantFloat.of(0.0F),
+                forma);
+    }
+
+    /**
+     * [DELTA] (2026-10-28) PUERTA DE `grafoDeLote`: la celda concatena los grafos de N chunks y
+     * desplaza los indices de tunel de canon. Ese remapeo es HOST y no lo toca ningun otro test
+     * (el camino CPU de `CarveCelda` va por `CarveGraph.posiciones`, no por aqui). Si falta, el
+     * segundo chunk en adelante indexa la tabla de anchuras equivocada y la mascara cambia sin
+     * ningun error visible. (x_x)
+     */
+    @Test
+    void elLoteDeCeldaRemapeaBienLosTunelesDeCanonEnFp64() {
+        Assumptions.assumeTrue(OrganelliumGpuDevice.get().isAvailable(), "sin GPU no hay kernel");
+        System.setProperty(CarveGpu.FLAG, "true");
+        System.setProperty(CarveGpu.FLAG_FP64, "true");
+        try {
+            CanyonCarverConfiguration cfg = canones();
+            double[][] elip = new double[4][];
+            double[][] anch = new double[4][];
+            int[] coords = new int[8];
+            int i = 0;
+            for (int dx = 0; dx < 2; dx++) {
+                for (int dz = 0; dz < 2; dz++) {
+                    int cx = dx * 5 - 1;
+                    int cz = dz * 3 - 1;
+                    CarveGraph.Grafo g = CarveGraph.canon(cfg, 777L + i, cx, cz, MIN_Y, DEPTH,
+                            Y_FIJA);
+                    elip[i] = g.elipsoides();
+                    anch[i] = g.anchuras();
+                    coords[2 * i] = cx;
+                    coords[2 * i + 1] = cz;
+                    i++;
+                }
+            }
+            long[][] gpu = CarveGpu.grafoDeLote(elip, anch, coords, MIN_Y, DEPTH);
+            assertNotNull(gpu, "grafoDeLote devolvio null: " + CarveGpu.resumen());
+            for (int c = 0; c < elip.length; c++) {
+                long[] cpu = CarveGraph.posiciones(elip[c], anch[c], coords[2 * c],
+                        coords[2 * c + 1], MIN_Y, DEPTH);
+                assertArrayEquals(cpu, gpu[c], "el lote remapea mal los tuneles del chunk " + c);
+            }
+        } finally {
+            System.clearProperty(CarveGpu.FLAG);
+            System.clearProperty(CarveGpu.FLAG_FP64);
+        }
+    }
 
     /** Lote de 4x4 chunks con elipsoides distintos (posiciones con signo). (o_-) */
     private record Lote(double[] elipsoides, int[] rango, int[] coords, List<double[]> porChunk) {
