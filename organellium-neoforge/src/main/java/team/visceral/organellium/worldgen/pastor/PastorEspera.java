@@ -50,6 +50,28 @@ public final class PastorEspera {
         return salida;
     }
 
+    /**
+     * Muestra legible de los primeros `max` esperantes: "(x,z)@status=n". Es el instrumento que
+     * NOMBRA al bloqueador de un atasco (regla 17: el instrumento antes de la cura). (o_O)
+     */
+    public String muestra(int max) {
+        StringBuilder sb = new StringBuilder();
+        int puestas = 0;
+        for (java.util.Map.Entry<Clave, Set<Long>> en : this.esperantes.entrySet()) {
+            if (puestas++ >= max) {
+                break;
+            }
+            Clave k = en.getKey();
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append('(').append(net.minecraft.world.level.ChunkPos.getX(k.proveedor()))
+                    .append(',').append(net.minecraft.world.level.ChunkPos.getZ(k.proveedor()))
+                    .append(")@").append(k.status()).append('=').append(en.getValue().size());
+        }
+        return sb.toString();
+    }
+
     /** Esperantes vivos (0 al cerrar una sesion sin huerfanos). (o_O) */
     public int tamano() {
         int total = 0;

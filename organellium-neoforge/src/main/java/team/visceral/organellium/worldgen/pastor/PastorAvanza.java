@@ -318,7 +318,6 @@ public final class PastorAvanza {
         while (this.vivo) {
             Long clave = tomar();
             if (clave == null) {
-                avisarOcio();
                 return;
             }
             try {
@@ -346,15 +345,16 @@ public final class PastorAvanza {
         }
         this.ultimoAvisoOcio = ahora;
         long[] enVuelo = this.estado.clavesEnVuelo();
-        LOGGER.info("[pastor] ocioso {} esperantes={} reintentos={} enVuelo={}",
+        LOGGER.info("[pastor] ocioso {} esperantes={} reintentos={} enVuelo={} espera[{}]",
                 PastorContadores.resumen(), this.espera.tamano(), this.reintentos.size(),
-                enVuelo.length);
+                enVuelo.length, this.espera.muestra(4));
     }
 
     /** Toma el turno MENOR (nivel, clave); null = motor parado. (o_o) */
     private Long tomar() {
         synchronized (this.candado) {
             while (this.vivo && this.cola.isEmpty()) {
+                avisarOcio(); // cola vacia: si esto dura, el aviso nombra el bloqueador (o_O)
                 try {
                     this.candado.wait(2L);
                 } catch (InterruptedException ie) {
