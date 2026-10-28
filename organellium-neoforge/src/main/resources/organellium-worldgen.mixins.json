@@ -11,6 +11,12 @@
   "overwrites": {
     "conformVisibility": true
   },
+  "mixins": [
+    "worldgen_threading.MixinEstructurasReferences",
+    "worldgen_threading.MixinEstructurasStarts",
+    "worldgen_threading.MixinEstructurasPlacementAcceso",
+    "worldgen_threading.MixinEstructurasPlantillaAcceso"
+  ],
   "server": [
     "server.NoiseBasedChunkGeneratorCarversMixin",
     "server.SurfaceCompiledRuleMixin",
