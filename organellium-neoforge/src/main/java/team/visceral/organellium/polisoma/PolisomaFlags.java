@@ -17,12 +17,20 @@ package team.visceral.organellium.polisoma;
 public final class PolisomaFlags {
 
     /**
-     * Bandera principal de P0 (plan de emision con CBRNG). Default OFF.
+     * Bandera principal de Polisoma (plan de emision con CBRNG). Default OFF.
      *
-     * <p>OJO, ESTADO DECLARADO: P0 NO tiene consumidor en juego. El unico consumidor hoy es
-     * {@link PolisomaP0#planificar} y las puertas de test. NO se le puede correr un A/B: mediria
-     * humo (la clase de bug de los 23 flags fantasma). Se enciende de verdad en P1, cuando el
-     * aplicador instale las secciones. (mu_mu)
+     * <p>ESTADO DECLARADO (corregido 2026-10-28): <b>SI tiene consumidor en juego</b>.
+     * {@code MixinPolisomaOre} engancha {@link PolisomaP0#planificar} en {@code OreFeature.place}
+     * con cancelacion y declive seguro (bandera OFF, config no elegible o plan nulo => vanilla
+     * exacto). Este javadoc decia lo contrario y estaba desactualizado: el consumidor se escribio
+     * el mismo dia y la documentacion se quedo atras. La fuente de verdad es el codigo.
+     *
+     * <p>LO QUE SIGUE FALTANDO no es el enganche, es el KERNEL: la resolucion corre en CPU (P0 es
+     * la puerta del contrato). Encenderla mide el camino nuevo completo en CPU, que es justo lo
+     * que hay que medir antes de portarlo.
+     *
+     * <p>OJO, DECLARADO: con la bandera ON <b>el mundo cambia</b> respecto a vanilla (CBRNG). Es el
+     * criterio del proyecto: determinismo y fronteras, no igualdad con Mojang. (mu_mu)
      */
     public static final String PLAN = "organellium.polisoma";
 
