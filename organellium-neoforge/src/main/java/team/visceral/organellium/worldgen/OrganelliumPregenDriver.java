@@ -354,7 +354,7 @@ public final class OrganelliumPregenDriver {
         // nace; ⊘ server thread - hilo daemon propio clase-worker).
         team.visceral.organellium.worldgen.paseo.OrganelliumPaseador.arrancar(
                 level.getChunkSource().chunkMap,
-                level.getChunkSource().chunkMap.getDistanceManager());
+                level.getChunkSource().chunkMap.getDistanceManager(), level);
         Runtime rt = Runtime.getRuntime();
         LOGGER.info("[Pregen] START radius={} total={} chunks (Chebyshev view; vanilla cap 32) "
                         + "window={} auto={} prewarm={} heap={}/{}MB",

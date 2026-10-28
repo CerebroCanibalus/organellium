@@ -17,6 +17,11 @@ public final class OrganelliumManifiesto {
     public static final class Entrada {
         public final long clave;
         public byte objetivo;
+        /** [DELTA] W2: true = entrada de PROMO (completar futuros del cuadro, ⊘ conducir
+         *  pasos). El bit se hereda en la re-oferta y se FUSIONA por OR en el dedupe: una
+         *  entrada core tocada luego por publicar gana el bit promo (⊘ perder la promo por
+         *  orden de llegada). */
+        public boolean promo;
 
         Entrada(long clave, int objetivo) {
             this.clave = clave;
@@ -31,6 +36,35 @@ public final class OrganelliumManifiesto {
     private final Map<Long, Entrada> vivas = new HashMap<>();
 
     public synchronized void ofrecer(long clave, int objetivo) {
+        this.ofrecer(clave, objetivo, false);
+    }
+
+    /**
+     * [DELTA] W2: oferta del REINTENTO diferido (promoverVencidos): mismo contrato que
+     * `ofrecer` pero ⊘ tocar OFRECIDAS (el ledger de promo se lee en sus propios contadores;
+     * las re-vividas no son trabajo nuevo ofrecido). Devuelve false solo si la cola esta llena.
+     */
+    public synchronized boolean ofrecerSilencioso(long clave, int objetivo, boolean promo) {
+        Entrada existente = vivas.get(clave);
+        if (existente != null) {
+            existente.promo |= promo;
+            if (objetivo > existente.objetivo) {
+                existente.objetivo = (byte) objetivo;
+            }
+            return true;
+        }
+        if (cola.size() >= MAX_ENTRADAS) {
+            return false;
+        }
+        Entrada e = new Entrada(clave, objetivo);
+        e.promo = promo;
+        vivas.put(clave, e);
+        cola.addLast(e);
+        return true;
+    }
+
+    /** [DELTA] W2: oferta con bit promo (la cola del frente NO distingue: el paseador ramifica). */
+    public synchronized void ofrecer(long clave, int objetivo, boolean promo) {
         Entrada existente = vivas.get(clave);
         if (existente != null) {
             // Mejora de objetivo sin duplicar: el anillo lo ofrecio barato (SS) y la
@@ -38,12 +72,14 @@ public final class OrganelliumManifiesto {
             if (objetivo > existente.objetivo) {
                 existente.objetivo = (byte) objetivo;
             }
+            existente.promo |= promo; // fusión OR (vease arriba)
             return;
         }
         if (cola.size() >= MAX_ENTRADAS) {
             return; // ⊘ flood: se cae el ADELANTO, nunca el chunk (vanilla lo sirve igual)
         }
         Entrada e = new Entrada(clave, objetivo);
+        e.promo = promo;
         vivas.put(clave, e);
         cola.addLast(e);
         PaseoContadores.OFRECIDAS.incrementAndGet();

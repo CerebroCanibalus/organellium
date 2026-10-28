@@ -71,4 +71,40 @@ class ManifiestoTest {
         m.reofrecir(e);
         assertEquals(antes, m.tamano());
     }
+
+    // === [DELTA] W2 PROMO: el bit promo se FUSIONA por OR en el dedupe (⊘ perder la promo
+    // por orden de llegada) y el objetivo sube sin duplicar. Mismo espiritu que `tomarLibera`
+    // pero sobre la arista promo que el enganche dispara al publicar. (μ_μ)
+
+    @Test
+    void promoSeFusionaPorORenElDedupe() {
+        OrganelliumManifiesto m = new OrganelliumManifiesto();
+        m.ofrecer(clave(4, 4), 5);                 // core: promo=false
+        m.ofrecer(clave(4, 4), 5, true);           // publicar llega despues: GANA el bit
+        assertEquals(1, m.tamano());
+        OrganelliumManifiesto.Entrada e = m.tomar();
+        assertNotNull(e);
+        assertTrue(e.promo, "el bit promo debe sobrevivir al dedupe (fusion OR)");
+    }
+
+    @Test
+    void promoOfrecidaPrimeraNoSeRebaja() {
+        OrganelliumManifiesto m = new OrganelliumManifiesto();
+        m.ofrecer(clave(6, 6), 5, true);           // publicar primero
+        m.ofrecer(clave(6, 6), 5);                 // core despues: ⊘ quitar el bit
+        OrganelliumManifiesto.Entrada e = m.tomar();
+        assertNotNull(e);
+        assertTrue(e.promo, "una oferta core no debe borrar el bit promo ya puesto");
+    }
+
+    @Test
+    void objetivoSubeSinDuplicar() {
+        OrganelliumManifiesto m = new OrganelliumManifiesto();
+        m.ofrecer(clave(7, 7), 1);                 // anillo barato (SS)
+        m.ofrecer(clave(7, 7), 5);                 // admision lo sube (SURFACE)
+        assertEquals(1, m.tamano());
+        OrganelliumManifiesto.Entrada e = m.tomar();
+        assertNotNull(e);
+        assertEquals(5, e.objetivo, "la mejora de objetivo no debe perderse por dedupe bruto");
+    }
 }

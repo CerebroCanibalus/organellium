@@ -55,6 +55,8 @@ public final class OrganelliumPaseador implements Runnable {
 
     private final ChunkMap cm;
     private final DistanceManager dm;
+    /** [DELTA] W2: la promo necesita el nivel (structure manager, randomState, enganche). */
+    private final net.minecraft.server.level.ServerLevel level;
     private final List<ChunkStatus> statuses = ChunkStatus.getStatusList();
     private final int objetivoIdx;
     private volatile boolean vivo = true;
@@ -82,9 +84,11 @@ public final class OrganelliumPaseador implements Runnable {
     private static final int RADIO_GENEROSO =
             Integer.getInteger("organellium.paseo.radio", 16);
 
-    private OrganelliumPaseador(ChunkMap cm, DistanceManager dm, String objetivo) {
+    private OrganelliumPaseador(ChunkMap cm, DistanceManager dm,
+                                net.minecraft.server.level.ServerLevel level, String objetivo) {
         this.cm = cm;
         this.dm = dm;
+        this.level = level;
         int idx = -1;
         for (int i = 0; i < statuses.size(); i++) {
             if (statuses.get(i).getName().equalsIgnoreCase(objetivo)) {
@@ -106,12 +110,13 @@ public final class OrganelliumPaseador implements Runnable {
     }
 
     /** Arranca el paseador para `cm` si el flag esta ON y no hay otro vivo. */
-    public static synchronized void arrancar(ChunkMap cm, DistanceManager dm) {
+    public static synchronized void arrancar(ChunkMap cm, DistanceManager dm,
+                                             net.minecraft.server.level.ServerLevel level) {
         if (!Boolean.getBoolean("organellium.paseo") || ACTUAL != null) {
             return;
         }
         MANIFIESTO = new OrganelliumManifiesto();
-        OrganelliumPaseador p = new OrganelliumPaseador(cm, dm,
+        OrganelliumPaseador p = new OrganelliumPaseador(cm, dm, level,
                 System.getProperty("organellium.paseo.objetivo", "surface"));
         ACTUAL = p;
         Thread t = Thread.ofPlatform()
@@ -121,8 +126,9 @@ public final class OrganelliumPaseador implements Runnable {
                         Integer.getInteger("organellium.paseador.prioridad",
                                 Thread.MIN_PRIORITY))))
                 .start(p);
-        LOGGER.info("[paseo] arrancado objetivo={} pasos/beat={} ms/beat={}",
-                p.objetivoIdx, p.pasosPorBeat, p.msPorBeat / 1_000_000L);
+        LOGGER.info("[paseo] arrancado objetivo={} pasos/beat={} ms/beat={} promo={}",
+                p.objetivoIdx, p.pasosPorBeat, p.msPorBeat / 1_000_000L,
+                OrganelliumPromocion.bandera());
     }
 
     public static void ofrecer(int x, int z) {
@@ -178,16 +184,31 @@ public final class OrganelliumPaseador implements Runnable {
 
     @Override
     public void run() {
+        long ultimoPromover = System.nanoTime();
         try {
             while (this.vivo) {
                 long t0 = System.nanoTime();
                 int gastados = 0;
                 OrganelliumManifiesto.Entrada e;
                 try {
+                    // [DELTA] W2 SPIN-CID: los reintentos de promo dormidos se re-viven con su
+                    // propio reloj (64 ms), ⊘ cada beat y ⊘ gastando presupuesto.
+                    if (t0 - ultimoPromover >= 64_000_000L) {
+                        ultimoPromover = t0;
+                        OrganelliumPromocion.promoverVencidos(MANIFIESTO);
+                    }
                     while (this.vivo && gastados < this.pasosPorBeat
                             && System.nanoTime() - t0 < this.msPorBeat
                             && (e = MANIFIESTO.tomar()) != null) {
-                        gastados += pasear(e);
+                        // [DELTA] W2: las entradas PROMO completan futuros (⊘ applyStep ni
+                        // cache: la mutacion es local y el CAS arbitra); el resto es el walk
+                        // de W1. Cada promo consume 1 unidad de presupuesto (producto ~0.5 ms).
+                        if (e.promo) {
+                            OrganelliumPromocion.intento(e, this.cm, this.level);
+                            gastados += 1;
+                        } else {
+                            gastados += pasear(e);
+                        }
                     }
                 } catch (Throwable latido) {
                     // LA LEY DE CORAZON (22-10): una excepcion no puede matar el hilo — el
@@ -203,8 +224,15 @@ public final class OrganelliumPaseador implements Runnable {
             }
         } finally {
             liberarEscaladas();
+            OrganelliumPromocion.limpiar(); // ⊘ heredar dormidos ni enganches muertos al next run
             LOGGER.info("[paseo] parado. {}", PaseoContadores.resumen());
         }
+    }
+
+    /** Capas cuyo cuerpo es LOCAL (no lee holders fuera de la cobertura del frente). */
+    private static boolean conducible(ChunkStatus s) {
+        return s == ChunkStatus.EMPTY || s == ChunkStatus.STRUCTURE_STARTS
+                || s == ChunkStatus.BIOMES;
     }
 
     /** Devuelve los pasos (applyStep) gastados por esta entrada en este beat. */
@@ -212,7 +240,18 @@ public final class OrganelliumPaseador implements Runnable {
         int pasos = 0;
         long x = (int) (e.clave >> 32);
         long z = (int) e.clave;
-        ChunkHolder h = this.cm.getUpdatingChunkIfPresent(e.clave);
+        ChunkHolder h;
+        try {
+            h = this.cm.getUpdatingChunkIfPresent(e.clave);
+        } catch (RuntimeException rehash) {
+            // CARRERA DE REHASH (AIOOBE smoke8): `updatingChunkMap` es un fastutil abierto que
+            // el main thread rehasha MIENTRAS nosotros leemos desde el paseador (vanilla tiene
+            // la misma ventana en sus workers; nosotros nos defendemos). Se pierde un beat, no
+            // la entrada.
+            PaseoContadores.CARRERAS.incrementAndGet();
+            MANIFIESTO.reofrecir(e);
+            return pasos;
+        }
         if (h == null) {
             // El holder del anillo nace cuando el ticket echa raiz (proximos ticks): NO soltar
             // la entrada (perderla seria perder el adelanto); re-ofrecer y seguir.
@@ -237,8 +276,12 @@ public final class OrganelliumPaseador implements Runnable {
                 radioObjetivo,
                 (cx, cz) -> {
                     long k = ChunkPos.asLong(cx, cz);
-                    GenerationChunkHolder g = OrganelliumPaseador.this.cm
-                            .getUpdatingChunkIfPresent(k);
+                    GenerationChunkHolder g;
+                    try {
+                        g = OrganelliumPaseador.this.cm.getUpdatingChunkIfPresent(k);
+                    } catch (RuntimeException rehash) {
+                        return null; // carrera de rehash del mapa (vease arriba): vecino invisible
+                    }
                     if (g == null) {
                         return null;
                     }
@@ -274,10 +317,15 @@ public final class OrganelliumPaseador implements Runnable {
                     return pasos;
                 }
                 if (h.isStatusDisallowed(next)) {
+                    // ¿TECHO O WAITING? `generationStatus(nivel)` es la funcion PUBLICA con la que
+                    // vanilla mismo deriva el techo del nivel de ticket. Si `next` pasa de techo,
+                    // NO hay nada que escalar: el chunk ya esta tan lejos del jugador como su
+                    // gradiente permite (los 19M de rotaciones del diag8 eran esto). Solo se
+                    // escala (y rota) cuando el holder aun NO tiene permiso alguno.
                     ChunkStatus techo = ChunkLevel.generationStatus(h.getTicketLevel());
                     if (techo != null && next.isAfter(techo)) {
                         PaseoContadores.TECHOS.incrementAndGet();
-                        return pasos; // techo del gradiente: ni escalar sirve
+                        return pasos;
                     }
                     escalar(x, z, next, e.clave);
                     long sp = PaseoContadores.SIN_PERMISO.incrementAndGet();
@@ -287,6 +335,18 @@ public final class OrganelliumPaseador implements Runnable {
                     }
                     MANIFIESTO.reofrecir(e);
                     return pasos;
+                }
+                // === BLINDAJE SR (promo_smoke2, sangre de la (-9,0)): el cuerpo de
+                // STRUCTURE_REFERENCES lee holders de estructura a r8+ que NI mi anillo NI el
+                // gradiente garantizan -> IAE/ReportedException -> ChunkMap QUIEMA el bump antes
+                // de lanzar (L64 de GenerationChunkHolder: CAS primero, apply despues) -> cadena
+                // huerfana -> SIN DONE. El paseo solo conduce capas de cuerpo LOCAL:
+                // EMPTY (load propio), SS (struct starts: lee su propio chunk) y BIOMES
+                // (initBiomes: sampler propio + blender, ⊘ holders ajenos). SR/NOISE/SURFACE:
+                // ⊘ perseguirlas - el wake es dueno (y desde W2, la promo). ===
+                if (!conducible(next)) {
+                    PaseoContadores.NO_CONDUCE.incrementAndGet();
+                    return pasos; // ⊘ re-ofrecer: giraria eterno sobre la capa prohibida
                 }
                 CompletableFuture<ChunkResult<ChunkAccess>> f;
                 ChunkStep step = ChunkPyramid.GENERATION_PYRAMID.getStepTo(next);

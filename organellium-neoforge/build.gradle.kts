@@ -133,6 +133,8 @@ tasks.withType<Test>().configureEach {
     // flag nuevo = ambas zonas, mismo commit).
     providers.systemProperty("organellium.paseo").orNull
         ?.let { systemProperty("organellium.paseo", it) }
+    providers.systemProperty("organellium.paseo.promo").orNull
+        ?.let { systemProperty("organellium.paseo.promo", it) }
     providers.systemProperty("organellium.paseo.objetivo").orNull
         ?.let { systemProperty("organellium.paseo.objetivo", it) }
     // [DELTA] (2026-10-26) R2-c1 al TEST tambien: la falsacion del gigante se corre primero
@@ -1100,6 +1102,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // [DELTA] (2026-10-27) ADR-0019 PASEO (generacion push): set completo al game JVM.
         listOf(
             "organellium.paseo",
+            "organellium.paseo.promo",
             "organellium.paseo.pasos",
             "organellium.paseo.ms",
             "organellium.paseo.beatMs",

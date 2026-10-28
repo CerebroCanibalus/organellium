@@ -29,6 +29,8 @@ public final class PaseoContadores {
     public static final AtomicLong CARRERAS = new AtomicLong();
     /** Resultado de error en futuro completo (se re-entrega al wake vanilla). */
     public static final AtomicLong ERRORADAS = new AtomicLong();
+    /** Capas NO conduribles por el walk (SR/NOISE/SURFACE: cuerpo lee lejos) - soltar, ⊘ girar. */
+    public static final AtomicLong NO_CONDUCE = new AtomicLong();
     /** Entradas soltadas por techo del gradiente (el paseo no puede ni debe forzarlo). */
     public static final AtomicLong TECHOS = new AtomicLong();
     /** Fallos del beat (el hilo es inmortal: los cuenta, loguea y sigue). */
@@ -38,6 +40,28 @@ public final class PaseoContadores {
     /** Max historico de la cola del manifiesto. */
     public static final AtomicLong COLA_MAX = new AtomicLong();
 
+    // === [DELTA] W2 PROMO (paseo-pushgen §4-W2): contadores del completado de futuros en el
+    // beat del productor. La lectura de diseno es GANADAS (chunks cruzados sin hops de mailbox)
+    // y FALLOS (el bump ganado que tuvo que completar cicatriz-adentro: debe ser 0 o el mundo
+    // esta mintiendo - la paridad lo caza). (μ_μ)
+    /** Chunks promocionados (futuros NOISE/SURFACE completados por la promo). */
+    public static final AtomicLong PROMO_GANADAS = new AtomicLong();
+    /** CAS perdido (vanilla gano el bump o ya estaba en vuelo): se suelta, el wake es dueno. */
+    public static final AtomicLong PROMO_PERDIDAS = new AtomicLong();
+    /** PADRE (BIOMES/NOISE) aun sin futuro: reencolar barato - la rotacion es la cola de espera. */
+    public static final AtomicLong PROMO_EN_CURSO = new AtomicLong();
+    /** Llegamos TARDE (el status ya estaba completo al intentar): la carrera la gano vanilla. */
+    public static final AtomicLong PROMO_TARDE = new AtomicLong();
+    /** Promociones despertadas por EVENTO (thenRun del ancestro) vs por.sleep: quien manda. */
+    public static final AtomicLong PROMO_EVENTOS = new AtomicLong();
+    /** Sin cuadro residente / celda condenada / motor apagado: se suelta (vanilla lo sirve). */
+    public static final AtomicLong PROMO_SIN_PRODUCTO = new AtomicLong();
+    /** El chunk ya tenia el futuro (o no es ProtoChunk): nada que promocionar. */
+    public static final AtomicLong PROMO_YA_DADO = new AtomicLong();
+    /** Ley anti-hueco disparada: servir devolvio false o lanzo DESPUES del bump -> se completo
+     *  igual (cicatriz). ⊘ silencio: cada unidad es un bug de pre-check por nombrar. */
+    public static final AtomicLong PROMO_FALLOS = new AtomicLong();
+
     public static String resumen() {
         return "ofrecidas=" + OFRECIDAS.get() + " pasos=" + PASOS.get()
                 + " cumplidas=" + CUMPLIDAS.get() + " yaHechas=" + YA_HECHAS.get()
@@ -45,7 +69,12 @@ public final class PaseoContadores {
                 + " escaladas=" + ESCALADAS.get() + " techos=" + TECHOS.get()
                 + " sinHolder=" + SIN_HOLDER.get()
                 + " carreras=" + CARRERAS.get() + " erradas=" + ERRORADAS.get()
+                + " noConduce=" + NO_CONDUCE.get()
                 + " latidosFallecidos=" + FALLOS.get()
+                + " promo(g=" + PROMO_GANADAS.get() + "/p=" + PROMO_PERDIDAS.get()
+                + "/ec=" + PROMO_EN_CURSO.get() + "/sp=" + PROMO_SIN_PRODUCTO.get()
+                + "/yd=" + PROMO_YA_DADO.get() + "/fl=" + PROMO_FALLOS.get()
+                + "/tarde=" + PROMO_TARDE.get() + "/ev=" + PROMO_EVENTOS.get() + ")"
                 + " colaMax=" + COLA_MAX.get();
     }
 }

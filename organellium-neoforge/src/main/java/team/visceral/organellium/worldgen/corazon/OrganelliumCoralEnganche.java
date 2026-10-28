@@ -420,10 +420,24 @@ public final class OrganelliumCoralEnganche {
         }
         est.cuadros.put(celda.clave(), cuadro);
         est.producidas++;
+        // [DELTA] (2026-10-27) ADR-0019 W2-fix (cicatrices w2ab fl=2): CON PRODUCTO EN LA MANO
+        // LA CELDA YA NO PUEDE SER CONDENADA. El camino de espera-con-plazo hacia
+        // putIfAbsent(FALSE) despues de agotarse; si el cuadro caia en ese Milisegundo, la
+        // celda quedaba "decidida vanilla" CON cuadro residente - y la promo (u otro chunk por
+        // el gancho) leia FALSE y cedia lo que ya tenia producto. putIfAbsent(TRUE) aqui: la
+        // condena solo puede nacer de una espera que NUNCA vio producto (decidida sigue null),
+        // y nuestra publicacion la gana por CAS. Invariante "la celda es atomica" reforzado.
+        est.decididas.putIfAbsent(celda.clave(), Boolean.TRUE);
         CeldaSync sinA = est.sync.get(celda.clave());
         if (sinA != null) {
             sinA.publicar();
         }
+        // [DELTA] (2026-10-27) ADR-0019 W2: EL MOMENTO PROMO. El cuadro ES el producto:
+        // ofrecer las 16 claves al manifiesto aqui = los futuros NOISE/SURFACE se completan
+        // en el beat del paseador ANTES de que la cadena reactiva pague sus hops de mailbox.
+        // ⊘ trabajo de producto aqui (O(16) map-ops; el flag OFF = return en la 1a linea).
+        team.visceral.organellium.worldgen.paseo.OrganelliumPromocion
+                .ofrecerCeldaPublicada(celda.chunkX(), celda.chunkZ());
     }
 
     /** [DELTA] La ultima `producidas` que se logueo (para no inundar el log). */
@@ -441,6 +455,32 @@ public final class OrganelliumCoralEnganche {
     /** [DELTA] Si el enganche esta encendido y el mundo declaro el motor coral. */
     public static boolean activo(ServerLevel level) {
         return ACTIVO && estado(level) != null;
+    }
+
+    /**
+     * [DELTA] (2026-10-27) ADR-0019 W2: ¿Hay producto RESIDENTE para el chunk (chunkX,chunkZ)?
+     * La promo pregunta AQUI antes de ganar un bump: el contrato de la casa (landmine #8) es
+     * "el cuadro esta o se pide", nunca "se espera dentro del bump". TRUE = el cuadro de la
+     * celda esta publicado y la celda no fue condenada a CPU: `servir()` tiene garantizado el
+     * camino feliz (⊘ el wait acotado dentro de servir con el bump ganado = muerte en vida).
+     */
+    public static boolean productoListo(ServerLevel level, int chunkX, int chunkZ) {
+        if (!ACTIVO) {
+            return false;
+        }
+        Estado est = estado(level);
+        if (est == null || est.motorCpu) {
+            return false;
+        }
+        long clave = CorazonCeldas.de(chunkX, chunkZ).clave();
+        // W2-fix: exige CELDA COMPROMETIDA-CORAL (TRUE), no "no-condenada" (null). Con
+        // publicacion+CAS TRUE (ver `publicar`) la ventana undecided+cuadro esta cerrada;
+        // servir() post-bump ya no tiene rama FALSE (condena) que pisar: la unica restante
+        // es `motorCpu` (flip global, se loguea SOLO). El contador fl=2 de w2ab nacia aqui.
+        if (!Boolean.TRUE.equals(est.decididas.get(clave))) {
+            return false;
+        }
+        return est.cuadros.containsKey(clave);
     }
 
     /**
@@ -916,12 +956,20 @@ public final class OrganelliumCoralEnganche {
                     } else if (c != null) {
                         nuevo.cuadros.put(celda.clave(), c);
                         nuevo.producidas++;
+                        // [DELTA] W2-fix: mismo candado TRUE que `Estado.publicar` (vease alla).
+                        nuevo.decididas.putIfAbsent(celda.clave(), Boolean.TRUE);
                         // [DELTA] (2026-10-23) PUBLICAR en la autoridad unica: desde este instante
                         // los chunks de la celda ya pueden servirse.
                         CeldaSync sin = nuevo.sync.get(celda.clave());
                         if (sin != null) {
                             sin.publicar();
                         }
+                        // [DELTA] (2026-10-27) ADR-0019 W2: este es el SEGUNDO punto de publicacion
+                        // (camino directo del latido, ⊘ pipeline): la promo debe nacer en AMBOS o
+                        // nunca llega (promo_smoke1: g=p=ec=sp=yd=fl=0 con el flag ON - el hook de
+                        // `Estado.publicar` no cubria esta via).
+                        team.visceral.organellium.worldgen.paseo.OrganelliumPromocion
+                                .ofrecerCeldaPublicada(celda.chunkX(), celda.chunkZ());
                         // [DELTA] (2026-10-23) LA SONDA DE FRECUENCIA, cada 16 celdas: es el unico
                         // sitio donde se ve el TIPO DE CAMBIO (celdas/s contra chunks/s) sin esperar
                         // al final de la corrida.
