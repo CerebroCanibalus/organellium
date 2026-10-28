@@ -58,7 +58,7 @@ public final class OrganelliumCoralEnganche {
 
     /** El interruptor del enganche (ausente = false: el coral NO toca el pipeline). */
     public static final boolean ACTIVO =
-            Boolean.parseBoolean(System.getProperty("organellium.coral.enabled", "false"));
+            Boolean.parseBoolean(System.getProperty("organellium.coral.enabled", "true"));
 
     // [LAPIDA] (2026-10-24) El PREWARM del Corazon (las 8 vecinas) ELIMINADO por orden del
     // General: MEDIDO hit 0,45 con el vs 0,62 sin el (prewarmoff) — multiplicaba la demanda
