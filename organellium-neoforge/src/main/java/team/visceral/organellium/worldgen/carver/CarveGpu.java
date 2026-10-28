@@ -28,8 +28,13 @@ public final class CarveGpu {
 
     private static final String KERNEL = "/assets/organellium/gpu/carve.cl";
 
-    /** Capacidad por chunk = bloques maximos de una columna de generacion (16*16*depth). (mu_mu) */
-    public static final int CAP = 16 * 16 * 384;
+    /**
+     * Capacidad por chunk. NO es el maximo teorico (98304): medido 28/10, reservar eso por chunk
+     * son 786 KB de buffer + 786 KB de readback POR CHUNK (625 chunks = ~1 GB de trafico, tasa
+     * 10,6 ch/s). Un chunk tallado suele producir cientos de posiciones; 16k es holgado y si se
+     * desborda se cae a CPU y se cuenta. (x_x)
+     */
+    public static final int CAP = 16384;
 
     public static final AtomicLong LOTES = new AtomicLong();
     public static final AtomicLong CHUNKS = new AtomicLong();
@@ -181,23 +186,22 @@ public final class CarveGpu {
             total += c;
         }
 
-        ByteBuffer bOut = BufferUtils.createByteBuffer(nChunks * CAP * 8);
-        if (clEnqueueReadBuffer(dev.queue(), bufOut, true, 0, bOut, (PointerBuffer) null,
-                (PointerBuffer) null) != CL_SUCCESS) {
-            roto = true;
-            CAIDAS.incrementAndGet();
-            return null;
-        }
-        LongBuffer longs = bOut.asLongBuffer();
         long[][] salida = new long[nChunks][];
-        int pos = 0;
         for (int i = 0; i < nChunks; i++) {
             int c = counts.get(i);
             long[] chunk = new long[c];
-            longs.position(pos);
-            longs.get(chunk);
+            if (c > 0) {
+                // Solo se copian los c longs usados del slot i: el resto del buffer no se toca.
+                ByteBuffer trozo = BufferUtils.createByteBuffer(c * 8);
+                if (clEnqueueReadBuffer(dev.queue(), bufOut, true, (long) i * CAP * 8L, trozo,
+                        (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
+                    roto = true;
+                    CAIDAS.incrementAndGet();
+                    return null;
+                }
+                trozo.asLongBuffer().get(chunk);
+            }
             salida[i] = chunk;
-            pos += CAP;
         }
         LOTES.incrementAndGet();
         CHUNKS.addAndGet(nChunks);
