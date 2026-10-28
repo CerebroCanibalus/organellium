@@ -29,7 +29,6 @@ package team.visceral.organellium.worldgen.mixin.server;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import java.util.function.Supplier;
-import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.biome.BiomeGenerationSettings;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import org.spongepowered.asm.mixin.Mixin;
@@ -49,9 +48,14 @@ public abstract class NoiseBasedChunkGeneratorCarversBiomaMixin {
     @WrapOperation(
             method = "applyCarvers",
             at = @At(value = "INVOKE",
-                    target = "Lnet/minecraft/world/level/WorldGenLevel;getChunk(II)"
+                    // OJO: el receptor es `WorldGenRegion` (el PRIMER parametro de applyCarvers), no
+                    // `WorldGenLevel`. Con el owner equivocado el inyector no encuentra la llamada y
+                    // `defaultRequire=1` tumba el TRANSFORM de la clase entera: el sintoma es que el
+                    // mundo no arranca y no se genera NADA. Medido en G7. (x_x)
+                    target = "Lnet/minecraft/server/level/WorldGenRegion;getChunk(II)"
                             + "Lnet/minecraft/world/level/chunk/ChunkAccess;"))
-    private static ChunkAccess organellium$vecinoOpcional(WorldGenLevel nivel, int x, int z,
+    private static ChunkAccess organellium$vecinoOpcional(net.minecraft.server.level.WorldGenRegion nivel,
+                                                          int x, int z,
                                                           Operation<ChunkAccess> original) {
         if (!organellium$activo()) {
             return original.call(nivel, x, z);
