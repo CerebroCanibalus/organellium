@@ -447,6 +447,11 @@ neoForge {
                 "organellium.ribosome.regionio",
                 "organellium.ribosome.ore",
                 "organellium.ribosome.stats",
+                // [TERRITORIO B] CARVERS POR CELDA (3 claves declaradas por el agente B, rama
+                // feat/carvers-gpu). Sin ellas el `-D` muere y el gate de CARVERS mide humo. (x_x)
+                "organellium.carvers.gpu.celda",
+                "organellium.carvers.gpu.celda.cache",
+                "organellium.carvers.gpu.celda.cola",
                 // [TERRITORIO A] ESTRUCTURAS (9 claves declaradas por el agente A, rama
                 // feat/estructuras-gpu). Sin esto el `-D` muere y el gate del 74 % mide humo. (x_x)
                 "organellium.estructuras.plantillas.vram",
