@@ -5,7 +5,8 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "IHeightmapWriter",
-    "MixinPolisomaHeightmap"
+    "MixinPolisomaHeightmap",
+    "MixinPolisomaOre"
   ],
   "client": [],
   "server": []

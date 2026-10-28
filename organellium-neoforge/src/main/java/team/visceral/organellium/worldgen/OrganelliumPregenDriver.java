@@ -777,6 +777,8 @@ public final class OrganelliumPregenDriver {
         LOGGER.info("[Pregen] OLEADA {}", team.visceral.organellium.worldgen.pastor.PastorOleada.resumen());
         // [DELTA] (2026-10-28) fila de la BOMBA (N drains; hilos=0 con la bandera OFF). (o_o)
         LOGGER.info("[Pregen] BOMBA {}", team.visceral.organellium.worldgen.pastor.PastorBomba.resumen());
+        // [DELTA] (2026-10-28) fila de POLISOMA (0 venas con la bandera OFF). (o_o)
+        LOGGER.info("[Pregen] POLISOMA {}", team.visceral.organellium.polisoma.PolisomaSonda.resumen());
         // [DELTA] (2026-10-18) F1b.4: MEDIDOR GLOBAL DE TRABAJO (inmune a los puntos ciegos).
         // Por que: la tabla `phases:` mide DESPACHO, no trabajo (BIOMES figura 0,10ms y su trabajo
         // real es ~10,5ms segun [SyncBiomes]; NOISE=0,049ms es ceguera, no un dato). Con eso,
