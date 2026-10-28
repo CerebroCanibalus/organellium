@@ -25,7 +25,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.carver.CarvingContext;
-import net.minecraft.world.level.levelgen.carver.CaveCarverConfiguration;
+import net.minecraft.world.level.levelgen.carver.CarverConfiguration;
 import net.minecraft.world.level.biome.Biome;
 import org.apache.commons.lang3.mutable.MutableBoolean;
 
@@ -38,7 +38,7 @@ public final class CarveApply {
      * Aplica las posiciones EN ORDEN (mismo contrato que la mascara de vanilla). Devuelve true si
      * se tallo algo (equivalente al `flag` de carveEllipsoid). (o_-)
      */
-    public static boolean aplicar(long[] posiciones, CaveCarverConfiguration cfg, CarvingContext ctx,
+    public static boolean aplicar(long[] posiciones, CarverConfiguration cfg, CarvingContext ctx,
                                   ChunkAccess chunk, Function<BlockPos, Holder<Biome>> biomas,
                                   Aquifer acuifero, CarvingMask mascara) {
         boolean flag = false;
@@ -62,7 +62,7 @@ public final class CarveApply {
     }
 
     /** WorldCarver.carveBlock (L131-174), sin la rama de debug. (o_O) */
-    private static boolean carveBlock(CaveCarverConfiguration cfg, CarvingContext ctx, ChunkAccess chunk,
+    private static boolean carveBlock(CarverConfiguration cfg, CarvingContext ctx, ChunkAccess chunk,
                                       Function<BlockPos, Holder<Biome>> biomas,
                                       BlockPos.MutableBlockPos pos, BlockPos.MutableBlockPos abajo,
                                       Aquifer acuifero, MutableBoolean mutado) {
@@ -96,7 +96,7 @@ public final class CarveApply {
     }
 
     /** WorldCarver.getCarveState (L176-190): lava por debajo del nivel, si no el acuifero. (mu_mu) */
-    private static BlockState getCarveState(CaveCarverConfiguration cfg, CarvingContext ctx,
+    private static BlockState getCarveState(CarverConfiguration cfg, CarvingContext ctx,
                                             BlockPos.MutableBlockPos pos, Aquifer acuifero) {
         if (pos.getY() <= cfg.lavaLevel.resolveY(ctx)) {
             return Blocks.LAVA.defaultBlockState(); // == createLegacyBlock (nivel 0) (mu_mu)

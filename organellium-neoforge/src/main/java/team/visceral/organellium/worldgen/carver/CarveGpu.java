@@ -58,8 +58,8 @@ public final class CarveGpu {
      * @param coords     chunkX, chunkZ por chunk
      * @return un long[] por chunk (en orden de vanilla), o null si la GPU no puede
      */
-    public static long[][] grafos(double[] elipsoides, int[] rango, int[] coords,
-                                  int minY, int genDepth) {
+    public static long[][] grafos(double[] elipsoides, double[] anchuras, int[] rango,
+                                  int[] coords, int minY, int genDepth) {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (!dev.isAvailable() || roto) {
             return null;
@@ -74,6 +74,11 @@ public final class CarveGpu {
         }
 
         IntBuffer err = BufferUtils.createIntBuffer(1);
+        if (anchuras.length == 0) {
+            anchuras = new double[]{1.0}; // buffer no vacio: OpenCL no admite tamano 0 (o_-)
+        }
+        ByteBuffer bAnch = BufferUtils.createByteBuffer(anchuras.length * 8);
+        bAnch.asDoubleBuffer().put(anchuras);
         ByteBuffer bElip = BufferUtils.createByteBuffer(elipsoides.length * 8);
         bElip.asDoubleBuffer().put(elipsoides);
         ByteBuffer bRango = BufferUtils.createByteBuffer(rango.length * 4);
@@ -82,12 +87,15 @@ public final class CarveGpu {
         bCoords.asIntBuffer().put(coords);
 
         long bufElip = 0;
+        long bufAnch = 0;
         long bufRango = 0;
         long bufCoords = 0;
         long bufOut = 0;
         long bufCount = 0;
         long kern = 0;
         try {
+            bufAnch = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
+                    bAnch, err);
             bufElip = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
                     bElip, err);
             bufRango = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
@@ -97,7 +105,7 @@ public final class CarveGpu {
             bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
                     (long) nChunks * CAP * 8L, err);
             bufCount = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY, (long) nChunks * 4L, err);
-            if (bufElip == 0 || bufRango == 0 || bufCoords == 0 || bufOut == 0 || bufCount == 0
+            if (bufAnch == 0 || bufElip == 0 || bufRango == 0 || bufCoords == 0 || bufOut == 0 || bufCount == 0
                     || err.get(0) != CL_SUCCESS) {
                 CAIDAS.incrementAndGet();
                 return null;
@@ -112,13 +120,14 @@ public final class CarveGpu {
             }
             kern = k;
             clSetKernelArg1p(k, 0, bufElip);
-            clSetKernelArg1p(k, 1, bufRango);
-            clSetKernelArg1p(k, 2, bufCoords);
-            clSetKernelArg1p(k, 3, bufOut);
-            clSetKernelArg1p(k, 4, bufCount);
-            clSetKernelArg1i(k, 5, CAP);
-            clSetKernelArg1i(k, 6, minY);
-            clSetKernelArg1i(k, 7, genDepth);
+            clSetKernelArg1p(k, 1, bufAnch);
+            clSetKernelArg1p(k, 2, bufRango);
+            clSetKernelArg1p(k, 3, bufCoords);
+            clSetKernelArg1p(k, 4, bufOut);
+            clSetKernelArg1p(k, 5, bufCount);
+            clSetKernelArg1i(k, 6, CAP);
+            clSetKernelArg1i(k, 7, minY);
+            clSetKernelArg1i(k, 8, genDepth);
             return lanzar(dev, k, nChunks, bufOut, bufCount);
         } catch (Throwable t) {
             roto = true;
@@ -128,7 +137,7 @@ public final class CarveGpu {
             if (kern != 0) {
                 clReleaseKernel(kern);
             }
-            for (long b : new long[]{bufElip, bufRango, bufCoords, bufOut, bufCount}) {
+            for (long b : new long[]{bufAnch, bufElip, bufRango, bufCoords, bufOut, bufCount}) {
                 if (b != 0) {
                     clReleaseMemObject(b);
                 }

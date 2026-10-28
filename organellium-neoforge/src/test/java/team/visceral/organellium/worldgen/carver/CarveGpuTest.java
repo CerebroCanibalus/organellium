@@ -85,7 +85,7 @@ class CarveGpuTest {
             }
 
             double[] elipsoides = java.util.Arrays.copyOf(acumulado, dobles);
-            long[][] gpu = CarveGpu.grafos(elipsoides, rango, coords, MIN_Y, DEPTH);
+            long[][] gpu = CarveGpu.grafos(elipsoides, new double[0], rango, coords, MIN_Y, DEPTH);
             assertNotNull(gpu, "el host GPU devolvio null (build/buffers): " + CarveGpu.resumen());
 
             for (int c = 0; c < n; c++) {
