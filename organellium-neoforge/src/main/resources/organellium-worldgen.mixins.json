@@ -15,7 +15,8 @@
     "worldgen_threading.MixinEstructurasReferences",
     "worldgen_threading.MixinEstructurasStarts",
     "worldgen_threading.MixinEstructurasPlacementAcceso",
-    "worldgen_threading.MixinEstructurasPlantillaAcceso"
+    "worldgen_threading.MixinEstructurasPlantillaAcceso",
+    "server.ChunkStepPiramideMixin"
   ],
   "server": [
     "server.NoiseBasedChunkGeneratorCarversMixin",

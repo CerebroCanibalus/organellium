@@ -434,6 +434,11 @@ neoForge {
             providers.systemProperty("organellium.features.iocenso").orNull?.let {
                 systemProperty("organellium.features.iocenso", it)
             }
+            // [DELTA] (2026-10-28) LA PIRAMIDE: `false` quita el candado `SS @ 8` de los 6 steps.
+            // Default `true` (vanilla exacto). Es un experimento con puerta, no un cambio. (x_x)
+            providers.systemProperty("organellium.piramide.ss8").orNull?.let {
+                systemProperty("organellium.piramide.ss8", it)
+            }
             // [DELTA] (2026-10-28) S2 FEATURES: las banderas que el A/B necesita EN EL JVM DEL JUEGO.
             // Estan en la zona TEST del kts, pero el harness lanza `runClient` (organellium_ab.py:765)
             // y alli solo llega lo de este bloque: sin esto el A/B mide dos veces el default (L9,
