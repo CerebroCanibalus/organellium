@@ -24,13 +24,16 @@ param(
     [double]$MinMean = 6.0,
     [double]$MaxUniform = 0.97,
     [int]$Samples = 96,
+    # [DELTA] (2026-10-29) Solo unas pocas: 74 capturas por corrida es ruido, no revision.
+    # Se miran las -Pick mas RECIENTES (las de esta corrida) y ya.
+    [int]$Pick = 4,
     [switch]$Json
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
-$files = Get-ChildItem -Path $Dir -Filter *.png -ErrorAction SilentlyContinue | Sort-Object Name
+$files = Get-ChildItem -Path $Dir -Filter *.png -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First $Pick
 if (-not $files) { Write-Error "sin PNGs en $Dir"; exit 2 }
 
 $bad = 0
