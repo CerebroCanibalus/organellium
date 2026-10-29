@@ -336,16 +336,11 @@ public class RenderSection {
     }
 
     public DrawBuffers.DrawParameters getDrawParameters(TerrainRenderType renderType) {
-        DrawBuffers.DrawParameters params = drawParametersArray[renderType.ordinal()];
-
-        // [DELTA] (2026-10-29) F3/F4: la vista se ata a SU registro de la tabla del area. A partir de
-        // aqui los cuatro enteros viven en memoria contigua (32 B por seccion y tipo), lista para
-        // subirse a un SSBO, y no en el objeto. (^-^)
-        if (this.chunkArea != null && this.tableSlot >= 0) {
-            params.bind(this.chunkArea.sectionTable(), this.tableSlot, renderType.ordinal());
-        }
-
-        return params;
+        // [DELTA] (2026-10-29) REVERTIDO: la vista sobre la tabla ROMPIA el mundo (geometria en
+        // offsets equivocados, sabanas verdes gigantes). La tabla se queda para F4, pero los
+        // parametros vuelven al objeto hasta que el slot este verificado contra el origen del
+        // area y el indice de tipo acotado. (x_x)
+        return drawParametersArray[renderType.ordinal()];
     }
 
     public void markFadeStart(long now) {

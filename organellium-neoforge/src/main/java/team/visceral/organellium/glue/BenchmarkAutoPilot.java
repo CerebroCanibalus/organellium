@@ -270,7 +270,29 @@ public final class BenchmarkAutoPilot {
         if (pendingMode != null) {
             return true;
         }
-        File req = new File(Minecraft.getInstance().gameDirectory, "benchmark-request.txt");
+        // [DELTA] (2026-10-29) EL REQUEST SE BUSCA EN VARIAS RUTAS. Medido: el cliente arranca con
+        // `--gameDir .` y su CWD cambia segun la tarea (runClient vs gametest vs IDE), asi que
+        // asumir `gameDirectory` deja el autopilot INERTE con el fichero donde uno juraria que esta
+        // (dos intentos, dos rutas, "no hay" en ambas). En vez de adivinar el CWD, se prueban los
+        // candidatos en orden y se usa el primero que exista.
+        File req = null;
+
+        for (File candidate : new File[] {
+                new File(Minecraft.getInstance().gameDirectory, "benchmark-request.txt"),
+                new File("benchmark-request.txt"),
+                new File(new File(System.getProperty("user.dir", ".")), "benchmark-request.txt"),
+                new File(new File(Minecraft.getInstance().gameDirectory, "run"), "benchmark-request.txt")}) {
+
+            if (candidate.isFile()) {
+                req = candidate;
+                LOGGER.info("Benchmark request encontrado en {}", candidate.getAbsolutePath());
+                break;
+            }
+        }
+
+        if (req == null) {
+            req = new File(Minecraft.getInstance().gameDirectory, "benchmark-request.txt");
+        }
         if (!req.isFile()) {
             LOGGER.debug("No benchmark request file found at {}", req);
             return false;
