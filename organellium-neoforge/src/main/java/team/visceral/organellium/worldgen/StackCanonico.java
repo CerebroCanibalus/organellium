@@ -84,6 +84,22 @@ public final class StackCanonico {
             {"organellium.estructuras.refs.sombra", "true"},
             {"organellium.piramide.ss8", "false"},
             {"organellium.estructuras.producto.plano", "true"},
+            // [DELTA] (2026-10-29) MONSTER ROOM: arreglo de la anticorrelacion (ver
+            // docs/analysis/monster-room-anticorrelacion.md). Pasa de **0 a 43 salas** en 1089 chunks
+            // (1 cada 25) y ademas cuesta la MITAD (220 -> 107 ms) porque valida dos planos y el
+            // perimetro en vez del volumen entero. Esto no es una apuesta de rendimiento: es un bug.
+            {"organellium.features.monsterroom.anticorrelacion", "true"},
+            // --- LO QUE **NO** ENTRA, y por que (para que nadie lo "pruebe" en tres semanas) ---
+            // threading.pool=4          : NEUTRO medido (pared +0,6 %, PhaseWork -1,5 %) con la
+            //                             barrera ya rota. El 2 del 26/10 sigue valiendo.
+            // features.chunkmemo        : funciona SOLO. Junto a ribosome.placeloop TUMBA EL
+            //                             ARRANQUE (medido: muere antes de armar el pregen). No entra
+            //                             hasta entender la interaccion.
+            // ribosome.placeloop        : idem. Individualmente arranca; en pareja no.
+            // organellium.polisoma      : es CPU (el kernel de menas NO esta escrito) y cambia el
+            //                             mundo (CBRNG). Su propio diseno predice neutral o peor.
+            // organellium.arboles.copia : el hilo de copia tarda 2,87 ms en ARRANCAR y esa latencia
+            //                             cae dentro de la ventana. El dos-tiempos inline es mejor.
             // --- luz G1 seeding: misma razon ---
             // Compite por el device y contribuye a que el coral caduque: con ella, `NOISE` =
             // 5,076 ms/chunk contra 0,243 del default. Vuelve con el arbitro (A1). (x_x)
