@@ -448,6 +448,14 @@ neoForge {
             providers.systemProperty("organellium.arboles.gpu").orNull?.let {
                 systemProperty("organellium.arboles.gpu", it)
             }
+            // [DELTA] (2026-10-28) Arboles: camino del hilo de copia, techo por arbol y perillas del pool.
+            providers.systemProperty("organellium.arboles.copia").orNull?.let { systemProperty("organellium.arboles.copia", it) }
+            providers.systemProperty("organellium.arboles.maxPorArbol").orNull?.let { systemProperty("organellium.arboles.maxPorArbol", it) }
+            providers.systemProperty("organellium.copia.hilos").orNull?.let { systemProperty("organellium.copia.hilos", it) }
+            providers.systemProperty("organellium.copia.cola").orNull?.let { systemProperty("organellium.copia.cola", it) }
+            providers.systemProperty("organellium.copia.prioridad").orNull?.let { systemProperty("organellium.copia.prioridad", it) }
+            providers.systemProperty("organellium.copia.espera").orNull?.let { systemProperty("organellium.copia.espera", it) }
+
             // [DELTA] (2026-10-28) PRODUCTO DE ALTURA: 256 alturas por (chunk, tipo), un dueno.
             providers.systemProperty("organellium.features.alturaproducto").orNull?.let {
                 systemProperty("organellium.features.alturaproducto", it)

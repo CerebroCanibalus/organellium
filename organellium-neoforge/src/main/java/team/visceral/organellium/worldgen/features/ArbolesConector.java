@@ -55,6 +55,13 @@ public final class ArbolesConector {
 
     public static final boolean ON = Boolean.getBoolean("organellium.arboles.gpu");
 
+    /**
+     * Camino del HILO DE COPIA (medido en G42: la tarea tardaba 2,87 ms en ARRANCAR, y esa latencia
+     * caia dentro de la ventana). Default OFF: encolar en el propio hilo de fase no tiene a quien
+     * despertar. Se conserva la bandera para poder comparar en el mismo build. (o_-)
+     */
+    public static final boolean COPIA = Boolean.getBoolean("organellium.arboles.copia");
+
     /** Margen del arbol respecto a su base: una copa de radio R no deberia salir muy lejos. (o_-) */
     private static final int MARGEN = 8;
 
@@ -71,9 +78,12 @@ public final class ArbolesConector {
         final WorldGenLevel nivel;
         List<ArbolesGpu.Peticion> predichas = List.of();
         CompletableFuture<List<List<ArbolGenerador.Bloque>>> futuro;
+        ArbolesGpu.Trabajo trabajo;
         final List<Pendiente> pendientes = new ArrayList<>(16);
         /** Se enciende si la prediccion dejo de servir: deja de interceptarse y se cae a CPU. (x_x) */
         boolean roto;
+        /** Cuando se PIDIO el lote: la ventana es (recogida - esto). (o_-) */
+        long tEnvio;
 
         Lote(WorldGenLevel nivel) {
             this.nivel = nivel;
@@ -95,6 +105,7 @@ public final class ArbolesConector {
     private static final java.util.concurrent.atomic.AtomicLong sobrantes = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong recalculados = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong esperaRecogidaNs = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong ventanaNs = new java.util.concurrent.atomic.AtomicLong();
 
     private ArbolesConector() {
     }
@@ -123,7 +134,12 @@ public final class ArbolesConector {
         Lote lote = new Lote(nivel);
         lote.predichas = predichas;
         if (!predichas.isEmpty()) {
-            lote.futuro = ArbolesGpu.producirAsync(predichas);
+            lote.tEnvio = System.nanoTime();
+            if (COPIA) {
+                lote.futuro = ArbolesGpu.producirAsync(predichas);
+            } else {
+                lote.trabajo = ArbolesGpu.encolar(predichas);
+            }
         }
         ACTUAL.set(lote);
     }
@@ -185,9 +201,14 @@ public final class ArbolesConector {
         }
         lotes.incrementAndGet();
         List<List<ArbolGenerador.Bloque>> generados = null;
-        if (lote.futuro != null) {
+        if (lote.futuro != null || lote.trabajo != null) {
+            if (lote.tEnvio != 0) {
+                ventanaNs.addAndGet(System.nanoTime() - lote.tEnvio);
+            }
             long t0 = System.nanoTime();
-            generados = team.visceral.organellium.worldgen.gpu.HiloCopia.recoger(lote.futuro, "arboles");
+            generados = COPIA
+                    ? team.visceral.organellium.worldgen.gpu.HiloCopia.recoger(lote.futuro, "arboles")
+                    : ArbolesGpu.recoger(lote.trabajo);
             esperaRecogidaNs.addAndGet(System.nanoTime() - t0);
         }
         boolean gpu = generados != null && generados.size() >= lote.pendientes.size();
@@ -308,7 +329,9 @@ public final class ArbolesConector {
                 + " faltantes=" + faltantes.get() + " sobrantes=" + sobrantes.get()
                 + " recalculados=" + recalculados.get()
                 + " despachos=" + ArbolesGpu.despachos()
+                + " ventanaMs=" + (ventanaNs.get() / 1_000_000L)
                 + " esperaMs=" + (esperaRecogidaNs.get() / 1_000_000L)
+                + " encolarMs=" + ArbolesGpu.encolarMs()
                 + " gpuMs=" + ArbolesGpu.esperaMs()
                 + " " + team.visceral.organellium.worldgen.gpu.HiloCopia.resumen()
                 + (ON ? "" : " (OFF)");

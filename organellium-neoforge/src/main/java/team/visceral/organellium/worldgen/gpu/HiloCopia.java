@@ -63,6 +63,10 @@ public final class HiloCopia {
     private static final AtomicLong COPIA_NS = new AtomicLong();
     private static final AtomicLong TURNO = new AtomicLong();
 
+    /** SONDA con nombre propio: latencia de ARRANQUE (pedido -> empieza a ejecutarse). Si esto es
+     * grande con las colas vacias, el problema es el planificador y no la cola. (o_-) */
+    private static final AtomicLong ARRANQUE_NS = new AtomicLong();
+
     private static volatile HiloCopia[] trabajadores;
 
     private final LinkedBlockingQueue<Runnable> cola = new LinkedBlockingQueue<>();
@@ -71,9 +75,13 @@ public final class HiloCopia {
     private HiloCopia(int indice) {
         this.hilo = new Thread(this::bucle, "organellium-gpu-copia-" + indice);
         this.hilo.setDaemon(true);
-        // Por debajo del hilo de fase: la copia nunca le roba el nucleo a quien la espera.
-        this.hilo.setPriority(Math.max(Thread.MIN_PRIORITY,
-                Integer.getInteger("organellium.copia.prioridad", Thread.NORM_PRIORITY - 1)));
+        // POR ENCIMA del hilo de fase, no por debajo. Medido en G41: con prioridad NORM-1 el hilo
+        // parkado tardaba **6,9 ms** en arrancar con las colas VACIAS, porque la maquina va
+        // sobre-suscrita y un hilo de prioridad baja espera a que los workers suelten nucleo. Y el
+        // que espera es la fase: este hilo ES la ruta critica. Cuando esta esperando al device esta
+        // parkado, asi que subirlo no le roba CPU a nadie. (x_x)
+        this.hilo.setPriority(Math.min(Thread.MAX_PRIORITY,
+                Integer.getInteger("organellium.copia.prioridad", Thread.NORM_PRIORITY + 1)));
         this.hilo.start();
     }
 
@@ -140,7 +148,9 @@ public final class HiloCopia {
         }
         CompletableFuture<T> futuro = new CompletableFuture<>();
         COPIAS.incrementAndGet();
+        long tEnvio = System.nanoTime();
         elegido.cola.add(() -> {
+            ARRANQUE_NS.addAndGet(System.nanoTime() - tEnvio);
             long t0 = System.nanoTime();
             try {
                 futuro.complete(seguro(trabajo));
@@ -192,6 +202,7 @@ public final class HiloCopia {
         }
         return "copias=" + COPIAS.get() + " inline=" + INLINE.get()
                 + " sinResultado=" + SIN_RESULTADO.get()
+                + " arranqueMs=" + (ARRANQUE_NS.get() / 1_000_000L)
                 + " esperaCopiaMs=" + (ESPERA_NS.get() / 1_000_000L)
                 + " trabajoMs=" + (COPIA_NS.get() / 1_000_000L)
                 + " hilos=" + (hilos == null ? 0 : hilos.length)

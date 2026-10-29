@@ -92,6 +92,9 @@ public final class ArbolesGpu {
      */
     private static final AtomicLong esperaNs = new AtomicLong();
 
+    /** SONDA: coste de ENCOLAR en el hilo de fase (params + args + enqueue). Debe ser microsegundos. */
+    private static final AtomicLong encolarNs = new AtomicLong();
+
     private ArbolesGpu() {
     }
 
@@ -144,6 +147,11 @@ public final class ArbolesGpu {
         return esperaNs.get() / 1_000_000L;
     }
 
+    /** Milisegundos acumulados ENCOLANDO en el hilo de fase. Debe ser microsegundos por lote. (o_-) */
+    public static long encolarMs() {
+        return encolarNs.get() / 1_000_000L;
+    }
+
     /**
      * Genera un lote. Devuelve una lista por arbol (vacia si el arbol no escribio nada) o `null` si
      * no hay device / fallo la compilacion. (^o^)
@@ -156,17 +164,16 @@ public final class ArbolesGpu {
         if (dev == null || !dev.isAvailable()) {
             return null;
         }
-        // INLINE: la cola es dedicada y los buffers son del hilo, asi que no hay nada que serializar.
-        // Pasar por el despachador solo metia un salto de hilo y la prioridad del esqueleto (detras
-        // del coral, que es cuadro). (o_-)
+        // INLINE: cola por hilo y buffers del hilo, asi que no hay nada que serializar ni a quien
+        // despertar. `encolar` + `recoger` es el mismo camino que usa la fase, solo que sin ventana.
         if (peticiones.size() <= MAX_LOTE) {
-            return despachar(dev, peticiones);
+            return recoger(encolar(peticiones));
         }
         List<List<ArbolGenerador.Bloque>> todo = new ArrayList<>(peticiones.size());
         for (int i = 0; i < peticiones.size(); i += MAX_LOTE) {
             List<ArbolesGpu.Peticion> trozo =
                     peticiones.subList(i, Math.min(peticiones.size(), i + MAX_LOTE));
-            List<List<ArbolGenerador.Bloque>> parte = despachar(dev, trozo);
+            List<List<ArbolGenerador.Bloque>> parte = recoger(encolar(trozo));
             if (parte == null) {
                 return null;
             }
@@ -197,8 +204,39 @@ public final class ArbolesGpu {
                 () -> producirDirecto(peticiones));
     }
 
-    private static List<List<ArbolGenerador.Bloque>> despachar(OrganelliumGpuDevice dev,
-                                                               List<Peticion> peticiones) {
+    /**
+     * UN DESPACHO EN DOS TIEMPOS: `encolar` en el HEAD de la fase, `recoger` al RETURN.
+     *
+     * <p>Esto es L20 al pie de la letra y ademas quita el salto de hilo. Medido en G41/G42: el hilo de
+     * copia tardaba **2,87 ms en ARRANCAR** (con la prioridad ya subida) y esa latencia caia entera
+     * dentro de la ventana. Encolando en el propio hilo de fase no hay a quien despertar: el kernel
+     * esta en el device desde el primer milisegundo de la fase. (^o^)</p>
+     */
+    public static final class Trabajo {
+        final Taller taller;
+        final List<Peticion> peticiones;
+        final long cola;
+        final int n;
+        final int maxTotal;
+
+        Trabajo(Taller taller, List<Peticion> peticiones, long cola, int n, int maxTotal) {
+            this.taller = taller;
+            this.peticiones = peticiones;
+            this.cola = cola;
+            this.n = n;
+            this.maxTotal = maxTotal;
+        }
+    }
+
+    /** Encola el lote SIN esperar. Devuelve el trabajo pendiente o `null` si no hay GPU. (o_-) */
+    public static Trabajo encolar(List<Peticion> peticiones) {
+        if (peticiones == null || peticiones.isEmpty()) {
+            return null;
+        }
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        if (dev == null || !dev.isAvailable()) {
+            return null;
+        }
         long prog = programa(dev);
         if (prog == 0) {
             return null;
@@ -206,8 +244,8 @@ public final class ArbolesGpu {
         int n = peticiones.size();
         int maxTotal = n * MAX_POR_ARBOL;
 
-        // COLA POR HILO: los hilos de copia son varios y cada uno tiene la suya. Compartir una sola
-        // hacia que el clFinish de uno esperase el trabajo de los otros (el problema de G34). (x_x)
+        // COLA POR HILO: cada worker de worldgen tiene la suya, asi que una espera no paga el trabajo
+        // de otro (el problema de G34). (x_x)
         long cola = dev.colaHilo();
         Taller t = taller(dev, prog, n, maxTotal);
         if (t == null) {
@@ -282,10 +320,31 @@ public final class ArbolesGpu {
                 fallar("NDRange", e);
                 return null;
             }
-            // SIN clFinish: la cola es IN-ORDER (propiedadesCola solo anade profiling), asi que la
-            // primera lectura BLOQUEANTE ya espera al kernel. Un clFinish delante era un viaje
-            // host<->device entero de mas, y con 732 despachos eso se nota. (o_-)
+            // AQUI SE ACABA `encolar`: el kernel esta ENCOLADO y el device lo correra cuando pueda.
+            // De aqui al RETURN de la fase hay ~8 ms de trabajo de CPU en los que cabe. (^o^)
+            return new Trabajo(t, peticiones, cola, n, maxTotal);
+        } finally {
+            encolarNs.addAndGet(System.nanoTime() - t0);
+        }
+    }
 
+    /**
+     * Recoge el lote. La PRIMERA lectura bloqueante ya espera al kernel (la cola es IN-ORDER, ver
+     * `propiedadesCola`), asi que no hace falta `clFinish`: era un viaje host<->device entero de mas
+     * por despacho y son 732. Si el kernel termino durante la fase, esto es solo copia. (o_-)
+     */
+    public static List<List<ArbolGenerador.Bloque>> recoger(Trabajo w) {
+        if (w == null) {
+            return null;
+        }
+        Taller t = w.taller;
+        long cola = w.cola;
+        int n = w.n;
+        int maxTotal = w.maxTotal;
+        List<Peticion> peticiones = w.peticiones;
+        long t0 = System.nanoTime();
+        try {
+            int e;
             // 3) LECTURAS: el contador primero (16 B, dice cuanto hay), luego la salida de una vez.
             ByteBuffer cuentaLeida = t.hostContador;
             cuentaLeida.clear();
