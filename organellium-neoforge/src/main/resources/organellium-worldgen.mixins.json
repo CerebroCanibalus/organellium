@@ -33,6 +33,7 @@
     "server.ChunkStatusTasksFeaturesMixin",
     "server.ChunkGeneratorPrediccionMixin",
     "server.OreFeatureRepartoMixin",
+    "server.MonsterRoomAnticorrelacionMixin",
     "server.WorldGenRegionCapturaMixin"
   ]
 }

@@ -39,6 +39,17 @@ public final class ChunkBuildStats {
     private static final LongAdder BUILD_TOTAL_NANOS = new LongAdder();
     private static final AtomicIntegerArray BUILD_HISTOGRAM = new AtomicIntegerArray(BUCKETS);
 
+    // [DELTA] (2026-10-29) Seccion VACIA (region nula: no hay nada que meshear) aparte de la REAL.
+    // Medido en la primera corrida: el p50 salia 0,05 ms porque MAS DE LA MITAD de las
+    // construcciones son secciones vacias que salen por el early-return; metidas en la misma
+    // media, el coste por seccion real se vuelve invisible. Un termometro que mezcla las dos
+    // poblaciones miente justo en el numero que se quiere vigilar. (μ_μ)
+    private static final LongAdder EMPTY_COUNT = new LongAdder();
+    private static final LongAdder EMPTY_TOTAL_NANOS = new LongAdder();
+    private static final LongAdder REAL_COUNT = new LongAdder();
+    private static final LongAdder REAL_TOTAL_NANOS = new LongAdder();
+    private static final AtomicIntegerArray REAL_HISTOGRAM = new AtomicIntegerArray(BUCKETS);
+
     private static final LongAdder SORT_PASSES = new LongAdder();
     private static final LongAdder SORT_ACCEPTED = new LongAdder();
     private static final LongAdder SORT_INSPECTED = new LongAdder();
@@ -50,7 +61,7 @@ public final class ChunkBuildStats {
     }
 
     /** Una seccion compilada. La llama el hilo worker, asi que todo lo de aqui tiene que ser atomico. (o_O) */
-    public static void recordBuild(long nanos) {
+    public static void recordBuild(long nanos, boolean empty) {
         if (!ENABLED)
             return;
 
@@ -63,6 +74,15 @@ public final class ChunkBuildStats {
             bucket = BUCKETS - 1;
 
         BUILD_HISTOGRAM.incrementAndGet(bucket);
+
+        if (empty) {
+            EMPTY_COUNT.increment();
+            EMPTY_TOTAL_NANOS.add(nanos);
+        } else {
+            REAL_COUNT.increment();
+            REAL_TOTAL_NANOS.add(nanos);
+            REAL_HISTOGRAM.incrementAndGet(bucket);
+        }
     }
 
     /**
@@ -116,18 +136,34 @@ public final class ChunkBuildStats {
                 histogram[i] = v;
         }
 
+        long empties = EMPTY_COUNT.sumThenReset();
+        EMPTY_TOTAL_NANOS.sumThenReset();
+        long reals = REAL_COUNT.sumThenReset();
+        long realTotal = REAL_TOTAL_NANOS.sumThenReset();
+
+        int[] realHistogram = new int[BUCKETS];
+
+        for (int i = 0; i < BUCKETS; i++) {
+            int v = REAL_HISTOGRAM.getAndSet(i, 0);
+
+            if (v != 0)
+                realHistogram[i] = v;
+        }
+
         long passes = SORT_PASSES.sumThenReset();
         long accepted = SORT_ACCEPTED.sumThenReset();
         long inspected = SORT_INSPECTED.sumThenReset();
 
         if (builds > 0) {
             Initializer.LOGGER.info(String.format(
-                    "[build] n=%d secciones_s=%.1f ms_media=%.2f p50=%.2f p99=%.2f max=%.2f",
-                    builds, builds / seconds,
-                    (total / (double) builds) / 1_000_000.0d,
-                    percentile(histogram, builds, 0.50d) / 1_000_000.0d,
-                    percentile(histogram, builds, 0.99d) / 1_000_000.0d,
-                    lastNonEmpty(histogram) / 1_000_000.0d));
+                    "[build] n=%d vacias=%d reales=%d total_s=%.0f reales_s=%.1f "
+                            + "real_ms_media=%.2f p50=%.2f p99=%.2f max=%.2f todas_ms_media=%.2f",
+                    builds, empties, reals, builds / seconds, reals / seconds,
+                    reals == 0 ? 0.0d : (realTotal / (double) reals) / 1_000_000.0d,
+                    reals == 0 ? 0.0d : percentile(realHistogram, reals, 0.50d) / 1_000_000.0d,
+                    reals == 0 ? 0.0d : percentile(realHistogram, reals, 0.99d) / 1_000_000.0d,
+                    reals == 0 ? 0.0d : lastNonEmpty(realHistogram) / 1_000_000.0d,
+                    (total / (double) builds) / 1_000_000.0d));
         }
 
         if (passes > 0) {

@@ -161,7 +161,10 @@ public final class FeaturesCenso {
         long ubic = UBICACION.ns.sum();
 
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < Math.min(6, lista.size()); i++) {
+        // [DELTA] (2026-10-29) TOP configurable: con 6 fijo, MonsterRoom y otras quedaban fuera de la
+        // tabla y no se podia leer su ok%. Default 6 (no cambia el coste); organellium.features.censo.top.
+        int top = Math.max(1, Integer.getInteger("organellium.features.censo.top", 6));
+        for (int i = 0; i < Math.min(top, lista.size()); i++) {
             Casilla c = lista.get(i);
             long ns = c.ns.sum();
             sb.append(' ').append(c.nombre).append('=')

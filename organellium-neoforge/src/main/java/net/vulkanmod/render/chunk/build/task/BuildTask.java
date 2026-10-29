@@ -96,7 +96,10 @@ public class BuildTask extends ChunkTask {
 
             // [DELTA] (2026-10-28) Puerta 1 del track de render: la linea [build]. Cuesta una suma
             // y un incremento por seccion; la ventana la cierra el hilo de render. (^_^)
-            ChunkBuildStats.recordBuild(compileNanos);
+            // [DELTA] (2026-10-29) `empty` = la region venia nula (seccion sin nada que meshear):
+            // se cuenta aparte, porque en la primera corrida mas de la mitad de las construcciones
+            // eran de esas y hundian la media. (o_o)
+            ChunkBuildStats.recordBuild(compileNanos, this.region == null);
 
             return Result.SUCCESSFUL;
         } finally {

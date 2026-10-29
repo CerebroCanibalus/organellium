@@ -453,6 +453,8 @@ neoForge {
             providers.systemProperty("organellium.estructuras.gpu.refs").orNull?.let { systemProperty("organellium.estructuras.gpu.refs", it) }
             providers.systemProperty("organellium.carvers.gpu.celda").orNull?.let { systemProperty("organellium.carvers.gpu.celda", it) }
             providers.systemProperty("organellium.polisoma.sonda").orNull?.let { systemProperty("organellium.polisoma.sonda", it) }
+            providers.systemProperty("organellium.features.monsterroom.anticorrelacion").orNull?.let { systemProperty("organellium.features.monsterroom.anticorrelacion", it) }
+            providers.systemProperty("organellium.features.censo.top").orNull?.let { systemProperty("organellium.features.censo.top", it) }
             providers.systemProperty("organellium.piramide.features.starts").orNull?.let { systemProperty("organellium.piramide.features.starts", it) }
             providers.systemProperty("organellium.estructuras.producto.hilos").orNull?.let { systemProperty("organellium.estructuras.producto.hilos", it) }
             providers.systemProperty("organellium.estructuras.refs.sombra").orNull?.let { systemProperty("organellium.estructuras.refs.sombra", it) }
