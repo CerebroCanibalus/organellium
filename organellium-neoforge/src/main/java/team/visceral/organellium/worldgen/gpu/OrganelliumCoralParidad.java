@@ -91,13 +91,17 @@ public final class OrganelliumCoralParidad {
         int bz0 = celda.startZ();
         int n = bx * by * bz;
 
+        // [DELTA] (2026-10-29) V2 OCEANOS: el ESPEJO aplica el MISMO desplazamiento de alturas
+        // que el camino GPU (con o sin kernel): despues de la corona de la CPU y antes de la
+        // monda/el rinon/las reglas, que consumen ESTE alturas con el lecho ya bajado. (o_O)
         int[] alturas = OrganelliumGpuCorona.calcularEnCpu(medula, barba, bx, by, bz,
                 a.threshold());
+        OrganelliumOceano.bajarEnAlturas(alturas, OrganelliumOceano.pesos(bx0, bz0, bx, bz, a));
         byte[] roca = OrganelliumGpuMonda.calcularEnCpu(medula, barba, alturas, bx, by, bz,
                 a.banda(), a.threshold());
         var tablasRinon = OrganelliumCoralRinon.tablas(bx0, by0, bz0, bx, by, bz, a.router(),
                 a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
-                        a.cellHeight()), a.memoria());
+                        a.cellHeight()), a.memoria(), OrganelliumCoralCuadro.topeDeLaCorona(alturas, by0));
         byte[] fluido = OrganelliumGpuRinon.calcularEnCpu(medula, tablasRinon, a.global(),
                 bx0, by0, bz0, bx, by, bz, a.router().barrierNoise(), a.threshold());
 

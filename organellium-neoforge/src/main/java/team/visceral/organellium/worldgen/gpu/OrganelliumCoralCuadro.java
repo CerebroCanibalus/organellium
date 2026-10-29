@@ -357,13 +357,34 @@ public final class OrganelliumCoralCuadro {
                     mxAltoQ < 0 ? "-" : String.valueOf(celda.startZ() + mxAltoQ / (bx * by)));
         }
         long bufBarba = cons.bufBeard(barba);
-        // [DELTA] (2026-10-28, ADR-0027 D1) LA CORONA NO SE ESPERA AQUI: el kernel se encola con
-        // evento y la copia va por la cola de descarga; se recoge en la cosecha, cuando el host
-        // necesita las alturas. Con el flag apagado, `corona` bloqueante de siempre.
-        OrganelliumCoralGpu.CopiaAlturas alturas = OrganelliumCoralGpu.coronaAsync(dev, cons,
-                bufBarba, bx, by, bz, (float) a.threshold());
-        if (alturas == null) {
+        // [DELTA] (2026-10-29) V2 OCEANOS PROFUNDOS: el desplazamiento de la corona SE APLICA
+        // AQUI, DESPUES del corona y ANTES de la monda. Por que ahi: la monda, el rinon y las
+        // reglas leen la altura de la corona (bufHeights en VRAM / cons.alturas en host), y el
+        // sesgo tiene que entrar ANTES de TODOS. Por que desplazando la ALTURA y no el campo: el
+        // campo vive en ~[-1,+1] y un sesgo de -8 blocks lo deja todo negativo => corona sin
+        // superficie (h=-1) => columna entera de agua; ver el Javadoc de OrganelliumOceano.
+        // POR QUE EL CORONA SINCRONO ahi: la copia en vuelo de ADR-0027 espera el evento del
+        // corona SIN ver el kernel del sesgo => cobraria alturas SIN sesgo. Con el sesgo
+        // encendido se pierde esa copia en vuelo (coste real, una espera por celda SOLO ahi).
+        // (.u.)
+        int[] oceano = OrganelliumOceano.encendido() && a.bioma() != null
+                ? OrganelliumOceano.pesos(celda.startX(), celda.startZ(), bx, bz, a)
+                : null;
+        OrganelliumCoralGpu.CopiaAlturas alturas = null;
+        if (oceano == null) {
+            // [DELTA] (2026-10-28, ADR-0027 D1) LA CORONA NO SE ESPERA AQUI: el kernel se encola
+            // con evento y la copia va por la cola de descarga; se recoge en la cosecha, cuando
+            // el host necesita las alturas. Con el flag apagado, `corona` bloqueante de siempre.
+            alturas = OrganelliumCoralGpu.coronaAsync(dev, cons,
+                    bufBarba, bx, by, bz, (float) a.threshold());
+            if (alturas == null) {
+                OrganelliumCoralGpu.corona(dev, cons, bufBarba, bx, by, bz,
+                        (float) a.threshold());
+            }
+        } else {
             OrganelliumCoralGpu.corona(dev, cons, bufBarba, bx, by, bz, (float) a.threshold());
+            OrganelliumOceano.bajarEnVram(dev, cons, oceano);
+            OrganelliumOceano.bajarEnAlturas(cons.alturas, oceano);
         }
         long hF1 = hito(dev, "corona", repF, hF0);
         OrganelliumCoralGpu.monda(dev, cons, bufBarba, bx, by, bz, a.banda(), (float) a.threshold());
@@ -1401,15 +1422,24 @@ public final class OrganelliumCoralCuadro {
         int bz0 = celda.startZ();
         int n = bx * by * bz;
 
+        // [DELTA] (2026-10-29) V2: el camo NO se sesga (el sesgo de densidad mata la corona:
+        // mirar el Javadoc de OrganelliumOceano); el desplazamiento entra en las ALTURAS, mas
+        // abajo, DESPUES de la corona y antes de la monda. (o_O)
+        float[] campo = medula;
+
         // 1) la corona (la iso-altura por columna).
         long t1 = System.nanoTime();
         int[] alturas = new int[bx * bz];
-        OrganelliumGpuCorona.calcular(dev, medula, barba, bx, by, bz, a.threshold(), alturas);
+        OrganelliumGpuCorona.calcular(dev, campo, barba, bx, by, bz, a.threshold(), alturas);
+        // [DELTA] (2026-10-29) V2 OCEANOS: el desplazamiento ENTRO DESPUES del corona (alturas)
+        // y ANTES de monda/rinon/reglas. El camino por bloques (y el espejo de CPU) aplican el
+        // MISMO entero en Java; el residente lo aplica en VRAM con el kernel. (o_O)
+        OrganelliumOceano.bajarEnAlturas(alturas, OrganelliumOceano.pesos(bx0, bz0, bx, bz, a));
 
         long t2 = System.nanoTime();
         // 2) la monda (roca / aire).
         byte[] roca = new byte[n];
-        OrganelliumGpuMonda.calcular(dev, medula, barba, alturas, bx, by, bz, a.banda(),
+        OrganelliumGpuMonda.calcular(dev, campo, barba, alturas, bx, by, bz, a.banda(),
                 a.threshold(), roca);
 
         // 3) el riÃƒÆ’Ã‚Â±on (agua / lava / nada): las tablas son de vanilla, memoizadas.
@@ -1418,7 +1448,7 @@ public final class OrganelliumCoralCuadro {
                 a.azar(), new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
                         a.cellHeight()), a.memoria(), topeDeLaCorona(alturas, by0));
         byte[] fluido = new byte[n];
-        OrganelliumGpuRinon.calcular(dev, medula, tablasRinon, a.global(), bx0, by0, bz0,
+        OrganelliumGpuRinon.calcular(dev, campo, tablasRinon, a.global(), bx0, by0, bz0,
                 bx, by, bz, OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
                 fluido);
 

@@ -709,6 +709,8 @@ neoForge {
         "organellium.lod.hasta",
         "organellium.lod.muestras",
         "organellium.lod.sonda",
+        "organellium.oceanos.profundidad",
+        "organellium.oceanos.transicion",
         "organellium.shot.altura",
         "organellium.shot.pitch",
         "organellium.render.translucency.stats.period",
