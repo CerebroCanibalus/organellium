@@ -229,6 +229,34 @@ public abstract class LevelRendererMixin {
         this.volcanic$worldRenderer.setSectionDirty(x, y, z, flag);
     }
 
+    // [DELTA] (2026-10-29) Paso 6 (H3): las DOS puertas por las que entra un cambio de bloques.
+    // `setBlocksDirty` cubre fill/explosiones/actualizaciones de seccion y `setBlockDirty` el
+    // setblock suelto; ninguna de las dos pasa el flag como "importante", asi que el ambito se
+    // marca aqui y `setSectionDirty` lo consume. (^-^)
+    @Inject(method = "setBlocksDirty(IIIIII)V", at = @At("HEAD"))
+    private void beginBlocksDirty(int x0, int y0, int z0, int x1, int y1, int z1, CallbackInfo ci) {
+        this.volcanic$worldRenderer.beginBlockChange();
+    }
+
+    @Inject(method = "setBlocksDirty(IIIIII)V", at = @At("RETURN"))
+    private void endBlocksDirty(int x0, int y0, int z0, int x1, int y1, int z1, CallbackInfo ci) {
+        this.volcanic$worldRenderer.endBlockChange();
+    }
+
+    @Inject(method = "setBlockDirty(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/state/BlockState;)V",
+            at = @At("HEAD"))
+    private void beginBlockDirty(BlockPos pos, net.minecraft.world.level.block.state.BlockState oldState,
+                                 net.minecraft.world.level.block.state.BlockState newState, CallbackInfo ci) {
+        this.volcanic$worldRenderer.beginBlockChange();
+    }
+
+    @Inject(method = "setBlockDirty(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/state/BlockState;)V",
+            at = @At("RETURN"))
+    private void endBlockDirty(BlockPos pos, net.minecraft.world.level.block.state.BlockState oldState,
+                               net.minecraft.world.level.block.state.BlockState newState, CallbackInfo ci) {
+        this.volcanic$worldRenderer.endBlockChange();
+    }
+
     @Inject(method = "getSectionStatistics", at = @At("HEAD"), cancellable = true)
     public void getSectionStatistics(CallbackInfoReturnable<String> cir) {
         cir.setReturnValue(this.volcanic$worldRenderer.getChunkStatistics());
