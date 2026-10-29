@@ -343,7 +343,8 @@ public abstract class DeviceManager {
             // porque una feature pedida y no disponible cambia el camino del motor en silencio. (o_o)
             net.vulkanmod.Initializer.LOGGER.info(
                     "[vk12] timeline={} bda={} descriptorIndexing={} drawIndirectCount={} (probe previo, solo se pide lo soportado)",
-                    supportsTimelineSemaphores, supportsBufferDeviceAddress, supportsDescriptorIndexing);
+                    supportsTimelineSemaphores, supportsBufferDeviceAddress, supportsDescriptorIndexing,
+                    supportsCoreDrawIndirectCount);
 
             graphicsQueue = new GraphicsQueue(stack, indices.graphicsFamily);
             transferQueue = new TransferQueue(stack, indices.transferFamily);
