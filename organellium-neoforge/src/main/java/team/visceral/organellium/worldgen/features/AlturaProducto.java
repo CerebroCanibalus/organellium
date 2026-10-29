@@ -41,6 +41,9 @@ public final class AlturaProducto {
     private static final LongAdder ESPERAS = new LongAdder();
     private static final LongAdder INVALIDACIONES = new LongAdder();
 
+    /** Toques por (chunk, tipo): el 1 lo sirve vanilla, el 2 materializa. (o_-) */
+    private static final ConcurrentHashMap<Long, Integer> TOQUES = new ConcurrentHashMap<>();
+
     private AlturaProducto() {
     }
 
@@ -60,6 +63,17 @@ public final class AlturaProducto {
         }
         ChunkPos pos = chunk.getPos();
         long clave = clave(pos, tipo.ordinal());
+
+        // MATERIALIZAR AL SEGUNDO TOQUE (medido en G28: materializar al primero subia SURFACE un
+        // 205 % porque copiaba 256 alturas para servir UNA columna; los lectores densos -features-
+        // piden muchas, los dispersos -surface- piden pocas). El primer toque lo sirve vanilla (que
+        // ya lo pago), el segundo materializa el chunk entero y los demas son lectura de array.
+        // No cambia NINGUN resultado: solo cuando se paga. (x_x)
+        int umbral = Math.max(1, Integer.getInteger("organellium.features.alturaproducto.umbral", 2));
+        int toques = TOQUES.merge(clave, 1, Integer::sum);
+        if (toques < umbral) {
+            return Integer.MIN_VALUE;
+        }
         CompletableFuture<int[]> mio = new CompletableFuture<>();
         CompletableFuture<int[]> previo = MAPA.putIfAbsent(clave, mio);
         int[] arr;
@@ -107,6 +121,7 @@ public final class AlturaProducto {
         long base = pos.toLong() << 4;
         boolean algo = false;
         for (int t = 0; t < 8; t++) {
+            TOQUES.remove(base | t);
             if (MAPA.remove(base | t) != null) {
                 algo = true;
             }
