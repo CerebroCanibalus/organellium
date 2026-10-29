@@ -70,25 +70,6 @@ public abstract class WorldGenRegionHeightMemoMixin {
         if (organellium$alturas.containsKey(k)) {
             HeightMemoStats.HITS.incrementAndGet();
             cir.setReturnValue(organellium$alturas.get(k));
-            return;
-        }
-        // [DELTA] (2026-10-28) PRODUCTO DE ALTURA: si el memo de columna falla, se prueba el array de
-        // 256 del CHUNK. El primero que toca una columna paga 256 lecturas de golpe y las otras 255
-        // pasan a ser una lectura de array. Es lo que convierte los 446.792 fallos en ~1 por chunk.
-        if (!team.visceral.organellium.worldgen.features.AlturaProducto.ON) {
-            return;
-        }
-        try {
-            int cx = net.minecraft.core.SectionPos.blockToSectionCoord(x);
-            int cz = net.minecraft.core.SectionPos.blockToSectionCoord(z);
-            var chunk = ((WorldGenRegion) (Object) this).getChunk(cx, cz);
-            int v = team.visceral.organellium.worldgen.features.AlturaProducto.altura(chunk, x, z, tipo);
-            if (v != Integer.MIN_VALUE) {
-                HeightMemoStats.HITS.incrementAndGet();
-                cir.setReturnValue(v);
-            }
-        } catch (Throwable ignorado) {
-            // fuera de la region o sin heightmap: que decida vanilla
         }
     }
 
@@ -122,11 +103,6 @@ public abstract class WorldGenRegionHeightMemoMixin {
     @Inject(method = "setBlock", at = @At("HEAD"))
     private void organellium$invalidarColumna(BlockPos pos, BlockState estado, int banderas,
                                               int recursion, CallbackInfoReturnable<Boolean> cir) {
-        // 1) El producto, SIEMPRE.
-        if (team.visceral.organellium.worldgen.features.AlturaProducto.ON) {
-            team.visceral.organellium.worldgen.features.AlturaProducto.invalidar(pos);
-        }
-        // 2) El memo de columna, si lo hay.
         if (!organellium$MEMO || organellium$alturas.isEmpty()) {
             return;
         }

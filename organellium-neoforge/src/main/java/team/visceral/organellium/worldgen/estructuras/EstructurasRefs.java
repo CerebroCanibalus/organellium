@@ -148,7 +148,21 @@ public final class EstructurasRefs {
         for (long ref : refs) {
             EstructurasIndice.Entrada[] delChunk = indice.del(ref);
             if (delChunk == null) {
-                return null;
+                // PRODUCIR, NO DELEGAR.
+                //
+                // Delegar (devolver null) acaba en `fillStartsForStructure` de vanilla pidiendo
+                // `getChunk(x, z, STRUCTURE_STARTS)`, y con el candado relajado a `EMPTY @ 8` eso
+                // LANZA: `IllegalStateException` envuelta en `CrashReport`, que construye un informe
+                // con consulta WMI al hardware (~3 s) y deja la cadena huerfana. Medido en G15/G16.
+                //
+                // El contrato bueno de un producto es "lo produce quien lo pide", no "lo pide a
+                // vanilla", porque vanilla ES el codigo que asume el candado. (x_x)
+                StartsProducto.obtener(nivel, net.minecraft.world.level.ChunkPos.getX(ref),
+                        net.minecraft.world.level.ChunkPos.getZ(ref));
+                delChunk = indice.del(ref);
+                if (delChunk == null) {
+                    return null; // fallo real de produccion: aqui SI se delega
+                }
             }
             for (EstructurasIndice.Entrada e : delChunk) {
                 if (e.start().getStructure() == estructura && e.start().isValid()) {

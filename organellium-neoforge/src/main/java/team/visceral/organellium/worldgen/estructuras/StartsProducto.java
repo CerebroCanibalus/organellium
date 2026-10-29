@@ -49,8 +49,22 @@ public final class StartsProducto {
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/Producto");
 
     /** posicion -> futuro con los starts de ESE chunk. Un dueño por clave, para siempre. */
-    private static final ConcurrentHashMap<Long, CompletableFuture<EstructurasIndice.Entrada[]>> MAPA =
+    private static final ConcurrentHashMap<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>,
+            ConcurrentHashMap<Long, CompletableFuture<EstructurasIndice.Entrada[]>>> MAPA =
             new ConcurrentHashMap<>();
+
+    /**
+     * UNA TABLA POR DIMENSION, no una global.
+     *
+     * <p>POR QUE: la clave es solo la posicion del chunk y el chunk (0,0) existe en TODAS las
+     * dimensiones. Con un mapa plano, el nether servia los starts del overworld (y al reves). Es un
+     * fallo SILENCIOSO: no lanza, da estructuras equivocadas. `EstructurasIndice` ya lo hacia bien con
+     * `POR_NIVEL` y el producto se escribio sin mirarlo. (x_x)</p>
+     */
+    private static ConcurrentHashMap<Long, CompletableFuture<EstructurasIndice.Entrada[]>> de(
+            net.minecraft.server.level.ServerLevel nivel) {
+        return MAPA.computeIfAbsent(nivel.dimension(), k -> new ConcurrentHashMap<>());
+    }
 
     private static final LongAdder PRODUCIDOS = new LongAdder();
     private static final LongAdder PUBLICADOS = new LongAdder();
@@ -72,7 +86,7 @@ public final class StartsProducto {
         long clave = pos.toLong();
         CompletableFuture<EstructurasIndice.Entrada[]> nuevo =
                 CompletableFuture.completedFuture(entradas);
-        CompletableFuture<EstructurasIndice.Entrada[]> previo = MAPA.putIfAbsent(clave, nuevo);
+        CompletableFuture<EstructurasIndice.Entrada[]> previo = de(nivel).putIfAbsent(clave, nuevo);
         if (previo != null) {
             previo.complete(entradas);
         }
@@ -88,7 +102,7 @@ public final class StartsProducto {
     public static EstructurasIndice.Entrada[] obtener(ServerLevel nivel, int x, int z) {
         long clave = ChunkPos.asLong(x, z);
         CompletableFuture<EstructurasIndice.Entrada[]> mio = new CompletableFuture<>();
-        CompletableFuture<EstructurasIndice.Entrada[]> previo = MAPA.putIfAbsent(clave, mio);
+        CompletableFuture<EstructurasIndice.Entrada[]> previo = de(nivel).putIfAbsent(clave, mio);
         if (previo != null) {
             ESPERAS.increment();
             try {
@@ -102,7 +116,7 @@ public final class StartsProducto {
         try {
             EstructurasIndice.Entrada[] entradas = producir(nivel, x, z);
             if (entradas == null) {
-                MAPA.remove(clave, mio);
+                de(nivel).remove(clave, mio);
                 FALLOS.increment();
                 return null;
             }
@@ -112,7 +126,7 @@ public final class StartsProducto {
             sonda();
             return entradas;
         } catch (Throwable ex) {
-            MAPA.remove(clave, mio);
+            de(nivel).remove(clave, mio);
             mio.completeExceptionally(ex);
             FALLOS.increment();
             if (AVISOS.incrementAndGet() <= 3) {
@@ -123,8 +137,8 @@ public final class StartsProducto {
     }
 
     /** Ya esta resuelto? (sin producir ni esperar: para decidir si vale la pena pedir). (o_-) */
-    public static boolean listo(int x, int z) {
-        CompletableFuture<EstructurasIndice.Entrada[]> f = MAPA.get(ChunkPos.asLong(x, z));
+    public static boolean listo(net.minecraft.server.level.ServerLevel nivel, int x, int z) {
+        CompletableFuture<EstructurasIndice.Entrada[]> f = de(nivel).get(ChunkPos.asLong(x, z));
         return f != null && f.isDone();
     }
 
@@ -159,12 +173,21 @@ public final class StartsProducto {
             return;
         }
         LOGGER.info("[producto] producidos={} publicados={} esperas={} aciertos={} fallos={} mapa={}",
-                p, PUBLICADOS.sum(), ESPERAS.sum(), ACIERTOS.sum(), FALLOS.sum(), MAPA.size());
+                p, PUBLICADOS.sum(), ESPERAS.sum(), ACIERTOS.sum(), FALLOS.sum(), tamTotal());
+    }
+
+    /** Chunks publicados sumando TODAS las dimensiones (para la sonda y el resumen). (o_-) */
+    private static int tamTotal() {
+        int total = 0;
+        for (var m : MAPA.values()) {
+            total += m.size();
+        }
+        return total;
     }
 
     public static String resumen() {
         return "producidos=" + PRODUCIDOS.sum() + " publicados=" + PUBLICADOS.sum()
-                + " esperas=" + ESPERAS.sum() + " fallos=" + FALLOS.sum() + " mapa=" + MAPA.size();
+                + " esperas=" + ESPERAS.sum() + " fallos=" + FALLOS.sum() + " mapa=" + tamTotal();
     }
 
     // ------------------------------------------------------------------
