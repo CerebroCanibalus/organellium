@@ -34,6 +34,24 @@ public abstract class DeviceManager {
 
     public static Device device;
 
+    // [DELTA] (2026-10-29) REDISENO F1: lo que el device ACEPTO de Vulkan 1.2 (probe -> pedir ->
+    // publicar). Un consumidor pregunta esto; nadie asume que existe. (o_o)
+    private static boolean supportsTimelineSemaphores;
+    private static boolean supportsBufferDeviceAddress;
+    private static boolean supportsDescriptorIndexing;
+
+    public static boolean supportsTimelineSemaphores() {
+        return supportsTimelineSemaphores;
+    }
+
+    public static boolean supportsBufferDeviceAddress() {
+        return supportsBufferDeviceAddress;
+    }
+
+    public static boolean supportsDescriptorIndexing() {
+        return supportsDescriptorIndexing;
+    }
+
     public static VkPhysicalDeviceProperties deviceProperties;
     public static VkPhysicalDeviceMemoryProperties memoryProperties;
 
@@ -234,6 +252,57 @@ public abstract class DeviceManager {
             // struct en Vulkan (verificado en spec/LWJGL) -> habilitar la extension de
             // device (mas abajo) es suficiente; el probe ya valido counts 1-spp.
 
+            // [DELTA] (2026-10-29) REDISENO F1: las features de VULKAN 1.2 que el cuerpo nunca
+            // pidio. Sin ellas no existe el pipeline que se quiere (ver docs/plans/pipeline-unificado.md):
+            //   - timelineSemaphore: dependencia GPU->GPU por VALOR, no un fence por frame. Es lo que
+            //     permite tener N frames de staging en vuelo sin esperar al anterior.
+            //   - bufferDeviceAddress: vertices por SSBO y un solo draw para todo el terreno.
+            //   - descriptorIndexing: arenas multiples sin rebind por area.
+            // Se PREGUNTA antes de pedir y solo se enciende lo que el device declara: pedir una
+            // feature no soportada hace fallar vkCreateDevice, y eso no se ve hasta un driver.
+            VkPhysicalDeviceVulkan12Features available12 = VkPhysicalDeviceVulkan12Features.calloc(stack);
+            available12.sType$Default();
+
+            VkPhysicalDeviceFeatures2 probe12 = VkPhysicalDeviceFeatures2.calloc(stack);
+            probe12.sType$Default();
+            probe12.pNext(available12.address());
+
+            org.lwjgl.vulkan.VK11.vkGetPhysicalDeviceFeatures2(physicalDevice, probe12);
+
+            boolean hasTimeline = available12.timelineSemaphore();
+            boolean hasBda = available12.bufferDeviceAddress();
+            boolean hasDescriptorIndexing = available12.descriptorIndexing();
+
+            VkPhysicalDeviceVulkan12Features deviceVulkan12Features = null;
+
+            if (hasTimeline || hasBda || hasDescriptorIndexing) {
+                deviceVulkan12Features = VkPhysicalDeviceVulkan12Features.calloc(stack);
+                deviceVulkan12Features.sType$Default();
+                deviceVulkan12Features.timelineSemaphore(hasTimeline);
+                deviceVulkan12Features.bufferDeviceAddress(hasBda);
+                deviceVulkan12Features.descriptorIndexing(hasDescriptorIndexing);
+
+                if (hasDescriptorIndexing) {
+                    // Las que hacen falta de verdad para un array de descriptores variable.
+                    deviceVulkan12Features.runtimeDescriptorArray(available12.runtimeDescriptorArray());
+                    deviceVulkan12Features.descriptorBindingPartiallyBound(available12.descriptorBindingPartiallyBound());
+                    deviceVulkan12Features.descriptorBindingVariableDescriptorCount(
+                            available12.descriptorBindingVariableDescriptorCount());
+                    deviceVulkan12Features.shaderSampledImageArrayNonUniformIndexing(
+                            available12.shaderSampledImageArrayNonUniformIndexing());
+                }
+
+                if (dynamicRenderingFeaturesKHR != null) {
+                    dynamicRenderingFeaturesKHR.pNext(deviceVulkan12Features.address());
+                } else {
+                    deviceVulkan11Features.pNext(deviceVulkan12Features.address());
+                }
+            }
+
+            supportsTimelineSemaphores = hasTimeline;
+            supportsBufferDeviceAddress = hasBda;
+            supportsDescriptorIndexing = hasDescriptorIndexing;
+
             // via the loader (validation mode) the portability driver requires VK_KHR_portability_subset
             java.util.Set<String> deviceExtensions = new java.util.HashSet<>(Vulkan.REQUIRED_EXTENSION);
             if (net.vulkanmod.vulkan.MoltenVKConfig.validationEnabled()) {
@@ -256,6 +325,12 @@ public abstract class DeviceManager {
             Vulkan.checkResult(res, "Failed to create logical device");
 
             vkDevice = new VkDevice(pDevice.get(0), physicalDevice, createInfo, VK_API_VERSION_1_2);
+
+            // [DELTA] (2026-10-29) REDISENO F1: se publica lo que el device acepto. Va en el log SIEMPRE,
+            // porque una feature pedida y no disponible cambia el camino del motor en silencio. (o_o)
+            net.vulkanmod.Initializer.LOGGER.info(
+                    "[vk12] timeline={} bda={} descriptorIndexing={} (probe previo, solo se pide lo soportado)",
+                    supportsTimelineSemaphores, supportsBufferDeviceAddress, supportsDescriptorIndexing);
 
             graphicsQueue = new GraphicsQueue(stack, indices.graphicsFamily);
             transferQueue = new TransferQueue(stack, indices.transferFamily);
