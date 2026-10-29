@@ -154,6 +154,19 @@ public final class LodProductor {
     // ------------------------------------------------------------------------- produccion (campo)
 
     /**
+     * ¿Esta el centro de esta celda dentro del hueco interior? PURA, para poder probarla.
+     *
+     * <p>Chebyshev (cuadrado) y con `<` estricto: el borde del hueco NO se salta, porque la celda
+     * del borde es justo la que hace de costura con el anillo de dentro.</p>
+     */
+    public static boolean enHueco(int cxi, int czi, int centroX, int centroZ, int huecoDesde) {
+        if (huecoDesde <= 0) {
+            return false;
+        }
+        return Math.max(Math.abs(cxi - centroX), Math.abs(czi - centroZ)) < huecoDesde;
+    }
+
+    /**
      * Produce una rejilla de celdas desde el campo.
      *
      * <p><b>Hilo</b>: pensado para un hilo de fondo. `superficie` es calculo puro (router de
@@ -171,6 +184,29 @@ public final class LodProductor {
     public static Rejilla producir(OrganelliumCoralCuadro.Ajustes ajustes,
                                    int baseX, int baseZ, int paso, int nX, int nZ,
                                    int nivelMar, int muestras) {
+        return producir(ajustes, baseX, baseZ, paso, nX, nZ, nivelMar, muestras, 0, 0, 0);
+    }
+
+    /**
+     * Igual que la version anterior pero **saltando el hueco interior**.
+     *
+     * <p>POR QUE: cada anillo se produce como un cuadrado centrado en el jugador, y el interior de
+     * un anillo grueso ya lo cubre el anillo fino. Sin el hueco, el anillo A tira el 25 % de su
+     * trabajo y los tres juntos ~35 %, todo en `superficie` (que son ~49 evaluaciones exactas de
+     * densidad por columna). El ahorro es real y no cambia ni un pixel: esas celdas no se dibujan
+     * porque las tapa el anillo de dentro. (x_x)</p>
+     *
+     * <p>El hueco es **Chebyshev** (cuadrado, no circulo) porque asi encaja exacto con la rejilla de
+     * celdas: una celda se salta entera o no se salta, no hay medias celdas.</p>
+     *
+     * @param huecoDesde    radio en bloques del hueco; {@code 0} = sin hueco
+     * @param huecoCentroX  X del mundo del centro del hueco (el jugador)
+     * @param huecoCentroZ  Z del mundo del centro del hueco
+     */
+    public static Rejilla producir(OrganelliumCoralCuadro.Ajustes ajustes,
+                                   int baseX, int baseZ, int paso, int nX, int nZ,
+                                   int nivelMar, int muestras,
+                                   int huecoDesde, int huecoCentroX, int huecoCentroZ) {
         if (ajustes == null || nX <= 0 || nZ <= 0 || paso <= 0) {
             return new Rejilla(baseX, baseZ, paso, 0, 0, new Celda[0]);
         }
@@ -183,11 +219,24 @@ public final class LodProductor {
         var donde = new OrganelliumCoralRinon.SuperficiesDeMemoria(ajustes.memoria());
         double[] buf = new double[muestras >= 2 ? 4 : 1];
         int llenas = 0;
+        int saltadas = 0;
 
         for (int iz = 0; iz < nZ; iz++) {
             for (int ix = 0; ix < nX; ix++) {
                 int wx = baseX + ix * paso;
                 int wz = baseZ + iz * paso;
+
+                // Hueco interior: la celda la tapa el anillo de dentro, no se muestrea.
+                if (huecoDesde > 0) {
+                    int cxi = wx + (paso >> 1);
+                    int czi = wz + (paso >> 1);
+
+                    if (enHueco(cxi, czi, huecoCentroX, huecoCentroZ, huecoDesde)) {
+                        celdas[ix + nX * iz] = Celda.VACIA;
+                        saltadas++;
+                        continue;
+                    }
+                }
 
                 if (muestras >= 2) {
                     // Las 4 esquinas de la celda: el max da el techo y el min el faldon.
@@ -215,8 +264,8 @@ public final class LodProductor {
         // Sonda de desarrollo: coste y tamaño del anillo. Sin esto no hay puerta L1.
         if (SONDA && CENSO.incrementAndGet() <= 32) {
             long ms = (System.nanoTime() - t0) / 1_000_000L;
-            LOGGER.info("[lod] base=({},{}) paso={} celdas={} llenas={} bytes={} ms={} muestras={}",
-                    baseX, baseZ, paso, celdas.length, llenas, r.bytes(), ms, muestras);
+            LOGGER.info("[lod] base=({},{}) paso={} celdas={} llenas={} saltadas={} bytes={} ms={} muestras={}",
+                    baseX, baseZ, paso, celdas.length, llenas, saltadas, r.bytes(), ms, muestras);
         }
 
         return r;

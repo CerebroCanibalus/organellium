@@ -96,4 +96,34 @@ class LodProductorTest {
         assertEquals(60_000L, r.bytes());
         assertEquals(12, LodProductor.BYTES_POR_CELDA);
     }
+
+    /**
+     * El hueco interior es lo que hace barato un anillo: el interior lo cubre el anillo fino. Es
+     * Chebyshev (cuadrado), no euclideo: si fuera circulo habria celdas medio tapadas.
+     */
+    @Test
+    void elHuecoEsChebyshevYElBordeNoSeSalta() {
+        // Dentro del hueco.
+        assertTrue(LodProductor.enHueco(0, 0, 0, 0, 1024));
+        assertTrue(LodProductor.enHueco(1023, 0, 0, 0, 1024));
+        // Chebyshev: una esquina a (1000,1000) esta DENTRO aunque su distancia euclidea sea 1414.
+        assertTrue(LodProductor.enHueco(1000, 1000, 0, 0, 1024));
+        // El BORDE exacto NO se salta: esa celda hace de costura con el anillo de dentro.
+        assertFalse(LodProductor.enHueco(1024, 0, 0, 0, 1024));
+        assertFalse(LodProductor.enHueco(1100, 10, 0, 0, 1024));
+    }
+
+    /** Sin hueco (0) no se salta nada: es la version que usa el anillo mas externo. */
+    @Test
+    void sinHuecoNoSeSaltaNingunaCelda() {
+        assertFalse(LodProductor.enHueco(0, 0, 0, 0, 0));
+        assertFalse(LodProductor.enHueco(0, 0, 0, 0, -5));
+    }
+
+    /** El hueco se mide desde el CENTRO que se le pasa, no desde el origen. */
+    @Test
+    void elHuecoSeMideDesdeSuCentro() {
+        assertTrue(LodProductor.enHueco(5000, 5000, 5000, 5000, 100));
+        assertFalse(LodProductor.enHueco(5200, 5000, 5000, 5000, 100));
+    }
 }
