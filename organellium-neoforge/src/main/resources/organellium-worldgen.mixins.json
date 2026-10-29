@@ -29,6 +29,8 @@
     "server.PlacedFeatureCensoMixin",
     "server.WorldGenRegionIoCensoMixin",
     "server.WorldGenRegionLecturaMixin",
+    "server.TreeFeaturePlaceMixin",
+    "server.ChunkStatusTasksFeaturesMixin",
     "server.WorldGenRegionCapturaMixin"
   ]
 }

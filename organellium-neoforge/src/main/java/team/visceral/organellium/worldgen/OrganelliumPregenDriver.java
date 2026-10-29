@@ -801,6 +801,8 @@ public final class OrganelliumPregenDriver {
         // [DELTA] (2026-10-28) LA PIRAMIDE: sin esta linea, "no hace nada" y "no se aplico" son
         // indistinguibles (landmine 30, tres veces hoy). `vistos=` es la prueba del enganche. (x_x)
         LOGGER.info("[Pregen] PIRAMIDE {}", team.visceral.organellium.worldgen.piramide.PiramideSS8.resumen());
+        // [DELTA] (2026-10-28) Canaria de ARBOLES GPU: FUERA de cualquier if de otra sonda.
+        LOGGER.info("[Pregen] ARBOLESGPU {}", team.visceral.organellium.worldgen.features.ArbolesConector.resumen());
         // [DELTA] (2026-10-28) fila de la OLEADA (capas aplicadas; 0 con la bandera OFF). (o_-)
         LOGGER.info("[Pregen] OLEADA {}", team.visceral.organellium.worldgen.pastor.PastorOleada.resumen());
         // [DELTA] (2026-10-28) fila de la BOMBA (N drains; hilos=0 con la bandera OFF). (o_o)

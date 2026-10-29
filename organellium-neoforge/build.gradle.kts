@@ -444,6 +444,10 @@ neoForge {
             providers.systemProperty("organellium.features.captura").orNull?.let {
                 systemProperty("organellium.features.captura", it)
             }
+            // [DELTA] (2026-10-28) ARBOLES A GPU (C): interceptar TreeFeature y servir el lote.
+            providers.systemProperty("organellium.arboles.gpu").orNull?.let {
+                systemProperty("organellium.arboles.gpu", it)
+            }
             // [DELTA] (2026-10-28) PRODUCTO DE ALTURA: 256 alturas por (chunk, tipo), un dueno.
             providers.systemProperty("organellium.features.alturaproducto").orNull?.let {
                 systemProperty("organellium.features.alturaproducto", it)

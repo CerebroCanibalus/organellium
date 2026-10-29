@@ -199,6 +199,11 @@ public final class ArbolGenerador {
         return net.minecraft.core.BlockPos.asLong(x, y, z);
     }
 
+    /** Desempaqueta a BlockPos (delegando en BlockPos, que maneja Y negativa). (o_-) */
+    public static net.minecraft.core.BlockPos desdeEmpaquetado(long p) {
+        return net.minecraft.core.BlockPos.of(p);
+    }
+
     public static int desX(long p) {
         return net.minecraft.core.BlockPos.getX(p);
     }
