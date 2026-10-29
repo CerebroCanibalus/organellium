@@ -42,7 +42,8 @@ public abstract class WorldGenRegionIoCensoMixin {
             method = "getChunk(IILnet/minecraft/world/level/chunk/status/ChunkStatus;Z)"
                     + "Lnet/minecraft/world/level/chunk/ChunkAccess;",
             at = @At("HEAD"))
-    private void organellium$chunk(int x, int z, Object status, boolean load,
+    private void organellium$chunk(int x, int z,
+                                   net.minecraft.world.level.chunk.status.ChunkStatus status, boolean load,
                                    CallbackInfoReturnable<ChunkAccess> cir) {
         RegionIoCenso.chunk();
     }
