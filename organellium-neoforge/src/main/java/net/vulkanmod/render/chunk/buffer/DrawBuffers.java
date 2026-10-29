@@ -162,7 +162,11 @@ public class DrawBuffers {
             // lista de comandos SOLO depende de (secciones compiladas, pertenencia a la cola). Se
             // cachea y por frame solo se copia. Con la bandera apagada, cache == null y el camino
             // es el de antes. (^_^)
+            // [DELTA] (2026-10-29) Y con el cull de computo encendido la cache queda fuera: la cache
+            // reusa los comandos SIN volver a construir las cajas, y el cull necesita una caja por
+            // comando en el mismo indice. Las dos cosas juntas serian una caja por otro comando. (x_x)
             IndirectCommandCache cache = CauceVkConfig.INDIRECT_CACHE
+                    && !team.visceral.organellium.render.chunk.TableCull.ENABLED
                     && !isTranslucent && !fadeFilter && !occlusionActive
                     ? indirectCache(terrainRenderType)
                     : null;
@@ -191,6 +195,19 @@ public class DrawBuffers {
             }
 
             long bufferPtr = MemoryUtil.memAddress0(byteBuffer);
+
+            // [DELTA] (2026-10-29) F4-A: una caja de 32 B por comando, en el MISMO orden. Se toma la
+            // camara UNA vez, y es la del shader (CameraWorldPos), no otra "casi igual". (o_o)
+            ByteBuffer aabbBuffer = team.visceral.organellium.render.chunk.TableCull.ENABLED
+                    ? stack.malloc(32 * Math.max(queue.size(), 1))
+                    : null;
+            if (aabbBuffer != null) {
+                team.visceral.organellium.render.chunk.TableCull.captureViewProj();
+            }
+
+            final float camX = aabbBuffer != null ? team.visceral.organellium.render.chunk.TableCull.cameraX() : 0.0f;
+            final float camY = aabbBuffer != null ? team.visceral.organellium.render.chunk.TableCull.cameraY() : 0.0f;
+            final float camZ = aabbBuffer != null ? team.visceral.organellium.render.chunk.TableCull.cameraZ() : 0.0f;
 
             int drawCount = 0;
 
@@ -229,6 +246,12 @@ public class DrawBuffers {
                 MemoryUtil.memPutInt(ptr + 16, baseInstance);
 
                 drawCount++;
+
+                // [DELTA] (2026-10-29) F4-A: la caja comparte indice con el comando. El comando es
+                // `drawCount-1`; si esto se desalinea, el cull apaga una seccion que si se ve. (x_x)
+                if (aabbBuffer != null) {
+                    team.visceral.organellium.render.chunk.TableCull.writeAabb(aabbBuffer, section.xOffset, section.yOffset, section.zOffset, camX, camY, camZ);
+                }
             }
 
             if (cache != null) {
@@ -239,6 +262,21 @@ public class DrawBuffers {
             if (drawCount == 0) return sawFading;
 
             indirectBuffer.recordCopyCmd(cache != null ? cache.view() : byteBuffer.position(0));
+
+            // [DELTA] (2026-10-29) F4-A: el cull de computo va DESPUES de que los comandos esten
+            // subidos (los lee) y ANTES del draw (los modifica). Si no cabe o el pipeline falla, no
+            // toca nada y el draw es el de siempre: el fallo no puede romper el frame. (o_o)
+            if (aabbBuffer != null) {
+                aabbBuffer.flip();
+
+                long aabbOffset = team.visceral.organellium.render.chunk.TableCull.upload(aabbBuffer);
+
+                if (aabbOffset >= 0) {
+                    team.visceral.organellium.render.chunk.TableCull.dispatch(
+                            Renderer.getCommandBuffer(), aabbOffset, indirectBuffer,
+                            indirectBuffer.getOffset(), drawCount);
+                }
+            }
 
             vkCmdDrawIndexedIndirect(Renderer.getCommandBuffer(), indirectBuffer.getId(), indirectBuffer.getOffset(), drawCount, 20);
         }

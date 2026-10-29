@@ -355,6 +355,15 @@ neoForge {
         providers.systemProperty("org.world").orNull?.let {
             systemProperty("org.world", it)
         }
+        // [DELTA] (2026-10-29) F4: el banco de paisaje tiene que poder A/B el cull de computo. Sin
+        // este reenvio el -D se queda en el daemon (L9) y los dos brazos corren el default: se
+        // compararian dos capturas del MISMO camino y el resultado seria "identico" por construccion.
+        providers.systemProperty("organellium.render.table").orNull?.let {
+            systemProperty("organellium.render.table", it)
+        }
+        providers.systemProperty("organellium.render.table.cull").orNull?.let {
+            systemProperty("organellium.render.table.cull", it)
+        }
         providers.systemProperty("org.lightScene").orNull?.let {
             systemProperty("org.lightScene", it)
         }
@@ -1721,7 +1730,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.render.buildstats",
                 "organellium.render.spirvcache",
                 "organellium.render.table",
-                "organellium.render.table.verify"
+                "organellium.render.table.verify",
+                "organellium.render.table.cull"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
@@ -1731,6 +1741,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // mecanismo y el juego sigue sin pagar nada. (o_o)
             systemProperty("organellium.render.table",
                 providers.systemProperty("organellium.render.table").getOrElse("true"))
+            // [DELTA] (2026-10-29) F4-A: y el CULL de computo, para que la suite recorra el empalme
+            // (dispatch + barrera + draw) en cada corrida. Si el empalme estuviera roto, las
+            // capturas de los gametests saldrian sin geometria. (o_o)
+            systemProperty("organellium.render.table.cull",
+                providers.systemProperty("organellium.render.table.cull").getOrElse("true"))
             // P6 (2026-10-05): sin estos systemProperty el flag se queda en el daemon de
             // Gradle y el gametest prueba el DEFAULT (mismo bug que los 23 flags).
             systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
@@ -1796,7 +1811,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.render.buildstats",
                 "organellium.render.spirvcache",
                 "organellium.render.table",
-                "organellium.render.table.verify"
+                "organellium.render.table.verify",
+                "organellium.render.table.cull"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
@@ -1806,6 +1822,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // mecanismo y el juego sigue sin pagar nada. (o_o)
             systemProperty("organellium.render.table",
                 providers.systemProperty("organellium.render.table").getOrElse("true"))
+            // [DELTA] (2026-10-29) F4-A: y el CULL de computo, para que la suite recorra el empalme
+            // (dispatch + barrera + draw) en cada corrida. Si el empalme estuviera roto, las
+            // capturas de los gametests saldrian sin geometria. (o_o)
+            systemProperty("organellium.render.table.cull",
+                providers.systemProperty("organellium.render.table.cull").getOrElse("true"))
             // [DELTA v10] Los gametests deben correr sobre el renderer NUEVO (Vulkan), no
             // sobre el default gl/Embeddium del reforward. Override de sesion disponible.
             systemProperty("organellium.render.backend",

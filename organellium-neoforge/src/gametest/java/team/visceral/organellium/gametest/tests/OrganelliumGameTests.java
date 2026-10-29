@@ -165,6 +165,24 @@ public class OrganelliumGameTests {
                                 + " de " + team.visceral.organellium.render.chunk.TableSsb.describe());
             }
 
+            // [DELTA] (2026-10-29) F4-A: y el CULL de computo tiene que haber corrido y no haber
+            // fallado. Si el dispatch falla, el frame se dibuja igual (los comandos no se tocan), asi
+            // que sin esta comprobacion un empalme roto pasaria por bueno: "se ve bien" y "el cull
+            // corre" son dos cosas distintas. (o_o)
+            if (team.visceral.organellium.render.chunk.TableCull.ENABLED) {
+                if (team.visceral.organellium.render.chunk.TableCull.failures() != 0) {
+                    throw new net.minecraft.gametest.framework.GameTestAssertException(
+                            "el dispatch del cull fallo: "
+                                    + team.visceral.organellium.render.chunk.TableCull.describe());
+                }
+
+                if (team.visceral.organellium.render.chunk.TableCull.dispatches() == 0) {
+                    throw new net.minecraft.gametest.framework.GameTestAssertException(
+                            "el cull no se lanzo ni una vez: "
+                                    + team.visceral.organellium.render.chunk.TableCull.describe());
+                }
+            }
+
             // Todavia no ha dibujado ninguna area: se reintenta en el siguiente tick (esto lanza,
             // y succeedWhen lo interpreta como "aun no").
             if (team.visceral.organellium.render.chunk.TableSsb.uploads() == 0
