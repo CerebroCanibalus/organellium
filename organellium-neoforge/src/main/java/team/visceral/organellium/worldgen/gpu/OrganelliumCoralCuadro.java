@@ -1835,7 +1835,12 @@ public final class OrganelliumCoralCuadro {
      * de consulta al registro es el MISMO (columna a columna, cache por quart) => valores
      * identicos. `bioma` null => ids -1 (las reglas de bioma no se aplican, como siempre).
      */
-    record HostReglas(double[] jit, int[] quartIds, byte[] frio, long jitterNs, long biomaNs) {
+    record HostReglas(double[] jit, int[] quartIds, byte[] frio, long jitterNs, long biomaNs,
+                      // [DELTA] (2026-10-29) V1: id del bioma VECINO dominante y peso de frontera
+                      // por columna (0..255). Null cuando `organellium.biomas.franja` = 0, que es
+                      // el default: con la franja apagada no se paga ni una consulta de mas y el
+                      // mundo sale igual que antes. (o_-)
+                      int[] vecino, byte[] peso) {
     }
 
     private static HostReglas hostPorColumna(int baseX, int baseZ, int bx, int bz, int[] alturas,
@@ -1915,7 +1920,59 @@ public final class OrganelliumCoralCuadro {
         if (FronteraSonda.ON) {
             FronteraSonda.medir(alturas, bx, bz, baseX, baseZ);
         }
-        return new HostReglas(jit, quartIds, frio, nJitter, nBioma);
+
+        // [DELTA] (2026-10-29) V1: VECINO Y PESO DE FRONTERA por columna. Solo con la franja
+        // encendida (default 0 = apagado). El coste es casi cero porque la consulta a +-4 bloques
+        // cae en la MISMA clave del cache `biomasCelda` de arriba. (o_-)
+        int[] vecino = null;
+        byte[] peso = null;
+
+        if (OrganelliumBiomas.encendido() && a.bioma() != null) {
+            vecino = new int[nCols];
+            peso = new byte[nCols];
+
+            for (int z = 0; z < bz; z++) {
+                for (int x = 0; x < bx; x++) {
+                    int col = x + bx * z;
+                    int propio = quartIds[col];
+
+                    if (propio < 0) {
+                        vecino[col] = -1;
+                        continue;
+                    }
+
+                    int wx = baseX + x;
+                    int wz = baseZ + z;
+                    int y = alturas[col];
+                    int distintos = 0;
+                    int primerVecino = -1;
+
+                    // Los 4 vecinos a un paso de cuantizacion. El -1 y el +1 en la clave del cache
+                    // caen en la celda de bioma de al lado, que es exactamente lo que se busca.
+                    for (int d = 0; d < 4; d++) {
+                        int nx = wx + (d == 0 ? OrganelliumBiomas.PASO : (d == 1 ? -OrganelliumBiomas.PASO : 0));
+                        int nz = wz + (d == 2 ? OrganelliumBiomas.PASO : (d == 3 ? -OrganelliumBiomas.PASO : 0));
+                        int qi = ((nx - baseX) >> 2) + quartX * ((nz - baseZ) >> 2);
+                        long clave = ((long) qi << 32) | ((y >> 2) & 0xFFFFFFFFL);
+                        Integer ya = biomasCelda.get(clave);
+                        int idVecino = ya != null ? ya : -1;
+
+                        if (idVecino >= 0 && idVecino != propio) {
+                            distintos++;
+
+                            if (primerVecino < 0) {
+                                primerVecino = idVecino;
+                            }
+                        }
+                    }
+
+                    vecino[col] = primerVecino;
+                    peso[col] = (byte) OrganelliumBiomas.peso(distintos);
+                }
+            }
+        }
+
+        return new HostReglas(jit, quartIds, frio, nJitter, nBioma, vecino, peso);
     }
 
     /**

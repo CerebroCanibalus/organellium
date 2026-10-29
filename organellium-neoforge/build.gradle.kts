@@ -708,6 +708,7 @@ neoForge {
         "organellium.lod.enabled",
         "organellium.lod.hasta",
         "organellium.lod.muestras",
+        "organellium.biomas.franja",
         "organellium.lod.sonda",
         "organellium.oceanos.profundidad",
         "organellium.oceanos.transicion",

@@ -308,9 +308,9 @@ public class AreaBuffer {
 
         int elementOffset = segment.offset / elementSize;
         if (this.usage == Usage.VERTEX.usage) {
-            params.vertexOffset(elementOffset);
+            params.vertexOffset = elementOffset;
         } else {
-            params.firstIndex(elementOffset);
+            params.firstIndex = elementOffset;
         }
     }
 

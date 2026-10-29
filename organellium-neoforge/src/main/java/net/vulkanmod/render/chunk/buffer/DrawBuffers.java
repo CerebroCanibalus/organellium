@@ -60,27 +60,27 @@ public class DrawBuffers {
 
     public void upload(RenderSection section, UploadBuffer buffer, TerrainRenderType renderType) {
         DrawParameters drawParameters = section.getDrawParameters(renderType);
-        int vertexOffset = drawParameters.vertexOffset();
+        int vertexOffset = drawParameters.vertexOffset;
         int firstIndex = -1;
 
         if (!buffer.indexOnly) {
             AreaBuffer.Segment segment = this.getAreaBufferOrAlloc(renderType).upload(buffer.getVertexBuffer(), vertexOffset, drawParameters);
             vertexOffset = segment.offset / VERTEX_SIZE;
 
-            drawParameters.baseInstance(encodeSectionOffset(section.xOffset(), section.yOffset(), section.zOffset()));
+            drawParameters.baseInstance = encodeSectionOffset(section.xOffset(), section.yOffset(), section.zOffset());
         }
 
         if (!buffer.autoIndices) {
             if (this.indexBuffer == null)
                 this.indexBuffer = new AreaBuffer(AreaBuffer.Usage.INDEX, 131072, INDEX_SIZE);
 
-            AreaBuffer.Segment segment = this.indexBuffer.upload(buffer.getIndexBuffer(), drawParameters.firstIndex(), drawParameters);
+            AreaBuffer.Segment segment = this.indexBuffer.upload(buffer.getIndexBuffer(), drawParameters.firstIndex, drawParameters);
             firstIndex = segment.offset / INDEX_SIZE;
         }
 
-        drawParameters.indexCount(buffer.indexCount);
-        drawParameters.firstIndex(firstIndex);
-        drawParameters.vertexOffset(vertexOffset);
+        drawParameters.indexCount = buffer.indexCount;
+        drawParameters.firstIndex = firstIndex;
+        drawParameters.vertexOffset = vertexOffset;
 
         // [DELTA] (2026-10-28) Cauce-V C2: con el carril encendido el ByteBuffer ya es del worker
         // (lo libera tras el memcpy); liberarlo aqui seria un use-after-free. (x_x)
@@ -200,7 +200,7 @@ public class DrawBuffers {
                 final RenderSection section = queue.get(isTranslucent ? queueSize1 - 1 - idx : idx);
                 final DrawParameters drawParameters = section.getDrawParameters(terrainRenderType);
 
-                if (drawParameters.indexCount() <= 0)
+                if (drawParameters.indexCount <= 0)
                     continue;
 
                 if (occlusionActive) {
@@ -210,7 +210,7 @@ public class DrawBuffers {
                         continue;
                 }
 
-                int baseInstance = drawParameters.baseInstance();
+                int baseInstance = drawParameters.baseInstance;
                 if (fadeFilter) {
                     int fadeAlpha = section.fadeAlpha127(fadeNow);
                     if (fadeAlpha < 127)
@@ -222,10 +222,10 @@ public class DrawBuffers {
                 }
 
                 long ptr = bufferPtr + (drawCount * 20L);
-                MemoryUtil.memPutInt(ptr, drawParameters.indexCount());
+                MemoryUtil.memPutInt(ptr, drawParameters.indexCount);
                 MemoryUtil.memPutInt(ptr + 4, 1);
-                MemoryUtil.memPutInt(ptr + 8, drawParameters.firstIndex() == -1 ? 0 : drawParameters.firstIndex());
-                MemoryUtil.memPutInt(ptr + 12, drawParameters.vertexOffset());
+                MemoryUtil.memPutInt(ptr + 8, drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex);
+                MemoryUtil.memPutInt(ptr + 12, drawParameters.vertexOffset);
                 MemoryUtil.memPutInt(ptr + 16, baseInstance);
 
                 drawCount++;
@@ -267,7 +267,7 @@ public class DrawBuffers {
             final RenderSection section = queue.get(isTranslucent ? queueSize - 1 - idx : idx);
             final DrawParameters drawParameters = section.getDrawParameters(renderType);
 
-            if (drawParameters.indexCount() <= 0)
+            if (drawParameters.indexCount <= 0)
                 continue;
 
             if (occlusionActive) {
@@ -277,7 +277,7 @@ public class DrawBuffers {
                     continue;
             }
 
-            int baseInstance = drawParameters.baseInstance();
+            int baseInstance = drawParameters.baseInstance;
             if (fadeFilter) {
                 int fadeAlpha = section.fadeAlpha127(fadeNow);
                 if (fadeAlpha < 127)
@@ -288,8 +288,8 @@ public class DrawBuffers {
                     baseInstance |= fadeAlpha << 24;
             }
 
-            final int firstIndex = drawParameters.firstIndex() == -1 ? 0 : drawParameters.firstIndex();
-            vkCmdDrawIndexed(commandBuffer, drawParameters.indexCount(), 1, firstIndex, drawParameters.vertexOffset(), baseInstance);
+            final int firstIndex = drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex;
+            vkCmdDrawIndexed(commandBuffer, drawParameters.indexCount, 1, firstIndex, drawParameters.vertexOffset, baseInstance);
         }
 
         return sawFading;
@@ -298,11 +298,11 @@ public class DrawBuffers {
     // buffers must already be bound via bindBuffers; used by the shadow pass
     public void drawSingleSection(RenderSection section, TerrainRenderType renderType) {
         final DrawParameters drawParameters = section.getDrawParameters(renderType);
-        if (drawParameters.indexCount() <= 0)
+        if (drawParameters.indexCount <= 0)
             return;
-        final int firstIndex = drawParameters.firstIndex() == -1 ? 0 : drawParameters.firstIndex();
-        vkCmdDrawIndexed(Renderer.getCommandBuffer(), drawParameters.indexCount(), 1, firstIndex,
-                drawParameters.vertexOffset(), drawParameters.baseInstance());
+        final int firstIndex = drawParameters.firstIndex == -1 ? 0 : drawParameters.firstIndex;
+        vkCmdDrawIndexed(Renderer.getCommandBuffer(), drawParameters.indexCount, 1, firstIndex,
+                drawParameters.vertexOffset, drawParameters.baseInstance);
     }
 
     public void bindBuffers(VkCommandBuffer commandBuffer, RenderPipeline renderPipeline, TerrainRenderType terrainRenderType, double camX, double camY, double camZ) {
@@ -441,83 +441,27 @@ public class DrawBuffers {
     }
 
     public static class DrawParameters {
-        // [DELTA] (2026-10-29) F3/F4: los cuatro enteros YA NO viven aqui, viven en la tabla de
-        // secciones de su area (memoria contigua, 32 B por seccion y tipo). Este objeto pasa a ser
-        // una VISTA: el slot es funcion de la posicion, asi que reconstruir la seccion escribe en el
-        // mismo sitio y no hay nada que liberar. El respaldo existe solo por si se pide antes del
-        // bind (no deberia pasar en dibujo) y para no dejar campos sin inicializar. (^-^)
-        private SectionTable table;
-        private int slot = -1;
-        private int type = -1;
-
-        private int fallbackIndexCount = 0;
-        private int fallbackFirstIndex = -1;
-        private int fallbackVertexOffset = -1;
-        private int fallbackBaseInstance;
+        int indexCount = 0;
+        int firstIndex = -1;
+        int vertexOffset = -1;
+        int baseInstance;
 
         public DrawParameters() {}
 
-        // [DELTA] (2026-10-29) publico: lo llama RenderSection, que vive en otro paquete. (o_o)
-        public void bind(SectionTable table, int slot, int type) {
-            this.table = table;
-            this.slot = slot;
-            this.type = type;
-        }
-
-        private boolean bound() {
-            return this.table != null && this.slot >= 0 && this.type >= 0;
-        }
-
-        public int indexCount() {
-            return bound() ? this.table.getIndexCount(this.slot, this.type) : this.fallbackIndexCount;
-        }
-
-        public void indexCount(int value) {
-            if (bound()) this.table.setIndexCount(this.slot, this.type, value);
-            else this.fallbackIndexCount = value;
-        }
-
-        public int firstIndex() {
-            return bound() ? this.table.getFirstIndex(this.slot, this.type) : this.fallbackFirstIndex;
-        }
-
-        public void firstIndex(int value) {
-            if (bound()) this.table.setFirstIndex(this.slot, this.type, value);
-            else this.fallbackFirstIndex = value;
-        }
-
-        public int vertexOffset() {
-            return bound() ? this.table.getVertexOffset(this.slot, this.type) : this.fallbackVertexOffset;
-        }
-
-        public void vertexOffset(int value) {
-            if (bound()) this.table.setVertexOffset(this.slot, this.type, value);
-            else this.fallbackVertexOffset = value;
-        }
-
-        public int baseInstance() {
-            return bound() ? this.table.getBaseInstance(this.slot, this.type) : this.fallbackBaseInstance;
-        }
-
-        public void baseInstance(int value) {
-            if (bound()) this.table.setBaseInstance(this.slot, this.type, value);
-            else this.fallbackBaseInstance = value;
-        }
-
         public void reset(ChunkArea chunkArea, TerrainRenderType r) {
             AreaBuffer areaBuffer = chunkArea.getDrawBuffers().getAreaBuffer(r);
-            if (areaBuffer != null && this.vertexOffset() != -1) {
-                areaBuffer.setSegmentFree(this.vertexOffset());
+            if (areaBuffer != null && this.vertexOffset != -1) {
+                areaBuffer.setSegmentFree(this.vertexOffset);
             }
 
             AreaBuffer indexBuffer = chunkArea.getDrawBuffers().getIndexBuffer();
-            if (indexBuffer != null && this.firstIndex() != -1) {
-                indexBuffer.setSegmentFree(this.firstIndex());
+            if (indexBuffer != null && this.firstIndex != -1) {
+                indexBuffer.setSegmentFree(this.firstIndex);
             }
 
-            this.indexCount(0);
-            this.firstIndex(-1);
-            this.vertexOffset(-1);
+            this.indexCount = 0;
+            this.firstIndex = -1;
+            this.vertexOffset = -1;
 
             // [DELTA] (2026-10-28) Cauce-V C3-lite: los parametros de dibujo cambiaron; las listas
             // indirectas cacheadas dejan de valer (misma moneda que un upload). (o_o)
