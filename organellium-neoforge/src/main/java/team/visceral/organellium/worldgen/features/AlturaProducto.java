@@ -41,6 +41,9 @@ public final class AlturaProducto {
     private static final LongAdder ESPERAS = new LongAdder();
     private static final LongAdder INVALIDACIONES = new LongAdder();
 
+    /** Marca de columna escrita: se lee como "no lo se", y contesta vanilla. O(1) y sin tirar nada. */
+    private static final int SUCIO = Integer.MIN_VALUE + 1;
+
     /** Toques por (chunk, tipo): el 1 lo sirve vanilla, el 2 materializa. (o_-) */
     private static final ConcurrentHashMap<Long, Integer> TOQUES = new ConcurrentHashMap<>();
 
@@ -97,8 +100,12 @@ public final class AlturaProducto {
         }
         int lx = x & 15;
         int lz = z & 15;
+        int v = arr[lx + (lz << 4)];
+        if (v == SUCIO) {
+            return Integer.MIN_VALUE; // columna escrita: contesta vanilla
+        }
         ACIERTOS.increment();
-        return arr[lx + (lz << 4)];
+        return v;
     }
 
     /** Las 256 alturas del chunk, de una vez. 256 lecturas por chunk en vez de una por columna. */
@@ -119,12 +126,23 @@ public final class AlturaProducto {
             return;
         }
         long base = pos.toLong() << 4;
+        int lx = pos.getX() & 15;
+        int lz = pos.getZ() & 15;
         boolean algo = false;
         for (int t = 0; t < 8; t++) {
-            TOQUES.remove(base | t);
-            if (MAPA.remove(base | t) != null) {
-                algo = true;
+            CompletableFuture<int[]> f = MAPA.get(base | t);
+            if (f == null || !f.isDone()) {
+                continue;
             }
+            int[] arr = f.getNow(null);
+            if (arr == null) {
+                continue;
+            }
+            // INVALIDACION O(1): se marca la COLUMNA, no se tira el chunk. Medido en G29: tirar el
+            // array por cada escritura lo rematerializaba sin parar y FEATURES subia 55 %. Aqui la
+            // columna escrita pasa a "no lo se" y la contesta vanilla; las otras 255 siguen servidas.
+            arr[lx + (lz << 4)] = SUCIO;
+            algo = true;
         }
         if (algo) {
             INVALIDACIONES.increment();
