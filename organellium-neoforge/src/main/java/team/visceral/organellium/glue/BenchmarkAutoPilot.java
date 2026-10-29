@@ -1124,6 +1124,17 @@ public final class BenchmarkAutoPilot {
             // `docs/plans/estructuras-gpu.md` §9.3: lanzado desde SR, el sombreado se paga dentro de
             // la fase (19,847 ms/chunk, 55,8 % del trabajo). Aqui se paga UNA vez, fuera del camino
             // critico, y la ola encuentra el indice completo. (^o^)
+            // [DELTA] (2026-10-28) PASE POR DELANTE de celdas de carver. Mismo patron que los starts:
+            // producir fuera del camino critico. Medido en G48: 2,1 ms por celda de 16 chunks, pero el
+            // productor iba por detras (64,9 % de servicio) y un tercio de los chunks hacia los
+            // carvers de vanilla enteros. Fire-and-forget: no se espera. (o_-)
+            if (team.visceral.organellium.worldgen.carver.CarveCelda.activo()) {
+                for (net.minecraft.world.level.levelgen.GenerationStep.Carving paso
+                        : net.minecraft.world.level.levelgen.GenerationStep.Carving.values()) {
+                    team.visceral.organellium.worldgen.carver.CarveCelda
+                            .prefetch(server.overworld(), 0, 0, radius, paso);
+                }
+            }
             if (Boolean.getBoolean("organellium.estructuras.producto.plano")) {
                 var plano = team.visceral.organellium.worldgen.estructuras.StartsProducto
                         .prefetch(server.overworld(), 0, 0, radius + 8);
