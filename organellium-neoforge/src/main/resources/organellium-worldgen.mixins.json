@@ -27,6 +27,7 @@
     "server.WorldGenRegionHeightMemoMixin",
     "server.ConfiguredFeatureCensoMixin",
     "server.PlacedFeatureCensoMixin",
-    "server.WorldGenRegionIoCensoMixin"
+    "server.WorldGenRegionIoCensoMixin",
+    "server.WorldGenRegionLecturaMixin"
   ]
 }
