@@ -31,6 +31,7 @@ package team.visceral.organellium.worldgen.mixin.server;
 
 import java.util.function.Predicate;
 import net.minecraft.Util;
+import team.visceral.organellium.worldgen.MonsterRoomSonda;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
@@ -69,6 +70,9 @@ public abstract class MonsterRoomAnticorrelacionMixin {
     @Unique
     private static final BlockState organellium$AIR = Blocks.CAVE_AIR.defaultBlockState();
 
+    // La sonda vive en MonsterRoomSonda: un static no privado DENTRO de un mixin es
+    // InvalidMixinException al boot (landmine 18). (x_x)
+
     @Unique
     private static final EntityType<?>[] organellium$MOBS = new EntityType[]{
             EntityType.SKELETON, EntityType.ZOMBIE, EntityType.ZOMBIE, EntityType.SPIDER};
@@ -82,6 +86,7 @@ public abstract class MonsterRoomAnticorrelacionMixin {
         WorldGenLevel nivel = ctx.level();
         RandomSource azar = ctx.random();
         BlockPos origen = ctx.origin();
+        MonsterRoomSonda.LLAMADAS.incrementAndGet();
 
         // MISMO orden de consumo que vanilla: dos `nextInt(2)` y despues todo lo de la construccion.
         int j = azar.nextInt(2) + 2;
@@ -102,13 +107,18 @@ public abstract class MonsterRoomAnticorrelacionMixin {
                     continue; // solo el perimetro
                 }
                 BlockPos p = origen.offset(k2, 0, i3);
-                if (nivel.isEmptyBlock(p) && nivel.isEmptyBlock(p.above())) {
-                    abertura[(k2 - k) * fondo + (i3 - l1)] = true;
-                    j2++;
+                if (nivel.isEmptyBlock(p)) {
+                    MonsterRoomSonda.CELDAS_CUEVA.incrementAndGet();
+                    MonsterRoomSonda.CON_CUEVA.incrementAndGet();
+                    if (nivel.isEmptyBlock(p.above())) {
+                        abertura[(k2 - k) * fondo + (i3 - l1)] = true;
+                        j2++;
+                    }
                 }
             }
         }
         if (j2 < 1 || j2 > 5) {
+            MonsterRoomSonda.SIN_ABERTURA.incrementAndGet();
             cir.setReturnValue(Boolean.FALSE); // sin aberturas: no hay sala, igual que vanilla
             return;
         }
@@ -118,16 +128,19 @@ public abstract class MonsterRoomAnticorrelacionMixin {
             for (int i3 = l1; i3 <= i2; i3++) {
                 boolean abre = abertura[(k2 - k) * fondo + (i3 - l1)];
                 if (!abre && !nivel.getBlockState(origen.offset(k2, -1, i3)).isSolid()) {
+                    MonsterRoomSonda.SIN_SUELO.incrementAndGet();
                     cir.setReturnValue(Boolean.FALSE); // suelo roto donde NO entra la cueva
                     return;
                 }
                 if (!nivel.getBlockState(origen.offset(k2, 4, i3)).isSolid()) {
+                    MonsterRoomSonda.SIN_TECHO.incrementAndGet();
                     cir.setReturnValue(Boolean.FALSE); // techo roto
                     return;
                 }
             }
         }
 
+        MonsterRoomSonda.EXITOS.incrementAndGet();
         cir.setReturnValue(Boolean.valueOf(organellium$construir(nivel, azar, origen, j, k1, k, l, l1, i2)));
     }
 
