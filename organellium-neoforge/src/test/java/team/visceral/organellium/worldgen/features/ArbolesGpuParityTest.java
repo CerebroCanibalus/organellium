@@ -128,4 +128,38 @@ class ArbolesGpuParityTest {
         assertEquals(0, difs, "el tamano por arbol tiene que coincidir en 1024 arboles");
         assertTrue(totalCpu > 50000, "el lote grande tiene que generar volumen de verdad");
     }
+
+    @Test
+    void unArbolQueDesbordaElBufferSeRecalculaEnCpuYNoPierdeUnBloque() {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        Assumptions.assumeTrue(dev != null && dev.isAvailable(), "sin device OpenCL: puerta no aplicable");
+
+        // SECUOYA: copa de radio 8 y tronco de hasta 24 => cientos de bloques, cerca del tope.
+        ArbolGenerador.Tipo secuoya =
+                new ArbolGenerador.Tipo("secuoya", 18, 24, 8, 10, 103, 203);
+        List<ArbolesGpu.Peticion> peticiones = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            int x = i * LADO;
+            long semilla = ArbolGenerador.semillaDe(555L + i, i, x, 0);
+            peticiones.add(new ArbolesGpu.Peticion(semilla, x, 64, 0, secuoya,
+                    x - LADO / 2, 0, -LADO / 2, x + LADO / 2, 319, LADO / 2));
+        }
+        List<List<ArbolGenerador.Bloque>> gpu = ArbolesGpu.producirDirecto(peticiones);
+        assertNotNull(gpu, "secuoya: " + ArbolesGpu.motivoFallo());
+
+        long totalCpu = 0;
+        long totalGpu = 0;
+        for (int i = 0; i < peticiones.size(); i++) {
+            ArbolesGpu.Peticion p = peticiones.get(i);
+            ArbolGenerador.Salida cpu = ArbolGenerador.generar(p.semilla(), p.x(), p.y(), p.z(),
+                    p.tipo(), p.minX(), p.minY(), p.minZ(), p.maxX(), p.maxY(), p.maxZ());
+            totalCpu += cpu.bloques().size();
+            totalGpu += gpu.get(i).size();
+            assertEquals(cpu.bloques().size(), gpu.get(i).size(),
+                    "arbol " + i + " perdio bloques: CPU=" + cpu.bloques().size()
+                            + " GPU=" + gpu.get(i).size());
+        }
+        System.out.println("[arboles] secuoya bloquesCpu=" + totalCpu + " bloquesGpu=" + totalGpu);
+        assertTrue(totalCpu > 8 * 200, "la secuoya tiene que ser grande de verdad: " + totalCpu);
+    }
 }

@@ -38,8 +38,14 @@ public final class ArbolesGpu {
     /** 18 ints por arbol (ver cabecera del .cl). (o_-) */
     public static final int PASO_PARAMS = 18;
 
-    /** Bloques maximos por arbol: un roble grande no pasa de ~120; 256 es holgura. (o_-) */
-    public static final int MAX_POR_ARBOL = 256;
+    /**
+     * Bloques maximos por arbol. Configurable: una jungla con lianas pasa de 300.
+     *
+     * <p>NO se trunca: si un arbol lo supera, el kernel lo marca y la CPU lo RECALCULA con el
+     * oraculo. Un arbol a medias es peor que un arbol lento. (mu_mu)</p>
+     */
+    public static final int MAX_POR_ARBOL =
+            Math.max(64, Integer.getInteger("organellium.arboles.maxPorArbol", 512));
 
     private static volatile long programa;
     private static volatile boolean compilacionFallida;
@@ -125,15 +131,19 @@ public final class ArbolesGpu {
         long bufParams = 0;
         long bufSalida = 0;
         long bufContador = 0;
+        long bufCuenta = 0;
         long kernel = 0;
         try {
             bufParams = clCreateBuffer(dev.context(),
                     (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, paramsBuf, err);
             bufSalida = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
-                    (long) maxTotal * 4L * 4L, err);
+                    (long) maxTotal * 5L * 4L, err);
             bufContador = clCreateBuffer(dev.context(),
                     (long) CL_MEM_READ_WRITE | (long) CL_MEM_COPY_HOST_PTR, contadorBuf, err);
-            if (bufParams == 0 || bufSalida == 0 || bufContador == 0 || err.get(0) != CL_SUCCESS) {
+            bufCuenta = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE,
+                    (long) n * 4L, err);
+            if (bufParams == 0 || bufSalida == 0 || bufContador == 0 || bufCuenta == 0
+                    || err.get(0) != CL_SUCCESS) {
                 fallar("createBuffer", err.get(0));
                 return null;
             }
@@ -146,7 +156,9 @@ public final class ArbolesGpu {
             clSetKernelArg1i(kernel, 1, n);
             clSetKernelArg1p(kernel, 2, bufSalida);
             clSetKernelArg1p(kernel, 3, bufContador);
-            clSetKernelArg1i(kernel, 4, maxTotal);
+            clSetKernelArg1p(kernel, 4, bufCuenta);
+            clSetKernelArg1i(kernel, 5, maxTotal);
+            clSetKernelArg1i(kernel, 6, MAX_POR_ARBOL);
 
             PointerBuffer gws = memCallocPointer(1);
             gws.put(0, n);
@@ -181,7 +193,7 @@ public final class ArbolesGpu {
                 LOGGER.warn("[arboles] {} bloques descartados por desborde del buffer", desbordes);
             }
 
-            ByteBuffer datos = BufferUtils.createByteBuffer(Math.max(1, escritos) * 4 * 4);
+            ByteBuffer datos = BufferUtils.createByteBuffer(Math.max(1, escritos) * 5 * 4);
             if (escritos > 0) {
                 e = clEnqueueReadBuffer(cola, bufSalida, true, 0L, datos,
                         (PointerBuffer) null, (PointerBuffer) null);
@@ -192,23 +204,45 @@ public final class ArbolesGpu {
             }
             IntBuffer crudos = datos.asIntBuffer();
 
-            // Reparto por arbol: no se devuelve el indice de cada bloque, asi que se reasigna por
-            // cercania al arbol. Es solo para el TEST y el consumidor de CPU; el kernel no lo
-            // necesita. Se hace por ventana de X/Z del arbol, que es lo que el kernel respeta.
+            // El DUENO viene del kernel: se agrupa directo, sin recorrer las peticiones por bloque.
             List<List<ArbolGenerador.Bloque>> salida = new ArrayList<>(n);
             for (int i = 0; i < n; i++) {
                 salida.add(new ArrayList<>(64));
             }
             for (int k = 0; k < escritos; k++) {
-                int x = crudos.get(k * 4);
-                int y = crudos.get(k * 4 + 1);
-                int z = crudos.get(k * 4 + 2);
-                int estado = crudos.get(k * 4 + 3);
-                int dueno = duenoDe(peticiones, x, y, z);
-                if (dueno >= 0) {
-                    salida.get(dueno).add(new ArbolGenerador.Bloque(ArbolGenerador.empaquetar(x, y, z), estado));
+                int x = crudos.get(k * 5);
+                int y = crudos.get(k * 5 + 1);
+                int z = crudos.get(k * 5 + 2);
+                int estado = crudos.get(k * 5 + 3);
+                int dueno = crudos.get(k * 5 + 4);
+                if (dueno >= 0 && dueno < n) {
+                    salida.get(dueno).add(
+                            new ArbolGenerador.Bloque(ArbolGenerador.empaquetar(x, y, z), estado));
                 }
             }
+
+            // ARBOLES QUE DESBORDARON: se recalculan en CPU. Nunca se trunca en silencio.
+            ByteBuffer cuentasLeidas = BufferUtils.createByteBuffer(n * 4);
+            e = clEnqueueReadBuffer(cola, bufCuenta, true, 0L, cuentasLeidas,
+                    (PointerBuffer) null, (PointerBuffer) null);
+            if (e == CL_SUCCESS) {
+                IntBuffer cuentas = cuentasLeidas.asIntBuffer();
+                int recalculados = 0;
+                for (int i = 0; i < n; i++) {
+                    if (cuentas.get(i) > MAX_POR_ARBOL) {
+                        ArbolesGpu.Peticion p = peticiones.get(i);
+                        ArbolGenerador.Salida cpu = ArbolGenerador.generar(p.semilla(), p.x(), p.y(),
+                                p.z(), p.tipo(), p.minX(), p.minY(), p.minZ(), p.maxX(), p.maxY(), p.maxZ());
+                        salida.set(i, cpu.bloques());
+                        recalculados++;
+                    }
+                }
+                if (recalculados > 0) {
+                    LOGGER.info("[arboles] {} arboles recalculados en CPU por pasar de {} bloques",
+                            recalculados, MAX_POR_ARBOL);
+                }
+            }
+
             despachos++;
             return salida;
         } finally {
@@ -227,25 +261,6 @@ public final class ArbolesGpu {
         }
     }
 
-    /** A que arbol pertenece un bloque: el de base mas cercana en X/Z dentro de su margen. (o_-) */
-    private static int duenoDe(List<Peticion> peticiones, int x, int y, int z) {
-        int mejor = -1;
-        long mejorD = Long.MAX_VALUE;
-        for (int i = 0; i < peticiones.size(); i++) {
-            Peticion p = peticiones.get(i);
-            if (x < p.minX() || x > p.maxX() || z < p.minZ() || z > p.maxZ()) {
-                continue;
-            }
-            long dx = x - p.x();
-            long dz = z - p.z();
-            long d = dx * dx + dz * dz;
-            if (d < mejorD) {
-                mejorD = d;
-                mejor = i;
-            }
-        }
-        return mejor;
-    }
 
     private static void fallar(String donde, int codigo) {
         LOGGER.warn("[arboles] fallo en {} (CL={})", donde, codigo);

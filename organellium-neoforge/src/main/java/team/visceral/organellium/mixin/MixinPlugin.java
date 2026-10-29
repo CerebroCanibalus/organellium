@@ -410,7 +410,12 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // Existe porque `ribosome.regionio` (H3) resulto ser una BANDERA FANTASMA sin consumidor:
             // primero se instrumenta, despues se escribe el arreglo. (x_x)
             Map.entry("team.visceral.organellium.worldgen.mixin.server.WorldGenRegionIoCensoMixin",
-            "organellium.features.iocenso"));
+            "organellium.features.iocenso"),
+            // [DELTA] (2026-10-28) 2.3 de la revision: la CAPTURA de bloques estaba siempre aplicada y
+            // hacia una lectura de ThreadLocal por cada `setBlock`, aunque nadie capturase. Es coste
+            // puro en la ruta mas caliente del worldgen. Gateada: con la bandera apagada NI SE APLICA.
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.WorldGenRegionCapturaMixin",
+            "organellium.features.captura"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

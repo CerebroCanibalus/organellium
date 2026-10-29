@@ -439,6 +439,11 @@ neoForge {
             providers.systemProperty("organellium.features.chunkmemo").orNull?.let {
                 systemProperty("organellium.features.chunkmemo", it)
             }
+            // [DELTA] (2026-10-28) CAPTURA de bloques (A0 del plan de arboles): con la bandera
+            // apagada el mixin NI SE APLICA, que es como debe ser una sonda de la ruta caliente. (o_-)
+            providers.systemProperty("organellium.features.captura").orNull?.let {
+                systemProperty("organellium.features.captura", it)
+            }
             // [DELTA] (2026-10-28) PRODUCTO DE ALTURA: 256 alturas por (chunk, tipo), un dueno.
             providers.systemProperty("organellium.features.alturaproducto").orNull?.let {
                 systemProperty("organellium.features.alturaproducto", it)
