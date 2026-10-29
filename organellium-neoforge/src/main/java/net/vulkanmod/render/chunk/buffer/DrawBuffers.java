@@ -167,6 +167,28 @@ public class DrawBuffers {
 
     public boolean buildDrawBatchesIndirect(IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType, long fadeNow, boolean fadingOnly, boolean occlusion, boolean tableDraw) {
 
+        // [DELTA] (2026-10-29) F4-B PRIMERO Y FUERA DE LA MEDICION. El camino de la tabla es justo lo
+        // que sustituye al bucle, asi que su coste no puede entrar en el numero del bucle: la sonda
+        // mide LO QUE B BORRA y nada mas. Asi, brazo apagado = coste del bucle; brazo encendido = ~0
+        // (solo queda el translucido y las sombras, que siguen siendo de CPU a proposito). (o_o)
+        if (tableDraw && terrainRenderType != TerrainRenderType.TRANSLUCENT && fadeNow == 0L
+                && this.chunkArea != null
+                && team.visceral.organellium.render.chunk.TableDraw.draw(
+                Renderer.getCommandBuffer(), this.chunkArea, terrainRenderType)) {
+            return false;
+        }
+
+        long statsStart = net.vulkanmod.render.profiling.DrawStats.begin();
+
+        try {
+            return buildDrawBatchesInternal(indirectBuffer, queue, terrainRenderType, fadeNow, fadingOnly, occlusion);
+        } finally {
+            net.vulkanmod.render.profiling.DrawStats.end(statsStart);
+        }
+    }
+
+    private boolean buildDrawBatchesInternal(IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType, long fadeNow, boolean fadingOnly, boolean occlusion) {
+
         boolean sawFading = false;
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -188,17 +210,6 @@ public class DrawBuffers {
                     ? indirectCache(terrainRenderType)
                     : null;
 
-            // [DELTA] (2026-10-29) F4-B: EL CAMINO SIN CPU. Si la tabla va a VRAM y el kernel puede,
-            // esta llamada deja el draw ya grabado leyendo el contador de la GPU y aqui no se construye
-            // ni un comando. Se limita a OPACOS y a frames SIN fade: el translucido necesita orden
-            // atras->delante (lo pone la cola de CPU) y el fade se codifica por comando en la CPU. Si
-            // devuelve false, se sigue abajo con el camino de siempre, intacto. (o_o)
-            if (tableDraw && !isTranslucent && !fadeFilter && this.chunkArea != null
-                    && team.visceral.organellium.render.chunk.TableDraw.draw(
-                    Renderer.getCommandBuffer(), this.chunkArea, terrainRenderType)) {
-                return false;
-            }
-
             long geometryVersion = WorldRenderer.getGeometryVersion();
             long graphVersion = WorldRenderer.getGraphVersion();
             int queueSize = queue.size();
@@ -208,6 +219,7 @@ public class DrawBuffers {
                     return false;
 
                 cacheHits++;
+                net.vulkanmod.render.profiling.DrawStats.addCommands(cache.drawCount);
                 indirectBuffer.recordCopyCmd(cache.view());
                 vkCmdDrawIndexedIndirect(Renderer.getCommandBuffer(), indirectBuffer.getId(), indirectBuffer.getOffset(), cache.drawCount, 20);
 
@@ -289,6 +301,7 @@ public class DrawBuffers {
 
             if (drawCount == 0) return sawFading;
 
+            net.vulkanmod.render.profiling.DrawStats.addCommands(drawCount);
             indirectBuffer.recordCopyCmd(cache != null ? cache.view() : byteBuffer.position(0));
 
             // [DELTA] (2026-10-29) F4-A: el cull de computo va DESPUES de que los comandos esten

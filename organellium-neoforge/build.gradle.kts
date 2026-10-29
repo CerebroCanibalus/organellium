@@ -367,6 +367,12 @@ neoForge {
         providers.systemProperty("organellium.render.table.draw").orNull?.let {
             systemProperty("organellium.render.table.draw", it)
         }
+        // [DELTA] (2026-10-29) Sonda del coste de CPU del bucle de comandos: se mide en el BANCO con
+        // la MISMA escena en los dos brazos, y sin este reenvio los dos correrian con la sonda
+        // apagada y el log saldria vacio sin avisar (L9). (o_o)
+        providers.systemProperty("organellium.render.drawstats").orNull?.let {
+            systemProperty("organellium.render.drawstats", it)
+        }
         providers.systemProperty("org.lightScene").orNull?.let {
             systemProperty("org.lightScene", it)
         }
@@ -1735,7 +1741,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.render.table",
                 "organellium.render.table.verify",
                 "organellium.render.table.cull",
-                "organellium.render.table.draw"
+                "organellium.render.table.draw",
+                "organellium.render.drawstats"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
@@ -1822,7 +1829,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.render.table",
                 "organellium.render.table.verify",
                 "organellium.render.table.cull",
-                "organellium.render.table.draw"
+                "organellium.render.table.draw",
+                "organellium.render.drawstats"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
