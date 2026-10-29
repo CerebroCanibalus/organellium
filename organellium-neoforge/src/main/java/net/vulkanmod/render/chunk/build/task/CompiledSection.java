@@ -13,7 +13,8 @@ import java.util.List;
 public class CompiledSection {
     public static final CompiledSection UNCOMPILED = new CompiledSection();
 
-    boolean isCompletelyEmpty = false;
+    // [DELTA] (2026-10-29) publico: lo lee RenderSection para publicar FLAG_HAS_GEOMETRY en la tabla. (o_o)
+    public boolean isCompletelyEmpty = false;
     final List<BlockEntity> blockEntities = Lists.newArrayList();
     @Nullable QuadSorter.SortState transparencyState;
 

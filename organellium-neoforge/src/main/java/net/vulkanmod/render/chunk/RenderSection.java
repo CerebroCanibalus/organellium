@@ -10,6 +10,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.render.chunk.buffer.DrawBuffers;
+import net.vulkanmod.render.chunk.buffer.SectionTable;
 import net.vulkanmod.render.chunk.build.RenderRegion;
 import net.vulkanmod.render.chunk.build.RenderRegionBuilder;
 import net.vulkanmod.render.chunk.build.TaskDispatcher;
@@ -34,6 +35,9 @@ public class RenderSection {
     private ChunkArea chunkArea;
     public byte frustumIndex;
     public short lastFrame = -1;
+
+    // [DELTA] (2026-10-29) F3/F4: slot en la tabla de secciones del area (-1 si no esta). (o_o)
+    private int tableSlot = -1;
     private short lastFrame2 = -1;
 
     public byte adjDirs;
@@ -370,6 +374,33 @@ public class RenderSection {
         this.chunkArea = chunkArea;
 
         this.frustumIndex = chunkArea.getFrustumIndex(xOffset, yOffset, zOffset);
+
+        // [DELTA] (2026-10-29) F3/F4: la seccion se ata a SU slot de la tabla del area. Es una
+        // funcion pura de la posicion, asi que moverse de area o reconstruirse no necesita liberar
+        // nada: el registro es el mismo. (^-^)
+        this.tableSlot = chunkArea.sectionTable().slotOf(xOffset >> 4, yOffset >> 4, zOffset >> 4);
+    }
+
+    /** [DELTA] (2026-10-29) Slot de esta seccion en la tabla de su area (-1 si esta fuera). (o_o) */
+    public int tableSlot() {
+        return this.tableSlot;
+    }
+
+    /**
+     * [DELTA] (2026-10-29) Marca en la TABLA si la seccion tiene geometria. Es el campo que el cull
+     * de computo va a leer (F4) y el que el sistema de LOD del worldgen va a acompanar con
+     * FLAG_LOD_COARSE. (o_o)
+     */
+    public void publishGeometry(boolean hasGeometry) {
+        if (this.chunkArea == null || this.tableSlot < 0)
+            return;
+
+        int type = 0; // el registro por tipo se rellena en F4; aqui la bandera es por seccion
+
+        if (hasGeometry)
+            this.chunkArea.sectionTable().orFlags(this.tableSlot, type, SectionTable.FLAG_HAS_GEOMETRY);
+        else
+            this.chunkArea.sectionTable().clearFlags(this.tableSlot, type, SectionTable.FLAG_HAS_GEOMETRY);
     }
 
     public ChunkArea getChunkArea() {
@@ -482,6 +513,7 @@ public class RenderSection {
         this.clearGlobalBlockEntities();
         this.cancelTasks();
         this.compileStatus.compiledSection = CompiledSection.UNCOMPILED;
+        this.publishGeometry(false);
         this.dirty = true;
         this.visibility = 0;
         this.completelyEmpty = true;
@@ -520,6 +552,9 @@ public class RenderSection {
 
     public void setCompiledSection(CompiledSection compiledSection) {
         this.compileStatus.compiledSection = compiledSection;
+
+        // [DELTA] (2026-10-29) F3/F4: la tabla se entera de que hay geometria. (o_o)
+        this.publishGeometry(compiledSection != null && !compiledSection.isCompletelyEmpty);
     }
 
     public boolean setLastFrame(short i) {

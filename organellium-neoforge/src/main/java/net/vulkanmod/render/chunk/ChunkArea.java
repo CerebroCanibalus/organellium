@@ -2,6 +2,7 @@ package net.vulkanmod.render.chunk;
 
 import net.minecraft.core.BlockPos;
 import net.vulkanmod.render.chunk.buffer.DrawBuffers;
+import net.vulkanmod.render.chunk.buffer.SectionTable;
 import net.vulkanmod.render.chunk.frustum.VFrustum;
 import net.vulkanmod.render.chunk.util.StaticQueue;
 import org.joml.FrustumIntersection;
@@ -22,10 +23,21 @@ public class ChunkArea {
     //Help JIT optimisations by hardcoding the queue size to the max possible ChunkArea limit
     public final StaticQueue<RenderSection> sectionQueue = new StaticQueue<>(512);
 
-    public ChunkArea(int i, Vector3i origin, int minHeight) {
+    // [DELTA] (2026-10-29) F3/F4: la tabla de secciones del area. Un bloque contiguo de 32 B por
+    // (seccion x tipo) que es lo que la GPU leera para dibujar sin que la CPU escriba por frame.
+    // El slot es funcion pura de la posicion, asi que no hay asignador. (^-^)
+    private final SectionTable sectionTable;
+
+    public SectionTable sectionTable() {
+        return this.sectionTable;
+    }
+
+    public ChunkArea(int i, Vector3i origin, int minHeight, int sectionsY) {
         this.index = i;
         this.position = origin;
         this.drawBuffers = new DrawBuffers(i, origin, minHeight);
+        this.sectionTable = new SectionTable(sectionsY, minHeight >> 4,
+                net.vulkanmod.render.vertex.TerrainRenderType.VALUES.length);
     }
 
     public void updateFrustum(VFrustum frustum) {
@@ -118,6 +130,11 @@ public class ChunkArea {
 
     public byte[] getFrustumBuffer() {
         return this.frustumBuffer;
+    }
+
+    // [DELTA] (2026-10-29) La tabla es off-heap: hay que devolverla junto con los buffers. (o_o)
+    public void releaseTable() {
+        this.sectionTable.free();
     }
 
     public DrawBuffers getDrawBuffers() {

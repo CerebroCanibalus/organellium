@@ -1,0 +1,199 @@
+// [DELTA] (2026-10-29) - Module: neoforge
+package net.vulkanmod.render.chunk.buffer;
+
+import org.lwjgl.system.MemoryUtil;
+
+/**
+ * [DELTA] (2026-10-29) F3/F4: LA TABLA DE SECCIONES. Un solo bloque de memoria contigua con un
+ * registro de 32 B por (seccion x tipo de render), que es EXACTAMENTE lo que la GPU necesita leer
+ * para dibujar sin que la CPU escriba nada por frame.
+ *
+ * <p><b>Por que existe</b>: hoy los parametros de dibujo viven en objetos ({@code DrawParameters})
+ * repartidos por el heap, uno por seccion y por tipo; la CPU los recorre y escribe 20 B de
+ * comando indirecto POR SECCION Y POR FRAME. Con la tabla en un bloque contiguo, ese trabajo se
+ * hace UNA vez al compilar la seccion y el frame solo sube el rango sucio.</p>
+ *
+ * <p><b>El slot NO es un contador</b>: es una funcion pura de la posicion dentro del area
+ * ({@code x&7 | (z&7)<<3 | (y-minSectionY)<<6}). Eso significa que asignar es gratis, liberar es
+ * gratis, no hay free-list, no hay fragmentacion, y una seccion que se reconstruye escribe en el
+ * MISMO sitio: no hay "asignador" que pueda olvidarse de liberar. Es el mismo criterio del
+ * documento: se rediseña quitando piezas.</p>
+ *
+ * <p><b>Por que 32 B</b>: los 16 primeros son literalmente un {@code VkDrawIndexedIndirectCommand}
+ * (indexCount, firstIndex, vertexOffset, firstInstance/baseInstance), o sea que un rango de la tabla
+ * se puede copiar tal cual a un buffer indirecto. Los 16 siguientes son el contrato con el sistema
+ * de LOD y con el cull en computo: {@code flags}, {@code lod}, {@code distSq} y un reservado para
+ * no romper el layout al crecer.</p>
+ *
+ * <p><b>Contrato con el LOD del worldgen</b>: quien produzca mallas lejanas escribe su registro con
+ * {@link #FLAG_LOD_COARSE} y su {@code lod}; el cull de computo (F4) decide con {@code distSq} y los
+ * AABB del area. La tabla NO sabe de donde viene la geometria: solo dice que hay y cuanto.</p>
+ */
+public final class SectionTable {
+
+    /** 16 B de comando indirecto + 16 B de metadatos. (o_o) */
+    public static final int STRIDE = 32;
+
+    public static final int OFF_INDEX_COUNT = 0;
+    public static final int OFF_FIRST_INDEX = 4;
+    public static final int OFF_VERTEX_OFFSET = 8;
+    public static final int OFF_BASE_INSTANCE = 12;
+    public static final int OFF_FLAGS = 16;
+    public static final int OFF_LOD = 20;
+    public static final int OFF_DIST_SQ = 24;
+    public static final int OFF_RESERVED = 28;
+
+    /** Hay geometria: el cull puede dibujarla. (^-^) */
+    public static final int FLAG_HAS_GEOMETRY = 1;
+    /** La malla es de LOD grueso (generada lejos, p.ej. por el sistema del worldgen). (o_o) */
+    public static final int FLAG_LOD_COARSE = 1 << 1;
+    /** El cull la ha descartado este frame (la escribe la GPU, la lee la CPU si hace falta). (o_o) */
+    public static final int FLAG_CULLED = 1 << 2;
+    /** La seccion se esta desvaneciendo (fade-in): el draw la necesita separada. (o_o) */
+    public static final int FLAG_FADING = 1 << 3;
+
+    /** 8x8 secciones en X/Z: el slot se compone con 3 bits por eje horizontal. (o_o) */
+    private static final int AREA_BITS = 3;
+    private static final int AREA_MASK = (1 << AREA_BITS) - 1;
+
+    private final long pointer;
+    private final int sectionsY;
+    private final int minSectionY;
+    private final int types;
+    private final int slots;
+
+    public SectionTable(int sectionsY, int minSectionY, int types) {
+        if (sectionsY <= 0 || types <= 0)
+            throw new IllegalArgumentException("sectionsY/types invalidos: " + sectionsY + "/" + types);
+
+        this.sectionsY = sectionsY;
+        this.minSectionY = minSectionY;
+        this.types = types;
+        this.slots = (1 << (AREA_BITS * 2)) * sectionsY;
+        this.pointer = MemoryUtil.nmemCalloc((long) this.slots * types, STRIDE);
+    }
+
+    public int slots() {
+        return this.slots;
+    }
+
+    public int minSectionY() {
+        return this.minSectionY;
+    }
+
+    /**
+     * Slot de una seccion dentro de su area. PURA: mismas coordenadas, mismo slot, siempre. Si la
+     * seccion cae fuera del area (no deberia) devuelve -1 y el llamante decide. (μ_μ)
+     */
+    public int slotOf(int sectionX, int sectionY, int sectionZ) {
+        int relY = sectionY - this.minSectionY;
+
+        if (relY < 0 || relY >= this.sectionsY)
+            return -1;
+
+        return (sectionX & AREA_MASK) | ((sectionZ & AREA_MASK) << AREA_BITS) | (relY << (AREA_BITS * 2));
+    }
+
+    /** Direccion del registro (slot, tipo). Base del contrato con el SSBO. (o_o) */
+    public long addressOf(int slot, int type) {
+        return this.pointer + ((long) slot * this.types + type) * STRIDE;
+    }
+
+    public int getIndexCount(int slot, int type) {
+        return MemoryUtil.memGetInt(addressOf(slot, type) + OFF_INDEX_COUNT);
+    }
+
+    public void setIndexCount(int slot, int type, int value) {
+        MemoryUtil.memPutInt(addressOf(slot, type) + OFF_INDEX_COUNT, value);
+    }
+
+    public int getFirstIndex(int slot, int type) {
+        return MemoryUtil.memGetInt(addressOf(slot, type) + OFF_FIRST_INDEX);
+    }
+
+    public void setFirstIndex(int slot, int type, int value) {
+        MemoryUtil.memPutInt(addressOf(slot, type) + OFF_FIRST_INDEX, value);
+    }
+
+    public int getVertexOffset(int slot, int type) {
+        return MemoryUtil.memGetInt(addressOf(slot, type) + OFF_VERTEX_OFFSET);
+    }
+
+    public void setVertexOffset(int slot, int type, int value) {
+        MemoryUtil.memPutInt(addressOf(slot, type) + OFF_VERTEX_OFFSET, value);
+    }
+
+    public int getBaseInstance(int slot, int type) {
+        return MemoryUtil.memGetInt(addressOf(slot, type) + OFF_BASE_INSTANCE);
+    }
+
+    public void setBaseInstance(int slot, int type, int value) {
+        MemoryUtil.memPutInt(addressOf(slot, type) + OFF_BASE_INSTANCE, value);
+    }
+
+    public int getFlags(int slot, int type) {
+        return MemoryUtil.memGetInt(addressOf(slot, type) + OFF_FLAGS);
+    }
+
+    public void setFlags(int slot, int type, int value) {
+        MemoryUtil.memPutInt(addressOf(slot, type) + OFF_FLAGS, value);
+    }
+
+    public void orFlags(int slot, int type, int value) {
+        long address = addressOf(slot, type) + OFF_FLAGS;
+        MemoryUtil.memPutInt(address, MemoryUtil.memGetInt(address) | value);
+    }
+
+    public void clearFlags(int slot, int type, int value) {
+        long address = addressOf(slot, type) + OFF_FLAGS;
+        MemoryUtil.memPutInt(address, MemoryUtil.memGetInt(address) & ~value);
+    }
+
+    public int getLod(int slot, int type) {
+        return MemoryUtil.memGetInt(addressOf(slot, type) + OFF_LOD);
+    }
+
+    public void setLod(int slot, int type, int value) {
+        MemoryUtil.memPutInt(addressOf(slot, type) + OFF_LOD, value);
+    }
+
+    public float getDistSq(int slot, int type) {
+        return MemoryUtil.memGetFloat(addressOf(slot, type) + OFF_DIST_SQ);
+    }
+
+    public void setDistSq(int slot, int type, float value) {
+        MemoryUtil.memPutFloat(addressOf(slot, type) + OFF_DIST_SQ, value);
+    }
+
+    /** Deja un registro como "aqui no hay nada". NO toca flags/LOD: eso lo decide quien produce. (o_o) */
+    public void clearGeometry(int slot, int type) {
+        long address = addressOf(slot, type);
+        MemoryUtil.memPutInt(address + OFF_INDEX_COUNT, 0);
+        MemoryUtil.memPutInt(address + OFF_FIRST_INDEX, -1);
+        MemoryUtil.memPutInt(address + OFF_VERTEX_OFFSET, -1);
+        MemoryUtil.memPutInt(address + OFF_FLAGS, getFlags(slot, type) & ~FLAG_HAS_GEOMETRY);
+    }
+
+    public long pointer() {
+        return this.pointer;
+    }
+
+    public int bytes() {
+        return this.slots * this.types * STRIDE;
+    }
+
+    /** Copia la tabla ENTERA al destino (una subida por cambio de area, no por frame). (^-^) */
+    public void writeTo(long dstAddress) {
+        MemoryUtil.memCopy(this.pointer, dstAddress, bytes());
+    }
+
+    /** Copia un rango de slots (para subidas parciales cuando exista el SSBO). (o_o) */
+    public void writeRangeTo(long dstAddress, int firstSlot, int slotCount) {
+        long offset = (long) firstSlot * this.types * STRIDE;
+        MemoryUtil.memCopy(this.pointer + offset, dstAddress + offset, (long) slotCount * this.types * STRIDE);
+    }
+
+    public void free() {
+        MemoryUtil.nmemFree(this.pointer);
+    }
+}

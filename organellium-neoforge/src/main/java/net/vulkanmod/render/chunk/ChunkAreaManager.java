@@ -55,7 +55,7 @@ public class ChunkAreaManager {
                 for (int x = 0; x < this.xzSize; ++x) {
                     int idx = this.getAreaIndex(x, y, z);
                     Vector3i origin = new Vector3i(x << BLOCK_TO_AREA_SH_XZ, y << BLOCK_TO_AREA_SH_Y, z << BLOCK_TO_AREA_SH_XZ);
-                    this.chunkAreasArr[idx] = new ChunkArea(idx, origin, minHeight);
+                    this.chunkAreasArr[idx] = new ChunkArea(idx, origin, minHeight, height);
                 }
             }
         }
@@ -201,6 +201,8 @@ public class ChunkAreaManager {
     public void releaseAllBuffers() {
         for (ChunkArea chunkArea : this.chunkAreasArr) {
             chunkArea.releaseBuffers();
+            // [DELTA] (2026-10-29) la tabla de secciones es off-heap (32 B x 64 x seccionesY x tipos).
+            chunkArea.releaseTable();
         }
     }
 
@@ -284,13 +286,13 @@ public class ChunkAreaManager {
         long indexSizeMB = indexSizeBytes / bytesToMB;
         long fragmentationMB = totalFragmentationBytes / bytesToMB;
 
-        String fragColor = (fragmentationMB > 16) ? "§c" : (fragmentationMB > 0) ? "§e" : "§a";
+        String fragColor = (fragmentationMB > 16) ? "Â§c" : (fragmentationMB > 0) ? "Â§e" : "Â§a";
 
         List<String> stats = new ArrayList<>(3);
 
-        stats.add(String.format("§7Vertex Buffers:§r §a%d§7/§f%d MB", vertexUsedMB, vertexSizeMB));
-        stats.add(String.format("§7Index Buffers:§r §a%d§7/§f%d MB", indexUsedMB, indexSizeMB));
-        stats.add(String.format("§7Allocations:§r §f%d §7| §7Frag:§r %s%d MB", allocatedAreasCount, fragColor, fragmentationMB));
+        stats.add(String.format("Â§7Vertex Buffers:Â§r Â§a%dÂ§7/Â§f%d MB", vertexUsedMB, vertexSizeMB));
+        stats.add(String.format("Â§7Index Buffers:Â§r Â§a%dÂ§7/Â§f%d MB", indexUsedMB, indexSizeMB));
+        stats.add(String.format("Â§7Allocations:Â§r Â§f%d Â§7| Â§7Frag:Â§r %s%d MB", allocatedAreasCount, fragColor, fragmentationMB));
 
         return stats;
     }
