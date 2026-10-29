@@ -129,13 +129,16 @@ final class SpirvCache {
 
     /** Guarda el resultado. Nunca lanza: si falla, la proxima vez se compila. (u_u) */
     static synchronized void write(String key, ByteBuffer bytecode, long nanos) {
-        if (key == null || !active())
+        if (!active())
             return;
 
+        // [DELTA] (2026-10-28) El fallo cuenta ANTES de mirar la clave: un shader que NO se puede
+        // cachear (un include que no sabemos resolver) tambien es un fallo de cache, y esconderlo
+        // haria que el acierto pareciera mejor de lo que es. (o_o)
         misses++;
         compileNanos += nanos;
 
-        if (bytecode == null)
+        if (key == null || bytecode == null)
             return;
 
         try {

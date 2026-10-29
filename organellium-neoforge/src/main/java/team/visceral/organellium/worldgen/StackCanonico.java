@@ -68,6 +68,22 @@ public final class StackCanonico {
             // que bloquea en el hilo PRODUCTOR, no en la fase (L20). (x_x)
             {"organellium.gpu.carvers", "true"},
             {"organellium.carvers.gpu.celda", "true"},
+            // [DELTA] (2026-10-28) ARBOLES A GPU (decision de General). Prediccion de posiciones exacta
+            // (5.471/5.471, 0 faltantes) y despacho en dos tiempos: `encolar` en el HEAD de
+            // `applyBiomeDecoration`, `recoger` al RETURN. La espera en fase cae de 4,13 a 0,67 ms
+            // por lote y `FEATURES` queda NEUTRO (+0,8 %). La FORMA del arbol es la nuestra
+            // (ArbolGenerador), no la de Mojang: criterio L11-L12. (^o^)
+            {"organellium.arboles.gpu", "true"},
+            // [DELTA] (2026-10-28) ESTRUCTURAS (decision de General). Las CINCO puertas van juntas:
+            // sin cualquiera de ellas el candado suelto mata el worldgen (medido: crash al cargar el
+            // mundo con `fillStartsForStructure` en vanilla). Rompe la barrera de piramide
+            // (`SS->SR` 8.580 -> 12 ms, `PhaseWork` -24 %) aunque la pared queda neutra porque el
+            // paralelismo baja de 1,50 a 1,12 (L2). (x_x)
+            {"organellium.estructuras.gpu.refs", "true"},
+            {"organellium.piramide.features.starts", "true"},
+            {"organellium.estructuras.refs.sombra", "true"},
+            {"organellium.piramide.ss8", "false"},
+            {"organellium.estructuras.producto.plano", "true"},
             // --- luz G1 seeding: misma razon ---
             // Compite por el device y contribuye a que el coral caduque: con ella, `NOISE` =
             // 5,076 ms/chunk contra 0,243 del default. Vuelve con el arbitro (A1). (x_x)
