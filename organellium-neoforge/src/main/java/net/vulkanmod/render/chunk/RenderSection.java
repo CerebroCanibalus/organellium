@@ -411,10 +411,13 @@ public class RenderSection {
         int type = renderType.ordinal();
         DrawBuffers.DrawParameters params = drawParametersArray[type];
 
+        // Se copia la semantica de COMANDO (la misma que escribe el camino de CPU), no los campos
+        // crudos: si no, el registro tendria un -1 donde Vulkan espera un indice. (o_o)
         table.setIndexCount(slot, type, params.indexCount());
-        table.setFirstIndex(slot, type, params.firstIndex());
-        table.setVertexOffset(slot, type, params.vertexOffset());
-        table.setBaseInstance(slot, type, params.baseInstance());
+        table.setInstanceCount(slot, type, params.commandInstanceCount());
+        table.setFirstIndex(slot, type, params.commandFirstIndex());
+        table.setVertexOffset(slot, type, params.commandVertexOffset());
+        table.setFirstInstance(slot, type, params.commandFirstInstance());
     }
     /**
      * [DELTA] (2026-10-29) Marca en la TABLA si la seccion tiene geometria. Es el campo que el cull
@@ -451,9 +454,10 @@ public class RenderSection {
         DrawBuffers.DrawParameters params = drawParametersArray[type];
 
         return table.getIndexCount(slot, type) == params.indexCount()
-                && table.getFirstIndex(slot, type) == params.firstIndex()
-                && table.getVertexOffset(slot, type) == params.vertexOffset()
-                && table.getBaseInstance(slot, type) == params.baseInstance();
+                && table.getInstanceCount(slot, type) == params.commandInstanceCount()
+                && table.getFirstIndex(slot, type) == params.commandFirstIndex()
+                && table.getVertexOffset(slot, type) == params.commandVertexOffset()
+                && table.getFirstInstance(slot, type) == params.commandFirstInstance();
     }
 
     public ChunkArea getChunkArea() {

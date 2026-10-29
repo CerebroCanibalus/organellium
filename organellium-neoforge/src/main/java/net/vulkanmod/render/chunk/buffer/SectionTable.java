@@ -31,17 +31,27 @@ import org.lwjgl.system.MemoryUtil;
  */
 public final class SectionTable {
 
-    /** 16 B de comando indirecto + 16 B de metadatos. (o_o) */
+    /**
+     * [DELTA] (2026-10-29) EL REGISTRO **ES** UN {@code VkDrawIndexedIndirectCommand} EN SUS PRIMEROS
+     * 20 BYTES, con el orden EXACTO de Vulkan. No es cosmetico: F4 encadena
+     * {@code vkCmdDrawIndexedIndirectCount(..., stride = STRIDE)} apuntando a esta memoria y el driver
+     * lee los comandos con ese formato, sin traduccion de nadie. El orden se copio del constructor de
+     * comandos que ya existia en {@code DrawBuffers.buildDrawBatchesIndirect}, que es la verdad
+     * medida, no de la documentacion. (o_o)
+     */
     public static final int STRIDE = 32;
 
     public static final int OFF_INDEX_COUNT = 0;
-    public static final int OFF_FIRST_INDEX = 4;
-    public static final int OFF_VERTEX_OFFSET = 8;
-    public static final int OFF_BASE_INSTANCE = 12;
-    public static final int OFF_FLAGS = 16;
-    public static final int OFF_LOD = 20;
-    public static final int OFF_DIST_SQ = 24;
-    public static final int OFF_RESERVED = 28;
+    public static final int OFF_INSTANCE_COUNT = 4;
+    public static final int OFF_FIRST_INDEX = 8;
+    public static final int OFF_VERTEX_OFFSET = 12;
+    public static final int OFF_FIRST_INSTANCE = 16;
+    /** Los otros 12 B son metadatos: el comando termina en 20. (o_o) */
+    public static final int OFF_FLAGS = 20;
+    public static final int OFF_LOD = 24;
+    public static final int OFF_DIST_SQ = 28;
+    /** Bytes del comando; el resto del registro es metadato del cull y del LOD. (o_o) */
+    public static final int COMMAND_BYTES = 20;
 
     /** Hay geometria: el cull puede dibujarla. (^-^) */
     public static final int FLAG_HAS_GEOMETRY = 1;
@@ -134,12 +144,26 @@ public final class SectionTable {
         MemoryUtil.memPutInt(addressOf(slot, type) + OFF_VERTEX_OFFSET, value);
     }
 
-    public int getBaseInstance(int slot, int type) {
-        return MemoryUtil.memGetInt(addressOf(slot, type) + OFF_BASE_INSTANCE);
+    /**
+     * [DELTA] (2026-10-29) {@code firstInstance} del comando: ahi va la INSTANCIA BASE (y, en
+     * translucido, el alfa de fade en el byte alto). El objeto DrawParameters lo llama
+     * {@code baseInstance}; aqui se llama como lo llama Vulkan porque en este fichero manda el
+     * comando. (o_o)
+     */
+    public int getFirstInstance(int slot, int type) {
+        return MemoryUtil.memGetInt(addressOf(slot, type) + OFF_FIRST_INSTANCE);
     }
 
-    public void setBaseInstance(int slot, int type, int value) {
-        MemoryUtil.memPutInt(addressOf(slot, type) + OFF_BASE_INSTANCE, value);
+    public void setFirstInstance(int slot, int type, int value) {
+        MemoryUtil.memPutInt(addressOf(slot, type) + OFF_FIRST_INSTANCE, value);
+    }
+
+    public int getInstanceCount(int slot, int type) {
+        return MemoryUtil.memGetInt(addressOf(slot, type) + OFF_INSTANCE_COUNT);
+    }
+
+    public void setInstanceCount(int slot, int type, int value) {
+        MemoryUtil.memPutInt(addressOf(slot, type) + OFF_INSTANCE_COUNT, value);
     }
 
     public int getFlags(int slot, int type) {
@@ -177,11 +201,20 @@ public final class SectionTable {
     }
 
     /** Deja un registro como "aqui no hay nada". NO toca flags/LOD: eso lo decide quien produce. (o_o) */
+    /**
+     * [DELTA] (2026-10-29) Deja un COMANDO LEGAL QUE NO DIBUJA (todo a cero), no {@code -1}: en el
+     * comando esos campos son SIN SIGNO, asi que {@code -1} seria un primer indice de 4000 millones.
+     * Con {@code indexCount = 0} Vulkan no dibuja nada, pero un cull que lea el registro (F4) tiene
+     * que encontrar un comando valido y no basura. Los METADATOS (LOD, distSq, banderas) se
+     * conservan: el LOD sobrevive a que se caiga la geometria, y eso es lo que el worldgen necesita
+     * para seguir sirviendo su malla gruesa. (o_o)
+     */
     public void clearGeometry(int slot, int type) {
         long address = addressOf(slot, type);
         MemoryUtil.memPutInt(address + OFF_INDEX_COUNT, 0);
-        MemoryUtil.memPutInt(address + OFF_FIRST_INDEX, -1);
-        MemoryUtil.memPutInt(address + OFF_VERTEX_OFFSET, -1);
+        MemoryUtil.memPutInt(address + OFF_INSTANCE_COUNT, 0);
+        MemoryUtil.memPutInt(address + OFF_FIRST_INDEX, 0);
+        MemoryUtil.memPutInt(address + OFF_VERTEX_OFFSET, 0);
         MemoryUtil.memPutInt(address + OFF_FLAGS, getFlags(slot, type) & ~FLAG_HAS_GEOMETRY);
     }
 

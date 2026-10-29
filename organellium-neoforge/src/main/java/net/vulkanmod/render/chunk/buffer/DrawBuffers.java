@@ -467,6 +467,26 @@ public class DrawBuffers {
             return this.baseInstance;
         }
 
+        // [DELTA] (2026-10-29) LA UNICA TRADUCCION a comando. Son los MISMOS valores que escribe
+        // `buildDrawBatchesIndirect` en el buffer indirecto de CPU (medido, no deducido): instancia
+        // siempre 1, y un `firstIndex` de -1 se dibuja como 0. Vive aqui, junto a los campos, para
+        // que el espejo de la tabla y el camino de CPU no puedan desviarse el uno del otro. (o_o)
+        public int commandInstanceCount() {
+            return 1;
+        }
+
+        public int commandFirstIndex() {
+            return this.firstIndex == -1 ? 0 : this.firstIndex;
+        }
+
+        public int commandVertexOffset() {
+            return this.vertexOffset == -1 ? 0 : this.vertexOffset;
+        }
+
+        public int commandFirstInstance() {
+            return this.baseInstance;
+        }
+
         public void reset(ChunkArea chunkArea, TerrainRenderType r) {
             AreaBuffer areaBuffer = chunkArea.getDrawBuffers().getAreaBuffer(r);
             if (areaBuffer != null && this.vertexOffset != -1) {
