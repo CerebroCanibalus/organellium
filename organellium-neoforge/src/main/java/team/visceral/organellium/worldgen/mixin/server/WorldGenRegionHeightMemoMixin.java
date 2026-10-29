@@ -124,8 +124,7 @@ public abstract class WorldGenRegionHeightMemoMixin {
                                               int recursion, CallbackInfoReturnable<Boolean> cir) {
         // 1) El producto, SIEMPRE.
         if (team.visceral.organellium.worldgen.features.AlturaProducto.ON) {
-            team.visceral.organellium.worldgen.features.AlturaProducto.invalidar(
-                    new net.minecraft.world.level.ChunkPos(pos));
+            team.visceral.organellium.worldgen.features.AlturaProducto.invalidar(pos);
         }
         // 2) El memo de columna, si lo hay.
         if (!organellium$MEMO || organellium$alturas.isEmpty()) {

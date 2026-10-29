@@ -121,13 +121,14 @@ public final class AlturaProducto {
     }
 
     /** Una escritura invalida el chunk ENTERO (los 8 tipos): reconstruir cuesta 256 lecturas. (o_-) */
-    public static void invalidar(ChunkPos pos) {
+    public static void invalidar(net.minecraft.core.BlockPos bloque) {
         if (!ON) {
             return;
         }
+        ChunkPos pos = new ChunkPos(bloque);
         long base = pos.toLong() << 4;
-        int lx = pos.getX() & 15;
-        int lz = pos.getZ() & 15;
+        int lx = bloque.getX() & 15;
+        int lz = bloque.getZ() & 15;
         boolean algo = false;
         for (int t = 0; t < 8; t++) {
             CompletableFuture<int[]> f = MAPA.get(base | t);
