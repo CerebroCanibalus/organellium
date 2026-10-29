@@ -3,6 +3,8 @@
 // igual en el log. (^_^)
 package net.vulkanmod.vulkan.memory;
 
+import org.lwjgl.system.MemoryUtil;
+
 import java.nio.ByteBuffer;
 
 import static org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
@@ -39,6 +41,28 @@ public class StorageBuffer extends Buffer {
      */
     public void readInto(ByteBuffer dst, int bytes) {
         this.type.copyFromBuffer(this, bytes, dst);
+    }
+
+    /**
+     * [DELTA] (2026-10-29) Escritura EN EL SITIO (offset 0) que NO avanza {@code usedBytes}.
+     *
+     * <p>{@code recordCopyCmd} es un APPEND: sirve para listas que se construyen por frame y se
+     * vacian con {@code reset()}. La tabla de un area es lo contrario — estado persistente que se
+     * reescribe entero cuando cambia — y con append la memoria del buffer creceria sin fin (una
+     * reserva nueva por cada cambio de registro). Aqui se reescribe el mismo sitio las veces que
+     * haga falta. (o_o)</p>
+     */
+    public void writeAt0(long srcAddress, int bytes) {
+        if (bytes > this.bufferSize) {
+            throw new IllegalArgumentException(
+                    "writeAt0: " + bytes + " B no caben en " + this.bufferSize + " B");
+        }
+
+        // Copia directa puntero -> memoria mapeada: el origen (la SectionTable) ya vive off-heap,
+        // asi que no hace falta pasar por un ByteBuffer intermedio ni reservar nada. (o_o)
+        ByteBuffer dst = this.data.getByteBuffer(0, this.bufferSize);
+        MemoryUtil.memCopy(srcAddress, MemoryUtil.memAddress(dst), bytes);
+        this.usedBytes = bytes;
     }
 
     private void resizeBuffer(int minSize) {

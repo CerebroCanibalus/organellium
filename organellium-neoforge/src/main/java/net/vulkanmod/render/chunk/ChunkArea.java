@@ -3,6 +3,12 @@ package net.vulkanmod.render.chunk;
 import net.minecraft.core.BlockPos;
 import net.vulkanmod.render.chunk.buffer.DrawBuffers;
 import net.vulkanmod.render.chunk.buffer.SectionTable;
+import net.vulkanmod.vulkan.memory.MemoryTypes;
+import net.vulkanmod.vulkan.memory.StorageBuffer;
+import org.lwjgl.system.MemoryUtil;
+import team.visceral.organellium.render.chunk.TableSsb;
+
+import java.nio.ByteBuffer;
 import net.vulkanmod.render.chunk.frustum.VFrustum;
 import net.vulkanmod.render.chunk.util.StaticQueue;
 import org.joml.FrustumIntersection;
@@ -27,6 +33,11 @@ public class ChunkArea {
     // (seccion x tipo) que es lo que la GPU leera para dibujar sin que la CPU escriba por frame.
     // El slot es funcion pura de la posicion, asi que no hay asignador. (^-^)
     private final SectionTable sectionTable;
+
+    // [DELTA] (2026-10-29) F4: la tabla, en VRAM. Se asigna SOLO si alguien la pide: hoy nadie, y
+    // por eso hoy no cuesta ni un byte. (o_o)
+    private StorageBuffer sectionTableBuffer;
+    private int sectionTableUploads;
 
     /**
      * [DELTA] (2026-10-29) Slot de una seccion en la tabla de ESTA area. Las coordenadas se hacen
@@ -146,6 +157,74 @@ public class ChunkArea {
     // [DELTA] (2026-10-29) La tabla es off-heap: hay que devolverla junto con los buffers. (o_o)
     public void releaseTable() {
         this.sectionTable.free();
+
+        if (this.sectionTableBuffer != null) {
+            this.sectionTableBuffer.freeBuffer();
+            this.sectionTableBuffer = null;
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-29) Pide la tabla EN VRAM (y la sube). Se llama desde quien va a LEERLA: el
+     * cull de computo de F4. La asignacion es perezosa a proposito — sin consumidor no se reserva
+     * nada, asi que la bandera apagada cuesta exactamente cero. (o_o)
+     */
+    public StorageBuffer sectionTableGpu() {
+        if (this.sectionTableBuffer == null) {
+            this.sectionTableBuffer = new StorageBuffer(this.sectionTable.bytes(), MemoryTypes.HOST_MEM);
+        }
+
+        uploadSectionTable();
+
+        return this.sectionTableBuffer;
+    }
+
+    /** Sube la tabla si cambio. SIN SSBO pedido es un no-op: no asigna. (o_o) */
+    public boolean uploadSectionTable() {
+        if (this.sectionTableBuffer == null || !this.sectionTable.isDirty()) {
+            return false;
+        }
+
+        int bytes = this.sectionTable.bytes();
+
+        this.sectionTableBuffer.writeAt0(this.sectionTable.pointer(), bytes);
+        this.sectionTable.clearDirty();
+        this.sectionTableUploads++;
+
+        TableSsb.recordUpload(bytes);
+
+        if (TableSsb.shouldVerify()) {
+            this.verifySectionTableGpu(bytes);
+        }
+
+        return true;
+    }
+
+    /**
+     * [DELTA] (2026-10-29) LECTURA DE VUELTA: se relee lo que se acaba de escribir y se compara byte
+     * a byte con la tabla de RAM. Es lo unico que distingue "el buffer existe" de "el buffer tiene
+     * los datos", y es la clase de fallo que en este proyecto ya costo un mundo entero (una seccion
+     * escribiendo el registro de otra). (x_x)
+     */
+    private void verifySectionTableGpu(int bytes) {
+        ByteBuffer back = MemoryUtil.memAlloc(bytes);
+
+        try {
+            this.sectionTableBuffer.readInto(back, bytes);
+            ByteBuffer cpu = MemoryUtil.memByteBuffer(this.sectionTable.pointer(), bytes);
+
+            for (int i = 0; i < bytes; i++) {
+                if (back.get(i) != cpu.get(i)) {
+                    TableSsb.recordMismatch(i, bytes);
+
+                    return;
+                }
+            }
+
+            TableSsb.recordVerified(bytes);
+        } finally {
+            MemoryUtil.memFree(back);
+        }
     }
 
     public DrawBuffers getDrawBuffers() {

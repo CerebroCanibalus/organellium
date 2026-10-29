@@ -136,6 +136,46 @@ public class OrganelliumGameTests {
         helper.succeed();
     }
 
+    /**
+     * [DELTA] (2026-10-29) F4: LA TABLA LLEGA A VRAM, Y LLEGA BIEN.
+     *
+     * <p>Comprueba las tres cosas que hacen falta y que "el buffer existe" NO distingue: (1) el
+     * camino se ejecuto de verdad (hubo subidas), (2) alguna subida se verifico por LECTURA DE
+     * VUELTA, y (3) ningun byte volvio distinto de como se escribio. Un desajuste aqui significa
+     * que el cull de computo leeria comandos que no son los que la CPU cree, que es exactamente la
+     * clase de fallo que ya rompio el mundo una vez. (x_x)</p>
+     *
+     * <p>Usa {@code succeedWhen} porque la subida ocurre cuando el cliente DIBUJA un area, no cuando
+     * corre el test: se espera a que pase, con el limite de tiempo del gametest como red. (o_o)</p>
+     */
+    @GameTest
+    public static void testSectionTableReachesVram(GameTestHelper helper) {
+        if (!team.visceral.organellium.render.chunk.TableSsb.ENABLED) {
+            helper.fail("la bandera organellium.render.table esta apagada: el test no puede "
+                    + "verificar el SSBO (el CI la enciende)");
+
+            return;
+        }
+
+        helper.succeedWhen(() -> {
+            if (team.visceral.organellium.render.chunk.TableSsb.mismatches() != 0) {
+                throw new net.minecraft.gametest.framework.GameTestAssertException(
+                        "lectura de vuelta DISTINTA en el byte "
+                                + team.visceral.organellium.render.chunk.TableSsb.firstMismatchOffset()
+                                + " de " + team.visceral.organellium.render.chunk.TableSsb.describe());
+            }
+
+            // Todavia no ha dibujado ninguna area: se reintenta en el siguiente tick (esto lanza,
+            // y succeedWhen lo interpreta como "aun no").
+            if (team.visceral.organellium.render.chunk.TableSsb.uploads() == 0
+                    || team.visceral.organellium.render.chunk.TableSsb.verified() == 0) {
+                throw new net.minecraft.gametest.framework.GameTestAssertException(
+                        "todavia sin subidas del SSBO: "
+                                + team.visceral.organellium.render.chunk.TableSsb.describe());
+            }
+        });
+    }
+
     @GameTest
     public static void testBlockHidingNeighborFace(GameTestHelper helper) {
         BlockOcclusionCache cache = new BlockOcclusionCache();

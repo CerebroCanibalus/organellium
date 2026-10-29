@@ -77,6 +77,11 @@ public final class SectionTable {
     private final int types;
     private final int slots;
 
+    // [DELTA] (2026-10-29) La tabla vive en RAM y tiene que acabar en VRAM para que el cull de F4 la
+    // lea. Subirla entera cada frame serian ~245 KB por area y por frame sin motivo, asi que se
+    // sube SOLO cuando cambia. Este flag es lo que lo permite; lo pone cada mutador. (o_o)
+    private boolean dirty;
+
     public SectionTable(int originSecX, int originSecZ, int sectionsY, int minSectionY, int types) {
         if (sectionsY <= 0 || types <= 0)
             throw new IllegalArgumentException("sectionsY/types invalidos: " + sectionsY + "/" + types);
@@ -126,6 +131,7 @@ public final class SectionTable {
 
     public void setIndexCount(int slot, int type, int value) {
         MemoryUtil.memPutInt(addressOf(slot, type) + OFF_INDEX_COUNT, value);
+        this.dirty = true;
     }
 
     public int getFirstIndex(int slot, int type) {
@@ -134,6 +140,7 @@ public final class SectionTable {
 
     public void setFirstIndex(int slot, int type, int value) {
         MemoryUtil.memPutInt(addressOf(slot, type) + OFF_FIRST_INDEX, value);
+        this.dirty = true;
     }
 
     public int getVertexOffset(int slot, int type) {
@@ -142,6 +149,7 @@ public final class SectionTable {
 
     public void setVertexOffset(int slot, int type, int value) {
         MemoryUtil.memPutInt(addressOf(slot, type) + OFF_VERTEX_OFFSET, value);
+        this.dirty = true;
     }
 
     /**
@@ -156,6 +164,7 @@ public final class SectionTable {
 
     public void setFirstInstance(int slot, int type, int value) {
         MemoryUtil.memPutInt(addressOf(slot, type) + OFF_FIRST_INSTANCE, value);
+        this.dirty = true;
     }
 
     public int getInstanceCount(int slot, int type) {
@@ -164,6 +173,7 @@ public final class SectionTable {
 
     public void setInstanceCount(int slot, int type, int value) {
         MemoryUtil.memPutInt(addressOf(slot, type) + OFF_INSTANCE_COUNT, value);
+        this.dirty = true;
     }
 
     public int getFlags(int slot, int type) {
@@ -172,16 +182,19 @@ public final class SectionTable {
 
     public void setFlags(int slot, int type, int value) {
         MemoryUtil.memPutInt(addressOf(slot, type) + OFF_FLAGS, value);
+        this.dirty = true;
     }
 
     public void orFlags(int slot, int type, int value) {
         long address = addressOf(slot, type) + OFF_FLAGS;
         MemoryUtil.memPutInt(address, MemoryUtil.memGetInt(address) | value);
+        this.dirty = true;
     }
 
     public void clearFlags(int slot, int type, int value) {
         long address = addressOf(slot, type) + OFF_FLAGS;
         MemoryUtil.memPutInt(address, MemoryUtil.memGetInt(address) & ~value);
+        this.dirty = true;
     }
 
     public int getLod(int slot, int type) {
@@ -190,6 +203,7 @@ public final class SectionTable {
 
     public void setLod(int slot, int type, int value) {
         MemoryUtil.memPutInt(addressOf(slot, type) + OFF_LOD, value);
+        this.dirty = true;
     }
 
     public float getDistSq(int slot, int type) {
@@ -198,9 +212,9 @@ public final class SectionTable {
 
     public void setDistSq(int slot, int type, float value) {
         MemoryUtil.memPutFloat(addressOf(slot, type) + OFF_DIST_SQ, value);
+        this.dirty = true;
     }
 
-    /** Deja un registro como "aqui no hay nada". NO toca flags/LOD: eso lo decide quien produce. (o_o) */
     /**
      * [DELTA] (2026-10-29) Deja un COMANDO LEGAL QUE NO DIBUJA (todo a cero), no {@code -1}: en el
      * comando esos campos son SIN SIGNO, asi que {@code -1} seria un primer indice de 4000 millones.
@@ -216,6 +230,16 @@ public final class SectionTable {
         MemoryUtil.memPutInt(address + OFF_FIRST_INDEX, 0);
         MemoryUtil.memPutInt(address + OFF_VERTEX_OFFSET, 0);
         MemoryUtil.memPutInt(address + OFF_FLAGS, getFlags(slot, type) & ~FLAG_HAS_GEOMETRY);
+        this.dirty = true;
+    }
+
+    /** true si algun registro cambio desde la ultima subida al SSBO. (o_o) */
+    public boolean isDirty() {
+        return this.dirty;
+    }
+
+    public void clearDirty() {
+        this.dirty = false;
     }
 
     public long pointer() {

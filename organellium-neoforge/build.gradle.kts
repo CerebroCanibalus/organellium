@@ -1715,10 +1715,18 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.render.visibilityUnion",
                 "organellium.render.fogocclusion",
                 "organellium.render.buildstats",
-                "organellium.render.spirvcache"
+                "organellium.render.spirvcache",
+                "organellium.render.table",
+                "organellium.render.table.verify"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
+            // [DELTA] (2026-10-29) F4: el CI ENCIENDE la tabla en VRAM. Con la bandera apagada el
+            // gametest no ejercitaria el SSBO y su comprobacion por lectura de vuelta no probaria
+            // nada; con default true AQUI (y false en el codigo), la suite es el banco del
+            // mecanismo y el juego sigue sin pagar nada. (o_o)
+            systemProperty("organellium.render.table",
+                providers.systemProperty("organellium.render.table").getOrElse("true"))
             // P6 (2026-10-05): sin estos systemProperty el flag se queda en el daemon de
             // Gradle y el gametest prueba el DEFAULT (mismo bug que los 23 flags).
             systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
@@ -1782,10 +1790,18 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.render.visibilityUnion",
                 "organellium.render.fogocclusion",
                 "organellium.render.buildstats",
-                "organellium.render.spirvcache"
+                "organellium.render.spirvcache",
+                "organellium.render.table",
+                "organellium.render.table.verify"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
+            // [DELTA] (2026-10-29) F4: el CI ENCIENDE la tabla en VRAM. Con la bandera apagada el
+            // gametest no ejercitaria el SSBO y su comprobacion por lectura de vuelta no probaria
+            // nada; con default true AQUI (y false en el codigo), la suite es el banco del
+            // mecanismo y el juego sigue sin pagar nada. (o_o)
+            systemProperty("organellium.render.table",
+                providers.systemProperty("organellium.render.table").getOrElse("true"))
             // [DELTA v10] Los gametests deben correr sobre el renderer NUEVO (Vulkan), no
             // sobre el default gl/Embeddium del reforward. Override de sesion disponible.
             systemProperty("organellium.render.backend",

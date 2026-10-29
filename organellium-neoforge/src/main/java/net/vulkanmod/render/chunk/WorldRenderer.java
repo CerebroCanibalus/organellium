@@ -380,6 +380,14 @@ public class WorldRenderer {
 
                 if (drawBuffers.getAreaBuffer(terrainRenderType) != null && queue.size() > 0) {
 
+                    // [DELTA] (2026-10-29) F4: si la tabla de esta area va a VRAM, se mantiene al dia
+                    // AQUI, justo antes de construir los comandos. La asignacion es perezosa y va
+                    // detras de la bandera, asi que con la bandera apagada esto es un no-op de una
+                    // comparacion y el camino es el de siempre, byte a byte. (o_o)
+                    if (team.visceral.organellium.render.chunk.TableSsb.ENABLED) {
+                        chunkArea.sectionTableGpu();
+                    }
+
                     drawBuffers.bindBuffers(Renderer.getCommandBuffer(), pipeline, terrainRenderType, camX, camY, camZ);
                     if (!ubosBound) {
                         renderer.uploadAndBindUBOs(pipeline);
