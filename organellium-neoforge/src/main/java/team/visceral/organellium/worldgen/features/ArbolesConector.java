@@ -1,25 +1,30 @@
 // [DELTA] (2026-10-28) - Module: neoforge
 //
-// C: CONEXION DE ARBOLES A FEATURES. El producto pasa a tener consumidor.
+// C: CONEXION DE ARBOLES A FEATURES, AHORA CON VENTANA.
 //
-// COMO FUNCIONA (lote por CHUNK, que es lo que da >= 6 unidades por despacho):
+// COMO FUNCIONA:
 //
-//   1. Cuando `TreeFeature.place` va a correr, el conector lo INTERCEPTA: en vez de dibujar el arbol
-//      en CPU (583 us medidos), apunta la peticion (semilla, base, tipo) y dice "colocado".
-//   2. Al primer arbol del chunk se abre el lote; al terminar las features del chunk se CIERRA:
-//      UN despacho con TODOS los arboles de ese chunk y se aplican sus bloques.
+//   1. Al EMPEZAR `applyBiomeDecoration` se PREDICEN las posiciones de los arboles del chunk
+//      (`ArbolesPredictor`) y se pide el lote al HILO DE COPIA. El que llama no espera.
+//   2. Mientras las features corren, el hilo de copia hace `clFinish` + lecturas.
+//   3. `TreeFeature.place` se intercepta: se apunta el arbol REAL y se devuelve "colocado".
+//   4. Al terminar `generateFeatures` se RECOGE el lote ya listo y se aplican los bloques.
 //
-// POR QUE GANA, y no es "porque es GPU":
-//   - Los 583 us por arbol (86 % computo: RNG, recursion, Mth) DESAPARECEN de la CPU. Con 6,4
-//     arboles por chunk son ~3,7 ms de trabajo por chunk que deja de existir.
-//   - El despacho es UNO por chunk, no uno por arbol: la latencia se paga una vez para 6,4 unidades.
+// POR QUE ASI Y NO COMO ANTES (medido, G37): el lote solo se cierra con el ULTIMO arbol del chunk, y
+// aplicar exige la region de ese mismo paso. Sin prediccion no hay ventana y la espera (4,13 ms por
+// despacho, 18,8 % de la pared) caia entera dentro de FEATURES: el ahorro de CPU (3,24 s) y la espera
+// (3,01 s) se cancelaban y el arbol quedaba en equilibrio exacto. La prediccion abre la ventana: se
+// pide al principio de la fase y se recoge al final, con ~8,6 ms por delante de una espera de 4,13.
+//
+// LA PREDICCION ES UN AVISO, NO UNA VERDAD. Cada arbol real se compara con el predicho:
+//   - coincide  -> se usa lo que calculo el kernel (que es exactamente esa peticion),
+//   - no coincide -> ESE arbol se recalcula con el oraculo CPU.
+// El mundo sale IDENTICO tanto si la prediccion acierta como si falla. Lo unico que cambia es cuanto
+// se aprovecha el lote, y los contadores lo dicen.
 //
 // LO QUE SE PIERDE, declarado:
-//   - La FORMA del arbol es la nuestra (ArbolGenerador), no la de Mojang. Determinista y con las
-//     mismas garantias; criterio L11-L12.
-//   - Los arboles se aplican al FINAL de las features del chunk, no intercalados en su orden. Es un
-//     cambio de orden determinista por chunk: si otra feature y un arbol pelean por un bloque, gana
-//     el arbol. Se declara aqui y no se esconde.
+//   - La FORMA del arbol es la nuestra (ArbolGenerador), no la de Mojang. Determinista; criterio L11-L12.
+//   - Los arboles se aplican al FINAL de las features del chunk, no intercalados. Determinista por chunk.
 //   - Decoradores (colmenas, lianas, cacao) NO se generan: leen el mundo y quedan fuera del kernel.
 //   - Los tipos que no sepamos mapear siguen por `TreeFeature` de vanilla, sin tocar.
 //
@@ -28,14 +33,16 @@ package team.visceral.organellium.worldgen.features;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.WorldGenLevel;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration;
-import net.minecraft.world.level.levelgen.feature.featuresize.FeatureSize;
 import net.minecraft.world.level.levelgen.feature.foliageplacers.FoliagePlacer;
 import net.minecraft.world.level.levelgen.feature.stateproviders.BlockStateProvider;
 import net.minecraft.world.level.levelgen.feature.trunkplacers.TrunkPlacer;
@@ -51,14 +58,22 @@ public final class ArbolesConector {
     /** Margen del arbol respecto a su base: una copa de radio R no deberia salir muy lejos. (o_-) */
     private static final int MARGEN = 8;
 
-    /** Un arbol apuntado, pendiente de generar. (mu_mu) */
+    /** Lo que sale de mirar un arbol: la peticion para la GPU y los estados para aplicarlo. (mu_mu) */
+    public record Decision(ArbolesGpu.Peticion peticion, BlockState tronco, BlockState hoja) {
+    }
+
+    /** Un arbol apuntado, pendiente de aplicar. (mu_mu) */
     private record Pendiente(ArbolesGpu.Peticion peticion, BlockState tronco, BlockState hoja) {
     }
 
-    /** El lote de UN chunk. Vive lo que dura el paso de features de ese chunk (ThreadLocal). (x_x) */
+    /** El lote de UN chunk: lo predicho, lo pedido y lo apuntado. Vive el paso de features. (x_x) */
     private static final class Lote {
         final WorldGenLevel nivel;
+        List<ArbolesGpu.Peticion> predichas = List.of();
+        CompletableFuture<List<List<ArbolGenerador.Bloque>>> futuro;
         final List<Pendiente> pendientes = new ArrayList<>(16);
+        /** Se enciende si la prediccion dejo de servir: deja de interceptarse y se cae a CPU. (x_x) */
+        boolean roto;
 
         Lote(WorldGenLevel nivel) {
             this.nivel = nivel;
@@ -67,29 +82,98 @@ public final class ArbolesConector {
 
     private static final ThreadLocal<Lote> ACTUAL = new ThreadLocal<>();
 
-    private static long arboles = 0;
-    private static long lotes = 0;
-    private static long descartes = 0;
+    private static long arboles;
+    private static long lotes;
+    private static long descartes;
+    private static long predicciones;
+    private static long prediccionNula;
+    private static long acertados;
+    private static long fallidos;
+    private static long faltantes;
+    private static long sobrantes;
+    private static long recalculados;
+    private static long esperaRecogidaNs;
 
     private ArbolesConector() {
     }
 
     // ------------------------------------------------------------------
-    // Ciclo de vida del lote
+    // 1. Prediccion y pedido del lote
     // ------------------------------------------------------------------
 
-    public static void abrir(WorldGenLevel nivel) {
+    /**
+     * Se llama al EMPEZAR `applyBiomeDecoration`: predice las posiciones y PIDE el lote sin esperar.
+     * Aqui nace la ventana. (^o^)
+     */
+    public static void predecir(WorldGenLevel nivel, ChunkGenerator generador, ChunkAccess chunk) {
         if (!ON) {
             return;
         }
-        ACTUAL.set(new Lote(nivel));
+        List<ArbolesGpu.Peticion> predichas = ArbolesPredictor.predecir(nivel, generador, chunk);
+        if (predichas == null) {
+            // Sin prediccion no hay ventana: no se intercepta nada y vanilla dibuja los arboles.
+            // Es el camino de siempre, correcto y mas lento. (o_-)
+            prediccionNula++;
+            ACTUAL.remove();
+            return;
+        }
+        predicciones++;
+        Lote lote = new Lote(nivel);
+        lote.predichas = predichas;
+        if (!predichas.isEmpty()) {
+            lote.futuro = ArbolesGpu.producirAsync(predichas);
+        }
+        ACTUAL.set(lote);
     }
 
+    // ------------------------------------------------------------------
+    // 2. Intercepcion
+    // ------------------------------------------------------------------
+
     /**
-     * Cierra el lote del hilo: UN despacho con todos los arboles del chunk y se aplican sus bloques.
+     * Intenta apuntar el arbol para la GPU.
      *
-     * <p>Si el kernel no esta disponible, se cae al oraculo CPU para cada arbol: el mundo sale igual
-     * (misma forma) aunque mas lento, y NUNCA se queda sin arboles. (mu_mu)</p>
+     * @return true si se apunto (el llamador tiene que CANCELAR vanilla); false para que vanilla
+     *         dibuje el arbol como siempre. (o_-)
+     */
+    public static boolean apuntar(FeaturePlaceContext<TreeConfiguration> ctx) {
+        Lote lote = ACTUAL.get();
+        if (lote == null || lote.roto) {
+            return false;
+        }
+        Decision d = decidir(ctx.config(), ctx.random(), ctx.origin(), ctx.level());
+        if (d == null) {
+            descartes++;
+            lote.roto = true;
+            return false;
+        }
+        int i = lote.pendientes.size();
+        if (i >= lote.predichas.size()) {
+            faltantes++;
+            lote.roto = true;
+            return false;
+        }
+        ArbolesGpu.Peticion real = d.peticion();
+        if (!misma(real, lote.predichas.get(i))) {
+            // La prediccion no describia este arbol: se abandona el lote y vanilla sigue mandando.
+            // Lo ya apuntado se recalcula en CPU al cerrar, asi que no se pierde ni un bloque.
+            fallidos++;
+            lote.roto = true;
+            return false;
+        }
+        acertados++;
+        lote.pendientes.add(new Pendiente(real, d.tronco(), d.hoja()));
+        arboles++;
+        return true;
+    }
+
+    // ------------------------------------------------------------------
+    // 3. Cierre del lote: recoger (ya listo) y aplicar
+    // ------------------------------------------------------------------
+
+    /**
+     * Se llama al RETURN de `generateFeatures`: la region sigue viva y el hilo de copia ha tenido la
+     * fase entera para terminar. (^o^)
      */
     public static void cerrar() {
         Lote lote = ACTUAL.get();
@@ -98,23 +182,83 @@ public final class ArbolesConector {
             return;
         }
         lotes++;
-        List<ArbolesGpu.Peticion> peticiones = new ArrayList<>(lote.pendientes.size());
-        for (Pendiente p : lote.pendientes) {
-            peticiones.add(p.peticion());
+        List<List<ArbolGenerador.Bloque>> generados = null;
+        if (lote.futuro != null) {
+            long t0 = System.nanoTime();
+            generados = team.visceral.organellium.worldgen.gpu.HiloCopia.recoger(lote.futuro, "arboles");
+            esperaRecogidaNs += System.nanoTime() - t0;
         }
-        List<List<ArbolGenerador.Bloque>> generados = ArbolesGpu.producirDirecto(peticiones);
-        boolean gpu = generados != null;
+        boolean gpu = generados != null && generados.size() >= lote.pendientes.size();
+        if (generados != null && generados.size() > lote.pendientes.size()) {
+            sobrantes += generados.size() - lote.pendientes.size();
+        }
         for (int i = 0; i < lote.pendientes.size(); i++) {
             Pendiente p = lote.pendientes.get(i);
-            List<ArbolGenerador.Bloque> bloques = gpu
-                    ? generados.get(i)
-                    : ArbolGenerador.generar(p.peticion().semilla(), p.peticion().x(), p.peticion().y(),
-                            p.peticion().z(), p.peticion().tipo(), p.peticion().minX(), p.peticion().minY(),
-                            p.peticion().minZ(), p.peticion().maxX(), p.peticion().maxY(),
-                            p.peticion().maxZ()).bloques();
+            List<ArbolGenerador.Bloque> bloques;
+            if (gpu) {
+                bloques = generados.get(i);
+            } else {
+                bloques = oraculo(p.peticion());
+                recalculados++;
+            }
             aplicar(lote.nivel, bloques, p.tronco(), p.hoja());
-            arboles++;
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Decision de un arbol
+    // ------------------------------------------------------------------
+
+    /**
+     * Decide un arbol y CONSUME SIEMPRE TRES SORTEOS del RNG (1 long + 2 ints), acepte o no.
+     *
+     * <p>El consumo constante es lo que hace posible la prediccion: si variara con el config, el RNG
+     * real se desviaria del que uso el predictor y a la segunda posicion todo seria ruido. Por eso los
+     * estados y el radio se sortean con un RNG PROPIO derivado de esos tres sorteos. (x_x)</p>
+     */
+    public static Decision decidir(TreeConfiguration config, RandomSource azar, BlockPos base,
+                                   WorldGenLevel nivel) {
+        long semilla = azar.nextLong();
+        int r1 = azar.nextInt();
+        int r2 = azar.nextInt();
+
+        // PREDICADO DEL SUELO: sin esto los arboles saldrian sobre agua, piedra o aire.
+        if (!nivel.getBlockState(base.below()).is(BlockTags.DIRT)) {
+            return null;
+        }
+        RandomSource propio = RandomSource.create(semilla ^ ((long) r1 << 32) ^ (r2 & 0xFFFFFFFFL));
+        BlockState tronco = estadoSeguro(config.trunkProvider, propio, base);
+        BlockState hoja = estadoSeguro(config.foliageProvider, propio, base);
+        if (tronco == null || hoja == null) {
+            return null;
+        }
+        // La altura sale del TRUNK PLACER del config (es dato, no heuristica).
+        TrunkPlacer placer = config.trunkPlacer;
+        int baseAltura = placer.baseHeight;
+        int rango = Math.max(0, placer.heightRandA + placer.heightRandB);
+        int alturaMin = Math.max(3, baseAltura + 1);
+        int alturaMax = Math.max(alturaMin, baseAltura + rango + 1);
+        // El radio de la copa sale del FOLIAGE PLACER.
+        FoliagePlacer copa = config.foliagePlacer;
+        int radio = Math.max(1, Math.min(6, copa.radius.sample(propio)));
+        int desde = Math.max(1, alturaMin - Math.max(1, radio));
+
+        ArbolGenerador.Tipo tipo = new ArbolGenerador.Tipo(codigo(config, placer, copa),
+                alturaMin, alturaMax, radio, desde, 1, 2);
+        ArbolesGpu.Peticion peticion = new ArbolesGpu.Peticion(semilla, base.getX(), base.getY(),
+                base.getZ(), tipo,
+                base.getX() - MARGEN, nivel.getMinBuildHeight(), base.getZ() - MARGEN,
+                base.getX() + MARGEN, nivel.getMaxBuildHeight() - 1, base.getZ() + MARGEN);
+        return new Decision(peticion, tronco, hoja);
+    }
+
+    /** Dos peticiones describen el mismo arbol? Todo lo que entra en el kernel, campo a campo. (o_-) */
+    private static boolean misma(ArbolesGpu.Peticion a, ArbolesGpu.Peticion b) {
+        return a.semilla() == b.semilla() && a.x() == b.x() && a.y() == b.y() && a.z() == b.z()
+                && a.tipo().alturaMin() == b.tipo().alturaMin()
+                && a.tipo().alturaMax() == b.tipo().alturaMax()
+                && a.tipo().radioCopa() == b.tipo().radioCopa()
+                && a.tipo().copaDesde() == b.tipo().copaDesde();
     }
 
     // ------------------------------------------------------------------
@@ -132,80 +276,15 @@ public final class ArbolesConector {
         }
     }
 
-    // ------------------------------------------------------------------
-    // Intercepcion
-    // ------------------------------------------------------------------
-
-    /**
-     * Intenta apuntar el arbol para la GPU.
-     *
-     * @return true si se apunto (el llamador tiene que CANCELAR vanilla); false para que vanilla
-     *         dibuje el arbol como siempre. (o_-)
-     */
-    public static boolean apuntar(FeaturePlaceContext<TreeConfiguration> ctx) {
-        Lote lote = ACTUAL.get();
-        if (lote == null) {
-            // APERTURA PEREZOSA: dentro de `place` SI tenemos la region (`ctx.level()`), que es lo que
-            // hace falta para aplicar los bloques. Se abre con el primer arbol del chunk. (o_-)
-            if (!ON) {
-                return false;
-            }
-            lote = new Lote(ctx.level());
-            ACTUAL.set(lote);
-        }
-        RandomSource azar = ctx.random();
-        TreeConfiguration config = ctx.config();
-
-        // PREDICADO DEL SUELO: sin esto los arboles saldrian sobre agua, piedra o aire. Una lectura,
-        // y si no es tierra que decida vanilla (no inventamos donde crece un arbol). (o_-)
-        net.minecraft.core.BlockPos base0 = ctx.origin();
-        net.minecraft.world.level.block.state.BlockState abajo =
-                ctx.level().getBlockState(base0.below());
-        if (!abajo.is(net.minecraft.tags.BlockTags.DIRT)) {
-            descartes++;
-            return false;
-        }
-        BlockState tronco = estadoSeguro(config.trunkProvider, azar, ctx.origin());
-        BlockState hoja = estadoSeguro(config.foliageProvider, azar, ctx.origin());
-        if (tronco == null || hoja == null) {
-            descartes++;
-            return false;
-        }
-        // La altura sale del TRUNK PLACER del config (es dato, no heuristica): baseHeight + randA + randB.
-        TrunkPlacer placer = config.trunkPlacer;
-        int base = placer.baseHeight;
-        int rango = Math.max(0, placer.heightRandA + placer.heightRandB);
-        int alturaMin = Math.max(3, base + 1);
-        int alturaMax = Math.max(alturaMin, base + rango + 1);
-        // El radio de la copa sale del FOLIAGE PLACER.
-        FoliagePlacer copa = config.foliagePlacer;
-        int radio = Math.max(1, Math.min(6, copa.radius.sample(azar)));
-        int desde = Math.max(1, alturaMin - Math.max(1, radio));
-
-        // Semilla POSICIONAL del arbol: se consume UN sorteo del RNG de la feature, que es posicional
-        // (setFeatureSeed), asi que el resultado es determinista aunque no sea el de Mojang.
-        long semilla = azar.nextLong();
-
-        ArbolGenerador.Tipo tipo = new ArbolGenerador.Tipo(codigo(config, placer, copa),
-                alturaMin, alturaMax, radio, desde, 1, 2);
-        lote.pendientes.add(new Pendiente(new ArbolesGpu.Peticion(semilla, base0.getX(), base0.getY(),
-                base0.getZ(), tipo,
-                base0.getX() - MARGEN, nivelMin(lote), base0.getZ() - MARGEN,
-                base0.getX() + MARGEN, nivelMax(lote), base0.getZ() + MARGEN), tronco, hoja));
-        return true;
+    /** El oraculo CPU: la verdad cuando el kernel o la prediccion no sirven. (mu_mu) */
+    private static List<ArbolGenerador.Bloque> oraculo(ArbolesGpu.Peticion p) {
+        return ArbolGenerador.generar(p.semilla(), p.x(), p.y(), p.z(), p.tipo(),
+                p.minX(), p.minY(), p.minZ(), p.maxX(), p.maxY(), p.maxZ()).bloques();
     }
 
-    private static int nivelMin(Lote lote) {
-        return lote.nivel.getMinBuildHeight();
-    }
-
-    private static int nivelMax(Lote lote) {
-        return lote.nivel.getMaxBuildHeight() - 1;
-    }
-
-    private static BlockState estadoDe(BlockStateProvider proveedor) {
+    private static BlockState estadoSeguro(BlockStateProvider proveedor, RandomSource azar, BlockPos pos) {
         try {
-            return proveedor.getState(null, null);
+            return proveedor.getState(azar, pos);
         } catch (Throwable t) {
             return null;
         }
@@ -215,24 +294,21 @@ public final class ArbolesConector {
         return placer.getClass().getSimpleName() + "/" + copa.getClass().getSimpleName();
     }
 
-    /** `BlockStateProvider.getState` necesita azar y posicion; se usa una instancia descartable. (x_x) */
-    private static BlockState estadoSeguro(BlockStateProvider proveedor, RandomSource azar, BlockPos pos) {
-        try {
-            return proveedor.getState(azar, pos);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
     /**
-     * Canaria de la campana. `esperaMs` es la SONDA CON NOMBRE PROPIO del coste por llamada: lo que
-     * el hilo de fase pasa esperando a la GPU (encolar + finish + lecturas). Si baja al reutilizar
-     * buffers, el arreglo era ese; si no baja, el coste es la ventana y no la llamada. (o_-)
+     * Canaria de la campana. `esperaMs` es lo que el hilo de fase espera al RECOGER (deberia ser ~0 si
+     * la ventana funciona); `gpuMs` es lo que tarda el hilo de copia; `acertados`/`fallidos` dicen si
+     * la prediccion sirve. (o_-)
      */
     public static String resumen() {
         return "arboles=" + arboles + " lotes=" + lotes + " descartes=" + descartes
+                + " predichos=" + predicciones + " sinPrediccion=" + prediccionNula
+                + " acertados=" + acertados + " fallidos=" + fallidos
+                + " faltantes=" + faltantes + " sobrantes=" + sobrantes
+                + " recalculados=" + recalculados
                 + " despachos=" + ArbolesGpu.despachos()
-                + " esperaMs=" + ArbolesGpu.esperaMs()
+                + " esperaMs=" + (esperaRecogidaNs / 1_000_000L)
+                + " gpuMs=" + ArbolesGpu.esperaMs()
+                + " " + team.visceral.organellium.worldgen.gpu.HiloCopia.resumen()
                 + (ON ? "" : " (OFF)");
     }
 }

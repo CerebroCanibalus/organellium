@@ -178,6 +178,28 @@ public final class ArbolesGpu {
         return todo;
     }
 
+    /**
+     * Igual que `producirDirecto` pero el despacho y las DOS esperas (finish + lecturas) se van al
+     * HILO DE COPIA. El que llama no bloquea: recoge cuando cierra su ventana.
+     *
+     * <p>Solo tiene sentido si entre pedir y recoger hay trabajo de CPU (L20, corolario 1). Para los
+     * arboles la ventana la abre la PREDICCION: se pide al empezar `applyBiomeDecoration` y se recoge
+     * al terminar `generateFeatures`, con la fase entera (~8,6 ms) por delante de una espera de
+     * 4,13 ms. (^o^)</p>
+     */
+    public static java.util.concurrent.CompletableFuture<List<List<ArbolGenerador.Bloque>>> producirAsync(
+            List<Peticion> peticiones) {
+        if (peticiones == null || peticiones.isEmpty()) {
+            return java.util.concurrent.CompletableFuture.completedFuture(List.of());
+        }
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        if (dev == null || !dev.isAvailable()) {
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
+        }
+        return team.visceral.organellium.worldgen.gpu.HiloCopia.ejecutar("arboles",
+                () -> producirDirecto(peticiones));
+    }
+
     private static List<List<ArbolGenerador.Bloque>> despachar(OrganelliumGpuDevice dev,
                                                                List<Peticion> peticiones) {
         long prog = programa(dev);

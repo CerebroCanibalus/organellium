@@ -31,6 +31,7 @@
     "server.WorldGenRegionLecturaMixin",
     "server.TreeFeaturePlaceMixin",
     "server.ChunkStatusTasksFeaturesMixin",
+    "server.ChunkGeneratorPrediccionMixin",
     "server.WorldGenRegionCapturaMixin"
   ]
 }
