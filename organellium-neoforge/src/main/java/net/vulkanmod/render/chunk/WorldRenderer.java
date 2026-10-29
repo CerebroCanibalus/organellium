@@ -1045,9 +1045,22 @@ public class WorldRenderer {
     }
 
     public void setSectionDirty(int x, int y, int z, boolean flag) {
-        this.sectionGrid.setDirty(x, y, z, flag);
+        // [DELTA] (2026-10-29) Paso 6 (H3): el flag de vanilla NO significa "lo toco el jugador",
+        // significa "importante" (carga de luz, bloques cerca). El cambio de BLOQUES llega por
+        // setBlocksDirty/setBlockDirty, que van con flag=false; por eso hay un ambito propio. (o_o)
+        this.sectionGrid.setDirty(x, y, z, flag || this.blockChangeScope);
 
         this.renderRegionCache.remove(x, z);
+    }
+
+    // [DELTA] (2026-10-29) Paso 6: ambito de "esto es un cambio de bloques". Todo ocurre en el hilo
+    // de render dentro de la misma llamada, asi que un campo basta y no hace falta ThreadLocal. (o_o)
+    public void beginBlockChange() {
+        this.blockChangeScope = true;
+    }
+
+    public void endBlockChange() {
+        this.blockChangeScope = false;
     }
 
     public SectionGrid getSectionGrid() {

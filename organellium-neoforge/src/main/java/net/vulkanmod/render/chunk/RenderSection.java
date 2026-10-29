@@ -47,10 +47,12 @@ public class RenderSection {
     private boolean dirty = true;
     private boolean playerChanged;
 
-    // [DELTA] (2026-10-29) Paso 6 (H3): desde cuando esta sucia. Se fija en la TRANSICION
-    // limpio->sucio y NO se reinicia si vuelve a marcarse (una seccion invalidada tres veces
-    // mientras se construye tiene que pagar la espera desde la PRIMERA). (o_o)
-    private long dirtySinceNanos = System.nanoTime();
+    // [DELTA] (2026-10-29) Paso 6 (H3): desde cuando esta sucia. Arranca en CERO y solo se fija cuando
+// algo la invalida DESPUES de existir: si arrancara en el instante de construccion, las secciones
+// creadas al cargar el mundo medirian "tiempo desde el arranque" (medido: 3,5 a 8,5 s, que es el
+// reloj de la sesion, no la espera de nadie). Un cronometro mal inicializado no da error, da una
+// cola de segundos que parece un problema gravisimo. (x_x)
+    private long dirtySinceNanos;
     private boolean completelyEmpty = true;
     private boolean containsBlockEntities = false;
     private boolean reflective = false;
