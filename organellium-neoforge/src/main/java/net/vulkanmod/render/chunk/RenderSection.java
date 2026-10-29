@@ -396,6 +396,27 @@ public class RenderSection {
         return this.chunkArea.slotOf(this.xOffset >> 4, this.yOffset >> 4, this.zOffset >> 4);
     }
     /**
+     * [DELTA] (2026-10-29) F3/F4: ESPEJO DE LO QUE SE DIBUJA. Copia los cuatro valores del objeto
+     * (que sigue siendo el dueno del ARENA) al registro de la tabla de su area. Se llama AL APLICAR
+     * la compilacion, nunca al liberar: ahi es donde la version anterior mezclaba contabilidad del
+     * arena con lectura de tabla y el mundo salio con sabanas verdes. (x_x)
+     */
+    public void publishDrawParameters(TerrainRenderType renderType) {
+        int slot = tableSlot();
+
+        if (this.chunkArea == null || slot < 0)
+            return;
+
+        SectionTable table = this.chunkArea.sectionTable();
+        int type = renderType.ordinal();
+        DrawBuffers.DrawParameters params = drawParametersArray[type];
+
+        table.setIndexCount(slot, type, params.indexCount());
+        table.setFirstIndex(slot, type, params.firstIndex());
+        table.setVertexOffset(slot, type, params.vertexOffset());
+        table.setBaseInstance(slot, type, params.baseInstance());
+    }
+    /**
      * [DELTA] (2026-10-29) Marca en la TABLA si la seccion tiene geometria. Es el campo que el cull
      * de computo va a leer (F4) y el que el sistema de LOD del worldgen va a acompanar con
      * FLAG_LOD_COARSE. (o_o)
@@ -412,6 +433,27 @@ public class RenderSection {
             this.chunkArea.sectionTable().orFlags(slot, type, SectionTable.FLAG_HAS_GEOMETRY);
         else
             this.chunkArea.sectionTable().clearFlags(slot, type, SectionTable.FLAG_HAS_GEOMETRY);
+    }
+
+    /**
+     * [DELTA] (2026-10-29) INVARIANTE de F3/F4: el espejo de la tabla coincide con el objeto que
+     * manda en el arena. Si esto falla, el cull de F4 dibujaria geometria que ya no existe o en la
+     * direccion equivocada. Lo consulta el gametest sobre secciones REALES. (o_o)
+     */
+    public boolean tableMirrorMatches(TerrainRenderType renderType) {
+        int slot = tableSlot();
+
+        if (this.chunkArea == null || slot < 0)
+            return false;
+
+        SectionTable table = this.chunkArea.sectionTable();
+        int type = renderType.ordinal();
+        DrawBuffers.DrawParameters params = drawParametersArray[type];
+
+        return table.getIndexCount(slot, type) == params.indexCount()
+                && table.getFirstIndex(slot, type) == params.firstIndex()
+                && table.getVertexOffset(slot, type) == params.vertexOffset()
+                && table.getBaseInstance(slot, type) == params.baseInstance();
     }
 
     public ChunkArea getChunkArea() {

@@ -448,6 +448,25 @@ public class DrawBuffers {
 
         public DrawParameters() {}
 
+        // [DELTA] (2026-10-29) Lectura PUBLICA para el espejo de F3/F4 (RenderSection publica estos
+        // valores en la SectionTable). Son getters puros: la ESCRITURA sigue siendo exclusiva de
+        // esta clase, que es la unica que conoce los segmentos del arena. (o_o)
+        public int indexCount() {
+            return this.indexCount;
+        }
+
+        public int firstIndex() {
+            return this.firstIndex;
+        }
+
+        public int vertexOffset() {
+            return this.vertexOffset;
+        }
+
+        public int baseInstance() {
+            return this.baseInstance;
+        }
+
         public void reset(ChunkArea chunkArea, TerrainRenderType r) {
             AreaBuffer areaBuffer = chunkArea.getDrawBuffers().getAreaBuffer(r);
             if (areaBuffer != null && this.vertexOffset != -1) {

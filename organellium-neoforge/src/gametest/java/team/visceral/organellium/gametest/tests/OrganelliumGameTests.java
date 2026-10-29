@@ -40,12 +40,18 @@ public class OrganelliumGameTests {
 
         var seen = new java.util.HashMap<Integer, String>();
         var visited = new java.util.HashSet<String>();
+        net.minecraft.core.BlockPos center = net.minecraft.client.Minecraft.getInstance()
+                .gameRenderer.getMainCamera().getBlockPosition();
+        int mirrored = 0;
         int checked = 0;
 
         for (int dx = -24; dx <= 24; dx += 4) {
             for (int dz = -24; dz <= 24; dz += 4) {
-                for (int dy = -16; dy <= 16; dy += 8) {
-                    net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos(dx, 64 + dy, dz);
+                for (int dy = -16; dy <= 24; dy += 8) {
+                    // [DELTA] (2026-10-29) La muestra va CENTRADA EN LA CAMARA, no en el origen del
+                    // mundo: el cliente solo compila secciones cerca del jugador, y muestrear el
+                    // origen daba secciones vacias (el espejo no se ejercitaba nunca). (o_O)
+                    net.minecraft.core.BlockPos pos = center.offset(dx, dy, dz);
                     net.vulkanmod.render.chunk.RenderSection section = grid.getSectionAtBlockPos(pos);
 
                     if (section == null || section.getChunkArea() == null) {
@@ -80,6 +86,24 @@ public class OrganelliumGameTests {
                         return;
                     }
 
+                    // [DELTA] (2026-10-29) F3/F4: el ESPEJO. Si la seccion ya esta compilada, la tabla de
+                    // su area tiene que tener EXACTAMENTE lo que dibuja el objeto. Si no coincide, el
+                    // cull de F4 dibujaria geometria en la direccion equivocada. (o_o)
+                    if (section.isCompiled()) {
+                        for (net.vulkanmod.render.vertex.TerrainRenderType renderType
+                                : net.vulkanmod.render.vertex.TerrainRenderType.VALUES) {
+                            if (!section.tableMirrorMatches(renderType)) {
+                                helper.fail("espejo roto en " + renderType + " de la seccion "
+                                        + section.xOffset() + "," + section.yOffset() + ","
+                                        + section.zOffset());
+
+                                return;
+                            }
+
+                            mirrored++;
+                        }
+                    }
+
                     String previous = seen.put(section.getChunkArea().index * 100000 + slot,
                             section.xOffset() + "," + section.yOffset() + "," + section.zOffset());
 
@@ -101,8 +125,17 @@ public class OrganelliumGameTests {
             return;
         }
 
+        // [DELTA] (2026-10-29) Sin esto el test podria pasar sin haber tocado NUNCA el espejo (un
+        // mundo sin secciones compiladas). Un test que no puede fallar no es un test. (o_O)
+        if (mirrored < 5) {
+            helper.fail("solo " + mirrored + " registros del espejo comparados: el mundo no compilo nada");
+
+            return;
+        }
+
         helper.succeed();
     }
+
     @GameTest
     public static void testBlockHidingNeighborFace(GameTestHelper helper) {
         BlockOcclusionCache cache = new BlockOcclusionCache();

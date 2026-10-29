@@ -285,6 +285,16 @@ public class TaskDispatcher {
 
             compileResult.updateSection();
 
+            // [DELTA] (2026-10-29) F3/F4: la TABLA es el ESPEJO de lo que se dibuja. Se escribe AQUI,
+            // al aplicar la compilacion y con los valores ya finales (incluidos los 0/-1 de los tipos
+            // que no subieron nada, que es como se "borra" un registro). El objeto DrawParameters
+            // sigue siendo el dueno del ARENA y es el que libera segmentos en reset(). (o_o)
+            // PENDIENTE F4: si un slot se reutiliza por otra seccion antes de que esta compile, el
+            // registro es del anterior; el cull necesita la marca de generacion para no dibujarlo. (u_u)
+            for(TerrainRenderType renderType : TerrainRenderType.VALUES) {
+                section.publishDrawParameters(renderType);
+            }
+
             // [DELTA] (2026-10-29) Paso 6 (H3): la geometria acaba de quedar visible. Es la latencia
             // que siente el jugador, de punta a punta (sucia -> aplicada). (μ_μ)
             if (compileResult.dirtySinceNanos != 0L) {
