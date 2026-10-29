@@ -109,8 +109,14 @@ public final class ArbolGenerador {
         // --- COPA: capas que se estrechan. Regla PROPIA (no la de vanilla): radio = R - (dy - desde)/2
         int desde = Math.max(0, tipo.copaDesde());
         int r0 = Math.max(1, tipo.radioCopa());
+        // VARIACION SIN ROMPER LA CONECTIVIDAD: la copa se descentra 1 bloque como mucho. Con
+        // |desvio| <= r0 la columna del tronco sigue dentro de la copa, asi que nada queda flotando
+        // y no hace falta poda (que en un kernel no tiene sitio). (o_-)
+        int desvioX = entero(semilla, 1, 3) - 1;
+        int desvioZ = entero(semilla, 2, 3) - 1;
+        int extraCopa = entero(semilla, 3, 2);
         for (int dy = desde; dy <= alto; dy++) {
-            int r = r0 - (dy - desde) / 2;
+            int r = r0 + (dy == desde ? extraCopa : 0) - (dy - desde) / 2;
             if (r < 0) {
                 break;
             }
@@ -120,18 +126,14 @@ public final class ArbolGenerador {
                     if (Math.abs(dx) == r && Math.abs(dz) == r) {
                         continue;
                     }
-                    // un poco de variacion, determinista por posicion
-                    long s = mezclar(semilla ^ (0x9E3779B97F4A7C15L * (dx * 31L + dz * 131L + dy)));
-                    if ((s & 7L) == 0L) {
-                        continue; // 1 de cada 8 huecos: copa con textura
-                    }
-                    poner(salida, recortados, baseX + dx, baseY + dy, baseZ + dz, tipo.estadoHoja(),
+
+                    poner(salida, recortados, baseX + dx + desvioX, baseY + dy, baseZ + dz + desvioZ, tipo.estadoHoja(),
                             minX, minY, minZ, maxX, maxY, maxZ);
                 }
             }
         }
 
-        return new Salida(podarHuerfanas(salida), recortados[0]);
+        return new Salida(salida, recortados[0]);
     }
 
     /**
