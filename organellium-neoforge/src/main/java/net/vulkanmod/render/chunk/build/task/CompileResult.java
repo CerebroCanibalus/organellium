@@ -30,6 +30,11 @@ public class CompileResult {
     QuadSorter.SortState transparencyState;
     CompiledSection compiledSection;
 
+    // [DELTA] (2026-10-29) Paso 6 (H3): origen de la latencia, capturado al crear la tarea. Publicos
+    // porque los lee TaskDispatcher, que vive en otro paquete. (o_o)
+    public long dirtySinceNanos;
+    public boolean fromPlayer;
+
     CompileResult(RenderSection renderSection, boolean fullUpdate) {
         this.renderSection = renderSection;
         this.fullUpdate = fullUpdate;

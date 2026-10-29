@@ -41,6 +41,14 @@ public final class ChunkBuildStats {
     // no mide: 10 us por cubo dan 0..10,24 ms con resolucion util para esta serie. (μ_μ)
     private static final long REGION_BUCKET_NANOS = 10_000L;
 
+    // [DELTA] (2026-10-29) Paso 6 (H3): latencia "seccion marcada sucia -> geometria aplicada", que
+    // es literalmente lo que el jugador siente al poner un bloque. Cubos de 10 ms => 0..10,24 s. (μ_μ)
+    private static final long LATENCY_BUCKET_NANOS = 10_000_000L;
+    private static final LongAdder REBUILD_COUNT = new LongAdder();
+    private static final LongAdder REBUILD_FROM_PLAYER = new LongAdder();
+    private static final LongAdder REBUILD_TOTAL_NANOS = new LongAdder();
+    private static final AtomicIntegerArray REBUILD_HISTOGRAM = new AtomicIntegerArray(BUCKETS);
+
     private static final LongAdder BUILD_COUNT = new LongAdder();
     private static final LongAdder BUILD_TOTAL_NANOS = new LongAdder();
     private static final AtomicIntegerArray BUILD_HISTOGRAM = new AtomicIntegerArray(BUCKETS);
@@ -142,6 +150,28 @@ public final class ChunkBuildStats {
     }
 
     /**
+     * [DELTA] (2026-10-29) Paso 6 (H3): latencia percibida, de "seccion sucia" a "geometria
+     * aplicada". Es el numero del sintoma ("puse un bloque y tarda"), no un proxy. (μ_μ)
+     */
+    public static void recordRebuildLatency(long nanos, boolean fromPlayer) {
+        if (!ENABLED)
+            return;
+
+        REBUILD_COUNT.increment();
+        REBUILD_TOTAL_NANOS.add(nanos);
+
+        if (fromPlayer)
+            REBUILD_FROM_PLAYER.increment();
+
+        int bucket = (int) (nanos / LATENCY_BUCKET_NANOS);
+
+        if (bucket >= BUCKETS)
+            bucket = BUCKETS - 1;
+
+        REBUILD_HISTOGRAM.incrementAndGet(bucket);
+    }
+
+    /**
      * Cierra la ventana si toca y publica. La llama el hilo de render: si no ha pasado 1 s cuesta
      * una resta. La ventana es de ESE hilo, asi que no hace falta sincronizarla. (⌒‿⌒)
      */
@@ -236,6 +266,29 @@ public final class ChunkBuildStats {
                     percentile(regionHistogram, regionReal, 0.50d, REGION_BUCKET_NANOS) / 1_000_000.0d,
                     percentile(regionHistogram, regionReal, 0.99d, REGION_BUCKET_NANOS) / 1_000_000.0d,
                     lastNonEmpty(regionHistogram, REGION_BUCKET_NANOS) / 1_000_000.0d));
+        }
+
+        long rebuilds = REBUILD_COUNT.sumThenReset();
+        long fromPlayer = REBUILD_FROM_PLAYER.sumThenReset();
+        long rebuildTotal = REBUILD_TOTAL_NANOS.sumThenReset();
+
+        int[] rebuildHistogram = new int[BUCKETS];
+
+        for (int i = 0; i < BUCKETS; i++) {
+            int v = REBUILD_HISTOGRAM.getAndSet(i, 0);
+
+            if (v != 0)
+                rebuildHistogram[i] = v;
+        }
+
+        if (rebuilds > 0) {
+            Initializer.LOGGER.info(String.format(
+                    "[rebuild] n=%d jugador=%d ms_media=%.1f p50=%.1f p99=%.1f max=%.1f",
+                    rebuilds, fromPlayer,
+                    (rebuildTotal / (double) rebuilds) / 1_000_000.0d,
+                    percentile(rebuildHistogram, rebuilds, 0.50d, LATENCY_BUCKET_NANOS) / 1_000_000.0d,
+                    percentile(rebuildHistogram, rebuilds, 0.99d, LATENCY_BUCKET_NANOS) / 1_000_000.0d,
+                    lastNonEmpty(rebuildHistogram, LATENCY_BUCKET_NANOS) / 1_000_000.0d));
         }
     }
 

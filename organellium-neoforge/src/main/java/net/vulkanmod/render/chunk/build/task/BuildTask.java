@@ -38,10 +38,17 @@ public class BuildTask extends ChunkTask {
     @Nullable
     protected RenderRegion region;
 
+    // [DELTA] (2026-10-29) Paso 6: se capturan al CONSTRUIR la tarea, que es el unico momento
+    // anterior a que la seccion se marque limpia. Leerlas al aplicar daria 0 y false. (o_o)
+    private final long dirtySinceNanos;
+    private final boolean fromPlayer;
+
     public BuildTask(RenderSection renderSection, RenderRegion renderRegion, boolean highPriority) {
         super(renderSection);
         this.region = renderRegion;
         this.highPriority = highPriority;
+        this.dirtySinceNanos = renderSection.dirtySinceNanos();
+        this.fromPlayer = renderSection.isDirtyFromPlayer();
     }
 
     public String name() {
@@ -110,6 +117,8 @@ public class BuildTask extends ChunkTask {
 
     private CompileResult compile(float camX, float camY, float camZ, BuilderResources builderResources) {
         CompileResult compileResult = new CompileResult(this.section, true);
+        compileResult.dirtySinceNanos = this.dirtySinceNanos;
+        compileResult.fromPlayer = this.fromPlayer;
 
         BlockPos startBlockPos = new BlockPos(section.xOffset(), section.yOffset(), section.zOffset()).immutable();
         VisGraph visGraph = new VisGraph();

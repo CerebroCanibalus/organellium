@@ -38,6 +38,12 @@ public class SectionGraph {
     private int effectiveRenderDistance;
     private double effectiveLimitSq = Double.MAX_VALUE;
 
+    // [DELTA] (2026-10-29) Paso 6 (H3): las ediciones del jugador van primero, con techo propio
+    // para no comerse el presupuesto del frame y dejar el terreno sin meshear. (o_o)
+    private static final boolean PLAYER_FIRST =
+            Boolean.parseBoolean(System.getProperty("organellium.render.playerfirst", "true"));
+    private static final int MAX_PLAYER_REBUILDS_PER_FRAME = 8;
+
     private final SectionGrid sectionGrid;
     private final ChunkAreaManager chunkAreaManager;
     private final TaskDispatcher taskDispatcher;
@@ -221,8 +227,31 @@ public class SectionGraph {
         int maxScheduledRebuilds = AdaptiveChunkUploadBudget.chooseRebuildScheduleBudget(this.rebuildQueue.size());
         int scheduledRebuilds = 0;
 
+        // [DELTA] (2026-10-29) Paso 6 (H3): PRIMERO lo que toco el jugador. El sintoma que arregla es
+        // el unico que el jugador nota ("puse un bloque y tarda en verse"): sin esto, una edicion
+        // entrada detras de 200 secciones de carga esperaba su turno. Con techo propio para que
+        // colocar bloques a toda velocidad no se coma el presupuesto del frame. (^-^)
+        if (PLAYER_FIRST) {
+            int playerBudget = Math.min(maxScheduledRebuilds, MAX_PLAYER_REBUILDS_PER_FRAME);
+
+            for (int i = 0; i < this.rebuildQueue.size() && scheduledRebuilds < playerBudget; i++) {
+                RenderSection section = this.rebuildQueue.get(i);
+
+                if (!section.isDirty() || !section.isDirtyFromPlayer())
+                    continue;
+
+                if (section.rebuildChunkAsync(this.taskDispatcher, this.renderRegionCache)) {
+                    section.setNotDirty();
+                    scheduledRebuilds++;
+                }
+            }
+        }
+
         for (int i = 0; i < this.rebuildQueue.size() && scheduledRebuilds < maxScheduledRebuilds; i++) {
             RenderSection section = this.rebuildQueue.get(i);
+
+            if (!section.isDirty())
+                continue;
 
             if (section.rebuildChunkAsync(this.taskDispatcher, this.renderRegionCache)) {
                 section.setNotDirty();

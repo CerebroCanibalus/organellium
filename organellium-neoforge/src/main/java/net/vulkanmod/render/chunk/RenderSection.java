@@ -46,6 +46,11 @@ public class RenderSection {
 
     private boolean dirty = true;
     private boolean playerChanged;
+
+    // [DELTA] (2026-10-29) Paso 6 (H3): desde cuando esta sucia. Se fija en la TRANSICION
+    // limpio->sucio y NO se reinicia si vuelve a marcarse (una seccion invalidada tres veces
+    // mientras se construye tiene que pagar la espera desde la PRIMERA). (o_o)
+    private long dirtySinceNanos = System.nanoTime();
     private boolean completelyEmpty = true;
     private boolean containsBlockEntities = false;
     private boolean reflective = false;
@@ -496,9 +501,19 @@ public class RenderSection {
     }
 
     public void setDirty(boolean playerChanged) {
+        // [DELTA] (2026-10-29) Paso 6: el cronometro de latencia arranca SOLO al pasar de limpia a
+        // sucia. (o_o)
+        if (!this.dirty)
+            this.dirtySinceNanos = System.nanoTime();
+
         this.playerChanged = playerChanged || this.dirty && this.playerChanged;
         this.dirty = true;
         WorldRenderer.getInstance().scheduleGraphUpdate();
+    }
+
+    /** [DELTA] (2026-10-29) Paso 6: cuando se marco sucia sin haber sido atendida. (μ_μ) */
+    public long dirtySinceNanos() {
+        return this.dirtySinceNanos;
     }
 
     public void setCompiledSection(CompiledSection compiledSection) {

@@ -280,6 +280,13 @@ public class TaskDispatcher {
 
             compileResult.updateSection();
 
+            // [DELTA] (2026-10-29) Paso 6 (H3): la geometria acaba de quedar visible. Es la latencia
+            // que siente el jugador, de punta a punta (sucia -> aplicada). (μ_μ)
+            if (compileResult.dirtySinceNanos != 0L) {
+                ChunkBuildStats.recordRebuildLatency(
+                        System.nanoTime() - compileResult.dirtySinceNanos, compileResult.fromPlayer);
+            }
+
             if (firstBuild && Initializer.CONFIG.chunkFadeIn)
                 section.markFadeStart(System.nanoTime());
 
