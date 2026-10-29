@@ -37,6 +37,12 @@ public final class PolisomaSonda {
 
     /** [DELTA] 28/10 TIEMPO: nanos dentro de `planificar` y de la aplicacion. (o_O) */
     public static final AtomicLong NS_PLAN = new AtomicLong();
+
+    // [DELTA] REPARTO DE MENAS (OreFeatureRepartoMixin): predicado vs geometria+escritura.
+    public static final AtomicLong NS_DOPLACE = new AtomicLong();
+    public static final AtomicLong NS_PREDICADO = new AtomicLong();
+    public static final AtomicLong CANDIDATOS = new AtomicLong();
+    public static final AtomicLong VENAS_VANILLA = new AtomicLong();
     public static final AtomicLong NS_APLICAR = new AtomicLong();
 
     private PolisomaSonda() {
@@ -75,6 +81,20 @@ public final class PolisomaSonda {
     /** Anota una llamada de `primeHeightmaps` (G3.1). (o_-) */
     public static void heightmap() {
         HEIGHTMAPS.incrementAndGet();
+    }
+
+    /**
+     * Reparto de menas: predicado vs geometria+escritura. Publica SIEMPRE (es barata) para que la
+     * canaria del pregen no dependa de otra bandera. (o_-)
+     */
+    public static String reparto() {
+        long venas = VENAS_VANILLA.get();
+        return "oreReparto venas=" + venas
+                + " candidatos=" + CANDIDATOS.get()
+                + " candVena=" + (venas == 0L ? 0L : CANDIDATOS.get() / venas)
+                + " doPlaceMs=" + (NS_DOPLACE.get() / 1_000_000L)
+                + " predicadoMs=" + (NS_PREDICADO.get() / 1_000_000L)
+                + " restoMs=" + ((NS_DOPLACE.get() - NS_PREDICADO.get()) / 1_000_000L);
     }
 
     /** Linea de resumen; vacia si la sonda esta apagada (no se gasta en formatear). (mu_mu) */

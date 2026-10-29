@@ -784,6 +784,9 @@ public final class OrganelliumPregenDriver {
         // si hizo trabajo. `aciertos/fallos` es la tasa de servicio del producto (LADO=4 => 15 de 16
         // chunks por celda si el productor va al dia). (o_-)
         LOGGER.info("[Pregen] CARVERS-CELDA {}", team.visceral.organellium.worldgen.carver.CarveCelda.resumen());
+        // [DELTA] (2026-10-28) Reparto de MENAS: predicado vs geometria+escritura. Decide si el kernel
+        // de Polisoma necesita el snapshot de bloques en VRAM o no. (o_-)
+        LOGGER.info("[Pregen] {}", team.visceral.organellium.polisoma.PolisomaSonda.reparto());
         // [DELTA] (2026-10-28) mision #3: acierto del memo de altura (0/0 con la bandera OFF).
         LOGGER.info("[Pregen] HEIGHTMEMO {}", team.visceral.organellium.worldgen.HeightMemoStats.resumen());
         // [DELTA] (2026-10-28) L18: que stack se aplico y cual respeto el usuario.

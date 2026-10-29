@@ -32,6 +32,7 @@
     "server.TreeFeaturePlaceMixin",
     "server.ChunkStatusTasksFeaturesMixin",
     "server.ChunkGeneratorPrediccionMixin",
+    "server.OreFeatureRepartoMixin",
     "server.WorldGenRegionCapturaMixin"
   ]
 }
