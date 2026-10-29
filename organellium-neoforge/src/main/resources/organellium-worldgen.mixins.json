@@ -28,6 +28,7 @@
     "server.ConfiguredFeatureCensoMixin",
     "server.PlacedFeatureCensoMixin",
     "server.WorldGenRegionIoCensoMixin",
-    "server.WorldGenRegionLecturaMixin"
+    "server.WorldGenRegionLecturaMixin",
+    "server.WorldGenRegionCapturaMixin"
   ]
 }
