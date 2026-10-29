@@ -34,6 +34,7 @@ public class CompileResult {
     // porque los lee TaskDispatcher, que vive en otro paquete. (o_o)
     public long dirtySinceNanos;
     public boolean fromPlayer;
+    public long scheduledNanos;
 
     CompileResult(RenderSection renderSection, boolean fullUpdate) {
         this.renderSection = renderSection;

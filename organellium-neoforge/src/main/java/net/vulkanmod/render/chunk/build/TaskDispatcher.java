@@ -218,6 +218,11 @@ public class TaskDispatcher {
                 ? AdaptiveChunkUploadBudget.uploadTimeBudgetNanos(pendingUploads)
                 : Long.MAX_VALUE;
 
+        // [DELTA] (2026-10-29) Los presupuestos EFECTIVOS del frame, para poder ver si la subida
+        // adaptativa se esta estrangulando a si misma cuando hay atraso. (o_O)
+        ChunkBuildStats.noteBudgets(maxUploadsPerFrame, pendingUploads,
+                AdaptiveChunkUploadBudget.lastRebuildBudget(), AdaptiveChunkUploadBudget.lastFrameMs());
+
         while(uploadsThisFrame < maxUploadsPerFrame && (result = this.compileResults.poll()) != null) {
             flag = true;
             doSectionUpdate(result);
@@ -285,6 +290,12 @@ public class TaskDispatcher {
             if (compileResult.dirtySinceNanos != 0L) {
                 ChunkBuildStats.recordRebuildLatency(
                         System.nanoTime() - compileResult.dirtySinceNanos, compileResult.fromPlayer);
+            }
+
+            // [DELTA] (2026-10-29) Y la de TUBERIA (encolada -> aplicada), que es la que dice si hay
+            // atasco de verdad: la de arriba incluye el tiempo que la seccion no hacia falta. (o_O)
+            if (compileResult.scheduledNanos != 0L) {
+                ChunkBuildStats.recordPipelineLatency(System.nanoTime() - compileResult.scheduledNanos);
             }
 
             if (firstBuild && Initializer.CONFIG.chunkFadeIn)

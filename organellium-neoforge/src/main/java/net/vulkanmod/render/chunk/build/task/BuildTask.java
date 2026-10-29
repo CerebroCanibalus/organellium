@@ -119,6 +119,7 @@ public class BuildTask extends ChunkTask {
         CompileResult compileResult = new CompileResult(this.section, true);
         compileResult.dirtySinceNanos = this.dirtySinceNanos;
         compileResult.fromPlayer = this.fromPlayer;
+        compileResult.scheduledNanos = this.scheduledNanos;
 
         BlockPos startBlockPos = new BlockPos(section.xOffset(), section.yOffset(), section.zOffset()).immutable();
         VisGraph visGraph = new VisGraph();

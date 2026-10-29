@@ -49,6 +49,16 @@ public final class ChunkBuildStats {
     private static final LongAdder REBUILD_TOTAL_NANOS = new LongAdder();
     private static final AtomicIntegerArray REBUILD_HISTOGRAM = new AtomicIntegerArray(BUCKETS);
 
+    // [DELTA] (2026-10-29) Tuberia (encolada -> aplicada) y presupuestos efectivos del frame. (o_O)
+    private static final LongAdder PIPE_COUNT = new LongAdder();
+    private static final LongAdder PIPE_TOTAL_NANOS = new LongAdder();
+    private static final AtomicIntegerArray PIPE_HISTOGRAM = new AtomicIntegerArray(BUCKETS);
+
+    private static volatile int lastUploadBudget;
+    private static volatile int lastPending;
+    private static volatile int lastRebuildBudget;
+    private static volatile float lastFrameMs;
+
     private static final LongAdder BUILD_COUNT = new LongAdder();
     private static final LongAdder BUILD_TOTAL_NANOS = new LongAdder();
     private static final AtomicIntegerArray BUILD_HISTOGRAM = new AtomicIntegerArray(BUCKETS);
@@ -172,6 +182,37 @@ public final class ChunkBuildStats {
     }
 
     /**
+     * [DELTA] (2026-10-29) LATENCIA DE TUBERIA: de encolada a aplicada. Es la que mide el ATASCO de
+     * verdad; la otra ("desde sucia") incluye el tiempo que la seccion espero por no hacer falta
+     * todavia, y por eso puede dar minutos sin que nada este atascado. (o_O)
+     */
+    public static void recordPipelineLatency(long nanos) {
+        if (!ENABLED)
+            return;
+
+        PIPE_COUNT.increment();
+        PIPE_TOTAL_NANOS.add(nanos);
+
+        int bucket = (int) (nanos / LATENCY_BUCKET_NANOS);
+
+        if (bucket >= BUCKETS)
+            bucket = BUCKETS - 1;
+
+        PIPE_HISTOGRAM.incrementAndGet(bucket);
+    }
+
+    /** [DELTA] (2026-10-29) Presupuestos efectivos del frame: la realimentacion que se sospecha. (o_o) */
+    public static void noteBudgets(int uploadBudget, int pending, int rebuildBudget, float frameMs) {
+        if (!ENABLED)
+            return;
+
+        lastUploadBudget = uploadBudget;
+        lastPending = pending;
+        lastRebuildBudget = rebuildBudget;
+        lastFrameMs = frameMs;
+    }
+
+    /**
      * Cierra la ventana si toca y publica. La llama el hilo de render: si no ha pasado 1 s cuesta
      * una resta. La ventana es de ESE hilo, asi que no hace falta sincronizarla. (⌒‿⌒)
      */
@@ -289,6 +330,29 @@ public final class ChunkBuildStats {
                     percentile(rebuildHistogram, rebuilds, 0.50d, LATENCY_BUCKET_NANOS) / 1_000_000.0d,
                     percentile(rebuildHistogram, rebuilds, 0.99d, LATENCY_BUCKET_NANOS) / 1_000_000.0d,
                     lastNonEmpty(rebuildHistogram, LATENCY_BUCKET_NANOS) / 1_000_000.0d));
+        }
+
+        long pipes = PIPE_COUNT.sumThenReset();
+        long pipeTotal = PIPE_TOTAL_NANOS.sumThenReset();
+
+        int[] pipeHistogram = new int[BUCKETS];
+
+        for (int i = 0; i < BUCKETS; i++) {
+            int v = PIPE_HISTOGRAM.getAndSet(i, 0);
+
+            if (v != 0)
+                pipeHistogram[i] = v;
+        }
+
+        if (pipes > 0) {
+            Initializer.LOGGER.info(String.format(
+                    "[pipe] n=%d ms_media=%.1f p50=%.1f p99=%.1f max=%.1f "
+                            + "| budgets uploads=%d pendientes=%d rebuild=%d frame_ms=%.1f",
+                    pipes, (pipeTotal / (double) pipes) / 1_000_000.0d,
+                    percentile(pipeHistogram, pipes, 0.50d, LATENCY_BUCKET_NANOS) / 1_000_000.0d,
+                    percentile(pipeHistogram, pipes, 0.99d, LATENCY_BUCKET_NANOS) / 1_000_000.0d,
+                    lastNonEmpty(pipeHistogram, LATENCY_BUCKET_NANOS) / 1_000_000.0d,
+                    lastUploadBudget, lastPending, lastRebuildBudget, lastFrameMs));
         }
     }
 

@@ -22,6 +22,19 @@ public final class AdaptiveChunkUploadBudget {
     private static int calmFrames;
     private static boolean hasSamples;
 
+    // [DELTA] (2026-10-29) Sonda: el presupuesto EFECTIVO de este frame, para poder ver la
+    // realimentacion (subida cara -> frame largo -> presupuesto a 1 -> atraso crece). Sin esto, el
+    // "presupuesto adaptativo" es una caja negra que se defiende sola. (o_O)
+    private static volatile int lastRebuildBudget;
+
+    public static int lastRebuildBudget() {
+        return lastRebuildBudget;
+    }
+
+    public static float lastFrameMs() {
+        return lastFrameMs;
+    }
+
     private AdaptiveChunkUploadBudget() {
     }
 
@@ -110,6 +123,12 @@ public final class AdaptiveChunkUploadBudget {
     }
 
     public static int chooseRebuildScheduleBudget(int pendingRebuilds) {
+        int budget = chooseRebuildScheduleBudget0(pendingRebuilds);
+        lastRebuildBudget = budget;
+        return budget;
+    }
+
+    private static int chooseRebuildScheduleBudget0(int pendingRebuilds) {
         if (pendingRebuilds <= 0) {
             return 0;
         }
