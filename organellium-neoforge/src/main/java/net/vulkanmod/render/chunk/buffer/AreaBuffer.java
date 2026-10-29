@@ -10,7 +10,27 @@ import java.nio.ByteBuffer;
 
 public class AreaBuffer {
     private static final boolean DEBUG = false;
+
+    // [DELTA] (2026-10-29) Sonda de C (asignador): reallocaciones y bytes copiados por hacerlo.
+    private static final java.util.concurrent.atomic.LongAdder REALLOCATIONS =
+            new java.util.concurrent.atomic.LongAdder();
+    private static final java.util.concurrent.atomic.LongAdder REALLOC_BYTES =
+            new java.util.concurrent.atomic.LongAdder();
+    private static volatile long REALLOC_MAX;
     private static final Logger LOGGER = Initializer.LOGGER;
+
+    /** Consumo del instrumento: reallocaciones desde la ultima lectura. (o_o) */
+    public static long drainReallocations() {
+        return REALLOCATIONS.sumThenReset();
+    }
+
+    public static long drainReallocBytes() {
+        return REALLOC_BYTES.sumThenReset();
+    }
+
+    public static long peakReallocBytes() {
+        return REALLOC_MAX;
+    }
 
     private static final MemoryType MEMORY_TYPE = MemoryTypes.GPU_MEM;
 
@@ -119,6 +139,16 @@ public class AreaBuffer {
 
     public Segment reallocate(int uploadSize) {
         int oldSize = this.size;
+
+        // [DELTA] (2026-10-29) Sonda de C: cada reallocacion COPIA el buffer entero (copyBuffer mas
+        // abajo), asi que su coste escala con la CAPACIDAD y no con lo editado. Antes de reescribir
+        // el asignador hay que saber si esto pasa en regimen o solo al cargar. (o_O)
+        REALLOCATIONS.increment();
+        REALLOC_BYTES.add(oldSize);
+
+        if (oldSize > REALLOC_MAX) {
+            REALLOC_MAX = oldSize;
+        }
 
         int minIncrement;
         if (this.usage == Usage.INDEX.usage) {

@@ -2,6 +2,8 @@
 package net.vulkanmod.render.profiling;
 
 import net.vulkanmod.Initializer;
+import net.vulkanmod.render.chunk.buffer.AreaBuffer;
+import net.vulkanmod.render.optimization.AdaptiveChunkUploadBudget;
 
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.LongAdder;
@@ -58,6 +60,7 @@ public final class ChunkBuildStats {
     private static volatile int lastPending;
     private static volatile int lastRebuildBudget;
     private static volatile float lastFrameMs;
+    private static volatile long lastUploadDeadlineNanos;
 
     private static final LongAdder BUILD_COUNT = new LongAdder();
     private static final LongAdder BUILD_TOTAL_NANOS = new LongAdder();
@@ -210,6 +213,7 @@ public final class ChunkBuildStats {
         lastPending = pending;
         lastRebuildBudget = rebuildBudget;
         lastFrameMs = frameMs;
+        lastUploadDeadlineNanos = AdaptiveChunkUploadBudget.lastUploadDeadlineNanos();
     }
 
     /**
@@ -347,12 +351,24 @@ public final class ChunkBuildStats {
         if (pipes > 0) {
             Initializer.LOGGER.info(String.format(
                     "[pipe] n=%d ms_media=%.1f p50=%.1f p99=%.1f max=%.1f "
-                            + "| budgets uploads=%d pendientes=%d rebuild=%d frame_ms=%.1f",
+                            + "| deadline_ms=%.1f uploads=%d pendientes=%d rebuild=%d frame_ms=%.1f",
                     pipes, (pipeTotal / (double) pipes) / 1_000_000.0d,
                     percentile(pipeHistogram, pipes, 0.50d, LATENCY_BUCKET_NANOS) / 1_000_000.0d,
                     percentile(pipeHistogram, pipes, 0.99d, LATENCY_BUCKET_NANOS) / 1_000_000.0d,
                     lastNonEmpty(pipeHistogram, LATENCY_BUCKET_NANOS) / 1_000_000.0d,
+                    lastUploadDeadlineNanos / 1_000_000.0d,
                     lastUploadBudget, lastPending, lastRebuildBudget, lastFrameMs));
+        }
+
+        // [DELTA] (2026-10-29) Sonda de C: si el asignador realloca en regimen, cada reallocacion
+        // copia el buffer entero y el coste escala con la CAPACIDAD, no con lo editado. (o_O)
+        long reallocations = AreaBuffer.drainReallocations();
+        long reallocBytes = AreaBuffer.drainReallocBytes();
+
+        if (reallocations > 0) {
+            Initializer.LOGGER.info(String.format(
+                    "[arena] realloc=%d copiado_mb=%.2f peor_mb=%.2f",
+                    reallocations, reallocBytes / 1_048_576.0d, AreaBuffer.peakReallocBytes() / 1_048_576.0d));
         }
     }
 
