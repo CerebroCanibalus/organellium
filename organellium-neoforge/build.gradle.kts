@@ -436,8 +436,8 @@ neoForge {
             }
             // [DELTA] (2026-10-28) PRODUCTO DE LECTURAS: memo de getBlockState por region.
             // Medido: 17 M resoluciones de chunk para 10,8 M lecturas (1,57 por lectura). (o_-)
-            providers.systemProperty("organellium.features.lecturamemo").orNull?.let {
-                systemProperty("organellium.features.lecturamemo", it)
+            providers.systemProperty("organellium.features.chunkmemo").orNull?.let {
+                systemProperty("organellium.features.chunkmemo", it)
             }
             // [DELTA] (2026-10-28) LA PIRAMIDE: `false` quita el candado `SS @ 8` de los 6 steps.
             // Default `true` (vanilla exacto). Es un experimento con puerta, no un cambio. (x_x)

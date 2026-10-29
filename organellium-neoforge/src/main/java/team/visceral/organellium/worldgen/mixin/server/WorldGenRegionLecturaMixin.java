@@ -1,35 +1,36 @@
 // [DELTA] (2026-10-28) - Module: neoforge
 //
-// PRODUCTO DE LECTURAS: memo de `getBlockState` por REGION, con invalidacion exacta al escribir.
+// PRODUCTO DE RESOLUCION: el chunk, resuelto UNA vez por rafaga de lecturas.
 //
-// EL DATO QUE LO PIDE (censo G24, r16, 1089 chunks):
+// LO QUE FALLO ANTES (medido, G26): la primera version memoizaba ESTADOS de bloque. Acerto solo el
+// **48,1 %** (5,2 M hits / 5,6 M fallos) y `FEATURES` subio 8,3 %. Conclusion: las ~800 posiciones que
+// toca un arbol son casi todas DISTINTAS. Un memo de estados no sirve.
 //
-//     getBlockState = 10.848.250     getChunk = 17.010.549   => 1,57 resoluciones de chunk por LECTURA
-//     setBlock      =  1.173.204                             => 15.600 getChunk POR CHUNK
+// LO QUE DICE EL DATO GLOBAL (censo G24, r16):
+//     getBlockState = 10.848.250     getChunk = 17.010.549     (1,57 por lectura, 15.600 por chunk)
+// Cada lectura vuelve a resolver el chunk entero: `getChessboardDistance` +
+// `directDependencies().get(i)` + `getPersistedStatus().isOrAfter()`. Y un arbol lee en un vecindario
+// de 5x5: **casi siempre es el mismo chunk que la lectura anterior**.
 //
-// y por feature: `RandomSelector -> TreeFeature` provoca **802 accesos por colocacion** y cuesta
-// **583 us** cada arbol => 0,7 us por lectura de bloque. Eso es entre 10 y 15 veces lo que deberia
-// costar un `getBlockState` en una seccion paletizada. Los arboles no son lentos: **leen mal**.
+// ASI QUE EL MEMO ES DE PUNTEROS, no de datos:
 //
-// POR QUE UN MEMO ES CORRECTO AQUI: dentro de un paso de generacion, el conjunto de bloques de un
-// chunk solo cambia por ESCRITURAS, y todas pasan por `WorldGenRegion.setBlock` (se comprobo que
-// `WorldGenRegion.getBlockState` delega en `getChunk(...).getBlockState(...)` y que los carvers,
-// surface y features escriben por la region). Con la invalidacion exacta en `setBlock` el memo no
-// puede devolver un valor viejo: no hay heuristica ni ventana temporal.
+//     clave = (chunkX, chunkZ) de la posicion
+//     si clave == ultima  ->  usar el ChunkAccess ya resuelto
+//     si no               ->  resolverlo (y si toca lanzar, lanza: semantica intacta)
 //
-// Es el MISMO patron que `WorldGenRegionHeightMemoMixin`, que en esta casa ya da **93,0 % de acierto**
-// sobre 5,9 M de lecturas de altura. Aqui se aplica a los bloques.
+// Un puntero de chunk NO caduca (el chunk vive lo que la region) y no hay nada que invalidar: es la
+// diferencia con el memo de estados. Y el resultado es identico, byte a byte: la misma
+// `ChunkAccess.getBlockState(pos)`, solo que sin volver a buscar el chunk.
 //
-// VIDA: el memo vive lo que vive la region (un paso de chunk) y muere con ella. Tope de seguridad
-// por si un paso lee muchisimo: se vacia y sigue, no se pierde correccion.
-//
-// Kill switch: -Dorganellium.features.lecturamemo=true (default OFF). (^o^)
+// Kill switch: -Dorganellium.features.chunkmemo=true (default OFF). (^o^)
 package team.visceral.organellium.worldgen.mixin.server;
 
-import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.WorldGenRegion;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -40,35 +41,16 @@ import team.visceral.organellium.worldgen.LecturaMemoStats;
 @Mixin(WorldGenRegion.class)
 public abstract class WorldGenRegionLecturaMixin {
 
-    /** Descriptor explicito: hay dos `getHeight`/`getChunk` en el target, no repetir el error. (x_x) */
-    @Unique
-    private static final String organellium$LEER =
-            "getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;";
-
-    @Unique
-    private static final String organellium$ESCRIBIR =
-            "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z";
-
     /** Se lee UNA vez; con la bandera apagada el JIT pliega todo y el coste es cero. (o_-) */
     @Unique
-    private static final boolean organellium$ON = Boolean.getBoolean("organellium.features.lecturamemo");
+    private static final boolean organellium$ON = Boolean.getBoolean("organellium.features.chunkmemo");
+
+    /** Ultimo chunk resuelto, por su clave. NO caduca: el chunk vive lo que la region. (mu_mu) */
+    @Unique
+    private long organellium$clave = Long.MIN_VALUE;
 
     @Unique
-    private static final int organellium$TOPE = 16384;
-
-    /** Memo de ESTA region: posicion empaquetada -> estado. Muere con la region. (mu_mu) */
-    @Unique
-    private Long2ObjectOpenHashMap<BlockState> organellium$memo;
-
-    @Unique
-    private Long2ObjectOpenHashMap<BlockState> organellium$memo() {
-        Long2ObjectOpenHashMap<BlockState> m = this.organellium$memo;
-        if (m == null) {
-            m = new Long2ObjectOpenHashMap<>(512);
-            this.organellium$memo = m;
-        }
-        return m;
-    }
+    private ChunkAccess organellium$chunk;
 
     @Inject(method = "getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;",
             at = @At("HEAD"), cancellable = true)
@@ -76,43 +58,20 @@ public abstract class WorldGenRegionLecturaMixin {
         if (!organellium$ON) {
             return;
         }
-        BlockState visto = organellium$memo().get(pos.asLong());
-        if (visto != null) {
+        int cx = SectionPos.blockToSectionCoord(pos.getX());
+        int cz = SectionPos.blockToSectionCoord(pos.getZ());
+        long clave = ChunkPos.asLong(cx, cz);
+        ChunkAccess chunk;
+        if (clave == this.organellium$clave && this.organellium$chunk != null) {
+            chunk = this.organellium$chunk;
             LecturaMemoStats.acierto();
-            cir.setReturnValue(visto);
+        } else {
+            // Semantica INTACTA: si la region tiene que lanzar por este chunk, lanza aqui igual.
+            chunk = ((WorldGenRegion) (Object) this).getChunk(cx, cz);
+            this.organellium$chunk = chunk;
+            this.organellium$clave = clave;
+            LecturaMemoStats.fallo();
         }
-    }
-
-    @Inject(method = "getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;",
-            at = @At("RETURN"))
-    private void organellium$guardar(BlockPos pos, CallbackInfoReturnable<BlockState> cir) {
-        if (!organellium$ON) {
-            return;
-        }
-        BlockState valor = cir.getReturnValue();
-        if (valor == null) {
-            return;
-        }
-        Long2ObjectOpenHashMap<BlockState> m = organellium$memo();
-        if (m.size() > organellium$TOPE) {
-            m.clear();
-        }
-        m.put(pos.asLong(), valor);
-        LecturaMemoStats.fallo();
-    }
-
-    /**
-     * INVALIDACION EXACTA: la columna escrita deja de estar memoizada. Es lo que hace que el memo sea
-     * correcto y no una apuesta. Se invalidan las dos claves que importan: la posicion y su columna
-     * de altura (el memo de altura usa la columna). (x_x)
-     */
-    @Inject(method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
-            at = @At("HEAD"))
-    private void organellium$invalidar(BlockPos pos, BlockState estado, int flags, int recursion,
-                                       CallbackInfoReturnable<Boolean> cir) {
-        Long2ObjectOpenHashMap<BlockState> m = this.organellium$memo;
-        if (m != null) {
-            m.remove(pos.asLong());
-        }
+        cir.setReturnValue(chunk.getBlockState(pos));
     }
 }
