@@ -51,6 +51,18 @@ public final class ArbolesGpu {
     private static volatile boolean compilacionFallida;
     private static volatile String motivoFallo;
 
+    /**
+     * COLA PROPIA para los arboles (L20, corolario 3: la cola es un recurso COMPARTIDO).
+     *
+     * <p>Medido en G34: 728 despachos de arboles dentro de FEATURES costaban **+5,2 ms cada uno**
+     * porque `clFinish` esperaba TODA la cola, incluida la produccion de celdas del coral. Con una
+     * cola dedicada, `clFinish` espera solo lo nuestro. No elimina la espera (eso exige diferir el
+     * despacho, que necesita prediccion), pero deja de pagar el trabajo de otro motor, que es la
+     * parte que se midio. (x_x)</p>
+     */
+    private static volatile long colaPropia;
+    private static volatile long colaPropiaPara = -1;
+
     private static long despachos;
 
     private ArbolesGpu() {
@@ -98,7 +110,7 @@ public final class ArbolesGpu {
         int n = peticiones.size();
         int maxTotal = n * MAX_POR_ARBOL;
 
-        long cola = dev.colaHilo();
+        long cola = colaPropia(dev);
         IntBuffer err = BufferUtils.createIntBuffer(1);
 
         ByteBuffer paramsBuf = BufferUtils.createByteBuffer(n * PASO_PARAMS * 4);
@@ -261,6 +273,29 @@ public final class ArbolesGpu {
         }
     }
 
+
+    /** Cola DEDICADA del device (una por device, creada una vez). Devuelve 0 si no se puede. (o_-) */
+    private static long colaPropia(OrganelliumGpuDevice dev) {
+        long dispositivo = dev.device();
+        if (colaPropia != 0 && colaPropiaPara == dispositivo) {
+            return colaPropia;
+        }
+        synchronized (ArbolesGpu.class) {
+            if (colaPropia != 0 && colaPropiaPara == dispositivo) {
+                return colaPropia;
+            }
+            IntBuffer err = BufferUtils.createIntBuffer(1);
+            long c = org.lwjgl.opencl.CL10.clCreateCommandQueue(dev.context(), dispositivo, 0L, err);
+            if (c == 0 || err.get(0) != CL_SUCCESS) {
+                LOGGER.warn("[arboles] sin cola propia (CL={}), se usa la del hilo", err.get(0));
+                return dev.colaHilo();
+            }
+            colaPropia = c;
+            colaPropiaPara = dispositivo;
+            LOGGER.info("[arboles] cola DEDICADA creada: la espera ya no paga el trabajo del coral");
+            return c;
+        }
+    }
 
     private static void fallar(String donde, int codigo) {
         LOGGER.warn("[arboles] fallo en {} (CL={})", donde, codigo);
