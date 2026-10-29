@@ -36,6 +36,21 @@ public final class RegionIoCenso {
         LEIDOS.increment();
     }
 
+    /** Lecturas acumuladas (para atribuir I/O a una feature concreta por diferencia). (o_-) */
+    public static long leidos() {
+        return LEIDOS.sum();
+    }
+
+    /** Escrituras acumuladas. (o_-) */
+    public static long escritos() {
+        return ESCRITOS.sum();
+    }
+
+    /** Resoluciones de chunk acumuladas. (o_-) */
+    public static long chunks() {
+        return CHUNKS.sum();
+    }
+
     public static void escrito() {
         ESCRITOS.increment();
     }

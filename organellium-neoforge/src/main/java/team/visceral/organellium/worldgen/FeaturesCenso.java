@@ -53,6 +53,8 @@ public final class FeaturesCenso {
         final LongAdder ns = new LongAdder();
         /** Cuantas de esas colocaciones DEVOLVIERON true (plantado de verdad). (o_-) */
         final LongAdder exitos = new LongAdder();
+        /** I/O atribuido a esta feature: getBlockState + setBlock provocados DENTRO de su place. (^o^) */
+        final LongAdder io = new LongAdder();
 
         Casilla(String nombre) {
             this.nombre = nombre;
@@ -108,11 +110,12 @@ public final class FeaturesCenso {
     private FeaturesCenso() {
     }
 
-    /** Coste de UN feature raiz (`ConfiguredFeature.place`), con su resultado. (^o^) */
-    public static void feature(Class<?> tipo, long nanos, boolean exito) {
+    /** Coste de UN feature raiz (`ConfiguredFeature.place`), con su resultado y su I/O. (^o^) */
+    public static void feature(Class<?> tipo, long nanos, boolean exito, long io) {
         Casilla c = TIPOS.get(tipo);
         c.n.increment();
         c.ns.add(nanos);
+        c.io.add(io);
         if (exito) {
             c.exitos.increment();
         }
@@ -164,7 +167,9 @@ public final class FeaturesCenso {
             sb.append(' ').append(c.nombre).append('=')
                     .append(ms(ns)).append("ms/")
                     .append(pct(ns, total)).append("%(n=").append(c.n.sum())
-                    .append(",ok=").append(pct(c.exitos.sum(), c.n.sum())).append("%)");
+                    .append(",ok=").append(pct(c.exitos.sum(), c.n.sum())).append("%")
+                    .append(",io=").append(c.n.sum() == 0L ? 0L : c.io.sum() / c.n.sum())
+                    .append("/col)");
         }
 
         // Los ANIDADOS, aparte: es lo que ejecuta un selector por dentro. NO se suma a lo de arriba.

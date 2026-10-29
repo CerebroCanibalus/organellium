@@ -22,6 +22,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import team.visceral.organellium.worldgen.FeaturesCenso;
+import team.visceral.organellium.worldgen.RegionIoCenso;
 
 @Mixin(ConfiguredFeature.class)
 public abstract class ConfiguredFeatureCensoMixin {
@@ -37,12 +38,12 @@ public abstract class ConfiguredFeatureCensoMixin {
     private static final int organellium$TOPE = 32;
 
     /**
-     * `long[TOPE + 1]`: `[0..TOPE-1]` = inicio de cada nivel, `[TOPE]` = profundidad actual.
+     * `long[TOPE + 2]`: `[0..TOPE-1]` inicio de nivel, `[TOPE]` profundidad, `[TOPE+1]` I/O del nivel 0.
      * Un array por hilo reutilizado: cero asignacion en el camino caliente. (o_-)
      */
     @Unique
     private static final ThreadLocal<long[]> organellium$PILA =
-            ThreadLocal.withInitial(() -> new long[organellium$TOPE + 1]);
+            ThreadLocal.withInitial(() -> new long[organellium$TOPE + 2]);
 
     @Inject(method = "place", at = @At("HEAD"))
     private void organellium$entra(CallbackInfoReturnable<Boolean> cir) {
@@ -50,6 +51,10 @@ public abstract class ConfiguredFeatureCensoMixin {
         int d = (int) s[organellium$TOPE];
         if (d < organellium$TOPE) {
             s[d] = System.nanoTime();
+        }
+        if (d == 0) {
+            // La I/O atribuida a esta feature = lo que crezcan los contadores durante su place. (o_-)
+            s[organellium$TOPE + 1] = RegionIoCenso.leidos() + RegionIoCenso.escritos();
         }
         s[organellium$TOPE] = d + 1L;
     }
@@ -67,7 +72,8 @@ public abstract class ConfiguredFeatureCensoMixin {
         if (d == 0) {
             // El boolean es ORO: si hay muchas colocaciones y pocos `ok`, el coste esta en el
             // REINTENTO y no en la escritura - y entonces una memo de lecturas no arregla nada. (x_x)
-            FeaturesCenso.feature(tipo, dt, Boolean.TRUE.equals(cir.getReturnValue()));
+            long io = RegionIoCenso.leidos() + RegionIoCenso.escritos() - s[organellium$TOPE + 1];
+            FeaturesCenso.feature(tipo, dt, Boolean.TRUE.equals(cir.getReturnValue()), io);
         } else if (d == 1) {
             FeaturesCenso.hijo(tipo, dt);
         }
