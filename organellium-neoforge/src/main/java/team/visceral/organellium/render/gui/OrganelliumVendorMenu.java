@@ -109,6 +109,9 @@ public final class OrganelliumVendorMenu {
             final List<OptionPage> fallback = new ArrayList<>(Options.getOptionPages());
             fallback.add(page("organellium.options.pages.lumina", LuminaVendorOptions.luminaBlocks()));
             fallback.add(page("organellium.options.pages.performance", LuminaVendorOptions.performanceBlocks()));
+            // [DELTA] (2026-10-29) y WORLDGEN tambien en el camino de emergencia: si el vendor cambia
+            // la forma de sus bloques, el jugador no se queda sin las perillas del motor. (o_o)
+            fallback.add(page("organellium.options.pages.worldgen", WorldgenVendorOptions.engineBlocks()));
             return fallback;
         }
     }
@@ -173,12 +176,17 @@ public final class OrganelliumVendorMenu {
         // --- SHADERS (su navegacion propia: un solo bloque) ------------------------------------
         final OptionPage shaderPage = page("organellium.options.pages.shaders", shaders);
 
+        // [DELTA] (2026-10-29) WORLDGEN vuelve al menu: se perdio en la unificacion de U1 porque
+        // vivia en el modelo de opciones del CEREBRO. Ver WorldgenVendorOptions. (^-^)
+        final OptionPage worldgenPage = page("organellium.options.pages.worldgen",
+                WorldgenVendorOptions.engineBlocks());
+
         // --- AVANZADO (el dispositivo Vulkan: quien dibuja) ------------------------------------
         final OptionPage advanced = page("organellium.options.pages.advanced", new OptionBlock[] {
                 block("organellium.options.blocks.device", slice(other[1].options(), 2, 1))
         });
 
-        return List.of(display, graphs, perf, ui, shaderPage, advanced);
+        return List.of(display, graphs, perf, worldgenPage, ui, shaderPage, advanced);
     }
 
     /**
@@ -194,6 +202,11 @@ public final class OrganelliumVendorMenu {
 
         // 2) Las perillas nuestras de LUMINA (organellium-light.properties).
         LuminaVendorOptions.persistSettings();
+
+        // [DELTA] (2026-10-29) Las del MOTOR de generacion (organellium-engine.properties). Se
+        // escriben SIEMPRE, aunque el jugador no las haya tocado: persist() vuelca el POJO completo y
+        // es lo que el motor lee al arrancar. (o_o)
+        WorldgenVendorOptions.persistSettings();
 
         // 3) Las perillas nuestras del resto (organellium-options.json: analizador de translucidos...).
         try {
