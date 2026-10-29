@@ -115,15 +115,15 @@ public final class ArbolesGpu {
         long kernel;
         long bufParams;
         long bufSalida;
-        long bufContador;
-        long bufCuenta;
+        long bufMetas;
         int capParams;
         int capSalida;
-        int capCuenta;
+        int capMetas;
         ByteBuffer hostParams;
         ByteBuffer hostSalida;
-        ByteBuffer hostContador;
-        ByteBuffer hostCuenta;
+        ByteBuffer hostMetas;
+        /** Los args que apuntan a buffers estables se fijan UNA vez; solo n y maxTotal cambian. */
+        boolean argsListos;
         PointerBuffer gws;
         final IntBuffer err = BufferUtils.createIntBuffer(1);
     }
@@ -281,37 +281,45 @@ public final class ArbolesGpu {
 
         // 2) CONTADOR a cero: el contenido de un buffer es INDEFINIDO entre despachos (landmine 34),
         // asi que se resetea siempre, sin fiarse del estado anterior. (x_x)
-        ByteBuffer hc = t.hostContador;
-        hc.clear();
-        hc.limit(16);
-        IntBuffer cv = hc.asIntBuffer();
-        cv.put(0, 0);
-        cv.put(1, 0);
-        cv.put(2, 0);
-        cv.put(3, 0);
+        ByteBuffer hm = t.hostMetas;
+        hm.clear();
+        hm.limit(16);
+        IntBuffer mv = hm.asIntBuffer();
+        mv.put(0, 0);
+        mv.put(1, 0);
+        mv.put(2, 0);
+        mv.put(3, 0);
 
         long t0 = System.nanoTime();
         try {
-            int e = clEnqueueWriteBuffer(cola, t.bufParams, true, 0L, hp,
+            // NO BLOQUEANTE: un write bloqueante en cola in-order espera a que el device procese el
+            // comando, y medido en G43 son **2,80 ms por lote** (2025 ms en 722). El buffer del host
+            // no se toca hasta el siguiente `encolar` de ESTE hilo, que ocurre despues de `recoger`,
+            // y esa lectura bloqueante implica que el write ya se consumio. (^o^)
+            int e = clEnqueueWriteBuffer(cola, t.bufParams, false, 0L, hp,
                     (PointerBuffer) null, (PointerBuffer) null);
             if (e != CL_SUCCESS) {
                 fallar("write params", e);
                 return null;
             }
-            e = clEnqueueWriteBuffer(cola, t.bufContador, true, 0L, hc,
+            e = clEnqueueWriteBuffer(cola, t.bufMetas, false, 0L, hm,
                     (PointerBuffer) null, (PointerBuffer) null);
             if (e != CL_SUCCESS) {
                 fallar("write contador", e);
                 return null;
             }
 
-            clSetKernelArg1p(t.kernel, 0, t.bufParams);
+            // ARGS ESTABLES: los que apuntan a buffers del taller se fijan UNA vez (y se vuelven a
+            // fijar si el taller crece). Solo `n` y `maxTotal` cambian por despacho. (o_-)
+            if (!t.argsListos) {
+                clSetKernelArg1p(t.kernel, 0, t.bufParams);
+                clSetKernelArg1p(t.kernel, 2, t.bufSalida);
+                clSetKernelArg1p(t.kernel, 3, t.bufMetas);
+                clSetKernelArg1i(t.kernel, 5, MAX_POR_ARBOL);
+                t.argsListos = true;
+            }
             clSetKernelArg1i(t.kernel, 1, n);
-            clSetKernelArg1p(t.kernel, 2, t.bufSalida);
-            clSetKernelArg1p(t.kernel, 3, t.bufContador);
-            clSetKernelArg1p(t.kernel, 4, t.bufCuenta);
-            clSetKernelArg1i(t.kernel, 5, maxTotal);
-            clSetKernelArg1i(t.kernel, 6, MAX_POR_ARBOL);
+            clSetKernelArg1i(t.kernel, 4, maxTotal);
 
             t.gws.put(0, n);
             e = clEnqueueNDRangeKernel(cola, t.kernel, 1, (PointerBuffer) null, t.gws,
@@ -345,19 +353,20 @@ public final class ArbolesGpu {
         long t0 = System.nanoTime();
         try {
             int e;
-            // 3) LECTURAS: el contador primero (16 B, dice cuanto hay), luego la salida de una vez.
-            ByteBuffer cuentaLeida = t.hostContador;
-            cuentaLeida.clear();
-            cuentaLeida.limit(16);
-            e = clEnqueueReadBuffer(cola, t.bufContador, true, 0L, cuentaLeida,
+            // 3) UNA lectura para el contador global Y los contadores por arbol: van en el MISMO
+            // buffer de metas, asi que antes eran dos comandos y ahora es uno. (o_-)
+            ByteBuffer metasLeidas = t.hostMetas;
+            metasLeidas.clear();
+            metasLeidas.limit((n + 4) * 4);
+            e = clEnqueueReadBuffer(cola, t.bufMetas, true, 0L, metasLeidas,
                     (PointerBuffer) null, (PointerBuffer) null);
             if (e != CL_SUCCESS) {
-                fallar("read contador", e);
+                fallar("read metas", e);
                 return null;
             }
-            IntBuffer cuenta = cuentaLeida.asIntBuffer();
-            int escritos = Math.min(cuenta.get(0), maxTotal);
-            int desbordes = cuenta.get(1);
+            IntBuffer metas = metasLeidas.asIntBuffer();
+            int escritos = Math.min(metas.get(0), maxTotal);
+            int desbordes = metas.get(1);
             if (desbordes > 0) {
                 LOGGER.warn("[arboles] {} bloques descartados por desborde del buffer", desbordes);
             }
@@ -375,12 +384,8 @@ public final class ArbolesGpu {
             }
             IntBuffer crudos = datos.asIntBuffer();
 
-            // 4) CUENTAS POR ARBOL: dice quien desbordo (no se recorta nunca en silencio).
-            ByteBuffer cuentasLeidas = t.hostCuenta;
-            cuentasLeidas.clear();
-            cuentasLeidas.limit(n * 4);
-            int eCuentas = clEnqueueReadBuffer(cola, t.bufCuenta, true, 0L, cuentasLeidas,
-                    (PointerBuffer) null, (PointerBuffer) null);
+            // 4) CUENTAS POR ARBOL: ya vienen en `metas` (indice 4 + i). Dice quien desbordo; no se
+            // recorta nunca en silencio. (mu_mu)
 
             // El DUENO viene del kernel: se agrupa directo, sin recorrer las peticiones por bloque.
             List<List<ArbolGenerador.Bloque>> salida = new ArrayList<>(n);
@@ -399,11 +404,10 @@ public final class ArbolesGpu {
             }
 
             // ARBOLES QUE DESBORDARON: se recalculan en CPU. Nunca se trunca en silencio.
-            if (eCuentas == CL_SUCCESS) {
-                IntBuffer cuentas = cuentasLeidas.asIntBuffer();
+            {
                 int recalculados = 0;
                 for (int i = 0; i < n; i++) {
-                    if (cuentas.get(i) > MAX_POR_ARBOL) {
+                    if (metas.get(i + 4) > MAX_POR_ARBOL) {
                         ArbolesGpu.Peticion p = peticiones.get(i);
                         ArbolGenerador.Salida cpu = ArbolGenerador.generar(p.semilla(), p.x(), p.y(),
                                 p.z(), p.tipo(), p.minX(), p.minY(), p.minZ(), p.maxX(), p.maxY(),
@@ -468,6 +472,7 @@ public final class ArbolesGpu {
             }
             t.capParams = nueva;
             t.hostParams = BufferUtils.createByteBuffer(nueva * 4);
+            t.argsListos = false;
         }
 
         if (maxTotal > t.capSalida) {
@@ -485,33 +490,26 @@ public final class ArbolesGpu {
             }
             t.capSalida = nueva;
             t.hostSalida = BufferUtils.createByteBuffer(nueva * PASO_BLOQUE * 4);
+            t.argsListos = false;
         }
 
-        if (t.bufContador == 0) {
-            t.err.clear();
-            t.bufContador = clCreateBuffer(ctx, (long) CL_MEM_READ_WRITE, 16L, t.err);
-            if (t.bufContador == 0 || t.err.get(0) != CL_SUCCESS) {
-                t.bufContador = 0;
-                fallar("createBuffer contador", t.err.get(0));
-                return null;
-            }
-            t.hostContador = BufferUtils.createByteBuffer(16);
-        }
-
-        if (n > t.capCuenta) {
-            int nueva = Math.max(n, t.capCuenta * 2);
-            if (t.bufCuenta != 0) {
-                clReleaseMemObject(t.bufCuenta);
+        // METAS: contador global (4 ints) + contador por arbol, en UN buffer. Antes eran dos y por
+        // tanto dos lecturas por despacho; con 723 despachos, un comando menos por despacho cuenta.
+        if (n > t.capMetas) {
+            int nueva = Math.max(n, t.capMetas * 2);
+            if (t.bufMetas != 0) {
+                clReleaseMemObject(t.bufMetas);
             }
             t.err.clear();
-            t.bufCuenta = clCreateBuffer(ctx, (long) CL_MEM_READ_WRITE, (long) nueva * 4L, t.err);
-            if (t.bufCuenta == 0 || t.err.get(0) != CL_SUCCESS) {
-                t.bufCuenta = 0;
-                fallar("createBuffer cuenta", t.err.get(0));
+            t.bufMetas = clCreateBuffer(ctx, (long) CL_MEM_READ_WRITE, (long) (nueva + 4) * 4L, t.err);
+            if (t.bufMetas == 0 || t.err.get(0) != CL_SUCCESS) {
+                t.bufMetas = 0;
+                fallar("createBuffer metas", t.err.get(0));
                 return null;
             }
-            t.capCuenta = nueva;
-            t.hostCuenta = BufferUtils.createByteBuffer(nueva * 4);
+            t.capMetas = nueva;
+            t.hostMetas = BufferUtils.createByteBuffer((nueva + 4) * 4);
+            t.argsListos = false;
         }
         return t;
     }
@@ -529,17 +527,14 @@ public final class ArbolesGpu {
             clReleaseMemObject(t.bufSalida);
             t.bufSalida = 0;
         }
-        if (t.bufContador != 0) {
-            clReleaseMemObject(t.bufContador);
-            t.bufContador = 0;
-        }
-        if (t.bufCuenta != 0) {
-            clReleaseMemObject(t.bufCuenta);
-            t.bufCuenta = 0;
+        if (t.bufMetas != 0) {
+            clReleaseMemObject(t.bufMetas);
+            t.bufMetas = 0;
         }
         t.capParams = 0;
         t.capSalida = 0;
-        t.capCuenta = 0;
+        t.capMetas = 0;
+        t.argsListos = false;
     }
 
     private static void fallar(String donde, int codigo) {

@@ -223,8 +223,52 @@ public final class OrganelliumGpuDevice {
             LOGGER.info("[W-GPU] Tier 1 ACTIVO: {} ({}) CUs={} clock={}MHz fp64={} [auto={}]",
                     deviceName, deviceVendor, computeUnits, maxClockMHz, fp64,
                     OrganelliumGpuConfig.mode());
+            volcarCapacidades();
         } else {
             LOGGER.info("[W-GPU] sin dispositivo GPU compatible con fp64 - Tier 2 (CPU FastNoise) activo");
+        }
+    }
+
+    /**
+     * VUELCO DE CAPACIDADES (una vez, al arrancar): dice que palancas del API existen en ESTE driver.
+     *
+     * <p>POR QUE EXISTE: llevamos toda la campana decidiendo sin saberlo. El device reporta OpenCL 3.0
+     * CUDA, pero lo que importa no es la version sino que caracteristicas concretas estan:</p>
+     *
+     * <ul>
+     *   <li><b>SVM</b> (`CL_DEVICE_SVM_*`): si hay FINE-GRAIN, las lecturas bloqueantes desaparecen
+     *       porque el kernel escribe directo en memoria del host. Si solo hay coarse-grain hay que
+     *       mapear y desmapear, o sea los mismos viajes de ida y vuelta: NO ahorra nada.</li>
+     *   <li><b>`cl_khr_command_buffer`</b>: N lanzamientos en UN envio al driver. Es la unica palanca
+     *       que reduce comandos sin tocar la ventana de fase, y atacaria los 723 despachos.</li>
+     *   <li><b>subgroups</b>: acelera los kernels de computo del coral, no la latencia.</li>
+     * </ul>
+     *
+     * <p>Todo dentro de un `try`: si el driver no contesta se avisa y se sigue. Una sonda no puede
+     * tumbar el arranque. (o_-)</p>
+     */
+    private void volcarCapacidades() {
+        try {
+            long[] wg = new long[1];
+            clGetDeviceInfo(device, CL_DEVICE_MAX_WORK_GROUP_SIZE, wg, (PointerBuffer) null);
+            String ext = queryInfoString(device, CL_DEVICE_EXTENSIONS);
+            long svm = 0L;
+            long[] svmBuf = new long[1];
+            int e = clGetDeviceInfo(device, org.lwjgl.opencl.CL20.CL_DEVICE_SVM_CAPABILITIES, svmBuf,
+                    (PointerBuffer) null);
+            if (e == CL_SUCCESS) {
+                svm = svmBuf[0];
+            }
+            long coarse = svm & org.lwjgl.opencl.CL20.CL_DEVICE_SVM_COARSE_GRAIN_BUFFER;
+            long fino = svm & org.lwjgl.opencl.CL20.CL_DEVICE_SVM_FINE_GRAIN_BUFFER;
+            long finoSis = svm & org.lwjgl.opencl.CL20.CL_DEVICE_SVM_FINE_GRAIN_SYSTEM;
+            boolean cmd = ext != null && ext.contains("cl_khr_command_buffer");
+            boolean sub = ext != null && ext.contains("cl_khr_subgroups");
+            LOGGER.info("[W-GPU caps] maxWG={} svm={} coarse={} fineBuffer={} fineSystem={}"
+                            + " cmdBuffer={} subgroups={} (svm solo ahorra si fineBuffer=1)",
+                    wg[0], svm, coarse != 0, fino != 0, finoSis != 0, cmd, sub);
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU caps] no se pudo volcar ({}); se sigue", t.toString());
         }
     }
 

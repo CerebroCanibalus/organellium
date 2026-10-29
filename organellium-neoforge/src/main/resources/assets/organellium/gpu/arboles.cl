@@ -25,7 +25,11 @@
 //   [9] idTronco  [10] idHoja
 //   [11] minX [12] minY [13] minZ [14] maxX [15] maxY [16] maxZ [17] reservado
 //
-// CONTADOR GLOBAL: [0] bloques escritos, [1] desbordes del buffer, [2] recortes por frontera.
+// METAS: un SOLO buffer con todo lo que la CPU necesita leer de vuelta.
+//   [0] bloques escritos  [1] desbordes del buffer  [2] recortes por frontera  [3] reservado
+//   [4 + i] bloques que escribio el arbol i (su contador de desborde)
+// Antes eran DOS buffers y por tanto DOS lecturas por despacho; con 723 despachos, un comando
+// menos por despacho es medio milisegundo por lote. (o_-)
 
 inline ulong mezclar(ulong z) {
     z += 0x9E3779B97F4A7C15UL;
@@ -46,21 +50,21 @@ inline int entero(ulong semilla, int i, int n) {
     return (int) (v % (ulong) n);
 }
 
-inline void poner(__global int* salida, __global int* contador, __global int* cuenta,
+inline void poner(__global int* salida, __global int* metas,
                   int yo, int maxTotal, int maxPorArbol,
                   int x, int y, int z, int estado,
                   int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
     if (x < minX || x > maxX || y < minY || y > maxY || z < minZ || z > maxZ) {
-        atomic_inc(&contador[2]); // recorte por frontera: se CUENTA
+        atomic_inc(&metas[2]); // recorte por frontera: se CUENTA
         return;
     }
-    int mio = atomic_inc(&cuenta[yo]) + 1;
+    int mio = atomic_inc(&metas[yo + 4]) + 1;
     if (mio > maxPorArbol) {
         return; // el dueno se marca fuera del kernel; aqui solo se deja de escribir
     }
-    int idx = atomic_inc(&contador[0]);
+    int idx = atomic_inc(&metas[0]);
     if (idx >= maxTotal) {
-        atomic_inc(&contador[1]); // desborde global: la CPU recalculadora lo vera
+        atomic_inc(&metas[1]); // desborde global: la CPU recalculadora lo vera
         return;
     }
     __global int* dst = salida + (idx * 5);
@@ -74,8 +78,7 @@ inline void poner(__global int* salida, __global int* contador, __global int* cu
 __kernel void arboles(__global const int* params,
                       const int n,
                       __global int* salida,
-                      __global int* contador,
-                      __global int* cuenta,
+                      __global int* metas,
                       const int maxTotal,
                       const int maxPorArbol) {
     int i = (int) get_global_id(0);
@@ -86,7 +89,7 @@ __kernel void arboles(__global const int* params,
     // creado es INDEFINIDO, y sin esto el arbol "desbordaba" desde el primer bloque (medido: 68
     // arboles recalculados en CPU con copa de radio 2, donde ninguno pasa de ~40 bloques). Cada
     // work-item es dueno de SU casilla, asi que escribirlo aqui no necesita atomico ni barrera. (x_x)
-    cuenta[i] = 0;
+    metas[i + 4] = 0;
 
     __global const int* p = params + (i * 18);
 
@@ -111,7 +114,7 @@ __kernel void arboles(__global const int* params,
 
     // --- TRONCO ---
     for (int dy = 0; dy < alto; dy++) {
-        poner(salida, contador, cuenta, i, maxTotal, maxPorArbol, baseX, baseY + dy, baseZ, idTronco,
+        poner(salida, metas, i, maxTotal, maxPorArbol, baseX, baseY + dy, baseZ, idTronco,
               minX, minY, minZ, maxX, maxY, maxZ);
     }
 
@@ -132,7 +135,7 @@ __kernel void arboles(__global const int* params,
                 if (abs(dx) == r && abs(dz) == r) {
                     continue; // esquinas fuera: copa redondeada, no cubo
                 }
-                poner(salida, contador, cuenta, i, maxTotal, maxPorArbol,
+                poner(salida, metas, i, maxTotal, maxPorArbol,
                       baseX + dx + desvioX, baseY + dy, baseZ + dz + desvioZ, idHoja,
                       minX, minY, minZ, maxX, maxY, maxZ);
             }
