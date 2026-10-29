@@ -77,6 +77,9 @@ public final class EstructurasRefs {
             if (!EstructurasFlags.refsSombra()) {
                 return false;
             }
+            // [DELTA] (2026-10-28) Adelantar produccion. Seguro AHORA porque hay un dueño por
+            // posicion: el prefetch y SR se reparten las posiciones en vez de duplicarlas. (^o^)
+            StartsProducto.prefetch(nivel, cx, cz);
             // [DELTA] (2026-10-28) PRODUCTOR UNICO: se PIDE cada posicion que falte. El primero que
             // la pida la produce; los demas esperan su futuro. Ni pre-pase, ni reclamacion, ni red
             // local: una produccion por posicion y para siempre. (mu_mu)

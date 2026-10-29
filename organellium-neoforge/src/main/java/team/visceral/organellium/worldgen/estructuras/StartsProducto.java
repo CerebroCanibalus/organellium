@@ -167,7 +167,51 @@ public final class StartsProducto {
                 + " esperas=" + ESPERAS.sum() + " fallos=" + FALLOS.sum() + " mapa=" + MAPA.size();
     }
 
+    // ------------------------------------------------------------------
+    // PREFETCH: adelantar produccion. AHORA ES SEGURO porque hay UN dueño por posicion.
+    //
+    // Antes el pre-pase duplicaba (medido en G19: SR 0,804 -> 2,111 ms) porque nadie coordinaba.
+    // Aqui los hilos adelantados solo llaman a `obtener`, y el producto garantiza una produccion por
+    // posicion. Y no hay abrazo mortal posible: un hilo solo es dueño de UNA posicion a la vez (la
+    // completa antes de pedir la siguiente), asi que no puede haber ciclo de esperas. (o_-)
+    // ------------------------------------------------------------------
+
+    private static final java.util.concurrent.atomic.AtomicBoolean PREFETCH =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static final AtomicInteger NOMBRE = new AtomicInteger();
+
+    private static final java.util.concurrent.ExecutorService HILOS =
+            java.util.concurrent.Executors.newFixedThreadPool(4, r -> {
+                Thread t = new Thread(r, "organellium-producto-" + NOMBRE.incrementAndGet());
+                t.setDaemon(true);
+                return t;
+            });
+
+    /** Adelanta la produccion de un cuadrado alrededor del centro. Una sola vez. (^o^) */
+    public static void prefetch(ServerLevel nivel, int centroX, int centroZ) {
+        if (!PREFETCH.compareAndSet(false, true)) {
+            return;
+        }
+        int radio = Math.max(8, Integer.getInteger("organellium.estructuras.producto.radio", 24));
+        int hilos = Math.max(1, Math.min(6, Integer.getInteger("organellium.estructuras.producto.hilos", 4)));
+        int ancho = 2 * radio + 1;
+        for (int i = 0; i < hilos; i++) {
+            final int desde = centroX - radio + (int) ((long) ancho * i / hilos);
+            final int hasta = centroX - radio + (int) ((long) ancho * (i + 1) / hilos) - 1;
+            HILOS.submit(() -> {
+                for (int x = desde; x <= hasta; x++) {
+                    for (int z = centroZ - radio; z <= centroZ + radio; z++) {
+                        obtener(nivel, x, z);
+                    }
+                }
+            });
+        }
+        LOGGER.info("[producto] PREFETCH lanzado radio={} hilos={} centro=({},{})", radio, hilos, centroX, centroZ);
+    }
+
     public static void limpiar() {
         MAPA.clear();
+        PREFETCH.set(false);
     }
 }
