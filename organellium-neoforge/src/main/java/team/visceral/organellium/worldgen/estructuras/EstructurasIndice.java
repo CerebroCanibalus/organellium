@@ -125,19 +125,27 @@ public final class EstructurasIndice {
      * diferencia que importa para decidir si se puede leer el halo. (o_-)
      */
     public void registrar(ChunkAccess chunk) {
+        registrarEntradas(chunk.getPos().toLong(), entradasDe(chunk));
+    }
+
+    /** Las entradas de un chunk, tal cual, SIN tocar el indice: lo que el producto publica. (o_-) */
+    public static Entrada[] entradasDe(ChunkAccess chunk) {
         Map<Structure, StructureStart> starts = chunk.getAllStarts();
-        Entrada[] copia;
         if (starts.isEmpty()) {
-            copia = VACIO;
-        } else {
-            copia = new Entrada[starts.size()];
-            int i = 0;
-            long llave = chunk.getPos().toLong();
-            for (StructureStart start : starts.values()) {
-                copia[i++] = new Entrada(start, llave);
-            }
+            return VACIO;
         }
-        if (this.porChunk.put(chunk.getPos().toLong(), copia) == null) {
+        Entrada[] copia = new Entrada[starts.size()];
+        int i = 0;
+        long llave = chunk.getPos().toLong();
+        for (StructureStart start : starts.values()) {
+            copia[i++] = new Entrada(start, llave);
+        }
+        return copia;
+    }
+
+    /** Publica las entradas de una posicion en el indice (idempotente: gana la primera). (o_-) */
+    public void registrarEntradas(long clave, Entrada[] entradas) {
+        if (this.porChunk.put(clave, entradas) == null) {
             int total = this.entradas.incrementAndGet();
             this.registros.incrementAndGet();
             if (total > EstructurasFlags.indiceMax()) {

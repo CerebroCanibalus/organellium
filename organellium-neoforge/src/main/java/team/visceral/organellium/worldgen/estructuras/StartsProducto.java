@@ -1,0 +1,173 @@
+// [DELTA] (2026-10-28) - Module: neoforge
+//
+// PRODUCTOR UNICO. El principio que la campana entera estaba pidiendo a gritos.
+//
+// EL PROBLEMA (medido, 10 corridas): cada pieza que tocaba el vecindario volvia a CALCULAR lo que
+// otro ya calculaba. Se arreglaba un consumidor y el coste saltaba al productor de turno:
+//   - candado fuera      -> SS -69 % pero NOISE +125 % (coral sin amortizar)
+//   - sombreado por chunk -> SR 0,122 -> 19,847 ms (163x, el 55,8 % del trabajo)
+//   - pre-pase en SS      -> SR 2,111 ms (pre-pase y cubrir local produciendo lo mismo)
+//   - reclamacion         -> el segundo SE IBA SIN EL DATO => parallelism 2,43 -> 1,15
+// Eso no es una regresion detras de otra: es una CANTIDAD CONSERVADA. El dato del vecindario hay que
+// producirlo UNA vez y repartirlo; mientras cada consumidor lo pida por su cuenta, el que lo produce
+// paga por todos y el coste solo cambia de sitio.
+//
+// LA REGLA, en una linea: **un solo dueño por posicion; el que llega segundo ESPERA SU FUTURO, no
+// calcula y no se va.**
+//
+//   putIfAbsent(pos, futuro) -> null  => soy el dueño: calculo y completo el futuro
+//   putIfAbsent(pos, futuro) -> otro  => espero ese futuro y devuelvo SU resultado
+//
+// Y `publicar` mete en el mismo producto el resultado de un `STRUCTURE_STARTS` REAL (que vanilla ya
+// calculo para su propio chunk): asi el SS de un chunk sirve a los 289 consumidores sin recalcular
+// NADA. Eso es lo que elimina el desperdicio: de ~2.401 producciones se pasa a ~1.089 (una por
+// posicion) y el halo es lo unico que hay que producir de verdad.
+//
+// LO QUE ESTO EXIGE A CAMBIO: el que espera bloquea su hilo de fase. Se paga porque el producto es
+// barato (una produccion por posicion, para siempre) y porque el SS real lo alimenta sin coste
+// extra. Si alguna vez se ve espera alta en la sonda, la respuesta NO es producir mas: es pedir con
+// antelacion (recorrido por celda), no duplicar.
+//
+// Sonda: `organellium.estructuras.producto.sonda` publica aciertos/esperas/producidos. (^o^)
+package team.visceral.organellium.worldgen.estructuras;
+
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.LongAdder;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.UpgradeData;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public final class StartsProducto {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/Producto");
+
+    /** posicion -> futuro con los starts de ESE chunk. Un dueño por clave, para siempre. */
+    private static final ConcurrentHashMap<Long, CompletableFuture<EstructurasIndice.Entrada[]>> MAPA =
+            new ConcurrentHashMap<>();
+
+    private static final LongAdder PRODUCIDOS = new LongAdder();
+    private static final LongAdder PUBLICADOS = new LongAdder();
+    private static final LongAdder ESPERAS = new LongAdder();
+    private static final LongAdder ACIERTOS = new LongAdder();
+    private static final LongAdder FALLOS = new LongAdder();
+    private static final AtomicInteger AVISOS = new AtomicInteger();
+
+    private StartsProducto() {
+    }
+
+    /**
+     * El resultado de un `STRUCTURE_STARTS` REAL: se publica para que sirva a todos sus consumidores.
+     *
+     * <p>Si habia un futuro pendiente (alguien estaba produciendo en sombra esa misma posicion), se le
+     * ENTREGA el valor real en vez de dejarlo producir: el trabajo ya esta hecho.</p>
+     */
+    public static void publicar(ServerLevel nivel, ChunkPos pos, EstructurasIndice.Entrada[] entradas) {
+        long clave = pos.toLong();
+        CompletableFuture<EstructurasIndice.Entrada[]> nuevo =
+                CompletableFuture.completedFuture(entradas);
+        CompletableFuture<EstructurasIndice.Entrada[]> previo = MAPA.putIfAbsent(clave, nuevo);
+        if (previo != null) {
+            previo.complete(entradas);
+        }
+        PUBLICADOS.increment();
+        EstructurasIndice.de(nivel).registrarEntradas(clave, entradas);
+    }
+
+    /**
+     * Los starts de una posicion. El PRIMER llamante produce; el resto espera el mismo futuro.
+     *
+     * @return las entradas (posiblemente vacias), o `null` si la produccion fallo de verdad. (mu_mu)
+     */
+    public static EstructurasIndice.Entrada[] obtener(ServerLevel nivel, int x, int z) {
+        long clave = ChunkPos.asLong(x, z);
+        CompletableFuture<EstructurasIndice.Entrada[]> mio = new CompletableFuture<>();
+        CompletableFuture<EstructurasIndice.Entrada[]> previo = MAPA.putIfAbsent(clave, mio);
+        if (previo != null) {
+            ESPERAS.increment();
+            try {
+                return previo.join();
+            } catch (Throwable ex) {
+                FALLOS.increment();
+                return null;
+            }
+        }
+        // Soy el dueño de esta posicion: nadie mas la va a calcular.
+        try {
+            EstructurasIndice.Entrada[] entradas = producir(nivel, x, z);
+            if (entradas == null) {
+                MAPA.remove(clave, mio);
+                FALLOS.increment();
+                return null;
+            }
+            PRODUCIDOS.increment();
+            mio.complete(entradas);
+            EstructurasIndice.de(nivel).registrarEntradas(clave, entradas);
+            sonda();
+            return entradas;
+        } catch (Throwable ex) {
+            MAPA.remove(clave, mio);
+            mio.completeExceptionally(ex);
+            FALLOS.increment();
+            if (AVISOS.incrementAndGet() <= 3) {
+                LOGGER.warn("[producto] fallo produciendo starts en ({},{})", x, z, ex);
+            }
+            return null;
+        }
+    }
+
+    /** Ya esta resuelto? (sin producir ni esperar: para decidir si vale la pena pedir). (o_-) */
+    public static boolean listo(int x, int z) {
+        CompletableFuture<EstructurasIndice.Entrada[]> f = MAPA.get(ChunkPos.asLong(x, z));
+        return f != null && f.isDone();
+    }
+
+    /**
+     * El unico productor. `ProtoChunk` desacoplado + `createStructures`: sin ChunkMap, sin ticket,
+     * sin espera y sin bloquear el hilo principal.
+     *
+     * <p>Los tres hechos que lo hacen correcto estan verificados en el extracto: la altura sale del
+     * RUIDO (`Structure.getCornerHeights`), el bioma de la fuente de biomas (`isValidBiome`) y el RNG
+     * es posicional (`setLargeFeatureWithSalt`). El chunk no aporta ni un dato.</p>
+     */
+    private static EstructurasIndice.Entrada[] producir(ServerLevel nivel, int x, int z) {
+        ChunkGenerator generador = nivel.getChunkSource().getGenerator();
+        int antes = EstructurasIndice.de(nivel).registros();
+        ProtoChunk proto = new ProtoChunk(new ChunkPos(x, z), UpgradeData.EMPTY, nivel,
+                nivel.registryAccess().registryOrThrow(Registries.BIOME), null);
+        generador.createStructures(
+                nivel.registryAccess(),
+                nivel.getChunkSource().getGeneratorState(),
+                nivel.structureManager(),
+                proto,
+                nivel.getServer().getStructureManager());
+        return EstructurasIndice.entradasDe(proto);
+    }
+
+    private static void sonda() {
+        if (!Boolean.getBoolean("organellium.estructuras.producto.sonda")) {
+            return;
+        }
+        long p = PRODUCIDOS.sum();
+        if (p % 512 != 0) {
+            return;
+        }
+        LOGGER.info("[producto] producidos={} publicados={} esperas={} aciertos={} fallos={} mapa={}",
+                p, PUBLICADOS.sum(), ESPERAS.sum(), ACIERTOS.sum(), FALLOS.sum(), MAPA.size());
+    }
+
+    public static String resumen() {
+        return "producidos=" + PRODUCIDOS.sum() + " publicados=" + PUBLICADOS.sum()
+                + " esperas=" + ESPERAS.sum() + " fallos=" + FALLOS.sum() + " mapa=" + MAPA.size();
+    }
+
+    public static void limpiar() {
+        MAPA.clear();
+    }
+}

@@ -77,8 +77,16 @@ public final class EstructurasRefs {
             if (!EstructurasFlags.refsSombra()) {
                 return false;
             }
-            EstructurasSombra.prefill(nivel, indice, cx, cz);
-            EstructurasSombra.cubrir(nivel, indice, cx, cz, RADIO);
+            // [DELTA] (2026-10-28) PRODUCTOR UNICO: se PIDE cada posicion que falte. El primero que
+            // la pida la produce; los demas esperan su futuro. Ni pre-pase, ni reclamacion, ni red
+            // local: una produccion por posicion y para siempre. (mu_mu)
+            for (int vx = cx - RADIO; vx <= cx + RADIO; vx++) {
+                for (int vz = cz - RADIO; vz <= cz + RADIO; vz++) {
+                    if (!indice.cubierto(vx, vz)) {
+                        StartsProducto.obtener(nivel, vx, vz);
+                    }
+                }
+            }
             ventana = indice.vecindario(cx, cz, RADIO);
             if (ventana == null) {
                 // Declinar aqui es lo que mata (vanilla pedira los vecinos y no estan). Si pasa,
@@ -188,6 +196,9 @@ public final class EstructurasRefs {
             return;
         }
         EstructurasIndice indice = EstructurasIndice.de(nivel);
-        indice.registrar(chunk);
+        // [DELTA] (2026-10-28) PUBLICAR, no solo registrar: el SS real de este chunk pasa a ser el
+        // producto que sirve a sus 289 consumidores. Es lo que elimina el desperdicio de producir en
+        // sombra lo que vanilla ya calculo. (^o^)
+        StartsProducto.publicar(nivel, chunk.getPos(), EstructurasIndice.entradasDe(chunk));
     }
 }
