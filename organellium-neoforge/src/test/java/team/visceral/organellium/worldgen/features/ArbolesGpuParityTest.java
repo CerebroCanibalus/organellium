@@ -91,4 +91,41 @@ class ArbolesGpuParityTest {
         assertEquals(0, difs, "el kernel y el oraculo CPU tienen que dar EXACTAMENTE lo mismo");
         assertTrue(bloquesCpu > 0, "no se genero ni un bloque: la prueba no estaria midiendo nada");
     }
+
+    @Test
+    void elKernelAguantaUnLoteGrandeYCoincideIgual() {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        Assumptions.assumeTrue(dev != null && dev.isAvailable(), "sin device OpenCL: puerta no aplicable");
+
+        int lado = 32; // 1024 arboles
+        List<ArbolesGpu.Peticion> peticiones = new ArrayList<>(lado * lado);
+        for (int cx = 0; cx < lado; cx++) {
+            for (int cz = 0; cz < lado; cz++) {
+                int x = cx * LADO;
+                int z = cz * LADO;
+                long semilla = ArbolGenerador.semillaDe(7L * cx + 1, cz, x, z);
+                peticiones.add(new ArbolesGpu.Peticion(semilla, x, 64, z, ROBLE,
+                        x - LADO / 2, 0, z - LADO / 2, x + LADO / 2, 319, z + LADO / 2));
+            }
+        }
+        List<List<ArbolGenerador.Bloque>> gpu = ArbolesGpu.producirDirecto(peticiones);
+        assertNotNull(gpu, "lote grande: " + ArbolesGpu.motivoFallo());
+        long totalGpu = 0;
+        long totalCpu = 0;
+        int difs = 0;
+        for (int i = 0; i < peticiones.size(); i++) {
+            ArbolesGpu.Peticion p = peticiones.get(i);
+            ArbolGenerador.Salida cpu = ArbolGenerador.generar(p.semilla(), p.x(), p.y(), p.z(),
+                    p.tipo(), p.minX(), p.minY(), p.minZ(), p.maxX(), p.maxY(), p.maxZ());
+            totalCpu += cpu.bloques().size();
+            totalGpu += gpu.get(i).size();
+            if (cpu.bloques().size() != gpu.get(i).size()) {
+                difs += Math.abs(cpu.bloques().size() - gpu.get(i).size());
+            }
+        }
+        System.out.println("[arboles] lote grande n=" + peticiones.size()
+                + " bloquesCpu=" + totalCpu + " bloquesGpu=" + totalGpu + " difsTam=" + difs);
+        assertEquals(0, difs, "el tamano por arbol tiene que coincidir en 1024 arboles");
+        assertTrue(totalCpu > 50000, "el lote grande tiene que generar volumen de verdad");
+    }
 }

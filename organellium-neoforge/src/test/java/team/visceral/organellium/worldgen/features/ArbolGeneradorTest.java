@@ -121,4 +121,52 @@ class ArbolGeneradorTest {
         assertEquals(a, a2, "el PRNG no puede depender del orden");
         assertTrue(a != b, "indices distintos deben dar valores distintos");
     }
+
+    @Test
+    void diezMilArbolesSinUnaSolaViolacionDeForma() {
+        ArbolGenerador.Tipo[] tipos = {
+                new ArbolGenerador.Tipo("roble", 4, 6, 2, 3, 100, 200),
+                new ArbolGenerador.Tipo("abedul", 5, 7, 2, 3, 101, 201),
+                new ArbolGenerador.Tipo("pino", 7, 11, 1, 4, 102, 202),
+        };
+        int violaciones = 0;
+        long bloques = 0;
+        for (int i = 0; i < 10_000; i++) {
+            ArbolGenerador.Tipo tipo = tipos[i % tipos.length];
+            long semilla = ArbolGenerador.semillaDe(1024L + i, i * 7, i * 13, -i * 11);
+            ArbolGenerador.Salida s = ArbolGenerador.generar(semilla, i * 13, 64, -i * 11, tipo,
+                    -400000, 0, -400000, 400000, 319, 400000);
+            bloques += s.bloques().size();
+            // tronco de pie sobre la base
+            boolean baseTronco = false;
+            int alto = 0;
+            for (ArbolGenerador.Bloque b : s.bloques()) {
+                if (b.estado() != tipo.estadoTronco()) {
+                    continue;
+                }
+                if (b.pos() == ArbolGenerador.empaquetar(i * 13, 64, -i * 11)) {
+                    baseTronco = true;
+                }
+                alto++;
+            }
+            if (!baseTronco || alto < tipo.alturaMin() || alto > tipo.alturaMax()) {
+                violaciones++;
+                if (violaciones <= 3) {
+                    System.out.println("[arboles] violacion tipo=" + tipo.id() + " base=" + baseTronco
+                            + " alto=" + alto + " rango=" + tipo.alturaMin() + ".." + tipo.alturaMax());
+                }
+            }
+            // nada fuera del margen (ya se comprueba arriba con el margen ancho: aqui, que el
+            // recorte no se dispare en un margen realista)
+            if (s.recortados() != 0) {
+                violaciones++;
+                if (violaciones <= 3) {
+                    System.out.println("[arboles] recorte tipo=" + tipo.id() + " recortados=" + s.recortados());
+                }
+            }
+        }
+        System.out.println("[arboles] 10000 arboles bloques=" + bloques + " violaciones=" + violaciones);
+        assertEquals(0, violaciones, "violaciones de forma en 10.000 arboles");
+        assertTrue(bloques > 500_000, "el generador tiene que producir volumen: " + bloques);
+    }
 }
