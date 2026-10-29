@@ -779,6 +779,11 @@ public final class OrganelliumPregenDriver {
                 radius, total, fmt(elapsedSec), fmt(chunksPerSec));
         // [DELTA] (2026-10-28) fila de CARVERS-GPU: lotes/chunks/caidas/desbordes (0 con la bandera OFF). (o_-)
         LOGGER.info("[Pregen] CARVERS-GPU {}", team.visceral.organellium.worldgen.carver.CarveGpu.resumen());
+        // [DELTA] (2026-10-28) Canaria del camino CELDA. Sin esta linea, encender
+        // `organellium.carvers.gpu.celda` es el landmine 30 de §8.5: la pieza parece viva y no se sabe
+        // si hizo trabajo. `aciertos/fallos` es la tasa de servicio del producto (LADO=4 => 15 de 16
+        // chunks por celda si el productor va al dia). (o_-)
+        LOGGER.info("[Pregen] CARVERS-CELDA {}", team.visceral.organellium.worldgen.carver.CarveCelda.resumen());
         // [DELTA] (2026-10-28) mision #3: acierto del memo de altura (0/0 con la bandera OFF).
         LOGGER.info("[Pregen] HEIGHTMEMO {}", team.visceral.organellium.worldgen.HeightMemoStats.resumen());
         // [DELTA] (2026-10-28) L18: que stack se aplico y cual respeto el usuario.
