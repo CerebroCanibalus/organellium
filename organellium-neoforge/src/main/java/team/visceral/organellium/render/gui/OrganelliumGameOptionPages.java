@@ -13,6 +13,7 @@ import team.visceral.organellium.api.options.structure.OptionImpact;
 import team.visceral.organellium.api.options.structure.OptionImpl;
 import team.visceral.organellium.api.options.structure.OptionPage;
 import team.visceral.organellium.compat.MuiGuiScaleHook;
+import team.visceral.organellium.glue.config.EngineSettings;
 import team.visceral.cytoplasm.compat.workarounds.Workarounds;
 import team.visceral.organellium.render.gl.arena.staging.MappedStagingBuffer;
 import team.visceral.organellium.render.gl.device.RenderDevice;
@@ -530,12 +531,29 @@ public class OrganelliumGameOptionPages {
 
         groups.add(OptionGroup.createBuilder()
                 .setId(StandardOptions.Group.WORLDGEN)
+                // [DELTA] (2026-10-29) EL MOTOR, con DOS valores y no un booleano: MARX (CPU) y LENIN
+                // (GPU, experimental). El primer arranque ya escribio cual toca; a partir de ahi manda
+                // el jugador. El ciclado solo muestra los dos, sin "auto": la eleccion automatica
+                // ocurre UNA vez y no vuelve a decidir. (o_-)
+                .add(OptionImpl.createBuilder(EngineSettings.Motor.class, engineOpts)
+                        .setId(StandardOptions.Option.WORLDGEN_ENGINE)
+                        .setName(Component.translatable("organellium.options.worldgen.engine.name"))
+                        .setTooltip(Component.translatable("organellium.options.worldgen.engine.tooltip"))
+                        .setControl(option -> new CyclingControl<>(option, EngineSettings.Motor.class))
+                        .setBinding((opts, value) -> opts.engine = value, opts -> opts.engine)
+                        .setImpact(OptionImpact.HIGH)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                // El motor paralelo de CPU solo tiene sentido con MARX: en LENIN el trabajo lo hace el
+                // device y este flag no cambia nada. Se APAGA (gris) en vez de esconderse, para que el
+                // jugador vea que existe y por que no aplica. (o_-)
                 .add(OptionImpl.createBuilder(boolean.class, engineOpts)
                         .setId(StandardOptions.Option.WORLDGEN_ENGINE_MOTOR)
                         .setName(Component.translatable("organellium.options.worldgen.motor.name"))
                         .setTooltip(Component.translatable("organellium.options.worldgen.motor.tooltip"))
                         .setControl(TickBoxControl::new)
                         .setBinding((opts, value) -> opts.motor = value, opts -> opts.motor)
+                        .setEnabledPredicate(() -> engineOpts.getData().engine == EngineSettings.Motor.MARX)
                         .setImpact(OptionImpact.HIGH)
                         .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
                         .build())

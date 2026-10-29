@@ -27,6 +27,17 @@ public class SectionGraph {
     Minecraft minecraft;
     private final Level level;
 
+    // [DELTA] (2026-10-29) H5-b: OCLUSION POR NIEBLA. Si la niebla termina antes que la vista
+    // (nether, celdas de 1 bloque, lluvia fuerte), las secciones de mas alla NO se ven: no hay
+    // razon para dibujarlas ni para meshearlas. Es la misma idea que `useFogOcclusion` del cerebro.
+    // Con la niebla alargada del overworld no cambia nada (el tope queda por encima de la vista).
+    private static final boolean FOG_OCCLUSION =
+            Boolean.parseBoolean(System.getProperty("organellium.render.fogocclusion", "true"));
+    private static final int MIN_FOG_CHUNKS = 2;
+
+    private int effectiveRenderDistance;
+    private double effectiveLimitSq = Double.MAX_VALUE;
+
     private final SectionGrid sectionGrid;
     private final ChunkAreaManager chunkAreaManager;
     private final TaskDispatcher taskDispatcher;
@@ -38,6 +49,8 @@ public class SectionGraph {
     private final ResettableQueue<RenderSection> rebuildQueue = new ResettableQueue<>();
 
     private VFrustum frustum;
+
+    private net.minecraft.world.phys.Vec3 cameraPos;
 
     public RenderRegionBuilder renderRegionCache;
     int nonEmptyChunks;
@@ -63,6 +76,10 @@ public class SectionGraph {
 
         this.frustum = (((FrustumMixed) (frustum)).customFrustum()).offsetToFullyIncludeCameraCube(8);
         this.sectionGrid.updateFrustumVisibility(this.frustum);
+
+        // [DELTA] (2026-10-29) H5-b: la distancia efectiva se recalcula por frame (la niebla cambia
+        // con el clima, la dimension y el estar bajo el agua) y se aplica como tope duro del BFS. (o_o)
+        this.updateEffectiveDistance(camera.getPosition());
 
         this.minecraft.getProfiler().push("partial_update");
 
@@ -221,6 +238,11 @@ public class SectionGraph {
     }
 
     private boolean notInFrustum(RenderSection renderSection) {
+        // [DELTA] (2026-10-29) H5-b: tope por niebla ANTES del frustum (es mas barato y descarta
+        // justo lo que la niebla ya tapa). (o_o)
+        if (this.beyondFog(renderSection))
+            return true;
+
         byte frustumRes = renderSection.getChunkArea().inFrustum(renderSection.frustumIndex);
         if (frustumRes > FrustumIntersection.INTERSECT) {
             return true;
@@ -312,6 +334,47 @@ public class SectionGraph {
 
     public AreaSetQueue getChunkAreaQueue() {
         return this.chunkAreaQueue;
+    }
+
+    /**
+     * [DELTA] (2026-10-29) H5-b: distancia efectiva = min(vista, lo que la niebla deja ver). Se
+     * recalcula una vez por frame y solo muerde cuando la niebla es CORTA (nether, agua, tormenta);
+     * en el overworld despejado el fin de niebla esta por encima de la vista y no cambia nada. (⌒‿⌒)
+     */
+    private void updateEffectiveDistance(net.minecraft.world.phys.Vec3 cameraPos) {
+        int renderDistance = WorldRenderer.getInstance().getRenderDistance();
+        int effective = renderDistance;
+
+        if (FOG_OCCLUSION) {
+            float fogEnd = com.mojang.blaze3d.systems.RenderSystem.getShaderFogEnd();
+
+            if (fogEnd > 0.0f && !Float.isInfinite(fogEnd)) {
+                int fogChunks = Mth.ceil(fogEnd / 16.0f);
+                effective = Math.min(renderDistance, Math.max(MIN_FOG_CHUNKS, fogChunks + 1));
+            }
+        }
+
+        this.effectiveRenderDistance = effective;
+
+        if (effective >= renderDistance) {
+            this.effectiveLimitSq = Double.MAX_VALUE;
+            return;
+        }
+
+        double limit = (effective * 16.0d) + 16.0d;
+        this.effectiveLimitSq = limit * limit;
+        this.cameraPos = cameraPos;
+    }
+
+    private boolean beyondFog(RenderSection renderSection) {
+        if (this.effectiveLimitSq == Double.MAX_VALUE || this.cameraPos == null)
+            return false;
+
+        double dx = (renderSection.xOffset + 8) - this.cameraPos.x;
+        double dy = (renderSection.yOffset + 8) - this.cameraPos.y;
+        double dz = (renderSection.zOffset + 8) - this.cameraPos.z;
+
+        return dx * dx + dy * dy + dz * dz > this.effectiveLimitSq;
     }
 
     public ResettableQueue<RenderSection> getSectionQueue() {

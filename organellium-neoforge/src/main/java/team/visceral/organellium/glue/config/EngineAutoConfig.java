@@ -136,7 +136,44 @@ public final class EngineAutoConfig {
      * defaults: motor ON).</p>
      */
     static Properties detectProfile(int cores) {
+        return detectProfile(cores, "off");
+    }
+
+    /**
+     * [DELTA] (2026-10-29) ELECCION DEL MOTOR EN EL PRIMER ARRANQUE. Criterio, y solo se aplica UNA vez:
+     *
+     * <ul>
+     *   <li><b>LENIN (GPU)</b> si hay un dispositivo OpenCL con <b>fp64</b>. Es el requisito duro: sin
+     *       dobles, la densidad no cuadra y el motor no sirve. `OrganelliumGpuDevice` ya aplica ademas
+     *       la lista negra por plataforma/driver, asi que un device problematico cae solo.</li>
+     *   <li><b>MARX (CPU)</b> en cualquier otro caso, incluido "no pude preguntar": el motor seguro es
+     *       el que funciona en cualquier maquina.</li>
+     * </ul>
+     *
+     * <p>No se mira RAM, ni nucleos, ni VRAM: un umbral inventado ahi convierte "no me funciona el
+     * juego" en un ticket que no se puede reproducir. Si hay device valido, LENIN; si no, MARX.</p>
+     *
+     * <p>OJO: esto NO se vuelve a evaluar. Si el jugador cambia el motor en el menu, su valor manda
+     * para siempre (el archivo existe y `run()` no lo reescribe).</p>
+     */
+    static String detectEngine() {
+        try {
+            team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice dev =
+                    team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice.get();
+            if (dev != null && dev.isAvailable()) {
+                LOGGER.info("[AutoConfig] device OpenCL valido ({}); motor LENIN (GPU, experimental)",
+                        dev.nombreDispositivo());
+                return "on";
+            }
+        } catch (Throwable t) {
+            LOGGER.info("[AutoConfig] sin device OpenCL ({}); motor MARX (CPU)", t.toString());
+        }
+        return "off";
+    }
+
+    static Properties detectProfile(int cores, String engine) {
         Properties p = new Properties();
+        p.setProperty("organellium.gpu", engine);
         p.setProperty("organellium.motor.enabled", Boolean.toString(cores >= MOTOR_MIN_CORES));
         p.setProperty("organellium.fastnoise", "true");
         p.setProperty("organellium.smoothSending", "true");
@@ -149,7 +186,7 @@ public final class EngineAutoConfig {
      * existe (ese es el contrato entero del archivo).
      */
     static void writeFirstRun(Path path) throws IOException {
-        Properties profile = detectProfile(cores());
+        Properties profile = detectProfile(cores(), detectEngine());
         StringBuilder sb = new StringBuilder();
         sb.append("# Organellium - configuracion de motor (auto-generada en la PRIMERA JUGADA).\n");
         sb.append("# Este archivo se escribe UNA SOLA vez; Organellium jamas lo vuelve a escribir.\n");

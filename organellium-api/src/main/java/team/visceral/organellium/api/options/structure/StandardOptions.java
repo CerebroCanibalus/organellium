@@ -79,6 +79,9 @@ public final class StandardOptions {
         public static final ResourceLocation DAY_LUMINOSITY = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "day_luminosity");
         // Seccion Worldgen del menu de opciones (2026-10-08) - opciones de motor.
         public static final ResourceLocation WORLDGEN_ENGINE_MOTOR = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_engine_motor");
+
+    /** [DELTA] (2026-10-29) EL MOTOR: MARX (CPU) o LENIN (GPU). Dos valores, no un booleano. */
+    public static final ResourceLocation WORLDGEN_ENGINE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_engine");
         public static final ResourceLocation WORLDGEN_RUST_SURFACE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_rust_surface");
         public static final ResourceLocation WORLDGEN_FAST_NOISE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_fast_noise");
         public static final ResourceLocation WORLDGEN_SMOOTH_SENDING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_smooth_sending");

@@ -402,8 +402,32 @@ public class RenderSection {
     }
 
     public byte getVisibilityDirs() {
-        return (byte) (this.visibility >> (Util.getOppositeDirIdx(this.mainDir) << 3));
+        // [DELTA] (2026-10-29) H5: UNION de las conexiones de TODAS las direcciones de entrada, no
+        // solo la ultima (`mainDir`). El dato ya estaba en la seccion (el long de 8x8 que produce el
+        // VisGraph del mesher) y `sourceDirs` ya acumulaba por donde la alcanzaron; lo que faltaba
+        // era consultarlo bien. Tomar una sola direccion INFRAVALORA la visibilidad => secciones que
+        // SI se ven por una esquina abierta se descartaban (huecos que aparecen y desaparecen).
+        // La union solo puede anadir visibilidad, nunca quitar, asi que no puede abrir huecos. (^-^)
+        if (!UNION_VISIBILITY) {
+            return (byte) (this.visibility >> (Util.getOppositeDirIdx(this.mainDir) << 3));
+        }
+
+        byte dirs = 0;
+        int sources = this.sourceDirs & 0xFF;
+
+        for (int dir = 0; dir < 8; dir++) {
+            if ((sources & (1 << dir)) == 0)
+                continue;
+
+            dirs |= (byte) (this.visibility >>> (Util.getOppositeDirIdx((byte) dir) << 3));
+        }
+
+        return dirs;
     }
+
+    /** Kill-switch de H5: con false se vuelve a consultar solo `mainDir`. (o_o) */
+    private static final boolean UNION_VISIBILITY =
+            Boolean.parseBoolean(System.getProperty("organellium.render.visibilityUnion", "true"));
 
     public boolean isCompletelyEmpty() {
         return this.completelyEmpty;
