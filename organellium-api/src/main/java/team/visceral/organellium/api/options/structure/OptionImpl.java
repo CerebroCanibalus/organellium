@@ -28,6 +28,15 @@ public class OptionImpl<S, T> implements Option<T> {
     private final Component name;
     private final Component tooltip;
 
+    /**
+     * [DELTA] (2026-10-29) TOOLTIP DINAMICO. Si esta puesto, manda sobre `tooltip`.
+     *
+     * <p>Hacia falta para el MOTOR: Marx y Lenin no pueden compartir un solo texto, porque el
+     * jugador tiene que leer lo que va a pasar SI ELIGE ESE, no las dos cosas mezcladas. Con un
+     * `Component` fijo no hay forma de cambiarlo al girar el ciclado. (o_-)</p>
+     */
+    private final java.util.function.Supplier<Component> tooltipSupplier;
+
     private final OptionImpact impact;
 
     private T value;
@@ -39,6 +48,7 @@ public class OptionImpl<S, T> implements Option<T> {
                        OptionIdentifier<T> id,
                        Component name,
                        Component tooltip,
+                       java.util.function.Supplier<Component> tooltipSupplier,
                        OptionBinding<S, T> binding,
                        Function<OptionImpl<S, T>, Control<T>> control,
                        EnumSet<OptionFlag> flags,
@@ -48,6 +58,7 @@ public class OptionImpl<S, T> implements Option<T> {
         this.storage = storage;
         this.name = name;
         this.tooltip = tooltip;
+        this.tooltipSupplier = tooltipSupplier;
         this.binding = binding;
         this.impact = impact;
         this.flags = flags;
@@ -69,6 +80,14 @@ public class OptionImpl<S, T> implements Option<T> {
 
     @Override
     public Component getTooltip() {
+        // [DELTA] (2026-10-29) El supplier manda: es lo que permite que el motor muestre SU texto.
+        if (this.tooltipSupplier != null) {
+            Component dinamico = this.tooltipSupplier.get();
+
+            if (dinamico != null) {
+                return dinamico;
+            }
+        }
         return this.tooltip;
     }
 
@@ -134,6 +153,9 @@ public class OptionImpl<S, T> implements Option<T> {
         private OptionIdentifier<T> id;
         private Component name;
         private Component tooltip;
+
+    /** [DELTA] (2026-10-29) Tooltip que se recalcula en cada consulta. Manda sobre `tooltip`. */
+    private java.util.function.Supplier<Component> tooltipSupplier;
         private OptionBinding<S, T> binding;
         private Function<OptionImpl<S, T>, Control<T>> control;
         private OptionImpact impact;
@@ -170,11 +192,22 @@ public class OptionImpl<S, T> implements Option<T> {
             return this;
         }
 
+        /**
+         * [DELTA] (2026-10-29) Tooltip que se RECALCULA en cada consulta, y que manda sobre
+         * {@link #setTooltip}. Se usa para que el MOTOR muestre solo el texto del valor elegido:
+         * Marx y Lenin no pueden compartir un texto fijo porque el jugador tiene que leer lo que
+         * pasa SI ELIGE ESE. (o_-)
+         */
+        public Builder<S, T> setTooltipSupplier(java.util.function.Supplier<Component> supplier) {
+            this.tooltipSupplier = supplier;
+
+            return this;
+        }
+
         public Builder<S, T> setTooltip(Component tooltip) {
             Validate.notNull(tooltip, "Argument must not be null");
 
             this.tooltip = tooltip;
-
             return this;
         }
 
@@ -246,7 +279,7 @@ public class OptionImpl<S, T> implements Option<T> {
             Validate.notNull(this.binding, "Option binding must be specified");
             Validate.notNull(this.control, "Control must be specified");
 
-            OptionImpl<S, T> impl = new OptionImpl<>(this.storage, this.id, this.name, this.tooltip, this.binding, this.control, this.flags, this.impact, this.enabled);
+            OptionImpl<S, T> impl = new OptionImpl<>(this.storage, this.id, this.name, this.tooltip, this.tooltipSupplier, this.binding, this.control, this.flags, this.impact, this.enabled);
             return impl;
         }
     }

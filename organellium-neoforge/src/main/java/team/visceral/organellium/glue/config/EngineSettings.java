@@ -51,10 +51,72 @@ public final class EngineSettings {
     public boolean fastNoise;
     public boolean smoothSending;
 
+    /**
+     * [DELTA] (2026-10-29) MEJORAS VISUALES DEL WORLDGEN, POR MOTOR.
+     *
+     * <p>Estas cinco son de **LENIN**: el que aplica el dither, la corona y los oceanos es el coral,
+     * que es el camino GPU. En MARX no hacen nada, asi que en el menu se apagan (gris) cuando el
+     * motor es MARX en vez de mentir con un interruptor que no cambia nada.</p>
+     *
+     * <p>Cambian el TERRENO: la etiqueta roja del menu avisa de que no se pueden cambiar despues de
+     * generar el mundo. (mu_mu)</p>
+     */
+    public int biomasFranja;
+    public boolean biomasDither;
+    public boolean biomasCorona;
+    public int oceanosProfundidad;
+    public int oceanosTransicion = 64;
+
+    public static final String KEY_BIOMAS_FRANJA = "organellium.biomas.franja";
+    public static final String KEY_BIOMAS_DITHER = "organellium.biomas.dither";
+    public static final String KEY_BIOMAS_CORONA = "organellium.biomas.corona";
+    public static final String KEY_OCEANOS_PROFUNDIDAD = "organellium.oceanos.profundidad";
+    public static final String KEY_OCEANOS_TRANSICION = "organellium.oceanos.transicion";
+
+    /**
+     * [DELTA] (2026-10-29) HILOS POR MOTOR. **0 = automatico** (el valor de siempre).
+     *
+     * <p>Mapeo a las perillas REALES del motor, no a una inventada:</p>
+     * <ul>
+     *   <li><b>MARX</b> -&gt; {@code organellium.threading.pool}: los workers que hacen las fases en
+     *       CPU. Es el que decide cuantos nucleos se lleva el worldgen.</li>
+     *   <li><b>LENIN</b> -&gt; {@code organellium.driver.threads}: los hilos PROPIOS del driver. Con
+     *       el trabajo pesado en la GPU, lo que queda en CPU es la orquestacion; 0 = compartir el
+     *       pool de fases (el default, que ya esta medido como el bueno).</li>
+     * </ul>
+     *
+     * <p>OJO: los dos escriben claves DISTINTAS a proposito. Si compartieran una, cambiar el motor
+     * cambiaria los hilos del otro sin avisar. (x_x)</p>
+     */
+    public int hilosMarx;
+    public int hilosLenin;
+
+    public static final String KEY_HILOS_MARX = "organellium.threading.pool";
+    public static final String KEY_HILOS_LENIN = "organellium.driver.threads";
+
     /** Fuente de lectura del archivo (para tests: inyectar Path). */
     @FunctionalInterface
     public interface ValueSource {
         String read(String key);
+    }
+
+    /**
+     * [DELTA] (2026-10-29) Entero del archivo, con default. Un valor que no es numero NO revienta
+     * el arranque: cae al default. Un archivo de configuracion mal escrito no puede impedir jugar.
+     * (o_-)
+     */
+    static int entero(ValueSource fileSource, String clave, int defecto) {
+        String v = fileSource.read(clave);
+
+        if (v == null || v.isBlank()) {
+            return defecto;
+        }
+
+        try {
+            return Integer.parseInt(v.trim());
+        } catch (NumberFormatException e) {
+            return defecto;
+        }
     }
 
     /** Carga production: archivo del jugador, luego sysprop efectiva, luego false. */
@@ -69,6 +131,13 @@ public final class EngineSettings {
         s.rustSurface = resolve(fileSource, KEY_RUST_SURFACE);
         s.fastNoise = resolve(fileSource, KEY_FAST_NOISE);
         s.smoothSending = resolve(fileSource, KEY_SMOOTH_SENDING);
+        s.biomasFranja = entero(fileSource, KEY_BIOMAS_FRANJA, 0);
+        s.biomasDither = resolve(fileSource, KEY_BIOMAS_DITHER);
+        s.biomasCorona = resolve(fileSource, KEY_BIOMAS_CORONA);
+        s.oceanosProfundidad = entero(fileSource, KEY_OCEANOS_PROFUNDIDAD, 0);
+        s.oceanosTransicion = entero(fileSource, KEY_OCEANOS_TRANSICION, 64);
+        s.hilosMarx = entero(fileSource, KEY_HILOS_MARX, 0);
+        s.hilosLenin = entero(fileSource, KEY_HILOS_LENIN, 0);
         return s;
     }
 
@@ -78,8 +147,7 @@ public final class EngineSettings {
      * <p>`auto` se resuelve como MARX a proposito: si el archivo dice `auto` es un archivo viejo o
      * escrito a mano, y el motor seguro es el que funciona en cualquier maquina. (o_-)</p>
      */
-    static Motor resolverMotor(String valor) {
-        if (valor == null) {
+    static Motor resolverMotor(String valor) {        if (valor == null) {
             return Motor.MARX;
         }
         String v = valor.trim().toLowerCase(java.util.Locale.ROOT);
@@ -105,6 +173,13 @@ public final class EngineSettings {
             EngineAutoConfig.writeUserValue(KEY_RUST_SURFACE, Boolean.toString(rustSurface));
             EngineAutoConfig.writeUserValue(KEY_FAST_NOISE, Boolean.toString(fastNoise));
             EngineAutoConfig.writeUserValue(KEY_SMOOTH_SENDING, Boolean.toString(smoothSending));
+            EngineAutoConfig.writeUserValue(KEY_BIOMAS_FRANJA, Integer.toString(biomasFranja));
+            EngineAutoConfig.writeUserValue(KEY_BIOMAS_DITHER, Boolean.toString(biomasDither));
+            EngineAutoConfig.writeUserValue(KEY_BIOMAS_CORONA, Boolean.toString(biomasCorona));
+            EngineAutoConfig.writeUserValue(KEY_OCEANOS_PROFUNDIDAD, Integer.toString(oceanosProfundidad));
+            EngineAutoConfig.writeUserValue(KEY_OCEANOS_TRANSICION, Integer.toString(oceanosTransicion));
+            EngineAutoConfig.writeUserValue(KEY_HILOS_MARX, Integer.toString(hilosMarx));
+            EngineAutoConfig.writeUserValue(KEY_HILOS_LENIN, Integer.toString(hilosLenin));
         } catch (IOException e) {
             throw new RuntimeException("No pude escribir organellium-engine.properties", e);
         }

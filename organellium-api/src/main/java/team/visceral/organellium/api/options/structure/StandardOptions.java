@@ -82,6 +82,15 @@ public final class StandardOptions {
 
     /** [DELTA] (2026-10-29) EL MOTOR: MARX (CPU) o LENIN (GPU). Dos valores, no un booleano. */
     public static final ResourceLocation WORLDGEN_ENGINE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_engine");
+
+    /** [DELTA] (2026-10-29) Hilos y mejoras visuales del worldgen (por motor). */
+    public static final ResourceLocation WORLDGEN_HILOS_MARX = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_hilos_marx");
+    public static final ResourceLocation WORLDGEN_HILOS_LENIN = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_hilos_lenin");
+    public static final ResourceLocation WORLDGEN_BIOMAS_FRANJA = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_biomas_franja");
+    public static final ResourceLocation WORLDGEN_BIOMAS_DITHER = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_biomas_dither");
+    public static final ResourceLocation WORLDGEN_BIOMAS_CORONA = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_biomas_corona");
+    public static final ResourceLocation WORLDGEN_OCEANOS_PROFUNDIDAD = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_oceanos_profundidad");
+    public static final ResourceLocation WORLDGEN_OCEANOS_TRANSICION = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_oceanos_transicion");
         public static final ResourceLocation WORLDGEN_RUST_SURFACE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_rust_surface");
         public static final ResourceLocation WORLDGEN_FAST_NOISE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_fast_noise");
         public static final ResourceLocation WORLDGEN_SMOOTH_SENDING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_smooth_sending");

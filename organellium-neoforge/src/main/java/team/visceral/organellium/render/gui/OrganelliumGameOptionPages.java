@@ -526,6 +526,19 @@ public class OrganelliumGameOptionPages {
      * el auto-tune (organellium-engine.properties); todos los flags se leen en
      * static final -> REQUIRES_GAME_RESTART (la UI avisa en Apply).
      */
+    /**
+     * [DELTA] (2026-10-29) ETIQUETA ROJA de "esto queda clavado al mundo".
+     *
+     * <p>La piden las opciones que cambian el TERRENO: motor, dither, corona, oceanos. Cambiarlas
+     * despues de generar NO regenera lo ya generado, asi que el mundo queda partido en dos estilos
+     * y no hay forma de arreglarlo sin borrar la region. Eso tiene que leerse ANTES de tocarlo, no
+     * despues. (x_x)</p>
+     */
+    private static net.minecraft.network.chat.MutableComponent avisoMundo() {
+        return Component.translatable("organellium.options.worldgen.bloqueado")
+                .withStyle(ChatFormatting.RED);
+    }
+
     public static OptionPage worldgen() {
         List<OptionGroup> groups = new ArrayList<>();
 
@@ -538,7 +551,18 @@ public class OrganelliumGameOptionPages {
                 .add(OptionImpl.createBuilder(EngineSettings.Motor.class, engineOpts)
                         .setId(StandardOptions.Option.WORLDGEN_ENGINE)
                         .setName(Component.translatable("organellium.options.worldgen.engine.name"))
-                        .setTooltip(Component.translatable("organellium.options.worldgen.engine.tooltip"))
+                        // [DELTA] (2026-10-29) TOOLTIP DINAMICO: se muestra SOLO el texto del motor
+                        // elegido, no los dos mezclados. El jugador tiene que leer lo que pasa SI
+                        // ELIGE ESE. Y arriba, en ROJO, el aviso de que esto queda clavado al
+                        // mundo: cambiarlo despues no regenera lo ya generado, lo parte. (o_-)
+                        .setTooltipSupplier(() -> Component.empty()
+                                .append(Component.translatable("organellium.options.worldgen.engine.bloqueado")
+                                        .withStyle(ChatFormatting.RED))
+                                .append("\n\n")
+                                .append(Component.translatable(
+                                        engineOpts.getData().engine == EngineSettings.Motor.MARX
+                                                ? "organellium.options.worldgen.engine.marx.tooltip"
+                                                : "organellium.options.worldgen.engine.lenin.tooltip")))
                         .setControl(option -> new CyclingControl<>(option, EngineSettings.Motor.class))
                         .setBinding((opts, value) -> opts.engine = value, opts -> opts.engine)
                         .setImpact(OptionImpact.HIGH)
@@ -582,6 +606,92 @@ public class OrganelliumGameOptionPages {
                         .setControl(TickBoxControl::new)
                         .setBinding((opts, value) -> opts.smoothSending = value, opts -> opts.smoothSending)
                         .setImpact(OptionImpact.LOW)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                // [DELTA] (2026-10-29) HILOS POR MOTOR. Uno por motor, y cada uno escribe una clave
+                // DISTINTA: si compartieran una, cambiar el motor moveria los hilos del otro sin
+                // avisar. 0 = automatico (deja el valor de siempre). (o_-)
+                .add(OptionImpl.createBuilder(int.class, engineOpts)
+                        .setId(StandardOptions.Option.WORLDGEN_HILOS_MARX)
+                        .setName(Component.translatable("organellium.options.worldgen.hilos_marx.name"))
+                        .setTooltip(Component.translatable("organellium.options.worldgen.hilos_marx.tooltip"))
+                        .setControl(option -> new SliderControl(option, 0, 32, 1, ControlValueFormatter.number()))
+                        .setBinding((opts, value) -> opts.hilosMarx = value, opts -> opts.hilosMarx)
+                        .setEnabledPredicate(() -> engineOpts.getData().engine == EngineSettings.Motor.MARX)
+                        .setImpact(OptionImpact.MEDIUM)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .add(OptionImpl.createBuilder(int.class, engineOpts)
+                        .setId(StandardOptions.Option.WORLDGEN_HILOS_LENIN)
+                        .setName(Component.translatable("organellium.options.worldgen.hilos_lenin.name"))
+                        .setTooltip(Component.translatable("organellium.options.worldgen.hilos_lenin.tooltip"))
+                        .setControl(option -> new SliderControl(option, 0, 32, 1, ControlValueFormatter.number()))
+                        .setBinding((opts, value) -> opts.hilosLenin = value, opts -> opts.hilosLenin)
+                        .setEnabledPredicate(() -> engineOpts.getData().engine == EngineSettings.Motor.LENIN)
+                        .setImpact(OptionImpact.MEDIUM)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                // [DELTA] (2026-10-29) MEJORAS VISUALES DEL WORLDGEN: son de LENIN (las aplica el
+                // coral, que es el camino GPU). En MARX se apagan en gris en vez de mentir con un
+                // interruptor que no cambia nada. CAMBIAN EL MUNDO => etiqueta roja en el tooltip.
+                .add(OptionImpl.createBuilder(int.class, engineOpts)
+                        .setId(StandardOptions.Option.WORLDGEN_BIOMAS_FRANJA)
+                        .setName(Component.translatable("organellium.options.worldgen.biomas_franja.name"))
+                        .setTooltipSupplier(() -> avisoMundo()
+                                .append("\n\n")
+                                .append(Component.translatable("organellium.options.worldgen.biomas_franja.tooltip")))
+                        .setControl(option -> new SliderControl(option, 0, 16, 1, ControlValueFormatter.number()))
+                        .setBinding((opts, value) -> opts.biomasFranja = value, opts -> opts.biomasFranja)
+                        .setEnabledPredicate(() -> engineOpts.getData().engine == EngineSettings.Motor.LENIN)
+                        .setImpact(OptionImpact.HIGH)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .add(OptionImpl.createBuilder(boolean.class, engineOpts)
+                        .setId(StandardOptions.Option.WORLDGEN_BIOMAS_DITHER)
+                        .setName(Component.translatable("organellium.options.worldgen.biomas_dither.name"))
+                        .setTooltipSupplier(() -> avisoMundo()
+                                .append("\n\n")
+                                .append(Component.translatable("organellium.options.worldgen.biomas_dither.tooltip")))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.biomasDither = value, opts -> opts.biomasDither)
+                        .setEnabledPredicate(() -> engineOpts.getData().engine == EngineSettings.Motor.LENIN)
+                        .setImpact(OptionImpact.HIGH)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .add(OptionImpl.createBuilder(boolean.class, engineOpts)
+                        .setId(StandardOptions.Option.WORLDGEN_BIOMAS_CORONA)
+                        .setName(Component.translatable("organellium.options.worldgen.biomas_corona.name"))
+                        .setTooltipSupplier(() -> avisoMundo()
+                                .append("\n\n")
+                                .append(Component.translatable("organellium.options.worldgen.biomas_corona.tooltip")))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.biomasCorona = value, opts -> opts.biomasCorona)
+                        .setEnabledPredicate(() -> engineOpts.getData().engine == EngineSettings.Motor.LENIN)
+                        .setImpact(OptionImpact.HIGH)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .add(OptionImpl.createBuilder(int.class, engineOpts)
+                        .setId(StandardOptions.Option.WORLDGEN_OCEANOS_PROFUNDIDAD)
+                        .setName(Component.translatable("organellium.options.worldgen.oceanos_profundidad.name"))
+                        .setTooltipSupplier(() -> avisoMundo()
+                                .append("\n\n")
+                                .append(Component.translatable("organellium.options.worldgen.oceanos_profundidad.tooltip")))
+                        .setControl(option -> new SliderControl(option, 0, 24, 1, ControlValueFormatter.number()))
+                        .setBinding((opts, value) -> opts.oceanosProfundidad = value, opts -> opts.oceanosProfundidad)
+                        .setEnabledPredicate(() -> engineOpts.getData().engine == EngineSettings.Motor.LENIN)
+                        .setImpact(OptionImpact.HIGH)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .add(OptionImpl.createBuilder(int.class, engineOpts)
+                        .setId(StandardOptions.Option.WORLDGEN_OCEANOS_TRANSICION)
+                        .setName(Component.translatable("organellium.options.worldgen.oceanos_transicion.name"))
+                        .setTooltipSupplier(() -> avisoMundo()
+                                .append("\n\n")
+                                .append(Component.translatable("organellium.options.worldgen.oceanos_transicion.tooltip")))
+                        .setControl(option -> new SliderControl(option, 8, 128, 8, ControlValueFormatter.number()))
+                        .setBinding((opts, value) -> opts.oceanosTransicion = value, opts -> opts.oceanosTransicion)
+                        .setEnabledPredicate(() -> engineOpts.getData().engine == EngineSettings.Motor.LENIN)
+                        .setImpact(OptionImpact.MEDIUM)
                         .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
                         .build())
                 .build());
