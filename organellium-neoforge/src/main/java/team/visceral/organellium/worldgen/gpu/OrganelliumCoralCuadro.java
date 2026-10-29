@@ -541,7 +541,11 @@ public final class OrganelliumCoralCuadro {
         // [DELTA] (2026-10-26) B1-FASE 1: con el flag, las tablas se ensamblan en el device y
         // `aplicarEnDispositivo` las consume SIN subirlas. Cualquier fallo cae al camino CPU
         // (mismos valores; el device solo evita el bucle y los 5 uploads).
-        long[] tablasDev = OrganelliumCoralRinon.ENSAMBLE_RINON
+        // [DELTA] (2026-10-29) V1-b: con la FRANJA encendida NO se usa el camino residente. Sus
+        // tablas se suben una vez y no llevan vecino, asi que el dither no se aplicaria y el
+        // mundo cambiaria de forma segun por donde pasara el chunk. Un solo camino, siempre el
+        // de host, y el coste es el upload que ya se pagaba antes de la fase 1. (x_x)
+        long[] tablasDev = OrganelliumCoralRinon.ENSAMBLE_RINON && !OrganelliumBiomas.encendido()
                 ? tablasReglasEnDispositivo(bx0, bz0, bx, bz, cons.alturas, a,
                         programa.ruidosPorColumna(), tablero)
                 : null;
@@ -1341,6 +1345,10 @@ public final class OrganelliumCoralCuadro {
     /** [DELTA] (2026-10-26) Cuantos biomas de piel se vuelcan (el sintoma de la arena roja). */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_BIOMA =
             new java.util.concurrent.atomic.AtomicInteger();
+
+    /** [DELTA] (2026-10-29) Cuantas celdas vuelcan el reparto del dither (8). */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA_DITHER =
+            new java.util.concurrent.atomic.AtomicInteger();
     
     /** [DELTA] (2026-10-26) Kill-switch de las REGLAS DE SUPERFICIE (biseccion, default ON). */
     private static final boolean REGLAS =
@@ -1644,6 +1652,10 @@ public final class OrganelliumCoralCuadro {
         float[] secundario = new float[n];
         int[] minSuperficie = new int[n];
         long[] bits = new long[n];
+        // [DELTA] (2026-10-29) V1-b: los dos arrays del dither, solo si la franja esta encendida.
+        // Con franja=0 quedan null y el kernel sigue con UNA sola evaluacion, como siempre. (o_-)
+        long[] bitsVecino = OrganelliumBiomas.encendido() ? new long[n] : null;
+        byte[] peso = OrganelliumBiomas.encendido() ? new byte[n] : null;
         float[] ruidos = new float[n * Math.max(1, ruidosPorCol)];
         // [DELTA] (2026-10-22) EL BIOMA SE CACHEA POR QUART (x>>2, z>>2).
         // POR QUE (medido): `a.bioma().en(wx,wz)` es `BiomeSource.getNoiseBiome` = 6 ruidos de
@@ -1783,6 +1795,16 @@ public final class OrganelliumCoralCuadro {
                     mascara |= 1L << OrganelliumCoralReglas.BIT_PENDIENTE;
                 }
                 bits[col] = mascara;
+
+                // [DELTA] (2026-10-29) V1-b: MASCARA DEL VECINO + PESO, aqui y no en otro sitio
+                // porque aqui ya estan la tabla de mascaras y el id de bioma de la columna. El
+                // vecino lo calculo `hostPorColumna`, que es quien tiene el cache de bioma para
+                // mirar a +-4 bloques. Solo con la franja encendida. (o_-)
+                if (bitsVecino != null && host.vecino != null) {
+                    int idVecino = host.vecino[col];
+                    bitsVecino[col] = idVecino >= 0 ? tablaBiomas.mascara(idVecino) : 0L;
+                    peso[col] = host.peso[col];
+                }
                 // [DELTA] (2026-10-26) LA MASCARA Y EL BIOMA DE LA MISMA COLUMNA. Si una columna
                 // `beach` trae el bit de badlands encendido, el fallo esta en la mascara
                 // (`TablaBiomas`/`predicadoDeBioma`); si viene apagado y aun sale red_sand, el fallo
@@ -1820,9 +1842,33 @@ public final class OrganelliumCoralCuadro {
             MASCARA_X = baseX;
             MASCARA_Z = baseZ;
         }
+        // [DELTA] (2026-10-29) SONDA DEL DITHER, con FLAG PROPIO y en el punto de llamada: si no
+        // hay numero, la capa esta SIN MEDIR y "el dither funciona" seria una opinion. Publica
+        // cuantas columnas tienen vecino distinto y cuantas tienen MASCARA distinta (si el peso
+        // es alto pero la mascara es igual, el dither elige entre dos cosas identicas y no pinta
+        // nada: es el modo de fallo que este test acaba de cazar). (mu_mu)
+        if (bitsVecino != null && Boolean.getBoolean("organellium.biomas.sonda")
+                && SONDA_DITHER.incrementAndGet() <= 8) {
+            int conPeso = 0;
+            int mascaraDistinta = 0;
+
+            for (int i = 0; i < n; i++) {
+                if (peso[i] > 0) {
+                    conPeso++;
+                }
+
+                if (bitsVecino[i] != bits[i]) {
+                    mascaraDistinta++;
+                }
+            }
+
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU dither] celda({},{}) cols={} conPeso={} mascaraDistinta={} nodos={}",
+                    baseX, baseZ, n, conPeso, mascaraDistinta, nodosBioma.size());
+        }
+
         return new OrganelliumCoralReglas.Tablas(profundidad, secundario, minSuperficie, bits,
-                ruidos, Math.max(1, ruidosPorCol));
-    }
+                ruidos, Math.max(1, ruidosPorCol), bitsVecino, peso);    }
 
     /** [DELTA] (2026-10-26) La mascara de la ultima celda tabulada (solo para la sonda). */
     private static volatile long[] MASCARA_CELDA;
@@ -1841,6 +1887,21 @@ public final class OrganelliumCoralCuadro {
                       // el default: con la franja apagada no se paga ni una consulta de mas y el
                       // mundo sale igual que antes. (o_-)
                       int[] vecino, byte[] peso) {
+    }
+
+    /**
+     * [DELTA] (2026-10-29) CLAVE DEL CACHE DE BIOMA, en coordenadas ABSOLUTAS.
+     *
+     * <p>Empaqueta los tres quarts (x, z, y) en un {@code long}: 24 + 24 + 16 bits. Sirve para
+     * CUALQUIER coordenada del mundo (no solo las de la celda), que es lo que necesita la sonda
+     * del vecino del dither. El limite de 24 bits son 8,4 M de quarts = 33,5 M de bloques por
+     * eje, mas que la frontera del mundo (30 M), asi que no hay colisiones. (o_-)</p>
+     */
+    static long claveBioma(int wx, int wz, int y) {
+        long qx = (wx >> 2) & 0xFFFFFFL;
+        long qz = (wz >> 2) & 0xFFFFFFL;
+        long qy = (y >> 2) & 0xFFFFL;
+        return (qx << 40) | (qz << 16) | qy;
     }
 
     private static HostReglas hostPorColumna(int baseX, int baseZ, int bx, int bz, int[] alturas,
@@ -1881,9 +1942,12 @@ public final class OrganelliumCoralCuadro {
                 long tb = System.nanoTime();
                 int idBioma = -1;
                 if (a.bioma() != null) {
-                    int qi = ((wx - baseX) >> 2) + quartX * ((wz - baseZ) >> 2);
-                    // [DELTA] (2026-10-26) La Y entra en la clave: misma cuantizacion que vanilla.
-                    long claveBioma = ((long) qi << 32) | ((alturas[col] >> 2) & 0xFFFFFFFFL);
+                    // [DELTA] (2026-10-29) CLAVE ABSOLUTA (antes era relativa a la celda).
+                    // POR QUE: el vecino del dither mira a +-4 bloques y puede caer FUERA de la
+                    // celda; con la clave relativa `(wx-baseX)>>2` da negativo y acertaba en la
+                    // fila de al lado => el dither usaba el bioma de una columna cualquiera y
+                    // salia un terreno plausible y falso, sin un solo error en el log. (x_x)
+                    long claveBioma = claveBioma(wx, wz, alturas[col]);
                     Integer ya = biomasCelda.get(claveBioma);
                     idBioma = ya != null ? ya : -1;
                     if (ya == null) {
@@ -1952,10 +2016,20 @@ public final class OrganelliumCoralCuadro {
                     for (int d = 0; d < 4; d++) {
                         int nx = wx + (d == 0 ? OrganelliumBiomas.PASO : (d == 1 ? -OrganelliumBiomas.PASO : 0));
                         int nz = wz + (d == 2 ? OrganelliumBiomas.PASO : (d == 3 ? -OrganelliumBiomas.PASO : 0));
-                        int qi = ((nx - baseX) >> 2) + quartX * ((nz - baseZ) >> 2);
-                        long clave = ((long) qi << 32) | ((y >> 2) & 0xFFFFFFFFL);
+                        long clave = claveBioma(nx, nz, y);
                         Integer ya = biomasCelda.get(clave);
-                        int idVecino = ya != null ? ya : -1;
+                        int idVecino;
+
+                        if (ya != null) {
+                            idVecino = ya;
+                        } else {
+                            // [DELTA] (2026-10-29) En el borde de la celda el vecino NO esta en
+                            // el cache: hay que preguntarlo. Es solo el anillo del borde y solo
+                            // con la franja encendida; antes se leia una fila equivocada y el
+                            // dither mezclaba biomas que no tocan. (mu_mu)
+                            idVecino = tablaBiomas.id(a.bioma().en(nx, nz, y));
+                            biomasCelda.put(clave, idVecino);
+                        }
 
                         if (idVecino >= 0 && idVecino != propio) {
                             distintos++;
@@ -1974,7 +2048,7 @@ public final class OrganelliumCoralCuadro {
             // [DELTA] (2026-10-29) V1-c: suavizado de la corona. Va DESPUES de tener el peso y
             // MODIFICA `alturas`, que es la altura del terreno: es la pieza que quita el escalon
             // que el dither no tapa. Apagada por defecto. (o_-)
-            if (OrganelliumBiomas.CORONA) {
+            if (OrganelliumBiomas.corona()) {
                 OrganelliumBiomas.suavizarCorona(alturas, bx, bz, peso);
             }
         }

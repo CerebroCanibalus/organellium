@@ -26,8 +26,14 @@ public final class OrganelliumBiomas {
     /**
      * Ancho de la franja en bloques. **0 = APAGADO** (default): con 0 no se calcula nada y el
      * mundo sale exactamente igual que antes de esta campana. (mu_mu)
+     *
+     * <p>[DELTA] (2026-10-29) LEE VIGENTE, no al cargar la clase. Es la ley L18: una bandera
+     * guardada en `static final` no la puede cambiar nadie despues (ni el test de paridad, ni el
+     * jugador), y entonces el test mide el default y cree que midio la mejora. (x_x)</p>
      */
-    public static final int FRANJA = Math.max(0, Integer.getInteger("organellium.biomas.franja", 0));
+    public static int franja() {
+        return Math.max(0, Integer.getInteger("organellium.biomas.franja", 0));
+    }
 
     /** Paso de muestreo del vecino: el bioma se cuantiza cada 4 bloques en vanilla. */
     public static final int PASO = 4;
@@ -36,13 +42,21 @@ public final class OrganelliumBiomas {
      * [DELTA] (2026-10-29) V1-c: suavizar la corona en la franja. **APAGADO por defecto**: cambia
      * la altura del terreno, o sea que cambia el mundo, y no se enciende sin medir. (mu_mu)
      */
-    public static final boolean CORONA = Boolean.getBoolean("organellium.biomas.corona");
+    public static boolean corona() {
+        return Boolean.getBoolean("organellium.biomas.corona");
+    }
 
     /**
      * [DELTA] (2026-10-29) V1-a/b: elegir el bloque del bioma vecino por hash con probabilidad =
      * peso. **APAGADO por defecto**, misma razon. (mu_mu)
+     *
+     * <p>OJO: es INDEPENDIENTE de {@link #franja()}. Con franja&gt;0 y dither=false solo se mide la
+     * frontera (y se suaviza la corona si {@link #corona()}); el bloque no se mezcla. Son dos
+     * piezas con dos interruptores, no una con dos nombres. (o_-)</p>
      */
-    public static final boolean DITHER = Boolean.getBoolean("organellium.biomas.dither");
+    public static boolean dither() {
+        return Boolean.getBoolean("organellium.biomas.dither");
+    }
 
     private OrganelliumBiomas() {
     }
@@ -93,7 +107,7 @@ public final class OrganelliumBiomas {
      * ¿Esta encendida la franja? Si no, `hostPorColumna` no paga ni una consulta de mas.
      */
     public static boolean encendido() {
-        return FRANJA > 0;
+        return franja() > 0;
     }
 
     /**

@@ -711,6 +711,10 @@ neoForge {
         "organellium.biomas.corona",
         "organellium.biomas.dither",
         "organellium.biomas.franja",
+        // [DELTA] (2026-10-29) Sonda del reparto del dither: cuantas columnas tienen vecino y
+        // cuantas tienen MASCARA distinta. Sin ella, "el dither funciona" seria una opinion.
+        // (mu_mu)
+        "organellium.biomas.sonda",
         "organellium.lod.sonda",
         "organellium.oceanos.profundidad",
         "organellium.oceanos.transicion",

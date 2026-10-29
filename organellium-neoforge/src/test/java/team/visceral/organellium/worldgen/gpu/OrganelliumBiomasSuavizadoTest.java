@@ -109,7 +109,7 @@ class OrganelliumBiomasSuavizadoTest {
     /** Las dos piezas que cambian el mundo estan APAGADAS por defecto. */
     @Test
     void coronaYDitherApagadosPorDefecto() {
-        assertEquals(false, OrganelliumBiomas.CORONA);
-        assertEquals(false, OrganelliumBiomas.DITHER);
+        assertEquals(false, OrganelliumBiomas.corona());
+        assertEquals(false, OrganelliumBiomas.dither());
     }
 }

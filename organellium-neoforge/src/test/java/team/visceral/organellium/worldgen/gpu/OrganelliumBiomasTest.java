@@ -40,7 +40,7 @@ class OrganelliumBiomasTest {
     /** Por defecto la franja esta APAGADA: con 0 el mundo sale igual que antes de esta campana. */
     @Test
     void porDefectoLaFranjaEstaApagada() {
-        assertEquals(0, OrganelliumBiomas.FRANJA);
+        assertEquals(0, OrganelliumBiomas.franja());
         assertFalse(OrganelliumBiomas.encendido());
     }
 

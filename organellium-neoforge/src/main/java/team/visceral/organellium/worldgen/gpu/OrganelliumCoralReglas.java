@@ -78,7 +78,16 @@ public final class OrganelliumCoralReglas {
      * [DELTA] Las tablas POR COLUMNA de la celda (el indice de columna es {@code x + blocksX*z}).
      */
     public record Tablas(int[] profundidad, float[] secundario, int[] minSuperficie,
-                         long[] bits, float[] ruidos, int ruidosPorColumna) {
+                         long[] bits, float[] ruidos, int ruidosPorColumna,
+                         // [DELTA] (2026-10-29) V1-b: mascara del bioma VECINO y peso de frontera
+                         // por columna. Null cuando la franja esta apagada (default). (o_-)
+                         long[] bitsVecino, byte[] peso) {
+
+        /** Constructor sin dither: la franja esta apagada y no hay vecino que mezclar. */
+        public Tablas(int[] profundidad, float[] secundario, int[] minSuperficie,
+                      long[] bits, float[] ruidos, int ruidosPorColumna) {
+            this(profundidad, secundario, minSuperficie, bits, ruidos, ruidosPorColumna, null, null);
+        }
     }
 
     /** [DELTA] El programa compilado del arbol de reglas (la fuente CL + cuantos ruidos usa). */
@@ -111,6 +120,21 @@ public final class OrganelliumCoralReglas {
 
     /** [DELTA] El kernel de la maquina de estados (una columna por work-item). */
     private static final String KERNEL = """
+            // [DELTA] (2026-10-29) V1-b: HASH POSICIONAL DEL DITHER. Tiene que dar EL MISMO numero
+            // que OrganelliumBiomas.hash (Java): enteros de 32 bits con desbordamiento, sin long ni
+            // coma flotante (las reglas de conversion no son las mismas).
+            //
+            // OJO CON EL SIGNO: en Java `>>>` es desplazamiento LOGICO. En C, `>>` sobre un `int`
+            // con signo es ARITMETICO (mete el bit de signo), asi que con valores negativos da
+            // otro numero. Medido: 51 bloques de frontera pintados al reves (grass_block donde iba
+            // red_sand). Por eso el calculo va en `uint`, que es 32 bits sin signo en los dos
+            // lados y el desplazamiento coincide. (x_x)
+            inline int org_hash(int x, int y, int z) {
+                uint h = (uint)x * 374761393u + (uint)y * 668265263u + (uint)z * 1274126177u;
+                h = (h ^ (h >> 13)) * 1103515245u;
+                return (int)(h ^ (h >> 16));
+            }
+
             __kernel void reglas_superficie(__global uchar *bloques,
                                             __global const int *corona,
                                             __global const int *profundidad,
@@ -118,6 +142,9 @@ public final class OrganelliumCoralReglas {
                                             __global const int *minSuperficie,
                                             __global const long *bits,
                                             __global const float *ruidos,
+                                            __global const long *bitsVecino,
+                                            __global const uchar *peso,
+                                            const int dither,
                                             const int blocksX, const int blocksY, const int blocksZ,
                                             const int bx0, const int by0, const int bz0,
                                             const int idRoca, const int idAgua, const int idLava,
@@ -160,8 +187,36 @@ public final class OrganelliumCoralReglas {
                         sda++;
                         int sdb = wy - sdbBase + 1;
                         if (id == idRoca) {
-                            int nuevo = __RAIZ__(bx0 + x, wy, bz0 + z, sd, sda, sdb, wh,
+                            // [DELTA] (2026-10-29) V1-b DITHER: la misma regla que aplicarEnCpu.
+                            // Dos evaluaciones SOLO con peso y vecino; si el elegido no aplica (-1)
+                            // se usa el otro, porque un hueco sin pintar se ve peor que la frontera
+                            // dura. (o_-)
+                            int nuevo;
+
+                            // [DELTA] (2026-10-29) El ternario NO lee cuando `dither` es 0: en C
+                            // solo se evalua la rama tomada. Asi, con la franja apagada (default),
+                            // no se toca ni un byte de los buffers del dither, que ni existen.
+                            // (x_x)
+                            uchar w = dither != 0 ? peso[col] : (uchar)0;
+                            long bv = dither != 0 ? bitsVecino[col] : 0L;
+
+                            if (w > 0 && bv != 0) {
+                                int propio = __RAIZ__(bx0 + x, wy, bz0 + z, sd, sda, sdb, wh,
+                                                     sec, minsurf, b, ruidos, rbase);
+                                int otro = __RAIZ__(bx0 + x, wy, bz0 + z, sd, sda, sdb, wh,
+                                                   sec, minsurf, bv, ruidos, rbase);
+                                int usarOtro = (org_hash(bx0 + x, wy, bz0 + z) & 0xFF) < (int)w;
+
+                                nuevo = usarOtro ? otro : propio;
+
+                                if (nuevo < 0) {
+                                    nuevo = usarOtro ? propio : otro;
+                                }
+                            } else {
+                                nuevo = __RAIZ__(bx0 + x, wy, bz0 + z, sd, sda, sdb, wh,
                                                  sec, minsurf, b, ruidos, rbase);
+                            }
+
                             if (nuevo >= 0) { bloques[idx] = (uchar)nuevo; }
                         }
                     }
@@ -354,8 +409,17 @@ public final class OrganelliumCoralReglas {
                 || err.get(0) != CL10.CL_SUCCESS) {
             throw new IllegalStateException("clCreateBuffer(reglas) fallo (err=" + err.get(0) + ")");
         }
+        // [DELTA] (2026-10-29) V1-b: los dos buffers del dither. Con la franja APAGADA (default)
+        // no se crean: se pasa NULL, que es legal para un puntero de kernel siempre que no se
+        // desreferencie, y el kernel no lo hace porque su `dither` vale 0. Asi la mejora no
+        // cuesta ni una reserva cuando esta apagada. (o_-)
+        boolean conDither = OrganelliumBiomas.dither() && t.bitsVecino() != null
+                && t.peso() != null;
+        long bufBitsVecino = conDither ? longs(ctx, t.bitsVecino(), err) : 0L;
+        long bufPeso = conDither ? bytesBuf(ctx, t.peso()) : 0L;
         try {
             aplicarEnBufs(dev, prog, bufProf, bufSec, bufMin, bufBits, bufRuidos,
+                    bufBitsVecino, bufPeso, conDither ? 1 : 0,
                     bufBloques, bufCorona, blocksX, blocksY, blocksZ, bx0, by0, bz0,
                     idRoca, idAgua, idLava, idAire, Math.max(1, t.ruidosPorColumna()));
         } finally {
@@ -364,6 +428,14 @@ public final class OrganelliumCoralReglas {
             CL10.clReleaseMemObject(bufMin);
             CL10.clReleaseMemObject(bufBits);
             CL10.clReleaseMemObject(bufRuidos);
+
+            if (bufBitsVecino != 0L) {
+                CL10.clReleaseMemObject(bufBitsVecino);
+            }
+
+            if (bufPeso != 0L) {
+                CL10.clReleaseMemObject(bufPeso);
+            }
         }
     }
 
@@ -375,6 +447,7 @@ public final class OrganelliumCoralReglas {
     static void aplicarEnBufs(OrganelliumGpuDevice dev, Programa prog,
                               long bufProf, long bufSec, long bufMin, long bufBits,
                               long bufRuidos,
+                              long bufBitsVecino, long bufPeso, int dither,
                               long bufBloques, long bufCorona,
                               int blocksX, int blocksY, int blocksZ,
                               int bx0, int by0, int bz0,
@@ -390,6 +463,12 @@ public final class OrganelliumCoralReglas {
         CL10.clSetKernelArg1p(kern, a++, bufMin);
         CL10.clSetKernelArg1p(kern, a++, bufBits);
         CL10.clSetKernelArg1p(kern, a++, bufRuidos);
+        // [DELTA] (2026-10-29) V1-b: el ORDEN manda. Estos dos van justo despues de `ruidos`
+        // porque asi los declara la firma del kernel; si se cuelan en otro sitio, OpenCL no se
+        // queja y el kernel lee basura. (x_x)
+        CL10.clSetKernelArg1p(kern, a++, bufBitsVecino);
+        CL10.clSetKernelArg1p(kern, a++, bufPeso);
+        CL10.clSetKernelArg1i(kern, a++, dither);
         CL10.clSetKernelArg1i(kern, a++, blocksX);
         CL10.clSetKernelArg1i(kern, a++, blocksY);
         CL10.clSetKernelArg1i(kern, a++, blocksZ);
@@ -419,6 +498,12 @@ public final class OrganelliumCoralReglas {
                                      int idRoca, int idAgua, int idLava, int idAire,
                                      int ruidosPorColumna) {
         aplicarEnBufs(dev, prog, bufProf, bufSec, bufMin, bufBits, bufRuidos,
+                // [DELTA] (2026-10-29) V1-b: el camino residente NO lleva el dither (sus tablas
+                // se suben una vez y no tienen vecino). Se pasa NULL y `dither=0`, y el que
+                // elige camino (OrganelliumCoralCuadro) fuerza el de host cuando la franja esta
+                // encendida. UN camino solo: dos caminos con distinto resultado es como aparecio
+                // la divergencia de 16.384 bloques de los oceanos. (x_x)
+                0L, 0L, 0,
                 bufBloques, bufCorona, blocksX, blocksY, blocksZ, bx0, by0, bz0,
                 idRoca, idAgua, idLava, idAire, ruidosPorColumna);
     }
@@ -726,7 +811,7 @@ public final class OrganelliumCoralReglas {
                             // hash. Solo cuando la franja esta encendida Y esta columna tiene
                             // vecino: en el 90 % del mundo esto es UNA sola llamada, como siempre.
                             // El hash es el MISMO que el del kernel (enteros de 32 bits). (o_-)
-                            if (OrganelliumBiomas.DITHER && peso != null && bitsVecino != null
+                            if (OrganelliumBiomas.dither() && peso != null && bitsVecino != null
                                     && (peso[col] & 0xFF) > 0 && bitsVecino[col] != 0) {
                                 Integer propio = evalRegla(reglas, paleta, bx0 + x, wy, bz0 + z,
                                         sd, sda, sdb, wh, sec, minsurf, b, t.ruidos(), rbase,

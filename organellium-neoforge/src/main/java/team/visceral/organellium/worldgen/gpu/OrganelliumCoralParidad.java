@@ -121,6 +121,11 @@ public final class OrganelliumCoralParidad {
         int[] topes = OrganelliumCoralCuadro.topesDelMundo(sinReglas, idAire);
         return OrganelliumCoralReglas.aplicarEnCpu(a.reglas(), paleta.idPorEstado(), tablasReglas,
                 ids, topes, bx, by, bz, bx0, by0, bz0, idRoca, idAgua, idLava, idAire,
-                nombre -> a.estado().getOrCreateRandomFactory(nombre), a.minGenY(), a.genDepth());
+                nombre -> a.estado().getOrCreateRandomFactory(nombre), a.minGenY(), a.genDepth(),
+                // [DELTA] (2026-10-29) V1-b: el espejo de CPU tiene que aplicar el MISMO dither.
+                // Si se quedara con la sobrecarga sin el, la GPU mezclaria biomas y la CPU no, y
+                // el mundo cambiaria segun por donde pasara el chunk. Van los dos o no va ninguno.
+                // (x_x)
+                tablasReglas.bitsVecino(), tablasReglas.peso());
     }
 }
