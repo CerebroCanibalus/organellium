@@ -116,7 +116,10 @@ public final class ArbolGenerador {
         int desvioZ = entero(semilla, 2, 3) - 1;
         int extraCopa = entero(semilla, 3, 2);
         for (int dy = desde; dy <= alto; dy++) {
-            int r = r0 + (dy == desde ? extraCopa : 0) - (dy - desde) / 2;
+            // [DELTA] (2026-10-29) LA COPA SE AFILABA HACIA ARRIBA (mas ancha abajo): se veia como un
+            // disco flotando sobre un tronco pelado. Ahora crece hacia la copa y el casquete superior es
+            // el mas ancho, como vanilla. Mismo cambio en rboles.cl o difs=0 se rompe. (x_x)
+            int r = r0 - (alto - dy) / 2 + (dy == alto ? extraCopa : 0);
             if (r < 0) {
                 break;
             }

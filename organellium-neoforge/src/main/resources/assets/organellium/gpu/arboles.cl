@@ -126,7 +126,9 @@ __kernel void arboles(__global const int* params,
     int extraCopa = entero(semilla, 3, 2);
 
     for (int dy = desde; dy <= alto; dy++) {
-        int r = r0 + ((dy == desde) ? extraCopa : 0) - (dy - desde) / 2;
+        // La copa CRECE hacia arriba: antes decrecia y se veia como un disco invertido sobre el tronco.
+        // Tiene que coincidir EXACTAMENTE con ArbolGenerador o difs=0 se rompe. (x_x)
+        int r = r0 - (alto - dy) / 2 + ((dy == alto) ? extraCopa : 0);
         if (r < 0) {
             break;
         }
