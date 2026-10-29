@@ -24,7 +24,7 @@
 
 #import <organellium:include/chunk_matrices.glsl>
 
-layout(std430, binding = 0) readonly buffer LodCeldas {
+layout(std430, binding = 10) readonly buffer LodCeldas {
     uvec4 celdas[];
 };
 
