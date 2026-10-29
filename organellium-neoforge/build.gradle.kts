@@ -1679,6 +1679,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // Ferrumius: clases FFM preview requieren el flag en runtime.
             jvmArguments.add("--enable-preview")
             systemProperty("organellium.enableGameTest", "true")
+            // [DELTA] (2026-10-29) EL BANCO ESTABA VACIO: sin esta propiedad NeoForge registra
+            // "Enabled Gametest Namespaces: []" y el cliente se queda EN EL MENU sin correr un solo
+            // test. `--gametest` no lo lee nadie ("Completely ignored arguments"), asi que la suite
+            // llevaba tiempo sin ejecutarse de verdad. Se reenvia desde la CLI con default.
+            systemProperty("neoforge.enabledGameTestNamespaces",
+                providers.systemProperty("neoforge.enabledGameTestNamespaces").getOrElse("organellium,ferrumius"))
             // P6 (2026-10-05): sin estos systemProperty el flag se queda en el daemon de
             // Gradle y el gametest prueba el DEFAULT (mismo bug que los 23 flags).
             systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
@@ -1715,6 +1721,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             jvmArguments.add("--enable-preview")
             systemProperty("organellium.enableGameTest", "true")
             systemProperty("organellium.runAutomatedTests", "true")
+            // [DELTA] (2026-10-29) mismo agujero que en gameTestClient: sin namespaces no se
+            // registra ni un test. Ver el comentario de alli. (o_o)
+            systemProperty("neoforge.enabledGameTestNamespaces",
+                providers.systemProperty("neoforge.enabledGameTestNamespaces").getOrElse("organellium,ferrumius"))
             // [DELTA v10] Los gametests deben correr sobre el renderer NUEVO (Vulkan), no
             // sobre el default gl/Embeddium del reforward. Override de sesion disponible.
             systemProperty("organellium.render.backend",

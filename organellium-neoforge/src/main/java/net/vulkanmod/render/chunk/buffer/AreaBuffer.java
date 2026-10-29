@@ -161,6 +161,17 @@ public class AreaBuffer {
 
         int increment = Math.max(minIncrement, uploadSize << 1);
 
+        // [DELTA] (2026-10-29) F3-lite: DOBLAR en vez de crecer a tirones.
+        // Medido con [arena]: el asignador reallocaba 7-14 veces por segundo y cada reallocacion
+        // copia el buffer ENTERO (copyBuffer), o sea 31-46 MB/s de churn con un pico de 11,9 MB.
+        // Con crecimiento geometrico la cuenta de copias pasa de lineal a logaritmica y el regimen
+        // se queda en cero sin tocar el modelo de slots (que es F3 completo, campana aparte). (^-^)
+        int doubled = oldSize;
+
+        if (doubled > increment) {
+            increment = doubled;
+        }
+
         if (increment < uploadSize)
             throw new RuntimeException(String.format("Size increment %d < %d (Upload size)", increment, uploadSize));
 
