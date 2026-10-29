@@ -45,11 +45,15 @@ public class RenderRegion implements BlockAndTintGetter {
 
     private TintCache tintCache;
 
+    // [DELTA] (2026-10-28) H7: paletas de bioma de las 3x3 columnas (ver SectionBiomes). (o_o)
+    private final SectionBiomes biomes;
+
     private final Map<BlockPos, BlockEntity> blockEntityMap;
 
     private final Function<BlockPos, BlockState> blockStateGetter;
 
-    RenderRegion(Level level, int x, int y, int z, PalettedContainer<BlockState>[] blockData, DataLayer[][] lightData, Map<BlockPos, BlockEntity> blockEntityMap) {
+    RenderRegion(Level level, int x, int y, int z, PalettedContainer<BlockState>[] blockData, DataLayer[][] lightData,
+                 Map<BlockPos, BlockEntity> blockEntityMap, SectionBiomes biomes) {
         this.level = level;
 
         this.minSecX = x - 1;
@@ -65,6 +69,7 @@ public class RenderRegion implements BlockAndTintGetter {
         this.blockDataContainers = blockData;
         this.lightData = lightData;
         this.blockEntityMap = blockEntityMap;
+        this.biomes = biomes;
 
         this.blockData = new BlockState[BLOCK_COUNT];
 
@@ -125,7 +130,8 @@ public class RenderRegion implements BlockAndTintGetter {
 
     public void initTintCache(TintCache tintCache) {
         this.tintCache = tintCache;
-        this.tintCache.init(blendRadius, minSecX + 1, minSecY + 1, minSecZ + 1);
+        // [DELTA] (2026-10-28) H7: el cache de tinte recibe las paletas de bioma de esta region. (o_o)
+        this.tintCache.init(blendRadius, minSecX + 1, minSecY + 1, minSecZ + 1, this.biomes);
     }
 
     public BlockState getBlockState(BlockPos blockPos) {

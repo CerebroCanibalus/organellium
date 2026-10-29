@@ -1,10 +1,14 @@
 package net.vulkanmod.render.chunk.build;
 
 import it.unimi.dsi.fastutil.longs.Long2ReferenceLinkedOpenHashMap;
+import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -85,7 +89,40 @@ public class RenderRegionBuilder {
             }
         }
 
-        return new RenderRegion(level, secX, secY, secZ, blockData, lightData, entityMap);
+        return new RenderRegion(level, secX, secY, secZ, blockData, lightData, entityMap,
+                collectBiomes(level, secX, secY, secZ));
+    }
+
+    /**
+     * [DELTA] (2026-10-28) H7: las 9 paletas de bioma de las 3x3 columnas, recogidas UNA vez por
+     * region. Se guardan por REFERENCIA (igual que los DataLayer de la luz y por el mismo motivo: el
+     * mesher ya leia la paleta viva), asi que esto no cuesta copias. (o_o)
+     */
+    private SectionBiomes collectBiomes(Level level, int secX, int secY, int secZ) {
+        SectionBiomes biomes = new SectionBiomes(secX - 1, secZ - 1, defaultBiome(level));
+
+        for (int x = secX - 1; x <= secX + 1; ++x) {
+            for (int z = secZ - 1; z <= secZ + 1; ++z) {
+                LevelChunk chunk = getLevelChunk(level, x, z);
+                LevelChunkSection[] sections = chunk.getSections();
+                int sectionIdx = level.getSectionIndexFromSectionY(secY);
+
+                LevelChunkSection section = sectionIdx >= 0 && sectionIdx < sections.length
+                        ? sections[sectionIdx]
+                        : null;
+
+                biomes.set(x - (secX - 1), z - (secZ - 1), section == null ? null : section.getBiomes());
+            }
+        }
+
+        return biomes;
+    }
+
+    /** Fallback de la ventana 3x3: es el mismo que usa el cerebro (plains). (u_u) */
+    private static Holder<Biome> defaultBiome(Level level) {
+        return level.registryAccess()
+                .registryOrThrow(Registries.BIOME)
+                .getHolderOrThrow(Biomes.PLAINS);
     }
 
     private DataLayer[] getSectionDataLayers(Level level, SectionPos pos) {
