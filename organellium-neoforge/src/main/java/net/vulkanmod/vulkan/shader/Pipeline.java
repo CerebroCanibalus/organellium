@@ -16,6 +16,7 @@ import net.vulkanmod.vulkan.Vulkan;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.framebuffer.RenderPass;
 import net.vulkanmod.vulkan.memory.MemoryManager;
+import net.vulkanmod.vulkan.memory.StorageBuffer;
 import net.vulkanmod.vulkan.memory.UniformBuffer;
 import net.vulkanmod.vulkan.shader.SPIRVUtils.SPIRV;
 import net.vulkanmod.vulkan.shader.SPIRVUtils.ShaderKind;
@@ -141,10 +142,47 @@ public abstract class Pipeline implements RenderPipeline {
     protected List<UBO> buffers;
     protected ManualUBO manualUBO;
     protected List<ImageDescriptor> imageDescriptors;
+
+    /**
+     * [DELTA] (2026-10-29) STORAGE BUFFERS (SSBO) del pipeline.
+     *
+     * <p>Antes de esto el motor solo sabia de UBOs y samplers, y un `layout(std430, ...)` en un
+     * shader GRAPHICS no tenia descriptor: el pool declaraba `UNIFORM_BUFFER_DYNAMIC` a pelo para
+     * todo lo que hubiera en `buffers`, asi que un `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER` no cabia y
+     * `vkAllocateDescriptorSets` habria fallado. El shader SI compilaba (GlslConverter deja pasar
+     * la linea por su `default`); lo que faltaba era el descriptor.</p>
+     *
+     * <p>La fuente del buffer va como SUPPLIER en el propio descriptor: asi `DescriptorSets` no
+     * necesita estado global para saber que bindear, y quien crea el pipeline decide. (o_-)</p>
+     */
+    protected List<StorageDescriptor> storageDescriptors = java.util.Collections.emptyList();
+
+    /**
+     * [DELTA] (2026-10-29) Un SSBO declarado por el pipeline.
+     *
+     * @param binding binding del `layout(std430, binding = N)` en el shader
+     * @param stages  stage flags de Vulkan (p.ej. `VK_SHADER_STAGE_VERTEX_BIT`)
+     * @param source  de donde sale el buffer al escribir el descriptor (explicito, sin globales)
+     */
+    public record StorageDescriptor(int binding, int stages,
+                                    java.util.function.Supplier<net.vulkanmod.vulkan.memory.StorageBuffer> source) {
+    }
     protected PushConstants pushConstants;
 
     public List<UBO> getBuffers() {
         return buffers;
+    }
+
+    /**
+     * [DELTA] (2026-10-29) Declara los SSBO de este pipeline.
+     *
+     * <p>Se llama DESPUES de crear el pipeline y ANTES del primer bind: los `DescriptorSets` se
+     * construyen de forma perezosa en el primer bind, asi que declararlos aqui es a tiempo. (o_-)</p>
+     */
+    public void setStorageDescriptors(List<StorageDescriptor> descriptors) {
+        this.storageDescriptors = descriptors == null
+                ? java.util.Collections.emptyList()
+                : descriptors;
     }
 
     public Pipeline(String name) {
@@ -166,7 +204,8 @@ public abstract class Pipeline implements RenderPipeline {
             // (`descriptorWrites.get(i)` con i corriendo) => los dos lados vuelven a coincidir. Y NO se
             // dimensiona por maxBinding+1: un hueco quedaria con descriptorType 0, que es
             // VK_DESCRIPTOR_TYPE_SAMPLER, o sea el binding 0 DUPLICADO => layout invalido.
-            int bindingCount = this.buffers.size() + this.imageDescriptors.size();
+            int bindingCount = this.buffers.size() + this.imageDescriptors.size()
+                    + this.storageDescriptors.size();
 
             VkDescriptorSetLayoutBinding.Buffer bindings =
                     VkDescriptorSetLayoutBinding.calloc(bindingCount, stack);
@@ -190,6 +229,18 @@ public abstract class Pipeline implements RenderPipeline {
                 samplerLayoutBinding.descriptorType(imageDescriptor.getType());
                 samplerLayoutBinding.pImmutableSamplers(null);
                 samplerLayoutBinding.stageFlags(imageDescriptor.getStages());
+            }
+
+            // [DELTA] (2026-10-29) SSBO: el tipo va literal porque no hay reflexion que lo diga
+            // (el parser no conoce `buffer`), y el stage lo declara quien crea el pipeline. (o_-)
+            for (StorageDescriptor storage : this.storageDescriptors) {
+                VkDescriptorSetLayoutBinding storageLayoutBinding = bindings.get(index++);
+
+                storageLayoutBinding.binding(storage.binding());
+                storageLayoutBinding.descriptorCount(1);
+                storageLayoutBinding.descriptorType(org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+                storageLayoutBinding.pImmutableSamplers(null);
+                storageLayoutBinding.stageFlags(storage.stages());
             }
 
             VkDescriptorSetLayoutCreateInfo layoutInfo = VkDescriptorSetLayoutCreateInfo.calloc(stack);
@@ -317,6 +368,7 @@ public abstract class Pipeline implements RenderPipeline {
         private boolean loggedNullView = false;
         private boolean loggedNullSet = false;
         private boolean loggedNullUBO = false;
+        private boolean loggedNullStorage = false;
 
         DescriptorSets(Pipeline pipeline) {
             this.pipeline = pipeline;
@@ -433,7 +485,9 @@ public abstract class Pipeline implements RenderPipeline {
 
             this.currentSet = this.sets.get(this.currentIdx);
 
-            VkWriteDescriptorSet.Buffer descriptorWrites = VkWriteDescriptorSet.calloc(pipeline.buffers.size() + pipeline.imageDescriptors.size(), stack);
+            VkWriteDescriptorSet.Buffer descriptorWrites = VkWriteDescriptorSet.calloc(
+                    pipeline.buffers.size() + pipeline.imageDescriptors.size()
+                            + pipeline.storageDescriptors.size(), stack);
             VkDescriptorBufferInfo.Buffer[] bufferInfos = new VkDescriptorBufferInfo.Buffer[pipeline.buffers.size()];
 
             int i = 0;
@@ -508,6 +562,40 @@ public abstract class Pipeline implements RenderPipeline {
                 ++i;
             }
 
+            // [DELTA] (2026-10-29) SSBO: se escribe con el buffer que diga su supplier. Sin offset
+            // dinamico (eso es solo de los UBO) y con el rango entero del buffer. Si el supplier no
+            // devuelve nada, se salta el write y se avisa UNA vez: un descriptor sin escribir
+            // revienta en el draw con un error de validacion que no dice de donde viene. (x_x)
+            for (StorageDescriptor storage : pipeline.storageDescriptors) {
+                StorageBuffer storageBuffer = storage.source().get();
+
+                if (storageBuffer == null) {
+                    if (!this.loggedNullStorage) {
+                        this.loggedNullStorage = true;
+                        Initializer.LOGGER.warn("Null storage buffer for pipeline {} binding {}",
+                                pipeline.name, storage.binding());
+                    }
+                    continue;
+                }
+
+                VkDescriptorBufferInfo.Buffer info = VkDescriptorBufferInfo.calloc(1, stack);
+                info.buffer(storageBuffer.getId());
+                info.offset(0);
+                info.range(storageBuffer.getBufferSize());
+
+                VkWriteDescriptorSet storageWrite = descriptorWrites.get(i);
+
+                storageWrite.sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+                storageWrite.dstBinding(storage.binding());
+                storageWrite.dstArrayElement(0);
+                storageWrite.descriptorType(org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+                storageWrite.descriptorCount(1);
+                storageWrite.pBufferInfo(info);
+                storageWrite.dstSet(currentSet);
+
+                ++i;
+            }
+
             vkUpdateDescriptorSets(DEVICE, descriptorWrites, null);
         }
 
@@ -533,7 +621,8 @@ public abstract class Pipeline implements RenderPipeline {
         }
 
         private void createDescriptorPool(MemoryStack stack) {
-            int size = pipeline.buffers.size() + pipeline.imageDescriptors.size();
+            int size = pipeline.buffers.size() + pipeline.imageDescriptors.size()
+                    + pipeline.storageDescriptors.size();
 
             VkDescriptorPoolSize.Buffer poolSizes = VkDescriptorPoolSize.calloc(size, stack);
 
@@ -542,7 +631,12 @@ public abstract class Pipeline implements RenderPipeline {
             for (i = 0; i < pipeline.buffers.size(); ++i) {
                 VkDescriptorPoolSize uniformBufferPoolSize = poolSizes.get(i);
 
-                uniformBufferPoolSize.type(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC);
+                // [DELTA] (2026-10-29) EL TIPO REAL, no un hardcode. El layout ya usaba
+                // `ubo.getType()` y el pool decia `UNIFORM_BUFFER_DYNAMIC` a pelo: si algun dia un
+                // buffer no era dinamico, pool y layout decian cosas distintas y el allocate
+                // fallaba con un error que no apunta aqui. Para todos los pipelines actuales
+                // (todos UBO dinamicos) esto es un NO-OP. (x_x)
+                uniformBufferPoolSize.type(pipeline.buffers.get(i).getType());
                 uniformBufferPoolSize.descriptorCount(this.poolSize);
             }
 
@@ -550,6 +644,14 @@ public abstract class Pipeline implements RenderPipeline {
                 VkDescriptorPoolSize textureSamplerPoolSize = poolSizes.get(i);
                 textureSamplerPoolSize.type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
                 textureSamplerPoolSize.descriptorCount(this.poolSize);
+            }
+
+            // [DELTA] (2026-10-29) SSBO en el pool: sin esta entrada, cualquier pipeline con
+            // storage buffer reventaba en vkAllocateDescriptorSets. (o_-)
+            for (; i < size; ++i) {
+                VkDescriptorPoolSize storagePoolSize = poolSizes.get(i);
+                storagePoolSize.type(org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+                storagePoolSize.descriptorCount(this.poolSize);
             }
 
             VkDescriptorPoolCreateInfo poolInfo = VkDescriptorPoolCreateInfo.calloc(stack);
