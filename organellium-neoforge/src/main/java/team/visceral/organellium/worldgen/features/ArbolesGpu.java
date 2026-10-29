@@ -83,9 +83,6 @@ public final class ArbolesGpu {
      * porque `clFinish` esperaba TODA la cola, incluida la produccion de celdas del coral. Con una
      * cola dedicada, `clFinish` espera solo lo nuestro. (x_x)</p>
      */
-    private static volatile long colaPropia;
-    private static volatile long colaPropiaPara = -1;
-
     private static final AtomicLong despachos = new AtomicLong();
 
     /**
@@ -209,7 +206,9 @@ public final class ArbolesGpu {
         int n = peticiones.size();
         int maxTotal = n * MAX_POR_ARBOL;
 
-        long cola = colaPropia(dev);
+        // COLA POR HILO: los hilos de copia son varios y cada uno tiene la suya. Compartir una sola
+        // hacia que el clFinish de uno esperase el trabajo de los otros (el problema de G34). (x_x)
+        long cola = dev.colaHilo();
         Taller t = taller(dev, prog, n, maxTotal);
         if (t == null) {
             return null;
@@ -283,11 +282,9 @@ public final class ArbolesGpu {
                 fallar("NDRange", e);
                 return null;
             }
-            e = clFinish(cola); // L25: el dato ya esta; leer bloqueante
-            if (e != CL_SUCCESS) {
-                fallar("finish", e);
-                return null;
-            }
+            // SIN clFinish: la cola es IN-ORDER (propiedadesCola solo anade profiling), asi que la
+            // primera lectura BLOQUEANTE ya espera al kernel. Un clFinish delante era un viaje
+            // host<->device entero de mas, y con 732 despachos eso se nota. (o_-)
 
             // 3) LECTURAS: el contador primero (16 B, dice cuanto hay), luego la salida de una vez.
             ByteBuffer cuentaLeida = t.hostContador;
@@ -484,34 +481,6 @@ public final class ArbolesGpu {
         t.capParams = 0;
         t.capSalida = 0;
         t.capCuenta = 0;
-    }
-
-    /**
-     * Cola DEDICADA del device (una por device, creada una vez). Devuelve 0 si no se puede.
-     *
-     * <p>Se comparte entre hilos a proposito: `clEnqueue*` es thread-safe y el `clFinish` solo
-     * espera lo que esta en ESTA cola. Lo que NO se comparte son los buffers del taller. (o_-)</p>
-     */
-    private static long colaPropia(OrganelliumGpuDevice dev) {
-        long dispositivo = dev.device();
-        if (colaPropia != 0 && colaPropiaPara == dispositivo) {
-            return colaPropia;
-        }
-        synchronized (ArbolesGpu.class) {
-            if (colaPropia != 0 && colaPropiaPara == dispositivo) {
-                return colaPropia;
-            }
-            IntBuffer err = BufferUtils.createIntBuffer(1);
-            long c = org.lwjgl.opencl.CL10.clCreateCommandQueue(dev.context(), dispositivo, 0L, err);
-            if (c == 0 || err.get(0) != CL_SUCCESS) {
-                LOGGER.warn("[arboles] sin cola propia (CL={}), se usa la del hilo", err.get(0));
-                return dev.colaHilo();
-            }
-            colaPropia = c;
-            colaPropiaPara = dispositivo;
-            LOGGER.info("[arboles] cola DEDICADA creada: la espera ya no paga el trabajo del coral");
-            return c;
-        }
     }
 
     private static void fallar(String donde, int codigo) {

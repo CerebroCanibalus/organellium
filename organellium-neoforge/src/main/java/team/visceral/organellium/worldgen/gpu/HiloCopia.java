@@ -1,12 +1,21 @@
 // [DELTA] (2026-10-28) - Module: neoforge
 //
-// HILO DE COPIA: un hilo por device que se queda con las DOS esperas de un despacho.
+// HILOS DE COPIA: se quedan con las DOS esperas de un despacho.
 //
-// POR QUE EXISTE (medido, G37): un despacho tiene dos esperas y no una. `clFinish` espera a que la
+// POR QUE EXISTEN (medido, G37): un despacho tiene dos esperas y no una. `clFinish` espera a que la
 // GPU termine el kernel; `clEnqueueReadBuffer` espera a que el resultado viaje de VRAM a RAM. En G37
 // las dos las pagaba el HILO DE FASE: 3012 ms en 729 despachos = **4,13 ms por despacho**, el 18,8 %
-// de la pared. La lectura es una espera igual que el finish, asi que L20 la alcanza con el mismo
-// derecho.
+// de la pared.
+//
+// POR QUE SON VARIOS Y NO UNO (medido, G39): con UN hilo, el que llama esperaba 4674 ms mientras el
+// hilo solo trabajaba 3044 ms. La diferencia era COLA: seis workers de worldgen llegan a la vez con
+// una ventana de ~8,5 ms cada uno, cada tarea cuesta 5,4 ms en serie, y la sexta termina a los 32 ms
+// — muy tarde. Un solo hilo de copia no puede servir a N fases concurrentes.
+//
+// LO QUE SI Y LO QUE NO: en OpenCL 1.2 NO hay preempcion, asi que un kernel en vuelo ocupa el device
+// hasta terminar y no se puede paralelizar ESO. Lo que si se puede es que N despachos ESPEREN en
+// paralelo en vez de en fila. Por eso cada hilo tiene SU cola (`dev.colaHilo()`): si compartieran una,
+// el `clFinish` de uno esperaria el trabajo de los otros y volveriamos al problema de G34.
 //
 // EL CONTRATO:
 //
@@ -14,17 +23,12 @@
 //   hilo de copia:  finish + read bloqueante + entrega el resultado
 //   hilo de fase:   al cerrar la VENTANA -> recoge lo ya listo y aplica
 //
-// CUANDO NO VALE (y por eso hay valvula): si el que llama recoge en el mismo sitio donde encola, el
-// hilo de copia solo anade un salto. La regla esta escrita en `docs/plans/revision-diseno.md` §8:
-// **hilo de copia solo si entre encolar y recoger hay trabajo de CPU**. Si no lo hay, el problema es
-// la ventana (L20, corolario 1), no la copia.
+// VALVULA: si TODAS las colas estan por encima de `organellium.copia.cola`, el trabajo corre INLINE en
+// el que llama. Es el camino de antes: correcto, mas lento. Un pool colapsado no puede parar el
+// worldgen.
 //
-// VALVULA: si la cola de copia se atasca (> `organellium.copia.cola`), el trabajo se ejecuta INLINE
-// en el que llama. Es el camino de antes: correcto, mas lento. Un hilo de copia colapsado no puede
-// parar el worldgen.
-//
-// INVARIANTE (landmine 25): dentro del hilo de copia se lee BLOQUEANTE. `blocking=false` es ~5x mas
-// caro (320 KB: 10 ms vs 0,2 ms). Aqui bloquear es correcto porque NO es la fase. (o_-)
+// INVARIANTE (landmine 25): dentro de los hilos de copia se lee BLOQUEANTE. `blocking=false` es ~5x
+// mas caro. Aqui bloquear es correcto porque NO es la fase. (o_-)
 package team.visceral.organellium.worldgen.gpu;
 
 import java.util.concurrent.CompletableFuture;
@@ -39,7 +43,14 @@ public final class HiloCopia {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/Copia");
 
-    /** Cuantos trabajos puede tener en vuelo antes de ejecutar inline. (o_-) */
+    /**
+     * Cuantos hilos de copia. Por defecto 4: menos que los workers de worldgen (6), porque mas
+     * despachos en vuelo no compran nada cuando el device es el que reparte, y cada hilo cuesta sus
+     * buffers de VRAM. (o_-)
+     */
+    private static final int HILOS = Math.max(1, Integer.getInteger("organellium.copia.hilos", 4));
+
+    /** Cuantos trabajos puede tener en vuelo CADA hilo antes de que se ejecute inline. (o_-) */
     private static final int MAX_COLA = Math.max(1, Integer.getInteger("organellium.copia.cola", 8));
 
     /** Techo de espera del que llama. Pasado esto se devuelve null y el llamador cae a CPU. (x_x) */
@@ -50,15 +61,15 @@ public final class HiloCopia {
     private static final AtomicLong SIN_RESULTADO = new AtomicLong();
     private static final AtomicLong ESPERA_NS = new AtomicLong();
     private static final AtomicLong COPIA_NS = new AtomicLong();
+    private static final AtomicLong TURNO = new AtomicLong();
 
-    private static volatile HiloCopia instancia;
-    private static volatile boolean avisado;
+    private static volatile HiloCopia[] trabajadores;
 
     private final LinkedBlockingQueue<Runnable> cola = new LinkedBlockingQueue<>();
     private final Thread hilo;
 
-    private HiloCopia() {
-        this.hilo = new Thread(this::bucle, "organellium-gpu-copia");
+    private HiloCopia(int indice) {
+        this.hilo = new Thread(this::bucle, "organellium-gpu-copia-" + indice);
         this.hilo.setDaemon(true);
         // Por debajo del hilo de fase: la copia nunca le roba el nucleo a quien la espera.
         this.hilo.setPriority(Math.max(Thread.MIN_PRIORITY,
@@ -80,41 +91,56 @@ public final class HiloCopia {
         }
     }
 
-    private static HiloCopia asegurar() {
-        HiloCopia h = instancia;
-        if (h != null) {
-            return h;
+    private static HiloCopia[] asegurar() {
+        HiloCopia[] ya = trabajadores;
+        if (ya != null) {
+            return ya;
         }
         synchronized (HiloCopia.class) {
-            if (instancia == null) {
-                instancia = new HiloCopia();
-                if (!avisado) {
-                    avisado = true;
-                    LOGGER.info("[copia] hilo de copia creado: la fase deja de pagar finish+read");
+            if (trabajadores == null) {
+                HiloCopia[] creados = new HiloCopia[HILOS];
+                for (int i = 0; i < HILOS; i++) {
+                    creados[i] = new HiloCopia(i);
                 }
+                trabajadores = creados;
+                LOGGER.info("[copia] {} hilos de copia creados: la fase deja de pagar finish+read",
+                        HILOS);
             }
-            return instancia;
+            return trabajadores;
         }
     }
 
     /**
-     * Pide un trabajo de GPU. Devuelve un futuro que se completa en el hilo de copia.
+     * Pide un trabajo de GPU. Devuelve un futuro que se completa en alguno de los hilos de copia.
      *
-     * <p>Si la cola esta llena, el trabajo corre INLINE en el que llama (camino de antes). (o_-)</p>
+     * <p>Se elige la cola MAS VACIA (y a igualdad, se rota): repartir por turno estricto deja colas
+     * desbalanceadas cuando una tarea es mas cara que otra. (o_-)</p>
      */
     public static <T> CompletableFuture<T> ejecutar(String etiqueta, Supplier<T> trabajo) {
-        HiloCopia h = asegurar();
-        if (h.cola.size() >= MAX_COLA) {
+        HiloCopia[] hilos = asegurar();
+        HiloCopia elegido = null;
+        int menor = Integer.MAX_VALUE;
+        int n = hilos.length;
+        long turno = TURNO.getAndIncrement();
+        for (int i = 0; i < n; i++) {
+            HiloCopia h = hilos[(int) ((turno + i) % n)];
+            int tam = h.cola.size();
+            if (tam < menor) {
+                menor = tam;
+                elegido = h;
+            }
+        }
+        if (elegido == null || menor >= MAX_COLA) {
             long inline = INLINE.incrementAndGet();
             if (inline <= 5 || inline % 100 == 0) {
-                LOGGER.warn("[copia] cola llena ({}), {} se ejecuta INLINE en la fase (inline={})",
-                        h.cola.size(), etiqueta, inline);
+                LOGGER.warn("[copia] todas las colas llenas, {} se ejecuta INLINE en la fase (n={})",
+                        etiqueta, inline);
             }
             return CompletableFuture.completedFuture(seguro(trabajo));
         }
         CompletableFuture<T> futuro = new CompletableFuture<>();
         COPIAS.incrementAndGet();
-        h.cola.add(() -> {
+        elegido.cola.add(() -> {
             long t0 = System.nanoTime();
             try {
                 futuro.complete(seguro(trabajo));
@@ -155,12 +181,20 @@ public final class HiloCopia {
         }
     }
 
-    /** Canaria: cuantos trabajos pasaron por el hilo, cuantos inline y cuanto se espero. (o_-) */
+    /** Canaria: trabajos, inline, espera del que llama, trabajo real y estado de las colas. (o_-) */
     public static String resumen() {
+        HiloCopia[] hilos = trabajadores;
+        int cola = 0;
+        if (hilos != null) {
+            for (HiloCopia h : hilos) {
+                cola += h.cola.size();
+            }
+        }
         return "copias=" + COPIAS.get() + " inline=" + INLINE.get()
                 + " sinResultado=" + SIN_RESULTADO.get()
                 + " esperaCopiaMs=" + (ESPERA_NS.get() / 1_000_000L)
                 + " trabajoMs=" + (COPIA_NS.get() / 1_000_000L)
-                + " cola=" + (instancia == null ? 0 : instancia.cola.size());
+                + " hilos=" + (hilos == null ? 0 : hilos.length)
+                + " cola=" + cola;
     }
 }
