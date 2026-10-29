@@ -1,6 +1,8 @@
 // [DELTA] Organellium (2026-10-21) - Module: neoforge
 package team.visceral.organellium.worldgen.gpu;
 
+import team.visceral.organellium.worldgen.Sondas;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -320,7 +322,10 @@ public final class OrganelliumCoral {
                         cell.cellH(), cell.cellW());
                 if (!ok) {
                     // [DELTA] SONDA: que filler y que region se piden (el bloqueo del coral).
-                    if (SONDA_MEDULA.incrementAndGet() <= 20) {
+                    // [DELTA] (2026-10-29) `Sondas.ON` DELANTE del atomico: con la bandera apagada (el caso del
+        // jugador) C2 pliega el `static final` y borra la rama Y el incremento. Sin este gate el
+        // coste era permanente en generacion por un volcado de desarrollo. (o_-)
+        if (Sondas.ON && SONDA_MEDULA.incrementAndGet() <= 20) {
                         org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                                 "[W-GPU coral] medula: filler {} sin lattice (region {},{} "
                                         + "cellW={} cellH={} latSize={})", f, cell.startX(),

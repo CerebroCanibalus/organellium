@@ -1,6 +1,8 @@
 // [DELTA] Organellium (2026-10-21) - Module: neoforge
 package team.visceral.organellium.worldgen.gpu;
 
+import team.visceral.organellium.worldgen.Sondas;
+
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
@@ -1190,7 +1192,7 @@ public final class OrganelliumCoralCuadro {
                     OrganelliumGpuDfKernels.diagnostico());
         }
         long t6 = System.nanoTime();
-        if (SONDA_CUADRO.incrementAndGet() <= 512) {
+        if (Sondas.ON && SONDA_CUADRO.incrementAndGet() <= 512) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU coral] cuadro residente({},{}): medula={} corona+monda={} rinon={}"
                             + " componer={} compilar={} tabla={} topes={} reglas={} resto={}"
@@ -1445,7 +1447,7 @@ public final class OrganelliumCoralCuadro {
         long t5d = System.nanoTime();
         // [DELTA] (2026-10-22) EL DESGLOSE del coste de una celda: el instrumento que faltaba (el
         // volcado de hilos mostro' QUIEN espera, no QUIEN se gasta el tiempo). Throttled a 8.
-        if (SONDA_CUADRO.incrementAndGet() <= 512) {
+        if (Sondas.ON && SONDA_CUADRO.incrementAndGet() <= 512) {
             long t6 = System.nanoTime();
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU coral] cuadro celda({},{}): corona={} monda={} rinon={}"
@@ -1857,7 +1859,10 @@ public final class OrganelliumCoralCuadro {
                         // resuelven BADLANDS donde vanilla resuelve BEACH. El fuzz ya se verifico
                         // fiel (`-2`, 8 esquinas, distanciaFiddle) y la clave del cache ya lleva la
                         // Y, asi que lo que hay que ver es QUE bioma sale y en QUE Y. (o_O)
-                        if (SONDA_BIOMA.incrementAndGet() <= 10) {
+                        // [DELTA] (2026-10-29) Gate de desarrollo: esta sonda corria por CADA fallo
+                        // de cache de bioma (miles por celda) sin guardar. Con `Sondas` apagado el
+                        // atomico desaparece del codigo compilado. (x_x)
+                        if (Sondas.ON && SONDA_BIOMA.incrementAndGet() <= 10) {
                             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                                     "[W-GPU bioma] columna({},{}) y={} -> {}",
                                     wx, wz, alturas[col],
@@ -1873,6 +1878,12 @@ public final class OrganelliumCoralCuadro {
                     frio[col] = (byte) (tablaBiomas.frio(idBioma, posTemp) ? 1 : 0);
                 }
             }
+        }
+        // [DELTA] (2026-10-29) SONDA DE LA FRONTERA, guardada EN EL PUNTO DE LLAMADA: con la
+        // bandera apagada C2 pliega `FronteraSonda.ON` y no queda ni la invocacion. Se engancha
+        // AQUI porque `alturas` es la corona por columna y ya esta calculada en este punto. (o_-)
+        if (FronteraSonda.ON) {
+            FronteraSonda.medir(alturas, bx, bz, baseX, baseZ);
         }
         return new HostReglas(jit, quartIds, frio, nJitter, nBioma);
     }

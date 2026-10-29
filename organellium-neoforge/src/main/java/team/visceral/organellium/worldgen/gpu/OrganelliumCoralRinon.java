@@ -1,6 +1,8 @@
 // [DELTA] Organellium (2026-10-21) - Module: neoforge
 package team.visceral.organellium.worldgen.gpu;
 
+import team.visceral.organellium.worldgen.Sondas;
+
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
@@ -524,7 +526,8 @@ public final class OrganelliumCoralRinon {
             }
         }
         long msRejilla = (System.nanoTime() - tRejilla) / 1_000_000L;
-        if (SONDA_TABLAS.incrementAndGet() <= 8) {
+        // [DELTA] (2026-10-29) Gate de desarrollo: ver `Sondas`. (o_-)
+        if (Sondas.ON && SONDA_TABLAS.incrementAndGet() <= 8) {
             long nf = N_FLUIDO.get();
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU rinon] superficies={} ms ({} precargadas, GPU) | rejilla={} ms"

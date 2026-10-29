@@ -37,6 +37,8 @@
 // contador de fallidos lo delata — no se esconde. (mu_mu)
 package team.visceral.organellium.worldgen.features;
 
+import team.visceral.organellium.worldgen.Sondas;
+
 import it.unimi.dsi.fastutil.ints.IntArraySet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.ObjectArraySet;
@@ -167,7 +169,7 @@ public final class ArbolesPredictor {
         // SONDA con nombre propio: `vistos=0` acusa la enumeracion (pasos/biomas/indices);
         // `arbolesF=0` acusa el reconocimiento (selectores); `peticiones=0` acusa los modificadores.
         // Fuera de todo `if` de otra bandera. (o_-)
-        if (SONDA.incrementAndGet() <= 3) {
+        if (Sondas.ON && SONDA.incrementAndGet() <= 3) {
             LOGGER.info("[arboles] pred chunk={} pasos={} biomas={} indices={} vistos={} arbolesF={}"
                     + " peticiones={}", cp, pasos.size(), biomas.size(), indicesTotal, vistos,
                     arbolesF, salida.size());

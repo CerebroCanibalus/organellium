@@ -700,10 +700,12 @@ neoForge {
         "organellium.gpu.sonda.agua",
         "organellium.gpu.sonda.censo",
         "organellium.gpu.sonda.campo",
+        "organellium.gpu.sonda.frontera",
         "organellium.light.box.step",
         "organellium.light.cache",
         "organellium.light.emitterColorLog",
         "organellium.render.translucency.stats.period",
+        "organellium.sondas",
         "organellium.update.check"
     ).forEach { clave ->
         providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }

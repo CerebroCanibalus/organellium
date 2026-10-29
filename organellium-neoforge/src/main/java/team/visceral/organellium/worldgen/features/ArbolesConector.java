@@ -31,6 +31,8 @@
 // Kill switch: -Dorganellium.arboles.gpu=true (default OFF). (^o^)
 package team.visceral.organellium.worldgen.features;
 
+import team.visceral.organellium.worldgen.Sondas;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -275,7 +277,7 @@ public final class ArbolesConector {
         // SONDA (2026-10-29): la FORMA depende de estos cinco numeros, y una captura mostro copas a
         // ras de suelo con troncos pelados. `desde = max(1, alturaMin - radio)`: si `radio` sale
         // grande, `desde` se queda en 1 y la copa nace en el suelo. Se publican los 6 primeros. (x_x)
-        if (SONDA.incrementAndGet() <= 6) {
+        if (Sondas.ON && SONDA.incrementAndGet() <= 6) {
             LOGGER.info("[arboles] forma {} baseH={} rand={} -> alturaMin={} alturaMax={} radio={}"
                             + " desde={}", codigo(config, placer, copa), placer.baseHeight,
                     placer.heightRandA + placer.heightRandB, alturaMin, alturaMax, radio, desde);
