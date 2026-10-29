@@ -382,29 +382,36 @@ public class RenderSection {
         // [DELTA] (2026-10-29) F3/F4: la seccion se ata a SU slot de la tabla del area. Es una
         // funcion pura de la posicion, asi que moverse de area o reconstruirse no necesita liberar
         // nada: el registro es el mismo. (^-^)
-        this.tableSlot = chunkArea.sectionTable().slotOf(xOffset >> 4, yOffset >> 4, zOffset >> 4);
+        // [DELTA] (2026-10-29) NO se cachea: el origen del area cambia en runtime (reposicion de
     }
 
     /** [DELTA] (2026-10-29) Slot de esta seccion en la tabla de su area (-1 si esta fuera). (o_o) */
     public int tableSlot() {
-        return this.tableSlot;
-    }
+        // [DELTA] (2026-10-29) SE CALCULA, NO SE GUARDA: el origen del area cambia cuando la camara
+        // la reposiciona, y un slot cacheado se quedaba obsoleto — dos secciones acababan con el
+        // mismo numero (lo cazo el gametest). (x_x)
+        if (this.chunkArea == null)
+            return -1;
 
+        return this.chunkArea.slotOf(this.xOffset >> 4, this.yOffset >> 4, this.zOffset >> 4);
+    }
     /**
      * [DELTA] (2026-10-29) Marca en la TABLA si la seccion tiene geometria. Es el campo que el cull
      * de computo va a leer (F4) y el que el sistema de LOD del worldgen va a acompanar con
      * FLAG_LOD_COARSE. (o_o)
      */
     public void publishGeometry(boolean hasGeometry) {
-        if (this.chunkArea == null || this.tableSlot < 0)
+        int slot = tableSlot();
+
+        if (this.chunkArea == null || slot < 0)
             return;
 
         int type = 0; // el registro por tipo se rellena en F4; aqui la bandera es por seccion
 
         if (hasGeometry)
-            this.chunkArea.sectionTable().orFlags(this.tableSlot, type, SectionTable.FLAG_HAS_GEOMETRY);
+            this.chunkArea.sectionTable().orFlags(slot, type, SectionTable.FLAG_HAS_GEOMETRY);
         else
-            this.chunkArea.sectionTable().clearFlags(this.tableSlot, type, SectionTable.FLAG_HAS_GEOMETRY);
+            this.chunkArea.sectionTable().clearFlags(slot, type, SectionTable.FLAG_HAS_GEOMETRY);
     }
 
     public ChunkArea getChunkArea() {

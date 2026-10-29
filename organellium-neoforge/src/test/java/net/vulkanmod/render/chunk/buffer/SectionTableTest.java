@@ -12,64 +12,84 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Contrato de {@link SectionTable}: es memoria off-heap pura (LWJGL), no toca Vulkan, asi que corre
- * en cualquier JVM. Lo que se prueba es lo que puede romper el cull y el LOD mas adelante:
- * que el slot sea una FUNCION PURA y unica, que el layout sea el que dice ser, y que las banderas
- * se puedan componer sin pisarse.
+ * Contrato de {@link SectionTable}: memoria off-heap pura (LWJGL), sin Vulkan, corre en cualquier JVM.
+ *
+ * <p><b>El caso que importa es el ORIGEN NO ALINEADO.</b> La primera version mapeaba el slot con
+ * {@code x & 7}, que solo coincide con la posicion dentro del area si el origen es multiplo de 8. Con
+ * un origen como 3, dos secciones distintas caian en el mismo registro y el mundo salio con sabanas
+ * verdes. Por eso las constantes de aqui son a proposito NO multiplos de 8.</p>
  */
 class SectionTableTest {
 
+    private static final int ORIGIN_X = 3;
+    private static final int ORIGIN_Z = -5;
     private static final int TYPES = 5;
     private static final int SECTIONS_Y = 24;
     private static final int MIN_Y = -4;
 
+    private static SectionTable table() {
+        return new SectionTable(ORIGIN_X, ORIGIN_Z, SECTIONS_Y, MIN_Y, TYPES);
+    }
+
     @Test
     void slotIsPureAndUniqueWithinArea() {
-        SectionTable table = new SectionTable(SECTIONS_Y, MIN_Y, TYPES);
+        SectionTable table = table();
 
         Set<Integer> seen = new HashSet<>();
 
         for (int y = MIN_Y; y < MIN_Y + SECTIONS_Y; y++) {
-            for (int z = 0; z < 8; z++) {
-                for (int x = 0; x < 8; x++) {
-                    int slot = table.slotOf(x, y, z);
+            for (int dz = 0; dz < 8; dz++) {
+                for (int dx = 0; dx < 8; dx++) {
+                    int slot = table.slotOf(ORIGIN_X + dx, y, ORIGIN_Z + dz);
 
                     assertTrue(slot >= 0 && slot < table.slots(), "slot fuera de rango: " + slot);
-                    assertTrue(seen.add(slot), "slot repetido: " + slot + " en " + x + "," + y + "," + z);
+                    assertTrue(seen.add(slot), "slot repetido: " + slot + " en rel " + dx + "," + y + "," + dz);
 
-                    // PURA: la misma coordenada da el mismo slot, siempre.
-                    assertEquals(slot, table.slotOf(x, y, z));
+                    assertEquals(slot, table.slotOf(ORIGIN_X + dx, y, ORIGIN_Z + dz));
                 }
             }
         }
 
-        assertEquals(64 * SECTIONS_Y, seen.size(), "no se cubrieron todos los slots del area");
+        assertEquals(64 * SECTIONS_Y, seen.size());
+        table.free();
     }
 
+    /**
+     * La prueba de la regresion: con origen 3, la seccion absoluta 11 es la relativa 8 -> FUERA del
+     * area, y devolver un slot valido era exactamente el bug (11 & 7 == 3, que es una seccion real
+     * del area). Ahora tiene que dar -1.
+     */
     @Test
-    void slotIgnoresAreaHighBitsSoAMovedSectionReusesItsSlot() {
-        SectionTable table = new SectionTable(SECTIONS_Y, MIN_Y, TYPES);
+    void sectionOutsideTheAreaIsRejected() {
+        SectionTable table = table();
 
-        // Un area son 8x8 secciones: la seccion 8 de la 0 es la 0 de la siguiente. El slot solo mira
-        // los 3 bits bajos, que es lo que hace que reasignar sea gratis. (o_o)
-        assertEquals(table.slotOf(0, MIN_Y, 0), table.slotOf(8, MIN_Y, 0));
-        assertEquals(table.slotOf(3, MIN_Y, 5), table.slotOf(19, MIN_Y, 13));
+        assertEquals(-1, table.slotOf(ORIGIN_X + 8, MIN_Y, ORIGIN_Z));
+        assertEquals(-1, table.slotOf(ORIGIN_X - 1, MIN_Y, ORIGIN_Z));
+        assertEquals(-1, table.slotOf(ORIGIN_X, MIN_Y, ORIGIN_Z + 8));
+        assertEquals(-1, table.slotOf(ORIGIN_X, MIN_Y, ORIGIN_Z - 1));
+
+        assertTrue(table.slotOf(ORIGIN_X, MIN_Y, ORIGIN_Z) >= 0);
+        assertTrue(table.slotOf(ORIGIN_X + 7, MIN_Y, ORIGIN_Z + 7) >= 0);
+
+        table.free();
     }
 
     @Test
     void slotIsMinusOneOutsideVerticalRange() {
-        SectionTable table = new SectionTable(SECTIONS_Y, MIN_Y, TYPES);
+        SectionTable table = table();
 
-        assertEquals(-1, table.slotOf(0, MIN_Y - 1, 0));
-        assertEquals(-1, table.slotOf(0, MIN_Y + SECTIONS_Y, 0));
+        assertEquals(-1, table.slotOf(ORIGIN_X, MIN_Y - 1, ORIGIN_Z));
+        assertEquals(-1, table.slotOf(ORIGIN_X, MIN_Y + SECTIONS_Y, ORIGIN_Z));
+
+        table.free();
     }
 
     @Test
     void registersAreIndependentPerTypeAndPerSlot() {
-        SectionTable table = new SectionTable(SECTIONS_Y, MIN_Y, TYPES);
+        SectionTable table = table();
 
-        int a = table.slotOf(1, MIN_Y + 2, 3);
-        int b = table.slotOf(4, MIN_Y + 7, 6);
+        int a = table.slotOf(ORIGIN_X + 1, MIN_Y + 2, ORIGIN_Z + 3);
+        int b = table.slotOf(ORIGIN_X + 4, MIN_Y + 7, ORIGIN_Z + 6);
 
         table.setIndexCount(a, 0, 111);
         table.setFirstIndex(a, 0, 222);
@@ -83,7 +103,6 @@ class SectionTableTest {
         assertEquals(333, table.getVertexOffset(a, 0));
         assertEquals(444, table.getBaseInstance(a, 0));
 
-        // Ni otro slot ni otro tipo lo pisan.
         assertEquals(999, table.getIndexCount(b, 1));
         assertEquals(0, table.getIndexCount(b, 0));
         assertEquals(0, table.getIndexCount(a, 1));
@@ -93,30 +112,28 @@ class SectionTableTest {
 
     @Test
     void indirectCommandLivesInTheFirst16Bytes() {
-        SectionTable table = new SectionTable(SECTIONS_Y, MIN_Y, TYPES);
-        int slot = table.slotOf(2, MIN_Y + 1, 2);
+        SectionTable table = table();
+        int slot = table.slotOf(ORIGIN_X + 2, MIN_Y + 1, ORIGIN_Z + 2);
 
         table.setIndexCount(slot, 3, 6);
         table.setFirstIndex(slot, 3, 12);
         table.setVertexOffset(slot, 3, 24);
         table.setBaseInstance(slot, 3, 48);
 
-        // El contrato con vkCmdDrawIndexedIndirect: campos a 0,4,8,12 y stride 32. (^-^)
-        long base = table.addressOf(slot, 3);
         assertEquals(0, SectionTable.OFF_INDEX_COUNT);
         assertEquals(4, SectionTable.OFF_FIRST_INDEX);
         assertEquals(8, SectionTable.OFF_VERTEX_OFFSET);
         assertEquals(12, SectionTable.OFF_BASE_INSTANCE);
         assertEquals(32, SectionTable.STRIDE);
-        assertNotEquals(0L, base);
+        assertNotEquals(0L, table.addressOf(slot, 3));
 
         table.free();
     }
 
     @Test
     void flagsComposeAndClearPerBit() {
-        SectionTable table = new SectionTable(SECTIONS_Y, MIN_Y, TYPES);
-        int slot = table.slotOf(0, MIN_Y, 0);
+        SectionTable table = table();
+        int slot = table.slotOf(ORIGIN_X, MIN_Y, ORIGIN_Z);
 
         table.orFlags(slot, 0, SectionTable.FLAG_HAS_GEOMETRY);
         table.orFlags(slot, 0, SectionTable.FLAG_LOD_COARSE);
@@ -136,8 +153,8 @@ class SectionTableTest {
 
     @Test
     void clearGeometryKeepsLodMetadata() {
-        SectionTable table = new SectionTable(SECTIONS_Y, MIN_Y, TYPES);
-        int slot = table.slotOf(5, MIN_Y + 3, 5);
+        SectionTable table = table();
+        int slot = table.slotOf(ORIGIN_X + 5, MIN_Y + 3, ORIGIN_Z + 5);
 
         table.orFlags(slot, 2, SectionTable.FLAG_HAS_GEOMETRY | SectionTable.FLAG_LOD_COARSE);
         table.setLod(slot, 2, 3);
@@ -150,7 +167,6 @@ class SectionTableTest {
         assertEquals(-1, table.getVertexOffset(slot, 2));
         assertEquals(0, table.getFlags(slot, 2) & SectionTable.FLAG_HAS_GEOMETRY);
 
-        // El LOD sobrevive: quien libera geometria no decide el LOD. (o_o)
         assertTrue((table.getFlags(slot, 2) & SectionTable.FLAG_LOD_COARSE) != 0);
         assertEquals(3, table.getLod(slot, 2));
         assertEquals(1024.5f, table.getDistSq(slot, 2), 0.0001f);
@@ -160,7 +176,7 @@ class SectionTableTest {
 
     @Test
     void sizeMatchesSlotsTimesTypesTimesStride() {
-        SectionTable table = new SectionTable(SECTIONS_Y, MIN_Y, TYPES);
+        SectionTable table = table();
 
         assertEquals(64 * SECTIONS_Y * TYPES * SectionTable.STRIDE, table.bytes());
 
@@ -169,7 +185,7 @@ class SectionTableTest {
 
     @Test
     void rejectsNonsenseSizes() {
-        assertThrows(IllegalArgumentException.class, () -> new SectionTable(0, 0, 1));
-        assertThrows(IllegalArgumentException.class, () -> new SectionTable(1, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> new SectionTable(0, 0, 0, 0, 1));
+        assertThrows(IllegalArgumentException.class, () -> new SectionTable(0, 0, 1, 0, 0));
     }
 }

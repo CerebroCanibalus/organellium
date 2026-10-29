@@ -20,6 +20,89 @@ public class OrganelliumGameTests {
     /**
      * Test that the hidesNeighborFace Forge extension is used correctly.
      */
+    /**
+     * [DELTA] (2026-10-29) LA TABLA CONTRA EL GRID VIVO. Este es el test que faltaba cuando la vista
+     * de DrawParameters rompio el mundo: comprueba que cada seccion REAL del cliente tiene un slot
+     * VALIDO y UNICO dentro de la tabla de SU area. Si dos secciones comparten slot, sus parametros
+     * de dibujo se pisan y el terreno sale con geometria desplazada.
+     */
+    @GameTest
+    public static void testSectionTableSlotsMatchLiveGrid(GameTestHelper helper) {
+        net.vulkanmod.render.chunk.WorldRenderer worldRenderer =
+                net.vulkanmod.render.chunk.WorldRenderer.getInstance();
+        net.vulkanmod.render.chunk.SectionGrid grid = worldRenderer.getSectionGrid();
+
+        if (grid == null) {
+            helper.fail("sin SectionGrid: el cliente no tiene mundo");
+
+            return;
+        }
+
+        var seen = new java.util.HashMap<Integer, String>();
+        var visited = new java.util.HashSet<String>();
+        int checked = 0;
+
+        for (int dx = -24; dx <= 24; dx += 4) {
+            for (int dz = -24; dz <= 24; dz += 4) {
+                for (int dy = -16; dy <= 16; dy += 8) {
+                    net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos(dx, 64 + dy, dz);
+                    net.vulkanmod.render.chunk.RenderSection section = grid.getSectionAtBlockPos(pos);
+
+                    if (section == null || section.getChunkArea() == null) {
+                        continue;
+                    }
+
+                    // el muestreo es cada 4 bloques: la MISMA seccion entra varias veces. (o_o)
+                    String key = section.xOffset() + ":" + section.yOffset() + ":" + section.zOffset();
+
+                    if (!visited.add(key)) {
+                        continue;
+                    }
+
+                    int slot = section.tableSlot();
+
+                    if (slot < 0) {
+                        helper.fail("seccion " + section.xOffset() + "," + section.yOffset() + ","
+                                + section.zOffset() + " sin slot en su area");
+
+                        return;
+                    }
+
+                    // El slot que publica la seccion tiene que ser EXACTAMENTE el que calcula la
+                    // tabla de su area para esa posicion.
+                    int expected = section.getChunkArea()
+                            .slotOf(section.xOffset() >> 4, section.yOffset() >> 4, section.zOffset() >> 4);
+
+                    if (slot != expected) {
+                        helper.fail("slot " + slot + " != " + expected + " en " + section.xOffset() + ","
+                                + section.yOffset() + "," + section.zOffset());
+
+                        return;
+                    }
+
+                    String previous = seen.put(section.getChunkArea().index * 100000 + slot,
+                            section.xOffset() + "," + section.yOffset() + "," + section.zOffset());
+
+                    if (previous != null) {
+                        helper.fail("DOS secciones comparten slot: " + previous + " y " + section.xOffset()
+                                + "," + section.yOffset() + "," + section.zOffset());
+
+                        return;
+                    }
+
+                    checked++;
+                }
+            }
+        }
+
+        if (checked < 8) {
+            helper.fail("solo " + checked + " secciones comprobadas: el test no probo nada");
+
+            return;
+        }
+
+        helper.succeed();
+    }
     @GameTest
     public static void testBlockHidingNeighborFace(GameTestHelper helper) {
         BlockOcclusionCache cache = new BlockOcclusionCache();

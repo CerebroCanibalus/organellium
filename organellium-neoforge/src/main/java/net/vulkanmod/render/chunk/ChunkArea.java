@@ -28,6 +28,17 @@ public class ChunkArea {
     // El slot es funcion pura de la posicion, asi que no hay asignador. (^-^)
     private final SectionTable sectionTable;
 
+    /**
+     * [DELTA] (2026-10-29) Slot de una seccion en la tabla de ESTA area. Las coordenadas se hacen
+     * relativas al origen ACTUAL (`position` cambia cuando la camara reposiciona el area), que es lo
+     * que el gametest cazo: con el origen del constructor, secciones reales se quedaban sin slot. (o_o)
+     */
+    public int slotOf(int sectionX, int sectionY, int sectionZ) {
+        return this.sectionTable.slotOfRelative(
+                sectionX - (this.position.x >> 4),
+                sectionY - (this.position.y >> 4),
+                sectionZ - (this.position.z >> 4));
+    }
     public SectionTable sectionTable() {
         return this.sectionTable;
     }
@@ -36,7 +47,7 @@ public class ChunkArea {
         this.index = i;
         this.position = origin;
         this.drawBuffers = new DrawBuffers(i, origin, minHeight);
-        this.sectionTable = new SectionTable(sectionsY, minHeight >> 4,
+        this.sectionTable = new SectionTable(origin.x >> 4, origin.z >> 4, sectionsY, minHeight >> 4,
                 net.vulkanmod.render.vertex.TerrainRenderType.VALUES.length);
     }
 

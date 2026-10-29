@@ -56,16 +56,23 @@ public final class SectionTable {
     private static final int AREA_BITS = 3;
     private static final int AREA_MASK = (1 << AREA_BITS) - 1;
 
+    // [DELTA] (2026-10-29) El area se identifica por SU origen en secciones, no por los bits bajos
+    // de la posicion: `x & 7` solo coincidia si el origen era multiplo de 8, y de ahi salieron las
+    // sabanas verdes (dos secciones escribiendo el mismo registro). (x_x)
     private final long pointer;
+    private final int originSecX;
+    private final int originSecZ;
     private final int sectionsY;
     private final int minSectionY;
     private final int types;
     private final int slots;
 
-    public SectionTable(int sectionsY, int minSectionY, int types) {
+    public SectionTable(int originSecX, int originSecZ, int sectionsY, int minSectionY, int types) {
         if (sectionsY <= 0 || types <= 0)
             throw new IllegalArgumentException("sectionsY/types invalidos: " + sectionsY + "/" + types);
 
+        this.originSecX = originSecX;
+        this.originSecZ = originSecZ;
         this.sectionsY = sectionsY;
         this.minSectionY = minSectionY;
         this.types = types;
@@ -85,13 +92,17 @@ public final class SectionTable {
      * Slot de una seccion dentro de su area. PURA: mismas coordenadas, mismo slot, siempre. Si la
      * seccion cae fuera del area (no deberia) devuelve -1 y el llamante decide. (μ_μ)
      */
-    public int slotOf(int sectionX, int sectionY, int sectionZ) {
-        int relY = sectionY - this.minSectionY;
-
-        if (relY < 0 || relY >= this.sectionsY)
+    /**
+     * [DELTA] (2026-10-29) El slot se calcula con coordenadas RELATIVAS al area, no absolutas: el
+     * origen del area CAMBIA en runtime (ChunkArea.setPosition al reposicionar la camara) y guardarlo
+     * aqui lo dejaba obsoleto — eso fue lo que cazo el gametest (seccion real sin slot). (x_x)
+     */
+    public int slotOfRelative(int relX, int relY, int relZ) {
+        if (relX < 0 || relX > AREA_MASK || relZ < 0 || relZ > AREA_MASK
+                || relY < 0 || relY >= this.sectionsY)
             return -1;
 
-        return (sectionX & AREA_MASK) | ((sectionZ & AREA_MASK) << AREA_BITS) | (relY << (AREA_BITS * 2));
+        return relX | (relZ << AREA_BITS) | (relY << (AREA_BITS * 2));
     }
 
     /** Direccion del registro (slot, tipo). Base del contrato con el SSBO. (o_o) */
