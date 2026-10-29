@@ -24,6 +24,10 @@ public final class LecturaMemoStats {
         FALLOS.increment();
     }
 
+    public static boolean alguna() {
+        return ACIERTOS.sum() + FALLOS.sum() > 0L;
+    }
+
     public static String resumen() {
         long h = ACIERTOS.sum();
         long m = FALLOS.sum();

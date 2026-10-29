@@ -793,7 +793,10 @@ public final class OrganelliumPregenDriver {
         // los 722 us por arbol son RESOLUCION; si no, es escritura o reintento fallido. (o_-)
         if (RegionIoCenso.ON) {
             LOGGER.info("[Pregen] IOCENSO {}", RegionIoCenso.resumen());
-        LOGGER.info("[Pregen] LECTURAMEMO {}", team.visceral.organellium.worldgen.LecturaMemoStats.resumen());
+        }
+        // [DELTA] (2026-10-28) Sonda del memo de LECTURAS: fuera del if del iocenso. (x_x)
+        if (team.visceral.organellium.worldgen.LecturaMemoStats.alguna()) {
+            LOGGER.info("[Pregen] LECTURAMEMO {}", team.visceral.organellium.worldgen.LecturaMemoStats.resumen());
         }
         // [DELTA] (2026-10-28) LA PIRAMIDE: sin esta linea, "no hace nada" y "no se aplico" son
         // indistinguibles (landmine 30, tres veces hoy). `vistos=` es la prueba del enganche. (x_x)
