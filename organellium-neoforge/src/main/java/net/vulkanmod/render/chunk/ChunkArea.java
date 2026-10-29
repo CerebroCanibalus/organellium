@@ -58,6 +58,8 @@ public class ChunkArea {
         this.index = i;
         this.position = origin;
         this.drawBuffers = new DrawBuffers(i, origin, minHeight);
+        // [DELTA] (2026-10-29) F4-B: el dibujo necesita SU tabla, y la tabla es del area. (o_o)
+        this.drawBuffers.setChunkArea(this);
         this.sectionTable = new SectionTable(origin.x >> 4, origin.z >> 4, sectionsY, minHeight >> 4,
                 net.vulkanmod.render.vertex.TerrainRenderType.VALUES.length);
     }

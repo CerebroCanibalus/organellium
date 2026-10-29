@@ -43,6 +43,13 @@ public class DrawBuffers {
     // [DELTA] (2026-10-28) Cauce-V C3-lite: listas de comandos indirectos cacheadas por capa.
     private final IndirectCommandCache[] indirectCaches = new IndirectCommandCache[TerrainRenderType.VALUES.length];
 
+    // [DELTA] (2026-10-29) F4-B: el area duenya de la tabla que el cull de computo lee. (o_o)
+    private ChunkArea chunkArea;
+
+    public void setChunkArea(ChunkArea chunkArea) {
+        this.chunkArea = chunkArea;
+    }
+
     private static long cacheHits;
     private static long cacheMisses;
 
@@ -140,15 +147,25 @@ public class DrawBuffers {
         vkCmdPushConstants(commandBuffer, pipeline.getLayout(), VK_SHADER_STAGE_VERTEX_BIT, 0, byteBuffer);
     }
 
+    /**
+     * [DELTA] (2026-10-29) EL PASE DE SOMBRAS entra por aqui: {@code tableDraw = false}, porque el
+     * cull de F4-B usa el MVP de la CAMARA y en el pase de sombras manda el de la LUZ. Medido: con el
+     * camino de tabla activo aqui tambien, el cliente se colgo ("Client did not reach barrier") —
+     * en ese punto los buffers de vertices del terreno no estan atados como en el pase principal. (x_x)
+     */
     public boolean buildDrawBatchesIndirect(IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType) {
-        return buildDrawBatchesIndirect(indirectBuffer, queue, terrainRenderType, 0L, false, false);
+        return buildDrawBatchesIndirect(indirectBuffer, queue, terrainRenderType, 0L, false, false, false);
     }
 
     public boolean buildDrawBatchesIndirect(IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType, long fadeNow, boolean fadingOnly) {
-        return buildDrawBatchesIndirect(indirectBuffer, queue, terrainRenderType, fadeNow, fadingOnly, true);
+        return buildDrawBatchesIndirect(indirectBuffer, queue, terrainRenderType, fadeNow, fadingOnly, true, true);
     }
 
     public boolean buildDrawBatchesIndirect(IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType, long fadeNow, boolean fadingOnly, boolean occlusion) {
+        return buildDrawBatchesIndirect(indirectBuffer, queue, terrainRenderType, fadeNow, fadingOnly, occlusion, true);
+    }
+
+    public boolean buildDrawBatchesIndirect(IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType, long fadeNow, boolean fadingOnly, boolean occlusion, boolean tableDraw) {
 
         boolean sawFading = false;
 
@@ -170,6 +187,17 @@ public class DrawBuffers {
                     && !isTranslucent && !fadeFilter && !occlusionActive
                     ? indirectCache(terrainRenderType)
                     : null;
+
+            // [DELTA] (2026-10-29) F4-B: EL CAMINO SIN CPU. Si la tabla va a VRAM y el kernel puede,
+            // esta llamada deja el draw ya grabado leyendo el contador de la GPU y aqui no se construye
+            // ni un comando. Se limita a OPACOS y a frames SIN fade: el translucido necesita orden
+            // atras->delante (lo pone la cola de CPU) y el fade se codifica por comando en la CPU. Si
+            // devuelve false, se sigue abajo con el camino de siempre, intacto. (o_o)
+            if (tableDraw && !isTranslucent && !fadeFilter && this.chunkArea != null
+                    && team.visceral.organellium.render.chunk.TableDraw.draw(
+                    Renderer.getCommandBuffer(), this.chunkArea, terrainRenderType)) {
+                return false;
+            }
 
             long geometryVersion = WorldRenderer.getGeometryVersion();
             long graphVersion = WorldRenderer.getGraphVersion();

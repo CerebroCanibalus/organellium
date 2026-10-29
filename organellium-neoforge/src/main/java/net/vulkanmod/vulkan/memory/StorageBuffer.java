@@ -65,6 +65,59 @@ public class StorageBuffer extends Buffer {
         this.usedBytes = bytes;
     }
 
+    /**
+     * [DELTA] (2026-10-29) RESERVA un trozo que va a escribir la GPU, sin subir nada.
+     *
+     * <p>{@code recordCopyCmd} sirve para datos que vienen de la CPU. La lista de comandos del cull de
+     * F4-B la escribe el compute, asi que la CPU solo necesita APARTAR el hueco y quedarse con su
+     * offset. Devuelve -1 si no cabe (nunca se redimensiona a media lista: las regiones ya reservadas
+     * en el frame apuntarian a un buffer liberado). (o_o)</p>
+     */
+    public long reserve(int bytes) {
+        if (bytes <= 0 || this.usedBytes + bytes > this.bufferSize) {
+            return -1L;
+        }
+
+        long reserved = this.usedBytes;
+        this.usedBytes += bytes;
+
+        return reserved;
+    }
+
+    /**
+     * [DELTA] (2026-10-29) Escribe un int en un offset del buffer mapeado.
+     *
+     * <p>Hace falta para los CONTADORES del cull de F4-B: el contador tiene que empezar en cero en cada
+     * uso, y ponerlo desde la CPU evita un {@code vkCmdFillBuffer} (que exige {@code TRANSFER_DST}, una
+     * capacidad que un buffer de storage no siempre pide). El llamante tiene que emitir la barrera
+     * HOST_WRITE -&gt; SHADER, que es lo que hace visible la escritura a la GPU. (o_o)</p>
+     */
+    public void putInt(int offset, int value) {
+        if (offset < 0 || offset + 4 > this.bufferSize) {
+            throw new IllegalArgumentException(
+                    "putInt: offset " + offset + " fuera de " + this.bufferSize + " B");
+        }
+
+        MemoryUtil.memPutInt(MemoryUtil.memAddress(this.data.getByteBuffer(0, this.bufferSize)) + offset, value);
+    }
+
+    /**
+     * [DELTA] (2026-10-29) Pone a cero una region del buffer mapeado.
+     *
+     * <p>Red de seguridad del cull de F4-B: la lista de comandos la escribe la GPU. Si el contador
+     * dijera mas de lo que el kernel llego a escribir, un comando viejo con un {@code indexCount}
+     * basura se dibujaria y eso es una lectura fuera de rango en el vertex/index buffer, o sea un
+     * cuelgue de GPU. Con la region a cero, un comando "de mas" no dibuja nada. (x_x)</p>
+     */
+    public void memSet0(long offset, int bytes) {
+        if (offset < 0 || offset + bytes > this.bufferSize) {
+            throw new IllegalArgumentException(
+                    "memSet0: " + bytes + " B en " + offset + " no caben en " + this.bufferSize);
+        }
+
+        MemoryUtil.memSet(MemoryUtil.memAddress(this.data.getByteBuffer(0, this.bufferSize)) + offset, 0, bytes);
+    }
+
     private void resizeBuffer(int minSize) {
         MemoryManager.getInstance().addToFreeable(this);
         int newSize = Math.max(minSize, this.bufferSize + (this.bufferSize >> 1));

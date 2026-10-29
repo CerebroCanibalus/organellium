@@ -103,6 +103,11 @@ public final class SectionTable {
         return this.minSectionY;
     }
 
+    /** Cuantos tipos hay por slot: el kernel indexa {@code (slot * tipos + tipo) * 8}. (o_o) */
+    public int types() {
+        return this.types;
+    }
+
     /**
      * Slot de una seccion dentro de su area. PURA: mismas coordenadas, mismo slot, siempre. Si la
      * seccion cae fuera del area (no deberia) devuelve -1 y el llamante decide. (μ_μ)

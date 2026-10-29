@@ -364,6 +364,9 @@ neoForge {
         providers.systemProperty("organellium.render.table.cull").orNull?.let {
             systemProperty("organellium.render.table.cull", it)
         }
+        providers.systemProperty("organellium.render.table.draw").orNull?.let {
+            systemProperty("organellium.render.table.draw", it)
+        }
         providers.systemProperty("org.lightScene").orNull?.let {
             systemProperty("org.lightScene", it)
         }
@@ -1731,7 +1734,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.render.spirvcache",
                 "organellium.render.table",
                 "organellium.render.table.verify",
-                "organellium.render.table.cull"
+                "organellium.render.table.cull",
+                "organellium.render.table.draw"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
@@ -1746,6 +1750,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // capturas de los gametests saldrian sin geometria. (o_o)
             systemProperty("organellium.render.table.cull",
                 providers.systemProperty("organellium.render.table.cull").getOrElse("true"))
+            // [DELTA] (2026-10-29) F4-B: el dibujo leyendo la tabla y el contador de la GPU, tambien
+            // en cada corrida del CI: si el kernel o el IndirectCount estuvieran mal, las capturas
+            // de los gametests saldrian sin geometria. (o_o)
+            systemProperty("organellium.render.table.draw",
+                providers.systemProperty("organellium.render.table.draw").getOrElse("true"))
             // P6 (2026-10-05): sin estos systemProperty el flag se queda en el daemon de
             // Gradle y el gametest prueba el DEFAULT (mismo bug que los 23 flags).
             systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
@@ -1812,7 +1821,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.render.spirvcache",
                 "organellium.render.table",
                 "organellium.render.table.verify",
-                "organellium.render.table.cull"
+                "organellium.render.table.cull",
+                "organellium.render.table.draw"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
@@ -1827,6 +1837,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // capturas de los gametests saldrian sin geometria. (o_o)
             systemProperty("organellium.render.table.cull",
                 providers.systemProperty("organellium.render.table.cull").getOrElse("true"))
+            // [DELTA] (2026-10-29) F4-B: el dibujo leyendo la tabla y el contador de la GPU, tambien
+            // en cada corrida del CI: si el kernel o el IndirectCount estuvieran mal, las capturas
+            // de los gametests saldrian sin geometria. (o_o)
+            systemProperty("organellium.render.table.draw",
+                providers.systemProperty("organellium.render.table.draw").getOrElse("true"))
             // [DELTA v10] Los gametests deben correr sobre el renderer NUEVO (Vulkan), no
             // sobre el default gl/Embeddium del reforward. Override de sesion disponible.
             systemProperty("organellium.render.backend",

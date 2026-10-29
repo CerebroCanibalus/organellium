@@ -37,6 +37,7 @@ public abstract class DeviceManager {
     // [DELTA] (2026-10-29) REDISENO F1: lo que el device ACEPTO de Vulkan 1.2 (probe -> pedir ->
     // publicar). Un consumidor pregunta esto; nadie asume que existe. (o_o)
     private static boolean supportsTimelineSemaphores;
+    private static boolean supportsCoreDrawIndirectCount;
     private static boolean supportsBufferDeviceAddress;
     private static boolean supportsDescriptorIndexing;
 
@@ -135,14 +136,15 @@ public abstract class DeviceManager {
             surfaceProperties = querySurfaceProperties(physicalDevice, stack);
 
             Initializer.LOGGER.info(
-                    "Selected Vulkan device: {} ({}) driver {} Vulkan {} indirectDrawSupported={} fastIndirectDraw={} drawIndirectCount={}",
+                    "Selected Vulkan device: {} ({}) driver {} Vulkan {} indirectDrawSupported={} fastIndirectDraw={} drawIndirectCount={} coreDrawIndirectCount={}",
                     device.deviceName,
                     device.vendorIdString,
                     device.driverVersion,
                     device.vkVersion,
                     device.isDrawIndirectSupported(),
                     supportsFastIndirectDraw(),
-                    supportsDrawIndirectCount()
+                    supportsDrawIndirectCount(),
+                    supportsCoreDrawIndirectCount()
             );
         }
     }
@@ -153,6 +155,11 @@ public abstract class DeviceManager {
 
     public static boolean supportsDrawIndirectCount() {
         return device != null && device.isDrawIndirectCountSupported();
+    }
+
+    /** F4-B: la feature de VULKAN 1.2 (no la extension) se declaro y se encendio. (o_o) */
+    public static boolean supportsCoreDrawIndirectCount() {
+        return supportsCoreDrawIndirectCount;
     }
 
     static Device autoPickDevice() {
@@ -272,15 +279,21 @@ public abstract class DeviceManager {
             boolean hasTimeline = available12.timelineSemaphore();
             boolean hasBda = available12.bufferDeviceAddress();
             boolean hasDescriptorIndexing = available12.descriptorIndexing();
+            // [DELTA] (2026-10-29) F4-B: el numero de comandos del draw lo escribe la GPU (el cull de
+            // computo). Sin esta feature, vkCmdDrawIndexedIndirectCount no es legal aunque la
+            // extension KHR este presente: se PREGUNTA y solo se pide lo que el device declara, igual
+            // que las otras tres. (o_o)
+            boolean hasDrawIndirectCount = available12.drawIndirectCount();
 
             VkPhysicalDeviceVulkan12Features deviceVulkan12Features = null;
 
-            if (hasTimeline || hasBda || hasDescriptorIndexing) {
+            if (hasTimeline || hasBda || hasDescriptorIndexing || hasDrawIndirectCount) {
                 deviceVulkan12Features = VkPhysicalDeviceVulkan12Features.calloc(stack);
                 deviceVulkan12Features.sType$Default();
                 deviceVulkan12Features.timelineSemaphore(hasTimeline);
                 deviceVulkan12Features.bufferDeviceAddress(hasBda);
                 deviceVulkan12Features.descriptorIndexing(hasDescriptorIndexing);
+                deviceVulkan12Features.drawIndirectCount(hasDrawIndirectCount);
 
                 if (hasDescriptorIndexing) {
                     // Las que hacen falta de verdad para un array de descriptores variable.
@@ -302,6 +315,7 @@ public abstract class DeviceManager {
             supportsTimelineSemaphores = hasTimeline;
             supportsBufferDeviceAddress = hasBda;
             supportsDescriptorIndexing = hasDescriptorIndexing;
+            supportsCoreDrawIndirectCount = hasDrawIndirectCount;
 
             // via the loader (validation mode) the portability driver requires VK_KHR_portability_subset
             java.util.Set<String> deviceExtensions = new java.util.HashSet<>(Vulkan.REQUIRED_EXTENSION);
