@@ -120,8 +120,15 @@ public final class OrganelliumPregenDriver {
      * descarga con el jugador ahi. Purgar esos indices solo desperdicia presupuesto.
      */
     private static final int VIEW_PIN_CHEB = 18;
-    /** Ventana efectiva: la sonda la mueve con auto; si no = MAX_INFLIGHT. */
-    private volatile int windowLimit = MAX_INFLIGHT;
+    /**
+     * [DELTA] (2026-10-29) EL GOBERNADOR DEL PREGEN. Por defecto PASIVO: gotea, cede al live y usa
+     * ventana minima. Se declara ANTES de `windowLimit` porque los inicializadores de campo corren
+     * en orden de declaracion y ese lee `ventana()`. Ver `PregenPace`. (o_-)
+     */
+    private final PregenPace gobernador = PregenPace.desdePropiedades();
+
+    /** Ventana efectiva: la sonda la mueve con auto; si no, la del perfil del gobernador. */
+    private volatile int windowLimit = gobernador.ventana();
     /** [DELTA] ADR-0019 W1.2: radio del anillo de dependencias que el driver ticketea+ofrece. */
     private static final int RING =
             Math.max(0, Math.min(6, Integer.getInteger("organellium.paseo.ring", 4)));
@@ -504,9 +511,21 @@ public final class OrganelliumPregenDriver {
         if (overworld != level) {
             return;
         }
+        // [DELTA] (2026-10-29) EL PERIODO DEL TICK ES LA SENAL DEL LIVE. Si el servidor se alarga,
+        // hay demanda viva esperando y el pregen cede (ver PregenPace). Se mide aqui porque este
+        // evento es el unico punto que se ejecuta exactamente una vez por tick. (o_-)
+        long ahora = System.nanoTime();
+        if (this.ultimoTickNs != 0L) {
+            this.periodoUltimoNs = ahora - this.ultimoTickNs;
+        }
+        this.ultimoTickNs = ahora;
         tick(overworld);
         pump(overworld);
     }
+
+    /** Reloj del tick anterior y periodo medido (proxy de MSPT para el gobernador). */
+    private long ultimoTickNs;
+    private long periodoUltimoNs = 50_000_000L;
 
     private void tick(ServerLevel lvl) {
         long now = System.nanoTime();
@@ -562,7 +581,11 @@ public final class OrganelliumPregenDriver {
         }
 
         // 2. Admitir mientras haya ventana libre (frente de onda acotado).
-        while (admitted < total && (admitted - completed) < windowLimit) {
+        // [DELTA] (2026-10-29) GOBERNADOR: la ADMISION es lo unico que se frena. El mantenimiento
+        // de los pasos 1/1b corre en todos los ticks; si se frenara, los chunks quedarian cargados
+        // para siempre (ver PregenPace). Pasivo por defecto. (o_-)
+        boolean admite = this.gobernador.permite(now, this.periodoUltimoNs, this.completed);
+        while (admite && admitted < total && (admitted - completed) < windowLimit) {
             int idx = admitted++;
             ChunkPos p = targets.get(idx);
             lvl.getChunkSource().addRegionTicket(PREGEN_TICKET, p, 0, p);
@@ -623,6 +646,9 @@ public final class OrganelliumPregenDriver {
         // 3. Log de progreso + recursos.
         if (++ticksSinceLog >= LOG_INTERVAL_TICKS) {
             ticksSinceLog = 0;
+            // [DELTA] (2026-10-29) El gobernador se ve en el mismo latido que el progreso: si el
+            // pregen parece lento, esta linea dice si es por perfil o por ceder al live. (o_-)
+            LOGGER.info("[PregenPace] {}", this.gobernador.resumen());
             double elapsedSec = (now - startNanos) / 1e9;
             double rate = completed / Math.max(elapsedSec, 1e-9);
             double eta = rate > 1e-9 ? (total - completed) / rate : 0.0;

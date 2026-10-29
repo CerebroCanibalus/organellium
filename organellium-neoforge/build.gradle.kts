@@ -704,6 +704,11 @@ neoForge {
         "organellium.light.box.step",
         "organellium.light.cache",
         "organellium.light.emitterColorLog",
+        "organellium.lod.desde",
+        "organellium.lod.enabled",
+        "organellium.lod.hasta",
+        "organellium.lod.muestras",
+        "organellium.lod.sonda",
         "organellium.render.translucency.stats.period",
         "organellium.sondas",
         "organellium.update.check"
@@ -1296,9 +1301,33 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // Hilos PROPIOS del driver (0 = compartir el pool de fases, que es el default y esta
         // medido como error: el driver le roba los hilos al trabajo pesado).
         systemProperty("organellium.driver.threads", providers.systemProperty("organellium.driver.threads").getOrElse("0"))
-        // E1 (2026-10-06): ventana de admision del pregen (chunks en vuelo). Default
-        // 128 = calibrado; el A/B 128 vs 256 mide si el ancho del frente de onda paga.
-        systemProperty("organellium.pregen.window", providers.systemProperty("organellium.pregen.window").getOrElse("128"))
+        // E1 (2026-10-06): ventana de admision del pregen (chunks en vuelo).
+        // [DELTA] (2026-10-29) reforward con `orNull` (NO getOrElse): el default (el del PERFIL,
+        // `PregenPace`) vive en el CODIGO. Con `getOrElse("128")` el kts PISABA el perfil pasivo y
+        // la ventana volvia a 128 en dev => justo el pregen agresivo que esta campana viene a
+        // quitar, y encima dev y JAR instalado habrian diferido. Mismo patron que
+        // `purge`/`syncRelease` (ver `scripts/audit_flag_defaults.py`). (x_x)
+        providers.systemProperty("organellium.pregen.window").orNull?.let {
+            systemProperty("organellium.pregen.window", it)
+        }
+        // [DELTA] (2026-10-29) GOBERNADOR DEL PREGEN (perfil + banderas sueltas). El default
+        // (pasivo: pace 8/s, duty 1/4, ventana 32, cede al live) vive en `PregenPace`; aqui solo
+        // se reenvia lo que el usuario escriba. (o_-)
+        providers.systemProperty("organellium.pregen.perfil").orNull?.let {
+            systemProperty("organellium.pregen.perfil", it)
+        }
+        providers.systemProperty("organellium.pregen.pace").orNull?.let {
+            systemProperty("organellium.pregen.pace", it)
+        }
+        providers.systemProperty("organellium.pregen.duty").orNull?.let {
+            systemProperty("organellium.pregen.duty", it)
+        }
+        providers.systemProperty("organellium.pregen.yield").orNull?.let {
+            systemProperty("organellium.pregen.yield", it)
+        }
+        providers.systemProperty("organellium.pregen.yield.mspt").orNull?.let {
+            systemProperty("organellium.pregen.yield.mspt", it)
+        }
         // [DELTA] (2026-10-18): demanda MULTI-OLA (regiones separadas admitidas intercaladas).
         providers.systemProperty("organellium.pregen.split").orNull?.let {
             systemProperty("organellium.pregen.split", it)
