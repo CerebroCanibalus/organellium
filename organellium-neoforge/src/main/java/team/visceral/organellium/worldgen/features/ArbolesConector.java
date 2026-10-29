@@ -224,8 +224,15 @@ public final class ArbolesConector {
         }
     }
 
+    /**
+     * Canaria de la campana. `esperaMs` es la SONDA CON NOMBRE PROPIO del coste por llamada: lo que
+     * el hilo de fase pasa esperando a la GPU (encolar + finish + lecturas). Si baja al reutilizar
+     * buffers, el arreglo era ese; si no baja, el coste es la ventana y no la llamada. (o_-)
+     */
     public static String resumen() {
         return "arboles=" + arboles + " lotes=" + lotes + " descartes=" + descartes
+                + " despachos=" + ArbolesGpu.despachos()
+                + " esperaMs=" + ArbolesGpu.esperaMs()
                 + (ON ? "" : " (OFF)");
     }
 }

@@ -6,6 +6,17 @@
 // de (semilla, base, tipo), asi que cada work-item es independiente (L14: la concurrencia se compra
 // en unidades de trabajo, no en hilos).
 //
+// COSTE POR LLAMADA (G37). G36 midio que el arbol NO paga todavia: se ahorran 3,0 ms/chunk de CPU y
+// se pagan 2,9 ms/chunk. La cuenta por despacho delataba el motivo: por CADA lote se creaban 4
+// buffers, se creaba el kernel, se encolaba, se esperaba y se leian 3 buffers. Con 728 despachos,
+// crear/liberar buffers es una llamada al driver cada uno. Aqui:
+//
+//   - buffers PERSISTENTES por hilo (crecen por duplicacion, se reutilizan siempre),
+//   - kernel creado UNA vez,
+//   - despacho INLINE en el hilo que llama: la cola es DEDICADA, asi que no hay estado compartido
+//     que serializar y el salto al despachador solo metia inversion de prioridad (los arboles iban
+//     con PRIO_ESQUELETO y esperaban detras del coral, que va con PRIO_CUADRO).
+//
 // Contrato con el llamador: devuelve `null` si el device no esta, si la compilacion falla o si el
 // despacho se cuelga. NUNCA tira: el mundo tiene que seguir generandose por la via CPU. El fallback
 // no es un extra, es el contrato (compatibilidad con mods y sin-GPU).
@@ -22,12 +33,12 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.PointerBuffer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice;
-import team.visceral.organellium.worldgen.gpu.OrganelliumGpuDispatcher;
 
 public final class ArbolesGpu {
 
@@ -38,6 +49,9 @@ public final class ArbolesGpu {
     /** 18 ints por arbol (ver cabecera del .cl). (o_-) */
     public static final int PASO_PARAMS = 18;
 
+    /** 5 ints por bloque escrito (x, y, z, estado, dueno). (mu_mu) */
+    private static final int PASO_BLOQUE = 5;
+
     /**
      * Bloques maximos por arbol. Configurable: una jungla con lianas pasa de 300.
      *
@@ -46,6 +60,17 @@ public final class ArbolesGpu {
      */
     public static final int MAX_POR_ARBOL =
             Math.max(64, Integer.getInteger("organellium.arboles.maxPorArbol", 512));
+
+    /**
+     * Techo del buffer de salida, en ints. NO es un limite de calidad: si un lote lo pide mayor, se
+     * PARTE en sub-lotes. Un buffer de VRAM sin techo es una fuga esperando al primer chunk raro.
+     * (o_-)
+     */
+    private static final int CAP_SALIDA_INTS =
+            Math.max(4096, Integer.getInteger("organellium.arboles.capSalidaInts", 2_000_000));
+
+    /** Arboles maximos por sub-lote (derivado del techo de VRAM, no un numero magico). (x_x) */
+    private static final int MAX_LOTE = Math.max(1, CAP_SALIDA_INTS / (PASO_BLOQUE * MAX_POR_ARBOL));
 
     private static volatile long programa;
     private static volatile boolean compilacionFallida;
@@ -56,14 +81,19 @@ public final class ArbolesGpu {
      *
      * <p>Medido en G34: 728 despachos de arboles dentro de FEATURES costaban **+5,2 ms cada uno**
      * porque `clFinish` esperaba TODA la cola, incluida la produccion de celdas del coral. Con una
-     * cola dedicada, `clFinish` espera solo lo nuestro. No elimina la espera (eso exige diferir el
-     * despacho, que necesita prediccion), pero deja de pagar el trabajo de otro motor, que es la
-     * parte que se midio. (x_x)</p>
+     * cola dedicada, `clFinish` espera solo lo nuestro. (x_x)</p>
      */
     private static volatile long colaPropia;
     private static volatile long colaPropiaPara = -1;
 
-    private static long despachos;
+    private static final AtomicLong despachos = new AtomicLong();
+
+    /**
+     * SONDA CON NOMBRE PROPIO: milisegundos que el hilo de fase pasa esperando a la GPU en los
+     * arboles (encolar + finish + lecturas). Es el numero que dice si el coste por llamada bajo.
+     * Va fuera de cualquier `if` de otra bandera. (o_-)
+     */
+    private static final AtomicLong esperaNs = new AtomicLong();
 
     private ArbolesGpu() {
     }
@@ -72,6 +102,33 @@ public final class ArbolesGpu {
     public record Peticion(long semilla, int x, int y, int z, ArbolGenerador.Tipo tipo,
                            int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
     }
+
+    /**
+     * ESPACIO DE TRABAJO POR HILO: buffers + kernel + buffers de host, creados una vez.
+     *
+     * <p>Por HILO y no por device porque dos hilos no pueden compartir el mismo buffer de salida sin
+     * pisarse: cada uno escribe y lee el suyo. Los buffers del device se pueden compartir, pero el
+     * host no, y el batching es por chunk, asi que no hay nada que ganar compartiendolos. (mu_mu)</p>
+     */
+    private static final class Taller {
+        long paraDevice = -1;
+        long kernel;
+        long bufParams;
+        long bufSalida;
+        long bufContador;
+        long bufCuenta;
+        int capParams;
+        int capSalida;
+        int capCuenta;
+        ByteBuffer hostParams;
+        ByteBuffer hostSalida;
+        ByteBuffer hostContador;
+        ByteBuffer hostCuenta;
+        PointerBuffer gws;
+        final IntBuffer err = BufferUtils.createIntBuffer(1);
+    }
+
+    private static final ThreadLocal<Taller> TALLER = ThreadLocal.withInitial(Taller::new);
 
     public static boolean disponible() {
         return !compilacionFallida;
@@ -82,7 +139,12 @@ public final class ArbolesGpu {
     }
 
     public static long despachos() {
-        return despachos;
+        return despachos.get();
+    }
+
+    /** Milisegundos acumulados esperando a la GPU dentro del hilo de fase. (o_-) */
+    public static long esperaMs() {
+        return esperaNs.get() / 1_000_000L;
     }
 
     /**
@@ -97,8 +159,23 @@ public final class ArbolesGpu {
         if (dev == null || !dev.isAvailable()) {
             return null;
         }
-        return OrganelliumGpuDispatcher.ejecutar(OrganelliumGpuDispatcher.PRIO_ESQUELETO,
-                () -> despachar(dev, peticiones));
+        // INLINE: la cola es dedicada y los buffers son del hilo, asi que no hay nada que serializar.
+        // Pasar por el despachador solo metia un salto de hilo y la prioridad del esqueleto (detras
+        // del coral, que es cuadro). (o_-)
+        if (peticiones.size() <= MAX_LOTE) {
+            return despachar(dev, peticiones);
+        }
+        List<List<ArbolGenerador.Bloque>> todo = new ArrayList<>(peticiones.size());
+        for (int i = 0; i < peticiones.size(); i += MAX_LOTE) {
+            List<ArbolesGpu.Peticion> trozo =
+                    peticiones.subList(i, Math.min(peticiones.size(), i + MAX_LOTE));
+            List<List<ArbolGenerador.Bloque>> parte = despachar(dev, trozo);
+            if (parte == null) {
+                return null;
+            }
+            todo.addAll(parte);
+        }
+        return todo;
     }
 
     private static List<List<ArbolGenerador.Bloque>> despachar(OrganelliumGpuDevice dev,
@@ -111,10 +188,15 @@ public final class ArbolesGpu {
         int maxTotal = n * MAX_POR_ARBOL;
 
         long cola = colaPropia(dev);
-        IntBuffer err = BufferUtils.createIntBuffer(1);
+        Taller t = taller(dev, prog, n, maxTotal);
+        if (t == null) {
+            return null;
+        }
 
-        ByteBuffer paramsBuf = BufferUtils.createByteBuffer(n * PASO_PARAMS * 4);
-        IntBuffer pv = paramsBuf.asIntBuffer();
+        // 1) PARAMS: se escriben en el buffer de host de siempre y viajan con un write bloqueante.
+        ByteBuffer hp = t.hostParams;
+        hp.clear();
+        IntBuffer pv = hp.asIntBuffer();
         for (Peticion p : peticiones) {
             pv.put((int) (p.semilla() >>> 32));
             pv.put((int) p.semilla());
@@ -135,63 +217,61 @@ public final class ArbolesGpu {
             pv.put(p.maxZ());
             pv.put(0);
         }
-        pv.flip();
+        hp.limit(n * PASO_PARAMS * 4);
+        hp.position(0);
 
-        ByteBuffer contadorBuf = BufferUtils.createByteBuffer(4 * 4);
-        contadorBuf.asIntBuffer().put(new int[]{0, 0, 0, 0});
+        // 2) CONTADOR a cero: el contenido de un buffer es INDEFINIDO entre despachos (landmine 34),
+        // asi que se resetea siempre, sin fiarse del estado anterior. (x_x)
+        ByteBuffer hc = t.hostContador;
+        hc.clear();
+        hc.limit(16);
+        IntBuffer cv = hc.asIntBuffer();
+        cv.put(0, 0);
+        cv.put(1, 0);
+        cv.put(2, 0);
+        cv.put(3, 0);
 
-        long bufParams = 0;
-        long bufSalida = 0;
-        long bufContador = 0;
-        long bufCuenta = 0;
-        long kernel = 0;
+        long t0 = System.nanoTime();
         try {
-            bufParams = clCreateBuffer(dev.context(),
-                    (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, paramsBuf, err);
-            bufSalida = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
-                    (long) maxTotal * 5L * 4L, err);
-            bufContador = clCreateBuffer(dev.context(),
-                    (long) CL_MEM_READ_WRITE | (long) CL_MEM_COPY_HOST_PTR, contadorBuf, err);
-            bufCuenta = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE,
-                    (long) n * 4L, err);
-            if (bufParams == 0 || bufSalida == 0 || bufContador == 0 || bufCuenta == 0
-                    || err.get(0) != CL_SUCCESS) {
-                fallar("createBuffer", err.get(0));
+            int e = clEnqueueWriteBuffer(cola, t.bufParams, true, 0L, hp,
+                    (PointerBuffer) null, (PointerBuffer) null);
+            if (e != CL_SUCCESS) {
+                fallar("write params", e);
                 return null;
             }
-            kernel = clCreateKernel(prog, "arboles", err);
-            if (kernel == 0 || err.get(0) != CL_SUCCESS) {
-                fallar("createKernel", err.get(0));
+            e = clEnqueueWriteBuffer(cola, t.bufContador, true, 0L, hc,
+                    (PointerBuffer) null, (PointerBuffer) null);
+            if (e != CL_SUCCESS) {
+                fallar("write contador", e);
                 return null;
             }
-            clSetKernelArg1p(kernel, 0, bufParams);
-            clSetKernelArg1i(kernel, 1, n);
-            clSetKernelArg1p(kernel, 2, bufSalida);
-            clSetKernelArg1p(kernel, 3, bufContador);
-            clSetKernelArg1p(kernel, 4, bufCuenta);
-            clSetKernelArg1i(kernel, 5, maxTotal);
-            clSetKernelArg1i(kernel, 6, MAX_POR_ARBOL);
 
-            PointerBuffer gws = memCallocPointer(1);
-            gws.put(0, n);
-            try {
-                int e = clEnqueueNDRangeKernel(cola, kernel, 1, (PointerBuffer) null, gws,
-                        (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null);
-                if (e != CL_SUCCESS) {
-                    fallar("NDRange", e);
-                    return null;
-                }
-                e = clFinish(cola); // L25: el dato ya esta; leer bloqueante
-                if (e != CL_SUCCESS) {
-                    fallar("finish", e);
-                    return null;
-                }
-            } finally {
-                memFree(gws);
+            clSetKernelArg1p(t.kernel, 0, t.bufParams);
+            clSetKernelArg1i(t.kernel, 1, n);
+            clSetKernelArg1p(t.kernel, 2, t.bufSalida);
+            clSetKernelArg1p(t.kernel, 3, t.bufContador);
+            clSetKernelArg1p(t.kernel, 4, t.bufCuenta);
+            clSetKernelArg1i(t.kernel, 5, maxTotal);
+            clSetKernelArg1i(t.kernel, 6, MAX_POR_ARBOL);
+
+            t.gws.put(0, n);
+            e = clEnqueueNDRangeKernel(cola, t.kernel, 1, (PointerBuffer) null, t.gws,
+                    (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null);
+            if (e != CL_SUCCESS) {
+                fallar("NDRange", e);
+                return null;
+            }
+            e = clFinish(cola); // L25: el dato ya esta; leer bloqueante
+            if (e != CL_SUCCESS) {
+                fallar("finish", e);
+                return null;
             }
 
-            ByteBuffer cuentaLeida = BufferUtils.createByteBuffer(4 * 4);
-            int e = clEnqueueReadBuffer(cola, bufContador, true, 0L, cuentaLeida,
+            // 3) LECTURAS: el contador primero (16 B, dice cuanto hay), luego la salida de una vez.
+            ByteBuffer cuentaLeida = t.hostContador;
+            cuentaLeida.clear();
+            cuentaLeida.limit(16);
+            e = clEnqueueReadBuffer(cola, t.bufContador, true, 0L, cuentaLeida,
                     (PointerBuffer) null, (PointerBuffer) null);
             if (e != CL_SUCCESS) {
                 fallar("read contador", e);
@@ -200,14 +280,15 @@ public final class ArbolesGpu {
             IntBuffer cuenta = cuentaLeida.asIntBuffer();
             int escritos = Math.min(cuenta.get(0), maxTotal);
             int desbordes = cuenta.get(1);
-            int recortados = cuenta.get(2);
             if (desbordes > 0) {
                 LOGGER.warn("[arboles] {} bloques descartados por desborde del buffer", desbordes);
             }
 
-            ByteBuffer datos = BufferUtils.createByteBuffer(Math.max(1, escritos) * 5 * 4);
+            ByteBuffer datos = t.hostSalida;
+            datos.clear();
             if (escritos > 0) {
-                e = clEnqueueReadBuffer(cola, bufSalida, true, 0L, datos,
+                datos.limit(escritos * PASO_BLOQUE * 4);
+                e = clEnqueueReadBuffer(cola, t.bufSalida, true, 0L, datos,
                         (PointerBuffer) null, (PointerBuffer) null);
                 if (e != CL_SUCCESS) {
                     fallar("read salida", e);
@@ -216,35 +297,39 @@ public final class ArbolesGpu {
             }
             IntBuffer crudos = datos.asIntBuffer();
 
+            // 4) CUENTAS POR ARBOL: dice quien desbordo (no se recorta nunca en silencio).
+            ByteBuffer cuentasLeidas = t.hostCuenta;
+            cuentasLeidas.clear();
+            cuentasLeidas.limit(n * 4);
+            int eCuentas = clEnqueueReadBuffer(cola, t.bufCuenta, true, 0L, cuentasLeidas,
+                    (PointerBuffer) null, (PointerBuffer) null);
+
             // El DUENO viene del kernel: se agrupa directo, sin recorrer las peticiones por bloque.
             List<List<ArbolGenerador.Bloque>> salida = new ArrayList<>(n);
             for (int i = 0; i < n; i++) {
                 salida.add(new ArrayList<>(64));
             }
             for (int k = 0; k < escritos; k++) {
-                int x = crudos.get(k * 5);
-                int y = crudos.get(k * 5 + 1);
-                int z = crudos.get(k * 5 + 2);
-                int estado = crudos.get(k * 5 + 3);
-                int dueno = crudos.get(k * 5 + 4);
+                int base = k * PASO_BLOQUE;
+                int dueno = crudos.get(base + 4);
                 if (dueno >= 0 && dueno < n) {
-                    salida.get(dueno).add(
-                            new ArbolGenerador.Bloque(ArbolGenerador.empaquetar(x, y, z), estado));
+                    salida.get(dueno).add(new ArbolGenerador.Bloque(
+                            ArbolGenerador.empaquetar(crudos.get(base), crudos.get(base + 1),
+                                    crudos.get(base + 2)),
+                            crudos.get(base + 3)));
                 }
             }
 
             // ARBOLES QUE DESBORDARON: se recalculan en CPU. Nunca se trunca en silencio.
-            ByteBuffer cuentasLeidas = BufferUtils.createByteBuffer(n * 4);
-            e = clEnqueueReadBuffer(cola, bufCuenta, true, 0L, cuentasLeidas,
-                    (PointerBuffer) null, (PointerBuffer) null);
-            if (e == CL_SUCCESS) {
+            if (eCuentas == CL_SUCCESS) {
                 IntBuffer cuentas = cuentasLeidas.asIntBuffer();
                 int recalculados = 0;
                 for (int i = 0; i < n; i++) {
                     if (cuentas.get(i) > MAX_POR_ARBOL) {
                         ArbolesGpu.Peticion p = peticiones.get(i);
                         ArbolGenerador.Salida cpu = ArbolGenerador.generar(p.semilla(), p.x(), p.y(),
-                                p.z(), p.tipo(), p.minX(), p.minY(), p.minZ(), p.maxX(), p.maxY(), p.maxZ());
+                                p.z(), p.tipo(), p.minX(), p.minY(), p.minZ(), p.maxX(), p.maxY(),
+                                p.maxZ());
                         salida.set(i, cpu.bloques());
                         recalculados++;
                     }
@@ -255,26 +340,136 @@ public final class ArbolesGpu {
                 }
             }
 
-            despachos++;
+            despachos.incrementAndGet();
             return salida;
         } finally {
-            if (kernel != 0) {
-                clReleaseKernel(kernel);
-            }
-            if (bufParams != 0) {
-                clReleaseMemObject(bufParams);
-            }
-            if (bufSalida != 0) {
-                clReleaseMemObject(bufSalida);
-            }
-            if (bufContador != 0) {
-                clReleaseMemObject(bufContador);
-            }
+            esperaNs.addAndGet(System.nanoTime() - t0);
         }
     }
 
+    // ------------------------------------------------------------------
+    // Espacio de trabajo persistente
+    // ------------------------------------------------------------------
 
-    /** Cola DEDICADA del device (una por device, creada una vez). Devuelve 0 si no se puede. (o_-) */
+    /**
+     * Devuelve el taller del hilo con la capacidad suficiente. Crea lo que falte y NUNCA recrea lo
+     * que ya vale: ahi estaba el coste por llamada de G36. (^o^)
+     */
+    private static Taller taller(OrganelliumGpuDevice dev, long prog, int n, int maxTotal) {
+        Taller t = TALLER.get();
+        if (t.paraDevice != dev.device()) {
+            liberar(t);
+            t.paraDevice = dev.device();
+        }
+        if (t.kernel == 0) {
+            t.err.clear();
+            long k = clCreateKernel(prog, "arboles", t.err);
+            if (k == 0 || t.err.get(0) != CL_SUCCESS) {
+                fallar("createKernel", t.err.get(0));
+                return null;
+            }
+            t.kernel = k;
+        }
+        if (t.gws == null) {
+            t.gws = memCallocPointer(1);
+        }
+        long ctx = dev.context();
+
+        int necesitoParams = n * PASO_PARAMS;
+        if (necesitoParams > t.capParams) {
+            int nueva = Math.max(necesitoParams, t.capParams * 2);
+            if (t.bufParams != 0) {
+                clReleaseMemObject(t.bufParams);
+            }
+            t.err.clear();
+            t.bufParams = clCreateBuffer(ctx, (long) CL_MEM_READ_ONLY, (long) nueva * 4L, t.err);
+            if (t.bufParams == 0 || t.err.get(0) != CL_SUCCESS) {
+                t.bufParams = 0;
+                fallar("createBuffer params", t.err.get(0));
+                return null;
+            }
+            t.capParams = nueva;
+            t.hostParams = BufferUtils.createByteBuffer(nueva * 4);
+        }
+
+        if (maxTotal > t.capSalida) {
+            int nueva = Math.max(maxTotal, t.capSalida * 2);
+            if (t.bufSalida != 0) {
+                clReleaseMemObject(t.bufSalida);
+            }
+            t.err.clear();
+            t.bufSalida = clCreateBuffer(ctx, (long) CL_MEM_WRITE_ONLY,
+                    (long) nueva * PASO_BLOQUE * 4L, t.err);
+            if (t.bufSalida == 0 || t.err.get(0) != CL_SUCCESS) {
+                t.bufSalida = 0;
+                fallar("createBuffer salida", t.err.get(0));
+                return null;
+            }
+            t.capSalida = nueva;
+            t.hostSalida = BufferUtils.createByteBuffer(nueva * PASO_BLOQUE * 4);
+        }
+
+        if (t.bufContador == 0) {
+            t.err.clear();
+            t.bufContador = clCreateBuffer(ctx, (long) CL_MEM_READ_WRITE, 16L, t.err);
+            if (t.bufContador == 0 || t.err.get(0) != CL_SUCCESS) {
+                t.bufContador = 0;
+                fallar("createBuffer contador", t.err.get(0));
+                return null;
+            }
+            t.hostContador = BufferUtils.createByteBuffer(16);
+        }
+
+        if (n > t.capCuenta) {
+            int nueva = Math.max(n, t.capCuenta * 2);
+            if (t.bufCuenta != 0) {
+                clReleaseMemObject(t.bufCuenta);
+            }
+            t.err.clear();
+            t.bufCuenta = clCreateBuffer(ctx, (long) CL_MEM_READ_WRITE, (long) nueva * 4L, t.err);
+            if (t.bufCuenta == 0 || t.err.get(0) != CL_SUCCESS) {
+                t.bufCuenta = 0;
+                fallar("createBuffer cuenta", t.err.get(0));
+                return null;
+            }
+            t.capCuenta = nueva;
+            t.hostCuenta = BufferUtils.createByteBuffer(nueva * 4);
+        }
+        return t;
+    }
+
+    private static void liberar(Taller t) {
+        if (t.kernel != 0) {
+            clReleaseKernel(t.kernel);
+            t.kernel = 0;
+        }
+        if (t.bufParams != 0) {
+            clReleaseMemObject(t.bufParams);
+            t.bufParams = 0;
+        }
+        if (t.bufSalida != 0) {
+            clReleaseMemObject(t.bufSalida);
+            t.bufSalida = 0;
+        }
+        if (t.bufContador != 0) {
+            clReleaseMemObject(t.bufContador);
+            t.bufContador = 0;
+        }
+        if (t.bufCuenta != 0) {
+            clReleaseMemObject(t.bufCuenta);
+            t.bufCuenta = 0;
+        }
+        t.capParams = 0;
+        t.capSalida = 0;
+        t.capCuenta = 0;
+    }
+
+    /**
+     * Cola DEDICADA del device (una por device, creada una vez). Devuelve 0 si no se puede.
+     *
+     * <p>Se comparte entre hilos a proposito: `clEnqueue*` es thread-safe y el `clFinish` solo
+     * espera lo que esta en ESTA cola. Lo que NO se comparte son los buffers del taller. (o_-)</p>
+     */
     private static long colaPropia(OrganelliumGpuDevice dev) {
         long dispositivo = dev.device();
         if (colaPropia != 0 && colaPropiaPara == dispositivo) {
