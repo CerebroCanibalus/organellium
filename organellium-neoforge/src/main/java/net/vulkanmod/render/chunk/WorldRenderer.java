@@ -67,6 +67,10 @@ public class WorldRenderer {
     private int renderDistance;
     private final RenderBuffers renderBuffers;
 
+    // [DELTA] (2026-10-29) Paso 6: verdadero mientras LevelRenderer esta aplicando un cambio de
+    // bloques (setBlockDirty/setBlocksDirty). Sirve para distinguir una edicion del resto. (o_o)
+    private boolean blockChangeScope;
+
     private Vec3 cameraPos;
     private int lastCameraSectionX;
     private int lastCameraSectionY;
