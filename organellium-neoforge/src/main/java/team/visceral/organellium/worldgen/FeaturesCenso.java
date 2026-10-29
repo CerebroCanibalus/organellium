@@ -170,7 +170,7 @@ public final class FeaturesCenso {
             sb.append(' ').append(c.nombre).append('=')
                     .append(ms(ns)).append("ms/")
                     .append(pct(ns, total)).append("%(n=").append(c.n.sum())
-                    .append(",ok=").append(pct(c.exitos.sum(), c.n.sum())).append("%")
+                    .append(",ok=").append(c.exitos.sum()).append("/").append(pct(c.exitos.sum(), c.n.sum())).append("%")
                     .append(",io=").append(c.n.sum() == 0L ? 0L : c.io.sum() / c.n.sum())
                     .append("/col)");
         }

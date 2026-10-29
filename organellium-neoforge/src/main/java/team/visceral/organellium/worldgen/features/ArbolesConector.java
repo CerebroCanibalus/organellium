@@ -105,6 +105,10 @@ public final class ArbolesConector {
     private static final java.util.concurrent.atomic.AtomicLong sobrantes = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong recalculados = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong esperaRecogidaNs = new java.util.concurrent.atomic.AtomicLong();
+
+    /** Sonda de FORMA: publica los parametros de los primeros arboles (ver el log de `decidir`). */
+    private static final java.util.concurrent.atomic.AtomicInteger SONDA =
+            new java.util.concurrent.atomic.AtomicInteger();
     private static final java.util.concurrent.atomic.AtomicLong ventanaNs = new java.util.concurrent.atomic.AtomicLong();
 
     private ArbolesConector() {
@@ -268,6 +272,14 @@ public final class ArbolesConector {
 
         ArbolGenerador.Tipo tipo = new ArbolGenerador.Tipo(codigo(config, placer, copa),
                 alturaMin, alturaMax, radio, desde, 1, 2);
+        // SONDA (2026-10-29): la FORMA depende de estos cinco numeros, y una captura mostro copas a
+        // ras de suelo con troncos pelados. `desde = max(1, alturaMin - radio)`: si `radio` sale
+        // grande, `desde` se queda en 1 y la copa nace en el suelo. Se publican los 6 primeros. (x_x)
+        if (SONDA.incrementAndGet() <= 6) {
+            LOGGER.info("[arboles] forma {} baseH={} rand={} -> alturaMin={} alturaMax={} radio={}"
+                            + " desde={}", codigo(config, placer, copa), placer.baseHeight,
+                    placer.heightRandA + placer.heightRandB, alturaMin, alturaMax, radio, desde);
+        }
         ArbolesGpu.Peticion peticion = new ArbolesGpu.Peticion(semilla, base.getX(), base.getY(),
                 base.getZ(), tipo,
                 base.getX() - MARGEN, nivel.getMinBuildHeight(), base.getZ() - MARGEN,
