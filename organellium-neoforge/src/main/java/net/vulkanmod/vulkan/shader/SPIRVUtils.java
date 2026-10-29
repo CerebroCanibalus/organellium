@@ -15,6 +15,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.StringTokenizer;
 import java.util.regex.Pattern;
 
@@ -101,6 +103,19 @@ public class SPIRVUtils {
         long startTime = System.nanoTime();
 
         source = rewriteLegacyReservedIdentifiers(source);
+
+        // [DELTA] (2026-10-28) Cache de SPIR-V en disco (paso 3 del track de render: 12,5 % de las
+        // muestras de `main` eran shaderc, y se repetia en cada arranque). La clave cubre fuente,
+        // defines y CONTENIDO de los includes; si no se puede garantizar, key == null y se compila.
+        String key = SpirvCache.keyFor(filename, shaderKind, source);
+
+        if (key != null) {
+            SPIRV cached = SpirvCache.read(key);
+
+            if (cached != null)
+                return cached;
+        }
+
         long result = shaderc_compile_into_spv(compiler, source, shaderKind.kind, filename, "main", options);
 
         if (result == NULL) {
@@ -116,7 +131,101 @@ public class SPIRVUtils {
 
         recordCompileForProfiler(elapsed);
 
-        return new SPIRV(result, shaderc_result_get_bytes(result));
+        SPIRV spirv = new SPIRV(result, shaderc_result_get_bytes(result));
+
+        // [DELTA] (2026-10-28) Se guarda SOLO lo que compilo bien; el error de arriba ni llega aqui. (o_o)
+        SpirvCache.write(key, spirv.bytecode(), elapsed);
+
+        return spirv;
+    }
+
+    /**
+     * [DELTA] (2026-10-28) Huella de los includes de una fuente, para la clave de la cache de
+     * SPIR-V. Recorre {@code #moj_import} y {@code #include} (las dos formas que shaderc resuelve
+     * por el callback) y acumula el contenido CRUDO de cada include, recursivamente: un edit en un
+     * include tiene que cambiar la clave, o se sirve un shader viejo y no se ve nada.
+     *
+     * @return la huella, o {@code null} si hay una directiva que no sabemos resolver (entonces NO
+     *         se cachea ese shader: se compila, que es lo correcto por defecto). (μ_μ)
+     */
+    static String includeFingerprint(String source) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return appendIncludes(digest, source, 0) ? toHex(digest.digest()) : null;
+        } catch (NoSuchAlgorithmException e) {
+            return null;
+        }
+    }
+
+    private static boolean appendIncludes(MessageDigest digest, String source, int depth) throws NoSuchAlgorithmException {
+        if (depth > MAX_INCLUDE_DEPTH)
+            return false;
+
+        String[] lines = source.split("\\R", -1);
+
+        for (String line : lines) {
+            String requested = parseAnyIncludePath(line);
+
+            if (requested == null)
+                continue;
+
+            try (InputStream inputStream = openShaderInclude(requested)) {
+                if (inputStream == null)
+                    return false;
+
+                byte[] content = inputStream.readAllBytes();
+                digest.update(requested.getBytes(StandardCharsets.UTF_8));
+                digest.update(content);
+
+                if (!appendIncludes(digest, new String(content, StandardCharsets.UTF_8), depth + 1))
+                    return false;
+            } catch (IOException e) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** {@code #moj_import <x>} o {@code #include "x"} / {@code #include <x>}; null si no lo es. */
+    private static String parseAnyIncludePath(String line) {
+        String mojImport = parseMojImportPath(line);
+
+        if (mojImport != null)
+            return mojImport;
+
+        StringTokenizer tokenizer = new StringTokenizer(line);
+
+        if (!tokenizer.hasMoreTokens() || !"#include".equals(tokenizer.nextToken()))
+            return null;
+
+        if (tokenizer.countTokens() != 1)
+            return null;
+
+        String path = tokenizer.nextToken();
+
+        if (path.length() < 3)
+            return null;
+
+        char open = path.charAt(0);
+        char close = path.charAt(path.length() - 1);
+
+        if ((open == '<' && close == '>') || (open == '"' && close == '"'))
+            return path.substring(1, path.length() - 1);
+
+        return null;
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder builder = new StringBuilder(bytes.length * 2);
+
+        for (byte b : bytes) {
+            int v = b & 0xFF;
+            builder.append(Character.forDigit(v >>> 4, 16));
+            builder.append(Character.forDigit(v & 0xF, 16));
+        }
+
+        return builder.toString();
     }
 
     private static void recordCompileForProfiler(long elapsed) {

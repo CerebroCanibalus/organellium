@@ -57,7 +57,17 @@ public final class StackCanonico {
             // de worldgen (loteMedio 1,2) y el despacho se convierte en latencia DENTRO de la fase,
             // que esta en la cadena. Vuelve cuando exista lote amortizado (A2 de
             // docs/plans/arbitro-gpu.md). (x_x)
-            // {"organellium.gpu.carvers", "true"},
+            // [DELTA] (2026-10-28) CARVERS EN GPU POR CELDA (decision de General; entra por decision,
+            // no por gate: `CARVERS` -8,8 % y pared +26,8 % en la unica corrida con A inusualmente
+            // rapida). LAS DOS PUERTAS VAN JUNTAS Y EN ESTE ORDEN:
+            //   - `gpu.carvers` habilita `CarveGpu` (sin el, `CarveCelda` produce en CPU: medido
+            //     `gpu=0 cpu=100` y pared +13 %).
+            //   - `carvers.gpu.celda` hace que el mixin salga ANTES del camino por chunk, que es el
+            //     que bloquea al hilo de worldgen (`loteMedio` 1,2 -> `CARVERS` 9,898 ms).
+            // Encender solo la primera REACTIVA el camino malo. Juntas, solo corre el camino celda,
+            // que bloquea en el hilo PRODUCTOR, no en la fase (L20). (x_x)
+            {"organellium.gpu.carvers", "true"},
+            {"organellium.carvers.gpu.celda", "true"},
             // --- luz G1 seeding: misma razon ---
             // Compite por el device y contribuye a que el coral caduque: con ella, `NOISE` =
             // 5,076 ms/chunk contra 0,243 del default. Vuelve con el arbitro (A1). (x_x)

@@ -11,6 +11,7 @@ import net.vulkanmod.render.chunk.build.task.CompileResult;
 import net.vulkanmod.render.chunk.build.thread.ThreadBuilderPack;
 import net.vulkanmod.render.chunk.build.thread.BuilderResources;
 import net.vulkanmod.render.optimization.AdaptiveChunkUploadBudget;
+import net.vulkanmod.render.profiling.ChunkBuildStats;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import team.visceral.organellium.render.bridge.cauce.vk.CauceVkConfig;
 import team.visceral.organellium.render.bridge.cauce.vk.VkBuildLanes;
@@ -203,6 +204,10 @@ public class TaskDispatcher {
     }
 
     public boolean updateSections() {
+        // [DELTA] (2026-10-28) Puerta 1 del track de render: la ventana de [build]/[sort] se cierra
+        // aqui porque este es el unico sitio que corre una vez por frame en el hilo de render. (o_o)
+        ChunkBuildStats.maybeLog();
+
         CompileResult result;
         boolean flag = false;
         int uploadsThisFrame = 0;

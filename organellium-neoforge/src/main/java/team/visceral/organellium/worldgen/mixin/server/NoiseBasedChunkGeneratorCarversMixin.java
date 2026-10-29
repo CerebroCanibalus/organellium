@@ -138,6 +138,9 @@ public abstract class NoiseBasedChunkGeneratorCarversMixin {
         // es lo correcto respecto de vanilla. (x_x)
         Blender.addAroundOldChunksCarvingMaskFilter(region, proto);
         CarvingMask carvingMask = proto.getOrCreateCarvingMask(step);
+        // SONDA: separa CONTEXTO (NoiseChunk + acuifero + CarvingContext) de APLICAR. Sin esto no se
+        // sabe si el NoiseChunk es siquiera el objetivo, o si el coste es recorrer la mascara. (o_-)
+        long t0 = System.nanoTime();
         NoiseChunk noise = chunk.getOrCreateNoiseChunk(
                 c -> this.createNoiseChunk(c, structures, Blender.of(region), randomState));
         Aquifer aquifer = noise.aquifer();
@@ -147,8 +150,11 @@ public abstract class NoiseBasedChunkGeneratorCarversMixin {
         Function<BlockPos, Holder<Biome>> biomas = biomeManager.withDifferentSource(
                 (x, y, z) -> self.getBiomeSource().getNoiseBiome(x, y, z, randomState.sampler()))
                 ::getBiome;
+        CarveCelda.NS_CONTEXTO.addAndGet(System.nanoTime() - t0);
+        long t1 = System.nanoTime();
         CarveApply.aplicar(mascara.de(centro.x, centro.z), mascara.cfg(), ctx, chunk, biomas,
                 aquifer, carvingMask);
+        CarveCelda.NS_APLICAR.addAndGet(System.nanoTime() - t1);
         return true;
     }
 

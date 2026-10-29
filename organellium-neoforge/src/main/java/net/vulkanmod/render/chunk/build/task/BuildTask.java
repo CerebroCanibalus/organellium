@@ -63,6 +63,13 @@ public class BuildTask extends ChunkTask {
             float z = (float) vec3.z;
             CompileResult compileResult = this.compile(x, y, z, builderResources);
 
+            // [DELTA] (2026-10-28) El cronometro cierra AQUI, no despues de entregar el resultado.
+            // scheduleSectionUpdate() BLOQUEA con la cola llena (128 resultados), asi que medir
+            // despues de esa llamada metia la presion de vuelta dentro del "coste de meshing" y el
+            // numero mentia justo cuando el sistema iba cargado (ley L5/L13: un wait se atribuye a
+            // su componente). Este cronometro mide el MESHER y nada mas. (o_o)
+            long compileNanos = System.nanoTime() - startTime;
+
             CompiledSection compiledSection = new CompiledSection();
             compiledSection.blockEntities.addAll(compileResult.blockEntities);
             // [DELTA] (2026-10-22) NONE/STATIC sueltan sus centros: el estado retenido por seccion
@@ -80,14 +87,16 @@ public class BuildTask extends ChunkTask {
 
             taskDispatcher.scheduleSectionUpdate(compileResult);
 
-            float buildTime = (System.nanoTime() - startTime) * 0.000001f;
+            float buildTime = compileNanos * 0.000001f;
             if (BENCH) {
+                // [DELTA] (2026-10-28) Mismo arreglo para el overlay: antes sumaba la espera de la
+                // cola y el "Builders time" inflaba con carga. (u_u)
                 builderResources.updateBuildStats((int) buildTime);
             }
 
             // [DELTA] (2026-10-28) Puerta 1 del track de render: la linea [build]. Cuesta una suma
             // y un incremento por seccion; la ventana la cierra el hilo de render. (^_^)
-            ChunkBuildStats.recordBuild((long) (buildTime * 1_000_000.0f));
+            ChunkBuildStats.recordBuild(compileNanos);
 
             return Result.SUCCESSFUL;
         } finally {

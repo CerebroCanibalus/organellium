@@ -56,6 +56,12 @@ import java.util.*;
 public class WorldRenderer {
     private static WorldRenderer INSTANCE;
 
+    // [DELTA] (2026-10-28) Presupuesto del orden de translucidos: 15 ACEPTADAS y 64 MIRADAS por
+    // pasada. Antes eran 15 miradas y descartaba el retorno, asi que las que no lo necesitaban
+    // gastaban el turno. (o_o)
+    private static final int MAX_TRANSLUCENT_SORTS_PER_FRAME = 15;
+    private static final int MAX_TRANSLUCENT_SORT_INSPECTIONS = 64;
+
     private final Minecraft minecraft;
     private ClientLevel level;
     private int renderDistance;

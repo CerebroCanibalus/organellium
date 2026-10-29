@@ -65,6 +65,11 @@ public abstract class PipelineManager {
 
     public final void initialize() {
         SPIRVUtils.withResourceClassLoader(resourceClassLoader, this::init);
+
+        // [DELTA] (2026-10-28) Cierre de la ventana de la cache de SPIR-V: aqui ya se pidieron
+        // todos los shaders de esta recarga, que es la unica granularidad util para leer el
+        // acierto (una linea por recarga, no una por shader). (⌒‿⌒)
+        SpirvCache.logSummary();
     }
 
     public void registerTerrainRole(String role, Function<TerrainRenderType, GraphicsPipeline> provider) {

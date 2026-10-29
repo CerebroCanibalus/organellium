@@ -86,6 +86,12 @@ public final class CarveCelda {
     public static final AtomicLong POR_GPU = new AtomicLong();
     public static final AtomicLong POR_CPU = new AtomicLong();
     public static final AtomicLong FALLIDAS = new AtomicLong();
+
+    /** SONDA: reparto del coste de la fase. Contexto = NoiseChunk + acuifero + CarvingContext. (o_-) */
+    public static final AtomicLong NS_CONTEXTO = new AtomicLong();
+
+    /** SONDA: aplicar la mascara (recorrer posiciones + setBlockState). (o_-) */
+    public static final AtomicLong NS_APLICAR = new AtomicLong();
     public static final AtomicLong INCOMPATIBLES = new AtomicLong();
 
     /** Avisos ya escritos (throttle del log). (o_-) */
@@ -386,7 +392,9 @@ public final class CarveCelda {
                 + " loteMedio=" + (lotes == 0L ? 0L : CHUNKS_GPU.get() / lotes)
                 + " gpu=" + POR_GPU.get() + " cpu=" + POR_CPU.get()
                 + " aciertos=" + ACIERTOS.get() + " fallos=" + FALLOS.get()
-                + " incompat=" + INCOMPATIBLES.get() + " fallidas=" + FALLIDAS.get();
+                + " incompat=" + INCOMPATIBLES.get() + " fallidas=" + FALLIDAS.get()
+                + " contextoMs=" + (NS_CONTEXTO.get() / 1_000_000L)
+                + " aplicarMs=" + (NS_APLICAR.get() / 1_000_000L);
     }
 
     /**    /** Solo para tests: vacia cache y contadores. (x_x) */
