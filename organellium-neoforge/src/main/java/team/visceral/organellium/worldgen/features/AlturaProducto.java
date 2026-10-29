@@ -56,7 +56,10 @@ public final class AlturaProducto {
      * solo en los chunks que se estan escribiendo y se queda donde renta: los de solo lectura. (x_x)</p>
      */
     private static int UMBRAL_SUCIO() {
-        return Math.max(1, Integer.getInteger("organellium.features.alturaproducto.sucios", 24));
+        // DEFAULT 10000 = DESACTIVADO: reproduce G31, que fue el mejor medido (pared 0,0). Bajarlo
+        // solo tiene sentido para un lector de SOLO lectura. Con el 24 probado en G32 el producto se
+        // apagaba casi siempre y todo empeoraba (SURFACE +354 por ciento, pared +8,7). (x_x)
+        return Math.max(1, Integer.getInteger("organellium.features.alturaproducto.sucios", 10000));
     }
 
     /** Toques por (chunk, tipo): el 1 lo sirve vanilla, el 2 materializa. (o_-) */
