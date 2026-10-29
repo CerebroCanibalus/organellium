@@ -54,6 +54,15 @@ public final class ChunkBuildStats {
     private static final LongAdder SORT_ACCEPTED = new LongAdder();
     private static final LongAdder SORT_INSPECTED = new LongAdder();
 
+    // [DELTA] (2026-10-29) Paso 4: el coste de ARMAR LA REGION (las 27 copias de paleta + las
+    // consultas al motor de luz) NO lo ve [build], porque createRegion corre en el HILO DE RENDER
+    // y el cronometro de BuildTask empieza despues, ya dentro del worker. Sin esta serie, encender
+    // C1b (snapshots) seria a ciegas: su ahorro no aparece en ninguna otra linea. (o_O)
+    private static final LongAdder REGION_COUNT = new LongAdder();
+    private static final LongAdder REGION_EMPTY_COUNT = new LongAdder();
+    private static final LongAdder REGION_TOTAL_NANOS = new LongAdder();
+    private static final AtomicIntegerArray REGION_HISTOGRAM = new AtomicIntegerArray(BUCKETS);
+
     private static long windowStart = System.nanoTime();
     private static volatile boolean announced;
 
@@ -98,6 +107,32 @@ public final class ChunkBuildStats {
         SORT_PASSES.increment();
         SORT_ACCEPTED.add(accepted);
         SORT_INSPECTED.add(inspected);
+    }
+
+    /**
+     * [DELTA] (2026-10-29) Una llamada a {@code RenderRegionBuilder.createRegion}: el trabajo que el
+     * hilo de render paga ANTES de que exista una tarea. {@code empty} = la seccion no tenia nada y
+     * salio por el early-return (sin copias). (μ_μ)
+     */
+    public static void recordRegion(long nanos, boolean empty) {
+        if (!ENABLED)
+            return;
+
+        REGION_COUNT.increment();
+
+        if (empty) {
+            REGION_EMPTY_COUNT.increment();
+            return;
+        }
+
+        REGION_TOTAL_NANOS.add(nanos);
+
+        int bucket = (int) (nanos / BUCKET_NANOS);
+
+        if (bucket >= BUCKETS)
+            bucket = BUCKETS - 1;
+
+        REGION_HISTOGRAM.incrementAndGet(bucket);
     }
 
     /**
@@ -170,6 +205,31 @@ public final class ChunkBuildStats {
             Initializer.LOGGER.info(String.format(
                     "[sort] pasadas=%d aceptadas=%d inspeccionadas=%d por_pasada=%.1f",
                     passes, accepted, inspected, inspected / (double) passes));
+        }
+
+        long regions = REGION_COUNT.sumThenReset();
+        long regionEmpty = REGION_EMPTY_COUNT.sumThenReset();
+        long regionTotal = REGION_TOTAL_NANOS.sumThenReset();
+
+        int[] regionHistogram = new int[BUCKETS];
+
+        for (int i = 0; i < BUCKETS; i++) {
+            int v = REGION_HISTOGRAM.getAndSet(i, 0);
+
+            if (v != 0)
+                regionHistogram[i] = v;
+        }
+
+        long regionReal = regions - regionEmpty;
+
+        if (regionReal > 0) {
+            Initializer.LOGGER.info(String.format(
+                    "[region] n=%d vacias=%d reales=%d ms_media=%.3f p50=%.3f p99=%.3f max=%.3f",
+                    regions, regionEmpty, regionReal,
+                    (regionTotal / (double) regionReal) / 1_000_000.0d,
+                    percentile(regionHistogram, regionReal, 0.50d) / 1_000_000.0d,
+                    percentile(regionHistogram, regionReal, 0.99d) / 1_000_000.0d,
+                    lastNonEmpty(regionHistogram) / 1_000_000.0d));
         }
     }
 

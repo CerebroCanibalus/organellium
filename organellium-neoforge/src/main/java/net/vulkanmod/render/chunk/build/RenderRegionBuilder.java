@@ -14,6 +14,7 @@ import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
+import net.vulkanmod.render.profiling.ChunkBuildStats;
 
 public class RenderRegionBuilder {
     private static final DataLayer DEFAULT_SKY_LIGHT_DATA_LAYER = new DataLayer(15);
@@ -27,6 +28,16 @@ public class RenderRegionBuilder {
     private final SectionSnapshotCache snapshotCache = new SectionSnapshotCache();
 
     public RenderRegion createRegion(Level level, int secX, int secY, int secZ) {
+        // [DELTA] (2026-10-29) Paso 4: este metodo corre en el HILO DE RENDER y su coste (27 copias
+        // de paleta + 54 consultas de luz) NO entra en [build], que empieza dentro del worker. Se
+        // mide aqui para poder juzgar C1b (snapshots) con un numero en vez de con una corazonada. (o_O)
+        long startNanos = System.nanoTime();
+        RenderRegion region = this.createRegionInternal(level, secX, secY, secZ);
+        ChunkBuildStats.recordRegion(System.nanoTime() - startNanos, region == null);
+        return region;
+    }
+
+    private RenderRegion createRegionInternal(Level level, int secX, int secY, int secZ) {
         LevelChunk levelChunk = getLevelChunk(level, secX, secZ);
         var sections = levelChunk.getSections();
         LevelChunkSection section = sections[level.getSectionIndexFromSectionY(secY)];
