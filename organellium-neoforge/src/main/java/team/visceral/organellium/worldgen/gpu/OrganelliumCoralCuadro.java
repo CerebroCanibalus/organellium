@@ -1995,6 +1995,15 @@ public final class OrganelliumCoralCuadro {
             vecino = new int[nCols];
             peso = new byte[nCols];
 
+            // [DELTA] (2026-10-29) EL ANCHO DE LA FRANJA ES LA DISTANCIA DE LA SONDA. Antes la
+            // sonda estaba clavada en PASO (4) y el deslizador "ancho de la frontera" (0-16) solo
+            // servia para encender y apagar: un control que miente es peor que no tenerlo. Ahora
+            // franja=4 mira a 4 bloques y franja=16 mira a 16, o sea que la banda de mezcla mide
+            // lo que el jugador pidio. Se redondea a multiplos de 4 porque el bioma de vanilla se
+            // cuantiza cada 4 bloques y mirar a 6 seria preguntar dos veces lo mismo. (o_-)
+            int paso = Math.max(OrganelliumBiomas.PASO,
+                    (OrganelliumBiomas.franja() / OrganelliumBiomas.PASO) * OrganelliumBiomas.PASO);
+
             for (int z = 0; z < bz; z++) {
                 for (int x = 0; x < bx; x++) {
                     int col = x + bx * z;
@@ -2011,11 +2020,12 @@ public final class OrganelliumCoralCuadro {
                     int distintos = 0;
                     int primerVecino = -1;
 
-                    // Los 4 vecinos a un paso de cuantizacion. El -1 y el +1 en la clave del cache
-                    // caen en la celda de bioma de al lado, que es exactamente lo que se busca.
+                    // Los 4 vecinos a `paso` bloques, que es el ancho de la franja. Con paso=4 son
+                    // los cuatro puntos cardinales del quart de al lado, que es donde vanilla
+                    // cambia de bioma. (o_-)
                     for (int d = 0; d < 4; d++) {
-                        int nx = wx + (d == 0 ? OrganelliumBiomas.PASO : (d == 1 ? -OrganelliumBiomas.PASO : 0));
-                        int nz = wz + (d == 2 ? OrganelliumBiomas.PASO : (d == 3 ? -OrganelliumBiomas.PASO : 0));
+                        int nx = wx + (d == 0 ? paso : (d == 1 ? -paso : 0));
+                        int nz = wz + (d == 2 ? paso : (d == 3 ? -paso : 0));
                         long clave = claveBioma(nx, nz, y);
                         Integer ya = biomasCelda.get(clave);
                         int idVecino;

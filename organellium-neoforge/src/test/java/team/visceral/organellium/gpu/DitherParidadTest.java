@@ -239,4 +239,44 @@ class DitherParidadTest {
                 "L12: con el dither encendido el terreno TIENE que cambiar; si no, el test es verde "
                         + "sin haber probado nada");
     }
+
+    @Test
+    void unaFranjaMasAnchaMueveMasBloques() {
+        Assumptions.assumeTrue(gpuAvailable(),
+                "GPU OpenCL no disponible - el coral cae a CPU, test omitido");
+
+        var mundo = mundo();
+        var celda = celdaDe();
+        var medula = medulaDe(celda);
+        int bx = celda.blocksX();
+        int by = celda.blocksY();
+        int bz = celda.blocksZ();
+
+        System.setProperty("organellium.biomas.dither", "true");
+
+        // BRAZO A: franja estrecha (4 bloques).
+        System.setProperty("organellium.biomas.franja", "4");
+        var estrecha = preparar(celda, medula, mundo);
+        assertNotNull(estrecha.cuadro());
+
+        // BRAZO B: franja ancha (16 bloques).
+        System.setProperty("organellium.biomas.franja", "16");
+        var ancha = preparar(celda, medula, mundo);
+        assertNotNull(ancha.cuadro());
+
+        int cambios = 0;
+        for (int z = 0; z < bz; z++) {
+            for (int y = 0; y < by; y++) {
+                for (int x = 0; x < bx; x++) {
+                    if (estrecha.cuadro().en(x, y, z) != ancha.cuadro().en(x, y, z)) {
+                        cambios++;
+                    }
+                }
+            }
+        }
+        System.out.println("[DitherParidadTest] franja 4 -> 16 cambia " + cambios + " bloques");
+        assertTrue(cambios > 0,
+                "el deslizador 'ancho de la frontera' TIENE que mover el terreno: si no, es un "
+                        + "control que miente (L12)");
+    }
 }
