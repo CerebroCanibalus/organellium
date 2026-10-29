@@ -450,6 +450,9 @@ neoForge {
             }
             // [DELTA] (2026-10-28) Pase plano de starts por area (estructuras).
             providers.systemProperty("organellium.estructuras.producto.plano").orNull?.let { systemProperty("organellium.estructuras.producto.plano", it) }
+            providers.systemProperty("organellium.estructuras.gpu.refs").orNull?.let { systemProperty("organellium.estructuras.gpu.refs", it) }
+            providers.systemProperty("organellium.piramide.features.starts").orNull?.let { systemProperty("organellium.piramide.features.starts", it) }
+            providers.systemProperty("organellium.estructuras.producto.hilos").orNull?.let { systemProperty("organellium.estructuras.producto.hilos", it) }
             providers.systemProperty("organellium.estructuras.refs.sombra").orNull?.let { systemProperty("organellium.estructuras.refs.sombra", it) }
             providers.systemProperty("organellium.piramide.ss8").orNull?.let { systemProperty("organellium.piramide.ss8", it) }
             providers.systemProperty("organellium.estructuras.producto.radio").orNull?.let { systemProperty("organellium.estructuras.producto.radio", it) }
