@@ -1970,6 +1970,13 @@ public final class OrganelliumCoralCuadro {
                     peso[col] = (byte) OrganelliumBiomas.peso(distintos);
                 }
             }
+
+            // [DELTA] (2026-10-29) V1-c: suavizado de la corona. Va DESPUES de tener el peso y
+            // MODIFICA `alturas`, que es la altura del terreno: es la pieza que quita el escalon
+            // que el dither no tapa. Apagada por defecto. (o_-)
+            if (OrganelliumBiomas.CORONA) {
+                OrganelliumBiomas.suavizarCorona(alturas, bx, bz, peso);
+            }
         }
 
         return new HostReglas(jit, quartIds, frio, nJitter, nBioma, vecino, peso);

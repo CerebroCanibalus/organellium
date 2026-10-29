@@ -32,6 +32,18 @@ public final class OrganelliumBiomas {
     /** Paso de muestreo del vecino: el bioma se cuantiza cada 4 bloques en vanilla. */
     public static final int PASO = 4;
 
+    /**
+     * [DELTA] (2026-10-29) V1-c: suavizar la corona en la franja. **APAGADO por defecto**: cambia
+     * la altura del terreno, o sea que cambia el mundo, y no se enciende sin medir. (mu_mu)
+     */
+    public static final boolean CORONA = Boolean.getBoolean("organellium.biomas.corona");
+
+    /**
+     * [DELTA] (2026-10-29) V1-a/b: elegir el bloque del bioma vecino por hash con probabilidad =
+     * peso. **APAGADO por defecto**, misma razon. (mu_mu)
+     */
+    public static final boolean DITHER = Boolean.getBoolean("organellium.biomas.dither");
+
     private OrganelliumBiomas() {
     }
 
@@ -60,5 +72,82 @@ public final class OrganelliumBiomas {
      */
     public static boolean encendido() {
         return FRANJA > 0;
+    }
+
+    /**
+     * [DELTA] (2026-10-29) V1-c: SUAVIZADO DE LA CORONA EN LA FRANJA.
+     *
+     * <p>El dither cambia QUE BLOQUE se pinta, pero no quita el escalon de altura: dos columnas
+     * vecinas con coronas distintas siguen dando un salto vertical de 1+ bloques, y eso es lo
+     * primero que ve el ojo. Aqui la corona de una columna de frontera se promedia con sus vecinas,
+     * ponderando por el peso, para que la transicion sea una rampa y no un escalon.</p>
+     *
+     * <p>PURA y con copia: se lee del array ORIGINAL y se escribe en una copia, porque suavizar
+     * in-place hace que el resultado dependa del ORDEN de recorrido (la columna de la izquierda ya
+     * suavizada entraria en el promedio de la siguiente) y el mundo dejaria de ser determinista por
+     * un detalle de iteracion. (x_x)</p>
+     *
+     * @param alturas corona por columna, orden {@code x + bx*z}; se MODIFICA
+     * @param peso    peso de frontera por columna (0..255)
+     * @return cuantas columnas se tocaron (para la sonda)
+     */
+    public static int suavizarCorona(int[] alturas, int bx, int bz, byte[] peso) {
+        if (alturas == null || peso == null || bx <= 1 || bz <= 1) {
+            return 0;
+        }
+
+        int nCols = bx * bz;
+
+        if (alturas.length < nCols || peso.length < nCols) {
+            return 0;
+        }
+
+        int[] original = alturas.clone();
+        int tocadas = 0;
+
+        for (int z = 0; z < bz; z++) {
+            for (int x = 0; x < bx; x++) {
+                int col = x + bx * z;
+                int w = peso[col] & 0xFF;
+
+                if (w == 0) {
+                    continue;
+                }
+
+                int suma = original[col];
+                int n = 1;
+
+                // Vecinas dentro de la celda (los bordes de la celda no se cruzan: no hay dato).
+                if (x > 0) {
+                    suma += original[col - 1];
+                    n++;
+                }
+                if (x + 1 < bx) {
+                    suma += original[col + 1];
+                    n++;
+                }
+                if (z > 0) {
+                    suma += original[col - bx];
+                    n++;
+                }
+                if (z + 1 < bz) {
+                    suma += original[col + bx];
+                    n++;
+                }
+
+                int media = Math.round((float) suma / n);
+
+                // Se mezcla por el peso: en el borde de la franja (peso bajo) casi no se mueve; en
+                // el centro (peso alto) tiende a la media. Asi el cambio entra suave. (o_-)
+                int nuevo = original[col] + Math.round((media - original[col]) * (w / 255.0f));
+
+                if (nuevo != original[col]) {
+                    alturas[col] = nuevo;
+                    tocadas++;
+                }
+            }
+        }
+
+        return tocadas;
     }
 }
