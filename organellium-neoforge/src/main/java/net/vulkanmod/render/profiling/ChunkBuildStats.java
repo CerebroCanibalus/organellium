@@ -35,6 +35,12 @@ public final class ChunkBuildStats {
     private static final long BUCKET_NANOS = 100_000L;
     private static final int BUCKETS = 1024;
 
+    // [DELTA] (2026-10-29) Cubo propio para [region]: medido que armar una region cuesta ~68 MICRO
+    // segundos, o sea que con cubos de 0,1 ms la mediana caia en el primero y el p50 salia un
+    // "0,050" que es el CENTRO del cubo, no un valor. Una sonda que no discrimina es una sonda que
+    // no mide: 10 us por cubo dan 0..10,24 ms con resolucion util para esta serie. (μ_μ)
+    private static final long REGION_BUCKET_NANOS = 10_000L;
+
     private static final LongAdder BUILD_COUNT = new LongAdder();
     private static final LongAdder BUILD_TOTAL_NANOS = new LongAdder();
     private static final AtomicIntegerArray BUILD_HISTOGRAM = new AtomicIntegerArray(BUCKETS);
@@ -127,7 +133,7 @@ public final class ChunkBuildStats {
 
         REGION_TOTAL_NANOS.add(nanos);
 
-        int bucket = (int) (nanos / BUCKET_NANOS);
+        int bucket = (int) (nanos / REGION_BUCKET_NANOS);
 
         if (bucket >= BUCKETS)
             bucket = BUCKETS - 1;
@@ -227,13 +233,17 @@ public final class ChunkBuildStats {
                     "[region] n=%d vacias=%d reales=%d ms_media=%.3f p50=%.3f p99=%.3f max=%.3f",
                     regions, regionEmpty, regionReal,
                     (regionTotal / (double) regionReal) / 1_000_000.0d,
-                    percentile(regionHistogram, regionReal, 0.50d) / 1_000_000.0d,
-                    percentile(regionHistogram, regionReal, 0.99d) / 1_000_000.0d,
-                    lastNonEmpty(regionHistogram) / 1_000_000.0d));
+                    percentile(regionHistogram, regionReal, 0.50d, REGION_BUCKET_NANOS) / 1_000_000.0d,
+                    percentile(regionHistogram, regionReal, 0.99d, REGION_BUCKET_NANOS) / 1_000_000.0d,
+                    lastNonEmpty(regionHistogram, REGION_BUCKET_NANOS) / 1_000_000.0d));
         }
     }
 
     private static long percentile(int[] histogram, long total, double fraction) {
+        return percentile(histogram, total, fraction, BUCKET_NANOS);
+    }
+
+    private static long percentile(int[] histogram, long total, double fraction, long bucketNanos) {
         long target = (long) Math.ceil(total * fraction);
         long seen = 0;
 
@@ -244,19 +254,27 @@ public final class ChunkBuildStats {
             seen += histogram[i];
 
             if (seen >= target)
-                return bucketNanos(i) + BUCKET_NANOS / 2L;
+                return bucketNanos(i, bucketNanos) + bucketNanos / 2L;
         }
 
         return 0L;
     }
 
     private static long lastNonEmpty(int[] histogram) {
+        return lastNonEmpty(histogram, BUCKET_NANOS);
+    }
+
+    private static long lastNonEmpty(int[] histogram, long bucketNanos) {
         for (int i = BUCKETS - 1; i >= 0; i--) {
             if (histogram[i] != 0)
-                return bucketNanos(i) + BUCKET_NANOS;
+                return bucketNanos(i, bucketNanos) + bucketNanos;
         }
 
         return 0L;
+    }
+
+    private static long bucketNanos(int bucket, long bucketNanos) {
+        return bucket * bucketNanos;
     }
 
     private static long bucketNanos(int bucket) {
