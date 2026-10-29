@@ -1754,6 +1754,33 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // registra ni un test. Ver el comentario de alli. (o_o)
             systemProperty("neoforge.enabledGameTestNamespaces",
                 providers.systemProperty("neoforge.enabledGameTestNamespaces").getOrElse("organellium,ferrumius"))
+            // [DELTA] (2026-10-29) Cauce-V y las sondas de render EN EL CI: mismo agujero L9 que en
+            // gameTestClient. Sin esto el brazo corre el DEFAULT y la linea [cauce] lo delata
+            // (medido: vk.sync=false pese a pasarlo por CLI). (o_o)
+            listOf(
+                "organellium.cauce.vk.sync",
+                "organellium.cauce.vk.sync.budgetMs",
+                "organellium.cauce.vk.lanes",
+                "organellium.cauce.vk.lanes.buildWorkers",
+                "organellium.cauce.vk.lanes.sortWorkers",
+                "organellium.cauce.vk.lanes.inflightFactor",
+                "organellium.cauce.vk.snapshots",
+                "organellium.cauce.vk.snapshots.ttlMs",
+                "organellium.cauce.vk.snapshots.max",
+                "organellium.cauce.vk.upload",
+                "organellium.cauce.vk.upload.workers",
+                "organellium.cauce.vk.upload.arenaMb",
+                "organellium.cauce.vk.upload.joinMs",
+                "organellium.cauce.vk.indirectCache",
+                "organellium.cauce.vk.log",
+                "organellium.render.playerfirst",
+                "organellium.render.visibilityUnion",
+                "organellium.render.fogocclusion",
+                "organellium.render.buildstats",
+                "organellium.render.spirvcache"
+            ).forEach { key ->
+                providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
+            }
             // [DELTA v10] Los gametests deben correr sobre el renderer NUEVO (Vulkan), no
             // sobre el default gl/Embeddium del reforward. Override de sesion disponible.
             systemProperty("organellium.render.backend",
