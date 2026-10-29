@@ -68,6 +68,28 @@ public final class OrganelliumBiomas {
     }
 
     /**
+     * [DELTA] (2026-10-29) HASH POSICIONAL DEL DITHER. Tiene que dar EL MISMO numero en Java y en
+     * OpenCL, o los dos caminos pintan fronteras distintas y el mundo cambia segun el motor (el bug
+     * que costo 16.384 divergencias en V2).
+     *
+     * <p>Se usan enteros de 32 bits con desbordamiento, que es identico en Java (int) y en C (int).
+     * Nada de `long` ni de coma flotante: ahi las reglas de conversion no son las mismas.</p>
+     *
+     * <p>Multiplicadores: dos primos grandes y un desplazamiento final. No pretende ser
+     * criptografico; pretende que dos columnas vecinas no den el mismo byte.</p>
+     */
+    public static int hash(int x, int y, int z) {
+        int h = x * 374761393 + y * 668265263 + z * 1274126177;
+        h = (h ^ (h >>> 13)) * 1103515245;
+        return h ^ (h >>> 16);
+    }
+
+    /** Byte del hash (0..255) que se compara con el peso. */
+    public static int hashByte(int x, int y, int z) {
+        return hash(x, y, z) & 0xFF;
+    }
+
+    /**
      * ¿Esta encendida la franja? Si no, `hostPorColumna` no paga ni una consulta de mas.
      */
     public static boolean encendido() {

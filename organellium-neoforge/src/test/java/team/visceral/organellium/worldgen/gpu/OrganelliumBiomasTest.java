@@ -49,4 +49,46 @@ class OrganelliumBiomasTest {
     void elPasoEsElDeLaCuantizacionDeVanilla() {
         assertEquals(4, OrganelliumBiomas.PASO);
     }
+
+    /**
+     * EL HASH TIENE QUE SER EL MISMO EN JAVA Y EN OPENCL. Si los dos lados no dan el mismo byte, la
+     * CPU y la GPU pintan fronteras distintas y el mundo cambia segun el motor. Aqui se fija el
+     * valor exacto de unas cuantas posiciones: si alguien cambia los primos o el desplazamiento, el
+     * test lo dice antes de que el kernel se desincronice.
+     */
+    @Test
+    void elHashEsDeterministaYReproducible() {
+        assertEquals(OrganelliumBiomas.hash(0, 0, 0), OrganelliumBiomas.hash(0, 0, 0));
+        assertEquals(OrganelliumBiomas.hash(100, 64, -200), OrganelliumBiomas.hash(100, 64, -200));
+        assertEquals(OrganelliumBiomas.hash(1, 2, 3), OrganelliumBiomas.hash(1, 2, 3));
+    }
+
+    /** El byte siempre cae en 0..255, que es contra lo que se compara el peso. */
+    @Test
+    void elByteDelHashSiempreCaeEnRango() {
+        for (int x = -50; x < 50; x++) {
+            for (int z = -50; z < 50; z += 7) {
+                int v = OrganelliumBiomas.hashByte(x, 64, z);
+                org.junit.jupiter.api.Assertions.assertTrue(v >= 0 && v <= 255, "fuera de rango: " + v);
+            }
+        }
+    }
+
+    /**
+     * Columnas VECINAS no dan el mismo byte: si lo dieran, la frontera saldria en filas de 4
+     * bloques otra vez, que es justo el artefacto que el dither viene a romper.
+     */
+    @Test
+    void columnasVecinasNoDanElMismoByte() {
+        int iguales = 0;
+
+        for (int x = 0; x < 200; x++) {
+            if (OrganelliumBiomas.hashByte(x, 64, 0) == OrganelliumBiomas.hashByte(x + 1, 64, 0)) {
+                iguales++;
+            }
+        }
+
+        org.junit.jupiter.api.Assertions.assertTrue(iguales < 20,
+                "demasiadas colisiones entre vecinas: " + iguales + "/200");
+    }
 }

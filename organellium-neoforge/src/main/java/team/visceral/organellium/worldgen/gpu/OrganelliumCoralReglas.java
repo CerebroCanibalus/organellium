@@ -655,6 +655,33 @@ public final class OrganelliumCoralReglas {
                                       java.util.function.Function<ResourceLocation,
                                               PositionalRandomFactory> factorias,
                                       int minGenY, int genDepth) {
+        return aplicarEnCpu(reglas, paleta, t, bloques, corona, blocksX, blocksY, blocksZ,
+                bx0, by0, bz0, idRoca, idAgua, idLava, idAire, factorias, minGenY, genDepth,
+                null, null);
+    }
+
+    /**
+     * [DELTA] (2026-10-29) V1-b: la misma maquina, con DITHER de frontera.
+     *
+     * <p>La regla de bioma es un parametro (`b`) de `evalRegla`, asi que mezclar dos biomas es
+     * llamarla DOS VECES y elegir. Un bloque solo puede ser de un tipo, o sea que "blending de
+     * superficie" y "dither de bloque" son el mismo mecanismo: no hay dos piezas, hay una.</p>
+     *
+     * <p>Si el elegido por el hash no aplica (null) se usa el otro: dejar el hueco sin pintar seria
+     * un agujero en la superficie, que se ve peor que la frontera dura. (x_x)</p>
+     *
+     * @param bitsVecino mascara del bioma VECINO por columna (null = sin dither)
+     * @param peso       peso de frontera por columna 0..255 (null = sin dither)
+     */
+    public static byte[] aplicarEnCpu(Object reglas, Map<BlockState, Integer> paleta, Tablas t,
+                                      byte[] bloques, int[] corona,
+                                      int blocksX, int blocksY, int blocksZ,
+                                      int bx0, int by0, int bz0,
+                                      int idRoca, int idAgua, int idLava, int idAire,
+                                      java.util.function.Function<ResourceLocation,
+                                              PositionalRandomFactory> factorias,
+                                      int minGenY, int genDepth,
+                                      long[] bitsVecino, byte[] peso) {
         byte[] out = bloques.clone();
         for (int z = 0; z < blocksZ; z++) {
             for (int x = 0; x < blocksX; x++) {
@@ -693,9 +720,34 @@ public final class OrganelliumCoralReglas {
                         sda++;
                         int sdb = wy - sdbBase + 1;
                         if (id == idRoca) {
-                            Integer nuevo = evalRegla(reglas, paleta, bx0 + x, wy, bz0 + z,
-                                    sd, sda, sdb, wh, sec, minsurf, b, t.ruidos(), rbase,
-                                    factorias, minGenY, genDepth);
+                            Integer nuevo;
+
+                            // [DELTA] (2026-10-29) V1-b DITHER: dos evaluaciones y una eleccion por
+                            // hash. Solo cuando la franja esta encendida Y esta columna tiene
+                            // vecino: en el 90 % del mundo esto es UNA sola llamada, como siempre.
+                            // El hash es el MISMO que el del kernel (enteros de 32 bits). (o_-)
+                            if (OrganelliumBiomas.DITHER && peso != null && bitsVecino != null
+                                    && (peso[col] & 0xFF) > 0 && bitsVecino[col] != 0) {
+                                Integer propio = evalRegla(reglas, paleta, bx0 + x, wy, bz0 + z,
+                                        sd, sda, sdb, wh, sec, minsurf, b, t.ruidos(), rbase,
+                                        factorias, minGenY, genDepth);
+                                Integer otro = evalRegla(reglas, paleta, bx0 + x, wy, bz0 + z,
+                                        sd, sda, sdb, wh, sec, minsurf, bitsVecino[col], t.ruidos(),
+                                        rbase, factorias, minGenY, genDepth);
+                                boolean usarOtro = OrganelliumBiomas.hashByte(bx0 + x, wy, bz0 + z)
+                                        < (peso[col] & 0xFF);
+
+                                nuevo = usarOtro ? otro : propio;
+
+                                if (nuevo == null) {
+                                    nuevo = usarOtro ? propio : otro;
+                                }
+                            } else {
+                                nuevo = evalRegla(reglas, paleta, bx0 + x, wy, bz0 + z,
+                                        sd, sda, sdb, wh, sec, minsurf, b, t.ruidos(), rbase,
+                                        factorias, minGenY, genDepth);
+                            }
+
                             if (nuevo != null) {
                                 out[idx] = (byte) (int) nuevo;
                             }
