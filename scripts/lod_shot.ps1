@@ -66,7 +66,15 @@ $request = @(
 $reqPath = Join-Path $dirJuego "benchmark-request.txt"
 Set-Content -Path $reqPath -Value ($request -join "`r`n") -Encoding ASCII
 
-Write-Host "[lod-shot] request escrito en $reqPath"
+# [DELTA] (2026-10-29) EL MISMO REQUEST EN LA RAIZ, PORQUE `gameDirectory` NO SIEMPRE ES EL MISMO.
+# Medido 29/10: el autopilot contesto "no hay benchmark-request.txt en ." mientras el archivo estaba
+# en `organellium-neoforge\run` => en esta configuracion el dir de juego resuelve a la RAIZ del repo.
+# Se escribe en los dos y se pasa `-Dorganellium.benchmark.expected=true`: asi, si ninguno se lee, el
+# juego HALTEA con el motivo en vez de quedarse en el menu tomando capturas de nada. (x_x)
+$reqRaiz = Join-Path $raiz "benchmark-request.txt"
+Set-Content -Path $reqRaiz -Value ($request -join "`r`n") -Encoding ASCII
+
+Write-Host "[lod-shot] request escrito en $reqPath y en $reqRaiz"
 Write-Host "[lod-shot] salida: $salida"
 Write-Host "[lod-shot] LOD=$Lod vista=$Vista altura=$Altura pitch=$Pitch espera=$Espera ticks"
 
@@ -76,6 +84,7 @@ $lodProp = if ($Lod -eq "on") { "true" } else { "false" }
 $argumentos = @(
     "--offline", "--no-daemon",
     ":organellium-neoforge:runClient",
+    "-Dorganellium.benchmark.expected=true",
     "-Dorganellium.lod.enabled=$lodProp",
     "-Dorganellium.lod.sonda=true",
     "-Dorganellium.shot.altura=$Altura",
