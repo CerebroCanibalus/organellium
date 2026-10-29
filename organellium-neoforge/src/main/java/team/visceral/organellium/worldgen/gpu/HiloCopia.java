@@ -159,7 +159,7 @@ public final class HiloCopia {
     public static String resumen() {
         return "copias=" + COPIAS.get() + " inline=" + INLINE.get()
                 + " sinResultado=" + SIN_RESULTADO.get()
-                + " esperaMs=" + (ESPERA_NS.get() / 1_000_000L)
+                + " esperaCopiaMs=" + (ESPERA_NS.get() / 1_000_000L)
                 + " trabajoMs=" + (COPIA_NS.get() / 1_000_000L)
                 + " cola=" + (instancia == null ? 0 : instancia.cola.size());
     }

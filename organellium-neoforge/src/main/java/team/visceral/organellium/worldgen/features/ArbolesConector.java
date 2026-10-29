@@ -82,17 +82,19 @@ public final class ArbolesConector {
 
     private static final ThreadLocal<Lote> ACTUAL = new ThreadLocal<>();
 
-    private static long arboles;
-    private static long lotes;
-    private static long descartes;
-    private static long predicciones;
-    private static long prediccionNula;
-    private static long acertados;
-    private static long fallidos;
-    private static long faltantes;
-    private static long sobrantes;
-    private static long recalculados;
-    private static long esperaRecogidaNs;
+    // AtomicLong y no long: los escribe el POOL de worldgen, no un solo hilo. Un contador que pierde
+    // cuentas hace que la canaria mienta, y una canaria que miente cuesta una campana. (x_x)
+    private static final java.util.concurrent.atomic.AtomicLong arboles = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong lotes = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong descartes = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong predicciones = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong prediccionNula = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong acertados = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong fallidos = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong faltantes = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong sobrantes = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong recalculados = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong esperaRecogidaNs = new java.util.concurrent.atomic.AtomicLong();
 
     private ArbolesConector() {
     }
@@ -113,11 +115,11 @@ public final class ArbolesConector {
         if (predichas == null) {
             // Sin prediccion no hay ventana: no se intercepta nada y vanilla dibuja los arboles.
             // Es el camino de siempre, correcto y mas lento. (o_-)
-            prediccionNula++;
+            prediccionNula.incrementAndGet();
             ACTUAL.remove();
             return;
         }
-        predicciones++;
+        predicciones.incrementAndGet();
         Lote lote = new Lote(nivel);
         lote.predichas = predichas;
         if (!predichas.isEmpty()) {
@@ -143,13 +145,13 @@ public final class ArbolesConector {
         }
         Decision d = decidir(ctx.config(), ctx.random(), ctx.origin(), ctx.level());
         if (d == null) {
-            descartes++;
+            descartes.incrementAndGet();
             lote.roto = true;
             return false;
         }
         int i = lote.pendientes.size();
         if (i >= lote.predichas.size()) {
-            faltantes++;
+            faltantes.incrementAndGet();
             lote.roto = true;
             return false;
         }
@@ -157,13 +159,13 @@ public final class ArbolesConector {
         if (!misma(real, lote.predichas.get(i))) {
             // La prediccion no describia este arbol: se abandona el lote y vanilla sigue mandando.
             // Lo ya apuntado se recalcula en CPU al cerrar, asi que no se pierde ni un bloque.
-            fallidos++;
+            fallidos.incrementAndGet();
             lote.roto = true;
             return false;
         }
-        acertados++;
+        acertados.incrementAndGet();
         lote.pendientes.add(new Pendiente(real, d.tronco(), d.hoja()));
-        arboles++;
+        arboles.incrementAndGet();
         return true;
     }
 
@@ -181,16 +183,16 @@ public final class ArbolesConector {
         if (lote == null || lote.pendientes.isEmpty()) {
             return;
         }
-        lotes++;
+        lotes.incrementAndGet();
         List<List<ArbolGenerador.Bloque>> generados = null;
         if (lote.futuro != null) {
             long t0 = System.nanoTime();
             generados = team.visceral.organellium.worldgen.gpu.HiloCopia.recoger(lote.futuro, "arboles");
-            esperaRecogidaNs += System.nanoTime() - t0;
+            esperaRecogidaNs.addAndGet(System.nanoTime() - t0);
         }
         boolean gpu = generados != null && generados.size() >= lote.pendientes.size();
         if (generados != null && generados.size() > lote.pendientes.size()) {
-            sobrantes += generados.size() - lote.pendientes.size();
+            sobrantes.addAndGet(generados.size() - lote.pendientes.size());
         }
         for (int i = 0; i < lote.pendientes.size(); i++) {
             Pendiente p = lote.pendientes.get(i);
@@ -199,7 +201,7 @@ public final class ArbolesConector {
                 bloques = generados.get(i);
             } else {
                 bloques = oraculo(p.peticion());
-                recalculados++;
+                recalculados.incrementAndGet();
             }
             aplicar(lote.nivel, bloques, p.tronco(), p.hoja());
         }
@@ -300,13 +302,13 @@ public final class ArbolesConector {
      * la prediccion sirve. (o_-)
      */
     public static String resumen() {
-        return "arboles=" + arboles + " lotes=" + lotes + " descartes=" + descartes
-                + " predichos=" + predicciones + " sinPrediccion=" + prediccionNula
-                + " acertados=" + acertados + " fallidos=" + fallidos
-                + " faltantes=" + faltantes + " sobrantes=" + sobrantes
-                + " recalculados=" + recalculados
+        return "arboles=" + arboles.get() + " lotes=" + lotes.get() + " descartes=" + descartes.get()
+                + " predichos=" + predicciones.get() + " sinPrediccion=" + prediccionNula.get()
+                + " acertados=" + acertados.get() + " fallidos=" + fallidos.get()
+                + " faltantes=" + faltantes.get() + " sobrantes=" + sobrantes.get()
+                + " recalculados=" + recalculados.get()
                 + " despachos=" + ArbolesGpu.despachos()
-                + " esperaMs=" + (esperaRecogidaNs / 1_000_000L)
+                + " esperaMs=" + (esperaRecogidaNs.get() / 1_000_000L)
                 + " gpuMs=" + ArbolesGpu.esperaMs()
                 + " " + team.visceral.organellium.worldgen.gpu.HiloCopia.resumen()
                 + (ON ? "" : " (OFF)");

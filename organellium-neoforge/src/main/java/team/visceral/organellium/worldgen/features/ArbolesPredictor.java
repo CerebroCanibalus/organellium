@@ -7,26 +7,30 @@
 // (4,13 ms por despacho) caia entera dentro de FEATURES. No habia ventana que solapar y por eso ni
 // los buffers persistentes ni un hilo de copia podian pagar.
 //
-// Aqui se recorre la MISMA cadena de modificadores de `PlacedFeature` que recorrera vanilla, sobre un
-// RNG PROPIO sembrado igual, ANTES de que corran las features. Con las posiciones en la mano el
-// despacho se pide al PRINCIPIO de `applyBiomeDecoration` y se recoge al final de `generateFeatures`:
-// la ventana es la fase entera (~8,6 ms) contra una espera de 4,13 ms.
+// Aqui se recorre la MISMA cadena que recorrera vanilla, sobre un RNG PROPIO sembrado igual, ANTES de
+// que corran las features. Con las posiciones en la mano el despacho se pide al PRINCIPIO de
+// `applyBiomeDecoration` y se recoge al final de `generateFeatures`: la ventana es la fase entera
+// (~8,6 ms) contra una espera de 4,13 ms.
 //
 // COMO SE REPLICA SIN INVENTAR NADA:
 //   - `ChunkGenerator.applyBiomeDecoration` siembra la decoracion con
 //     `setDecorationSeed(semillaNivel, origenX, origenZ)` y DESPUES, por cada PlacedFeature,
 //     `setFeatureSeed(decoracion, indice, paso)` — que RESIEMBRA. O sea: cada feature es una funcion
 //     pura de (semilla, indice, paso, estado del mundo). No hay contaminacion entre features.
-//   - `WorldgenRandom.setFeatureSeed(d, i, k)` es literalmente `setSeed(d + i + 10000*k)`, asi que
-//     reconstruir el estado es exacto y barato.
-//   - Los modificadores NO se reimplementan: se LLAMAN (`PlacementModifier.getPositions`). Replicar
-//     `CountPlacement`/`HeightmapPlacement`/`BiomeFilter` a mano seria una copia con fecha de
-//     caducidad; llamarlos es la verdad.
+//   - `WorldgenRandom.setFeatureSeed(d, i, k)` es literalmente `setSeed(d + i + 10000*k)`.
+//   - Los modificadores NO se reimplementan: se LLAMAN (`PlacementModifier.getPositions`).
+//
+// LOS ARBOLES NO SIEMPRE SON `TreeFeature` (esto costo una corrida): `trees_plains` es un
+// `RandomSelectorFeature` que sortea entre `oak` y `fancy_oak`, que si son `TreeFeature`. Por eso se
+// resuelven los selectores replicando SU codigo, que consume RNG:
+//   - `RandomSelectorFeature`: `nextFloat()` por entrada hasta que una gana; si no, la de defecto.
+//   - `SimpleRandomSelectorFeature`: `nextInt(tamano)`.
+// Si aparece una feature que no sabemos recorrer, la prediccion del chunk ENTERA se descarta
+// (`sinPrediccion`) en vez de adivinar: adivinar aqui es un mundo mal generado.
 //
 // LA PREDICCION ES UN AVISO, NO UNA VERDAD: `ArbolesConector` compara cada posicion real con la
 // predicha y, si no coincide, recalcula ESE arbol con el oraculo CPU. El mundo sale identico tanto si
-// acierta como si falla; lo unico que cambia es cuanto se aprovecha el lote. Los contadores
-// (`acertados`/`fallidos`/`sobrantes`/`faltantes`) dicen cual de las dos cosas esta pasando.
+// acierta como si falla; lo unico que cambia es cuanto se aprovecha el lote.
 //
 // Lo que SI puede divergir y se declara: los modificadores leen el mundo (heightmap, bioma, bloque), y
 // entre la prediccion y la corrida real otros pasos colocan bloques. Si eso mueve una posicion, el
@@ -41,9 +45,11 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderSet;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.WorldGenLevel;
@@ -55,7 +61,13 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
+import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.WeightedPlacedFeature;
+import net.minecraft.world.level.levelgen.feature.RandomSelectorFeature;
+import net.minecraft.world.level.levelgen.feature.SimpleRandomSelectorFeature;
 import net.minecraft.world.level.levelgen.feature.TreeFeature;
+import net.minecraft.world.level.levelgen.feature.configurations.RandomFeatureConfiguration;
+import net.minecraft.world.level.levelgen.feature.configurations.SimpleRandomFeatureConfiguration;
 import net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 import net.minecraft.world.level.levelgen.placement.PlacementContext;
@@ -68,6 +80,9 @@ public final class ArbolesPredictor {
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/Arboles");
 
     private static volatile boolean avisado;
+
+    /** Sonda de arranque: tres lineas que dicen si la enumeracion encuentra arboles. (o_-) */
+    private static final AtomicInteger SONDA = new AtomicInteger();
 
     private ArbolesPredictor() {
     }
@@ -113,11 +128,14 @@ public final class ArbolesPredictor {
         }
 
         List<ArbolesGpu.Peticion> salida = new ArrayList<>();
+        int vistos = 0;
+        int arbolesF = 0;
+        int indicesTotal = 0;
         for (int paso = 0; paso < pasos.size(); paso++) {
             FeatureSorter.StepFeatureData datos = pasos.get(paso);
             IntSet indices = new IntArraySet();
             for (Holder<Biome> bioma : biomas) {
-                List<net.minecraft.core.HolderSet<PlacedFeature>> lista =
+                List<HolderSet<PlacedFeature>> lista =
                         generador.getBiomeGenerationSettings(bioma).features();
                 if (paso >= lista.size()) {
                     continue;
@@ -128,45 +146,116 @@ public final class ArbolesPredictor {
             if (indices.isEmpty()) {
                 continue;
             }
+            indicesTotal += indices.size();
             int[] orden = indices.toIntArray();
             Arrays.sort(orden);
             for (int indice : orden) {
                 if (indice < 0 || indice >= datos.features().size()) {
                     continue;
                 }
+                vistos++;
                 PlacedFeature pf = datos.features().get(indice);
-                ConfiguredFeature<?, ?> cf = pf.feature().value();
-                if (!(cf.feature() instanceof TreeFeature) || !(cf.config() instanceof TreeConfiguration config)) {
+                if (!esDeArbol(pf)) {
                     continue;
                 }
-                predecirFeature(nivel, generador, pf, config, semilla, indice, paso, origen, salida);
+                arbolesF++;
+                WorldgenRandom rng = new WorldgenRandom(new XoroshiroRandomSource(0L));
+                rng.setFeatureSeed(semilla, indice, paso);
+                predecirPlaced(nivel, generador, rng, pf, origen, salida);
             }
+        }
+        // SONDA con nombre propio: `vistos=0` acusa la enumeracion (pasos/biomas/indices);
+        // `arbolesF=0` acusa el reconocimiento (selectores); `peticiones=0` acusa los modificadores.
+        // Fuera de todo `if` de otra bandera. (o_-)
+        if (SONDA.incrementAndGet() <= 3) {
+            LOGGER.info("[arboles] pred chunk={} pasos={} biomas={} indices={} vistos={} arbolesF={}"
+                    + " peticiones={}", cp, pasos.size(), biomas.size(), indicesTotal, vistos,
+                    arbolesF, salida.size());
         }
         return salida;
     }
 
-    /** Una PlacedFeature de arbol: su cadena de modificadores, recorrida con SU semilla. (^o^) */
-    private static void predecirFeature(WorldGenLevel nivel, ChunkGenerator generador,
-                                        PlacedFeature pf, TreeConfiguration config, long semilla,
-                                        int indice, int paso, BlockPos origen,
-                                        List<ArbolesGpu.Peticion> salida) {
-        WorldgenRandom rng = new WorldgenRandom(new XoroshiroRandomSource(0L));
-        rng.setFeatureSeed(semilla, indice, paso);
+    // ------------------------------------------------------------------
+    // Recorrido fiel de PlacedFeature -> ConfiguredFeature -> selectores
+    // ------------------------------------------------------------------
 
+    /** Recorre una PlacedFeature como vanilla: modificadores y despues la feature. (^o^) */
+    private static void predecirPlaced(WorldGenLevel nivel, ChunkGenerator generador, WorldgenRandom rng,
+                                       PlacedFeature pf, BlockPos origen,
+                                       List<ArbolesGpu.Peticion> salida) {
         PlacementContext ctx = new PlacementContext(nivel, generador, Optional.of(pf));
         Stream<BlockPos> posiciones = Stream.of(origen);
         for (PlacementModifier modificador : pf.placement()) {
             posiciones = posiciones.flatMap(p -> modificador.getPositions(ctx, rng, p));
         }
-        // MISMO orden de consumo que la corrida real: vanilla llama a `feature.place` por cada
-        // posicion y nosotros, al cancelarlo, gastamos 3 sorteos fijos. El flujo se jala perezoso,
-        // asi que los modificadores ven el RNG en el mismo punto que lo verian de verdad. (o_-)
-        posiciones.forEach(p -> {
-            ArbolesConector.Decision d = ArbolesConector.decidir(config, rng, p, nivel);
+        // El flujo se jala PEREZOSO, igual que vanilla: los modificadores ven el RNG en el mismo punto
+        // en que lo verian de verdad, intercalado con el consumo de cada feature. (o_-)
+        posiciones.forEach(p -> predecirConfigured(nivel, generador, rng, pf.feature().value(), p, salida));
+    }
+
+    /** La feature en si, resolviendo selectores. Consume RNG EXACTAMENTE como su `place`. (x_x) */
+    private static void predecirConfigured(WorldGenLevel nivel, ChunkGenerator generador,
+                                           WorldgenRandom rng, ConfiguredFeature<?, ?> cf, BlockPos pos,
+                                           List<ArbolesGpu.Peticion> salida) {
+        Feature<?> f = cf.feature();
+        if (f instanceof TreeFeature && cf.config() instanceof TreeConfiguration config) {
+            ArbolesConector.Decision d = ArbolesConector.decidir(config, rng, pos, nivel);
             if (d != null) {
                 salida.add(d.peticion());
             }
-        });
+            return;
+        }
+        if (f instanceof RandomSelectorFeature && cf.config() instanceof RandomFeatureConfiguration r) {
+            for (WeightedPlacedFeature w : r.features) {
+                if (rng.nextFloat() < w.chance) {
+                    predecirPlaced(nivel, generador, rng, w.feature.value(), pos, salida);
+                    return;
+                }
+            }
+            predecirPlaced(nivel, generador, rng, r.defaultFeature.value(), pos, salida);
+            return;
+        }
+        if (f instanceof SimpleRandomSelectorFeature
+                && cf.config() instanceof SimpleRandomFeatureConfiguration s) {
+            int i = rng.nextInt(s.features.size());
+            predecirPlaced(nivel, generador, rng, s.features.get(i).value(), pos, salida);
+            return;
+        }
+        // No sabemos recorrerla sin colocarla. Se descarta la prediccion del chunk entero: adivinar
+        // aqui seria un mundo mal generado, y eso no se negocia. (x_x)
+        throw new IllegalStateException("feature no predecible: " + f.getClass().getSimpleName());
+    }
+
+    // ------------------------------------------------------------------
+    // Reconocimiento: esta PlacedFeature puede acabar en un arbol?
+    // ------------------------------------------------------------------
+
+    private static boolean esDeArbol(PlacedFeature pf) {
+        return esDeArbol(pf.feature().value());
+    }
+
+    private static boolean esDeArbol(ConfiguredFeature<?, ?> cf) {
+        Feature<?> f = cf.feature();
+        if (f instanceof TreeFeature) {
+            return true;
+        }
+        if (f instanceof RandomSelectorFeature && cf.config() instanceof RandomFeatureConfiguration r) {
+            for (WeightedPlacedFeature w : r.features) {
+                if (esDeArbol(w.feature.value())) {
+                    return true;
+                }
+            }
+            return esDeArbol(r.defaultFeature.value());
+        }
+        if (f instanceof SimpleRandomSelectorFeature
+                && cf.config() instanceof SimpleRandomFeatureConfiguration s) {
+            for (Holder<PlacedFeature> h : s.features) {
+                if (esDeArbol(h.value())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
