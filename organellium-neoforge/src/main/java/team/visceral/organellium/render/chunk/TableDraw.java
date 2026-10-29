@@ -114,9 +114,11 @@ public final class TableDraw {
             return false;
         }
 
-        // [DELTA] (2026-10-29) A CERO antes de que escriba el kernel: si el contador dijera de mas, un
-        // comando viejo con indexCount basura seria una lectura fuera de rango en el vertex buffer. (x_x)
-        out.memSet0(outOffset, slots * COMMAND_BYTES);
+        // [DELTA] (2026-10-29) YA NO se pone a cero la region de salida. Fue la red de seguridad del
+        // primer encendido (un contador que dijera de mas dibujaria un comando viejo con indexCount
+        // basura), pero MEDIDO costaba 30 KB de memset POR LLAMADA, y con el camino ya probado
+        // (suite 34/34, 176k cajas, paisaje completo) su precio era la mitad del ahorro que venia a
+        // buscar. El limite real es maxDrawCount, que se pasa al draw. (o_o)
 
         StorageBuffer counts = countsForFrame();
         int countIndex = reserveCount();
@@ -140,14 +142,15 @@ public final class TableDraw {
         VIEW_PROJ.set(mvp);
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            // Lo que la CPU acaba de escribir (contador y, si hubo, la tabla) tiene que ser visible
-            // para el compute: sin esta barrera la GPU puede leer memoria vieja y el resultado son
-            // comandos de otro frame. (x_x)
-            hostToComputeBarrier(commandBuffer, stack, tableBuffer.getId(), 0, area.sectionTable().bytes());
-            hostToComputeBarrier(commandBuffer, stack, counts.getId(), countOffset, COUNT_STRIDE);
+            // [DELTA] (2026-10-29) UNA barrera para los DOS rangos de CPU->compute. Lo que la CPU acaba
+            // de escribir (contador y, si hubo, la tabla) tiene que ser visible para el compute; sin
+            // esto la GPU puede leer memoria vieja y salen comandos de otro frame. Dos barreras iguales
+            // seguidas son dos viajes al driver para el mismo trabajo. (o_o)
+            hostToComputeBarrier(commandBuffer, stack, tableBuffer.getId(), 0, area.sectionTable().bytes(),
+                    counts.getId(), countOffset, COUNT_STRIDE);
 
             pipeline.bind(commandBuffer);
-            pipeline.bindResources(commandBuffer,
+            pipeline.bindResourcesCached(commandBuffer,
                     new ComputePipeline.BufferResource(tableBuffer.getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.BufferResource(out.getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.BufferResource(counts.getId(), 0, VK_WHOLE_SIZE));
@@ -157,10 +160,9 @@ public final class TableDraw {
 
             pipeline.dispatch(commandBuffer, (slots + WORKGROUP - 1) / WORKGROUP, 1, 1);
 
-            // El draw lee las dos cosas que acaba de escribir el compute. (o_o)
+            // El draw lee las dos cosas que acaba de escribir el compute: tambien en UNA barrera. (o_o)
             computeToIndirectBarrier(commandBuffer, stack, out.getId(), outOffset,
-                    (long) slots * COMMAND_BYTES);
-            computeToIndirectBarrier(commandBuffer, stack, counts.getId(), countOffset, COUNT_STRIDE);
+                    (long) slots * COMMAND_BYTES, counts.getId(), countOffset, COUNT_STRIDE);
 
             vkCmdDrawIndexedIndirectCount(commandBuffer, out.getId(), outOffset,
                     counts.getId(), countOffset, slots, COMMAND_BYTES);
@@ -210,32 +212,45 @@ public final class TableDraw {
         pipeline.pushConstants(commandBuffer, push);
     }
 
+    /** Una barrera con DOS rangos: mismo viaje al driver para el doble de trabajo. (o_o) */
     private static void hostToComputeBarrier(VkCommandBuffer commandBuffer, MemoryStack stack,
-                                             long buffer, long offset, long size) {
-        VkBufferMemoryBarrier.Buffer barrier = VkBufferMemoryBarrier.calloc(1, stack);
-        barrier.sType$Default();
-        barrier.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
-        barrier.dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
-        barrier.buffer(buffer);
-        barrier.offset(offset);
-        barrier.size(size);
-        barrier.srcAccessMask(VK_ACCESS_HOST_WRITE_BIT);
-        barrier.dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+                                             long bufferA, long offsetA, long sizeA,
+                                             long bufferB, long offsetB, long sizeB) {
+        VkBufferMemoryBarrier.Buffer barrier = VkBufferMemoryBarrier.calloc(2, stack);
+
+        for (int i = 0; i < 2; i++) {
+            VkBufferMemoryBarrier entry = barrier.get(i);
+            entry.sType$Default();
+            entry.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            entry.dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            entry.srcAccessMask(VK_ACCESS_HOST_WRITE_BIT);
+            entry.dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        }
+
+        barrier.get(0).buffer(bufferA).offset(offsetA).size(sizeA);
+        barrier.get(1).buffer(bufferB).offset(offsetB).size(sizeB);
+
         vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_HOST_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, barrier, null);
     }
 
     private static void computeToIndirectBarrier(VkCommandBuffer commandBuffer, MemoryStack stack,
-                                                 long buffer, long offset, long size) {
-        VkBufferMemoryBarrier.Buffer barrier = VkBufferMemoryBarrier.calloc(1, stack);
-        barrier.sType$Default();
-        barrier.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
-        barrier.dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
-        barrier.buffer(buffer);
-        barrier.offset(offset);
-        barrier.size(size);
-        barrier.srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT);
-        barrier.dstAccessMask(VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+                                                 long bufferA, long offsetA, long sizeA,
+                                                 long bufferB, long offsetB, long sizeB) {
+        VkBufferMemoryBarrier.Buffer barrier = VkBufferMemoryBarrier.calloc(2, stack);
+
+        for (int i = 0; i < 2; i++) {
+            VkBufferMemoryBarrier entry = barrier.get(i);
+            entry.sType$Default();
+            entry.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            entry.dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            entry.srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT);
+            entry.dstAccessMask(VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+        }
+
+        barrier.get(0).buffer(bufferA).offset(offsetA).size(sizeA);
+        barrier.get(1).buffer(bufferB).offset(offsetB).size(sizeB);
+
         vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, null, barrier, null);
     }

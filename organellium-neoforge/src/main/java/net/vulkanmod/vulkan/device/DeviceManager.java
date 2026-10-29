@@ -136,15 +136,14 @@ public abstract class DeviceManager {
             surfaceProperties = querySurfaceProperties(physicalDevice, stack);
 
             Initializer.LOGGER.info(
-                    "Selected Vulkan device: {} ({}) driver {} Vulkan {} indirectDrawSupported={} fastIndirectDraw={} drawIndirectCount={} coreDrawIndirectCount={}",
+                    "Selected Vulkan device: {} ({}) driver {} Vulkan {} indirectDrawSupported={} fastIndirectDraw={} drawIndirectCount={}",
                     device.deviceName,
                     device.vendorIdString,
                     device.driverVersion,
                     device.vkVersion,
                     device.isDrawIndirectSupported(),
                     supportsFastIndirectDraw(),
-                    supportsDrawIndirectCount(),
-                    supportsCoreDrawIndirectCount()
+                    supportsDrawIndirectCount()
             );
         }
     }
@@ -343,7 +342,7 @@ public abstract class DeviceManager {
             // [DELTA] (2026-10-29) REDISENO F1: se publica lo que el device acepto. Va en el log SIEMPRE,
             // porque una feature pedida y no disponible cambia el camino del motor en silencio. (o_o)
             net.vulkanmod.Initializer.LOGGER.info(
-                    "[vk12] timeline={} bda={} descriptorIndexing={} (probe previo, solo se pide lo soportado)",
+                    "[vk12] timeline={} bda={} descriptorIndexing={} drawIndirectCount={} (probe previo, solo se pide lo soportado)",
                     supportsTimelineSemaphores, supportsBufferDeviceAddress, supportsDescriptorIndexing);
 
             graphicsQueue = new GraphicsQueue(stack, indices.graphicsFamily);

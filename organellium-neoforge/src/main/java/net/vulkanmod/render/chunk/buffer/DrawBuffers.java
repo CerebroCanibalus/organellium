@@ -172,18 +172,38 @@ public class DrawBuffers {
         // mide LO QUE B BORRA y nada mas. Asi, brazo apagado = coste del bucle; brazo encendido = ~0
         // (solo queda el translucido y las sombras, que siguen siendo de CPU a proposito). (o_o)
         if (tableDraw && terrainRenderType != TerrainRenderType.TRANSLUCENT && fadeNow == 0L
-                && this.chunkArea != null
-                && team.visceral.organellium.render.chunk.TableDraw.draw(
-                Renderer.getCommandBuffer(), this.chunkArea, terrainRenderType)) {
-            return false;
+                && this.chunkArea != null) {
+            long tableStart = net.vulkanmod.render.profiling.DrawStats.beginTable();
+            boolean drewByTable = false;
+
+            try {
+                drewByTable = team.visceral.organellium.render.chunk.TableDraw.draw(
+                        Renderer.getCommandBuffer(), this.chunkArea, terrainRenderType);
+            } finally {
+                net.vulkanmod.render.profiling.DrawStats.endTable(tableStart, drewByTable);
+            }
+
+            // Solo si la tabla YA dejo el draw grabado. Si no pudo, se sigue abajo por el bucle de
+            // siempre: es la promesa que este diseno hace y hay que cumplirla en el codigo, no en el
+            // comentario. (x_x)
+            if (drewByTable) {
+                return false;
+            }
         }
 
+        // `tableDraw` es tambien la senal de PASE: el principal lo pide a true y el de sombras entra
+        // por la sobrecarga de 3 argumentos con false. Con eso la sonda sabe a quien apuntar. (o_o)
+        final int pass = tableDraw
+                ? net.vulkanmod.render.profiling.DrawStats.MAIN
+                : net.vulkanmod.render.profiling.DrawStats.SHADOW;
+
         long statsStart = net.vulkanmod.render.profiling.DrawStats.begin();
+        net.vulkanmod.render.profiling.DrawStats.commandsPass(pass);
 
         try {
             return buildDrawBatchesInternal(indirectBuffer, queue, terrainRenderType, fadeNow, fadingOnly, occlusion);
         } finally {
-            net.vulkanmod.render.profiling.DrawStats.end(statsStart);
+            net.vulkanmod.render.profiling.DrawStats.end(statsStart, pass);
         }
     }
 

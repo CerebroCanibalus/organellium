@@ -149,6 +149,40 @@ public class ComputePipeline {
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, this.handle);
     }
 
+    // [DELTA] (2026-10-29) F4-B: cache de la ULTIMA escritura de descriptores. El cull del terreno hace
+    // una llamada por (area x capa) y las cinco capas de un area usan LOS MISMOS tres buffers: sin esta
+    // cache se pagaba un vkUpdateDescriptorSets por capa, y medido eso costaba mas que el bucle de CPU
+    // que el camino venia a sustituir. Si los recursos son los mismos se REBINDA el set ya escrito (que
+    // es barato) sin volver a escribirlo; el bind se repite siempre porque otro pase puede haber atado
+    // otro set entre medias. (o_o)
+    private long lastWrittenSet = VK_NULL_HANDLE;
+    private long cachedSet = VK_NULL_HANDLE;
+    private Resource[] cachedKeys;
+    private int cachedFrame = -1;
+
+    public void bindResourcesCached(VkCommandBuffer commandBuffer, Resource... resources) {
+        // [DELTA] (2026-10-29) Se comparan los PROPIOS records (equals estructural de Java), no un
+        // hash: un falso positivo aqui significaria saltarse una escritura de descriptores que hacia
+        // falta, o sea atar el buffer equivocado. (x_x)
+        Resource[] keys = resources.clone();
+
+        if (this.cachedSet != VK_NULL_HANDLE && this.cachedFrame == Renderer.getCurrentFrame()
+                && java.util.Arrays.equals(keys, this.cachedKeys)) {
+            try (MemoryStack stack = stackPush()) {
+                vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, this.pipelineLayout,
+                        0, stack.longs(this.cachedSet), null);
+            }
+
+            return;
+        }
+
+        bindResources(commandBuffer, resources);
+
+        this.cachedSet = lastWrittenSet;
+        this.cachedKeys = keys;
+        this.cachedFrame = Renderer.getCurrentFrame();
+    }
+
     public void bindResources(VkCommandBuffer commandBuffer, Resource... resources) {
         Validate.isTrue(resources.length == this.descriptorTypes.length,
                 "Expected %d resources, got %d", this.descriptorTypes.length, resources.length);
@@ -194,6 +228,7 @@ public class ComputePipeline {
             vkUpdateDescriptorSets(DeviceManager.vkDevice, writes, null);
             vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, this.pipelineLayout,
                     0, stack.longs(set), null);
+            lastWrittenSet = set;
         }
     }
 

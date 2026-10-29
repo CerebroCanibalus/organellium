@@ -204,6 +204,9 @@ public class TaskDispatcher {
     }
 
     public boolean updateSections() {
+        // [DELTA] (2026-10-29) El tick de frame de la sonda [draw]: UNA vez por frame. (o_o)
+        net.vulkanmod.render.profiling.DrawStats.frame();
+
         // [DELTA] (2026-10-28) Puerta 1 del track de render: la ventana de [build]/[sort] se cierra
         // aqui porque este es el unico sitio que corre una vez por frame en el hilo de render. (o_o)
         ChunkBuildStats.maybeLog();
