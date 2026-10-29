@@ -709,6 +709,8 @@ neoForge {
         "organellium.lod.hasta",
         "organellium.lod.muestras",
         "organellium.lod.sonda",
+        "organellium.shot.altura",
+        "organellium.shot.pitch",
         "organellium.render.translucency.stats.period",
         "organellium.sondas",
         "organellium.update.check"
@@ -1685,6 +1687,33 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // llevaba tiempo sin ejecutarse de verdad. Se reenvia desde la CLI con default.
             systemProperty("neoforge.enabledGameTestNamespaces",
                 providers.systemProperty("neoforge.enabledGameTestNamespaces").getOrElse("organellium,ferrumius"))
+            // [DELTA] (2026-10-29) Cauce-V en el GAMETEST: sin esto un -D de la CLI muere en el
+            // daemon (L9) y el brazo corre el DEFAULT sin avisar (medido: vk.sync=false pese a
+            // pasarlo). El propio [cauce] del log es la prueba de que llego.
+            listOf(
+                "organellium.cauce.vk.sync",
+                "organellium.cauce.vk.sync.budgetMs",
+                "organellium.cauce.vk.lanes",
+                "organellium.cauce.vk.lanes.buildWorkers",
+                "organellium.cauce.vk.lanes.sortWorkers",
+                "organellium.cauce.vk.lanes.inflightFactor",
+                "organellium.cauce.vk.snapshots",
+                "organellium.cauce.vk.snapshots.ttlMs",
+                "organellium.cauce.vk.snapshots.max",
+                "organellium.cauce.vk.upload",
+                "organellium.cauce.vk.upload.workers",
+                "organellium.cauce.vk.upload.arenaMb",
+                "organellium.cauce.vk.upload.joinMs",
+                "organellium.cauce.vk.indirectCache",
+                "organellium.cauce.vk.log",
+                "organellium.render.playerfirst",
+                "organellium.render.visibilityUnion",
+                "organellium.render.fogocclusion",
+                "organellium.render.buildstats",
+                "organellium.render.spirvcache"
+            ).forEach { key ->
+                providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
+            }
             // P6 (2026-10-05): sin estos systemProperty el flag se queda en el daemon de
             // Gradle y el gametest prueba el DEFAULT (mismo bug que los 23 flags).
             systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))

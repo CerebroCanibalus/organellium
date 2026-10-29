@@ -681,10 +681,16 @@ public final class BenchmarkAutoPilot {
                         // Superficie REAL en la columna del spawn + 30: medido en la primera captura
                         // que +8 dejaba la camara DENTRO del bosque (no se veia ni el terreno ni el
                         // cielo). +30 queda por encima del dosel => paisaje legible.
+                        // [DELTA] (2026-10-29) ALTURA y PITCH por -D: para comprobar el LOD hay que
+                        // mirar el HORIZONTE (pitch ~0) y desde alto, no el dosel de al lado. El
+                        // default sigue siendo el de siempre (30/25) para no mover las capturas
+                        // historicas. (o_-)
                         int bx = mc.player.getBlockX();
                         int bz = mc.player.getBlockZ();
                         int sy = mc.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, bx, bz);
-                        cam = String.format(java.util.Locale.ROOT, "%d %d %d 45 25", bx, sy + 30, bz);
+                        int altura = Integer.getInteger("organellium.shot.altura", 30);
+                        int pitch = Integer.getInteger("organellium.shot.pitch", 25);
+                        cam = String.format(java.util.Locale.ROOT, "%d %d %d 45 %d", bx, sy + altura, bz, pitch);
                     }
                     mc.player.connection.sendCommand("tp @s " + cam);
                     // [DELTA] 2026-10-19: item en la MANO por propiedad de test. Es lo unico que hace
