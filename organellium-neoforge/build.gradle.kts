@@ -439,6 +439,10 @@ neoForge {
             providers.systemProperty("organellium.features.chunkmemo").orNull?.let {
                 systemProperty("organellium.features.chunkmemo", it)
             }
+            // [DELTA] (2026-10-28) PRODUCTO DE ALTURA: 256 alturas por (chunk, tipo), un dueno.
+            providers.systemProperty("organellium.features.alturaproducto").orNull?.let {
+                systemProperty("organellium.features.alturaproducto", it)
+            }
             // [DELTA] (2026-10-28) LA PIRAMIDE: `false` quita el candado `SS @ 8` de los 6 steps.
             // Default `true` (vanilla exacto). Es un experimento con puerta, no un cambio. (x_x)
             providers.systemProperty("organellium.piramide.ss8").orNull?.let {

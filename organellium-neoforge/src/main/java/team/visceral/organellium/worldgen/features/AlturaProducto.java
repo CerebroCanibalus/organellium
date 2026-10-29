@@ -1,0 +1,128 @@
+// [DELTA] (2026-10-28) - Module: neoforge
+//
+// PRODUCTO DE ALTURA: un array de 256 alturas por (chunk, tipo), con UN dueno por clave.
+//
+// QUE ARREGLA (medido): el memo por COLUMNA acierta el 93,0 % (5.935.186 hits) pero deja **446.792
+// fallos**, y cada fallo paga resolucion de chunk + `ChunkAccess.getHeight`. La razon es que el memo
+// es por region: cada paso de chunk vuelve a empezar y "la primera vez" de una columna se paga en
+// cada paso.
+//
+// Aqui la unidad no es la columna: es el CHUNK. El primero que toca una columna de un chunk copia
+// las 256 alturas de golpe (un bucle de 256 lecturas de `Heightmap`) y las deja publicadas. Las otras
+// 255 columnas de ese chunk pasan a costar una lectura de array.
+//
+// Y es el MISMO patron de `StartsProducto`: `putIfAbsent` + `join`. El que llega segundo ESPERA el
+// futuro del dueno, no recalcula. La invalidacion es por CHUNK (una escritura tira el array del chunk
+// y el siguiente lector lo reconstruye): 256 lecturas, no una por columna.
+//
+// POR QUE IMPORTA PARA GPU: este producto es el que deja a los arboles pedir en LOTE por celda (sin
+// el, el lote es de ~6,4 por chunk y la latencia de despacho se come la ganancia, como le paso a
+// carvers), y el que alimenta al beardifier y a las features de columna. Es la pieza que manda.
+//
+// Kill switch: -Dorganellium.features.alturaproducto=true (default OFF). (^o^)
+package team.visceral.organellium.worldgen.features;
+
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.LongAdder;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.levelgen.Heightmap;
+
+public final class AlturaProducto {
+
+    public static final boolean ON = Boolean.getBoolean("organellium.features.alturaproducto");
+
+    /** (chunkPos, tipo) -> 256 alturas (indice = xLocal + zLocal*16). (mu_mu) */
+    private static final ConcurrentHashMap<Long, CompletableFuture<int[]>> MAPA = new ConcurrentHashMap<>();
+
+    private static final LongAdder ARRAYS = new LongAdder();
+    private static final LongAdder ACIERTOS = new LongAdder();
+    private static final LongAdder ESPERAS = new LongAdder();
+    private static final LongAdder INVALIDACIONES = new LongAdder();
+
+    private AlturaProducto() {
+    }
+
+    private static long clave(ChunkPos pos, int tipo) {
+        return (pos.toLong() << 4) | (tipo & 0xF);
+    }
+
+    /**
+     * La altura de una columna. `Integer.MIN_VALUE` si no se pudo resolver (que decida el llamador).
+     *
+     * <p>OJO CON LA CONVENCION: vanilla devuelve `getFirstAvailable(...) - 1`; se replica tal cual
+     * porque un off-by-one de altura mueve TODO el terreno. (x_x)</p>
+     */
+    public static int altura(ChunkAccess chunk, int x, int z, Heightmap.Types tipo) {
+        if (!ON) {
+            return Integer.MIN_VALUE;
+        }
+        ChunkPos pos = chunk.getPos();
+        long clave = clave(pos, tipo.ordinal());
+        CompletableFuture<int[]> mio = new CompletableFuture<>();
+        CompletableFuture<int[]> previo = MAPA.putIfAbsent(clave, mio);
+        int[] arr;
+        if (previo != null) {
+            ESPERAS.increment();
+            try {
+                arr = previo.join();
+            } catch (Throwable ex) {
+                return Integer.MIN_VALUE;
+            }
+        } else {
+            try {
+                arr = copiar(chunk, tipo);
+                ARRAYS.increment();
+                mio.complete(arr);
+            } catch (Throwable ex) {
+                MAPA.remove(clave, mio);
+                mio.completeExceptionally(ex);
+                return Integer.MIN_VALUE;
+            }
+        }
+        int lx = x & 15;
+        int lz = z & 15;
+        ACIERTOS.increment();
+        return arr[lx + (lz << 4)];
+    }
+
+    /** Las 256 alturas del chunk, de una vez. 256 lecturas por chunk en vez de una por columna. */
+    private static int[] copiar(ChunkAccess chunk, Heightmap.Types tipo) {
+        int[] out = new int[256];
+        Heightmap hm = chunk.getOrCreateHeightmapUnprimed(tipo);
+        for (int lz = 0; lz < 16; lz++) {
+            for (int lx = 0; lx < 16; lx++) {
+                out[lx + (lz << 4)] = hm.getFirstAvailable(lx, lz) - 1;
+            }
+        }
+        return out;
+    }
+
+    /** Una escritura invalida el chunk ENTERO (los 8 tipos): reconstruir cuesta 256 lecturas. (o_-) */
+    public static void invalidar(ChunkPos pos) {
+        if (!ON) {
+            return;
+        }
+        long base = pos.toLong() << 4;
+        boolean algo = false;
+        for (int t = 0; t < 8; t++) {
+            if (MAPA.remove(base | t) != null) {
+                algo = true;
+            }
+        }
+        if (algo) {
+            INVALIDACIONES.increment();
+        }
+    }
+
+    public static String resumen() {
+        return "arrays=" + ARRAYS.sum() + " lecturas=" + ACIERTOS.sum()
+                + " esperas=" + ESPERAS.sum() + " invalidaciones=" + INVALIDACIONES.sum()
+                + " mapa=" + MAPA.size();
+    }
+
+    public static void limpiar() {
+        MAPA.clear();
+    }
+}

@@ -797,6 +797,9 @@ public final class OrganelliumPregenDriver {
         // [DELTA] (2026-10-28) Sonda del memo de LECTURAS: fuera del if del iocenso. (x_x)
         if (team.visceral.organellium.worldgen.LecturaMemoStats.alguna()) {
             LOGGER.info("[Pregen] LECTURAMEMO {}", team.visceral.organellium.worldgen.LecturaMemoStats.resumen());
+        if (team.visceral.organellium.worldgen.features.AlturaProducto.ON) {
+            LOGGER.info("[Pregen] ALTURAPRODUCTO {}", team.visceral.organellium.worldgen.features.AlturaProducto.resumen());
+        }
         }
         // [DELTA] (2026-10-28) LA PIRAMIDE: sin esta linea, "no hace nada" y "no se aplico" son
         // indistinguibles (landmine 30, tres veces hoy). `vistos=` es la prueba del enganche. (x_x)
