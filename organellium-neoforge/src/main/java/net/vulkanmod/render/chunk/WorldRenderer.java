@@ -26,6 +26,7 @@ import net.vulkanmod.render.chunk.util.StaticQueue;
 import net.vulkanmod.render.material.PbrAtlas;
 import net.vulkanmod.render.pipeline.RenderPipeline;
 import net.vulkanmod.render.pipeline.RenderStateSnapshot;
+import net.vulkanmod.render.profiling.ChunkBuildStats;
 import net.vulkanmod.render.chunk.buffer.DrawBuffers;
 import net.vulkanmod.render.chunk.frustum.VFrustum;
 import net.vulkanmod.render.chunk.build.BlockRenderer;
@@ -815,17 +816,27 @@ public class WorldRenderer {
             this.yTransparentOld = camY;
             this.zTransparentOld = camZ;
 
-            int j = 0;
+            // [DELTA] (2026-10-28) DEFECTO ARREGLADO: el bucle viejo cortaba a 15 SECCIONES MIRADAS,
+            // no a 15 reordenadas, y descartaba el retorno de resortTransparency. Como las NONE y
+            // las STATIC (agua de un solo plano: la mayoria) no necesitan reorden pero SI consumian
+            // slot, las 15 se gastaban en ellas y una DYNAMIC lejana podia no ordenarse nunca.
+            // Ahora el presupuesto es de ACEPTADAS (15) con un techo de MIRADAS (64) para que el
+            // coste de recorrer la cola siga acotado. (^-^)
+            int accepted = 0;
+            int inspected = 0;
 
             Iterator<RenderSection> iterator = this.sectionGraph.getSectionQueue().iterator(false);
 
-            while (iterator.hasNext() && j < 15) {
+            while (iterator.hasNext() && accepted < MAX_TRANSLUCENT_SORTS_PER_FRAME
+                    && inspected < MAX_TRANSLUCENT_SORT_INSPECTIONS) {
                 RenderSection section = iterator.next();
+                inspected++;
 
-                section.resortTransparency(this.taskDispatcher);
-
-                ++j;
+                if (section.resortTransparency(this.taskDispatcher))
+                    accepted++;
             }
+
+            ChunkBuildStats.recordSort(accepted, inspected);
         }
 
         this.minecraft.getProfiler().pop();

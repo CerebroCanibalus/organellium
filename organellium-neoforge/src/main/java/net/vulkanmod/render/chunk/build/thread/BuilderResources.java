@@ -1,5 +1,6 @@
 package net.vulkanmod.render.chunk.build.thread;
 
+import net.minecraft.util.RandomSource;
 import net.vulkanmod.Initializer;
 import net.vulkanmod.render.chunk.RenderSection;
 import net.vulkanmod.render.chunk.build.BlockRenderer;
@@ -25,6 +26,11 @@ public class BuilderResources {
 
     public final ArrayLightDataCache lightDataCache = new ArrayLightDataCache();
     public final QuadLightData quadLightData = new QuadLightData();
+
+    // [DELTA] (2026-10-28) H1.1: la instancia de RNG del mesher, una por HILO y reutilizada. Se
+    // siembra con setSeed antes de cada uso, asi que la secuencia es identica a crear una nueva
+    // (misma clase LegacyRandomSource, misma semilla). (o_o)
+    public final RandomSource randomSource = RandomSource.create(0L);
 
     public final LightPipeline smoothLightPipeline;
     public final LightPipeline flatLightPipeline;

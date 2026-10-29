@@ -89,10 +89,18 @@ public class BlockRenderer {
         return 0;
     }
 
-    final Object2ByteLinkedOpenHashMap<Block.BlockStatePairKey> occlusionCache = new Object2ByteLinkedOpenHashMap<>(2048, 0.25F) {
-        protected void rehash(int i) {
-        }
-    };
+    // [DELTA] (2026-10-28) H1.2: la cache ya no se llavea por (estado, estado, direccion) sino por
+    // el PAR DE FORMAS que es lo unico que la decision consulta, y la clave es MUTABLE (se reusa y
+    // solo se copia al insertar). Antes cada cara no-cubo pagaba un `new BlockStatePairKey(...)`;
+    // ahora una cara con acierto no asigna nada y el acierto es mayor porque dos bloques distintos
+    // con la misma forma comparten entrada. (^-^)
+    private final Object2ByteLinkedOpenHashMap<ShapePairKey> occlusionCache =
+            new Object2ByteLinkedOpenHashMap<>(2048, 0.25F) {
+                protected void rehash(int i) {
+                }
+            };
+
+    private final ShapePairKey cachedShapePair = new ShapePairKey();
 
     public BlockRenderer() {
         occlusionCache.defaultReturnValue((byte) 127);
@@ -286,24 +294,71 @@ public class BlockRenderer {
                 return false;
             }
 
-            Block.BlockStatePairKey blockStatePairKey = new Block.BlockStatePairKey(blockState, adjBlockState, direction);
+            // [DELTA] (2026-10-28) H1.2: clave mutable y por par de FORMAS (ver el campo). El
+            // veredicto es exactamente `joinIsNotEmpty(shape, adjShape, ONLY_FIRST)`, que no mira
+            // ni el bloque ni la direccion, asi que la cache por formas no cambia una sola cara. (o_O)
+            ShapePairKey key = this.cachedShapePair;
+            key.a = shape;
+            key.b = adjShape;
+            key.update();
 
-            byte b = occlusionCache.getAndMoveToFirst(blockStatePairKey);
+            byte b = this.occlusionCache.getAndMoveToFirst(key);
             if (b != 127) {
                 return b != 0;
             } else {
                 boolean bl = Shapes.joinIsNotEmpty(shape, adjShape, BooleanOp.ONLY_FIRST);
 
-                if (occlusionCache.size() == 2048) {
+                if (occlusionCache.size() >= 2048) {
                     occlusionCache.removeLastByte();
                 }
 
-                occlusionCache.putAndMoveToFirst(blockStatePairKey, (byte) (bl ? 1 : 0));
+                occlusionCache.putAndMoveToFirst(key.copy(), (byte) (bl ? 1 : 0));
                 return bl;
             }
         }
 
         return true;
+    }
+
+    /**
+     * [DELTA] (2026-10-28) H1.2: clave de la cache de oclusion. Hash e igualdad por IDENTIDAD de
+     * las dos formas: las formas son valores compartidos, asi que identidad es lo correcto y es lo
+     * mas barato. La instancia que se usa para CONSULTAR es una sola y se muta; al insertar se
+     * guarda una copia, o la entrada cambiaria de clave sola. (⌒‿⌒)
+     */
+    private static final class ShapePairKey {
+        private VoxelShape a;
+        private VoxelShape b;
+        private int hash;
+
+        void update() {
+            int result = System.identityHashCode(this.a);
+            this.hash = 31 * result + System.identityHashCode(this.b);
+        }
+
+        ShapePairKey copy() {
+            ShapePairKey copy = new ShapePairKey();
+            copy.a = this.a;
+            copy.b = this.b;
+            copy.hash = this.hash;
+            return copy;
+        }
+
+        @Override
+        public int hashCode() {
+            return this.hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj)
+                return true;
+
+            if (!(obj instanceof ShapePairKey other))
+                return false;
+
+            return this.a == other.a && this.b == other.b;
+        }
     }
 
 }

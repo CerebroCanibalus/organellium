@@ -389,56 +389,7 @@ public final class CarveCelda {
                 + " incompat=" + INCOMPATIBLES.get() + " fallidas=" + FALLIDAS.get();
     }
 
-    /**
-     * PASE POR DELANTE: pide TODAS las celdas que cubren el area antes de la ola.
-     *
-     * <p>POR QUE (medido en G48): con la GPU encendida, producir una celda cuesta **2,1 ms** para 16
-     * chunks, pero el productor iba por detras: `aciertos=889 fallos=480` => **64,9 % de servicio**,
-     * o sea un tercio de los chunks seguia haciendo los carvers de vanilla enteros. La mascara es
-     * geometria pura (`WorldCarver:105-106` marca ANTES de tocar el mundo), asi que no hay nada que
-     * impida pedirlas todas por delante. (^o^)</p>
-     *
-     * <p>Fire-and-forget a proposito: NO se espera. El productor las va sacando mientras la ola
-     * arranca, y el chunk que llegue antes de tiempo cae a vanilla, que es lo mismo que pasaba antes
-     * de existir esto. (o_-)</p>
-     */
-    public static int prefetch(ServerLevel nivel, int centroX, int centroZ, int radio,
-                               GenerationStep.Carving paso) {
-        if (!activo()) {
-            return 0;
-        }
-        if (!(nivel.getChunkSource().getGenerator()
-                instanceof net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator gen)) {
-            return 0;
-        }
-        RandomState azar = nivel.getChunkSource().randomState();
-        int lado = team.visceral.organellium.worldgen.corazon.CorazonCeldas.LADO;
-        int minY = nivel.getMinBuildHeight();
-        int depth = nivel.getHeight();
-        FuenteCarvers fuente = pos -> gen.getBiomeGenerationSettings(gen.getBiomeSource()
-                .getNoiseBiome(net.minecraft.core.QuartPos.fromBlock(pos.getMinBlockX()), 0,
-                        net.minecraft.core.QuartPos.fromBlock(pos.getMinBlockZ()), azar.sampler()))
-                .getCarvers(paso);
-        WorldGenerationContext alturas = alturas(gen, minY, depth);
-        int c0x = Math.floorDiv(centroX - radio, lado);
-        int c1x = Math.floorDiv(centroX + radio, lado);
-        int c0z = Math.floorDiv(centroZ - radio, lado);
-        int c1z = Math.floorDiv(centroZ + radio, lado);
-        int pedidas = 0;
-        for (int cx = c0x; cx <= c1x; cx++) {
-            for (int cz = c0z; cz <= c1z; cz++) {
-                Peticion p = new Peticion(nivel.getSeed(), cx, cz, lado, minY, depth, paso, fuente,
-                        alturas);
-                pedir(clave(p, cx * lado, cz * lado), p);
-                pedidas++;
-            }
-        }
-        LOGGER.info("[carvers-celda] PREFETCH celdas={} radio={} lado={} paso={}",
-                pedidas, radio, lado, paso);
-        return pedidas;
-    }
-
-    /** Solo para tests: vacia cache y contadores. (x_x) */
+    /**    /** Solo para tests: vacia cache y contadores. (x_x) */
     static void reiniciarParaTest() {
         synchronized (CACHE) {
             CACHE.clear();

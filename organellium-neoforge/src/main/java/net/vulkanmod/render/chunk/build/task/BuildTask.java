@@ -30,6 +30,7 @@ import net.vulkanmod.render.chunk.build.thread.BuilderResources;
 import net.vulkanmod.render.chunk.build.thread.ThreadBuilderPack;
 import net.vulkanmod.render.vertex.TerrainBufferBuilder;
 import net.vulkanmod.render.vertex.TerrainRenderType;
+import net.vulkanmod.render.profiling.ChunkBuildStats;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3f;
 
@@ -84,6 +85,10 @@ public class BuildTask extends ChunkTask {
                 builderResources.updateBuildStats((int) buildTime);
             }
 
+            // [DELTA] (2026-10-28) Puerta 1 del track de render: la linea [build]. Cuesta una suma
+            // y un incremento por seccion; la ventana la cierra el hilo de render. (^_^)
+            ChunkBuildStats.recordBuild((long) (buildTime * 1_000_000.0f));
+
             return Result.SUCCESSFUL;
         } finally {
             this.clearPayload();
@@ -123,6 +128,17 @@ public class BuildTask extends ChunkTask {
                     blockPos.set(section.xOffset() + x, section.yOffset() + y, section.zOffset() + z);
 
                     BlockState blockState = this.region.getBlockState(blockPos);
+
+                    // [DELTA] (2026-10-28) H1.3: fast-path de AIRE. Sin esto, un bloque de aire paga
+                    // isSolidRender + hasBlockEntity + getFluidState + materialId para no escribir
+                    // nada: en una seccion de cueva o de altura es casi todo el bucle. Es identico
+                    // por construccion: el aire no es solido (no toca el VisGraph), no tiene block
+                    // entity, su fluido es EMPTY, su forma de render es INVISIBLE y su material es
+                    // NONE. (o_o)
+                    if (blockState.isAir()) {
+                        continue;
+                    }
+
                     if (!compileResult.hasReflective && MaterialRegistry.materialId(blockState) != 0) {
                         compileResult.hasReflective = true;
                     }
@@ -152,7 +168,12 @@ public class BuildTask extends ChunkTask {
                     if (blockState.getRenderShape() == RenderShape.MODEL) {
                         BakedModel model = Minecraft.getInstance().getBlockRenderer().getBlockModel(blockState);
                         ModelData modelData = getModelData(blockPos, blockState, model);
-                        RandomSource randomSource = RandomSource.create();
+                        // [DELTA] (2026-10-28) H1.1: una instancia por HILO en vez de una por bloque.
+                        // El codigo creaba RandomSource.create() (LegacyRandomSource con semilla
+                        // unica) y en la linea siguiente la pisaba con setSeed, asi que la semilla
+                        // unica se tiraba y solo quedaba la asignacion. Misma clase, misma semilla,
+                        // misma secuencia: paridad por construccion. (⌒‿⌒)
+                        RandomSource randomSource = builderResources.randomSource;
                         randomSource.setSeed(blockState.getSeed(blockPos));
                         ChunkRenderTypeSet renderTypes = model.getRenderTypes(blockState, randomSource, modelData);
 
