@@ -44,6 +44,21 @@ public final class AlturaProducto {
     /** Marca de columna escrita: se lee como "no lo se", y contesta vanilla. O(1) y sin tirar nada. */
     private static final int SUCIO = Integer.MIN_VALUE + 1;
 
+    /** Indice del contador de columnas sucias dentro del array (256 alturas + 1 contador). */
+    private static final int SUCIOS = 256;
+
+    /**
+     * POR ENCIMA DE ESTE NUMERO DE COLUMNAS SUCIAS el array deja de usarse.
+     *
+     * <p>Medido en G31: `SURFACE` baja un 91 % (0,755 -> 0,067 ms) porque lee y no escribe, pero
+     * `FEATURES` SUBE un 49 % porque escribe miles de bloques: casi todas sus lecturas encontraban
+     * `SUCIO` y acababan en vanilla HABIENDO PAGADO el lookup. Con este umbral el producto se apaga
+     * solo en los chunks que se estan escribiendo y se queda donde renta: los de solo lectura. (x_x)</p>
+     */
+    private static int UMBRAL_SUCIO() {
+        return Math.max(1, Integer.getInteger("organellium.features.alturaproducto.sucios", 24));
+    }
+
     /** Toques por (chunk, tipo): el 1 lo sirve vanilla, el 2 materializa. (o_-) */
     private static final ConcurrentHashMap<Long, Integer> TOQUES = new ConcurrentHashMap<>();
 
@@ -101,8 +116,8 @@ public final class AlturaProducto {
         int lx = x & 15;
         int lz = z & 15;
         int v = arr[lx + (lz << 4)];
-        if (v == SUCIO) {
-            return Integer.MIN_VALUE; // columna escrita: contesta vanilla
+        if (v == SUCIO || arr[SUCIOS] > UMBRAL_SUCIO()) {
+            return Integer.MIN_VALUE; // columna escrita o chunk muy escrito: contesta vanilla
         }
         ACIERTOS.increment();
         return v;
@@ -110,7 +125,7 @@ public final class AlturaProducto {
 
     /** Las 256 alturas del chunk, de una vez. 256 lecturas por chunk en vez de una por columna. */
     private static int[] copiar(ChunkAccess chunk, Heightmap.Types tipo) {
-        int[] out = new int[256];
+        int[] out = new int[257];
         Heightmap hm = chunk.getOrCreateHeightmapUnprimed(tipo);
         for (int lz = 0; lz < 16; lz++) {
             for (int lx = 0; lx < 16; lx++) {
@@ -142,6 +157,9 @@ public final class AlturaProducto {
             // INVALIDACION O(1): se marca la COLUMNA, no se tira el chunk. Medido en G29: tirar el
             // array por cada escritura lo rematerializaba sin parar y FEATURES subia 55 %. Aqui la
             // columna escrita pasa a "no lo se" y la contesta vanilla; las otras 255 siguen servidas.
+            if (arr[lx + (lz << 4)] != SUCIO) {
+                arr[SUCIOS] = arr[SUCIOS] + 1;
+            }
             arr[lx + (lz << 4)] = SUCIO;
             algo = true;
         }
