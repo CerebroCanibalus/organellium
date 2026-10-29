@@ -448,6 +448,12 @@ neoForge {
             providers.systemProperty("organellium.arboles.gpu").orNull?.let {
                 systemProperty("organellium.arboles.gpu", it)
             }
+            // [DELTA] (2026-10-28) Pase plano de starts por area (estructuras).
+            providers.systemProperty("organellium.estructuras.producto.plano").orNull?.let { systemProperty("organellium.estructuras.producto.plano", it) }
+            providers.systemProperty("organellium.estructuras.refs.sombra").orNull?.let { systemProperty("organellium.estructuras.refs.sombra", it) }
+            providers.systemProperty("organellium.piramide.ss8").orNull?.let { systemProperty("organellium.piramide.ss8", it) }
+            providers.systemProperty("organellium.estructuras.producto.radio").orNull?.let { systemProperty("organellium.estructuras.producto.radio", it) }
+
             // [DELTA] (2026-10-28) Arboles: camino del hilo de copia, techo por arbol y perillas del pool.
             providers.systemProperty("organellium.arboles.copia").orNull?.let { systemProperty("organellium.arboles.copia", it) }
             providers.systemProperty("organellium.arboles.maxPorArbol").orNull?.let { systemProperty("organellium.arboles.maxPorArbol", it) }

@@ -1120,6 +1120,15 @@ public final class BenchmarkAutoPilot {
             } else if (team.visceral.organellium.worldgen.FastStructureStartsPass.enabled()) {
                 team.visceral.organellium.worldgen.FastStructureStartsPass.run(server.overworld(), radius + 8);
             }
+            // [DELTA] (2026-10-28) PASE PLANO DE STARTS POR AREA, ANTES de la ola.
+            // `docs/plans/estructuras-gpu.md` §9.3: lanzado desde SR, el sombreado se paga dentro de
+            // la fase (19,847 ms/chunk, 55,8 % del trabajo). Aqui se paga UNA vez, fuera del camino
+            // critico, y la ola encuentra el indice completo. (^o^)
+            if (Boolean.getBoolean("organellium.estructuras.producto.plano")) {
+                var plano = team.visceral.organellium.worldgen.estructuras.StartsProducto
+                        .prefetch(server.overworld(), 0, 0, radius + 8);
+                team.visceral.organellium.worldgen.estructuras.StartsProducto.esperar(plano, 180_000L);
+            }
             var driver = OrganelliumPregenDriver.getInstance();
             if (!driver.start(server.overworld(), radius)) {
                 LOGGER.error("Benchmark pregen driver refused to start (already active).");

@@ -213,24 +213,69 @@ public final class StartsProducto {
 
     /** Adelanta la produccion de un cuadrado alrededor del centro. Una sola vez. (^o^) */
     public static void prefetch(ServerLevel nivel, int centroX, int centroZ) {
-        if (!PREFETCH.compareAndSet(false, true)) {
-            return;
-        }
         int radio = Math.max(8, Integer.getInteger("organellium.estructuras.producto.radio", 24));
+        prefetch(nivel, centroX, centroZ, radio);
+    }
+
+    /**
+     * PASE PLANO POR AREA: produce los starts de TODO el cuadrado una vez, en paralelo y FUERA del
+     * camino de fases.
+     *
+     * <p>POR QUE (medido en el gate de `docs/plans/estructuras-gpu.md` §9): lanzado desde el camino
+     * caliente, cada chunk de SR pedia los ~17 vecinos nuevos de su anillo y los pagaba con un
+     * `join()` DENTRO de la fase: **19,847 ms por chunk, 55,8 % del trabajo total**, con
+     * `parallelism` ya ganado (+62 %). Los starts son PUROS (`createStructures` sobre un ProtoChunk
+     * desacoplado), asi que nada impide producirlos todos antes de la ola. (x_x)</p>
+     *
+     * @return futuro que se completa cuando el cuadrado esta producido; ya completo si otro lo lanzo.
+     */
+    public static CompletableFuture<Void> prefetch(ServerLevel nivel, int centroX, int centroZ,
+                                                   int radio) {
+        if (!PREFETCH.compareAndSet(false, true)) {
+            return CompletableFuture.completedFuture(null);
+        }
         int hilos = Math.max(1, Math.min(6, Integer.getInteger("organellium.estructuras.producto.hilos", 4)));
         int ancho = 2 * radio + 1;
+        CompletableFuture<?>[] partes = new CompletableFuture<?>[hilos];
         for (int i = 0; i < hilos; i++) {
             final int desde = centroX - radio + (int) ((long) ancho * i / hilos);
             final int hasta = centroX - radio + (int) ((long) ancho * (i + 1) / hilos) - 1;
-            HILOS.submit(() -> {
+            final int desdeZ = centroZ - radio;
+            final int hastaZ = centroZ + radio;
+            partes[i] = CompletableFuture.runAsync(() -> {
                 for (int x = desde; x <= hasta; x++) {
-                    for (int z = centroZ - radio; z <= centroZ + radio; z++) {
+                    for (int z = desdeZ; z <= hastaZ; z++) {
                         obtener(nivel, x, z);
                     }
                 }
-            });
+            }, HILOS);
         }
-        LOGGER.info("[producto] PREFETCH lanzado radio={} hilos={} centro=({},{})", radio, hilos, centroX, centroZ);
+        LOGGER.info("[producto] PREFETCH lanzado radio={} hilos={} centro=({},{})",
+                radio, hilos, centroX, centroZ);
+        return CompletableFuture.allOf(partes);
+    }
+
+    /**
+     * Bloquea hasta que el pase plano termine. Se llama ANTES de la ola, nunca dentro de una fase.
+     *
+     * <p>El coste es un arranque fijo (una vez) contra un pago por chunk durante toda la corrida:
+     * 2.401 posiciones / 4 hilos contra 1.089 chunks x 19,8 ms. (o_-)</p>
+     */
+    public static boolean esperar(CompletableFuture<Void> futuro, long timeoutMs) {
+        if (futuro == null) {
+            return true;
+        }
+        long t0 = System.nanoTime();
+        try {
+            futuro.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            LOGGER.info("[producto] PASE PLANO listo en {} ms (producidos={} publicados={})",
+                    (System.nanoTime() - t0) / 1_000_000L, PRODUCIDOS.sum(), PUBLICADOS.sum());
+            return true;
+        } catch (Throwable t) {
+            LOGGER.warn("[producto] pase plano NO termino en {} ms ({}); la ola arranca igual",
+                    timeoutMs, t.toString());
+            return false;
+        }
     }
 
     public static void limpiar() {
