@@ -25,7 +25,10 @@ package team.visceral.organellium.worldgen.almacen;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.PalettedContainer;
 
+import team.visceral.organellium.worldgen.gpu.OrganelliumCoralEscritura;
 import team.visceral.organellium.worldgen.lod.LodSeccion;
+import team.visceral.organellium.worldgen.lod.PaletaLod;
+import team.visceral.organellium.worldgen.lod.Voxel;
 
 /**
  * Traduce una seccion del almacen a una seccion de chunk. Ver la cabecera del fichero.
@@ -48,6 +51,65 @@ public final class Extractor {
      */
     public static void extraer(LodSeccion seccion, int cx, int cy, int cz,
                                PalettedContainer<BlockState> destino) {
-        throw new UnsupportedOperationException("A1: implementar extraer()");
+        int baseX = cx * 16;
+        int baseY = cy * 16;
+        int baseZ = cz * 16;
+
+        // 1) PALETA: ids de bloque -> indice, en el orden en que aparecen. LinkedHashMap para que
+        //    el orden sea estable (una paleta que cambia de orden entre llamadas da hashes distintos
+        //    y el chunk se reescribe sin necesidad). (o_-)
+        java.util.LinkedHashMap<Integer, Integer> indiceDe = new java.util.LinkedHashMap<>();
+        int[] ids = new int[4096];
+
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    long v = seccion.obtener(baseX + x, baseY + y, baseZ + z);
+                    int bloque = Voxel.bloque(v);
+                    Integer p = indiceDe.get(bloque);
+                    if (p == null) {
+                        p = indiceDe.size();
+                        indiceDe.put(bloque, p);
+                    }
+                    // EL REINDEXADO: contenedor (y<<8)|(z<<4)|x, NO el de LodSeccion. (x_x)
+                    ids[(y << 8) | (z << 4) | x] = p;
+                }
+            }
+        }
+
+        java.util.List<BlockState> estados = new java.util.ArrayList<>(indiceDe.size());
+        for (Integer bloque : indiceDe.keySet()) {
+            estados.add(PaletaLod.estado(bloque));
+        }
+
+        // 2) SECCION UNIFORME (un solo bloque, tipicamente todo aire): 0 bits, sin longs. Hay que
+        //    atajarlo ANTES de calcular el ancho: bitsDe(1) da 0 y dividir por 0 revienta. (x_x)
+        int[] ninguno = new int[] {0};
+        if (estados.size() == 1) {
+            OrganelliumCoralEscritura.Empaquetado uniforme = new OrganelliumCoralEscritura.Empaquetado(
+                    1, 1, 1, 0, 0, null, new int[] {0}, ninguno, ninguno, ninguno, ninguno);
+            OrganelliumCoralEscritura.instalarEn(destino, estados, uniforme, 0);
+            return;
+        }
+
+        // 3) EMPAQUETADO: el ancho sale de bitsDe(), que es lo que vanilla SERIALIZA. Un ancho
+        //    "minimo" propio corrompe el chunk al guardarse (landmine de instalarEn). (o_O)
+        int bits = OrganelliumCoralEscritura.bitsDe(estados.size());
+        int valoresPorLong = 64 / bits;
+        int longs = (4096 + valoresPorLong - 1) / valoresPorLong;
+        long[] raw = new long[longs];
+        long mascara = (1L << bits) - 1L;
+
+        for (int i = 0; i < 4096; i++) {
+            int li = i / valoresPorLong;
+            int off = (i % valoresPorLong) * bits;
+            raw[li] |= ((long) ids[i] & mascara) << off;
+        }
+
+        // 4) INSTALACION: la MISMA ruta que usa el coral (instalarEn). Si manana cambia el formato,
+        //    cambia en un sitio y no en dos que se desincronizan. (⌒‿⌒)
+        OrganelliumCoralEscritura.Empaquetado e = new OrganelliumCoralEscritura.Empaquetado(
+                1, 1, 1, bits, longs, raw, new int[] {-1}, ninguno, ninguno, ninguno, ninguno);
+        OrganelliumCoralEscritura.instalarEn(destino, estados, e, 0);
     }
 }
