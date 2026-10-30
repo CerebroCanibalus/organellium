@@ -96,6 +96,7 @@ def main():
     ap.add_argument("--max-sec", dest="max_sec", type=int, default=900)
     ap.add_argument("--keep-world", action="store_true")
     ap.add_argument("--tag", default="vanilla")
+    ap.add_argument("--drip", action="store_true", help="una baldosa a la vez (pregen real)")
     args = ap.parse_args()
 
     root = os.path.abspath(args.dir)
@@ -163,9 +164,30 @@ def main():
         print("[INFO] forceload de %d chunks en %d comandos" % (objetivo, len(commands)), flush=True)
 
         t0 = time.time()
-        for c in commands:
-            send(proc, c)
-            time.sleep(0.35)  # el forceload de vanilla bloquea el hilo principal: dar aire
+        if args.drip:
+            # GOTEO: una baldosa, esperar a que este EN DISCO, siguiente. Es lo que hace un
+            # pregen de verdad (anade poco a poco). El tiron de 16 comandos a la vez bloquea el
+            # hilo principal propagando 4096 tickets y sale mas lento que la realidad. (o_-)
+            meta_drip = base
+            for idx, c in enumerate(commands):
+                send(proc, c)
+                meta_drip += 256 if idx < len(commands) - 1 else (objetivo - 256 * (len(commands) - 1))
+                t_tile = time.time()
+                while time.time() - t_tile < 180:
+                    time.sleep(1.0)
+                    if proc.poll() is not None:
+                        raise RuntimeError("el servidor murio en la baldosa %d" % idx)
+                    send(proc, "save-all flush")
+                    time.sleep(0.8)
+                    if count_chunks(root) >= meta_drip:
+                        break
+                dt = time.time() - t_tile
+                print("[INFO] baldosa %2d/%d  %.1fs  (%d acumulados)"
+                      % (idx + 1, len(commands), dt, count_chunks(root)), flush=True)
+        else:
+            for c in commands:
+                send(proc, c)
+                time.sleep(0.35)  # el forceload de vanilla bloquea el hilo principal: dar aire
 
         meta = base + objetivo
         flushes = 0

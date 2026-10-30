@@ -235,3 +235,5 @@ mem-variant-*.jfr
 mem-variant-*.out
 hs_err_pid*.log
 master-test/reports/
+# Servidor vanilla de la medicion (jar de Mojang + mundo): NO se commitea.
+test-vanilla/
