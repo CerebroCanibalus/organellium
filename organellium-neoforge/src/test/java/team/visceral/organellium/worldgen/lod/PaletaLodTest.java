@@ -13,10 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.BeforeAll;
@@ -26,21 +24,8 @@ class PaletaLodTest {
 
     @BeforeAll
     static void arrancarVanilla() {
+        // El registro de blockstates lo llena TestBootstrap (sin FML queda vacio y getId da -1).
         team.visceral.organellium.support.TestBootstrap.vanilla();
-        // [DELTA] (2026-10-30) EL REGISTRO DE BLOCKSTATES HAY QUE LLENARLO A MANO EN UN TEST.
-        // En NeoForge, `Block.BLOCK_STATE_REGISTRY` es `GameData.getBlockStateIDMap()` y el `add`
-        // de vanilla esta COMENTADO (`Blocks.java:7810`): lo llena FML al congelar los registros.
-        // Sin FML (test JUnit) queda en size=0 e `getId` devuelve -1 para todo. Medido: sin esto,
-        // `PaletaLod.id(STONE)` lanzaba "blockstate fuera del registro". (o_O)
-        for (Block b : List.of(Blocks.AIR, Blocks.CAVE_AIR, Blocks.VOID_AIR, Blocks.STONE,
-                Blocks.DIRT, Blocks.GRASS_BLOCK, Blocks.DEEPSLATE, Blocks.WATER, Blocks.LAVA,
-                Blocks.OAK_LEAVES, Blocks.OAK_LOG, Blocks.SAND, Blocks.SNOW_BLOCK)) {
-            for (BlockState s : b.getStateDefinition().getPossibleStates()) {
-                if (Block.BLOCK_STATE_REGISTRY.getId(s) < 0) {
-                    Block.BLOCK_STATE_REGISTRY.add(s);
-                }
-            }
-        }
     }
 
     /** Las tres aires son el 0: si alguna se colase, el 0 dejaria de significar "nada". (^o^) */
