@@ -38,17 +38,23 @@ class LodMallaTest {
         assertEquals(72, c[1], "4 celdas x 6 + 8 lados x 6");
     }
 
-    /**
-     * EL FALDON SELECTIVO, que es lo que hace que esto quepa: un escalon de 64 a 70 solo paga
-     * pared en la cara que lo mira. La celda alta NO paga pared hacia la baja en el lado contrario.
+        /**
+     * [DELTA] (2026-10-30) UN ESCALON ENTRE DOS CELDAS QUE EXISTEN SI PAGA PARED (modo BLOQUE).
+     *
+     * <p>El contrato anterior decia lo contrario porque `SUAVE` era el defecto: con las esquinas
+     * suavizadas la superficie era continua y la pared quedaba como una franja oscura expuesta. Con
+     * `BLOQUE` (ahora el defecto, porque es lo que hace que el LOD parezca Minecraft) la pared ES el
+     * escalon: sin ella el escalon deja un hueco lateral, que es exactamente el bug de las placas
+     * flotantes. Solo paga la celda ALTA, no las dos. `SUAVE` sigue como opcion, pero la bandera es
+     * `static final` y no se puede cambiar dentro de un test; aqui se fija el camino por defecto. (o_-)</p>
      */
     @Test
-    void unEscalonSoloPagaLaCaraQueLoMira() {
+    void unEscalonEntreCeldasSiPagaPared() {
         var r = rejilla(2, 1, 16, celda(64, -1), celda(70, -1));
 
         long[] c = LodMalla.contar(r);
 
-        // A: 3 lados de borde (+x no, porque B es mas alto). B: 4 lados (3 de borde + el que mira a A).
+        // 2 techos + 7 lados: A paga -x,-z,+z; B paga +x,-z,+z y la cara compartida que mira a A.
         assertEquals(36, c[0], "2 celdas x 4 + 7 lados x 4");
         assertEquals(54, c[1], "2 celdas x 6 + 7 lados x 6");
     }
@@ -149,7 +155,7 @@ class LodMallaTest {
     /** La capacidad de la arena se publica para poder decidir el radio sin adivinar. */
     @Test
     void laCapacidadDeLaArenaEsLaQueDiceElCalculo() {
-        assertEquals(209_715, LodMalla.ARENA_VERTICES, "4 MB / 20 B por vertice interno");
-        assertEquals(52_428, LodMalla.ARENA_VERTICES / 4, "celdas si todas fueran solo techo");
+        assertEquals(838_860, LodMalla.ARENA_VERTICES, "16 MB / 20 B por vertice interno");
+        assertEquals(209_715, LodMalla.ARENA_VERTICES / 4, "celdas si todas fueran solo techo");
     }
 }

@@ -50,6 +50,15 @@ public final class SnapshotChunks {
 
     private static final Map<Long, short[]> ALTURAS = new ConcurrentHashMap<>();
 
+    /**
+     * [DELTA] (2026-10-30) Material superficial por columna (1 B). 1 KB por chunk en vez de 512 B:
+     * sigue siendo la mitad que Distant Horizons, que guarda la columna entera por cada nivel.
+     *
+     * <p>Sin esto el material salia del bioma y un bosque se pintaba como alfombra de hierba. Con
+     * esto la copa conserva textura y tono a 500 bloques, que es lo que hace legible el LOD. (o_-)</p>
+     */
+    private static final Map<Long, byte[]> BLOQUES = new ConcurrentHashMap<>();
+
     private SnapshotChunks() {
     }
 
@@ -60,6 +69,7 @@ public final class SnapshotChunks {
 
     public static void limpiar() {
         ALTURAS.clear();
+        BLOQUES.clear();
     }
 
     /**
@@ -94,22 +104,36 @@ public final class SnapshotChunks {
         }
 
         short[] techo = new short[256];
+        byte[] material = new byte[256];
+        int minY = chunk.getMinBuildHeight();
+        // [DELTA] (2026-10-30) `ChunkAccess` solo acepta `BlockPos`, asi que se reutiliza uno mutable:
+        // 256 posiciones por chunk serian 256 objetos por captura y esto corre en el hilo del servidor.
+        net.minecraft.core.BlockPos.MutableBlockPos pos = new net.minecraft.core.BlockPos.MutableBlockPos();
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
 
         for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {
                 int y = chunk.getHeight(tipo, x, z) - 1;
 
                 techo[x + 16 * z] = (short) y;
+                // [DELTA] (2026-10-30) El bloque que hay ENCIMA de la columna manda sobre el bioma.
+                // Fuera del mundo (y < minY) no se pregunta: ahi no hay estado valido. (o_-)
+                material[x + 16 * z] = y >= minY
+                        ? LodMateriales.materialDeBloque(chunk.getBlockState(pos.set(minX + x, y, minZ + z)))
+                        : LodMateriales.SIN_MATERIAL;
             }
         }
 
         ALTURAS.put(chunk.getPos().toLong(), techo);
+        BLOQUES.put(chunk.getPos().toLong(), material);
 
         if (ALTURAS.size() > MAX) {
             Long primera = ALTURAS.keySet().stream().findFirst().orElse(null);
 
             if (primera != null) {
                 ALTURAS.remove(primera);
+                BLOQUES.remove(primera);
             }
         }
     }
@@ -187,6 +211,10 @@ public final class SnapshotChunks {
         // de la celda, cada placa es un prisma de `suelo` a `techo` y los escalones quedan tapados
         // por su propio canto. Cuesta 0 muestras extra: el barrido ya pasaba por ahi. (x_x)
         int minimo = Integer.MAX_VALUE;
+        // [DELTA] (2026-10-30) El material de la columna MAS ALTA de la celda: es la cara que se
+        // dibuja, asi que es su material el que tiene que pintarse. Si el chunk no trae materiales
+        // (tests, o un chunk capturado antes de este cambio) queda SIN_MATERIAL y el bioma decide. (o_-)
+        byte materialMax = LodMateriales.SIN_MATERIAL;
 
         for (int cz = cz0; cz <= cz1; cz++) {
             for (int cx = cx0; cx <= cx1; cx++) {
@@ -195,6 +223,8 @@ public final class SnapshotChunks {
                 if (t == null) {
                     return false;
                 }
+
+                byte[] mb = BLOQUES.get(ChunkPos.asLong(cx, cz));
 
                 int x0 = Math.max(wx, cx << 4);
                 int x1 = Math.min(wx + paso - 1, (cx << 4) + 15);
@@ -209,6 +239,10 @@ public final class SnapshotChunks {
 
                         if (v > maximo) {
                             maximo = v;
+
+                            if (mb != null) {
+                                materialMax = mb[(x & 15) + fila];
+                            }
                         }
 
                         if (v < minimo) {
@@ -225,6 +259,10 @@ public final class SnapshotChunks {
 
         salida[0] = maximo;
         salida[1] = minimo;
+
+        if (salida.length > 2) {
+            salida[2] = materialMax;
+        }
 
         return true;
     }

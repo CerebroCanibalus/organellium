@@ -304,7 +304,7 @@ public final class LodProductor {
         Celda[] celdas = new Celda[nX * nZ];
         // [DELTA] (2026-10-30) Salida de la instantanea: [0] techo (maximo), [1] suelo (minimo).
         // El suelo NO es decorativo: es el faldon que tapa el escalon entre celdas vecinas.
-        int[] snChunk = new int[2];
+        int[] snChunk = new int[3];
         // [DELTA] (2026-10-30) Cuantas celdas salieron del chunk REAL y no del campo. Es el numero
         // que dice si la segunda pasada esta sirviendo de algo. (o_-)
         int reales = 0;
@@ -381,18 +381,31 @@ public final class LodProductor {
                 // SIN_MATERIAL y se pinta con la rampa de siempre. (o_-)
                 byte material = LodMateriales.SIN_MATERIAL;
                 int tinte = LodMateriales.BLANCO;
+                int cx = wx + (paso >> 1);
+                int cz = wz + (paso >> 1);
 
-                if (techo != Integer.MIN_VALUE && ajustes.bioma() != null) {
-                    int cx = wx + (paso >> 1);
-                    int cz = wz + (paso >> 1);
+                // [DELTA] (2026-10-30) PRIMERO EL BLOQUE, DESPUES EL BIOMA. `snChunk[2]` es el
+                // material del bloque superficial de la columna mas alta de la celda, leido del
+                // chunk real. Si no decide (arena de playa, badlands, bloques raros) se cae al bioma
+                // de siempre, que es el camino que ya estaba probado. (o_-)
+                if (agua >= 0 && techo < agua) {
+                    material = LodMateriales.AGUA;
+                } else if (snChunk[2] >= 0) {
+                    material = (byte) snChunk[2];
+                }
+
+                if (ajustes.bioma() != null) {
                     var bioma = ajustes.bioma().en(cx, cz, techo);
 
-                    material = LodMateriales.materialDe(bioma, techo, agua, nivelMar);
-                    tinte = LodMateriales.tinteDe(material, bioma, cx, cz);
-
-                    if (material >= 0) {
-                        materiales[material]++;
+                    if (material < 0) {
+                        material = LodMateriales.materialDe(bioma, techo, agua, nivelMar);
                     }
+
+                    tinte = LodMateriales.tinteDe(material, bioma, cx, cz);
+                }
+
+                if (material >= 0 && material < materiales.length) {
+                    materiales[material]++;
                 }
 
                 celdas[ix + nX * iz] = new Celda(techo, suelo, agua, material, tinte);
