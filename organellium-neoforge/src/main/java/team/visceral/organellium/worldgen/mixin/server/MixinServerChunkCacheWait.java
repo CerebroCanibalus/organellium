@@ -30,6 +30,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import team.visceral.organellium.worldgen.GetChunkAtribucion;
 import team.visceral.organellium.worldgen.ServerChunkWaitState;
 import team.visceral.organellium.worldgen.ServerStallWatchdog;
 
@@ -44,6 +45,14 @@ public abstract class MixinServerChunkCacheWait {
             at = @At("HEAD"))
     private void organellium$waitEnter(int x, int z, ChunkStatus status, boolean create,
                                        CallbackInfoReturnable<ChunkAccess> cir) {
+        // [DELTA] (2026-10-30) ATRIBUCION POR SITIO. Apagada por defecto (`organellium.probe.getchunk`).
+        // Con la bandera apagada esto es UNA lectura de `static final boolean`; con ella encendida
+        // mira el stack 1 de cada 4096 llamadas. Existe porque el contador total decia 14 M de
+        // llamadas y no decia quien las hacia. (x_x)
+        if (GetChunkAtribucion.ON) {
+            GetChunkAtribucion.registrar();
+        }
+
         ServerChunkWaitState.getInstance().enter(x, z, status, this.level.getServer());
         // El watchdog arranca perezoso: el hilo solo existe si hay un server que esperar.
         if (ServerStallWatchdog.enabled()) {

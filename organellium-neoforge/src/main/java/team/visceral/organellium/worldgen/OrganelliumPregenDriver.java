@@ -220,6 +220,17 @@ public final class OrganelliumPregenDriver {
     private volatile double chunksPerSec;
 
     private ServerLevel level;
+
+    // [DELTA] (2026-10-30) UN PREGEN NO SIMULA, GENERA. Ver `docs/plans/lod-voxy.md` §7.1.
+    // MEDIDO: 14.597.768 llamadas a `Level.getChunk(x,z)` en 289 chunks, 72 % de `FlowingFluid` y
+    // 8 % de `LeavesBlock`, cero del render. El servidor se ahogaba simulando agua y hojas de chunks
+    // recien generados (TPS 4,2 con MSPT 21,7). (x_x)
+    private static final int DRENAJE_CADA = Math.max(1, Integer.getInteger("organellium.pregen.drenaje", 1));
+    private int radioDrenaje = 32;
+    private int ticksDesdeDrenaje;
+    private Integer randomTickAntes;
+    private long ticksDrenadosBloque;
+    private long ticksDrenadosFluido;
     private List<ChunkPos> targets = List.of();
     /** rings[k] = chunks a distancia Chebyshev k del cuadrado (k=1..), ticket nivel 33+k. */
     private List<List<ChunkPos>> marginRings = List.of();
@@ -366,6 +377,8 @@ public final class OrganelliumPregenDriver {
         // [DELTA] (2026-10-28) ADR-0021: campana de CAPAS (barrera global por status). Da la
         // concurrencia masiva que exige L14; no-op con la bandera apagada. (o_O)
         team.visceral.organellium.worldgen.pastor.PastorPuente.oleada(level, radius, 5);
+        // [DELTA] (2026-10-30) ANTES de empezar: un pregen no simula. Ver `apagarSimulacion`. (x_x)
+        apagarSimulacion(level, r);
         Runtime rt = Runtime.getRuntime();
         LOGGER.info("[Pregen] START radius={} total={} chunks (Chebyshev view; vanilla cap 32) "
                         + "window={} auto={} prewarm={} heap={}/{}MB",
@@ -381,8 +394,93 @@ public final class OrganelliumPregenDriver {
         return true;
     }
 
+    /**
+     * [DELTA] (2026-10-30) Apaga la SIMULACION durante el pregen.
+     *
+     * <p>Un pregen tiene que generar chunks, no jugarlos. La simulacion (fluidos, hojas, fuego,
+     * mobs, enredaderas) no aporta nada al chunk generado y cuesta el tick entero: medido, 14,6 M
+     * de `getChunk` con 72 % de `FlowingFluid`. Las reglas se guardan para devolverlas al parar.
+     * (x_x)</p>
+     */
+    private void apagarSimulacion(ServerLevel lvl, int radioChunks) {
+        this.radioDrenaje = Math.max(4, radioChunks);
+
+        try {
+            var reglas = lvl.getGameRules();
+            var servidor = lvl.getServer();
+
+            this.randomTickAntes = reglas.getInt(net.minecraft.world.level.GameRules.RULE_RANDOMTICKING);
+            reglas.getRule(net.minecraft.world.level.GameRules.RULE_RANDOMTICKING).set(0, servidor);
+            reglas.getRule(net.minecraft.world.level.GameRules.RULE_DOFIRETICK).set(false, servidor);
+            reglas.getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING).set(false, servidor);
+            reglas.getRule(net.minecraft.world.level.GameRules.RULE_DO_VINES_SPREAD).set(false, servidor);
+
+            drenar(lvl);
+            LOGGER.info("[Pregen] SIMULACION OFF: randomTickSpeed {}->0, fuego/mobs/enredaderas off",
+                    this.randomTickAntes);
+        } catch (Throwable t) {
+            LOGGER.warn("[Pregen] no se pudo apagar la simulacion: {}", t.toString());
+        }
+    }
+
+    /**
+     * Vacia los ticks PROGRAMADOS (bloque y fluido) del area del pregen.
+     *
+     * <p>`randomTickSpeed=0` mata los ticks aleatorios, pero los fluidos no son aleatorios: se
+     * PROGRAMAN al colocar agua junto a aire durante la generacion. Sin drenarlos, el servidor se
+     * pasa el tick propagando flujo. Se drena cada {@link #DRENAJE_CADA} ticks, que es barato
+     * (una consulta por area) y suficiente. (o_-)</p>
+     */
+    private void drenar(ServerLevel lvl) {
+        try {
+            int b = this.radioDrenaje * 16 + 32;
+            var caja = new net.minecraft.world.level.levelgen.structure.BoundingBox(
+                    -b, lvl.getMinBuildHeight(), -b,
+                    b, lvl.getMaxBuildHeight(), b);
+
+            int bloque = lvl.getBlockTicks().count();
+            int fluido = lvl.getFluidTicks().count();
+
+            lvl.getBlockTicks().clearArea(caja);
+            lvl.getFluidTicks().clearArea(caja);
+
+            this.ticksDrenadosBloque += bloque;
+            this.ticksDrenadosFluido += fluido;
+        } catch (Throwable t) {
+            LOGGER.warn("[Pregen] drenaje fallo: {}", t.toString());
+        }
+    }
+
+    /** Devuelve la simulacion a como estaba. Se llama desde `stop()`. */
+    private void restaurarSimulacion(ServerLevel lvl) {
+        if (this.randomTickAntes == null) {
+            return;
+        }
+
+        try {
+            var reglas = lvl.getGameRules();
+            var servidor = lvl.getServer();
+
+            reglas.getRule(net.minecraft.world.level.GameRules.RULE_RANDOMTICKING).set(this.randomTickAntes, servidor);
+            reglas.getRule(net.minecraft.world.level.GameRules.RULE_DOFIRETICK).set(true, servidor);
+            reglas.getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING).set(true, servidor);
+            reglas.getRule(net.minecraft.world.level.GameRules.RULE_DO_VINES_SPREAD).set(true, servidor);
+            this.randomTickAntes = null;
+            LOGGER.info("[Pregen] simulacion restaurada; ticks drenados en total: bloque={} fluido={}",
+                    this.ticksDrenadosBloque, this.ticksDrenadosFluido);
+        } catch (Throwable t) {
+            LOGGER.warn("[Pregen] no se pudo restaurar la simulacion: {}", t.toString());
+        }
+    }
+
     /** Cancela el run y libera todos los tickets vivos. */
     public synchronized void stop() {
+        // [DELTA] (2026-10-30) Devolver la simulacion a como estaba: el pregen no puede dejar el
+        // mundo con randomTickSpeed=0 ni con los mobs apagados. (x_x)
+        if (this.level != null) {
+            restaurarSimulacion(this.level);
+        }
+
         int released = 0;
         if (level != null) {
             for (int i = 0; i < remainingCount; i++) {
@@ -520,6 +618,22 @@ public final class OrganelliumPregenDriver {
         }
         this.ultimoTickNs = ahora;
         tick(overworld);
+        // [DELTA] (2026-10-30) RED DE SEGURIDAD DEL GAMERULE. `randomTickSpeed` se guarda en
+        // `level.dat`: si el pregen muere sin pasar por `stop()` (crash, fast-fail, cierre forzado),
+        // el mundo se queda con 0 para siempre y nadie lo relaciona con la causa. Aqui se restaura en
+        // cuanto el run consta como terminado. (x_x)
+        if (this.randomTickAntes != null && isDone() && overworld != null) {
+            restaurarSimulacion(overworld);
+        }
+
+        // [DELTA] (2026-10-30) DRENAJE DE SIMULACION EN CADA TICK DEL PREGEN. Los fluidos se PROGRAMAN
+        // al colocar agua junto a aire durante la generacion; `randomTickSpeed=0` no los toca. Sin
+        // esto el servidor se pasa el tick propagando flujo (medido: 72 % del trafico de getChunk).
+        if (++this.ticksDesdeDrenaje >= DRENAJE_CADA) {
+            this.ticksDesdeDrenaje = 0;
+            drenar(overworld);
+        }
+
         pump(overworld);
     }
 

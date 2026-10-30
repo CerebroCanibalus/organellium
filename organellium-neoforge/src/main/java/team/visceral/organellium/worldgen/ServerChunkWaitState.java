@@ -179,8 +179,14 @@ public final class ServerChunkWaitState {
     public String report() {
         long slow = slowCalls.sum();
         double meanSlow = slow > 0 ? (slowSumNs.sum() / (double) slow) / 1e6 : 0.0;
-        return String.format(java.util.Locale.ROOT,
+        String base = String.format(java.util.Locale.ROOT,
                 "getChunk llamadas=%d lentas(>10ms)=%d media_lenta=%.0fms max=%dms timeouts=%d",
                 calls.sum(), slow, meanSlow, maxWaitMs(), timeouts.sum());
+
+        // [DELTA] (2026-10-30) LA TABLA DE CULPABLES. Solo con `organellium.probe.getchunk`: con la
+        // bandera apagada `report()` devuelve cadena vacia y esta linea sale identica a antes. (o_-)
+        String atribucion = GetChunkAtribucion.report();
+
+        return atribucion.isEmpty() ? base : base + "\n" + atribucion;
     }
 }
