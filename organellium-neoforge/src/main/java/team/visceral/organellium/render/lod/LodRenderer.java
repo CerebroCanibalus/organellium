@@ -1,0 +1,469 @@
+// [DELTA] (2026-10-29) - Module: neoforge
+//
+// L2: EL LOD DEL WORLDGEN, DIBUJADO. Este fichero es el cable que faltaba.
+//
+// QUE HACE: coge las rejillas que produce `LodMotor` (hilo del servidor), las convierte en malla con
+// `LodMalla`, las sube a la arena de `CalderaBridge` y las dibuja una vez por frame. Nada mas. La
+// malla, la arena, el indirect y el culling ya existian; aqui solo se juntan.
+//
+// POR QUE UN SOLO `draw()` POR FRAME Y NO UNO POR ANILLO: `CalderaBridge` agrupa hasta 1023 celdas
+// por lote, pero cada anillo se dibuja con UN handle y UN origen (la base de su rejilla), asi que un
+// anillo = un comando. Los tres anillos son tres comandos, y caben de sobra en el mismo lote.
+//
+// CUANDO SE RECONSTRUYE: cuando cambia la IDENTIDAD del array de rejillas. `LodMotor` publica un
+// array NUEVO en cada reconstruccion (`toArray`), asi que comparar la referencia basta y no hay que
+// inventar un contador de generacion. Si el jugador no cruza de chunk, esto no hace nada: ni una
+// comparacion de mas que un `if`.
+//
+// LO QUE CUESTA Y NO SE ESCONDE: la construccion de la malla corre en el HILO DE RENDER (una vez por
+// cambio de chunk) y son ~1,7 MB de vertices para 20.000 celdas. Eso es un tiron cuando ocurre. Se
+// cronometra y se publica en el log (`[lod] mallas: ... ms=`), porque la alternativa (meshear en
+// otro hilo y subir desde alli) necesita sincronizacion de la cola de subida y no se hace hasta
+// saber cuanto mide este. (o_o)
+//
+// COLOR: provisional por altura (ver `LodMalla.colorDe`). Con L1.1 (bloque superficial + tinte de
+// bioma) el LOD dejara de parecer una maqueta. Hasta entonces esto es un andamio que se MIRA, no una
+// feature que se ensena.
+package team.visceral.organellium.render.lod;
+
+import net.vulkanmod.Initializer;
+import net.vulkanmod.api.CalderaBridge;
+import org.lwjgl.vulkan.VkCommandBuffer;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import team.visceral.organellium.worldgen.gpu.LodMalla;
+import team.visceral.organellium.worldgen.gpu.LodMotor;
+import team.visceral.organellium.worldgen.gpu.LodProductor;
+
+/**
+ * Dibuja el LOD del worldgen. Ver la cabecera del fichero.
+ */
+public final class LodRenderer {
+
+    /**
+     * [DELTA] (2026-10-29) Bandera PROPIA del dibujo, separada de `organellium.lod.enabled` (que es
+     * el productor). Dos banderas y no una porque son dos costes distintos y se miden por separado:
+     * producir sin dibujar dice cuanto cuesta el campo; dibujar necesita lo producido. (o_o)
+     */
+    /**
+     * [DELTA] (2026-10-30) ENCENDIDO POR DEFECTO, por lo mismo que `LodMotor.ON`: en juego normal
+     * nadie pasaba esta propiedad y el dibujante no se ejecutaba, asi que el LOD no aparecia y el
+     * corte de distancia era el de vanilla. `=false` sigue apagandolo. (x_x)
+     */
+    public static final boolean ON = Boolean.parseBoolean(System.getProperty("organellium.lod.draw", "true"));
+
+    /**
+     * [DELTA] (2026-10-29) L1.1: el resolvedor de sprites del atlas. Vive aqui (cliente) y no en
+     * `LodMalla` (worldgen) porque el atlas es de `Minecraft`; ver `AtlasLod`. (o_-)
+     */
+    private static final AtlasLod ATLAS = new AtlasLod();
+
+    /**
+     * [DELTA] (2026-10-29) L1.2-a: bandera de la niebla del LOD. Encendida (default) el anillo se
+     * funde al color del cielo en su borde exterior; apagada se ve el terreno crudo. Existe para
+     * separar "no hay geometria" de "la niebla se la comio", que desde una captura se parecen. (o_-)
+     */
+    private static final boolean NIEBLA =
+            !"false".equals(System.getProperty("organellium.lod.fog", "true"));
+
+    /**
+     * [DELTA] (2026-10-29) L1.1: bandera del camino TEXTURIZADO. Apagada, el LOD se dibuja con el
+     * formato plano de siempre (16 B y la rampa de color): es el respaldo que ya se probo.
+     * Encendida, cada celda lleva su sprite y su tinte de bioma.
+     *
+     * <p>Se puede apagar sin recompilar: {@code -Dorganellium.lod.textura=false}. Existe porque es
+     * una pieza nueva y el respaldo tiene que poder volver en un arranque, no en un build. (x_x)</p>
+     */
+    private static final boolean TEXTURA =
+            !"false".equals(System.getProperty("organellium.lod.textura", "true"));
+
+    /**
+     * [DELTA] (2026-10-29) Vertices de la arena que NO se tocan: la comparte el camino del LOD
+     * externo (`ExternalLod*`), y comersela entera dejaria a ese consumidor sin sitio. Un cuarto de
+     * 16 MB son 209.715 vertices, que es exactamente lo que tenia la arena antes de subirla.
+     */
+    private static final long RESERVA_VERTICES = LodMalla.ARENA_VERTICES / 4L;
+
+    /** Un anillo subido y listo para dibujar. `baseX/baseZ` = origen de su rejilla en el mundo. (o_-) */
+    private record Anillo(int handle, double baseX, double baseZ, int celdas, int vertices) {
+    }
+
+    private static LodProductor.Rejilla[] ultimas;
+    private static Anillo[] anillos = new Anillo[0];
+    private static int pase = CalderaBridge.PASS_FLAT_OPAQUE;
+    private static boolean ultimoTexturado;
+    /** [DELTA] (2026-10-29) L1.2: rango de niebla del anillo, en bloques (ver `draw`). (o_-) */
+    private static float fogDesde;
+    private static float fogHasta;
+
+    /**
+     * [DELTA] (2026-10-29, noche) UNA NIEBLA PARA LAS DOS COSAS. La del LOD vive en sus uniformes,
+     * pero la de los chunks REALES la pone vanilla en `RenderSystem.setShaderFog*`. Si los dos rangos
+     * no son el mismo, se ve el corte: los chunks se apagan en su borde (a la vista de chunks, ~128
+     * bloques) y el LOD aparece nitido detras, con lo que la niebla "cullea" justo el terreno bueno.
+     * `LodFog` lee estos dos numeros y los aplica al evento `ViewportEvent.RenderFog`, asi que la
+     * niebla empieza a la MITAD del LOD y se lleva por delante las dos mitades por igual. (o_-)
+     */
+    public static float nieblaDesde() {
+        return fogDesde;
+    }
+
+    public static float nieblaHasta() {
+        return fogHasta;
+    }
+
+    /** Hay un rango de niebla que aplicar? (falso mientras no se haya construido ningun anillo) */
+    public static boolean nieblaActiva() {
+        return NIEBLA && fogDesde > 0.0f && fogHasta > fogDesde;
+    }
+
+    /** [DELTA] (2026-10-30) Frames seguidos sin terreno suficiente. Ver {@link #terrenoCargado}. */
+    private static int framesSinTerreno;
+
+    /**
+     * [DELTA] (2026-10-30) El grueso de los chunks ya esta cargado?
+     *
+     * <p>Se miran 8 puntos del CONTORNO del area de chunks (radio `vista - 2`): si el contorno esta,
+     * el grueso esta. Es mas fiable que comparar `getLoadedChunksCount()` contra el cuadrado
+     * esperado, porque el cliente carga en circulo y porque el servidor puede recortar la vista (el
+     * cliente seguiria contando la suya y el LOD no apareceria nunca).</p>
+     *
+     * <p>Red de seguridad: si a los ~20 s el contorno no esta (un chunk roto, un servidor que no
+     * manda), el LOD se dibuja igual. Un gate sin salida es peor que el problema que arregla.</p>
+     */
+    private static boolean terrenoCargado() {
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+
+        if (mc.level == null || mc.player == null) {
+            return false;
+        }
+
+        net.minecraft.world.level.chunk.ChunkSource fuente = mc.level.getChunkSource();
+        int radio = Math.max(1, mc.options.renderDistance().get() - 2);
+        net.minecraft.world.level.ChunkPos centro = mc.player.chunkPosition();
+
+        for (int k = 0; k < 8; k++) {
+            double angulo = k * Math.PI / 4.0;
+            int dx = (int) Math.round(radio * Math.cos(angulo));
+            int dz = (int) Math.round(radio * Math.sin(angulo));
+
+            // `getChunk(..., false)` NO carga: devuelve null si no esta. Es justo lo que se quiere.
+            if (fuente.getChunk(centro.x + dx, centro.z + dz,
+                    net.minecraft.world.level.chunk.status.ChunkStatus.FULL, false) == null) {
+                return ++framesSinTerreno > 1200;
+            }
+        }
+
+        framesSinTerreno = 0;
+
+        return true;
+    }
+
+    private static int draws;
+    private static int fallos;
+    private static int sinSitio;
+    private static long ultimoMeshingNs;
+    private static int ultimosVertices;
+    private static int reconstrucciones;
+    private static boolean avisoFallado;
+
+    private LodRenderer() {
+    }
+
+    /**
+     * Dibuja el LOD. Se llama UNA vez por frame, dentro del pase principal y despues del terreno
+     * opaco (ver el gancho en `WorldRenderer.renderSectionLayer`).
+     *
+     * <p>No lanza: si algo falla se cuenta y el frame sigue. Un LOD que revienta el render es peor
+     * que un LOD que no aparece.</p>
+     */
+    public static void draw(VkCommandBuffer commandBuffer) {
+        if (!ON) {
+            return;
+        }
+
+        // [DELTA] (2026-10-30) EL LOD NO SE ADELANTA AL WORLDGEN. El productor lee el campo de
+        // densidad, no chunks, asi que el anillo esta listo en segundos mientras el terreno real
+        // tarda mucho mas: el resultado es que el jugador ve un paisaje de baja resolucion que luego
+        // se va sustituyendo chunk a chunk, y eso se lee como que el LOD "se genera antes" (medido:
+        // reportado como raro). Ahora no se dibuja hasta que el grueso de los chunks esta cargado, y
+        // hay una red de seguridad por si nunca llega (un chunk roto no puede dejar el LOD apagado
+        // para siempre). (o_-)
+        if (!terrenoCargado()) {
+            return;
+        }
+
+        sincronizar();
+
+        Anillo[] actuales = anillos;
+
+        if (actuales.length == 0 || commandBuffer == null) {
+            return;
+        }
+
+        try {
+            // [DELTA] (2026-10-29) L1.2: LA NIEBLA ESCALA CON EL LOD. Se fija AQUI, justo antes del
+            // `beginLodDraw` (que es quien escribe los uniformes), y no al construir: asi ningun otro
+            // consumidor del puente la pisa en el mismo frame, y el rango es el del ANILLO (de donde
+            // empieza el LOD a donde acaba) en vez del de la vista de chunks. Sin esto el LOD se
+            // dibujaba sin niebla ninguna y su borde exterior era un corte duro contra el cielo.
+            // Es lo que hace que el LOD entre en el paisaje en vez de flotar encima. (o_-)
+            if (NIEBLA) {
+                // [DELTA] (2026-10-30) EL COLOR ES UN PARAMETRO ZOMBI. `CalderaBridge.setLodFog`
+                // guarda r/g/b en `fogRed/Green/Blue` y NINGUN uniform los lee: `writeFogUniforms`
+                // escribe `FOG_COLOR` desde `VRenderSystem.getShaderFogColor()`, o sea el color de
+                // niebla VANILLA del frame. Se deja el color correcto por si algun dia se cablea, y
+                // se avisa aqui porque un parametro que se acepta y se ignora cuesta una tarde. (o_-)
+                // [DELTA] (2026-10-30) Y AHORA EL COLOR SI ES EL DEL CIELO. `Niebla` lo lee del
+                // color de niebla vanilla del frame (trampa 39: antes r/g/b se aceptaban y se tiraban).
+                CalderaBridge.setLodFog(fogDesde, fogHasta, Niebla.rojo(), Niebla.verde(), Niebla.azul());
+            }
+
+            // [DELTA] (2026-10-30) EL DITHER DE ENTRADA NO ES NUESTRO. `clipDistance` lo fija el OTRO
+            // consumidor del puente y su semantica en `lod_tex.fsh` es un fundido de ENTRADA: descarta
+            // fragmentos por debajo de `clip*0.85` con un bayer. Como el LOD arranca a la vista de
+            // chunks, heredaba ese descarte y su mitad interior salia PUNTEADA (medido en la captura:
+            // el punteado estaba justo en el anillo de dentro). Nosotros ya tenemos niebla propia que
+            // hace el fundido por el OTRO extremo, asi que aqui se apaga. Se pone antes de
+            // `beginLodDraw` porque es quien escribe los uniformes. (x_x)
+            CalderaBridge.setClipDistance(0.0f);
+
+            if (!CalderaBridge.beginLodDraw(pase)) {
+                fallos++;
+
+                return;
+            }
+
+            try {
+                for (int i = 0; i < actuales.length; i++) {
+                    Anillo a = actuales[i];
+                    CalderaBridge.drawLodCell(a.handle(), a.baseX(), a.baseZ());
+                }
+            } finally {
+                CalderaBridge.endLodDraw();
+            }
+
+            draws++;
+
+            // Linea periodica: el numero tiene que estar en el log del brazo, no deducirse. (o_-)
+            if (draws % 240 == 0) {
+                Initializer.LOGGER.info("[lod] {}", report());
+            }
+        } catch (Throwable t) {
+            fallos++;
+
+            if (!avisoFallado) {
+                avisoFallado = true;
+                Initializer.LOGGER.error("[lod] el dibujo del LOD fallo; el frame sigue sin el", t);
+            }
+        }
+    }
+
+    /**
+     * Reconstruye las mallas si `LodMotor` publico rejillas nuevas.
+     *
+     * <p>La comparacion es de IDENTIDAD y no de contenido a proposito: `LodMotor` crea un array
+     * nuevo en cada reconstruccion, asi que la referencia ES la generacion. Comparar contenido
+     * costaria recorrer 20.000 celdas por frame para descubrir que son las mismas.</p>
+     */
+    private static void sincronizar() {
+        LodProductor.Rejilla[] vivas = LodMotor.getInstance().anillos();
+
+        if (vivas == ultimas) {
+            return;
+        }
+
+        ultimas = vivas;
+
+        liberar();
+
+        if (vivas.length == 0) {
+            return;
+        }
+
+        long t0 = System.nanoTime();
+        int nivelMar = LodMotor.getInstance().nivelMar();
+        int maxTexturado = (int) (LodMalla.ARENA_VERTICES_TEX - RESERVA_VERTICES);
+        int maxPlano = (int) (LodMalla.ARENA_VERTICES - RESERVA_VERTICES);
+        List<Anillo> nuevos = new ArrayList<>(vivas.length);
+        boolean texturado = false;
+
+        for (LodProductor.Rejilla r : vivas) {
+            if (r == null || r.nX() <= 0 || r.nZ() <= 0) {
+                continue;
+            }
+
+            // [DELTA] (2026-10-29) L1.1: primero el camino TEXTURIZADO (sprite + tinte de bioma) y
+            // si no cabe se cae al plano. El orden importa: el respaldo tiene que ser el camino
+            // probado, no al reves. (o_-)
+            LodMalla.Malla malla = null;
+            boolean tex = false;
+
+            if (TEXTURA) {
+                malla = LodMalla.construirTexturado(r, maxTexturado, nivelMar, ATLAS);
+                tex = malla != null;
+            }
+
+            if (malla == null) {
+                malla = LodMalla.construir(r, maxPlano, nivelMar);
+            }
+
+            if (malla == null) {
+                // No cabe: mejor no dibujar ese anillo que dibujarlo a medias. Se cuenta y se dice,
+                // porque un anillo que desaparece en silencio se lee como "el LOD no funciona". (x_x)
+                sinSitio++;
+                Initializer.LOGGER.warn(
+                        "[lod] anillo({},{}) paso={} NO CABE en la arena: {} vertices disponibles",
+                        r.baseX(), r.baseZ(), r.paso(), Math.max(maxTexturado, maxPlano));
+
+                continue;
+            }
+
+            if (malla.nVertices() <= 0 || malla.nIndices() <= 0) {
+                continue;
+            }
+
+            int handle = tex
+                    ? CalderaBridge.uploadTexturedMesh(malla.vertices(), malla.nVertices(),
+                            malla.indices(), malla.nIndices(), true)
+                    : CalderaBridge.uploadMesh(malla.vertices(), malla.nVertices(),
+                            malla.indices(), malla.nIndices(), true);
+
+            if (tex) {
+                texturado = true;
+            }
+
+            if (handle == 0) {
+                fallos++;
+                Initializer.LOGGER.warn("[lod] la arena rechazo la malla del anillo({},{})",
+                        r.baseX(), r.baseZ());
+
+                continue;
+            }
+
+            nuevos.add(new Anillo(handle, r.baseX(), r.baseZ(), malla.celdas(), malla.nVertices()));
+        }
+
+        anillos = nuevos.toArray(new Anillo[0]);
+        reconstrucciones++;
+        ultimoMeshingNs = System.nanoTime() - t0;
+
+        // [DELTA] (2026-10-29) L1.1: el pase lo decide el FORMATO que se subio. Mezclar planos y
+        // texturados en el mismo `beginLodDraw` es imposible (pipeline distinto), asi que si algun
+        // anillo cayo al respaldo se dibuja todo plano: se pierde el sprite, no el frame. (x_x)
+        pase = texturado ? CalderaBridge.PASS_TEX_OPAQUE : CalderaBridge.PASS_FLAT_OPAQUE;
+        ultimoTexturado = texturado;
+
+        // [DELTA] (2026-10-29) L1.2: el rango de niebla es el del ANILLO, no el de la vista de
+        // chunks. Se recalcula con cada reconstruccion porque `desde` depende de la vista del
+        // cliente (el hueco es max(desde, vista)) y la vista cambia sin reconstruir el anillo.
+        //
+        // [DELTA] (2026-10-30) LA NIEBLA AL ULTIMO CUARTO Y AL 100 % EN EL BORDE.
+        //
+        // Reportado por el General: "no noto ninguno de los niveles de LOD, creo que la niebla otra
+        // vez los tapa". El rango anterior era 0.50..1.30 sobre `hasta`=1536, o sea 768..1996: el LOD
+        // de 192 a 768 se veia limpio y de 768 a 1536 se iba lavando hasta el 62 %. Resultado: la
+        // mitad UTIL del LOD se disolvia en azul (y con el campo diciendo oceano, aun mas) y el borde
+        // de 1536 quedaba al 62 %, que es un corte duro con cielo detras.
+        //
+        // 0.80..1.02 hace las dos cosas de una: el LOD se ve entero hasta 1229 y se disuelve en los
+        // ultimos ~300 bloques, llegando practicamente al 100 % justo donde acaba la geometria. Si
+        // aun asi se quiere ver SIN niebla, `-Dorganellium.lod.fog=false` la apaga entera. (o_-)
+        // [DELTA] (2026-10-30) LA NIEBLA LA CALCULA `Niebla`, NO ESTA CLASE. La banda se CENTRA en el
+        // borde de los chunks (60 % de la vista) y acaba en la extension real del LOD, que es lo que
+        // hace que el circulo de chunks se disuelva en vez de recortarse. Ver `Niebla`. (o_-)
+        Niebla.actualizar(LodMotor.getInstance().desdeBloques(), LodMotor.getInstance().hastaBloques());
+        fogDesde = Niebla.desde();
+        fogHasta = Niebla.hasta();
+
+        int vertices = 0;
+        int celdas = 0;
+
+        for (Anillo a : anillos) {
+            vertices += a.vertices();
+            celdas += a.celdas();
+        }
+
+        ultimosVertices = vertices;
+
+        // [DELTA] (2026-10-29) ESTA linea es la medida que el plan pedia: vertices REALES por celda
+        // con faldones. Sin ella el radio se elige a ojo, y elegir el radio a ojo es como se llega a
+        // "no cabe" despues de haber escrito el dibujo. (o_-)
+        Initializer.LOGGER.info(
+                "[lod] mallas: anillos={} celdas={} vertices={} vert/celda={} ms={} nivelMar={}"
+                        + " textura={} niebla={}..{}",
+                anillos.length, celdas, vertices,
+                celdas > 0 ? String.format("%.2f", vertices / (double) celdas) : "0",
+                ultimoMeshingNs / 1_000_000L, nivelMar, texturado,
+                (int) fogDesde, (int) fogHasta);
+    }
+
+    /** Suelta las mallas del frame anterior en la arena. Una malla que no se libera es una fuga. (x_x) */
+    private static void liberar() {
+        for (int i = 0; i < anillos.length; i++) {
+            CalderaBridge.freeMesh(anillos[i].handle());
+        }
+
+        anillos = new Anillo[0];
+        ultimosVertices = 0;
+    }
+
+    public static String report() {
+        int celdas = 0;
+
+        for (int i = 0; i < anillos.length; i++) {
+            celdas += anillos[i].celdas();
+        }
+
+        // [DELTA] (2026-10-30) DIAGNOSTICO DEL "NO SE VE". `draws` subiendo con la malla subida y
+        // cero pixeles en pantalla significa que el problema esta en DONDE cae la geometria, no en si
+        // se dibuja. Estos cuatro numeros lo separan: `desde`/`hasta` dicen donde empieza y acaba el
+        // LOD, `prof` es el plano lejano de la proyeccion vanilla (`renderDistance * 4`) y `cam` la
+        // altura de la camara. Si `hasta > prof` el anillo exterior se lo come el clip, y si `desde`
+        // es menor que el borde de los chunks el LOD se dibuja encima de terreno real. (x_x)
+        String cam = "?";
+        String prof = "?";
+
+        try {
+            var mc = net.minecraft.client.Minecraft.getInstance();
+
+            if (mc != null && mc.gameRenderer != null && mc.gameRenderer.getMainCamera() != null) {
+                cam = String.format("%.0f,%.0f,%.0f", mc.gameRenderer.getMainCamera().getPosition().x,
+                        mc.gameRenderer.getMainCamera().getPosition().y,
+                        mc.gameRenderer.getMainCamera().getPosition().z);
+                prof = String.format("%.0f", mc.gameRenderer.getDepthFar());
+            }
+        } catch (Throwable t) {
+            cam = "err";
+        }
+
+        // [DELTA] (2026-10-30) SONDA DEL DITHER HEREDADO. `ExternalLodRenderParams` es el MISMO
+        // buffer que rellena `ExternalTerrainRenderBridge` desde los uniformes GL
+        // (`uClipDistance` / `uDitherExternalLodRendering`). Si `y > 0` y `w != 0`, `lod_tex.fsh`
+        // descarta con bayer entre `0.85*y` y `1.7*y`, que es el tablero de ajedrez que se ve en la
+        // captura justo pegado a los chunks. Publicarlo aqui es la unica forma de saber si el
+        // `setClipDistance(0)` llega o lo pisa el otro consumidor. (x_x)
+        String params = "?";
+
+        try {
+            var rp = net.vulkanmod.compat.external.ExternalTerrainRenderBridge.getRenderParams();
+            var fp = CalderaBridge.getFogParams();
+            params = String.format("%.2f,%.2f,%.2f,%.2f|band=%.1f..%.1f",
+                    rp.getFloat(0), rp.getFloat(4), rp.getFloat(8), rp.getFloat(12),
+                    fp.getFloat(8), fp.getFloat(12));
+        } catch (Throwable t) {
+            params = "err";
+        }
+
+        return String.format(
+                "on=%s anillos=%d celdas=%d vertices=%d reconstrucciones=%d meshingMs=%d"
+                        + " textura=%s draws=%d saltados=%d fallos=%d"
+                        + " desde=%d hasta=%d prof=%s cam=%s params=%s",
+                ON, anillos.length, celdas, ultimosVertices, reconstrucciones,
+                ultimoMeshingNs / 1_000_000L, ultimoTexturado, draws, sinSitio, fallos,
+                LodMotor.getInstance().desdeBloques(), LodMotor.getInstance().hastaBloques(), prof, cam,
+                params);
+    }
+}

@@ -1,0 +1,386 @@
+# MasterTest.ps1 ??? mini-libreria para el testeador maestro de Organellium.
+
+$MasterTestRoot = "<neoforge-workspace>\organellium"
+$MasterTestReports = "$MasterTestRoot\master-test\reports"
+
+function Clean-RequestFiles {
+    $files = @(
+        "$MasterTestRoot\benchmark-request.txt",
+        "$MasterTestRoot\organellium-neoforge\benchmark-request.txt",
+        "$MasterTestRoot\organellium-neoforge\run\benchmark-request.txt"
+    )
+    foreach ($f in $files) {
+        if (Test-Path $f) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Stop-ProjectProcesses {
+    Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object {
+        $_.CommandLine -match "organellium" -or $_.CommandLine -match "fml.modFolders"
+    } | ForEach-Object {
+        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    Start-Sleep -Seconds 2
+}
+
+function New-ReportDir {
+    $ts = Get-Date -Format "yyyyMMdd_HHmmss"
+    $dir = "$MasterTestReports\$ts"
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    return $dir
+}
+
+function Write-Report {
+    param([string]$Dir, [string]$Mode, [hashtable]$Result)
+    $json = $Result | ConvertTo-Json -Depth 5
+    $json | Set-Content -Path "$Dir\result.json" -Encoding UTF8
+    $md = "# Master Test Report`n`n"
+    $md += "- Mode: $Mode`n"
+    $md += "- Timestamp: $(Get-Date)`n"
+    $md += "- ExitCode: $($Result.ExitCode)`n"
+    $md += "- Duration: $($Result.DurationSec)s`n"
+    $md += "- Gate: $($Result.Gate)`n"
+    $md += "- Pass: $($Result.Pass)`n"
+    $md | Set-Content -Path "$Dir\summary.md" -Encoding UTF8
+}
+
+# [DELTA] (2026-10-29) EL REQUEST SE ESCRIBE EN TODAS LAS RUTAS QUE SONDEA EL AUTOPILOT.
+#
+# POR QUE: el runner arranca el cliente con `cmd /c cd /d <raiz> && gradlew.bat ...`, asi que el
+# directorio de juego del cliente (`--gameDir .`) resuelve a la RAIZ del repo, no al modulo. Medido:
+# `Prepare-*` escribia en `organellium-neoforge\run\benchmark-request.txt`, el autopilot sondeaba
+# `.\benchmark-request.txt` y `.\run\benchmark-request.txt`, no lo encontraba, se declaraba INERTE y
+# el cliente se quedaba EN EL MENU para siempre. El sintoma parecia "el master-test se cuelga".
+#
+# Escribir en las tres rutas (las mismas que limpia `Clean-RequestFiles`) hace el arranque
+# INDEPENDIENTE DEL CWD, que es lo unico que se puede garantizar desde aqui. (x_x)
+function Write-RequestFile {
+    param([string]$Contenido)
+    $rutas = @(
+        "$MasterTestRoot\benchmark-request.txt",
+        "$MasterTestRoot\run\benchmark-request.txt",
+        "$MasterTestRoot\organellium-neoforge\benchmark-request.txt",
+        "$MasterTestRoot\organellium-neoforge\run\benchmark-request.txt"
+    )
+    foreach ($p in $rutas) {
+        $dir = Split-Path $p -Parent
+        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        Set-Content -Path $p -Value $Contenido -Encoding ASCII
+    }
+}
+
+function Prepare-ClientWorld {
+    # Genera un request file para que el cliente cargue un mundo y tome una captura (auto-exit).
+    $req = "$MasterTestRoot\organellium-neoforge\run\benchmark-request.txt"
+    Remove-Item $req -Force -ErrorAction SilentlyContinue
+    @"
+mode=screenshot
+seed=424242
+view=8
+daytime=6000
+shots=1
+wait=100
+settle=10
+cam=~ ~30 ~ 45 0
+cmds=gamemode spectator
+outdir=$MasterTestRoot/build/shots/auto
+shot=auto
+"@ | Set-Content -Path $req -Encoding ASCII
+    $outDir = "$MasterTestRoot\build\shots\auto\screenshots"
+    if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
+}
+
+function Prepare-Paisaje {
+    $dir = "$MasterTestRoot\build\shots\paisaje\screenshots"
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    Remove-Item "$dir\*.png" -Force -ErrorAction SilentlyContinue
+    Remove-Item "$MasterTestRoot\organellium-neoforge\run\benchmark-request.txt" -Force -ErrorAction SilentlyContinue
+    Write-RequestFile -Contenido @"
+mode=screenshot
+seed=424242
+view=16
+daytime=6000
+shots=1
+wait=200
+settle=20
+cam=~ ~30 ~ 45 0
+cmds=gamemode spectator
+outdir=<neoforge-workspace>/organellium/build/shots/paisaje
+shot=paisaje
+"@
+}
+
+function Verify-Paisaje {
+    $pngDir = "$MasterTestRoot\build\shots\paisaje\screenshots"
+    if (-not (Test-Path $pngDir)) { return $false }
+    $pngs = Get-ChildItem $pngDir -Filter *.png -ErrorAction SilentlyContinue
+    return ($pngs.Count -ge 1)
+}
+
+# [DELTA] (2026-10-29) L1.1: banco del LOD. Dos cosas que el banco de paisaje NO puede dar: la
+# camara (el LOD vive a 1024+ bloques, asi que hay que mirar al horizonte desde alto) y un settle
+# largo (el anillo se produce en el tick del servidor y se reconstruye al cruzar de chunk). (o_-)
+function Prepare-Lod {
+    $dir = "$MasterTestRoot\build\shots\lod\screenshots"
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    Remove-Item "$dir\*.png" -Force -ErrorAction SilentlyContinue
+    Write-RequestFile -Contenido @"
+mode=screenshot
+seed=424242
+view=12
+daytime=6000
+shots=1
+wait=300
+settle=700
+shotstep=40
+camseq=0 180 0 35 35
+cmds=gamemode spectator
+outdir=<neoforge-workspace>/organellium/build/shots/lod
+shot=lod
+"@
+}
+
+# [DELTA] (2026-10-29) L1.1: la puerta del LOD. No basta con que haya un PNG: un LOD que cae al
+# camino plano tambien pinta. Se exige (a) captura, (b) la linea `[lod] mallas:` con `textura=true`
+# y (c) `fallos=0`. Asi un respaldo silencioso se ve como fallo y no como exito. (o_O)
+function Verify-Lod {
+    $pngDir = "$MasterTestRoot\build\shots\lod\screenshots"
+    if (-not (Test-Path $pngDir)) { return $false }
+    $pngs = Get-ChildItem $pngDir -Filter *.png -ErrorAction SilentlyContinue
+    if ($pngs.Count -lt 1) { return $false }
+    # El runner redirige el stdout del cliente a `master-test/reports/<ts>/stdout.log`, asi que se
+    # lee el reporte MAS RECIENTE (el de esta corrida) en vez de un fichero fijo que ya no existe.
+    $rep = Get-ChildItem $MasterTestReports -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $rep) { return $false }
+    $out = Join-Path $rep.FullName "stdout.log"
+    if (-not (Test-Path $out)) { return $false }
+    $content = Get-Content $out -Raw
+    if ($content -notmatch "\[lod\] mallas:.*textura=true") { return $false }
+    # `fallos=` solo sale en la linea periodica (cada 240 draws): si no llego a imprimirse no se
+    # puede exigir, pero si aparece TIENE que ser 0.
+    if ($content -match "\[lod\] .*fallos=([1-9][0-9]*)") { return $false }
+
+    # [DELTA] (2026-10-30) LA CAPTURA SE ABRE SOLA, Y UNA CAPTURA VACIA NO PASA.
+    #
+    # Dos cosas que costaban tiempo al General: (a) tenia que ir a buscar el PNG a mano, y una puerta
+    # visual que nadie abre no es una puerta; (b) una imagen de cielo liso pasaba el gate porque el
+    # gate solo miraba que el fichero existiera. Ahora se abre la captura mas reciente y se cuenta
+    # cuantos colores distintos hay en una rejilla de 16x16: un cielo vacio da 1-3, un paisaje con
+    # LOD da decenas. Es un gate de DANO (detecta "no se dibujo nada"), no de paridad. (o_-)
+    $png = $pngs | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    Write-Host ("[lod] captura: {0}" -f $png.FullName) -ForegroundColor Cyan
+
+    $colores = 0
+    try {
+        Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+        $bmp = [System.Drawing.Bitmap]::FromFile($png.FullName)
+        try {
+            $vistos = @{}
+            for ($gy = 0; $gy -lt 16; $gy++) {
+                for ($gx = 0; $gx -lt 16; $gx++) {
+                    $px = [int]($gx * ($bmp.Width - 1) / 15)
+                    $py = [int]($gy * ($bmp.Height - 1) / 15)
+                    $vistos[$bmp.GetPixel($px, $py).ToArgb()] = 1
+                }
+            }
+            $colores = $vistos.Count
+        } finally { $bmp.Dispose() }
+    } catch {
+        Write-Host "[lod] no se pudo analizar la captura: $_" -ForegroundColor Yellow
+    }
+
+    Write-Host ("[lod] colores distintos (16x16): {0}" -f $colores) -ForegroundColor Cyan
+
+    if ($colores -gt 0 -and $colores -lt 8) {
+        Write-Host "[lod] FALLO: la captura es casi uniforme (cielo o un color plano)" -ForegroundColor Red
+        return $false
+    }
+
+    try { Start-Process -FilePath $png.FullName | Out-Null } catch { Write-Host "[lod] no se pudo abrir la captura: $_" -ForegroundColor Yellow }
+
+    return $true
+}
+
+function Verify-VisualSuite {
+    $out = "$MasterTestRoot\build\visual-suite.out"
+    if (-not (Test-Path $out)) { return $false }
+    $content = Get-Content $out -Raw
+    if ($content -notmatch " passed! ") { return $false }
+    $failed = ([regex]::Matches($content, " failed! ")).Count
+    return ($failed -eq 0)
+}
+
+function Run-MemVariant {
+    param([string]$Label, [string[]]$JvmFlags, [int]$DurationSec = 90)
+    Clean-RequestFiles
+    $logFile = "$MasterTestRoot\mem-variant-$Label.out"
+    $jfrFile = "$MasterTestRoot\mem-variant-$Label.jfr"
+    if (Test-Path $logFile) { Remove-Item $logFile -Force }
+    if (Test-Path $jfrFile) { Remove-Item $jfrFile -Force }
+
+    $flagsStr = ($JvmFlags -join " ")
+    $jfrFlag = "-XX:StartFlightRecording=name=mem$Label,settings=profile,duration=${DurationSec}s,filename=$jfrFile"
+    $allFlags = "$flagsStr -XX:+UnlockDiagnosticVMOptions -XX:+HeapDumpOnOutOfMemoryError -XX:NativeMemoryTracking=summary -XX:+PrintNMTStatistics $jfrFlag"
+
+    $env:JAVA_TOOL_OPTIONS = $allFlags
+    # Usar runServer (mas ligero y rapido que runClient) para pruebas de memoria
+    # Usar JDK 25 para el daemon (reconoce CompactObjectHeaders etc.)
+    $jdk25 = "C:\Program Files\Eclipse Adoptium\jdk-25.0.4.101-hotspot"
+    $bat = "cd /d $MasterTestRoot && set `"JAVA_HOME=$jdk25`" && set `"PATH=$jdk25\bin;%PATH%`" && gradlew.bat --offline --no-daemon -Dorganellium.benchmark.expected=false :organellium-neoforge:runServer"
+    $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c $bat > $logFile 2>&1" -WorkingDirectory $MasterTestRoot -PassThru
+
+    Start-Sleep -Seconds $DurationSec
+    if (-not $proc.HasExited) {
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 3
+    }
+
+    $nmtTotal = 0
+    $nmtNative = 0
+    if (Test-Path $logFile) {
+        $content = Get-Content $logFile -Raw
+        if ($content -match "Total:\s*reserved=([\d,]+),\s*committed=([\d,]+)") {
+            $nmtTotal = [int](([int]($matches[2] -replace ",","")) / 1024)
+        }
+    }
+
+    return @{
+        Label = $Label
+        Flags = $JvmFlags
+        NmtTotalKB = $nmtTotal
+        JfrFile = $jfrFile
+        LogFile = $logFile
+    }
+}
+
+function Invoke-MemAB {
+    param([string]$SuitesPath = "$MasterTestRoot\master-test\suites.json")
+    $suites = Get-Content $SuitesPath -Raw | ConvertFrom-Json
+    $cfg = $suites.modes.'mem-ab'
+    $duration = $cfg.durationSec
+
+    Clean-RequestFiles
+    $reportDir = New-ReportDir
+    $start = Get-Date
+
+    $varA = Run-MemVariant -Label "A" -JvmFlags @() -DurationSec $duration
+    Clean-RequestFiles
+    Start-Sleep -Seconds 5
+    $varB = Run-MemVariant -Label "B" -JvmFlags $cfg.variants.B.flags -DurationSec $duration
+
+    $deltaKB = $varB.NmtTotalKB - $varA.NmtTotalKB
+    $deltaPct = if ($varA.NmtTotalKB -gt 0) { [math]::Round(($deltaKB / $varA.NmtTotalKB) * 100, 2) } else { 0 }
+
+    $result = @{
+        Mode = "mem-ab"
+        VariantA = $varA
+        VariantB = $varB
+        DeltaTotalKB = $deltaKB
+        DeltaPct = $deltaPct
+        Gate = "memDeltaPositive"
+        Pass = ($deltaKB -lt 0)
+    }
+
+    $json = $result | ConvertTo-Json -Depth 5
+    $json | Set-Content -Path "$reportDir\result.json" -Encoding UTF8
+
+    $md = "# Mem A/B Report`n`n"
+    $md += "- Variant A (sin flags): NMT total = $($varA.NmtTotalKB) KB`n"
+    $md += "- Variant B (con flags): NMT total = $($varB.NmtTotalKB) KB`n"
+    $md += "- Delta: $deltaKB KB ($deltaPct%)`n"
+    $md += "- Veredicto: $(if ($result.Pass) { 'B mejor (menos memoria)' } else { 'B no mejora o empeora' })`n"
+    $md += "- JFR A: $($varA.JfrFile)`n"
+    $md += "- JFR B: $($varB.JfrFile)`n"
+    $md | Set-Content -Path "$reportDir\summary.md" -Encoding UTF8
+
+    Write-Host "Mem A/B: A=$($varA.NmtTotalKB)KB B=$($varB.NmtTotalKB)KB Delta=$deltaKB KB ($deltaPct%) Pass=$($result.Pass)"
+    Write-Host "Report: $reportDir"
+    return $result
+}
+
+function Invoke-MasterTest {
+    param([string]$Mode, [string]$SuitesPath = "$MasterTestRoot\master-test\suites.json")
+    $suites = Get-Content $SuitesPath -Raw | ConvertFrom-Json
+    $modeCfg = $suites.modes.$Mode
+    if (-not $modeCfg) {
+        Write-Error "Modo desconocido: $Mode"
+        return
+    }
+
+    Clean-RequestFiles
+    $reportDir = New-ReportDir
+    $start = Get-Date
+
+    $exitCode = 0
+    $pass = $true
+
+    if ($modeCfg.preScript) {
+        $preFn = $modeCfg.preScript
+        & $preFn
+    }
+
+    if ($modeCfg.sequence) {
+        foreach ($m in $modeCfg.sequence) {
+            $r = Invoke-MasterTest -Mode $m -SuitesPath $SuitesPath
+            if (-not $r.Pass) { $pass = $false }
+        }
+        $exitCode = if ($pass) { 0 } else { 1 }
+    } else {
+        if ($Mode -eq "mem-ab") {
+            $r = Invoke-MemAB -SuitesPath $SuitesPath
+            $pass = $r.Pass
+            $exitCode = if ($pass) { 0 } else { 1 }
+        } else {
+            $cmd = $modeCfg.command
+            $outFile = "$reportDir\stdout.log"
+            $timeoutMs = $modeCfg.timeoutSec * 1000
+            $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c cd /d $MasterTestRoot && $cmd > `"$outFile`" 2>&1" -WorkingDirectory $MasterTestRoot -PassThru
+            $finished = $proc.WaitForExit($timeoutMs)
+            if (-not $finished) {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                $exitCode = 124
+                $pass = $false
+                Write-Host "TIMEOUT: proceso matado tras $($modeCfg.timeoutSec)s"
+            } else {
+                $exitCode = $proc.ExitCode
+            }
+            # [DELTA] (2026-10-29) LOS MODOS DE BANCO NO SE GATEAN POR EL CODIGO DE SALIDA. El cliente
+            # de benchmark se cierra SOLO al terminar (`Benchmark complete - exiting for harness`), y
+            # su salida arrastra un fast-fail nativo (0xC0000409, sin hs_err) DESPUES de haber
+            # capturado: el codigo de salida miente sobre el resultado. Lo que decide es el
+            # `postScript`, que mira la EVIDENCIA (capturas + lineas del log). Un modo lo pide con
+            # `"ignoreExitCode": true` en `suites.json`. (x_x)
+            if ($modeCfg.ignoreExitCode -and $exitCode -ne 0) { $exitCode = 0 }
+            if ($modeCfg.postScript) {
+                $postFn = $modeCfg.postScript
+                $postResult = & $postFn
+                if (-not $postResult) { $pass = $false; $exitCode = 1 }
+            }
+            if ($exitCode -ne 0) { $pass = $false }
+            if (Test-Path $outFile) {
+                $tail = Get-Content $outFile -Tail 20 -ErrorAction SilentlyContinue
+                # [DELTA] (2026-10-29) OJO: `$result` NO EXISTE todavia aqui abajo; se guarda en una
+                # local y se mete en el hashtable cuando se crea. Antes esto petaba con "No se puede
+                # indizar en una matriz nula" en TODOS los modos, y como la excepcion ocurre antes de
+                # `Write-Report`, el reporte se escribia sin cola y el modo se daba por fallido. (x_x)
+                $stdoutTail = ($tail -join "`n")
+            }
+        }
+    }
+
+    $duration = (Get-Date) - $start
+    $result = @{
+        Mode = $Mode
+        ExitCode = $exitCode
+        DurationSec = [math]::Round($duration.TotalSeconds, 2)
+        Gate = $modeCfg.gate
+        Pass = $pass
+    }
+    if ($stdoutTail) { $result["StdoutTail"] = $stdoutTail }
+    if ($Mode -ne "mem-ab") {
+        Write-Report -Dir $reportDir -Mode $Mode -Result $result
+    }
+    Write-Host "Mode=$Mode ExitCode=$exitCode Duration=$($result.DurationSec)s Pass=$pass Report=$reportDir"
+    return $result
+}

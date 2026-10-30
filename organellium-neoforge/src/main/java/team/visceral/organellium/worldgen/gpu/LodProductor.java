@@ -1,33 +1,42 @@
 // [DELTA] (2026-10-29) - Module: neoforge
 //
-// L1 DEL LOD: EL PRODUCTOR. Convierte el CAMPO en celdas de LOD, sin generar un solo chunk.
+// L1 DEL LOD: EL PRODUCTOR. Convierte las instantaneas de CHUNK REAL en celdas de LOD.
 //
-// POR QUE ESTO ES LO UNICO QUE NADIE MAS PUEDE HACER: Distant Horizons y Voxy son CONSUMIDORES:
-// reciben chunks ya generados y los degradan. Nosotros generamos el mundo, asi que la celda de LOD
-// se puede sacar DIRECTAMENTE del campo de densidad a la resolucion que pida el anillo. No hay
-// chunk 1:1 que degradar, no hay base de datos de la que leer.
+// [DELTA] (2026-10-30) EL CAMPO DE DENSIDAD SE RETIRO. Esta capa nacio evaluando el campo
+// (`OrganelliumCoralCuadro.superficie`, ~49 evaluaciones exactas por columna) porque nadie mas podia:
+// DH y Voxy son consumidores y nosotros generamos. Se retiro por una razon medida: el campo y el
+// chunk no coinciden en la costa. Un sesgo de 3-5 bloques basta para que `aguaDe` (techo < nivelMar)
+// convierta un bosque en oceano, y eso se lee como un bug, no como un LOD. Un LOD que adivina donde
+// no hay dato es indistinguible de un error, y lo fue durante dias. (x_x)
 //
-// EL PRIMITIVO: `OrganelliumCoralCuadro.superficie(x, z, ajustes, cache)` da la altura de la
-// superficie de UNA columna evaluando el router de densidad. Es calculo puro: no toca chunks, no
-// pide al servidor, no bloquea. Se puede llamar desde un hilo de fondo.
+// LA TECNICA AHORA ES DE DATO REAL, CON EL GIRO QUE NOS DEJA POR DEBAJO DE DISTANT HORIZONS:
 //
-// EL COSTE MANDA EL DISENO: `superficie` hace ~49 evaluaciones EXACTAS de densidad por columna
-// (documentado en `OrganelliumCoralRinon:42`). Por eso:
-//   - se comparte UN cache (`SuperficiesDeMemoria`) para toda la rejilla, no uno por celda;
-//   - se produce por ANILLOS y en hilo de fondo, nunca de golpe en el tick;
-//   - el numero de muestras por celda es configurable (1 = centro, 2 = 4 esquinas).
+//   DH (voxel): guarda la COLUMNA ENTERA de cada chunk (blockstate por seccion, luz, bioma) en una
+//               base de datos POR NIVEL de detalle, y luego MALLA voxels por seccion. Coste:
+//               ~8-16 B por columna y por nivel, mas un buffer de malla por seccion, mas disco.
 //
-// QUE PRODUCE CADA CELDA (12 B):
+//   NOSOTROS (altura): UN `short` por columna (512 B por chunk, en RAM, sin persistencia), y los
+//               niveles de detalle NO se duplican: todos los anillos muestrean LA MISMA instantanea
+//               con un `paso` distinto. Es la idea del mipmap, pero el nivel se elige AL MUESTREAR
+//               en vez de hornearse. Coste: 2 B por columna, un array, cero disco, cero duplicacion
+//               por nivel. Y el que llena ese array es `LodChunkLoader`, que pide los chunks a
+//               `ChunkStatus.SURFACE` (sin carvers, sin features, sin luz, sin entidades): una
+//               fraccion del coste de un chunk entero, que es lo que DH no puede hacer.
+//
+//   La perdida aceptada: sin overhangs a partir del borde de los chunks. A 200+ bloques no se
+//   distingue, y es lo que nos compra el orden de magnitud.
+//
+// QUE PRODUCE CADA CELDA:
 //   techo  Y de la superficie mas alta de la celda   (la cara que se dibuja)
-//   suelo  Y de la superficie mas baja de la celda   (el faldon del acantilado)
+//   suelo  Y de la superficie mas baja de la celda   (el canto del escalon)
 //   agua   nivel del mar si la celda esta inundada, -1 si no
 //
-// LO QUE TODAVIA NO PRODUCE: el bloque superficial y el tinte de bioma (hacen falta para el color),
-// y la SEGUNDA superficie de verdad (overhang: aire DEBAJO del solido). Hoy `suelo` es "la superficie
-// mas baja de la celda", que da el faldon del acantilado pero no un arco. Se anade en L1.1; el
-// contrato de la celda no cambia porque el campo ya esta reservado. (o_-)
+// EL FALDON: con `suelo = techo` cada escalon de altura entre celdas vecinas dejaba un hueco lateral
+// (las "placas flotantes" de las capturas). `suelo` es el minimo REAL de las columnas de la celda y
+// el mesher lo usa como prisma, asi que el escalon queda tapado por su propio canto. Cuesta 0
+// muestras: el barrido de `muestrear` ya pasaba por esas columnas.
 //
-// DETERMINISMO: solo depende de (x, z) y la semilla. Misma semilla = misma rejilla.
+// DETERMINISMO: solo depende de lo capturado. Mismos chunks = misma rejilla.
 package team.visceral.organellium.worldgen.gpu;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -52,8 +61,14 @@ public final class LodProductor {
      */
     public static final boolean SONDA = Boolean.getBoolean("organellium.lod.sonda");
 
-    /** Bytes por celda en memoria: techo + suelo + agua. */
-    public static final int BYTES_POR_CELDA = 12;
+    /**
+     * Bytes por celda en memoria: techo + suelo + agua + material + tinte (5 campos de 32 bits).
+     *
+     * <p>[DELTA] (2026-10-29) L1.1: era 12 con tres campos. Se declara 28 y no 20 porque un record
+     * de 5 enteros lleva la cabecera del objeto; el numero se usa para la sonda de tamano, no para
+     * reservar, asi que lo que importa es que no mienta a la baja. (o_-)</p>
+     */
+    public static final int BYTES_POR_CELDA = 28;
 
     private static final AtomicInteger CENSO = new AtomicInteger();
 
@@ -63,17 +78,35 @@ public final class LodProductor {
     /**
      * Una celda de LOD.
      *
-     * @param techo Y de la superficie mas alta muestreada en la celda
-     * @param suelo Y de la superficie mas baja muestreada (el faldon del acantilado)
-     * @param agua  nivel del agua si la celda esta bajo el mar, {@code -1} si esta seca
+     * @param techo    Y de la superficie mas alta muestreada en la celda
+     * @param suelo    Y de la superficie mas baja muestreada (el faldon del acantilado)
+     * @param agua     nivel del agua si la celda esta bajo el mar, {@code -1} si esta seca
+     * @param material que textura se pinta (ver {@link LodMateriales}), o
+     *                 {@link LodMateriales#SIN_MATERIAL} si no habia resolvedor de bioma
+     * @param tinte    color 0xRRGGBB con el que se multiplica la textura
      */
-    public record Celda(int techo, int suelo, int agua) {
+    public record Celda(int techo, int suelo, int agua, byte material, int tinte) {
 
         /** Celda sin terreno: no se dibuja. */
-        public static final Celda VACIA = new Celda(Integer.MIN_VALUE, Integer.MIN_VALUE, -1);
+        public static final Celda VACIA = new Celda(Integer.MIN_VALUE, Integer.MIN_VALUE, -1,
+                LodMateriales.SIN_MATERIAL, LodMateriales.BLANCO);
+
+        /**
+         * [DELTA] (2026-10-29) L1.1: constructor sin material. Lo usan los tests y el camino que no
+         * tiene bioma (servidor sin mundo), y deja la celda en el color provisional de antes. Existe
+         * para que anadir el material no obligue a tocar a los que no lo necesitan. (o_-)
+         */
+        public Celda(int techo, int suelo, int agua) {
+            this(techo, suelo, agua, LodMateriales.SIN_MATERIAL, LodMateriales.BLANCO);
+        }
 
         public boolean vacia() {
             return this.techo == Integer.MIN_VALUE;
+        }
+
+        /** Hay material decidido: se puede pintar con textura en vez de con la rampa. (o_o) */
+        public boolean tieneMaterial() {
+            return this.material != LodMateriales.SIN_MATERIAL;
         }
     }
 
@@ -159,11 +192,52 @@ public final class LodProductor {
      * <p>Chebyshev (cuadrado) y con `<` estricto: el borde del hueco NO se salta, porque la celda
      * del borde es justo la que hace de costura con el anillo de dentro.</p>
      */
+    /**
+     * [DELTA] (2026-10-30) CORONA de un anillo: {@code hueco <= r < hasta}. PURA, para poder probarla.
+     *
+     * <p>Es la particion del plano entre anillos, y tiene que ser EXACTA: el hueco culla {@code r <
+     * hueco} y este metodo culla {@code r >= hasta}, asi que pasar {@code hasta_k} como el {@code
+     * hueco_{k+1}} del anillo siguiente no deja ni solape ni agujero.</p>
+     *
+     * <p>El bug que esto cierra: solo se cullaba el hueco, o sea que el borde de cada anillo era el
+     * CUADRADO de su rejilla. El anillo {@code hasta=544 hueco=512} a paso 4 producia 22.516 celdas
+     * donde la corona son 6.690 (las esquinas del cuadrado llegan a r=769) y el anillo siguiente
+     * volvia a producirlas desde su propio hueco circular. Costaba 7,4 s por reconstruccion.</p>
+     *
+     * @param hastaRadio radio exterior en bloques; {@code 0} = sin tope
+     */
+    public static boolean enCorona(int cxi, int czi, int centroX, int centroZ,
+                                   int huecoDesde, int hastaRadio) {
+        if (huecoDesde <= 0 && hastaRadio <= 0) {
+            return true;
+        }
+
+        long dx = (long) cxi - centroX;
+        long dz = (long) czi - centroZ;
+        long r2 = dx * dx + dz * dz;
+
+        if (huecoDesde > 0 && r2 < (long) huecoDesde * huecoDesde) {
+            return false;
+        }
+
+        return hastaRadio <= 0 || r2 < (long) hastaRadio * hastaRadio;
+    }
+
     public static boolean enHueco(int cxi, int czi, int centroX, int centroZ, int huecoDesde) {
         if (huecoDesde <= 0) {
             return false;
         }
-        return Math.max(Math.abs(cxi - centroX), Math.abs(czi - centroZ)) < huecoDesde;
+
+        // [DELTA] (2026-10-29, noche) CIRCULO, NO CUADRADO. Era Chebyshev y eso deja SIN TERRENO las
+        // esquinas del cuadrado: los chunks reales se cargan en un CIRCULO de radio `vista`, asi que
+        // la esquina del hueco cuadrado (a vista*1.41 bloques) no tiene ni chunk ni LOD => cielo.
+        // Medido en la captura: parches palidos con forma de esquina. Ahora el hueco es euclideo y
+        // sigue el mismo contorno que la carga de chunks. El borde exacto no se salta (< estricto):
+        // esa celda hace de costura con el anillo de dentro. (x_x)
+        long dx = cxi - centroX;
+        long dz = czi - centroZ;
+
+        return dx * dx + dz * dz < (long) huecoDesde * huecoDesde;
     }
 
     /**
@@ -203,55 +277,125 @@ public final class LodProductor {
      * @param huecoCentroX  X del mundo del centro del hueco (el jugador)
      * @param huecoCentroZ  Z del mundo del centro del hueco
      */
+    /**
+     * [DELTA] (2026-10-30) CULL EXTERIOR. Sin el, cada anillo producia el CUADRADO de su rejilla
+     * menos el circulo del hueco, no la corona: medido, el anillo `hasta=544 hueco=512` (paso 4)
+     * declaraba 6.690 celdas de corona y producia **22.516**, porque las esquinas del cuadrado
+     * llegan a r=769. Y el anillo siguiente volvia a producir esa misma zona desde su propio hueco
+     * circular, asi que la escalera se solapaba consigo misma (28.618 y luego 52.011 celdas) y la
+     * banda fina costaba 7,4 s en un solo tick.
+     *
+     * <p>La particion tiene que ser exacta para no dejar costura: este metodo culla {@code r >=
+     * hasta} y el hueco culla {@code r < hueco}. Como cada anillo pasa {@code hasta_k} como su
+     * propio {@code hueco_{k+1}}, la union es el plano sin solape y sin agujero. (x_x)</p>
+     *
+     * @param hastaRadio radio exterior en bloques; {@code 0} = sin tope (comportamiento anterior)
+     */
     public static Rejilla producir(OrganelliumCoralCuadro.Ajustes ajustes,
                                    int baseX, int baseZ, int paso, int nX, int nZ,
-                                   int nivelMar, int muestras,
-                                   int huecoDesde, int huecoCentroX, int huecoCentroZ) {
+                                   int nivelMar,
+                                   int huecoDesde, int huecoCentroX, int huecoCentroZ,
+                                   int hastaRadio) {
         if (ajustes == null || nX <= 0 || nZ <= 0 || paso <= 0) {
             return new Rejilla(baseX, baseZ, paso, 0, 0, new Celda[0]);
         }
 
         long t0 = System.nanoTime();
         Celda[] celdas = new Celda[nX * nZ];
-        // UN cache para TODA la rejilla: la superficie de una columna se reusa entre celdas
-        // vecinas. Con un cache por celda se tiraria el ahorro (y `superficie` son ~49
-        // evaluaciones exactas por columna). (x_x)
-        var donde = new OrganelliumCoralRinon.SuperficiesDeMemoria(ajustes.memoria());
-        double[] buf = new double[muestras >= 2 ? 4 : 1];
+        // [DELTA] (2026-10-30) Salida de la instantanea: [0] techo (maximo), [1] suelo (minimo).
+        // El suelo NO es decorativo: es el faldon que tapa el escalon entre celdas vecinas.
+        int[] snChunk = new int[2];
+        // [DELTA] (2026-10-30) Cuantas celdas salieron del chunk REAL y no del campo. Es el numero
+        // que dice si la segunda pasada esta sirviendo de algo. (o_-)
+        int reales = 0;
         int llenas = 0;
+        // [DELTA] (2026-10-30) Rango de alturas del anillo. Es lo que separa "ahi hay agua de verdad"
+        // de "la altura esta mal": si hMin~-1 y hMax~1 en un anillo de 8.000 celdas, las instantaneas
+        // estan vacias y todo cae bajo el nivel del mar, que es exactamente un oceano falso. (x_x)
+        int hMin = Integer.MAX_VALUE;
+        int hMax = Integer.MIN_VALUE;
+        long hSum = 0;
+        long hN = 0;
         int saltadas = 0;
+        // [DELTA] (2026-10-29) L1.1: censo de materiales del anillo. Es la unica forma de saber que
+        // el material se decidio y no salio todo HIERBA por un bioma nulo. (o_-)
+        int[] materiales = new int[LodMateriales.N];
 
         for (int iz = 0; iz < nZ; iz++) {
             for (int ix = 0; ix < nX; ix++) {
                 int wx = baseX + ix * paso;
                 int wz = baseZ + iz * paso;
 
-                // Hueco interior: la celda la tapa el anillo de dentro, no se muestrea.
-                if (huecoDesde > 0) {
+                // Hueco interior: la celda la tapa el anillo de dentro, no se muestrea. Y tope
+                // exterior: la celda es del anillo de fuera. Los dos tests comparten centro y se
+                // calculan una vez (ver `enCorona`). (o_-)
+                if (huecoDesde > 0 || hastaRadio > 0) {
                     int cxi = wx + (paso >> 1);
                     int czi = wz + (paso >> 1);
 
-                    if (enHueco(cxi, czi, huecoCentroX, huecoCentroZ, huecoDesde)) {
+                    if (!enCorona(cxi, czi, huecoCentroX, huecoCentroZ, huecoDesde, hastaRadio)) {
                         celdas[ix + nX * iz] = Celda.VACIA;
                         saltadas++;
                         continue;
                     }
                 }
 
-                if (muestras >= 2) {
-                    // Las 4 esquinas de la celda: el max da el techo y el min el faldon.
-                    buf[0] = OrganelliumCoralCuadro.superficie(wx, wz, ajustes, donde);
-                    buf[1] = OrganelliumCoralCuadro.superficie(wx + paso, wz, ajustes, donde);
-                    buf[2] = OrganelliumCoralCuadro.superficie(wx, wz + paso, ajustes, donde);
-                    buf[3] = OrganelliumCoralCuadro.superficie(wx + paso, wz + paso, ajustes, donde);
-                } else {
-                    buf[0] = OrganelliumCoralCuadro.superficie(
-                            wx + (paso >> 1), wz + (paso >> 1), ajustes, donde);
+                int techo;
+                int suelo;
+
+                // [DELTA] (2026-10-30) UNA SOLA FUENTE: EL CHUNK REAL, ESTILO DISTANT HORIZONS.
+                //
+                // El campo de densidad se retiro entero (pintaba agua donde habia bosque, terraplenes
+                // falsos y placas flotantes). Ahora la celda solo existe si hay instantanea de chunk;
+                // si no la hay queda VACIA y NO se inventa terreno. Eso hace que el borde del LOD
+                // sea el borde real de lo cargado, que es lo unico honesto: un LOD que adivina es
+                // indistinguible de un bug, y lo fue. (x_x)
+                if (!SnapshotChunks.muestrear(wx, wz, paso, snChunk)) {
+                    celdas[ix + nX * iz] = Celda.VACIA;
+                    saltadas++;
+                    continue;
                 }
 
-                int techo = techoDe(buf);
-                int suelo = sueloDe(buf);
-                celdas[ix + nX * iz] = new Celda(techo, suelo, aguaDe(techo, nivelMar));
+                techo = snChunk[0];
+                suelo = snChunk[1];
+                reales++;
+
+                int agua = aguaDe(techo, nivelMar);
+
+                if (techo != Integer.MIN_VALUE) {
+                    if (techo < hMin) {
+                        hMin = techo;
+                    }
+
+                    if (techo > hMax) {
+                        hMax = techo;
+                    }
+
+                    hSum += techo;
+                    hN++;
+                }
+
+                // [DELTA] (2026-10-29) L1.1: material y tinte de la celda. UNA consulta de bioma por
+                // celda (el centro), no cuatro: el material es del bioma, no de la esquina. Si no hay
+                // resolvedor (servidor sin mundo, o el productor sin `Ajustes.de`) la celda queda
+                // SIN_MATERIAL y se pinta con la rampa de siempre. (o_-)
+                byte material = LodMateriales.SIN_MATERIAL;
+                int tinte = LodMateriales.BLANCO;
+
+                if (techo != Integer.MIN_VALUE && ajustes.bioma() != null) {
+                    int cx = wx + (paso >> 1);
+                    int cz = wz + (paso >> 1);
+                    var bioma = ajustes.bioma().en(cx, cz, techo);
+
+                    material = LodMateriales.materialDe(bioma, techo, agua, nivelMar);
+                    tinte = LodMateriales.tinteDe(material, bioma, cx, cz);
+
+                    if (material >= 0) {
+                        materiales[material]++;
+                    }
+                }
+
+                celdas[ix + nX * iz] = new Celda(techo, suelo, agua, material, tinte);
 
                 if (techo != Integer.MIN_VALUE) {
                     llenas++;
@@ -262,12 +406,42 @@ public final class LodProductor {
         Rejilla r = new Rejilla(baseX, baseZ, paso, nX, nZ, celdas);
 
         // Sonda de desarrollo: coste y tamaño del anillo. Sin esto no hay puerta L1.
-        if (SONDA && CENSO.incrementAndGet() <= 32) {
+        // [DELTA] (2026-10-30) TOPE 200 Y NO 32. Con 32 el censo se agotaba en las PRIMERAS
+        // reconstrucciones, asi que los numeros que se leian no eran los de la posicion de la foto: la
+        // sonda decia `hierba=5830 agua=2732` mientras la captura era un mar. Un instrumento que
+        // muestrea otro momento es peor que no tenerlo. (x_x)
+        if (SONDA && CENSO.incrementAndGet() <= 200) {
             long ms = (System.nanoTime() - t0) / 1_000_000L;
-            LOGGER.info("[lod] base=({},{}) paso={} celdas={} llenas={} saltadas={} bytes={} ms={} muestras={}",
-                    baseX, baseZ, paso, celdas.length, llenas, saltadas, r.bytes(), ms, muestras);
+            LOGGER.info("[lod] base=({},{}) paso={} celdas={} llenas={} saltadas={} bytes={} ms={} mat={} reales={} h={}..{} media={}",
+                    baseX, baseZ, paso, celdas.length, llenas, saltadas, r.bytes(), ms,
+                    censo(materiales), reales, hMin, hMax, hN == 0 ? "-" : String.valueOf(hSum / hN));
         }
 
         return r;
+    }
+
+    /**
+     * [DELTA] (2026-10-29) L1.1: censo de materiales en una linea (`hierba=1200 arena=300 ...`).
+     *
+     * <p>Existe porque el fallo silencioso de esta capa es que el bioma salga {@code null} y TODAS
+     * las celdas caigan en la rampa provisional: el LOD se ve, y se ve mal, sin un error en el log.
+     * Con esta linea se ve de un golpe que materiales se decidieron. (o_O)</p>
+     */
+    static String censo(int[] materiales) {
+        StringBuilder sb = new StringBuilder();
+
+        for (int i = 0; i < materiales.length; i++) {
+            if (materiales[i] <= 0) {
+                continue;
+            }
+
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+
+            sb.append(LodMateriales.nombre((byte) i)).append('=').append(materiales[i]);
+        }
+
+        return sb.length() == 0 ? "ninguno" : sb.toString();
     }
 }
