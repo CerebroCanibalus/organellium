@@ -61,6 +61,10 @@ public final class Extractor {
         java.util.LinkedHashMap<Integer, Integer> indiceDe = new java.util.LinkedHashMap<>();
         int[] ids = new int[4096];
 
+        int noAire = 0;
+        int ticking = 0;
+        int tickingFluido = 0;
+
         for (int y = 0; y < 16; y++) {
             for (int z = 0; z < 16; z++) {
                 for (int x = 0; x < 16; x++) {
@@ -73,6 +77,18 @@ public final class Extractor {
                     }
                     // EL REINDEXADO: contenedor (y<<8)|(z<<4)|x, NO el de LodSeccion. (x_x)
                     ids[(y << 8) | (z << 4) | x] = p;
+
+                    // CUENTAS: la regla de LevelChunkSection.recalcBlockCounts (B5). (o_-)
+                    BlockState estado = PaletaLod.estado(bloque);
+                    net.minecraft.world.level.material.FluidState fluido = estado.getFluidState();
+                    if (!estado.isEmpty()) {
+                        noAire += 1;
+                        if (estado.isRandomlyTicking()) ticking += 1;
+                    }
+                    if (!fluido.isEmpty()) {
+                        noAire += 1;
+                        if (fluido.isRandomlyTicking()) tickingFluido += 1;
+                    }
                 }
             }
         }
@@ -89,7 +105,7 @@ public final class Extractor {
             OrganelliumCoralEscritura.Empaquetado uniforme = new OrganelliumCoralEscritura.Empaquetado(
                     1, 1, 1, 0, 0, null, new int[] {0}, ninguno, ninguno, ninguno, ninguno);
             OrganelliumCoralEscritura.instalarEn(destino, estados, uniforme, 0);
-            return new Contadores(0, 0, 0); // B5: contar de verdad (o_-)
+            return new Contadores(noAire, ticking, tickingFluido); // B5: contado en el bucle (o_-)
         }
 
         // 3) EMPAQUETADO: el ancho sale de bitsDe(), que es lo que vanilla SERIALIZA. Un ancho
@@ -111,7 +127,7 @@ public final class Extractor {
         OrganelliumCoralEscritura.Empaquetado e = new OrganelliumCoralEscritura.Empaquetado(
                 1, 1, 1, bits, longs, raw, new int[] {-1}, ninguno, ninguno, ninguno, ninguno);
         OrganelliumCoralEscritura.instalarEn(destino, estados, e, 0);
-        return new Contadores(0, 0, 0); // B5: contar de verdad (o_-)
+        return new Contadores(noAire, ticking, tickingFluido); // B5: contado en el bucle (o_-)
     }
 
     /**

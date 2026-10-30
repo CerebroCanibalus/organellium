@@ -80,14 +80,17 @@ class ExtractorContadoresTest {
         assertEquals(0, c.tickingFluido(), "el agua NO tickea como fluido (la lava si)");
     }
 
-    /** Lava: tambien 8192, pero ademas su FLUIDO tickea. (o_-) */
+    /**
+     * Lava: 8192, y tickea DOS VECES — como bloque (LiquidBlock programa su propio tick) y como
+     * fluido. Es el caso que separa "contar bloques" de "contar como vanilla". (o_O)
+     */
     @Test
-    void laLavaTickeaComoFluido() {
+    void laLavaTickeaComoBloqueYComoFluido() {
         Extractor.Contadores c = cuentas(Blocks.LAVA.defaultBlockState());
 
         assertEquals(8192, c.noAire(), "la lava suma bloque Y fluido");
-        assertEquals(0, c.ticking(), "la lava no tickea como bloque");
-        assertEquals(4096, c.tickingFluido(), "el fluido de la lava SI tickea");
+        assertEquals(4096, c.ticking(), "el bloque de lava SI tickea (LiquidBlock)");
+        assertEquals(4096, c.tickingFluido(), "el fluido de la lava tambien tickea");
     }
 
     /** Hierba: tickea como bloque. (o_-) */
