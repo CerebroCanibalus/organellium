@@ -139,6 +139,21 @@ public class Uniforms {
         // [DELTA 2026-10-14] FxaaFlags: 5o vec4 del UBO de fxaa.fsh (fusion HQAA).
         vec4f_uniformMap.put("FxaaFlags", net.vulkanmod.render.aa.DepthEdgeUniforms::fxaaFlags);
 
+        // [DELTA] (2026-10-30) LA NIEBLA (el pase de pantalla completa, docs/plans/niebla-gpu.md):
+        // los tres vec4 del UBO de niebla.fsh. Se registran ACA (y no en la primera subida):
+        // `AlignedStruct` resuelve el supplier al CONSTRUIR el pipeline (al arrancar) => registrarlo
+        // mas tarde llega tarde y el uniform queda en null (el crash medido de "this.values is
+        // null"). Mismo patron que `u_OrgGrid`.
+        vec4f_uniformMap.put("NieblaParams", team.visceral.organellium.render.fog.NieblaUniforms::params);
+        vec4f_uniformMap.put("NieblaAire", team.visceral.organellium.render.fog.NieblaUniforms::aire);
+        vec4f_uniformMap.put("NieblaCamara", team.visceral.organellium.render.fog.NieblaUniforms::camara);
+        // [DELTA] (2026-10-30) EL RAYO y la LINEALIZACION de la niebla. NO es el global
+        // `FogInvMVPMat` (el del TAA): con nuestra config nadie lo captura => llegaba en cero, su
+        // inversa salia NaN y la niebla no se aplicaba (MEDIDO 30-10). Con los angulos de la camara
+        // y la linealizacion estandar no hace falta ninguna matriz.
+        vec4f_uniformMap.put("NieblaRayo", team.visceral.organellium.render.fog.NieblaUniforms::rayo);
+        vec4f_uniformMap.put("NieblaAB", team.visceral.organellium.render.fog.NieblaUniforms::ab);
+
         // [DELTA] L2-Vulkan (2026-10-19): LUZ DINAMICA/COLOREADA en el UBO de Vulkan. Los dos vec4
         // van AL FINAL del bloque `layout(binding = 1) uniform UBO` del fragment del terreno (y de
         // cualquier otro shader que los declare con esos nombres):

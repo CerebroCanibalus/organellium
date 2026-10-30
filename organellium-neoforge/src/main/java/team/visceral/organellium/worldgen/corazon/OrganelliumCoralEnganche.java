@@ -1219,9 +1219,13 @@ public final class OrganelliumCoralEnganche {
      * <p>POR QUE: `BiomeManager.getBiome(BlockPos)` acaba en `LevelReader.getNoiseBiome` ->
      * `Level.getChunk` -> `join()`; llamado desde un worker de worldgen con el candado de la celda
      * en la mano, eso es un DEADLOCK circular (los otros workers esperan ese candado y el pool no
-     * puede generar el chunk que se espera). Ver el comentario de `estado(...)`.
+     * puede generar el chunk que se espera). Ver el comentario de `estado(...)`.</p>
+     *
+     * <p>[DELTA] (2026-10-29) PUBLICO: lo usa tambien el LOD (`LodMotor.preparar`) para el tinte de
+     * bioma, y por el MISMO motivo tiene que ser puro: el LOD se produce en un hilo de fondo y pedir
+     * un chunk desde ahi seria el mismo deadlock con otro nombre. (o_O)</p>
      */
-    private static net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> biomaConFuzz(
+    public static net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> biomaConFuzz(
             net.minecraft.world.level.biome.BiomeSource fuente,
             net.minecraft.world.level.biome.Climate.Sampler sampler, long zoomSeed,
             int x, int y, int z) {

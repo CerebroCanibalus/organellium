@@ -270,11 +270,24 @@ public class BlockRenderer {
         BlockGetter blockGetter = resources.region;
         BlockState adjBlockState = blockGetter.getBlockState(adjPos);
 
-//        if (net.vulkanmod.Initializer.CONFIG.leavesCulling
-//                && blockState.getBlock() instanceof LeavesBlock && adjBlockState.getBlock() instanceof LeavesBlock) {
-//            return false;
-//        }
-
+// [DELTA] (2026-10-29) Leaves culling en el camino Vulkan (el mixin no se aplica con backend=vulkan).
+// Fast = culling agresivo; Fancy = conservador + opt-in (toggle leavesCulling). (⌒‿⌒)
+if (blockState.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock
+        && adjBlockState.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock) {
+    team.visceral.organellium.render.gui.OrganelliumOptions opts = null;
+    try { opts = team.visceral.organellium.Organellium.options(); } catch (Throwable ignored) {}
+    boolean fast = false;
+    boolean optIn = false;
+    if (opts != null) {
+        fast = opts.quality.leavesQuality == team.visceral.organellium.render.gui.OrganelliumOptions.GraphicsQuality.FAST
+                || (opts.quality.leavesQuality == team.visceral.organellium.render.gui.OrganelliumOptions.GraphicsQuality.DEFAULT
+                        && net.minecraft.client.Minecraft.getInstance().options.graphicsMode().get() == net.minecraft.client.GraphicsStatus.FAST);
+        optIn = opts.quality.leavesCulling;
+    }
+    if (fast || optIn) {
+        return false;
+    }
+}
         if (blockState.skipRendering(adjBlockState, direction)) {
             return false;
         }

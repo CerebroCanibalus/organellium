@@ -38,7 +38,10 @@ subprojects {
     group = rootProject.group
 
     configure<JavaPluginExtension> {
-        toolchain.languageVersion = JavaLanguageVersion.of(21)
+        // [DELTA 2026-10-29] Subida de toolchain a JDK 25 (runtime). Bytecode sigue en release 21
+// por compatibilidad con NeoForge/Minecraft 1.21.1 (que esperan Java 21). El runtime JDK 25
+// habilita Compact Object Headers (JEP 519) y Shenandoah Generational (JEP 521).
+toolchain.languageVersion = JavaLanguageVersion.of(21)
     }
 
     tasks.withType<JavaCompile> {

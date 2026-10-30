@@ -88,13 +88,16 @@ class LodProductorTest {
         assertTrue(r.en(0, 2).vacia());
     }
 
-    /** El tamaño en bytes es el que se usa para la puerta de VRAM: 12 B por celda. */
+    /** El tamaño en bytes es el que se usa para la puerta de VRAM. */
     @Test
-    void elTamanoEnBytesEsDocePorCelda() {
+    void elTamanoEnBytesEsElQueSePublica() {
         var r = new LodProductor.Rejilla(0, 0, 32, 100, 50, new LodProductor.Celda[5000]);
 
-        assertEquals(60_000L, r.bytes());
-        assertEquals(12, LodProductor.BYTES_POR_CELDA);
+        // [DELTA] (2026-10-29) L1.1: la celda lleva material y tinte, o sea 5 enteros en vez de 3.
+        // El numero publicado se actualiza con ella: un tamano que miente a la baja es peor que no
+        // tenerlo, porque la puerta de VRAM se calcula con el. (x_x)
+        assertEquals(140_000L, r.bytes());
+        assertEquals(28, LodProductor.BYTES_POR_CELDA);
     }
 
     /**
@@ -106,8 +109,9 @@ class LodProductorTest {
         // Dentro del hueco.
         assertTrue(LodProductor.enHueco(0, 0, 0, 0, 1024));
         assertTrue(LodProductor.enHueco(1023, 0, 0, 0, 1024));
-        // Chebyshev: una esquina a (1000,1000) esta DENTRO aunque su distancia euclidea sea 1414.
-        assertTrue(LodProductor.enHueco(1000, 1000, 0, 0, 1024));
+        // [DELTA] (2026-10-29) EUCLIDEO: una esquina a (1000,1000) esta FUERA (distancia 1414).
+        // Antes era Chebyshev y estaba dentro, y eso dejaba las esquinas del hueco sin chunks ni LOD.
+        assertFalse(LodProductor.enHueco(1000, 1000, 0, 0, 1024));
         // El BORDE exacto NO se salta: esa celda hace de costura con el anillo de dentro.
         assertFalse(LodProductor.enHueco(1024, 0, 0, 0, 1024));
         assertFalse(LodProductor.enHueco(1100, 10, 0, 0, 1024));
@@ -125,5 +129,31 @@ class LodProductorTest {
     void elHuecoSeMideDesdeSuCentro() {
         assertTrue(LodProductor.enHueco(5000, 5000, 5000, 5000, 100));
         assertFalse(LodProductor.enHueco(5200, 5000, 5000, 5000, 100));
+    }
+
+    /**
+     * [DELTA] (2026-10-30) LA PUERTA DEL SOLAPE, que costo 7,4 s y una captura.
+     *
+     * <p>La esquina del CUADRADO de un anillo {@code hasta=544} llega a r=769. Sin tope exterior esa
+     * celda la producia este anillo Y el siguiente (su hueco circular de 544 no la cubre), o sea que
+     * la escalera se pagaba dos veces. Lo que se exige aqui es la particion: dentro del hueco no, a
+     * partir de `hasta` tampoco, y el borde de `hasta` es del anillo de FUERA (por eso `<`).</p>
+     */
+    @Test
+    void laCoronaCullaElBordeExteriorYNoSeSolapaConElAnilloSiguiente() {
+        // La esquina del cuadrado: la produce este anillo sin tope, y NO con tope.
+        assertTrue(LodProductor.enCorona(700, 700, 0, 0, 512, 0));
+        assertFalse(LodProductor.enCorona(700, 700, 0, 0, 512, 544));
+        // Dentro del hueco.
+        assertFalse(LodProductor.enCorona(511, 0, 0, 0, 512, 544));
+        // La corona.
+        assertTrue(LodProductor.enCorona(543, 0, 0, 0, 512, 544));
+        // El borde exacto de `hasta` es del anillo de FUERA: `<` estricto, o se paga dos veces.
+        assertFalse(LodProductor.enCorona(544, 0, 0, 0, 512, 544));
+        // Sin hueco y sin tope no se culla nada (el caso de antes de esta campana).
+        assertTrue(LodProductor.enCorona(9999, -9999, 0, 0, 0, 0));
+        // Un anillo exterior de verdad: `hasta` manda y el hueco no.
+        assertFalse(LodProductor.enCorona(2000, 0, 0, 0, 1536, 1600));
+        assertTrue(LodProductor.enCorona(1550, 0, 0, 0, 1536, 1600));
     }
 }

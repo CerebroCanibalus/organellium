@@ -33,7 +33,17 @@ public class MixinConfig {
         // Un paquete sin regla que lo cubra => el mixin se DESACTIVA con ERROR.
         switch (domain) {
             case "render" -> addRules(RENDER_RULES);
-            case "worldgen" -> addRules(WORLDGEN_RULES);
+            case "worldgen" -> {
+                addRules(WORLDGEN_RULES);
+                // [DELTA] (2026-10-30) EL PORT DE FERRITECORE QUEDA INHABILITADO A PROPOSITO.
+                // Estaba sin regla, asi que los 8 mixins de `worldgen.mixin.voxeldedup` se
+                // descartaban con 8 lineas `ERROR: No rules matched` en CADA arranque y el port
+                // entero (BlockStateCacheImpl + VoxelShapeHash + 8 mixins) era codigo muerto.
+                // Decision del General: esta mal hecho, se REESCRIBE o se borra. Mientras tanto
+                // una regla `false` lo apaga en silencio (sin ERROR) y lo deja a un booleano de
+                // distancia el dia que se reescriba. (o_O)
+                addMixinRule("voxeldedup", false);
+            }
             default -> addRules(GLUE_RULES);
         }
 

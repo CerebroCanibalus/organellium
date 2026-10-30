@@ -57,6 +57,30 @@ public class DefaultMainPass implements MainPass {
     private VulkanImage capturedWorldDepth;
     private VulkanImage coloredShadowDepth;
     private VulkanImage capturedOpaqueDepth;
+    // [DELTA] (2026-10-30) LA NIEBLA (docs/plans/niebla-gpu.md): las dos copias que lee el pase
+    // de pantalla completa (el color del mundo y la profundidad). Son copias propias porque el
+    // pase LEE el color mientras ESCRIBE sobre el attachment del framebuffer (leer y escribir el
+    // mismo attachment es ilegal en Vulkan).
+    private VulkanImage nieblaColor;
+    private VulkanImage nieblaDepth;
+    private int nieblaFallos;
+    private boolean nieblaAvisado;
+    /** [DELTA] (2026-10-30) El "una vez" del log de que el pase corre (distinto del aviso de fallo). */
+    private boolean nieblaLogueado;
+    /** [DELTA] (2026-10-30) El volcado del UBO (una vez): sin el no se sabe si la matriz llega. */
+    private boolean nieblaVolcado;
+    /**
+     * [DELTA] (2026-10-30) LA NIEBLA SE APLICA UNA SOLA VEZ POR FRAME.
+     *
+     * <p>El frame de 1.21.1 hace VARIOS clears de profundidad (el de antes de la mano, y los de
+     * antes/despues de la GUI). El pase tiene que correr SOLO en el primero (el que todavia tiene
+     * el mundo): en los siguientes la profundidad ya esta limpia y el color ya lleva la GUI =&gt; la
+     * niebla se acumularia varias veces (el velo se lavaria) y el HUD recibiria niebla.</p>
+     *
+     * <p>Se arma al empezar el frame y se consume en el primer clear (el mismo patron que
+     * {@code depthEdgeWantWorldDepth}).</p>
+     */
+    private boolean nieblaWantDepth;
     private VulkanImage capturedForegroundDepth;
     // [DELTA] DepthEdgeAA: copia de la depth del mundo tomada ANTES del clear de
     // profundidad pre-GUI (GameRenderer.render lo borra tras el mundo) para que el
@@ -412,6 +436,16 @@ public class DefaultMainPass implements MainPass {
             this.capturedOpaqueDepth = null;
         }
 
+        // [DELTA] (2026-10-30) LA NIEBLA: sus dos copias (el color y la profundidad).
+        if (this.nieblaColor != null) {
+            this.nieblaColor.free();
+            this.nieblaColor = null;
+        }
+        if (this.nieblaDepth != null) {
+            this.nieblaDepth.free();
+            this.nieblaDepth = null;
+        }
+
         if (this.capturedForegroundDepth != null) {
             this.capturedForegroundDepth.free();
             this.capturedForegroundDepth = null;
@@ -475,6 +509,10 @@ public class DefaultMainPass implements MainPass {
         this.mainTargetResolvedThisFrame = false;
         this.scaledDepthClears = 0;
         this.liveDepthIsForeground = false;
+        // [DELTA] (2026-10-30) LA NIEBLA: se arma para el PRIMER clear de profundidad del frame (el
+        // que todavia tiene el mundo). Sin esto, el pase correria en los 3-4 clears (la niebla se
+        // acumularia y el HUD la recibiria).
+        this.nieblaWantDepth = true;
 
         if (this.scaledFramebufferPendingDispose) {
             disposeScaledFramebuffer();
@@ -1588,6 +1626,40 @@ public class DefaultMainPass implements MainPass {
             this.depthEdgeWantWorldDepth = false;
         }
 
+        // [DELTA] (2026-10-30) LA NIEBLA: el pase de pantalla completa (docs/plans/niebla-gpu.md).
+        //
+        // POR QUE AQUI Y SOLO EN UN CLEAR **SIN COLOR**: el frame de 1.21.1 hace VARIOS clears de
+        // profundidad. El PRIMERO (al cargar el mundo) **limpia tambien el COLOR** (`colorClear`=
+        // true) => en ese momento no hay NADA dibujado (ni el terreno ni el cielo): si el pase
+        // corre ahi, la niebla se aplica a un framebuffer vacio y el mundo se dibuja ENCIMA
+        // (sin niebla). MEDIDO 30-10: el pase velaba el cielo y el terreno salia limpio.
+        // El que sirve es el clear **SIN color** (el "pre-mano", ya con el mundo dibujado y todavia
+        // sin la mano ni la GUI). Es el mismo criterio que usa el vendor para su copia de la
+        // profundidad (`shouldSnapshotWorldDepth`: "solo en un clear depth-only; el de inicio de
+        // mundo lleva color => colorClear=true lo descarta").
+        //
+        // Y en ese clear la profundidad TODAVIA tiene el mundo (el `vkCmdClearAttachments` del
+        // llamador va despues: `Renderer.clearAttachments` llama a `onDepthClear` ANTES).
+        //
+        // SOLO UNA VEZ POR FRAME (`nieblaWantDepth`): en los siguientes clears la profundidad ya
+        // esta limpia y el color ya lleva la GUI => la niebla se acumularia y el HUD la recibiria.
+        if (this.nieblaWantDepth
+                && !colorClear
+                && team.visceral.organellium.render.fog.Niebla.pasActivo()
+                && framebuffer != null && framebuffer == this.mainFramebuffer) {
+            this.nieblaWantDepth = false;
+            this.aplicarNiebla(framebuffer);
+            if (!this.nieblaLogueado) {
+                // [DELTA] (2026-10-30) LA PRUEBA DE QUE EL PASE CORRE Y EN QUE CLEAR: el log.
+                // Sin esta linea no se puede distinguir "el pase no corre" de "el pase corre y no
+                // se nota" (que es EXACTAMENTE lo que paso: corria en el clear del inicio del
+                // mundo, con el framebuffer vacio, y velaba solo el cielo).
+                this.nieblaLogueado = true;
+                Initializer.LOGGER.info("[niebla] pase de pantalla completa ACTIVO "
+                        + "(clear sin color = el pre-mano; una vez por sesion)");
+            }
+        }
+
         // [DELTA v10] Los snapshots/resolve de arriba cierran el render pass (endRenderPass)
         // y NO lo reabren => el vkCmdClearAttachments del LLAMADOR salia FUERA de pass => UB =>
         // crash del driver (medido en el gametest Vulkan; traza clearTrace: pass=false fb=null).
@@ -1774,6 +1846,73 @@ public class DefaultMainPass implements MainPass {
         this.taaRing[cur] = snapshotColor(this.taaRing[cur], this.scaledFramebuffer);
 
         this.taaRingFrame++;
+    }
+
+    /**
+     * [DELTA] (2026-10-30) EL PASE DE LA NIEBLA (docs/plans/niebla-gpu.md).
+     *
+     * <p>Es el MISMO molde que {@code resolveTaa} (que resuelve el TAA en el mismo punto): se
+     * copian el COLOR y la PROFUNDIDAD (las copias cierran y reabren el pase por su cuenta), se
+     * cierra el pase, se abre el auxiliar (que CARGA el color: la mano y la GUI se dibujan
+     * encima) y se dibuja el triangulo de pantalla completa con la niebla ya aplicada.</p>
+     *
+     * <p>POR QUE HACE FALTA COPIAR EL COLOR: el pase LEE el color mientras ESCRIBE sobre el
+     * attachment del framebuffer, y leer y escribir el mismo attachment es ilegal en Vulkan
+     * (lo mismo que hace el TAA con su anillo).</p>
+     *
+     * <p>Si algo falla, el frame sigue SIN niebla (una niebla rota es peor que ninguna): el
+     * error se cuenta y se avisa UNA vez.</p>
+     */
+    private void aplicarNiebla(Framebuffer framebuffer) {
+        try {
+            this.nieblaDepth = snapshotDepth(this.nieblaDepth, framebuffer);
+            this.nieblaColor = snapshotColor(this.nieblaColor, framebuffer);
+
+            VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
+            Renderer.getInstance().endRenderPass(commandBuffer);
+
+            // [DELTA] (2026-10-30) EL UBO DE LA NIEBLA, AQUI: la inversa de la vista-proyeccion
+            // tiene que ser la de ESTE frame (en un evento de hace 10 ms el `MVP` de VRenderSystem
+            // es del frame anterior) => se calcula justo antes de dibujar.
+            team.visceral.organellium.render.fog.NieblaUniforms.actualizar();
+
+            // El volcado, UNA vez, y solo en un frame CON MUNDO (en el menu no hay camara ni
+            // matriz => un volcado ahi no dice nada: MEDIDO 30-10, salia todo a cero/NaN).
+            if (!this.nieblaVolcado && team.visceral.organellium.render.fog.Niebla.vista() > 0.0f) {
+                this.nieblaVolcado = true;
+                var rayo = team.visceral.organellium.render.fog.NieblaUniforms.rayo();
+                var ab = team.visceral.organellium.render.fog.NieblaUniforms.ab();
+                var cam = team.visceral.organellium.render.fog.NieblaUniforms.camara();
+                Initializer.LOGGER.info(
+                        "[niebla] UBO: rayo=(yaw {} pitch {} tanFov {} asp {}) ab=({} {}) cam=({} {} {}) ojos={}",
+                        rayo.getFloat(0), rayo.getFloat(4), rayo.getFloat(8), rayo.getFloat(12),
+                        ab.getFloat(0), ab.getFloat(4),
+                        cam.getFloat(0), cam.getFloat(4), cam.getFloat(8),
+                        cam.getFloat(12));
+            }
+
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                VTextureSelector.bindTexture(0, this.nieblaColor);
+                VTextureSelector.bindTexture(1, this.nieblaDepth);
+
+                framebuffer.beginRenderPass(commandBuffer, this.auxRenderPass, stack);
+                if (isUsingScaledFramebuffer())
+                    Renderer.setViewportScale(this.swapChain.getWidth(), this.swapChain.getHeight());
+                else
+                    Renderer.clearViewportScale();
+
+                DrawUtil.blitNiebla();
+
+                Renderer.getInstance().endRenderPass(commandBuffer);
+            }
+        } catch (Throwable t) {
+            this.nieblaFallos++;
+            if (!this.nieblaAvisado) {
+                this.nieblaAvisado = true;
+                Initializer.LOGGER.error("[niebla] el pase fallo ({} fallos); el frame sigue sin niebla",
+                        this.nieblaFallos, t);
+            }
+        }
     }
 
     public void rebindMainTarget() {

@@ -1,0 +1,188 @@
+{
+  "version": "1.0",
+  "project": "organellium",
+  "root": "<neoforge-workspace>/organellium",
+  "modes": {
+    "unit": {
+      "description": "Tests unitarios JUnit (cytoplasm + neoforge)",
+      "command": "gradlew.bat --offline :cytoplasm:test :organellium-neoforge:test",
+      "timeoutSec": 300,
+      "gate": "allTestsPass"
+    },
+    "gametest": {
+      "description": "GameTests en cliente (NeoForge gametest)",
+      "command": "gradlew.bat --offline -Dorganellium.enableGameTest=true :organellium-neoforge:runGameTestClient",
+      "timeoutSec": 600,
+      "gate": "allGameTestsPass"
+    },
+    "bench": {
+      "description": "Benchmark de worldgen/render (pregen + live)",
+      "command": "gradlew.bat --offline -Dorganellium.benchmark.expected=true :organellium-neoforge:runClient",
+      "preScript": "Prepare-ClientWorld",
+      "timeoutSec": 300,
+      "gate": "throughputAboveThreshold",
+      "thresholds": {
+        "minChPerSec": 50
+      }
+    },
+    "mem": {
+      "description": "Prueba de memoria con flags JDK 25",
+      "command": "gradlew.bat --offline -Dorganellium.benchmark.expected=false :organellium-neoforge:runServer",
+      "jvmFlags": [
+        "-XX:+UseCompactObjectHeaders",
+        "-XX:+UseShenandoahGC",
+        "-XX:ShenandoahGCMode=generational",
+        "--sun-misc-unsafe-memory-access=allow",
+        "-XX:+HeapDumpOnOutOfMemoryError",
+        "-XX:NativeMemoryTracking=summary"
+      ],
+      "timeoutSec": 300,
+      "gate": "noOOM"
+    },
+    "mem-ab": {
+      "description": "A/B de memoria: sin flags (A) vs con flags (B), captura NMT+JFR",
+      "variants": {
+        "A": {
+          "flags": []
+        },
+        "B": {
+          "flags": [
+            "-XX:+UseCompactObjectHeaders",
+            "-XX:+UseShenandoahGC",
+            "-XX:ShenandoahGCMode=generational",
+            "--sun-misc-unsafe-memory-access=allow"
+          ]
+        }
+      },
+      "durationSec": 90,
+      "timeoutSec": 300,
+      "gate": "memDeltaPositive"
+    },
+    "render": {
+      "description": "Prueba de render (Vulkan/GL, LOD, cauce)",
+      "command": "gradlew.bat --offline -Dorganellium.benchmark.expected=false :organellium-neoforge:runClient",
+      "preScript": "Prepare-ClientWorld",
+      "timeoutSec": 300,
+      "gate": "noRenderErrors"
+    },
+    "worldgen": {
+      "description": "Prueba de worldgen (coral, paseo, estructuras)",
+      "command": "gradlew.bat --offline -Dorganellium.benchmark.expected=false :organellium-neoforge:runClient",
+      "preScript": "Prepare-ClientWorld",
+      "timeoutSec": 300,
+      "gate": "noWorldgenErrors"
+    },
+    "indirect": {
+      "description": "Debug de indirect draw (buffers reducidos, cauce on)",
+      "command": "gradlew.bat --offline :organellium-neoforge:runClient -Dorganellium.cauce.enabled=true -Dorganellium.cauce.use_snapshots=true -Dorganellium.render.indirect_draw=true -Dorganellium.render.indirect_draw.debug=true -Dorganellium.render.indirect_draw.vertexBufferMb=4 -Dorganellium.render.indirect_draw.indexBufferMb=1 -Dorganellium.render.thigl=false",
+      "preScript": "Prepare-ClientWorld",
+      "timeoutSec": 300,
+      "gate": "noRenderErrors"
+    },
+    "jfr": {
+      "description": "GameTests con JFR profiling (fill)",
+      "command": "gradlew.bat --offline :organellium-neoforge:runGameTestCiClient -Dorganellium.jfr.enabled=true -Dorganellium.engine.fill=true -Porganellium.testPrefix=EngineChunkFill",
+      "timeoutSec": 900,
+      "gate": "allGameTestsPass"
+    },
+    "visual": {
+      "description": "Test visual: paisaje + gametest suite + png sanity",
+      "sequence": [
+        "visual-paisaje",
+        "visual-suite"
+      ],
+      "timeoutSec": 900,
+      "gate": "visualOk"
+    },
+    "visual-paisaje": {
+      "description": "Banco de paisaje (captura + png sanity)",
+      "command": "gradlew.bat --offline :organellium-neoforge:runClient -Dorganellium.benchmark.expected=true",
+      "preScript": "Prepare-Paisaje",
+      "postScript": "Verify-Paisaje",
+      "timeoutSec": 300
+    },
+    "lod": {
+      "description": "LOD: captura del anillo con el camino texturado y sanity de la malla (vert/celda + textura=true)",
+      "command": "gradlew.bat --offline :organellium-neoforge:runClient -Dorganellium.benchmark.expected=true -Dorganellium.lod.enabled=true -Dorganellium.lod.draw=true -Dorganellium.lod.chunks=true -Dorganellium.lod.sonda=true",
+      "preScript": "Prepare-Lod",
+      "postScript": "Verify-Lod",
+      "ignoreExitCode": true,
+      "timeoutSec": 600
+    },
+    "visual-suite": {
+      "description": "Suite de gametests + png sanity de capturas",
+      "command": "gradlew.bat --offline --no-build-cache :organellium-neoforge:runGameTestCiClient",
+      "postScript": "Verify-VisualSuite",
+      "timeoutSec": 600
+    },
+    "all": {
+      "description": "Ejecuta unit + gametest + bench (secuencial)",
+      "sequence": [
+        "unit",
+        "gametest",
+        "bench"
+      ],
+      "timeoutSec": 1200
+    },
+    "mem-dedup-off": {
+      "description": "Memoria con VoxelDedup OFF",
+      "command": "gradlew.bat --offline --no-daemon -Dorganellium.benchmark.expected=false -Dorganellium.voxeldedup.enabled=false :organellium-neoforge:runServer",
+      "timeoutSec": 120,
+      "gate": "memDeltaPositive"
+    }
+  },
+  "gates": {
+    "allTestsPass": {
+      "type": "exitCode",
+      "expected": 0
+    },
+    "allGameTestsPass": {
+      "type": "logPattern",
+      "pattern": "Tests run: .* Failures: 0"
+    },
+    "throughputAboveThreshold": {
+      "type": "metric",
+      "metric": "chPerSec",
+      "op": ">=",
+      "valueFrom": "thresholds.minChPerSec"
+    },
+    "noOOM": {
+      "type": "logAbsence",
+      "pattern": "OutOfMemoryError"
+    },
+    "noRenderErrors": {
+      "type": "logAbsence",
+      "pattern": "ERROR.*render|Exception.*render"
+    },
+    "noWorldgenErrors": {
+      "type": "logAbsence",
+      "pattern": "ERROR.*worldgen|Exception.*worldgen"
+    },
+    "visualOk": {
+      "type": "custom",
+      "check": "Verify-Paisaje -and Verify-VisualSuite"
+    },
+    "memDeltaPositive": {
+      "type": "custom",
+      "check": "MemDeltaPositive"
+    }
+  },
+  "cleanup": {
+    "requestFiles": [
+      "benchmark-request.txt",
+      "organellium-neoforge/benchmark-request.txt",
+      "organellium-neoforge/run/benchmark-request.txt"
+    ],
+    "processMarkers": [
+      "organellium",
+      "fml.modFolders"
+    ]
+  },
+  "report": {
+    "dir": "master-test/reports",
+    "formats": [
+      "json",
+      "md"
+    ]
+  }
+}

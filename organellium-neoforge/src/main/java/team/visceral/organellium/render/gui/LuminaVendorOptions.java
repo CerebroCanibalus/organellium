@@ -84,7 +84,7 @@ public final class LuminaVendorOptions {
         return new OptionBlock[] {
                 new OptionBlock(
                         Component.translatable("organellium.options.blocks.translucency").getString(),
-                        new net.vulkanmod.config.option.Option<?>[] { translucentQuadAnalyzerOption() })
+                        new net.vulkanmod.config.option.Option<?>[] { translucentQuadAnalyzerOption(), leavesCullingOption() })
         };
     }
 
@@ -99,6 +99,30 @@ public final class LuminaVendorOptions {
                 v -> Organellium.options().performance.useTranslucentQuadAnalyzer = v,
                 () -> Organellium.options().performance.useTranslucentQuadAnalyzer)
                 .setTooltip(Component.translatable("organellium.options.translucent_quad_analyzer.tooltip"));
+    }
+
+    /**
+     * [DELTA] (2026-10-29) Culling interno de hojas en modo FANCY (opt-in). En FAST siempre es
+     * agresivo. (^-^)
+     */
+    private static net.vulkanmod.config.option.Option<Boolean> leavesCullingOption() {
+        return new SwitchOption(
+                Component.translatable("organellium.options.leaves_culling.name"),
+                v -> Organellium.options().quality.leavesCulling = v,
+                () -> Organellium.options().quality.leavesCulling)
+                .setTooltip(Component.translatable("organellium.options.leaves_culling.tooltip"));
+    }
+
+    /**
+     * [DELTA] (2026-10-30) LAS PERILLAS DE LA NIEBLA (docs/plans/niebla-gpu.md).
+     *
+     * <p>Viven en su propia clase ({@code team.visceral.organellium.render.fog.NieblaOpciones}) y no
+     * aqui: esta clase tiene un {@code static} que LEE el archivo del jugador al cargarse, asi que
+     * sus perillas no se pueden construir en un test (NPE) => un fallo del menu seria invisible
+     * hasta que alguien abriera la pantalla de opciones en un cliente.</p>
+     */
+    public static OptionBlock[] nieblaBlocks() {
+        return team.visceral.organellium.render.fog.NieblaOpciones.bloques();
     }
 
     private static net.vulkanmod.config.option.Option<Boolean> engineOption() {

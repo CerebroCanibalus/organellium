@@ -47,6 +47,10 @@ public abstract class PipelineManager {
     public static final String PIPELINE_EXTERNAL_LOD_WATER_TEXTURED = "core.external_lod_water_textured";
     public static final String PIPELINE_EXTERNAL_LOD_SOLID = "core.external_lod_solid";
     public static final String PIPELINE_EXTERNAL_LOD_TEXTURED_SOLID = "core.external_lod_textured_solid";
+    // [DELTA] (2026-10-30) LA NIEBLA: el pase de pantalla completa que aplica la niebla a TODA la
+    // imagen (docs/plans/niebla-gpu.md). Lazy: sin el flag organellium.fog.pas NUNCA se compila el
+    // SPIR-V ni existe la variante en el camino.
+    public static final String PIPELINE_NIEBLA = "core.niebla";
 
     protected final Map<String, Function<TerrainRenderType, GraphicsPipeline>> terrainRoleProviders = new HashMap<>();
     private final Map<String, GraphicsPipeline> namedPipelines = new HashMap<>();

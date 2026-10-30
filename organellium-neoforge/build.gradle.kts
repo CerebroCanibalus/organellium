@@ -402,6 +402,24 @@ neoForge {
         providers.systemProperty("organellium.render.translucent.sort.verify").orNull?.let {
             systemProperty("organellium.render.translucent.sort.verify", it)
         }
+        // [DELTA] (2026-10-30) LA NIEBLA (docs/plans/niebla-gpu.md). Los cuatro flags del motor y de
+        // sus dials. Sin este reenvio el -D muere en el daemon (L9) y los dos brazos corren con el
+        // default => el A/B seria de humo. (o_o)
+        providers.systemProperty("organellium.fog.pas").orNull?.let {
+            systemProperty("organellium.fog.pas", it)
+        }
+        providers.systemProperty("organellium.fog.sonda").orNull?.let {
+            systemProperty("organellium.fog.sonda", it)
+        }
+        providers.systemProperty("organellium.fog.inicio").orNull?.let {
+            systemProperty("organellium.fog.inicio", it)
+        }
+        providers.systemProperty("organellium.fog.altura").orNull?.let {
+            systemProperty("organellium.fog.altura", it)
+        }
+        providers.systemProperty("organellium.fog.ominoso").orNull?.let {
+            systemProperty("organellium.fog.ominoso", it)
+        }
         providers.systemProperty("org.lightScene").orNull?.let {
             systemProperty("org.lightScene", it)
         }
@@ -1767,6 +1785,14 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // Ferrumius: clases FFM preview requieren el flag en runtime.
             jvmArguments.add("--enable-preview")
             systemProperty("organellium.enableGameTest", "true")
+            // [DELTA] (2026-10-30) EL MUNDO NO SE CREABA: sin esta propiedad, el cliente se queda
+            // EN EL MENU (el mundo solo se crea cuando `IS_AUTOMATED_TEST_RUN` es true, que es lo
+            // que dispara `TestRegistry.onScreenInit` => `createFreshLevel`). Los namespaces
+            //Enabled NO bastan: sin el mundo, la suite no corre UN solo test y el cliente se queda
+            // en el menu hasta que alguien pulse "Singleplayer" a mano. La tarea que SI lo tenia era
+            // `gameTestCiClient`; esta se la ponia, para que la tarea que se llama "gameTestClient"
+            // CORRA los tests (que es lo que su nombre promete). (o_o)
+            systemProperty("organellium.runAutomatedTests", "true")
             // [DELTA] (2026-10-29) EL BANCO ESTABA VACIO: sin esta propiedad NeoForge registra
             // "Enabled Gametest Namespaces: []" y el cliente se queda EN EL MENU sin correr un solo
             // test. `--gametest` no lo lee nadie ("Completely ignored arguments"), asi que la suite
@@ -1812,10 +1838,31 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 // igual que la tabla. Si no, la suite correria el camino de CPU y no probaria el nuevo
                 // (el agujero L9 de siempre: el brazo que se cree en un camino y corre el otro). (o_o)
                 "organellium.render.translucent.sort.gpu",
-                "organellium.render.translucent.sort.verify"
+                "organellium.render.translucent.sort.verify",
+                // [DELTA] (2026-10-30) LA NIEBLA: el motor de la niebla en la GPU. Sin esto el -D
+                // muere en el daemon (L9) y el gametest corre el DEFAULT (la niebla de vanilla) =>
+                // la suite no ejercitaria el pase. (o_o)
+                "organellium.fog.pas",
+                "organellium.fog.sonda",
+                "organellium.fog.inicio",
+                "organellium.fog.altura",
+                "organellium.fog.ominoso",
+                // [DELTA] (2026-10-30) EL MODO DE DEPURACION de la niebla. Sin esto en la lista
+                // blanca el -D muere en el daemon (L9) y el shader NUNCA ve el flag => el modo de
+                // depuracion no corre y la captura no dice nada (MEDIDO 30-10: dos horas de
+                // capturas a ciegas por un -D que no llego). (o_o)
+                "organellium.fog.debug"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
+            // [DELTA] (2026-10-30) LA NIEBLA EN LOS GAMETESTS: el motor ENCENDIDO por defecto (igual
+            // que la tabla y el sort): apagado, la suite probaria el camino viejo y el pase de la
+            // niebla no se recorreria NI una vez. Y el fallo degrada a "frame sin niebla" (la red de
+            // seguridad), no a un crash: la suite lo ve igual. (o_o)
+            systemProperty("organellium.fog.pas",
+                providers.systemProperty("organellium.fog.pas").getOrElse("true"))
+            systemProperty("organellium.fog.sonda",
+                providers.systemProperty("organellium.fog.sonda").getOrElse("true"))
             // [DELTA] (2026-10-29) F4: el CI ENCIENDE la tabla en VRAM. Con la bandera apagada el
             // gametest no ejercitaria el SSBO y su comprobacion por lectura de vuelta no probaria
             // nada; con default true AQUI (y false en el codigo), la suite es el banco del
@@ -1916,10 +1963,29 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 // igual que la tabla. Si no, la suite correria el camino de CPU y no probaria el nuevo
                 // (el agujero L9 de siempre: el brazo que se cree en un camino y corre el otro). (o_o)
                 "organellium.render.translucent.sort.gpu",
-                "organellium.render.translucent.sort.verify"
+                "organellium.render.translucent.sort.verify",
+                // [DELTA] (2026-10-30) LA NIEBLA: el motor de la niebla en la GPU. Sin esto el -D
+                // muere en el daemon (L9) y el gametest corre el DEFAULT (la niebla de vanilla) =>
+                // la suite no ejercitaria el pase. (o_o)
+                "organellium.fog.pas",
+                "organellium.fog.sonda",
+                "organellium.fog.inicio",
+                "organellium.fog.altura",
+                "organellium.fog.ominoso"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
+            // [DELTA] (2026-10-30) LA NIEBLA EN LOS GAMETESTS: el motor ENCENDIDO por defecto en la
+            // suite (igual que la tabla y el sort): apagado, la suite probaria el camino viejo y el
+            // pase de la niebla no se recorreria NI una vez. Y el fallo degrada a "frame sin niebla"
+            // (la red de seguridad), no a un crash: la suite lo ve igual. (o_o)
+            systemProperty("organellium.fog.pas",
+                providers.systemProperty("organellium.fog.pas").getOrElse("true"))
+            // [DELTA] (2026-10-30) Y la SONDA de la niebla, para que el log diga los numeros del
+            // frame (vista, inicio, fin, sigma, el factor): sin eso no se puede distinguir "el pase
+            // corre" de "el pase no corre y no se nota".
+            systemProperty("organellium.fog.sonda",
+                providers.systemProperty("organellium.fog.sonda").getOrElse("true"))
             // [DELTA] (2026-10-29) F4: el CI ENCIENDE la tabla en VRAM. Con la bandera apagada el
             // gametest no ejercitaria el SSBO y su comprobacion por lectura de vuelta no probaria
             // nada; con default true AQUI (y false en el codigo), la suite es el banco del

@@ -57,6 +57,6 @@ void main() {
     vWorldPos = worldPos;
     vViewDist = length(worldPos);
     vec4 clip = ExternalLodCombinedMatrix * vec4(worldPos, 1.0);
-    clip.z = (clip.z + clip.w) * 0.5;
+    // [DELTA] (2026-10-29) L2: DOBLE REMAPEO QUITADO. applyProjectionMatrix ya deja la Z en [0,1].
     gl_Position = clip;
 }

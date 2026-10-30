@@ -75,8 +75,28 @@ public class OrganelliumOptions {
     public static class QualitySettings {
         public GraphicsQuality weatherQuality = GraphicsQuality.DEFAULT;
         public GraphicsQuality leavesQuality = GraphicsQuality.DEFAULT;
+        // [DELTA] (2026-10-29) Fase B: culling interno de hojas incluso en modo FANCY (opt-in).
+        // En modo FAST el culling es siempre agresivo (todas las caras internas). (⌒‿⌒)
+        public boolean leavesCulling = false;
 
         public boolean enableVignette = true;
+
+        // [DELTA] (2026-10-30) LA NIEBLA (docs/plans/niebla-gpu.md). El motor (el pase de pantalla
+        // completa) + tres dials de JUGADOR:
+        //   fogGpu      = el motor de la niebla (OFF por defecto: con el motor apagado, la niebla es
+        //                 la de vanilla, exacta; el system property `organellium.fog.pas` PISA esta
+        //                 opcion para el A/B y los gametests).
+        //   fogStart    = donde empieza la niebla, como fraccion de la distancia de vista.
+        //                 0,75 = Minecraft 1.6 exacto (la niebla empezaba al 75 % de la vista).
+        //   fogHeight   = la escala de la caida por altura, en bloques (0 = sin caida). Es lo que
+        //                 hace que los valles se llenen y las cimas asomen (el efecto "ominoso").
+        //   fogOminous  = cuanto de "ominoso" (0 = el aire de vanilla; 1 = muy oscuro y frio).
+        public boolean fogGpu = true;
+        // [DELTA] (2026-10-30) 0,55 -> 0,18: la niebla empieza MUCHo mas cerca del jugador (el
+        // velo) y se densifica despues. Con 0,55 no se veía hasta la mitad de la vista.
+        public float fogStart = 0.18f;
+        public float fogHeight = 16.0f;
+        public float fogOminous = 0.35f;
 
         public boolean useQuadNormalsForShading = false;
 

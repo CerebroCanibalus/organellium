@@ -57,8 +57,16 @@ public final class CalderaBridge {
     private static final int POSITION_MAX = 0xFFFF;
 
     private static final int ARENA_INDEX_SIZE_BYTES = 4;
-    private static final int OPAQUE_ARENA_VERTEX_BYTES = 4_194_304;
-    private static final int OPAQUE_ARENA_INDEX_BYTES = 2_097_152;
+    // [DELTA] (2026-10-29) L2: LA ARENA SUBE 4x. 4 MB -> 16 MB de vertices y 2 MB -> 8 MB de indices.
+    //
+    // POR QUE: el LOD del worldgen son **77.501 celdas** a 256 chunks y el vertice INTERNO de
+    // `EXTERNAL_LOD` son 20 B (no 16), o sea 310.004 vertices en el caso mas barato posible — el
+    // **148 %** de los 209.715 que cabian. Con 16 MB caben 838.860 y sobra para el productor externo
+    // y para los faldones. El precio es un fijo de ~26 MB de VRAM (con la arena de agua), y la
+    // alternativa era un pase instanciado NUEVO con origen en SSBO: 26 MB contra eso no es una
+    // decision, es una cuenta. (o_o)
+    private static final int OPAQUE_ARENA_VERTEX_BYTES = 16 * 1024 * 1024;
+    private static final int OPAQUE_ARENA_INDEX_BYTES = 8 * 1024 * 1024;
     private static final int WATER_ARENA_VERTEX_BYTES = 1_048_576;
     private static final int WATER_ARENA_INDEX_BYTES = 524_288;
 

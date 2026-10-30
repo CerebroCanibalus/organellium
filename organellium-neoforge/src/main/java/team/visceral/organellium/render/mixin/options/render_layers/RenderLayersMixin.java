@@ -25,6 +25,8 @@ public class RenderLayersMixin {
 
     @Inject(method = "setFancy", at = @At("RETURN"))
     private static void onSetFancyGraphicsOrBetter(boolean fancyGraphicsOrBetter, CallbackInfo ci) {
-        leavesFancy = Organellium.options().quality.leavesQuality.isFancy(fancyGraphicsOrBetter ? GraphicsStatus.FANCY : GraphicsStatus.FAST);
+        // [DELTA] (2026-10-29) Fase B: hojas siempre transparentes (cutout). El culling se controla
+        // por leavesQuality (FAST = agresivo, FANCY = conservador) + opt-in leavesCulling. (μ_μ)
+        leavesFancy = true;
     }
 }

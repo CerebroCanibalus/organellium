@@ -66,6 +66,19 @@ public final class ScreenshotCapture {
         }
         String safe = sanitize(name);
         File dir = parentDir;
+
+        // [DELTA] (2026-10-29) EL DIRECTORIO SE CREA AQUI, y no en el harness. `Screenshot.grab`
+        // escribe en `<padre>/screenshots/` y NO crea la carpeta: si el padre no existe de antes, la
+        // captura falla con `NoSuchFileException` y el unico sintoma es un WARN de vanilla en un
+        // IO-Worker. Medido: `ab_paisaje.bat` lo tapaba con un `mkdir` a mano, asi que el banco
+        // automatizado funcionaba SOLO si alguien habia creado la carpeta antes. Esa es la razon de
+        // "el test no funciona automatizado". (x_x)
+        File shots = new File(dir, "screenshots");
+
+        if (!shots.isDirectory() && !shots.mkdirs()) {
+            LOGGER.warn("[Shot] no se pudo crear {}: la captura va a fallar", shots.getAbsolutePath());
+        }
+
         Screenshot.grab(dir, safe + ".png", mc.getMainRenderTarget(),
                 msg -> LOGGER.info("[Shot] callback: {}", msg.getString()));
         LOGGER.info("[Shot] {} => {}", safe, resolve(safe).getAbsolutePath());

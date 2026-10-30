@@ -79,5 +79,14 @@
   "organellium.options.day_luminosity.value.0": "Vanilla",
   "organellium.options.day_luminosity.value.1": "Brillante",
   "organellium.options.day_luminosity.value.2": "Muy brillante",
-  "organellium.options.day_luminosity.value.3": "Sol eterno"
+  "organellium.options.day_luminosity.value.3": "Sol eterno",
+  "organellium.options.blocks.niebla": "Niebla",
+  "organellium.options.niebla.engine.name": "Niebla volumetrica",
+  "organellium.options.niebla.engine.tooltip": "Evalua la niebla como un volumen de verdad a lo largo de la linea de vista, en vez de un velo plano sobre cada superficie: la distancia se la traga un muro de bruma, los valles se llenan y las crestas asoman de ella. Apagado, el juego usa la niebla de vanilla exactamente.",
+  "organellium.options.niebla.start.name": "Distancia de la niebla",
+  "organellium.options.niebla.start.tooltip": "Donde empieza la niebla, como porcentaje de la distancia de vista. 75 % es Minecraft 1.6 exacto (la niebla empezaba en tres cuartas partes de la vista); la de vanilla hoy empieza en el 94 % y ocupa solo el 10 % de la distancia.",
+  "organellium.options.niebla.height.name": "Altura de la capa de niebla",
+  "organellium.options.niebla.height.tooltip": "Que tan alta es la capa de bruma a tu alrededor, en bloques. Es lo que llena los valles y deja que las crestas asomen de ella. Con 0 no hay capa: la niebla depende solo de la distancia.",
+  "organellium.options.niebla.ominous.name": "Niebla ominousa",
+  "organellium.options.niebla.ominous.tooltip": "Cuanto de oscura y fria es el aire de la niebla. Con 0 es el color de niebla de vanilla; con 100 la bruma es casi negra y azulada, y la distancia se vuelve opresiva."
 }

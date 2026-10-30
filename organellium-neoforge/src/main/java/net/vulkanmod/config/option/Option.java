@@ -167,6 +167,9 @@ public abstract class Option<T> {
     }
 
     public Component getDisplayedValue() {
+        if (this.translator == null) {
+            return Component.literal(String.valueOf(this.newValue));
+        }
         return this.translator.apply(this.newValue);
     }
 

@@ -227,3 +227,11 @@ organellium-neoforge/run-light/
 # [DELTA] logs de ejecucion (rotados por el servidor de dev)
 logs/
 organellium-neoforge/runshot/
+
+# [DELTA] (2026-10-30) Basura de corridas y crashes: NO se commitea.
+# Un checkpoint con un hs_err de 265 KB y dos JFR de 3 MB no es un checkpoint, es un vertedero.
+client-out.txt
+mem-variant-*.jfr
+mem-variant-*.out
+hs_err_pid*.log
+master-test/reports/

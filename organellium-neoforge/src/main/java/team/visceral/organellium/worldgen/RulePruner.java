@@ -51,9 +51,9 @@ public final class RulePruner {
      */
     public static final int MAX_PRIMED_STATES = 64;
 
-    /** Cache global: misma RuleSource → mismo set. */
+    /** Cache global: misma RuleSource → mismo set. IdentityHashMap para caching por instancia (H5). */
     private static final java.util.Map<Object, Set<BlockState>> CACHE =
-            Collections.synchronizedMap(new java.util.WeakHashMap<>());
+            Collections.synchronizedMap(new java.util.IdentityHashMap<>());
 
     /**
      * Devuelve el conjunto finito de BlockStates que pueden aparecer como
@@ -65,8 +65,7 @@ public final class RulePruner {
     public static Set<BlockState> collectPossibleStates(Object ruleSource) {
         if (ruleSource == null) return Set.of();
 
-        // WeakHashMap no soporta null keys pero soporta identity equality
-        // por Object.equals/hashCode — usamos System.identityHashCode via wrapper.
+        // IdentityHashMap: caching por instancia (identity), evita confusion de WeakHashMap con equals().
         Set<BlockState> cached = CACHE.get(ruleSource);
         if (cached != null) {
             // W2.6: contar cache hits para diagnosticar si el walk es por-chunk (malo)

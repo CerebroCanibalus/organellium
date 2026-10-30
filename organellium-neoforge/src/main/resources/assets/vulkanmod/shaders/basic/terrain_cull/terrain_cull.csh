@@ -9,14 +9,32 @@
 // lista de salida con un contador atomico. El draw lee ese contador como numero de comandos.
 //
 // POR QUE EL AABB SALE DEL SLOT Y NO DE UN BUFFER DE CAJAS: las secciones del terreno son cubos de
-// 16 bloques en una retícula regular. Guardar 32 B por seccion para decir algo que ya dice su indice
-// es pagar memoria y ancho de banda por nada, y encima obliga a la CPU a rellenarlo cada frame —
-// justo el trabajo que se quiere quitar. Un cubo de 16^3 es CONSERVADOR: la geometria nunca sale de
-// su seccion, asi que esto no puede tirar nada visible. (o_o)
+// 16 bloques en una reticula regular. Guardar 32 B por seccion para decir algo que ya dice su indice
+// es pagar memoria y ancho de banda por nada, y encima obliga a la CPU a rellenarlo cada frame -
+// justo el trabajo que se quita. Un cubo de 16^3 es CONSERVADOR: la geometria nunca sale de su
+// seccion, asi que esto no puede tirar nada visible. (o_o)
 //
 // ORDEN: la lista de salida queda en orden de SLOT, no en orden de distancia. Da igual para SOLID y
 // CUTOUT (opacos: se dibujan con z-buffer). NO da igual para TRANSLUCENT, que necesita atras->delante
 // y hoy lo ordena la cola de CPU: ese tipo no pasa por este kernel hasta que exista el sort en GPU.
+
+// [DELTA] (2026-10-29) F5: DE "SOLO FRUSTUM" A CULL DE VERDAD. F4-B comprobaba UN plano y ya esta.
+// Aqui entran las tres decisiones que el dibujo del terreno necesita para sostener vistas largas, y
+// ninguna cuesta un byte de CPU por frame porque las tres se derivan de cosas que el kernel ya tiene
+// (el slot, que da la caja, y la camara, que es el ORIGEN del espacio en que se dibuja el terreno):
+//
+//   (1) FRUSTUM  - igual que antes. Siempre.
+//   (2) DISTANCIA / LOD - el registro GRUESO no se dibuja dentro del radio fino (lo cubre la seccion
+//       de cerca) y el FINO no se dibuja fuera (lo cubre la malla gruesa). Es el traspaso entre los
+//       dos caminos, decidido en la GPU y sin un solo comando de CPU.
+//   (3) OCLUSION Hi-Z - la piramide de profundidad del frame anterior. Es lo que deja de pagar
+//       geometria que ya esta tapada, y es la unica de las tres que puede QUITAR pixeles si se
+//       equivoca, asi que va con margen, con sesgo y con bandera propia.
+//
+// REGLA QUE NO SE ROMPE: con `cull.x == 0` (las tres banderas apagadas, que es el DEFAULT) este
+// kernel hace EXACTAMENTE lo que hacia F4-B. Ni una comparacion de mas, ni un texel leido, ni un
+// atomico de sonda. Eso es lo que permite que este cambio aterrice sin haberlo podido medir: el
+// brazo apagado es el codigo de ayer, no una reescritura parecida. (x_x)
 
 layout (local_size_x = 64) in;
 
@@ -32,16 +50,47 @@ layout (std430, binding = 2) buffer CountData {
     uint counts[];
 };
 
+// [DELTA] (2026-10-29) F5: LOS CONTADORES LOS ESCRIBE LA GPU. Una sonda que cuenta en la CPU lo que
+// la GPU decidio es una opinion, no una medida. Aqui el kernel apunta cuantas secciones tiro cada
+// puerta y el host las lee UNA vez por segundo. Es lo que convierte "el cull funciona" en un numero.
+layout (std430, binding = 3) buffer StatsData {
+    uint stats[];
+};
+
+// [DELTA] (2026-10-29) F5: la piramide de profundidad del frame ANTERIOR (HiZPyramid). Se lee solo
+// con la bandera de oclusion encendida; con ella apagada el descriptor sigue atado (una imagen de
+// reserva) pero no se toca ni un texel. (o_o)
+layout (binding = 4) uniform sampler2D depthPyramid;
+
 layout (push_constant) uniform CullData {
     mat4 viewProj;   // 0..64
     vec4 originRel;  // 64..80: xyz = origen del area RELATIVO A LA CAMARA (bloques); w = slotCount
     uvec4 bases;     // 80..96: x = tipos, y = base de salida (en uints), z = indice del contador, w = tipo
+    // [DELTA] (2026-10-29) F5: lo que se anade para el cull de verdad. 32 B y ni uno mas: el push
+    // constant de F4-B eran 96 y el limite practico del driver son 128, asi que aqui se acaba el
+    // presupuesto. Si algun dia hace falta otro dato, sale de un ubo, no de aqui. (o_o)
+    vec4 lod;        // 96..112: x = nearSq, y = farSq, z = ancho de la piramide, w = alto
+    uvec4 cull;      // 112..128: x = banderas, y = mips, z = base de los contadores, w = sesgo (bits)
 };
 
 const uint RECORD_UINTS = 8u;   // 32 B por registro
 const uint CMD_UINTS = 5u;      // 20 B por comando
 const uint FLAG_HAS_GEOMETRY = 1u;
+const uint FLAG_LOD_COARSE = 2u;
 const float INFLATE = 1.0;      // margen en bloques: el borde del frustum no decide el dibujo. (o_o)
+
+// Banderas del CULL (no confundir con las del REGISTRO, que son las de arriba). (x_x)
+const uint CULL_OCCLUSION = 1u;
+const uint CULL_DISTANCE = 2u;
+const uint CULL_STATS = 4u;
+
+// Indices de los contadores. El host los lee en este mismo orden al volcar la sonda.
+const uint STAT_FRUSTUM = 0u;
+const uint STAT_OCLUIDAS = 1u;
+const uint STAT_FINO_LEJOS = 2u;
+const uint STAT_GRUESO_CERCA = 3u;
+const uint STAT_EMITIDAS = 4u;
+const uint STAT_TOTAL = 5u;
 
 // Mismo test que lod_cull.csh (Gribb-Hartmann sobre las filas). Se copia a proposito: tener DOS
 // versiones distintas de esta cuenta fue lo que hizo imposible comparar sus numeros. (x_x)
@@ -65,6 +114,59 @@ bool frustumVisible(vec3 mn, vec3 mx) {
     return true;
 }
 
+// [DELTA] (2026-10-29) F5: OCLUSION Hi-Z, copiada TAL CUAL de lod_cull.csh. Copiada y no "mejorada"
+// por la misma razon que el frustum: dos implementaciones de la misma cuenta hacen que sus numeros no
+// se puedan comparar, y el dia que una falle nadie sabra cual. Los parametros que en lod_cull vienen
+// en `pyramid` aqui vienen en `lod.zw` + `cull.w`; el calculo es identico.
+//
+// CONSERVADORA POR CONSTRUCCION: si alguna esquina cae detras del plano cercano, el recorte en
+// pantalla no acota nada y se dice "no ocluida". Se pierde una oportunidad de cull, nunca un bloque.
+bool occluded(vec3 mn, vec3 mx) {
+    vec2 uvMin = vec2(1.0);
+    vec2 uvMax = vec2(0.0);
+    float nearestDepth = 1.0;
+
+    for (int i = 0; i < 8; ++i) {
+        vec3 corner = mix(mn, mx, bvec3((i & 1) != 0, (i & 2) != 0, (i & 4) != 0));
+        vec4 clip = viewProj * vec4(corner, 1.0);
+
+        if (clip.w <= 1.0e-4) {
+            return false;
+        }
+
+        vec3 ndc = clip.xyz / clip.w;
+        vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+
+        uvMin = min(uvMin, uv);
+        uvMax = max(uvMax, uv);
+
+        nearestDepth = min(nearestDepth, ndc.z);
+    }
+
+    uvMin = clamp(uvMin, vec2(0.0), vec2(1.0));
+    uvMax = clamp(uvMax, vec2(0.0), vec2(1.0));
+
+    // El sesgo empuja el plano cercano de la caja un pelo hacia el ojo, para que una cara que
+    // coincide EXACTAMENTE con lo ya dibujado no se tome por tapada. (o_o)
+    nearestDepth = clamp(nearestDepth - uintBitsToFloat(cull.w), 0.0, 1.0);
+
+    vec2 sizePx = (uvMax - uvMin) * lod.zw;
+    float maxDim = max(max(sizePx.x, sizePx.y), 1.0);
+    int mip = clamp(int(ceil(log2(maxDim))), 0, int(cull.y) - 1);
+
+    ivec2 mipSize = textureSize(depthPyramid, mip);
+    ivec2 maxTexel = mipSize - 1;
+    ivec2 t0 = clamp(ivec2(uvMin * vec2(mipSize)), ivec2(0), maxTexel);
+    ivec2 t1 = clamp(ivec2(uvMax * vec2(mipSize)), ivec2(0), maxTexel);
+
+    float farthest = texelFetch(depthPyramid, t0, mip).r;
+    farthest = max(farthest, texelFetch(depthPyramid, ivec2(t1.x, t0.y), mip).r);
+    farthest = max(farthest, texelFetch(depthPyramid, ivec2(t0.x, t1.y), mip).r);
+    farthest = max(farthest, texelFetch(depthPyramid, t1, mip).r);
+
+    return nearestDepth > farthest;
+}
+
 void main() {
     uint slot = gl_GlobalInvocationID.x;
 
@@ -80,7 +182,9 @@ void main() {
         return;
     }
 
-    if ((records[recBase + 5u] & FLAG_HAS_GEOMETRY) == 0u) {
+    uint recFlags = records[recBase + 5u];
+
+    if ((recFlags & FLAG_HAS_GEOMETRY) == 0u) {
         return;
     }
 
@@ -92,8 +196,55 @@ void main() {
     vec3 mn = originRel.xyz + vec3(float(relX) * 16.0, float(relY) * 16.0, float(relZ) * 16.0) - INFLATE;
     vec3 mx = mn + 16.0 + 2.0 * INFLATE;
 
+    bool conStats = (cull.x & CULL_STATS) != 0u;
+
     if (!frustumVisible(mn, mx)) {
+        if (conStats) {
+            atomicAdd(stats[cull.z + STAT_FRUSTUM], 1u);
+        }
+
         return;
+    }
+
+    // [DELTA] (2026-10-29) F5: DISTANCIA, gratis. Las cajas viven RELATIVAS A LA CAMARA (terrain.vsh:
+    // wavePos = pos + CameraWorldPos), asi que el ojo esta en el ORIGEN y la distancia al centro de la
+    // caja es su propia longitud: no hay que restar la camara ni consultar el campo distSq del
+    // registro, que ademas se queda viejo en cuanto el jugador se mueve. (o_o)
+    if ((cull.x & CULL_DISTANCE) != 0u) {
+        vec3 centro = 0.5 * (mn + mx);
+        float d2 = dot(centro, centro);
+        bool grueso = (recFlags & FLAG_LOD_COARSE) != 0u;
+
+        if (grueso) {
+            // El grueso DENTRO del radio fino sobra: la seccion de cerca lo tapa y dibujarlo seria
+            // pagar geometria para taparla con otra geometria. (o_o)
+            if (d2 < lod.x) {
+                if (conStats) {
+                    atomicAdd(stats[cull.z + STAT_GRUESO_CERCA], 1u);
+                }
+
+                return;
+            }
+        } else if (d2 > lod.y) {
+            // El fino FUERA del radio fino solo se tira si el host ha declarado que la malla gruesa
+            // cubre esa banda. Con `lod.y` infinito (default) esta rama no se toma NUNCA y por eso no
+            // puede abrir un agujero en el horizonte. (x_x)
+            if (conStats) {
+                atomicAdd(stats[cull.z + STAT_FINO_LEJOS], 1u);
+            }
+
+            return;
+        }
+    }
+
+    if ((cull.x & CULL_OCCLUSION) != 0u && cull.y > 0u) {
+        if (occluded(mn, mx)) {
+            if (conStats) {
+                atomicAdd(stats[cull.z + STAT_OCLUIDAS], 1u);
+            }
+
+            return;
+        }
     }
 
     uint dst = atomicAdd(counts[bases.z], 1u);
@@ -104,4 +255,8 @@ void main() {
     outCmds[outBase + 2u] = records[recBase + 2u];
     outCmds[outBase + 3u] = records[recBase + 3u];
     outCmds[outBase + 4u] = records[recBase + 4u];
+
+    if (conStats) {
+        atomicAdd(stats[cull.z + STAT_EMITIDAS], 1u);
+    }
 }

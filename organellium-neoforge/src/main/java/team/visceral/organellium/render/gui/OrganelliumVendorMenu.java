@@ -144,15 +144,19 @@ public final class OrganelliumVendorMenu {
         });
 
         // --- GRAFICOS (como se ve el mundo) ----------------------------------------------------
+        // [DELTA] (2026-10-30) Y LA NIEBLA, por el mismo motivo que LUMINA: es como se ve el
+        // mundo (docs/plans/niebla-gpu.md). `concat` solo toma DOS bloques => se anida.
         final OptionPage graphs = new OptionPage(tr("organellium.options.pages.graphics"), concat(
-                new OptionBlock[] {
-                        block("organellium.options.blocks.distance", slice(world, 0, 2)),
-                        block("organellium.options.blocks.quality", look),
-                        block("organellium.options.blocks.brightness", slice(hud, 1, 1)),
-                        block("organellium.options.blocks.detail", detail)
-                },
-                // LUMINA vive AQUI: la iluminacion es como se ve el mundo. (^-^)
-                LuminaVendorOptions.luminaBlocks()));
+                concat(
+                        new OptionBlock[] {
+                                block("organellium.options.blocks.distance", slice(world, 0, 2)),
+                                block("organellium.options.blocks.quality", look),
+                                block("organellium.options.blocks.brightness", slice(hud, 1, 1)),
+                                block("organellium.options.blocks.detail", detail)
+                        },
+                        // LUMINA vive AQUI: la iluminacion es como se ve el mundo. (^-^)
+                        LuminaVendorOptions.luminaBlocks()),
+                LuminaVendorOptions.nieblaBlocks()));
 
         // --- RENDIMIENTO (como corre, sin cambiar la imagen) -----------------------------------
         final OptionPage perf = new OptionPage(tr("organellium.options.pages.performance"), concat(

@@ -101,6 +101,15 @@ public final class BenchmarkAutoPilot {
     private volatile int pendingShots = 3;
     private volatile int pendingShotStep = 20;
     /**
+     * [DELTA] (2026-10-30) EL MODO DE JUEGO del jugador, aplicado ANTES del `tp`.
+     *
+     * <p>Por el General: "con el jugador en Modo espectador desde el inicio". Antes el
+     * `gamemode spectator` iba en `cmds`, que se mandan en el estado 2 (DESPUES del `tp` y de la
+     * espera) => el jugador estaba en supervivencia mientras caia desde 90 bloques de altura, y
+     * el mensaje "Set own game mode to Spectator Mode" salia en la foto (o sea, tarde).</p>
+     */
+    private volatile String pendingGamemode;
+    /**
      * [DELTA] 2026-10-19: LA ESCENA DEL TEST -- comandos vanilla (uno por tick) antes de disparar.
      *
      * <p><b>Por que hizo falta</b>: el modo `screenshot` solo sabia fijar hora y camara. Un test de
@@ -275,7 +284,18 @@ public final class BenchmarkAutoPilot {
         // POR QUE UNA BANDERA Y NO UN CORTE FIJO: el banco de paisaje y los gates SI necesitan el
         // harness; con el corte incondicional se quedan sin escena y el sintoma que se ve es "no hubo
         // captura", no "el harness esta apagado". (o_o)
-        if (!EXPECT_BENCHMARK) {
+        //
+        // [DELTA] (2026-10-29, noche) SOLO SE APAGA CON UN `false` EXPLICITO, NO POR AUSENCIA.
+        // MEDIDO: una corrida del banco (master-test, modo `lod`) se quedo ATASCADA EN EL MENU. El
+        // log decia "Benchmark autopilot INERTE: no hay benchmark-request.txt", y el request ESTABA
+        // escrito en `run/`: lo que faltaba era la PROPIEDAD. La cache de configuracion de Gradle la
+        // habia perdido (`ORG_GRADLE_PROJECT_organellium_benchmark_expected was removed`), asi que
+        // `Boolean.getBoolean` daba false y este metodo salia antes de mirar el fichero. Con
+        // `!EXPECT_BENCHMARK` la ausencia de la propiedad se comportaba como "harness apagado", que
+        // es lo contrario de lo que dice el contrato de arriba: la presencia del fichero es la senal
+        // autoritativa. Ahora la ausencia de propiedad NO apaga nada; solo un `false` explicito lo
+        // hace, que es lo unico que necesita una sesion manual. (x_x)
+        if ("false".equals(System.getProperty("organellium.benchmark.expected"))) {
             return false;
         }
 
@@ -331,6 +351,8 @@ public final class BenchmarkAutoPilot {
             Integer settle = null;
             String[] cmds = null;
             String[] camseq = null;
+            // [DELTA] (2026-10-30) El modo de juego del jugador (se aplica antes del `tp`).
+            String gamemode = null;
             for (String line : Files.readAllLines(req.toPath(), StandardCharsets.UTF_8)) {
                 String s = line.trim();
                 if (s.isEmpty() || s.startsWith("#")) {
@@ -439,6 +461,13 @@ public final class BenchmarkAutoPilot {
                             camseq = val.split(";");
                         }
                     }
+                    // [DELTA] (2026-10-30) El modo de juego (spectator/creative/...) se aplica
+                    // en el estado 0, ANTES del `tp` => el jugador nunca cae desde lo alto.
+                    case "gamemode" -> {
+                        if (!val.isBlank()) {
+                            gamemode = val.trim();
+                        }
+                    }
                     case "settle" -> {
                         try {
                             settle = Integer.parseInt(val);
@@ -502,6 +531,9 @@ public final class BenchmarkAutoPilot {
                 }
                 if (cam != null && !cam.isBlank()) {
                     this.pendingCam = cam;
+                }
+                if (gamemode != null && !gamemode.isBlank()) {
+                    this.pendingGamemode = gamemode;
                 }
                 // [DELTA] 2026-10-19: la secuencia de camaras (una por foto). Si viene, MANDA sobre
                 // `cam`: la foto i se toma desde la camara i de la lista.
@@ -710,6 +742,12 @@ public final class BenchmarkAutoPilot {
                             ? net.minecraft.client.CameraType.THIRD_PERSON_BACK
                             : net.minecraft.client.CameraType.FIRST_PERSON);
                     mc.player.connection.sendCommand("time set " + pendingDaytime);
+                    // [DELTA] (2026-10-30) EL MODO DE JUEGO ANTES DEL `tp`: en espectador el
+                    // jugador no cae desde los 90 bloques de altura y la camara queda quieta para
+                    // la foto. (El pedido del General: "desde el inicio".)
+                    if (pendingGamemode != null && !pendingGamemode.isBlank()) {
+                        mc.player.connection.sendCommand("gamemode " + pendingGamemode);
+                    }
                     String cam = pendingCam;
                     if (cam == null || cam.isBlank()) {
                         // Superficie REAL en la columna del spawn + 30: medido en la primera captura
@@ -830,6 +868,13 @@ public final class BenchmarkAutoPilot {
                 }
                 if (++shotTick >= pendingShotStep) {
                     shotTick = 0;
+                    // [DELTA] (2026-10-29) NINGUNA PANTALLA EN LA FOTO. Medido: una captura salio con
+                    // el menu de Opciones encima (el cliente arrastraba la pantalla de una sesion
+                    // manual) y el PNG no servia para juzgar nada. Se cierra en el ULTIMO tick antes
+                    // del disparo: cerrarla antes deja tiempo a que cualquier cosa la vuelva a abrir.
+                    if (mc.screen != null) {
+                        mc.setScreen(null);
+                    }
                     String name = pendingShots > 1 ? pendingShotName + "-" + shotIndex : pendingShotName;
                     ScreenshotCapture.grab(name);
                     if (++shotIndex >= pendingShots) {

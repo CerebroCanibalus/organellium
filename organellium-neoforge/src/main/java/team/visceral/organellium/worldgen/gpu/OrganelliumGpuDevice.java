@@ -295,19 +295,22 @@ public final class OrganelliumGpuDevice {
             return false;
         }
         PointerBuffer devBuf = memCallocPointer(1);
-        devBuf.put(0, device);
-        int buildErr = clBuildProgram(prog, devBuf, "", null, 0);
-        if (buildErr != CL_SUCCESS) {
-            logBuildError(prog, buildErr);
+        try {
+            devBuf.put(0, device);
+            int buildErr = clBuildProgram(prog, devBuf, "", null, 0);
+            if (buildErr != CL_SUCCESS) {
+                logBuildError(prog, buildErr);
+                return false;
+            }
+        } finally {
             memFree(devBuf);
-            return false;
         }
-        memFree(devBuf);
 
         IntBuffer kErr = BufferUtils.createIntBuffer(1);
         long kern = clCreateKernel(prog, "organellium_selftest", kErr);
         if (kern == 0 || kErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU selftest] createKernel fallo (err={})", kErr.get(0));
+            clReleaseProgram(prog);
             return false;
         }
 
@@ -320,32 +323,44 @@ public final class OrganelliumGpuDevice {
         long bufOut = clCreateBuffer(context, (long) CL_MEM_WRITE_ONLY, 12L, bErr);
         if (bufIn == 0 || bufOut == 0 || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU selftest] createBuffer fallo (err={})", bErr.get(0));
+            if (bufIn != 0) clReleaseMemObject(bufIn);
+            if (bufOut != 0) clReleaseMemObject(bufOut);
+            clReleaseKernel(kern);
+            clReleaseProgram(prog);
             return false;
         }
 
         boolean ok = false;
         long t0 = System.nanoTime();
-        checkErr(clSetKernelArg1p(kern, 0, bufIn), "setArg0");
-        checkErr(clSetKernelArg1p(kern, 1, bufOut), "setArg1");
-        PointerBuffer gws = memCallocPointer(1);
-        gws.put(0, 3);
-        PointerBuffer lws = memCallocPointer(1);
-        lws.put(0, 1);
-        checkErr(clEnqueueNDRangeKernel(queue, kern, 1, (PointerBuffer) null, gws, lws,
-                (PointerBuffer) null, (PointerBuffer) null), "NDRange");
-        checkErr(clFinish(queue), "finish");
-        kernelLatencyUs.addNanos(t0, System.nanoTime());
-        checkErr(clEnqueueReadBuffer(queue, bufOut, true, 0, out, (PointerBuffer) null, (PointerBuffer) null), "read");
+        try {
+            checkErr(clSetKernelArg1p(kern, 0, bufIn), "setArg0");
+            checkErr(clSetKernelArg1p(kern, 1, bufOut), "setArg1");
+            PointerBuffer gws = memCallocPointer(1);
+            PointerBuffer lws = memCallocPointer(1);
+            try {
+                gws.put(0, 3);
+                lws.put(0, 1);
+                checkErr(clEnqueueNDRangeKernel(queue, kern, 1, (PointerBuffer) null, gws, lws,
+                        (PointerBuffer) null, (PointerBuffer) null), "NDRange");
+                checkErr(clFinish(queue), "finish");
+                kernelLatencyUs.addNanos(t0, System.nanoTime());
+                checkErr(clEnqueueReadBuffer(queue, bufOut, true, 0, out, (PointerBuffer) null, (PointerBuffer) null), "read");
+            } finally {
+                memFree(gws);
+                memFree(lws);
+            }
 
-        java.nio.FloatBuffer fb = out.asFloatBuffer();
-        ok = fb.get(0) == 8.0f && fb.get(1) == 9.0f && fb.get(2) == 10.0f;
-
-        clReleaseMemObject(bufIn);
-        clReleaseMemObject(bufOut);
-        clReleaseKernel(kern);
-        clReleaseProgram(prog);
-        memFree(gws);
-        memFree(lws);
+            java.nio.FloatBuffer fb = out.asFloatBuffer();
+            ok = fb.get(0) == 8.0f && fb.get(1) == 9.0f && fb.get(2) == 10.0f;
+        } catch (Exception e) {
+            LOGGER.warn("[W-GPU selftest] exception: {}", e.getMessage());
+            ok = false;
+        } finally {
+            clReleaseMemObject(bufIn);
+            clReleaseMemObject(bufOut);
+            clReleaseKernel(kern);
+            clReleaseProgram(prog);
+        }
 
         if (ok) {
             selfTestsPassed.incrementAndGet();

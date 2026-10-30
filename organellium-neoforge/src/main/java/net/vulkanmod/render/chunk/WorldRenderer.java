@@ -459,6 +459,21 @@ public class WorldRenderer {
             renderer.pushConstants(pipeline);
         }
 
+        // [DELTA] (2026-10-29) L2: EL PUNTO DEL LOD. Se dibuja AQUI y no en otra parte por tres
+        // razones, y las tres importan:
+        //   1. Ya estamos DENTRO del pase principal (abierto en `mainPass.begin`, que no se cierra
+        //      hasta el final del frame), asi que no hay que cerrar ni reabrir nada.
+        //   2. La vista-proyeccion del LOD (`VRenderSystem.externalLodMVP`) se captura en el HEAD de
+        //      `LevelRendererMixin.renderSectionLayer`, o sea que en este punto ya es la del frame.
+        //   3. Va DESPUES del terreno opaco: el LOD es lejano y el z-buffer ya tiene lo de cerca, asi
+        //      que se ahorra el overdraw de pintar el horizonte para taparlo luego.
+        // Y solo en SOLID, que es la primera capa opaca del frame: una vez por frame, ni una por capa
+        // ni una por area. Si algun dia SOLID no se llama, no hay LOD y la sonda lo dira con
+        // `draws=0` en vez de mentir. (o_-)
+        if (terrainRenderType == TerrainRenderType.SOLID) {
+            team.visceral.organellium.render.lod.LodRenderer.draw(Renderer.getCommandBuffer());
+        }
+
         this.minecraft.getProfiler().pop();
         renderType.clearRenderState();
 

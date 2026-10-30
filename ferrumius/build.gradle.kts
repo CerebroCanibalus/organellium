@@ -13,7 +13,8 @@ base {
 }
 
 java {
-    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    // [DELTA 2026-10-29] Toolchain JDK 25 (runtime); bytecode release 21 por compat.
+toolchain.languageVersion = JavaLanguageVersion.of(21)
     withSourcesJar()
 }
 

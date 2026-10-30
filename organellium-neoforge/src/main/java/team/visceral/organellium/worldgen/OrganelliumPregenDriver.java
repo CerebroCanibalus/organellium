@@ -600,6 +600,24 @@ public final class OrganelliumPregenDriver {
     private int roundsTaken;
     private int lastPolled;
 
+    /**
+     * [DELTA] (2026-10-30) DRENAJE EN `Pre`: vaciar la cola ANTES de que el nivel la procese.
+     *
+     * <p>En `Post` llegaba tarde. Los fluidos se procesan dentro del tick y una cascada de flujo
+     * <b>re-programa dentro del mismo tick</b> (vanilla procesa hasta 65.536 ticks de bloque por
+     * tick), asi que cuando el `Post` miraba, ya habian corrido decenas de miles de
+     * `FlowingFluid.getNewLiquid`. Medido: con el drenaje solo en `Post` sobrevivian 7,5 M de
+     * llamadas y el 54 % seguia siendo fluido. (x_x)</p>
+     */
+    @SubscribeEvent
+    public void onServerTickPre(ServerTickEvent.Pre event) {
+        if (this.randomTickAntes == null || this.level == null || isDone()) {
+            return;
+        }
+
+        drenar(this.level);
+    }
+
     @SubscribeEvent
     public void onServerTick(ServerTickEvent.Post event) {
         if (!active) {

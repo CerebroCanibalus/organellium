@@ -218,7 +218,7 @@ public final class WorldgenPhaseOffloader {
                     try {
                         return work.get();
                     } finally {
-                        onPoolWorker.set(false);
+                        onPoolWorker.remove();
                         offloadedNanos.addAndGet(System.nanoTime() - start);
                     }
                 }, pool)

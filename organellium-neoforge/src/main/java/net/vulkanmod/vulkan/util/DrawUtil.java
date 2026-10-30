@@ -162,6 +162,49 @@ public class DrawUtil {
 
     private static boolean smaaBlendBuildFailed;
 
+    // [DELTA] (2026-10-30) LA NIEBLA: el pase de pantalla completa que aplica la niebla a TODA la
+    // imagen del mundo (docs/plans/niebla-gpu.md). Lazy como los demas: con el flag
+    // organellium.fog.pas apagado no se compila SPIR-V ni existe la variante en el camino. Si la
+    // compilacion del shader falla: log one-shot y el frame sigue SIN niebla (kill-switch suave).
+    public static void blitNiebla() {
+        PipelineManager manager = Renderer.getInstance().getPipelineManager();
+        GraphicsPipeline pipeline = manager.getPipeline(PipelineManager.PIPELINE_NIEBLA);
+
+        if (pipeline == null && !nieblaBuildFailed) {
+            try {
+                net.vulkanmod.vulkan.shader.pipeline.PipelineRegistry.register(
+                        team.visceral.organellium.render.fog.NieblaPipeline.class);
+                pipeline = net.vulkanmod.vulkan.shader.pipeline.PipelineRegistry.get(
+                        team.visceral.organellium.render.fog.NieblaPipeline.class);
+                manager.registerPipeline(PipelineManager.PIPELINE_NIEBLA, pipeline);
+            } catch (Throwable t) {
+                nieblaBuildFailed = true;
+                net.vulkanmod.Initializer.LOGGER.error(
+                        "[niebla] no se pudo construir el pipeline de la niebla ({}); el frame sigue sin ella",
+                        t.toString());
+                pipeline = null;
+            }
+        }
+
+        if (pipeline != null) {
+            if (!nieblaDibujado) {
+                nieblaDibujado = true;
+                net.vulkanmod.Initializer.LOGGER.info(
+                        "[niebla] pipeline OK y el triangulo se dibuja (nombre={})",
+                        PipelineManager.PIPELINE_NIEBLA);
+            }
+            blit(pipeline);
+        } else if (!nieblaAvisado) {
+            nieblaAvisado = true;
+            net.vulkanmod.Initializer.LOGGER.error(
+                    "[niebla] el pipeline de la niebla es NULL: el pase NO dibuja nada");
+        }
+    }
+
+    private static boolean nieblaBuildFailed;
+    private static boolean nieblaDibujado;
+    private static boolean nieblaAvisado;
+
     public static void blit(GraphicsPipeline blitPipeline) {
         RenderSystem.disableCull();
         VRenderSystem.setPrimitiveTopologyGL(GL11.GL_TRIANGLES);

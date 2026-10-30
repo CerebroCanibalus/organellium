@@ -23,7 +23,7 @@ import org.lwjgl.system.MemoryUtil;
 // Extraído de GlobalChunkGeometryBuffer (B2) para testeabilidad sin GL.
 // Invariantes blindados: overflow lanza IllegalStateException, reset() reutiliza
 // el buffer sin dejar estado sucio (mutabilidad), firstIndex es index count (B12).
-public final class IndirectCommandBuffer {
+public final class IndirectCommandBuffer implements AutoCloseable {
     public static final int COMMAND_STRIDE = 20;
 
     private static final int ALIGNMENT = 32;
@@ -91,7 +91,16 @@ public final class IndirectCommandBuffer {
         return this.count == 0;
     }
 
+    private boolean freed = false;
+
     public void free() {
+        if (freed) return;
+        freed = true;
         MemoryUtil.nmemAlignedFree(this.pCommandBuffer);
+    }
+
+    @Override
+    public void close() {
+        free();
     }
 }
