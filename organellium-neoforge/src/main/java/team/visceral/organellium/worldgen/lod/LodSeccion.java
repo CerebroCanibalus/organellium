@@ -3,14 +3,21 @@
 // LA SECCION DEL LOD: 32^3 voxels de 64 bits en un `long[]` contiguo.
 //
 // QUE ES Y QUE NO ES: es un CUBO DE MUNDO, no una seccion de chunk. Su lado en bloques es
-// `32 * (4 << lvl)`, o sea 128 bloques en el nivel 0 y el doble en cada nivel. Los chunks siguen
-// siendo 16^3 y de eso se encarga el camino de siempre; esto es la representacion de lo que se ve
-// LEJOS, donde un bloque ya no se distingue.
+// `32 * (1 << lvl)`, o sea **32 bloques en el nivel 0** (2x2 chunks) y el doble en cada nivel. Los
+// chunks siguen siendo 16^3 y de eso se encarga el camino de siempre; esto es la representacion de
+// lo que se ve, y en el nivel 0 es EXACTA: un voxel es un bloque.
+//
+// POR QUE 1 BLOQUE EN EL NIVEL 0 (decision 30-10, camino B): con 4 bloques por voxel el almacen es
+// un RESUMEN del terreno, no la verdad: un chunk extraido de ahi sale a bloques de 4x4x4. Con 1
+// bloque el chunk se MATERIALIZA desde el almacen sin inventar detalle, que es lo que A7 necesita
+// para matar la generacion por CPU. Es la geometria de Voxy. El precio es memoria: 8 B por bloque
+// (256 KB por seccion) contra 0,125 B/bloque del resumen de 4; se paga con el presupuesto del
+// almacen (el nivel 0 solo vive cerca) y, mas adelante, paletizando (4 bits = 16 KB por seccion).
 //
 // POR QUE 32 Y NO 16: con 16^3 el numero de secciones se multiplica por 8 y cada una paga su
-// cabecera (malla, draw, entrada del SSBO). Con 32^3 una seccion de nivel 0 son 128 m de terreno:
-// en el anillo que empieza a 192 bloques, 32 voxels cubren 1/4 del ancho de la vista, que es donde
-// el voxel de 4 bloques ya se nota como bloque. Voxy llego al mismo numero por el mismo motivo. (o_-)
+// cabecera (malla, draw, entrada del SSBO); y el mesher greedy necesita ver 32 bloques de lado para
+// fusionar caras largas sin cortarlas en cada seccion. Voxy llego al mismo numero por el mismo
+// motivo. (o_-)
 //
 // EL ORDEN DE INDICES ES `x | (z << 5) | (y << 10)`, CON X CONTIGUO.
 //
@@ -43,12 +50,11 @@ public final class LodSeccion {
     public static final long BYTES = (long) VOLUMEN * Long.BYTES;
 
     /**
-     * Bloques por voxel en el nivel 0. Es **el `cellW` por defecto del coral** (4), y eso no es
-     * casualidad: significa que la rejilla del LOD ES la rejilla del worldgen, asi que no hay una
-     * segunda interpolacion que pueda inventar terreno entre dos puntos que el generador si
-     * conoce. (o_o)
+     * Bloques por voxel en el nivel 0: **1**. Un voxel es un bloque, asi que el almacen guarda el
+     * terreno exacto y un chunk se puede materializar desde el sin inventar detalle (A7). Los
+     * niveles son mips puros: 1, 2, 4, 8... bloques por voxel. (o_o)
      */
-    public static final int BLOQUES_POR_VOXEL_BASE = 4;
+    public static final int BLOQUES_POR_VOXEL_BASE = 1;
 
     /** Bits de la coordenada de seccion dentro de la clave. 20 => +-524.288 secciones. (o_-) */
     public static final int BITS_COORD = 20;
@@ -119,11 +125,11 @@ public final class LodSeccion {
 
     /**
      * Coordenada de seccion del mundo para un bloque, en este nivel. Con `>>` y no con division:
-     * el lado siempre es potencia de dos y en negativos la division trunca hacia cero (landmine de
-     * la casa: `-1 / 128 == 0` cuando deberia ser -1). (x_x)
+     * el lado siempre es potencia de dos (32 en el nivel 0) y en negativos la division trunca hacia
+     * cero (landmine de la casa: `-1 / 32 == 0` cuando deberia ser -1). (x_x)
      */
     public static int seccionDe(int bloque, int lvl) {
-        return bloque >> (7 + lvl);
+        return bloque >> (5 + lvl);
     }
 
     public long obtener(int x, int y, int z) {

@@ -123,31 +123,45 @@ class LodSeccionTest {
         assertEquals(LodSeccion.clave(3, -1, 2, -3), new LodSeccion(3, -1, 2, -3).clave());
     }
 
-    /** El nivel escala el lado en bloques y el origen. (o_-) */
+    /** El nivel escala el lado en bloques y el origen. Nivel 0 = 32 bloques (2x2 chunks). (o_-) */
     @Test
     void elLadoDoblaConElNivel() {
         LodSeccion n0 = new LodSeccion(0, 1, 0, -1);
-        assertEquals(128, n0.ladoBloques());
-        assertEquals(4, n0.bloquesPorVoxel());
-        assertEquals(128, n0.origenX());
-        assertEquals(-128, n0.origenZ());
+        assertEquals(32, n0.ladoBloques());
+        assertEquals(1, n0.bloquesPorVoxel());
+        assertEquals(32, n0.origenX());
+        assertEquals(-32, n0.origenZ());
 
-        assertEquals(256, new LodSeccion(1, 0, 0, 0).ladoBloques());
-        assertEquals(512, new LodSeccion(2, 0, 0, 0).ladoBloques());
-        assertEquals(16, new LodSeccion(2, 0, 0, 0).bloquesPorVoxel());
+        assertEquals(64, new LodSeccion(1, 0, 0, 0).ladoBloques());
+        assertEquals(128, new LodSeccion(2, 0, 0, 0).ladoBloques());
+        assertEquals(4, new LodSeccion(2, 0, 0, 0).bloquesPorVoxel());
+    }
+
+    /**
+     * EL CONTRATO DEL CAMINO B: en el nivel 0 un voxel es UN bloque. Si esto se rompe, el chunk
+     * extraido del almacen sale a bloques de 4 y el mundo se ve de Lego. (o_O)
+     */
+    @Test
+    void elNivelCeroEsUnBloquePorVoxel() {
+        LodSeccion n0 = new LodSeccion(0, 0, 0, 0);
+        assertEquals(1, n0.bloquesPorVoxel(), "nivel 0 = 1 bloque por voxel");
+        assertEquals(LodSeccion.LADO, n0.ladoBloques(), "32 voxels de 1 bloque = 32 bloques");
+        // Y el origen avanza de 32 en 32: dos secciones contiguas no se solapan ni dejan hueco. (o_-)
+        assertEquals(32, new LodSeccion(0, 1, 0, 0).origenX());
+        assertEquals(64, new LodSeccion(0, 2, 0, 0).origenX());
     }
 
     /** `seccionDe` en negativos: la division truncaria hacia cero y metería -1 en la seccion 0. (x_x) */
     @Test
     void laSeccionDeNegativosRedondeaHaciaAbajo() {
         assertEquals(0, LodSeccion.seccionDe(0, 0));
-        assertEquals(0, LodSeccion.seccionDe(127, 0));
-        assertEquals(1, LodSeccion.seccionDe(128, 0));
+        assertEquals(0, LodSeccion.seccionDe(31, 0));
+        assertEquals(1, LodSeccion.seccionDe(32, 0));
         assertEquals(-1, LodSeccion.seccionDe(-1, 0));
-        assertEquals(-1, LodSeccion.seccionDe(-128, 0));
-        assertEquals(-2, LodSeccion.seccionDe(-129, 0));
+        assertEquals(-1, LodSeccion.seccionDe(-32, 0));
+        assertEquals(-2, LodSeccion.seccionDe(-33, 0));
         assertEquals(-1, LodSeccion.seccionDe(-1, 1));
-        assertEquals(1, LodSeccion.seccionDe(256, 1));
+        assertEquals(1, LodSeccion.seccionDe(64, 1));
     }
 
     /** Las referencias: el almacen no puede desalojar lo que el mesher esta leyendo. (o_O) */
