@@ -3,14 +3,13 @@ package team.visceral.organellium.worldgen;
 
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.util.BitStorage;
+import net.minecraft.world.level.chunk.Palette;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
-import net.minecraft.util.BitStorage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
@@ -42,23 +41,6 @@ public final class FastBlockSetter {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("FastBlockSetter");
 
-    // Reflection handles (cached once)
-    private static Field sectionStatesField;
-    private static Field dataField;
-    private static boolean available = false;
-
-    static {
-        try {
-            sectionStatesField = LevelChunkSection.class.getDeclaredField("states");
-            sectionStatesField.setAccessible(true);
-            dataField = PalettedContainer.class.getDeclaredField("data");
-            dataField.setAccessible(true);
-            available = true;
-        } catch (Exception e) {
-            LOGGER.warn("[FastBlockSetter] Reflection init failed: {}", e.getMessage());
-        }
-    }
-
     // Per-section state (reset on each init)
     private int solidId = -1;
     private int waterId = -1;
@@ -66,8 +48,7 @@ public final class FastBlockSetter {
     private int bitsPerEntry;
     private long[] storageData;
     private LevelChunkSection boundSection;
-    private Object paletteRef;
-    private Method idForMethod;
+    private Palette<BlockState> palette;
     private boolean ready = false;
 
     // P1-I4a+b: generic state→id cache
@@ -86,21 +67,20 @@ public final class FastBlockSetter {
      */
     @SuppressWarnings("unchecked")
     public boolean init(LevelChunkSection section, BlockState defaultBlock) {
-        if (!available) return false;
         try {
             boundSection = section;
-            PalettedContainer<BlockState> states = (PalettedContainer<BlockState>) sectionStatesField.get(section);
+            PalettedContainer<BlockState> states = section.states;
 
             // Prime the palette: set once for each state to force palette expansion
             states.set(0, 0, 0, defaultBlock);
             states.set(0, 0, 1, Blocks.WATER.defaultBlockState());
             states.set(0, 0, 2, Blocks.LAVA.defaultBlockState());
 
-            Object rawData = dataField.get(states);
+            PalettedContainer.Data<BlockState> rawData = states.data;
 
             // PalettedContainer.Data is a record — use accessor methods
-            paletteRef = rawData.getClass().getMethod("palette").invoke(rawData);
-            BitStorage storage = (BitStorage) rawData.getClass().getMethod("storage").invoke(rawData);
+            palette = rawData.palette();
+            BitStorage storage = rawData.storage();
 
             bitsPerEntry = storage.getBits();
             if (bitsPerEntry <= 0) {
@@ -111,10 +91,9 @@ public final class FastBlockSetter {
             storageData = storage.getRaw();
 
             // Resolve palette IDs — these are now stable after priming
-            idForMethod = paletteRef.getClass().getMethod("idFor", Object.class);
-            solidId = (int) idForMethod.invoke(paletteRef, defaultBlock);
-            waterId = (int) idForMethod.invoke(paletteRef, Blocks.WATER.defaultBlockState());
-            lavaId = (int) idForMethod.invoke(paletteRef, Blocks.LAVA.defaultBlockState());
+            solidId = palette.idFor(defaultBlock);
+            waterId = palette.idFor(Blocks.WATER.defaultBlockState());
+            lavaId = palette.idFor(Blocks.LAVA.defaultBlockState());
 
             // P1-I4a+b: pre-populate generic cache with the 3 primed states.
             idCache.clear();
@@ -173,7 +152,7 @@ public final class FastBlockSetter {
         }
         // Cache miss: invocar idFor (puede resize).
         try {
-            int id = (int) idForMethod.invoke(paletteRef, state);
+            int id = palette.idFor(state);
             idCache.put(state, id);
             lastResolveMayHaveResized = true;
             return id;
@@ -214,9 +193,7 @@ public final class FastBlockSetter {
         int oldId = readStorageValue(index);
         BlockState oldState = null;
         try {
-            oldState = (BlockState) paletteRef.getClass()
-                    .getMethod("valueFor", int.class)
-                    .invoke(paletteRef, oldId);
+            oldState = palette.valueFor(oldId);
         } catch (Exception ignored) {
             // valueFor falla → no podemos actualizar contadores, fallback a
             // comportamiento previo (recalcBlockCounts al cerrar).
@@ -230,8 +207,9 @@ public final class FastBlockSetter {
         // y refrescar el cache ANTES de escribir (si no, escribimos a un long[] muerto).
         if (lastResolveMayHaveResized && boundSection != null) {
             try {
-                Object dataNow = dataField.get(sectionStatesField.get(boundSection));
-                BitStorage storageNow = (BitStorage) dataNow.getClass().getMethod("storage").invoke(dataNow);
+                PalettedContainer<BlockState> statesNow = boundSection.states;
+                PalettedContainer.Data<BlockState> dataNow = statesNow.data;
+                BitStorage storageNow = dataNow.storage();
                 if (storageNow.getRaw() != storageData) {
                     refreshStorageFromPalette();
                     fullRecalcNeeded = true; // deltas zerados por refresh -> recalc completo al cerrar.
@@ -292,27 +270,21 @@ public final class FastBlockSetter {
     public void applyCountsTo(LevelChunkSection section) {
         if (section == null) return;
         try {
-            // Los contadores son `short` (no int). Usar setShort para evitar IllegalArgumentException.
-            Field nonEmptyField = LevelChunkSection.class.getDeclaredField("nonEmptyBlockCount");
-            nonEmptyField.setAccessible(true);
-            short curN = nonEmptyField.getShort(section);
+            // Los contadores son `short` (no int). Asignar con cast a short.
+            short curN = section.nonEmptyBlockCount;
             int newN = Math.max(0, Math.min(Short.MAX_VALUE, (int)curN + nonEmptyDelta));
-            nonEmptyField.setShort(section, (short)newN);
+            section.nonEmptyBlockCount = (short)newN;
 
-            Field tickingField = LevelChunkSection.class.getDeclaredField("tickingBlockCount");
-            tickingField.setAccessible(true);
-            short curT = tickingField.getShort(section);
+            short curT = section.tickingBlockCount;
             int newT = Math.max(0, Math.min(Short.MAX_VALUE, (int)curT + tickingDelta));
-            tickingField.setShort(section, (short)newT);
+            section.tickingBlockCount = (short)newT;
 
-            Field fluidField = LevelChunkSection.class.getDeclaredField("tickingFluidCount");
-            fluidField.setAccessible(true);
-            short curF = fluidField.getShort(section);
+            short curF = section.tickingFluidCount;
             int newF = Math.max(0, Math.min(Short.MAX_VALUE, (int)curF + tickingFluidDelta));
-            fluidField.setShort(section, (short)newF);
+            section.tickingFluidCount = (short)newF;
         } catch (Exception e) {
             LOGGER.warn("[FastBlockSetter] applyCountsTo failed: {}", e.getMessage());
-            // Fallback: pedir recalcBlockCounts si la reflection falla.
+            // Fallback: pedir recalcBlockCounts si el acceso directo falla.
             try { section.recalcBlockCounts(); } catch (Exception ignored) {}
         }
     }
@@ -339,30 +311,28 @@ public final class FastBlockSetter {
      */
     @SuppressWarnings("unchecked")
     public boolean primePaletteOnly(LevelChunkSection section, BlockState... states) {
-        if (!available) return false;
         try {
             boundSection = section;
-            PalettedContainer<BlockState> paletted = (PalettedContainer<BlockState>) sectionStatesField.get(section);
+            PalettedContainer<BlockState> paletted = section.states;
 
             idCache.clear();
-            idForMethod = null;
+            palette = null;
 
             for (BlockState state : states) {
                 // Re-read rawData each time — idFor() can trigger resize which
                 // replaces the Data record entirely (new palette + new storage).
-                Object rawData = dataField.get(paletted);
-                if (idForMethod == null) {
-                    paletteRef = rawData.getClass().getMethod("palette").invoke(rawData);
-                    idForMethod = paletteRef.getClass().getMethod("idFor", Object.class);
+                PalettedContainer.Data<BlockState> rawData = paletted.data;
+                if (palette == null) {
+                    palette = rawData.palette();
                 }
-                int id = (int) idForMethod.invoke(paletteRef, state);
+                int id = palette.idFor(state);
                 idCache.put(state, id);
             }
 
             // ALWAYS re-read storage after all idFor() calls — resize replaces Data record.
-            Object rawData = dataField.get(paletted);
-            paletteRef = rawData.getClass().getMethod("palette").invoke(rawData);
-            BitStorage storage = (BitStorage) rawData.getClass().getMethod("storage").invoke(rawData);
+            PalettedContainer.Data<BlockState> rawData = paletted.data;
+            palette = rawData.palette();
+            BitStorage storage = rawData.storage();
 
             bitsPerEntry = storage.getBits();
             if (bitsPerEntry <= 0) {
@@ -392,8 +362,9 @@ public final class FastBlockSetter {
     public void refreshStorageFromPalette() {
         if (boundSection == null) return;
         try {
-            Object rawData = dataField.get(sectionStatesField.get(boundSection));
-            BitStorage storage = (BitStorage) rawData.getClass().getMethod("storage").invoke(rawData);
+            PalettedContainer<BlockState> states = boundSection.states;
+            PalettedContainer.Data<BlockState> rawData = states.data;
+            BitStorage storage = rawData.storage();
             storageData = storage.getRaw();
             bitsPerEntry = storage.getBits();
             // Tras resize las ids previas pueden haber cambiado — invalidar cache.

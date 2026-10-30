@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 import team.visceral.organellium.worldgen.lod.LodSeccion;
+import team.visceral.organellium.worldgen.lod.Voxel;
 
 class AlmacenTest {
 
@@ -116,9 +117,34 @@ class AlmacenTest {
 
         assertNull(alm.siExiste(0, 0, 0, 0), "ya no esta en el mapa");
         // pero la referencia sigue viva y usable: el mesher puede terminar su trabajo (o_-)
-        vieja.poner(1, 2, 3, 0xABCDL);
-        assertEquals(0xABCDL, vieja.obtener(1, 2, 3));
+        // OJO: el bloque vive en los bits 27..46, no en los bajos. Un valor crudo como 0xABCDL
+        // tiene bloque 0 y por tanto ES AIRE: hay que construirlo con Voxel.de(...). (x_x)
+        long v = Voxel.de(7, 3, 0xF0);
+        vieja.poner(1, 2, 3, v);
+        assertEquals(v, vieja.obtener(1, 2, 3));
         assertEquals(1, vieja.noAire());
+    }
+
+    /**
+     * LO QUE NO SE DESALOJA NUNCA: una seccion con `refs > 0`. El mesher la esta leyendo en otro
+     * hilo y tirarla a mitad seria leer basura. El presupuesto se EXCEDE antes que eso. (o_O)
+     */
+    @Test
+    void noDesalojaUnaSeccionRetenida() {
+        Almacen alm = new Almacen(1L * LodSeccion.BYTES);
+
+        LodSeccion enUso = alm.seccion(0, 0, 0, 0);
+        enUso.retener();
+
+        alm.seccion(0, 1, 0, 0); // no puede tirar la 0: esta retenida
+
+        assertNotNull(alm.siExiste(0, 0, 0, 0), "retenida: sobrevive");
+        assertEquals(2, alm.secciones(), "se pasa del presupuesto antes que tirar algo en uso");
+        assertEquals(0, alm.desalojos(), "no se desalojo nada");
+
+        enUso.soltar();
+        alm.seccion(0, 2, 0, 0); // ahora si puede tirarla
+        assertTrue(alm.desalojos() >= 1, "al soltarla vuelve a ser candidata");
     }
 
     /** ajustar() hacia abajo desaloja hasta caber. (o_-) */
