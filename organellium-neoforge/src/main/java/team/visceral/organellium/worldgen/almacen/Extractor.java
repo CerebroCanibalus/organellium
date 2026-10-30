@@ -49,7 +49,7 @@ public final class Extractor {
      * {@code (cx*16 + x, cy*16 + y, cz*16 + z)} de la seccion, y va al indice
      * {@code (y << 8) | (z << 4) | x} del contenedor. (o_-)</p>
      */
-    public static void extraer(LodSeccion seccion, int cx, int cy, int cz,
+    public static Contadores extraer(LodSeccion seccion, int cx, int cy, int cz,
                                PalettedContainer<BlockState> destino) {
         int baseX = cx * 16;
         int baseY = cy * 16;
@@ -89,7 +89,7 @@ public final class Extractor {
             OrganelliumCoralEscritura.Empaquetado uniforme = new OrganelliumCoralEscritura.Empaquetado(
                     1, 1, 1, 0, 0, null, new int[] {0}, ninguno, ninguno, ninguno, ninguno);
             OrganelliumCoralEscritura.instalarEn(destino, estados, uniforme, 0);
-            return;
+            return new Contadores(0, 0, 0); // B5: contar de verdad (o_-)
         }
 
         // 3) EMPAQUETADO: el ancho sale de bitsDe(), que es lo que vanilla SERIALIZA. Un ancho
@@ -111,5 +111,17 @@ public final class Extractor {
         OrganelliumCoralEscritura.Empaquetado e = new OrganelliumCoralEscritura.Empaquetado(
                 1, 1, 1, bits, longs, raw, new int[] {-1}, ninguno, ninguno, ninguno, ninguno);
         OrganelliumCoralEscritura.instalarEn(destino, estados, e, 0);
+        return new Contadores(0, 0, 0); // B5: contar de verdad (o_-)
+    }
+
+    /**
+     * Las cuentas que vanilla espera en la seccion, tal como las calcula
+     * {@code LevelChunkSection.recalcBlockCounts}. (o_-)
+     *
+     * <p>La regla NO es "cuenta los no-aire": un bloque suma en {@code noAire} si
+     * {@code !isEmpty()}, y suma OTRA VEZ si su fluido no esta vacio => **el agua cuenta dos
+     * veces**. Y NeoForge usa {@code isEmpty()} (no {@code isAir()}). (x_x)</p>
+     */
+    public record Contadores(int noAire, int ticking, int tickingFluido) {
     }
 }
