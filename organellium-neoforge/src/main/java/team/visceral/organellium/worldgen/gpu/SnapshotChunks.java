@@ -59,6 +59,10 @@ public final class SnapshotChunks {
      */
     private static final Map<Long, byte[]> BLOQUES = new ConcurrentHashMap<>();
 
+    /** [DELTA] (2026-10-30) Altura con hojas (`WORLD_SURFACE`), para que el bosque del LOD no se
+     *  quede al ras del suelo. Ver `capturar`. */
+    private static final Map<Long, short[]> COPA = new ConcurrentHashMap<>();
+
     private SnapshotChunks() {
     }
 
@@ -70,6 +74,7 @@ public final class SnapshotChunks {
     public static void limpiar() {
         ALTURAS.clear();
         BLOQUES.clear();
+        COPA.clear();
     }
 
     /**
@@ -105,6 +110,16 @@ public final class SnapshotChunks {
 
         short[] techo = new short[256];
         byte[] material = new byte[256];
+        // [DELTA] (2026-10-30) LA COPA. `OCEAN_FLOOR` ignora las hojas a proposito, asi que un bosque
+        // daba la altura del SUELO: la celda se pintaba `HOJAS` pero al ras del terreno, mientras el
+        // chunk real tenia los arboles 6-8 bloques mas arriba. El bosque se acababa en seco. DH no
+        // tiene ese problema porque su dato incluye las hojas; aqui se guarda la segunda altura
+        // (`WORLD_SURFACE`, que si las cuenta) y `muestrear` la usa solo en las columnas de hojas.
+        // Cuesta 512 B mas por chunk: 1,5 KB contra los ~3 KB de DH. (x_x)
+        short[] copa = new short[256];
+        Heightmap.Types tipoCopa = tipo == Heightmap.Types.OCEAN_FLOOR
+                ? Heightmap.Types.WORLD_SURFACE
+                : Heightmap.Types.WORLD_SURFACE_WG;
         int minY = chunk.getMinBuildHeight();
         // [DELTA] (2026-10-30) `ChunkAccess` solo acepta `BlockPos`, asi que se reutiliza uno mutable:
         // 256 posiciones por chunk serian 256 objetos por captura y esto corre en el hilo del servidor.
@@ -117,6 +132,7 @@ public final class SnapshotChunks {
                 int y = chunk.getHeight(tipo, x, z) - 1;
 
                 techo[x + 16 * z] = (short) y;
+                copa[x + 16 * z] = (short) (chunk.getHeight(tipoCopa, x, z) - 1);
                 // [DELTA] (2026-10-30) El bloque que hay ENCIMA de la columna manda sobre el bioma.
                 // Fuera del mundo (y < minY) no se pregunta: ahi no hay estado valido. (o_-)
                 material[x + 16 * z] = y >= minY
@@ -127,6 +143,7 @@ public final class SnapshotChunks {
 
         ALTURAS.put(chunk.getPos().toLong(), techo);
         BLOQUES.put(chunk.getPos().toLong(), material);
+        COPA.put(chunk.getPos().toLong(), copa);
 
         if (ALTURAS.size() > MAX) {
             Long primera = ALTURAS.keySet().stream().findFirst().orElse(null);
@@ -134,6 +151,7 @@ public final class SnapshotChunks {
             if (primera != null) {
                 ALTURAS.remove(primera);
                 BLOQUES.remove(primera);
+                COPA.remove(primera);
             }
         }
     }
@@ -225,6 +243,7 @@ public final class SnapshotChunks {
                 }
 
                 byte[] mb = BLOQUES.get(ChunkPos.asLong(cx, cz));
+                short[] cb = COPA.get(ChunkPos.asLong(cx, cz));
 
                 int x0 = Math.max(wx, cx << 4);
                 int x1 = Math.min(wx + paso - 1, (cx << 4) + 15);
@@ -235,18 +254,27 @@ public final class SnapshotChunks {
                     int fila = 16 * (z & 15);
 
                     for (int x = x0; x <= x1; x++) {
-                        int v = t[(x & 15) + fila];
+                        int idx = (x & 15) + fila;
+                        int v = t[idx];
+                        // [DELTA] (2026-10-30) SI LA COLUMNA ES DE HOJAS, SU ALTURA ES LA DE LA COPA.
+                        // Sin esto el bosque del LOD se queda al ras del suelo mientras el chunk real
+                        // tiene los arboles 6-8 bloques arriba: el bosque se acaba en seco. El minimo
+                        // sigue siendo el SUELO, asi la celda es un prisma de suelo a copa y la masa
+                        // forestal se lee maciza en vez de flotar. (x_x)
+                        if (mb != null && mb[idx] == LodMateriales.HOJAS && cb != null) {
+                            v = cb[idx];
+                        }
 
                         if (v > maximo) {
                             maximo = v;
 
                             if (mb != null) {
-                                materialMax = mb[(x & 15) + fila];
+                                materialMax = mb[idx];
                             }
                         }
 
-                        if (v < minimo) {
-                            minimo = v;
+                        if (t[idx] < minimo) {
+                            minimo = t[idx];
                         }
                     }
                 }
