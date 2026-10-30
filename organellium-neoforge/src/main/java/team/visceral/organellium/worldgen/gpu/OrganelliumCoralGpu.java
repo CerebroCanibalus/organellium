@@ -663,6 +663,17 @@ public final class OrganelliumCoralGpu {
             c.close();
         }
         c = new Construccion(dev, bx, by, bz, bits);
+        // [DELTA] (2026-10-30) CERRAR LA ANTERIOR ANTES DE REEMPLAZARLA. `Construccion.close()` libera los
+        // 12 buffers de OpenCL de la celda, pero nadie lo llamaba: al cambiar las dimensiones se hacia
+        // `POR_HILO.set(nueva)` y la vieja se tiraba con sus ~10 MB dentro. Medido: el proceso moria a los
+        // ~100 s con 3 GB nativos y el heap en 4 GB, con hilos y handles planos. Fuga proporcional al
+        // mundo explorado, no al tiempo. (x_x)
+        Construccion anterior = POR_HILO.get();
+        
+        if (anterior != null) {
+            anterior.close();
+        }
+        
         POR_HILO.set(c);
         return c;
     }
@@ -683,6 +694,13 @@ public final class OrganelliumCoralGpu {
             c.close();
         }
         c = new Construccion(dev, bx, by, bz, bits);
+        // [DELTA] (2026-10-30) Idem para el juego B del doble buffer. Ver `construccion`. (x_x)
+        Construccion anteriorB = POR_HILO_B.get();
+        
+        if (anteriorB != null) {
+            anteriorB.close();
+        }
+        
         POR_HILO_B.set(c);
         return c;
     }
