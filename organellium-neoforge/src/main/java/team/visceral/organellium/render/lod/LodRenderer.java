@@ -52,7 +52,7 @@ public final class LodRenderer {
      * nadie pasaba esta propiedad y el dibujante no se ejecutaba, asi que el LOD no aparecia y el
      * corte de distancia era el de vanilla. `=false` sigue apagandolo. (x_x)
      */
-    public static final boolean ON = Boolean.parseBoolean(System.getProperty("organellium.lod.draw", "true"));
+    public static final boolean ON = Boolean.parseBoolean(System.getProperty("organellium.lod.draw", "false"));
 
     /**
      * [DELTA] (2026-10-29) L1.1: el resolvedor de sprites del atlas. Vive aqui (cliente) y no en
@@ -105,6 +105,11 @@ public final class LodRenderer {
      * bloques) y el LOD aparece nitido detras, con lo que la niebla "cullea" justo el terreno bueno.
      * `LodFog` lee estos dos numeros y los aplica al evento `ViewportEvent.RenderFog`, asi que la
      * niebla empieza a la MITAD del LOD y se lleva por delante las dos mitades por igual. (o_-)
+     *
+     * <p>[DELTA] (2026-10-30) LOS NUMEROS LOS TIENE EL DUENO (`team.visceral.organellium.render.fog.
+     * Niebla`): esta clase ya no calcula la banda, la LEE. Con el motor de la niebla en la GPU
+     * encendido, la banda del LOD es INERTE (la aplica el pase de pantalla completa, que ya cubre
+     * el LOD): si no, habria DOS nieblas (la del shader del LOD y la del pase).</p>
      */
     public static float nieblaDesde() {
         return fogDesde;
@@ -211,14 +216,29 @@ public final class LodRenderer {
             // dibujaba sin niebla ninguna y su borde exterior era un corte duro contra el cielo.
             // Es lo que hace que el LOD entre en el paisaje en vez de flotar encima. (o_-)
             if (NIEBLA) {
+                // [DELTA] (2026-10-30) Y LA BANDA LA TIENE EL DUENO (`render.fog.Niebla`), no esta
+                // clase: se centra en el borde de los chunks (60 % de la vista) y acaba en la
+                // extension real del LOD, que es lo que hace que el circulo de chunks se disuelva
+                // en vez de recortarse. Con el motor de la niebla en la GPU encendido la banda es
+                // INERTE: la aplica el pase de pantalla completa (que ya cubre el LOD) => una sola
+                // niebla, no dos. Se calcula CADA frame (no solo al reconstruir las mallas:
+                // `sincronizar()` vuelve pronto cuando las rejillas no cambian => se quedaria vieja).
+                // La banda (con el motor encendido ya sale INERTE de ahi: lo decide el dueno, no
+                // esta clase => un solo sitio decide si hay una niebla o dos).
+                fogDesde = team.visceral.organellium.render.fog.Niebla.bandaLodDesde();
+                fogHasta = team.visceral.organellium.render.fog.Niebla.bandaLodHasta();
                 // [DELTA] (2026-10-30) EL COLOR ES UN PARAMETRO ZOMBI. `CalderaBridge.setLodFog`
                 // guarda r/g/b en `fogRed/Green/Blue` y NINGUN uniform los lee: `writeFogUniforms`
                 // escribe `FOG_COLOR` desde `VRenderSystem.getShaderFogColor()`, o sea el color de
                 // niebla VANILLA del frame. Se deja el color correcto por si algun dia se cablea, y
                 // se avisa aqui porque un parametro que se acepta y se ignora cuesta una tarde. (o_-)
-                // [DELTA] (2026-10-30) Y AHORA EL COLOR SI ES EL DEL CIELO. `Niebla` lo lee del
-                // color de niebla vanilla del frame (trampa 39: antes r/g/b se aceptaban y se tiraban).
-                CalderaBridge.setLodFog(fogDesde, fogHasta, Niebla.rojo(), Niebla.verde(), Niebla.azul());
+                // [DELTA] (2026-10-30) Y AHORA EL COLOR SI ES EL DEL AIRE. `Niebla` lo lee del color de
+                // niebla vanilla del frame y lo oscurece con el dial de "ominoso" (trampa 39: antes
+                // r/g/b se aceptaban y se tiraban).
+                CalderaBridge.setLodFog(fogDesde, fogHasta,
+                        team.visceral.organellium.render.fog.Niebla.aireR(),
+                        team.visceral.organellium.render.fog.Niebla.aireG(),
+                        team.visceral.organellium.render.fog.Niebla.aireB());
             }
 
             // [DELTA] (2026-10-30) EL DITHER DE ENTRADA NO ES NUESTRO. `clipDistance` lo fija el OTRO
@@ -371,13 +391,10 @@ public final class LodRenderer {
         // 0.80..1.02 hace las dos cosas de una: el LOD se ve entero hasta 1229 y se disuelve en los
         // ultimos ~300 bloques, llegando practicamente al 100 % justo donde acaba la geometria. Si
         // aun asi se quiere ver SIN niebla, `-Dorganellium.lod.fog=false` la apaga entera. (o_-)
-        // [DELTA] (2026-10-30) LA NIEBLA LA CALCULA `Niebla`, NO ESTA CLASE. La banda se CENTRA en el
-        // borde de los chunks (60 % de la vista) y acaba en la extension real del LOD, que es lo que
-        // hace que el circulo de chunks se disuelva en vez de recortarse. Ver `Niebla`. (o_-)
-        Niebla.actualizar(LodMotor.getInstance().desdeBloques(), LodMotor.getInstance().hastaBloques());
-        fogDesde = Niebla.desde();
-        fogHasta = Niebla.hasta();
-
+        // [DELTA] (2026-10-30) LA NIEBLA LA CALCULA EL DUENO (`render.fog.Niebla`), NO ESTA CLASE.
+        // OJO: la banda se calcula en `draw()` (CADA frame), NO aqui: `sincronizar()` vuelve
+        // pronto cuando las rejillas no cambian => la banda se quedaria vieja (y el motor de la
+        // niebla se puede encender y apagar desde el menu).
         int vertices = 0;
         int celdas = 0;
 

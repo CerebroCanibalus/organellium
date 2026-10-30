@@ -57,7 +57,7 @@ public final class LodMotor {
      * vanilla, no se ve un solo chunk lejano". El motor no estaba apagado por un bug: no estaba
      * encendido. Apagarlo sigue siendo posible con `=false`. (x_x)
      */
-    public static final boolean ON = Boolean.parseBoolean(System.getProperty("organellium.lod.enabled", "true"));
+    public static final boolean ON = Boolean.parseBoolean(System.getProperty("organellium.lod.enabled", "false"));
 
     /**
      * Donde empieza a degradarse (chunks).

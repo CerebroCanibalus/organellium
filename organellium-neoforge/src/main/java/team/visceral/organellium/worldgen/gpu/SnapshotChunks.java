@@ -41,7 +41,7 @@ public final class SnapshotChunks {
      * real del LOD, y el LOD entero ya es opt-in (`organellium.lod.enabled`). Apagarla deja la banda
      * de dentro vacia, asi que solo tiene sentido para medir su coste. (o_-)</p>
      */
-    public static final boolean ON = Boolean.parseBoolean(System.getProperty("organellium.lod.chunks", "true"));
+    public static final boolean ON = Boolean.parseBoolean(System.getProperty("organellium.lod.chunks", "false"));
 
     /** Tope de chunks guardados. Un tope duro y no un LRU: el productor corre en otro hilo y un
      *  evictor con orden de acceso seria contencion por nada. Cuando se pasa, se tira el primero
