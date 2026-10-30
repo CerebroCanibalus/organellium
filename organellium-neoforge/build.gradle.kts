@@ -373,6 +373,15 @@ neoForge {
         providers.systemProperty("organellium.render.drawstats").orNull?.let {
             systemProperty("organellium.render.drawstats", it)
         }
+        // [DELTA] (2026-10-29) G3: el sort de translucidos en GPU se A/B en el banco. Sin este reenvio
+        // el -D muere en el daemon (L9) y los dos brazos corren el camino de CPU: la comparacion seria
+        // de dos capturas del MISMO camino, o sea "identicas" por construccion. (o_o)
+        providers.systemProperty("organellium.render.translucent.sort.gpu").orNull?.let {
+            systemProperty("organellium.render.translucent.sort.gpu", it)
+        }
+        providers.systemProperty("organellium.render.translucent.sort.verify").orNull?.let {
+            systemProperty("organellium.render.translucent.sort.verify", it)
+        }
         providers.systemProperty("org.lightScene").orNull?.let {
             systemProperty("org.lightScene", it)
         }
@@ -1742,7 +1751,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.render.table.verify",
                 "organellium.render.table.cull",
                 "organellium.render.table.draw",
-                "organellium.render.drawstats"
+                "organellium.render.drawstats",
+                // [DELTA] (2026-10-29) G3: el sort de translucidos en GPU se enciende en los gametests
+                // igual que la tabla. Si no, la suite correria el camino de CPU y no probaria el nuevo
+                // (el agujero L9 de siempre: el brazo que se cree en un camino y corre el otro). (o_o)
+                "organellium.render.translucent.sort.gpu",
+                "organellium.render.translucent.sort.verify"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
@@ -1762,6 +1776,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // de los gametests saldrian sin geometria. (o_o)
             systemProperty("organellium.render.table.draw",
                 providers.systemProperty("organellium.render.table.draw").getOrElse("true"))
+            // [DELTA] (2026-10-29) G3: y el sort de translucidos en GPU, tambien encendido en la
+            // suite: es la unica forma de que el despacho de computo y su verificacion se recorran en
+            // cada corrida (apagado, la suite probaria solo el camino de CPU). (o_o)
+            systemProperty("organellium.render.translucent.sort.gpu",
+                providers.systemProperty("organellium.render.translucent.sort.gpu").getOrElse("true"))
             // P6 (2026-10-05): sin estos systemProperty el flag se queda en el daemon de
             // Gradle y el gametest prueba el DEFAULT (mismo bug que los 23 flags).
             systemProperty("organellium.scheduler", providers.systemProperty("organellium.scheduler").getOrElse("false"))
@@ -1830,7 +1849,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.render.table.verify",
                 "organellium.render.table.cull",
                 "organellium.render.table.draw",
-                "organellium.render.drawstats"
+                "organellium.render.drawstats",
+                // [DELTA] (2026-10-29) G3: el sort de translucidos en GPU se enciende en los gametests
+                // igual que la tabla. Si no, la suite correria el camino de CPU y no probaria el nuevo
+                // (el agujero L9 de siempre: el brazo que se cree en un camino y corre el otro). (o_o)
+                "organellium.render.translucent.sort.gpu",
+                "organellium.render.translucent.sort.verify"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
@@ -1850,6 +1874,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // de los gametests saldrian sin geometria. (o_o)
             systemProperty("organellium.render.table.draw",
                 providers.systemProperty("organellium.render.table.draw").getOrElse("true"))
+            // [DELTA] (2026-10-29) G3: el sort de translucidos en GPU, ENCENDIDO en la suite. Es la
+            // unica forma de que los gametests recorran el despacho de computo, las barreras y el
+            // camino de la verificacion en cada corrida; apagado aqui, la suite solo probaria el camino
+            // de CPU y el nuevo iria al jugador sin haber pasado por el banco. (o_o)
+            systemProperty("organellium.render.translucent.sort.gpu",
+                providers.systemProperty("organellium.render.translucent.sort.gpu").getOrElse("true"))
             // [DELTA v10] Los gametests deben correr sobre el renderer NUEVO (Vulkan), no
             // sobre el default gl/Embeddium del reforward. Override de sesion disponible.
             systemProperty("organellium.render.backend",

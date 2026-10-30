@@ -305,6 +305,15 @@ public class Renderer {
         recordingCmds = true;
         if (frameStart) {
             CalderaBridge.onFrameBegin(commandBuffer);
+
+            // [DELTA] (2026-10-29) G3: el sort de translucidos se despacha AQUI, con el trabajo de GPU
+            // de inicio de frame, porque este es el UNICO punto del frame FUERA de un render pass: el
+            // pase principal se abre en mainPass.begin (dos lineas mas abajo) y no se cierra hasta el
+            // final. Un despacho de computo dentro de un pase es ilegal, y cerrar/reabrir el pase NO es
+            // una opcion: sus loadOp son DONT_CARE, o sea que reabrirlo puede tirar lo ya dibujado.
+            // Se hace al principio (y no en la capa de translucidos) por eso, y porque la cola del
+            // grafo ya esta lista: el orden queda listo para el dibujo del MISMO frame. (x_x)
+            net.vulkanmod.render.chunk.WorldRenderer.sortTranslucentsAtFrameStart(commandBuffer);
         }
         mainPass.begin(commandBuffer, stack);
 

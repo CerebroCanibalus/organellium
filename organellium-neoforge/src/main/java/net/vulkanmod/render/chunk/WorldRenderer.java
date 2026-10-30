@@ -37,6 +37,7 @@ import net.vulkanmod.render.chunk.graph.SectionGraph;
 import net.vulkanmod.render.vertex.TerrainRenderType;
 import net.vulkanmod.vulkan.Renderer;
 import net.vulkanmod.vulkan.VRenderSystem;
+import org.lwjgl.vulkan.VkCommandBuffer;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.memory.Buffer;
 import net.vulkanmod.vulkan.memory.IndexBuffer;
@@ -61,6 +62,15 @@ public class WorldRenderer {
     // gastaban el turno. (o_o)
     private static final int MAX_TRANSLUCENT_SORTS_PER_FRAME = 15;
     private static final int MAX_TRANSLUCENT_SORT_INSPECTIONS = 64;
+
+    /**
+     * [DELTA] (2026-10-29) G3: con el sort en GPU el techo de 15 desaparece, porque el coste por
+     * seccion deja de ser un reordenado de CPU con subida de indices y pasa a ser un despacho de UN
+     * workgroup. Se deja un techo alto (no infinito) para que un frame con la cola entera sucia no
+     * grabe cientos de despachos: el techo es una red, no la politica. (o_o)
+     */
+    private static final int MAX_TRANSLUCENT_SORTS_GPU = 256;
+    private static final int MAX_TRANSLUCENT_INSPECTIONS_GPU = 1024;
 
     private final Minecraft minecraft;
     private ClientLevel level;
@@ -93,6 +103,12 @@ public class WorldRenderer {
     private double xTransparentOld;
     private double yTransparentOld;
     private double zTransparentOld;
+
+    // [DELTA] (2026-10-29) G3: estado del reintento del sort en GPU. `translucentSortPending` queda
+    // encendido cuando una pasada no encontro NADA que ordenar (el mundo seguia cargando), y `sortTicks`
+    // limita el reintento a uno cada 10 frames para no recorrer la cola entera constantemente. (o_o)
+    private boolean translucentSortPending;
+    private long sortTicks;
 
     IndirectBuffer[] indirectBuffers;
     private IndirectBuffer[][] shadowIndirectBuffers;
@@ -823,6 +839,14 @@ public class WorldRenderer {
     }
 
     private void sortTranslucentSections(double camX, double camY, double camZ) {
+        // [DELTA] (2026-10-29) G3: con el sort en GPU este camino NO corre. El sort lo hace
+        // `sortTranslucentsAtFrameStart`, al principio del frame, que es el unico sitio donde se puede
+        // grabar un despacho de computo. Dejar los dos encendidos seria escribir el mismo index buffer
+        // desde dos sitios y que el orden dependiera de quien llegue tarde. (x_x)
+        if (team.visceral.organellium.render.chunk.sorting.TranslucentSortGpu.ENABLED) {
+            return;
+        }
+
         this.minecraft.getProfiler().push("translucent_sort");
 
         double d0 = camX - this.xTransparentOld;
@@ -858,6 +882,98 @@ public class WorldRenderer {
         }
 
         this.minecraft.getProfiler().pop();
+    }
+
+    /**
+     * [DELTA] (2026-10-29) G3: punto de entrada del sort de translucidos en GPU, llamado desde
+     * {@code Renderer} al principio del frame — FUERA del render pass principal.
+     *
+     * <p>La COLECCION y el DESPACHO van juntos a proposito: si se coleccionara en la capa de
+     * translucidos y se despachara aqui, el trabajo seria del frame anterior y una seccion reconstruida
+     * entre medias habria movido su rango de indices (se escribiria el orden de otra). Coleccionando
+     * aqui, el orden es del MISMO frame y las secciones son las que se van a dibujar. (o_o)</p>
+     */
+    public void sortTranslucentsOnGpu(VkCommandBuffer commandBuffer) {
+        if (!team.visceral.organellium.render.chunk.sorting.TranslucentSortGpu.ENABLED) {
+            return;
+        }
+
+        if (this.sectionGraph != null && this.cameraPos != null) {
+            final double camX = this.cameraPos.x;
+            final double camY = this.cameraPos.y;
+            final double camZ = this.cameraPos.z;
+
+            final double d0 = camX - this.xTransparentOld;
+            final double d1 = camY - this.yTransparentOld;
+            final double d2 = camZ - this.zTransparentOld;
+
+            final boolean cameraMoved = d0 * d0 + d1 * d1 + d2 * d2 > 2.0D;
+
+            // [DELTA] (2026-10-29) REINTENTO: si la pasada anterior no acepto NADA, la marca de camara
+            // NO se consume y se vuelve a mirar cada 10 frames. Motivo medido en el gate: las secciones
+            // DYNAMIC se construyen DESPUES de la primera pasada (el mundo sigue cargando), y con la
+            // marca ya gastada no habia quien las ordenara: el analizador decia dynamic=1..3 y el sort
+            // veia 0. De paso cierra el hueco de correctitud de la CPU: una seccion DYNAMIC construida
+            // con la camara quieta se quedaba con el orden del mallado hasta el siguiente movimiento.
+            // El reintento es cada 10 frames (no cada frame) para no recorrer la cola entera en todos
+            // los frames de carga. (x_x)
+            this.sortTicks++;
+
+            if (!cameraMoved && !(this.translucentSortPending && this.sortTicks % 10 == 0)) {
+                team.visceral.organellium.render.chunk.sorting.TranslucentSortGpu.flush(commandBuffer);
+
+                return;
+            }
+
+            int accepted = 0;
+            int inspected = 0;
+
+            Iterator<RenderSection> iterator = this.sectionGraph.getSectionQueue().iterator(false);
+
+            while (iterator.hasNext() && accepted < MAX_TRANSLUCENT_SORTS_GPU
+                    && inspected < MAX_TRANSLUCENT_INSPECTIONS_GPU) {
+                RenderSection section = iterator.next();
+                inspected++;
+
+                // [DELTA] (2026-10-29) GPU primero, CPU si no puede (seccion con mas quads que el
+                // limite del kernel, primer indice impar o formato raro). Las dos ramas escriben el
+                // MISMO index buffer: aceptar en GPU cancela el trabajo de CPU pendiente para que
+                // no haya carrera por el mismo buffer. (x_x)
+                if (team.visceral.organellium.render.chunk.sorting.TranslucentSortGpu
+                        .submit(section, camX, camY, camZ)) {
+                    section.cancelPendingSort();
+                    accepted++;
+                } else if (section.resortTransparency(this.taskDispatcher)) {
+                    accepted++;
+                }
+            }
+
+            if (accepted > 0) {
+                this.xTransparentOld = camX;
+                this.yTransparentOld = camY;
+                this.zTransparentOld = camZ;
+                this.translucentSortPending = false;
+            } else if (inspected > 0) {
+                this.translucentSortPending = true;
+            }
+
+            team.visceral.organellium.render.chunk.sorting.TranslucentSortGpu.notePass(inspected, accepted);
+            ChunkBuildStats.recordSort(accepted, inspected);
+        }
+
+        team.visceral.organellium.render.chunk.sorting.TranslucentSortGpu.flush(commandBuffer);
+    }
+
+    /**
+     * Variante estatica segura para {@code Renderer}: antes del primer nivel no hay instancia y
+     * llamarla a pelo seria un NPE en el arranque del cliente. (x_x)
+     */
+    public static void sortTranslucentsAtFrameStart(VkCommandBuffer commandBuffer) {
+        final WorldRenderer instance = INSTANCE;
+
+        if (instance != null) {
+            instance.sortTranslucentsOnGpu(commandBuffer);
+        }
     }
 
     public void renderBlockEntities(PoseStack poseStack, double camX, double camY, double camZ,

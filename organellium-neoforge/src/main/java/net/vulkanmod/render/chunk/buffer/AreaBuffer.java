@@ -37,6 +37,10 @@ public class AreaBuffer {
     private final int usage;
     private final int elementSize;
 
+    /** [DELTA] (2026-10-29) G3: uso EXTRA del VkBuffer (0 = el de siempre). Se guarda porque la
+     * reallocacion crea un buffer nuevo y tiene que nacer con la misma bandera. (o_o) */
+    private final int extraUsage;
+
     private final Int2ReferenceOpenHashMap<Segment> usedSegments = new Int2ReferenceOpenHashMap<>();
 
     Segment first, last;
@@ -47,8 +51,19 @@ public class AreaBuffer {
     int segments = 0;
 
     public AreaBuffer(Usage usage, int elementCount, int elementSize) {
+        this(usage, elementCount, elementSize, 0);
+    }
+
+    /**
+     * [DELTA] (2026-10-29) G3: el area del translucido necesita STORAGE en su vertex buffer (de ahi
+     * lee el kernel las posiciones) y en su index buffer (ahi escribe el orden). El resto de areas se
+     * queda como estaba: {@code extraUsage} vale 0 y el uso declarado no cambia. OJO: la bandera
+     * tambien tiene que llegar a la REALLOCACION, que crea un buffer nuevo (allocateBuffer). (x_x)
+     */
+    public AreaBuffer(Usage usage, int elementCount, int elementSize, int extraUsage) {
         this.usage = usage.usage;
         this.elementSize = elementSize;
+        this.extraUsage = extraUsage;
 
         this.size = elementCount * elementSize;
         this.buffer = this.allocateBuffer();
@@ -62,9 +77,9 @@ public class AreaBuffer {
     private Buffer allocateBuffer() {
         Buffer buffer;
         if (this.usage == Usage.VERTEX.usage) {
-            buffer = new VertexBuffer(this.size, MEMORY_TYPE);
+            buffer = new VertexBuffer(this.size, MEMORY_TYPE, this.extraUsage);
         } else {
-            buffer = new IndexBuffer(this.size, MEMORY_TYPE);
+            buffer = new IndexBuffer(this.size, MEMORY_TYPE, IndexBuffer.IndexType.SHORT, this.extraUsage);
         }
         return buffer;
     }

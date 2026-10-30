@@ -14,6 +14,25 @@ import net.vulkanmod.render.vertex.TerrainRenderType;
 
 public class SortTransparencyTask extends ChunkTask {
 
+    /**
+     * [DELTA] (2026-10-29) G3: contabilidad del camino de CPU que la GPU viene a sustituir. Sin estos
+     * dos numeros, "el sort ya no cuesta CPU" es una afirmacion: con ellos se ve pasar de N tareas y X
+     * ms a 0 en la MISMA escena. Son dos atomicos por tarea (una tarea es trabajo de fondo, no un
+     * frame), asi que no necesitan bandera. (o_o)
+     */
+    private static final java.util.concurrent.atomic.AtomicLong CPU_TASKS =
+            new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong CPU_NANOS =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    public static long cpuTasks() {
+        return CPU_TASKS.get();
+    }
+
+    public static double cpuMillis() {
+        return CPU_NANOS.get() / 1_000_000.0d;
+    }
+
     public SortTransparencyTask(RenderSection renderSection) {
         super(renderSection);
     }
@@ -23,6 +42,17 @@ public class SortTransparencyTask extends ChunkTask {
     }
 
     public Result runTask(BuilderResources context) {
+        final long started = System.nanoTime();
+
+        try {
+            return runSort(context);
+        } finally {
+            CPU_TASKS.incrementAndGet();
+            CPU_NANOS.addAndGet(System.nanoTime() - started);
+        }
+    }
+
+    private Result runSort(BuilderResources context) {
         ThreadBuilderPack builderPack = context.builderPack;
 
         if (this.cancelled.get()) {

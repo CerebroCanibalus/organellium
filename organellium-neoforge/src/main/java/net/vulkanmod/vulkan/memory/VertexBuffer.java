@@ -11,7 +11,16 @@ public class VertexBuffer extends Buffer {
     }
 
     public VertexBuffer(int size, MemoryType type) {
-        super(VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, type);
+        this(size, type, 0);
+    }
+
+    /**
+     * [DELTA] (2026-10-29) G3: el sort de translucidos lee las POSICIONES de los vertices para sacar
+     * la clave de orden, asi que ese buffer necesita STORAGE. Solo se pide en el buffer del
+     * translucido: los de SOLID/CUTOUT no se leen desde compute y no deben cambiar de uso. (o_o)
+     */
+    public VertexBuffer(int size, MemoryType type, int extraUsage) {
+        super(VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | extraUsage, type);
         this.createBuffer(size);
 
     }

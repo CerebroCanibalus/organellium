@@ -13,7 +13,17 @@ public class IndexBuffer extends Buffer {
     }
 
     public IndexBuffer(int size, MemoryType type, IndexType indexType) {
-        super(VK_BUFFER_USAGE_INDEX_BUFFER_BIT, type);
+        this(size, type, indexType, 0);
+    }
+
+    /**
+     * [DELTA] (2026-10-29) G3: un compute tiene que poder ESCRIBIR el orden de los indices, y para eso
+     * el buffer necesita STORAGE ademas de INDEX. La bandera es OPCIONAL y se pasa solo donde hace
+     * falta (el index buffer del translucido): pedirla en todos los index buffers del juego cambiaria
+     * el uso declarado de buffers que no la necesitan, y el driver planifica distinto segun eso. (o_o)
+     */
+    public IndexBuffer(int size, MemoryType type, IndexType indexType, int extraUsage) {
+        super(VK_BUFFER_USAGE_INDEX_BUFFER_BIT | extraUsage, type);
         this.indexType = indexType;
 
         this.createBuffer(size);

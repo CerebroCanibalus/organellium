@@ -31,6 +31,16 @@ public class CompiledSection {
         return this.transparencyState != null && this.transparencyState.requiresDynamicSorting();
     }
 
+    /**
+     * [DELTA] (2026-10-29) G3: el estado de orden tal cual, para que el sort de GPU se pueda verificar
+     * contra el plan que produce la CPU. Devuelve null si la seccion no tiene translucido ordenable.
+     * (o_o)
+     */
+    @Nullable
+    public QuadSorter.SortState sortState() {
+        return this.transparencyState;
+    }
+
     public List<BlockEntity> getBlockEntities() {
         return this.blockEntities;
     }

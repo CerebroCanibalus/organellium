@@ -251,6 +251,20 @@ public class RenderSection {
         return true;
     }
 
+    /**
+     * [DELTA] (2026-10-29) G3: suelta el trabajo de orden que hubiera pendiente en CPU.
+     *
+     * <p>Con el sort en GPU este trabajo NO debe correr: los dos escriben el mismo index buffer y el
+     * que llegue tarde gana, asi que el orden acabase dependiendo de una carrera. Se llama al aceptar
+     * la seccion en el camino de GPU. (x_x)</p>
+     */
+    public void cancelPendingSort() {
+        if (this.compileStatus.sortTask != null) {
+            this.compileStatus.sortTask.cancel();
+            this.compileStatus.sortTask = null;
+        }
+    }
+
     public boolean rebuildChunkAsync(TaskDispatcher dispatcher, RenderRegionBuilder renderRegionCache) {
         // [DELTA] (2026-10-28) Cauce-V C1: la presion de vuelta se consulta ANTES de crear la
         // region; si no cabe, no se paga la copia de 27 secciones para tirarla. (o_o)

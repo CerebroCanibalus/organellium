@@ -88,6 +88,27 @@ public class QuadSorter {
         }
 
         /**
+         * [DELTA] (2026-10-29) G3: el PLAN DE ORDEN de esta seccion para una camara dada, calculado por
+         * la MISMA funcion que usa el camino de CPU ({@code ChunkBufferSorter.computeOrder}).
+         *
+         * <p>Existe para que el sort de GPU se pueda VERIFICAR contra el original. Reimplementar aqui
+         * la politica habria dejado una comparacion de una copia contra si misma, que siempre pasa y no
+         * prueba nada. (o_o)</p>
+         */
+        public int[] order(int quadCount, float x, float y, float z) {
+            return ChunkBufferSorter.computeOrder(this.impl, quadCount, x, y, z);
+        }
+
+        /**
+         * [DELTA] (2026-10-29) Los CENTROS que la CPU usa para ordenar (3 floats por quad). Existe para
+         * la verificacion del sort de GPU: con ellos se calcula la distancia de UN quad concreto y se
+         * compara con la clave que publica el kernel, que es lo que dice si los dos leen lo mismo. (o_o)
+         */
+        public float[] centers() {
+            return this.impl.centers();
+        }
+
+        /**
          * Suelta los centros que ya no hacen falta (NONE/STATIC): el estado retenido por seccion
          * baja a cero para esos niveles. El orden STATIC ya esta escrito en el index buffer. (^-^)
          */

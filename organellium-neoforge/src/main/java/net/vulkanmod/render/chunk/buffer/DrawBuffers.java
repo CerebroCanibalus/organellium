@@ -79,7 +79,11 @@ public class DrawBuffers {
 
         if (!buffer.autoIndices) {
             if (this.indexBuffer == null)
-                this.indexBuffer = new AreaBuffer(AreaBuffer.Usage.INDEX, 131072, INDEX_SIZE);
+                // [DELTA] (2026-10-29) G3: STORAGE ademas de INDEX. Este index buffer es DONDE se
+                // escribe el orden del translucido, y quien lo escribe es un compute. Sin la bandera
+                // el kernel no puede enlazarlo como SSBO y el sort se quedaria en la CPU. (o_o)
+                this.indexBuffer = new AreaBuffer(AreaBuffer.Usage.INDEX, 131072, INDEX_SIZE,
+                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
             AreaBuffer.Segment segment = this.indexBuffer.upload(buffer.getIndexBuffer(), drawParameters.firstIndex, drawParameters);
             firstIndex = segment.offset / INDEX_SIZE;
@@ -99,8 +103,16 @@ public class DrawBuffers {
     private AreaBuffer getAreaBufferOrAlloc(TerrainRenderType renderType) {
         this.allocated = true;
 
+        // [DELTA] (2026-10-29) G3: el buffer de VERTICES del translucido lleva STORAGE porque el
+        // kernel del sort lee de ahi las posiciones de los 4 vertices de cada quad (de ahi sale el
+        // centro y la distancia). Es el UNICO tipo al que se le pide: en SOLID/CUTOUT nadie lo lee
+        // desde compute, y cambiar su uso declarado seria pagar planificacion por nada. (o_o)
+        final int extraUsage = renderType == TerrainRenderType.TRANSLUCENT
+                ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                : 0;
+
         return this.vertexBuffers.computeIfAbsent(
-                renderType, renderType1 -> new AreaBuffer(AreaBuffer.Usage.VERTEX, initialVertexBufferElementCount(renderType), VERTEX_SIZE));
+                renderType, renderType1 -> new AreaBuffer(AreaBuffer.Usage.VERTEX, initialVertexBufferElementCount(renderType), VERTEX_SIZE, extraUsage));
     }
 
     static int initialVertexBufferElementCount(TerrainRenderType renderType) {

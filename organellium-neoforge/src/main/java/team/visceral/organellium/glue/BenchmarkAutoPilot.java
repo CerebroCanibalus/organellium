@@ -267,6 +267,18 @@ public final class BenchmarkAutoPilot {
      * for benchmark mode (no dependence on Gradle daemon / system-property propagation).
      */
     private boolean loadRequestFile() {
+        // [DELTA] (2026-10-29) PRUEBAS MANUALES: con `-Dorganellium.benchmark.expected=false` (lo pasa
+        // `scripts/run-client-normal.bat`) el harness no LEE el request y el cliente no se cierra solo
+        // mientras se mira un cambio a mano. La bandera ya gobernaba el halt por "sin request"; aqui
+        // gobierna ademas la lectura, que es lo que hacia que una sesion manual se auto-cerrase.
+        //
+        // POR QUE UNA BANDERA Y NO UN CORTE FIJO: el banco de paisaje y los gates SI necesitan el
+        // harness; con el corte incondicional se quedan sin escena y el sintoma que se ve es "no hubo
+        // captura", no "el harness esta apagado". (o_o)
+        if (!EXPECT_BENCHMARK) {
+            return false;
+        }
+
         if (pendingMode != null) {
             return true;
         }
