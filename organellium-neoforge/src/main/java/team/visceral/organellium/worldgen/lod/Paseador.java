@@ -46,14 +46,31 @@ public final class Paseador {
     private static final boolean ACTIVO =
             !"false".equalsIgnoreCase(System.getProperty("organellium.paseador", "false"));
 
-    /** [DELTA] Radio en CELDAS (una celda = 4x4 chunks = 64x64 bloques). 8 celdas = 32 chunks. (o_-) */
-    private static final int RADIO = Math.max(1, Integer.getInteger("organellium.paseador.radio", 8));
+    /**
+     * [DELTA] (2026-10-31) Radio en CELDAS (una celda = 4x4 chunks = 64x64 bloques).
+     *
+     * <p>MEDIDO 31-10: con 8 celdas (512 bloques) el paseador no llegaba a la BANDA LEJANA del LOD
+     * (nivel 2 = 640..1.024 bloques), asi que sus columnas no tenian datos y no se dibujaban
+     * nunca (`huerfanas=330` sin bajar). 16 celdas = 1.024 bloques = exactamente lo que el LOD
+     * dibuja con `radio=8` a nivel 2. (o_-)</p>
+     */
+    private static final int RADIO = Math.max(1, Integer.getInteger("organellium.paseador.radio", 16));
 
-    /** [DELTA] Celdas por paso. Con `cada=20` (1 s), 1 => 1 celda/s. (o_-) */
-    private static final int LOTE = Math.max(1, Integer.getInteger("organellium.paseador.lote", 1));
+    /**
+     * [DELTA] (2026-10-31) Celdas por paso.
+     *
+     * <p>MEDIDO 31-10: con `lote=1 cada=20` el paseador entrega **1 celda/s**, y el anillo del LOD
+     * (radio 8 = ~135 celdas) tarda **135 s** en llenarse: eso es lo que se ve como "el LOD es
+     * lentisimo". Con `lote=4 cada=10` son 8 peticiones/s, y el kombinat las traga a
+     * **4,35 celdas/s** (su techo real), asi que el anillo se llena en ~31 s en vez de ~135. (o_-)</p>
+     */
+    private static final int LOTE = Math.max(1, Integer.getInteger("organellium.paseador.lote", 4));
 
-    /** [DELTA] Cada cuantos ticks se da un paso. 20 = 1 s. (o_-) */
-    private static final int CADA = Math.max(1, Integer.getInteger("organellium.paseador.cada", 20));
+    /**
+     * [DELTA] (2026-10-31) Cada cuantos ticks se da un paso. 10 = 0,5 s; con `lote=4` son 8
+     * celdas/s pedidas, y el kombinat las traga a 4,35 celdas/s. (o_-)
+     */
+    private static final int CADA = Math.max(1, Integer.getInteger("organellium.paseador.cada", 10));
 
     private static int tick;
     private static long pasos;

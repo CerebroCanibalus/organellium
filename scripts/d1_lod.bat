@@ -20,7 +20,8 @@ rem   - `cam=~ ~30 ~` NO funciona (el autopilot no interpreta `~`): la camara se
 rem     `-Dorganellium.shot.altura` y `-Dorganellium.shot.pitch`, y el espectador va en la clave
 rem     `gamemode=` del request, que se aplica ANTES del tp.
 rem   - step>=200 y wait>=300: con menos, los chunks del destino no han cargado y la foto sale del
-rem     hueco.
+rem     hueco. Aqui van 400/1200 (20 s / 60 s) porque el anillo del LOD necesita ~135 celdas y el
+rem     kombinat va a 4,35 celdas/s: con menos, la foto sale de un anillo a medias. (x_x)
 rem
 rem USO:  scripts\d1_lod.bat <etiqueta> ["<flags extra>"]
 rem       scripts\d1_lod.bat b0_64
@@ -62,8 +63,8 @@ del /q "%REQ%" 2>nul
 >>"%REQ%" echo view=16
 >>"%REQ%" echo daytime=6000
 >>"%REQ%" echo shots=1
->>"%REQ%" echo wait=300
->>"%REQ%" echo step=200
+>>"%REQ%" echo wait=2400
+>>"%REQ%" echo step=600
 >>"%REQ%" echo settle=20
 >>"%REQ%" echo gamemode=spectator
 >>"%REQ%" echo outdir=<neoforge-workspace>/organellium/build/shots/d1
