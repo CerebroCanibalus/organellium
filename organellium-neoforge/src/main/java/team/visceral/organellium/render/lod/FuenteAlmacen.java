@@ -58,7 +58,15 @@ public final class FuenteAlmacen {
     private static final int RADIO = Math.max(0, Integer.getInteger("organellium.lod.almacen.radio", 8));
 
     /** Nivel de mip que se dibuja. 1 = 2 bloques por voxel (nivel 0 no cabe ni de lejos). (o_-) */
-    private static final int NIVEL = Math.max(1, Integer.getInteger("organellium.lod.almacen.nivel", 1));
+    /**
+     * [DELTA] (2026-10-30) EL NIVEL 0 TIENE QUE SER ALCANZABLE. Aqui habia `Math.max(1, ...)`, o sea
+     * que `-Dorganellium.lod.almacen.nivel=0` se convertia en 1 **en silencio** y el LOD dibujaba a 2
+     * bloques por voxel aunque se pidiera 1. MEDIDO 30-10: la sonda publicaba `nivel=1` con el `-D` a
+     * 0, y eso es exactamente la decision D6 (1 bloque por voxel) sin poder ejercerse. El unico nivel
+     * que no existe es el negativo: `LodSeccion.bloquesPorVoxel()` es `1 << lvl`, asi que 0 => 1
+     * bloque por voxel. (x_x)
+     */
+    private static final int NIVEL = Math.max(0, Integer.getInteger("organellium.lod.almacen.nivel", 1));
 
     /** Cada cuantos FRAMES se recoge terreno nuevo, como mucho. 100 ~ 1,7 s a 60 fps. (o_-) */
     private static final int CADA = Math.max(1, Integer.getInteger("organellium.lod.almacen.cada", 100));

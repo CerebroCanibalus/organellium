@@ -63,16 +63,26 @@ public final class MallaVoxel {
         long en(int x, int y, int z);
     }
 
-    /** El vecino de cada cara. (o_-) */
-    private static final int[] DX = {1, -1, 0, 0, 0, 0};
-    private static final int[] DY = {0, 0, 1, -1, 0, 0};
-    private static final int[] DZ = {0, 0, 0, 0, 1, -1};
+    /**
+     * El vecino de cada cara. (o_-)
+     *
+     * <p>[DELTA] (2026-10-30) PASA A PAQUETE-PRIVADO a proposito: `MesherGreedy` deriva de aqui el
+     * eje normal y las esquinas de su quad. Dos copias de esta tabla es la clase de bug que nadie
+     * encuentra (landmine 31: un winding invertido compila, cuenta bien y solo se ve mirando). Una
+     * sola fuente de verdad para la geometria. (⌒‿⌒)</p>
+     */
+    static final int[] DX = {1, -1, 0, 0, 0, 0};
+    static final int[] DY = {0, 0, 1, -1, 0, 0};
+    static final int[] DZ = {0, 0, 0, 0, 1, -1};
 
     /**
      * Las 4 esquinas de cada cara, como desplazamientos 0/1 del voxel, en orden ANTIHORARIO visto
      * desde fuera. (x_x)
+     *
+     * <p>[DELTA] (2026-10-30) Paquete-privado por lo mismo que {@link #DX}: el mesher greedy la usa
+     * como base y le sustituye los 0/1 por el largo y el ancho del rectangulo. (o_-)</p>
      */
-    private static final int[][] ESQUINAS = {
+    static final int[][] ESQUINAS = {
         {1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1},   // +X
         {0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0},   // -X
         {0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0},   // +Y
@@ -162,8 +172,14 @@ public final class MallaVoxel {
         return quads;
     }
 
-    /** El vecino esta fuera de la seccion o es aire. Fuera, lo decide {@code vecino}. (o_-) */
-    private static boolean aire(LodSeccion s, Vecino vecino, int x, int y, int z) {
+    /**
+     * El vecino esta fuera de la seccion o es aire. Fuera, lo decide {@code vecino}. (o_-)
+     *
+     * <p>[DELTA] (2026-10-30) Paquete-privado: `MesherGreedy` culea con LA MISMA regla. Si el
+     * greedy tuviera su propia copia, un cambio en una dejaria los dos caminos dibujando distinto y
+     * la diferencia se veria como agujeros solo en uno. (x_x)</p>
+     */
+    static boolean aire(LodSeccion s, Vecino vecino, int x, int y, int z) {
         if (x >= 0 && x < LodSeccion.LADO
                 && y >= 0 && y < LodSeccion.LADO
                 && z >= 0 && z < LodSeccion.LADO) {

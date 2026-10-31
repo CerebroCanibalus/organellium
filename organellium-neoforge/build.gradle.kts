@@ -464,6 +464,13 @@ neoForge {
         providers.systemProperty("organellium.lod.almacen.max").orNull?.let {
             systemProperty("organellium.lod.almacen.max", it)
         }
+        // [DELTA] (2026-10-30) EL MESHER GREEDY (`true` por defecto). Solo en la zona de `runClient`:
+        // el mesher del LOD no corre en los gametests, asi que las dos listas de alla no lo
+        // necesitan. Si algun dia un gametest mesea, hay que anadirlo en LAS TRES (landmine 45: un
+        // `-D` fuera de la lista muere en el daemon y el brazo del banco corre el default). (o_-)
+        providers.systemProperty("organellium.lod.greedy").orNull?.let {
+            systemProperty("organellium.lod.greedy", it)
+        }
         // [DELTA] (2026-10-30) La sonda de bounds de la malla del almacen. Solo en la zona de
         // `runClient` a proposito: es un diagnostico del CLIENTE y ningun A/B la usa, asi que las
         // dos listas de gametest no la necesitan (a diferencia de un flag que se mide). (o_-)

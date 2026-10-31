@@ -93,11 +93,18 @@ class MallaAlmacenTest {
         int quadsUna = solo.nVertices() / 4;
         int quadsDos = dos.nVertices() / 4;
 
-        assertEquals(6 * LodSeccion.LADO * LodSeccion.LADO, quadsUna, "una seccion llena: 6 caras");
+        // [DELTA] (2026-10-30) El numero de quads lo decide el MESHER ACTIVO (greedy o ingenuo), asi
+        // que se le pregunta a el. Lo que este test fija es la COSTURA: que el adaptador culee entre
+        // las dos secciones. Antes decia 6.144 y 10.240 a mano; con el greedy esos numeros son 6 y
+        // 10, y el invariante es el mismo. (o_-)
+        assertEquals(MallaAlmacen.quadsDe(abajo, null), quadsUna,
+                "el adaptador emite lo que cuenta el mesher activo");
 
-        int junta = 2 * LodSeccion.LADO * LodSeccion.LADO;
-        assertEquals(quadsUna * 2 - junta, quadsDos,
-                "la junta se culea por los dos lados (12.288 - 2.048 = 10.240)");
+        MallaVoxel.Vecino tapaArriba = (x, y, z) -> y >= LodSeccion.LADO ? piedra() : Voxel.AIRE;
+        int cara = MallaAlmacen.quadsDe(abajo, null) - MallaAlmacen.quadsDe(abajo, tapaArriba);
+
+        assertEquals(quadsUna * 2 - 2 * cara, quadsDos,
+                "la junta se culea por los dos lados");
     }
 
     /**
@@ -158,7 +165,13 @@ class MallaAlmacenTest {
     void siNoCabeDevuelveNull() {
         LodSeccion s = llena(0, 0, 0, 0);
 
-        assertNull(MallaAlmacen.construir(List.of(s), 100), "6.144 quads no caben en 100 vertices");
+        // [DELTA] (2026-10-30) El tope se calcula con el MESHER ACTIVO: con el greedy la seccion
+        // llena son 6 quads (24 vertices) y un tope fijo de 100 ya no la dejaba fuera. El invariante
+        // es "un vertice menos de los que necesita => null", y ese vale para los dos meshers. (o_-)
+        int vertices = MallaAlmacen.quadsDe(s, null) * 4;
+
+        assertNull(MallaAlmacen.construir(List.of(s), vertices - 1),
+                vertices + " vertices no caben en " + (vertices - 1));
     }
 
     /** Dos origenes distintos en X/Z: revienta en vez de dibujar la mitad en otro sitio. (x_x) */
@@ -207,7 +220,7 @@ class MallaAlmacenTest {
         LodMalla.Malla m = MallaAlmacen.construir(List.of(centro), 4_000_000);
 
         assertNotNull(m);
-        assertEquals(6 * LodSeccion.LADO * LodSeccion.LADO * 4, m.nVertices(),
-                "6 caras de 32x32 quads, 4 vertices cada uno");
+        assertEquals(MallaAlmacen.quadsDe(centro, null) * 4, m.nVertices(),
+                "4 vertices por quad: el numero de quads lo pone el mesher activo");
     }
 }

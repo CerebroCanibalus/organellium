@@ -65,7 +65,34 @@ public final class MallaAlmacen {
     /** Lo que se pinta un bloque que no decide material (piedra): el respaldo de siempre. (o_-) */
     private static final int COLOR_SIN_MATERIAL = 0x7F7F7F;
 
+    /**
+     * [DELTA] (2026-10-30) EL MESHER GREEDY, que es lo que hace pagable el nivel 0 (1 bloque por
+     * voxel, D6). Se enciende por defecto porque con el color PLANO por quad el resultado es el mismo
+     * pixel: un rectangulo de caras coplanares con el mismo (bloque, luz) pinta igual que las N caras
+     * que sustituye. La bandera existe para poder volver al camino viejo en un A/B sin recompilar.
+     * (⌒‿⌒)
+     */
+    private static final boolean GREEDY =
+            !"false".equals(System.getProperty("organellium.lod.greedy", "true"));
+
     private MallaAlmacen() {
+    }
+
+    /**
+     * Cuantos quads aporta esta seccion con el MESHER ACTIVO. Es la cuenta que dimensiona el buffer,
+     * asi que publicarla permite a un test comprobar la fontaneria (vertices = quads x 4) sin fijar
+     * el numero de un mesher concreto: el reparto greedy/ingenuo lo decide `organellium.lod.greedy`.
+     * (o_-)
+     */
+    public static int quadsDe(LodSeccion s, MallaVoxel.Vecino vecino) {
+        return GREEDY ? MesherGreedy.caras(s, vecino) : MallaVoxel.caras(s, vecino);
+    }
+
+    /** Emite con el mesher activo: los dos escriben el MISMO formato (`MallaVoxel.STRIDE`). (o_-) */
+    private static int emitir(LodSeccion s, MallaVoxel.Vecino vecino, int[] out, int desde) {
+        return GREEDY
+                ? MesherGreedy.emitir(s, vecino, out, desde)
+                : MallaVoxel.emitir(s, vecino, out, desde);
     }
 
     /**
@@ -120,7 +147,7 @@ public final class MallaAlmacen {
         int quads = 0;
         int maxQuads = 0;
         for (LodSeccion s : aMallar) {
-            int n = MallaVoxel.caras(s, vecinoDe(s, porClave));
+            int n = quadsDe(s, vecinoDe(s, porClave));
             quads += n;
             maxQuads = Math.max(maxQuads, n);
         }
@@ -143,7 +170,7 @@ public final class MallaAlmacen {
         int nInd = 0;
 
         for (LodSeccion s : aMallar) {
-            int n = MallaVoxel.emitir(s, vecinoDe(s, porClave), scratch, 0);
+            int n = emitir(s, vecinoDe(s, porClave), scratch, 0);
             int yOrigen = s.origenY();
 
             for (int q = 0; q < n; q++) {
