@@ -211,6 +211,28 @@ public final class LodSeccion {
                 | ((long) (sy & MASCARA_COORD));
     }
 
+    /**
+     * [DELTA] (2026-10-31, D1) Las tres coordenadas de una clave, para quien planifica por encima
+     * de la seccion (el LOD arma un corte del quadtree con claves sueltas).
+     *
+     * <p>La extension de signo se hace con el desplazamiento ARITMETICO: `k << 4 >> 44` deja los 20
+     * bits de X abajo CON su signo. Un `>>>` a secas devuelve siempre positivo y una coordenada
+     * negativa se leeria como 1.048.575. (x_x)</p>
+     */
+    public static int nivelDeClave(long k) {
+        return (int) ((k >>> 60) & MASCARA_LVL);
+    }
+
+    /** [DELTA] (D1) X de una clave (con signo). (o_-) */
+    public static int sxDeClave(long k) {
+        return (int) ((k << 4) >> 44);
+    }
+
+    /** [DELTA] (D1) Z de una clave (con signo). (o_-) */
+    public static int szDeClave(long k) {
+        return (int) ((k << 24) >> 44);
+    }
+
     /** Indice local. X contiguo (ver la cabecera). (^o^) */
     public static int indice(int x, int y, int z) {
         return x | (z << 5) | (y << 10);

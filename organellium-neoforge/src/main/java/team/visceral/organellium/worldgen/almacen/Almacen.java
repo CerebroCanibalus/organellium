@@ -45,6 +45,20 @@ public final class Almacen {
     private long presupuesto;
     private int desalojos;
 
+    /**
+     * [DELTA] (2026-10-31, M1) TOTAL CORRIENTE de bytes, para que `desalojar` no recorra el mapa en
+     * cada seccion creada.
+     *
+     * <p>Con `bytes()` exacto (O(n)) y `desalojar` llamado en CADA creacion, el voxelizador pagaba
+     * n recorridos por celda: con miles de secciones eso es O(n^2) en la fase que escribe el mundo.
+     * Ahora el caso normal es O(1) y el recorrido exacto solo se paga cuando de verdad hay que
+     * desalojar. (x_x)</p>
+     *
+     * <p>Se DESVIA hacia arriba cuando una seccion crece (la paleta y la tabla se reasignan al
+     * anadir valores), asi que al entrar en el bucle de desalojo se recalcula exacto una vez. (o_-)</p>
+     */
+    private long usado;
+
     public Almacen(long presupuestoBytes) {
         if (presupuestoBytes <= 0) {
             throw new IllegalArgumentException("presupuesto no positivo: " + presupuestoBytes);
@@ -65,6 +79,7 @@ public final class Almacen {
         if (s == null) {
             s = new LodSeccion(nivel, sx, sy, sz);
             this.mapa.put(key, s);
+            this.usado += s.bytes();
             creado = true;
         }
         this.grupoDe.put(key, key);
@@ -91,6 +106,7 @@ public final class Almacen {
         if (s == null) {
             s = new LodSeccion(nivel, sx, sy, sz);
             this.mapa.put(key, s);
+            this.usado += s.bytes();
             creado = true;
         }
         this.grupoDe.put(key, grupo);
@@ -168,6 +184,7 @@ public final class Almacen {
         this.mapa.remove(key);
         this.orden.remove(key);
         this.grupoDe.remove(key);
+        this.usado -= s.bytes();
         return true;
     }
 
@@ -201,6 +218,29 @@ public final class Almacen {
         return fuera;
     }
 
+    /**
+     * [DELTA] (2026-10-31, D1) Hay ALGUNA seccion terminada de esta columna vertical?
+     *
+     * <p>Es la pregunta que hace el LOD para decidir si puede dibujar a un nivel o tiene que subir
+     * al padre. NO retiene nada y NO toca el orden LRU: es una consulta, no un uso, y retener
+     * 2.000 columnas por pasada para preguntar "hay algo?" seria un churn de refcounts a cambio de
+     * nada. (o_-)</p>
+     *
+     * <p>El barrido es por `sy` (12 secciones a nivel 0, 3 a nivel 2), no por el cubo entero: la
+     * columna es lo que se dibuja. (⌒‿⌒)</p>
+     */
+    public synchronized boolean hayColumna(int nivel, int sx, int sz, int syMin, int syMax) {
+        for (int sy = syMin; sy <= syMax; sy++) {
+            LodSeccion s = this.mapa.get(LodSeccion.clave(nivel, sx, sy, sz));
+
+            if (s != null && s.listo()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** Cambia el presupuesto y desaloja hasta caber. (o_-) */
     public synchronized void ajustar(long presupuestoBytes) {
         if (presupuestoBytes <= 0) {
@@ -228,7 +268,16 @@ public final class Almacen {
         // `size * 256 KB`. Con la seccion paletizada cada una ocupa ~66 KB, asi que contar 256 KB
         // por seccion DESPERDICIABA el 75 % del presupuesto: el almacen desalojaba creyendo que
         // estaba lleno cuando le sobraban tres cuartas partes. (x_x)
-        long usado = bytes();
+        //
+        // Y el total es CORRIENTE: recalcularlo aqui recorreria el mapa entero en cada seccion
+        // creada, o sea O(n^2) en la fase que escribe el mundo. El exacto se paga UNA vez, y solo
+        // cuando de verdad hay que desalojar. (o_-)
+        long usado = this.usado;
+
+        if (usado > this.presupuesto) {
+            usado = bytes();
+            this.usado = usado;
+        }
 
         while (usado > this.presupuesto) {
             Long candidato = null;
@@ -268,6 +317,8 @@ public final class Almacen {
                 this.grupoDe.remove(k);
                 this.desalojos++;
             }
+
+            this.usado = usado;
         }
     }
 

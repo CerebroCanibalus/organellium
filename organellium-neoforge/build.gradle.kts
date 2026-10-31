@@ -464,6 +464,29 @@ neoForge {
         providers.systemProperty("organellium.lod.almacen.max").orNull?.let {
             systemProperty("organellium.lod.almacen.max", it)
         }
+        // [DELTA] (2026-10-31, D1) LAS BANDAS. Se anaden a LAS TRES zonas (landmine 45: un `-D` fuera
+        // de la lista blanca muere en el daemon y el brazo del banco corre el default, asi que un A/B
+        // de bandas compararia dos veces el mismo camino y diria "neutro"). (x_x)
+        providers.systemProperty("organellium.lod.almacen.banda0").orNull?.let {
+            systemProperty("organellium.lod.almacen.banda0", it)
+        }
+        providers.systemProperty("organellium.lod.almacen.banda1").orNull?.let {
+            systemProperty("organellium.lod.almacen.banda1", it)
+        }
+        providers.systemProperty("organellium.lod.almacen.pedidas").orNull?.let {
+            systemProperty("organellium.lod.almacen.pedidas", it)
+        }
+        // [DELTA] (2026-10-31, D1) LA CAMARA DE LAS CAPTURAS, tambien aqui. `shot.altura` y
+        // `shot.pitch` viven en la lista de "huerfanos", que NO es la de `runClient`: MEDIDO 31-10,
+        // dos capturas con `-Dorganellium.shot.altura=40` y `=180` salieron IDENTICAS porque el
+        // flag moria en el daemon y la camara se quedaba en el default (30/25). Sin la altura no se
+        // puede juzgar el LOD desde el suelo, que es donde se ve la costura con los chunks. (x_x)
+        providers.systemProperty("organellium.shot.altura").orNull?.let {
+            systemProperty("organellium.shot.altura", it)
+        }
+        providers.systemProperty("organellium.shot.pitch").orNull?.let {
+            systemProperty("organellium.shot.pitch", it)
+        }
         // [DELTA] (2026-10-30) EL MESHER GREEDY (`true` por defecto). Solo en la zona de `runClient`:
         // el mesher del LOD no corre en los gametests, asi que las dos listas de alla no lo
         // necesitan. Si algun dia un gametest mesea, hay que anadirlo en LAS TRES (landmine 45: un
@@ -1942,7 +1965,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.almacen.radio",
                 "organellium.lod.almacen.nivel",
                 "organellium.lod.almacen.cada",
-                "organellium.lod.almacen.max"
+                "organellium.lod.almacen.max",
+                // [DELTA] (2026-10-31, D1) Las bandas por nivel, en las tres zonas. (o_-)
+                "organellium.lod.almacen.banda0",
+                "organellium.lod.almacen.banda1",
+                "organellium.lod.almacen.pedidas"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
@@ -2090,7 +2117,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.almacen.radio",
                 "organellium.lod.almacen.nivel",
                 "organellium.lod.almacen.cada",
-                "organellium.lod.almacen.max"
+                "organellium.lod.almacen.max",
+                // [DELTA] (2026-10-31, D1) Las bandas por nivel, en las tres zonas. (o_-)
+                "organellium.lod.almacen.banda0",
+                "organellium.lod.almacen.banda1",
+                "organellium.lod.almacen.pedidas"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
