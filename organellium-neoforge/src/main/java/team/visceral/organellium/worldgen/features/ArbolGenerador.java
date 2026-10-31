@@ -120,8 +120,15 @@ public final class ArbolGenerador {
             // disco flotando sobre un tronco pelado. Ahora crece hacia la copa y el casquete superior es
             // el mas ancho, como vanilla. Mismo cambio en rboles.cl o difs=0 se rompe. (x_x)
             int r = r0 - (alto - dy) / 2 + (dy == alto ? extraCopa : 0);
+            // [DELTA] (2026-10-30) ERA `break` Y TENIA QUE SER `continue`: la copa crece hacia
+            // arriba, asi que las capas BAJAS son las de radio negativo (las de arriba, las anchas,
+            // estan bien). Con `break`, el primer arbol de copa pequena (pino, radioCopa=1) abortaba
+            // la copa ENTERA en su primera capa => copa vacia. MEDIDO: el volumen de 10.000 arboles
+            // cayo de 530.863 a 482.855 y el test lo cazo. `continue` salta solo esa capa y deja
+            // crecer el resto; NO se clampa el radio a 1, que daria copas mas gordas que vanilla.
+            // Mismo cambio en `arboles.cl` o `difs=0` se rompe. (x_x)
             if (r < 0) {
-                break;
+                continue;
             }
             for (int dx = -r; dx <= r; dx++) {
                 for (int dz = -r; dz <= r; dz++) {
