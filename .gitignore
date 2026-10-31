@@ -5,7 +5,12 @@ bin/
 eclipse
 run
 runs
-libs
+libs/*
+# [DELTA] (2026-10-30) EL JAR DE FLYWHEEL SI SE TRACKEA: es `compileOnly` del mixin de compat y sin
+# el, un WORKTREE no compila (`BackendManagerImplMixin` no resuelve `dev.engine_room.flywheel`).
+# Costo dos agentes parados (B3 lo "restauro" a mano, B5 se planto). 873 KB y el repo ya trackea
+# los jars de `mods-compat/`. (o_O)
+!organellium-neoforge/libs/flywheel-neoforge-1.21.1-1.0.6.jar
 media
 __pycache__
 *.pyc
