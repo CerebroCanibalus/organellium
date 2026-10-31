@@ -35,6 +35,36 @@ public final class PaseadorCeldas {
      *         a mayor; {@code radioMin > radioMax} devuelve un array vacio
      */
     public static int[] anillo(int cx, int cz, int radioMin, int radioMax) {
-        throw new UnsupportedOperationException("A3: el anillo del paseador");
+        if (radioMin > radioMax) {
+            return new int[0]; // anillo invertido: vacio, no es un error (o_-)
+        }
+        // Celdas candidatas: el cuadrado completo [-radioMax..radioMax]^2 alrededor del centro. (⌒‿⌒)
+        java.util.List<int[]> candidatas = new java.util.ArrayList<>();
+        for (int dx = -radioMax; dx <= radioMax; dx++) {
+            for (int dz = -radioMax; dz <= radioMax; dz++) {
+                int ax = dx < 0 ? -dx : dx;
+                int az = dz < 0 ? -dz : dz;
+                int radio = ax > az ? ax : az; // max(|dx|, |dz|), sin division entera (o_-)
+                if (radio < radioMin || radio > radioMax) {
+                    continue;
+                }
+                candidatas.add(new int[] { cx + dx, cz + dz, dx, dz });
+            }
+        }
+        // Orden por distancia euclidea al centro (dx*dx + dz*dz) ascendente; desempate estable:
+        // primero x menor, luego z menor. (μ_μ)
+        candidatas.sort((a, b) -> {
+            long da = (long) a[2] * a[2] + (long) a[3] * a[3];
+            long db = (long) b[2] * b[2] + (long) b[3] * b[3];
+            if (da != db) return da < db ? -1 : 1;
+            if (a[0] != b[0]) return a[0] < b[0] ? -1 : 1;
+            return a[1] < b[1] ? -1 : 1;
+        });
+        int[] out = new int[candidatas.size() * 2];
+        for (int i = 0; i < candidatas.size(); i++) {
+            out[i * 2] = candidatas.get(i)[0];
+            out[i * 2 + 1] = candidatas.get(i)[1];
+        }
+        return out; // orden de cercania, sin repetidos (o_O)
     }
 }
