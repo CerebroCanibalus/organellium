@@ -2,8 +2,8 @@
 //
 // EL ALMACEN: el mapa de secciones del LOD con presupuesto.
 //
-// ESQUELETO. La semantica esta escrita aqui y en AlmacenTest; el cuerpo lo pone B1.
-// No se cambia ninguna firma publica: el test es el contrato. (o_-)
+// La semantica esta escrita aqui y en AlmacenTest + AlmacenGruposTest; el test es el contrato.
+// No se cambia ninguna firma publica sin cambiar el test primero. (o_-)
 //
 // POR QUE EXISTE: hoy el terreno vive en el chunk y se tira al cerrarlo. Este es el unico sitio
 // donde vive de verdad, y por eso es **regenerable**: el mundo es determinista, asi que desalojar
@@ -14,13 +14,20 @@
 // memoria es un aviso, tirar una seccion viva es leer basura. Desalojar la saca del mapa; la
 // referencia ya entregada sigue viva hasta que el GC la recoja: eso es deliberado, no un descuido.
 //
+// DESALOJO POR GRUPO (A3, 30-10): una celda del kombinat son 48 secciones y se van JUNTAS. MEDIDO:
+// 48 celdas escritas y 13 secciones desalojadas sueltas = trozos de celda, y el LOD dibuja un
+// agujero de 32 bloques en medio de terreno que si tiene. Un grupo con UNA seccion viva tampoco se
+// puede desalojar (se salta entero y se busca otro). (o_O)
+//
 // QUIEN LLAMA A retener()/soltar(): el que LEE una seccion mientras otro hilo puede pedirla
 // (el mesher, el extractor). El que la ESCRIBE (el kombinat) la pide y escribe en el acto, sin
 // retener. Por eso `seccion()` NO retiene sola: si lo hiciera, cada consulta seria una fuga. (⌒‿⌒)
 package team.visceral.organellium.worldgen.almacen;
 
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedList;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 import team.visceral.organellium.worldgen.lod.LodSeccion;
@@ -31,6 +38,8 @@ import team.visceral.organellium.worldgen.lod.LodSeccion;
 public final class Almacen {
 
     private final ConcurrentHashMap<Long, LodSeccion> mapa = new ConcurrentHashMap<>();
+    /** [DELTA] (A3) clave de seccion -> clave de grupo. Sin grupo, la seccion es su propio grupo. (o_-) */
+    private final ConcurrentHashMap<Long, Long> grupoDe = new ConcurrentHashMap<>();
     private final Deque<Long> orden = new LinkedList<>();
 
     private long presupuesto;
@@ -46,6 +55,8 @@ public final class Almacen {
     /**
      * Devuelve la seccion, creandola si falta. Pedir dos veces la misma clave devuelve la MISMA
      * instancia. Marca la seccion como la mas recientemente usada. (^o^)
+     *
+     * <p>Equivale a un grupo de una sola seccion: cada una se desaloja por su cuenta. (o_-)</p>
      */
     public synchronized LodSeccion seccion(int nivel, int sx, int sy, int sz) {
         long key = LodSeccion.clave(nivel, sx, sy, sz);
@@ -56,6 +67,7 @@ public final class Almacen {
             this.mapa.put(key, s);
             creado = true;
         }
+        this.grupoDe.put(key, key);
         tocar(key);
         if (creado) {
             desalojar(key);
@@ -69,10 +81,24 @@ public final class Almacen {
      * no se va. Sin esto, una celda puede quedar a medias y el LOD dibuja un agujero de 32 bloques
      * en medio de terreno que si esta. (o_O)
      *
-     * <p>El 4-argumentos equivale a un grupo de una sola seccion (cada una va por su cuenta). (o_-)</p>
+     * <p>Si la seccion ya existia, el grupo que manda es el del ULTIMO que la pidio. Hoy el unico que
+     * pide con grupo es el voxelizador (siempre el mismo por celda), asi que no hay ambiguedad. (o_-)</p>
      */
     public synchronized LodSeccion seccion(int nivel, int sx, int sy, int sz, long grupo) {
-        return seccion(nivel, sx, sy, sz);   // A3: agrupar de verdad
+        long key = LodSeccion.clave(nivel, sx, sy, sz);
+        boolean creado = false;
+        LodSeccion s = this.mapa.get(key);
+        if (s == null) {
+            s = new LodSeccion(nivel, sx, sy, sz);
+            this.mapa.put(key, s);
+            creado = true;
+        }
+        this.grupoDe.put(key, grupo);
+        tocar(key);
+        if (creado) {
+            desalojar(key);
+        }
+        return s;
     }
 
     /** Consulta sin crear. {@code null} si no esta. (o_-) */
@@ -126,6 +152,14 @@ public final class Almacen {
         this.orden.addLast(key);
     }
 
+    /**
+     * Saca secciones hasta caber. La unidad es el GRUPO: se busca el grupo mas viejo de la LRU cuyas
+     * secciones sean TODAS desalojables y se va entero. (x_x)
+     *
+     * <p>El barrido es O(n) por candidata y n esta acotado por el presupuesto (1024 secciones con el
+     * defecto): no hace falta nada mas fino, y una estructura por grupo costaria mas de lo que
+     * ahorra. (o_-)</p>
+     */
     private void desalojar(Long excluir) {
         while ((long) this.mapa.size() * LodSeccion.BYTES > this.presupuesto) {
             Long candidato = null;
@@ -134,17 +168,46 @@ public final class Almacen {
                     continue;
                 }
                 LodSeccion sec = this.mapa.get(k);
-                if (sec != null && sec.refs() == 0) {
-                    candidato = k;
+                if (sec == null || sec.refs() != 0) {
+                    continue;
+                }
+                Long grupo = this.grupoDe.getOrDefault(k, k);
+                if (grupoEnteroDesalojable(grupo)) {
+                    candidato = grupo;
                     break;
                 }
             }
             if (candidato == null) {
-                break;
+                break;   // todo lo que queda esta vivo: mejor pasarse de memoria que tirar algo vivo (o_O)
             }
-            this.mapa.remove(candidato);
-            this.orden.remove(candidato);
-            this.desalojos++;
+
+            // Recoger primero y borrar despues: no se toca el mapa mientras se recorre. (x_x)
+            List<Long> aBorrar = new ArrayList<>();
+            for (Long k : this.mapa.keySet()) {
+                if (candidato.equals(this.grupoDe.getOrDefault(k, k))) {
+                    aBorrar.add(k);
+                }
+            }
+            for (Long k : aBorrar) {
+                this.mapa.remove(k);
+                this.orden.remove(k);
+                this.grupoDe.remove(k);
+                this.desalojos++;
+            }
         }
+    }
+
+    /** Todas las secciones del grupo tienen {@code refs == 0}. (o_-) */
+    private boolean grupoEnteroDesalojable(Long grupo) {
+        for (Long k : this.mapa.keySet()) {
+            if (!grupo.equals(this.grupoDe.getOrDefault(k, k))) {
+                continue;
+            }
+            LodSeccion s = this.mapa.get(k);
+            if (s == null || s.refs() != 0) {
+                return false;
+            }
+        }
+        return true;
     }
 }
