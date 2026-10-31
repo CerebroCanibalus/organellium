@@ -160,7 +160,34 @@ public final class FuenteAlmacen {
      */
     private static int huerfanas;
 
-    /** [DELTA] (D1) Distancia de la columna mas lejana dibujada en la ultima pasada, en bloques. */
+    // [DELTA] (2026-10-31) DONDE ESTA EL HUECO. La sonda de conteo decia CUANTAS columnas no
+    // tienen datos, pero no DONDE: con eso no se puede distinguir "el productor no ha llegado" de
+    // "la costura esta mal" de "el LOD dibuja donde el chunk real ya dibujaba". MEDIDO 31-10: el
+    // usuario vio un hueco ENTRE el terreno real y el LOD, y con estos contadores se ve si el hueco
+    // es de datos (huerfanas) o de cobertura (vacias: el LOD lo tapa y el chunk real NO esta). (o_O)
+    private static final int PASO_HIST = 64;
+    private static final int BUCKETS = 20;   // hasta 1.280 bloques
+
+    /** Columnas DIBUJADAS por el LOD, por cubo de distancia. (o_) */
+    private static final int[] histDibuja = new int[BUCKETS];
+
+    /** Columnas HUERFANAS (el almacen no tiene datos en ningun nivel), por cubo. (o_) */
+    private static final int[] histHuerfana = new int[BUCKETS];
+
+    /** Columnas que el LOD NO dibuja porque el chunk real las cubre. (o_) */
+    private static final int[] histTapada = new int[BUCKETS];
+
+    /**
+     * [DELTA] (2026-10-31) COLUMNAS QUE NADIE DIBUJA: dentro del area de chunks segun la
+     * geometria, pero SIN chunk real cargado. Es el hueco literal que se ve en la captura: el LOD
+     * las salta (estan "tapadas") y el terreno real no esta, asi que no hay nada ahi. (x_x)
+     */
+    private static final int[] histVacia = new int[BUCKETS];
+
+    /** Cuantas celdas del anillo quedaron sin nadie que las dibuje. (o_) */
+    private static int sinCubrir;
+
+    /** [DELTA] (2026-10-31) Distancia de la columna mas lejana dibujada en la ultima pasada, en bloques. */
     private static int extensionReal;
 
     /**
@@ -242,25 +269,83 @@ public final class FuenteAlmacen {
     }
 
     /**
-     * [DELTA] Algo de esta seccion cae FUERA del circulo de chunks?
+     * [DELTA] (2026-10-31) ¿ESTA LA CELDA CUBIERTA POR CHUNKS REALES?
      *
-     * <p>El area de chunks es un circulo de `vista` chunks de radio; las secciones son cuadrados.
-     * Filtrar por distancia al CENTRO dejaria fuera secciones cuyo pico exterior sobresale (las
-     * diagonales) y eso es un agujero; filtrar por "toda dentro" taparia terreno de vanilla. La
-     * regla es la esquina MAS LEJANA: si sobresale, se dibuja. (x_x)</p>
+     * <p><b>LA GEOMETRIA MIENTE.</b> El filtro viejo era un CIRCULO del radio de la vista del
+     * cliente ({@code mc.options.renderDistance()}), pero los chunks que hay son los que el
+     * SERVIDOR manda: con el servidor en vista 9 y el cliente en 16, el anillo de 144..256 bloques
+     * NO TIENE CHUNKS, y el LOD lo daba por cubierto =&gt; <b>un hueco de 64 bloques</b> entre el
+     * terreno real y el LOD. MEDIDO 31-10 con el histograma: 54 columnas en 192..256 con `V=54`
+     * (nadie las dibuja) y el log del servidor diciendo "Changing view distance to 16, from 9".
+     * O sea: la geometria decia "cubierto" y la realidad decia "vacio". (x_x)</p>
+     *
+     * <p>La regla nueva pregunta a la REALIDAD: se cuentan los chunks CARGADOS de la celda.
+     *  - todos cargados: el terreno real la cubre entera, el LOD no la dibuja (nada de doble
+     *    dibujo, que es lo que se quiere);
+     *  - ninguno cargado: <b>NADIE</b> la dibuja, el LOD la dibuja (se tapa el hueco);
+     *  - a medias: gana el lado que mira a la camara; si ese chunk esta, el terreno real gana
+     *    (nada de doble dibujo); si no, el LOD dibuja (nada de hueco). (o_O)</p>
+     *
+     * <p>LA REFERENCIA (Distant Horizons, `LodQuadTree`): DH no resuelve la costura con una
+     * geometria, la resuelve porque <b>el LOD fino se extrae del chunk real</b>
+     * (`LodDataBuilder.createFromChunk` lee los heightmaps del chunk) y porque dibuja el LOD en su
+     * PROPIA textura con un near plane al 90 % de la vista de vanilla: en la franja de solape el LOD
+     * queda DETRAS del terreno real en el z-buffer, no encima. Aqui no hay framebuffer propio, asi
+     * que el solape se resuelve con la pregunta al chunk real. (o_O)</p>
      */
-    private static boolean fueraDeLosChunks(int sx, int sz, int lado,
-                                            double camX, double camZ, int vistaBloques) {
-        double x0 = (double) sx * lado;
-        double z0 = (double) sz * lado;
-        double x1 = x0 + lado;
-        double z1 = z0 + lado;
+    private static boolean tapadaPorChunks(Minecraft mc, int sx, int sz, int nc,
+                                            double camX, double camZ) {
+        return tapadaPorChunks(mc, sx, sz, nc, camX, camZ, chunksCargados(mc, sx, sz, nc));
+    }
 
-        double lejos = Math.max(
-                Math.max(lejos2(x0, z0, camX, camZ), lejos2(x1, z0, camX, camZ)),
-                Math.max(lejos2(x0, z1, camX, camZ), lejos2(x1, z1, camX, camZ)));
+    /** Igual, con el numero de chunks cargados ya contado (el bucle caliente lo cuenta una vez). (o_-) */
+    private static boolean tapadaPorChunks(Minecraft mc, int sx, int sz, int nc,
+                                            double camX, double camZ, int cargados) {
+        if (cargados == nc * nc) {
+            return true;   // el terreno real la cubre ENTERA (o_-)
+        }
 
-        return lejos > (double) vistaBloques * vistaBloques;
+        if (cargados == 0) {
+            return false;  // no hay chunk: NADIE la dibuja (este era el hueco) (x_x)
+        }
+
+        return chunkDeLaCamaraCargado(mc, sx, sz, nc, camX, camZ);
+    }
+
+    /**
+     * [DELTA] (2026-10-31) EL CHUNK DE LA CELDA QUE MIRA A LA CAMARA: el que decide la costura.
+     *
+     * <p>Cuando la celda esta a medias, la costura la decide el lado que mira al jugador: si ese
+     * chunk esta, el terreno real gana (y el LOD no dibuja encima: nada de doble geometria); si no
+     * esta, el LOD dibuja (y no queda nada sin dibujar). (o_O)</p>
+     */
+    private static boolean chunkDeLaCamaraCargado(Minecraft mc, int sx, int sz, int nc,
+                                                  double camX, double camZ) {
+        if (mc.level == null) {
+            return false;
+        }
+
+        int cx0 = sx * nc;
+        int cz0 = sz * nc;
+        int mejorX = cx0;
+        int mejorZ = cz0;
+        double mejor = Double.MAX_VALUE;
+
+        for (int i = 0; i < nc; i++) {
+            for (int j = 0; j < nc; j++) {
+                double dx = (cx0 + i + 0.5) * 16.0 - camX;
+                double dz = (cz0 + j + 0.5) * 16.0 - camZ;
+                double d = dx * dx + dz * dz;
+
+                if (d < mejor) {
+                    mejor = d;
+                    mejorX = cx0 + i;
+                    mejorZ = cz0 + j;
+                }
+            }
+        }
+
+        return mc.level.getChunkSource().hasChunk(mejorX, mejorZ);
     }
 
     /** Distancia al cuadrado, para no hacer raices en un bucle. (o_-) */
@@ -269,6 +354,69 @@ public final class FuenteAlmacen {
         double dz = z - camZ;
 
         return dx * dx + dz * dz;
+    }
+
+    /** El cubo del histograma al que cae una distancia (en bloques). (o_-) */
+    private static int cubo(double dist) {
+        int b = (int) (dist / PASO_HIST);
+        return b >= BUCKETS ? BUCKETS - 1 : Math.max(0, b);
+    }
+
+    /**
+     * [DELTA] (2026-10-31) CUANTOS CHUNKS REALES HAY EN LA CELDA.
+     *
+     * <p>La celda del LOD a nivel {@code n} cubre {@code nc}x{@code nc} chunks. Se cuentan los que
+     * el cliente tiene CARGADOS (no los que la geometria dice que deberia haber): la diferencia
+     * entre las dos cosas es justo el hueco que se ve en la captura. (x_x)</p>
+     */
+    private static int chunksCargados(Minecraft mc, int sx, int sz, int nc) {
+        if (mc.level == null) {
+            return 0;
+        }
+
+        int cx0 = sx * nc;
+        int cz0 = sz * nc;
+        int n = 0;
+
+        for (int i = 0; i < nc; i++) {
+            for (int j = 0; j < nc; j++) {
+                if (mc.level.getChunkSource().hasChunk(cx0 + i, cz0 + j)) {
+                    n++;
+                }
+            }
+        }
+
+        return n;
+    }
+
+    /**
+     * [DELTA] (2026-10-31) EL HISTOGRAMA EN UNA LINEA: por cubo de distancia, cuantas columnas se
+     * DIBUJAN (D), cuantas NO TIENEN DATOS (H), cuantas tapa el chunk real (T) y cuantas NO DIBUJA
+     * NADIE (V). Solo los cubos con algo, para que la linea se lea. (o_O)
+     */
+    private static String histograma() {
+        StringBuilder sb = new StringBuilder();
+
+        for (int b = 0; b < BUCKETS; b++) {
+            int d = histDibuja[b];
+            int h = histHuerfana[b];
+            int t = histTapada[b];
+            int v = histVacia[b];
+
+            if (d == 0 && h == 0 && t == 0 && v == 0) {
+                continue;
+            }
+
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+
+            sb.append(b * PASO_HIST).append('-').append((b + 1) * PASO_HIST)
+                    .append(":D").append(d).append("/H").append(h)
+                    .append("/T").append(t).append("/V").append(v);
+        }
+
+        return sb.length() == 0 ? "hist=vacio" : "hist=" + sb;
     }
 
     /**
@@ -324,6 +472,11 @@ public final class FuenteAlmacen {
         vacias = 0;
         tapadasLocal = 0;
         huerfanas = 0;
+        sinCubrir = 0;
+        java.util.Arrays.fill(histDibuja, 0);
+        java.util.Arrays.fill(histHuerfana, 0);
+        java.util.Arrays.fill(histTapada, 0);
+        java.util.Arrays.fill(histVacia, 0);
         extensionReal = 0;   // [DELTA] (D1) se recalcula en cada pasada, no se hereda la anterior (o_-)
         reusadas = 0;   // POR PASA, no acumulado: si no, la sonda no dice nada (o_-)
 
@@ -469,6 +622,7 @@ public final class FuenteAlmacen {
             }
 
             int lado = ladoBloques(nivel);
+            int nc = ladoChunks(nivel);
             int centroSx = LodSeccion.seccionDe(Mth.floor(camX), nivel);
             int centroSz = LodSeccion.seccionDe(Mth.floor(camZ), nivel);
 
@@ -498,12 +652,25 @@ public final class FuenteAlmacen {
                     continue;
                 }
 
-                // [DELTA] LAS QUE LOS CHUNKS YA CUBREN ENTERAS NO SE DIBUJAN. Tapar el terreno bueno
-                // de vanilla con el LOD es el peor cambio posible: MEDIDO 30-10, con `desde=0` la
-                // captura salio cubierta de bloques de 2 bloques con el bosque de verdad detras. (x_x)
-                if (!fueraDeLosChunks(sx, sz, lado, camX, camZ, vistaBloques)) {
+                // [DELTA] (2026-10-31) LA COBERTURA LA DECIDE LA REALIDAD, NO LA GEOMETRIA. Ver
+                // `tapadaPorChunks`: con el circulo de la vista del cliente el LOD daba por
+                // cubierto un anillo de 64 bloques que el servidor NO habia enviado => un hueco
+                // entre el terreno real y el LOD. MEDIDO 31-10: `V54` (54 columnas sin nadie que las
+                // dibuje) en la banda 192..256. (x_x)
+                int cargados = chunksCargados(mc, sx, sz, nc);
+                boolean tapada = tapadaPorChunks(mc, sx, sz, nc, camX, camZ, cargados);
+
+                if (tapada) {
                     tapadasLocal++;
+                    histTapada[cubo(dist)]++;
                     continue;
+                }
+
+                if (cargados == 0) {
+                    // [DELTA] NADIE MAS DIBUJA ESTA COLUMNA (no hay chunk real): el LOD toma el
+                    // relevo. Antes esto se llamaba "tapada" y el terreno no aparecia. (o_O)
+                    sinCubrir++;
+                    histVacia[cubo(dist)]++;
                 }
 
                 // Se pide ANTES de mirar si hay datos: la primera vez no los hay (el deposito acaba
@@ -534,9 +701,14 @@ public final class FuenteAlmacen {
                 if (n > NIVEL_MAX) {
                     // No hay datos en NINGUN nivel: esto si es un agujero, y se publica. (o_-)
                     huerfanas++;
+                    histHuerfana[cubo(dist)]++;
                     continue;
                 }
 
+                // [DELTA] (2026-10-31) El histograma marca la CANDIDATA (antes del corte por
+                // presupuesto): si aqui hay un cero donde deberia haber columnas, el problema es de
+                // DATOS (el productor no ha llegado), no del presupuesto. (o_O)
+                histDibuja[cubo(dist)]++;
                 elegidas.add(LodSeccion.clave(n, px, 0, pz));
             }
         }
@@ -618,7 +790,7 @@ public final class FuenteAlmacen {
                 int sx = LodSeccion.sxDeClave(k);
                 int sz = LodSeccion.szDeClave(k);
 
-                if (!fueraDeLosChunks(sx, sz, ladoBloques(n), camX, camZ, vistaBloques)) {
+                if (tapadaPorChunks(mc, sx, sz, ladoChunks(n), camX, camZ)) {
                     continue;   // vanilla ya lo cubre entero (o_-)
                 }
 
@@ -683,7 +855,7 @@ public final class FuenteAlmacen {
         }
 
         // El padre es mas grueso y puede caer ENTERO dentro de los chunks. (x_x)
-        if (!fueraDeLosChunks(px, pz, ladoBloques(m), camX, camZ, vistaBloques)) {
+        if (tapadaPorChunks(mc, px, pz, ladoChunks(m), camX, camZ)) {
             return;
         }
 
@@ -920,11 +1092,12 @@ public final class FuenteAlmacen {
         return String.format(
                 "almacen=%s nivel<=%d banda0=%d banda1=%d radio=%d columnas=%d reusadas=%d"
                         + " tapadas=%d sinDatos=%d huerfanas=%d saltadas=%d verts=%d ms=%d"
-                        + " porNivel=%d/%d/%d cerca=%d lejos=%d",
+                        + " porNivel=%d/%d/%d cerca=%d lejos=%d sinCubrir=%d",
                 ON ? "on" : "off", NIVEL_MAX, BANDA0, BANDA1, RADIO, columnas, reusadas, tapadas,
                 sinDatos, huerfanas, saltadas, vertices, ms,
                 porNivel[0], porNivel[1], porNivel[2],
-                masCerca == Integer.MAX_VALUE ? -1 : masCerca, masLejos);
+                masCerca == Integer.MAX_VALUE ? -1 : masCerca, masLejos, sinCubrir)
+                + " " + histograma();
     }
 
     /**
