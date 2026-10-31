@@ -77,8 +77,13 @@ class MipsTest {
     }
 
     /**
-     * TRANSPOSICION: el voxel (31,31,31) del hijo (1,1,1) cae en el (15,15,15) del padre, y en
+     * TRANSPOSICION: el voxel (31,31,31) del hijo (1,1,1) cae en el (31,31,31) del padre, y en
      * ninguno mas. Es el fallo clasico del mip: el mundo se ve bien pero corrido. (x_x)
+     *
+     * <p>OJO, AQUI SE FALLO EL 30-10: la primera version de este test pedia el (15,15,15) y estaba
+     * mal. El padre cubre el DOBLE de bloques, asi que sus 32 voxels necesitan 64 voxels de hijo: los
+     * 16 primeros voxels del padre salen del hijo de offset 0 y los 16 ultimos del offset 1. El voxel
+     * 31 del hijo 1 es el 31 del padre, no el 15. (o_O)</p>
      */
     @Test
     void laGeometriaNoSeDesplaza() {
@@ -90,9 +95,31 @@ class MipsTest {
         Mips.reducir(a, destino);
 
         int oro = PaletaLod.id(Blocks.GOLD_BLOCK.defaultBlockState());
-        assertEquals(oro, Voxel.bloque(destino.obtener(15, 15, 15)), "el voxel 31 -> el 15");
-        assertEquals(Voxel.AIRE, destino.obtener(14, 15, 15), "el vecino de abajo no lo recibe");
+        assertEquals(oro, Voxel.bloque(destino.obtener(31, 31, 31)), "el voxel 31 -> el 31");
+        assertEquals(Voxel.AIRE, destino.obtener(30, 31, 31), "el vecino de abajo no lo recibe");
         assertEquals(1, destino.noAire(), "UN solo voxel con bloque en todo el padre");
+    }
+
+    /**
+     * EL HUECO QUE DEJO EL TEST ANTERIOR: el hijo se elige por los bits ALTOS del voxel del padre
+     * (16 voxels de padre por hijo). Un bloque en el (0,0,0) del hijo (1,0,0) tiene que salir en el
+     * (16,0,0) del padre. Si el implementador liga el hijo a `dx`/`dy`/`dz` (lo natural si lee "de
+     * los ocho hijos"), el bloque aparece en el (0,0,0) y este test lo caza. (o_O)
+     */
+    @Test
+    void elHijoSeEligePorLosBitsAltos() {
+        Almacen a = almacen();
+        LodSeccion hijo = a.seccion(0, 1, 0, 0);
+        hijo.poner(0, 0, 0, voxel(Blocks.GOLD_BLOCK.defaultBlockState()));
+
+        LodSeccion destino = new LodSeccion(1, 0, 0, 0);
+        Mips.reducir(a, destino);
+
+        int oro = PaletaLod.id(Blocks.GOLD_BLOCK.defaultBlockState());
+        assertEquals(oro, Voxel.bloque(destino.obtener(16, 0, 0)),
+                "el hijo +X empieza en el voxel 16");
+        assertEquals(Voxel.AIRE, destino.obtener(0, 0, 0), "el origen NO lo recibe");
+        assertEquals(1, destino.noAire(), "UN solo voxel con bloque");
     }
 
     /** Opaco gana a no-opaco: la piedra del lado tapa el agua. (⌒‿⌒) */
