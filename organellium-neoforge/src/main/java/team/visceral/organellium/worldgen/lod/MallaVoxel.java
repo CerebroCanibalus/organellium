@@ -10,10 +10,18 @@
 // FUERA de la seccion cuenta como aire: suponerlo solido ahorra quads pero ABRE AGUJEROS en la
 // costura entre secciones, y un agujero se ve; el sobre-dibujo de una cara tapada, no. (⌒‿⌒)
 //
+// PERO EL SOBRE-DIBUJO TAMBIEN SE PAGA: una celda son SEIS secciones de nivel 1 apiladas, y sin
+// mirar al vecino cada junta entre dos secciones solidas emite un plano de 32x32 por los dos lados.
+// MEDIDO en el papel: 5 juntas x 2 x 1.024 = 10.240 quads invisibles por celda, 640 KB, y a 289
+// celdas no cabe en la arena de 16 MB. Por eso el `Vecino` existe: el que mesea un GRUPO de
+// secciones puede culear tambien en la frontera. (x_x)
+//
 // EL FORMATO DE SALIDA: `STRIDE` ints por quad, en este orden:
-//   [x0,y0,z0, x1,y1,z1, x2,y2,z2, x3,y3,z3, cara, bloque]
+//   [x0,y0,z0, x1,y1,z1, x2,y2,z2, x3,y3,z3, cara, bloque, luz]
 // Las esquinas van en BLOQUES LOCALES a la seccion (0..32*bloquesPorVoxel) y en sentido
-// antihorario visto desde FUERA. `cara` es el indice de la normal (ver CARA_*). (o_-)
+// antihorario visto desde FUERA. `cara` es el indice de la normal (ver CARA_*). `luz` es la luz de
+// cielo del voxel (0..15) y viaja en el quad porque pintar la cara necesita el dato: sin el habria
+// que volver a buscar el voxel desde las coordenadas, que es fragil. (o_-)
 //
 // EL WINDING ES LO QUE MAS SE FALLA (landmine 31): un quad con los vertices al reves tiene la normal
 // invertida, la GPU lo descarta por culling, y el terreno se ve HUECO POR DENTRO. Las tablas de
@@ -33,8 +41,27 @@ public final class MallaVoxel {
     public static final int CARA_MAS_Z = 4;
     public static final int CARA_MENOS_Z = 5;
 
-    /** Ints por quad: 12 de esquinas + la cara + el bloque. (o_-) */
-    public static final int STRIDE = 14;
+    /** Ints por quad: 12 de esquinas + la cara + el bloque + la luz. (o_-) */
+    public static final int STRIDE = 15;
+
+    /** Desplazamientos dentro del quad, por nombre, para no contar a mano en dos sitios. (o_-) */
+    public static final int IDX_CARA = 12;
+    public static final int IDX_BLOQUE = 13;
+    public static final int IDX_LUZ = 14;
+
+    /**
+     * [DELTA] (A3) Lo que hay al otro lado de la frontera de la seccion.
+     *
+     * <p>Las coordenadas son LOCALES a la seccion y pueden estar fuera de {@code 0..LADO-1}: es el
+     * llamador quien sabe que seccion hay ahi. Sin vecino (o con uno que devuelva aire) el
+     * comportamiento es el de siempre y no se culea la costura. (o_-)</p>
+     */
+    @FunctionalInterface
+    public interface Vecino {
+
+        /** @return el voxel en coordenadas locales, posiblemente fuera de rango */
+        long en(int x, int y, int z);
+    }
 
     /** El vecino de cada cara. (o_-) */
     private static final int[] DX = {1, -1, 0, 0, 0, 0};
@@ -58,10 +85,14 @@ public final class MallaVoxel {
     }
 
     /**
-     * Cuantas caras visibles tiene la seccion: por cada voxel no-aire, cada una de sus 6 caras cuenta
-     * si el vecino es aire (y fuera de la seccion cuenta como aire). (o_-)
+     * Cuantas caras visibles tiene la seccion, sin mirar fuera: la frontera cuenta como aire. (o_-)
      */
     public static int caras(LodSeccion seccion) {
+        return caras(seccion, null);
+    }
+
+    /** Igual, pero culeando contra las secciones vecinas que conozca {@code vecino}. (o_-) */
+    public static int caras(LodSeccion seccion, Vecino vecino) {
         int n = 0;
         for (int y = 0; y < LodSeccion.LADO; y++) {
             for (int z = 0; z < LodSeccion.LADO; z++) {
@@ -70,7 +101,7 @@ public final class MallaVoxel {
                         continue;
                     }
                     for (int c = 0; c < 6; c++) {
-                        if (aire(seccion, x + DX[c], y + DY[c], z + DZ[c])) {
+                        if (aire(seccion, vecino, x + DX[c], y + DY[c], z + DZ[c])) {
                             n++;
                         }
                     }
@@ -87,6 +118,11 @@ public final class MallaVoxel {
      * @return cuantos quads escribio (el mismo numero que {@link #caras})
      */
     public static int emitir(LodSeccion seccion, int[] out, int desde) {
+        return emitir(seccion, null, out, desde);
+    }
+
+    /** Igual, culeando contra las secciones vecinas que conozca {@code vecino}. (o_-) */
+    public static int emitir(LodSeccion seccion, Vecino vecino, int[] out, int desde) {
         int escala = seccion.bloquesPorVoxel();
         int i = desde;
         int quads = 0;
@@ -101,9 +137,11 @@ public final class MallaVoxel {
                     int bx = x * escala;
                     int by = y * escala;
                     int bz = z * escala;
+                    int luz = Voxel.luzCielo(v);
+                    int bloque = Voxel.bloque(v);
 
                     for (int c = 0; c < 6; c++) {
-                        if (!aire(seccion, x + DX[c], y + DY[c], z + DZ[c])) {
+                        if (!aire(seccion, vecino, x + DX[c], y + DY[c], z + DZ[c])) {
                             continue;
                         }
                         int[] e = ESQUINAS[c];
@@ -112,8 +150,9 @@ public final class MallaVoxel {
                             out[i + k * 3 + 1] = by + e[k * 3 + 1] * escala;
                             out[i + k * 3 + 2] = bz + e[k * 3 + 2] * escala;
                         }
-                        out[i + 12] = c;
-                        out[i + 13] = Voxel.bloque(v);
+                        out[i + IDX_CARA] = c;
+                        out[i + IDX_BLOQUE] = bloque;
+                        out[i + IDX_LUZ] = luz;
                         i += STRIDE;
                         quads++;
                     }
@@ -123,13 +162,16 @@ public final class MallaVoxel {
         return quads;
     }
 
-    /** El vecino esta fuera de la seccion (=> aire) o es aire. (o_-) */
-    private static boolean aire(LodSeccion s, int x, int y, int z) {
-        if (x < 0 || x >= LodSeccion.LADO
-                || y < 0 || y >= LodSeccion.LADO
-                || z < 0 || z >= LodSeccion.LADO) {
+    /** El vecino esta fuera de la seccion o es aire. Fuera, lo decide {@code vecino}. (o_-) */
+    private static boolean aire(LodSeccion s, Vecino vecino, int x, int y, int z) {
+        if (x >= 0 && x < LodSeccion.LADO
+                && y >= 0 && y < LodSeccion.LADO
+                && z >= 0 && z < LodSeccion.LADO) {
+            return Voxel.aire(s.obtener(x, y, z));
+        }
+        if (vecino == null) {
             return true;
         }
-        return Voxel.aire(s.obtener(x, y, z));
+        return Voxel.aire(vecino.en(x, y, z));
     }
 }

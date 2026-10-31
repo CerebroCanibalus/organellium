@@ -138,6 +138,10 @@ public final class Deposito {
             long t0 = System.nanoTime();
             try {
                 Voxelizador.volcar(almacen(), cuadro);
+                // [DELTA] (A3) LAS SECCIONES SE MARCAN LISTAS AL TERMINAR. El almacen las registra
+                // ANTES de escribirlas, asi que sin esta marca el mesher puede leerlas a medias y el
+                // LOD parpadea con agujeros cada vez que entra una celda. (o_O)
+                marcarListas(cuadro);
                 if (MIP) {
                     mips(cuadro);
                 }
@@ -188,6 +192,10 @@ public final class Deposito {
                     }
                     LodSeccion padre = a.seccion(1, px, py, pz);
                     if (Mips.reducir(a, padre) == 8) {
+                        // [DELTA] (A3) CON LOS OCHO HIJOS, EL PADRE ESTA TERMINADO: se marca para
+                        // que el mesher lo pueda leer (ver `LodSeccion.listo`). Antes de esto el
+                        // nivel 1 se escribia en trozos y nadie sabia cuando estaba completo. (o_-)
+                        padre.marcarListo();
                         completos++;
                     }
                 }
@@ -209,6 +217,37 @@ public final class Deposito {
         }
         MIPS.addAndGet(completos);
         LIBERADAS.addAndGet(liberadas);
+    }
+
+    /**
+     * [DELTA] (A3) Marca LISTAS las secciones de nivel 0 que el cuadro cubre enteras.
+     *
+     * <p>Solo las enteras: una seccion a la que le falta una esquina no esta terminada, y decir que
+     * si lo esta seria dibujar terreno que no existe. (o_-)</p>
+     */
+    private static void marcarListas(OrganelliumCoralEscritura.Cuadro cuadro) {
+        Almacen a = almacen();
+
+        int sx0 = cuadro.startX() >> 5;
+        int sx1 = (cuadro.startX() + cuadro.blocksX() - 1) >> 5;
+        int sy0 = cuadro.startY() >> 5;
+        int sy1 = (cuadro.startY() + cuadro.blocksY() - 1) >> 5;
+        int sz0 = cuadro.startZ() >> 5;
+        int sz1 = (cuadro.startZ() + cuadro.blocksZ() - 1) >> 5;
+
+        for (int sx = sx0; sx <= sx1; sx++) {
+            for (int sy = sy0; sy <= sy1; sy++) {
+                for (int sz = sz0; sz <= sz1; sz++) {
+                    if (!cubreEntera(cuadro, sx, sy, sz)) {
+                        continue;
+                    }
+                    LodSeccion s = a.siExiste(0, sx, sy, sz);
+                    if (s != null) {
+                        s.marcarListo();
+                    }
+                }
+            }
+        }
     }
 
     /** Hay al menos uno de los ocho hijos de nivel 0 de (px,py,pz). (o_-) */

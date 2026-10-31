@@ -446,6 +446,24 @@ neoForge {
         providers.systemProperty("organellium.paseador.cada").orNull?.let {
             systemProperty("organellium.paseador.cada", it)
         }
+        // [DELTA] (2026-10-30, GOSPLAN A3) EL LOD QUE LEE EL ALMACEN: la fuente nueva de geometria
+        // (voxels) en vez de mapas de altura. APAGADO por defecto hasta que se vea bien; el camino
+        // de siempre sigue siendo el respaldo. (o_O)
+        providers.systemProperty("organellium.lod.almacen").orNull?.let {
+            systemProperty("organellium.lod.almacen", it)
+        }
+        providers.systemProperty("organellium.lod.almacen.radio").orNull?.let {
+            systemProperty("organellium.lod.almacen.radio", it)
+        }
+        providers.systemProperty("organellium.lod.almacen.nivel").orNull?.let {
+            systemProperty("organellium.lod.almacen.nivel", it)
+        }
+        providers.systemProperty("organellium.lod.almacen.cada").orNull?.let {
+            systemProperty("organellium.lod.almacen.cada", it)
+        }
+        providers.systemProperty("organellium.lod.almacen.max").orNull?.let {
+            systemProperty("organellium.lod.almacen.max", it)
+        }
         providers.systemProperty("org.lightScene").orNull?.let {
             systemProperty("org.lightScene", it)
         }
@@ -1890,7 +1908,13 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.paseador",
                 "organellium.paseador.radio",
                 "organellium.paseador.lote",
-                "organellium.paseador.cada"
+                "organellium.paseador.cada",
+                // [DELTA] (2026-10-30, GOSPLAN A3) El LOD que lee el almacen, en las tres zonas (N22).
+                "organellium.lod.almacen",
+                "organellium.lod.almacen.radio",
+                "organellium.lod.almacen.nivel",
+                "organellium.lod.almacen.cada",
+                "organellium.lod.almacen.max"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
@@ -2023,7 +2047,13 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.paseador",
                 "organellium.paseador.radio",
                 "organellium.paseador.lote",
-                "organellium.paseador.cada"
+                "organellium.paseador.cada",
+                // [DELTA] (2026-10-30, GOSPLAN A3) El LOD que lee el almacen, en las tres zonas (N22).
+                "organellium.lod.almacen",
+                "organellium.lod.almacen.radio",
+                "organellium.lod.almacen.nivel",
+                "organellium.lod.almacen.cada",
+                "organellium.lod.almacen.max"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }

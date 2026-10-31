@@ -289,6 +289,15 @@ public final class LodRenderer {
      * costaria recorrer 20.000 celdas por frame para descubrir que son las mismas.</p>
      */
     private static void sincronizar() {
+        // [DELTA] (2026-10-30, GOSPLAN A3) LA FUENTE NUEVA: el almacen de VOXELS. Con la bandera
+        // puesta, el LOD deja de mirar `LodMotor` (que saca mapas de altura de chunks ya generados) y
+        // mesea secciones del almacen, que incluye lo que produjo el `Paseador` sin crear chunk.
+        // Apagada, el camino de siempre: es el respaldo que ya se probo. (o_O)
+        if (FuenteAlmacen.ON) {
+            sincronizarAlmacen();
+            return;
+        }
+
         LodProductor.Rejilla[] vivas = LodMotor.getInstance().anillos();
 
         if (vivas == ultimas) {
@@ -415,6 +424,48 @@ public final class LodRenderer {
                 celdas > 0 ? String.format("%.2f", vertices / (double) celdas) : "0",
                 ultimoMeshingNs / 1_000_000L, nivelMar, texturado,
                 (int) fogDesde, (int) fogHasta);
+    }
+
+    /**
+     * [DELTA] (2026-10-30, GOSPLAN A3) La reconstruccion del camino del ALMACEN.
+     *
+     * <p>Se libera TODO y se vuelve a subir. Es tosco a proposito: mesear 81 columnas son ~16 M de
+     * voxels y eso se paga una vez cada `cada` frames, no por frame. El paso siguiente (cachear la
+     * malla por columna y reusar la que no cambio) necesita saber primero cuanto mide esto, y el
+     * numero sale en la linea `[lod] almacen=...`. (x_x)</p>
+     */
+    private static void sincronizarAlmacen() {
+        if (!FuenteAlmacen.toca()) {
+            return;
+        }
+
+        liberar();
+
+        List<FuenteAlmacen.Pieza> piezas = FuenteAlmacen.construir();
+
+        if (piezas.isEmpty()) {
+            pase = CalderaBridge.PASS_FLAT_OPAQUE;
+            return;
+        }
+
+        Anillo[] nuevos = new Anillo[piezas.size()];
+        int vertices = 0;
+
+        for (int i = 0; i < nuevos.length; i++) {
+            FuenteAlmacen.Pieza p = piezas.get(i);
+            nuevos[i] = new Anillo(p.handle(), p.baseX(), p.baseZ(), p.secciones(), p.vertices());
+            vertices += p.vertices();
+        }
+
+        anillos = nuevos;
+        ultimosVertices = vertices;
+        reconstrucciones++;
+        pase = CalderaBridge.PASS_FLAT_OPAQUE;
+        ultimoTexturado = false;
+
+        // La sonda dice QUE corrio (nivel, radio, columnas, saltadas, verts, ms): sin eso, "no se ve
+        // nada" no distingue entre el almacen vacio y la arena llena. (o_-)
+        Initializer.LOGGER.info("[lod] {}", FuenteAlmacen.report());
     }
 
     /** Suelta las mallas del frame anterior en la arena. Una malla que no se libera es una fuga. (x_x) */

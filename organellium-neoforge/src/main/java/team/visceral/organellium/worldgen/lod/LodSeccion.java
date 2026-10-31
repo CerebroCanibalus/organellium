@@ -73,6 +73,9 @@ public final class LodSeccion {
 
     private int refs;
 
+    /** [DELTA] (GOSPLAN A3) Ver {@link #listo()}: una seccion a medio escribir no se malla. (o_-) */
+    private volatile boolean listo;
+
     public LodSeccion(int lvl, int sx, int sy, int sz) {
         if (lvl < 0 || lvl > MASCARA_LVL) {
             throw new IllegalArgumentException("nivel fuera de 4 bits: " + lvl);
@@ -239,5 +242,23 @@ public final class LodSeccion {
         }
 
         return this.refs == 0;
+    }
+
+    /**
+     * [DELTA] (GOSPLAN A3) LA SECCION ESTA TERMINADA.
+     *
+     * <p>El almacen REGISTRA la seccion antes de escribirla (`Almacen.seccion()` la mete en el mapa y
+     * el voxelizador la rellena despues), asi que un lector puede verla a medio escribir. El mesher
+     * no puede: una seccion a medias es terreno que falta, y como el LOD se reconstruye al vuelo se
+     * veria un parpadeo de agujeros cada vez que entra una celda. El que escribe la marca al
+     * terminar y el que lee se salta las que no estan. (o_O)</p>
+     */
+    public boolean listo() {
+        return this.listo;
+    }
+
+    /** Marca la seccion como terminada. Solo lo llama el que la escribe. (o_-) */
+    public void marcarListo() {
+        this.listo = true;
     }
 }

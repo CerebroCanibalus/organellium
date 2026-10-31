@@ -153,4 +153,45 @@ class MallaVoxelTest {
         }
         assertEquals(0, difs, "dos pasadas, la misma malla");
     }
+
+    /** El quad lleva la luz del voxel: sin eso el que pinta la cara no sabe iluminarla. (o_-) */
+    @Test
+    void elQuadLlevaLaLuzDelVoxel() {
+        LodSeccion s = new LodSeccion(0, 0, 0, 0);
+        int bloque = PaletaLod.id(Blocks.STONE.defaultBlockState());
+        s.poner(5, 5, 5, Voxel.deCielo(bloque, 0, true));
+
+        int[] out = new int[6 * MallaVoxel.STRIDE];
+        MallaVoxel.emitir(s, out, 0);
+
+        for (int q = 0; q < 6; q++) {
+            assertEquals(15, out[q * MallaVoxel.STRIDE + MallaVoxel.IDX_LUZ],
+                    "luz de cielo llena (quad " + q + ")");
+            assertEquals(bloque, out[q * MallaVoxel.STRIDE + MallaVoxel.IDX_BLOQUE],
+                    "y el bloque, que es lo que da el color (quad " + q + ")");
+        }
+    }
+
+    /**
+     * EL VECINO CULEA LA COSTURA. Una seccion LLENA rodeada de roca por todas partes no tiene ni una
+     * cara visible: si el vecino no se mira, salen 6.144 caras de corteza que nadie ve. Es el ahorro
+     * que hace que una celda quepa en la arena. (o_O)
+     */
+    @Test
+    void unVecinoSolidoSeComeLaCorteza() {
+        LodSeccion s = new LodSeccion(0, 0, 0, 0);
+        long v = piedra();
+        for (int y = 0; y < LodSeccion.LADO; y++) {
+            for (int z = 0; z < LodSeccion.LADO; z++) {
+                for (int x = 0; x < LodSeccion.LADO; x++) {
+                    s.poner(x, y, z, v);
+                }
+            }
+        }
+
+        assertEquals(6 * LodSeccion.LADO * LodSeccion.LADO, MallaVoxel.caras(s),
+                "sin vecino, la corteza entera");
+        assertEquals(0, MallaVoxel.caras(s, (x, y, z) -> v),
+                "con roca en todo el exterior, ni una cara");
+    }
 }

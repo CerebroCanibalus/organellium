@@ -159,6 +159,36 @@ public final class Almacen {
         return true;
     }
 
+    /**
+     * [DELTA] (GOSPLAN A3) Las secciones TERMINADAS de un nivel que caen en la caja, YA RETENIDAS.
+     *
+     * <p>Es la puerta del renderer: mesea lo que hay en el almacen alrededor de la camara. Dos cosas
+     * que no se pueden saltar: solo devuelve las {@link LodSeccion#listo()} (una seccion a medio
+     * escribir es terreno que falta) y las RETIENE, porque el desalojo no tira una seccion con
+     * {@code refs > 0} y sin retener el mesher leeria un array que ya no esta. **El que llama TIENE
+     * que soltarlas**, una por una. (o_O)</p>
+     */
+    public synchronized java.util.List<LodSeccion> retenerListas(int nivel,
+                                                                 int sx0, int sy0, int sz0,
+                                                                 int sx1, int sy1, int sz1) {
+        java.util.List<LodSeccion> fuera = new java.util.ArrayList<>();
+
+        for (int sy = sy0; sy <= sy1; sy++) {
+            for (int sz = sz0; sz <= sz1; sz++) {
+                for (int sx = sx0; sx <= sx1; sx++) {
+                    LodSeccion s = this.mapa.get(LodSeccion.clave(nivel, sx, sy, sz));
+
+                    if (s != null && s.listo()) {
+                        s.retener();
+                        fuera.add(s);
+                    }
+                }
+            }
+        }
+
+        return fuera;
+    }
+
     /** Cambia el presupuesto y desaloja hasta caber. (o_-) */
     public synchronized void ajustar(long presupuestoBytes) {
         if (presupuestoBytes <= 0) {
