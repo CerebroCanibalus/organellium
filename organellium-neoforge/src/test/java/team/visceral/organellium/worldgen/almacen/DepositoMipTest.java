@@ -33,11 +33,21 @@ class DepositoMipTest {
      * Es lo que produce el coral de verdad, no una seccion suelta. (o_-)
      */
     private static OrganelliumCoralEscritura.Cuadro celda() {
-        return celda(0, 0);
+        return celda(0, 0, 192);
     }
 
     /** La misma celda en otra posicion: 64x64 bloques, terreno hasta y=127. (o_-) */
     private static OrganelliumCoralEscritura.Cuadro celda(int startX, int startZ) {
+        return celda(startX, startZ, 192);
+    }
+
+    /**
+     * Una celda con el terreno hasta la capa local {@code capas} (0 = y=-64).
+     *
+     * <p>El parametro es lo que permite reproducir el bug de la superficie: con el terreno acabando
+     * a media altura, la seccion de nivel 0 de arriba es TODO AIRE y no se crea. (x_x)</p>
+     */
+    private static OrganelliumCoralEscritura.Cuadro celda(int startX, int startZ, int capas) {
         OrganelliumCoralEscritura.Paleta paleta = new OrganelliumCoralEscritura.Paleta();
         int aire = paleta.id(Blocks.AIR.defaultBlockState());
         int piedra = paleta.id(Blocks.STONE.defaultBlockState());
@@ -46,9 +56,7 @@ class DepositoMipTest {
         int by = 384;
         int bz = 64;
         byte[] ids = new byte[bx * by * bz];
-        // Roca en la mitad de abajo del mundo (y local < 192 => y=-64..127) y aire arriba: un
-        // terreno, no un cubo. (o_-)
-        for (int y = 0; y < 192; y++) {
+        for (int y = 0; y < capas && y < by; y++) {
             for (int z = 0; z < bz; z++) {
                 for (int x = 0; x < bx; x++) {
                     ids[x + bx * (y + by * z)] = (byte) piedra;
@@ -133,5 +141,38 @@ class DepositoMipTest {
         assertTrue(n2.listo(), "y marcado listo: sus ocho hijos de nivel 1 estan");
         assertEquals(LodSeccion.VOLUMEN, n2.noAire(),
                 "y=0..127 es todo roca en estas celdas, entera");
+    }
+
+    /**
+     * EL BUG DE LA SUPERFICIE: el terreno acaba a media altura y la seccion de nivel 0 de arriba es
+     * TODO AIRE, asi que no se crea.
+     *
+     * <p>Si el mip exige "los ocho hijos", el padre que cubre la superficie NUNCA se construye y el
+     * LOD pierde la tapa del terreno en esa celda: se ve el interior en sombra, que es un agujero
+     * negro a lo lejos. MEDIDO 30-10 en el juego: `mips=280` para 128 celdas = 2,19 por celda,
+     * cuando una celda con terreno deberia dar 2-3. Ausente tiene que significar AIRE. (x_x)</p>
+     */
+    @Test
+    void elTerrenoQueAcabaAMediaAlturaConservaSuSeccionDeArriba() throws InterruptedException {
+        long antes = Deposito.escritas();
+
+        // Terreno de y=-64 a y=80 (144 capas): la seccion de nivel 0 de y=96..127 es todo aire.
+        // [DELTA] CELDA PROPIA (128,128): el Deposito es un SINGLETON y los tests anteriores ya
+        // escribieron la celda (0,0) con roca hasta y=127 => reescribirla deja bloques viejos y el
+        // test mediria otra cosa. (x_x)
+        Deposito.publicar(celda(128, 128, 144));
+        esperar(antes + 1);
+
+        Almacen a = Deposito.ver();
+        assertNotNull(a);
+
+        LodSeccion arriba = a.siExiste(1, 2, 1, 2);
+
+        assertNotNull(arriba, "la franja y=64..127 tiene que existir aunque su mitad de arriba sea aire");
+        assertTrue(arriba.listo(), "y estar terminada");
+
+        // Roca de y=64 a y=80 = 16 bloques de los 64 de la franja = un cuarto del volumen.
+        assertEquals(LodSeccion.VOLUMEN / 4, arriba.noAire(),
+                "solo la parte baja de la franja tiene terreno");
     }
 }

@@ -195,10 +195,13 @@ public final class Deposito {
                     // [DELTA] SIN HIJOS NO HAY PADRE: una franja de puro aire no crea su seccion de
                     // nivel 1 (256 KB por nada). Con 384 de alto y terreno en la mitad de abajo,
                     // eran 3 de 6 padres vacios por celda: la mitad del presupuesto en aire. (o_O)
-                    // [DELTA] (A3) Y AHORA SE EXIGEN LOS OCHO Y TERMINADOS, no "alguno": un padre
-                    // a medias ocupa 256 KB y NO se puede dibujar (no esta `listo`), asi que solo
-                    // se crea cuando puede completarse. (o_-)
-                    if (!hayOchoHijos(a, 0, px, py, pz)) {
+                    // [DELTA] (A3) Y AUSENTE **ES AIRE**, no "no esta listo". MEDIDO 30-10: exigir
+                    // los ocho hijos hacia que la banda de nivel 1 que cubre la SUPERFICIE no
+                    // existiera cuando el terreno acaba a media altura (el hijo de arriba es todo
+                    // aire y no se crea) => el LOD perdia la tapa del terreno en esas celdas.
+                    // Dentro de una celda los hijos los escribe el MISMO volcado, asi que aqui
+                    // "no existe" solo puede significar "es aire". (x_x)
+                    if (!hijosListos(a, 0, px, py, pz, 1)) {
                         continue;
                     }
                     LodSeccion padre = a.seccion(1, px, py, pz);
@@ -282,11 +285,12 @@ public final class Deposito {
             int py = actual.sy() >> 1;
             int pz = actual.sz() >> 1;
 
-            // [DELTA] SIN LOS OCHO HIJOS NO SE CREA EL PADRE. Una seccion son 256 KB aunque este
-            // medio vacia: crearla "por si acaso" en cada nivel duplicaba el almacen con secciones
-            // que no se pueden dibujar (no estan `listo`). Aqui solo existe cuando puede completarse.
-            // (o_O)
-            if (!hayOchoHijos(a, nivel - 1, px, py, pz)) {
+            // [DELTA] SIN LOS HIJOS SUFICIENTES NO SE CREA EL PADRE. Una seccion son 256 KB aunque
+            // este medio vacia: crearla "por si acaso" en cada nivel duplicaba el almacen con
+            // secciones que no se pueden dibujar. Aqui se exige que existan al menos CUATRO de los
+            // ocho (el padre abarca 2x2 celdas: con menos seria una seccion casi vacia dibujada a
+            // 1.000 bloques) y que los que existen esten terminados. (o_O)
+            if (!hijosListos(a, nivel - 1, px, py, pz, 4)) {
                 return;
             }
 
@@ -298,26 +302,42 @@ public final class Deposito {
     }
 
     /**
-     * Estan los OCHO hijos de nivel {@code nivel} de (px,py,pz), y TERMINADOS?
+     * Estan los hijos de nivel {@code nivel} de (px,py,pz) en condiciones de construir el padre?
      *
-     * <p>Se exige `listo` y no solo "existe": un hijo a medio escribir daria un padre con terreno
-     * inventado, y el padre se marcaria terminado. El unico que escribe es el hilo del deposito, asi
-     * que la marca es fiable aqui. (x_x)</p>
+     * <p>Dos condiciones, y las dos tienen motivo medido:</p>
+     * <ul>
+     *   <li><b>Los que existen estan TERMINADOS.</b> Un hijo a medio escribir daria un padre con
+     *       terreno inventado y el padre se marcaria terminado. El unico que escribe es el hilo del
+     *       deposito, asi que la marca es fiable.</li>
+     *   <li><b>Al menos {@code minExistentes} existen.</b> Un hijo AUSENTE se trata como AIRE
+     *       ({@code Mips.reducir} ya lo hace), pero ausente tambien puede significar "todavia no
+     *       producido" cuando el padre abarca varias celdas: por eso el nivel 1 exige 1 (los ocho
+     *       hijos son de la MISMA celda, escritos en el mismo volcado) y los niveles 2+ exigen 4 (el
+     *       padre abarca 2x2 celdas y no queremos dibujar una seccion casi vacia a 1.000 bloques).</li>
+     * </ul>
      */
-    private static boolean hayOchoHijos(Almacen a, int nivel, int px, int py, int pz) {
+    private static boolean hijosListos(Almacen a, int nivel, int px, int py, int pz, int minExistentes) {
+        int existen = 0;
+
         for (int dx = 0; dx < 2; dx++) {
             for (int dy = 0; dy < 2; dy++) {
                 for (int dz = 0; dz < 2; dz++) {
                     LodSeccion h = a.siExiste(nivel, 2 * px + dx, 2 * py + dy, 2 * pz + dz);
 
-                    if (h == null || !h.listo()) {
+                    if (h == null) {
+                        continue;   // ausente = aire (o aun no producido: lo decide minExistentes)
+                    }
+
+                    if (!h.listo()) {
                         return false;
                     }
+
+                    existen++;
                 }
             }
         }
 
-        return true;
+        return existen >= minExistentes;
     }
 
     /** El cuadro cubre la seccion (sx,sy,sz) ENTERA (32^3 bloques). (o_-) */
