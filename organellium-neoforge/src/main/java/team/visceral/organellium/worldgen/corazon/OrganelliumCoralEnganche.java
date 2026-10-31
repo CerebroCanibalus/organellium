@@ -301,6 +301,10 @@ public final class OrganelliumCoralEnganche {
      * clavado al 14 %). La primera peticion de la celda espera; las otras 15 no. (￣ε￣＠)
      */
     final Set<Long> esperadas = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** [DELTA] (SONDA-GOSPLAN) Cuantas esperas REALES se entraron en el bucle de `servir`. (o_-) */
+    final java.util.concurrent.atomic.AtomicLong esperas = new java.util.concurrent.atomic.AtomicLong();
+    /** [DELTA] (SONDA-GOSPLAN) Milisegundos de reloj de pared dentro de esas esperas. (o_-) */
+    final java.util.concurrent.atomic.AtomicLong esperaMs = new java.util.concurrent.atomic.AtomicLong();
 
     /**
      * [DELTA] (2026-10-26, ADR 0017) EL PIPELINE POR HILO DE LA DEMANDA.
@@ -655,7 +659,12 @@ public final class OrganelliumCoralEnganche {
             if (!est.esperadas.add(celda.clave())) {
                 limite = System.nanoTime();   // ya espero otro chunk de esta celda: no repetir
             }
+            // [DELTA] (SONDA-GOSPLAN) Medida de la espera: solo cuenta si el bucle llega a
+            // ejecutarse al menos una vez (cuadro ya presente o sin plazo => no cuenta). (o_-)
+            boolean espero = false;
+            long t0Espera = System.nanoTime();
             while (cuadro == null && !est.motorCpu && System.nanoTime() < limite) {
+                espero = true;
                 try {
                     Thread.sleep(1L);
                 } catch (InterruptedException e) {
@@ -663,6 +672,10 @@ public final class OrganelliumCoralEnganche {
                     break;
                 }
                 cuadro = est.cuadros.get(celda.clave());
+            }
+            if (espero) {
+                est.esperas.incrementAndGet();
+                est.esperaMs.addAndGet((System.nanoTime() - t0Espera) / 1_000_000L);
             }
             if (cuadro != null) {
                 est.decididas.put(celda.clave(), Boolean.TRUE);
@@ -1648,7 +1661,8 @@ public final class OrganelliumCoralEnganche {
                 + " plazoMinMs=" + CorazonListos.plazoMinMs()
                 + " colaSinTomar=" + (est.listos == null ? 0 : est.listos.tamano())
                 + " | " + team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer
-                        .diagnostico();
+                        .diagnostico()
+                + " | gosplan[waits=" + est.esperas.get() + " esperaMs=" + est.esperaMs.get() + "]";
     }
 
     /** [DELTA] Olvida el estado de un mundo (al cerrarlo). Para el latido. */
