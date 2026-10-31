@@ -420,6 +420,16 @@ neoForge {
         providers.systemProperty("organellium.fog.ominoso").orNull?.let {
             systemProperty("organellium.fog.ominoso", it)
         }
+        // [DELTA] (2026-10-30, GOSPLAN A2) EL ENGANCHE DEL ALMACEN. ON por defecto: es la fase que
+        // da datos al almacen, y el volcado va en su propio hilo (al worldgen solo le cuesta un
+        // `offer`). Apagado, el mod se comporta como antes de A2. Sin este reenvio el -D muere en
+        // el daemon (L9) y el A/B de su coste compararia dos veces el MISMO camino. (o_o)
+        providers.systemProperty("organellium.almacen").orNull?.let {
+            systemProperty("organellium.almacen", it)
+        }
+        providers.systemProperty("organellium.almacen.bytes").orNull?.let {
+            systemProperty("organellium.almacen.bytes", it)
+        }
         providers.systemProperty("org.lightScene").orNull?.let {
             systemProperty("org.lightScene", it)
         }
@@ -1851,7 +1861,13 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 // blanca el -D muere en el daemon (L9) y el shader NUNCA ve el flag => el modo de
                 // depuracion no corre y la captura no dice nada (MEDIDO 30-10: dos horas de
                 // capturas a ciegas por un -D que no llego). (o_o)
-                "organellium.fog.debug"
+                "organellium.fog.debug",
+                // [DELTA] (2026-10-30, GOSPLAN A2) EL ENGANCHE DEL ALMACEN, tambien aqui: la suite
+                // tiene que poder correrlo APAGADO (A/B de su coste) sin tocar codigo. Las tres
+                // zonas son independientes (N22): un flag en la de `runClient` no llega a la de los
+                // gametests. (o_o)
+                "organellium.almacen",
+                "organellium.almacen.bytes"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
@@ -1971,7 +1987,13 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.fog.sonda",
                 "organellium.fog.inicio",
                 "organellium.fog.altura",
-                "organellium.fog.ominoso"
+                "organellium.fog.ominoso",
+                // [DELTA] (2026-10-30, GOSPLAN A2) EL ENGANCHE DEL ALMACEN, tambien aqui: la suite
+                // tiene que poder correrlo APAGADO (A/B de su coste) sin tocar codigo. Las tres
+                // zonas son independientes (N22): un flag en la de `runClient` no llega a la de los
+                // gametests. (o_o)
+                "organellium.almacen",
+                "organellium.almacen.bytes"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }

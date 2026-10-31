@@ -2,8 +2,6 @@
 //
 // EL VOXELIZADOR: del `Cuadro` del kombinat al almacen.
 //
-// ESQUELETO. La semantica esta en VoxelizadorTest; el cuerpo lo pone B3.
-//
 // POR QUE EXISTE: hoy el kombinat calcula la celda en la GPU, la escribe en el chunk y la TIRA. Este
 // es el paso que hace que el dato sobreviva: lo que el kombinat produce se queda en el almacen y ya
 // no hay que volver a calcularlo para el LOD (A3) ni para el chunk (A7). (o_-)
@@ -24,8 +22,6 @@ import team.visceral.organellium.worldgen.gpu.OrganelliumCoralEscritura.Empaquet
 import team.visceral.organellium.worldgen.lod.LodSeccion;
 import team.visceral.organellium.worldgen.lod.PaletaLod;
 import team.visceral.organellium.worldgen.lod.Voxel;
-
-import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * Escribe un {@code Cuadro} del kombinat en el almacen, a nivel 0 (1 bloque por voxel).
@@ -69,6 +65,15 @@ public final class Voxelizador {
             uniforme = empaquetado.uniforme();
         }
 
+        // [DELTA] (2026-10-30, GOSPLAN A2) LA TABLA DE IDS: la paleta del cuadro tiene DECENAS de
+        // estados, no 1,57 M. Traducirla UNA vez y luego indexar por id de paleta quita dos
+        // llamadas por bloque: `paleta.estado()` y `PaletaLod.id()` (esta ultima es un lookup al
+        // registro de blockstates). El bucle queda en leer un byte y mirar una tabla. (o_O)
+        int[] idsLod = new int[paleta.tamano()];
+        for (int i = 0; i < idsLod.length; i++) {
+            idsLod[i] = PaletaLod.id(paleta.estado(i));
+        }
+
         // Cache de la seccion en curso (ver el comentario del bucle). (o_-)
         LodSeccion actual = null;
         int ultimaSx = Integer.MIN_VALUE;
@@ -78,10 +83,9 @@ public final class Voxelizador {
         for (int lz = 0; lz < blocksZ; lz++) {
             for (int ly = 0; ly < blocksY; ly++) {
                 for (int lx = 0; lx < blocksX; lx++) {
-                    BlockState estado;
+                    int idPaleta;
                     if (ids != null) {
-                        int id = ids[lx + blocksX * (ly + blocksY * lz)] & 0xFF;
-                        estado = paleta.estado(id);
+                        idPaleta = ids[lx + blocksX * (ly + blocksY * lz)] & 0xFF;
                     } else {
                         int cx = lx >> 4;
                         int cz = lz >> 4;
@@ -89,18 +93,18 @@ public final class Voxelizador {
                         int sec = ((cz * secX + cx) * secY + sy);
                         int uni = uniforme[sec];
                         if (uni >= 0) {
-                            estado = paleta.estado(uni);
+                            idPaleta = uni;
                         } else {
                             int vpl = 64 / bits;
                             int bi = (ly & 15) << 8 | (lz & 15) << 4 | (lx & 15);
-                            long id = (longs[sec * longsPorSeccion + bi / vpl]
-                                    >>> ((bi % vpl) * bits)) & ((1L << bits) - 1);
-                            estado = paleta.estado((int) id);
+                            idPaleta = (int) ((longs[sec * longsPorSeccion + bi / vpl]
+                                    >>> ((bi % vpl) * bits)) & ((1L << bits) - 1));
                         }
                     }
 
-                    // Las secciones enteras de aire no se crean: ausente = aire. (o_-)
-                    if (estado.isAir()) {
+                    int idLod = idsLod[idPaleta];
+                    // AIRE == 0: no se escribe, asi la seccion entera de aire no llega a crearse. (o_-)
+                    if (idLod == PaletaLod.AIRE) {
                         continue;
                     }
 
@@ -108,7 +112,6 @@ public final class Voxelizador {
                     int wy = startY + ly;
                     int wz = startZ + lz;
 
-                    int idLod = PaletaLod.id(estado);
                     long voxel = Voxel.de(idLod, 0, 0);
 
                     int sx = wx >> 5;
