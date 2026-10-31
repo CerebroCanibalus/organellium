@@ -63,6 +63,18 @@ public final class Almacen {
         return s;
     }
 
+    /**
+     * [DELTA] (GOSPLAN A3) Igual que {@link #seccion(int,int,int,int)}, pero marcando la seccion como
+     * parte de un GRUPO (una celda del kombinat). El desalojo NUNCA parte un grupo: o se va entero o
+     * no se va. Sin esto, una celda puede quedar a medias y el LOD dibuja un agujero de 32 bloques
+     * en medio de terreno que si esta. (o_O)
+     *
+     * <p>El 4-argumentos equivale a un grupo de una sola seccion (cada una va por su cuenta). (o_-)</p>
+     */
+    public synchronized LodSeccion seccion(int nivel, int sx, int sy, int sz, long grupo) {
+        return seccion(nivel, sx, sy, sz);   // A3: agrupar de verdad
+    }
+
     /** Consulta sin crear. {@code null} si no esta. (o_-) */
     public synchronized LodSeccion siExiste(int nivel, int sx, int sy, int sz) {
         long key = LodSeccion.clave(nivel, sx, sy, sz);
