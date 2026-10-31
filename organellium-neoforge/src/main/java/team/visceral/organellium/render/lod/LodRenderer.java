@@ -131,46 +131,43 @@ public final class LodRenderer {
         return NIEBLA && fogDesde > 0.0f && fogHasta > fogDesde;
     }
 
-    /** [DELTA] (2026-10-30) Frames seguidos sin terreno suficiente. Ver {@link #terrenoCargado}. */
-    private static int framesSinTerreno;
-
     /**
-     * [DELTA] (2026-10-30) El grueso de los chunks ya esta cargado?
+     * [DELTA] (2026-10-31, F1) DONDE EMPIEZA LA GEOMETRIA DEL LOD, en bloques. 0 = no hay LOD.
      *
-     * <p>Se miran 8 puntos del CONTORNO del area de chunks (radio `vista - 2`): si el contorno esta,
-     * el grueso esta. Es mas fiable que comparar `getLoadedChunksCount()` contra el cuadrado
-     * esperado, porque el cliente carga en circulo y porque el servidor puede recortar la vista (el
-     * cliente seguiria contando la suya y el LOD no apareceria nunca).</p>
-     *
-     * <p>Red de seguridad: si a los ~20 s el contorno no esta (un chunk roto, un servidor que no
-     * manda), el LOD se dibuja igual. Un gate sin salida es peor que el problema que arregla.</p>
+     * <p>POR QUE EXISTE: `NieblaEvento` le preguntaba a `LodMotor` (el camino VIEJO,
+     * `organellium.lod.enabled`) por la extension del LOD. Con el camino del ALMACEN ese motor esta
+     * apagado, asi que el dueno de la niebla recibia `borde=0, fin=0` y cerraba el muro en la VISTA
+     * DE CHUNKS (192 bloques) mientras el LOD llegaba a 512 => **todo el LOD quedaba dentro de la
+     * niebla**. Eso es exactamente "el LOD esta desconectado del fog": no era la curva, era el
+     * numero. La extension la sabe esta clase, que resuelve los dos caminos; que la pregunte el
+     * dueno, no el motor viejo. (x_x)</p>
      */
-    private static boolean terrenoCargado() {
-        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
-
-        if (mc.level == null || mc.player == null) {
-            return false;
+    public static float bordeReal() {
+        if (!ON) {
+            return 0.0f;
         }
-
-        net.minecraft.world.level.chunk.ChunkSource fuente = mc.level.getChunkSource();
-        int radio = Math.max(1, mc.options.renderDistance().get() - 2);
-        net.minecraft.world.level.ChunkPos centro = mc.player.chunkPosition();
-
-        for (int k = 0; k < 8; k++) {
-            double angulo = k * Math.PI / 4.0;
-            int dx = (int) Math.round(radio * Math.cos(angulo));
-            int dz = (int) Math.round(radio * Math.sin(angulo));
-
-            // `getChunk(..., false)` NO carga: devuelve null si no esta. Es justo lo que se quiere.
-            if (fuente.getChunk(centro.x + dx, centro.z + dz,
-                    net.minecraft.world.level.chunk.status.ChunkStatus.FULL, false) == null) {
-                return ++framesSinTerreno > 1200;
+        if (FuenteAlmacen.ON) {
+            // Con el almacen, el LOD arranca donde acaban los chunks (el `fueraDeLosChunks` de
+            // `FuenteAlmacen` filtra justo eso). (o_-)
+            try {
+                return Math.max(0, net.minecraft.client.Minecraft.getInstance()
+                        .options.getEffectiveRenderDistance()) * 16.0f;
+            } catch (Throwable t) {
+                return 0.0f;
             }
         }
+        return LodMotor.getInstance().desdeBloques();
+    }
 
-        framesSinTerreno = 0;
-
-        return true;
+    /** [DELTA] (2026-10-31, F1) Hasta donde llega REALMENTE la geometria dibujada. 0 = no hay LOD. */
+    public static float finReal() {
+        if (!ON) {
+            return 0.0f;
+        }
+        if (FuenteAlmacen.ON) {
+            return FuenteAlmacen.extensionBloques();
+        }
+        return LodMotor.getInstance().hastaBloques();
     }
 
     private static int draws;
@@ -203,17 +200,19 @@ public final class LodRenderer {
             return;
         }
 
-        // [DELTA] (2026-10-30) EL LOD NO SE ADELANTA AL WORLDGEN. El productor lee el campo de
-        // densidad, no chunks, asi que el anillo esta listo en segundos mientras el terreno real
-        // tarda mucho mas: el resultado es que el jugador ve un paisaje de baja resolucion que luego
-        // se va sustituyendo chunk a chunk, y eso se lee como que el LOD "se genera antes" (medido:
-        // reportado como raro). Ahora no se dibuja hasta que el grueso de los chunks esta cargado, y
-        // hay una red de seguridad por si nunca llega (un chunk roto no puede dejar el LOD apagado
-        // para siempre). (o_-)
-        if (!terrenoCargado()) {
-            return;
-        }
-
+        // [DELTA] (2026-10-31, F1b) AQUI HABIA UNA COMPUERTA TODO-O-NADA Y ERA EL BUG.
+        //
+        // Decia: "el LOD no se adelanta al worldgen", y no se dibujaba hasta que 8 puntos del
+        // CONTORNO de chunks (radio `vista-2`) estaban cargados. Nacio para el camino VIEJO (mapas
+        // de altura), que era rapidisimo y aparecia antes que el terreno real. Con el camino del
+        // ALMACEN los datos llegan LENTOS (una celda son ~0,5 s de kombinat), asi que la compuerta
+        // solo conseguia lo contrario de lo que buscaba: el LOD esperaba a que los chunks
+        // terminaran y entonces aparecia **de golpe**, en vez de irse rellenando. Reportado por el
+        // General: "aparece de repente y no conforme los chunks se van construyendo".
+        //
+        // La proteccion buena ya existe y es POR COLUMNA (`FuenteAlmacen.fueraDeLosChunks`): una
+        // columna que los chunks cubren enteros no se dibuja, y una sin datos tampoco. Asi el LOD
+        // crece como crece el mundo, que es lo que hace Voxy. (o_O)
         sincronizar();
 
         Anillo[] actuales = anillos;

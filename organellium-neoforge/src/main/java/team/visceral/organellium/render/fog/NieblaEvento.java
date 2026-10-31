@@ -37,7 +37,6 @@ import net.vulkanmod.vulkan.VRenderSystem;
 
 import team.visceral.organellium.Organellium;
 import team.visceral.organellium.render.lod.LodRenderer;
-import team.visceral.organellium.worldgen.gpu.LodMotor;
 
 /**
  * [DELTA] (2026-10-30) Los eventos de la niebla: el dueno se actualiza y el pase se enciende.
@@ -70,11 +69,16 @@ public final class NieblaEvento {
         // descuenta el limite del servidor (GameRenderer hace lo mismo: `* 16`).
         float vista = (float) (mc.options.getEffectiveRenderDistance() * 16);
 
-        // Donde acaba el mundo visible: la extension REAL del LOD (la que dice
-        // `LodMotor.hastaBloques`, que ya descuenta la geometria muerta). Sin LOD, 0 => el dueno
-        // usa "un poco mas alla de la vista".
-        float borde = LodMotor.ON ? LodMotor.getInstance().desdeBloques() : 0.0f;
-        float fin = LodMotor.ON ? LodMotor.getInstance().hastaBloques() : 0.0f;
+        // Donde acaba el mundo visible: la extension REAL del LOD, la que resuelve
+        // `LodRenderer` para LOS DOS CAMINOS (almacen y motor viejo).
+        //
+        // [DELTA] (2026-10-31, F1) ANTES SE LE PREGUNTABA A `LodMotor`, el camino VIEJO
+        // (`organellium.lod.enabled`). Con el camino del ALMACEN encendido ese motor esta apagado,
+        // asi que aqui llegaba `borde=0, fin=0` => el dueno cerraba el muro en la VISTA DE CHUNKS
+        // (192) mientras el LOD llegaba a 512 => el LOD entero dentro de la niebla. No era la
+        // curva: era el numero. La extension la sabe `LodRenderer`. (x_x)
+        float borde = LodRenderer.bordeReal();
+        float fin = LodRenderer.finReal();
 
         // El color del aire: el de niebla de vanilla de ESTE frame (ya calculado antes del cielo).
         var color = VRenderSystem.getShaderFogColor();

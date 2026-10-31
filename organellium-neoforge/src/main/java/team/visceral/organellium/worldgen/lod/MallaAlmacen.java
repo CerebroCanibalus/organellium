@@ -66,6 +66,21 @@ public final class MallaAlmacen {
     private static final int COLOR_SIN_MATERIAL = 0x7F7F7F;
 
     /**
+     * [DELTA] (2026-10-31, Q1) LAS SEIS DIRECCIONES, indexadas por las constantes `CARA_*`.
+     *
+     * <p>El indice de cara ES la normal (ver `MallaVoxel.CARA_*`), asi que este array es la
+     * traduccion directa: +X = EAST, -X = WEST, +Y = UP, -Y = DOWN, +Z = SOUTH, -Z = NORTH. (o_-)</p>
+     */
+    private static final net.minecraft.core.Direction[] DIRECCIONES = {
+        net.minecraft.core.Direction.EAST,
+        net.minecraft.core.Direction.WEST,
+        net.minecraft.core.Direction.UP,
+        net.minecraft.core.Direction.DOWN,
+        net.minecraft.core.Direction.SOUTH,
+        net.minecraft.core.Direction.NORTH,
+    };
+
+    /**
      * [DELTA] (2026-10-30) EL MESHER GREEDY, que es lo que hace pagable el nivel 0 (1 bloque por
      * voxel, D6). Se enciende por defecto porque con el color PLANO por quad el resultado es el mismo
      * pixel: un rectangulo de caras coplanares con el mismo (bloque, luz) pinta igual que las N caras
@@ -165,7 +180,7 @@ public final class MallaAlmacen {
                 .order(ByteOrder.LITTLE_ENDIAN);
 
         int[] scratch = new int[maxQuads * MallaVoxel.STRIDE];
-        Map<Integer, Integer> colorDeBloque = new HashMap<>();
+        Map<Long, Integer> colorDeBloque = new HashMap<>();
         int nVert = 0;
         int nInd = 0;
 
@@ -262,8 +277,8 @@ public final class MallaAlmacen {
     }
 
     /** Color de un quad: material, sombra de cara y luz de cielo del voxel. (o_-) */
-    private static int colorDe(int bloque, int luz, int cara, Map<Integer, Integer> cache) {
-        int base = cache.computeIfAbsent(bloque, MallaAlmacen::colorDeBloque);
+    private static int colorDe(int bloque, int luz, int cara, Map<Long, Integer> cache) {
+        int base = colorDeCara(bloque, cara, cache);
 
         float sombra = switch (cara) {
             case MallaVoxel.CARA_MAS_Y -> SOMBRA_MAS_Y;
@@ -281,6 +296,127 @@ public final class MallaAlmacen {
         int b = Math.min(255, Math.round((base & 0xFF) * factor));
 
         return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    /**
+     * [DELTA] (2026-10-31, Q1) EL COLOR REAL DEL BLOQUE, POR CARA, cacheado.
+     *
+     * <p>POR QUE: con 11 colores de material, una hoja de roble y una de abedul daban el MISMO
+     * verde, y una piedra y un ladrillo de piedra el mismo gris. Eso es lo que hace que el LOD
+     * parezca una maqueta. El promedio del sprite del bloque da cientos de colores distintos y
+     * **no cuesta ni un vertice** (se calcula UNA vez por bloque y cara; la cache vive lo que vive
+     * la malla).</p>
+     *
+     * <p>POR CARA, no por bloque: la tapa de hierba es verde y el costado marron; con un solo color
+     * la montana saldria entera de uno de los dos.</p>
+     *
+     * <p>CON TINTE SE QUEDA EL MATERIAL: una cara con `tintIndex >= 0` (hierba, hojas) es una
+     * textura GRIS que vanilla tine con el color del bioma. Promediarla daria gris, que es peor que
+     * el verde de hoy. Cuando el bioma del voxel deje de ser 0 (A5) esto se cambia por el tinte
+     * real. (o_-)</p>
+     */
+    private static int colorDeCara(int bloque, int cara, Map<Long, Integer> cache) {
+        long clave = ((long) bloque << 3) | (cara & 7);
+        Integer guardado = cache.get(clave);
+
+        if (guardado != null) {
+            return guardado;
+        }
+
+        int color = colorRealDeCara(bloque, cara);
+        cache.put(clave, color);
+
+        return color;
+    }
+
+    /** El promedio del sprite de esa cara, o el color de material si no se puede leer. (o_-) */
+    private static int colorRealDeCara(int bloque, int cara) {
+        int material = colorDeBloque(bloque);
+
+        try {
+            var estado = PaletaLod.estado(bloque);
+
+            if (estado == null) {
+                return material;
+            }
+
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+
+            if (mc == null || mc.getBlockRenderer() == null) {
+                return material;
+            }
+
+            var modelo = mc.getBlockRenderer().getBlockModel(estado);
+            var quads = modelo.getQuads(estado, DIRECCIONES[cara],
+                    net.minecraft.util.RandomSource.create(0),
+                    net.neoforged.neoforge.client.model.data.ModelData.EMPTY, null);
+
+            if (quads.isEmpty()) {
+                return material;
+            }
+
+            var quad = quads.get(0);
+
+            if (quad.getTintIndex() >= 0) {
+                return material;
+            }
+
+            int promedio = promedioDelSprite(quad.getSprite());
+
+            return promedio == 0 ? material : promedio;
+        } catch (Throwable t) {
+            // Sin cliente (un test JUnit), sin atlas o con un modelo raro: los 11 de siempre.
+            return material;
+        }
+    }
+
+    /**
+     * El color medio de un sprite, ignorando los pixeles transparentes.
+     *
+     * <p>`NativeImage.getPixelRGBA` devuelve **ABGR**, no ARGB: el rojo esta en los 8 bits bajos.
+     * Equivocarse aqui da un color plausible pero con los canales cambiados, que en el terreno se
+     * ve como biomas de color raro y no como un error. (x_x)</p>
+     *
+     * @return el color en ARGB, o 0 si no se pudo leer
+     */
+    private static int promedioDelSprite(net.minecraft.client.renderer.texture.TextureAtlasSprite sprite) {
+        if (sprite == null) {
+            return 0;
+        }
+
+        com.mojang.blaze3d.platform.NativeImage imagen = sprite.contents().getOriginalImage();
+
+        if (imagen == null) {
+            return 0;
+        }
+
+        int ancho = imagen.getWidth();
+        int alto = imagen.getHeight();
+        long r = 0;
+        long g = 0;
+        long b = 0;
+        long n = 0;
+
+        for (int y = 0; y < alto; y++) {
+            for (int x = 0; x < ancho; x++) {
+                int p = imagen.getPixelRGBA(x, y);
+
+                if (((p >>> 24) & 0xFF) == 0) {
+                    continue;
+                }
+
+                r += p & 0xFF;
+                g += (p >>> 8) & 0xFF;
+                b += (p >>> 16) & 0xFF;
+                n++;
+            }
+        }
+
+        if (n == 0) {
+            return 0;
+        }
+
+        return 0xFF000000 | ((int) (r / n) << 16) | ((int) (g / n) << 8) | (int) (b / n);
     }
 
     /** Color base de un id de la paleta: su material, o el respaldo. (o_-) */
