@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Set;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.util.Mth;
 
 import team.visceral.organellium.worldgen.almacen.Almacen;
 import team.visceral.organellium.worldgen.almacen.Deposito;
@@ -60,16 +61,48 @@ public final class FuenteAlmacen {
     /** Radio en SECCIONES del nivel elegido (nivel 1 => 64 bloques por seccion). (o_-) */
     private static final int RADIO = Math.max(0, Integer.getInteger("organellium.lod.almacen.radio", 8));
 
-    /** Nivel de mip que se dibuja. 1 = 2 bloques por voxel (nivel 0 no cabe ni de lejos). (o_-) */
     /**
-     * [DELTA] (2026-10-30) EL NIVEL 0 TIENE QUE SER ALCANZABLE. Aqui habia `Math.max(1, ...)`, o sea
-     * que `-Dorganellium.lod.almacen.nivel=0` se convertia en 1 **en silencio** y el LOD dibujaba a 2
-     * bloques por voxel aunque se pidiera 1. MEDIDO 30-10: la sonda publicaba `nivel=1` con el `-D` a
-     * 0, y eso es exactamente la decision D6 (1 bloque por voxel) sin poder ejercerse. El unico nivel
-     * que no existe es el negativo: `LodSeccion.bloquesPorVoxel()` es `1 << lvl`, asi que 0 => 1
-     * bloque por voxel. (x_x)
+     * [DELTA] (2026-10-31, D1) EL NIVEL MAS FINO Y EL MAS GRUESO QUE SE DIBUJAN. El reparto lo hace
+     * {@link #banda}: 0 de cerca (donde se miran los arboles), 1 al medio, 2 al fondo.
+     *
+     * <p>`organellium.lod.almacen.nivel` pasa a ser el NIVEL MAXIMO: con 1 se dibuja 0 y 1; con 0,
+     * solo el 0. (o_-)</p>
      */
-    private static final int NIVEL = Math.max(0, Integer.getInteger("organellium.lod.almacen.nivel", 1));
+    private static final int NIVEL_MAX =
+            Math.max(0, Math.min(2, Integer.getInteger("organellium.lod.almacen.nivel", 1)));
+
+    /**
+     * [DELTA] (2026-10-31, D1) EL ANCHO DE LAS BANDAS, en bloques, POR ENCIMA DEL BORDE DE LOS
+     * CHUNKS.
+     *
+     * <p><b>BANDA0 = 0 POR DEFECTO, y es a proposito.</b> MEDIDO 31-10 con banda0=64 y nivel<=2: la
+     * captura sale HECHA PEDAZOS (`sinDatos=283`, agujeros con cielo en medio). La causa es de
+     * diseno, no un bug: las bandas son DISJUNTAS, asi que si el nivel de una banda no tiene datos
+     * (el almacen estaba a 255,6 MB de 256 y los 12 niveles 0 se comian 151 MB) queda un HUECO, no
+     * un respaldo al nivel de al lado. Un reparto por niveles sin JERARQUIA DE RESPALDO siempre va
+     * a hacer eso.</p>
+     *
+     * <p>Con 0, la banda del nivel 0 queda vacia (todo su rango cae dentro de los chunks y se
+     * filtra como `tapadas`) y el dibujo es el de antes: un solo nivel 1. Para probar el reparto:
+     * `-Dorganellium.lod.almacen.banda0=64 -Dorganellium.lod.almacen.nivel=2`. (x_x)</p>
+     */
+    private static final int BANDA0 =
+            Math.max(0, Integer.getInteger("organellium.lod.almacen.banda0", 0));
+
+    /** Ancho de la banda del nivel 1, en bloques, DESPUES de la 0. El resto es nivel 2. (o_-) */
+    private static final int BANDA1 =
+            Math.max(64, Integer.getInteger("organellium.lod.almacen.banda1", 320));
+
+    /**
+     * [DELTA] (2026-10-31, D1) TOPE DE CELDAS PEDIDAS A NIVEL 0.
+     *
+     * <p>Sin tope, una pasada con el almacen vacio recorre el anillo entero (ninguna columna suma
+     * vertices porque no hay datos) y pide TODAS sus celdas: 28 celdas x 12,58 MB = **352 MB** con
+     * un presupuesto de 256 => el almacen empieza a desalojar justo lo que acaba de guardar. El
+     * tope ata la memoria a lo que se puede dibujar de verdad. (x_x)</p>
+     */
+    private static final int MAX_PEDIDAS =
+            Math.max(1, Integer.getInteger("organellium.lod.almacen.pedidas", 12));
 
     /** Cada cuantos FRAMES se recoge terreno nuevo, como mucho. 100 ~ 1,7 s a 60 fps. (o_-) */
     private static final int CADA = Math.max(1, Integer.getInteger("organellium.lod.almacen.cada", 100));
@@ -102,6 +135,20 @@ public final class FuenteAlmacen {
     private static int sinDatos;
     private static int tapadas;
     private static int saltadas;
+
+    /**
+     * [DELTA] (2026-10-31, D1) Contadores de la pasada, compartidos por las tres bandas. Eran
+     * locales cuando habia un solo nivel; con el reparto por bandas tienen que vivir fuera del
+     * bucle. (o_-)
+     */
+    private static int acumulado;
+    private static int dadas;
+    private static int noCaben;
+    private static int vacias;
+    private static int tapadasLocal;
+
+    /** [DELTA] (D1) Distancia de la columna mas lejana dibujada en la ultima pasada, en bloques. */
+    private static int extensionReal;
     private static long ms;
     private static int vertices;
 
@@ -136,7 +183,7 @@ public final class FuenteAlmacen {
         return false;
     }
 
-    /** La seccion del nivel elegido donde esta el jugador, o null si no hay jugador. (o_-) */
+    /** La seccion del NIVEL MAS FINO donde esta el jugador, o null si no hay jugador. (o_-) */
     private static int[] seccionJugador() {
         Minecraft mc = Minecraft.getInstance();
 
@@ -144,26 +191,30 @@ public final class FuenteAlmacen {
             return null;
         }
 
+        // Nivel 0: es la rejilla mas fina, asi que es la que mejor detecta que el jugador se movio
+        // (es lo unico que usa este metodo: la cadencia de `toca()`). (o_-)
         return new int[] {
-            LodSeccion.seccionDe(net.minecraft.util.Mth.floor(mc.player.getX()), NIVEL),
-            LodSeccion.seccionDe(net.minecraft.util.Mth.floor(mc.player.getZ()), NIVEL),
+            LodSeccion.seccionDe(net.minecraft.util.Mth.floor(mc.player.getX()), 0),
+            LodSeccion.seccionDe(net.minecraft.util.Mth.floor(mc.player.getZ()), 0),
         };
     }
 
-    /** Chunks por lado de una seccion del nivel elegido: nivel 1 => 4. (o_-) */
-    private static int ladoChunks() {
-        // [DELTA] (2026-10-30) `4 << (NIVEL - 1)` SE ROMPE CON NIVEL 0. Java evalua el
-        // desplazamiento modulo 32, asi que `NIVEL - 1 = -1` es `<< 31`: el resultado desborda a
-        // NEGATIVO, `ladoBloques()` da 0 y entonces TODA seccion "cabe dentro del circulo de
-        // chunks" => `tapadas=289` de 289 y el LOD no dibuja nada, sin un solo error. MEDIDO 30-10.
-        // La forma que vale para los tres niveles: nivel 0 => 2 chunks (32 bloques), 1 => 4 (64),
-        // 2 => 8 (128). (x_x)
-        return 2 << NIVEL;
+    /**
+     * Chunks por lado de una seccion del nivel pedido: 0 => 2, 1 => 4, 2 => 8.
+     *
+     * <p>[DELTA] (2026-10-30) `4 << (NIVEL - 1)` SE ROMPE CON NIVEL 0. Java evalua el
+     * desplazamiento modulo 32, asi que `NIVEL - 1 = -1` es `<< 31`: el resultado desborda a
+     * NEGATIVO, `ladoBloques()` da 0 y entonces TODA seccion "cabe dentro del circulo de chunks"
+     * => `tapadas=289` de 289 y el LOD no dibuja nada, sin un solo error. MEDIDO 30-10.
+     * La forma que vale para los tres niveles: `2 << nivel`. (x_x)</p>
+     */
+    private static int ladoChunks(int nivel) {
+        return 2 << nivel;
     }
 
-    /** Bloques por lado de una seccion del nivel elegido: nivel 1 => 64. (o_-) */
-    private static int ladoBloques() {
-        return ladoChunks() * 16;
+    /** Bloques por lado de una seccion del nivel pedido: nivel 1 => 64. (o_-) */
+    private static int ladoBloques(int nivel) {
+        return ladoChunks(nivel) * 16;
     }
 
     /**
@@ -199,19 +250,22 @@ public final class FuenteAlmacen {
     /**
      * Construye y SUBE las columnas alrededor del jugador, reusando lo que no cambio.
      *
+     * <p>[DELTA] (2026-10-31, D1) **EL NIVEL ES DEL NODO, NO DEL MODULO.** Antes habia UN `NIVEL`
+     * para todo el anillo, y eso obliga a elegir entre ver fino y corto o lejos y grueso: a nivel 1
+     * (2 bloques por voxel) un arbol son 2x2 voxeles, o sea UNA BOLITA, y el tronco desaparece bajo
+     * el dosel. MEDIDO 31-10: con nivel 1 el bosque se lee como una alfombra verde. A nivel 0 un
+     * arbol son ~25 voxeles y se lee como arbol, pero cuesta ~9.800 vertices por columna.
+     * Ahora se dibuja en BANDAS por distancia: 0 de cerca, 1 al medio, 2 al fondo. Es la forma de
+     * Voxy (`lod-voxy.md` §1.1) sin el area en pantalla todavia. (o_O)</p>
+     *
      * @return las piezas listas para dibujar (puede ser vacia)
      */
     public static List<Pieza> construir() {
         List<Pieza> piezas = new ArrayList<>();
-        int[] centro = seccionJugador();
-
-        if (centro == null) {
-            return piezas;
-        }
-
+        int[] centroBase = seccionJugador();
         Almacen almacen = Deposito.ver();
 
-        if (almacen == null) {
+        if (centroBase == null || almacen == null) {
             return piezas;
         }
 
@@ -227,72 +281,201 @@ public final class FuenteAlmacen {
         long t0 = System.nanoTime();
         Minecraft mc = Minecraft.getInstance();
 
-        if (mc.level == null) {
+        if (mc.level == null || mc.player == null) {
             return piezas;
         }
-
-        int centroSx = centro[0];
-        int centroSz = centro[1];
-
-        // La franja de altura del mundo, en secciones del nivel elegido. (o_-)
-        int syMin = LodSeccion.seccionDe(mc.level.getMinBuildHeight(), NIVEL);
-        int syMax = LodSeccion.seccionDe(mc.level.getMaxBuildHeight() - 1, NIVEL);
-
-        // [DELTA] DONDE EMPIEZA EL LOD: donde ACABAN los chunks, y eso no es un anillo cuadrado.
-        // El area de chunks es un CIRCULO de `vista` chunks de radio, y las secciones son cuadrados:
-        // filtrar por distancia Chebyshev (`desde = vista/4`) deja fuera secciones que los chunks NO
-        // cubren (las diagonales, p.ej. (2,2) con vista 12: su esquina exterior esta a 271 bloques
-        // del centro y el circulo acaba en 192) => un AGUJERO en las esquinas del anillo. La regla
-        // es por seccion: si alguna parte de ella cae FUERA del circulo de chunks, se dibuja. (x_x)
-        int vista = Math.max(1, mc.options.renderDistance().get());
-        int vistaBloques = vista * 16;
 
         // [DELTA] El circulo de chunks se centra en el JUGADOR (es el que carga chunks), no en la
         // camara: en espectador la camara se va y el jugador se queda. (o_-)
         double camX = mc.player.getX();
         double camZ = mc.player.getZ();
 
-        int acumulado = 0;
-        int dadas = 0;
-        int noCaben = 0;
-        int vacias = 0;
-        int tapadasLocal = 0;
-        reusadas = 0;   // [DELTA] contador POR PASA, no acumulado: si no, la sonda no dice nada (o_-)
+        int vista = Math.max(1, mc.options.renderDistance().get());
+        int vistaBloques = vista * 16;
 
-        int[] anillo = PaseadorCeldas.anillo(centroSx, centroSz, 0, RADIO);
+        // Contadores de la pasada (compartidos por las tres bandas). (o_-)
+        acumulado = 0;
+        dadas = 0;
+        noCaben = 0;
+        vacias = 0;
+        tapadasLocal = 0;
+        reusadas = 0;   // POR PASA, no acumulado: si no, la sonda no dice nada (o_-)
 
-        // [DELTA] (2026-10-30) EL PEDIDO DE NIVEL 0. Solo tiene sentido a 1 bloque por voxel: se
-        // piden las celdas que de verdad se van a dibujar (las de FUERA de los chunks, hasta el
-        // presupuesto) para que el deposito no tire su nivel 0. A nivel 1 o mas se pide nada, porque
-        // conservar 12,58 MB por celda para no mirarlos seria tirar el presupuesto. (⌒‿⌒)
-        Set<Long> pedidas = (NIVEL == 0) ? new HashSet<>() : null;
+        // El pedido de nivel 0 es UNO para toda la pasada (el deposito conserva las celdas que el
+        // LOD dibuja a 1 bloque por voxel). (o_-)
+        Set<Long> pedidas = new HashSet<>();
 
-        for (int i = 0; i < anillo.length; i += 2) {
+        // [DELTA] (2026-10-31, D1) EL REPARTO SE CALCULA ENTRE LAS BANDAS QUE EXISTEN. Con BANDA0=0
+        // la banda del nivel 0 esta vacia, y si aun asi se le reservara su 45 % el nivel 1 se
+        // quedaria con el 30 % del presupuesto: MEDIDO 31-10, 12 columnas en vez de 40. (x_x)
+        int activos = 0;
+
+        for (int nivel = 0; nivel <= NIVEL_MAX; nivel++) {
+            float[] b = banda(nivel, vistaBloques);
+
+            if (b[1] > b[0]) {
+                activos += REPARTO[Math.min(nivel, 2)];
+            }
+        }
+
+        if (activos <= 0) {
+            activos = 1;
+        }
+
+        for (int nivel = 0; nivel <= NIVEL_MAX; nivel++) {
+            float[] banda = banda(nivel, vistaBloques);
+
+            if (banda[1] <= banda[0]) {
+                continue;   // banda vacia: no hay nada que dibujar a este nivel (o_-)
+            }
+
+            int tope = (int) ((long) PRESUPUESTO * REPARTO[Math.min(nivel, 2)] / activos);
+
+            construirNivel(nivel, banda[0], banda[1], tope, piezas, almacen, mc, camX, camZ,
+                    vistaBloques, pedidas);
+
             if (acumulado >= PRESUPUESTO) {
                 break;   // la arena manda: se dejan las de FUERA, nunca las de al lado (o_-)
+            }
+        }
+
+        // [DELTA] (2026-10-31, D1) LA EXTENSION REAL: la distancia de la columna mas lejana que se
+        // DIBUJO (no el radio teorico). Es lo que ata la niebla a la geometria que existe. (o_-)
+        int lejos = 0;
+        for (Pieza p : piezas) {
+            double dx = p.baseX() + 16.0 - camX;
+            double dz = p.baseZ() + 16.0 - camZ;
+            lejos = Math.max(lejos, (int) Math.hypot(dx, dz));
+        }
+        extensionReal = lejos;
+
+        // [DELTA] (2026-10-30) Se publica UNA vez por pasada (no por columna: cada publicacion copia
+        // el conjunto). A partir de aqui el deposito deja de tirar el nivel 0 de estas celdas.
+        PedidoLod.publicar(pedidas);
+
+        // [DELTA] LO QUE SE FUE DEL ANILLO SE SUELTA: un handle que no se dibuja y no se libera es
+        // memoria de la arena que nadie puede volver a usar. (x_x)
+        int fuera = 0;
+        Iterator<Map.Entry<Long, Entrada>> it = CACHE.entrySet().iterator();
+
+        while (it.hasNext()) {
+            Map.Entry<Long, Entrada> e = it.next();
+            boolean vivo = false;
+
+            for (Pieza p : piezas) {
+                if (p.handle() == e.getValue().handle()) {
+                    vivo = true;
+                    break;
+                }
+            }
+
+            if (!vivo) {
+                net.vulkanmod.api.CalderaBridge.freeMesh(e.getValue().handle());
+                it.remove();
+                fuera++;
+            }
+        }
+
+        columnas = dadas;
+        sinDatos = vacias;
+        saltadas = noCaben;
+        tapadas = tapadasLocal;
+        ms = (System.nanoTime() - t0) / 1_000_000L;
+        vertices = acumulado;
+
+        if (fuera > 0 && piezas.isEmpty()) {
+            // Nada que dibujar y todo liberado: es el estado normal al arrancar. (o_-)
+            reusadas = 0;
+        }
+
+        return piezas;
+    }
+
+    /**
+     * [DELTA] (2026-10-31, D1) EL REPARTO DEL PRESUPUESTO ENTRE BANDAS, en porcentaje.
+     *
+     * <p>SIN ESTO EL NIVEL 0 SE COME TODO: una columna de nivel 0 gasta ~9.800 vertices y las de
+     * cerca son las primeras del anillo, asi que sin tope el nivel 0 llenaba la arena y no quedaba
+     * nada para el fondo => se perdia la distancia que D1 viene a arreglar. (x_x)</p>
+     */
+    private static final int[] REPARTO = {45, 30, 25};
+
+    /**
+     * [DELTA] (2026-10-31, D1) La banda de distancia de cada nivel, en bloques.
+     *
+     * <p>Nivel 0 desde el borde de los chunks hasta `vista + BANDA0`; nivel 1 hasta `+ BANDA1`;
+     * nivel 2 el resto. La banda 0 NO puede crecer mucho: a nivel 0 una celda son 12,58 MB y el
+     * presupuesto del almacen es 256 MB, o sea ~20 celdas. (x_x)</p>
+     */
+    private static float[] banda(int nivel, int vistaBloques) {
+        // BANDA0 = 0 => la banda del nivel 0 se queda VACIA y el nivel 1 cubre desde 0 (los chunks
+        // filtran lo de dentro con `tapadas`). Asi el defecto es exactamente el dibujo de antes. (o_-)
+        float b0 = BANDA0 <= 0 ? 0.0f : vistaBloques + BANDA0;
+        float b1 = (BANDA0 <= 0 ? vistaBloques : b0) + BANDA1;
+
+        return switch (nivel) {
+            case 0 -> new float[] {0.0f, b0};
+            case 1 -> new float[] {b0, b1};
+            default -> new float[] {b1, Float.MAX_VALUE};
+        };
+    }
+
+    /** Una banda de un nivel. Ver {@link #construir}. (o_-) */
+    private static void construirNivel(int nivel, float desde, float hasta, int tope,
+                                       List<Pieza> piezas, Almacen almacen, Minecraft mc,
+                                       double camX, double camZ, int vistaBloques,
+                                       Set<Long> pedidas) {
+        int centroSx = LodSeccion.seccionDe(Mth.floor(mc.player.getX()), nivel);
+        int centroSz = LodSeccion.seccionDe(Mth.floor(mc.player.getZ()), nivel);
+
+        // La franja de altura del mundo, en secciones de ESTE nivel. (o_-)
+        int syMin = LodSeccion.seccionDe(mc.level.getMinBuildHeight(), nivel);
+        int syMax = LodSeccion.seccionDe(mc.level.getMaxBuildHeight() - 1, nivel);
+
+        int lado = ladoBloques(nivel);
+        int[] anillo = PaseadorCeldas.anillo(centroSx, centroSz, 0, RADIO);
+
+        // El tope es POR BANDA, no global: si se comparara contra el acumulado total, el nivel 1
+        // empezaria ya pasado de su tope (el nivel 0 lo dejo lleno) y no dibujaria nada. (x_x)
+        int base = acumulado;
+
+        for (int i = 0; i < anillo.length; i += 2) {
+            if (acumulado - base >= tope) {
+                break;   // el tope de ESTA banda: lo que sobra es para los niveles de mas lejos (o_-)
             }
 
             int sx = anillo[i];
             int sz = anillo[i + 1];
-            long claveColumna = LodSeccion.clave(NIVEL, sx, 0, sz);
+
+            // La distancia al CENTRO de la seccion decide a que banda pertenece. (o_-)
+            double cx = (sx + 0.5) * lado;
+            double cz = (sz + 0.5) * lado;
+            double dist = Math.hypot(cx - camX, cz - camZ);
+
+            if (dist < desde || dist >= hasta) {
+                continue;
+            }
+
+            long claveColumna = LodSeccion.clave(nivel, sx, 0, sz);
 
             // [DELTA] LAS QUE LOS CHUNKS YA CUBREN ENTERAS NO SE DIBUJAN. Tapar el terreno bueno de
             // vanilla con el LOD es el peor cambio posible: MEDIDO 30-10, con `desde=0` la captura
             // salio cubierta de bloques de 2 bloques con el bosque de verdad detras. (x_x)
-            if (!fueraDeLosChunks(sx, sz, ladoBloques(), camX, camZ, vistaBloques)) {
+            if (!fueraDeLosChunks(sx, sz, lado, camX, camZ, vistaBloques)) {
                 tapadasLocal++;
                 continue;
             }
 
             // Se pide ANTES de mirar si hay datos: la primera vez no los hay (el deposito acaba de
             // tirarlos), y sin pedirlo antes el pedido no llegaria nunca. (o_-)
-            if (pedidas != null) {
-                pedidas.add(PedidoLod.claveDeBloque(sx << 5, sz << 5));
+            // Solo el nivel 0: es el unico que el deposito tira por defecto.
+            if (nivel == 0 && pedidas.size() < MAX_PEDIDAS) {
+                pedidas.add(PedidoLod.claveDeBloque(sx * lado, sz * lado));
             }
 
             // Se RETIENEN las de la caja 3x3x3 alrededor de la columna: las de la propia columna
             // para dibujar y las vecinas solo para culear los costados. (⌒‿⌒)
-            List<LodSeccion> caja = almacen.retenerListas(NIVEL,
+            List<LodSeccion> caja = almacen.retenerListas(nivel,
                     sx - 1, syMin - 1, sz - 1,
                     sx + 1, syMax + 1, sz + 1);
 
@@ -393,51 +576,6 @@ public final class FuenteAlmacen {
                 }
             }
         }
-
-        // [DELTA] (2026-10-30) Se publica UNA vez por pasada (no por columna: cada publicacion copia
-        // el conjunto). A partir de aqui el deposito deja de tirar el nivel 0 de estas celdas.
-        if (pedidas != null) {
-            PedidoLod.publicar(pedidas);
-        } else {
-            PedidoLod.limpiar();
-        }
-
-        // [DELTA] LO QUE SE FUE DEL ANILLO SE SUELTA: un handle que no se dibuja y no se libera es
-        // memoria de la arena que nadie puede volver a usar. (x_x)
-        int fuera = 0;
-        Iterator<Map.Entry<Long, Entrada>> it = CACHE.entrySet().iterator();
-
-        while (it.hasNext()) {
-            Map.Entry<Long, Entrada> e = it.next();
-            boolean vivo = false;
-
-            for (Pieza p : piezas) {
-                if (p.handle() == e.getValue().handle()) {
-                    vivo = true;
-                    break;
-                }
-            }
-
-            if (!vivo) {
-                net.vulkanmod.api.CalderaBridge.freeMesh(e.getValue().handle());
-                it.remove();
-                fuera++;
-            }
-        }
-
-        columnas = dadas;
-        sinDatos = vacias;
-        saltadas = noCaben;
-        tapadas = tapadasLocal;
-        ms = (System.nanoTime() - t0) / 1_000_000L;
-        vertices = acumulado;
-
-        if (fuera > 0 && piezas.isEmpty()) {
-            // Nada que dibujar y todo liberado: es el estado normal al arrancar. (o_-)
-            reusadas = 0;
-        }
-
-        return piezas;
     }
 
     /**
@@ -458,15 +596,22 @@ public final class FuenteAlmacen {
     /** Linea de sonda: QUE corrio, no solo que corrio. (o_-) */
     public static String report() {
         return String.format(
-                "almacen=%s nivel=%d radio=%d columnas=%d reusadas=%d tapadas=%d sinDatos=%d"
-                        + " saltadas=%d verts=%d ms=%d",
-                ON ? "on" : "off", NIVEL, RADIO, columnas, reusadas, tapadas, sinDatos,
-                saltadas, vertices, ms);
+                "almacen=%s nivel<=%d banda0=%d banda1=%d radio=%d columnas=%d reusadas=%d"
+                        + " tapadas=%d sinDatos=%d saltadas=%d verts=%d ms=%d",
+                ON ? "on" : "off", NIVEL_MAX, BANDA0, BANDA1, RADIO, columnas, reusadas, tapadas,
+                sinDatos, saltadas, vertices, ms);
     }
 
-    /** Extension real del anillo, en bloques: radio x lado de seccion. (o_-) */
+    /**
+     * Extension real del anillo, en bloques.
+     *
+     * <p>[DELTA] (2026-10-31, D1) YA NO ES EL TEORICO (`radio x lado`): con bandas por nivel el
+     * radio teorico del nivel 2 son 1.024 bloques, pero el presupuesto corta mucho antes y la
+     * niebla se ataba a un numero que no existia en pantalla (banda estirada = niebla diluida).
+     * Ahora es la distancia de la columna MAS LEJANA que se dibujo en la ultima pasada. (x_x)</p>
+     */
     public static int extensionBloques() {
-        return RADIO * ladoBloques();
+        return extensionReal > 0 ? extensionReal : RADIO * ladoBloques(NIVEL_MAX);
     }
 
     /** Vertices de la ultima reconstruccion (para el resumen del renderer). (o_-) */
