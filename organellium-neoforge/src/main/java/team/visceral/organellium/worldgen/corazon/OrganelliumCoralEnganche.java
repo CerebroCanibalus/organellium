@@ -1685,7 +1685,10 @@ public final class OrganelliumCoralEnganche {
                 + " colaSinTomar=" + (est.listos == null ? 0 : est.listos.tamano())
                 + " | " + team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer
                         .diagnostico()
-                + " | gosplan[waits=" + est.esperas.get() + " esperaMs=" + est.esperaMs.get() + "]";
+                + " | gosplan[waits=" + est.esperas.get() + " esperaMs=" + est.esperaMs.get() + "]"
+                // [DELTA] (2026-10-30, A3) El paseador se publica aqui: es el unico consumidor de
+                // `pedirCeldaParaLod` y sin su linea "no hay [pas]" se confunde con "no corrio". (o_-)
+                + " | " + team.visceral.organellium.worldgen.lod.Paseador.resumen();
     }
 
     /** [DELTA] Olvida el estado de un mundo (al cerrarlo). Para el latido. */

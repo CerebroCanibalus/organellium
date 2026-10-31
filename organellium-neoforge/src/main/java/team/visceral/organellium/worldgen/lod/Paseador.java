@@ -97,7 +97,9 @@ public final class Paseador {
         pedidas += dadas;
 
         // [DELTA] La sonda publica QUE CORRIO (radio, lote, cada): sin eso un A/B no sabe que midio. (o_-)
-        if (pedidas >= ultimoLog + 64) {
+        // El primer paso se loguea SIEMPRE: con un umbral alto, "no hay linea" se confunde con "no
+        // corrio", que es el fallo que ya nos costo una tarde con la niebla (L45). (o_O)
+        if (pasos == 1 || pedidas >= ultimoLog + 16) {
             ultimoLog = pedidas;
             LOGGER.info("[pas] pasos={} pedidas={} radio={} lote={} cada={} celda=({},{})",
                     pasos, pedidas, RADIO, LOTE, CADA, celdaX, celdaZ);
