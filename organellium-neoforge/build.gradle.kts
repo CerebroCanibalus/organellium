@@ -464,6 +464,17 @@ neoForge {
         providers.systemProperty("organellium.lod.almacen.max").orNull?.let {
             systemProperty("organellium.lod.almacen.max", it)
         }
+        // [DELTA] (2026-10-30) La sonda de bounds de la malla del almacen. Solo en la zona de
+        // `runClient` a proposito: es un diagnostico del CLIENTE y ningun A/B la usa, asi que las
+        // dos listas de gametest no la necesitan (a diferencia de un flag que se mide). (o_-)
+        providers.systemProperty("organellium.lod.almacen.sonda").orNull?.let {
+            systemProperty("organellium.lod.almacen.sonda", it)
+        }
+        // [DELTA] (2026-10-30) Nubes fuera en las capturas (`-Dorganellium.shot.sinNubes=true`).
+        // Son losas blancas a y=192 que se confunden con geometria del LOD. (o_-)
+        providers.systemProperty("organellium.shot.sinNubes").orNull?.let {
+            systemProperty("organellium.shot.sinNubes", it)
+        }
         providers.systemProperty("org.lightScene").orNull?.let {
             systemProperty("org.lightScene", it)
         }

@@ -69,6 +69,13 @@ public final class LodRenderer {
             !"false".equals(System.getProperty("organellium.lod.fog", "true"));
 
     /**
+     * [DELTA] (2026-10-30) Banda de niebla que NO ALCANZA: `smoothstep(1e6, 2e6, dist)` da 0 para
+     * cualquier distancia real, o sea "sin niebla". Existe porque pasar una banda degenerada
+     * ({@code 0..0}) NO apaga la niebla: la pone al 100 % y el LOD desaparece contra el cielo. (x_x)
+     */
+    private static final float SIN_NIEBLA = 1.0e6f;
+
+    /**
      * [DELTA] (2026-10-29) L1.1: bandera del camino TEXTURIZADO. Apagada, el LOD se dibuja con el
      * formato plano de siempre (16 B y la rampa de color): es el respaldo que ya se probo.
      * Encendida, cada celda lleva su sprite y su tinte de bioma.
@@ -225,6 +232,12 @@ public final class LodRenderer {
                 // `sincronizar()` vuelve pronto cuando las rejillas no cambian => se quedaria vieja).
                 // La banda (con el motor encendido ya sale INERTE de ahi: lo decide el dueno, no
                 // esta clase => un solo sitio decide si hay una niebla o dos).
+                // [DELTA] (2026-10-30) LA BANDA LA SIGUE DECIDIENDO EL DUENO (`Niebla`), y con el
+                // motor de niebla APAGADO devuelve 0 => el LOD no se niebla. Probado 30-10 a
+                // poner aqui la banda de la fuente activa (vista..extension): el LOD salio como una
+                // MANCHA BLANCA gigante, porque `Niebla.aireR/G/B` devuelve blanco sin motor. Un
+                // LOD blanco es peor que un LOD sin niebla: el borde duro al menos es honesto, y la
+                // niebla lo tapara cuando su dueno la encienda. (x_x)
                 fogDesde = team.visceral.organellium.render.fog.Niebla.bandaLodDesde();
                 fogHasta = team.visceral.organellium.render.fog.Niebla.bandaLodHasta();
                 // [DELTA] (2026-10-30) EL COLOR ES UN PARAMETRO ZOMBI. `CalderaBridge.setLodFog`
@@ -235,10 +248,27 @@ public final class LodRenderer {
                 // [DELTA] (2026-10-30) Y AHORA EL COLOR SI ES EL DEL AIRE. `Niebla` lo lee del color de
                 // niebla vanilla del frame y lo oscurece con el dial de "ominoso" (trampa 39: antes
                 // r/g/b se aceptaban y se tiraban).
-                CalderaBridge.setLodFog(fogDesde, fogHasta,
-                        team.visceral.organellium.render.fog.Niebla.aireR(),
-                        team.visceral.organellium.render.fog.Niebla.aireG(),
-                        team.visceral.organellium.render.fog.Niebla.aireB());
+                //
+                // [DELTA] (2026-10-30, EL BUG QUE TAPABA EL LOD) UNA BANDA DEGENERADA NO ES "SIN
+                // NIEBLA": ES NIEBLA TOTAL. El shader hace
+                // `mix(color, fogColor, smoothstep(fogStart, fogEnd, dist))` (`lod_common.glsl:6`) y
+                // con `fogStart == fogEnd` el smoothstep es INDEFINIDO (division por cero): en la GTX
+                // devuelve 1 => el LOD se pinta ENTERO del color de la niebla, que es el del cielo =>
+                // **el LOD desaparece**. MEDIDO 30-10: la sonda publicaba `band=0.0..0.0` (porque
+                // `Niebla` calcula la banda con la extension del camino VIEJO, vacia con el almacen)
+                // y no se veia un solo pixel de LOD desde 120 bloques de altura. Cuando la banda no
+                // vale se manda una que NO ALCANZA. (x_x)
+                if (fogHasta > fogDesde && fogDesde > 0.0f) {
+                    CalderaBridge.setLodFog(fogDesde, fogHasta,
+                            team.visceral.organellium.render.fog.Niebla.aireR(),
+                            team.visceral.organellium.render.fog.Niebla.aireG(),
+                            team.visceral.organellium.render.fog.Niebla.aireB());
+                } else {
+                    CalderaBridge.setLodFog(SIN_NIEBLA, SIN_NIEBLA * 2.0f,
+                            team.visceral.organellium.render.fog.Niebla.aireR(),
+                            team.visceral.organellium.render.fog.Niebla.aireG(),
+                            team.visceral.organellium.render.fog.Niebla.aireB());
+                }
             }
 
             // [DELTA] (2026-10-30) EL DITHER DE ENTRADA NO ES NUESTRO. `clipDistance` lo fija el OTRO
@@ -520,12 +550,23 @@ public final class LodRenderer {
         try {
             var rp = net.vulkanmod.compat.external.ExternalTerrainRenderBridge.getRenderParams();
             var fp = CalderaBridge.getFogParams();
-            params = String.format("%.2f,%.2f,%.2f,%.2f|band=%.1f..%.1f",
+            // [DELTA] (2026-10-30) SE PUBLICAN TAMBIEN `fogStart..fogEnd` (x/y). Sin ese par, una
+            // banda degenerada se veia como `band=0.0..0.0` y parecia "sin niebla" cuando era
+            // "niebla al 100 %" — el bug que dejo el LOD invisible una tarde entera. (x_x)
+            params = String.format("%.2f,%.2f,%.2f,%.2f|band=%.1f..%.1f|fog=%.1f..%.1f",
                     rp.getFloat(0), rp.getFloat(4), rp.getFloat(8), rp.getFloat(12),
-                    fp.getFloat(8), fp.getFloat(12));
+                    fp.getFloat(8), fp.getFloat(12), fp.getFloat(0), fp.getFloat(4));
         } catch (Throwable t) {
             params = "err";
         }
+
+        // [DELTA] (2026-10-30) LOS NUMEROS QUE SE PUBLICAN SON LOS DE LA FUENTE ACTIVA. Antes esta
+        // linea imprimia los de `LodMotor` incluso con el almacen encendido: decia `desde=192
+        // hasta=256` mientras dibujaba hasta 512, y esa mentira es la que costo una corrida entera
+        // (la niebla se comia el LOD y la sonda decia que el anillo acababa donde no acababa). (x_x)
+        int desde = FuenteAlmacen.ON ? 0 : LodMotor.getInstance().desdeBloques();
+        int hasta = FuenteAlmacen.ON ? FuenteAlmacen.extensionBloques()
+                : LodMotor.getInstance().hastaBloques();
 
         return String.format(
                 "on=%s anillos=%d celdas=%d vertices=%d reconstrucciones=%d meshingMs=%d"
@@ -533,7 +574,6 @@ public final class LodRenderer {
                         + " desde=%d hasta=%d prof=%s cam=%s params=%s",
                 ON, anillos.length, celdas, ultimosVertices, reconstrucciones,
                 ultimoMeshingNs / 1_000_000L, ultimoTexturado, draws, sinSitio, fallos,
-                LodMotor.getInstance().desdeBloques(), LodMotor.getInstance().hastaBloques(), prof, cam,
-                params);
+                desde, hasta, prof, cam, params);
     }
 }

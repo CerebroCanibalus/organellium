@@ -79,6 +79,12 @@ public final class FuenteAlmacen {
 
     private static final Map<Long, Entrada> CACHE = new HashMap<>();
 
+    /** [DELTA] Sonda de los bounds de la primera malla. Ver `construir`. (o_-) */
+    private static final boolean SONDA = Boolean.getBoolean("organellium.lod.almacen.sonda");
+    private static boolean sondaHecha;
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger("Organellium-LodAlmacen");
+
     /** Sonda. */
     private static int columnas;
     private static int reusadas;
@@ -313,6 +319,38 @@ public final class FuenteAlmacen {
                 double baseX = columna.get(0).origenX();
                 double baseZ = columna.get(0).origenZ();
 
+                // [DELTA] (2026-10-30) SONDA DE LOS BOUNDS: si la geometria esta donde creo, estos
+                // numeros lo dicen sin adivinar. Se publica UNA vez por pasada (la primera columna)
+                // porque lo que se quiere saber es "donde cae la malla", no 19 veces lo mismo. (o_-)
+                if (SONDA && !sondaHecha && malla.nVertices() > 0) {
+                    sondaHecha = true;
+                    java.nio.ByteBuffer vb = malla.vertices();
+                    float x0 = Float.MAX_VALUE;
+                    float x1 = -Float.MAX_VALUE;
+                    float y0 = Float.MAX_VALUE;
+                    float y1 = -Float.MAX_VALUE;
+                    float z0 = Float.MAX_VALUE;
+                    float z1 = -Float.MAX_VALUE;
+                    for (int v = 0; v < malla.nVertices(); v++) {
+                        int o = v * MallaAlmacen.BYTES_VERTICE;
+                        float vx = vb.getFloat(o);
+                        float vy = vb.getFloat(o + 4);
+                        float vz = vb.getFloat(o + 8);
+                        x0 = Math.min(x0, vx);
+                        x1 = Math.max(x1, vx);
+                        y0 = Math.min(y0, vy);
+                        y1 = Math.max(y1, vy);
+                        z0 = Math.min(z0, vz);
+                        z1 = Math.max(z1, vz);
+                    }
+                    LOGGER.info("[lod] malla base=({},{}) verts={} localX={}..{} localZ={}..{}"
+                                    + " Y={}..{} => mundoX={}..{} mundoZ={}..{}",
+                            (int) baseX, (int) baseZ, malla.nVertices(),
+                            (int) x0, (int) x1, (int) z0, (int) z1, (int) y0, (int) y1,
+                            (int) (baseX + x0), (int) (baseX + x1),
+                            (int) (baseZ + z0), (int) (baseZ + z1));
+                }
+
                 CACHE.put(claveColumna, new Entrada(handle, malla.nVertices(), firma,
                         baseX, baseZ, columna.size()));
                 piezas.add(new Pieza(handle, baseX, baseZ, columna.size(), malla.nVertices()));
@@ -387,6 +425,11 @@ public final class FuenteAlmacen {
                         + " saltadas=%d verts=%d ms=%d",
                 ON ? "on" : "off", NIVEL, RADIO, columnas, reusadas, tapadas, sinDatos,
                 saltadas, vertices, ms);
+    }
+
+    /** Extension real del anillo, en bloques: radio x lado de seccion. (o_-) */
+    public static int extensionBloques() {
+        return RADIO * ladoBloques();
     }
 
     /** Vertices de la ultima reconstruccion (para el resumen del renderer). (o_-) */

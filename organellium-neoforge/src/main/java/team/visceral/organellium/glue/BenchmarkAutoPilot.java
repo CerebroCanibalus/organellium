@@ -738,6 +738,14 @@ public final class BenchmarkAutoPilot {
                 }
                 if (mc.player != null && mc.player.connection != null && mc.level != null) {
                     // Persona: la tercera es lo que hace VISIBLE el sombreado de modelo (L1).
+                    // [DELTA] (2026-10-30) NUBES FUERA EN LAS CAPTURAS DE DIAGNOSTICO. Pedido del
+                    // General y con razon: la capa de nubes (y=192) son losas blancas que se
+                    // confunden con geometria y han costado tres diagnosticos equivocados ("eso
+                    // blanco es el LOD"). Va por propiedad y NO por defecto, para no mover las
+                    // capturas historicas. (x_x)
+                    if (Boolean.getBoolean("organellium.shot.sinNubes")) {
+                        mc.options.cloudStatus().set(net.minecraft.client.CloudStatus.OFF);
+                    }
                     mc.options.setCameraType(pendingPerson == 3
                             ? net.minecraft.client.CameraType.THIRD_PERSON_BACK
                             : net.minecraft.client.CameraType.FIRST_PERSON);
