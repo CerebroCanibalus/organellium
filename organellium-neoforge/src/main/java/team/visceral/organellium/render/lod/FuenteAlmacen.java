@@ -187,6 +187,24 @@ public final class FuenteAlmacen {
     /** Cuantas celdas del anillo quedaron sin nadie que las dibuje. (o_) */
     private static int sinCubrir;
 
+    /** [DELTA] (2026-10-31) Columnas de la banda 0 que TENIAN datos a nivel 0. (o_-) */
+    private static int n0Ok;
+
+    /** [DELTA] (2026-10-31) Columnas de la banda 0 que NO los tenian y subieron al padre. (o_-) */
+    private static int n0Sube;
+
+    /** [DELTA] (2026-10-31) LA FRONTERA REAL medida (bloques): donde acaban los chunks. (o_-) */
+    private static double frontera;
+
+    /** [DELTA] (2026-10-31) Columnas de nivel 0 que llegaron al plan de dibujo. (o_-) */
+    private static int n0Plan;
+
+    /** [DELTA] (2026-10-31) Columnas de nivel 0 que se comio el CORTE. (o_-) */
+    private static int n0Corte;
+
+    /** [DELTA] (2026-10-31) Columnas de nivel 0 que no cupieron en el presupuesto. (o_-) */
+    private static int n0Presup;
+
     /** [DELTA] (2026-10-31) Distancia de la columna mas lejana dibujada en la ultima pasada, en bloques. */
     private static int extensionReal;
 
@@ -473,6 +491,11 @@ public final class FuenteAlmacen {
         tapadasLocal = 0;
         huerfanas = 0;
         sinCubrir = 0;
+        n0Ok = 0;
+        n0Sube = 0;
+        n0Plan = 0;
+        n0Corte = 0;
+        n0Presup = 0;
         java.util.Arrays.fill(histDibuja, 0);
         java.util.Arrays.fill(histHuerfana, 0);
         java.util.Arrays.fill(histTapada, 0);
@@ -567,20 +590,80 @@ public final class FuenteAlmacen {
     private static final int[] REPARTO = {45, 30, 25};
 
     /**
+     * [DELTA] (2026-10-31) LA FRONTERA REAL: donde se acaban los chunks de verdad.
+     *
+     * <p>La banda del nivel 0 tiene que empezar donde acaba el terreno real (la costura), no en el
+     * radio de la vista: con la vista del cliente (256 bloques) y el servidor en 9-10 chunks, la
+     * banda "0..256" estaba ENTERA bajo los chunks =&gt; el nivel 0 no se usaba NUNCA y el LOD
+     * arrancaba en nivel 1 (2 bloques) justo donde empieza el terreno real. MEDIDO 31-10:
+     * `porNivel=0/8/23` (CERO columnas de nivel 0).</p>
+     *
+     * <p>LA REFERENCIA (Distant Horizons): el nivel lo decide la distancia con la formula
+     * {@code floor(log_base(distancia / unidad))} y su "unidad" por defecto son 192 bloques, o sea
+     * el LOD fino llega HASTA el borde del terreno real y no se queda en una franja fina pegada a
+     * el jugador. Aqui la unidad no se puede fijar a mano (el borde depende de lo que mande el
+     * servidor), asi que se MIDE. (o_O)</p>
+     *
+     * <p>Se mide como la distancia del primer anillo SIN chunk: el mas cercano. Es una
+     * aproximacion (el area de chunks es un cuadrado, no un circulo: en los ejes el borde esta
+     * antes que en las diagonales), pero para lo que hace — anclar la banda fina a la costura —
+     * basta, y el error se ve en la captura. (o_-)</p>
+     */
+    private static double medirFrontera(Minecraft mc, double camX, double camZ, int vistaBloques) {
+        int lado = ladoBloques(0);
+        int nc = ladoChunks(0);
+        int centroSx = LodSeccion.seccionDe(Mth.floor(camX), 0);
+        int centroSz = LodSeccion.seccionDe(Mth.floor(camZ), 0);
+
+        // Un anillo un poco mas grande que la vista: si el area esta entera cubierta, la frontera
+        // es la propia vista (no hay hueco) y el LOD no tiene nada que tomar. (o_-)
+        int radio = Math.max(1, (vistaBloques / lado) + 2);
+        int[] anillo = PaseadorCeldas.anillo(centroSx, centroSz, 0, radio);
+        double mejor = Double.MAX_VALUE;
+
+        for (int i = 0; i < anillo.length; i += 2) {
+            int sx = anillo[i];
+            int sz = anillo[i + 1];
+
+            if (tapadaPorChunks(mc, sx, sz, nc, camX, camZ)) {
+                continue;   // el terreno real cubre esta columna (o_-)
+            }
+
+            double cx = (sx + 0.5) * lado;
+            double cz = (sz + 0.5) * lado;
+            double d = Math.hypot(cx - camX, cz - camZ);
+
+            if (d < mejor) {
+                mejor = d;
+            }
+        }
+
+        return mejor == Double.MAX_VALUE ? vistaBloques : mejor;
+    }
+
+    /**
      * [DELTA] (2026-10-31, D1) La banda de distancia de cada nivel, en bloques.
      *
-     * <p>Nivel 0 desde el borde de los chunks hasta `vista + BANDA0`; nivel 1 hasta `+ BANDA1`;
-     * nivel 2 el resto. La banda 0 NO puede crecer mucho: a nivel 0 una celda son 12,58 MB y el
-     * presupuesto del almacen es 256 MB, o sea ~20 celdas. (x_x)</p>
+     * <p>Nivel 0 desde la FRONTERA REAL (donde acaban los chunks) hasta `frontera + BANDA0`; nivel
+     * 1 hasta `+ BANDA1`; nivel 2 el resto. ANTES la banda estaba anclada a la VISTA DEL CLIENTE
+     * (`vistaBloques + BANDA0`): eso es donde el terreno real acaba en el caso bueno y donde NO
+     * acaba en el malo (el servidor manda menos chunks de los que el cliente pide) =&gt; el nivel
+     * 0 acababa ENTERAMENTE bajo los chunks y no se usaba nunca. La banda 0 NO puede crecer
+     * mucho: a nivel 0 una celda son 12,58 MB (3,2 MB con la paleta) y el presupuesto del almacen
+     * es 512 MB. (x_x)</p>
      */
-    private static float[] banda(int nivel, int vistaBloques) {
-        // BANDA0 = 0 => la banda del nivel 0 se queda VACIA y el nivel 1 cubre desde 0 (los chunks
-        // filtran lo de dentro con `tapadas`). Asi el defecto es exactamente el dibujo de antes. (o_-)
-        float b0 = BANDA0 <= 0 ? 0.0f : vistaBloques + BANDA0;
-        float b1 = (BANDA0 <= 0 ? vistaBloques : b0) + BANDA1;
+    private static float[] banda(int nivel, double frontera) {
+        // [DELTA] (2026-10-31) EL MARGEN DE MEDIA CELDA. Las bandas se comparan con la distancia
+        // al CENTRO de la celda, pero las celdas tienen TAMANO: una celda de nivel 1 (64 bloques)
+        // cuyo centro cae en la banda 1 se solapa con la banda 0 (32 bloques) => el corte se come
+        // las columnas finas de ahi. MEDIDO 31-10: `n0Ok=55` columnas con datos de nivel 0 y solo
+        // 7 dibujadas a nivel 0. El margen empuja cada banda para que los nodos de un nivel NO
+        // pisen el area del nivel anterior. (o_O)
+        float b0 = (float) (frontera + BANDA0 + ladoBloques(1) / 2.0f);
+        float b1 = (float) (b0 + BANDA1 + ladoBloques(2) / 2.0f);
 
         return switch (nivel) {
-            case 0 -> new float[] {0.0f, b0};
+            case 0 -> new float[] {(float) frontera, b0};
             case 1 -> new float[] {b0, b1};
             default -> new float[] {b1, Float.MAX_VALUE};
         };
@@ -607,6 +690,41 @@ public final class FuenteAlmacen {
      *
      * @return las claves `LodSeccion.clave(nivel, sx, 0, sz)` de lo que se dibuja, de CERCA A LEJOS
      */
+    /**
+     * [DELTA] (2026-10-31) ¿ESTA EL GRUPO ENTERO A ESTE NIVEL?
+     *
+     * <p>Un nodo del LOD cubre la huella de sus hijos: si el padre se dibuja, su malla tapa el area
+     * del hijo (dos veces la misma cara, z-fighting). Por eso el nivel tiene que ser una propiedad
+     * del GRUPO, no de la columna: o el grupo entero va a este nivel, o el grupo entero sube al
+     * padre.</p>
+     *
+     * <p>LA REFERENCIA (Distant Horizons): el nivel lo decide la DISTANCIA, asi que todos los nodos
+     * de la misma zona tienen el mismo nivel y no hay nada que cortar. Nosotros lo decidimos por los
+     * DATOS (sube hasta que encuentra), y ahi se mezclan niveles dentro del mismo grupo: MEDIDO
+     * 31-10, `n0Ok=70` columnas con datos a nivel 0 y `n0Sube=139` que subieron, y el corte se
+     * comia las 70 =&gt; solo se dibujaban 13 a nivel 0 (y el LOD arrancaba en 2 bloques, que es
+     * justo lo que reporto el General). (x_x)</p>
+     */
+    private static boolean grupoCompleto(Almacen almacen, int nivel, int px, int pz,
+                                          int syMin, int syMax) {
+        if (nivel >= NIVEL_MAX) {
+            return true;   // no hay padre: no hay grupo que subir (o_-)
+        }
+
+        int padreX = px >> 1;
+        int padreZ = pz >> 1;
+
+        for (int dx = 0; dx < 2; dx++) {
+            for (int dz = 0; dz < 2; dz++) {
+                if (!almacen.hayColumna(nivel, (padreX << 1) + dx, (padreZ << 1) + dz, syMin, syMax)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     private static List<Long> planificar(Almacen almacen, Minecraft mc, double camX, double camZ,
                                          int vistaBloques, Set<Long> pedidas) {
         Set<Long> elegidas = new java.util.LinkedHashSet<>();
@@ -614,8 +732,12 @@ public final class FuenteAlmacen {
         int minY = mc.level.getMinBuildHeight();
         int maxY = mc.level.getMaxBuildHeight() - 1;
 
+        // [DELTA] (2026-10-31) LA FRONTERA, MEDIDA: las bandas se anclan a donde acaban los chunks
+        // de verdad, no a la vista del cliente. (o_O)
+        frontera = medirFrontera(mc, camX, camZ, vistaBloques);
+
         for (int nivel = 0; nivel <= NIVEL_MAX; nivel++) {
-            float[] b = banda(nivel, vistaBloques);
+            float[] b = banda(nivel, frontera);
 
             if (b[1] <= b[0]) {
                 continue;   // banda vacia: no hay nada que dibujar a este nivel (o_-)
@@ -689,7 +811,12 @@ public final class FuenteAlmacen {
                     int syMin = LodSeccion.seccionDe(minY, n);
                     int syMax = LodSeccion.seccionDe(maxY, n);
 
-                    if (almacen.hayColumna(n, px, pz, syMin, syMax)) {
+                    // [DELTA] (2026-10-31) EL GRUPO ENTERO O NADA: si el padre va a este nivel, sus
+                    // cuatro hijos tambien (o el padre tapa el area del hijo: doble geometria). Es
+                    // la regla de Distant Horizons (el nivel es del nodo, no de la columna) y lo que
+                    // hace que el nivel 0 se de verdad en la costura. (o_O)
+                    if (almacen.hayColumna(n, px, pz, syMin, syMax)
+                            && grupoCompleto(almacen, n, px, pz, syMin, syMax)) {
                         break;
                     }
 
@@ -703,6 +830,17 @@ public final class FuenteAlmacen {
                     huerfanas++;
                     histHuerfana[cubo(dist)]++;
                     continue;
+                }
+
+                // [DELTA] (2026-10-31) EL NIVEL 0 DE LA BANDA 0: ¿estan los DATOS o los mata el
+                // corte? Con estos dos numeros se distingue de un vistazo: `n0Ok` = la columna
+                // tenia datos a nivel 0, `n0Sube` = no los tenia y hubo que subir al padre. (o_O)
+                if (nivel == 0) {
+                    if (n == 0) {
+                        n0Ok++;
+                    } else {
+                        n0Sube++;
+                    }
                 }
 
                 // [DELTA] (2026-10-31) El histograma marca la CANDIDATA (antes del corte por
@@ -808,8 +946,14 @@ public final class FuenteAlmacen {
 
                 if (gastado[Math.min(n, 2)] + coste <= tope) {
                     gastado[Math.min(n, 2)] += coste;
+                    if (n == 0) {
+                        n0Plan++;
+                    }
                     plan.add(k);
                 } else {
+                    if (n == 0) {
+                        n0Presup++;
+                    }
                     // No cabe aqui: el PADRE dibuja esta area (mas grueso, menos detalle, sin hueco).
                     subir(almacen, k, n, mc, camX, camZ, vistaBloques, padres);
                 }
@@ -879,20 +1023,54 @@ public final class FuenteAlmacen {
         // 1. El MAS GRUESO GANA: si un ancestro ya se dibuja, este nodo sobra.
         List<Long> sobran = new ArrayList<>();
 
+        // [DELTA] (2026-10-31) EL FINO GANA (si esta ENTERO cubierto). Antes ganaba el GRUESO
+        // siempre, y eso se comia el nivel 0 de la costura: MEDIDO 31-10, `n0Ok=65` columnas con
+        // datos a nivel 0 y solo 8 dibujadas a nivel 0 (el resto las tapaba su padre de nivel 1).
+        // LA REFERENCIA (Distant Horizons): el nivel es una propiedad del NODO, no de la columna, y
+        // el nodo mas fino es el que se dibuja cuando hay datos para el.
+        //
+        // OJO: si el nodo grueso NO esta entero cubierto por los finos, el grueso se queda (su area
+        // la cubren los finos a medias) y los finos de debajo se van (paso 2). Asi no hay ni hueco
+        // ni doble geometria: el que gana es el que cubre ENTERO. (o_O)
         for (long k : elegidas) {
             int lvl = LodSeccion.nivelDeClave(k);
+
+            if (lvl == 0) {
+                continue;
+            }
+
             int sx = LodSeccion.sxDeClave(k);
             int sz = LodSeccion.szDeClave(k);
 
-            for (int f = lvl + 1; f <= nivelMax; f++) {
-                if (elegidas.contains(LodSeccion.clave(f, sx >> (f - lvl), 0, sz >> (f - lvl)))) {
-                    sobran.add(k);
-                    break;
+            for (int g = lvl - 1; g >= 0; g--) {
+                int dif = lvl - g;
+                int lado = 1 << dif;
+                boolean completo = true;
+
+                for (int dx = 0; dx < lado && completo; dx++) {
+                    for (int dz = 0; dz < lado; dz++) {
+                        long hijo = LodSeccion.clave(g, (sx << dif) + dx, 0, (sz << dif) + dz);
+
+                        if (!elegidas.contains(hijo)) {
+                            completo = false;
+                            break;
+                        }
+                    }
                 }
+
+                if (completo) {
+                    sobran.add(k);   // el grueso esta ENTERO cubierto por los finos: sobra (x_x)
+                }
+
+                // Un nivel basta: si los hijos directos no lo cubren entero, los nietos tampoco.
+                break;
             }
         }
 
         for (long k : sobran) {
+            if (LodSeccion.nivelDeClave(k) == 0) {
+                n0Corte++;
+            }
             elegidas.remove(k);
         }
 
@@ -926,6 +1104,9 @@ public final class FuenteAlmacen {
         }
 
         for (long k : dentro) {
+            if (LodSeccion.nivelDeClave(k) == 0) {
+                n0Corte++;
+            }
             elegidas.remove(k);
         }
 
@@ -1092,11 +1273,12 @@ public final class FuenteAlmacen {
         return String.format(
                 "almacen=%s nivel<=%d banda0=%d banda1=%d radio=%d columnas=%d reusadas=%d"
                         + " tapadas=%d sinDatos=%d huerfanas=%d saltadas=%d verts=%d ms=%d"
-                        + " porNivel=%d/%d/%d cerca=%d lejos=%d sinCubrir=%d",
+                        + " porNivel=%d/%d/%d cerca=%d lejos=%d sinCubrir=%d n0Ok=%d n0Sube=%d n0Plan=%d n0Corte=%d n0Presup=%d frontera=%d",
                 ON ? "on" : "off", NIVEL_MAX, BANDA0, BANDA1, RADIO, columnas, reusadas, tapadas,
                 sinDatos, huerfanas, saltadas, vertices, ms,
                 porNivel[0], porNivel[1], porNivel[2],
-                masCerca == Integer.MAX_VALUE ? -1 : masCerca, masLejos, sinCubrir)
+                masCerca == Integer.MAX_VALUE ? -1 : masCerca, masLejos, sinCubrir, n0Ok, n0Sube, n0Plan, n0Corte, n0Presup,
+                (int) Math.round(frontera))
                 + " " + histograma();
     }
 

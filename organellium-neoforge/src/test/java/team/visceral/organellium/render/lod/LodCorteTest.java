@@ -46,9 +46,19 @@ class LodCorteTest {
         assertEquals(4, out.size(), "cuatro columnas de nivel 0 sin padre en el plan");
     }
 
-    /** El padre dibujado tapa a sus CUATRO hijos: se queda solo el padre. (o_O) */
+    /**
+     * [DELTA] (2026-10-31) EL FINO GANA SI EL PADRE ESTA ENTERO CUBIERTO.
+     *
+     * <p>La regla cambio (lo decidio la medicion): antes ganaba el GRUESO siempre y eso se comia
+     * el nivel 0 de la costura (MEDIDO 31-10: `n0Ok=65` columnas con datos a nivel 0 y solo 8
+     * dibujadas a nivel 0, porque su padre de nivel 1 las tapaba). Ahora gana el fino CUANDO CUBRE
+     * ENTERO el area del padre; si no lo cubre entero, el padre se queda (test de al lado).</p>
+     *
+     * <p>LA REFERENCIA: Distant Horizons, el nivel es una propiedad del NODO y el nodo mas fino es
+     * el que se dibuja cuando hay datos para el.</p>
+     */
     @Test
-    void elPadreTapaASusCuatroHijos() {
+    void elFinoGanaSiElPadreEstaEnteroCubierto() {
         Set<Long> in = new LinkedHashSet<>();
         in.add(LodSeccion.clave(1, 0, 0, 0));
 
@@ -60,8 +70,8 @@ class LodCorteTest {
 
         List<Long> out = FuenteAlmacen.cortar(in, NIVEL_MAX);
 
-        assertEquals(1, out.size(), "solo el nivel 1");
-        assertEquals(LodSeccion.clave(1, 0, 0, 0), out.get(0), "y es el padre");
+        assertEquals(4, out.size(), "los cuatro hijos de nivel 0 cubren el padre entero");
+        assertFalse(out.contains(LodSeccion.clave(1, 0, 0, 0)), "y el padre sobra");
     }
 
     /** Un hermano que necesita el padre arrastra a TODOS: el area se dibuja entera a ese nivel. (o_-) */
@@ -78,9 +88,9 @@ class LodCorteTest {
         assertEquals(LodSeccion.clave(1, 0, 0, 0), out.get(0));
     }
 
-    /** Un nivel 2 tapa a los DIECISEIS nietos de nivel 0 y a los cuatro hijos de nivel 1. (x_x) */
+    /** [DELTA] (2026-10-31) EL FINO GANA EN LOS DOS NIVELES: el abuelo y el padre sobran. (o_O) */
     @Test
-    void elAbueloTapaDosNivelesDeDescendientes() {
+    void elFinoGanaEnLosDosNiveles() {
         Set<Long> in = new LinkedHashSet<>();
         in.add(LodSeccion.clave(2, 0, 0, 0));
 
@@ -98,8 +108,9 @@ class LodCorteTest {
 
         List<Long> out = FuenteAlmacen.cortar(in, NIVEL_MAX);
 
-        assertEquals(1, out.size(), "el nivel 2 se come 16 nietos y 4 hijos");
-        assertEquals(LodSeccion.clave(2, 0, 0, 0), out.get(0));
+        assertEquals(16, out.size(), "los dieciseis nietos de nivel 0 cubren el area entera");
+        assertFalse(out.contains(LodSeccion.clave(1, 0, 0, 0)), "y los hijos de nivel 1 sobran");
+        assertFalse(out.contains(LodSeccion.clave(2, 0, 0, 0)), "y el abuelo tambien");
     }
 
     /** Un padre NO tapa a los hijos de OTRO padre: el corte es por area, no por nivel. (o_-) */
@@ -116,7 +127,14 @@ class LodCorteTest {
         assertTrue(out.contains(LodSeccion.clave(0, 2, 0, 0)));
     }
 
-    /** Coordenadas NEGATIVAS: el desplazamiento con signo tiene que seguir siendo floor. (x_x) */
+    /**
+     * Coordenadas NEGATIVAS: el desplazamiento con signo tiene que seguir siendo floor. (x_x)
+     *
+     * <p>[DELTA] (2026-10-31) Con la regla nueva (el fino gana si el padre esta entero cubierto)
+     * el padre NEGATIVO se va y quedan sus cuatro hijos: eso ES la prueba del agrupamiento, porque
+     * si el `>> 1` no fuera floor el padre no reconoceria a sus hijos =&gt; se quedaria el padre y
+     * los hijos se irian =&gt; el resultado seria 1 en vez de 4.</p>
+     */
     @Test
     void lasCoordenadasNegativasSeAgrupanBien() {
         // (-1,-1) a nivel 0 cae bajo el padre (-1,-1) a nivel 1: -1 >> 1 == -1 (floor), no 0.
@@ -131,8 +149,8 @@ class LodCorteTest {
 
         List<Long> out = FuenteAlmacen.cortar(in, NIVEL_MAX);
 
-        assertEquals(1, out.size(), "los cuatro hijos negativos caen bajo el padre negativo");
-        assertEquals(LodSeccion.clave(1, -1, 0, -1), out.get(0));
+        assertEquals(4, out.size(), "los cuatro hijos negativos cubren el padre negativo entero");
+        assertFalse(out.contains(LodSeccion.clave(1, -1, 0, -1)), "y el padre sobra");
     }
 
     /** El orden de entrada (de cerca a lejos) se respeta: el presupuesto gasta primero lo cercano. (o_-) */
