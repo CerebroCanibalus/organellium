@@ -23,7 +23,7 @@ import team.visceral.organellium.worldgen.lod.LodSeccion;
 class AlmacenListasTest {
 
     private static Almacen de(int secciones) {
-        return new Almacen((long) secciones * LodSeccion.BYTES);
+        return new Almacen((long) secciones * LodSeccion.BYTES_VACIA);
     }
 
     /** Una seccion a medio escribir NO sale: es terreno que aun no existe. (o_O) */

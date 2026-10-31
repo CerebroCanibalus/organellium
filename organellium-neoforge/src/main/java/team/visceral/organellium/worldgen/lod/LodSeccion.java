@@ -62,9 +62,50 @@ public final class LodSeccion {
     public static final int MASCARA_COORD = (1 << BITS_COORD) - 1;
     public static final int MASCARA_LVL = (1 << BITS_LVL) - 1;
 
-    private final long[] datos = new long[VOLUMEN];
-    private final int[] porOctante = new int[8];
+    /**
+     * [DELTA] (2026-10-31, M1) LA SECCION PALETIZADA: **64 KB en vez de 256 KB**.
+     *
+     * <p>POR QUE: un `long[]` de 32.768 entradas son 256 KB por seccion y el almacen tiene cientos.
+     * MEDIDO 31-10: 760 secciones = 190 MB, y el presupuesto (256 MB) se agotaba con 224 celdas. El
+     * truco es el MISMO que usa Voxy al serializar (`SaveLoadSystem3.serialize`: tabla de valores
+     * distintos y **2 bytes por voxel**), pero aplicado en RAM en vez de en disco.</p>
+     *
+     * <p>EL AHORRO: `short[]` de indices (64 KB) + la paleta con los valores DISTINTOS de la seccion.
+     * En terreno normal una seccion tiene decenas de valores distintos (bloque + bioma + luz), no
+     * 32.768: la paleta son unos cientos de bytes. Total ~66 KB => **3,9x menos**.</p>
+     *
+     * <p>EL PRECIO: `obtener()` gana UNA indireccion (`paleta[indices[i]]`). Es el camino caliente
+     * del mesher (32^3 lecturas por seccion), asi que se paga; el ahorro es 4x en la cosa que se
+     * agota (la memoria). (o_O)</p>
+     */
+    private final short[] indices = new short[VOLUMEN];
 
+    /** [DELTA] (M1) Tamano inicial de la paleta y de la tabla de hash. (o_-) */
+    private static final int PALETA_INICIAL = 8;
+    private static final int LUT_INICIAL = 32;
+
+    /**
+     * [DELTA] (2026-10-31, M1) Bytes REALES de una seccion vacia: la unidad con la que se razona el
+     * presupuesto. {@link #BYTES} sigue siendo el peor caso (256 KB) y ya NO es lo que se ocupa.
+     * (o_-)
+     */
+    public static final long BYTES_VACIA = (long) VOLUMEN * Short.BYTES
+            + (long) PALETA_INICIAL * Long.BYTES
+            + (long) LUT_INICIAL * Long.BYTES
+            + (long) LUT_INICIAL * Short.BYTES;
+
+    /** Los valores distintos de la seccion. El indice 0 es AIRE y siempre existe. (o_-) */
+    private long[] paleta = new long[PALETA_INICIAL];
+
+    /** Cuantos valores tiene la paleta (incluido el aire). (o_-) */
+    private int nPaleta;
+
+    /** Tabla de hash abierta valor -> indice de paleta. `lutValor[i] < 0` = hueco. (o_-) */
+    private long[] lutClave = new long[LUT_INICIAL];
+    private short[] lutValor = new short[LUT_INICIAL];
+    private int lutMascara = LUT_INICIAL - 1;
+
+    private final int[] porOctante = new int[8];
     private final int lvl;
     private final int sx;
     private final int sy;
@@ -85,6 +126,78 @@ public final class LodSeccion {
         this.sy = sy;
         this.sz = sz;
         this.clave = clave(lvl, sx, sy, sz);
+
+        // [DELTA] (M1) El AIRE es el indice 0 y SIEMPRE esta: es el valor mas comun de la seccion
+        // (el voxelizador escribe 32.768 voxels y la mayoria son aire sobre aire) y reservarle el
+        // hueco evita preguntar "existe?" en el camino caliente. (o_-)
+        this.paleta[0] = Voxel.AIRE;
+        this.nPaleta = 1;
+        java.util.Arrays.fill(this.lutValor, (short) -1);
+        meter(Voxel.AIRE, 0);
+    }
+
+    /** [DELTA] (M1) Hash de un valor de voxel. (o_-) */
+    private static int mezclar(long v) {
+        long x = v * 0x9E3779B97F4A7C15L;
+        return (int) (x ^ (x >>> 32));
+    }
+
+    /** [DELTA] (M1) El indice de paleta de un valor, o -1 si no esta. (o_-) */
+    private int indiceDe(long v) {
+        int i = mezclar(v) & lutMascara;
+
+        while (true) {
+            short val = lutValor[i];
+
+            if (val < 0) {
+                return -1;
+            }
+
+            if (lutClave[i] == v) {
+                return val & 0xFFFF;
+            }
+
+            i = (i + 1) & lutMascara;
+        }
+    }
+
+    /** [DELTA] (M1) Inserta en la tabla de hash (sin crecer). (o_-) */
+    private void meter(long v, int idx) {
+        int i = mezclar(v) & lutMascara;
+
+        while (lutValor[i] >= 0) {
+            i = (i + 1) & lutMascara;
+        }
+
+        lutClave[i] = v;
+        lutValor[i] = (short) idx;
+    }
+
+    /** [DELTA] (M1) Mete un valor nuevo en la paleta y devuelve su indice. (o_-) */
+    private int agregar(long v) {
+        if (nPaleta >= paleta.length) {
+            paleta = java.util.Arrays.copyOf(paleta, paleta.length * 2);
+        }
+
+        int idx = nPaleta;
+        paleta[idx] = v;
+        nPaleta++;
+
+        if (nPaleta * 2 > lutClave.length) {
+            int nuevo = lutClave.length * 2;
+            lutClave = new long[nuevo];
+            lutValor = new short[nuevo];
+            java.util.Arrays.fill(lutValor, (short) -1);
+            lutMascara = nuevo - 1;
+
+            for (int i = 0; i < nPaleta; i++) {
+                meter(paleta[i], i);
+            }
+        }
+
+        meter(v, idx);
+
+        return idx;
     }
 
     /**
@@ -136,7 +249,7 @@ public final class LodSeccion {
     }
 
     public long obtener(int x, int y, int z) {
-        return this.datos[indice(x, y, z)];
+        return this.paleta[this.indices[indice(x, y, z)] & 0xFFFF];
     }
 
     /**
@@ -145,13 +258,19 @@ public final class LodSeccion {
      */
     public void poner(int x, int y, int z, long v) {
         int i = indice(x, y, z);
-        long viejo = this.datos[i];
+        long viejo = this.paleta[this.indices[i] & 0xFFFF];
 
         if (viejo == v) {
             return;
         }
 
-        this.datos[i] = v;
+        int idx = indiceDe(v);
+
+        if (idx < 0) {
+            idx = agregar(v);
+        }
+
+        this.indices[i] = (short) idx;
         boolean eraAire = Voxel.aire(viejo);
         boolean esAire = Voxel.aire(v);
 
@@ -201,9 +320,31 @@ public final class LodSeccion {
         return octantes() == 0;
     }
 
-    /** Acceso directo para el mesher y el voxelizador. Escribir por aqui NO actualiza contadores. (x_x) */
+    /**
+     * Una COPIA del contenido en el formato crudo (`long[]`). Ya no hay array crudo dentro: la
+     * seccion vive paletizada, asi que esto materializa 256 KB solo si alguien lo pide. (o_-)
+     */
     public long[] datos() {
-        return this.datos;
+        long[] crudo = new long[VOLUMEN];
+
+        for (int i = 0; i < VOLUMEN; i++) {
+            crudo[i] = this.paleta[this.indices[i] & 0xFFFF];
+        }
+
+        return crudo;
+    }
+
+    /**
+     * [DELTA] (2026-10-31, M1) LOS BYTES QUE OCUPA DE VERDAD, no los teoricos.
+     *
+     * <p>{@link #BYTES} sigue siendo el peor caso (256 KB) y sirve para razonar; esto es lo que hay.
+     * La sonda del almacen suma esto, asi que el numero que se publica es el real. (o_-)</p>
+     */
+    public long bytes() {
+        return (long) this.indices.length * Short.BYTES
+                + (long) this.paleta.length * Long.BYTES
+                + (long) this.lutClave.length * Long.BYTES
+                + (long) this.lutValor.length * Short.BYTES;
     }
 
     public int lvl() {

@@ -22,7 +22,7 @@ import team.visceral.organellium.worldgen.lod.LodSeccion;
 class AlmacenQuitarTest {
 
     private static Almacen de(int secciones) {
-        return new Almacen((long) secciones * LodSeccion.BYTES);
+        return new Almacen((long) secciones * LodSeccion.BYTES_VACIA);
     }
 
     /** Quitar saca la seccion del mapa y no cuenta como desalojo. (o_-) */

@@ -26,7 +26,7 @@ import team.visceral.organellium.worldgen.lod.Voxel;
 
 class VoxelizadorTest {
 
-    private static final long PRESUPUESTO = 10_000L * LodSeccion.BYTES;
+    private static final long PRESUPUESTO = 10_000L * LodSeccion.BYTES_VACIA;
     private static final int BX = 64;
     private static final int BY = 32;
     private static final int BZ = 64;

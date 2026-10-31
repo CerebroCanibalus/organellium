@@ -23,7 +23,7 @@ import team.visceral.organellium.worldgen.lod.LodSeccion;
 class AlmacenGruposTest {
 
     private static Almacen de(int secciones) {
-        return new Almacen((long) secciones * LodSeccion.BYTES);
+        return new Almacen((long) secciones * LodSeccion.BYTES_VACIA);
     }
 
     /** Al pasarse del presupuesto se va el grupo mas viejo ENTERO, no una seccion suelta. (o_O) */

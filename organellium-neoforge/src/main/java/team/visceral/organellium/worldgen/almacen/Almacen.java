@@ -128,9 +128,21 @@ public final class Almacen {
         return this.mapa.size();
     }
 
-    /** Bytes ocupados: {@code secciones() * LodSeccion.BYTES}. (o_-) */
+    /**
+     * Bytes ocupados de VERDAD: la suma de lo que ocupa cada seccion paletizada.
+     *
+     * <p>[DELTA] (2026-10-31, M1) Antes era {@code size * LodSeccion.BYTES} (256 KB por seccion, el
+     * peor caso). Con la paleta la seccion ocupa ~66 KB, asi que ese numero mentia por 4x: la sonda
+     * decia 190 MB cuando habia 50. Ahora se suma lo real. (o_-)</p>
+     */
     public synchronized long bytes() {
-        return (long) this.mapa.size() * LodSeccion.BYTES;
+        long total = 0;
+
+        for (LodSeccion s : this.mapa.values()) {
+            total += s.bytes();
+        }
+
+        return total;
     }
 
     /** Cuantas secciones se han desalojado desde el arranque. (o_-) */
@@ -212,7 +224,13 @@ public final class Almacen {
      * ahorra. (o_-)</p>
      */
     private void desalojar(Long excluir) {
-        while ((long) this.mapa.size() * LodSeccion.BYTES > this.presupuesto) {
+        // [DELTA] (2026-10-31, M1) EL PRESUPUESTO SE MIDE CON LOS BYTES REALES, no con
+        // `size * 256 KB`. Con la seccion paletizada cada una ocupa ~66 KB, asi que contar 256 KB
+        // por seccion DESPERDICIABA el 75 % del presupuesto: el almacen desalojaba creyendo que
+        // estaba lleno cuando le sobraban tres cuartas partes. (x_x)
+        long usado = bytes();
+
+        while (usado > this.presupuesto) {
             Long candidato = null;
             for (Long k : this.orden) {
                 if (excluir != null && excluir.equals(k)) {
@@ -240,7 +258,12 @@ public final class Almacen {
                 }
             }
             for (Long k : aBorrar) {
-                this.mapa.remove(k);
+                LodSeccion fuera = this.mapa.remove(k);
+
+                if (fuera != null) {
+                    usado -= fuera.bytes();
+                }
+
                 this.orden.remove(k);
                 this.grupoDe.remove(k);
                 this.desalojos++;

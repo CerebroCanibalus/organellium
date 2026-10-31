@@ -38,9 +38,19 @@ public final class Deposito {
     private static final boolean ACTIVO =
             !"false".equalsIgnoreCase(System.getProperty("organellium.almacen", "true"));
 
-    /** [DELTA] Presupuesto del almacen. 256 MB = ~21 celdas (una celda = 48 secciones = 12 MB). */
+    /**
+     * [DELTA] Presupuesto del almacen.
+     *
+     * <p>[DELTA] (2026-10-31, M1) **512 MB** (era 256). Con la seccion paletizada (~66 KB en vez de
+     * 256 KB) 512 MB dan MUCHAS mas secciones que los 256 de antes: el presupuesto sube 2x y el
+     * coste por seccion baja ~4x, o sea ~8x mas terreno en RAM por el doble de presupuesto.</p>
+     *
+     * <p>Y cabe de sobra: el cliente arranca con `-Xmx4G` (kts), asi que 512 MB son el 12 % del
+     * heap. MEDIDO 31-10: el coste real por celda era 0,85 MB (nivel 1) y ~2 MB (nivel 0), no los
+     * 12,58 MB teoricos (las secciones de aire no se crean). (o_-)</p>
+     */
     private static final long PRESUPUESTO_BYTES =
-            Long.getLong("organellium.almacen.bytes", 256L << 20);
+            Long.getLong("organellium.almacen.bytes", 512L << 20);
 
     /** [DELTA] Celdas en vuelo. Una celda ya esta viva en `est.cuadros`, asi que la cola no es memoria. */
     private static final int COLA_MAX = Integer.getInteger("organellium.almacen.cola", 6);

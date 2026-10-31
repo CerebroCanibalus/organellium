@@ -6,7 +6,7 @@
 // Lo que se fija aqui y no en un documento (porque un documento se interpreta y un assert no):
 //   - identidad: pedir dos veces la misma clave devuelve LA MISMA instancia
 //   - aislamiento: los niveles no colisionan entre si
-//   - contabilidad: bytes() = secciones() * LodSeccion.BYTES
+//   - contabilidad: bytes() = secciones() * LodSeccion.BYTES_VACIA
 //   - desalojo: LRU, y el que acabas de crear NO se desaloja nunca
 //   - vida: desalojar no invalida una referencia ya entregada
 //   - concurrencia: 4 hilos no pierden secciones (el coral sirve desde varios) (o_-)
@@ -29,7 +29,7 @@ import team.visceral.organellium.worldgen.lod.Voxel;
 
 class AlmacenTest {
 
-    private static final long PRESUPUESTO_HOLGADO = 1_000L * LodSeccion.BYTES;
+    private static final long PRESUPUESTO_HOLGADO = 1_000L * LodSeccion.BYTES_VACIA;
 
     /** Pedir dos veces la misma clave devuelve la misma instancia. Si no, hay dos verdades. (o_-) */
     @Test
@@ -67,14 +67,14 @@ class AlmacenTest {
             alm.seccion(0, i, 0, 0);
         }
 
-        assertEquals(5L * LodSeccion.BYTES, alm.bytes(), "bytes = secciones * LodSeccion.BYTES");
+        assertEquals(5L * LodSeccion.BYTES_VACIA, alm.bytes(), "bytes = secciones * LodSeccion.BYTES_VACIA");
         assertEquals(0, alm.desalojos(), "sin presion no se desaloja nada");
     }
 
     /** La seccion que acabas de crear no puede ser la desalojada: seria entregar un fantasma. (o_O) */
     @Test
     void nuncaDesalojaLaRecienCreada() {
-        Almacen alm = new Almacen(2L * LodSeccion.BYTES);
+        Almacen alm = new Almacen(2L * LodSeccion.BYTES_VACIA);
 
         alm.seccion(0, 0, 0, 0);
         alm.seccion(0, 1, 0, 0);
@@ -89,7 +89,7 @@ class AlmacenTest {
     /** LRU: al pedir una clave existente se marca como usada, y se desaloja la mas vieja. (o_-) */
     @Test
     void desalojaLaMenosUsada() {
-        Almacen alm = new Almacen(3L * LodSeccion.BYTES);
+        Almacen alm = new Almacen(3L * LodSeccion.BYTES_VACIA);
 
         alm.seccion(0, 0, 0, 0);
         alm.seccion(0, 1, 0, 0);
@@ -110,7 +110,7 @@ class AlmacenTest {
     /** Desalojar la saca del mapa, pero no la borra de la memoria de quien la tiene. (x_x) */
     @Test
     void desalojarNoInvalidaLaReferenciaEntregada() {
-        Almacen alm = new Almacen(1L * LodSeccion.BYTES);
+        Almacen alm = new Almacen(1L * LodSeccion.BYTES_VACIA);
 
         LodSeccion vieja = alm.seccion(0, 0, 0, 0);
         alm.seccion(0, 1, 0, 0); // fuerza el desalojo de la 0
@@ -131,7 +131,7 @@ class AlmacenTest {
      */
     @Test
     void noDesalojaUnaSeccionRetenida() {
-        Almacen alm = new Almacen(1L * LodSeccion.BYTES);
+        Almacen alm = new Almacen(1L * LodSeccion.BYTES_VACIA);
 
         LodSeccion enUso = alm.seccion(0, 0, 0, 0);
         enUso.retener();
@@ -156,11 +156,11 @@ class AlmacenTest {
             alm.seccion(0, i, 0, 0);
         }
 
-        alm.ajustar(1L * LodSeccion.BYTES);
+        alm.ajustar(1L * LodSeccion.BYTES_VACIA);
 
         assertEquals(1, alm.secciones(), "debe caber en el presupuesto nuevo");
         assertTrue(alm.desalojos() >= 4, "tuvo que desalojar 4");
-        assertTrue(alm.bytes() <= 1L * LodSeccion.BYTES);
+        assertTrue(alm.bytes() <= 1L * LodSeccion.BYTES_VACIA);
     }
 
     /** soltar() es idempotente y no lanza con claves que no existen. (⌒‿⌒) */
@@ -186,7 +186,7 @@ class AlmacenTest {
     /** El coral sirve desde varios hilos: 4 x 100 secciones tienen que llegar todas. (o_O) */
     @Test
     void concurrenteNoPierdeSecciones() throws Exception {
-        Almacen alm = new Almacen(1_000L * LodSeccion.BYTES);
+        Almacen alm = new Almacen(1_000L * LodSeccion.BYTES_VACIA);
         int hilos = 4;
         int porHilo = 100;
         CountDownLatch listos = new CountDownLatch(hilos);
