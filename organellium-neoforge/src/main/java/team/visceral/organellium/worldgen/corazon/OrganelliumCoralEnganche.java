@@ -1456,16 +1456,39 @@ public final class OrganelliumCoralEnganche {
      * [DELTA] (2026-10-22) PIDE una celda al Corazon. Es fire-and-forget: NO produce y NO espera
      * (el latido la produce en su hilo). Si el cuadro ya esta, no se vuelve a pedir.
      */
-    private static void pedirCelda(Estado est, CorazonCeldas.Celda celda) {
+    /**
+     * [DELTA] (2026-10-22) Pide la celda al latido. UNA vez por celda: sin esto la misma celda
+     * vuelve a la cola en cada chunk (churn medido: listos 42 -> 62 -> 82).
+     *
+     * @return {@code true} si la celda ENTRO en la cola (el paseador necesita contarlas)
+     */
+    private static boolean pedirCelda(Estado est, CorazonCeldas.Celda celda) {
         if (est.listos == null || est.cuadros.containsKey(celda.clave())) {
-            return;
+            return false;
         }
-        // [DELTA] (2026-10-22) UNA vez por celda: sin esto la misma celda vuelve a la cola en cada
-        // chunk (churn medido: listos 42 -> 62 -> 82).
         if (!est.pedidas.add(celda.clave())) {
-            return;
+            return false;
         }
         est.listos.anadir(celda);
+        return true;
+    }
+
+    /**
+     * [DELTA] (GOSPLAN A3) LA PUERTA DEL PASEADOR: pedir una celda SIN que haya un chunk.
+     *
+     * <p>POR QUE HACE FALTA: el almacen solo recibe lo que producen los chunks al pedirlos, y el LOD
+     * dibuja MAS ALLA de la distancia de render, donde no hay chunk. Sin esta puerta el anillo lejano
+     * sale vacio y parece un fallo del renderer. (o_O)</p>
+     *
+     * @param chunkX un chunk CUALQUIERA de la celda (se alinea solo con `& ~3`)
+     * @return {@code true} si la celda entro en la cola del latido
+     */
+    public static boolean pedirCeldaParaLod(ServerLevel level, int chunkX, int chunkZ) {
+        Estado est = ACTIVO ? ESTADOS.get(level) : null;
+        if (est == null) {
+            return false;
+        }
+        return pedirCelda(est, CorazonCeldas.de(chunkX, chunkZ));
     }
 
     // [LAPIDA] (2026-10-24) `pedirVecinas` eliminado con el prewarm (ver campo).

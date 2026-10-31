@@ -430,6 +430,22 @@ neoForge {
         providers.systemProperty("organellium.almacen.bytes").orNull?.let {
             systemProperty("organellium.almacen.bytes", it)
         }
+        // [DELTA] (2026-10-30, GOSPLAN A3) EL PASEADOR DE CELDAS: el que llena el almacen POR
+        // DELANTE del jugador sin crear chunks (el reemplazo real de LodChunkLoader, que pedia
+        // chunks a SURFACE y era el lag). APAGADO por defecto: mientras el LOD no lea el almacen,
+        // producir celdas que nadie mira es gastar GPU para nada. (o_O)
+        providers.systemProperty("organellium.paseador").orNull?.let {
+            systemProperty("organellium.paseador", it)
+        }
+        providers.systemProperty("organellium.paseador.radio").orNull?.let {
+            systemProperty("organellium.paseador.radio", it)
+        }
+        providers.systemProperty("organellium.paseador.lote").orNull?.let {
+            systemProperty("organellium.paseador.lote", it)
+        }
+        providers.systemProperty("organellium.paseador.cada").orNull?.let {
+            systemProperty("organellium.paseador.cada", it)
+        }
         providers.systemProperty("org.lightScene").orNull?.let {
             systemProperty("org.lightScene", it)
         }
@@ -1867,7 +1883,14 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 // zonas son independientes (N22): un flag en la de `runClient` no llega a la de los
                 // gametests. (o_o)
                 "organellium.almacen",
-                "organellium.almacen.bytes"
+                "organellium.almacen.bytes",
+                // [DELTA] (2026-10-30, GOSPLAN A3) EL PASEADOR, tambien en las listas de gametest:
+                // las tres zonas son independientes (N22) y un flag puesto solo en la de `runClient`
+                // no llega aqui. (o_o)
+                "organellium.paseador",
+                "organellium.paseador.radio",
+                "organellium.paseador.lote",
+                "organellium.paseador.cada"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
@@ -1993,7 +2016,14 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 // zonas son independientes (N22): un flag en la de `runClient` no llega a la de los
                 // gametests. (o_o)
                 "organellium.almacen",
-                "organellium.almacen.bytes"
+                "organellium.almacen.bytes",
+                // [DELTA] (2026-10-30, GOSPLAN A3) EL PASEADOR, tambien en las listas de gametest:
+                // las tres zonas son independientes (N22) y un flag puesto solo en la de `runClient`
+                // no llega aqui. (o_o)
+                "organellium.paseador",
+                "organellium.paseador.radio",
+                "organellium.paseador.lote",
+                "organellium.paseador.cada"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
