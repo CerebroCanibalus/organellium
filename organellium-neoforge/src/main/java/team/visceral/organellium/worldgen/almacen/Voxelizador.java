@@ -74,6 +74,50 @@ public final class Voxelizador {
             idsLod[i] = PaletaLod.id(paleta.estado(i));
         }
 
+        // [DELTA] (2026-10-30, TAREA VOXEL-LUZ) TECHO POR COLUMNA: el Y local mas alto cuyo bloque
+        // TAPE (canOcclude()). Un voxel ve el cielo si su Y local >= techo. Las hojas/agua/vidrio no
+        // tapan, asi que una piedra bajo hojas queda iluminada. (o_-)
+        // [DELTA] (2026-10-30) LA OPACIDAD SE CACHEA POR ID DE PALETA: `canOcclude()` es un lookup al
+        // registro y el bucle hace 1,57 M de lecturas por celda. La paleta tiene decenas de estados,
+        // no 1,57 M. Mismo patron que la tabla de ids. (o_O)
+        boolean[] opaco = new boolean[paleta.tamano()];
+        for (int i = 0; i < opaco.length; i++) {
+            opaco[i] = paleta.estado(i).canOcclude();
+        }
+
+        int[] techo = new int[blocksX * blocksZ];
+        java.util.Arrays.fill(techo, -1);
+        for (int lz = 0; lz < blocksZ; lz++) {
+            for (int ly = 0; ly < blocksY; ly++) {
+                for (int lx = 0; lx < blocksX; lx++) {
+                    int idPaletaT;
+                    if (ids != null) {
+                        idPaletaT = ids[lx + blocksX * (ly + blocksY * lz)] & 0xFF;
+                    } else {
+                        int cx = lx >> 4;
+                        int cz = lz >> 4;
+                        int sy = ly >> 4;
+                        int sec = ((cz * secX + cx) * secY + sy);
+                        int uni = uniforme[sec];
+                        if (uni >= 0) {
+                            idPaletaT = uni;
+                        } else {
+                            int vpl = 64 / bits;
+                            int bi = (ly & 15) << 8 | (lz & 15) << 4 | (lx & 15);
+                            idPaletaT = (int) ((longs[sec * longsPorSeccion + bi / vpl]
+                                    >>> ((bi % vpl) * bits)) & ((1L << bits) - 1));
+                        }
+                    }
+                    if (idsLod[idPaletaT] == PaletaLod.AIRE) {
+                        continue;
+                    }
+                    if (opaco[idPaletaT] && ly > techo[lx + blocksX * lz]) {
+                        techo[lx + blocksX * lz] = ly;
+                    }
+                }
+            }
+        }
+
         // Cache de la seccion en curso (ver el comentario del bucle). (o_-)
         LodSeccion actual = null;
         int ultimaSx = Integer.MIN_VALUE;
@@ -112,7 +156,7 @@ public final class Voxelizador {
                     int wy = startY + ly;
                     int wz = startZ + lz;
 
-                    long voxel = Voxel.de(idLod, 0, 0);
+                    long voxel = Voxel.deCielo(idLod, 0, ly >= techo[lx + blocksX * lz]);
 
                     int sx = wx >> 5;
                     int sy2 = wy >> 5;
