@@ -179,6 +179,13 @@ public final class LodRenderer {
     private static long ultimoMeshingNs;
     private static int ultimosVertices;
     private static int reconstrucciones;
+
+    /**
+     * [DELTA] (2026-10-30) Intentos seguidos en que el almacen no dio NADA que dibujar. Existe para
+     * publicar la sonda tambien en ese caso (con throttle): el silencio del log no distinguia "no
+     * hay datos" de "el camino no corrio". (o_-)
+     */
+    private static int vacios;
     private static boolean avisoFallado;
 
     private LodRenderer() {
@@ -477,6 +484,15 @@ public final class LodRenderer {
 
         if (piezas.isEmpty()) {
             pase = CalderaBridge.PASS_FLAT_OPAQUE;
+            // [DELTA] (2026-10-30) LA SONDA TAMBIEN CUANDO NO HAY NADA. Antes este `return` se
+            // llevaba el `report()` consigo y el log se quedaba MUDO justo en el caso que hay que
+            // diagnosticar: "no se ve el LOD" era indistinguible de "el camino del almacen ni
+            // corrio". MEDIDO 30-10: una corrida entera a nivel 0 sin una sola linea `[lod]`, y el
+            // motivo era que el deposito tira el nivel 0 (`sinDatos`) y `piezas` salia vacio. Con
+            // throttle para no inundar: 1 de cada 5 intentos (~8 s). (x_x)
+            if (++vacios % 5 == 1) {
+                Initializer.LOGGER.info("[lod] {} (nada que dibujar)", FuenteAlmacen.report());
+            }
             return;
         }
 

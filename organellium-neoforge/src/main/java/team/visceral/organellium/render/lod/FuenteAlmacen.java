@@ -28,14 +28,17 @@ package team.visceral.organellium.render.lod;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import net.minecraft.client.Minecraft;
 
 import team.visceral.organellium.worldgen.almacen.Almacen;
 import team.visceral.organellium.worldgen.almacen.Deposito;
+import team.visceral.organellium.worldgen.almacen.PedidoLod;
 import team.visceral.organellium.worldgen.gpu.LodMalla;
 import team.visceral.organellium.worldgen.lod.LodSeccion;
 import team.visceral.organellium.worldgen.lod.MallaAlmacen;
@@ -149,7 +152,13 @@ public final class FuenteAlmacen {
 
     /** Chunks por lado de una seccion del nivel elegido: nivel 1 => 4. (o_-) */
     private static int ladoChunks() {
-        return 4 << (NIVEL - 1);
+        // [DELTA] (2026-10-30) `4 << (NIVEL - 1)` SE ROMPE CON NIVEL 0. Java evalua el
+        // desplazamiento modulo 32, asi que `NIVEL - 1 = -1` es `<< 31`: el resultado desborda a
+        // NEGATIVO, `ladoBloques()` da 0 y entonces TODA seccion "cabe dentro del circulo de
+        // chunks" => `tapadas=289` de 289 y el LOD no dibuja nada, sin un solo error. MEDIDO 30-10.
+        // La forma que vale para los tres niveles: nivel 0 => 2 chunks (32 bloques), 1 => 4 (64),
+        // 2 => 8 (128). (x_x)
+        return 2 << NIVEL;
     }
 
     /** Bloques por lado de una seccion del nivel elegido: nivel 1 => 64. (o_-) */
@@ -252,6 +261,12 @@ public final class FuenteAlmacen {
 
         int[] anillo = PaseadorCeldas.anillo(centroSx, centroSz, 0, RADIO);
 
+        // [DELTA] (2026-10-30) EL PEDIDO DE NIVEL 0. Solo tiene sentido a 1 bloque por voxel: se
+        // piden las celdas que de verdad se van a dibujar (las de FUERA de los chunks, hasta el
+        // presupuesto) para que el deposito no tire su nivel 0. A nivel 1 o mas se pide nada, porque
+        // conservar 12,58 MB por celda para no mirarlos seria tirar el presupuesto. (⌒‿⌒)
+        Set<Long> pedidas = (NIVEL == 0) ? new HashSet<>() : null;
+
         for (int i = 0; i < anillo.length; i += 2) {
             if (acumulado >= PRESUPUESTO) {
                 break;   // la arena manda: se dejan las de FUERA, nunca las de al lado (o_-)
@@ -267,6 +282,12 @@ public final class FuenteAlmacen {
             if (!fueraDeLosChunks(sx, sz, ladoBloques(), camX, camZ, vistaBloques)) {
                 tapadasLocal++;
                 continue;
+            }
+
+            // Se pide ANTES de mirar si hay datos: la primera vez no los hay (el deposito acaba de
+            // tirarlos), y sin pedirlo antes el pedido no llegaria nunca. (o_-)
+            if (pedidas != null) {
+                pedidas.add(PedidoLod.claveDeBloque(sx << 5, sz << 5));
             }
 
             // Se RETIENEN las de la caja 3x3x3 alrededor de la columna: las de la propia columna
@@ -371,6 +392,14 @@ public final class FuenteAlmacen {
                     s.soltar();
                 }
             }
+        }
+
+        // [DELTA] (2026-10-30) Se publica UNA vez por pasada (no por columna: cada publicacion copia
+        // el conjunto). A partir de aqui el deposito deja de tirar el nivel 0 de estas celdas.
+        if (pedidas != null) {
+            PedidoLod.publicar(pedidas);
+        } else {
+            PedidoLod.limpiar();
         }
 
         // [DELTA] LO QUE SE FUE DEL ANILLO SE SUELTA: un handle que no se dibuja y no se libera es

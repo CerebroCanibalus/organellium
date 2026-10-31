@@ -71,6 +71,12 @@ public final class Deposito {
     private static final AtomicLong MIPS = new AtomicLong();
     private static final AtomicLong LIBERADAS = new AtomicLong();
 
+    /**
+     * [DELTA] (2026-10-30) Secciones de nivel 0 que NO se tiraron porque el LOD las esta dibujando.
+     * Sin este numero, "el nivel 0 no esta" y "el pedido no llega" se ven igual en el log. (o_-)
+     */
+    private static final AtomicLong CONSERVADAS = new AtomicLong();
+
     private static volatile Almacen almacen;
     private static volatile BlockingQueue<OrganelliumCoralEscritura.Cuadro> cola;
 
@@ -224,10 +230,23 @@ public final class Deposito {
         }
 
         int liberadas = 0;
+        int conservadas = 0;
         for (int sx = sx0; sx <= sx1; sx++) {
             for (int sy = sy0; sy <= sy1; sy++) {
                 for (int sz = sz0; sz <= sz1; sz++) {
-                    if (cubreEntera(cuadro, sx, sy, sz) && a.quitar(0, sx, sy, sz)) {
+                    if (!cubreEntera(cuadro, sx, sy, sz)) {
+                        continue;
+                    }
+                    // [DELTA] (2026-10-30) EL NIVEL 0 NO SE TIRA DONDE EL LOD LO DIBUJA. La seccion
+                    // de nivel 0 mide 32 bloques y la celda 64, asi que su celda es `sx >> 1`. Solo
+                    // se conserva lo PEDIDO (la corona entre los chunks y el radio del LOD): un radio
+                    // alrededor del jugador seria 12,58 MB por celda para dibujar lo que los chunks
+                    // ya cubren. Sin pedido, esto se comporta como siempre. (⌒‿⌒)
+                    if (PedidoLod.pedida(sx >> 1, sz >> 1)) {
+                        conservadas++;
+                        continue;
+                    }
+                    if (a.quitar(0, sx, sy, sz)) {
                         liberadas++;
                     }
                 }
@@ -235,6 +254,7 @@ public final class Deposito {
         }
         MIPS.addAndGet(completos);
         LIBERADAS.addAndGet(liberadas);
+        CONSERVADAS.addAndGet(conservadas);
     }
 
     /**
@@ -378,8 +398,10 @@ public final class Deposito {
                     ACTIVO ? "on" : "off", e, d, f);
         }
         return String.format("almacen=%s celdas=%d descartadas=%d fallos=%d secciones=%d"
-                        + " bytes=%d desalojos=%d mips=%d nivel0=%d ms/celda=%.1f peor=%d",
+                        + " bytes=%d desalojos=%d mips=%d nivel0=%d conservadas=%d pedidas=%d"
+                        + " ms/celda=%.1f peor=%d",
                 ACTIVO ? "on" : "off", e, d, f, a.secciones(), a.bytes(), a.desalojos(),
-                MIPS.get(), LIBERADAS.get(), media, MS_PEOR.get());
+                MIPS.get(), LIBERADAS.get(), CONSERVADAS.get(), PedidoLod.cuantas(),
+                media, MS_PEOR.get());
     }
 }
