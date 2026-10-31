@@ -10,20 +10,27 @@
 // origen, asi que el grupo tiene que compartir origen en X/Z. La columna de una seccion (todas sus
 // `sy`) lo cumple por construccion, y es la forma natural del terreno: lo que se apila es la altura.
 //
-// EL LIMITE NO ES EL RADIO, ES LA ARENA: 16 MB son ~262.000 quads. Medido en papel con el terreno
-// de superficie, una columna de nivel 1 gasta del orden de 2.000 quads (128 KB), asi que caben unas
-// 120 columnas y el radio por defecto son 4 secciones (81 columnas). Subir de radio sin subir de
-// NIVEL no cabe: para eso estan los mips (nivel 2 = 4 bloques por voxel = 4x menos geometria), que
-// es el siguiente paso de A3. Se dice aqui para que nadie suba el radio y concluya "no cabe".
+// EL ANILLO EMPIEZA EN EL BORDE DE LOS CHUNKS, NO EN LA CAMARA. MEDIDO 30-10 (primera corrida con
+// esto cableado): con `desde=0` el LOD se dibujo ENCIMA del terreno real y la captura salio cubierta
+// de bloques verdes de 2 bloques con el bosque de verdad detras. El LOD empieza donde acaban los
+// chunks; antes de eso el terreno bueno es el de vanilla y taparlo es el peor cambio posible. (x_x)
 //
-// SE RECONSTRUYE POCO A PROPOSITO: mesear 81 columnas son ~16 M de voxels visitados, y eso en el
-// hilo de render se nota. Se reconstruye al CRUZAR de seccion (raro: cada 64 bloques) y como mucho
-// cada `cada` ticks para recoger terreno nuevo. El numero se publica: si sube, la respuesta es
-// mesear por columna y cachear, no bajar el radio. (x_x)
+// EL LIMITE NO ES EL RADIO, ES LA ARENA: 16 MB son ~262.000 quads. Se dibuja de cerca a lejos y se
+// para cuando el presupuesto se agota, asi que lo que falta es siempre lo de FUERA. Subir de radio
+// sin subir de NIVEL no cabe: para eso estan los mips (nivel 2 = 4 bloques por voxel = 4x menos
+// geometria), que es el siguiente paso de A3.
+//
+// SE REMALLA SOLO LO QUE CAMBIO: una columna se identifica por sus secciones y por una FIRMA de su
+// contenido (`clave` + `noAire`). Si la firma no cambio, el handle de la arena se REUSA. MEDIDO
+// 30-10 sin esto: `ms=110..237` de remallado en el hilo de render cada ~1,7 s, que es un tiron que
+// se ve. Con esto, la mayoria de las reconstrucciones solo sueltan y reutilizan handles. (o_-)
 package team.visceral.organellium.render.lod;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 
 import net.minecraft.client.Minecraft;
 
@@ -48,7 +55,7 @@ public final class FuenteAlmacen {
             !"false".equalsIgnoreCase(System.getProperty("organellium.lod.almacen", "false"));
 
     /** Radio en SECCIONES del nivel elegido (nivel 1 => 64 bloques por seccion). (o_-) */
-    private static final int RADIO = Math.max(0, Integer.getInteger("organellium.lod.almacen.radio", 4));
+    private static final int RADIO = Math.max(0, Integer.getInteger("organellium.lod.almacen.radio", 8));
 
     /** Nivel de mip que se dibuja. 1 = 2 bloques por voxel (nivel 0 no cabe ni de lejos). (o_-) */
     private static final int NIVEL = Math.max(1, Integer.getInteger("organellium.lod.almacen.nivel", 1));
@@ -66,8 +73,17 @@ public final class FuenteAlmacen {
     public record Pieza(int handle, double baseX, double baseZ, int secciones, int vertices) {
     }
 
+    /** Lo que se recuerda de una columna entre reconstrucciones. (o_-) */
+    private record Entrada(int handle, int vertices, long firma, double baseX, double baseZ, int secciones) {
+    }
+
+    private static final Map<Long, Entrada> CACHE = new HashMap<>();
+
     /** Sonda. */
     private static int columnas;
+    private static int reusadas;
+    private static int sinDatos;
+    private static int tapadas;
     private static int saltadas;
     private static long ms;
     private static int vertices;
@@ -75,12 +91,13 @@ public final class FuenteAlmacen {
     private static int ultimaSx = Integer.MIN_VALUE;
     private static int ultimaSz = Integer.MIN_VALUE;
     private static int ticks;
+    private static Almacen ultimoAlmacen;
 
     private FuenteAlmacen() {
     }
 
     /**
-     * Toca reconstruir? Al cambiar de seccion, o cada {@link #CADA} ticks para recoger lo nuevo.
+     * Toca reconstruir? Al cambiar de seccion, o cada {@link #CADA} frames para recoger lo nuevo.
      * (o_-)
      */
     public static boolean toca() {
@@ -116,8 +133,48 @@ public final class FuenteAlmacen {
         };
     }
 
+    /** Chunks por lado de una seccion del nivel elegido: nivel 1 => 4. (o_-) */
+    private static int ladoChunks() {
+        return 4 << (NIVEL - 1);
+    }
+
+    /** Bloques por lado de una seccion del nivel elegido: nivel 1 => 64. (o_-) */
+    private static int ladoBloques() {
+        return ladoChunks() * 16;
+    }
+
     /**
-     * Construye y SUBE las columnas alrededor del jugador.
+     * [DELTA] Algo de esta seccion cae FUERA del circulo de chunks?
+     *
+     * <p>El area de chunks es un circulo de `vista` chunks de radio; las secciones son cuadrados.
+     * Filtrar por distancia al CENTRO dejaria fuera secciones cuyo pico exterior sobresale (las
+     * diagonales) y eso es un agujero; filtrar por "toda dentro" taparia terreno de vanilla. La
+     * regla es la esquina MAS LEJANA: si sobresale, se dibuja. (x_x)</p>
+     */
+    private static boolean fueraDeLosChunks(int sx, int sz, int lado,
+                                            double camX, double camZ, int vistaBloques) {
+        double x0 = (double) sx * lado;
+        double z0 = (double) sz * lado;
+        double x1 = x0 + lado;
+        double z1 = z0 + lado;
+
+        double lejos = Math.max(
+                Math.max(lejos2(x0, z0, camX, camZ), lejos2(x1, z0, camX, camZ)),
+                Math.max(lejos2(x0, z1, camX, camZ), lejos2(x1, z1, camX, camZ)));
+
+        return lejos > (double) vistaBloques * vistaBloques;
+    }
+
+    /** Distancia al cuadrado, para no hacer raices en un bucle. (o_-) */
+    private static double lejos2(double x, double z, double camX, double camZ) {
+        double dx = x - camX;
+        double dz = z - camZ;
+
+        return dx * dx + dz * dz;
+    }
+
+    /**
+     * Construye y SUBE las columnas alrededor del jugador, reusando lo que no cambio.
      *
      * @return las piezas listas para dibujar (puede ser vacia)
      */
@@ -129,12 +186,19 @@ public final class FuenteAlmacen {
             return piezas;
         }
 
-        int centroSx = centro[0];
-        int centroSz = centro[1];
         Almacen almacen = Deposito.ver();
 
         if (almacen == null) {
             return piezas;
+        }
+
+        // [DELTA] Si el mundo cambio (otro Almacen), los handles del anterior no valen: se sueltan.
+        if (almacen != ultimoAlmacen) {
+            for (Entrada e : CACHE.values()) {
+                net.vulkanmod.api.CalderaBridge.freeMesh(e.handle());
+            }
+            CACHE.clear();
+            ultimoAlmacen = almacen;
         }
 
         long t0 = System.nanoTime();
@@ -144,13 +208,32 @@ public final class FuenteAlmacen {
             return piezas;
         }
 
+        int centroSx = centro[0];
+        int centroSz = centro[1];
+
         // La franja de altura del mundo, en secciones del nivel elegido. (o_-)
         int syMin = LodSeccion.seccionDe(mc.level.getMinBuildHeight(), NIVEL);
         int syMax = LodSeccion.seccionDe(mc.level.getMaxBuildHeight() - 1, NIVEL);
 
+        // [DELTA] DONDE EMPIEZA EL LOD: donde ACABAN los chunks, y eso no es un anillo cuadrado.
+        // El area de chunks es un CIRCULO de `vista` chunks de radio, y las secciones son cuadrados:
+        // filtrar por distancia Chebyshev (`desde = vista/4`) deja fuera secciones que los chunks NO
+        // cubren (las diagonales, p.ej. (2,2) con vista 12: su esquina exterior esta a 271 bloques
+        // del centro y el circulo acaba en 192) => un AGUJERO en las esquinas del anillo. La regla
+        // es por seccion: si alguna parte de ella cae FUERA del circulo de chunks, se dibuja. (x_x)
+        int vista = Math.max(1, mc.options.renderDistance().get());
+        int vistaBloques = vista * 16;
+
+        // [DELTA] El circulo de chunks se centra en el JUGADOR (es el que carga chunks), no en la
+        // camara: en espectador la camara se va y el jugador se queda. (o_-)
+        double camX = mc.player.getX();
+        double camZ = mc.player.getZ();
+
         int acumulado = 0;
         int dadas = 0;
         int noCaben = 0;
+        int vacias = 0;
+        int tapadasLocal = 0;
 
         int[] anillo = PaseadorCeldas.anillo(centroSx, centroSz, 0, RADIO);
 
@@ -161,6 +244,15 @@ public final class FuenteAlmacen {
 
             int sx = anillo[i];
             int sz = anillo[i + 1];
+            long claveColumna = LodSeccion.clave(NIVEL, sx, 0, sz);
+
+            // [DELTA] LAS QUE LOS CHUNKS YA CUBREN ENTERAS NO SE DIBUJAN. Tapar el terreno bueno de
+            // vanilla con el LOD es el peor cambio posible: MEDIDO 30-10, con `desde=0` la captura
+            // salio cubierta de bloques de 2 bloques con el bosque de verdad detras. (x_x)
+            if (!fueraDeLosChunks(sx, sz, ladoBloques(), camX, camZ, vistaBloques)) {
+                tapadasLocal++;
+                continue;
+            }
 
             // Se RETIENEN las de la caja 3x3x3 alrededor de la columna: las de la propia columna
             // para dibujar y las vecinas solo para culear los costados. (⌒‿⌒)
@@ -178,7 +270,27 @@ public final class FuenteAlmacen {
                 }
 
                 if (columna.isEmpty()) {
+                    vacias++;
                     continue;
+                }
+
+                long firma = firma(columna);
+                Entrada vieja = CACHE.get(claveColumna);
+
+                // [DELTA] LA MISMA FIRMA => EL MISMO HANDLE. No se remalla ni se resube: es lo que
+                // convierte el tiron de 110-237 ms en casi nada cuando el terreno no cambio. (o_-)
+                if (vieja != null && vieja.firma() == firma) {
+                    piezas.add(new Pieza(vieja.handle(), vieja.baseX(), vieja.baseZ(),
+                            vieja.secciones(), vieja.vertices()));
+                    acumulado += vieja.vertices();
+                    reusadas++;
+                    dadas++;
+                    continue;
+                }
+
+                if (vieja != null) {
+                    net.vulkanmod.api.CalderaBridge.freeMesh(vieja.handle());
+                    CACHE.remove(claveColumna);
                 }
 
                 LodMalla.Malla malla = MallaAlmacen.construir(columna, caja, MAX_POR_COLUMNA);
@@ -197,8 +309,12 @@ public final class FuenteAlmacen {
                     continue;
                 }
 
-                piezas.add(new Pieza(handle, columna.get(0).origenX(), columna.get(0).origenZ(),
-                        columna.size(), malla.nVertices()));
+                double baseX = columna.get(0).origenX();
+                double baseZ = columna.get(0).origenZ();
+
+                CACHE.put(claveColumna, new Entrada(handle, malla.nVertices(), firma,
+                        baseX, baseZ, columna.size()));
+                piezas.add(new Pieza(handle, baseX, baseZ, columna.size(), malla.nVertices()));
                 acumulado += malla.nVertices();
                 dadas++;
             } finally {
@@ -210,18 +326,66 @@ public final class FuenteAlmacen {
             }
         }
 
+        // [DELTA] LO QUE SE FUE DEL ANILLO SE SUELTA: un handle que no se dibuja y no se libera es
+        // memoria de la arena que nadie puede volver a usar. (x_x)
+        int fuera = 0;
+        Iterator<Map.Entry<Long, Entrada>> it = CACHE.entrySet().iterator();
+
+        while (it.hasNext()) {
+            Map.Entry<Long, Entrada> e = it.next();
+            boolean vivo = false;
+
+            for (Pieza p : piezas) {
+                if (p.handle() == e.getValue().handle()) {
+                    vivo = true;
+                    break;
+                }
+            }
+
+            if (!vivo) {
+                net.vulkanmod.api.CalderaBridge.freeMesh(e.getValue().handle());
+                it.remove();
+                fuera++;
+            }
+        }
+
         columnas = dadas;
+        sinDatos = vacias;
         saltadas = noCaben;
+        tapadas = tapadasLocal;
         ms = (System.nanoTime() - t0) / 1_000_000L;
         vertices = acumulado;
+
+        if (fuera > 0 && piezas.isEmpty()) {
+            // Nada que dibujar y todo liberado: es el estado normal al arrancar. (o_-)
+            reusadas = 0;
+        }
 
         return piezas;
     }
 
+    /**
+     * Firma del contenido de la columna: `clave` y `noAire` de cada seccion. Si cambia, se remalla.
+     * No es criptografica: es un detector de "esto se ha vuelto a escribir". (o_-)
+     */
+    private static long firma(List<LodSeccion> columna) {
+        long f = 0x9E3779B97F4A7C15L;
+
+        for (LodSeccion s : columna) {
+            f = f * 31L + s.clave();
+            f = f * 31L + s.noAire();
+        }
+
+        return f;
+    }
+
     /** Linea de sonda: QUE corrio, no solo que corrio. (o_-) */
     public static String report() {
-        return String.format("almacen=%s nivel=%d radio=%d columnas=%d saltadas=%d verts=%d ms=%d",
-                ON ? "on" : "off", NIVEL, RADIO, columnas, saltadas, vertices, ms);
+        return String.format(
+                "almacen=%s nivel=%d radio=%d columnas=%d reusadas=%d tapadas=%d sinDatos=%d"
+                        + " saltadas=%d verts=%d ms=%d",
+                ON ? "on" : "off", NIVEL, RADIO, columnas, reusadas, tapadas, sinDatos,
+                saltadas, vertices, ms);
     }
 
     /** Vertices de la ultima reconstruccion (para el resumen del renderer). (o_-) */

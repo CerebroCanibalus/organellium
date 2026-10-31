@@ -2,6 +2,7 @@
 package team.visceral.organellium.worldgen.gpu;
 
 import team.visceral.organellium.worldgen.Sondas;
+import team.visceral.organellium.worldgen.corazon.G0;
 
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -303,6 +304,9 @@ public final class OrganelliumCoralCuadro {
      */
     public static EnVuelo faseEnviar(OrganelliumCoral.Cell celda, Ajustes a,
                                      OrganelliumCoralGpu.Construccion cons, long t0, long t1) {
+        // [DELTA] (2026-10-30, G0) El ENVIO de la celda: barba, corona, monda, tablero y el
+        // barrido de superficies. Con la bandera apagada no se lee el reloj. (o_-)
+        long g0 = G0.t0();
         // [DELTA] 28/10 peaje: denominador de los ratios. Va AQUI porque el camino vivo del
         // latido entra por `sembrarResidente` -> `faseEnviar`, no por `producir()`. (x_x)
         GpuPeajes.celda();
@@ -427,6 +431,7 @@ public final class OrganelliumCoralCuadro {
                     "[W-GPU coral] repartoFase celda({},{}) {}",
                     celda.startX(), celda.startZ(), repF);
         }
+        G0.marcar("enviar", g0);
         return new EnVuelo(celda, a, cons, tablero, t0, t1, t2, sup, alturas);
     }
 
@@ -442,6 +447,10 @@ public final class OrganelliumCoralCuadro {
      * reglas y el empaquetado. Misma secuencia que antes, con el estado recibido de la fase 1.
      */
     public static Pendiente faseCosecharEncolar(EnVuelo e) {
+        // [DELTA] (2026-10-30, G0) La COSECHA hasta el despacho del empaquetado: superficies,
+        // tablas del rinon, rinon, componer, reglas, topes y el encolado final. NO incluye la
+        // espera del evento: esa la paga `Pendiente.cuadro()`. (o_-)
+        long g0 = G0.t0();
         OrganelliumCoral.Cell celda = e.celda;
         Ajustes a = e.a;
         OrganelliumCoralGpu.Construccion cons = e.cons;
@@ -1229,6 +1238,7 @@ public final class OrganelliumCoralCuadro {
                     (t6 - t5e) / 1_000_000L,
                     (t6 - t0) / 1_000_000L, bits, secTotalCuadro);
         }
+        G0.marcar("cosecharEncolar", g0);
         return new Pendiente(bx0, by0, bz0, bx, by, bz, paleta, cons, staging, cuentasInt, evento);
     }
 
@@ -1268,8 +1278,13 @@ public final class OrganelliumCoralCuadro {
 
         /** El `Cuadro` de la celda. Espera al evento (que con el pipeline ya esta cumplido). */
         public OrganelliumCoralEscritura.Cuadro cuadro() {
+            // [DELTA] (2026-10-30, G0) LA ESPERA REAL de la celda: el evento del empaquetado en la
+            // GPU mas las cuentas que vuelven. Es el unico punto donde el productor se bloquea, y
+            // por eso se mide aparte de `cosecharEncolar`. (o_-)
+            long g0 = G0.t0();
             var emp = OrganelliumCoralGpu.empaquetarCosechar(this.cons, this.staging, this.evento,
                     this.cuentas);
+            G0.marcar("empaquetar", g0);
             return new OrganelliumCoralEscritura.Cuadro(this.bx0, this.by0, this.bz0,
                     this.bx, this.by, this.bz, this.paleta, null, emp);
         }

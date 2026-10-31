@@ -439,8 +439,10 @@ public final class LodRenderer {
             return;
         }
 
-        liberar();
-
+        // [DELTA] (2026-10-30) AQUI NO SE LIBERA NADA: `FuenteAlmacen` es el dueno de los handles,
+        // los reusa cuando la firma de la columna no cambio y suelta el suyo cuando se va del anillo.
+        // Llamar a `liberar()` aqui seria liberar handles que la cache sigue creyendo vivos
+        // (use-after-free en la arena, y el sintoma seria terreno que desaparece sin error). (x_x)
         List<FuenteAlmacen.Pieza> piezas = FuenteAlmacen.construir();
 
         if (piezas.isEmpty()) {

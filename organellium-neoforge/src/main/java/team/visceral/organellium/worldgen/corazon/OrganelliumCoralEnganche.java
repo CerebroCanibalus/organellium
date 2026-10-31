@@ -523,6 +523,19 @@ public final class OrganelliumCoralEnganche {
      *         de la celda aun no esta: se pide y se sigue)
      */
     public static boolean servir(ChunkAccess chunk, StructureManager sm, RandomState rs) {
+        // [DELTA] (2026-10-30, G0) El tramo mas externo de la cadena del coral: todo lo que se
+        // mida debajo (producir, sembrar, cosechar, enviar, volcar) esta CONTENIDO aqui, asi que
+        // este numero es el techo que reparte. Con la bandera apagada no se lee el reloj. (o_-)
+        long g0 = G0.t0();
+        try {
+            return servirInterno(chunk, sm, rs);
+        } finally {
+            G0.marcar("servir", g0);
+        }
+    }
+
+    /** [DELTA] (2026-10-30, G0) El cuerpo de {@link #servir}, sin la instrumentacion. (o_-) */
+    private static boolean servirInterno(ChunkAccess chunk, StructureManager sm, RandomState rs) {
         if (!ACTIVO) {
             SALIDA_INACTIVO.incrementAndGet();
             return false;
@@ -733,6 +746,10 @@ public final class OrganelliumCoralEnganche {
         chunk.setUnsaved(true);
         est.servidos.add(clave(chunk.getPos()));
         est.chunksServidos++;
+        // [DELTA] (2026-10-30, G0) La publicacion periodica de la atribucion por metodo: el
+        // contador de chunks servidos es el unico denominador honesto (si el motor no sirve, no
+        // hay linea `[g0]`, y eso ya dice algo). Cada `organellium.g0.cada` chunks. (o_-)
+        G0.publicar(est.chunksServidos);
         servirChunk(est, cs, celda, bitChunk);
         int n = est.servidosPorCelda.merge(celda.clave(), 1, Integer::sum);
         if (n >= CorazonCeldas.LADO * CorazonCeldas.LADO) {
@@ -1132,8 +1149,15 @@ public final class OrganelliumCoralEnganche {
             OrganelliumGpuDevice.get();   // asegura el dispositivo antes de construir la sesion
             return new OrganelliumCoral.Session(molde, compilado);
         });
-        return plantilla.conCelda(new OrganelliumCoral.Cell(celda.minBlockX(), celda.minBlockZ(),
-                minYCell, est.cellW, est.cellH, celdasY));
+        // [DELTA] (2026-10-30, G0) La sesion de la celda: plantilla memoizada + copia con origen.
+        // Aqui se ve si lo caro es la COMPILACION del arbol DFCL (primera vez por geometria) o la
+        // copia por celda. (o_-)
+        long g0 = G0.t0();
+        OrganelliumCoral.Session sesion = plantilla.conCelda(
+                new OrganelliumCoral.Cell(celda.minBlockX(), celda.minBlockZ(),
+                        minYCell, est.cellW, est.cellH, celdasY));
+        G0.marcar("sesion", g0);
+        return sesion;
     }
 
     /**
@@ -1143,6 +1167,21 @@ public final class OrganelliumCoralEnganche {
      */
     private static OrganelliumCoralEscritura.Cuadro producir(Estado est, CorazonCeldas.Celda celda,
                                                              RandomState rs, StructureManager sm) {
+        // [DELTA] (2026-10-30, G0) La produccion A DEMANDA completa (sembrar + cosechar bajo el
+        // candado de la celda). Es el tramo que decide si el hilo del chunk espera o no. (o_-)
+        long g0 = G0.t0();
+        try {
+            return producirInterno(est, celda, rs, sm);
+        } finally {
+            G0.marcar("producir", g0);
+        }
+    }
+
+    /** [DELTA] (2026-10-30, G0) El cuerpo de {@link #producir}, sin la instrumentacion. (o_-) */
+    private static OrganelliumCoralEscritura.Cuadro producirInterno(Estado est,
+                                                                    CorazonCeldas.Celda celda,
+                                                                    RandomState rs,
+                                                                    StructureManager sm) {
         long clave = celda.clave();
         OrganelliumCoralEscritura.Cuadro ya = est.cuadros.get(clave);
         if (ya != null) {
@@ -1688,7 +1727,11 @@ public final class OrganelliumCoralEnganche {
                 + " | gosplan[waits=" + est.esperas.get() + " esperaMs=" + est.esperaMs.get() + "]"
                 // [DELTA] (2026-10-30, A3) El paseador se publica aqui: es el unico consumidor de
                 // `pedirCeldaParaLod` y sin su linea "no hay [pas]" se confunde con "no corrio". (o_-)
-                + " | " + team.visceral.organellium.worldgen.lod.Paseador.resumen();
+                + " | " + team.visceral.organellium.worldgen.lod.Paseador.resumen()
+                // [DELTA] (2026-10-30, G0) LA ATRIBUCION POR METODO, pegada a la sonda del coral:
+                // con la bandera apagada solo anade `g0=off` (una palabra) y con ella encendida
+                // dice que metodo se lleva el tiempo, sin depender de `gpu.profiling`. (o_-)
+                + " | " + G0.resumen();
     }
 
     /** [DELTA] Olvida el estado de un mundo (al cerrarlo). Para el latido. */

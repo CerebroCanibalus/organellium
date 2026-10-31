@@ -782,6 +782,16 @@ neoForge {
     ).forEach { clave ->
         providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
     }
+    // [DELTA] (2026-10-30, G0) LA ATRIBUCION POR METODO del worldgen (`[g0]`). Sin esta lista
+    // blanca el `-D` muere en el daemon (L9) y los dos brazos del banco salen `g0=off`: se
+    // concluiria que ningun metodo cuesta nada. Es la TRAMPA que invalido los dos A/B del
+    // productor, otra vez. (x_x)
+    listOf(
+        "organellium.g0",
+        "organellium.g0.cada"
+    ).forEach { clave ->
+        providers.systemProperty(clave).orNull?.let { systemProperty(clave, it) }
+    }
     // [DELTA] (2026-10-26) LOS HUERFANOS: flags que el codigo LEE y que esta lista NO reenviaba.
     // Salieron de una auditoria (grep de getInteger/getBoolean/getProperty en src/main/java contra
     // las claves de este fichero): 23 claves en el codigo sin reenvio, o sea `--config-a
@@ -1918,6 +1928,15 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
+            // [DELTA] (2026-10-30, G0) LA ATRIBUCION POR METODO, tambien aqui: las tres zonas son
+            // independientes (N22) y un flag puesto solo en la de `runClient` no llega a los
+            // gametests. (o_-)
+            listOf(
+                "organellium.g0",
+                "organellium.g0.cada"
+            ).forEach { key ->
+                providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
+            }
             // [DELTA] (2026-10-30) LA NIEBLA EN LOS GAMETESTS: el motor ENCENDIDO por defecto (igual
             // que la tabla y el sort): apagado, la suite probaria el camino viejo y el pase de la
             // niebla no se recorreria NI una vez. Y el fallo degrada a "frame sin niebla" (la red de
@@ -2054,6 +2073,15 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.almacen.nivel",
                 "organellium.lod.almacen.cada",
                 "organellium.lod.almacen.max"
+            ).forEach { key ->
+                providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
+            }
+            // [DELTA] (2026-10-30, G0) LA ATRIBUCION POR METODO, tambien en el CI: las tres zonas
+            // son independientes (N22) y un flag puesto solo en la de `runClient` no llega aqui.
+            // (o_-)
+            listOf(
+                "organellium.g0",
+                "organellium.g0.cada"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }

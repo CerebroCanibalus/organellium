@@ -7,6 +7,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
+import team.visceral.organellium.worldgen.corazon.G0;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -123,20 +125,28 @@ public final class OrganelliumNoiseVolcado {
      */
     public static List<BlockPos> volcar(OrganelliumCoralEscritura.Cuadro cuadro,
                                         ChunkAccess chunk) {
-        if (!activo()) {
-            // [DELTA] OFF = el camino actual, la MISMA llamada (ni un byte de diferencia) (x_x)
-            return OrganelliumCoralEscritura.volcar(cuadro, chunk);
+        // [DELTA] (2026-10-30, G0) EL VOLCADO: la escritura del producto en las secciones del
+        // chunk (los 98.304 bloques). Es el `aplicar` de la etapa NOISE y hasta ahora solo se
+        // media en milisegundos ACUMULADOS (`MS_VOLCAR`), sin llamadas ni media por chunk. (o_-)
+        long g0 = G0.t0();
+        try {
+            if (!activo()) {
+                // [DELTA] OFF = el camino actual, la MISMA llamada (ni un byte de diferencia) (x_x)
+                return OrganelliumCoralEscritura.volcar(cuadro, chunk);
+            }
+            boolean cuenta = sonda();
+            Cuenta c = cuenta ? new Cuenta() : null;
+            long t0 = System.nanoTime();
+            List<BlockPos> fluidos = volcarSecciones(cuadro, chunk, c);
+            long t1 = System.nanoTime();
+            if (cuenta) {
+                // [DELTA] La sonda mide FUERA de la ventana: el tiempo ya esta tomado en t1 (L5) (o_O)
+                sonda(cuadro, chunk, fluidos, t1 - t0, c);
+            }
+            return fluidos;
+        } finally {
+            G0.marcar("volcar", g0);
         }
-        boolean cuenta = sonda();
-        Cuenta c = cuenta ? new Cuenta() : null;
-        long t0 = System.nanoTime();
-        List<BlockPos> fluidos = volcarSecciones(cuadro, chunk, c);
-        long t1 = System.nanoTime();
-        if (cuenta) {
-            // [DELTA] La sonda mide FUERA de la ventana: el tiempo ya esta tomado en t1 (L5) (o_O)
-            sonda(cuadro, chunk, fluidos, t1 - t0, c);
-        }
-        return fluidos;
     }
 
     /** [DELTA] El reparto de caminos: producto paletizado -> memcpy; ids -> empaquetar e instalar. */

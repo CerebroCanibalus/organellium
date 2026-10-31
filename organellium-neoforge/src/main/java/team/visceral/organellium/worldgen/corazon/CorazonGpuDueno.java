@@ -85,19 +85,26 @@ public final class CorazonGpuDueno implements Corazon.Dueno {
      * @return {@code false} si no hay esqueleto (la CPU no espera: se pide y se sigue)
      */
     public boolean sembrar(CorazonCeldas.Celda celda, OrganelliumCoralCuadro.Ajustes a) {
-        OrganelliumCoral.Session sesion = this.sesiones.apply(celda);
-        if (sesion == null) {
-            return false;
+        // [DELTA] (2026-10-30, G0) La siembra: medula + corona + monda + tablero + envio. Es la
+        // mitad GPU de la celda y la que el latido paga antes de cosechar. (o_-)
+        long g0 = G0.t0();
+        try {
+            OrganelliumCoral.Session sesion = this.sesiones.apply(celda);
+            if (sesion == null) {
+                return false;
+            }
+            this.slotB = !this.slotB;
+            OrganelliumCoralCuadro.EnVuelo e =
+                    OrganelliumCoralCuadro.sembrarResidente(sesion, a, this.slotB);
+            if (e == null) {
+                return false;
+            }
+            this.enVuelo[this.siguienteSlot] = e;
+            this.siguienteSlot = (this.siguienteSlot + 1) & 1;
+            return true;
+        } finally {
+            G0.marcar("sembrar", g0);
         }
-        this.slotB = !this.slotB;
-        OrganelliumCoralCuadro.EnVuelo e =
-                OrganelliumCoralCuadro.sembrarResidente(sesion, a, this.slotB);
-        if (e == null) {
-            return false;
-        }
-        this.enVuelo[this.siguienteSlot] = e;
-        this.siguienteSlot = (this.siguienteSlot + 1) & 1;
-        return true;
     }
 
     /**
@@ -106,8 +113,16 @@ public final class CorazonGpuDueno implements Corazon.Dueno {
      * del pipeline y el que vigila `SecuenciaTest`).
      */
     public OrganelliumCoralEscritura.Cuadro cosechar(CorazonCeldas.Celda celda) {
-        OrganelliumCoralCuadro.Pendiente p = cosecharEncolar(celda);
-        return p == null ? null : p.cuadro();
+        // [DELTA] (2026-10-30, G0) La cosecha ENTERA (tablas + rinon + reglas + despacho + la
+        // espera del evento de empaquetado). Contiene a `cosecharEncolar` y a `empaquetar`, que la
+        // parten en CPU/despacho y espera de GPU. (o_-)
+        long g0 = G0.t0();
+        try {
+            OrganelliumCoralCuadro.Pendiente p = cosecharEncolar(celda);
+            return p == null ? null : p.cuadro();
+        } finally {
+            G0.marcar("cosechar", g0);
+        }
     }
 
     /**

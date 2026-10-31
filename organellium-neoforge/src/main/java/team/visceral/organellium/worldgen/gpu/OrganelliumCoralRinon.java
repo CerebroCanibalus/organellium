@@ -2,6 +2,7 @@
 package team.visceral.organellium.worldgen.gpu;
 
 import team.visceral.organellium.worldgen.Sondas;
+import team.visceral.organellium.worldgen.corazon.G0;
 
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -461,6 +462,10 @@ public final class OrganelliumCoralRinon {
                                                     PositionalRandomFactory random,
                                                     Parametros params, Memoria mem,
                                                     int topeY, Superficies donde) {
+        // [DELTA] (2026-10-30, G0) La REJILLA DEL RINON en CPU: centros, niveles y tipos de cada
+        // celda de acuifero mas la precarga de superficies. Es el bloque de CPU mas grande de la
+        // cosecha y hasta ahora solo se veia con `gpu.profiling` (-13,5 % de tasa). (o_-)
+        long g0 = G0.t0();
         int minGX = Math.floorDiv(bx0 - 5, 16);
         int maxGX = Math.floorDiv(bx0 + blocksX - 1 - 5, 16) + 1;
         int minGY = Math.floorDiv(by0 + 1, 12) - 1;
@@ -544,6 +549,7 @@ public final class OrganelliumCoralRinon {
                     MS_LAVA.get() / 1_000_000L, MEM_HIT.get(), MEM_MISS.get(), msHojas,
                     N_HOJAS.get());
         }
+        G0.marcar("tablasRinon", g0);
         return new OrganelliumGpuRinon.Tablas(centros, niveles, tipos,
                 gsX, gsY, gsZ, minGX, minGY, minGZ);
     }

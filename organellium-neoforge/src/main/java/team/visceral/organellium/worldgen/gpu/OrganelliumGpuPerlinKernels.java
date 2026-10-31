@@ -41,7 +41,74 @@ public final class OrganelliumGpuPerlinKernels {
     public static final AtomicLong evalCalls = new AtomicLong();
     public static final AtomicLong evalSamples = new AtomicLong();
 
+    /**
+     * [DELTA] (2026-10-30) CONTADORES DE HANDLES NATIVOS (gate de fuga).
+     *
+     * <p>POR QUE: `leak_probe.ps1` solo ve bytes privados del proceso; un handle OpenCL sin liberar
+     * no aparece ni como CPU ni como heap, asi que el sintoma ("priv sube, heap estable") no se
+     * puede atribuir a nada. Y el censo estatico tampoco vale: contar 7 `clCreateBuffer` frente a
+     * 1 `clReleaseMemObject` cuenta LINEAS, no handles vivos (la liberacion esta en `releaseAll`,
+     * un solo sitio que suelta siete). Estos dos contadores son la unica forma de afirmar
+     * `creados == liberados` en la corrida siguiente. (o_-)
+     *
+     * <p>QUE CUENTA: buffers, kernels y programas creados/liberados por ESTA clase (solo handles
+     * no nulos). El programa compilado vive cacheado a proposito (`cachedProgram`), asi que la
+     * diferencia legitima y acotada es exactamente 1.
+     */
+    public static final AtomicLong creados = new AtomicLong();
+    public static final AtomicLong liberados = new AtomicLong();
+
     private OrganelliumGpuPerlinKernels() {
+    }
+
+    /** [DELTA] (2026-10-30) Apunta un handle recien creado (0 = el driver fallo, no cuenta). (o_-) */
+    private static long anotarCreado(long handle) {
+        if (handle != 0) {
+            creados.incrementAndGet();
+        }
+        return handle;
+    }
+
+    /** [DELTA] (2026-10-30) Suelta un buffer y lo apunta; un handle 0 no es un recurso. (o_-) */
+    private static long soltar(long buf) {
+        if (buf != 0) {
+            liberados.incrementAndGet();
+            clReleaseMemObject(buf);
+        }
+        return 0;
+    }
+
+    /** [DELTA] (2026-10-30) Suelta un kernel y lo apunta. (o_-) */
+    private static long soltarKernel(long kern) {
+        if (kern != 0) {
+            liberados.incrementAndGet();
+            clReleaseKernel(kern);
+        }
+        return 0;
+    }
+
+    /** [DELTA] (2026-10-30) Suelta un programa y lo apunta. (o_-) */
+    private static long soltarPrograma(long prog) {
+        if (prog != 0) {
+            liberados.incrementAndGet();
+            clReleaseProgram(prog);
+        }
+        return 0;
+    }
+
+    /** Cadencia del aviso de handles (no se publica una linea por evaluacion). (o_-) */
+    private static final AtomicLong avisosSonda = new AtomicLong();
+
+    /**
+     * [DELTA] (2026-10-30) Sonda de handles para el censo de fuga.
+     *
+     * <p>LECTURA: `vivos` debe quedar en **1** (el programa cacheado). Si sube con el tiempo, hay
+     * un handle que no se suelta; si es estable y `priv` sigue subiendo, lo que crece es otra cosa
+     * (los `ByteBuffer` de host son `allocateDirect`: los cobra el GC, no `memFree`). (o_-)
+     */
+    public static String sonda() {
+        return "handles creados=" + creados.get() + " liberados=" + liberados.get()
+                + " vivos=" + (creados.get() - liberados.get());
     }
 
     /** Estado empaquetado de un PerlinNoise vanilla. */
@@ -69,13 +136,13 @@ public final class OrganelliumGpuPerlinKernels {
         ByteBuffer oBuf = toBuffer(st.oxys);
         ByteBuffer aBuf = toBuffer(st.amps);
 
-        long bufX = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, xBuf, bErr);
-        long bufY = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr);
-        long bufZ = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr);
-        long bufP = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, pBuf, bErr);
-        long bufO = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, oBuf, bErr);
-        long bufA = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, aBuf, bErr);
-        long bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY, (long) n * 8L, bErr);
+        long bufX = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, xBuf, bErr));
+        long bufY = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr));
+        long bufZ = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr));
+        long bufP = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, pBuf, bErr));
+        long bufO = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, oBuf, bErr));
+        long bufA = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, aBuf, bErr));
+        long bufOut = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY, (long) n * 8L, bErr));
         if (bufX == 0 || bufY == 0 || bufZ == 0 || bufP == 0 || bufO == 0 || bufA == 0
                 || bufOut == 0 || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU perlin] createBuffer fallo (err={})", bErr.get(0));
@@ -84,10 +151,11 @@ public final class OrganelliumGpuPerlinKernels {
         }
 
         IntBuffer kErr = BufferUtils.createIntBuffer(1);
-        long kern = clCreateKernel(program, "perlin_noise", kErr);
+        long kern = anotarCreado(clCreateKernel(program, "perlin_noise", kErr));
         if (kern == 0 || kErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU perlin] createKernel fallo (err={})", kErr.get(0));
             releaseAll(bufX, bufY, bufZ, bufP, bufO, bufA, bufOut);
+            soltarKernel(kern);   // [DELTA] (2026-10-30) handle no nulo con error: antes se perdia (o_-)
             return null;
         }
 
@@ -106,12 +174,20 @@ public final class OrganelliumGpuPerlinKernels {
 
             PointerBuffer gws = memCallocPointer(1);
             gws.put(0, nextPow2(n));
-            int err = clEnqueueNDRangeKernel(dev.queue(), kern, 1, (PointerBuffer) null,
-                    gws, (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null);
+            int err;
+            try {
+                err = clEnqueueNDRangeKernel(dev.queue(), kern, 1, (PointerBuffer) null,
+                        gws, (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null);
+            } finally {
+                // [DELTA] (2026-10-30) `gws` es memoria NATIVA de LWJGL (`memCallocPointer`), no la
+                // recoge el GC: si el encolado lanzaba, el `memFree` de abajo no se ejecutaba y
+                // quedaban 16 B por fallo. Con un driver que devuelve -36 en rafaga eso es una
+                // fuga sin techo. (o_-)
+                memFree(gws);
+            }
             if (err != CL_SUCCESS) throw new IllegalStateException("NDRange err=" + err);
             err = clFinish(dev.queue());
             if (err != CL_SUCCESS) throw new IllegalStateException("finish err=" + err);
-            memFree(gws);
 
             ByteBuffer outBuf = BufferUtils.createByteBuffer(n * 8);
             err = clEnqueueReadBuffer(dev.queue(), bufOut, true, 0, outBuf,
@@ -128,8 +204,13 @@ public final class OrganelliumGpuPerlinKernels {
             LOGGER.warn("[W-GPU perlin] evaluacion fallo (fallback Java): {}", t.toString());
             return null;
         } finally {
-            clReleaseKernel(kern);
+            soltarKernel(kern);
             releaseAll(bufX, bufY, bufZ, bufP, bufO, bufA, bufOut);
+            // [DELTA] (2026-10-30) La sonda se publica DESPUES de soltar: publicarla en el camino de
+            // exito diria "vivos=8" siempre y el gate mentiria. (o_-)
+            if ((avisosSonda.incrementAndGet() & 63L) == 0L) {
+                LOGGER.info("[W-GPU perlin] {}", sonda());
+            }
         }
     }
 
@@ -181,7 +262,7 @@ public final class OrganelliumGpuPerlinKernels {
 
     private static void releaseAll(long... bufs) {
         for (long b : bufs) {
-            if (b != 0) clReleaseMemObject(b);
+            soltar(b);
         }
     }
 
@@ -200,6 +281,10 @@ public final class OrganelliumGpuPerlinKernels {
     private static synchronized long program(OrganelliumGpuDevice dev) {
         if (cachedProgram != 0) return cachedProgram;
         if (buildFailed) return 0;
+        // [DELTA] (2026-10-30) El handle vive FUERA del `try`: el `catch (Throwable)` de abajo no
+        // veia el `prog` local y cualquier fallo posterior a `clCreateProgramWithSource` (p. ej. el
+        // `memCallocPointer` del device buffer) dejaba el programa sin soltar. (o_-)
+        long prog = 0;
         try (var in = OrganelliumGpuPerlinKernels.class.getResourceAsStream(KERNEL_RESOURCE)) {
             if (in == null) {
                 LOGGER.error("[W-GPU perlin] recurso {} no encontrado", KERNEL_RESOURCE);
@@ -208,19 +293,27 @@ public final class OrganelliumGpuPerlinKernels {
             }
             String src = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
             IntBuffer sErr = BufferUtils.createIntBuffer(1);
-            long prog = clCreateProgramWithSource(dev.context(), new CharSequence[]{src}, sErr);
+            prog = anotarCreado(clCreateProgramWithSource(dev.context(), new CharSequence[]{src}, sErr));
             if (prog == 0 || sErr.get(0) != CL_SUCCESS) {
                 LOGGER.error("[W-GPU perlin] createProgramWithSource fallo (err={})", sErr.get(0));
+                soltarPrograma(prog);
+                prog = 0;
                 buildFailed = true;
                 return 0;
             }
             PointerBuffer devBuf = memCallocPointer(1);
-            devBuf.put(0, dev.device());
-            int buildErr = clBuildProgram(prog, devBuf, "", null, 0);
-            memFree(devBuf);
+            int buildErr;
+            try {
+                devBuf.put(0, dev.device());
+                buildErr = clBuildProgram(prog, devBuf, "", null, 0);
+            } finally {
+                // [DELTA] (2026-10-30) memoria nativa de LWJGL: se libera tambien si el build lanza (o_-)
+                memFree(devBuf);
+            }
             if (buildErr != CL_SUCCESS) {
                 dev.logBuildError(prog, buildErr);
-                clReleaseProgram(prog);
+                soltarPrograma(prog);
+                prog = 0;
                 buildFailed = true;
                 return 0;
             }
@@ -228,6 +321,11 @@ public final class OrganelliumGpuPerlinKernels {
             LOGGER.info("[W-GPU perlin] programa octavas compilado OK");
             return prog;
         } catch (Throwable t) {
+            // [DELTA] (2026-10-30) Si el fallo es DESPUES de crear el programa, el handle fugaba:
+            // un build roto por driver dejaba un `cl_program` vivo por intento. (x_x)
+            if (prog != 0 && prog != cachedProgram) {
+                soltarPrograma(prog);
+            }
             LOGGER.error("[W-GPU perlin] carga/compilacion fallo: {}", t.toString());
             buildFailed = true;
             return 0;

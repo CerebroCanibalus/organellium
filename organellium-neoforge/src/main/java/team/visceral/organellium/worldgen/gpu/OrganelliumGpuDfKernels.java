@@ -118,6 +118,79 @@ public final class OrganelliumGpuDfKernels {
     public static final AtomicLong evalSamples = new AtomicLong();
     private static final AtomicLong debugScratchDumps = new AtomicLong();
 
+    /**
+     * [DELTA] (2026-10-30) CONTADORES DE HANDLES NATIVOS (gate de fuga).
+     *
+     * <p>POR QUE: `leak_probe.ps1` solo ve bytes privados del proceso. Un `cl_mem`, un `cl_kernel`
+     * o un `cl_program` sin soltar no aparece ni en CPU ni en heap, y por eso "el heap esta estable"
+     * convivia con "priv sube 1,7 MB/s". El censo estatico tampoco sirve: contar sitios de
+     * `clCreateBuffer` contra sitios de `clReleaseMemObject` cuenta LINEAS, no handles vivos (la
+     * liberacion esta concentrada en `releaseAll`, un sitio que suelta cinco o siete).
+     *
+     * <p>QUE CUENTA: TODO handle no nulo creado o soltado por esta clase (buffers, kernels y
+     * programas). Los que quedan vivos a proposito son tres familias ACOTADAS y conocidas:
+     * <ul>
+     *   <li>los `ClProgram` de `PROGRAMS` (programa + 2 kernels + 5 buffers por arbol),</li>
+     *   <li>la `Arena` por hilo (hasta 32 buffers por rol),</li>
+     *   <li>los kernels y scratch por (programa, hilo) de `KERNEL_HILO`/`SCRATCH_HILO`.</li>
+     * </ul>
+     * O sea: `vivos` NO tiende a 0, pero si DEJA DE SUBIR cuando el mundo deja de crear arboles.
+     * Lo que delata una fuga es que crezca con el tiempo con el mismo mundo. (o_-)
+     */
+    public static final AtomicLong creados = new AtomicLong();
+    public static final AtomicLong liberados = new AtomicLong();
+
+    /** Cadencia del aviso de handles en el log (una linea cada 256 evaluaciones). (o_-) */
+    private static final AtomicLong avisosSonda = new AtomicLong();
+
+    /**
+     * [DELTA] (2026-10-30) Sonda de handles para el censo de fuga.
+     *
+     * <p>Se publica sola cada 256 evaluaciones con el prefijo `[W-GPU fuga]`, y ademas se puede
+     * leer desde fuera (`OrganelliumGpuDfKernels.sonda()`). (o_-)
+     */
+    public static String sonda() {
+        long c = creados.get();
+        long l = liberados.get();
+        return "handles creados=" + c + " liberados=" + l + " vivos=" + (c - l)
+                + " programas=" + PROGRAMS.size();
+    }
+
+    /** [DELTA] (2026-10-30) Apunta un handle recien creado (0 = el driver fallo, no cuenta). (o_-) */
+    private static long anotarCreado(long handle) {
+        if (handle != 0) {
+            creados.incrementAndGet();
+        }
+        return handle;
+    }
+
+    /** [DELTA] (2026-10-30) Suelta un buffer y lo apunta; un handle 0 no es un recurso. (o_-) */
+    private static long soltar(long buf) {
+        if (buf != 0) {
+            liberados.incrementAndGet();
+            clReleaseMemObject(buf);
+        }
+        return 0;
+    }
+
+    /** [DELTA] (2026-10-30) Suelta un kernel y lo apunta. (o_-) */
+    private static long soltarKernel(long kern) {
+        if (kern != 0) {
+            liberados.incrementAndGet();
+            clReleaseKernel(kern);
+        }
+        return 0;
+    }
+
+    /** [DELTA] (2026-10-30) Suelta un programa y lo apunta. (o_-) */
+    private static long soltarPrograma(long prog) {
+        if (prog != 0) {
+            liberados.incrementAndGet();
+            clReleaseProgram(prog);
+        }
+        return 0;
+    }
+
     // [DELTA] (2026-10-26) FASE 0: espera-en-cola vs ejecucion del dispatch compartido
     // (acumulado; `volcar` no puede leerlo porque corre en otro hilo tras el despachador).
     // Se lee SOLO con la cola creada con profiling (si no, los timestamps no existen).
@@ -450,19 +523,14 @@ public final class OrganelliumGpuDfKernels {
         var porHilo = KERNEL_HILO.computeIfAbsent(cp.program(),
                 k -> new java.util.concurrent.ConcurrentHashMap<>());
         Thread yo = Thread.currentThread();
+        // [DELTA] (2026-10-30) LA PODA VA ANTES DEL ATAJO. Antes solo se podaba cuando el hilo
+        // actual NO tenia entrada, o sea que el caso normal (hilo caliente, que ya la tiene) era
+        // justo el que nunca podaba: cada hilo muerto dejaba su kernel Y su `Thread` clavados en el
+        // mapa para siempre (el mapa lo retiene en fuerte). (x_x)
+        podarKernelsMuertos(porHilo, cp);
         long[] ya = porHilo.get(yo);
         if (ya != null) {
             return ya;
-        }
-        for (var e : porHilo.entrySet()) {
-            if (!e.getKey().isAlive() && porHilo.remove(e.getKey(), e.getValue())) {
-                if (e.getValue()[0] != 0) {
-                    clReleaseKernel(e.getValue()[0]);
-                }
-                if (e.getValue()[1] != 0) {
-                    clReleaseKernel(e.getValue()[1]);
-                }
-            }
         }
         IntBuffer kErr = BufferUtils.createIntBuffer(1);
         // Los programas por FUENTE (reglas de superficie: `buildProgramFromSource`) no tienen
@@ -471,7 +539,7 @@ public final class OrganelliumGpuDfKernels {
         // de argumentos, que es justo lo que esto elimina).
         boolean superficie = cp.colKernel() == 0;
         String nombre = superficie ? "evaluate_surface_rules" : "df_eval";
-        long k = clCreateKernel(cp.program(), nombre, kErr);
+        long k = anotarCreado(clCreateKernel(cp.program(), nombre, kErr));
         if (k == 0 || kErr.get(0) != CL_SUCCESS) {
             // OJO: aqui van los handles CRUDOS del programa, no `kernelT()` (seria recursion).
             long[] compartido = new long[]{cp.kernel(), cp.colKernel()};
@@ -480,9 +548,9 @@ public final class OrganelliumGpuDfKernels {
         }
         long ck = 0;
         if (!superficie) {
-            ck = clCreateKernel(cp.program(), "col_fill", kErr);
+            ck = anotarCreado(clCreateKernel(cp.program(), "col_fill", kErr));
             if (ck == 0 || kErr.get(0) != CL_SUCCESS) {
-                clReleaseKernel(k);
+                soltarKernel(k);
                 long[] compartido = new long[]{cp.kernel(), cp.colKernel()};
                 porHilo.putIfAbsent(yo, compartido);
                 return compartido;
@@ -491,8 +559,8 @@ public final class OrganelliumGpuDfKernels {
         long[] nuevo = new long[]{k, ck};
         long[] antes = porHilo.putIfAbsent(yo, nuevo);
         if (antes != null) {
-            clReleaseKernel(k);
-            clReleaseKernel(ck);
+            soltarKernel(k);
+            soltarKernel(ck);
             return antes;
         }
         return nuevo;
@@ -505,6 +573,8 @@ public final class OrganelliumGpuDfKernels {
         var porHilo = SCRATCH_HILO.computeIfAbsent(cp.program(),
                 k -> new java.util.concurrent.ConcurrentHashMap<>());
         Thread yo = Thread.currentThread();
+        // [DELTA] (2026-10-30) Aqui NO habia poda de ninguna clase (ver `podarScratchMuertos`). (x_x)
+        podarScratchMuertos(porHilo, cp);
         Long ya = porHilo.get(yo);
         if (ya != null) {
             return ya;
@@ -513,9 +583,9 @@ public final class OrganelliumGpuDfKernels {
         double[] sentinel = new double[slots * 25];
         java.util.Arrays.fill(sentinel, -7777.0);
         IntBuffer bErr = BufferUtils.createIntBuffer(1);
-        long b = clCreateBuffer(dev.context(),
+        long b = anotarCreado(clCreateBuffer(dev.context(),
                 (long) CL_MEM_READ_WRITE | (long) CL_MEM_COPY_HOST_PTR,
-                toParamBuffer(sentinel, fp32), bErr);
+                toParamBuffer(sentinel, fp32), bErr));
         if (b == 0 || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] scratch de hilo fallo (err={}): se usa el del programa",
                     bErr.get(0));
@@ -523,10 +593,64 @@ public final class OrganelliumGpuDfKernels {
         }
         Long antes = porHilo.putIfAbsent(yo, b);
         if (antes != null) {
-            clReleaseMemObject(b);
+            soltar(b);
             return antes;
         }
         return b;
+    }
+
+    /**
+     * [DELTA] (2026-10-30) Suelta los kernels por hilo de los hilos que ya murieron.
+     *
+     * <p>OJO (bug latente que este arreglo destapa): cuando `clCreateKernel` falla, la entrada
+     * guarda los handles CRUDOS del PROGRAMA (`cp.kernel()` / `cp.colKernel()`), que no son de este
+     * hilo y siguen vivos en `PROGRAMS`. Soltarlos aqui dejaria el programa con un kernel liberado y
+     * el dispatch siguiente usaria un handle muerto. Por eso se comparan antes de soltar. (o_-)
+     */
+    private static void podarKernelsMuertos(
+            java.util.concurrent.ConcurrentHashMap<Thread, long[]> porHilo, ClProgram cp) {
+        if (porHilo.size() < 2) {
+            return;
+        }
+        for (var e : porHilo.entrySet()) {
+            Thread t = e.getKey();
+            if (t.isAlive() || !porHilo.remove(t, e.getValue())) {
+                continue;
+            }
+            long[] k = e.getValue();
+            if (k[0] != 0 && k[0] != cp.kernel()) {
+                soltarKernel(k[0]);
+            }
+            if (k[1] != 0 && k[1] != cp.colKernel()) {
+                soltarKernel(k[1]);
+            }
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-30) Suelta el scratch de columnas de los hilos muertos.
+     *
+     * <p>ESTA ERA LA FUGA GRANDE DE L41: `SCRATCH_HILO` no podaba NADA. Cada hilo que moria dejaba
+     * su `cl_mem` (y su `Thread`, que el mapa retiene en fuerte) para siempre. El scratch mide
+     * `columnSlots * 25` doubles: en los arboles con cache de columna son cientos de KB por hilo
+     * muerto, y el corazon lanza rondas nuevas por mundo. La guarda contra `cp.bufScratch()` es la
+     * misma de `podarKernelsMuertos`: el buffer del PROGRAMA no es de este hilo. (x_x)
+     */
+    private static void podarScratchMuertos(
+            java.util.concurrent.ConcurrentHashMap<Thread, Long> porHilo, ClProgram cp) {
+        if (porHilo.size() < 2) {
+            return;
+        }
+        for (var e : porHilo.entrySet()) {
+            Thread t = e.getKey();
+            if (t.isAlive() || !porHilo.remove(t, e.getValue())) {
+                continue;
+            }
+            long b = e.getValue();
+            if (b != 0 && b != cp.bufScratch()) {
+                soltar(b);
+            }
+        }
     }
 
     /**
@@ -583,42 +707,50 @@ public final class OrganelliumGpuDfKernels {
         if (program == 0) return null;
 
         IntBuffer kErr = BufferUtils.createIntBuffer(1);
-        long kern = clCreateKernel(program, "df_eval", kErr);
+        long kern = anotarCreado(clCreateKernel(program, "df_eval", kErr));
         if (kern == 0 || kErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] createKernel fallo (err={})", kErr.get(0));
+            // [DELTA] (2026-10-30) FUGA: el programa ya estaba compilado y no lo registraba nadie
+            // (`PROGRAMS.put` es al final) => quedaba vivo para siempre, y cada reintento del build
+            // dejaba otro. Se suelta aqui. (x_x)
+            soltarKernel(kern);
+            soltarPrograma(program);
             return null;
         }
-        long colKern = clCreateKernel(program, "col_fill", kErr);
+        long colKern = anotarCreado(clCreateKernel(program, "col_fill", kErr));
         if (colKern == 0 || kErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] createKernel col_fill fallo (err={})", kErr.get(0));
-            clReleaseKernel(kern);
+            soltarKernel(kern);
+            soltarKernel(colKern);
+            soltarPrograma(program);   // [DELTA] (2026-10-30) el programa tampoco era de nadie (x_x)
             return null;
         }
 
         // Buffers ESTATICOS del arbol: suben UNA vez, viven hasta el fin del JVM.
         IntBuffer bErr = BufferUtils.createIntBuffer(1);
-        long bufP = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                BufferUtils.createByteBuffer(Math.max(256, tree.perms.length)).put(tree.perms).flip(), bErr);
-        long bufO = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                toParamBuffer(tree.oxys, tree.fp32), bErr);
-        long bufA = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                toParamBuffer(tree.amps, tree.fp32), bErr);
-        long bufL = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
-                toParamBuffer(tree.leafParams, tree.fp32), bErr);
+        long bufP = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
+                BufferUtils.createByteBuffer(Math.max(256, tree.perms.length)).put(tree.perms).flip(), bErr));
+        long bufO = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
+                toParamBuffer(tree.oxys, tree.fp32), bErr));
+        long bufA = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
+                toParamBuffer(tree.amps, tree.fp32), bErr));
+        long bufL = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR,
+                toParamBuffer(tree.leafParams, tree.fp32), bErr));
         // Scratch de caches de columna: nSlots*25 doubles (contenido reescrito
         // por col_fill en cada dispatch; el buffer persiste). Centinela -7777:
         // si una lectura lo devuelve, col_fill no escribio esa celda.
         int slots = Math.max(1, tree.columnSlots);
         double[] sentinel = new double[slots * 25];
         java.util.Arrays.fill(sentinel, -7777.0);
-        long bufScratch = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE | (long) CL_MEM_COPY_HOST_PTR,
-                toParamBuffer(sentinel, tree.fp32), bErr);
+        long bufScratch = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE | (long) CL_MEM_COPY_HOST_PTR,
+                toParamBuffer(sentinel, tree.fp32), bErr));
         if (bufP == 0 || bufO == 0 || bufA == 0 || bufL == 0 || bufScratch == 0
                 || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] buffers estaticos fallo (err={})", bErr.get(0));
             releaseAll(bufP, bufO, bufA, bufL, bufScratch);
-            clReleaseKernel(kern);
-            clReleaseKernel(colKern);
+            soltarKernel(kern);
+            soltarKernel(colKern);
+            soltarPrograma(program);   // [DELTA] (2026-10-30) idem: sin esto el programa fugaba (x_x)
             return null;
         }
 
@@ -648,9 +780,14 @@ public final class OrganelliumGpuDfKernels {
             if (program == 0) return null;
             
             IntBuffer kErr = BufferUtils.createIntBuffer(1);
-            long kern = clCreateKernel(program, "evaluate_surface_rules", kErr);
+            long kern = anotarCreado(clCreateKernel(program, "evaluate_surface_rules", kErr));
             if (kern == 0 || kErr.get(0) != CL_SUCCESS) {
                 LOGGER.warn("[W-GPU surface] createKernel fallo (err={})", kErr.get(0));
+                // [DELTA] (2026-10-30) FUGA: el programa compilado no lo registraba nadie (esta via
+                // no pasa por `PROGRAMS`), asi que un fallo de `clCreateKernel` lo dejaba vivo para
+                // siempre. (x_x)
+                soltarKernel(kern);
+                soltarPrograma(program);
                 return null;
             }
             
@@ -715,20 +852,19 @@ public final class OrganelliumGpuDfKernels {
         yBuf.asIntBuffer().put(ys);
         zBuf.asIntBuffer().put(zs);
 
-        long bufX = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, xBuf, bErr);
-        long bufY = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr);
-        long bufZ = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr);
-        long bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
-                (long) n * outputElementBytes(tree.fp32), bErr);
+        long bufX = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, xBuf, bErr));
+        long bufY = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr));
+        long bufZ = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr));
+        long bufOut = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
+                (long) n * outputElementBytes(tree.fp32), bErr));
         // [DELTA] (2026-10-22) E4: el scratch de la MEMOIZACION por punto (memoSlots valores por
         // punto). Es un __global mas, como leafParams: una funcion C no ve el array del kernel.
-        long bufMemo = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE,
-                memoBytes(tree, n), bErr);
+        long bufMemo = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE,
+                memoBytes(tree, n), bErr));
         if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bufMemo == 0
                 || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] createBuffer dinamico fallo (err={})", bErr.get(0));
-            releaseAll(bufX, bufY, bufZ, bufOut);
-            if (bufMemo != 0) clReleaseMemObject(bufMemo);
+            releaseAll(bufX, bufY, bufZ, bufOut, bufMemo);
             return null;
         }
 
@@ -745,10 +881,14 @@ public final class OrganelliumGpuDfKernels {
                 IntBuffer metaBuf = BufferUtils.createIntBuffer(5)
                         .put(gridBaseX).put(gridBaseZ).put(cellW).put(colY)
                         .put(cp.columnSlots()).flip();
-                long bufMeta = clCreateBuffer(dev.context(),
-                        (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, metaBuf, bErr);
+                long bufMeta = anotarCreado(clCreateBuffer(dev.context(),
+                        (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, metaBuf, bErr));
                 if (bufMeta == 0) {
-                    releaseAll(bufX, bufY, bufZ, bufOut);
+                    // [DELTA] (2026-10-30) DOBLE FALLO DE ESTE `if`: (a) soltaba x,y,z y salida
+                    // AQUI y el `finally` del metodo las volvia a soltar (doble free); (b) NO
+                    // soltaba `bufMemo`, el scratch de memoizacion creado unas lineas antes, que
+                    // puede ser de MB. Ahora solo se hace `return null`: el `finally` del metodo es
+                    // el unico dueno de x,y,z,salida y memo. (x_x)
                     return null;
                 }
                 try {
@@ -760,12 +900,17 @@ public final class OrganelliumGpuDfKernels {
                     clSetKernelArg1p(cp.colKernelT(), 5, cp.bufL());
                     PointerBuffer gwsCol = memCallocPointer(1);
                     gwsCol.put(0, 32); // 25 columnas redondeadas
-                    check(clEnqueueNDRangeKernel(cola(dev), cp.colKernelT(), 1,
-                            (PointerBuffer) null, gwsCol, (PointerBuffer) null,
-                            (PointerBuffer) null, (PointerBuffer) null), "col NDRange");
-                    memFree(gwsCol);
+                    try {
+                        check(clEnqueueNDRangeKernel(cola(dev), cp.colKernelT(), 1,
+                                (PointerBuffer) null, gwsCol, (PointerBuffer) null,
+                                (PointerBuffer) null, (PointerBuffer) null), "col NDRange");
+                    } finally {
+                        // [DELTA] (2026-10-30) `gwsCol` es memoria NATIVA: se libera tambien si el
+                        // encolado lanza (antes quedaban 16 B por fallo). (o_-)
+                        memFree(gwsCol);
+                    }
                 } finally {
-                    clReleaseMemObject(bufMeta);
+                    soltar(bufMeta);
                 }
             }
 
@@ -792,9 +937,18 @@ public final class OrganelliumGpuDfKernels {
             // en el hilo del despachador (el ThreadLocal de `volcar` no lo veria).
             PointerBuffer evDf = GpuPerfil.ACTIVO ? memCallocPointer(1) : null;
             long tKern0 = System.nanoTime();
-            check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
-                    gws, (PointerBuffer) null, (PointerBuffer) null, evDf), "NDRange");
-            memFree(gws);
+            try {
+                check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
+                        gws, (PointerBuffer) null, (PointerBuffer) null, evDf), "NDRange");
+            } catch (RuntimeException | Error e) {
+                // [DELTA] (2026-10-30) `gws` y `evDf` son memoria NATIVA de LWJGL. Antes, si el
+                // encolado lanzaba (el -36 del driver), el `memFree` de abajo no se ejecutaba y se
+                // perdian 32 B por fallo; con una rafaga de -36 eso no tiene techo. (o_-)
+                if (evDf != null) memFree(evDf);
+                throw e;
+            } finally {
+                memFree(gws);
+            }
             long tFin0 = System.nanoTime();
             long msEnq = (tFin0 - tKern0) / 1_000_000L;
             // [DELTA] (2026-10-28) EL `clFinish` ES REDUNDANTE: justo debajo hay una lectura
@@ -821,8 +975,11 @@ public final class OrganelliumGpuDfKernels {
                         dfGpuNs.addAndGet(t[2] - t[1]);
                         dfEventos.incrementAndGet();
                     }
-                    org.lwjgl.opencl.CL10.clReleaseEvent(evDf.get(0));
                 } finally {
+                    // [DELTA] (2026-10-30) El `cl_event` tambien es un handle: si la lectura de
+                    // tiempos lanzaba, el `clReleaseEvent` (que estaba DENTRO del try) no corria y
+                    // el evento quedaba vivo. Ahora se suelta siempre, antes del `memFree`. (o_-)
+                    org.lwjgl.opencl.CL10.clReleaseEvent(evDf.get(0));
                     memFree(evDf);
                 }
             }
@@ -874,7 +1031,13 @@ public final class OrganelliumGpuDfKernels {
             return null;
         } finally {
             releaseAll(bufX, bufY, bufZ, bufOut);
-            if (bufMemo != 0) clReleaseMemObject(bufMemo);
+            soltar(bufMemo);
+            // [DELTA] (2026-10-30) Sonda de handles cada 256 dispatches, DESPUES de soltar: es la
+            // linea con la que la proxima corrida puede afirmar si `vivos` se queda quieto (bien) o
+            // sube con el mundo (fuga). Sin ella, "el heap esta estable" era todo lo que sabiamos. (o_-)
+            if ((avisosSonda.incrementAndGet() & 255L) == 0L) {
+                LOGGER.info("[W-GPU fuga] {}", sonda());
+            }
         }
     }
 
@@ -931,27 +1094,23 @@ public final class OrganelliumGpuDfKernels {
             long bufZ = 0L;
             java.util.List<long[]> ctx = new java.util.ArrayList<>(trees.size());
             try {
-                bufX = clCreateBuffer(dev.context(),
-                        (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, xBuf, bErr);
-                bufY = clCreateBuffer(dev.context(),
-                        (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr);
-                bufZ = clCreateBuffer(dev.context(),
-                        (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr);
+                bufX = anotarCreado(clCreateBuffer(dev.context(),
+                        (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, xBuf, bErr));
+                bufY = anotarCreado(clCreateBuffer(dev.context(),
+                        (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr));
+                bufZ = anotarCreado(clCreateBuffer(dev.context(),
+                        (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr));
                 if (bufX == 0L || bufY == 0L || bufZ == 0L) {
                     return null;
                 }
                 for (OrganelliumDfClCompiler.Compiled t : trees) {
-                    long out = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
-                            (long) n * outputElementBytes(t.fp32), bErr);
-                    long memo = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE,
-                            memoBytes(t, n), bErr);
+                    long out = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
+                            (long) n * outputElementBytes(t.fp32), bErr));
+                    long memo = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE,
+                            memoBytes(t, n), bErr));
                     if (out == 0L || memo == 0L) {
-                        if (out != 0L) {
-                            clReleaseMemObject(out);
-                        }
-                        if (memo != 0L) {
-                            clReleaseMemObject(memo);
-                        }
+                        soltar(out);
+                        soltar(memo);
                         return null;
                     }
                     ctx.add(new long[]{out, memo});
@@ -973,10 +1132,14 @@ public final class OrganelliumGpuDfKernels {
                     clSetKernelArg1p(kern, 13, memo);
                     PointerBuffer gws = memCallocPointer(1);
                     gws.put(0, nextPow2((int) Math.min(Integer.MAX_VALUE, workItems(n))));
-                    check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
-                            gws, (PointerBuffer) null, (PointerBuffer) null,
-                            (PointerBuffer) null), "NDRange onda");
-                    memFree(gws);
+                    try {
+                        check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
+                                gws, (PointerBuffer) null, (PointerBuffer) null,
+                                (PointerBuffer) null), "NDRange onda");
+                    } finally {
+                        // [DELTA] (2026-10-30) memoria NATIVA: se libera tambien si el encolado lanza (o_-)
+                        memFree(gws);
+                    }
                 }
                 // UN finish para toda la onda: aqui es donde se acaba la serializacion. (•_•)
                 check(clFinish(cola(dev)), "finish onda");
@@ -994,18 +1157,12 @@ public final class OrganelliumGpuDfKernels {
                 LOGGER.warn("[W-GPU dfcl] onda fallo: {}", t.toString());
                 return null;
             } finally {
-                if (bufX != 0L) {
-                    clReleaseMemObject(bufX);
-                }
-                if (bufY != 0L) {
-                    clReleaseMemObject(bufY);
-                }
-                if (bufZ != 0L) {
-                    clReleaseMemObject(bufZ);
-                }
+                soltar(bufX);
+                soltar(bufY);
+                soltar(bufZ);
                 for (long[] c : ctx) {
-                    clReleaseMemObject(c[0]);
-                    clReleaseMemObject(c[1]);
+                    soltar(c[0]);
+                    soltar(c[1]);
                 }
             }
         }
@@ -1104,7 +1261,7 @@ public final class OrganelliumGpuDfKernels {
                 xBuf.asIntBuffer().put(xs);
                 yBuf.asIntBuffer().put(ys);
                 zBuf.asIntBuffer().put(zs);
-                Arena arena = ARENA.get();
+                Arena arena = arenaDeHilo();
                 java.util.List<long[]> salidas = new java.util.ArrayList<>(trees.size());
                 java.util.List<OrganelliumDfClCompiler.Compiled> hechos =
                         new java.util.ArrayList<>(trees.size());
@@ -1112,6 +1269,11 @@ public final class OrganelliumGpuDfKernels {
                 long bufX = arena.tomar(dev, Arena.PUNTOS, (long) n * 4);
                 long bufY = arena.tomar(dev, Arena.PUNTOS, (long) n * 4);
                 long bufZ = arena.tomar(dev, Arena.PUNTOS, (long) n * 4);
+                // [DELTA] (2026-10-30) `big` y `entregado` viven FUERA del `try` para que el
+                // `finally` pueda devolver a la arena todo lo prestado cuando el metodo sale por un
+                // `return null` (que NO pasa por el `catch`). (x_x)
+                long big = 0L;
+                boolean entregado = false;
                 try {
                     if (bufX == 0L || bufY == 0L || bufZ == 0L) {
                         return null;
@@ -1130,8 +1292,19 @@ public final class OrganelliumGpuDfKernels {
                         long out = arena.tomar(dev, Arena.SALIDA, bytes);
                         long memo = arena.tomar(dev, Arena.MEMO, memoBytes(t, n));
                         if (out == 0L || memo == 0L) {
+                            // [DELTA] (2026-10-30) `devolver` acepta 0: lo que si se tomo vuelve a
+                            // la arena. Antes este `return null` dejaba el `out` o el `memo` que si
+                            // existia sin dueno. (x_x)
+                            arena.devolver(Arena.SALIDA, out);
+                            arena.devolver(Arena.MEMO, memo);
                             return null;
                         }
+                        // [DELTA] (2026-10-30) SE APUNTAN ANTES DE ENCOLAR: si el encolado lanzaba,
+                        // `out` y `memo` no estaban en ninguna lista y se perdian (la arena los daba
+                        // por prestados y nadie los devolvia). (x_x)
+                        salidas.add(new long[]{out, bytes});
+                        temporales.add(new long[]{out, memo});
+                        hechos.add(t);
                         ClProgram cp = PROGRAMS.get(keyOf(t));
                         long kern = cp.kernelT();
                         clSetKernelArg1p(kern, 0, bufX);
@@ -1151,14 +1324,15 @@ public final class OrganelliumGpuDfKernels {
                         PointerBuffer gws = memCallocPointer(1);
                         gws.put(0, nextPow2((int) Math.min(Integer.MAX_VALUE, workItems(n))));
                         long tKer = GpuPeajes.t0();
-                        check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
-                                gws, (PointerBuffer) null, (PointerBuffer) null,
-                                (PointerBuffer) null), "NDRange lote");
+                        try {
+                            check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
+                                    gws, (PointerBuffer) null, (PointerBuffer) null,
+                                    (PointerBuffer) null), "NDRange lote");
+                        } finally {
+                            // [DELTA] (2026-10-30) memoria NATIVA: se libera tambien si el encolado lanza (o_-)
+                            memFree(gws);
+                        }
                         GpuPeajes.hito(GpuPeajes.LOTE_KER, tKer);
-                        memFree(gws);
-                        salidas.add(new long[]{out, bytes});
-                        temporales.add(new long[]{out, memo});
-                        hechos.add(t);
                     }
                     // [DELTA] (2026-10-28) UNA SOLA LECTURA: medido `loteCop=18 ms` para 10
                     // `clEnqueueReadBuffer` (~1,8 ms POR LLAMADA, no por byte). Se concatenan las
@@ -1168,7 +1342,7 @@ public final class OrganelliumGpuDfKernels {
                     for (long[] o : salidas) {
                         total += o[1];
                     }
-                    long big = arena.tomar(dev, Arena.SALIDA, Math.max(8L, total));
+                    big = arena.tomar(dev, Arena.SALIDA, Math.max(8L, total));
                     if (big == 0L) {
                         return null;
                     }
@@ -1192,20 +1366,30 @@ public final class OrganelliumGpuDfKernels {
                     GpuPeajes.hito(GpuPeajes.LOTE_COP, tCop);
                     evalCalls.incrementAndGet();
                     evalSamples.addAndGet((long) n * trees.size());
+                    // [DELTA] (2026-10-30) A partir de aqui los buffers los posee el `Lote` y los
+                    // devuelve `recogerLote`. (o_-)
+                    entregado = true;
                     return new Lote(arena, big, off, offsets, lens, hechos, temporales, n, null);
                 } catch (Throwable t) {
                     LOGGER.warn("[W-GPU dfcl] lote en vuelo fallo: {}", t.toString());
-                    for (long[] o : salidas) {
-                        arena.devolver(Arena.SALIDA, o[0]);
-                    }
-                    for (long[] tp : temporales) {
-                        arena.devolver(Arena.MEMO, tp[1]);
-                    }
                     return null;
                 } finally {
                     arena.devolver(Arena.PUNTOS, bufX);
                     arena.devolver(Arena.PUNTOS, bufY);
                     arena.devolver(Arena.PUNTOS, bufZ);
+                    if (!entregado) {
+                        // [DELTA] (2026-10-30) LA DEVOLUCION VIVE AQUI, NO EN EL `catch`. Antes solo
+                        // devolvia el `catch`, y los `return null` (memo==0, big==0) NO pasan por el
+                        // catch: se llevaban `out`, `memo` y `big` a la tumba con la arena creyendolos
+                        // prestados (un `cl_mem` de MB por lote fallido, para siempre). (x_x)
+                        for (long[] o : salidas) {
+                            arena.devolver(Arena.SALIDA, o[0]);
+                        }
+                        for (long[] tp : temporales) {
+                            arena.devolver(Arena.MEMO, tp[1]);
+                        }
+                        arena.devolver(Arena.SALIDA, big);
+                    }
                 }
             }
         } finally {
@@ -1259,6 +1443,10 @@ public final class OrganelliumGpuDfKernels {
     }
 
 
+    /** [DELTA] (2026-10-30) Arenas vivas por hilo (para cerrar las de hilos muertos). (o_-) */
+    private static final java.util.concurrent.ConcurrentHashMap<Thread, Arena> ARENA_VIVAS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     /**
      * [DELTA] (2026-10-26) ARENA DE BUFFERS POR HILO (pieza 4 del modelo de concurrencia).
      *
@@ -1275,7 +1463,34 @@ public final class OrganelliumGpuDfKernels {
      * como puntos. Todos se crean `READ_WRITE` (un buffer reciclado no puede llevar el flag
      * restrictivo del uso anterior).
      */
-    private static final ThreadLocal<Arena> ARENA = ThreadLocal.withInitial(Arena::new);
+    private static final ThreadLocal<Arena> ARENA = ThreadLocal.withInitial(() -> {
+        Arena a = new Arena(Thread.currentThread());
+        ARENA_VIVAS.put(a.dueno, a);
+        return a;
+    });
+
+    /**
+     * [DELTA] (2026-10-30) La arena de ESTE hilo, podando antes las de los hilos que murieron.
+     *
+     * <p>POR QUE: el `ThreadLocal` descarta la arena SIN `close()` cuando el hilo muere (L41 en
+     * estado puro: "un cache por hilo no es un free"). Una arena guarda hasta `TOPE` buffers por
+     * rol y no los suelta nunca, asi que cada hilo muerto se lleva su memoria nativa. Se poda aqui,
+     * que es el unico sitio por el que pasan los dos usuarios de la arena (`evalLotes` y
+     * `encolarLoteDirecto`). (x_x)
+     */
+    private static Arena arenaDeHilo() {
+        Arena mia = ARENA.get();
+        if (ARENA_VIVAS.size() > 1) {
+            for (var e : ARENA_VIVAS.entrySet()) {
+                Arena a = e.getValue();
+                if (a == mia || a.dueno.isAlive() || !ARENA_VIVAS.remove(a.dueno, a)) {
+                    continue;
+                }
+                a.cerrar();
+            }
+        }
+        return mia;
+    }
 
     /** [DELTA] (2026-10-26) Lista libre de buffers por hilo (ver `ARENA`). */
     static final class Arena {
@@ -1287,11 +1502,31 @@ public final class OrganelliumGpuDfKernels {
 
         private final java.util.ArrayList<long[]>[] libres;
         private final java.util.HashMap<Long, Long> tam = new java.util.HashMap<>();
+        /** [DELTA] (2026-10-30) El hilo dueno: una arena no se comparte (ver `ARENA_VIVAS`). (o_-) */
+        private final Thread dueno;
 
         @SuppressWarnings("unchecked")
-        Arena() {
+        Arena(Thread dueno) {
+            this.dueno = dueno;
             this.libres = new java.util.ArrayList[]{new java.util.ArrayList<>(),
                     new java.util.ArrayList<>(), new java.util.ArrayList<>()};
+        }
+
+        /**
+         * [DELTA] (2026-10-30) Suelta TODOS los buffers libres de la arena (hilo muerto).
+         *
+         * <p>Solo los de la lista libre: un buffer prestado se devuelve en el `finally` de su
+         * dispatch, y si el hilo murio con uno en la mano lo acaba soltando el driver al cerrar el
+         * contexto. Lo que se arregla aqui es lo que la arena RETIENE sin dueno vivo. (o_-)
+         */
+        void cerrar() {
+            for (var lista : libres) {
+                for (long[] par : lista) {
+                    soltar(par[0]);
+                }
+                lista.clear();
+            }
+            tam.clear();
         }
 
         /** Un buffer del rol con capacidad >= {@code bytes}; 0 si no se puede crear. */
@@ -1311,10 +1546,10 @@ public final class OrganelliumGpuDfKernels {
                 return lista.remove(mejor)[0];
             }
             IntBuffer bErr = BufferUtils.createIntBuffer(1);
-            long buf = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE, pedido, bErr);
+            long buf = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE, pedido, bErr));
             if (buf == 0 || bErr.get(0) != CL_SUCCESS) {
                 if (buf != 0) {
-                    clReleaseMemObject(buf);
+                    soltar(buf);
                 }
                 return 0;
             }
@@ -1328,13 +1563,13 @@ public final class OrganelliumGpuDfKernels {
             }
             Long bytes = tam.get(buf);
             if (bytes == null) {
-                clReleaseMemObject(buf);
+                soltar(buf);
                 return;
             }
             var lista = libres[rol];
             if (lista.size() >= TOPE) {
                 tam.remove(buf);
-                clReleaseMemObject(buf);
+                soltar(buf);
                 return;
             }
             lista.add(new long[]{buf, bytes});
@@ -1390,7 +1625,7 @@ public final class OrganelliumGpuDfKernels {
                 return null;
             }
         }
-        Arena arena = ARENA.get();
+        Arena arena = arenaDeHilo();
         java.util.List<long[]> pedidos = new java.util.ArrayList<>(lotes * 5);
         java.util.List<double[]> salida =
                 new java.util.ArrayList<>(java.util.Collections.nCopies(lotes, (double[]) null));
@@ -1443,10 +1678,14 @@ public final class OrganelliumGpuDfKernels {
                     clSetKernelArg1p(kern, 13, bufMemo);
                     PointerBuffer gws = memCallocPointer(1);
                     gws.put(0, nextPow2((int) Math.min(Integer.MAX_VALUE, workItems(n))));
-                    check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
-                            gws, (PointerBuffer) null, (PointerBuffer) null,
-                            (PointerBuffer) null), "NDRange lote");
-                    memFree(gws);
+                    try {
+                        check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
+                                gws, (PointerBuffer) null, (PointerBuffer) null,
+                                (PointerBuffer) null), "NDRange lote");
+                    } finally {
+                        // [DELTA] (2026-10-30) memoria NATIVA: se libera tambien si el encolado lanza (o_-)
+                        memFree(gws);
+                    }
                 }
                 // UN drenaje para toda la celda.
                 check(clFinish(cola(dev)), "finish lote");
@@ -1554,19 +1793,18 @@ public final class OrganelliumGpuDfKernels {
         yBuf.asIntBuffer().put(ys);
         zBuf.asIntBuffer().put(zs);
 
-        long bufX = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, xBuf, bErr);
-        long bufY = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr);
-        long bufZ = clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr);
-        long bufOut = clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
-                (long) n * outputElementBytes(tree.fp32), bErr);
+        long bufX = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, xBuf, bErr));
+        long bufY = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, yBuf, bErr));
+        long bufZ = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, zBuf, bErr));
+        long bufOut = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_WRITE_ONLY,
+                (long) n * outputElementBytes(tree.fp32), bErr));
         // [DELTA] (2026-10-22) E4: scratch de memoizacion (ver dispatch()).
-        long bufMemo = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE,
-                memoBytes(tree, n), bErr);
+        long bufMemo = anotarCreado(clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE,
+                memoBytes(tree, n), bErr));
         if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bufMemo == 0
                 || bErr.get(0) != CL_SUCCESS) {
             LOGGER.warn("[W-GPU dfcl] batch createBuffer fallo (err={})", bErr.get(0));
-            releaseAll(bufX, bufY, bufZ, bufOut);
-            if (bufMemo != 0) clReleaseMemObject(bufMemo);
+            releaseAll(bufX, bufY, bufZ, bufOut, bufMemo);
             return null;
         }
 
@@ -1585,10 +1823,12 @@ public final class OrganelliumGpuDfKernels {
                     IntBuffer metaBuf = BufferUtils.createIntBuffer(5)
                             .put(gridBaseX).put(gridBaseZ).put(cellW).put(colY)
                             .put(cp.columnSlots()).flip();
-                    long bufMeta = clCreateBuffer(dev.context(),
-                            (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, metaBuf, bErr);
+                    long bufMeta = anotarCreado(clCreateBuffer(dev.context(),
+                            (long) CL_MEM_READ_ONLY | (long) CL_MEM_COPY_HOST_PTR, metaBuf, bErr));
                     if (bufMeta == 0) {
-                        releaseAll(bufX, bufY, bufZ, bufOut);
+                        // [DELTA] (2026-10-30) DOBLE FALLO, igual que en `dispatch`: (a) soltaba
+                        // x,y,z,salida AQUI y el `finally` del metodo las volvia a soltar; (b) NO
+                        // soltaba `bufMemo`. Ahora manda el `finally`. (x_x)
                         return null;
                     }
                     try {
@@ -1600,12 +1840,16 @@ public final class OrganelliumGpuDfKernels {
                         clSetKernelArg1p(cp.colKernelT(), 5, cp.bufL());
                         PointerBuffer gwsCol = memCallocPointer(1);
                         gwsCol.put(0, 32);
-                        check(clEnqueueNDRangeKernel(cola(dev), cp.colKernelT(), 1,
-                                (PointerBuffer) null, gwsCol, (PointerBuffer) null,
-                                (PointerBuffer) null, (PointerBuffer) null), "batch col NDRange");
-                        memFree(gwsCol);
+                        try {
+                            check(clEnqueueNDRangeKernel(cola(dev), cp.colKernelT(), 1,
+                                    (PointerBuffer) null, gwsCol, (PointerBuffer) null,
+                                    (PointerBuffer) null, (PointerBuffer) null), "batch col NDRange");
+                        } finally {
+                            // [DELTA] (2026-10-30) memoria NATIVA: se libera tambien si lanza (o_-)
+                            memFree(gwsCol);
+                        }
                     } finally {
-                        clReleaseMemObject(bufMeta);
+                        soltar(bufMeta);
                     }
                 }
             }
@@ -1634,9 +1878,13 @@ public final class OrganelliumGpuDfKernels {
             PointerBuffer gws = memCallocPointer(1);
             // [DELTA] PUNTOS_POR_HILO puntos por work-item => un work-item por cada K puntos.
         gws.put(0, nextPow2((int) Math.min(Integer.MAX_VALUE, workItems(n))));
-            check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
-                    gws, (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null), "batch NDRange");
-            memFree(gws);
+            try {
+                check(clEnqueueNDRangeKernel(cola(dev), kern, 1, (PointerBuffer) null,
+                        gws, (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null), "batch NDRange");
+            } finally {
+                // [DELTA] (2026-10-30) memoria NATIVA: se libera tambien si el encolado lanza (o_-)
+                memFree(gws);
+            }
             check(clFinish(cola(dev)), "batch finish");
 
             ByteBuffer outBuf = allocOutput(n, tree.fp32);
@@ -1663,7 +1911,7 @@ public final class OrganelliumGpuDfKernels {
             return null;
         } finally {
             releaseAll(bufX, bufY, bufZ, bufOut);
-            if (bufMemo != 0) clReleaseMemObject(bufMemo);
+            soltar(bufMemo);
         }
     }
 
@@ -1690,7 +1938,7 @@ public final class OrganelliumGpuDfKernels {
 
     private static void releaseAll(long... bufs) {
         for (long b : bufs) {
-            if (b != 0) clReleaseMemObject(b);
+            soltar(b);
         }
     }
 
@@ -1738,9 +1986,14 @@ public final class OrganelliumGpuDfKernels {
     private static long clProgramFromSourceOrDisk(OrganelliumGpuDevice dev, String source,
                                                   boolean arbolFp32) {
         if (buildFailedGlobal.get()) return 0;
+        // [DELTA] (2026-10-30) `devBuf` es memoria NATIVA (`memCallocPointer`) y se liberaba a mano
+        // en TRES salidas; cualquier `return`/excepcion que no fuera una de ellas (o un
+        // `clBuildProgram` que lanza) dejaba 16 B por programa. Ahora vive fuera del `try` y lo
+        // suelta el `finally`. (o_-)
+        PointerBuffer devBuf = null;
         try {
             IntBuffer sErr = BufferUtils.createIntBuffer(1);
-            PointerBuffer devBuf = memCallocPointer(1);
+            devBuf = memCallocPointer(1);
             devBuf.put(0, dev.device());
 
             // === G5 adelantado: CACHE DE BINARIOS DE PROGRAMA (patron C2ME ShaderCacheManager) ===
@@ -1754,15 +2007,14 @@ public final class OrganelliumGpuDfKernels {
             if (diskBin != null) {
                 ByteBuffer binBuf = BufferUtils.createByteBuffer(diskBin.length).put(diskBin).flip();
                 IntBuffer binStatus = BufferUtils.createIntBuffer(1);
-                long progBin = clCreateProgramWithBinary(dev.context(), devBuf,
-                        binBuf, binStatus, sErr);
+                long progBin = anotarCreado(clCreateProgramWithBinary(dev.context(), devBuf,
+                        binBuf, binStatus, sErr));
                 if (progBin != 0 && sErr.get(0) == CL_SUCCESS && binStatus.get(0) == CL_BUILD_SUCCESS) {
                     // Binarios NO requieren recompilar; build vacio registra el ejecutable.
                     // OJO LWJGL: el overload CharSequence NO acepta null (value.length()).
                     // "" == sin opciones en los tres vendors.
                     int bErr = clBuildProgram(progBin, devBuf, "", null, 0);
                     if (bErr == CL_SUCCESS) {
-                        memFree(devBuf);
                         // PROGRAMS lo registra getOrBuild
                         // [DELTA] (2026-10-26) L9: la opcion REAL tambien en el cache-hit (el
                         // A/B de `build.opt.small` exige ver el estado en TODOS los arranques).
@@ -1771,17 +2023,22 @@ public final class OrganelliumGpuDfKernels {
                         return progBin;
                     }
                 }
-                if (progBin != 0) clReleaseProgram(progBin);
-                memFree(binStatus);
+                soltarPrograma(progBin);
+                // [DELTA] (2026-10-30) AQUI HABIA UN `memFree(binStatus)` Y ERA UN DOBLE FREE:
+                // `BufferUtils.createIntBuffer` es `ByteBuffer.allocateDirect` (memoria de la JVM,
+                // verificable en `lwjgl-3.3.3`: `createByteBuffer` -> `ByteBuffer.allocateDirect`),
+                // NO `memAlloc`. El `free()` de `nmemFree` libera lo que el Cleaner del ByteBuffer
+                // vuelve a liberar en el GC => corrupcion del monton nativo. Lo cobra el GC; aqui no
+                // se toca. (x_x)
                 LOGGER.info("[W-GPU dfcl] binario en disco inutilizable; recompilando fuente");
             }
             // =====================================================================================
 
-            long prog = clCreateProgramWithSource(dev.context(), new CharSequence[]{source}, sErr);
+            long prog = anotarCreado(clCreateProgramWithSource(dev.context(), new CharSequence[]{source}, sErr));
             if (prog == 0 || sErr.get(0) != CL_SUCCESS) {
                 LOGGER.error("[W-GPU dfcl] createProgramWithSource fallo (err={})", sErr.get(0));
+                soltarPrograma(prog);
                 buildFailedGlobal.set(true);
-                memFree(devBuf);
                 return 0;
             }
             // FIX 1-ULP: division float correctly-rounded (spec permite ~2.5 ulp sin el).
@@ -1806,10 +2063,9 @@ public final class OrganelliumGpuDfKernels {
                             + " opt-disable para siempre (clave de cache propia)");
                 }
             }
-            memFree(devBuf);
             if (buildErr != CL_SUCCESS) {
                 dev.logBuildError(prog, buildErr);
-                clReleaseProgram(prog);
+                soltarPrograma(prog);
                 buildFailedGlobal.set(true);
                 return 0;
             }
@@ -1824,6 +2080,11 @@ public final class OrganelliumGpuDfKernels {
             LOGGER.error("[W-GPU dfcl] carga/compilacion fallo: {}", t.toString());
             buildFailedGlobal.set(true);
             return 0;
+        } finally {
+            // [DELTA] (2026-10-30) UNICA salida de `devBuf` (memoria nativa de LWJGL). (o_-)
+            if (devBuf != null) {
+                memFree(devBuf);
+            }
         }
     }
 
@@ -2044,17 +2305,28 @@ public final class OrganelliumGpuDfKernels {
             long kern = cp.kernelT();
             if (kern == 0) return;
             
+            // [DELTA] (2026-10-30) Los handles viven FUERA del `try` y se piden DENTRO del `try` que
+            // tiene `finally`: antes se pedian ENTRE el `try` externo y el interno, asi que un fallo
+            // a mitad de la lista dejaba vivos los anteriores (el `finally` ni estaba en alcance).
+            // (x_x)
+            long bufBiomes = 0;
+            long bufStoneDepth = 0;
+            long bufWaterHeight = 0;
+            long bufSurfaceDepth = 0;
+            long bufNoiseValues = 0;
+            long bufPalette = 0;
+            long bufBlockStates = 0;
             try {
-                // Allocate input buffers
-                long bufBiomes = allocInts(biomes);
-                long bufStoneDepth = allocInts(stoneDepth);
-                long bufWaterHeight = allocInts(waterHeight);
-                long bufSurfaceDepth = allocFloats(surfaceDepth);
-                long bufNoiseValues = allocFloats(noiseValues);
-                long bufPalette = allocInts(palette);
-                long bufBlockStates = allocInts(new int[blockStates.length]);
-                
                 try {
+                    // Allocate input buffers
+                    bufBiomes = allocInts(biomes);
+                    bufStoneDepth = allocInts(stoneDepth);
+                    bufWaterHeight = allocInts(waterHeight);
+                    bufSurfaceDepth = allocFloats(surfaceDepth);
+                    bufNoiseValues = allocFloats(noiseValues);
+                    bufPalette = allocInts(palette);
+                    bufBlockStates = allocInts(new int[blockStates.length]);
+
                     // Set kernel arguments
                     clSetKernelArg1p(kern, 0, bufBiomes);
                     clSetKernelArg1p(kern, 1, bufStoneDepth);
@@ -2072,10 +2344,14 @@ public final class OrganelliumGpuDfKernels {
                     // Dispatch: 256 work items (16ÃƒÆ’Ã¢â‚¬â€16 columns)
                     PointerBuffer gws = memCallocPointer(1);
                     gws.put(0, 256);
-                    check(clEnqueueNDRangeKernel(cola(dev), kern, 1,
-                            (PointerBuffer) null, gws, (PointerBuffer) null,
-                            (PointerBuffer) null, (PointerBuffer) null), "surface rules NDRange");
-                    memFree(gws);
+                    try {
+                        check(clEnqueueNDRangeKernel(cola(dev), kern, 1,
+                                (PointerBuffer) null, gws, (PointerBuffer) null,
+                                (PointerBuffer) null, (PointerBuffer) null), "surface rules NDRange");
+                    } finally {
+                        // [DELTA] (2026-10-30) memoria NATIVA: se libera tambien si lanza (o_-)
+                        memFree(gws);
+                    }
 
                     check(clFinish(cola(dev)), "surface rules finish");
 
@@ -2102,16 +2378,19 @@ public final class OrganelliumGpuDfKernels {
     private static long allocInts(int[] arr) {
         ByteBuffer bb = BufferUtils.createByteBuffer(arr.length * 4);
         bb.asIntBuffer().put(arr);
-        long buf = clCreateBuffer(dev().context(), CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
-                bb, (IntBuffer) null);
+        // [DELTA] (2026-10-30) `anotarCreado` para que el censo de handles de la clase vea tambien
+        // esta via (reglas de superficie). (o_-)
+        long buf = anotarCreado(clCreateBuffer(dev().context(), CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                bb, (IntBuffer) null));
         return buf;
     }
-    
+
     private static long allocFloats(float[] arr) {
         ByteBuffer bb = BufferUtils.createByteBuffer(arr.length * 4);
         bb.asFloatBuffer().put(arr);
-        long buf = clCreateBuffer(dev().context(), CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
-                bb, (IntBuffer) null);
+        // [DELTA] (2026-10-30) idem `allocInts`. (o_-)
+        long buf = anotarCreado(clCreateBuffer(dev().context(), CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                bb, (IntBuffer) null));
         return buf;
     }
     
