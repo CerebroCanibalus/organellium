@@ -116,6 +116,12 @@ public class Organellium {
 
         NeoForge.EVENT_BUS.register(team.visceral.organellium.glue.LiveBenchmark.INSTANCE);
 
+        // [DELTA] (2026-10-31) EL BANCO DE DANO DEL MUNDO: el instrumento que dice si el motor es
+        // "bueno". Se registra A MANO en el bus de juego (como los de arriba) porque con
+        // `@EventBusSubscriber` no recibe ni un tick: MEDIDO 31-10, sin esta linea el banco no
+        // publica nada y "pasa" sin haber mirado el mundo. Apagado por defecto (`organellium.dano`). (x_x)
+        NeoForge.EVENT_BUS.register(team.visceral.organellium.worldgen.dano.DanoMundo.INSTANCE);
+
         // Engine bridge (F8): observa el worldgen vanilla y alimenta el ChunkScheduler
         // del Engine. Fase 1 (observación) = cero riesgo, habilitado por defecto.
         // Fase 2 (workers paralelos): el pool queda listo para desviar fases

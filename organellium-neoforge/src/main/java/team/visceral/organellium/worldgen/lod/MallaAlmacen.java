@@ -104,10 +104,11 @@ public final class MallaAlmacen {
     }
 
     /** Emite con el mesher activo: los dos escriben el MISMO formato (`MallaVoxel.STRIDE`). (o_-) */
-    private static int emitir(LodSeccion s, MallaVoxel.Vecino vecino, int[] out, int desde) {
+    private static int emitir(LodSeccion s, MallaVoxel.Vecino vecino, int[] out, int desde,
+                               int limite) {
         return GREEDY
-                ? MesherGreedy.emitir(s, vecino, out, desde)
-                : MallaVoxel.emitir(s, vecino, out, desde);
+                ? MesherGreedy.emitir(s, vecino, out, desde, limite)
+                : MallaVoxel.emitir(s, vecino, out, desde, limite);
     }
 
     /**
@@ -159,10 +160,22 @@ public final class MallaAlmacen {
             porClave.put(s.clave(), s);
         }
 
+        // [DELTA] (2026-10-31) CUANTOS QUADS APORTA CADA SECCION. El limite de emision de cada una
+        // es su propio conteo MAS UNO: si el emitter toca ese uno, es que la seccion CAMBIO entre que
+        // se conto y que se emitio, y la columna se descarta (su malla seria incoherente).
+        //
+        // POR QUE: el mip reescribe una seccion que ya estaba marcada "lista" (la marca nunca se
+        // vuelve a poner a false) y el LOD la lee en OTRO hilo: seedia contar 366 quads y emitia
+        // 367 => `ArrayIndexOutOfBoundsException` y el CLIENTE MURIO. MEDIDO 31-10, con un mundo
+        // fresco (que es cuando el mip esta en plena racha). (x_x)
+        int[] nPorSeccion = new int[aMallar.size()];
         int quads = 0;
         int maxQuads = 0;
-        for (LodSeccion s : aMallar) {
+
+        for (int idxSec = 0; idxSec < aMallar.size(); idxSec++) {
+            LodSeccion s = aMallar.get(idxSec);
             int n = quadsDe(s, vecinoDe(s, porClave));
+            nPorSeccion[idxSec] = n;
             quads += n;
             maxQuads = Math.max(maxQuads, n);
         }
@@ -179,13 +192,23 @@ public final class MallaAlmacen {
         ByteBuffer indices = ByteBuffer.allocateDirect(quads * 6 * 4)
                 .order(ByteOrder.LITTLE_ENDIAN);
 
-        int[] scratch = new int[maxQuads * MallaVoxel.STRIDE];
+        // El scratch tiene un quad de HOLGURA: el emitter puede escribir ese y el corte lo detecta.
+        int[] scratch = new int[(maxQuads + 1) * MallaVoxel.STRIDE];
         Map<Long, Integer> colorDeBloque = new HashMap<>();
         int nVert = 0;
         int nInd = 0;
 
-        for (LodSeccion s : aMallar) {
-            int n = emitir(s, vecinoDe(s, porClave), scratch, 0);
+        for (int idxSec = 0; idxSec < aMallar.size(); idxSec++) {
+            LodSeccion s = aMallar.get(idxSec);
+            int limite = nPorSeccion[idxSec] + 1;
+            int n = emitir(s, vecinoDe(s, porClave), scratch, 0, limite);
+
+            if (n > nPorSeccion[idxSec]) {
+                // La seccion cambio entre el conteo y la emision: la malla seria incoherente, asi que
+                // la columna NO se dibuja esta pasada (se reintenta en la siguiente). (o_O)
+                return null;
+            }
+
             int yOrigen = s.origenY();
 
             for (int q = 0; q < n; q++) {

@@ -202,6 +202,80 @@ function Verify-Lod {
     return $true
 }
 
+# [DELTA] (2026-10-31) EL BANCO DE DANO. Prepara el mundo del banco (seed fija, vista 16) y deja
+# que el cliente lo genere: la sonda `[dano]` publica los contadores en el log del cliente.
+function Prepare-Dano {
+    $dir = "$MasterTestRoot\build\shots\dano\screenshots"
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    Write-RequestFile -Contenido @"
+mode=screenshot
+seed=424242
+view=16
+daytime=6000
+shots=1
+wait=1200
+settle=20
+shotstep=600
+gamemode=spectator
+outdir=<neoforge-workspace>/organellium/build/shots/dano
+shot=dano
+"@
+}
+
+# [DELTA] (2026-10-31) LA PUERTA DEL BANCO DE DANO. No mira capturas: mira los CONTADORES de la
+# ultima pasada, que son la evidencia. El gate es de DANO, no de paridad (L21): los umbrales son
+# los de VANILLA medidos el 31-10 (ver `docs/architecture/banco-dano.md`), y lo que se exige es que
+# NUESTRO motor no los pase. (o_O)
+function Verify-Dano {
+    $rep = Get-ChildItem $MasterTestReports -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $rep) { Write-Host "[dano] no hay carpeta de reporte"; return $false }
+    $out = Join-Path $rep.FullName "stdout.log"
+    if (-not (Test-Path $out)) { Write-Host "[dano] no hay stdout.log"; return $false }
+    $content = Get-Content $out -Raw
+
+    $m = [regex]::Matches($content,
+        '\[dano\] pasada=(\d+) columnas=(\d+) sinSuperficie=(\d+) hueco=(\d+) flotantes=(\d+) biomaMal=(\d+) luzBaja=(\d+)')
+    if ($m.Count -eq 0) {
+        Write-Host "[dano] FALLO: no hay ninguna linea [dano] en el log (el banco no corrio)" -ForegroundColor Red
+        return $false
+    }
+
+    $u = $m[$m.Count - 1]
+    $columnas = [int]$u.Groups[2].Value
+    $sinSup = [int]$u.Groups[3].Value
+    $hueco = [int]$u.Groups[4].Value
+    $flot = [int]$u.Groups[5].Value
+    $bioma = [int]$u.Groups[6].Value
+    $luz = [int]$u.Groups[7].Value
+
+    Write-Host ("[dano] columnas={0} sinSuperficie={1} hueco={2} flotantes={3} biomaMal={4} luzBaja={5}" -f `
+        $columnas, $sinSup, $hueco, $flot, $bioma, $luz) -ForegroundColor Cyan
+
+    if ($columnas -lt 100) {
+        Write-Host "[dano] FALLO: se miraron menos de 100 columnas (el mundo no estaba cargado)" -ForegroundColor Red
+        return $false
+    }
+
+    $suites = Get-Content "$MasterTestRoot\master-test\suites.json" -Raw | ConvertFrom-Json
+    $lim = $suites.modes.dano.limites
+
+    $fallos = @()
+    if ($sinSup -gt $lim.sinSuperficie) { $fallos += "sinSuperficie=$sinSup > $($lim.sinSuperficie)" }
+    if ($bioma -gt $lim.biomaMal) { $fallos += "biomaMal=$bioma > $($lim.biomaMal)" }
+    if ($hueco -gt $lim.huecoPct * $columnas / 100) { $fallos += "hueco=$hueco > $($lim.huecoPct)% de $columnas" }
+    if ($flot -gt $lim.flotantesPct * $columnas / 100) { $fallos += "flotantes=$flot > $($lim.flotantesPct)% de $columnas" }
+    if ($luz -gt $lim.luzBajaPct * $columnas / 100) { $fallos += "luzBaja=$luz > $($lim.luzBajaPct)% de $columnas" }
+
+    if ($fallos.Count -gt 0) {
+        foreach ($f in $fallos) { Write-Host "[dano] FALLO: $f" -ForegroundColor Red }
+        return $false
+    }
+
+    Write-Host "[dano] OK: el mundo no tiene mas dano que el de vanilla" -ForegroundColor Green
+    return $true
+}
+
 function Verify-VisualSuite {
     $out = "$MasterTestRoot\build\visual-suite.out"
     if (-not (Test-Path $out)) { return $false }

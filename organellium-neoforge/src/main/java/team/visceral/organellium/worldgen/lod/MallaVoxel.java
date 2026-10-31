@@ -128,11 +128,18 @@ public final class MallaVoxel {
      * @return cuantos quads escribio (el mismo numero que {@link #caras})
      */
     public static int emitir(LodSeccion seccion, int[] out, int desde) {
-        return emitir(seccion, null, out, desde);
+        return emitir(seccion, null, out, desde, Integer.MAX_VALUE);
     }
 
-    /** Igual, culeando contra las secciones vecinas que conozca {@code vecino}. (o_-) */
-    public static int emitir(LodSeccion seccion, Vecino vecino, int[] out, int desde) {
+    /**
+     * [DELTA] (2026-10-31) EL EMISOR ACOTADO. limite es el maximo de quads que puede escribir.
+     *
+     * <p>POR QUE: la seccion puede cambiar ENTRE que se cuenta y que se emite (el mip reescribe una
+     * seccion que ya estaba marcada "lista" y el LOD la lee en otro hilo). MEDIDO 31-10: contaba 366
+     * quads y emitia 367 => ArrayIndexOutOfBoundsException y el cliente murio. Con el limite, el
+     * emitter PARA y el que llama ve que no llego (y descarta la columna). (x_x)</p>
+     */
+    public static int emitir(LodSeccion seccion, Vecino vecino, int[] out, int desde, int limite) {
         int escala = seccion.bloquesPorVoxel();
         int i = desde;
         int quads = 0;
@@ -151,6 +158,9 @@ public final class MallaVoxel {
                     int bloque = Voxel.bloque(v);
 
                     for (int c = 0; c < 6; c++) {
+                        if (out != null && quads >= limite) {
+                            return quads;   // el buffer se lleno: el que llama lo detecta (x_x)
+                        }
                         if (!aire(seccion, vecino, x + DX[c], y + DY[c], z + DZ[c])) {
                             continue;
                         }

@@ -19,26 +19,42 @@ rem     comando, y si hay otro cliente vivo se aborta antes de tocar nada.
 rem   - `cam=~ ~30 ~` NO funciona (el autopilot no interpreta `~`): la camara se pone con
 rem     `-Dorganellium.shot.altura` y `-Dorganellium.shot.pitch`, y el espectador va en la clave
 rem     `gamemode=` del request, que se aplica ANTES del tp.
-rem   - step>=200 y wait>=300: con menos, los chunks del destino no han cargado y la foto sale del
-rem     hueco. Aqui van 400/1200 (20 s / 60 s) porque el anillo del LOD necesita ~135 celdas y el
-rem     kombinat va a 4,35 celdas/s: con menos, la foto sale de un anillo a medias. (x_x)
+rem   - La clave del request para el paso de asentar la foto es `shotstep`, NO `step` (el `step` se
+rem     parsea pero no se usa) y `wait` esta CAPADO a 1.200 ticks (60 s). MEDIDO 31-10: pedir
+rem     `wait=2400` salio como 1200 y el banco se quedo sin tiempo para generarse.
+rem   - Este fichero va en CRLF: con LF, cmd lee las continuaciones `^` de forma fragil y el
+rem     `call` falla con "La sintaxis del comando no es correcta" (MEDIDO 31-10, un dia entero).
+rem     Y el comando de gradle va en UNA SOLA LINEA por el mismo motivo.
 rem
-rem USO:  scripts\d1_lod.bat <etiqueta> ["<flags extra>"]
+rem USO:  scripts\d1_lod.bat <etiqueta> [<prop> <valor> ...]
 rem       scripts\d1_lod.bat b0_64
-rem       scripts\d1_lod.bat sin_bandas "-Dorganellium.lod.almacen.banda0=0"
+rem       scripts\d1_lod.bat sin_bandas organellium.lod.almacen.banda0 0
+rem       scripts\d1_lod.bat dano5 organellium.dano true organellium.shot.altura 40
 rem
-rem OJO: los flags extra van en UN SOLO argumento entre comillas. `%~2` toma un argumento, no el
-rem resto de la linea: MEDIDO 31-10, tres `-D` sueltos y solo llego el primero, con lo que el brazo
-rem corrio el default y la conclusion ("el LOD es lento") apuntaba a otro sitio. (x_x)
+rem [DELTA] (2026-10-31) POR QUE LOS FLAGS VAN POR PARES Y NO COMO "-Dprop=valor".
+rem MEDIDO 31-10: un `-Dfoo=bar` que cruza a un `.bat` PIERDE EL VALOR: cmd.exe corta el token en
+rem el `=` y al batch le llega `-Dfoo`. Comprobado en las TRES formas de invocar (cmd /c con
+rem comillas, cmd /c sin ellas y llamada directa). O sea: el flag llega VACIO, el codigo lee el
+rem DEFAULT, y el banco "pasa" sin haber mirado nada. Es la landmine 9 con dos disfraces.
+rem La forma buena (la que ya usaba `ab_paisaje.bat`) es pasar el NOMBRE de la propiedad y el
+rem valor por separado, y construir el `-D` DENTRO del bat, donde el `=` es seguro. (x_x)
 setlocal
 set "ROOT_DIR=%~dp0\.."
 cd /d "%ROOT_DIR%"
 
 set "TAG=%~1"
 if "%TAG%"=="" set "TAG=d1"
+shift
 
-rem Flags EXTRA del brazo (para comparar dos configuraciones con el mismo script). (o_-)
-set "EXTRA=%~2"
+rem Los flags extra se reensamblan aqui, dentro del bat. (o_-)
+set "EXTRA="
+:flags
+if "%~1"=="" goto finflags
+set "EXTRA=%EXTRA% -D%~1=%~2"
+shift
+shift
+goto flags
+:finflags
 
 set "SALIDA=build\shots\d1"
 set "REQ=organellium-neoforge\run\benchmark-request.txt"
@@ -63,8 +79,8 @@ del /q "%REQ%" 2>nul
 >>"%REQ%" echo view=16
 >>"%REQ%" echo daytime=6000
 >>"%REQ%" echo shots=1
->>"%REQ%" echo wait=2400
->>"%REQ%" echo step=600
+>>"%REQ%" echo wait=1200
+>>"%REQ%" echo shotstep=600
 >>"%REQ%" echo settle=20
 >>"%REQ%" echo gamemode=spectator
 >>"%REQ%" echo outdir=<neoforge-workspace>/organellium/build/shots/d1
@@ -72,18 +88,15 @@ del /q "%REQ%" 2>nul
 
 echo [d1] brazo: %TAG%
 
-rem --- 3. Lanzar INMEDIATAMENTE (sin hueco entre escribir y lanzar). ---
-call .\gradlew.bat --offline :organellium-neoforge:runClient ^
- -Dorganellium.benchmark.expected=true ^
- -Dorganellium.lod.draw=true ^
- -Dorganellium.lod.almacen=true ^
- -Dorganellium.lod.almacen.nivel=2 ^
- -Dorganellium.lod.almacen.banda0=64 ^
- -Dorganellium.paseador=true ^
- -Dorganellium.paseador.radio=8 ^
- -Dorganellium.shot.altura=180 ^
- -Dorganellium.shot.pitch=10 ^
- -Dorganellium.shot.sinNubes=true %EXTRA% > "%OUT%" 2>&1
+rem --- 3. Lanzar INMEDIATAMENTE (sin hueco entre escribir y lanzar). El comando va en UNA linea:
+rem     las continuaciones `^` con un fichero LF fallan de forma intermitente. (x_x)
+rem
+rem     Y `--no-configuration-cache`: MEDIDO 31-10, la corrida reusaba una entrada del cache de
+rem     configuracion en la que `organellium.dano` se habia leido como AUSENTE, y el `-D` se
+rem     quedaba en el daemon (landmine 9 en su forma mas pura): el banco publicaba `flag=off` sin
+rem     decir nada. El cache guarda el VALOR de las props leidas, asi que un `-D` nuevo no lo
+rem     invalida. Con el cache off, cada `-D` se lee en fresco. (x_x)
+call .\gradlew.bat --offline --no-configuration-cache :organellium-neoforge:runClient -Dorganellium.benchmark.expected=true -Dorganellium.lod.draw=true -Dorganellium.lod.almacen=true -Dorganellium.lod.almacen.nivel=2 -Dorganellium.lod.almacen.banda0=64 -Dorganellium.paseador=true -Dorganellium.paseador.radio=8 -Dorganellium.shot.altura=180 -Dorganellium.shot.pitch=10 -Dorganellium.shot.sinNubes=true %EXTRA% > "%OUT%" 2>&1
 
 if not exist "%SALIDA%\screenshots\%TAG%.png" (
     echo [d1] FALLO: no dejo captura. Ver %OUT%
@@ -93,6 +106,6 @@ if not exist "%SALIDA%\screenshots\%TAG%.png" (
 echo [d1] captura: %SALIDA%\screenshots\%TAG%.png
 echo [d1] sonda del LOD:
 findstr /c:"[lod]" "%OUT%" | findstr /c:"almacen="
-echo [d1] almacen:
-findstr /c:"[alm]" "%OUT%"
+echo [d1] banco de dano:
+findstr /c:"[dano]" "%OUT%"
 exit /b 0

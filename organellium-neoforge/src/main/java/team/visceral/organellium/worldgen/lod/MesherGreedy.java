@@ -82,17 +82,17 @@ public final class MesherGreedy {
 
     /** Cuantos quads greedy tiene la seccion, sin mirar fuera: la frontera cuenta como aire. (o_-) */
     public static int caras(LodSeccion seccion) {
-        return emitir(seccion, null, null, 0);
+        return emitir(seccion, null, null, 0, Integer.MAX_VALUE);
     }
 
     /** Igual, culeando contra las secciones vecinas que conozca {@code vecino}. (o_-) */
     public static int caras(LodSeccion seccion, MallaVoxel.Vecino vecino) {
-        return emitir(seccion, vecino, null, 0);
+        return emitir(seccion, vecino, null, 0, Integer.MAX_VALUE);
     }
 
     /** Escribe los quads greedy en {@code out} a partir del indice {@code desde}. (o_-) */
     public static int emitir(LodSeccion seccion, int[] out, int desde) {
-        return emitir(seccion, null, out, desde);
+        return emitir(seccion, null, out, desde, Integer.MAX_VALUE);
     }
 
     /**
@@ -104,7 +104,16 @@ public final class MesherGreedy {
      *
      * @return cuantos quads escribio (o conto)
      */
-    public static int emitir(LodSeccion seccion, MallaVoxel.Vecino vecino, int[] out, int desde) {
+    /**
+     * [DELTA] (2026-10-31) EL EMISOR ACOTADO. limite es el maximo de quads que puede escribir.
+     *
+     * <p>POR QUE: la seccion puede cambiar ENTRE que se cuenta y que se emite (el mip reescribe una
+     * seccion que ya estaba marcada "lista" y el LOD la lee en otro hilo). MEDIDO 31-10: contaba 366
+     * quads y emitia 367 => ArrayIndexOutOfBoundsException y el cliente murio. Con el limite, el
+     * emitter PARA y el que llama ve que no llego (y descarta la columna). (x_x)</p>
+     */
+    public static int emitir(LodSeccion seccion, MallaVoxel.Vecino vecino, int[] out, int desde,
+                             int limite) {
         int escala = seccion.bloquesPorVoxel();
 
         // Una mascara por cara, reusada entre cortes: 1 int por celda del plano (32x32 = 4 KB).
@@ -195,6 +204,9 @@ public final class MesherGreedy {
                         }
 
                         if (out != null) {
+                            if (quads >= limite) {
+                                return quads;   // el buffer se lleno: el que llama lo detecta (x_x)
+                            }
                             int[] e = ESQUINAS[c];
                             for (int k = 0; k < 4; k++) {
                                 pos[eje] = corte + e[k * 3];

@@ -487,6 +487,28 @@ neoForge {
         providers.systemProperty("organellium.shot.pitch").orNull?.let {
             systemProperty("organellium.shot.pitch", it)
         }
+        // [DELTA] (2026-10-31) EL BANCO DE DANO DEL MUNDO. Sin estos reenvios el `-D` muere en el
+        // daemon (L9) y la sonda sale con el default (apagada) sin decir nada: el banco "pasa" sin
+        // haber mirado el mundo. Las tres zonas, por el mismo motivo. (o_o)
+        providers.systemProperty("organellium.dano").orNull?.let {
+            systemProperty("organellium.dano", it)
+        }
+        providers.systemProperty("organellium.dano.cada").orNull?.let {
+            systemProperty("organellium.dano.cada", it)
+        }
+        providers.systemProperty("organellium.dano.lado").orNull?.let {
+            systemProperty("organellium.dano.lado", it)
+        }
+        providers.systemProperty("organellium.dano.paso").orNull?.let {
+            systemProperty("organellium.dano.paso", it)
+        }
+        // [DELTA] (2026-10-31) `benchmark.regen`: BORRA el mundo del banco y lo regenera. Es lo que
+        // hace falta para el BRAZO VANILLA del banco de dano (el mundo tiene que generarlo vanilla,
+        // no reusar los chunks que ya genero el coral). Sin este reenvio el -D muere en el daemon
+        // (L9) y el brazo vanilla mide el mundo del coral: el banco "pasa" sin medir. (o_o)
+        providers.systemProperty("organellium.benchmark.regen").orNull?.let {
+            systemProperty("organellium.benchmark.regen", it)
+        }
         // [DELTA] (2026-10-30) EL MESHER GREEDY (`true` por defecto). Solo en la zona de `runClient`:
         // el mesher del LOD no corre en los gametests, asi que las dos listas de alla no lo
         // necesitan. Si algun dia un gametest mesea, hay que anadirlo en LAS TRES (landmine 45: un
@@ -1969,7 +1991,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 // [DELTA] (2026-10-31, D1) Las bandas por nivel, en las tres zonas. (o_-)
                 "organellium.lod.almacen.banda0",
                 "organellium.lod.almacen.banda1",
-                "organellium.lod.almacen.pedidas"
+                "organellium.lod.almacen.pedidas",
+                // [DELTA] (2026-10-31) El banco de dano del mundo, en las tres zonas. (o_-)
+                "organellium.dano",
+                "organellium.dano.cada",
+                "organellium.dano.lado",
+                "organellium.dano.paso"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
@@ -2121,7 +2148,12 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 // [DELTA] (2026-10-31, D1) Las bandas por nivel, en las tres zonas. (o_-)
                 "organellium.lod.almacen.banda0",
                 "organellium.lod.almacen.banda1",
-                "organellium.lod.almacen.pedidas"
+                "organellium.lod.almacen.pedidas",
+                // [DELTA] (2026-10-31) El banco de dano del mundo, en las tres zonas. (o_-)
+                "organellium.dano",
+                "organellium.dano.cada",
+                "organellium.dano.lado",
+                "organellium.dano.paso"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }

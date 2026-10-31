@@ -115,6 +115,21 @@
       "postScript": "Verify-VisualSuite",
       "timeoutSec": 600
     },
+    "dano": {
+        "description": "Banco de DANO del mundo: el gate de calidad del motor (no de paridad)",
+        "command": "gradlew.bat --offline --no-configuration-cache :organellium-neoforge:runClient -Dorganellium.benchmark.expected=true -Dorganellium.dano=true",
+        "preScript": "Prepare-Dano",
+        "postScript": "Verify-Dano",
+        "ignoreExitCode": true,
+        "timeoutSec": 600,
+        "limites": {
+            "sinSuperficie": 0,
+            "biomaMal": 0,
+            "huecoPct": 6,
+            "flotantesPct": 10,
+            "luzBajaPct": 20
+        }
+    },
     "all": {
       "description": "Ejecuta unit + gametest + bench (secuencial)",
       "sequence": [
