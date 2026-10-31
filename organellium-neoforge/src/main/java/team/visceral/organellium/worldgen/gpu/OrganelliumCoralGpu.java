@@ -398,6 +398,7 @@ public final class OrganelliumCoralGpu {
         private long bufTicking;
         private long bufTickingFluido;
         private long bufFluidoCuenta;
+        private boolean cerrado;
 
         // host (los que la CPU necesita de verdad)
         public final int[] alturas;
@@ -605,6 +606,10 @@ public final class OrganelliumCoralGpu {
 
         @Override
         public void close() {
+            if (this.cerrado) {
+                return;
+            }
+            this.cerrado = true;
             GpuTelemetria.vramBaja(this.vramBytes);
             for (long b : new long[]{this.bVacio, this.bFluido, this.bTk, this.bTkf}) {
                 if (b != 0) {
@@ -618,14 +623,28 @@ public final class OrganelliumCoralGpu {
             this.hashTablas = 0;
             for (long b : new long[]{this.bufField, this.bufLat, this.bufHeights, this.bufRoca,
                     this.bufFluido, this.bufIds, this.bufTopes, this.bufLongs, this.bufUniforme,
-                    this.bufNoAire, this.bufTicking, this.bufTickingFluido, this.bufFluidoCuenta}) {
+                    this.bufNoAire, this.bufTicking, this.bufTickingFluido, this.bufFluidoCuenta,
+                    this.bufBeard}) {
                 if (b != 0) {
                     CL10.clReleaseMemObject(b);
                 }
             }
             this.bufField = 0;
+            this.bufLat = 0;
+            this.bufLatFloats = 0;
+            this.bufHeights = 0;
+            this.bufRoca = 0;
+            this.bufFluido = 0;
             this.bufIds = 0;
+            this.bufTopes = 0;
             this.bufLongs = 0;
+            this.bufUniforme = 0;
+            this.bufNoAire = 0;
+            this.bufTicking = 0;
+            this.bufTickingFluido = 0;
+            this.bufFluidoCuenta = 0;
+            this.bufBeard = 0;
+            this.bufBeardFloats = 0;
         }
     }
 
@@ -660,20 +679,16 @@ public final class OrganelliumCoralGpu {
             return c;
         }
         if (c != null) {
+            // [DELTA] (2026-10-30) CERRAR LA ANTERIOR ANTES DE REEMPLAZARLA, Y SACARLA DEL
+            // ThreadLocal. `close()` libera los buffers de OpenCL de la celda; si se hace
+            // `POR_HILO.set(nueva)` sin cerrar, la vieja se tira con sus ~10 MB dentro (la fuga
+            // medida: el proceso moria a los ~100 s con 3 GB nativos). Y si se cierra pero NO se
+            // remueve, `POR_HILO.get()` devuelve el objeto YA CERRADO y el siguiente `close()` lo
+            // libera otra vez => EXCEPTION_ACCESS_VIOLATION en clReleaseMemObject (landmine 44). (x_x)
             c.close();
+            POR_HILO.remove();
         }
         c = new Construccion(dev, bx, by, bz, bits);
-        // [DELTA] (2026-10-30) CERRAR LA ANTERIOR ANTES DE REEMPLAZARLA. `Construccion.close()` libera los
-        // 12 buffers de OpenCL de la celda, pero nadie lo llamaba: al cambiar las dimensiones se hacia
-        // `POR_HILO.set(nueva)` y la vieja se tiraba con sus ~10 MB dentro. Medido: el proceso moria a los
-        // ~100 s con 3 GB nativos y el heap en 4 GB, con hilos y handles planos. Fuga proporcional al
-        // mundo explorado, no al tiempo. (x_x)
-        Construccion anterior = POR_HILO.get();
-        
-        if (anterior != null) {
-            anterior.close();
-        }
-        
         POR_HILO.set(c);
         return c;
     }
@@ -691,16 +706,12 @@ public final class OrganelliumCoralGpu {
             return c;
         }
         if (c != null) {
+            // [DELTA] (2026-10-30) Idem para el juego B: cerrar Y sacar del ThreadLocal, o el
+            // siguiente `close()` libera el mismo handle dos veces. (x_x)
             c.close();
+            POR_HILO_B.remove();
         }
         c = new Construccion(dev, bx, by, bz, bits);
-        // [DELTA] (2026-10-30) Idem para el juego B del doble buffer. Ver `construccion`. (x_x)
-        Construccion anteriorB = POR_HILO_B.get();
-        
-        if (anteriorB != null) {
-            anteriorB.close();
-        }
-        
         POR_HILO_B.set(c);
         return c;
     }
