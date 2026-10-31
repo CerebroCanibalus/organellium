@@ -138,6 +138,27 @@ public final class Almacen {
         return this.desalojos;
     }
 
+    /**
+     * [DELTA] (GOSPLAN A3) Saca la seccion del mapa SIN pasar por el desalojo. Es lo que usa el mip
+     * para soltar el nivel 0 cuando su padre ya existe.
+     *
+     * <p>No hace nada si la seccion no esta o si tiene {@code refs > 0} (alguien la esta leyendo):
+     * la regla de nunca tirar una seccion viva vale tambien aqui. (o_-)</p>
+     *
+     * @return {@code true} si se saco
+     */
+    public synchronized boolean quitar(int nivel, int sx, int sy, int sz) {
+        long key = LodSeccion.clave(nivel, sx, sy, sz);
+        LodSeccion s = this.mapa.get(key);
+        if (s == null || s.refs() != 0) {
+            return false;
+        }
+        this.mapa.remove(key);
+        this.orden.remove(key);
+        this.grupoDe.remove(key);
+        return true;
+    }
+
     /** Cambia el presupuesto y desaloja hasta caber. (o_-) */
     public synchronized void ajustar(long presupuestoBytes) {
         if (presupuestoBytes <= 0) {
