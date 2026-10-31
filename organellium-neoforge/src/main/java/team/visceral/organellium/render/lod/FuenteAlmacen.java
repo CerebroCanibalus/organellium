@@ -234,6 +234,7 @@ public final class FuenteAlmacen {
         int noCaben = 0;
         int vacias = 0;
         int tapadasLocal = 0;
+        reusadas = 0;   // [DELTA] contador POR PASA, no acumulado: si no, la sonda no dice nada (o_-)
 
         int[] anillo = PaseadorCeldas.anillo(centroSx, centroSz, 0, RADIO);
 

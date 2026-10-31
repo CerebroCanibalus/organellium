@@ -54,6 +54,14 @@ public final class Deposito {
     private static final boolean MIP =
             !"false".equalsIgnoreCase(System.getProperty("organellium.almacen.mip", "true"));
 
+    /**
+     * [DELTA] (A3) Nivel maximo de la cadena de mips. 2 = secciones de 128 bloques con 4 bloques por
+     * voxel (16x menos geometria que el nivel 0). Es la palanca para dibujar LEJOS: la arena son
+     * 16 MB y a nivel 1 solo caben ~20 columnas. (o_-)
+     */
+    private static final int NIVEL_MAX =
+            Math.max(1, Integer.getInteger("organellium.almacen.nivel.max", 2));
+
     private static final AtomicLong ESCRITAS = new AtomicLong();
     private static final AtomicLong DESCARTADAS = new AtomicLong();
     private static final AtomicLong FALLOS = new AtomicLong();
@@ -187,17 +195,24 @@ public final class Deposito {
                     // [DELTA] SIN HIJOS NO HAY PADRE: una franja de puro aire no crea su seccion de
                     // nivel 1 (256 KB por nada). Con 384 de alto y terreno en la mitad de abajo,
                     // eran 3 de 6 padres vacios por celda: la mitad del presupuesto en aire. (o_O)
-                    if (!algunHijo(a, px, py, pz)) {
+                    // [DELTA] (A3) Y AHORA SE EXIGEN LOS OCHO Y TERMINADOS, no "alguno": un padre
+                    // a medias ocupa 256 KB y NO se puede dibujar (no esta `listo`), asi que solo
+                    // se crea cuando puede completarse. (o_-)
+                    if (!hayOchoHijos(a, 0, px, py, pz)) {
                         continue;
                     }
                     LodSeccion padre = a.seccion(1, px, py, pz);
-                    if (Mips.reducir(a, padre) == 8) {
-                        // [DELTA] (A3) CON LOS OCHO HIJOS, EL PADRE ESTA TERMINADO: se marca para
-                        // que el mesher lo pueda leer (ver `LodSeccion.listo`). Antes de esto el
-                        // nivel 1 se escribia en trozos y nadie sabia cuando estaba completo. (o_-)
-                        padre.marcarListo();
-                        completos++;
-                    }
+                    Mips.reducir(a, padre);
+                    // [DELTA] (A3) CON LOS OCHO HIJOS, EL PADRE ESTA TERMINADO: se marca para
+                    // que el mesher lo pueda leer (ver `LodSeccion.listo`). Antes de esto el
+                    // nivel 1 se escribia en trozos y nadie sabia cuando estaba completo. (o_-)
+                    padre.marcarListo();
+                    completos++;
+                    // [DELTA] (A3) Y AL TERMINAR UNO, SUBIR: el nivel 2 solo se intenta cuando
+                    // un nivel 1 se completo, no en cada celda. Asi el coste es de UNA llamada
+                    // por celda y no de tres, y el nivel 2 existe justo cuando ya hay 2x2
+                    // celdas hechas (que es cuando sirve para dibujar mas lejos). (o_-)
+                    subir(a, padre);
                 }
             }
         }
@@ -250,18 +265,59 @@ public final class Deposito {
         }
     }
 
-    /** Hay al menos uno de los ocho hijos de nivel 0 de (px,py,pz). (o_-) */
-    private static boolean algunHijo(Almacen a, int px, int py, int pz) {
+    /**
+     * [DELTA] (A3) Sube la cadena de mips desde una seccion recien completada.
+     *
+     * <p>POR QUE NO SE HACE EN UN BUCLE SOBRE TODOS LOS NIVELES: cada `Mips.reducir` recorre 32^3
+     * voxels por cada uno de sus ocho hijos, asi que intentarlo en cada celda para los tres niveles
+     * triplicaria el coste del volcado (medido: 47 ms/celda) para producir padres que casi siempre
+     * estan incompletos. Aqui solo se sube cuando algo ACABA de completarse, que es cuando el padre
+     * puede cambiar de estado. (o_O)</p>
+     */
+    private static void subir(Almacen a, LodSeccion hijo) {
+        LodSeccion actual = hijo;
+
+        for (int nivel = hijo.lvl() + 1; nivel <= NIVEL_MAX; nivel++) {
+            int px = actual.sx() >> 1;
+            int py = actual.sy() >> 1;
+            int pz = actual.sz() >> 1;
+
+            // [DELTA] SIN LOS OCHO HIJOS NO SE CREA EL PADRE. Una seccion son 256 KB aunque este
+            // medio vacia: crearla "por si acaso" en cada nivel duplicaba el almacen con secciones
+            // que no se pueden dibujar (no estan `listo`). Aqui solo existe cuando puede completarse.
+            // (o_O)
+            if (!hayOchoHijos(a, nivel - 1, px, py, pz)) {
+                return;
+            }
+
+            LodSeccion padre = a.seccion(nivel, px, py, pz);
+            Mips.reducir(a, padre);
+            padre.marcarListo();
+            actual = padre;
+        }
+    }
+
+    /**
+     * Estan los OCHO hijos de nivel {@code nivel} de (px,py,pz), y TERMINADOS?
+     *
+     * <p>Se exige `listo` y no solo "existe": un hijo a medio escribir daria un padre con terreno
+     * inventado, y el padre se marcaria terminado. El unico que escribe es el hilo del deposito, asi
+     * que la marca es fiable aqui. (x_x)</p>
+     */
+    private static boolean hayOchoHijos(Almacen a, int nivel, int px, int py, int pz) {
         for (int dx = 0; dx < 2; dx++) {
             for (int dy = 0; dy < 2; dy++) {
                 for (int dz = 0; dz < 2; dz++) {
-                    if (a.siExiste(0, 2 * px + dx, 2 * py + dy, 2 * pz + dz) != null) {
-                        return true;
+                    LodSeccion h = a.siExiste(nivel, 2 * px + dx, 2 * py + dy, 2 * pz + dz);
+
+                    if (h == null || !h.listo()) {
+                        return false;
                     }
                 }
             }
         }
-        return false;
+
+        return true;
     }
 
     /** El cuadro cubre la seccion (sx,sy,sz) ENTERA (32^3 bloques). (o_-) */

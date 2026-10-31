@@ -12,6 +12,7 @@ package team.visceral.organellium.worldgen.almacen;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.BeforeAll;
@@ -32,6 +33,11 @@ class DepositoMipTest {
      * Es lo que produce el coral de verdad, no una seccion suelta. (o_-)
      */
     private static OrganelliumCoralEscritura.Cuadro celda() {
+        return celda(0, 0);
+    }
+
+    /** La misma celda en otra posicion: 64x64 bloques, terreno hasta y=127. (o_-) */
+    private static OrganelliumCoralEscritura.Cuadro celda(int startX, int startZ) {
         OrganelliumCoralEscritura.Paleta paleta = new OrganelliumCoralEscritura.Paleta();
         int aire = paleta.id(Blocks.AIR.defaultBlockState());
         int piedra = paleta.id(Blocks.STONE.defaultBlockState());
@@ -49,7 +55,7 @@ class DepositoMipTest {
                 }
             }
         }
-        return new OrganelliumCoralEscritura.Cuadro(0, -64, 0, bx, by, bz, paleta, ids);
+        return new OrganelliumCoralEscritura.Cuadro(startX, -64, startZ, bx, by, bz, paleta, ids);
     }
 
     private static void esperar(long objetivo) throws InterruptedException {
@@ -99,5 +105,33 @@ class DepositoMipTest {
         // entera. Si el mip se hubiera saltado hijos o desplazado, aqui faltaria terreno. (o_-)
         assertEquals(LodSeccion.VOLUMEN, padre.noAire(),
                 "la franja de abajo (y=-64..-1) es roca entera");
+    }
+
+    /**
+     * EL NIVEL 2 EXISTE CUANDO HAY 2x2 CELDAS. Un nivel 2 es de 128 bloques de lado: en planta son
+     * 2x2 celdas y en Y dos franjas de nivel 1. Sin el no se puede dibujar lejos (la arena son
+     * 16 MB y a nivel 1 solo caben ~20 columnas). (o_O)
+     */
+    @Test
+    void elNivel2ApareceConCuatroCeldas() throws InterruptedException {
+        long antes = Deposito.escritas();
+
+        Deposito.publicar(celda(0, 0));
+        Deposito.publicar(celda(64, 0));
+        Deposito.publicar(celda(0, 64));
+        Deposito.publicar(celda(64, 64));
+        esperar(antes + 4);
+
+        assertEquals(antes + 4, Deposito.escritas(), "el hilo no volco las cuatro celdas");
+
+        Almacen a = Deposito.ver();
+        assertNotNull(a, "el almacen debe existir");
+
+        LodSeccion n2 = a.siExiste(2, 0, 0, 0);
+
+        assertNotNull(n2, "con 2x2 celdas tiene que existir el nivel 2 de la banda y=0..127");
+        assertTrue(n2.listo(), "y marcado listo: sus ocho hijos de nivel 1 estan");
+        assertEquals(LodSeccion.VOLUMEN, n2.noAire(),
+                "y=0..127 es todo roca en estas celdas, entera");
     }
 }
