@@ -1942,6 +1942,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.almacen.banda0",
                 "organellium.lod.almacen.banda1",
                 "organellium.lod.almacen.pedidas",
+                // [DELTA] (2026-10-31) La cobertura MEDIDA (el cull) y los arboles del almacen, en las tres zonas. (o_-)
+                "organellium.lod.cull",
+                "organellium.lod.cobertura.max",
+                "organellium.arboles.almacen",
                 "organellium.paseador",
                 "organellium.paseador.radio",
                 "organellium.paseador.lote",
@@ -2052,6 +2056,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.almacen.banda0",
                 "organellium.lod.almacen.banda1",
                 "organellium.lod.almacen.pedidas",
+                // [DELTA] (2026-10-31) La cobertura MEDIDA (el cull) y los arboles del almacen, en las tres zonas. (o_-)
+                "organellium.lod.cull",
+                "organellium.lod.cobertura.max",
+                "organellium.arboles.almacen",
                 // [DELTA] (2026-10-31) El banco de dano del mundo, en las tres zonas. (o_-)
                 "organellium.dano",
                 "organellium.dano.cada",
@@ -2210,6 +2218,10 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.almacen.banda0",
                 "organellium.lod.almacen.banda1",
                 "organellium.lod.almacen.pedidas",
+                // [DELTA] (2026-10-31) La cobertura MEDIDA (el cull) y los arboles del almacen, en las tres zonas. (o_-)
+                "organellium.lod.cull",
+                "organellium.lod.cobertura.max",
+                "organellium.arboles.almacen",
                 // [DELTA] (2026-10-31) El banco de dano del mundo, en las tres zonas. (o_-)
                 "organellium.dano",
                 "organellium.dano.cada",
