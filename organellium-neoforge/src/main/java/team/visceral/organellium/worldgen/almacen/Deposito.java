@@ -27,6 +27,7 @@ import team.visceral.organellium.worldgen.gpu.OrganelliumCoralEscritura;
 import team.visceral.organellium.worldgen.features.ArbolesAlmacen;
 import team.visceral.organellium.worldgen.lod.LodSeccion;
 import team.visceral.organellium.worldgen.lod.Mips;
+import team.visceral.organellium.worldgen.lod.NivelesLod;
 
 /**
  * El almacen del mundo, con su hilo de escritura y sus cuentas. Ver la cabecera del fichero.
@@ -69,9 +70,15 @@ public final class Deposito {
      * [DELTA] (A3) Nivel maximo de la cadena de mips. 2 = secciones de 128 bloques con 4 bloques por
      * voxel (16x menos geometria que el nivel 0). Es la palanca para dibujar LEJOS: la arena son
      * 16 MB y a nivel 1 solo caben ~20 columnas. (o_-)
+     *
+     * <p>[DELTA] (2026-10-31) EL TOPE ES EL MISMO QUE EL DEL LOD ({@link NivelesLod#MAX}). Si esta
+     * cadena para en el 2 y el LOD pide el 4, el arbol sube al padre y no se ve nada nuevo: los dos
+     * numeros tienen que ir juntos, y por eso el tope se lee de la clase comun y no se escribe a
+     * mano aqui. (x_x)</p>
      */
     private static final int NIVEL_MAX =
-            Math.max(1, Integer.getInteger("organellium.almacen.nivel.max", 2));
+            Math.max(1, Math.min(NivelesLod.MAX,
+                    Integer.getInteger("organellium.almacen.nivel.max", 2)));
 
     private static final AtomicLong ESCRITAS = new AtomicLong();
     private static final AtomicLong DESCARTADAS = new AtomicLong();

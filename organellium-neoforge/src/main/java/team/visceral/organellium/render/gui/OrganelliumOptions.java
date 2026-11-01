@@ -24,6 +24,24 @@ import static team.visceral.organellium.Organellium.MODID;
 public class OrganelliumOptions {
     private static final String DEFAULT_FILE_NAME = MODID + "-options.json";
 
+    /**
+     * [DELTA] (2026-10-31) LA VERSION DEL FICHERO: la migracion de los valores por defecto.
+     *
+     * <p><b>POR QUE HACE FALTA.</b> GSON escribe el valor del fichero ENCIMA del default del codigo
+     * (`fromJson`), asi que cambiar un default NO cambia nada en la maquina de nadie: el fichero
+     * manda para siempre. Es la landmine 67 con otro disfraz, y con la niebla se veia literalmente
+     * (el fichero del General decia `fog_start: 0.55` y `fog_gpu: false` mientras el codigo decia
+     * 0,18 y `true`). Sin version, "ajustar la niebla" es un cambio que no llega a la pantalla.</p>
+     *
+     * <p><b>COMO SE USA.</b> 0 = fichero anterior a esta version (o fichero nuevo: la migracion es
+     * idempotente). Se sube SOLO cuando la migracion ha corrido, y el fichero se reescribe con el
+     * valor nuevo. Una vez por maquina, no en cada arranque. (x_x)</p>
+     */
+    public int configVersion = 0;
+
+    /** [DELTA] (2026-10-31) La version que escribe esta build. (o_-) */
+    public static final int CONFIG_VERSION = 1;
+
     public final QualitySettings quality = new QualitySettings();
     public final AdvancedSettings advanced = new AdvancedSettings();
     public final PerformanceSettings performance = new PerformanceSettings();
@@ -83,18 +101,20 @@ public class OrganelliumOptions {
 
         // [DELTA] (2026-10-30) LA NIEBLA (docs/plans/niebla-gpu.md). El motor (el pase de pantalla
         // completa) + tres dials de JUGADOR:
-        //   fogGpu      = el motor de la niebla (OFF por defecto: con el motor apagado, la niebla es
-        //                 la de vanilla, exacta; el system property `organellium.fog.pas` PISA esta
-        //                 opcion para el A/B y los gametests).
+        //   fogGpu      = el motor de la niebla. Con el motor apagado, la niebla es la de vanilla,
+        //                 exacta; el system property `organellium.fog.pas` PISA esta opcion para el
+        //                 A/B y los gametests.
         //   fogStart    = donde empieza la niebla, como fraccion de la distancia de vista.
-        //                 0,75 = Minecraft 1.6 exacto (la niebla empezaba al 75 % de la vista).
         //   fogHeight   = la escala de la caida por altura, en bloques (0 = sin caida). Es lo que
         //                 hace que los valles se llenen y las cimas asomen (el efecto "ominoso").
         //   fogOminous  = cuanto de "ominoso" (0 = el aire de vanilla; 1 = muy oscuro y frio).
         public boolean fogGpu = true;
-        // [DELTA] (2026-10-30) 0,55 -> 0,18: la niebla empieza MUCHo mas cerca del jugador (el
-        // velo) y se densifica despues. Con 0,55 no se veía hasta la mitad de la vista.
-        public float fogStart = 0.18f;
+        // [DELTA] (2026-10-31) 0,18 -> 0,70: LA BANDA SE ANCLA A LA FRONTERA REAL, no a un gusto.
+        // MEDIDO 31-10: 0,7 x vista = 179 bloques contra una frontera medida de 181-183, y la
+        // captura sale sin el escalon de color entre el chunk y el LOD. Con 0,18 (lo que habia) la
+        // niebla se comia el paisaje y el LOD quedaba nitido al lado de unos chunks blanqueados.
+        // El razonamiento completo (y el precio en la luz de la niebla) esta en `Niebla`. (o_-)
+        public float fogStart = 0.70f;
         public float fogHeight = 16.0f;
         public float fogOminous = 0.35f;
 
@@ -179,6 +199,11 @@ public class OrganelliumOptions {
 
         config.configPath = path;
 
+        // [DELTA] (2026-10-31) LA MIGRACION DE LOS DEFAULTS (ver `configVersion`). Se aplica
+        // DESPUES de leer y ANTES de escribir, asi que el fichero del jugador se actualiza solo la
+        // primera vez y a partir de ahi manda el. (o_-)
+        config.migrar();
+
         try {
             if(resaveConfig)
                 OrganelliumOptions.writeToDisk(config);
@@ -187,6 +212,36 @@ public class OrganelliumOptions {
         }
 
         return config;
+    }
+
+    /**
+     * [DELTA] (2026-10-31) LLEVA EL FICHERO A LA VERSION ACTUAL.
+     *
+     * <p>v0 -&gt; v1 (la niebla): `fogStart` pasa de 0,18/0,55 a <b>0,70</b> (la banda anclada a la
+     * frontera real, landmine 70) y el motor (`fogGpu`) queda ENCENDIDO, que es el estado con el
+     * que la costura esta medida.</p>
+     *
+     * <p><b>SOLO TOCA LOS VALORES VIEJOS CONOCIDOS.</b> Un `fogStart` distinto de 0,18 y 0,55 es
+     * una eleccion del jugador y se respeta: la migracion arregla el default, no las decisiones.
+     * El motor si se enciende siempre en v0 porque "apagado" era el default de la era anterior (y
+     * con el apagado no hay niebla unica, solo las dos que se suman). (o_-)</p>
+     */
+    void migrar() {
+        if (configVersion >= CONFIG_VERSION) {
+            return;
+        }
+
+        if (quality != null) {
+            if (quality.fogStart == 0.18f || quality.fogStart == 0.55f) {
+                quality.fogStart = 0.70f;
+            }
+
+            if (!quality.fogGpu) {
+                quality.fogGpu = true;
+            }
+        }
+
+        configVersion = CONFIG_VERSION;
     }
 
     private static Path getConfigPath(String name) {

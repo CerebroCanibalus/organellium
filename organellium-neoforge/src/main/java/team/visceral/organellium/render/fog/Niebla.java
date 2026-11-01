@@ -52,13 +52,23 @@ public final class Niebla {
     /**
      * [DELTA] (2026-10-30) Donde empieza la niebla, como fraccion de la distancia de vista.
      *
-     * <p>Bajado de 0,55 a <b>0,18</b> por el General: "la niebla debe comenzar mucho mas cerca del
-     * jugador pero solo la parte ligera". Con 0,55 la banda empezaba al 55 % de la vista (con 6
-     * chunks = 96 bloques, a 53 bloques) => a 8 chunks NO SE VEIA EN ABSOLUTO. Con 0,18 la banda
-     * empieza a 17 bloques y, como el perfil es exponencial, ahi solo hay velo (el factor a 20
-     * bloques es ~0,11) y la densidad llega despues (0,6 a 40 bloques, 0,96 al borde).</p>
+     * <p><b>0,70 ES LA COSTURA, NO UN GUSTO.</b> La banda tiene que empezar donde acaba el terreno
+     * REAL (la frontera medida con `ChunkSource.hasChunk`, landmine 56) porque ahi es donde el LOD
+     * toma el relevo: MEDIDO 31-10, `inicio = 0,7 x vista` = <b>179 bloques</b> contra una frontera
+     * medida de <b>181-183</b>, y la captura (`a5g`) sale con el cerca limpio, el fondo disuelto y
+     * <b>sin escalon de color en el borde</b>.</p>
+     *
+     * <p><b>POR QUE NO 0,18</b> (que es lo que habia): con la banda a 26 bloques la niebla se come
+     * el paisaje entero y el LOD queda nitido al lado de unos chunks blanqueados, que es el corte
+     * que se ve (`a5f`: "lava todo el paisaje"). Con 0,55 (el valor anterior a ese) la banda
+     * empezaba al 55 % y a 8 chunks NO SE VEIA NADA.</p>
+     *
+     * <p><b>EL PRECIO</b>: con 0,70 no hay niebla cerca del jugador, asi que la LUZ que la niebla
+     * irradia (N3-SIMPLE, peso `densidad x T`) solo se ve en la banda lejana. Es el intercambio
+     * medido: o niebla cercana que lava el campo, o costura sin escalon. Hoy manda la costura
+     * (landmine 70); el dial sigue ahi para volver. (o_-)</p>
      */
-    private static final float DEFAULT_INICIO = 0.18f;
+    private static final float DEFAULT_INICIO = 0.70f;
 
     /** La escala de la caida por altura, en bloques. 0 = sin caida. */
     private static final float DEFAULT_ALTURA = 16.0f;

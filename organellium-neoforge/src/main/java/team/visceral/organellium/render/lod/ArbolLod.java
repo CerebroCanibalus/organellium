@@ -3,8 +3,14 @@
 // EL ARBOL DEL LOD: UN NODO SE DIBUJA ENTERO O SE SUBDIVIDE EN SUS 4 HIJOS.
 //
 // LA REGLA (la de Voxy y Distant Horizons): el LOD es un cuadtree de columnas (nivel 0 = 32
-// bloques de lado, nivel 1 = 64, nivel 2 = 128; en Y el nodo ya lleva su columna entera). Un nodo
-// se dibuja ENTERO o se subdivide en sus 4 HIJOS (2x2 en XZ), NUNCA se mezcla.
+// bloques de lado, y el doble en cada nivel: hasta el 4, o sea 512; en Y el nodo ya lleva su
+// columna entera). Un nodo se dibuja ENTERO o se subdivide en sus 4 HIJOS (2x2 en XZ), NUNCA se
+// mezcla.
+//
+// CUANTOS NIVELES HAY: lo dice `NivelesLod.MAX`, no este fichero. Antes el 3 estaba escrito a mano
+// en tres sitios (`Math.min(2, ...)`, `new int[3]`, el `guardado` de tres elementos) y subir a los
+// niveles 3 y 4 no era anadir un nivel: era cazar el numero por todo el fichero. Ahora la
+// aritmetica del nivel vive en `NivelesLod` y aqui solo se recorre lo que esa clase dice. (o_-)
 //
 // POR QUE NO BASTA CON "CADA COLUMNA ELIGE SU NIVEL" (que es lo que habia): con esa regla, dos
 // columnas vecinas acababan en niveles distintos y la costura era un mosaico. MEDIDO 31-10,
@@ -40,13 +46,16 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import team.visceral.organellium.worldgen.lod.LodSeccion;
+import team.visceral.organellium.worldgen.lod.NivelesLod;
+
 /**
  * El cuadtree del LOD. Ver la cabecera del fichero.
  */
 public final class ArbolLod {
 
     /** [DELTA] (2026-10-31) EL LADO EN BLOQUES de la columna de nivel 0. (o_-) */
-    public static final int LADO_NIVEL_0 = 32;
+    public static final int LADO_NIVEL_0 = NivelesLod.LADO_NIVEL_0;
 
     /** [DELTA] (2026-10-31) TOPE DE CELDAS PEDIDAS A NIVEL 0. (o_-) */
     public static final int MAX_PEDIDAS =
@@ -120,14 +129,18 @@ public final class ArbolLod {
 
     /**
      * [DELTA] (2026-10-31) EL RESULTADO DEL ARBOL.
+     *
+     * <p>[DELTA] (2026-10-31) LAS TABLAS POR NIVEL LAS DIMENSIONA EL ARBOL, no una constante: con
+     * `new long[3]` y `new int[3]` escritos a mano, un nivel 3 se contaba en el indice 2 (o
+     * reventaba) y la sonda publicaba tres numeros para cinco niveles. (x_x)</p>
      */
     public static final class Plan {
 
         /** Los nodos que se dibujan, en orden (de cerca a lejos). (o_-) */
         public final List<Long> nodos = new ArrayList<>();
 
-        /** Lo gastado por nivel (vertices). (o_-) */
-        public final long[] gastado = new long[3];
+        /** Lo gastado por nivel (vertices). Tiene `nivelMax + 1` entradas. (o_-) */
+        public final long[] gastado;
 
         /** Las raices que no se pudieron resolver de ninguna manera (NADIE las dibuja). (o_-) */
         public final List<int[]> huecos = new ArrayList<>();
@@ -135,8 +148,17 @@ public final class ArbolLod {
         /** El nivel de cada nodo del plan (para la sonda: el degradado por nivel). (o_-) */
         public int[] niveles = new int[0];
 
-        /** [DELTA] (2026-10-31) Cuantos nodos hay de cada nivel (0, 1, 2). (o_-) */
-        public int[] porNivel = new int[3];
+        /** [DELTA] (2026-10-31) Cuantos nodos hay de cada nivel (0..nivelMax). (o_-) */
+        public int[] porNivel;
+
+        /** [DELTA] (2026-10-31) El nivel mas grueso del plan (la raiz del arbol). (o_-) */
+        public final int nivelMax;
+
+        Plan(int nivelMax) {
+            this.nivelMax = Math.max(0, nivelMax);
+            this.gastado = new long[this.nivelMax + 1];
+            this.porNivel = new int[this.nivelMax + 1];
+        }
     }
 
     /**
@@ -162,13 +184,15 @@ public final class ArbolLod {
     }
 
     /**
-     * [DELTA] (2026-10-31) EL LADO EN BLOQUES DE UN NODO: {@code 32 << nivel} (32, 64, 128).
+     * [DELTA] (2026-10-31) EL LADO EN BLOQUES DE UN NODO: {@code 32 << nivel} (32, 64, 128, 256,
+     * 512).
      *
      * <p>Es lo que convierte la cobertura medida (pixeles) en DENSIDAD (pixeles por bloque): sin
-     * esto la medida no se puede comparar con el tamano de un voxel. (o_-)</p>
+     * esto la medida no se puede comparar con el tamano de un voxel. Delega en {@link NivelesLod},
+     * que es el unico sitio donde vive el numero. (o_-)</p>
      */
     public static int ladoBloques(int nivel) {
-        return LADO_NIVEL_0 << Math.max(0, Math.min(2, nivel));
+        return NivelesLod.ladoBloques(nivel);
     }
 
     /**
@@ -184,7 +208,15 @@ public final class ArbolLod {
      */
     public static Plan planificar(Consulta c, double focal, int nivelMax,
                                   int[] rx, int[] rz, long[] tope, Peticion peticion) {
-        Plan plan = new Plan();
+        Plan plan = new Plan(nivelMax);
+
+        // [DELTA] (2026-10-31) EL TOPE TIENE QUE CUBRIR TODOS LOS NIVELES. Si `tope` es corto, el
+        // gasto de un nivel se le cobraria al ultimo que exista en la tabla y el reparto mentiria
+        // sin un solo error: mejor reventar con el nombre del problema. (x_x)
+        if (tope.length <= plan.nivelMax) {
+            throw new IllegalArgumentException("faltan topes: hay " + tope.length
+                    + " niveles y el arbol dibuja hasta el " + plan.nivelMax);
+        }
 
         // [DELTA] (2026-10-31) DE CERCA A LEJOS: el presupuesto se gasta en lo que mas se ve. (o_O)
         Integer[] orden = new Integer[rx.length];
@@ -205,8 +237,6 @@ public final class ArbolLod {
                 // [DELTA] (2026-10-31) LA RAIZ ES EL ULTIMO RECURSO (trampa 3): si sus hijos no se
                 // pudieron subdividir, se dibuja ENTERA, al nivel mas grueso. Sin esto el area de
                 // la raiz se queda SIN NADA: no hay un padre mas grueso que la cubra. (o_O)
-                double d = Math.max(1.0, c.distancia(nivelMax, rx[i], rz[i]));
-
                 if (c.hayDatos(nivelMax, rx[i], rz[i])
                         && cabe(c, plan, tope, nivelMax, rx[i], rz[i])) {
                     dibujar(c, plan, tope, nivelMax, rx[i], rz[i], plan.nodos);
@@ -218,12 +248,15 @@ public final class ArbolLod {
         }
 
         int[] niveles = new int[plan.nodos.size()];
-        int[] porNivel = new int[3];
+        int[] porNivel = new int[plan.nivelMax + 1];
 
         for (int i = 0; i < plan.nodos.size(); i++) {
-            int n = team.visceral.organellium.worldgen.lod.LodSeccion.nivelDeClave(plan.nodos.get(i));
+            int n = LodSeccion.nivelDeClave(plan.nodos.get(i));
             niveles[i] = n;
-            porNivel[Math.min(n, 2)]++;
+
+            if (n >= 0 && n < porNivel.length) {
+                porNivel[n]++;
+            }
         }
 
         plan.niveles = niveles;
@@ -319,7 +352,10 @@ public final class ArbolLod {
             }
 
             List<Long> hijos = new ArrayList<>();
-            long[] guardado = {plan.gastado[0], plan.gastado[1], plan.gastado[2]};
+            // [DELTA] (2026-10-31) EL PRESUPUESTO SE GUARDA ENTERO, no en tres casillas: con
+            // `{gastado[0], gastado[1], gastado[2]}` escrito a mano, un nivel 3 deshacia el grupo
+            // y NO devolvia su gasto (el padre se dibujaba sobre un presupuesto ya cobrado). (x_x)
+            long[] guardado = plan.gastado.clone();
             boolean grupoCompleto = true;
 
             for (int[] o : orden) {
@@ -341,9 +377,7 @@ public final class ArbolLod {
             // geometria. MEDIDO 31-10: con el fallo subiendo dos niveles (el nieto hacia el
             // abuelo), perder una columna de 32x32 hacia que TODO el area de 128x128 se dibujara
             // en el nivel mas grueso. (x_x)
-            plan.gastado[0] = guardado[0];
-            plan.gastado[1] = guardado[1];
-            plan.gastado[2] = guardado[2];
+            System.arraycopy(guardado, 0, plan.gastado, 0, plan.gastado.length);
         }
 
         // 5. DIBUJAR EL NODO ENTERO: ¿queda presupuesto en SU nivel?
@@ -357,8 +391,22 @@ public final class ArbolLod {
 
     /** [DELTA] (2026-10-31) ¿CABE ESTE NODO EN EL PRESUPUESTO DE SU NIVEL? (o_-) */
     private static boolean cabe(Consulta c, Plan plan, long[] tope, int n, int sx, int sz) {
-        int idx = Math.min(n, 2);
+        int idx = indiceDe(plan, n);
+
         return plan.gastado[idx] + c.coste(n, sx, sz) <= tope[idx];
+    }
+
+    /**
+     * [DELTA] (2026-10-31) EL INDICE DEL NIVEL EN LAS TABLAS DEL PLAN.
+     *
+     * <p>El `Math.min(n, 2)` de antes era la trampa: un nivel 3 se cobraba contra el presupuesto
+     * del 2. Acotar al TAMANO DE LA TABLA (y no a un 2 escrito a mano) mantiene el invariante
+     * "todo nivel que existe tiene su casilla" sin volver a escribir el numero. Y el tope de
+     * niveles se valida ANTES (`planificar`): si `tope` es corto, es un error de quien llama y
+     * revienta con nombre en vez de cobrarle el gasto al nivel equivocado. (x_x)</p>
+     */
+    private static int indiceDe(Plan plan, int n) {
+        return Math.max(0, Math.min(n, plan.gastado.length - 1));
     }
 
     /**
@@ -372,8 +420,9 @@ public final class ArbolLod {
      */
     private static void dibujar(Consulta c, Plan plan, long[] tope, int n, int sx, int sz,
                                 List<Long> salida) {
-        int idx = Math.min(n, 2);
+        int idx = indiceDe(plan, n);
+
         plan.gastado[idx] += c.coste(n, sx, sz);
-        salida.add(team.visceral.organellium.worldgen.lod.LodSeccion.clave(n, sx, 0, sz));
+        salida.add(LodSeccion.clave(n, sx, 0, sz));
     }
 }
