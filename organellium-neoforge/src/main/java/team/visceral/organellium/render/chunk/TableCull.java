@@ -225,8 +225,10 @@ public final class TableCull {
         try {
             // flags = 0: SOLO frustum. El Hi-Z no se usa aqui porque la CPU ya descarto lo ocluido y
             // encenderlo taparia un fallo de indices con un "es que estaba detras". (o_o)
+            // [DELTA] (2026-10-31) -1 = esta pasada NO pide cobertura medida (la tabla de dibujo no
+            // decide niveles del LOD; la medida es del camino del LOD). (o_-)
             boolean ok = LodCulling.prepare(commandBuffer, bufferForCurrentFrame(), aabbOffset,
-                    indirectBuffer, indirectOffset, drawCount, VIEW_PROJ, 0);
+                    indirectBuffer, indirectOffset, drawCount, VIEW_PROJ, 0, -1);
 
             if (ok) {
                 dispatches++;

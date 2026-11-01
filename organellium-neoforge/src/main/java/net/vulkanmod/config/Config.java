@@ -34,7 +34,16 @@ public class Config {
     public int advCulling = 2;
 
     public boolean indirectDraw = true;
-    public boolean lodGpuCulling = false;
+    /**
+     * [DELTA] (2026-10-31) EL CULL DEL LOD, ENCENDIDO POR DEFECTO.
+     *
+     * <p>Estaba en `false` y por eso la oclusion con la Hi-Z NO corria ni en nuestras capturas: las
+     * celdas tapadas se pagaban enteras (vertices, comandos y fragmentos). Es ademas lo que produce
+     * la COBERTURA MEDIDA (`lod_cull.csh` escribe el area en pantalla de cada celda), que es el dato
+     * con el que el arbol del LOD decide el nivel. `-Dorganellium.lod.cull=false` lo apaga (ver
+     * `Config.load`, que hace que la propiedad mande sobre el fichero). (o_O)</p>
+     */
+    public boolean lodGpuCulling = true;
     public boolean lodDepthSnapshot = true;
 
     public boolean uniqueOpaqueLayer = true;
@@ -120,6 +129,21 @@ public class Config {
         }
         else {
             config = null;
+        }
+
+        // [DELTA] (2026-10-31) EL CULL DEL LOD SE ENCIENDE POR PROPIEDAD, NO SOLO POR DEFECTO.
+        //
+        // Cambiar el valor por defecto del campo NO basta: `GSON.fromJson` escribe encima con lo que
+        // diga el fichero, asi que un `config.json` viejo (con `"lodGpuCulling": false`) seguiria
+        // apagando el cull para siempre y el A/B saldria con los dos brazos iguales (L9 con otro
+        // disfraz). Con esto la propiedad MANDA cuando se pasa, y si no se pasa vale el fichero.
+        // Apagarlo: `-Dorganellium.lod.cull=false`. (x_x)
+        if (config != null) {
+            String cull = System.getProperty("organellium.lod.cull");
+
+            if (cull != null && !cull.isEmpty()) {
+                config.lodGpuCulling = !"false".equalsIgnoreCase(cull);
+            }
         }
 
         return config;

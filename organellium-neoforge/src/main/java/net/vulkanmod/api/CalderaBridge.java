@@ -106,6 +106,26 @@ public final class CalderaBridge {
     private static final long BATCH_AABBS_PTR = MemoryUtil.memAddress0(BATCH_AABBS);
     private static final Matrix4f CULL_MATRIX_SCRATCH = new Matrix4f();
 
+    /**
+     * [DELTA] (2026-10-31) LA CLAVE DE CADA CELDA DEL LOTE, en el MISMO orden que los comandos y
+     * las cajas. El compute escribe la cobertura por INDICE de celda, asi que sin esta lista el
+     * numero no se puede atar a ningun nodo del LOD (y un numero sin nombre no es una medida).
+     * 0 = "esta celda no tiene clave" (el camino del LOD externo no la pasa). (o_-)
+     */
+    private static final long[] BATCH_KEYS = new long[MAX_BATCH_CELLS];
+
+    /**
+     * [DELTA] (2026-10-31) LA MEDIDA DEL FRAME ANTERIOR, por slot: claves y areas (dos floats por
+     * celda, ancho y alto en pixeles). Se llenan al dibujar y se leen al principio del frame
+     * siguiente, cuando el fence de ESE slot ya se espero (ver `coverageBeginFrame`). (o_-)
+     */
+    private static long[][] coverageKeys;
+    private static int[] coverageKeyCount;
+    private static int lastCoverageKeyFrame = -1;
+    private static long[] coverageKeysPublish;
+    private static float[] coverageAreas;
+    private static int coverageAreasCount;
+
     static {
         MemoryUtil.memSet(CELL_ORIGINS.ptr, 0, ORIGIN_SLOTS * ORIGIN_STRIDE_BYTES);
         writeFogUniforms();
@@ -199,6 +219,10 @@ public final class CalderaBridge {
 
     public static void onFrameBegin(VkCommandBuffer commandBuffer) {
         DepthSnapshot.beginFrame();
+        // [DELTA] (2026-10-31) LA COBERTURA DEL FRAME ANTERIOR. Va aqui, junto a `DepthSnapshot`,
+        // porque el fence de este slot ya se espero (`Renderer` lo espera antes de llamar a esto).
+        // (o_-)
+        coverageBeginFrame();
         DepthOcclusion.refresh();
 
         boolean refreshFrame = (occlusionFrameCounter++ % OCCLUSION_REFRESH_INTERVAL) == 0;
@@ -458,7 +482,22 @@ public final class CalderaBridge {
 
     public static void drawLodCell(int handle, double cellOriginX, double cellOriginZ) {
         try {
-            drawLodCellInternal(handle, cellOriginX, cellOriginZ);
+            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L);
+        } catch (Throwable t) {
+            Initializer.LOGGER.error("[Caldera] drawLodCell failed", t);
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-31) Igual, pero declarando QUE NODO es la celda.
+     *
+     * <p>La clave viaja con la celda hasta el compute (que mide su area en pantalla) y vuelve al
+     * CPU atada a su nodo: es lo que permite decidir el nivel del LOD con la cobertura MEDIDA en vez
+     * de con una formula geometrica. Ver `coverageAreas()`. (o_-)
+     */
+    public static void drawLodCell(int handle, double cellOriginX, double cellOriginZ, long clave) {
+        try {
+            drawLodCellInternal(handle, cellOriginX, cellOriginZ, clave);
         } catch (Throwable t) {
             Initializer.LOGGER.error("[Caldera] drawLodCell failed", t);
         }
@@ -570,7 +609,7 @@ public final class CalderaBridge {
         return true;
     }
 
-    private static void drawLodCellInternal(int handle, double cellOriginX, double cellOriginZ) {
+    private static void drawLodCellInternal(int handle, double cellOriginX, double cellOriginZ, long clave) {
         GraphicsPipeline pipeline = batchPipeline;
         if (pipeline == null) {
             return;
@@ -614,6 +653,10 @@ public final class CalderaBridge {
             MemoryUtil.memPutInt(ptr + 8, mesh.firstIndex());
             MemoryUtil.memPutInt(ptr + 12, mesh.vertexOffset());
             MemoryUtil.memPutInt(ptr + 16, slot);
+
+            // [DELTA] (2026-10-31) La clave del nodo, en el MISMO indice que el comando y la caja:
+            // asi la cobertura que mida el compute se puede atar a su nodo sin ambiguedad. (o_-)
+            BATCH_KEYS[batchDrawCount] = clave;
 
             if (batchCull) {
                 long aabbPtr = BATCH_AABBS_PTR + (long) batchDrawCount * LodCulling.AABB_STRIDE_BYTES;
@@ -712,6 +755,11 @@ public final class CalderaBridge {
             return false;
         }
 
+        // [DELTA] (2026-10-31) EL HUECO DE LA COBERTURA, ANTES DEL DESPACHO: el kernel necesita
+        // saber donde escribir (`pyramid.w`). Si no cabe se manda -1 y este lote no se mide; el LOD
+        // sigue dibujando igual (la medida es un extra, no un requisito). (o_-)
+        int coverageBase = LodCulling.reserveCoverage(drawCount);
+
         try {
             BATCH_AABBS.position(0);
             BATCH_AABBS.limit(drawCount * LodCulling.AABB_STRIDE_BYTES);
@@ -723,13 +771,137 @@ public final class CalderaBridge {
             CULL_MATRIX_SCRATCH.set(mvpSrc);
 
             int flags = pyramidReady ? LodCulling.FLAG_OCCLUSION : 0;
-            return LodCulling.prepare(Renderer.getCommandBuffer(), LodCulling.getAabbBuffer(), aabbOffset,
-                    indirectBuffer, indirectOffset, drawCount, CULL_MATRIX_SCRATCH, flags);
+            boolean ok = LodCulling.prepare(Renderer.getCommandBuffer(), LodCulling.getAabbBuffer(), aabbOffset,
+                    indirectBuffer, indirectOffset, drawCount, CULL_MATRIX_SCRATCH, flags, coverageBase);
+
+            // [DELTA] (2026-10-31) LA RESERVA SE DESHACE SI EL DESPACHO NO CORRIO: si no, el cursor
+            // se queda alto y las claves de los lotes siguientes caen en huecos que nadie escribio
+            // (una medida fantasma es peor que ninguna: decide el nivel con un numero viejo). (x_x)
+            if (coverageBase >= 0) {
+                if (ok) {
+                    recordCoverageKeys(coverageBase, drawCount);
+                } else {
+                    LodCulling.releaseCoverage(drawCount);
+                }
+            }
+
+            return ok;
         } catch (Throwable t) {
+            if (coverageBase >= 0) {
+                LodCulling.releaseCoverage(drawCount);
+            }
             batchCull = false;
             Initializer.LOGGER.error("[Caldera] LOD cull dispatch failed", t);
             return false;
         }
+    }
+
+    /**
+     * [DELTA] (2026-10-31) APUNTA LA CLAVE DE CADA CELDA EN SU INDICE DE COBERTURA.
+     *
+     * <p>`base` es el indice GLOBAL del frame (el cursor de `LodCulling`), asi que la clave cae en
+     * el mismo sitio que el `vec2` que escribira el compute: no hay que emparejar nada despues.
+     * (o_-)</p>
+     */
+    private static void recordCoverageKeys(int base, int count) {
+        int frame = Renderer.getCurrentFrame();
+        int framesNum = Math.max(1, Renderer.getFramesNum());
+
+        if (coverageKeys == null || coverageKeys.length != framesNum) {
+            coverageKeys = new long[framesNum][];
+            coverageKeyCount = new int[framesNum];
+            lastCoverageKeyFrame = -1;
+        }
+
+        if (frame < 0 || frame >= coverageKeys.length) {
+            return;
+        }
+
+        if (frame != lastCoverageKeyFrame) {
+            lastCoverageKeyFrame = frame;
+            coverageKeyCount[frame] = 0;
+        }
+
+        long[] dst = coverageKeys[frame];
+
+        if (dst == null) {
+            dst = new long[LodCulling.coverageCapacity()];
+            coverageKeys[frame] = dst;
+        }
+
+        int max = Math.min(count, dst.length - base);
+
+        for (int i = 0; i < max; i++) {
+            dst[base + i] = BATCH_KEYS[i];
+        }
+
+        if (base + max > coverageKeyCount[frame]) {
+            coverageKeyCount[frame] = base + max;
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-31) LA COBERTURA DEL FRAME ANTERIOR, LEIDA AL EMPEZAR ESTE.
+     *
+     * <p>Se lee aqui (y no al dibujar) porque aqui el fence de ESTE slot ya se espero: en
+     * `Renderer` la espera va antes de `onFrameBegin`, igual que para `DepthSnapshot`. O sea, lo
+     * que se lee es lo que la GPU escribio la ultima vez que uso este slot. (o_-)</p>
+     */
+    private static void coverageBeginFrame() {
+        coverageAreasCount = 0;
+
+        int frame = Renderer.getCurrentFrame();
+
+        if (coverageKeys == null || coverageKeyCount == null
+                || frame < 0 || frame >= coverageKeys.length) {
+            return;
+        }
+
+        int n = coverageKeyCount[frame];
+
+        if (n <= 0) {
+            return;
+        }
+
+        float[] areas = LodCulling.readCoverage(n);
+
+        if (areas == null || areas.length < n * 2) {
+            return;
+        }
+
+        if (coverageAreas == null || coverageAreas.length < n * 2) {
+            coverageAreas = new float[n * 2];
+        }
+
+        if (coverageKeysPublish == null || coverageKeysPublish.length < n) {
+            coverageKeysPublish = new long[n];
+        }
+
+        System.arraycopy(areas, 0, coverageAreas, 0, n * 2);
+        // [DELTA] (2026-10-31) LAS CLAVES SE COPIAN AQUI, junto a las areas: si se leyeran del
+        // array por slot, el dibujo de ESTE frame las pisaria antes de que el CPU las leyera y el
+        // par clave/area saldria desalineado (un nivel decidido con el area de otra celda). (x_x)
+        System.arraycopy(coverageKeys[frame], 0, coverageKeysPublish, 0, n);
+        coverageAreasCount = n;
+    }
+
+    /**
+     * [DELTA] (2026-10-31) LA COBERTURA MEDIDA, lista para el CPU: `count` claves y, por cada una,
+     * dos floats (ancho y alto de su caja proyectada, en PIXELES). 0 en las dos = "sin medida" (la
+     * celda no estaba en el frustum). El array vale hasta el frame siguiente. (o_-)
+     */
+    public static long[] coverageKeys() {
+        return coverageAreasCount > 0 ? coverageKeysPublish : null;
+    }
+
+    /** [DELTA] (2026-10-31) Ver `coverageKeys()`. (o_-) */
+    public static float[] coverageAreas() {
+        return coverageAreas;
+    }
+
+    /** [DELTA] (2026-10-31) Cuantas celdas traen medida este frame. (o_-) */
+    public static int coverageCount() {
+        return coverageAreasCount;
     }
 
     private static void endLodDrawInternal() {
@@ -875,7 +1047,7 @@ public final class CalderaBridge {
             return;
         }
         try {
-            drawLodCellInternal(handle, cellOriginX, cellOriginZ);
+            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L);
         } finally {
             endLodDrawInternal();
         }
@@ -994,7 +1166,7 @@ public final class CalderaBridge {
             return;
         }
         try {
-            drawLodCellInternal(handle, cellOriginX, cellOriginZ);
+            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L);
         } finally {
             endLodDrawInternal();
         }
@@ -1005,7 +1177,7 @@ public final class CalderaBridge {
             return;
         }
         try {
-            drawLodCellInternal(handle, cellOriginX, cellOriginZ);
+            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L);
         } finally {
             endLodDrawInternal();
         }
@@ -1016,7 +1188,7 @@ public final class CalderaBridge {
             return;
         }
         try {
-            drawLodCellInternal(handle, cellOriginX, cellOriginZ);
+            drawLodCellInternal(handle, cellOriginX, cellOriginZ, 0L);
         } finally {
             endLodDrawInternal();
         }

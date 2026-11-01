@@ -42,6 +42,12 @@ class LodArbolTest {
         final Set<String> conDatos = new HashSet<>();
         final Set<String> tapadas = new HashSet<>();
 
+        /**
+         * [DELTA] (2026-10-31) LA COBERTURA MEDIDA (pixeles por nodo). Vacia = sin medida, que es
+         * el caso de una celda fuera del frustum (y entonces manda la formula geometrica). (o_-)
+         */
+        final java.util.Map<String, Double> cobertura = new java.util.HashMap<>();
+
         private static String clave(int nivel, int sx, int sz) {
             return nivel + ":" + sx + ":" + sz;
         }
@@ -65,6 +71,27 @@ class LodArbolTest {
         @Override
         public int coste(int nivel, int sx, int sz) {
             return COSTO[nivel];
+        }
+
+        /** [DELTA] (2026-10-31) La cobertura MEDIDA de este nodo (0 = sin medida). (o_-) */
+        @Override
+        public double coberturaPx(int nivel, int sx, int sz) {
+            Double v = cobertura.get(clave(nivel, sx, sz));
+
+            return v == null ? 0.0 : v;
+        }
+
+        /** [DELTA] (2026-10-31) Pone la MISMA cobertura medida a un subarbol entero. (o_-) */
+        void medir(int nivel, int sx, int sz, int niveles, double px) {
+            cobertura.put(clave(nivel, sx, sz), px);
+
+            if (niveles > 0) {
+                for (int dx = 0; dx < 2; dx++) {
+                    for (int dz = 0; dz < 2; dz++) {
+                        medir(nivel - 1, (sx << 1) + dx, (sz << 1) + dz, niveles - 1, px);
+                    }
+                }
+            }
         }
 
         /** [DELTA] (2026-10-31) DEDOS LOS DATOS DE UN SUBARBOL ENTERO (nivel n y sus hijos). (o_-) */
@@ -267,5 +294,62 @@ class LodArbolTest {
         assertEquals(16, pedidos.size(), "los cuatro hijos de nivel 0 de cada hijo de nivel 1");
         assertTrue(pedidos.stream().allMatch(p -> p[0] % 32 == 0 && p[1] % 32 == 0),
                 "el pedido va por el origen en BLOQUES de la celda");
+    }
+
+    /**
+     * [DELTA] (2026-10-31) LA COBERTURA MEDIDA MANDA SOBRE LA DISTANCIA.
+     *
+     * <p>Mismo arbol, misma distancia, misma camara: lo UNICO que cambia es el area que la GPU midio
+     * en pantalla. Si la medida no decidiera el nivel, los dos planes saldrian iguales. Y ese es
+     * justo el punto: la formula `focal / distancia` no ve el escorzo (una celda vista de canto
+     * ocupa menos pixeles de los que dice su distancia) ni la proyeccion del frame. (o_O)</p>
+     */
+    @Test
+    void laCoberturaMedidaMandaSobreLaDistancia() {
+        // 1. El nodo mide CUATRO PIXELES de lado: a 128 bloques de lado son 0,03 px por bloque, o
+        //    sea que el voxel mas fino mide una treintava parte de un pixel. Se dibuja el nodo
+        //    ENTERO al nivel mas grueso: gastar nivel 0 ahi seria tirar la arena. (o_-)
+        Fuente chica = new Fuente();
+        chica.conDatos(2, 0, 0, 2);
+        chica.medir(2, 0, 0, 2, 4.0);
+
+        ArbolLod.Plan planChico = ArbolLod.planificar(chica, FOCAL, 2,
+                new int[]{0}, new int[]{0}, tope(100_000, 100_000, 100_000), null);
+
+        assertEquals(1, planChico.nodos.size(), "un solo nodo");
+        assertEquals(1, planChico.porNivel[2], "el nodo ENTERO al nivel mas grueso");
+        assertEquals(0, planChico.porNivel[0], "cero columnas finas (no se ven)");
+
+        // 2. El MISMO nodo medido a 4.096 pixeles de lado: 32 px por bloque, o sea que hasta el
+        //    voxel de 1 bloque se ve. Se subdivide hasta el nivel 0. (o_O)
+        Fuente grande = new Fuente();
+        grande.conDatos(2, 0, 0, 2);
+        grande.medir(2, 0, 0, 2, 4096.0);
+
+        ArbolLod.Plan planGrande = ArbolLod.planificar(grande, FOCAL, 2,
+                new int[]{0}, new int[]{0}, tope(100_000, 100_000, 100_000), null);
+
+        assertEquals(16, planGrande.porNivel[0], "16 columnas de nivel 0");
+        assertEquals(0, planGrande.porNivel[2], "la raiz no se dibuja");
+        sinPadreNiHijo(planGrande.nodos);
+    }
+
+    /**
+     * [DELTA] (2026-10-31) SIN MEDIDA (la celda estaba fuera del frustum) SE USA LA FORMULA.
+     *
+     * <p>Una celda que no se ve no se degrada: si se degradara, al girar la camara el nivel saltaria
+     * y el terreno haria POP justo en el borde de la vista. Por eso el compute escribe 0 cuando la
+     * caja no esta en el frustum y aqui se cae a `focal / distancia`. (o_O)</p>
+     */
+    @Test
+    void sinMedidaSeUsaLaFormulaGeometrica() {
+        Fuente f = new Fuente();
+        f.conDatos(2, 0, 0, 2);   // datos, pero NINGUNA medida
+
+        ArbolLod.Plan plan = ArbolLod.planificar(f, FOCAL, 2,
+                new int[]{0}, new int[]{0}, tope(100_000, 100_000, 100_000), null);
+
+        assertEquals(16, plan.porNivel[0], "sin medida manda la distancia (16 de nivel 0)");
+        sinPadreNiHijo(plan.nodos);
     }
 }

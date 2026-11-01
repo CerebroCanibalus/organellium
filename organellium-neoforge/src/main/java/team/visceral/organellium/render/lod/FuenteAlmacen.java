@@ -120,7 +120,14 @@ public final class FuenteAlmacen {
     private static final int[] REPARTO = {40, 30, 30};
 
     /** Una columna subida: lo mismo que necesita `drawLodCell`. (o_-) */
-    public record Pieza(int handle, double baseX, double baseZ, int secciones, int vertices) {
+    /**
+     * [DELTA] (2026-10-31) LA COLUMNA SUBIDA, CON SU CLAVE DE NODO.
+     *
+     * <p>`clave` es `LodSeccion.clave(nivel, sx, 0, sz)`: viaja hasta el puente para que el compute
+     * mida su area en pantalla y el arbol la pueda usar en la pasada siguiente (la cobertura
+     * MEDIDA). Sin ella el numero de pixeles no se puede atar a ningun nodo. (o_-)</p>
+     */
+    public record Pieza(int handle, double baseX, double baseZ, int secciones, int vertices, long clave) {
     }
 
     /** Lo que se recuerda de una columna entre reconstrucciones. (o_-) */
@@ -219,6 +226,25 @@ public final class FuenteAlmacen {
 
     /** La cobertura de cada columna (los pixeles que cubre), para el reparto de la arena. (o_-) */
     private static final Map<Long, Double> COBERTURA = new HashMap<>();
+
+    /**
+     * [DELTA] (2026-10-31) LA COBERTURA MEDIDA EN LA GPU, por clave de nodo (el lado mayor de su
+     * caja proyectada, en PIXELES).
+     *
+     * <p><b>POR QUE ESTO Y NO LA FORMULA.</b> `coberturaDe` estima con `focal x focal / d^2` y un
+     * `cos` a mano; la GPU mide lo que la caja ocupa EN PANTALLA con la matriz del frame. La
+     * diferencia se nota justo donde importa: celdas de canto, cerca del borde del frustum y
+     * esquinas (que la formula inflaba o desinflaba). Y no es un detalle de precision: el NIVEL del
+     * arbol sale de aqui, o sea que se decide con el area real. (o_O)</p>
+     *
+     * <p>La escribe `LodRenderer` cada vez que reconstruye, con lo que el compute midio en el frame
+     * anterior (un frame de latencia: el terreno no se mueve). 0 = sin medida (fuera de vista), y
+     * entonces el arbol cae a la formula geometrica. (o_-)
+     */
+    private static volatile Map<Long, Double> COBERTURA_MEDIDA = Map.of();
+
+    /** [DELTA] (2026-10-31) Nodos del plan que SI tenian medida (para la sonda). (o_-) */
+    private static int cobMedidas;
 
     /** [DELTA] (2026-10-31) LA COBERTURA MEDIA de las candidatas (pixeles): para la sonda. (o_-) */
     private static double coberturaMedia;
@@ -380,6 +406,50 @@ public final class FuenteAlmacen {
     private static Almacen ultimoAlmacen;
 
     private FuenteAlmacen() {
+    }
+
+    /**
+     * [DELTA] (2026-10-31) RECIBE LA COBERTURA MEDIDA EN LA GPU (la llama `LodRenderer` antes de
+     * planificar).
+     *
+     * <p>`claves[i]` es el nodo y `areas[2i]`/`areas[2i+1]` su caja proyectada (ancho y alto en
+     * pixeles). Se guarda el MAYOR de los dos: es el lado del nodo en pantalla, que es lo que hay
+     * que comparar con el tamano de un voxel para decidir el nivel. Las celdas sin medida (0) no se
+     * guardan: `coberturaPx` devuelve 0 y el arbol usa la formula geometrica. (o_-)</p>
+     */
+    public static void recibirCobertura(long[] claves, float[] areas, int n) {
+        if (claves == null || areas == null || n <= 0) {
+            COBERTURA_MEDIDA = Map.of();
+            return;
+        }
+
+        int k = Math.min(n, Math.min(claves.length, areas.length / 2));
+        Map<Long, Double> medidas = new HashMap<>(Math.max(16, k * 2));
+
+        for (int i = 0; i < k; i++) {
+            float ancho = areas[i * 2];
+            float alto = areas[i * 2 + 1];
+
+            if (ancho <= 0.0f && alto <= 0.0f) {
+                continue;   // fuera de vista: sin medida (o_-)
+            }
+
+            medidas.put(claves[i], (double) Math.max(ancho, alto));
+        }
+
+        COBERTURA_MEDIDA = medidas;
+    }
+
+    /** [DELTA] (2026-10-31) La cobertura medida de un nodo (px), o 0 si no hay medida. (o_-) */
+    private static double coberturaMedidaDe(long clave) {
+        Double d = COBERTURA_MEDIDA.get(clave);
+
+        return d == null ? 0.0 : d;
+    }
+
+    /** [DELTA] (2026-10-31) Cuantos nodos traen medida (para la sonda). (o_-) */
+    public static int nodosMedidos() {
+        return COBERTURA_MEDIDA.size();
     }
 
     /**
@@ -966,13 +1036,24 @@ public final class FuenteAlmacen {
         // instrumento que destapo el hueco de la costura, landmine 56). (o_O)
         double suma = 0;
         int n = 0;
+        cobMedidas = 0;
 
         for (long clave : plan.nodos) {
             int lvl = LodSeccion.nivelDeClave(clave);
             int sx = LodSeccion.sxDeClave(clave);
             int sz = LodSeccion.szDeClave(clave);
 
-            COBERTURA.put(clave, coberturaDe(almacen, lvl, sx, sz, minY, maxY));
+            // [DELTA] (2026-10-31) La MEDIDA manda: si la GPU midio este nodo, la sonda publica su
+            // area real en pantalla; si no, la estimacion de siempre. (o_-)
+            double medida = coberturaMedidaDe(clave);
+
+            if (medida > 0.0) {
+                cobMedidas++;
+                COBERTURA.put(clave, medida * medida);
+            } else {
+                COBERTURA.put(clave, coberturaDe(almacen, lvl, sx, sz, minY, maxY));
+            }
+
             suma += COBERTURA.get(clave);
             n++;
 
@@ -1055,6 +1136,16 @@ public final class FuenteAlmacen {
             return cacheada != null && cacheada.vertices() > 0
                     ? cacheada.vertices()
                     : costeNodo(nivel);
+        }
+
+        /**
+         * [DELTA] (2026-10-31) LA COBERTURA MEDIDA EN LA GPU (el lado de la caja proyectada, en
+         * pixeles). 0 = sin medida (la celda no estaba en el frustum) y el arbol cae a la formula
+         * geometrica. (o_-)
+         */
+        @Override
+        public double coberturaPx(int nivel, int sx, int sz) {
+            return coberturaMedidaDe(LodSeccion.clave(nivel, sx, 0, sz));
         }
     }
 
@@ -1270,7 +1361,7 @@ public final class FuenteAlmacen {
             // convierte el tiron de 110-237 ms en casi nada cuando el terreno no cambio. (o_-)
             if (vieja != null && vieja.firma() == firma) {
                 piezas.add(new Pieza(vieja.handle(), vieja.baseX(), vieja.baseZ(),
-                        vieja.secciones(), vieja.vertices()));
+                        vieja.secciones(), vieja.vertices(), claveColumna));
                 acumulado += vieja.vertices();
                 reusadas++;
                 dadas++;
@@ -1336,7 +1427,7 @@ public final class FuenteAlmacen {
 
             CACHE.put(claveColumna, new Entrada(handle, malla.nVertices(), firma,
                     baseX, baseZ, columna.size()));
-            piezas.add(new Pieza(handle, baseX, baseZ, columna.size(), malla.nVertices()));
+            piezas.add(new Pieza(handle, baseX, baseZ, columna.size(), malla.nVertices(), claveColumna));
             acumulado += malla.nVertices();
             dadas++;
 
@@ -1396,13 +1487,13 @@ public final class FuenteAlmacen {
                         + " tapadas=%d sinDatos=%d huerfanas=%d sinPresup=%d saltadas=%d verts=%d ms=%d"
                         + " porNivel=%d/%d/%d cerca=%d lejos=%d sinCubrir=%d"
                         + " n0Ok=%d n0Sube=%d n0Plan=%d n0Presup=%d frontera=%d"
-                        + " focal=%.0f cobertura=%.0f",
+                        + " focal=%.0f cobertura=%.0f cob=%d",
                 ON ? "on" : "off", NIVEL_MAX, radioPlan, columnas, reusadas, tapadas,
                 sinDatos, huerfanas, sinPresup, saltadas, vertices, ms,
                 porNivel[0], porNivel[1], porNivel[2],
                 masCerca == Integer.MAX_VALUE ? -1 : masCerca, masLejos, sinCubrir,
                 n0Ok, n0Sube, n0Plan, n0Presup, (int) Math.round(frontera),
-                focalX, coberturaMedia)
+                focalX, coberturaMedia, cobMedidas)
                 + " " + histograma();
     }
 

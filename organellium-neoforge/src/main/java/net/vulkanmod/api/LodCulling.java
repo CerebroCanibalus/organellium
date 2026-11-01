@@ -27,16 +27,44 @@ public final class LodCulling {
     public static final int AABB_STRIDE_BYTES = 32;
     public static final int INDIRECT_COMMAND_BYTES = 20;
 
+    /**
+     * [DELTA] (2026-10-31) LA COBERTURA MEDIDA: dos floats por celda (ancho y alto de su caja
+     * proyectada, en PIXELES). El CPU se queda con el mayor de los dos. Ver el `.csh`. (o_-)
+     */
+    public static final int COVERAGE_STRIDE_BYTES = 8;
+
     private static final int WORKGROUP_SIZE = 64;
     private static final int PUSH_SIZE = 112;
     private static final int AABB_BUFFER_BYTES = 65_536;
     private static final float DEPTH_BIAS = 1.0e-4f;
+
+    /**
+     * [DELTA] (2026-10-31) CELDAS DE COBERTURA POR FRAME.
+     *
+     * <p>Una celda son 8 B (dos floats) y un frame tiene a lo sumo unos cientos (el LOD del almacen
+     * dibuja decenas de columnas y el externo otras tantas). 4.096 celdas son 32 KB por frame en
+     * memoria de HOST: nada, y deja tres ordenes de magnitud de colchon. (o_-)</p>
+     */
+    private static final int COVERAGE_CAPACITY =
+            Math.max(256, Integer.getInteger("organellium.lod.cobertura.max", 4096));
+    private static final int COVERAGE_BUFFER_BYTES = COVERAGE_CAPACITY * COVERAGE_STRIDE_BYTES;
 
     private static ComputePipeline cullPipeline;
     private static boolean pipelineFailed;
 
     private static StorageBuffer[] aabbBuffers;
     private static int lastAabbFrame = -1;
+
+    // [DELTA] (2026-10-31) EL ANILLO DE COBERTURA. Uno por frame en vuelo, mapeado y COHERENTE: el
+    // compute escribe ahi mismo y el CPU lo lee al principio del frame siguiente (cuando el fence de
+    // ESE slot ya se espero, `Renderer` linea 234 antes de `onFrameBegin`). Es el patron de
+    // `DepthSnapshot` y por eso no hace falta ni staging ni copia de vuelta. (o_-)
+    private static StorageBuffer[] coverageBuffers;
+    private static java.nio.FloatBuffer[] coverageViews;
+    private static int[] coverageCounts;
+    private static int lastCoverageFrame = -1;
+    private static int coverageCursor;
+    private static float[] coverageScratch = new float[0];
 
     private LodCulling() {
     }
@@ -62,9 +90,95 @@ public final class LodCulling {
         return buffer.getOffset();
     }
 
+    /**
+     * [DELTA] (2026-10-31) APARTA EL HUECO DE LA COBERTURA DE UN LOTE.
+     *
+     * <p>Se reserva ANTES del despacho porque el kernel necesita saber DONDE escribir (va en
+     * `pyramid.w`), y se reserva en un cursor por frame: un frame puede tener varios lotes (cambio
+     * de arena, tope de celdas por lote) y cada uno escribe detras del anterior. (o_-)</p>
+     *
+     * @return el indice de la primera celda, o -1 si no cabe (entonces ese lote no se mide)
+     */
+    public static int reserveCoverage(int cells) {
+        prepareCoverageFrame();
+
+        if (cells <= 0 || coverageCursor + cells > COVERAGE_CAPACITY) {
+            return -1;
+        }
+
+        int base = coverageCursor;
+        coverageCursor += cells;
+        coverageCounts[Renderer.getCurrentFrame()] = coverageCursor;
+
+        return base;
+    }
+
+    /** [DELTA] (2026-10-31) DESHACE UNA RESERVA: el despacho fallo y no escribio nada. (x_x) */
+    public static void releaseCoverage(int cells) {
+        if (coverageCounts == null || cells <= 0) {
+            return;
+        }
+
+        coverageCursor = Math.max(0, coverageCursor - cells);
+        int frame = Renderer.getCurrentFrame();
+
+        if (frame >= 0 && frame < coverageCounts.length) {
+            coverageCounts[frame] = coverageCursor;
+        }
+    }
+
+    /** [DELTA] (2026-10-31) Celdas de cobertura escritas en ESTE slot de frame. (o_-) */
+    public static int coverageCount(int frame) {
+        if (coverageCounts == null || frame < 0 || frame >= coverageCounts.length) {
+            return 0;
+        }
+
+        return coverageCounts[frame];
+    }
+
+    /**
+     * [DELTA] (2026-10-31) LA COBERTURA MEDIDA DEL FRAME EN CURSO (dos floats por celda).
+     *
+     * <p>Se lee del slot del frame actual al PRINCIPIO del frame: el contenido es el de la ultima
+     * vez que se uso ESE slot, o sea `framesNum` frames atras, y su fence ya se espero. Un frame de
+     * latencia es invisible aqui (el terreno no se mueve y el nivel solo cambia en los bordes).</p>
+     *
+     * <p>El array devuelto es REUSABLE (no se copia por frame): el llamante lo consume en el acto.</p>
+     *
+     * @return los floats o `null` si no hay medida
+     */
+    public static float[] readCoverage(int cells) {
+        if (coverageViews == null || cells <= 0) {
+            return null;
+        }
+
+        int frame = Renderer.getCurrentFrame();
+
+        if (frame < 0 || frame >= coverageViews.length) {
+            return null;
+        }
+
+        int n = Math.min(cells, COVERAGE_CAPACITY);
+
+        if (coverageScratch.length < n * 2) {
+            coverageScratch = new float[n * 2];
+        }
+
+        java.nio.FloatBuffer vista = coverageViews[frame];
+        vista.position(0);
+        vista.get(coverageScratch, 0, n * 2);
+
+        return coverageScratch;
+    }
+
+    /** [DELTA] (2026-10-31) La capacidad del buffer de cobertura, en celdas. (o_-) */
+    public static int coverageCapacity() {
+        return COVERAGE_CAPACITY;
+    }
+
     public static boolean prepare(VkCommandBuffer commandBuffer, Buffer aabbBuffer, long aabbOffset,
                                   IndirectBuffer indirectBuffer, long indirectOffset, int drawCount,
-                                  Matrix4f viewProj, int flags) {
+                                  Matrix4f viewProj, int flags, int coverageBase) {
         if (drawCount <= 0 || commandBuffer == null || aabbBuffer == null || indirectBuffer == null
                 || viewProj == null || !ensurePipeline()) {
             return false;
@@ -79,6 +193,8 @@ public final class LodCulling {
         if (suspended) {
             renderer.endRenderPass();
         }
+
+        prepareCoverageFrame();
 
         try (MemoryStack stack = stackPush()) {
             int effectiveFlags = flags & ~FLAG_COMPACT;
@@ -98,15 +214,29 @@ public final class LodCulling {
                     new ComputePipeline.BufferResource(indirectBuffer.getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.BufferResource(indirectBuffer.getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.SamplerResource(pyramidImage.getImageView(), pyramidImage.getSampler(),
-                            VK_IMAGE_LAYOUT_GENERAL));
+                            VK_IMAGE_LAYOUT_GENERAL),
+                    new ComputePipeline.BufferResource(coverageBuffers[Renderer.getCurrentFrame()].getId(),
+                            0, VK_WHOLE_SIZE));
 
             pushCullData(commandBuffer, stack, viewProj, drawCount, effectiveFlags,
-                    (int) (indirectOffset >> 2), (int) (aabbOffset / AABB_STRIDE_BYTES), 0, 0);
+                    (int) (indirectOffset >> 2), (int) (aabbOffset / AABB_STRIDE_BYTES), 0, 0,
+                    coverageBase);
 
             cullPipeline.dispatch(commandBuffer, (drawCount + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE, 1, 1);
 
             indirectReadBarrier(commandBuffer, stack, indirectBuffer.getId(), indirectOffset,
                     (long) drawCount * INDIRECT_COMMAND_BYTES);
+
+            // [DELTA] (2026-10-31) Y LA COBERTURA, DE COMPUTE A HOST: sin esta barrera el CPU
+            // puede leer el buffer antes de que el compute lo haya escrito (y la medida saldria
+            // del frame anterior sin avisar). (x_x)
+            if (coverageBase >= 0) {
+                hostReadBarrier(commandBuffer, stack,
+                        coverageBuffers[Renderer.getCurrentFrame()].getId(),
+                        (long) coverageBase * COVERAGE_STRIDE_BYTES,
+                        (long) drawCount * COVERAGE_STRIDE_BYTES);
+            }
+
             return true;
         } catch (Throwable t) {
             Initializer.LOGGER.error("[LodCulling] prepare failed", t);
@@ -136,6 +266,8 @@ public final class LodCulling {
         if (suspended) {
             renderer.endRenderPass();
         }
+
+        prepareCoverageFrame();
 
         try (MemoryStack stack = stackPush()) {
             int effectiveFlags = flags | FLAG_COMPACT;
@@ -170,11 +302,15 @@ public final class LodCulling {
                     new ComputePipeline.BufferResource(dstCommands.getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.BufferResource(countBuffer.getId(), 0, VK_WHOLE_SIZE),
                     new ComputePipeline.SamplerResource(pyramidImage.getImageView(), pyramidImage.getSampler(),
-                            VK_IMAGE_LAYOUT_GENERAL));
+                            VK_IMAGE_LAYOUT_GENERAL),
+                    // [DELTA] (2026-10-31) El compactado NO pide cobertura (`pyramid.w = -1`), pero
+                    // el descriptor set exige las SEIS bindings o el pipeline no se puede usar. (o_-)
+                    new ComputePipeline.BufferResource(coverageBuffers[Renderer.getCurrentFrame()].getId(),
+                            0, VK_WHOLE_SIZE));
 
             pushCullData(commandBuffer, stack, viewProj, drawCount, effectiveFlags,
                     (int) (srcOffset >> 2), (int) (aabbOffset / AABB_STRIDE_BYTES),
-                    (int) (dstOffset >> 2), (int) (countOffset >> 2));
+                    (int) (dstOffset >> 2), (int) (countOffset >> 2), -1);
 
             cullPipeline.dispatch(commandBuffer, (drawCount + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE, 1, 1);
 
@@ -198,7 +334,7 @@ public final class LodCulling {
 
     private static void pushCullData(VkCommandBuffer commandBuffer, MemoryStack stack, Matrix4f viewProj,
                                      int drawCount, int flags, int cmdBaseUint, int aabbBaseRecord,
-                                     int outCmdBaseUint, int countIndexUint) {
+                                     int outCmdBaseUint, int countIndexUint, int coverageBase) {
         ByteBuffer push = stack.malloc(PUSH_SIZE);
         viewProj.get(0, push);
         push.putInt(64, drawCount);
@@ -212,8 +348,28 @@ public final class LodCulling {
         push.putFloat(96, HiZPyramid.getWidth());
         push.putFloat(100, HiZPyramid.getHeight());
         push.putFloat(104, DEPTH_BIAS);
-        push.putFloat(108, 0.0f);
+        // [DELTA] (2026-10-31) `pyramid.w` era el unico campo sin usar y ahora lleva la BASE DE LA
+        // COBERTURA (en celdas). Negativo = "no midas" (el camino compactado). (o_-)
+        push.putFloat(108, coverageBase);
         cullPipeline.pushConstants(commandBuffer, push);
+    }
+
+    /** [DELTA] (2026-10-31) COMPUTE -> HOST: hace visible al CPU lo que escribio el compute. (o_-) */
+    private static void hostReadBarrier(VkCommandBuffer commandBuffer, MemoryStack stack,
+                                        long buffer, long offset, long size) {
+        VkBufferMemoryBarrier.Buffer barrier = VkBufferMemoryBarrier.calloc(1, stack);
+        VkBufferMemoryBarrier b = barrier.get(0);
+        b.sType$Default();
+        b.srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+        b.dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+        b.buffer(buffer);
+        b.offset(offset);
+        b.size(size);
+        b.srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT);
+        b.dstAccessMask(VK_ACCESS_HOST_READ_BIT);
+        vkCmdPipelineBarrier(commandBuffer,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                0, null, barrier, null);
     }
 
     private static void indirectReadBarrier(VkCommandBuffer commandBuffer, MemoryStack stack,
@@ -258,6 +414,44 @@ public final class LodCulling {
         }
     }
 
+    /**
+     * [DELTA] (2026-10-31) EL ANILLO DE COBERTURA: uno por frame y el CURSOR a cero al empezar.
+     *
+     * <p>El cursor NO es un contador global: cada slot de frame tiene su hueco, y el CPU lo lee al
+     * principio del frame cuando el fence de ESE slot ya se espero (ver `readCoverage`). (o_-)</p>
+     */
+    private static void prepareCoverageFrame() {
+        int framesNum = Renderer.getFramesNum();
+
+        if (coverageBuffers == null || coverageBuffers.length != framesNum) {
+            if (coverageBuffers != null) {
+                for (StorageBuffer buffer : coverageBuffers) {
+                    buffer.freeBuffer();
+                }
+            }
+
+            coverageBuffers = new StorageBuffer[framesNum];
+            coverageViews = new java.nio.FloatBuffer[framesNum];
+            coverageCounts = new int[framesNum];
+
+            for (int i = 0; i < framesNum; i++) {
+                coverageBuffers[i] = new StorageBuffer(COVERAGE_BUFFER_BYTES, MemoryTypes.HOST_MEM);
+                // La vista se guarda UNA vez (L29: dos `asFloatBuffer` = dos buffers). (o_-)
+                coverageViews[i] = coverageBuffers[i].view().asFloatBuffer();
+                coverageCounts[i] = 0;
+            }
+
+            lastCoverageFrame = -1;
+        }
+
+        int frame = Renderer.getCurrentFrame();
+
+        if (frame != lastCoverageFrame) {
+            lastCoverageFrame = frame;
+            coverageCursor = 0;
+        }
+    }
+
     private static boolean ensurePipeline() {
         if (cullPipeline != null) {
             return true;
@@ -272,7 +466,9 @@ public final class LodCulling {
                             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+                            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                            // [DELTA] (2026-10-31) binding 5: la cobertura medida (dos floats/celda). (o_-)
+                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
                     },
                     PUSH_SIZE);
             return true;

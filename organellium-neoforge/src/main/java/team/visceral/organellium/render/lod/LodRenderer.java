@@ -94,7 +94,12 @@ public final class LodRenderer {
     private static final long RESERVA_VERTICES = LodMalla.ARENA_VERTICES / 4L;
 
     /** Un anillo subido y listo para dibujar. `baseX/baseZ` = origen de su rejilla en el mundo. (o_-) */
-    private record Anillo(int handle, double baseX, double baseZ, int celdas, int vertices) {
+    /**
+     * [DELTA] (2026-10-31) `clave` = el NODO del LOD que es esta columna (`LodSeccion.clave(...)`),
+     * para que la cobertura que mida la GPU se pueda atar a su nodo. 0 = el camino de alturas, que
+     * no tiene nodos (y no pide medida). (o_-)
+     */
+    private record Anillo(int handle, double baseX, double baseZ, int celdas, int vertices, long clave) {
     }
 
     private static LodProductor.Rejilla[] ultimas;
@@ -295,7 +300,7 @@ public final class LodRenderer {
             try {
                 for (int i = 0; i < actuales.length; i++) {
                     Anillo a = actuales[i];
-                    CalderaBridge.drawLodCell(a.handle(), a.baseX(), a.baseZ());
+                    CalderaBridge.drawLodCell(a.handle(), a.baseX(), a.baseZ(), a.clave());
                 }
             } finally {
                 CalderaBridge.endLodDraw();
@@ -408,7 +413,7 @@ public final class LodRenderer {
                 continue;
             }
 
-            nuevos.add(new Anillo(handle, r.baseX(), r.baseZ(), malla.celdas(), malla.nVertices()));
+            nuevos.add(new Anillo(handle, r.baseX(), r.baseZ(), malla.celdas(), malla.nVertices(), 0L));
         }
 
         anillos = nuevos.toArray(new Anillo[0]);
@@ -479,6 +484,17 @@ public final class LodRenderer {
         // los reusa cuando la firma de la columna no cambio y suelta el suyo cuando se va del anillo.
         // Llamar a `liberar()` aqui seria liberar handles que la cache sigue creyendo vivos
         // (use-after-free en la arena, y el sintoma seria terreno que desaparece sin error). (x_x)
+
+        // [DELTA] (2026-10-31) LA COBERTURA MEDIDA, ANTES DE PLANIFICAR.
+        //
+        // El compute del cull midio en el frame ANTERIOR cuanto ocupa en pantalla cada nodo que se
+        // dibujo (su caja proyectada, en pixeles). Eso es lo que el arbol usa para decidir el nivel:
+        // la densidad REAL de pixeles, con el escorzo y la proyeccion del frame, en vez de
+        // `focal / distancia` con un coseno a mano. Un frame de latencia no se nota (el terreno no se
+        // mueve y el nivel solo cambia en los bordes del arbol). (o_O)
+        FuenteAlmacen.recibirCobertura(CalderaBridge.coverageKeys(), CalderaBridge.coverageAreas(),
+                CalderaBridge.coverageCount());
+
         List<FuenteAlmacen.Pieza> piezas = FuenteAlmacen.construir();
 
         if (piezas.isEmpty()) {
@@ -500,7 +516,7 @@ public final class LodRenderer {
 
         for (int i = 0; i < nuevos.length; i++) {
             FuenteAlmacen.Pieza p = piezas.get(i);
-            nuevos[i] = new Anillo(p.handle(), p.baseX(), p.baseZ(), p.secciones(), p.vertices());
+            nuevos[i] = new Anillo(p.handle(), p.baseX(), p.baseZ(), p.secciones(), p.vertices(), p.clave());
             vertices += p.vertices();
         }
 

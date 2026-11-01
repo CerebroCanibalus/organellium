@@ -74,6 +74,18 @@ public final class ArbolLod {
 
         /** El coste de dibujar este nodo entero, en vertices. (o_-) */
         int coste(int nivel, int sx, int sz);
+
+        /**
+         * [DELTA] (2026-10-31) LA COBERTURA MEDIDA EN LA GPU: el lado mayor de la caja proyectada
+         * del nodo, en PIXELES. 0 = sin medida (no estaba en el frustum, o la GPU no la midio).
+         *
+         * <p>Es `default` a proposito: el arbol tiene que poder probarse con una consulta minima
+         * (`LodArbolTest`) y la medida es un EXTRA, no un requisito. Sin ella se usa la formula
+         * geometrica (`focal / distancia`). (o_-)</p>
+         */
+        default double coberturaPx(int nivel, int sx, int sz) {
+            return 0.0;
+        }
     }
 
     /**
@@ -129,6 +141,16 @@ public final class ArbolLod {
         double n = Math.ceil(-Math.log(pixelesPorBloque) / Math.log(2.0));
 
         return Math.max(0, Math.min(nivelMax, (int) n));
+    }
+
+    /**
+     * [DELTA] (2026-10-31) EL LADO EN BLOQUES DE UN NODO: {@code 32 << nivel} (32, 64, 128).
+     *
+     * <p>Es lo que convierte la cobertura medida (pixeles) en DENSIDAD (pixeles por bloque): sin
+     * esto la medida no se puede comparar con el tamano de un voxel. (o_-)</p>
+     */
+    public static int ladoBloques(int nivel) {
+        return LADO_NIVEL_0 << Math.max(0, Math.min(2, nivel));
     }
 
     /**
@@ -229,8 +251,24 @@ public final class ArbolLod {
         }
 
         // 4. EL NIVEL QUE PIDE LA PANTALLA (la densidad de pixeles)
-        double d = Math.max(1.0, c.distancia(n, sx, sz));
-        int ideal = nivelIdeal(focal / d, nivelMax);
+        //
+        // [DELTA] (2026-10-31) LA MEDIDA DE LA GPU MANDA. `coberturaPx` es el lado del nodo en
+        // pantalla (pixeles, medido por el compute del cull con la matriz del frame); dividido por
+        // su lado en bloques da los PIXELES POR BLOQUE de verdad, con el escorzo incluido. Si no
+        // hay medida (la celda no estaba en el frustum) se cae a `focal / distancia`, que es la
+        // formula geometrica de siempre: una celda fuera de vista NO se degrada por no verse (si
+        // no, al girar la camara el nivel saltaria y el terreno haria pop). (o_O)
+        double medido = c.coberturaPx(n, sx, sz);
+        double pixelesPorBloque;
+
+        if (medido > 0.0) {
+            pixelesPorBloque = medido / ladoBloques(n);
+        } else {
+            double d = Math.max(1.0, c.distancia(n, sx, sz));
+            pixelesPorBloque = focal / d;
+        }
+
+        int ideal = nivelIdeal(pixelesPorBloque, nivelMax);
 
         // 5. ¿ES DEMASIADO GRUESO? -> SUBDIVIDIR EN LOS 4 HIJOS (el grupo entero o nada)
         //    OJO: el signo (n > ideal) y la direccion (n-1). Ver las trampas 1 y 2 de la cabecera.

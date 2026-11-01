@@ -44,6 +44,21 @@ public class StorageBuffer extends Buffer {
     }
 
     /**
+     * [DELTA] (2026-10-31): VISTA del buffer mapeado, para leer lo que escribio la GPU.
+     *
+     * <p>{@code readInto} no sirve para eso: {@code MemoryType.copyFromBuffer} copia en el sentido
+     * contrario (del ByteBuffer AL buffer), asi que el nombre enganya y la lectura sale con los
+     * datos de antes. Aqui se devuelve la memoria mapeada tal cual y el llamante la lee en el sitio.
+     * Solo tiene sentido en memorias mapeables ({@code HOST_MEM}). (o_O)</p>
+     *
+     * <p>OJO: llamar {@code asFloatBuffer()} dos veces sobre esto da DOS buffers distintos (y el
+     * segundo no ve lo que se escribio en el primero): la vista se guarda UNA vez. (x_x)</p>
+     */
+    public ByteBuffer view() {
+        return this.data.getByteBuffer(0, this.bufferSize);
+    }
+
+    /**
      * [DELTA] (2026-10-29) Escritura EN EL SITIO (offset 0) que NO avanza {@code usedBytes}.
      *
      * <p>{@code recordCopyCmd} es un APPEND: sirve para listas que se construyen por frame y se
