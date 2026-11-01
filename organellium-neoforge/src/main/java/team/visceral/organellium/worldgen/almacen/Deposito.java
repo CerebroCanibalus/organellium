@@ -88,7 +88,18 @@ public final class Deposito {
     private static final AtomicLong CONSERVADAS = new AtomicLong();
 
     private static volatile Almacen almacen;
-    private static volatile BlockingQueue<OrganelliumCoralEscritura.Cuadro> cola;
+    private static volatile BlockingQueue<Entrada> cola;
+
+    /**
+     * [DELTA] (2026-10-31) LO QUE ENTRA AL HILO ESCRITOR: la celda y de donde viene.
+     *
+     * <p>El `deRed` dice si la celda ha llegado por la red (el cliente) o la ha producido el
+     * kombinat (el servidor). La diferencia NO es el volcado (los dos hacen lo mismo): es que la
+     * del servidor tiene que avisar al sincronizador para que la mande a los jugadores que la han
+     * pedido, y la del cliente no (aqui no hay nadie a quien mandarla). (o_-)</p>
+     */
+    private record Entrada(OrganelliumCoralEscritura.Cuadro cuadro, boolean deRed) {
+    }
 
     private Deposito() {
     }
@@ -125,19 +136,36 @@ public final class Deposito {
         if (!ACTIVO || cuadro == null) {
             return;
         }
-        if (!cola().offer(cuadro)) {
+        if (!cola().offer(new Entrada(cuadro, false))) {
             DESCARTADAS.incrementAndGet();
         }
     }
 
-    private static BlockingQueue<OrganelliumCoralEscritura.Cuadro> cola() {
-        BlockingQueue<OrganelliumCoralEscritura.Cuadro> c = cola;
+    /**
+     * [DELTA] (2026-10-31) LA CELDA HA LLEGADO POR LA RED (el cliente).
+     *
+     * <p>Es la MISMA via que `publicar` (el mismo hilo escritor, el mismo volcado y el mismo mip),
+     * pero sin el aviso al sincronizador: en el cliente no hay jugadores a quien mandarle la
+     * celda. Por esto el cliente tiene tambien los MIPS (niveles 1 y 2) y no solo el nivel 0: sin
+     * ellos el LOD no tendria donde dibujar lejos. (o_-)</p>
+     */
+    public static void recibir(OrganelliumCoralEscritura.Cuadro cuadro) {
+        if (!ACTIVO || cuadro == null) {
+            return;
+        }
+        if (!cola().offer(new Entrada(cuadro, true))) {
+            DESCARTADAS.incrementAndGet();
+        }
+    }
+
+    private static BlockingQueue<Entrada> cola() {
+        BlockingQueue<Entrada> c = cola;
         if (c != null) {
             return c;
         }
         synchronized (Deposito.class) {
             if (cola == null) {
-                BlockingQueue<OrganelliumCoralEscritura.Cuadro> nueva =
+                BlockingQueue<Entrada> nueva =
                         new ArrayBlockingQueue<>(Math.max(1, COLA_MAX));
                 Thread hilo = new Thread(() -> trabajar(nueva), "Organellium-Almacen");
                 hilo.setDaemon(true);
@@ -150,15 +178,16 @@ public final class Deposito {
         }
     }
 
-    private static void trabajar(BlockingQueue<OrganelliumCoralEscritura.Cuadro> c) {
+    private static void trabajar(BlockingQueue<Entrada> c) {
         while (true) {
-            OrganelliumCoralEscritura.Cuadro cuadro;
+            Entrada entrada;
             try {
-                cuadro = c.take();
+                entrada = c.take();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
             }
+            OrganelliumCoralEscritura.Cuadro cuadro = entrada.cuadro();
             long t0 = System.nanoTime();
             try {
                 Voxelizador.volcar(almacen(), cuadro);
@@ -168,6 +197,12 @@ public final class Deposito {
                 marcarListas(cuadro);
                 if (MIP) {
                     mips(cuadro);
+                }
+                // [DELTA] (2026-10-31) LA CELLA PRODUCIDA SE ANUNCIA: si algun jugador la habia
+                // pedido por la red, el servidor se la manda. En single-player la tabla de jugadores
+                // esta vacia y esto es un `return` (cero coste). (o_-)
+                if (!entrada.deRed()) {
+                    team.visceral.organellium.worldgen.sync.SincronizadorLod.publicarCelda(cuadro);
                 }
                 ESCRITAS.incrementAndGet();
             } catch (Throwable t) {

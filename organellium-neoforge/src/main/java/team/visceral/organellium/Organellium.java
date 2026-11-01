@@ -5,6 +5,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -27,13 +28,36 @@ import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 
 import java.io.IOException;
 
-@Mod(value = Organellium.MODID, dist = Dist.CLIENT)
+/**
+ * [DELTA] (2026-10-31) EL MOD AHORA SE CARGA EN LOS DOS LADOS.
+ *
+ * <p>Antes era `dist = Dist.CLIENT`, o sea que en un servidor DEDICADO no se cargaba. Eso estaba
+ * bien mientras el mod era solo de render, pero el LOD sobre el almacen de voxels necesita RED, y
+ * la red de NeoForge se declara en el bus de MODS: sin mod no hay bus, y sin bus no hay payloads.
+ * Ademas el `@EventBusSubscriber` (el paseador, el sincronizador) solo se escanea cuando el mod
+ * se construye. (o_O)</p>
+ *
+ * <p>LO QUE NO CAMBIA: el cliente. Lo que es del cliente (el render, las opciones, el Vulkan, el
+ * harness) queda bajo el guard de la dist, y la CONFIG se carga por primera vez cuando se pide (en
+ * un servidor dedicado no se pide nunca, y `net.minecraft.client.GraphicsStatus` no existe ahi:
+ * cargarlo seria un `NoClassDefFoundError`). (o_-)</p>
+ */
+@Mod(value = Organellium.MODID)
 public class Organellium {
     public static final String MODID = OrganelliumConstants.MODID;
     public static final String MODNAME = OrganelliumConstants.MODNAME;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MODNAME);
-    private static OrganelliumOptions CONFIG = loadConfig();
+
+    /**
+     * [DELTA] (2026-10-31) LA CONFIG, CARGADA POR PRIMERA VEZ.
+     *
+     * <p>Antes era un `static` inicializado al cargar la clase. En un servidor dedicado eso
+     * cargaba `OrganelliumOptions`, que importa `net.minecraft.client.GraphicsStatus`: una clase
+     * que no existe en el servidor. Ahora se carga cuando se pide, y en el servidor no se pide.
+     * (x_x)</p>
+     */
+    private static volatile OrganelliumOptions config;
 
     private static String MOD_VERSION;
 
@@ -46,45 +70,57 @@ public class Organellium {
 
         var modContainer = ModList.get().getModContainerById(MODID).orElseThrow();
         MOD_VERSION = modContainer.getModInfo().getVersion().toString();
-        modContainer.registerExtensionPoint(IConfigScreenFactory.class, (mc, screen) -> new OrganelliumVideoOptionsScreen(screen, OrganelliumVideoOptionsScreen.makePages()));
 
-        // FASE 1 M2 (2026-10-12): con backend=vulkan, bootstrap manual del renderer Volcanic.
-        // Su @Mod("vulkanmod") se elimino al vendorizar (net/vulkanmod/Initializer [DELTA]):
-        // aca se le pasa NUESTRO bus/container para que registre sus listeners (CIT/fusion
-        // model loaders, compat bootstrap, settings screen). Con gl = no se carga ni se toca.
-        if ("vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "gl"))) {
-            LOGGER.info("[VulkanBackend] backend=vulkan -> bootstrap net.vulkanmod.Initializer");
-            new net.vulkanmod.Initializer(modEventBus, modContainer);
+        // [DELTA] (2026-10-31) LOS PAYLOADS DEL LOD (el puente con el servidor dedicado). Se
+        // declaran en el bus de MODS, que es el unico sitio donde NeoForge 21.1 los registra. El
+        // `playToClient` se registra SOLO en el cliente (ver `SincronizadorLod.registrar`). (o_-)
+        modEventBus.addListener(team.visceral.organellium.worldgen.sync.SincronizadorLod::registrar);
 
-            // [DELTA] LUMINA (2026-10-21) + MENU UNIFICADO (2026-10-22): con Vulkan, Opciones -> Video
-            // abre la pantalla del VENDOR (net.vulkanmod.config.gui.VOptionScreen), no la nuestra (el
-            // mixin nuestro esta bajo el prefijo "gui/", que el MixinPlugin descarta con el backend
-            // Vulkan). El vendor tiene un registro publico de entradas de mod => instalamos ahi UNA
-            // sola entrada con NUESTRO nombre que devuelve sus paginas + las nuestras (LUMINA,
-            // Rendimiento). Sin esto las perillas nuestras no aparecian en ningun sitio (el General:
-            // "las configuraciones no se ven") y la pantalla quedaba partida entre dos marcas. (^-^)
-            team.visceral.organellium.render.gui.OrganelliumVendorMenu.register();
-        }
+        // [DELTA] (2026-10-31) TODO LO QUE SIGUE HASTA EL CIERRE DEL GUARD ES DEL CLIENTE. En un
+        // servidor dedicado no se ejecuta ni una linea: es exactamente lo que pasaba antes (el mod
+        // no se cargaba). Lo que el servidor necesita (el paseador y el sincronizador) va por
+        // `@EventBusSubscriber`, que FML escanea al construir el mod, en los dos lados. (o_-)
+        if (FMLEnvironment.dist == Dist.CLIENT) {
+            modContainer.registerExtensionPoint(IConfigScreenFactory.class, (mc, screen) -> new OrganelliumVideoOptionsScreen(screen, OrganelliumVideoOptionsScreen.makePages()));
 
-        if("true".equals(System.getProperty("organellium.enableGameTest"))) {
-            try {
-                modEventBus.register(Class.forName("team.visceral.organellium.gametest.content.TestRegistry"));
-            } catch (ClassNotFoundException e) {
-                throw new RuntimeException(e);
+            // FASE 1 M2 (2026-10-12): con backend=vulkan, bootstrap manual del renderer Volcanic.
+            // Su @Mod("vulkanmod") se elimino al vendorizar (net/vulkanmod/Initializer [DELTA]):
+            // aca se le pasa NUESTRO bus/container para que registre sus listeners (CIT/fusion
+            // model loaders, compat bootstrap, settings screen). Con gl = no se carga ni se toca.
+            if ("vulkan".equalsIgnoreCase(System.getProperty("organellium.render.backend", "gl"))) {
+                LOGGER.info("[VulkanBackend] backend=vulkan -> bootstrap net.vulkanmod.Initializer");
+                new net.vulkanmod.Initializer(modEventBus, modContainer);
+
+                // [DELTA] LUMINA (2026-10-21) + MENU UNIFICADO (2026-10-22): con Vulkan, Opciones -> Video
+                // abre la pantalla del VENDOR (net.vulkanmod.config.gui.VOptionScreen), no la nuestra (el
+                // mixin nuestro esta bajo el prefijo "gui/", que el MixinPlugin descarta con el backend
+                // Vulkan). El vendor tiene un registro publico de entradas de mod => instalamos ahi UNA
+                // sola entrada con NUESTRO nombre que devuelve sus paginas + las nuestras (LUMINA,
+                // Rendimiento). Sin esto las perillas nuestras no aparecian en ningun sitio (el General:
+                // "las configuraciones no se ven") y la pantalla quedaba partida entre dos marcas. (^-^)
+                team.visceral.organellium.render.gui.OrganelliumVendorMenu.register();
             }
-        }
 
-        try {
-            updateFingerprint();
-        } catch (Throwable t) {
-            LOGGER.error("Failed to update fingerprint", t);
-        }
+            if("true".equals(System.getProperty("organellium.enableGameTest"))) {
+                try {
+                    modEventBus.register(Class.forName("team.visceral.organellium.gametest.content.TestRegistry"));
+                } catch (ClassNotFoundException e) {
+                    throw new RuntimeException(e);
+                }
+            }
 
-        if (CauceConfig.enabled()) {
-            CauceOrchestrator.initialize();
-        }
+            try {
+                updateFingerprint();
+            } catch (Throwable t) {
+                LOGGER.error("Failed to update fingerprint", t);
+            }
 
-        initializeRenderPipeline();
+            if (CauceConfig.enabled()) {
+                CauceOrchestrator.initialize();
+            }
+
+            initializeRenderPipeline();
+        }
 
         // Server harness (F7): TPS/mSPT + per-phase worldgen telemetry.
         // Registered on the GAME bus so ServerTickEvent.Pre/Post fire on the integrated server.
@@ -165,12 +201,26 @@ public class Organellium {
         RenderProfileClientCommands.register(event.getDispatcher());
     }
 
+    /**
+     * [DELTA] (2026-10-31) LA CONFIG, POR PRIMERA VEZ.
+     *
+     * <p>Antes era un `static` inicializado al cargar la clase, y `options()` solo lo devolvia. En
+     * un servidor dedicado eso cargaba `OrganelliumOptions` (que importa
+     * `net.minecraft.client.GraphicsStatus`, que ahi no existe). Ahora se carga al pedirla y, en el
+     * servidor, no se pide nunca. (o_-)</p>
+     */
     public static OrganelliumOptions options() {
-        if (CONFIG == null) {
-            throw new IllegalStateException("Config not yet available");
+        OrganelliumOptions c = config;
+        if (c == null) {
+            synchronized (Organellium.class) {
+                if (config == null) {
+                    config = loadConfig();
+                }
+                c = config;
+            }
         }
 
-        return CONFIG;
+        return c;
     }
 
     public static Logger logger() {
@@ -196,10 +246,10 @@ public class Organellium {
     }
 
     public static void restoreDefaultOptions() {
-        CONFIG = OrganelliumOptions.defaults();
+        config = OrganelliumOptions.defaults();
 
         try {
-            OrganelliumOptions.writeToDisk(CONFIG);
+            OrganelliumOptions.writeToDisk(config);
         } catch (IOException e) {
             throw new RuntimeException("Failed to write config file", e);
         }
@@ -231,11 +281,15 @@ public class Organellium {
         if (saved == null || !current.looselyMatches(saved)) {
             HashedFingerprint.writeToDisk(current.hashed());
 
-            CONFIG.notifications.hasSeenDonationPrompt = false;
-            CONFIG.notifications.hasClearedDonationButton = false;
+            // [DELTA] (2026-10-31) LA CONFIG SE PIDE, NO SE USA EL CAMPO: la carga es perezosa (ver
+            // `options()`), asi que en un servidor dedicado, donde esta funcion no se llama, la
+            // clase de cliente `OrganelliumOptions` no llega a cargarse nunca. (o_-)
+            OrganelliumOptions cfg = options();
+            cfg.notifications.hasSeenDonationPrompt = false;
+            cfg.notifications.hasClearedDonationButton = false;
 
             try {
-                OrganelliumOptions.writeToDisk(CONFIG);
+                OrganelliumOptions.writeToDisk(cfg);
             } catch (IOException e) {
                 LOGGER.error("Failed to update config file", e);
             }
