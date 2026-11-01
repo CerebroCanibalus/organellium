@@ -40,6 +40,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import team.visceral.organellium.Organellium;
+import team.visceral.organellium.render.lod.LodSwitch;
 
 /**
  * [DELTA] (2026-10-30) Pide chunks a {@code SURFACE} en espiral desde el centro y guarda su heightmap
@@ -55,7 +56,7 @@ public final class LodChunkLoader {
      * reparto no tiene datos y el campo vuelve a empezar en el borde de los chunks, que es justo lo
      * que el General reporto. Apagarla deja el comportamiento anterior (`AUTO`, campo donde falte).
      */
-    public static final boolean ON = Boolean.parseBoolean(System.getProperty("organellium.lod.carga", "false"));
+    public static final boolean ON = LodSwitch.carga();
 
     /** Radio en chunks hasta el que se piden alturas. 32 chunks = 512 bloques, el numero pedido. */
     private static final int RADIO = Math.max(0, Integer.getInteger("organellium.lod.carga.radio", 32));

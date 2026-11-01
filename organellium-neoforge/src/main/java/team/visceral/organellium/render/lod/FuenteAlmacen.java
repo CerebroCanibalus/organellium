@@ -53,12 +53,11 @@ import team.visceral.organellium.worldgen.lod.PaseadorCeldas;
 public final class FuenteAlmacen {
 
     /**
-     * [DELTA] APAGADO por defecto: el camino probado es el de alturas. Se enciende con
-     * {@code -Dorganellium.lod.almacen=true} y, cuando este medido y se vea bien, pasa a defecto.
-     * (o_-)
+     * [DELTA] (2026-10-31) EL INTERRUPTOR DEL MENU (Worldgen -&gt; LOD experimental), con la property
+     * por encima. Ver {@link LodSwitch}: el maestro enciende lo que DIBUJA (el anillo desde el
+     * almacen), no el camino de alturas. (o_-)
      */
-    public static final boolean ON =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.lod.almacen", "false"));
+    public static final boolean ON = LodSwitch.almacen();
 
     /**
      * [DELTA] (2026-10-31, D1) EL NIVEL MAS GRUESO QUE SE DIBUJA.

@@ -19,6 +19,15 @@ public final class StandardOptions {
         public static final ResourceLocation SORTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "sorting");
         public static final ResourceLocation LIGHTING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lighting");
         public static final ResourceLocation WORLDGEN = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen");
+        /**
+         * [DELTA] (2026-10-31) EL LOD EXPERIMENTAL, en su PROPIA seccion dentro de Worldgen.
+         *
+         * <p>Va en un grupo aparte (y no dentro del de worldgen) por dos motivos: es lo unico de la
+         * pagina que cambia lo que se VE y no lo que se genera, y su interruptor es el que decide si
+         * se enciende un subsistema entero. Mezclarlo con el motor del worldgen hacia creer que son
+         * la misma cosa. (o_-)</p>
+         */
+        public static final ResourceLocation WORLDGEN_LOD = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_lod");
     }
 
     public static class Pages {
@@ -95,6 +104,14 @@ public final class StandardOptions {
         public static final ResourceLocation WORLDGEN_RUST_SURFACE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_rust_surface");
         public static final ResourceLocation WORLDGEN_FAST_NOISE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_fast_noise");
         public static final ResourceLocation WORLDGEN_SMOOTH_SENDING = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_smooth_sending");
+        /**
+         * [DELTA] (2026-10-31) EL LOD EXPERIMENTAL (el terreno lejano por voxels).
+         *
+         * <p>Default APAGADO: el subsistema esta en rewrite (Voxy, V0-V4) y todavia no tiene
+         * objetivo visual cerrado. Encendido dibuja el anillo lejano desde el almacen de voxels.
+         * (o_-)</p>
+         */
+        public static final ResourceLocation WORLDGEN_LOD_EXPERIMENTAL = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "worldgen_lod_experimental");
         // [DELTA] LUMINA (2026-10-21): las cuatro perillas del motor de iluminacion.
         public static final ResourceLocation LUMINA_ENGINE = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_engine");
         public static final ResourceLocation LUMINA_RESOLUTION = ResourceLocation.fromNamespaceAndPath(OrganelliumConstants.MODID, "lumina_resolution");

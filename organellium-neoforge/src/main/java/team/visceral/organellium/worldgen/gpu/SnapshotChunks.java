@@ -27,6 +27,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import team.visceral.organellium.render.lod.LodSwitch;
 
 /**
  * [DELTA] (2026-10-30) Cache de alturas superficiales de chunks REALES, para la segunda pasada del
@@ -41,7 +42,7 @@ public final class SnapshotChunks {
      * real del LOD, y el LOD entero ya es opt-in (`organellium.lod.enabled`). Apagarla deja la banda
      * de dentro vacia, asi que solo tiene sentido para medir su coste. (o_-)</p>
      */
-    public static final boolean ON = Boolean.parseBoolean(System.getProperty("organellium.lod.chunks", "false"));
+    public static final boolean ON = LodSwitch.chunks();
 
     /** Tope de chunks guardados. Un tope duro y no un LRU: el productor corre en otro hilo y un
      *  evictor con orden de acceso seria contencion por nada. Cuando se pasa, se tira el primero

@@ -94,6 +94,25 @@ public final class EngineSettings {
     public static final String KEY_HILOS_MARX = "organellium.threading.pool";
     public static final String KEY_HILOS_LENIN = "organellium.driver.threads";
 
+    /**
+     * [DELTA] (2026-10-31) EL LOD EXPERIMENTAL: el interruptor del terreno lejano por voxels.
+     *
+     * <p><b>DEFAULT APAGADO</b> y se queda asi hasta que el rewrite (Voxy, V0-V4) tenga objetivo
+     * visual cerrado. Encendido dibuja el anillo lejano desde el almacen; el subsistema entero
+     * depende de este numero (`LodSwitch`).</p>
+     *
+     * <p><b>SE LEE SOLO DEL ARCHIVO, NO DE LA SYSTEM PROPERTY.</b> Es el unico de la pagina que lo
+     * hace, y a proposito: el `-Dorganellium.lod.*` es la via de DESARROLLO y de los A/B (tiene que
+     * poder encender el LOD sin tocar el archivo), pero si el menu leyera la property, un arranque
+     * con `-D` mostraria el interruptor encendido y el siguiente Apply ESCRIBIRIA esa eleccion en el
+     * archivo del jugador. La precedencia (property &gt; menu) vive en `LodSwitch`, que es el que la
+     * aplica de verdad. (x_x)</p>
+     */
+    public static final String KEY_LOD = "organellium.lod.experimental";
+
+    /** El LOD experimental (ver {@link #KEY_LOD}). Default APAGADO. */
+    public boolean lod;
+
     /** Fuente de lectura del archivo (para tests: inyectar Path). */
     @FunctionalInterface
     public interface ValueSource {
@@ -138,6 +157,10 @@ public final class EngineSettings {
         s.oceanosTransicion = entero(fileSource, KEY_OCEANOS_TRANSICION, 64);
         s.hilosMarx = entero(fileSource, KEY_HILOS_MARX, 0);
         s.hilosLenin = entero(fileSource, KEY_HILOS_LENIN, 0);
+        // [DELTA] (2026-10-31) EL LOD: SOLO del archivo (ver `KEY_LOD`). `resolve` miraria la
+        // system property y el menu mostraria (y luego persistiria) una eleccion de DESARROLLO. (x_x)
+        String lod = fileSource.read(KEY_LOD);
+        s.lod = lod != null && !"false".equalsIgnoreCase(lod.trim()) && !lod.isBlank();
         return s;
     }
 
@@ -180,6 +203,7 @@ public final class EngineSettings {
             EngineAutoConfig.writeUserValue(KEY_OCEANOS_TRANSICION, Integer.toString(oceanosTransicion));
             EngineAutoConfig.writeUserValue(KEY_HILOS_MARX, Integer.toString(hilosMarx));
             EngineAutoConfig.writeUserValue(KEY_HILOS_LENIN, Integer.toString(hilosLenin));
+            EngineAutoConfig.writeUserValue(KEY_LOD, Boolean.toString(lod));
         } catch (IOException e) {
             throw new RuntimeException("No pude escribir organellium-engine.properties", e);
         }

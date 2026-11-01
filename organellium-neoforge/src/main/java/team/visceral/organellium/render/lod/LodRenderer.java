@@ -43,16 +43,16 @@ import team.visceral.organellium.worldgen.gpu.LodProductor;
 public final class LodRenderer {
 
     /**
-     * [DELTA] (2026-10-29) Bandera PROPIA del dibujo, separada de `organellium.lod.enabled` (que es
-     * el productor). Dos banderas y no una porque son dos costes distintos y se miden por separado:
-     * producir sin dibujar dice cuanto cuesta el campo; dibujar necesita lo producido. (o_o)
+     * [DELTA] (2026-10-29) Bandera PROPIA del dibujo, separada del productor. Dos banderas y no una
+     * porque son dos costes distintos y se miden por separado: producir sin dibujar dice cuanto
+     * cuesta el campo; dibujar necesita lo producido. (o_o)
+     *
+     * <p>[DELTA] (2026-10-31) EL DUENO ES `LodSwitch`: la opcion del menu (Worldgen -&gt; LOD
+     * experimental, default APAGADO) y, por encima, `-Dorganellium.lod.draw`. El comentario viejo
+     * decia "encendido por defecto" y el codigo decia `false`: manda el codigo (la landmine 67 con
+     * otro disfraz, otra vez). (x_x)</p>
      */
-    /**
-     * [DELTA] (2026-10-30) ENCENDIDO POR DEFECTO, por lo mismo que `LodMotor.ON`: en juego normal
-     * nadie pasaba esta propiedad y el dibujante no se ejecutaba, asi que el LOD no aparecia y el
-     * corte de distancia era el de vanilla. `=false` sigue apagandolo. (x_x)
-     */
-    public static final boolean ON = Boolean.parseBoolean(System.getProperty("organellium.lod.draw", "false"));
+    public static final boolean ON = LodSwitch.dibujo();
 
     /**
      * [DELTA] (2026-10-29) L1.1: el resolvedor de sprites del atlas. Vive aqui (cliente) y no en

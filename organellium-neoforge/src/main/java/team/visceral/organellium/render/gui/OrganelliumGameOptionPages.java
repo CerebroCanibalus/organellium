@@ -705,6 +705,34 @@ public class OrganelliumGameOptionPages {
                         .build())
                 .build());
 
+        // [DELTA] (2026-10-31) EL LOD EXPERIMENTAL, EN SU PROPIA SECCION.
+        //
+        // Va en su PROPIO grupo (no dentro del del motor) porque no es una perilla del worldgen: es
+        // un subsistema entero (el terreno lejano por voxels) que todavia esta en rewrite. Y va
+        // APAGADO por defecto: mientras no tenga objetivo visual cerrado, encenderlo es una
+        // decision del jugador, no algo que le pasa sin pedirlo. (o_-)
+        //
+        // El interruptor es el MAESTRO (`LodSwitch`): enciende lo que DIBUJA (el anillo desde el
+        // almacen), no el camino de alturas ni el cargador de chunks, que son de desarrollo y
+        // siguen apagados. El system property `organellium.lod.*` sigue mandando por encima, para
+        // los A/B y los gametests.
+        groups.add(OptionGroup.createBuilder()
+                .setId(StandardOptions.Group.WORLDGEN_LOD)
+                .add(OptionImpl.createBuilder(boolean.class, engineOpts)
+                        .setId(StandardOptions.Option.WORLDGEN_LOD_EXPERIMENTAL)
+                        .setName(Component.translatable("organellium.options.worldgen.lod.name"))
+                        .setTooltipSupplier(() -> Component.empty()
+                                .append(Component.translatable("organellium.options.worldgen.lod.aviso")
+                                        .withStyle(ChatFormatting.YELLOW))
+                                .append("\n\n")
+                                .append(Component.translatable("organellium.options.worldgen.lod.tooltip")))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.lod = value, opts -> opts.lod)
+                        .setImpact(OptionImpact.HIGH)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .build())
+                .build());
+
         return new OptionPage(StandardOptions.Pages.WORLDGEN,
                 Component.translatable("organellium.options.pages.worldgen"),
                 ImmutableList.copyOf(groups));

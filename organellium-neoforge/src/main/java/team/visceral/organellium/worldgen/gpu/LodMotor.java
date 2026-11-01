@@ -41,6 +41,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import team.visceral.organellium.render.lod.LodSwitch;
 
 /**
  * Motor de LOD: mantiene los anillos de celdas alrededor del jugador. Ver la cabecera.
@@ -57,7 +58,7 @@ public final class LodMotor {
      * vanilla, no se ve un solo chunk lejano". El motor no estaba apagado por un bug: no estaba
      * encendido. Apagarlo sigue siendo posible con `=false`. (x_x)
      */
-    public static final boolean ON = Boolean.parseBoolean(System.getProperty("organellium.lod.enabled", "false"));
+    public static final boolean ON = LodSwitch.alturas();
 
     /**
      * Donde empieza a degradarse (chunks).

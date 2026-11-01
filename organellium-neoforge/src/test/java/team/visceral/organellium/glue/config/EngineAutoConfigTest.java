@@ -180,4 +180,38 @@ public class EngineAutoConfigTest {
         assertFalse(fromSysprop.rustSurface);
         assertFalse(fromSysprop.smoothSending);
     }
+
+    /**
+     * [DELTA] (2026-10-31) EL LOD EXPERIMENTAL: default APAGADO, se persiste y se lee SOLO del
+     * archivo.
+     *
+     * <p>Las tres cosas importan. (a) Default apagado: el subsistema esta en rewrite y no puede
+     * encenderse sin que el jugador lo pida. (b) Se persiste: el interruptor del menu tiene que
+     * sobrevivir al reinicio (que es cuando se aplica). (c) <b>Solo del archivo</b>: es el unico de
+     * la pagina que NO cae a la system property, porque un `-D` de desarrollo haria que el menu
+     * mostrara (y luego persistiera) una eleccion que no es del jugador. La property manda en el
+     * MOTOR (`LodSwitch`), no en lo que el menu ensena. (x_x)</p>
+     */
+    @Test
+    void elLodEsApagadoPorDefectoYSeLeeSoloDelArchivo() throws Exception {
+        // (a) Sin archivo: APAGADO, aunque haya un -D de desarrollo.
+        System.setProperty(EngineSettings.KEY_LOD, "true");
+        EngineSettings sinArchivo = EngineSettings.loadFrom(tmp.resolve("no-existe.properties"));
+        assertFalse(sinArchivo.lod, "el menu NO puede leer el -D (esa eleccion no es del jugador)");
+
+        // (b) El jugador lo enciende en el menu: se escribe y se lee.
+        Path file = tmp.resolve(EngineAutoConfig.FILE_NAME);
+        EngineAutoConfig.writeFirstRun(file);
+        EngineSettings porDefecto = EngineSettings.loadFrom(file);
+        assertFalse(porDefecto.lod, "el perfil de la primera vez lo deja apagado");
+
+        EngineAutoConfig.writeUserValue(file, EngineSettings.KEY_LOD, "true");
+        assertTrue(EngineSettings.loadFrom(file).lod, "el interruptor del menu se persiste");
+
+        // (c) Y se puede apagar.
+        EngineAutoConfig.writeUserValue(file, EngineSettings.KEY_LOD, "false");
+        assertFalse(EngineSettings.loadFrom(file).lod);
+
+        System.clearProperty(EngineSettings.KEY_LOD);
+    }
 }
