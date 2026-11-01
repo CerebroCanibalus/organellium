@@ -1896,6 +1896,50 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             ).forEach { name ->
                 providers.systemProperty(name).orNull?.let { value -> systemProperty(name, value) }
             }
+            // [DELTA] (2026-10-31) EL ARNES DEL LOD EN MULTIPLAYER: conectar el cliente al
+            // servidor dedicado sin tocar el menu. `-Dorganellium.quickplay.multiplayer=host:puerto`
+            // (en el .bat, con el nombre y el valor POR SEPARADO: ver landmine 53/54, el `=` se
+            // pierde al cruzar un .bat). (o_-)
+            providers.systemProperty("organellium.quickplay.multiplayer").orNull?.let { value ->
+                programArguments.add("--quickPlayMultiplayer")
+                programArguments.add(value)
+            }
+        }
+        // [DELTA] (2026-10-31) EL SERVIDOR DEDICADO (el arnes del LOD por la red). El mod ahora
+        // se carga en LOS DOS LADOS (ver `Organellium.java`), asi que el servidor tiene el coral,
+        // el paseador y el sincronizador del LOD. Ver `docs/architecture/sync-multijugador.md`.
+        // (o_O)
+        create("server") {
+            server()
+            // [DELTA] (2026-10-31) EL DIRECTORIO: el mismo `run` del cliente (como el MDK de
+            // vanilla): el mundo del servidor queda en `run/world`.
+            gameDirectory = project.file("run")
+            // [DELTA] (2026-10-31) LOS FLAGS DEL LOD: sin este reenvio el `-D` MUERE en el daemon
+            // (L9) y el servidor corre con el default (el LOD apagado) creyendo que esta encendido.
+            // Es la TERCERA lista blanca (la del `runClient` y las dos de los gametests): cada
+            // zona tiene la suya y un flag que no esta en la zona que corre no llega. (x_x)
+            listOf(
+                "organellium.lod.almacen",
+                "organellium.lod.almacen.radio",
+                "organellium.lod.almacen.nivel",
+                "organellium.lod.almacen.cada",
+                "organellium.lod.almacen.max",
+                "organellium.lod.almacen.banda0",
+                "organellium.lod.almacen.banda1",
+                "organellium.lod.almacen.pedidas",
+                "organellium.paseador",
+                "organellium.paseador.radio",
+                "organellium.paseador.lote",
+                "organellium.paseador.cada",
+                "organellium.lod.sync.producir",
+                "organellium.lod.sync.producir.lote",
+                "organellium.coral.enabled",
+                "organellium.almacen",
+                "organellium.almacen.bytes",
+                "organellium.almacen.mip",
+            ).forEach { clave ->
+                providers.systemProperty(clave).orNull?.let { value -> systemProperty(clave, value) }
+            }
         }
         create("gameTestClient") {
             type = "client"
