@@ -1,0 +1,312 @@
+// [DELTA] (2026-10-31) - Module: neoforge
+//
+// EL ARBOL DEL LOD: UN NODO SE DIBUJA ENTERO O SE SUBDIVIDE EN SUS 4 HIJOS.
+//
+// LA REGLA (la de Voxy y Distant Horizons): el LOD es un cuadtree de columnas (nivel 0 = 32
+// bloques de lado, nivel 1 = 64, nivel 2 = 128; en Y el nodo ya lleva su columna entera). Un nodo
+// se dibuja ENTERO o se subdivide en sus 4 HIJOS (2x2 en XZ), NUNCA se mezcla.
+//
+// POR QUE NO BASTA CON "CADA COLUMNA ELIGE SU NIVEL" (que es lo que habia): con esa regla, dos
+// columnas vecinas acababan en niveles distintos y la costura era un mosaico. MEDIDO 31-10,
+// `porNivel=11/29/11` con las columnas de nivel 0 y las de nivel 1 ENCRUZADAS. El arbol pone el
+// cambio de nivel en el BORDE de un nodo: una frontera limpia.
+//
+// EL GRUPO ES ENTERO O NADA: si un solo hijo falla (no hay datos, o su nivel no tiene
+// presupuesto), lo dibuja el PADRE (mas tosco, pero barato y SIN HUECO) y se deshace lo hecho. Por
+// eso el plan sale recortado POR CONSTRUCCION (un padre y su hijo nunca se dibujan a la vez) y no
+// hace falta un corte posterior.
+//
+// POR QUE ESTA CLASE ESTA APARTE (y no dentro de `FuenteAlmacen`): el arbol NO necesita Minecraft.
+// Sacarlo aqui permite probarlo entero (ver `LodArbolTest`), y no es un capricho: el arbol se
+// escribio con CUATRO errores de signo y de direccion (todos del dia 31-10), y ninguno se ve en una
+// captura: se ven como "el LOD no baja de nivel" o como agujeros. Un test que las Numbers fije es
+// un gate de verdad; una captura no es un gate.
+//
+// LAS CUATRO TRAMPAS (MEDIDAS 31-10, todas en este fichero):
+//  1. EL SIGNO: el nivel n es MAS GRUESO cuanto MAS ALTO es (el 0 son 32 bloques y el 2 son 128).
+//     El nodo es demasiado grueso cuando `nivel > nivelIdeal` (NO `nivel < nivelIdeal`).
+//  2. LA DIRECCION: al subdividir se baja a un nivel MAS FINO (n-1), porque los hijos de un nodo
+//     son sus quarters. Con `n+1` se subia al nivel mas grueso, que no existe.
+//  3. LA RAIZ NO TIENE PADRE: si los hijos de la raiz fallan, la raiz se dibuja ENTERA (es el
+//     ultimo recurso), porque no hay un nodo mas grueso que la cubra.
+//  5. EL PEDIDO DEL NIVEL 0 VA ANTES DE MIRAR SI HAY DATOS: el deposito tira el nivel 0 al
+//     PUBLICAR la celda, asi que un pedido posterior llega tarde y el nivel 0 no llega nunca.
+//  4. EL PRESUPUESTO ES POR NIVEL: el anillo (que se dibuja al nivel mas grueso) se paga con la
+//     PARTE del nivel grueso, no con el total (si no, el anillo se come el 96 % y los finos no
+//     tienen ni para una columna).
+package team.visceral.organellium.render.lod;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * El cuadtree del LOD. Ver la cabecera del fichero.
+ */
+public final class ArbolLod {
+
+    /** [DELTA] (2026-10-31) EL LADO EN BLOQUES de la columna de nivel 0. (o_-) */
+    public static final int LADO_NIVEL_0 = 32;
+
+    /** [DELTA] (2026-10-31) TOPE DE CELDAS PEDIDAS A NIVEL 0. (o_-) */
+    public static final int MAX_PEDIDAS =
+            Math.max(1, Integer.getInteger("organellium.lod.almacen.pedidas", 48));
+
+    private ArbolLod() {
+    }
+
+    /**
+     * [DELTA] (2026-10-31) LO QUE EL ARBOL NECESITA PREGUNTAR DE CADA NODO.
+     *
+     * <p>Son las cuatro consultas que dependian de Minecraft (el almacen, los chunks, la distancia
+     * y el coste): al sacarlas a una interfaz, el arbol entero se puede probar sin juego. (o_-)</p>
+     */
+    public interface Consulta {
+
+        /** ¿Hay datos (voxels) en este nodo? (o_-) */
+        boolean hayDatos(int nivel, int sx, int sz);
+
+        /** ¿El terreno real (los chunks cargados) cubre este nodo entero? (o_-) */
+        boolean tapada(int nivel, int sx, int sz);
+
+        /** La distancia al nodo (en bloques), para el nivel que pide la pantalla. (o_-) */
+        double distancia(int nivel, int sx, int sz);
+
+        /** El coste de dibujar este nodo entero, en vertices. (o_-) */
+        int coste(int nivel, int sx, int sz);
+    }
+
+    /**
+     * [DELTA] (2026-10-31) EL PEDIDO DEL NIVEL 0.
+     *
+     * <p>El deposito TIRA el nivel 0 que no se pide, asi que sin este pedido el arbol no baja
+     * nunca. Se pide por el origen en BLOQUES de la celda (no por el indice de seccion), que es
+     * como lo entiende el deposito. (o_-) */
+    public interface Peticion {
+
+        /** Pide el nivel 0 de la celda que empieza en este bloque. (o_-) */
+        void pedirNivel0(int bloqueX, int bloqueZ);
+    }
+
+    /**
+     * [DELTA] (2026-10-31) EL RESULTADO DEL ARBOL.
+     */
+    public static final class Plan {
+
+        /** Los nodos que se dibujan, en orden (de cerca a lejos). (o_-) */
+        public final List<Long> nodos = new ArrayList<>();
+
+        /** Lo gastado por nivel (vertices). (o_-) */
+        public final long[] gastado = new long[3];
+
+        /** Las raices que no se pudieron resolver de ninguna manera (NADIE las dibuja). (o_-) */
+        public final List<int[]> huecos = new ArrayList<>();
+
+        /** El nivel de cada nodo del plan (para la sonda: el degradado por nivel). (o_-) */
+        public int[] niveles = new int[0];
+
+        /** [DELTA] (2026-10-31) Cuantos nodos hay de cada nivel (0, 1, 2). (o_-) */
+        public int[] porNivel = new int[3];
+    }
+
+    /**
+     * [DELTA] (2026-10-31) EL NIVEL QUE PIDE LA PANTALLA (la densidad de pixeles).
+     *
+     * <p>Un voxel de nivel {@code n} son {@code 2^n} bloques y mide {@code 2^n * pixelesPorBloque}
+     * pixeles. Para que se VEA tiene que medir al menos un pixel: {@code 2^n * p >= 1} =&gt;
+     * {@code n >= -log2(p)}. Es la formula de Distant Horizons
+     * ({@code floor(log_base(distancia / unidad))}) pero con la UNIDAD EN PIXELES (el focal), asi que
+     * el LOD se afina solo con una pantalla mayor.</p>
+     *
+     * @param pixelesPorBloque los pixeles que mide un bloque en esa celda
+     * @param nivelMax el nivel mas grueso que existe
+     */
+    public static int nivelIdeal(double pixelesPorBloque, int nivelMax) {
+        if (pixelesPorBloque <= 0.0) {
+            return nivelMax;
+        }
+
+        double n = Math.ceil(-Math.log(pixelesPorBloque) / Math.log(2.0));
+
+        return Math.max(0, Math.min(nivelMax, (int) n));
+    }
+
+    /**
+     * [DELTA] (2026-10-31) EL PLAN DEL ARBOL.
+     *
+     * @param c las consultas (el almacen, los chunks, la distancia y el coste)
+     * @param focal los pixeles por bloque a un bloque de distancia (del FOV y del framebuffer)
+     * @param nivelMax el nivel mas grueso que existe (la raiz del arbol)
+     * @param rx las raices en X (indices del nivel {@code nivelMax})
+     * @param rz las raices en Z
+     * @param tope el presupuesto por nivel (vertices)
+     * @param peticion donde se pide el nivel 0 (puede ser null)
+     */
+    public static Plan planificar(Consulta c, double focal, int nivelMax,
+                                  int[] rx, int[] rz, long[] tope, Peticion peticion) {
+        Plan plan = new Plan();
+
+        // [DELTA] (2026-10-31) DE CERCA A LEJOS: el presupuesto se gasta en lo que mas se ve. (o_O)
+        Integer[] orden = new Integer[rx.length];
+
+        for (int i = 0; i < rx.length; i++) {
+            orden[i] = i;
+        }
+
+        Arrays.sort(orden, (a, b) -> Double.compare(
+                c.distancia(nivelMax, rx[a], rz[a]),
+                c.distancia(nivelMax, rx[b], rz[b])));
+
+        for (int i : orden) {
+            boolean ok = nodo(c, plan, focal, nivelMax, nivelMax, rx[i], rz[i],
+                    tope, peticion, plan.nodos);
+
+            if (!ok) {
+                // [DELTA] (2026-10-31) LA RAIZ ES EL ULTIMO RECURSO (trampa 3): si sus hijos no se
+                // pudieron subdividir, se dibuja ENTERA, al nivel mas grueso. Sin esto el area de
+                // la raiz se queda SIN NADA: no hay un padre mas grueso que la cubra. (o_O)
+                double d = Math.max(1.0, c.distancia(nivelMax, rx[i], rz[i]));
+
+                if (c.hayDatos(nivelMax, rx[i], rz[i])
+                        && cabe(c, plan, tope, nivelMax, rx[i], rz[i])) {
+                    dibujar(c, plan, tope, nivelMax, rx[i], rz[i], plan.nodos);
+                    continue;
+                }
+
+                plan.huecos.add(new int[]{rx[i], rz[i]});
+            }
+        }
+
+        int[] niveles = new int[plan.nodos.size()];
+        int[] porNivel = new int[3];
+
+        for (int i = 0; i < plan.nodos.size(); i++) {
+            int n = team.visceral.organellium.worldgen.lod.LodSeccion.nivelDeClave(plan.nodos.get(i));
+            niveles[i] = n;
+            porNivel[Math.min(n, 2)]++;
+        }
+
+        plan.niveles = niveles;
+        plan.porNivel = porNivel;
+
+        return plan;
+    }
+
+    /**
+     * [DELTA] (2026-10-31) UN NODO DEL ARBOL.
+     *
+     * @return true si el nodo quedo RESUELTO (dibujado entero, o tapado por los chunks reales);
+     *         false si no se pudo (no hay datos, o su nivel no tiene presupuesto): entonces lo
+     *         dibuja el PADRE, que es mas grueso y mas barato.
+     */
+    private static boolean nodo(Consulta c, Plan plan, double focal, int nivelMax,
+                                int n, int sx, int sz, long[] tope, Peticion peticion,
+                                List<Long> salida) {
+        // 1. ¿LO DIBUJA EL TERRENO REAL? (los chunks cargados mandan, no la geometria)
+        if (c.tapada(n, sx, sz)) {
+            return true;   // resuelto: no hace falta dibujarlo (o_-)
+        }
+
+        // 2. EL PEDIDO DEL NIVEL 0, ANTES DE MIRAR SI HAY DATOS (trampa 5).
+        //
+        // MEDIDO 31-10: el pedido iba DESPUES de la comprobacion de datos, y el deposito tira el
+        // nivel 0 AL PUBLICAR la celda. O sea: el pedido llegaba TARDE (la celda ya estaba
+        // publicada y su nivel 0 ya era basura) y el nivel 0 no llegaba NUNCA: MEDIDO
+        // `conservadas=0` y `n0Ok=0` (cero columnas finas en todo el LOD). La regla: hay que
+        // pedir el nivel 0 de la celda ANTES de que el productor la publique. (x_x)
+        if (n == 1 && peticion != null) {
+            for (int dx = 0; dx < 2; dx++) {
+                for (int dz = 0; dz < 2; dz++) {
+                    peticion.pedirNivel0(((sx << 1) + dx) * LADO_NIVEL_0,
+                            ((sz << 1) + dz) * LADO_NIVEL_0);
+                }
+            }
+        }
+
+        // 3. ¿HAY DATOS EN ESTE NIVEL?
+        if (!c.hayDatos(n, sx, sz)) {
+            return false;  // sin datos: lo dibuja el padre (o_-)
+        }
+
+        // 4. EL NIVEL QUE PIDE LA PANTALLA (la densidad de pixeles)
+        double d = Math.max(1.0, c.distancia(n, sx, sz));
+        int ideal = nivelIdeal(focal / d, nivelMax);
+
+        // 5. ¿ES DEMASIADO GRUESO? -> SUBDIVIDIR EN LOS 4 HIJOS (el grupo entero o nada)
+        //    OJO: el signo (n > ideal) y la direccion (n-1). Ver las trampas 1 y 2 de la cabecera.
+        if (n > ideal && n > 0) {
+            // LOS 4 HIJOS, DE CERCA A LEJOS (el presupuesto se gasta en lo que mas se ve).
+            int[][] orden = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+
+            for (int i = 0; i < orden.length; i++) {
+                for (int j = i + 1; j < orden.length; j++) {
+                    double di = c.distancia(n - 1, (sx << 1) + orden[i][0], (sz << 1) + orden[i][1]);
+                    double dj = c.distancia(n - 1, (sx << 1) + orden[j][0], (sz << 1) + orden[j][1]);
+
+                    if (dj < di) {
+                        int[] tmp = orden[i];
+                        orden[i] = orden[j];
+                        orden[j] = tmp;
+                    }
+                }
+            }
+
+            List<Long> hijos = new ArrayList<>();
+            long[] guardado = {plan.gastado[0], plan.gastado[1], plan.gastado[2]};
+            boolean grupoCompleto = true;
+
+            for (int[] o : orden) {
+                if (!nodo(c, plan, focal, nivelMax, n - 1, (sx << 1) + o[0], (sz << 1) + o[1],
+                        tope, peticion, hijos)) {
+                    grupoCompleto = false;
+                    break;
+                }
+            }
+
+            if (grupoCompleto) {
+                salida.addAll(hijos);
+                return true;
+            }
+
+            // [DELTA] (2026-10-31) EL GRUPO ENTERO O NADA, Y EL RESPIRO ES DE UN NIVEL (no dos).
+            // Un solo hijo que falla hace que se dibuje ESTE nodo (mas tosco), y se deshace lo
+            // hecho: el padre de los hijos es este nodo, asi que dibujarlo aqui NO es doble
+            // geometria. MEDIDO 31-10: con el fallo subiendo dos niveles (el nieto hacia el
+            // abuelo), perder una columna de 32x32 hacia que TODO el area de 128x128 se dibujara
+            // en el nivel mas grueso. (x_x)
+            plan.gastado[0] = guardado[0];
+            plan.gastado[1] = guardado[1];
+            plan.gastado[2] = guardado[2];
+        }
+
+        // 5. DIBUJAR EL NODO ENTERO: ¿queda presupuesto en SU nivel?
+        if (!cabe(c, plan, tope, n, sx, sz)) {
+            return false;   // no cabe: lo dibuja el padre (mas grueso y mas barato) (o_O)
+        }
+
+        dibujar(c, plan, tope, n, sx, sz, salida);
+        return true;
+    }
+
+    /** [DELTA] (2026-10-31) ¿CABE ESTE NODO EN EL PRESUPUESTO DE SU NIVEL? (o_-) */
+    private static boolean cabe(Consulta c, Plan plan, long[] tope, int n, int sx, int sz) {
+        int idx = Math.min(n, 2);
+        return plan.gastado[idx] + c.coste(n, sx, sz) <= tope[idx];
+    }
+
+    /**
+     * [DELTA] (2026-10-31) DIBUJA EL NODO ENTERO.
+     *
+     * <p>[DELTA] (2026-10-31) EL NODO SE APUNTA EN LA LISTA LOCAL (`salida`), NO EN EL PLAN
+     * GLOBAL: si se apuntara en el plan, los hijos que se deshacen (el grupo incompleto) se
+     * quedarian dibujados y el padre tambien: doble geometria. MEDIDO 31-10, lo atrapo
+     * `LodArbolTest.unHijoSinDatosHaceQueDibujarElPadreYNoElAbuelo` (15 columnas de nivel 0 en
+     * vez de 12: tres hijos del padre seguian en el plan). (x_x)</p>
+     */
+    private static void dibujar(Consulta c, Plan plan, long[] tope, int n, int sx, int sz,
+                                List<Long> salida) {
+        int idx = Math.min(n, 2);
+        plan.gastado[idx] += c.coste(n, sx, sz);
+        salida.add(team.visceral.organellium.worldgen.lod.LodSeccion.clave(n, sx, 0, sz));
+    }
+}

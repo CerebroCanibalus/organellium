@@ -155,7 +155,16 @@ class LodMallaTest {
     /** La capacidad de la arena se publica para poder decidir el radio sin adivinar. */
     @Test
     void laCapacidadDeLaArenaEsLaQueDiceElCalculo() {
-        assertEquals(838_860, LodMalla.ARENA_VERTICES, "16 MB / 20 B por vertice interno");
-        assertEquals(209_715, LodMalla.ARENA_VERTICES / 4, "celdas si todas fueran solo techo");
+        // [DELTA] (2026-10-31) LA ARENA SON 64 MB (eran 16): MEDIDO 31-10, con 16 MB el anillo
+        // entero del LOD costaba el 172 % de la arena y el 75 % del LOD se quedaba SIN DIBUJAR.
+        // OJO: el vertice INTERNO son 20 B (no 16), asi que 64 MB son 3.355.443 vertices (landmine
+        // 64). Y el numero sale de la MISMA propiedad que lee `CalderaBridge`, asi que las dos
+        // copias no se pueden separar sin que este test lo diga. (o_O)
+        int mb = Math.max(4, Integer.getInteger("organellium.lod.arena.mb", 64));
+
+        assertEquals(mb * 1024 * 1024 / LodMalla.BYTES_VERTICE_INTERNO, LodMalla.ARENA_VERTICES,
+                "los MB de la arena / los B del vertice interno");
+        assertEquals(3_355_443, LodMalla.ARENA_VERTICES, "64 MB / 20 B por vertice interno");
+        assertEquals(838_860, LodMalla.ARENA_VERTICES / 4, "celdas si todas fueran solo techo");
     }
 }

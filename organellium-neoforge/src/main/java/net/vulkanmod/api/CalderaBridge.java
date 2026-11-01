@@ -65,8 +65,19 @@ public final class CalderaBridge {
     // y para los faldones. El precio es un fijo de ~26 MB de VRAM (con la arena de agua), y la
     // alternativa era un pase instanciado NUEVO con origen en SSBO: 26 MB contra eso no es una
     // decision, es una cuenta. (o_o)
-    private static final int OPAQUE_ARENA_VERTEX_BYTES = 16 * 1024 * 1024;
-    private static final int OPAQUE_ARENA_INDEX_BYTES = 8 * 1024 * 1024;
+    // [DELTA] (2026-10-31) EL TAMANO DE LA ARENA DEL LOD, en MB.
+    //
+    // POR QUE 64 Y NO 16: MEDIDO 31-10, con 16 MB el anillo entero del LOD (17x17 columnas del
+    // nivel mas grueso) costaba 1.445.000 vertices y la arena eran 838.860: SE PAGABA EL 172 %,
+    // o sea que el 75 % del anillo se quedaba sin dibujar (los agujeros de la captura) y lo que si
+    // cabia eran mesetas sueltas (el aspecto "buggeado"). Con 64 MB la arena paga el anillo entero
+    // Y ADEMAS el detalle fino de la costura (los arboles, que son 1 bloque por voxel).
+    //
+    // La GPU del General tiene 6 GB (una GTX 1060), asi que 64 + 32 MB de indices no aprietan.
+    // Se puede cambiar con `-Dorganellium.lod.arena.mb=N` (por defecto 64).
+    private static final int OPAQUE_ARENA_VERTEX_BYTES =
+            Math.max(4, Integer.getInteger("organellium.lod.arena.mb", 64)) * 1024 * 1024;
+    private static final int OPAQUE_ARENA_INDEX_BYTES = OPAQUE_ARENA_VERTEX_BYTES / 2;
     private static final int WATER_ARENA_VERTEX_BYTES = 1_048_576;
     private static final int WATER_ARENA_INDEX_BYTES = 524_288;
 

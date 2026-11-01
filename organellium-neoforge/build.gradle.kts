@@ -464,6 +464,12 @@ neoForge {
         providers.systemProperty("organellium.lod.almacen.max").orNull?.let {
             systemProperty("organellium.lod.almacen.max", it)
         }
+        // [DELTA] (2026-10-31) EL TAMANO DE LA ARENA DEL LOD, en MB. MEDIDO 31-10: con 16 MB el
+        // anillo entero costaba el 172 % de la arena y el 75 % del LOD se quedaba SIN DIBUJAR (los
+        // agujeros de la captura). Con 64 MB la arena paga el anillo y ademas el detalle fino. (o_O)
+        providers.systemProperty("organellium.lod.arena.mb").orNull?.let {
+            systemProperty("organellium.lod.arena.mb", it)
+        }
         // [DELTA] (2026-10-31, D1) LAS BANDAS. Se anaden a LAS TRES zonas (landmine 45: un `-D` fuera
         // de la lista blanca muere en el daemon y el brazo del banco corre el default, asi que un A/B
         // de bandas compararia dos veces el mismo camino y diria "neutro"). (x_x)
@@ -1932,6 +1938,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.almacen.nivel",
                 "organellium.lod.almacen.cada",
                 "organellium.lod.almacen.max",
+    "organellium.lod.arena.mb",
                 "organellium.lod.almacen.banda0",
                 "organellium.lod.almacen.banda1",
                 "organellium.lod.almacen.pedidas",
@@ -2040,6 +2047,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.almacen.nivel",
                 "organellium.lod.almacen.cada",
                 "organellium.lod.almacen.max",
+    "organellium.lod.arena.mb",
                 // [DELTA] (2026-10-31, D1) Las bandas por nivel, en las tres zonas. (o_-)
                 "organellium.lod.almacen.banda0",
                 "organellium.lod.almacen.banda1",
@@ -2197,6 +2205,7 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.almacen.nivel",
                 "organellium.lod.almacen.cada",
                 "organellium.lod.almacen.max",
+    "organellium.lod.arena.mb",
                 // [DELTA] (2026-10-31, D1) Las bandas por nivel, en las tres zonas. (o_-)
                 "organellium.lod.almacen.banda0",
                 "organellium.lod.almacen.banda1",

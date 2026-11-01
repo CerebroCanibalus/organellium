@@ -63,9 +63,13 @@ public final class LodMalla {
     // arrastraria todo su estado estatico al arranque de un test. El guardia contra la deriva es
     // `LodMallaTest`, que fija los dos numeros: si uno cambia sin el otro, el test lo dice. (x_x)
     /** Bytes de la arena opaca de `CalderaBridge` (`OPAQUE_ARENA_VERTEX_BYTES`). */
-    public static final int ARENA_VERTEX_BYTES = 16 * 1024 * 1024;
+    // [DELTA] (2026-10-31) 64 MB por defecto (ver `CalderaBridge.OPAQUE_ARENA_VERTEX_BYTES`):
+    // con 16 MB el LOD no podia ni pagar su propio anillo. La MISMA expresion, para que las dos
+    // copias no se separen.
+    public static final int ARENA_VERTEX_BYTES =
+            Math.max(4, Integer.getInteger("organellium.lod.arena.mb", 64)) * 1024 * 1024;
     /** Indices que caben en la arena de indices (`OPAQUE_ARENA_INDEX_BYTES` / 4). */
-    public static final int ARENA_INDICES = 8 * 1024 * 1024 / 4;
+    public static final int ARENA_INDICES = ARENA_VERTEX_BYTES / 2 / 4;
 
     /** Vertices PLANOS que caben en la arena opaca. */
     public static final int ARENA_VERTICES = ARENA_VERTEX_BYTES / BYTES_VERTICE_INTERNO;
