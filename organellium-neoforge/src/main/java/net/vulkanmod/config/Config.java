@@ -131,19 +131,22 @@ public class Config {
             config = null;
         }
 
-        // [DELTA] (2026-10-31) EL CULL DEL LOD SE ENCIENDE POR PROPIEDAD, NO SOLO POR DEFECTO.
+        // [DELTA] (2026-10-31) EL CULL DEL LOD SE ENCIENDE POR PROPIEDAD, Y ES OPT-OUT.
         //
         // Cambiar el valor por defecto del campo NO basta: `GSON.fromJson` escribe encima con lo que
-        // diga el fichero, asi que un `config.json` viejo (con `"lodGpuCulling": false`) seguiria
-        // apagando el cull para siempre y el A/B saldria con los dos brazos iguales (L9 con otro
-        // disfraz). Con esto la propiedad MANDA cuando se pasa, y si no se pasa vale el fichero.
-        // Apagarlo: `-Dorganellium.lod.cull=false`. (x_x)
+        // diga el fichero, asi que un `config.json` viejo (con `"lodGpuCulling": false`) apaga el cull
+        // para siempre. MEDIDO 31-10, en la primera corrida de la cobertura: el `config.json` del
+        // banco decia `false` y el log salio con `cob=0` — la medida no llegaba porque el compute no
+        // corria, y nada lo decia. (x_x)
+        //
+        // Por eso el campo pasa a ser OPT-OUT: encendido salvo que se pida lo contrario. No hay
+        // opcion de menu que lo escriba (no esta en `Options`), asi que no se pierde nada; y para un
+        // A/B sigue estando `-Dorganellium.lod.cull=false`. (o_-)
         if (config != null) {
             String cull = System.getProperty("organellium.lod.cull");
 
-            if (cull != null && !cull.isEmpty()) {
-                config.lodGpuCulling = !"false".equalsIgnoreCase(cull);
-            }
+            config.lodGpuCulling = cull == null || cull.isEmpty()
+                    || !"false".equalsIgnoreCase(cull);
         }
 
         return config;

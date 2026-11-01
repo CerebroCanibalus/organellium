@@ -482,6 +482,20 @@ neoForge {
         providers.systemProperty("organellium.lod.almacen.pedidas").orNull?.let {
             systemProperty("organellium.lod.almacen.pedidas", it)
         }
+        // [DELTA] (2026-10-31) LA COBERTURA MEDIDA Y LOS ARBOLES DEL ALMACEN. Van como reenvio
+        // EXPLICITO (no en la lista de la 901) porque son los que usa el cliente de las capturas, y
+        // unClient NO lee la lista del servidor: MEDIDO 31-10, el primer intento los puso en las
+        // listas del server y de los gametests, y el cliente arranco con rbolesAlmacen=off y
+        // cob=0 sin decir nada (landmine 45, otra vez, y ya van tres sitios distintos). (x_x)
+        providers.systemProperty("organellium.lod.cull").orNull?.let {
+            systemProperty("organellium.lod.cull", it)
+        }
+        providers.systemProperty("organellium.lod.cobertura.max").orNull?.let {
+            systemProperty("organellium.lod.cobertura.max", it)
+        }
+        providers.systemProperty("organellium.arboles.almacen").orNull?.let {
+            systemProperty("organellium.arboles.almacen", it)
+        }
         // [DELTA] (2026-10-31, D1) LA CAMARA DE LAS CAPTURAS, tambien aqui. `shot.altura` y
         // `shot.pitch` viven en la lista de "huerfanos", que NO es la de `runClient`: MEDIDO 31-10,
         // dos capturas con `-Dorganellium.shot.altura=40` y `=180` salieron IDENTICAS porque el
