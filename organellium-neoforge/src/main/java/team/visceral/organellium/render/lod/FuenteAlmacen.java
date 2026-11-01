@@ -1426,7 +1426,8 @@ public final class FuenteAlmacen {
                 CACHE.remove(claveColumna);
             }
 
-            LodMalla.Malla malla = MallaAlmacen.construir(columna, caja, MAX_POR_COLUMNA, mascara);
+            LodMalla.Malla malla = MallaAlmacen.construir(columna, caja, MAX_POR_COLUMNA, mascara,
+                    nivelMarDe(mc));
 
             if (malla == null || malla.nVertices() <= 0) {
                 noCaben++;
@@ -1515,6 +1516,18 @@ public final class FuenteAlmacen {
 
         masCerca = Math.min(masCerca, dist);
         masLejos = Math.max(masLejos, dist);
+    }
+
+    /**
+     * [DELTA] (2026-10-31) EL PLANO DEL AGUA, que es el nivel del mar del mundo.
+     *
+     * <p>Se mide UNA vez por columna (no por quad) y sirve para que la tapa del agua caiga siempre
+     * en el mismo plano, sea cual sea el nivel del LOD: sin eso el mip sube la superficie un bloque
+     * por nivel y en el borde de dos niveles sale la LINEA. Sin mundo (un test, el servidor) se
+     * devuelve `SIN_PIN` y el mesher no toca nada. (o_-)</p>
+     */
+    private static int nivelMarDe(Minecraft mc) {
+        return mc.level == null ? MallaAlmacen.SIN_PIN : mc.level.getSeaLevel();
     }
 
     /**

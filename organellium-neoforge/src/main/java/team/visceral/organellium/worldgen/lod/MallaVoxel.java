@@ -161,7 +161,7 @@ public final class MallaVoxel {
                         if (out != null && quads >= limite) {
                             return quads;   // el buffer se lleno: el que llama lo detecta (x_x)
                         }
-                        if (!aire(seccion, vecino, x + DX[c], y + DY[c], z + DZ[c])) {
+                        if (!aire(seccion, vecino, x + DX[c], y + DY[c], z + DZ[c], v)) {
                             continue;
                         }
                         int[] e = ESQUINAS[c];
@@ -190,14 +190,71 @@ public final class MallaVoxel {
      * la diferencia se veria como agujeros solo en uno. (x_x)</p>
      */
     static boolean aire(LodSeccion s, Vecino vecino, int x, int y, int z) {
+        return aire(s, vecino, x, y, z, Voxel.AIRE);
+    }
+
+    /**
+     * [DELTA] (2026-10-31) Igual, y ademas: **EL AGUA NO TAPA LA CARA DE UN SOLIDO**.
+     *
+     * <p><b>POR QUE.</b> La culea de siempre solo mira si el vecino es AIRE, asi que la cara de la
+     * tierra contra el agua no se emitia. Eso no se veia mientras las dos superficies estaban al
+     * ras, pero en cuanto la superficie del agua se fija al nivel del mar (landmine 69) el agua
+     * queda un bloque por debajo de la orilla y ese bloque de mas es un AGUJERO por el que se ve el
+     * CIELO: una linea palida de un pixel en cada orilla. MEDIDO 31-10 en la captura: `a5g` (sin
+     * pin) limpio, `a5j` (con pin) con la linea en el contorno de cada lamina de agua. (x_x)</p>
+     *
+     * <p><b>Y ES LO CORRECTO</b>, no un parche: en vanilla la cara de la arena contra el agua SI se
+     * dibuja (por eso se ve el fondo). La regla es asimetrica a proposito: solido contra agua emite
+     * (se ve la orilla), agua contra solido NO (la dibuja el solido) y agua contra agua NO (si no,
+     * cada voxel de agua emitiria sus seis caras). Con el greedy el coste es un quad por seccion
+     * porque el fondo del oceano es coplanar y se funde. (o_-)</p>
+     *
+     * @param actual el voxel que pide la cara; con {@link Voxel#AIRE} se comporta como antes
+     */
+    static boolean aire(LodSeccion s, Vecino vecino, int x, int y, int z, long actual) {
+        long vecinoV;
+
         if (x >= 0 && x < LodSeccion.LADO
                 && y >= 0 && y < LodSeccion.LADO
                 && z >= 0 && z < LodSeccion.LADO) {
-            return Voxel.aire(s.obtener(x, y, z));
+            vecinoV = s.obtener(x, y, z);
+        } else if (vecino == null) {
+            return true;
+        } else {
+            vecinoV = vecino.en(x, y, z);
         }
-        if (vecino == null) {
+
+        if (Voxel.aire(vecinoV)) {
             return true;
         }
-        return Voxel.aire(vecino.en(x, y, z));
+
+        return esAgua(vecinoV) && !esAgua(actual);
     }
+
+    /**
+     * [DELTA] (2026-10-31) ¿Ese voxel es agua? Por ID de paleta cacheado: es UNA comparacion de int
+     * en el camino caliente del mesher (que es el cuello medido, 10,95 ms por seccion), no una
+     * consulta al registro por cara. (o_-)
+     */
+    static boolean esAgua(long v) {
+        if (Voxel.aire(v)) {
+            return false;
+        }
+
+        return Voxel.bloque(v) == idAgua();
+    }
+
+    /** El id de paleta del agua, resuelto UNA vez (el registro esta congelado al jugar). (o_-) */
+    private static int idAgua() {
+        int id = ID_AGUA;
+
+        if (id == Integer.MIN_VALUE) {
+            id = PaletaLod.id(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState());
+            ID_AGUA = id;
+        }
+
+        return id;
+    }
+
+    private static int ID_AGUA = Integer.MIN_VALUE;
 }

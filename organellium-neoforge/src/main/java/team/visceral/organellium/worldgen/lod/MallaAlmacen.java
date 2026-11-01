@@ -65,6 +65,9 @@ public final class MallaAlmacen {
     /** Lo que se pinta un bloque que no decide material (piedra): el respaldo de siempre. (o_-) */
     private static final int COLOR_SIN_MATERIAL = 0x7F7F7F;
 
+    /** [DELTA] (2026-10-31) "No fijes la superficie del agua" (ver `construir(..., superficieFluido)`). (o_-) */
+    public static final int SIN_PIN = Integer.MIN_VALUE;
+
     /**
      * [DELTA] (2026-10-31, Q1) LAS SEIS DIRECCIONES, indexadas por las constantes `CARA_*`.
      *
@@ -158,6 +161,22 @@ public final class MallaAlmacen {
      */
     public static LodMalla.Malla construir(List<LodSeccion> aMallar, List<LodSeccion> paraCulear,
                                            int maxVertices, int mascara) {
+        return construir(aMallar, paraCulear, maxVertices, mascara, SIN_PIN);
+    }
+
+    /**
+     * [DELTA] (2026-10-31) Igual, y ademas FIJA la superficie del agua al plano del nivel del mar.
+     *
+     * <p>Es el arreglo de la linea fina del agua: el mip sube la superficie un bloque por nivel
+     * (el voxel de nivel 1 son dos bloques y el mip se queda con el agua), asi que donde dos niveles
+     * se tocan sale un escalon de un bloque. La tapa del agua se dibuja en el plano del nivel del
+     * mar y el escalon desaparece. Es lo que hace `Voxy-Seam-Fix` sobre Voxy, que arrastra el mismo
+     * bug sin arreglar. La medida esta en `AguaNivelMarTest`. (o_O)</p>
+     *
+     * @param superficieFluido la Y absoluta del plano del agua, o {@link #SIN_PIN} para no tocarla
+     */
+    public static LodMalla.Malla construir(List<LodSeccion> aMallar, List<LodSeccion> paraCulear,
+                                           int maxVertices, int mascara, int superficieFluido) {
         if (aMallar == null || aMallar.isEmpty()) {
             return vacia();
         }
@@ -218,6 +237,10 @@ public final class MallaAlmacen {
         // El scratch tiene un quad de HOLGURA: el emitter puede escribir ese y el corte lo detecta.
         int[] scratch = new int[(maxQuads + 1) * MallaVoxel.STRIDE];
         Map<Long, Integer> colorDeBloque = new HashMap<>();
+
+        // [DELTA] (2026-10-31) Solo se consulta en las TAPAS que cruzan el nivel del mar (unas pocas
+        // por columna), asi que el mapa es por si el mismo id sale varias veces en el grupo. (o_-)
+        Map<Integer, Boolean> aguaCache = new HashMap<>();
         int nVert = 0;
         int nInd = 0;
 
@@ -243,6 +266,40 @@ public final class MallaAlmacen {
                 }
 
                 int cara = scratch[o + MallaVoxel.IDX_CARA];
+
+                // [DELTA] (2026-10-31) LA SUPERFICIE DEL AGUA SE FIJA AL NIVEL DEL MAR (la linea fina).
+                //
+                // Un voxel de nivel 1 son DOS bloques, y el mip se queda con el mas opaco: el agua
+                // de 62 gana al aire de 63, asi que el voxel entero es agua y su tapa cae en 64 en
+                // vez de 63. O sea que el agua SUBE un bloque al bajar de resolucion y donde dos
+                // niveles se tocan aparece un escalon de un bloque: visto de canto, LA LINEA.
+                // MEDIDO sin GPU en `AguaNivelMarTest` (63 a nivel 0, 64 a nivel 1). (x_x)
+                //
+                // Es el bug de Voxy, y su arreglo es el de la comunidad (`Voxy-Seam-Fix`): el agua
+                // no se dibuja donde acaba su voxel, se dibuja en el plano del nivel del mar. (o_O)
+                //
+                // Y SE RECORTA EL VOXEL ENTERO, no solo la tapa: bajar la TAPA y dejar los COSTADOS
+                // en el techo del voxel deja un liston vertical de agua de un bloque POR ENCIMA de
+                // la superficie, y eso se ve como una linea palida en cada orilla. MEDIDO 31-10 en
+                // la captura: `a5g` (sin pin) limpio, `a5i` (con la tapa sola) con la linea en todas
+                // las orillas. Los dos lados del agua tienen que acabar en el MISMO plano. (x_x)
+                //
+                // El guardia es el CRUCE: solo se recorta el voxel que CONTIENE el plano, para no
+                // llevarse un estanque de la altura 70 al nivel del mar.
+                if (superficieFluido != SIN_PIN) {
+                    int techoAbs = yOrigen + Math.max(Math.max(scratch[o + 1], scratch[o + 4]),
+                            Math.max(scratch[o + 7], scratch[o + 10]));
+                    int escala = 1 << s.lvl();
+
+                    if (techoAbs >= superficieFluido && techoAbs - escala < superficieFluido
+                            && esAgua(scratch[o + MallaVoxel.IDX_BLOQUE], aguaCache)) {
+                        int local = superficieFluido - yOrigen;
+
+                        for (int k = 0; k < 4; k++) {
+                            scratch[o + k * 3 + 1] = Math.min(scratch[o + k * 3 + 1], local);
+                        }
+                    }
+                }
                 int color = colorDe(scratch[o + MallaVoxel.IDX_BLOQUE],
                         scratch[o + MallaVoxel.IDX_LUZ], cara, colorDeBloque);
                 int base = nVert;
@@ -270,6 +327,29 @@ public final class MallaAlmacen {
         }
 
         return new LodMalla.Malla(vertices, indices, nVert, nInd / 4, aMallar.size());
+    }
+
+    /**
+     * [DELTA] (2026-10-31) ¿Ese id de paleta es AGUA?
+     *
+     * <p>Se pregunta por el BLOQUE y no por `LodMateriales.materialDeBloque`, que es la tabla que
+     * decide el color: esa no clasifica el agua (devuelve `SIN_MATERIAL`), asi que un predicado por
+     * material era SIEMPRE falso y el pin no se aplicaba. MEDIDO 31-10: el test seguia dando 64 con
+     * el pin puesto. Preguntar por el bloque no depende de registros de fluidos, que en un test sin
+     * FML no estan. (x_x)</p>
+     */
+    private static boolean esAgua(int bloque, Map<Integer, Boolean> cache) {
+        Boolean guardado = cache.get(bloque);
+
+        if (guardado != null) {
+            return guardado;
+        }
+
+        var estado = PaletaLod.estado(bloque);
+        boolean agua = estado != null && estado.getBlock() == net.minecraft.world.level.block.Blocks.WATER;
+        cache.put(bloque, agua);
+
+        return agua;
     }
 
     /**

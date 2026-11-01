@@ -153,7 +153,7 @@ public final class MesherGreedy {
                         vecinoPos[2] = pos[2] + dz;
 
                         mascara[ia * LADO + ib] = MallaVoxel.aire(seccion, vecino,
-                                vecinoPos[0], vecinoPos[1], vecinoPos[2])
+                                vecinoPos[0], vecinoPos[1], vecinoPos[2], v)
                                 // La clave: bloque en 20 bits (Voxel.MAX_BLOQUE) y luz de cielo en
                                 // un nibble => `bloque << 8` cabe de sobra en un int (2^28). El aire
                                 // tiene bloque 0, asi que la clave 0 es "nada" sin segundo array.
