@@ -98,8 +98,24 @@ public final class ArbolesPredictor {
      */
     public static List<ArbolesGpu.Peticion> predecir(WorldGenLevel nivel, ChunkGenerator generador,
                                                      ChunkAccess chunk) {
-        List<ArbolesConector.Decision> decisiones = predecirDecisiones(nivel, generador, chunk.getPos(),
-                biomasDe(nivel, chunk.getPos()));
+        // [DELTA] (2026-10-31) LOS BIOMAS SE PIDEN DENTRO DEL TRY: `biomasDe` lee los chunks 3x3 y
+        // puede lanzar (un vecino que no esta). Antes vivia dentro de `predecir0` y por eso estaba
+        // cubierto; al sacarlo a la firma se quedaria FUERA del catch y una excepcion de biomas
+        // subiria hasta el paso de features del worldgen. (x_x)
+        List<ArbolesConector.Decision> decisiones;
+
+        try {
+            decisiones = predecirDecisiones(nivel, generador, chunk.getPos(),
+                    biomasDe(nivel, chunk.getPos()));
+        } catch (Throwable t) {
+            if (!avisado) {
+                avisado = true;
+                LOGGER.warn("[arboles] biomas del chunk no disponibles ({}); sin prediccion",
+                        t.toString());
+            }
+
+            return null;
+        }
 
         if (decisiones == null) {
             return null;
