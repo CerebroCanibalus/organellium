@@ -1911,6 +1911,14 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
         // (o_O)
         create("server") {
             server()
+            // [DELTA] (2026-10-31) `--enable-preview` TAMBIEN EN EL SERVIDOR. MEDIDO 31-10: sin
+            // el flag, el servidor dedicado reventaba al GENERAR EL MUNDO con
+            // "UnsupportedClassVersionError: Preview features are not enabled for
+            // team/visceral/organellium/ferrumius/FerrumiusFFM": el modulo `ferrumius` se compila
+            // con `--enable-preview` (las clases FFM), asi que la JVM que lo carga tiene que
+            // habilitarlo. El cliente lo tenia (linea 329) y el bloque del servidor, que es NUEVO,
+            // se le olvido. (x_x)
+            jvmArguments.add("--enable-preview")
             // [DELTA] (2026-10-31) EL DIRECTORIO: el mismo `run` del cliente (como el MDK de
             // vanilla): el mundo del servidor queda en `run/world`.
             gameDirectory = project.file("run")
