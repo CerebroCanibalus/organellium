@@ -60,6 +60,7 @@ import net.minecraft.world.level.biome.FeatureSorter;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
@@ -97,8 +98,35 @@ public final class ArbolesPredictor {
      */
     public static List<ArbolesGpu.Peticion> predecir(WorldGenLevel nivel, ChunkGenerator generador,
                                                      ChunkAccess chunk) {
+        List<ArbolesConector.Decision> decisiones = predecirDecisiones(nivel, generador, chunk.getPos(),
+                biomasDe(nivel, chunk.getPos()));
+
+        if (decisiones == null) {
+            return null;
+        }
+
+        List<ArbolesGpu.Peticion> peticiones = new ArrayList<>(decisiones.size());
+
+        for (ArbolesConector.Decision d : decisiones) {
+            peticiones.add(d.peticion());
+        }
+
+        return peticiones;
+    }
+
+    /**
+     * [DELTA] (2026-10-31, A5) LAS DECISIONES COMPLETAS (peticion + tronco + hoja).
+     *
+     * <p>`ArbolesGpu.producirDirecto` devuelve los bloques marcados (1 = tronco, 2 = hoja), pero no
+     * los `BlockState`: esos salen de la decision. Escribir en el almacen necesita las dos cosas, asi
+     * que la prediccion tiene que devolver la DECISION entera y no solo la peticion. (o_-)</p>
+     */
+    public static List<ArbolesConector.Decision> predecirDecisiones(WorldGenLevel nivel,
+                                                                   ChunkGenerator generador,
+                                                                   ChunkPos cp,
+                                                                   Set<Holder<Biome>> biomas) {
         try {
-            return predecir0(nivel, generador, chunk);
+            return predecir0(nivel, generador, cp, biomas);
         } catch (Throwable t) {
             if (!avisado) {
                 avisado = true;
@@ -109,9 +137,21 @@ public final class ArbolesPredictor {
         }
     }
 
-    private static List<ArbolesGpu.Peticion> predecir0(WorldGenLevel nivel, ChunkGenerator generador,
-                                                       ChunkAccess chunk) {
-        ChunkPos cp = chunk.getPos();
+    /**
+     * [DELTA] (2026-10-31, A5) LAS POSICIONES DE UN CHUNK QUE NO EXISTE.
+     *
+     * <p>Es el camino del LOD: la celda la produjo el kombinat y nunca fue un chunk, asi que no hay
+     * paletas de bioma que leer. Los biomas se sacan del `BiomeSource` (con el `Climate.Sampler`, o
+     * sea el ruido, SIN generar nada) muestreando la superficie del area 3x3. La altura y el bloque
+     * los contesta el `WorldGenLevel` que se le pase (`NivelSuelto`, apoyado en el almacen). (o_-)</p>
+     */
+    public static List<ArbolesConector.Decision> predecirCelda(WorldGenLevel nivel,
+                                                               ChunkGenerator generador, ChunkPos cp) {
+        return predecirDecisiones(nivel, generador, cp, biomasDelArea(nivel, generador, cp));
+    }
+
+    private static List<ArbolesConector.Decision> predecir0(WorldGenLevel nivel, ChunkGenerator generador,
+                                                            ChunkPos cp, Set<Holder<Biome>> biomas) {
         BlockPos origen = SectionPos.of(cp, nivel.getMinSection()).origin();
 
         // La semilla de decoracion se reconstruye igual que vanilla: mismo RNG, misma entrada.
@@ -123,13 +163,12 @@ public final class ArbolesPredictor {
             return List.of();
         }
 
-        Set<Holder<Biome>> biomas = biomasDe(nivel, cp);
         biomas.retainAll(generador.getBiomeSource().possibleBiomes());
         if (biomas.isEmpty()) {
             return List.of();
         }
 
-        List<ArbolesGpu.Peticion> salida = new ArrayList<>();
+        List<ArbolesConector.Decision> salida = new ArrayList<>();
         int vistos = 0;
         int arbolesF = 0;
         int indicesTotal = 0;
@@ -184,7 +223,7 @@ public final class ArbolesPredictor {
     /** Recorre una PlacedFeature como vanilla: modificadores y despues la feature. (^o^) */
     private static void predecirPlaced(WorldGenLevel nivel, ChunkGenerator generador, WorldgenRandom rng,
                                        PlacedFeature pf, BlockPos origen,
-                                       List<ArbolesGpu.Peticion> salida) {
+                                       List<ArbolesConector.Decision> salida) {
         PlacementContext ctx = new PlacementContext(nivel, generador, Optional.of(pf));
         Stream<BlockPos> posiciones = Stream.of(origen);
         for (PlacementModifier modificador : pf.placement()) {
@@ -198,12 +237,12 @@ public final class ArbolesPredictor {
     /** La feature en si, resolviendo selectores. Consume RNG EXACTAMENTE como su `place`. (x_x) */
     private static void predecirConfigured(WorldGenLevel nivel, ChunkGenerator generador,
                                            WorldgenRandom rng, ConfiguredFeature<?, ?> cf, BlockPos pos,
-                                           List<ArbolesGpu.Peticion> salida) {
+                                           List<ArbolesConector.Decision> salida) {
         Feature<?> f = cf.feature();
         if (f instanceof TreeFeature && cf.config() instanceof TreeConfiguration config) {
             ArbolesConector.Decision d = ArbolesConector.decidir(config, rng, pos, nivel);
             if (d != null) {
-                salida.add(d.peticion());
+                salida.add(d);
             }
             return;
         }
@@ -275,6 +314,42 @@ public final class ArbolesPredictor {
                 }
             }
         }
+        return set;
+    }
+
+    /**
+     * [DELTA] (2026-10-31, A5) LOS BIOMAS DEL AREA 3x3 SIN CHUNKS.
+     *
+     * <p>Vanilla lee la UNION de las paletas de bioma de los 3x3 chunks. Una celda del LOD no tiene
+     * ni un chunk, asi que se MUESTREA el ruido: `BiomeSource.getNoiseBiome` con el
+     * `Climate.Sampler` (que es puro ruido, no genera nada) en la resolucion de quart del area
+     * (48x48 bloques = 12x12 quarts) y a la altura de la SUPERFICIE de cada columna.</p>
+     *
+     * <p><b>POR QUE A LA SUPERFICIE Y NO EN TODO EL Y.</b> Muestrear la columna entera serian
+     * 48x48x96 = 221.000 muestras por chunk. Lo que decide si un arbol se planta es el bioma de
+     * SUPERFICIE (`BiomeFilter` mira el bioma en la posicion del arbol), asi que muestrear ahi es lo
+     * que hace falta y ademas es barato (144 muestras). Los biomas de cueva no aportan arboles: si
+     * entraran en el conjunto, sus features se enumerarian para que el filtro las rechace. (o_-)</p>
+     */
+    private static Set<Holder<Biome>> biomasDelArea(WorldGenLevel nivel, ChunkGenerator generador,
+                                                    ChunkPos cp) {
+        Set<Holder<Biome>> set = new ObjectArraySet<>();
+
+        int qx0 = (cp.getMinBlockX() - 16) >> 2;
+        int qz0 = (cp.getMinBlockZ() - 16) >> 2;
+        int minY = nivel.getMinBuildHeight();
+
+        for (int dx = 0; dx < 12; dx++) {
+            for (int dz = 0; dz < 12; dz++) {
+                int bx = ((qx0 + dx) << 2) + 2;   // el centro del quart, en bloques (o_-)
+                int bz = ((qz0 + dz) << 2) + 2;
+                int y = nivel.getHeight(Heightmap.Types.WORLD_SURFACE_WG, bx, bz);
+                set.add(nivel.getBiome(new BlockPos(bx, Math.max(minY, y - 1), bz)));
+            }
+        }
+
+        set.retainAll(generador.getBiomeSource().possibleBiomes());
+
         return set;
     }
 }

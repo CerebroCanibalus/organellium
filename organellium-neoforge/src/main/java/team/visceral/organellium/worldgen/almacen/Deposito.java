@@ -24,6 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import team.visceral.organellium.worldgen.gpu.OrganelliumCoralEscritura;
+import team.visceral.organellium.worldgen.features.ArbolesAlmacen;
 import team.visceral.organellium.worldgen.lod.LodSeccion;
 import team.visceral.organellium.worldgen.lod.Mips;
 
@@ -191,6 +192,12 @@ public final class Deposito {
             long t0 = System.nanoTime();
             try {
                 Voxelizador.volcar(almacen(), cuadro);
+                // [DELTA] (2026-10-31, A5) LOS ARBOLES, AQUI Y NO DESPUES: la seccion ya esta
+                // registrada y todavia NO esta marcada `listo()`, asi que nadie la esta leyendo. Un
+                // arbol escrito despues reabriria la landmine 55 (el mip y el mesher la leen desde
+                // otro hilo). La pieza va APAGADA por defecto: `-Dorganellium.arboles.almacen=true`.
+                // (o_-)
+                ArbolesAlmacen.plantarCelda(almacen(), cuadro.startX(), cuadro.startZ());
                 // [DELTA] (A3) LAS SECCIONES SE MARCAN LISTAS AL TERMINAR. El almacen las registra
                 // ANTES de escribirlas, asi que sin esta marca el mesher puede leerlas a medias y el
                 // LOD parpadea con agujeros cada vez que entra una celda. (o_O)
@@ -444,9 +451,9 @@ public final class Deposito {
         }
         return String.format("almacen=%s celdas=%d descartadas=%d fallos=%d secciones=%d"
                         + " bytes=%d desalojos=%d mips=%d nivel0=%d conservadas=%d pedidas=%d"
-                        + " ms/celda=%.1f peor=%d",
+                        + " ms/celda=%.1f peor=%d %s",
                 ACTIVO ? "on" : "off", e, d, f, a.secciones(), a.bytes(), a.desalojos(),
                 MIPS.get(), LIBERADAS.get(), CONSERVADAS.get(), PedidoLod.cuantas(),
-                media, MS_PEOR.get());
+                media, MS_PEOR.get(), ArbolesAlmacen.report());
     }
 }
