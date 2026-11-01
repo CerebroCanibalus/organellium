@@ -226,6 +226,9 @@ public final class FuenteAlmacen {
     private static void medirProyeccion(Minecraft mc) {
         int ancho = Math.max(1, mc.getWindow().getWidth());
         int alto = Math.max(1, mc.getWindow().getHeight());
+
+        pantallaAncho = ancho;
+        pantallaAlto = alto;
         double fov = Math.max(10.0, Math.min(170.0, mc.options.fov().get()));
 
         focalY = (alto * 0.5) / Math.tan(Math.toRadians(fov) * 0.5);
@@ -328,8 +331,25 @@ public final class FuenteAlmacen {
         double d = Math.sqrt(d2);
         double cos = Math.abs(dy) / d;   // el escorzo de una cara horizontal (o_-)
 
-        return L * L * cos * focalX * focalY / d2;
+        double area = L * L * cos * focalX * focalY / d2;
+
+        // [DELTA] (2026-10-31) TAPADA POR LA PANTALLA: una celda no puede cubrir mas pixeles que
+        // la pantalla tiene. Sin el tope, la cobertura de una celda grande (128x128 bloques a 300
+        // de distancia) sale en MILLONES de pixeles (la pantalla tiene 718.000) y la demanda por
+        // nivel se infla: el reparto le daba todo el dinero al nivel 1 (que son muchas celdas) y el
+        // nivel 0 de la costura se quedaba sin nada (`n0Plan=0`). MEDIDO 31-10. (x_x)
+        return Math.min(area, pixelesDePantalla());
+
     }
+
+    /** [DELTA] (2026-10-31) Los pixeles de la pantalla (el tope de la cobertura). (o_-) */
+    private static double pixelesDePantalla() {
+        return Math.max(1.0, (double) pantallaAncho * pantallaAlto);
+    }
+
+    /** [DELTA] (2026-10-31) El tamaño de la pantalla en pixeles (para el tope de la cobertura). (o_-) */
+    private static int pantallaAncho = 1920;
+    private static int pantallaAlto = 1080;
 
     /** [DELTA] (2026-10-31) Columnas de nivel 0 que llegaron al plan de dibujo. (o_-) */
     private static int n0Plan;
@@ -725,6 +745,20 @@ public final class FuenteAlmacen {
     private static final int[] REPARTO = {45, 30, 25};
 
     /**
+     * [DELTA] (2026-10-31) EL RADIO DEL ANILLO QUE LA ARENA PUEDE PAGAR.
+     *
+     * <p>El anillo del LOD son las columnas del nivel mas grueso que caben en la arena: con el radio
+     * de antes (8) el anillo costaba el 413 % del presupuesto y el 75 % se quedaba sin dibujar
+     * (los huecos). Ver el comentario del plan. (o_O)</p>
+     */
+    private static int radioQuePagaLaArena() {
+        final int costeGrueso = 5_000;   // el coste tipico de una columna del nivel mas grueso
+        double columnas = Math.sqrt((double) PRESUPUESTO / costeGrueso);
+        int radio = (int) Math.floor((columnas - 1.0) / 2.0);
+        return Math.max(1, radio);
+    }
+
+    /**
      * [DELTA] (2026-10-31) LA FRONTERA REAL: donde se acaban los chunks de verdad.
      *
      * <p>La banda del nivel 0 tiene que empezar donde acaba el terreno real (la costura), no en el
@@ -872,10 +906,18 @@ public final class FuenteAlmacen {
         int centroSx = LodSeccion.seccionDe(Mth.floor(camX), 0);
         int centroSz = LodSeccion.seccionDe(Mth.floor(camZ), 0);
 
-        // El alcance del LOD, en celdas de nivel 0: el radio del anillo mas lejano (RADIO celdas
-        // del nivel mas grueso) traducido a bloques. (o_-)
-        int alcance = RADIO * ladoBloques(NIVEL_MAX);
-        int radio = Math.max(1, (int) Math.ceil(alcance / (double) lado));
+        // [DELTA] (2026-10-31) EL RADIO DEL ANILLO, LO QUE LA ARENA PUEDE PAGAR.
+        //
+        // MEDIDO 31-10: con el anillo entero (RADIO=8 del nivel mas grueso = 17x17 = 289 columnas)
+        // a 5.000 vertices cada una, el anillo cuesta 1.445.000 vertices y la arena del LOD son
+        // 349.050: **se paga el 413 %**. O sea: el 75 % del anillo se queda SIN DIBUJAR (los huecos
+        // de la captura) y lo que si cabe son mesetas sueltas: de ahi el aspecto de "buggeado".
+        //
+        // El radio sale del presupuesto (y no al reves): lo que la arena paga, reaches. Con la arena
+        // actual salen 49 columnas (radio 3 del nivel 2) = 384 bloques de alcance, COBIERTOS
+        // enteros por el nivel grueso, y el resto de la arena para el nivel fino de la costura.
+        int radioNivel = radioQuePagaLaArena();
+        int radio = radioNivel * (1 << NIVEL_MAX);
 
         int[] anillo = PaseadorCeldas.anillo(centroSx, centroSz, 0, radio);
 
@@ -1095,11 +1137,31 @@ public final class FuenteAlmacen {
             colas[n].sort(POR_PRIORIDAD);
         }
 
+        // [DELTA] (2026-10-31) EL REPARTO: EL NIVEL MAS GRUESO SE LLEVA EXACTAMENTE LO QUE CUESTA
+        // CUBRIR EL ANILLO, y el resto se reparte entre los finos por la demanda.
+        //
+        // POR QUE (MEDIDO 31-10): con el reparto por demanda a secas, el nivel grueso se llevaba su
+        // parte de los pixeles y el anillo se quedaba SIN CUBRIR (los huecos de la captura: el 75 %
+        // del anillo no cabia). El anillo tiene que estar CUBIERTO por el nivel grueso (que es
+        // barato: 5.000 vertices por 128x128 bloques) y el dinero que sobra se gasta en el detalle
+        // fino de la costura.
+        long[] tope = new long[3];
+        int radioNivel = radioQuePagaLaArena();
+        long costeAnillo = (long) (2 * radioNivel + 1) * (2 * radioNivel + 1) * 5_000L;
+        long paraGrueso = Math.min(PRESUPUESTO, costeAnillo);
+
+        tope[2] = paraGrueso;
+
+        long resto = PRESUPUESTO - paraGrueso;
+        double demandaFina = demanda[0] + demanda[1];
+
+        // [DELTA] (2026-10-31) EL NIVEL 0 (la costura) SE LLEVA LA MITAD DEL SOBRANTE, y el 1\n        // el resto. La demanda por pixeles ya no vale para repartir entre finos: el nivel 1 son\n        // MUCHAS celdas (las que subieron porque no hay data de nivel 0) y se lleva todo. La\n        // costura es la que el General ve, y la del medio puede esperar al nivel 2 (que es barato).\n        tope[0] = resto / 2;\n        tope[1] = resto - tope[0];
+
         int[] secuencia = {0};
 
         for (int n = 0; n <= NIVEL_MAX; n++) {
             int idx = Math.min(n, 2);
-            long tope = (long) (PRESUPUESTO * (demanda[idx] / total));
+            long topeNivel = tope[idx];
 
             for (Candid cand : colas[idx]) {
                 long k = cand.clave();
@@ -1129,7 +1191,7 @@ public final class FuenteAlmacen {
                         ? cacheada.vertices()
                         : tipico[Math.min(nl, 2)];
 
-                if (gastado[idx] + coste <= tope && gastadoTotal + coste <= PRESUPUESTO) {
+                if (gastado[idx] + coste <= topeNivel && gastadoTotal + coste <= PRESUPUESTO) {
                     gastado[idx] += coste;
                     gastadoTotal += coste;
                     plan.add(k);
