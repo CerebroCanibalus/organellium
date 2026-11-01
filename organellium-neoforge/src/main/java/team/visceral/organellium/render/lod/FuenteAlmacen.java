@@ -1155,7 +1155,12 @@ public final class FuenteAlmacen {
         long resto = PRESUPUESTO - paraGrueso;
         double demandaFina = demanda[0] + demanda[1];
 
-        // [DELTA] (2026-10-31) EL NIVEL 0 (la costura) SE LLEVA LA MITAD DEL SOBRANTE, y el 1\n        // el resto. La demanda por pixeles ya no vale para repartir entre finos: el nivel 1 son\n        // MUCHAS celdas (las que subieron porque no hay data de nivel 0) y se lleva todo. La\n        // costura es la que el General ve, y la del medio puede esperar al nivel 2 (que es barato).\n        tope[0] = resto / 2;\n        tope[1] = resto - tope[0];
+        // [DELTA] (2026-10-31) EL NIVEL 0 (la costura) SE LLEVA LA MITAD DEL SOBRANTE, y el 1
+        // el resto. La demanda por pixeles ya no vale para repartir entre finos: el nivel 1 son
+        // MUCHAS celdas (las que subieron porque no hay data de nivel 0) y se lleva todo. La
+        // costura es la que el General ve, y la del medio puede esperar al nivel 2 (que es barato).
+        tope[0] = resto / 2;
+        tope[1] = resto - tope[0];
 
         int[] secuencia = {0};
 
