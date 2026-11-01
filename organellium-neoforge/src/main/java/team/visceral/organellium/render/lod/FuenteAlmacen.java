@@ -196,6 +196,141 @@ public final class FuenteAlmacen {
     /** [DELTA] (2026-10-31) LA FRONTERA REAL medida (bloques): donde acaban los chunks. (o_-) */
     private static double frontera;
 
+    // [DELTA] (2026-10-31) EL NIVEL POR EL AREA EN PANTALLA.
+    //
+    // EL FOCAL EN PIXELES: cuantos pixeles mide un bloque a un bloque de distancia. Con 1080p y
+    // FOV 70 sale ~1.370 px: a 200 bloques un bloque mide ~7 pixeles (o sea, el nivel 0 se ve), y
+    // a 2.000 bloques mide 0,7 (o sea, el nivel 0 NO se ve y hay que subir). OJO: el focal depende
+    // de la RESOLUCION y del FOV, asi que el LOD se afina solo con una pantalla mayor. (o_O)
+    private static double focalX;
+    private static double focalY;
+
+    /** El OJO (la camara), que es de donde sale la proyeccion. No el jugador. (o_-) */
+    private static double ojoX;
+    private static double ojoY;
+    private static double ojoZ;
+
+    /** La cobertura de cada columna (los pixeles que cubre), para el reparto de la arena. (o_-) */
+    private static final Map<Long, Double> COBERTURA = new HashMap<>();
+
+    /** [DELTA] (2026-10-31) LA COBERTURA MEDIA de las candidatas (pixeles): para la sonda. (o_-) */
+    private static double coberturaMedia;
+
+    /**
+     * [DELTA] (2026-10-31) MEDIR EL FOCAL Y EL OJO.
+     *
+     * <p>El focal sale del FOV vertical de vanilla (que es el que se configura) y del tamano del
+     * framebuffer. El ojo es la CAMARA, no el jugador: en espectador la camara se va y el jugador se
+     * queda, y el area en pantalla es de la camara. (o_-)</p>
+     */
+    private static void medirProyeccion(Minecraft mc) {
+        int ancho = Math.max(1, mc.getWindow().getWidth());
+        int alto = Math.max(1, mc.getWindow().getHeight());
+        double fov = Math.max(10.0, Math.min(170.0, mc.options.fov().get()));
+
+        focalY = (alto * 0.5) / Math.tan(Math.toRadians(fov) * 0.5);
+        focalX = focalY;   // pixeles cuadrados: el FOV de vanilla es el vertical (o_-)
+
+        try {
+            net.minecraft.world.phys.Vec3 p = mc.gameRenderer.getMainCamera().getPosition();
+            ojoX = p.x;
+            ojoY = p.y;
+            ojoZ = p.z;
+        } catch (RuntimeException e) {
+            // Sin camara (el menu, un test): el ojo es el jugador. (o_-)
+            ojoX = mc.player == null ? 0 : mc.player.getX();
+            ojoY = mc.player == null ? 0 : mc.player.getY();
+            ojoZ = mc.player == null ? 0 : mc.player.getZ();
+        }
+    }
+
+    /**
+     * [DELTA] (2026-10-31) EL NIVEL IDEAL POR LA DENSIDAD DE PIXELES.
+     *
+     * <p>Un voxel de nivel {@code n} son {@code 2^n} bloques, asi que en pantalla mide
+     * {@code 2^n * pixelesPorBloque}. Si mide MAS de un pixel, la resolucion se ve (y el voxel es
+     * fino de mas); si mide MENOS de un pixel, la geometria se gasta en algo que no se ve.
+     * El nivel ideal es el mas FINO cuyo voxel todavia se ve: {@code ceil(log2(d/focal))}.</p>
+     *
+     * <p>LA REFERENCIA (Distant Horizons): {@code floor(log_base(distancia / unidad))} con la unidad
+     * en bloques (192 por defecto). Lo nuestro es la MISMA formula con la unidad en PIXELES (el
+     * focal), asi que:<br>
+     * - depende de la RESOLUCION y del FOV (una pantalla 4K afina el LOD solo), y<br>
+     * - las ESQUINAS no se degradan de mas: el criterio va con la distancia al voxel, no con el
+     * area, asi que una esquina que cubre muchos pixeles no pierde detalle por estar de canto.</p>
+     *
+     * @param pixelesPorBloque los pixeles que mide un bloque en esa celda
+     */
+    private static int nivelPorDensidad(double pixelesPorBloque) {
+        if (pixelesPorBloque <= 0.0) {
+            return NIVEL_MAX;
+        }
+
+        // El voxel de nivel n son 2^n bloques y mide 2^n * pixelesPorBloque pixeles. Para que se
+        // VEA tiene que medir >= 1: 2^n * p >= 1  =>  n >= -log2(p). O sea, el nivel es una COTA
+        // INFERIOR (no se puede usar mas fino que eso: seria geometria invisible). (o_O)
+        double n = Math.ceil(-Math.log(pixelesPorBloque) / Math.log(2.0));
+
+        return Math.max(0, Math.min(NIVEL_MAX, (int) n));
+    }
+
+    /**
+     * [DELTA] (2026-10-31) LA ALTURA DEL TERRENO DE UNA COLUMNA (en bloques).
+     *
+     * <p>Sin ella no hay distancia real ni escorzo: el espectador va a 180 bloques de altura sobre
+     * un terreno que esta a 70, y medir al suelo desde el ojo daria una distancia muy inflada (y
+     * por tanto un LOD demasiado tosco). Se busca la seccion mas alta con contenido; el error es
+     * el de una seccion (32, 64 o 128 bloques segun el nivel).</p>
+     */
+    private static int alturaTerreno(Almacen almacen, int nivel, int px, int pz,
+                                     int syMin, int syMax) {
+        for (int sy = syMax; sy >= syMin; sy--) {
+            LodSeccion s = almacen.siExiste(nivel, px, sy, pz);
+
+            if (s != null && s.noAire() > 0) {
+                return s.origenY() + LodSeccion.LADO * s.bloquesPorVoxel() - 1;
+            }
+        }
+
+        return -1;
+    }
+
+    /**
+     * [DELTA] (2026-10-31) LA COBERTURA DE UNA CELDA: los PIXELES que cubre en pantalla.
+     *
+     * <p>Es el area proyectada de su huella: {@code L^2 * cos * focalX * focalY / d^2}. El
+     * {@code cos} es el escorzo (una celda vista de canto cubre menos pixeles) y por eso una celda
+     * lejana no vale lo mismo que una cercana aunque las dos sean grandes.</p>
+     *
+     * <p>ESTE ES EL DATO QUE REPARTE LA ARENA: con la arena escasa, el nivel fino se gasta en las
+     * celdas que MAS pixeles cubren. Es lo que hace que las esquinas (que cubren unIRON de la
+     * pantalla) no se degraden.</p>
+     */
+    private static double coberturaDe(Almacen almacen, int nivel, int px, int pz,
+                                      int minY, int maxY) {
+        int syMin = LodSeccion.seccionDe(minY, nivel);
+        int syMax = LodSeccion.seccionDe(maxY, nivel);
+        int altura = alturaTerreno(almacen, nivel, px, pz, syMin, syMax);
+        double cy = altura > 0 ? altura : (minY + maxY) * 0.5;
+
+        double L = ladoBloques(nivel);
+        double cx = (px + 0.5) * L;
+        double cz = (pz + 0.5) * L;
+        double dx = cx - ojoX;
+        double dy = cy - ojoY;
+        double dz = cz - ojoZ;
+        double d2 = dx * dx + dy * dy + dz * dz;
+
+        if (d2 < 1.0) {
+            return 0.0;
+        }
+
+        double d = Math.sqrt(d2);
+        double cos = Math.abs(dy) / d;   // el escorzo de una cara horizontal (o_-)
+
+        return L * L * cos * focalX * focalY / d2;
+    }
+
     /** [DELTA] (2026-10-31) Columnas de nivel 0 que llegaron al plan de dibujo. (o_-) */
     private static int n0Plan;
 
@@ -642,34 +777,6 @@ public final class FuenteAlmacen {
     }
 
     /**
-     * [DELTA] (2026-10-31, D1) La banda de distancia de cada nivel, en bloques.
-     *
-     * <p>Nivel 0 desde la FRONTERA REAL (donde acaban los chunks) hasta `frontera + BANDA0`; nivel
-     * 1 hasta `+ BANDA1`; nivel 2 el resto. ANTES la banda estaba anclada a la VISTA DEL CLIENTE
-     * (`vistaBloques + BANDA0`): eso es donde el terreno real acaba en el caso bueno y donde NO
-     * acaba en el malo (el servidor manda menos chunks de los que el cliente pide) =&gt; el nivel
-     * 0 acababa ENTERAMENTE bajo los chunks y no se usaba nunca. La banda 0 NO puede crecer
-     * mucho: a nivel 0 una celda son 12,58 MB (3,2 MB con la paleta) y el presupuesto del almacen
-     * es 512 MB. (x_x)</p>
-     */
-    private static float[] banda(int nivel, double frontera) {
-        // [DELTA] (2026-10-31) EL MARGEN DE MEDIA CELDA. Las bandas se comparan con la distancia
-        // al CENTRO de la celda, pero las celdas tienen TAMANO: una celda de nivel 1 (64 bloques)
-        // cuyo centro cae en la banda 1 se solapa con la banda 0 (32 bloques) => el corte se come
-        // las columnas finas de ahi. MEDIDO 31-10: `n0Ok=55` columnas con datos de nivel 0 y solo
-        // 7 dibujadas a nivel 0. El margen empuja cada banda para que los nodos de un nivel NO
-        // pisen el area del nivel anterior. (o_O)
-        float b0 = (float) (frontera + BANDA0 + ladoBloques(1) / 2.0f);
-        float b1 = (float) (b0 + BANDA1 + ladoBloques(2) / 2.0f);
-
-        return switch (nivel) {
-            case 0 -> new float[] {(float) frontera, b0};
-            case 1 -> new float[] {b0, b1};
-            default -> new float[] {b1, Float.MAX_VALUE};
-        };
-    }
-
-    /**
      * [DELTA] (2026-10-31, D1) EL PLAN DE LA PASADA: que columna se dibuja a que nivel.
      *
      * <p><b>EL PROBLEMA QUE RESUELVE.</b> Las bandas son DISJUNTAS: el nivel 0 dibuja de `borde` a
@@ -725,131 +832,157 @@ public final class FuenteAlmacen {
         return true;
     }
 
+    /**
+     * [DELTA] (2026-10-31) EL PLAN: EL NIVEL LO DECIDE LA PANTALLA.
+     *
+     * <p><b>EL CAMBIO (lo pidio el General el 31-10).</b> El nivel se decideia por la DISTANCIA
+     * (en bandas) y eso hacia dos cosas malas: las esquinas —que cubren un cuarto de la pantalla—
+     * se degradaban como si fueran lejanas, y la banda fina acababa ENTERA bajo los chunks (MEDIDO:
+     * `porNivel=0/8/23`, CERO columnas de nivel 0).</p>
+     *
+     * <p><b>AHORA</b>: un SOLO anillo (la granularidad mas fina) y cada celda elige su nivel por la
+     * DENSIDAD DE PIXELES (un voxel tiene que medir al menos un pixel). El reparto de la arena lo
+     * decide la COBERTURA (los pixeles que cubre cada celda): el nivel fino se gasta donde se ve.
+     * (o_O)</p>
+     *
+     * <p>LA REFERENCIA: Distant Horizons usa {@code floor(log_base(distancia / unidad))} con la
+     * unidad en BLOQUES (192). La nuestra es la misma formula con la unidad en PIXELES (el focal),
+     * asi que depende de la resolucion y del FOV, y las esquinas no pierden detalle por estar de
+     * canto (el criterio va con la distancia al voxel, no con el area).</p>
+     */
     private static List<Long> planificar(Almacen almacen, Minecraft mc, double camX, double camZ,
                                          int vistaBloques, Set<Long> pedidas) {
         Set<Long> elegidas = new java.util.LinkedHashSet<>();
+        COBERTURA.clear();
 
         int minY = mc.level.getMinBuildHeight();
         int maxY = mc.level.getMaxBuildHeight() - 1;
 
-        // [DELTA] (2026-10-31) LA FRONTERA, MEDIDA: las bandas se anclan a donde acaban los chunks
-        // de verdad, no a la vista del cliente. (o_O)
+        // [DELTA] (2026-10-31) LA FRONTERA, MEDIDA: el alcance del LOD empieza donde acaban los
+        // chunks de verdad, no en la vista del cliente. (o_O)
         frontera = medirFrontera(mc, camX, camZ, vistaBloques);
 
-        for (int nivel = 0; nivel <= NIVEL_MAX; nivel++) {
-            float[] b = banda(nivel, frontera);
+        // [DELTA] (2026-10-31) LA PROYECCION: el focal (pixeles por bloque) y el ojo. (o_O)
+        medirProyeccion(mc);
 
-            if (b[1] <= b[0]) {
-                continue;   // banda vacia: no hay nada que dibujar a este nivel (o_-)
+        int lado = ladoBloques(0);
+        int nc = ladoChunks(0);
+        int syMin0 = LodSeccion.seccionDe(minY, 0);
+        int syMax0 = LodSeccion.seccionDe(maxY, 0);
+        int centroSx = LodSeccion.seccionDe(Mth.floor(camX), 0);
+        int centroSz = LodSeccion.seccionDe(Mth.floor(camZ), 0);
+
+        // El alcance del LOD, en celdas de nivel 0: el radio del anillo mas lejano (RADIO celdas
+        // del nivel mas grueso) traducido a bloques. (o_-)
+        int alcance = RADIO * ladoBloques(NIVEL_MAX);
+        int radio = Math.max(1, (int) Math.ceil(alcance / (double) lado));
+
+        int[] anillo = PaseadorCeldas.anillo(centroSx, centroSz, 0, radio);
+
+        for (int i = 0; i < anillo.length; i += 2) {
+            int sx = anillo[i];
+            int sz = anillo[i + 1];
+
+            double cx = (sx + 0.5) * lado;
+            double cz = (sz + 0.5) * lado;
+            double dist = Math.hypot(cx - camX, cz - camZ);
+
+            // [DELTA] (2026-10-31) LA COBERTURA LA DECIDE LA REALIDAD, NO LA GEOMETRIA. Ver
+            // `tapadaPorChunks`: con el circulo de la vista del cliente el LOD daba por cubierto un
+            // anillo de 64 bloques que el servidor NO habia enviado => un hueco entre el terreno
+            // real y el LOD. MEDIDO 31-10: `V54` (54 columnas sin nadie que las dibuje). (x_x)
+            int cargados = chunksCargados(mc, sx, sz, nc);
+            boolean tapada = tapadaPorChunks(mc, sx, sz, nc, camX, camZ, cargados);
+
+            if (tapada) {
+                tapadasLocal++;
+                histTapada[cubo(dist)]++;
+                continue;
             }
 
-            int lado = ladoBloques(nivel);
-            int nc = ladoChunks(nivel);
-            int centroSx = LodSeccion.seccionDe(Mth.floor(camX), nivel);
-            int centroSz = LodSeccion.seccionDe(Mth.floor(camZ), nivel);
-
-            // Radio que cubre el borde exterior de la banda. La banda del nivel mas grueso no tiene
-            // fin (Float.MAX_VALUE), asi que se corta en RADIO: es el anillo que el presupuesto
-            // puede pagar, y pedir mas solo gasta iteracion. (o_-)
-            int radio = b[1] >= Float.MAX_VALUE / 2
-                    ? RADIO
-                    : Math.min(RADIO * 2, (int) Math.ceil(b[1] / lado) + 1);
-
-            if (radio < 0) {
-                radio = 0;
+            if (cargados == 0) {
+                // [DELTA] NADIE MAS DIBUJA ESTA COLUMNA (no hay chunk real): el LOD toma el relevo.
+                // Antes esto se llamaba "tapada" y el terreno no aparecia. (o_O)
+                sinCubrir++;
+                histVacia[cubo(dist)]++;
             }
 
-            int[] anillo = PaseadorCeldas.anillo(centroSx, centroSz, 0, radio);
+            // [DELTA] (2026-10-31) LA ALTURA DEL TERRENO: sin ella la distancia y el escorzo estan
+            // mal (el espectador va a 180 bloques de altura sobre un terreno que esta a 70). (o_O)
+            int altura = alturaTerreno(almacen, 0, sx, sz, syMin0, syMax0);
+            double cy = altura > 0 ? altura : (minY + maxY) * 0.5;
 
-            for (int i = 0; i < anillo.length; i += 2) {
-                int sx = anillo[i];
-                int sz = anillo[i + 1];
+            double dx = cx - ojoX;
+            double dy = cy - ojoY;
+            double dz = cz - ojoZ;
+            double d = Math.sqrt(dx * dx + dy * dy + dz * dz);
 
-                // La distancia al CENTRO de la seccion decide a que banda pertenece. (o_-)
-                double cx = (sx + 0.5) * lado;
-                double cz = (sz + 0.5) * lado;
-                double dist = Math.hypot(cx - camX, cz - camZ);
-
-                if (dist < b[0] || dist >= b[1]) {
-                    continue;
-                }
-
-                // [DELTA] (2026-10-31) LA COBERTURA LA DECIDE LA REALIDAD, NO LA GEOMETRIA. Ver
-                // `tapadaPorChunks`: con el circulo de la vista del cliente el LOD daba por
-                // cubierto un anillo de 64 bloques que el servidor NO habia enviado => un hueco
-                // entre el terreno real y el LOD. MEDIDO 31-10: `V54` (54 columnas sin nadie que las
-                // dibuje) en la banda 192..256. (x_x)
-                int cargados = chunksCargados(mc, sx, sz, nc);
-                boolean tapada = tapadaPorChunks(mc, sx, sz, nc, camX, camZ, cargados);
-
-                if (tapada) {
-                    tapadasLocal++;
-                    histTapada[cubo(dist)]++;
-                    continue;
-                }
-
-                if (cargados == 0) {
-                    // [DELTA] NADIE MAS DIBUJA ESTA COLUMNA (no hay chunk real): el LOD toma el
-                    // relevo. Antes esto se llamaba "tapada" y el terreno no aparecia. (o_O)
-                    sinCubrir++;
-                    histVacia[cubo(dist)]++;
-                }
-
-                // Se pide ANTES de mirar si hay datos: la primera vez no los hay (el deposito acaba
-                // de tirarlos) y sin pedirlo antes el pedido no llegaria nunca. Solo el nivel 0: es
-                // el unico que el deposito tira por defecto. (o_-)
-                if (nivel == 0 && pedidas.size() < MAX_PEDIDAS) {
-                    pedidas.add(PedidoLod.claveDeBloque(sx * lado, sz * lado));
-                }
-
-                // [DELTA] (D1) EL RESPALDO: el primer nivel, de este hacia arriba, que tenga datos.
-                int n = nivel;
-                int px = sx;
-                int pz = sz;
-
-                while (n <= NIVEL_MAX) {
-                    int syMin = LodSeccion.seccionDe(minY, n);
-                    int syMax = LodSeccion.seccionDe(maxY, n);
-
-                    // [DELTA] (2026-10-31) EL GRUPO ENTERO O NADA: si el padre va a este nivel, sus
-                    // cuatro hijos tambien (o el padre tapa el area del hijo: doble geometria). Es
-                    // la regla de Distant Horizons (el nivel es del nodo, no de la columna) y lo que
-                    // hace que el nivel 0 se de verdad en la costura. (o_O)
-                    if (almacen.hayColumna(n, px, pz, syMin, syMax)
-                            && grupoCompleto(almacen, n, px, pz, syMin, syMax)) {
-                        break;
-                    }
-
-                    n++;
-                    px = sx >> (n - nivel);
-                    pz = sz >> (n - nivel);
-                }
-
-                if (n > NIVEL_MAX) {
-                    // No hay datos en NINGUN nivel: esto si es un agujero, y se publica. (o_-)
-                    huerfanas++;
-                    histHuerfana[cubo(dist)]++;
-                    continue;
-                }
-
-                // [DELTA] (2026-10-31) EL NIVEL 0 DE LA BANDA 0: ¿estan los DATOS o los mata el
-                // corte? Con estos dos numeros se distingue de un vistazo: `n0Ok` = la columna
-                // tenia datos a nivel 0, `n0Sube` = no los tenia y hubo que subir al padre. (o_O)
-                if (nivel == 0) {
-                    if (n == 0) {
-                        n0Ok++;
-                    } else {
-                        n0Sube++;
-                    }
-                }
-
-                // [DELTA] (2026-10-31) El histograma marca la CANDIDATA (antes del corte por
-                // presupuesto): si aqui hay un cero donde deberia haber columnas, el problema es de
-                // DATOS (el productor no ha llegado), no del presupuesto. (o_O)
-                histDibuja[cubo(dist)]++;
-                elegidas.add(LodSeccion.clave(n, px, 0, pz));
+            if (d < 1.0) {
+                continue;
             }
+
+            // [DELTA] (2026-10-31) EL NIVEL POR LA DENSIDAD DE PIXELES: el mas fino cuyo voxel
+            // todavia se ve. (o_O)
+            int objetivo = nivelPorDensidad(focalX / d);
+
+            // Se pide ANTES de mirar si hay datos: la primera vez no los hay (el deposito acaba de
+            // tirarlos) y sin pedirlo antes el pedido no llegaria nunca. Solo el nivel 0: es el
+            // unico que el deposito tira por defecto. (o_-)
+            if (objetivo == 0 && pedidas.size() < MAX_PEDIDAS) {
+                pedidas.add(PedidoLod.claveDeBloque(sx * lado, sz * lado));
+            }
+
+            // [DELTA] (2026-10-31) EL PRIMER NIVEL QUE SE VE Y TIENE DATOS. Se empieza en el mas
+            // fino y se sube, pero NO se puede quedar mas fino que `objetivo` (ahi el detalle ya no
+            // se ve y la arena hace falta mas cerca). Y el grupo entero o nada. (o_O)
+            int n = 0;
+            int px = sx;
+            int pz = sz;
+
+            while (n <= NIVEL_MAX) {
+                int syMin = LodSeccion.seccionDe(minY, n);
+                int syMax = LodSeccion.seccionDe(maxY, n);
+
+                if (n >= objetivo
+                        && almacen.hayColumna(n, px, pz, syMin, syMax)
+                        && grupoCompleto(almacen, n, px, pz, syMin, syMax)) {
+                    break;
+                }
+
+                n++;
+                px >>= 1;
+                pz >>= 1;
+            }
+
+            if (n > NIVEL_MAX) {
+                // No hay datos en NINGUN nivel: esto si es un agujero, y se publica. (o_-)
+                huerfanas++;
+                histHuerfana[cubo(dist)]++;
+                continue;
+            }
+
+            // [DELTA] (2026-10-31) ¿ACABO EN NIVEL 0? (la sonda distingue "no hay data" de "el
+            // nivel 0 no se ve ahi" de "el corte se lo comio"). (o_O)
+            if (n == 0) {
+                n0Ok++;
+            } else {
+                n0Sube++;
+            }
+
+            histDibuja[cubo(dist)]++;
+
+            long clave = LodSeccion.clave(n, px, 0, pz);
+            elegidas.add(clave);
+            COBERTURA.put(clave, coberturaDe(almacen, n, px, pz, minY, maxY));
         }
+
+        // [DELTA] (2026-10-31) LA COBERTURA MEDIA (para la sonda: sin numero no se sabe si el
+        // reparto por pixeles esta haciendo algo). (o_O)
+        double suma = 0;
+        for (double c : COBERTURA.values()) {
+            suma += c;
+        }
+        coberturaMedia = COBERTURA.isEmpty() ? 0 : suma / COBERTURA.size();
 
         return presupuestar(almacen, mc, elegidas, camX, camZ, vistaBloques);
     }
@@ -876,86 +1009,141 @@ public final class FuenteAlmacen {
      * vanilla; (3) al subir de nivel los DATOS no estan garantizados — el mip puede no existir
      * todavia —, asi que se comprueba `hayColumna` en el nivel de destino. (x_x)</p>
      */
+    /**
+     * [DELTA] (2026-10-31) EL PRESUPUESTO DE LA ARENA, POR COBERTURA (los pixeles, no la distancia).
+     *
+     * <p><b>EL CAMBIO.</b> Antes el presupuesto se repartia por NIVEL con un reparto fijo
+     * ({@code REPARTO = {45, 30, 25}}: el 45 % para el nivel 0, el 30 % para el 1...). O sea, la
+     * arena se gastaba por una regla ciega que no tenia nada que ver con lo que se ve. Ahora se
+     * gasta en las celdas que <b>MAS PIXELES CUBREN</b>: la cobertura es el area proyectada de la
+     * huella de la celda ({@code L^2 * cos * focalX * focalY / d^2}).</p>
+     *
+     * <p><b>POR QUE ESTO ES LO QUE EL GENERAL PIDIO (31-10).</b> Las esquinas de la pantalla
+     * cubren un cuarto de la pantalla: con el reparto por nivel caia en el nivel 2 por el mero hecho
+     * de estar lejos, y se veia feisimo. Con la cobertura, la esquina compite por la arena con su
+     * peso real en pixeles.</p>
+     *
+     * <p><b>EL DETALLE QUE IMPORTA: LA PRIORIDAD ES POR BLOQUE DE LA CELDA BASE.</b> Un padre y sus
+     * hijos cubren el MISMO terreno, asi que su prioridad por bloque es igual; el desempate por el
+     * orden de insercion hace que se dibuje primero el HIJO (el mas fino) y solo si no cabe el
+     * PADRE (mas barato, mas tosco). Sin esto, el padre (4 veces mas pixeles) se drew primero y el
+     * corte se comia a los hijos: se pagaba el padre y se dibujaba el tosco. (x_x)</p>
+     *
+     * <p>Se mantiene el respaldo: lo que no cabe <b>baja al padre</b>, de modo que no se pierde
+     * TERRENO, solo detalle. Y el corte final quita la doble geometria.</p>
+     */
+    /**
+     * [DELTA] (2026-10-31) EL PRESUPUESTO DE LA ARENA, REPARTIDO POR LA DEMANDA (los pixeles).
+     *
+     * <p><b>EL CAMBIO.</b> Antes el presupuesto se repartia por NIVEL con un reparto fijo
+     * ({@code REPARTO = {45, 30, 25}}: el 45 % para el nivel 0, el 30 % para el 1...). Con el nivel
+     * decidido por la pantalla, ese reparto a ciegas es doblemente malo: (a) no tiene nada que ver
+     * con lo que se ve, y (b) MEDIDO 31-10, el nivel 0 se comia el 100 % de la arena
+     * ({@code porNivel=33/2/1}: 33 columnas finas y solo 3 en todo el fondo) y el LOD se quedaba
+     * con el ALCANCE en 267 bloques, con el horizonte en el vacio.</p>
+     *
+     * <p><b>AHORA: LA DEMANDA.</b> Cada nivel pide los pixeles que pide (la cobertura de sus
+     * columnas) y la arena se reparte en esa proporcion. Con eso el fondo (que pide pocos pixeles
+     * POR COLUMNA pero son muchas) recibe su parte y el LOD vuelve a llegar lejos, sin que la
+     * costura pierda el detalle fino.</p>
+     *
+     * <p>Dentro de cada nivel, el orden es por COBERTURA (la celda que mas pixeles cubre va
+     * primero): la distancia no es lo que se ve, los pixeles si.</p>
+     *
+     * <p>Se mantiene el respaldo: lo que no cabe <b>baja al padre</b> (se pierde detalle, no
+     * terreno) y el corte final quita la doble geometria.</p>
+     */
     private static List<Long> presupuestar(Almacen almacen, Minecraft mc, Set<Long> candidatas,
                                            double camX, double camZ, int vistaBloques) {
         // [DELTA] Coste tipico por columna cuando no hay historial. MEDIDO 31-10 con el greedy:
         // nivel 0 ~9.800, nivel 1 ~7.700, nivel 2 ~5.000. (o_-)
         final int[] tipico = {9_800, 7_700, 5_000};
 
-        List<Set<Long>> propios = new ArrayList<>();
-        List<Set<Long>> padres = new ArrayList<>();
+        Set<Long> plan = new java.util.LinkedHashSet<>();
+        long[] gastado = new long[3];
+        long gastadoTotal = 0;
 
-        for (int n = 0; n <= NIVEL_MAX; n++) {
-            propios.add(new java.util.LinkedHashSet<>());
-            padres.add(new java.util.LinkedHashSet<>());
+        // [DELTA] (2026-10-31) LA DEMANDA DE CADA NIVEL: los pixeles que pide. (o_O)
+        double[] demanda = new double[3];
+        double total = 0;
+
+        for (long k : candidatas) {
+            int n = Math.min(LodSeccion.nivelDeClave(k), 2);
+            double c = COBERTURA.getOrDefault(k, 0.0);
+            demanda[n] += c;
+            total += c;
+        }
+
+        if (total <= 0.0) {
+            total = 1.0;
+        }
+
+        // [DELTA] (2026-10-31) LAS COLAS POR NIVEL, ordenadas por cobertura (la mas grande
+        // primero). (o_O)
+        List<Candid>[] colas = new List[3];
+
+        for (int n = 0; n < 3; n++) {
+            colas[n] = new ArrayList<>();
         }
 
         for (long k : candidatas) {
-            propios.get(LodSeccion.nivelDeClave(k)).add(k);
+            int n = Math.min(LodSeccion.nivelDeClave(k), 2);
+            colas[n].add(new Candid(k, prioridad(k), 0));
         }
 
-        // El reparto se calcula sobre los niveles que de verdad hay (con BANDA0=0 no hay nivel 0, y
-        // reservarle su 45 % dejaria al nivel 1 con el 30 % del presupuesto). (o_-)
-        int activos = 0;
+        for (int n = 0; n < 3; n++) {
+            colas[n].sort(POR_PRIORIDAD);
+        }
+
+        int[] secuencia = {0};
 
         for (int n = 0; n <= NIVEL_MAX; n++) {
-            if (!propios.get(n).isEmpty()) {
-                activos += REPARTO[Math.min(n, 2)];
-            }
-        }
+            int idx = Math.min(n, 2);
+            long tope = (long) (PRESUPUESTO * (demanda[idx] / total));
 
-        if (activos <= 0) {
-            activos = 1;
-        }
+            for (Candid cand : colas[idx]) {
+                long k = cand.clave();
 
-        Set<Long> plan = new java.util.LinkedHashSet<>();
-        int[] gastado = new int[3];
-
-        for (int n = 0; n <= NIVEL_MAX; n++) {
-            int tope = (int) ((long) PRESUPUESTO * REPARTO[Math.min(n, 2)] / activos);
-
-            // PADRES PRIMERO: lo que se cayo del nivel de al lado esta mas CERCA que los candidatos
-            // propios de este. Si el presupuesto se acaba, lo que se pierde tiene que ser lo de
-            // FUERA, nunca un agujero pegado al jugador. (x_x)
-            List<Long> cola = new ArrayList<>(padres.get(n));
-            cola.addAll(propios.get(n));
-
-            for (long k : cola) {
                 if (plan.contains(k)) {
                     continue;
                 }
 
+                int nl = LodSeccion.nivelDeClave(k);
                 int sx = LodSeccion.sxDeClave(k);
                 int sz = LodSeccion.szDeClave(k);
 
-                if (tapadaPorChunks(mc, sx, sz, ladoChunks(n), camX, camZ)) {
+                if (tapadaPorChunks(mc, sx, sz, ladoChunks(nl), camX, camZ)) {
                     continue;   // vanilla ya lo cubre entero (o_-)
                 }
 
-                if (!almacen.hayColumna(n, sx, sz, LodSeccion.seccionDe(mc.level.getMinBuildHeight(), n),
-                        LodSeccion.seccionDe(mc.level.getMaxBuildHeight() - 1, n))) {
-                    // Subir de nivel no garantiza datos: el mip puede no estar todavia. (o_-)
-                    subir(almacen, k, n, mc, camX, camZ, vistaBloques, padres);
+                if (!almacen.hayColumna(nl, sx, sz,
+                        LodSeccion.seccionDe(mc.level.getMinBuildHeight(), nl),
+                        LodSeccion.seccionDe(mc.level.getMaxBuildHeight() - 1, nl))) {
+                    // Subir de nivel no garantiza datos: el mip puede no existir todavia. (o_-)
+                    subir(almacen, k, nl, mc, camX, camZ, vistaBloques, colas, secuencia);
                     continue;
                 }
 
                 Entrada cacheada = CACHE.get(k);
                 int coste = cacheada != null && cacheada.vertices() > 0
                         ? cacheada.vertices()
-                        : tipico[Math.min(n, 2)];
+                        : tipico[Math.min(nl, 2)];
 
-                if (gastado[Math.min(n, 2)] + coste <= tope) {
-                    gastado[Math.min(n, 2)] += coste;
-                    if (n == 0) {
+                if (gastado[idx] + coste <= tope && gastadoTotal + coste <= PRESUPUESTO) {
+                    gastado[idx] += coste;
+                    gastadoTotal += coste;
+                    plan.add(k);
+
+                    if (nl == 0) {
                         n0Plan++;
                     }
-                    plan.add(k);
                 } else {
-                    if (n == 0) {
+                    if (nl == 0) {
                         n0Presup++;
                     }
+
                     // No cabe aqui: el PADRE dibuja esta area (mas grueso, menos detalle, sin hueco).
-                    subir(almacen, k, n, mc, camX, camZ, vistaBloques, padres);
+                    subir(almacen, k, nl, mc, camX, camZ, vistaBloques, colas, secuencia);
                 }
             }
         }
@@ -964,7 +1152,55 @@ public final class FuenteAlmacen {
     }
 
     /**
+     * [DELTA] (2026-10-31) UNA CANDIDATA DEL REPARTO: la clave, su prioridad y su orden de llegada.
+     *
+     * <p>El orden es el desempate: un padre y sus hijos tienen la MISMA prioridad (cubren el mismo
+     * terreno) y el que se inserto primero es el hijo, que es el mas fino. (o_O)</p>
+     */
+    private record Candid(long clave, double prioridad, int orden) {
+    }
+
+    /** [DELTA] (2026-10-31) El comparador: primero la cobertura, luego el orden de llegada. (o_-) */
+    private static final java.util.Comparator<Candid> POR_PRIORIDAD = (a, b) -> {
+        int c = Double.compare(b.prioridad(), a.prioridad());
+        return c != 0 ? c : Integer.compare(a.orden(), b.orden());
+    };
+
+    /**
+     * [DELTA] (2026-10-31) LA PRIORIDAD DE UNA COLUMNA: los pixeles que cubre POR BLOQUE BASE.
+     *
+     * <p>Por bloque base (y no la cobertura entera) para que un padre y sus hijos valgan lo mismo:
+     * cubren el mismo terreno. (o_O)</p>
+     */
+    private static double prioridad(long clave) {
+        int n = LodSeccion.nivelDeClave(clave);
+        double cob = COBERTURA.getOrDefault(clave, 0.0);
+        return cob / Math.pow(4.0, n);
+    }
+
+    /**
+     * [DELTA] (2026-10-31) UNA CANDIDATA DEL REPARTO: la clave, su prioridad y su orden de llegada.
+     *
+     * <p>El orden es el desempate: un padre y sus hijos tienen la MISMA prioridad (cubren el mismo
+     * terreno) y el que se inserto primero es el hijo, que es el mas fino. (o_O)</p>
+     */
+
+    /**
      * [DELTA] (2026-10-31, D1) Deja esta columna al primer nivel MAS GRUESO que tenga datos.
+     *
+     * <p>No basta con `n + 1`: los mips se construyen por celda y el padre puede no existir
+     * todavia, asi que se sube hasta encontrar uno que si. Si no hay ninguno, es una huerfana y se
+     * publica. (o_-)</p>
+     */
+    /**
+     * [DELTA] (2026-10-31) Deja esta columna al primer nivel MAS GRUESO que tenga datos.
+     *
+     * <p>No basta con `n + 1`: los mips se construyen por celda y el padre puede no existir
+     * todavia, asi que se sube hasta encontrar uno que si. Si no hay ninguno, es una huerfana y se
+     * publica. (o_-)</p>
+     */
+    /**
+     * [DELTA] (2026-10-31) Deja esta columna al primer nivel MAS GRUESO que tenga datos.
      *
      * <p>No basta con `n + 1`: los mips se construyen por celda y el padre puede no existir
      * todavia, asi que se sube hasta encontrar uno que si. Si no hay ninguno, es una huerfana y se
@@ -972,7 +1208,7 @@ public final class FuenteAlmacen {
      */
     private static void subir(Almacen almacen, long k, int n, Minecraft mc,
                               double camX, double camZ, int vistaBloques,
-                              List<Set<Long>> padres) {
+                              List<Candid>[] colas, int[] secuencia) {
         int sx = LodSeccion.sxDeClave(k);
         int sz = LodSeccion.szDeClave(k);
         int minY = mc.level.getMinBuildHeight();
@@ -1003,7 +1239,15 @@ public final class FuenteAlmacen {
             return;
         }
 
-        padres.get(m).add(LodSeccion.clave(m, px, 0, pz));
+        long clave = LodSeccion.clave(m, px, 0, pz);
+
+        // [DELTA] (2026-10-31) La cobertura del padre (el mismo terreno que sus hijos, pero en un
+        // solo nodo): sin ella el padre entraria en la cola sin prioridad. (o_O)
+        COBERTURA.putIfAbsent(clave, coberturaDe(almacen, m, px, pz, minY, maxY));
+
+        // [DELTA] (2026-10-31) El padre va a la cola de SU nivel (el mas grueso), que es la que
+        // paga su presupuesto: asi el fondo no se come la arena de la costura. (o_O)
+        colas[Math.min(m, 2)].add(new Candid(clave, prioridad(clave), secuencia[0]++));
     }
 
     /**
@@ -1271,14 +1515,17 @@ public final class FuenteAlmacen {
     /** Linea de sonda: QUE corrio, no solo que corrio. (o_-) */
     public static String report() {
         return String.format(
-                "almacen=%s nivel<=%d banda0=%d banda1=%d radio=%d columnas=%d reusadas=%d"
+                "almacen=%s nivel<=%d radio=%d columnas=%d reusadas=%d"
                         + " tapadas=%d sinDatos=%d huerfanas=%d saltadas=%d verts=%d ms=%d"
-                        + " porNivel=%d/%d/%d cerca=%d lejos=%d sinCubrir=%d n0Ok=%d n0Sube=%d n0Plan=%d n0Corte=%d n0Presup=%d frontera=%d",
-                ON ? "on" : "off", NIVEL_MAX, BANDA0, BANDA1, RADIO, columnas, reusadas, tapadas,
+                        + " porNivel=%d/%d/%d cerca=%d lejos=%d sinCubrir=%d"
+                        + " n0Ok=%d n0Sube=%d n0Plan=%d n0Corte=%d n0Presup=%d frontera=%d"
+                        + " focal=%.0f cobertura=%.0f",
+                ON ? "on" : "off", NIVEL_MAX, RADIO, columnas, reusadas, tapadas,
                 sinDatos, huerfanas, saltadas, vertices, ms,
                 porNivel[0], porNivel[1], porNivel[2],
-                masCerca == Integer.MAX_VALUE ? -1 : masCerca, masLejos, sinCubrir, n0Ok, n0Sube, n0Plan, n0Corte, n0Presup,
-                (int) Math.round(frontera))
+                masCerca == Integer.MAX_VALUE ? -1 : masCerca, masLejos, sinCubrir,
+                n0Ok, n0Sube, n0Plan, n0Corte, n0Presup, (int) Math.round(frontera),
+                focalX, coberturaMedia)
                 + " " + histograma();
     }
 

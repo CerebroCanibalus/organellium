@@ -8,8 +8,8 @@ rem
 rem LO QUE CORRE (y por que cada cosa):
 rem   lod.draw=true          el dibujo del LOD (LodRenderer.ON). Sin esto no se dibuja nada.
 rem   lod.almacen=true       el LOD que lee VOXELS del almacen en vez de mapas de altura.
-rem   lod.almacen.nivel=2    habilita los niveles 0, 1 y 2.
-rem   lod.almacen.banda0=64  nivel 0 (1 bloque por voxel) en la corona de 64 bloques: los ARBOLES.
+rem   DENSIDAD DE PIXELES (el area en pantalla), no por bandas de distancia.
+rem   lod.almacen.nivel=2    los tres niveles (0, 1 y 2). El nivel por columna lo decide ahora la
 rem   paseador=true          pide celdas que NUNCA fueron chunk. Sin esto el anillo esta vacio.
 rem   lod.enabled NO se pasa: ese es el productor VIEJO (mapas de altura) y aqui se mide el nuevo.
 rem
@@ -96,7 +96,7 @@ rem     configuracion en la que `organellium.dano` se habia leido como AUSENTE, 
 rem     quedaba en el daemon (landmine 9 en su forma mas pura): el banco publicaba `flag=off` sin
 rem     decir nada. El cache guarda el VALOR de las props leidas, asi que un `-D` nuevo no lo
 rem     invalida. Con el cache off, cada `-D` se lee en fresco. (x_x)
-call .\gradlew.bat --offline --no-configuration-cache :organellium-neoforge:runClient -Dorganellium.benchmark.expected=true -Dorganellium.lod.draw=true -Dorganellium.lod.almacen=true -Dorganellium.lod.almacen.nivel=2 -Dorganellium.lod.almacen.banda0=64 -Dorganellium.paseador=true -Dorganellium.paseador.radio=8 -Dorganellium.shot.altura=180 -Dorganellium.shot.pitch=10 -Dorganellium.shot.sinNubes=true %EXTRA% > "%OUT%" 2>&1
+call .\gradlew.bat --offline --no-configuration-cache :organellium-neoforge:runClient -Dorganellium.benchmark.expected=true -Dorganellium.lod.draw=true -Dorganellium.lod.almacen=true -Dorganellium.lod.almacen.nivel=2 -Dorganellium.paseador=true -Dorganellium.paseador.radio=8 -Dorganellium.shot.altura=180 -Dorganellium.shot.pitch=10 -Dorganellium.shot.sinNubes=true %EXTRA% > "%OUT%" 2>&1
 
 if not exist "%SALIDA%\screenshots\%TAG%.png" (
     echo [d1] FALLO: no dejo captura. Ver %OUT%
