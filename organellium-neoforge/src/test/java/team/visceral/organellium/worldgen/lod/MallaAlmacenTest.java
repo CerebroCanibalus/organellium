@@ -61,6 +61,59 @@ class MallaAlmacenTest {
         assertEquals(0, m.nIndices());
     }
 
+    /**
+     * [DELTA] (2026-10-31) LA MASCARA DE CUADRANTES: lo que el chunk ya dibuja NO se emite.
+     *
+     * <p>Es la regla de Voxy en el borde: el fino sale del chunk real y el LOD solo pone lo que
+     * falta. Sin la mascara, el borde se dibuja dos veces y las dos superficies (almacen vs vanilla)
+     * se cruzan en RAYAS: MEDIDO 31-10 en la captura, la nieve del borde salia rayada. (x_x)</p>
+     *
+     * <p>Se mide con una seccion LLENA: sin mascara son 6 caras por seccion (la tapa de arriba y la
+     * de abajo mas cuatro paredes); con los CUATRO cuadrantes tapados, cero; con DOS tapados, la
+     * mitad de lo que caiga en esos cuadrantes. (o_-)</p>
+     */
+    @Test
+    void laMascaraQuitaLosCuadrantesQueYaDibujaElChunk() {
+        // Cuatro voxeles SUELTOS, uno por cuadrante y separados (sin caras compartidas): cada uno
+        // aporta 6 quads de 4 vertices = 24. Asi el test mide el cuadrante, no el greedy. (o_-)
+        LodSeccion s = new LodSeccion(0, 0, 0, 0);
+        s.poner(4, 4, 4, piedra());     // cuadrante 0 (-x,-z)
+        s.poner(20, 4, 4, piedra());    // cuadrante 1 (+x,-z)
+        s.poner(4, 4, 20, piedra());    // cuadrante 2 (-x,+z)
+        s.poner(20, 4, 20, piedra());   // cuadrante 3 (+x,+z)
+
+        LodMalla.Malla sin = MallaAlmacen.construir(List.of(s), List.of(s), 100_000, 0);
+        assertNotNull(sin);
+        assertEquals(4 * 24, sin.nVertices(), "cuatro voxeles, 24 vertices cada uno");
+
+        LodMalla.Malla tapado0 = MallaAlmacen.construir(List.of(s), List.of(s), 100_000, 0b0001);
+        assertNotNull(tapado0);
+        assertEquals(3 * 24, tapado0.nVertices(), "el cuadrante 0 lo dibuja el chunk: sobran 24");
+
+        LodMalla.Malla tapados = MallaAlmacen.construir(List.of(s), List.of(s), 100_000, 0b1010);
+        assertNotNull(tapados);
+        assertEquals(2 * 24, tapados.nVertices(), "los cuadrantes 1 y 3 sobran");
+    }
+
+    /**
+     * [DELTA] (2026-10-31) UN QUAD QUE CRUZA LA FRONTERA SE EMITE ENTERO (nunca un agujero).
+     *
+     * <p>El greedy funde un llano en un solo quad de 32x32. Si se decidiera por el CENTRO, ese quad
+     * caeria en el cuadrante (1,1) y al taparlo se tiraria ENTERO: un agujero de 32x32 en los otros
+     * tres cuadrantes. Un agujero es mucho peor que un solape, asi que la regla es conservadora.
+     * (x_x)</p>
+     */
+    @Test
+    void unQuadQueCruzaLaFronteraSeEmiteEntero() {
+        LodSeccion llena = llena(0, 0, 0, 0);
+
+        LodMalla.Malla todo = MallaAlmacen.construir(List.of(llena), List.of(llena), 100_000, 0b1111);
+
+        assertNotNull(todo);
+        assertTrue(todo.nVertices() > 0,
+                "una seccion LLENA se funde en quads que cruzan: se emiten (solape, no agujero)");
+    }
+
     /** Un voxel suelto: 6 caras = 24 vertices y 36 indices (dos triangulos por quad). (o_-) */
     @Test
     void unVoxelDaSeisQuads() {

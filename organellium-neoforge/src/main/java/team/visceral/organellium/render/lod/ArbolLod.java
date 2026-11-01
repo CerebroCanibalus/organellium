@@ -69,6 +69,24 @@ public final class ArbolLod {
         /** ¿El terreno real (los chunks cargados) cubre este nodo entero? (o_-) */
         boolean tapada(int nivel, int sx, int sz);
 
+        /**
+         * [DELTA] (2026-10-31) ¿El nodo esta cubierto A MEDIAS por los chunks reales?
+         *
+         * <p>Es la pregunta que faltaba, y su ausencia era EL CORTE que se ve entre el terreno real y
+         * el LOD: una celda parcialmente cubierta se resolvia con "el chunk que mira a la camara" y,
+         * con celdas de 128 bloques, eso dejaba hasta <b>128 bloques sin que los dibujara nadie</b>.
+         * MEDIDO 31-10 con el histograma: `192-256:D1` y `256-320:D15` (16 columnas en 128 bloques)
+         * cuando a 320-384 ya habia `D61`. El usuario lo describio como "chunks invisibles en medio",
+         * que es literalmente lo que era. (x_x)</p>
+         *
+         * <p>La respuesta correcta es la de Voxy: el borde se <b>refina</b> hasta el nivel 0 y se
+         * dibuja desde el almacen (que tiene los mismos bloques que el chunk), asi que el LOD
+         * <b>conecta</b> con el terreno real en vez de empezar detras. (o_O)</p>
+         */
+        default boolean parcial(int nivel, int sx, int sz) {
+            return false;
+        }
+
         /** La distancia al nodo (en bloques), para el nivel que pide la pantalla. (o_-) */
         double distancia(int nivel, int sx, int sz);
 
@@ -270,9 +288,20 @@ public final class ArbolLod {
 
         int ideal = nivelIdeal(pixelesPorBloque, nivelMax);
 
+        // [DELTA] (2026-10-31) EL BORDE SE REFINA HASTA EL NIVEL 0, SIEMPRE.
+        //
+        // Una celda cubierta A MEDIAS por los chunks reales no puede dibujarse entera (su parte
+        // cubierta se solaparia con el terreno real) ni saltarse (la parte NO cubierta se quedaria
+        // sin que la dibuje nadie: ese era el corte). La unica salida es BAJAR: se subdivide hasta
+        // el nivel 0, donde el solape es de 32 bloques como mucho y la geometria sale del mismo
+        // almacen que el chunk, asi que el LOD CONECTA con el terreno real. Es la regla de Voxy (el
+        // fino sale del chunk real). MEDIDO 31-10: sin esto, `192-256:D1` y `256-320:D15` — 128
+        // bloques con 16 columnas, o sea un HUECO del ancho de una celda de nivel 2. (x_x)
+        boolean refinar = n > 0 && c.parcial(n, sx, sz);
+
         // 5. ¿ES DEMASIADO GRUESO? -> SUBDIVIDIR EN LOS 4 HIJOS (el grupo entero o nada)
         //    OJO: el signo (n > ideal) y la direccion (n-1). Ver las trampas 1 y 2 de la cabecera.
-        if (n > ideal && n > 0) {
+        if ((n > ideal || refinar) && n > 0) {
             // LOS 4 HIJOS, DE CERCA A LEJOS (el presupuesto se gasta en lo que mas se ve).
             int[][] orden = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
 

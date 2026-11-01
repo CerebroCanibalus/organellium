@@ -73,6 +73,27 @@ class LodArbolTest {
             return COSTO[nivel];
         }
 
+        /** [DELTA] (2026-10-31) Los nodos cubiertos A MEDIAS por los chunks reales. (o_-) */
+        final Set<String> parciales = new HashSet<>();
+
+        @Override
+        public boolean parcial(int nivel, int sx, int sz) {
+            return parciales.contains(clave(nivel, sx, sz));
+        }
+
+        /** [DELTA] (2026-10-31) Marca el arbol ENTERO como cubierto a medias. (o_-) */
+        void parcialArbol(int nivel, int sx, int sz, int niveles) {
+            parciales.add(clave(nivel, sx, sz));
+
+            if (niveles > 0) {
+                for (int dx = 0; dx < 2; dx++) {
+                    for (int dz = 0; dz < 2; dz++) {
+                        parcialArbol(nivel - 1, (sx << 1) + dx, (sz << 1) + dz, niveles - 1);
+                    }
+                }
+            }
+        }
+
         /** [DELTA] (2026-10-31) La cobertura MEDIDA de este nodo (0 = sin medida). (o_-) */
         @Override
         public double coberturaPx(int nivel, int sx, int sz) {
@@ -351,5 +372,51 @@ class LodArbolTest {
 
         assertEquals(16, plan.porNivel[0], "sin medida manda la distancia (16 de nivel 0)");
         sinPadreNiHijo(plan.nodos);
+    }
+
+    /**
+     * [DELTA] (2026-10-31) EL BORDE SE REFINA HASTA EL NIVEL 0 (el corte que vio el General).
+     *
+     * <p>Una celda cubierta A MEDIAS por los chunks reales no se puede dibujar entera (su parte
+     * cubierta se solapa con el terreno real) ni saltar (la parte no cubierta se queda sin nadie que
+     * la dibuje: ese era el corte). Se REFINA hasta el nivel 0, donde el solape es de 32 bloques y
+     * la geometria sale del mismo almacen que el chunk.</p>
+     *
+     * <p>Se usa un focal MINUSCULO a proposito: sin la regla de cobertura el arbol no bajaria de
+     * nivel (diria "esto es nivel 2 de sobra"). Si el plan baja igual, es la COBERTURA la que manda,
+     * no la pantalla. (o_O)</p>
+     */
+    @Test
+    void unaCeldaCubiertaAMediasSeRefinaHastaElNivelCero() {
+        Fuente f = new Fuente();
+        f.conDatos(2, 0, 0, 2);
+        f.parcialArbol(2, 0, 0, 2);
+
+        ArbolLod.Plan plan = ArbolLod.planificar(f, 0.01, 2,
+                new int[]{0}, new int[]{0}, tope(100_000, 100_000, 100_000), null);
+
+        assertEquals(16, plan.porNivel[0], "una celda a medias se refina hasta el nivel 0");
+        assertEquals(0, plan.porNivel[2], "la raiz NO se dibuja: su parte no cubierta quedaria a medias");
+        sinPadreNiHijo(plan.nodos);
+    }
+
+    /**
+     * [DELTA] (2026-10-31) UNA CELDA TAPADA ENTERA NO SE DIBUJA (nada de doble geometria).
+     *
+     * <p>Es la otra mitad de la regla: si los chunks cubren el nodo ENTERO, el LOD no pinta nada
+     * ahi. Sin esto el LOD se dibujaria debajo del terreno real y el z-buffer decidiria el empate
+     * (z-fighting). (o_-)</p>
+     */
+    @Test
+    void unaCeldaTapadaEnteraNoSeDibuja() {
+        Fuente f = new Fuente();
+        f.conDatos(2, 0, 0, 2);
+        f.tapadas.add("2:0:0");
+
+        ArbolLod.Plan plan = ArbolLod.planificar(f, 0.01, 2,
+                new int[]{0}, new int[]{0}, tope(100_000, 100_000, 100_000), null);
+
+        assertEquals(0, plan.nodos.size(), "el terreno real la cubre: el LOD no pinta nada");
+        assertEquals(0, plan.huecos.size(), "y NO es un hueco: esta tapada");
     }
 }

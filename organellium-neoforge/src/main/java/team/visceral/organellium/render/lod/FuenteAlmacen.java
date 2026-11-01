@@ -165,6 +165,9 @@ public final class FuenteAlmacen {
     private static int vacias;
     private static int tapadasLocal;
 
+    /** [DELTA] (2026-10-31) Nodos cubiertos A MEDIAS por los chunks (los que se refinan). (o_-) */
+    private static int parciales;
+
     /**
      * [DELTA] (2026-10-31, D1) Columnas sin datos en NINGUN nivel, ni siquiera subiendo al padre.
      *
@@ -712,6 +715,7 @@ public final class FuenteAlmacen {
         noCaben = 0;
         vacias = 0;
         tapadasLocal = 0;
+        parciales = 0;
         huerfanas = 0;
         sinCubrir = 0;
         n0Ok = 0;
@@ -1113,9 +1117,39 @@ public final class FuenteAlmacen {
                     LodSeccion.seccionDe(maxY, nivel));
         }
 
+        /**
+         * [DELTA] (2026-10-31) CHUNKS CARGADOS DEL NODO, CONTADOS UNA VEZ POR PASADA.
+         *
+         * <p>`tapada` y `parcial` preguntan lo mismo del mismo nodo (y el arbol los llama
+         * seguidos), y a nivel 2 eso son 64 `hasChunk` por nodo: contarlo dos veces doblaria el
+         * coste del plan por nada. (o_-)</p>
+         */
+        private final java.util.Map<Long, Integer> cargados = new java.util.HashMap<>();
+
+        private int cargados(int nivel, int sx, int sz) {
+            long k = LodSeccion.clave(nivel, sx, 0, sz);
+            Integer v = cargados.get(k);
+
+            if (v == null) {
+                v = chunksCargados(mc, sx, sz, ladoChunks(nivel));
+                cargados.put(k, v);
+            }
+
+            return v;
+        }
+
+        /**
+         * [DELTA] (2026-10-31) SOLO CUENTA COMO TAPADA LA CELDA ENTERA.
+         *
+         * <p>Antes una celda A MEDIAS se resolvia con el chunk que mira a la camara, y con celdas de
+         * 128 bloques eso dejaba hasta 128 bloques sin que los dibujara nadie (el corte que reporto
+         * el General: "como si entre medio tuvieran chunks invisibles"). Ahora la parcial NO se
+         * resuelve aqui: se refina en el arbol (`parcial`) hasta el nivel 0. (x_x)</p>
+         */
         @Override
         public boolean tapada(int nivel, int sx, int sz) {
-            boolean t = tapadaPorChunks(mc, sx, sz, ladoChunks(nivel), camX, camZ);
+            int nc = ladoChunks(nivel);
+            boolean t = cargados(nivel, sx, sz) == nc * nc;
 
             if (t) {
                 tapadasLocal++;
@@ -1123,6 +1157,20 @@ public final class FuenteAlmacen {
             }
 
             return t;
+        }
+
+        /** [DELTA] (2026-10-31) Cubierta a medias: el arbol la refina hasta el nivel 0. (o_O) */
+        @Override
+        public boolean parcial(int nivel, int sx, int sz) {
+            int nc = ladoChunks(nivel);
+            int c = cargados(nivel, sx, sz);
+
+            if (c > 0 && c < nc * nc) {
+                parciales++;
+                return true;
+            }
+
+            return false;
         }
 
         @Override
@@ -1354,7 +1402,11 @@ public final class FuenteAlmacen {
                 return;
             }
 
-            long firma = firma(columna);
+            // [DELTA] (2026-10-31) LA MASCARA ENTRA EN LA FIRMA: si un chunk se carga o se va, la malla
+            // tiene que remallarse (si no, se reusaria la de antes y el borde quedaria con el hueco o con
+            // el solape de la mascara vieja). (x_x)
+            int mascara = mascaraDeChunks(mc, nivel, sx, sz);
+            long firma = firma(columna, mascara);
             Entrada vieja = CACHE.get(claveColumna);
 
             // [DELTA] LA MISMA FIRMA => EL MISMO HANDLE. No se remalla ni se resube: es lo que
@@ -1374,7 +1426,7 @@ public final class FuenteAlmacen {
                 CACHE.remove(claveColumna);
             }
 
-            LodMalla.Malla malla = MallaAlmacen.construir(columna, caja, MAX_POR_COLUMNA);
+            LodMalla.Malla malla = MallaAlmacen.construir(columna, caja, MAX_POR_COLUMNA, mascara);
 
             if (malla == null || malla.nVertices() <= 0) {
                 noCaben++;
@@ -1466,11 +1518,43 @@ public final class FuenteAlmacen {
     }
 
     /**
+     * [DELTA] (2026-10-31) QUE CUADRANTES DE LA CELDA YA DIBUJA EL TERRENO REAL.
+     *
+     * <p>Solo aplica al nivel 0, que es donde una celda son exactamente 2x2 chunks (32 bloques, 16
+     * por chunk): ahi el chunk y el cuadrante coinciden al bloque. En niveles mas gruesos la celda
+     * son 4x4 u 8x8 chunks y el arbol ya la refina (`ArbolLod.parcial`), asi que aqui no hay nada
+     * que enmascarar. (o_-)</p>
+     *
+     * <p>Sin esto, el borde se dibujaba DOS veces (el chunk y el LOD) y las dos superficies, que no
+     * son identicas, se cruzaban en rayas. MEDIDO 31-10 en la captura: la nieve del borde salia
+     * rayada. (x_x)</p>
+     */
+    private static int mascaraDeChunks(Minecraft mc, int nivel, int sx, int sz) {
+        if (nivel != 0 || mc.level == null) {
+            return 0;
+        }
+
+        int cx0 = sx * ladoChunks(0);
+        int cz0 = sz * ladoChunks(0);
+        int mascara = 0;
+
+        for (int i = 0; i < 2; i++) {
+            for (int j = 0; j < 2; j++) {
+                if (mc.level.getChunkSource().hasChunk(cx0 + i, cz0 + j)) {
+                    mascara |= 1 << (i | (j << 1));
+                }
+            }
+        }
+
+        return mascara;
+    }
+
+    /**
      * Firma del contenido de la columna: `clave` y `noAire` de cada seccion. Si cambia, se remalla.
      * No es criptografica: es un detector de "esto se ha vuelto a escribir". (o_-)
      */
-    private static long firma(List<LodSeccion> columna) {
-        long f = 0x9E3779B97F4A7C15L;
+    private static long firma(List<LodSeccion> columna, int mascara) {
+        long f = 0x9E3779B97F4A7C15L ^ (mascara * 0x100000001B3L);
 
         for (LodSeccion s : columna) {
             f = f * 31L + s.clave();
@@ -1487,13 +1571,13 @@ public final class FuenteAlmacen {
                         + " tapadas=%d sinDatos=%d huerfanas=%d sinPresup=%d saltadas=%d verts=%d ms=%d"
                         + " porNivel=%d/%d/%d cerca=%d lejos=%d sinCubrir=%d"
                         + " n0Ok=%d n0Sube=%d n0Plan=%d n0Presup=%d frontera=%d"
-                        + " focal=%.0f cobertura=%.0f cob=%d",
+                        + " focal=%.0f cobertura=%.0f cob=%d parcial=%d",
                 ON ? "on" : "off", NIVEL_MAX, radioPlan, columnas, reusadas, tapadas,
                 sinDatos, huerfanas, sinPresup, saltadas, vertices, ms,
                 porNivel[0], porNivel[1], porNivel[2],
                 masCerca == Integer.MAX_VALUE ? -1 : masCerca, masLejos, sinCubrir,
                 n0Ok, n0Sube, n0Plan, n0Presup, (int) Math.round(frontera),
-                focalX, coberturaMedia, cobMedidas)
+                focalX, coberturaMedia, cobMedidas, parciales)
                 + " " + histograma();
     }
 

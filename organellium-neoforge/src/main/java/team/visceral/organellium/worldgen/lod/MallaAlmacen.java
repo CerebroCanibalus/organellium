@@ -135,6 +135,29 @@ public final class MallaAlmacen {
      */
     public static LodMalla.Malla construir(List<LodSeccion> aMallar, List<LodSeccion> paraCulear,
                                            int maxVertices) {
+        return construir(aMallar, paraCulear, maxVertices, 0);
+    }
+
+    /**
+     * [DELTA] (2026-10-31) Igual, con una MASCARA DE CUADRANTES que NO se mesea.
+     *
+     * <p><b>POR QUE.</b> En el borde, una celda de nivel 0 son exactamente 2x2 chunks, y los chunks
+     * que SI estan cargados ya dibujan su cuadrante. Si el LOD dibuja tambien ese cuadrante, las dos
+     * superficies (la del almacen y la de vanilla) NO son identicas -fp32, otro mesher, features
+     * distintas- y se cruzan: se ven RAYAS (z-fighting). MEDIDO 31-10 en la captura: la nieve del
+     * borde salia rayada. Y no lo arregla un sesgo de profundidad, porque la diferencia es
+     * geometrica, no de redondeo. (x_x)</p>
+     *
+     * <p>La mascara dice que cuadrantes (16x16 bloques cada uno a nivel 0) ya los dibuja el terreno
+     * real y NO se emiten. Es la regla de Voxy: el fino del borde sale del chunk real, asi que el
+     * LOD solo pone lo que falta. Se filtra DESPUES de emitir (el centro del quad decide su
+     * cuadrante), asi que los meshers no cambian y las caras interiores siguen culeadas como
+     * siempre. (o_O)</p>
+     *
+     * @param mascara bit 0 = (-x,-z), 1 = (+x,-z), 2 = (-x,+z), 3 = (+x,+z); 0 = sin mascara
+     */
+    public static LodMalla.Malla construir(List<LodSeccion> aMallar, List<LodSeccion> paraCulear,
+                                           int maxVertices, int mascara) {
         if (aMallar == null || aMallar.isEmpty()) {
             return vacia();
         }
@@ -213,6 +236,12 @@ public final class MallaAlmacen {
 
             for (int q = 0; q < n; q++) {
                 int o = q * MallaVoxel.STRIDE;
+
+                // [DELTA] (2026-10-31) EL CUADRANTE QUE YA DIBUJA EL CHUNK REAL NO SE EMITE. (o_-)
+                if (mascara != 0 && cubiertoPorElChunk(scratch, o, mascara)) {
+                    continue;
+                }
+
                 int cara = scratch[o + MallaVoxel.IDX_CARA];
                 int color = colorDe(scratch[o + MallaVoxel.IDX_BLOQUE],
                         scratch[o + MallaVoxel.IDX_LUZ], cara, colorDeBloque);
@@ -241,6 +270,53 @@ public final class MallaAlmacen {
         }
 
         return new LodMalla.Malla(vertices, indices, nVert, nInd / 4, aMallar.size());
+    }
+
+    /**
+     * [DELTA] (2026-10-31) ¿El quad cae en un cuadrante que ya dibuja el terreno real?
+     *
+     * <p>El centro del quad decide (los quads son axis-aligned, asi que el centro cae dentro). Los
+     * cuadrantes son las CUATRO esquinas de la celda: a nivel 0 una celda son 2x2 chunks de 16
+     * bloques, y cada chunk cubre exactamente una. (o_-)</p>
+     */
+    private static boolean cubiertoPorElChunk(int[] scratch, int o, int mascara) {
+        int xmin = Integer.MAX_VALUE;
+        int xmax = Integer.MIN_VALUE;
+        int zmin = Integer.MAX_VALUE;
+        int zmax = Integer.MIN_VALUE;
+
+        for (int k = 0; k < 4; k++) {
+            int x = scratch[o + k * 3];
+            int z = scratch[o + k * 3 + 2];
+            xmin = Math.min(xmin, x);
+            xmax = Math.max(xmax, x);
+            zmin = Math.min(zmin, z);
+            zmax = Math.max(zmax, z);
+        }
+
+        int mitad = LodSeccion.LADO / 2;
+
+        // [DELTA] (2026-10-31) SOLO SI EL QUAD ESTA ENTERO DENTRO DEL CUADRANTE TAPADO.
+        //
+        // Con el CENTRO del quad, un llano fundido por el greedy en un quad de 32x32 (centro en
+        // 16,16) caia en el cuadrante (1,1) y, si ese estaba tapado, se tiraba el quad ENTERO: un
+        // agujero de 32x32 en los otros tres. Un agujero es mucho peor que un solape, asi que la
+        // regla es conservadora: si el quad CRUZA la frontera, se emite (solape de un quad como
+        // mucho). MEDIDO 31-10 leyendo el codigo, no la captura: el bug estaba ahi. (x_x)
+        for (int bit = 0; bit < 4; bit++) {
+            if ((mascara & (1 << bit)) == 0) {
+                continue;
+            }
+
+            boolean enX = (bit & 1) == 0 ? xmax < mitad : xmin >= mitad;
+            boolean enZ = (bit & 2) == 0 ? zmax < mitad : zmin >= mitad;
+
+            if (enX && enZ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Una malla sin nada: el grupo estaba vacio o todo era aire. (o_-) */
