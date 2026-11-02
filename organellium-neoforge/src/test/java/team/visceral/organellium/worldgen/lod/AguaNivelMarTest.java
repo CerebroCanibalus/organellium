@@ -33,7 +33,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import team.visceral.organellium.worldgen.almacen.Almacen;
-import team.visceral.organellium.worldgen.gpu.LodMalla;
+import team.visceral.organellium.worldgen.gpu.Malla;
 
 class AguaNivelMarTest {
 
@@ -85,15 +85,15 @@ class AguaNivelMarTest {
      * y el que mentia era esta medida. Se filtra por quad horizontal: los cuatro vertices a la
      * misma Y. (x_x)</p>
      */
-    private static float techo(LodMalla.Malla m) {
+    private static float techo(Malla m) {
         float max = Float.NEGATIVE_INFINITY;
 
         for (int q = 0; q < m.nVertices() / 4; q++) {
-            float y0 = m.vertices().getFloat(q * 4 * LodMalla.BYTES_VERTICE + 4);
+            float y0 = m.vertices().getFloat(q * 4 * Malla.BYTES_VERTICE + 4);
             boolean horizontal = true;
 
             for (int k = 1; k < 4; k++) {
-                horizontal &= m.vertices().getFloat((q * 4 + k) * LodMalla.BYTES_VERTICE + 4) == y0;
+                horizontal &= m.vertices().getFloat((q * 4 + k) * Malla.BYTES_VERTICE + 4) == y0;
             }
 
             if (horizontal) {
@@ -105,11 +105,11 @@ class AguaNivelMarTest {
     }
 
     /** La Y mas alta de TODOS los vertices (para cazar un costado que pasa del plano). (o_-) */
-    private static float maxY(LodMalla.Malla m) {
+    private static float maxY(Malla m) {
         float max = Float.NEGATIVE_INFINITY;
 
         for (int v = 0; v < m.nVertices(); v++) {
-            max = Math.max(max, m.vertices().getFloat(v * LodMalla.BYTES_VERTICE + 4));
+            max = Math.max(max, m.vertices().getFloat(v * Malla.BYTES_VERTICE + 4));
         }
 
         return max;
@@ -131,14 +131,14 @@ class AguaNivelMarTest {
 
         LodSeccion fino = a.siExiste(0, 0, 1, 0);
         assertNotNull(fino, "el hijo de nivel 0 que contiene el agua");
-        LodMalla.Malla m0 = MallaAlmacen.construir(List.of(fino), 100_000);
+        Malla m0 = MallaAlmacen.construir(List.of(fino), 100_000);
         assertNotNull(m0);
         assertEquals((float) NIVEL_MAR, techo(m0), "nivel 0: la superficie del agua esta en el nivel del mar");
 
         LodSeccion grueso = new LodSeccion(1, 0, 0, 0);
         assertEquals(8, Mips.reducir(a, grueso), "los ocho hijos del nivel 1");
 
-        LodMalla.Malla m1 = MallaAlmacen.construir(List.of(grueso), List.of(grueso), 100_000, 0, NIVEL_MAR);
+        Malla m1 = MallaAlmacen.construir(List.of(grueso), List.of(grueso), 100_000, 0, NIVEL_MAR);
         assertNotNull(m1);
         assertEquals((float) NIVEL_MAR, techo(m1),
                 "nivel 1: la MISMA superficie. Si sale 64, el agua sube un bloque y ese escalon es la linea");
@@ -170,7 +170,7 @@ class AguaNivelMarTest {
         s.poner(0, 5, 0, Voxel.de(PaletaLod.id(Blocks.STONE.defaultBlockState()), 0, 0));
         s.poner(1, 5, 0, Voxel.de(PaletaLod.id(Blocks.WATER.defaultBlockState()), 0, 0));
 
-        LodMalla.Malla m = MallaAlmacen.construir(List.of(s), List.of(s), 100_000);
+        Malla m = MallaAlmacen.construir(List.of(s), List.of(s), 100_000);
 
         assertNotNull(m);
         assertEquals(44, m.nVertices(),
@@ -192,7 +192,7 @@ class AguaNivelMarTest {
         LodSeccion s = a.seccion(0, 0, 2, 0);   // absolutas 64..95
         s.poner(0, 5, 0, agua);                 // absoluta 69: muy por encima del nivel del mar
 
-        LodMalla.Malla m = MallaAlmacen.construir(List.of(s), List.of(s), 100_000, 0, NIVEL_MAR);
+        Malla m = MallaAlmacen.construir(List.of(s), List.of(s), 100_000, 0, NIVEL_MAR);
 
         assertNotNull(m);
         assertEquals(70.0f, techo(m), "un estanque a 70 se dibuja a 70: el pin solo cruza el nivel del mar");

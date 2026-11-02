@@ -41,11 +41,12 @@ import net.minecraft.util.Mth;
 import team.visceral.organellium.worldgen.almacen.Almacen;
 import team.visceral.organellium.worldgen.almacen.Deposito;
 import team.visceral.organellium.worldgen.almacen.PedidoLod;
-import team.visceral.organellium.worldgen.gpu.LodMalla;
 import team.visceral.organellium.worldgen.lod.LodSeccion;
 import team.visceral.organellium.worldgen.lod.MallaAlmacen;
 import team.visceral.organellium.worldgen.lod.NivelesLod;
 import team.visceral.organellium.worldgen.lod.PaseadorCeldas;
+import team.visceral.organellium.worldgen.gpu.Malla;
+import team.visceral.organellium.worldgen.gpu.Arena;
 
 /**
  * Convierte secciones del almacen en mallas subidas a la arena. Ver la cabecera del fichero.
@@ -108,7 +109,7 @@ public final class FuenteAlmacen {
      * nuestra. Se deja un 10 % de colchon porque el coste por columna es una estimacion y el
      * bucle de dibujo tiene su propio tope (el real). (o_-)</p>
      */
-    private static final int PRESUPUESTO = (int) (LodMalla.ARENA_VERTICES * 9L / 10L);
+    private static final int PRESUPUESTO = (int) (Arena.VERTICES * 9L / 10L);
 
     /**
      * [DELTA] (2026-10-31) EL REPARTO DE LA ARENA ENTRE NIVELES.
@@ -1345,7 +1346,7 @@ public final class FuenteAlmacen {
                 CACHE.remove(claveColumna);
             }
 
-            LodMalla.Malla malla = MallaAlmacen.construir(columna, caja, MAX_POR_COLUMNA, mascara,
+            Malla malla = MallaAlmacen.construir(columna, caja, MAX_POR_COLUMNA, mascara,
                     nivelMarDe(mc));
 
             if (malla == null || malla.nVertices() <= 0) {

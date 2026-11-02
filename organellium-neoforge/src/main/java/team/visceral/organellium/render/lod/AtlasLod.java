@@ -24,13 +24,14 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.inventory.InventoryMenu;
 
-import team.visceral.organellium.worldgen.gpu.LodMalla;
+
 import team.visceral.organellium.worldgen.gpu.LodMateriales;
+import team.visceral.organellium.worldgen.gpu.ResolutorSprite;
 
 /**
  * Resolvedor de sprites del atlas de bloques para el LOD. Ver la cabecera del fichero.
  */
-final class AtlasLod implements LodMalla.ResolutorSprite {
+final class AtlasLod implements ResolutorSprite {
 
     /** Texturas de la cara de arriba por material, en el orden de `LodMateriales`. (o_-) */
     private static final ResourceLocation[] ARRIBA = new ResourceLocation[LodMateriales.N];

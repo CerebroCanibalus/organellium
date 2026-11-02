@@ -81,7 +81,6 @@ public class Organellium {
         NeoForge.EVENT_BUS.register(team.visceral.organellium.worldgen.OrganelliumPregenDriver.getInstance());
         // [DELTA] (2026-10-29) MOTOR DE LOD (L1.5): anillos de celdas desde el campo. Apagado por
         // defecto (`organellium.lod.enabled`): sin dibujo (L2) producir seria trabajo tirado. (o_-)
-        NeoForge.EVENT_BUS.register(team.visceral.organellium.worldgen.gpu.LodMotor.getInstance());
 
         // W4.1 (2026-10-08): loop sintetico de ediciones de luz (medicion de gameplay).
         // Solo lee dos volatiles por tick hasta que el modo=lightstress lo arma.

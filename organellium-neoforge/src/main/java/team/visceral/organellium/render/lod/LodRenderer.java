@@ -33,9 +33,8 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
-import team.visceral.organellium.worldgen.gpu.LodMalla;
-import team.visceral.organellium.worldgen.gpu.LodMotor;
-import team.visceral.organellium.worldgen.gpu.LodProductor;
+import team.visceral.organellium.worldgen.gpu.Malla;
+import team.visceral.organellium.worldgen.gpu.Arena;
 
 /**
  * Dibuja el LOD del worldgen. Ver la cabecera del fichero.
@@ -91,7 +90,7 @@ public final class LodRenderer {
      * externo (`ExternalLod*`), y comersela entera dejaria a ese consumidor sin sitio. Un cuarto de
      * 16 MB son 209.715 vertices, que es exactamente lo que tenia la arena antes de subirla.
      */
-    private static final long RESERVA_VERTICES = LodMalla.ARENA_VERTICES / 4L;
+    private static final long RESERVA_VERTICES = Arena.VERTICES / 4L;
 
     /** Un anillo subido y listo para dibujar. `baseX/baseZ` = origen de su rejilla en el mundo. (o_-) */
     /**
@@ -102,7 +101,6 @@ public final class LodRenderer {
     private record Anillo(int handle, double baseX, double baseZ, int celdas, int vertices, long clave) {
     }
 
-    private static LodProductor.Rejilla[] ultimas;
     private static Anillo[] anillos = new Anillo[0];
     private static int pase = CalderaBridge.PASS_FLAT_OPAQUE;
     private static boolean ultimoTexturado;
@@ -151,17 +149,15 @@ public final class LodRenderer {
         if (!ON) {
             return 0.0f;
         }
-        if (FuenteAlmacen.ON) {
-            // Con el almacen, el LOD arranca donde acaban los chunks (el `fueraDeLosChunks` de
-            // `FuenteAlmacen` filtra justo eso). (o_-)
-            try {
-                return Math.max(0, net.minecraft.client.Minecraft.getInstance()
-                        .options.getEffectiveRenderDistance()) * 16.0f;
-            } catch (Throwable t) {
-                return 0.0f;
-            }
+        // [DELTA] (2026-11-01) UNA SOLA FUENTE: el borde real es donde acaban los chunks (el
+        // `fueraDeLosChunks` de `FuenteAlmacen` filtra justo eso). Ya no hay un motor viejo al que
+        // preguntar cuando el almacen esta apagado: sin almacen no hay LOD. (o_-)
+        try {
+            return Math.max(0, net.minecraft.client.Minecraft.getInstance()
+                    .options.getEffectiveRenderDistance()) * 16.0f;
+        } catch (Throwable t) {
+            return 0.0f;
         }
-        return LodMotor.getInstance().desdeBloques();
     }
 
     /** [DELTA] (2026-10-31, F1) Hasta donde llega REALMENTE la geometria dibujada. 0 = no hay LOD. */
@@ -169,10 +165,9 @@ public final class LodRenderer {
         if (!ON) {
             return 0.0f;
         }
-        if (FuenteAlmacen.ON) {
-            return FuenteAlmacen.extensionBloques();
-        }
-        return LodMotor.getInstance().hastaBloques();
+
+        // [DELTA] (2026-11-01) Una sola fuente: la extension la publica el almacen. (o_-)
+        return FuenteAlmacen.extensionBloques();
     }
 
     private static int draws;
@@ -323,148 +318,20 @@ public final class LodRenderer {
     }
 
     /**
-     * Reconstruye las mallas si `LodMotor` publico rejillas nuevas.
+     * [DELTA] (2026-11-01) EL LOD TIENE UNA SOLA FUENTE: el almacen de VOXELS.
      *
-     * <p>La comparacion es de IDENTIDAD y no de contenido a proposito: `LodMotor` crea un array
-     * nuevo en cada reconstruccion, asi que la referencia ES la generacion. Comparar contenido
-     * costaria recorrer 20.000 celdas por frame para descubrir que son las mismas.</p>
+     * <p>El camino de ALTURAS (`LodMotor` -> `LodProductor` -> `LodMalla` -> `SnapshotChunks`) se
+     * RETIRO al cerrar A3 y A5: leia chunks ya generados, o sea que solo podia dibujar lo que ya
+     * existia, y era justo lo que el LOD viene a resolver. Lo que queda es el almacen, que incluye lo
+     * que produce el `Paseador` sin crear chunk. (o_-)</p>
+     *
+     * <p>La guarda de `FuenteAlmacen.ON` se mantiene porque el interruptor del menu puede estar
+     * apagado; entonces no hay nada que reconstruir (no hay una segunda fuente a la que caer).</p>
      */
     private static void sincronizar() {
-        // [DELTA] (2026-10-30, GOSPLAN A3) LA FUENTE NUEVA: el almacen de VOXELS. Con la bandera
-        // puesta, el LOD deja de mirar `LodMotor` (que saca mapas de altura de chunks ya generados) y
-        // mesea secciones del almacen, que incluye lo que produjo el `Paseador` sin crear chunk.
-        // Apagada, el camino de siempre: es el respaldo que ya se probo. (o_O)
         if (FuenteAlmacen.ON) {
             sincronizarAlmacen();
-            return;
         }
-
-        LodProductor.Rejilla[] vivas = LodMotor.getInstance().anillos();
-
-        if (vivas == ultimas) {
-            return;
-        }
-
-        ultimas = vivas;
-
-        liberar();
-
-        if (vivas.length == 0) {
-            return;
-        }
-
-        long t0 = System.nanoTime();
-        int nivelMar = LodMotor.getInstance().nivelMar();
-        int maxTexturado = (int) (LodMalla.ARENA_VERTICES_TEX - RESERVA_VERTICES);
-        int maxPlano = (int) (LodMalla.ARENA_VERTICES - RESERVA_VERTICES);
-        List<Anillo> nuevos = new ArrayList<>(vivas.length);
-        boolean texturado = false;
-
-        for (LodProductor.Rejilla r : vivas) {
-            if (r == null || r.nX() <= 0 || r.nZ() <= 0) {
-                continue;
-            }
-
-            // [DELTA] (2026-10-29) L1.1: primero el camino TEXTURIZADO (sprite + tinte de bioma) y
-            // si no cabe se cae al plano. El orden importa: el respaldo tiene que ser el camino
-            // probado, no al reves. (o_-)
-            LodMalla.Malla malla = null;
-            boolean tex = false;
-
-            if (TEXTURA) {
-                malla = LodMalla.construirTexturado(r, maxTexturado, nivelMar, ATLAS);
-                tex = malla != null;
-            }
-
-            if (malla == null) {
-                malla = LodMalla.construir(r, maxPlano, nivelMar);
-            }
-
-            if (malla == null) {
-                // No cabe: mejor no dibujar ese anillo que dibujarlo a medias. Se cuenta y se dice,
-                // porque un anillo que desaparece en silencio se lee como "el LOD no funciona". (x_x)
-                sinSitio++;
-                Initializer.LOGGER.warn(
-                        "[lod] anillo({},{}) paso={} NO CABE en la arena: {} vertices disponibles",
-                        r.baseX(), r.baseZ(), r.paso(), Math.max(maxTexturado, maxPlano));
-
-                continue;
-            }
-
-            if (malla.nVertices() <= 0 || malla.nIndices() <= 0) {
-                continue;
-            }
-
-            int handle = tex
-                    ? CalderaBridge.uploadTexturedMesh(malla.vertices(), malla.nVertices(),
-                            malla.indices(), malla.nIndices(), true)
-                    : CalderaBridge.uploadMesh(malla.vertices(), malla.nVertices(),
-                            malla.indices(), malla.nIndices(), true);
-
-            if (tex) {
-                texturado = true;
-            }
-
-            if (handle == 0) {
-                fallos++;
-                Initializer.LOGGER.warn("[lod] la arena rechazo la malla del anillo({},{})",
-                        r.baseX(), r.baseZ());
-
-                continue;
-            }
-
-            nuevos.add(new Anillo(handle, r.baseX(), r.baseZ(), malla.celdas(), malla.nVertices(), 0L));
-        }
-
-        anillos = nuevos.toArray(new Anillo[0]);
-        reconstrucciones++;
-        ultimoMeshingNs = System.nanoTime() - t0;
-
-        // [DELTA] (2026-10-29) L1.1: el pase lo decide el FORMATO que se subio. Mezclar planos y
-        // texturados en el mismo `beginLodDraw` es imposible (pipeline distinto), asi que si algun
-        // anillo cayo al respaldo se dibuja todo plano: se pierde el sprite, no el frame. (x_x)
-        pase = texturado ? CalderaBridge.PASS_TEX_OPAQUE : CalderaBridge.PASS_FLAT_OPAQUE;
-        ultimoTexturado = texturado;
-
-        // [DELTA] (2026-10-29) L1.2: el rango de niebla es el del ANILLO, no el de la vista de
-        // chunks. Se recalcula con cada reconstruccion porque `desde` depende de la vista del
-        // cliente (el hueco es max(desde, vista)) y la vista cambia sin reconstruir el anillo.
-        //
-        // [DELTA] (2026-10-30) LA NIEBLA AL ULTIMO CUARTO Y AL 100 % EN EL BORDE.
-        //
-        // Reportado por el General: "no noto ninguno de los niveles de LOD, creo que la niebla otra
-        // vez los tapa". El rango anterior era 0.50..1.30 sobre `hasta`=1536, o sea 768..1996: el LOD
-        // de 192 a 768 se veia limpio y de 768 a 1536 se iba lavando hasta el 62 %. Resultado: la
-        // mitad UTIL del LOD se disolvia en azul (y con el campo diciendo oceano, aun mas) y el borde
-        // de 1536 quedaba al 62 %, que es un corte duro con cielo detras.
-        //
-        // 0.80..1.02 hace las dos cosas de una: el LOD se ve entero hasta 1229 y se disuelve en los
-        // ultimos ~300 bloques, llegando practicamente al 100 % justo donde acaba la geometria. Si
-        // aun asi se quiere ver SIN niebla, `-Dorganellium.lod.fog=false` la apaga entera. (o_-)
-        // [DELTA] (2026-10-30) LA NIEBLA LA CALCULA EL DUENO (`render.fog.Niebla`), NO ESTA CLASE.
-        // OJO: la banda se calcula en `draw()` (CADA frame), NO aqui: `sincronizar()` vuelve
-        // pronto cuando las rejillas no cambian => la banda se quedaria vieja (y el motor de la
-        // niebla se puede encender y apagar desde el menu).
-        int vertices = 0;
-        int celdas = 0;
-
-        for (Anillo a : anillos) {
-            vertices += a.vertices();
-            celdas += a.celdas();
-        }
-
-        ultimosVertices = vertices;
-
-        // [DELTA] (2026-10-29) ESTA linea es la medida que el plan pedia: vertices REALES por celda
-        // con faldones. Sin ella el radio se elige a ojo, y elegir el radio a ojo es como se llega a
-        // "no cabe" despues de haber escrito el dibujo. (o_-)
-        Initializer.LOGGER.info(
-                "[lod] mallas: anillos={} celdas={} vertices={} vert/celda={} ms={} nivelMar={}"
-                        + " textura={} niebla={}..{}",
-                anillos.length, celdas, vertices,
-                celdas > 0 ? String.format("%.2f", vertices / (double) celdas) : "0",
-                ultimoMeshingNs / 1_000_000L, nivelMar, texturado,
-                (int) fogDesde, (int) fogHasta);
     }
 
     /**
@@ -595,9 +462,8 @@ public final class LodRenderer {
         // linea imprimia los de `LodMotor` incluso con el almacen encendido: decia `desde=192
         // hasta=256` mientras dibujaba hasta 512, y esa mentira es la que costo una corrida entera
         // (la niebla se comia el LOD y la sonda decia que el anillo acababa donde no acababa). (x_x)
-        int desde = FuenteAlmacen.ON ? 0 : LodMotor.getInstance().desdeBloques();
-        int hasta = FuenteAlmacen.ON ? FuenteAlmacen.extensionBloques()
-                : LodMotor.getInstance().hastaBloques();
+        int desde = 0;
+        int hasta = FuenteAlmacen.extensionBloques();
 
         return String.format(
                 "on=%s anillos=%d celdas=%d vertices=%d reconstrucciones=%d meshingMs=%d"

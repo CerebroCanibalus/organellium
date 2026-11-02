@@ -27,11 +27,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import team.visceral.organellium.worldgen.gpu.LodMalla;
 import team.visceral.organellium.worldgen.gpu.LodMateriales;
+import team.visceral.organellium.worldgen.gpu.Malla;
 
 /**
- * Convierte secciones del almacen en una {@link LodMalla.Malla}. Ver la cabecera del fichero.
+ * Convierte secciones del almacen en una {@link Malla}. Ver la cabecera del fichero.
  */
 public final class MallaAlmacen {
 
@@ -121,7 +121,7 @@ public final class MallaAlmacen {
      * @param maxVertices  tope de vertices que caben en la arena
      * @return la malla, o {@code null} si no cabe (mejor no dibujar que dibujar a medias)
      */
-    public static LodMalla.Malla construir(List<LodSeccion> grupo, int maxVertices) {
+    public static Malla construir(List<LodSeccion> grupo, int maxVertices) {
         return construir(grupo, grupo, maxVertices);
     }
 
@@ -136,7 +136,7 @@ public final class MallaAlmacen {
      * @param aMallar    secciones que aportan geometria (deben compartir origen en X/Z)
      * @param paraCulear todas las que el vecino puede consultar, incluidas las de {@code aMallar}
      */
-    public static LodMalla.Malla construir(List<LodSeccion> aMallar, List<LodSeccion> paraCulear,
+    public static Malla construir(List<LodSeccion> aMallar, List<LodSeccion> paraCulear,
                                            int maxVertices) {
         return construir(aMallar, paraCulear, maxVertices, 0);
     }
@@ -159,7 +159,7 @@ public final class MallaAlmacen {
      *
      * @param mascara bit 0 = (-x,-z), 1 = (+x,-z), 2 = (-x,+z), 3 = (+x,+z); 0 = sin mascara
      */
-    public static LodMalla.Malla construir(List<LodSeccion> aMallar, List<LodSeccion> paraCulear,
+    public static Malla construir(List<LodSeccion> aMallar, List<LodSeccion> paraCulear,
                                            int maxVertices, int mascara) {
         return construir(aMallar, paraCulear, maxVertices, mascara, SIN_PIN);
     }
@@ -175,7 +175,7 @@ public final class MallaAlmacen {
      *
      * @param superficieFluido la Y absoluta del plano del agua, o {@link #SIN_PIN} para no tocarla
      */
-    public static LodMalla.Malla construir(List<LodSeccion> aMallar, List<LodSeccion> paraCulear,
+    public static Malla construir(List<LodSeccion> aMallar, List<LodSeccion> paraCulear,
                                            int maxVertices, int mascara, int superficieFluido) {
         if (aMallar == null || aMallar.isEmpty()) {
             return vacia();
@@ -326,7 +326,7 @@ public final class MallaAlmacen {
             }
         }
 
-        return new LodMalla.Malla(vertices, indices, nVert, nInd / 4, aMallar.size());
+        return new Malla(vertices, indices, nVert, nInd / 4, aMallar.size());
     }
 
     /**
@@ -400,10 +400,10 @@ public final class MallaAlmacen {
     }
 
     /** Una malla sin nada: el grupo estaba vacio o todo era aire. (o_-) */
-    private static LodMalla.Malla vacia() {
+    private static Malla vacia() {
         ByteBuffer v = ByteBuffer.allocateDirect(0).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer i = ByteBuffer.allocateDirect(0).order(ByteOrder.LITTLE_ENDIAN);
-        return new LodMalla.Malla(v, i, 0, 0, 0);
+        return new Malla(v, i, 0, 0, 0);
     }
 
     /**

@@ -25,7 +25,7 @@ import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import team.visceral.organellium.worldgen.gpu.LodMalla;
+import team.visceral.organellium.worldgen.gpu.Malla;
 
 class MallaAlmacenTest {
 
@@ -54,7 +54,7 @@ class MallaAlmacenTest {
     /** Un grupo vacio no produce malla ni revienta. (o_-) */
     @Test
     void elGrupoVacioNoProduceNada() {
-        LodMalla.Malla m = MallaAlmacen.construir(List.of(), 1000);
+        Malla m = MallaAlmacen.construir(List.of(), 1000);
 
         assertNotNull(m);
         assertEquals(0, m.nVertices());
@@ -82,15 +82,15 @@ class MallaAlmacenTest {
         s.poner(4, 4, 20, piedra());    // cuadrante 2 (-x,+z)
         s.poner(20, 4, 20, piedra());   // cuadrante 3 (+x,+z)
 
-        LodMalla.Malla sin = MallaAlmacen.construir(List.of(s), List.of(s), 100_000, 0);
+        Malla sin = MallaAlmacen.construir(List.of(s), List.of(s), 100_000, 0);
         assertNotNull(sin);
         assertEquals(4 * 24, sin.nVertices(), "cuatro voxeles, 24 vertices cada uno");
 
-        LodMalla.Malla tapado0 = MallaAlmacen.construir(List.of(s), List.of(s), 100_000, 0b0001);
+        Malla tapado0 = MallaAlmacen.construir(List.of(s), List.of(s), 100_000, 0b0001);
         assertNotNull(tapado0);
         assertEquals(3 * 24, tapado0.nVertices(), "el cuadrante 0 lo dibuja el chunk: sobran 24");
 
-        LodMalla.Malla tapados = MallaAlmacen.construir(List.of(s), List.of(s), 100_000, 0b1010);
+        Malla tapados = MallaAlmacen.construir(List.of(s), List.of(s), 100_000, 0b1010);
         assertNotNull(tapados);
         assertEquals(2 * 24, tapados.nVertices(), "los cuadrantes 1 y 3 sobran");
     }
@@ -107,7 +107,7 @@ class MallaAlmacenTest {
     void unQuadQueCruzaLaFronteraSeEmiteEntero() {
         LodSeccion llena = llena(0, 0, 0, 0);
 
-        LodMalla.Malla todo = MallaAlmacen.construir(List.of(llena), List.of(llena), 100_000, 0b1111);
+        Malla todo = MallaAlmacen.construir(List.of(llena), List.of(llena), 100_000, 0b1111);
 
         assertNotNull(todo);
         assertTrue(todo.nVertices() > 0,
@@ -120,7 +120,7 @@ class MallaAlmacenTest {
         LodSeccion s = new LodSeccion(0, 0, 0, 0);
         s.poner(5, 5, 5, piedra());
 
-        LodMalla.Malla m = MallaAlmacen.construir(List.of(s), 1000);
+        Malla m = MallaAlmacen.construir(List.of(s), 1000);
 
         assertNotNull(m);
         assertEquals(24, m.nVertices(), "6 quads x 4 vertices");
@@ -137,8 +137,8 @@ class MallaAlmacenTest {
         LodSeccion abajo = llena(1, 0, 0, 0);
         LodSeccion arriba = llena(1, 0, 1, 0);
 
-        LodMalla.Malla solo = MallaAlmacen.construir(List.of(abajo), 4_000_000);
-        LodMalla.Malla dos = MallaAlmacen.construir(List.of(abajo, arriba), 4_000_000);
+        Malla solo = MallaAlmacen.construir(List.of(abajo), 4_000_000);
+        Malla dos = MallaAlmacen.construir(List.of(abajo, arriba), 4_000_000);
 
         assertNotNull(solo);
         assertNotNull(dos);
@@ -170,7 +170,7 @@ class MallaAlmacenTest {
         LodSeccion s = new LodSeccion(1, 0, 1, 0);
         s.poner(0, 0, 0, piedra());
 
-        LodMalla.Malla m = MallaAlmacen.construir(List.of(s), 1000);
+        Malla m = MallaAlmacen.construir(List.of(s), 1000);
         assertNotNull(m);
 
         ByteBuffer v = m.vertices();
@@ -197,7 +197,7 @@ class MallaAlmacenTest {
     @Test
     void losIndicesApuntanDentro() {
         LodSeccion s = llena(0, 0, 0, 0);
-        LodMalla.Malla m = MallaAlmacen.construir(List.of(s), 4_000_000);
+        Malla m = MallaAlmacen.construir(List.of(s), 4_000_000);
         assertNotNull(m);
 
         ByteBuffer idx = m.indices();
@@ -256,7 +256,7 @@ class MallaAlmacenTest {
         todo.add(llena(0, 0, 0, 1));
         todo.add(llena(0, 0, 0, -1));
 
-        LodMalla.Malla m = MallaAlmacen.construir(List.of(centro), todo, 4_000_000);
+        Malla m = MallaAlmacen.construir(List.of(centro), todo, 4_000_000);
 
         assertNotNull(m);
         assertEquals(0, m.nVertices(), "rodeada de roca: ni una cara visible");
@@ -270,7 +270,7 @@ class MallaAlmacenTest {
     void sinVecinasLaCortezaSeEmite() {
         LodSeccion centro = llena(0, 0, 0, 0);
 
-        LodMalla.Malla m = MallaAlmacen.construir(List.of(centro), 4_000_000);
+        Malla m = MallaAlmacen.construir(List.of(centro), 4_000_000);
 
         assertNotNull(m);
         assertEquals(MallaAlmacen.quadsDe(centro, null) * 4, m.nVertices(),

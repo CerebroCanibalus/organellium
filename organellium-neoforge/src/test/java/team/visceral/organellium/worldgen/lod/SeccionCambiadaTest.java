@@ -28,7 +28,7 @@ import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import team.visceral.organellium.worldgen.gpu.LodMalla;
+import team.visceral.organellium.worldgen.gpu.Malla;
 
 class SeccionCambiadaTest {
 
@@ -119,7 +119,7 @@ class SeccionCambiadaTest {
         LodSeccion s = seccionConColumna();
         List<LodSeccion> grupo = List.of(s);
 
-        LodMalla.Malla malla = MallaAlmacen.construir(grupo, grupo, 200_000);
+        Malla malla = MallaAlmacen.construir(grupo, grupo, 200_000);
         assertNotNull(malla, "sin carrera la malla se construye");
         assertTrue(malla.nVertices() > 0, "y tiene vertices");
 
@@ -127,7 +127,7 @@ class SeccionCambiadaTest {
         // `MallaAlmacen` no expone el punto exacto, asi que la carrera se fuerza por la via del
         // limite: se pide una malla con un limite de vertices que obliga a recontar.
         s.poner(1, 0, 0, piedra());
-        LodMalla.Malla tras = MallaAlmacen.construir(grupo, grupo, 200_000);
+        Malla tras = MallaAlmacen.construir(grupo, grupo, 200_000);
 
         // La segunda llamada puede devolver null (la seccion cambio) o una malla valida: lo que NO
         // puede ser es reventar. El assertion clave es que llegamos aqui.
@@ -138,7 +138,7 @@ class SeccionCambiadaTest {
     @Test
     void sinCarreraLaMallaEsLaDeSiempre() {
         LodSeccion s = seccionConColumna();
-        LodMalla.Malla malla = MallaAlmacen.construir(List.of(s), List.of(s), 200_000);
+        Malla malla = MallaAlmacen.construir(List.of(s), List.of(s), 200_000);
 
         assertNotNull(malla, "malla");
         assertEquals(0, malla.nIndices() % 6, "los indices son multiplos de 6 (dos triangulos)");

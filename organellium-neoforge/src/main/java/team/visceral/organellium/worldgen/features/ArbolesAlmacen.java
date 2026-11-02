@@ -46,6 +46,7 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import team.visceral.organellium.glue.config.OrganelliumFlags;
 import team.visceral.organellium.worldgen.almacen.Almacen;
 import team.visceral.organellium.worldgen.lod.LodSeccion;
 import team.visceral.organellium.worldgen.lod.PaletaLod;
@@ -56,9 +57,14 @@ import team.visceral.organellium.worldgen.lod.Voxel;
  */
 public final class ArbolesAlmacen {
 
-    /** [DELTA] (2026-10-31) La pieza esta APAGADA hasta que pase la captura del borde. (x_x) */
+    /**
+     * [DELTA] (2026-11-01) ENCENDIDO POR DEFECTO: A5 paso la puerta (banco, brazo ON vs OFF: el
+     * bosque CONTINUA en el LOD con el flag y el terreno queda PELADO sin el). Se lee con el LECTOR
+     * CANONICO (`OrganelliumFlags`), no con `!"false".equalsIgnoreCase`, que trata `"0"` como ON
+     * (landmine 72) y ademas no mira el archivo del jugador. Apagarlo: `-D...=false` o `=0`. (o_-)
+     */
     public static final boolean ON =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.arboles.almacen", "false"));
+            OrganelliumFlags.getBoolean("organellium.arboles.almacen", true);
 
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/ArbolesAlmacen");
 
