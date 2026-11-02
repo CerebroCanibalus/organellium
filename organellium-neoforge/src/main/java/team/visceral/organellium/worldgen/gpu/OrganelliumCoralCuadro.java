@@ -472,13 +472,24 @@ public final class OrganelliumCoralCuadro {
         StringBuilder reparto = PROFILING ? new StringBuilder(128) : null;
         long hFase = hito(dev, "arranque", reparto, 0);
         long pSup = GpuPeajes.t0();
-        int precargadasTablero = e.sup != null
-                ? OrganelliumCoralSuperficieGpu.recoger(e.sup)
-                : (OrganelliumCoralRinon.PRECARGAR
-                        ? OrganelliumCoralRinon.precargarSuperficies(a.router(),
-                                new OrganelliumCoralRinon.Parametros(a.global(), a.minY(),
-                                        a.altura(), a.cellHeight()), tablero)
-                        : 0);
+        // [DELTA] (2026-11-01, G0) LAS DOS CARAS DEL TABLERO, SEPARADAS. Con el barrido en vuelo
+        // (`e.sup`) esto es una ESPERA pura: `recoger` hace `clWaitForEvents` y paga el kernel de
+        // superficies entero. Sin el, es TRABAJO de CPU (la precarga). Meterlas en el mismo cajon
+        // es lo que hace que "176 ms" no diga si hay que quitar una barrera o escribir mejor
+        // codigo (L1). (o_O)
+        long g0Sup = G0.t0();
+        int precargadasTablero;
+        if (e.sup != null) {
+            precargadasTablero = OrganelliumCoralSuperficieGpu.recoger(e.sup);
+            G0.marcarEspera("esperaSuperficies", g0Sup);
+        } else {
+            precargadasTablero = OrganelliumCoralRinon.PRECARGAR
+                    ? OrganelliumCoralRinon.precargarSuperficies(a.router(),
+                            new OrganelliumCoralRinon.Parametros(a.global(), a.minY(),
+                                    a.altura(), a.cellHeight()), tablero)
+                    : 0;
+            G0.marcar("precargarTablero", g0Sup);
+        }
         GpuPeajes.hito(GpuPeajes.SUPERFICIES, pSup);
         long hSup = hito(dev, "superficies", reparto, hFase);
         if (SONDA_CUADRO.get() <= 8) {
@@ -493,18 +504,33 @@ public final class OrganelliumCoralCuadro {
         // [DELTA] (2026-10-28, ADR-0027 D1) PRIMER USO DE LAS ALTURAS EN EL HOST: la copia lleva
         // desde faseEnviar solapando con el tablero y las superficies. Aqui se paga, una vez.
         if (e.alturas != null) {
+            // [DELTA] (2026-11-01, G0) ESPERA: la copia de la corona lleva desde `faseEnviar`
+            // solapando con el tablero; aqui se paga UNA vez. Si este numero es el grande, el muro
+            // es el kernel de la corona y no la cosecha. (o_-)
+            long g0Alt = G0.t0();
             OrganelliumCoralGpu.recogerAlturas(cons, e.alturas);
+            G0.marcarEspera("esperaAlturas", g0Alt);
         }
         long pRin = GpuPeajes.t0();
+        // [DELTA] (2026-11-01, G0) LA REJILLA DEL RINON, camino DEVICE. `rejillaEnDispositivo` es
+        // la hermana de `tablasRinon` (el camino CPU): solo corre una de las dos, asi que en una
+        // misma corrida aparece UNO de los dos nombres y se sabe cual esta puesto. Dentro lleva un
+        // barrido de columnas faltantes y dos lotes de GPU con readback => por eso el tramo se
+        // abre ANTES de la llamada y no se disfraza de "tablas". (o_O)
+        long g0Rej = G0.t0();
         var rejillaDev = OrganelliumCoralRinon.ENSAMBLE_RINON
                 ? OrganelliumCoralRinon.rejillaEnDispositivo(dev, a.router(), a.azar(),
                         new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
                                 a.cellHeight()), a.memoria(), tablero,
                         bx0, by0, bz0, bx, by, bz, topeDeLaCorona(cons.alturas, by0))
                 : null;
+        G0.marcar("rejilla", g0Rej);
         long hTab;
         if (rejillaDev != null) {
             hTab = hito(dev, "tablasRinon", reparto, hSup);
+            // [DELTA] (2026-11-01, G0) El despacho del rinon: aqui solo se ENCOLA (la cola
+            // in-order no se espera hasta el drenaje de mas abajo). (o_-)
+            long g0Rin = G0.t0();
             try {
                 OrganelliumGpuRinon.calcularEnDispositivo(dev, rejillaDev.bufCentros,
                         rejillaDev.bufNiveles, rejillaDev.bufTipos,
@@ -514,6 +540,7 @@ public final class OrganelliumCoralCuadro {
                         OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
                         cons.bufField(), cons.bufHeights(), cons.bufFluido());
             } finally {
+                G0.marcar("rinon", g0Rin);
                 org.lwjgl.opencl.CL10.clReleaseMemObject(rejillaDev.bufNiveles);
                 org.lwjgl.opencl.CL10.clReleaseMemObject(rejillaDev.bufTipos);
                 org.lwjgl.opencl.CL10.clReleaseMemObject(rejillaDev.bufCentros);
@@ -524,9 +551,13 @@ public final class OrganelliumCoralCuadro {
                             a.altura(), a.cellHeight()), a.memoria(),
                     topeDeLaCorona(cons.alturas, by0), tablero);
             hTab = hito(dev, "tablasRinon", reparto, hSup);
+            // [DELTA] (2026-11-01, G0) Camino CPU: la rejilla ya la midio `tablas()` como
+            // `tablasRinon`; aqui solo queda el despacho. (o_-)
+            long g0Rin = G0.t0();
             OrganelliumGpuRinon.calcularEn(dev, tablasRinon, a.global(), bx0, by0, bz0, bx, by, bz,
                     OrganelliumCoralRinon.barrera(a.router()), (float) a.threshold(),
                     cons.bufField(), cons.bufHeights(), cons.bufFluido());
+            G0.marcar("rinon", g0Rin);
         }
         GpuPeajes.hito(GpuPeajes.RINON, pRin);
         long hRin = hito(dev, "rinon", reparto, hTab);
@@ -537,15 +568,27 @@ public final class OrganelliumCoralCuadro {
         int idRoca = paleta.id(net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
         int idAgua = paleta.id(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState());
         int idLava = paleta.id(net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState());
+        long g0Com = G0.t0();
         OrganelliumCoralGpu.componer(dev, cons, idAire, idRoca, idAgua, idLava);
+        G0.marcar("componer", g0Com);
         long hCom = hito(dev, "componer", reparto, hRin);
         long t4 = System.nanoTime();
 
         // 5) las reglas de superficie: las tablas por columna en la CPU (son decisiones
         // discretas y memoizables) y la maquina de estados en la GPU.
         long pReg = GpuPeajes.t0();
+        // [DELTA] (2026-11-01, G0) LAS REGLAS ENTERAS: compilar el programa, las tablas (host o
+        // device), `topes` y el despacho. Es el bloque de CPU mas grande que queda en la cosecha y
+        // hasta ahora solo se veia con `gpu.profiling`, que cuesta -13,5 % de tasa. (o_-)
+        long g0Reg = G0.t0();
+        // [DELTA] (2026-11-01, G0) EL BLOQUE DE REGLAS, PARTIDO EN SUS CUATRO METODOS. Son 34 ms
+        // por celda (medido) y hasta ahora eran UNA etiqueta: no se sabia si el coste era
+        // compilar el programa, ensamblar las tablas por columna, `topes` o el despacho. Cuatro
+        // sitios distintos, cuatro curas distintas. (o_O)
+        long g0RegComp = G0.t0();
         var programa = OrganelliumCoralReglas.compilar(a.reglas(), paleta.idPorEstado(),
                 a.minGenY(), a.genDepth());
+        G0.marcar("reglasCompilar", g0RegComp);
         long t5a = System.nanoTime();
         // [DELTA] (2026-10-26) B1-FASE 1: con el flag, las tablas se ensamblan en el device y
         // `aplicarEnDispositivo` las consume SIN subirlas. Cualquier fallo cae al camino CPU
@@ -554,6 +597,7 @@ public final class OrganelliumCoralCuadro {
         // tablas se suben una vez y no llevan vecino, asi que el dither no se aplicaria y el
         // mundo cambiaria de forma segun por donde pasara el chunk. Un solo camino, siempre el
         // de host, y el coste es el upload que ya se pagaba antes de la fase 1. (x_x)
+        long g0RegTab = G0.t0();
         long[] tablasDev = OrganelliumCoralRinon.ENSAMBLE_RINON && !OrganelliumBiomas.encendido()
                 ? tablasReglasEnDispositivo(bx0, bz0, bx, bz, cons.alturas, a,
                         programa.ruidosPorColumna(), tablero)
@@ -562,10 +606,14 @@ public final class OrganelliumCoralCuadro {
                 ? tablasDeReglas(bx0, bz0, bx, bz, cons.alturas, a,
                         programa.ruidosPorColumna(), tablero)
                 : null;
+        G0.marcar("reglasTablas", g0RegTab);
         long t5b = System.nanoTime();
+        long g0RegTop = G0.t0();
         OrganelliumCoralGpu.topes(dev, cons, bx, by, bz, idAire);
+        G0.marcar("reglasTopes", g0RegTop);
         long hTop = hito(dev, "topes", reparto, hCom);
         long t5c = System.nanoTime();
+        long g0RegAp = G0.t0();
         if (REGLAS && tablasDev != null) {
             try {
                 OrganelliumCoralReglas.aplicarEnDispositivo(dev, programa,
@@ -582,13 +630,23 @@ public final class OrganelliumCoralCuadro {
             OrganelliumCoralReglas.aplicarEn(dev, programa, tablasReglas, cons.bufIds(),
                     cons.bufTopes(), bx, by, bz, bx0, by0, bz0, idRoca, idAgua, idLava, idAire);
         }
+        G0.marcar("reglasAplicar", g0RegAp);
+        G0.marcar("reglas", g0Reg);
         GpuPeajes.hito(GpuPeajes.REGLAS, pReg);   // [DELTA] 28/10 peaje: tabla+topes+reglas (x_x)
         long hReg;
         if (OrganelliumCoralGpu.SIN_DRENES) {
             // [DELTA] (2026-10-26) EL UNICO DRENaje de la cadena: los kernels de la celda se
             // encolaron sin esperar (cola in-order) y aqui se esperan UNA vez. Antes cada etapa
             // pagaba el trabajo de las anteriores (`topes` 18-31 ms para 4.096 work-items).
+            //
+            // [DELTA] (2026-11-01, G0) ESTE ES EL NUMERO QUE MANDA, y por eso va como ESPERA: aqui
+            // el host se queda parado mientras la GPU termina corona + monda + rinon + componer +
+            // topes + reglas de la celda. Si este tramo se come `cosecharEncolar`, el muro es la
+            // GPU y A6 (estructuras como pase) tiene que SUSTITUIR trabajo, no anadirlo; si no,
+            // el muro es la CPU y hay margen para otro kernel. (o_O)
+            long g0Dren = G0.t0();
             org.lwjgl.opencl.CL10.clFinish(dev.queue());
+            G0.marcarEspera("esperaDrenes", g0Dren);
             hReg = hito(dev, "reglas+fin", reparto, hTop);
         } else {
             hReg = hito(dev, "reglas", reparto, hTop);
@@ -1205,6 +1263,10 @@ public final class OrganelliumCoralCuadro {
         // devuelve un `Pendiente`: el productor lo completa cuando la GPU ya termino, que para
         // entonces es gratis porque ha estado haciendo otra cosa.
         long t5e = System.nanoTime();
+        // [DELTA] (2026-11-01, G0) LAS CUENTAS: CPU pura (4 tablas de estados) mas las 6
+        // asignaciones directas de la celda. Va aparte porque es lo unico de la cola de la cosecha
+        // que se puede atacar sin tocar la GPU. (o_-)
+        long g0Cue = G0.t0();
         int[][] cuentas = OrganelliumCoralGpu.tablasDeCuentas(paleta.estados());
         java.nio.ByteBuffer staging =
                 org.lwjgl.BufferUtils.createByteBuffer(cons.longs.length * 8);
@@ -1213,9 +1275,14 @@ public final class OrganelliumCoralCuadro {
         for (int i = 0; i < cuentasInt.length; i++) {
             cuentasInt[i] = org.lwjgl.BufferUtils.createIntBuffer(secTotalCuadro);
         }
+        G0.marcar("cuentas", g0Cue);
         long pEmp = GpuPeajes.t0();
+        // [DELTA] (2026-11-01, G0) El ENCOLADO del empaquetado (no la espera: esa es `empaquetar`,
+        // que la paga `Pendiente.cuadro()` en otra ronda). (o_-)
+        long g0Emp = G0.t0();
         long evento = OrganelliumCoralGpu.empaquetarEncolar(dev, cons, bx, by, bz,
                 cuentas[0], cuentas[1], cuentas[2], cuentas[3], staging, cuentasInt);
+        G0.marcar("encolarEmpaquetar", g0Emp);
         GpuPeajes.hito(GpuPeajes.EMPAQUETAR, pEmp);
         hito(dev, "empaquetar", reparto, hReg);
         String perfil = GpuPerfil.volcar(dev.queue());
@@ -1281,10 +1348,13 @@ public final class OrganelliumCoralCuadro {
             // [DELTA] (2026-10-30, G0) LA ESPERA REAL de la celda: el evento del empaquetado en la
             // GPU mas las cuentas que vuelven. Es el unico punto donde el productor se bloquea, y
             // por eso se mide aparte de `cosecharEncolar`. (o_-)
+            // [DELTA] (2026-11-01, G0) Va como ESPERA: `empaquetarCosechar` es un
+            // `clWaitForEvents` mas la copia de 5 arrays de secciones (trivial al lado de la
+            // barrera). Si este numero crece, se quita la barrera, no se optimiza codigo. (o_O)
             long g0 = G0.t0();
             var emp = OrganelliumCoralGpu.empaquetarCosechar(this.cons, this.staging, this.evento,
                     this.cuentas);
-            G0.marcar("empaquetar", g0);
+            G0.marcarEspera("esperaEmpaquetar", g0);
             return new OrganelliumCoralEscritura.Cuadro(this.bx0, this.by0, this.bz0,
                     this.bx, this.by, this.bz, this.paleta, null, emp);
         }

@@ -582,9 +582,14 @@ public final class OrganelliumCoralEnganche {
             bitChunk = CeldaSync.bit(chunk.getPos().x, chunk.getPos().z);
             cs.pedir(bitChunk, System.nanoTime() + LEAD_NS);
         }
+        // [DELTA] (2026-11-01, G0) LA BARBA, MEDIDA APARTE. `barbaDelChunk` entra en el sistema de
+        // ESTRUCTURAS de vanilla (pide la barba del chunk con SU WorldGenRegion) => si el 74 % de
+        // `SS -> SR` aparece aqui, A6 ya esta localizado y no hace falta adivinar. (o_O)
+        long g0Barba = G0.t0();
         team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote.Barba barbaChunk =
                 team.visceral.organellium.worldgen.gpu.OrganelliumCoralBigote
                         .barbaDelChunk(sm, chunk.getPos());
+        G0.marcar("barba", g0Barba);
         if (barbaChunk != null) {
             // [DELTA] (2026-10-26) LA BARBA SE APLICA (v4). El deadlock que lo impedia NO era del
             // candado ni de la barba: era el BIOMA pidiendo `getChunk` (ver `estado(...)`). Con eso
@@ -676,6 +681,12 @@ public final class OrganelliumCoralEnganche {
             // ejecutarse al menos una vez (cuadro ya presente o sin plazo => no cuenta). (o_-)
             boolean espero = false;
             long t0Espera = System.nanoTime();
+            // [DELTA] (2026-11-01, G0) ESTA ES LA ESPERA DEL HILO DEL CHUNK, y va en el
+            // acumulador de ESPERA a proposito: `Thread.sleep(1)` no es trabajo, es el hilo de
+            // worldgen parado esperando a que el latido publique la celda. Si `servir` son 342 ms y
+            // este tramo se los lleva casi todos, el cuello no es ningun kernel: es que hay UN
+            // productor para N consumidores (L1/L14). (μ_μ)
+            long g0Espera = G0.t0();
             while (cuadro == null && !est.motorCpu && System.nanoTime() < limite) {
                 espero = true;
                 try {
@@ -686,6 +697,7 @@ public final class OrganelliumCoralEnganche {
                 }
                 cuadro = est.cuadros.get(celda.clave());
             }
+            G0.marcarEspera("esperaCuadro", g0Espera);
             if (espero) {
                 est.esperas.incrementAndGet();
                 est.esperaMs.addAndGet((System.nanoTime() - t0Espera) / 1_000_000L);
@@ -734,11 +746,16 @@ public final class OrganelliumCoralEnganche {
             return false;
         }
         long tVolcar = System.nanoTime();
+        // [DELTA] (2026-11-01, G0) EL VOLCADO AL CHUNK: la escritura del cuadro en el
+        // `LevelChunk` de la CPU. Es trabajo puro y es el unico sitio que A7 (el chunk se extrae,
+        // no se genera) tiene que dejar en ~1 ms. (o_-)
+        long g0Vol = G0.t0();
         // [DELTA] (2026-10-28) G2-bis: el volcado puede ir POR SECCIONES (`organellium.noise.volcado`).
         // Con la bandera APAGADA (default) esto es la MISMA llamada de antes, literal: el camino de
         // produccion no cambia ni un byte y el A/B puede aislar el cambio. (o_o)
         List<net.minecraft.core.BlockPos> fluidos =
                 team.visceral.organellium.worldgen.gpu.OrganelliumNoiseVolcado.volcar(cuadro, chunk);
+        G0.marcar("volcarChunk", g0Vol);
         OrganelliumCoralEscritura.MS_VOLCAR.addAndGet((System.nanoTime() - tVolcar) / 1_000_000L);
         for (net.minecraft.core.BlockPos p : fluidos) {
             chunk.markPosForPostprocessing(p);

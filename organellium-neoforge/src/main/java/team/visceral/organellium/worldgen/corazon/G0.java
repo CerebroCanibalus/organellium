@@ -19,6 +19,13 @@
 // LOS TRAMOS SON INCLUSIVOS (anidados), no disjuntos: `servir` contiene a `producir`, que
 // contiene a `sembrar`/`cosechar`, que contienen a `enviar`/`cosecharEncolar`, que contienen a
 // `tablasRinon`. Cada numero se compara con SU PADRE; sumarlos entre si cuenta doble. (o_O)
+//
+// [DELTA] (2026-11-01) ESPERA != TRABAJO, Y ESTA ES LA RAZON DE QUE G0 EXISTA.
+// La medicion del 31-10 dio `cosecharEncolar=176 ms` SIN decir que parte era el host trabajando y
+// que parte era el host MIRANDO a la GPU. Son dos problemas con dos curas opuestas (L1): si W es
+// espera, acelerar el codigo de la CPU no sube la tasa ni un churro; si es trabajo, si. Por eso
+// ahora hay DOS acumuladores: `marcar` (el host hace algo) y `marcarEspera` (el host se queda
+// parado). La linea los publica separados y el criterio es mirar el ratio, no el total. (x_x)
 package team.visceral.organellium.worldgen.corazon;
 
 import java.util.ArrayList;
@@ -35,7 +42,11 @@ import java.util.concurrent.atomic.AtomicLong;
  * <pre>
  *   long g0 = G0.t0();
  *   ... trabajo ...
- *   G0.marcar("sembrar", g0);
+ *   G0.marcar("sembrar", g0);          // el host TRABAJA
+ *
+ *   long g1 = G0.t0();
+ *   ... clWaitForEvents / sleep / readback ...
+ *   G0.marcarEspera("esperaAlturas", g1);   // el host ESPERA (L1)
  * </pre>
  * Y una publicacion periodica: {@link #publicar(long)} desde el sitio que cuenta chunks.
  */
@@ -58,8 +69,16 @@ public final class G0 {
         private final AtomicLong llamadas = new AtomicLong();
     }
 
-    /** [DELTA] Los acumuladores por nombre. Solo se toca con la bandera encendida. (o_-) */
+    /** [DELTA] Los acumuladores de TRABAJO por nombre. Solo se toca con la bandera encendida. (o_-) */
     private static final Map<String, Acum> ACUM = new ConcurrentHashMap<>(16);
+
+    /**
+     * [DELTA] (2026-11-01) Los acumuladores de ESPERA, aparte. Un sitio que espera se marca con
+     * {@link #marcarEspera}: son los `clFinish`/`clWaitForEvents`/lecturas bloqueantes y el bucle
+     * que duerme esperando al latido. Mezclarlos con el trabajo era lo que hacia ilegible el
+     * numero: "176 ms" no dice si hay que optimizar codigo o quitar una barrera. (μ_μ)
+     */
+    private static final Map<String, Acum> ESPERA = new ConcurrentHashMap<>(8);
 
     private G0() {
     }
@@ -77,11 +96,25 @@ public final class G0 {
      * (bandera apagada): se ignora, y asi los sitios con varias salidas no necesitan rama. (o_-)
      */
     public static void marcar(String nombre, long t0) {
+        acumular(ACUM, nombre, t0);
+    }
+
+    /**
+     * [DELTA] (2026-11-01) Cierra un tramo de ESPERA: el host estaba parado mirando a la GPU (o
+     * durmiendo esperando a otro hilo). Va en su propio acumulador porque la cura es distinta:
+     * aqui no se optimiza codigo, se quita la barrera. (o_O)
+     */
+    public static void marcarEspera(String nombre, long t0) {
+        acumular(ESPERA, nombre, t0);
+    }
+
+    /** [DELTA] El cuerpo comun de las dos marcas: con la bandera apagada no toca nada. (o_-) */
+    private static void acumular(Map<String, Acum> mapa, String nombre, long t0) {
         if (!ON || t0 == 0L) {
             return;
         }
         long dt = System.nanoTime() - t0;
-        Acum a = ACUM.computeIfAbsent(nombre, k -> new Acum());
+        Acum a = mapa.computeIfAbsent(nombre, k -> new Acum());
         a.ns.addAndGet(dt);
         a.llamadas.incrementAndGet();
     }
@@ -115,31 +148,54 @@ public final class G0 {
     }
 
     /**
-     * [DELTA] El cuerpo ordenado de MAYOR a menor tiempo total.
-     *
-     * <p>Formato de cada entrada: {@code nombre=<ms medios>/<llamadas> llamadas=<llamadas>}.
-     * El primer numero es el tiempo MEDIO por llamada en milisegundos; el segundo, cuantas
-     * veces se entro. El orden es por nanos TOTALES, que es lo que se quiere atacar. (o_-)
+     * [DELTA] El cuerpo: `trabajo[...]` y `espera[...]`, cada grupo ordenado de MAYOR a menor
+     * tiempo total. Los dos grupos van etiquetados a proposito: un numero de espera leido como
+     * trabajo manda a optimizar el sitio equivocado. (o_O)
      */
     private static String cuerpo() {
-        List<Map.Entry<String, Acum>> entradas = new ArrayList<>(ACUM.entrySet());
-        // [DELTA] Orden por total: la pieza que mas suma es la que se toca primero. (o_-)
+        String trabajo = grupo(ACUM);
+        String espera = grupo(ESPERA);
+        if (trabajo.isEmpty() && espera.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(64 + trabajo.length() + espera.length());
+        if (!trabajo.isEmpty()) {
+            sb.append("trabajo[").append(trabajo).append(']');
+        }
+        if (!espera.isEmpty()) {
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append("espera[").append(espera).append(']');
+        }
+        return sb.toString();
+    }
+
+    /** [DELTA] Un grupo ordenado por nanos TOTALES: lo que mas suma es lo que se ataca primero. (o_-) */
+    private static String grupo(Map<String, Acum> mapa) {
+        List<Map.Entry<String, Acum>> entradas = new ArrayList<>(mapa.entrySet());
         entradas.sort((a, b) -> Long.compare(b.getValue().ns.get(), a.getValue().ns.get()));
-        StringBuilder sb = new StringBuilder(64 + entradas.size() * 32);
+        StringBuilder sb = new StringBuilder(64 + entradas.size() * 24);
         for (Map.Entry<String, Acum> e : entradas) {
             long n = e.getValue().llamadas.get();
             double ms = n == 0L ? 0.0 : e.getValue().ns.get() / 1_000_000.0 / n;
-            // [DELTA] Locale ROOT: en un Windows en espanol `%.2f` pondria coma decimal y la
-            // linea deja de ser parseable por los scripts del banco. (x_x)
-            sb.append(e.getKey())
-                    .append('=')
-                    .append(String.format(Locale.ROOT, "%.2f", ms))
-                    .append('/')
-                    .append(n)
-                    .append(" llamadas=")
-                    .append(n)
-                    .append(' ');
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(formatear(e.getKey(), ms, n));
         }
-        return sb.toString().trim();
+        return sb.toString();
+    }
+
+    /**
+     * [DELTA] (2026-11-01) UNA entrada del informe: {@code nombre=<ms medios>/<llamadas>}.
+     *
+     * <p>Es publica y pura a proposito: es el CONTRATO de la linea `[g0]`, y el unico sitio donde
+     * se puede colar el landmine del idioma. En un Windows en espanol `%.2f` pone COMA decimal y
+     * la linea deja de ser parseable => por eso `Locale.ROOT` y por eso hay un test que lo fija.
+     * (x_x)</p>
+     */
+    public static String formatear(String nombre, double msMedio, long llamadas) {
+        return nombre + '=' + String.format(Locale.ROOT, "%.2f", msMedio) + '/' + llamadas;
     }
 }

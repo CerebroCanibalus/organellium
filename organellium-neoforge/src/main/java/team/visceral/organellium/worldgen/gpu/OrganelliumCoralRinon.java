@@ -790,6 +790,11 @@ public final class OrganelliumCoralRinon {
         // ESCANEAN aqui (las pocas de siempre: ~6,5 ms/celda medidos) y se pasan al kernel como
         // tabla ordenada. Ensanchar el tablero costaba +26 ms (medido en `fusion1`) y la precarga
         // "dirigida" 135-162 ms (`fusion2`, los centros se hashean por gx,gy,gz).
+        // [DELTA] (2026-11-01, G0) LA MESA DE FALTANTES ES UN IDA Y VUELTA A LA GPU, no un bucle
+        // de CPU: `nivelesDeColumnas` lanza un lote de densidad y LEE el resultado. Va en el
+        // acumulador de ESPERA porque el host se queda mirando; si sale caro, la cura es otro
+        // reparto, no otro bucle. (o_O)
+        long g0Fal = G0.t0();
         java.util.HashSet<Long> vistas = new java.util.HashSet<>();
         java.util.List<Long> clavesFuera = new java.util.ArrayList<>();
         java.util.List<int[]> colsFuera = new java.util.ArrayList<>();
@@ -846,10 +851,14 @@ public final class OrganelliumCoralRinon {
             }
             N_EXTRA.addAndGet(nF);
         }
+        G0.marcarEspera("esperaFaltantes", g0Fal);
+        long g0Hoj = G0.t0();
         long pHoj = GpuPeajes.t0();
         Hojas hojas = REJILLA_GPU ? loteHojasTodo(minGX, minGY, minGZ, gsX, gsY, gsZ,
                 router, random) : null;
         GpuPeajes.hito(GpuPeajes.HOJAS, pHoj);   // [DELTA] 28/10 peaje: GPU + readback (x_x)
+        // [DELTA] (2026-11-01, G0) Las HOJAS del DFCL: un lote de kernels + readback. Espera. (o_-)
+        G0.marcarEspera("esperaHojas", g0Hoj);
         if (hojas == null) {
             return null;
         }
@@ -869,6 +878,9 @@ public final class OrganelliumCoralRinon {
         }
         GpuPeajes.hito(GpuPeajes.RANGO, pRan);   // [DELTA] 28/10 peaje: RNG posicional en el HOST (x_x)
         OrganelliumGpuRinon.AguaGlobal g = params.global();
+        // [DELTA] (2026-11-01, G0) El ENSAMBLADO en el device: solo ENCOLA (los buffers vuelven
+        // como handles, no como datos) => es trabajo de host, barato. (o_-)
+        long g0Ens = G0.t0();
         long pEns = GpuPeajes.t0();
         long[] bufs = OrganelliumGpuRinon.ensamblarEn(dev, centros,
                 hojas.erosion, hojas.depth, hojas.flood, hojas.spread, hojas.lava,
@@ -877,6 +889,7 @@ public final class OrganelliumCoralRinon {
                 g.nivelLava(), g.nivelAgua(), g.tipoAgua(),
                 net.minecraft.world.level.dimension.DimensionType.WAY_BELOW_MIN_Y,
                 celdas);
+        G0.marcar("ensamblar", g0Ens);
         GpuPeajes.hito(GpuPeajes.ENSAMBLAR, pEns);
         if (bufs == null) {
             return null;

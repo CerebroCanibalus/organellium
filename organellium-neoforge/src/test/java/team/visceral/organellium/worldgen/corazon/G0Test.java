@@ -7,6 +7,7 @@
 package team.visceral.organellium.worldgen.corazon;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -54,5 +55,37 @@ class G0Test {
         G0.publicar(-1L);
         assertNotNull(G0.resumen());
         assertTrue(G0.resumen().startsWith("g0="));
+    }
+
+    /** [DELTA] (2026-11-01) La ESPERA tambien es inerte con la bandera apagada. (o_-) */
+    @Test
+    void marcarEsperaConCeroNoAcumula() {
+        assumeFalse(G0.ON, "la bandera esta encendida: el contrato OFF no aplica");
+        G0.marcarEspera("esperaDrenes", 0L);
+        G0.marcarEspera("esperaCuadro", 0L);
+        assertEquals("g0=off", G0.resumen());
+    }
+
+    /**
+     * [DELTA] (2026-11-01) EL CONTRATO DE LA LINEA, que es lo que leen los scripts del banco.
+     *
+     * <p>Tres cosas se fijan aqui y las tres han costado o pueden costar una corrida:
+     * <ul>
+     *   <li><b>el punto decimal</b>: en un Windows en espanol `%.2f` pone COMA y la linea deja de
+     *       ser parseable (landmine del idioma) =&gt; `Locale.ROOT`;</li>
+     *   <li><b>el orden</b> `nombre=<ms>/<llamadas>`, sin `llamadas=` repetido (el formato viejo
+     *       decia el mismo numero dos veces y engordaba la linea);</li>
+     *   <li><b>la etiqueta del grupo</b>: `trabajo[...]` y `espera[...]` son cosas distintas (L1);
+     *       leer una espera como trabajo manda a optimizar el sitio equivocado. (o_O)</li>
+     * </ul>
+     */
+    @Test
+    void elFormatoDeUnaEntradaEsElQueSeParsea() {
+        assertEquals("servir=342.09/38", G0.formatear("servir", 342.0876, 38L));
+        assertEquals("esperaDrenes=0.00/1", G0.formatear("esperaDrenes", 0.0, 1L));
+        assertEquals("rinon=1234.50/7", G0.formatear("rinon", 1234.5, 7L));
+        // Sin separador de miles y sin coma decimal: el `,` es de otro idioma y rompe el split.
+        assertFalse(G0.formatear("rinon", 1234.5, 7L).contains(","),
+                "el separador decimal TIENE que ser el punto (Locale.ROOT)");
     }
 }
