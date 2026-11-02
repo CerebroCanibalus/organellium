@@ -606,7 +606,13 @@ public final class OrganelliumCoralCuadro {
                 ? tablasDeReglas(bx0, bz0, bx, bz, cons.alturas, a,
                         programa.ruidosPorColumna(), tablero)
                 : null;
-        G0.marcar("reglasTablas", g0RegTab);
+        // [DELTA] (2026-11-01, G0) EL NOMBRE DEL TRAMO DICE QUE CAMINO CORRIO. `tablasDev != null`
+        // = la rejilla se ensambla EN EL DEVICE; `null` = el bucle de CPU integro. Son dos costes
+        // distintos con dos curas distintas y una sola etiqueta los confundia: la primera version
+        // de esta sonda decia `reglasTablas` y no se podia saber cual de los dos se estaba
+        // midiendo (la franja de biomas, que veta el camino device, es 0 por DEFECTO => el device
+        // es el que corre, y eso NO era evidente leyendo el numero). (x_x)
+        G0.marcar(tablasDev != null ? "reglasTablasDev" : "reglasTablasCpu", g0RegTab);
         long t5b = System.nanoTime();
         long g0RegTop = G0.t0();
         OrganelliumCoralGpu.topes(dev, cons, bx, by, bz, idAire);
@@ -2184,6 +2190,11 @@ public final class OrganelliumCoralCuadro {
                     a.estado()::getOrCreateNoise);
         }
         long c1 = System.nanoTime();
+        // [DELTA] (2026-11-01, G0) EL PROLOGO DE CPU del camino device, que es DONDE SE VA el
+        // tiempo: listas de nodos por reflexion, `ruidoDe` por nodo, los arrays de columna y las
+        // `esquinas` (una `superficie()` por celda de 16 bloques). Reusa el `c0` del censo de
+        // `gpu.profiling` para no leer el reloj dos veces. (o_O)
+        G0.marcar("reglasPro", c0);
         int[] colX = new int[nCols];
         int[] colZ = new int[nCols];
         for (int z = 0, i = 0; z < bz; z++) {
@@ -2223,23 +2234,38 @@ public final class OrganelliumCoralCuadro {
         java.util.List<double[]> varias = null;
         HostReglas host;
         if (ruidosEnVuelo == null) {
+            // [DELTA] (2026-11-01, G0) RUIDOS: un lote de DFCL en GPU con readback. Si este numero
+            // manda, la cura es meter el lote en la cadena (no leerlo aqui); si manda
+            // `reglasHostCol`, la cura es la CPU. (o_O)
+            long g0Rui = G0.t0();
             varias = OrganelliumCoralRuidosGpu.columnasVarias(pedidos, colX, colZ);
+            G0.marcarEspera("esperaRuidosCol", g0Rui);
             GpuPeajes.hito(GpuPeajes.TABLA_RUIDOS, pRui);
             long pHost = GpuPeajes.t0();
+            long g0Host = G0.t0();
             host = hostPorColumna(baseX, baseZ, bx, bz, alturas, a,
                     OrganelliumCoralRuidosGpu.azar(ss), quartX, tablaBiomas, nCols);
+            G0.marcar("reglasHostCol", g0Host);
             GpuPeajes.hito(GpuPeajes.TABLA_HOST, pHost);
         } else {
             GpuPeajes.hito(GpuPeajes.TABLA_RUIDOS, pRui);
             long pHost = GpuPeajes.t0();
+            long g0Host = G0.t0();
             host = hostPorColumna(baseX, baseZ, bx, bz, alturas, a,
                     OrganelliumCoralRuidosGpu.azar(ss), quartX, tablaBiomas, nCols);
+            G0.marcar("reglasHostCol", g0Host);
             GpuPeajes.hito(GpuPeajes.TABLA_HOST, pHost);
+            long g0Rui = G0.t0();
             varias = OrganelliumGpuDfKernels.recogerLote(ruidosEnVuelo);
+            G0.marcarEspera("esperaRuidosCol", g0Rui);
         }
         if (varias == null) {
             return null;
         }
+        // [DELTA] (2026-11-01, G0) El total de la pareja, que es lo que se solapa en el camino
+        // async: `reglasRuidosHost` <= `reglasHostCol` + `esperaRuidosCol` (el solape es la
+        // diferencia). Se publica para que la resta sea visible y no haya que suponerla. (o_-)
+        G0.marcar("reglasRuidosHost", c1);
         long c3 = System.nanoTime();
         double[] gSup = varias.get(0);
         double[] gSupSec = varias.get(1);
@@ -2248,6 +2274,9 @@ public final class OrganelliumCoralCuadro {
             System.arraycopy(varias.get(2 + i), 0, gNodos, i * nCols, nCols);
         }
         long c4 = System.nanoTime();
+        // [DELTA] (2026-11-01, G0) El empaquetado de los ruidos en UN array plano (arraycopy por
+        // nodo). Barato pero es el unico trozo de CPU que queda entre los ruidos y el kernel. (o_-)
+        G0.marcar("reglasEmpaquetar", c3);
         // [DELTA] (2026-10-26) EL KERNEL INDEXA EL BIOMA POR **COLUMNA**, NO POR QUART.
         // EL BUG QUE ARREGLA (el de la arena roja en parches cuadrados): aqui se COLAPSABA el
         // bioma a un valor por quart tomando la PRIMERA columna
@@ -2277,6 +2306,10 @@ public final class OrganelliumCoralCuadro {
                 baseX, baseZ, bx, bz, quartX, celdaBaseX, celdaBaseZ, celdasX,
                 nNodosRuido, rpc, nCols);
         GpuPeajes.hito(GpuPeajes.TABLA_KERNEL, pKer);
+        // [DELTA] (2026-11-01, G0) EL KERNEL ENTERO: 14 `clCreateBuffer` + subidas + dispatch +
+        // readback de las 5 salidas. Si esto es lo que manda, la cura es VRAM residente; si manda
+        // `reglasPro`, la cura es la CPU. (o_-)
+        G0.marcar("reglasKernel", c4);
         if (Boolean.getBoolean("organellium.gpu.profiling")
                 && CENSO_TABLA.incrementAndGet() <= 24) {
             long c5 = System.nanoTime();
