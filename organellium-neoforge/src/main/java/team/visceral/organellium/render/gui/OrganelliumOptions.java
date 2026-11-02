@@ -5,7 +5,7 @@ import com.google.gson.FieldNamingPolicy;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.annotations.SerializedName;
-import com.google.gson.JsonSyntaxException;
+import com.google.gson.JsonParseException;
 import team.visceral.organellium.Organellium;
 import team.visceral.organellium.api.options.TextProvider;
 import net.minecraft.client.GraphicsStatus;
@@ -117,6 +117,15 @@ public class OrganelliumOptions {
         public float fogStart = 0.70f;
         public float fogHeight = 16.0f;
         public float fogOminous = 0.35f;
+        /**
+         * [DELTA] (2026-10-30) La referencia de la caida por altura: false = el OJO (la niebla te
+         * sigue a ti; el muro de niebla sale al borde de la vista), true = la CAPA (el suelo: el
+         * mar de niebla en el valle, pero el horizonte queda mas limpio).
+         *
+         * <p>**DEFAULT = la CAPA** (decision del General, 30-10: "mar de niebla quedaria
+         * interesante").</p>
+         */
+        public boolean fogCapa = true;
 
         public boolean useQuadNormalsForShading = false;
 
@@ -168,10 +177,18 @@ public class OrganelliumOptions {
         }
     }
 
-    private static final Gson GSON = new GsonBuilder()
+    /**
+     * [DELTA] (2026-11-01) EL BUG DE ARRANQUE: `excludeFieldsWithModifiers` REEMPLAZA la lista por
+     * defecto de Gson (que excluye `static` y `transient`); no la amplia. Con solo `PRIVATE`, la
+     * constante `CONFIG_VERSION` (static final) quedo EXPUESTA: se escribia en el fichero del jugador
+     * como `c_o_n_f_i_g__v_e_r_s_i_o_n` y al leerla Gson intentaba asignar un `static final` =>
+     * `JsonIOException` => `ExceptionInInitializerError` => **el cliente no arrancaba**. Para
+     * cualquiera que hubiera abierto el menu una vez. Se listan los tres explicitos. (x_x)
+     */
+    static final Gson GSON = new GsonBuilder()
             .setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
             .setPrettyPrinting()
-            .excludeFieldsWithModifiers(Modifier.PRIVATE)
+            .excludeFieldsWithModifiers(Modifier.PRIVATE, Modifier.STATIC, Modifier.TRANSIENT)
             .create();
 
     public static OrganelliumOptions load() {
@@ -188,7 +205,11 @@ public class OrganelliumOptions {
                 config = GSON.fromJson(reader, OrganelliumOptions.class);
             } catch (IOException e) {
                 throw new RuntimeException("Could not parse config", e);
-            } catch (JsonSyntaxException e) {
+            } catch (JsonParseException e) {
+                // [DELTA] (2026-11-01) `JsonParseException` y NO `JsonSyntaxException`: el segundo no
+                // cubre `JsonIOException`, que es el que lanzaba el `static final` (y que mataba el
+                // arranque). Un fichero del jugador roto NUNCA puede tumbar el cliente: se cae al
+                // default y se deja constancia. (x_x)
                 Organellium.logger().error("Could not parse config, will fallback to default settings", e);
                 config = new OrganelliumOptions();
                 resaveConfig = false;
