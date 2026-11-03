@@ -3,6 +3,7 @@ package team.visceral.organellium.worldgen.gpu;
 
 import team.visceral.organellium.worldgen.Sondas;
 import team.visceral.organellium.worldgen.corazon.G0;
+import team.visceral.organellium.glue.config.OrganelliumFlags;
 
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -1445,6 +1446,24 @@ public final class OrganelliumCoralCuadro {
     private static final boolean REGLAS =
             !"false".equalsIgnoreCase(System.getProperty("organellium.coral.reglas", "true"));
 
+    /**
+     * [DELTA] (2026-11-01) LOS RUIDOS DE COLUMNA NO BAJAN AL HOST (default OFF hasta su A/B).
+     *
+     * <p>Con la bandera, el lote de DFCL que da `gSup`/`gSupSec`/`gNodos` se queda en VRAM y el
+     * kernel de reglas lo copia en el device esperando al EVENTO del lote. Quita `esperaRuidosCol`
+     * (19 ms/celda medidos con G0, 01-11). Requiere `lote.async` (es el que encola) y precision
+     * fp64: en fp32 el kernel de tablas leeria `double` de un buffer de `float`. (o_-)
+     */
+    private static final boolean RUIDOS_VRAM = OrganelliumFlags.getBoolean(
+            "organellium.reglas.ruidos.vram", false);
+
+    /** [DELTA] (2026-11-01) Fallos del camino de VRAM (a los 2 se apaga: ver landmine 81). (x_x) */
+    private static final java.util.concurrent.atomic.AtomicInteger FALLOS_VRAM =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /** [DELTA] (2026-11-01) El camino de VRAM se apago solo para el resto del proceso. (o_-) */
+    private static volatile boolean VRAM_APAGADO = false;
+
     /** [DELTA] (2026-10-26) Cuantas COLUMNAS con muro se vuelcan (12 MB de VRAM cada una: 3). */
     private static final java.util.concurrent.atomic.AtomicInteger SONDA_COLUMNA =
             new java.util.concurrent.atomic.AtomicInteger();
@@ -2228,9 +2247,19 @@ public final class OrganelliumCoralCuadro {
         //  - sin `lote.async`: `columnasVarias` (bloqueante) y LUEGO `hostPorColumna`, igual que
         //    antes de este cambio (el orden importa: se midio romper la paridad al reordenarlo).
         //  - con `lote.async`: encolar -> `hostPorColumna` -> una sola lectura (el solape).
-        OrganelliumGpuDfKernels.Lote ruidosEnVuelo = OrganelliumGpuDfKernels.LOTE_ASYNC
-                ? OrganelliumCoralRuidosGpu.columnasVariasEncolar(pedidos, colX, colZ)
-                : null;
+        // [DELTA] (2026-11-01) Y UN TERCERO, que es el que quita la espera: con `ruidosVram` el lote
+        // NO SE LEE. Medido (G0): `esperaRuidosCol` = 19 ms/celda de host PARADO bajando 24 KB que
+        // el kernel de reglas vuelve a subir. Con el lote en VRAM el host solo despacha y la espera
+        // la hace la GPU en el `event_wait_list` de las copias (L1: se quita la barrera). (o_O)
+        boolean ruidosVram = RUIDOS_VRAM && !VRAM_APAGADO && !OrganelliumDfClCompiler.FP32;
+        OrganelliumGpuDfKernels.Lote ruidosEnVuelo =
+                (OrganelliumGpuDfKernels.LOTE_ASYNC || ruidosVram)
+                        ? OrganelliumCoralRuidosGpu.columnasVariasEncolar(pedidos, colX, colZ,
+                                ruidosVram)
+                        : null;
+        if (ruidosEnVuelo == null) {
+            ruidosVram = false;
+        }
         java.util.List<double[]> varias = null;
         HostReglas host;
         if (ruidosEnVuelo == null) {
@@ -2256,10 +2285,17 @@ public final class OrganelliumCoralCuadro {
             G0.marcar("reglasHostCol", g0Host);
             GpuPeajes.hito(GpuPeajes.TABLA_HOST, pHost);
             long g0Rui = G0.t0();
-            varias = OrganelliumGpuDfKernels.recogerLote(ruidosEnVuelo);
-            G0.marcarEspera("esperaRuidosCol", g0Rui);
+            if (ruidosVram) {
+                // [DELTA] (2026-11-01) AQUI NO SE ESPERA. El tramo se marca como TRABAJO porque
+                // solo comprueba que el lote existe y publica el evento; si algun dia este numero
+                // sube, es que se colo una lectura. (o_-)
+                G0.marcar("reglasRuidosVram", g0Rui);
+            } else {
+                varias = OrganelliumGpuDfKernels.recogerLote(ruidosEnVuelo);
+                G0.marcarEspera("esperaRuidosCol", g0Rui);
+            }
         }
-        if (varias == null) {
+        if (!ruidosVram && varias == null) {
             return null;
         }
         // [DELTA] (2026-11-01, G0) El total de la pareja, que es lo que se solapa en el camino
@@ -2267,11 +2303,16 @@ public final class OrganelliumCoralCuadro {
         // diferencia). Se publica para que la resta sea visible y no haya que suponerla. (o_-)
         G0.marcar("reglasRuidosHost", c1);
         long c3 = System.nanoTime();
-        double[] gSup = varias.get(0);
-        double[] gSupSec = varias.get(1);
-        double[] gNodos = new double[Math.max(1, nNodosRuido) * nCols];
-        for (int i = 0; i < nNodosRuido; i++) {
-            System.arraycopy(varias.get(2 + i), 0, gNodos, i * nCols, nCols);
+        double[] gSup = null;
+        double[] gSupSec = null;
+        double[] gNodos = null;
+        if (!ruidosVram) {
+            gSup = varias.get(0);
+            gSupSec = varias.get(1);
+            gNodos = new double[Math.max(1, nNodosRuido) * nCols];
+            for (int i = 0; i < nNodosRuido; i++) {
+                System.arraycopy(varias.get(2 + i), 0, gNodos, i * nCols, nCols);
+            }
         }
         long c4 = System.nanoTime();
         // [DELTA] (2026-11-01, G0) El empaquetado de los ruidos en UN array plano (arraycopy por
@@ -2301,10 +2342,38 @@ public final class OrganelliumCoralCuadro {
         long[] tabla = new long[Math.max(1, Math.max(mascaras.length, maxId + 1))];
         System.arraycopy(mascaras, 0, tabla, 0, mascaras.length);
         long pKer = GpuPeajes.t0();
-        long[] salida = OrganelliumCoralReglas.tablasEn(OrganelliumGpuDevice.get(), gSup, gSupSec, gNodos,
-                host.jit, esquinas, quartIds, tabla, host.frio, alturas,
-                baseX, baseZ, bx, bz, quartX, celdaBaseX, celdaBaseZ, celdasX,
-                nNodosRuido, rpc, nCols);
+        long[] salida;
+        if (ruidosVram) {
+            // [DELTA] (2026-11-01) LOS RUIDOS YA ESTAN EN VRAM: se copian al device (device->device,
+            // esperando al EVENTO del lote, no a la cola) y el host no baja ni un byte. Los valores
+            // son los mismos por construccion: son los mismos bytes que subiria el camino host. (o_O)
+            long evento = ruidosEnVuelo.evento == null ? 0L : ruidosEnVuelo.evento.get(0);
+            try {
+                salida = OrganelliumCoralReglas.tablasEnConRuidos(OrganelliumGpuDevice.get(),
+                        ruidosEnVuelo.big, ruidosEnVuelo.offsets, evento,
+                        host.jit, esquinas, quartIds, tabla, host.frio, alturas,
+                        baseX, baseZ, bx, bz, quartX, celdaBaseX, celdaBaseZ, celdasX,
+                        nNodosRuido, rpc, nCols);
+            } finally {
+                // [DELTA] (2026-11-01) El `big` es PROPIO del lote: se libera aqui y el refcount de
+                // OpenCL lo mantiene vivo hasta que el kernel que lo lee termine. (o_-)
+                OrganelliumGpuDfKernels.soltarLote(ruidosEnVuelo);
+            }
+            if (salida == null && FALLOS_VRAM.incrementAndGet() >= 2) {
+                // [DELTA] (2026-11-01) Si el camino falla dos veces NO se sigue intentando: cada
+                // intento fallido acaba en el fallback de CPU (147 ms/celda, landmine 81) y eso es
+                // peor que no tener el camino. Se apaga para el resto del proceso y se avisa. (x_x)
+                VRAM_APAGADO = true;
+                org.slf4j.LoggerFactory.getLogger("Organellium-GPU").warn(
+                        "[W-GPU reglas] ruidos en VRAM APAGADOS tras {} fallos: se vuelve al"
+                                + " readback (o_O)", FALLOS_VRAM.get());
+            }
+        } else {
+            salida = OrganelliumCoralReglas.tablasEn(OrganelliumGpuDevice.get(), gSup, gSupSec,
+                    gNodos, host.jit, esquinas, quartIds, tabla, host.frio, alturas,
+                    baseX, baseZ, bx, bz, quartX, celdaBaseX, celdaBaseZ, celdasX,
+                    nNodosRuido, rpc, nCols);
+        }
         GpuPeajes.hito(GpuPeajes.TABLA_KERNEL, pKer);
         // [DELTA] (2026-11-01, G0) EL KERNEL ENTERO: 14 `clCreateBuffer` + subidas + dispatch +
         // readback de las 5 salidas. Si esto es lo que manda, la cura es VRAM residente; si manda

@@ -430,8 +430,22 @@ public final class OrganelliumCoralRuidosGpu {
      */
     public static OrganelliumGpuDfKernels.Lote columnasVariasEncolar(
             java.util.List<NormalNoise> ruidos, int[] xs, int[] zs) {
-        if (!OrganelliumGpuDfKernels.LOTE_ASYNC || ruidos == null || ruidos.isEmpty()
-                || xs.length == 0 || !disponible()) {
+        return columnasVariasEncolar(ruidos, xs, zs, false);
+    }
+
+    /**
+     * [DELTA] (2026-11-01) El mismo lote, con `big` PROPIO ({@code bigPropio}) cuando el que llama
+     * NO va a leerlo: el kernel de reglas lo consume en VRAM y solo espera al EVENTO de la ultima
+     * copia. Es la pieza que quita el readback de `esperaRuidosCol` (~19 ms/celda). (o_-)
+     */
+    public static OrganelliumGpuDfKernels.Lote columnasVariasEncolar(
+            java.util.List<NormalNoise> ruidos, int[] xs, int[] zs, boolean bigPropio) {
+        // [DELTA] (2026-11-01) `bigPropio` habilita el encolado POR SI SOLO: el camino de VRAM no
+        // necesita `lote.async` (ese flag decide si el lote se LEE despues, y aqui no se lee).
+        // Si se dejara la puerta solo en `LOTE_ASYNC`, `ruidos.vram=true` con `lote.async=false`
+        // caeria al camino bloqueante sin decirlo: el flag encendido y el camino sin correr. (x_x)
+        if ((!OrganelliumGpuDfKernels.LOTE_ASYNC && !bigPropio) || ruidos == null
+                || ruidos.isEmpty() || xs.length == 0 || !disponible()) {
             return null;
         }
         java.util.List<Compiled> comps = new java.util.ArrayList<>(ruidos.size());
@@ -459,7 +473,8 @@ public final class OrganelliumCoralRuidosGpu {
             int[] ceros = new int[xs.length];
             long tLote = GpuPeajes.t0();   // [DELTA] 28/10: total del encolado del lote (x_x)
             try {
-                return OrganelliumGpuDfKernels.evalTreesManyEncolar(comps, xs, ceros, zs, 0, 0, 4, 0);
+                return OrganelliumGpuDfKernels.evalTreesManyEncolar(comps, xs, ceros, zs, 0, 0, 4, 0,
+                        bigPropio);
             } finally {
                 GpuPeajes.hito(GpuPeajes.LOTE_COLA, tLote);
             }

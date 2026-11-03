@@ -1212,12 +1212,11 @@ public final class OrganelliumCoralReglas {
         if (nCols <= 0 || rpc <= 0) {
             return null;
         }
-        long t0 = System.nanoTime();
         long ctx = dev.context();
-        long queue = dev.queue();
         java.nio.IntBuffer bErr = BufferUtils.createIntBuffer(1);
-        // [DELTA] 28/10 peaje: 14 clCreateBuffer POR CELDA (9 entradas + 5 salidas). (x_x)
-        GpuPeajes.buffers(14);
+        // [DELTA] 28/10 peaje: 9 `clCreateBuffer` de ENTRADA por celda (las 5 salidas las crea
+        // `despacharTablas`, que es comun a los dos caminos). (x_x)
+        GpuPeajes.buffers(9);
         long pBuf = GpuPeajes.t0();
         long bSup = 0L;
         long bSec = 0L;
@@ -1228,12 +1227,6 @@ public final class OrganelliumCoralReglas {
         long bMas = 0L;
         long bFri = 0L;
         long bAlt = 0L;
-        long oProf = 0L;
-        long oSec = 0L;
-        long oMin = 0L;
-        long oBits = 0L;
-        long oRui = 0L;
-        boolean transferidas = false;
         try {
             bSup = doubles(ctx, gSup, bErr);
             bSec = doubles(ctx, gSupSec, bErr);
@@ -1244,6 +1237,159 @@ public final class OrganelliumCoralReglas {
             bMas = longs(ctx, mascaras, bErr);
             bFri = bytesBuf(ctx, frio);
             bAlt = ints(ctx, alturas, bErr);
+            if (bSup == 0 || bSec == 0 || bNod == 0 || bJit == 0 || bEsq == 0 || bQui == 0
+                    || bMas == 0 || bFri == 0 || bAlt == 0
+                    || bErr.get(0) != CL10.CL_SUCCESS) {
+                return null;
+            }
+            GpuPeajes.hito(GpuPeajes.BUFFERS_REGLAS, pBuf);   // [DELTA] 28/10 coste del churn (x_x)
+            return despacharTablas(dev, bSup, bSec, bNod, bJit, bEsq, bQui, bMas, bFri, bAlt,
+                    baseX, baseZ, bx, bz, quartX, celdaBaseX, celdaBaseZ, celdasX,
+                    nNodos, rpc, nCols);
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU reglas] tablasEn fallo ({}); fallback CPU", t.toString());
+            return null;
+        } finally {
+            int lib = 0;
+            for (long b : new long[]{bSup, bSec, bNod, bJit, bEsq, bQui, bMas, bFri, bAlt}) {
+                if (b != 0) {
+                    CL10.clReleaseMemObject(b);
+                    lib++;
+                }
+            }
+            GpuPeajes.liberados(lib);   // [DELTA] 28/10 peaje (x_x)
+        }
+    }
+
+    /**
+     * [DELTA] (2026-11-01) LA MISMA TABLA, CON LOS RUIDOS DE COLUMNA LEIDOS DE VRAM. Hermana de
+     * {@link #tablasEn}: la unica diferencia es de donde salen `gSup`/`gSupSec`/`gNodos`, que en
+     * vez de subirse desde el host se COPIAN en el device desde el buffer del lote de ruidos
+     * ({@code OrganelliumCoralRuidosGpu.columnasVariasEncolar} con {@code bigPropio}).
+     *
+     * <p>POR QUE: medido (G0, 01-11) `esperaRuidosCol` = 19 ms/celda, y no era trabajo: era el
+     * host parado esperando a que el lote de DFCL terminara para bajar 24 KB que despues se
+     * volvian a subir. Aqui no se baja nada: las copias van en la cola del device con
+     * {@code event_wait_list} = el evento de la ultima copia del lote, asi que la espera la hace
+     * la GPU y el host solo despacha (L1: quitar la espera, no acelerar codigo). (o_O)
+     *
+     * <p>LOS VALORES SON LOS MISMOS POR CONSTRUCCION: se copian los mismos bytes que el camino
+     * host subiria (el `big` del lote es la concatenacion exacta de las salidas del DFCL). El gate
+     * es {@code EnsamblarTablasVramTest}, que compara los 5 buffers con los del camino host.
+     *
+     * @param bigRuidos buffer del lote con las salidas de los arboles, una detras de otra.
+     * @param offBytes  {@code offsets} del lote (en BYTES): [0] superficie, [1] secundaria,
+     *                  [2..] los nodos, en el mismo orden en que el kernel los indexa.
+     * @param evento    evento de la ultima copia del lote (0 = sin espera, solo si el lote es del
+     *                  mismo hilo y su cola ya esta drenada).
+     */
+    static long[] tablasEnConRuidos(OrganelliumGpuDevice dev,
+                                    long bigRuidos, int[] offBytes, long evento,
+                                    double[] jit, double[] esquinas,
+                                    int[] quartIds, long[] mascaras, byte[] frio, int[] alturas,
+                                    int baseX, int baseZ, int bx, int bz, int quartX,
+                                    int celdaBaseX, int celdaBaseZ, int celdasX,
+                                    int nNodos, int rpc, int nCols) {
+        if (nCols <= 0 || rpc <= 0 || bigRuidos == 0L || offBytes == null
+                || offBytes.length < 2 + Math.max(0, nNodos)) {
+            return null;
+        }
+        long ctx = dev.context();
+        java.nio.IntBuffer bErr = BufferUtils.createIntBuffer(1);
+        long bSup = 0L;
+        long bSec = 0L;
+        long bNod = 0L;
+        long bJit = 0L;
+        long bEsq = 0L;
+        long bQui = 0L;
+        long bMas = 0L;
+        long bFri = 0L;
+        long bAlt = 0L;
+        PointerBuffer espera = null;
+        try {
+            GpuPeajes.buffers(9);
+            long pBuf = GpuPeajes.t0();
+            long bytesCol = (long) nCols * 8L;
+            bSup = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE, bytesCol, bErr);
+            bSec = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE, bytesCol, bErr);
+            long bytesNod = Math.max(8L, (long) nNodos * bytesCol);
+            bNod = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE, bytesNod, bErr);
+            bJit = doubles(ctx, jit, bErr);
+            bEsq = doubles(ctx, esquinas, bErr);
+            bQui = ints(ctx, quartIds, bErr);
+            bMas = longs(ctx, mascaras, bErr);
+            bFri = bytesBuf(ctx, frio);
+            bAlt = ints(ctx, alturas, bErr);
+            if (bSup == 0 || bSec == 0 || bNod == 0 || bJit == 0 || bEsq == 0 || bQui == 0
+                    || bMas == 0 || bFri == 0 || bAlt == 0
+                    || bErr.get(0) != CL10.CL_SUCCESS) {
+                return null;
+            }
+            if (evento != 0L) {
+                espera = MemoryUtil.memCallocPointer(1);
+                espera.put(0, evento);
+            }
+            int e1 = CL10.clEnqueueCopyBuffer(dev.queue(), bigRuidos, bSup,
+                    (long) offBytes[0], 0L, bytesCol, espera, null);
+            int e2 = CL10.clEnqueueCopyBuffer(dev.queue(), bigRuidos, bSec,
+                    (long) offBytes[1], 0L, bytesCol, espera, null);
+            int e3 = CL10.CL_SUCCESS;
+            if (nNodos > 0) {
+                e3 = CL10.clEnqueueCopyBuffer(dev.queue(), bigRuidos, bNod,
+                        (long) offBytes[2], 0L, bytesNod, espera, null);
+            }
+            if (e1 != CL10.CL_SUCCESS || e2 != CL10.CL_SUCCESS || e3 != CL10.CL_SUCCESS) {
+                LOGGER.warn("[W-GPU reglas] copiar los ruidos de VRAM fallo ({},{},{});"
+                        + " fallback CPU", e1, e2, e3);
+                return null;
+            }
+            GpuPeajes.hito(GpuPeajes.BUFFERS_REGLAS, pBuf);
+            return despacharTablas(dev, bSup, bSec, bNod, bJit, bEsq, bQui, bMas, bFri, bAlt,
+                    baseX, baseZ, bx, bz, quartX, celdaBaseX, celdaBaseZ, celdasX,
+                    nNodos, rpc, nCols);
+        } catch (Throwable t) {
+            LOGGER.warn("[W-GPU reglas] tablasEnConRuidos fallo ({}); fallback CPU", t.toString());
+            return null;
+        } finally {
+            if (espera != null) {
+                MemoryUtil.memFree(espera);
+            }
+            int lib = 0;
+            for (long b : new long[]{bSup, bSec, bNod, bJit, bEsq, bQui, bMas, bFri, bAlt}) {
+                if (b != 0) {
+                    CL10.clReleaseMemObject(b);
+                    lib++;
+                }
+            }
+            GpuPeajes.liberados(lib);
+        }
+    }
+
+    /**
+     * [DELTA] (2026-11-01) EL DESPACHO, COMUN A LOS DOS CAMINOS: crea las 5 salidas, pone los 23
+     * argumentos, encola y devuelve los buffers (o null, liberando lo que creo). El llamador pone
+     * los 9 de ENTRADA y los libera el; aqui solo se es dueno de las 5 salidas. (o_-)
+     */
+    private static long[] despacharTablas(OrganelliumGpuDevice dev,
+                                          long bSup, long bSec, long bNod,
+                                          long bJit, long bEsq, long bQui, long bMas,
+                                          long bFri, long bAlt,
+                                          int baseX, int baseZ, int bx, int bz, int quartX,
+                                          int celdaBaseX, int celdaBaseZ, int celdasX,
+                                          int nNodos, int rpc, int nCols) {
+        long ctx = dev.context();
+        long queue = dev.queue();
+        java.nio.IntBuffer bErr = BufferUtils.createIntBuffer(1);
+        long t0 = System.nanoTime();
+        GpuPeajes.buffers(5);
+        long pBuf = GpuPeajes.t0();
+        long oProf = 0L;
+        long oSec = 0L;
+        long oMin = 0L;
+        long oBits = 0L;
+        long oRui = 0L;
+        boolean transferidas = false;
+        try {
             oProf = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE,
                     (long) nCols * 4L, bErr);
             oSec = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE,
@@ -1260,9 +1406,7 @@ public final class OrganelliumCoralReglas {
                     (long) nCols * 8L, bErr);
             oRui = CL10.clCreateBuffer(ctx, (long) CL10.CL_MEM_READ_WRITE,
                     (long) nCols * rpc * 4L, bErr);
-            if (bSup == 0 || bSec == 0 || bNod == 0 || bJit == 0 || bEsq == 0 || bQui == 0
-                    || bMas == 0 || bFri == 0 || bAlt == 0
-                    || oProf == 0 || oSec == 0 || oMin == 0 || oBits == 0 || oRui == 0
+            if (oProf == 0 || oSec == 0 || oMin == 0 || oBits == 0 || oRui == 0
                     || bErr.get(0) != CL10.CL_SUCCESS) {
                 return null;
             }
@@ -1271,7 +1415,7 @@ public final class OrganelliumCoralReglas {
             if (pk[0] == 0 || kern == 0) {
                 return null;
             }
-            GpuPeajes.hito(GpuPeajes.BUFFERS_REGLAS, pBuf);   // [DELTA] 28/10 coste del churn (x_x)
+            GpuPeajes.hito(GpuPeajes.BUFFERS_REGLAS, pBuf);
             int a = 0;
             CL10.clSetKernelArg1p(kern, a++, bSup);
             CL10.clSetKernelArg1p(kern, a++, bSec);
@@ -1321,30 +1465,25 @@ public final class OrganelliumCoralReglas {
             }
             long ms = (System.nanoTime() - t0) / 1_000_000L;
             if (ms >= 40 && TABLAS_LENTO.incrementAndGet() <= 8) {
-                LOGGER.info("[W-GPU reglas] tablasEn LENTO: cols={} {}ms", nCols, ms);
+                LOGGER.info("[W-GPU reglas] tablas LENTO: cols={} {}ms", nCols, ms);
             }
             transferidas = true;
             return new long[]{oProf, oSec, oMin, oBits, oRui};
         } catch (Throwable t) {
-            LOGGER.warn("[W-GPU reglas] tablasEn fallo ({}); fallback CPU", t.toString());
+            LOGGER.warn("[W-GPU reglas] despacharTablas fallo ({}); fallback CPU", t.toString());
             return null;
         } finally {
-            int lib = 0;
-            for (long b : new long[]{bSup, bSec, bNod, bJit, bEsq, bQui, bMas, bFri, bAlt}) {
-                if (b != 0) {
-                    CL10.clReleaseMemObject(b);
-                    lib++;
-                }
-            }
-            GpuPeajes.liberados(lib);   // [DELTA] 28/10 peaje (x_x)
-            // Las salidas solo se liberan si NO se entregaron (sin esto, un fallo a mitad de
-            // camino dejaba 5 buffers colgados por celda: fuga lenta pero fuga).
+            // [DELTA] (2026-11-01) Las ENTRADAS no son de aqui: las libera el que las creo. Antes
+            // este `finally` liberaba las 9 de entrada y las 5 de salida porque todo vivia en el
+            // mismo metodo; al partir el despacho, cada uno libera lo suyo (y el doble release
+            // habria petado el contexto). (x_x)
             if (!transferidas) {
                 if (oProf != 0) CL10.clReleaseMemObject(oProf);
                 if (oSec != 0) CL10.clReleaseMemObject(oSec);
                 if (oMin != 0) CL10.clReleaseMemObject(oMin);
                 if (oBits != 0) CL10.clReleaseMemObject(oBits);
                 if (oRui != 0) CL10.clReleaseMemObject(oRui);
+                GpuPeajes.liberados(5);
             }
         }
     }

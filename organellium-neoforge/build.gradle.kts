@@ -272,6 +272,11 @@ tasks.withType<Test>().configureEach {
     // [DELTA] 2026-10-28 ADR-0027 E3: lote de densidad en vuelo. (x_x)
     providers.systemProperty("organellium.gpu.lote.async").orNull
         ?.let { systemProperty("organellium.gpu.lote.async", it) }
+    // [DELTA] (2026-11-01) Ruidos de columna en VRAM: la zona TEST la necesita el gate
+    // `EnsamblarTablasVramTest` si algun dia se enciende por `-D` (L9: flag nuevo = las TRES
+    // zonas, mismo commit). (o_-)
+    providers.systemProperty("organellium.reglas.ruidos.vram").orNull
+        ?.let { systemProperty("organellium.reglas.ruidos.vram", it) }
     testLogging {
         events("passed", "skipped", "failed")
         showStandardStreams = true
@@ -824,6 +829,9 @@ neoForge {
         "organellium.gpu.df.finish",
         // [DELTA] 2026-10-28 ADR-0027 E3: lote de densidad en vuelo (zona RUNS). (x_x)
         "organellium.gpu.lote.async",
+        // [DELTA] (2026-11-01) Los ruidos de columna se quedan en VRAM (quita `esperaRuidosCol`,
+        // 19 ms/celda). Requiere `lote.async`. Sin esta linea el -D muere en el daemon (L9). (o_-)
+        "organellium.reglas.ruidos.vram",
         "organellium.gpu.bgqueue",
         "organellium.gpu.cola.hilo",
         "organellium.coral.batch.direct",

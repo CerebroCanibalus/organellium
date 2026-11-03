@@ -1,6 +1,8 @@
 // [DELTA] Organellium (2026-08-28) - Module: neoforge
 package team.visceral.organellium.worldgen.gpu;
 
+import team.visceral.organellium.glue.config.OrganelliumFlags;
+
 import org.lwjgl.BufferUtils;
 import org.lwjgl.PointerBuffer;
 
@@ -1185,13 +1187,26 @@ public final class OrganelliumGpuDfKernels {
     public static final boolean DF_FINISH =
             !"false".equalsIgnoreCase(System.getProperty("organellium.gpu.df.finish", "true"));
 
-    /** [DELTA] (2026-10-28) Kill switch del lote en vuelo (ADR-0027 E3). OFF hasta su A/B. (x_x) */
-    public static final boolean LOTE_ASYNC =
-            Boolean.parseBoolean(System.getProperty("organellium.gpu.lote.async", "false"));
+    /**
+     * [DELTA] (2026-10-28) Kill switch del lote en vuelo (ADR-0027 E3).
+     * [DELTA] (2026-11-01) EL LECTOR ERA EL VIEJO (`Boolean.parseBoolean`): con el `-D...=1` del
+     * banco el flag quedaba **APAGADO en silencio** (landmine 72) => los dos brazos del A/B de
+     * `lote.async` corrieron el MISMO camino y su "NEUTRAL" nunca probo nada. Ahora va por el
+     * lector canonico. (x_x)
+     */
+    public static final boolean LOTE_ASYNC = OrganelliumFlags.getBoolean(
+            "organellium.gpu.lote.async", false);
 
     public static final class Lote {
         final Arena arena;
         final long big;
+        /**
+         * [DELTA] (2026-11-01) {@code true} = `big` lo creo ESTE lote (`clCreateBuffer`) y lo
+         * libera el (`clReleaseMemObject`), no la arena. Es lo que permite dejar el lote en VRAM
+         * sin que la arena le de el mismo `cl_mem` a otro que lo pise mientras el kernel que lo
+         * lee sigue en la cola. (o_-)
+         */
+        final boolean bigPropio;
         java.nio.ByteBuffer out;
         final int[] offsets;
         final int[] bytesPorArbol;
@@ -1199,14 +1214,21 @@ public final class OrganelliumGpuDfKernels {
         final java.util.List<long[]> temporales;
         final int n;
         final long bytes;
+        /** Evento de la ULTIMA copia de la concatenacion: el consumidor espera a ESTE, no a la cola. (o_-) */
         final PointerBuffer evento;
+        /** [DELTA] Un lote se suelta UNA vez (recoger o soltar son excluyentes). (x_x) */
+        boolean soltado;
 
         Lote(Arena arena, long big, long bytes, int[] offsets, int[] bytesPorArbol,
              java.util.List<OrganelliumDfClCompiler.Compiled> trees,
-             java.util.List<long[]> temporales, int n, PointerBuffer evento) {
+             java.util.List<long[]> temporales, int n, PointerBuffer evento, boolean bigPropio) {
             this.arena = arena;
             this.big = big;
-            this.out = out;
+            this.bigPropio = bigPropio;
+            // [DELTA] (2026-11-01) Aqui habia un `this.out = out;` que se asignaba a si mismo (el
+            // parametro no existia): el campo se queda en null hasta que `recogerLote` lo llena, que
+            // es justo lo que pasa. Se deja explicito para que no parezca que falta algo. (o_O)
+            this.out = null;
             this.offsets = offsets;
             this.bytesPorArbol = bytesPorArbol;
             this.trees = trees;
@@ -1233,15 +1255,30 @@ public final class OrganelliumGpuDfKernels {
             java.util.List<OrganelliumDfClCompiler.Compiled> trees,
             int[] xs, int[] ys, int[] zs,
             int gridBaseX, int gridBaseZ, int cellW, int colY) {
+        return evalTreesManyEncolar(trees, xs, ys, zs, gridBaseX, gridBaseZ, cellW, colY, false);
+    }
+
+    /**
+     * [DELTA] (2026-11-01) El mismo lote, pero con `big` PROPIO cuando el llamador NO va a leerlo
+     * (se lo va a quedar un kernel). Con `bigPropio` el buffer no sale de la arena y no puede
+     * reutilizarlo otro mientras el consumidor lo lee: lo libera {@link #soltarLote} y el
+     * `clReleaseMemObject` es seguro aunque el kernel siga en la cola (el comando retiene el
+     * objeto). (o_-)
+     */
+    public static Lote evalTreesManyEncolar(
+            java.util.List<OrganelliumDfClCompiler.Compiled> trees,
+            int[] xs, int[] ys, int[] zs,
+            int gridBaseX, int gridBaseZ, int cellW, int colY, boolean bigPropio) {
         int prio = OrganelliumGpuDispatcher.prioridadActual();
         return OrganelliumGpuDispatcher.ejecutar(prio,
-                () -> encolarLoteDirecto(trees, xs, ys, zs, gridBaseX, gridBaseZ, cellW, colY));
+                () -> encolarLoteDirecto(trees, xs, ys, zs, gridBaseX, gridBaseZ, cellW, colY,
+                        bigPropio));
     }
 
     static Lote encolarLoteDirecto(
             java.util.List<OrganelliumDfClCompiler.Compiled> trees,
             int[] xs, int[] ys, int[] zs,
-            int gridBaseX, int gridBaseZ, int cellW, int colY) {
+            int gridBaseX, int gridBaseZ, int cellW, int colY, boolean bigPropio) {
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (trees == null || trees.isEmpty() || !dev.isAvailable() || buildFailedGlobal.get()) {
             return null;
@@ -1273,6 +1310,9 @@ public final class OrganelliumGpuDfKernels {
                 // `finally` pueda devolver a la arena todo lo prestado cuando el metodo sale por un
                 // `return null` (que NO pasa por el `catch`). (x_x)
                 long big = 0L;
+                // [DELTA] (2026-11-01) El evento de la ultima copia vive FUERA del `try` para que
+                // el `finally` lo pueda liberar cuando el metodo sale por un `return null`. (x_x)
+                PointerBuffer evento = null;
                 boolean entregado = false;
                 try {
                     if (bufX == 0L || bufY == 0L || bufZ == 0L) {
@@ -1342,17 +1382,37 @@ public final class OrganelliumGpuDfKernels {
                     for (long[] o : salidas) {
                         total += o[1];
                     }
-                    big = arena.tomar(dev, Arena.SALIDA, Math.max(8L, total));
+                    // [DELTA] (2026-11-01) DOS DUENOS para `big`: la arena cuando el llamador lo va
+                    // a LEER (`recogerLote`) y el propio lote cuando se lo va a quedar un KERNEL.
+                    // El segundo caso no puede pasar por la arena: otro `tomar` del mismo hilo le
+                    // daria el mismo `cl_mem` y lo pisaria mientras el consumidor lo lee. (x_x)
+                    if (bigPropio) {
+                        java.nio.IntBuffer bErrBig = BufferUtils.createIntBuffer(1);
+                        big = clCreateBuffer(dev.context(), (long) CL_MEM_READ_WRITE,
+                                Math.max(8L, total), bErrBig);
+                        if (bErrBig.get(0) != CL_SUCCESS) {
+                            big = 0L;
+                        }
+                    } else {
+                        big = arena.tomar(dev, Arena.SALIDA, Math.max(8L, total));
+                    }
                     if (big == 0L) {
                         return null;
                     }
+                    // [DELTA] (2026-11-01) EL EVENTO DE LA ULTIMA COPIA. Sin el, el consumidor que
+                    // vive en OTRA cola (el kernel de reglas va por `dev.queue()`) tendria que
+                    // `clFinish` la cola del lote para saber que `big` esta lleno: eso es
+                    // exactamente el round-trip que se quiere quitar. Con el evento, la espera la
+                    // hace la GPU (`event_wait_list`) y el host solo despacha. (o_O)
+                    evento = bigPropio ? memCallocPointer(1) : null;
                     int[] offsets = new int[salidas.size()];
                     int[] lens = new int[salidas.size()];
                     long off = 0L;
                     for (int i = 0; i < salidas.size(); i++) {
                         long b = salidas.get(i)[1];
+                        boolean ultima = i == salidas.size() - 1;
                         check(clEnqueueCopyBuffer(cola(dev), salidas.get(i)[0], big, 0L, off, b,
-                                (PointerBuffer) null, (PointerBuffer) null), "concatenar");
+                                (PointerBuffer) null, ultima ? evento : null), "concatenar");
                         offsets[i] = (int) off;
                         lens[i] = (int) b;
                         off += b;
@@ -1367,9 +1427,10 @@ public final class OrganelliumGpuDfKernels {
                     evalCalls.incrementAndGet();
                     evalSamples.addAndGet((long) n * trees.size());
                     // [DELTA] (2026-10-30) A partir de aqui los buffers los posee el `Lote` y los
-                    // devuelve `recogerLote`. (o_-)
+                    // devuelve `recogerLote` (o `soltarLote` si no se lee). (o_-)
                     entregado = true;
-                    return new Lote(arena, big, off, offsets, lens, hechos, temporales, n, null);
+                    return new Lote(arena, big, off, offsets, lens, hechos, temporales, n, evento,
+                            bigPropio);
                 } catch (Throwable t) {
                     LOGGER.warn("[W-GPU dfcl] lote en vuelo fallo: {}", t.toString());
                     return null;
@@ -1388,7 +1449,19 @@ public final class OrganelliumGpuDfKernels {
                         for (long[] tp : temporales) {
                             arena.devolver(Arena.MEMO, tp[1]);
                         }
-                        arena.devolver(Arena.SALIDA, big);
+                        // [DELTA] (2026-11-01) `big` tiene dos duenos: si es propio se libera, si
+                        // salio de la arena se devuelve. Liberarlo por la arena seria un doble
+                        // free y devolver uno propio dejaria la arena con un `cl_mem` ajeno. (x_x)
+                        if (bigPropio) {
+                            if (big != 0L) {
+                                clReleaseMemObject(big);
+                            }
+                        } else {
+                            arena.devolver(Arena.SALIDA, big);
+                        }
+                        if (evento != null) {
+                            memFree(evento);
+                        }
                     }
                 }
             }
@@ -1431,12 +1504,42 @@ public final class OrganelliumGpuDfKernels {
             }
             return salida;
         } finally {
-            p.arena.devolver(Arena.SALIDA, p.big);
+            soltarLote(p);
+        }
+    }
+
+    /**
+     * [DELTA] (2026-11-01) SUELTA EL LOTE SIN LEERLO: lo que usa el camino que se queda el buffer
+     * en VRAM. No espera a nadie a proposito: lo que se devuelve a la arena ya no lo va a escribir
+     * nadie (las copias de la concatenacion van en la cola del hilo, in-order) y el `big` propio lo
+     * libera el refcount de OpenCL cuando el kernel que lo lee termine. (o_O)
+     */
+    public static void soltarLote(Lote p) {
+        if (p == null || p.soltado) {
+            return;
+        }
+        p.soltado = true;
+        try {
+            if (p.bigPropio) {
+                if (p.big != 0L) {
+                    clReleaseMemObject(p.big);
+                }
+            } else {
+                p.arena.devolver(Arena.SALIDA, p.big);
+            }
             for (long[] t2 : p.temporales) {
                 p.arena.devolver(Arena.SALIDA, t2[0]);
                 p.arena.devolver(Arena.MEMO, t2[1]);
             }
+        } finally {
             if (p.evento != null) {
+                // [DELTA] (2026-11-01) El EVENTO tambien se libera: `memFree` solo suelta el
+                // `PointerBuffer` del host, el `cl_event` lo retiene el contexto hasta que se
+                // suelta y uno por celda es una fuga que no se ve en el heap. (x_x)
+                long ev = p.evento.get(0);
+                if (ev != 0L) {
+                    org.lwjgl.opencl.CL10.clReleaseEvent(ev);
+                }
                 memFree(p.evento);
             }
         }
