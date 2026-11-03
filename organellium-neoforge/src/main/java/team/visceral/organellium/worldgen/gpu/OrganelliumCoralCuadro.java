@@ -397,7 +397,10 @@ public final class OrganelliumCoralCuadro {
         long t2 = System.nanoTime();
         var tablero = new OrganelliumCoralRinon.Tablero(celda.startX(), celda.startZ(), bx, bz,
                 OrganelliumCoralRinon.HALO,
-                4, (a.altura() / Math.max(1, a.cellHeight())) + 1, a.minY() + a.altura());
+                4, (a.altura() / Math.max(1, a.cellHeight())) + 1, a.minY() + a.altura(),
+                // [DELTA] (2026-11-03) EL CAMPO DEL MUNDO: el tablero deja de nacer vacio. Su halo
+                // es el interior de las celdas vecinas, que ya lo calcularon. (^o^)
+                OrganelliumCoralRinon.CAMPO_SUPERFICIE ? a.memoria().campo() : null);
         // [DELTA] (2026-10-23) EL BARRIDO AQUI, NO EN LA COSECHA: `enviar` usa SU PROPIA cola y
         // contexto, asi que la GPU barre esta celda MIENTRAS el hilo hace las tablas (CPU) de la
         // celda anterior. Es el unico solapamiento real (dentro de una celda las etapas dependen).

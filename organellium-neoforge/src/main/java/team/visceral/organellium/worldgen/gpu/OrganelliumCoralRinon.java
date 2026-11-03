@@ -1,6 +1,7 @@
 // [DELTA] Organellium (2026-10-21) - Module: neoforge
 package team.visceral.organellium.worldgen.gpu;
 
+import team.visceral.organellium.glue.config.OrganelliumFlags;
 import team.visceral.organellium.worldgen.Sondas;
 import team.visceral.organellium.worldgen.corazon.G0;
 
@@ -135,9 +136,20 @@ public final class OrganelliumCoralRinon {
         private final int[] niveles;
         /** Mascara de bits: 1 = esa columna ya esta calculada. */
         private final long[] hechas;
+        /**
+         * [DELTA] (2026-11-03) EL CAMPO DEL MUNDO (o {@code null} = tablero aislado, como antes).
+         * Se LEE como respaldo y se ESCRIBE siempre: el halo de esta celda es el interior de las
+         * vecinas y no se vuelve a pagar. (^o^)
+         */
+        private final OrganelliumCampoSuperficie campo;
 
         public Tablero(int bx0, int bz0, int blocksX, int blocksZ, int halo, int lado,
                        int nivelesY, int yTop) {
+            this(bx0, bz0, blocksX, blocksZ, halo, lado, nivelesY, yTop, null);
+        }
+
+        public Tablero(int bx0, int bz0, int blocksX, int blocksZ, int halo, int lado,
+                       int nivelesY, int yTop, OrganelliumCampoSuperficie campo) {
             this.qx0 = QuartPos.toBlock(QuartPos.fromBlock(bx0 - halo));
             this.qz0 = QuartPos.toBlock(QuartPos.fromBlock(bz0 - halo));
             this.lado = lado;
@@ -147,6 +159,12 @@ public final class OrganelliumCoralRinon {
             this.yTop = yTop;
             this.niveles = new int[this.nx * this.nz];
             this.hechas = new long[(this.nx * this.nz + 63) / 64];
+            this.campo = campo;
+        }
+
+        /** [DELTA] El campo compartido de esta celda ({@code null} si el flag esta apagado). (o_-) */
+        public OrganelliumCampoSuperficie campo() {
+            return this.campo;
         }
 
         /** [DELTA] El indice de una columna quart, o {@code -1} si cae fuera del tablero. */
@@ -174,18 +192,33 @@ public final class OrganelliumCoralRinon {
 
         @Override
         public int superficie(int x, int z) {
-            int idx = indice(QuartPos.toBlock(QuartPos.fromBlock(x)),
-                    QuartPos.toBlock(QuartPos.fromBlock(z)));
-            return idx >= 0 && esquinero(idx) ? this.niveles[idx] : Integer.MIN_VALUE;
+            int qx = QuartPos.toBlock(QuartPos.fromBlock(x));
+            int qz = QuartPos.toBlock(QuartPos.fromBlock(z));
+            int idx = indice(qx, qz);
+            if (idx >= 0 && esquinero(idx)) {
+                return this.niveles[idx];
+            }
+            // [DELTA] (2026-11-03) EL HALO SE HEREDA: si esta celda no la calculo (o cae fuera de
+            // su tablero), se pregunta al campo del mundo. Es la MISMA funcion pura, asi que el
+            // valor no cambia; lo que desaparece es el segundo pago. (^o^)
+            return this.campo == null ? Integer.MIN_VALUE : this.campo.superficie(qx, qz);
         }
 
         @Override
         public void marcar(int x, int z, int nivel) {
-            int idx = indice(QuartPos.toBlock(QuartPos.fromBlock(x)),
-                    QuartPos.toBlock(QuartPos.fromBlock(z)));
+            marcarColumna(QuartPos.toBlock(QuartPos.fromBlock(x)),
+                    QuartPos.toBlock(QuartPos.fromBlock(z)), nivel);
+        }
+
+        /** [DELTA] (2026-11-03) Escribe en el tablero Y en el campo (un solo dueno, dos vistas). */
+        public void marcarColumna(int qx, int qz, int nivel) {
+            int idx = indice(qx, qz);
             if (idx >= 0) {
                 this.niveles[idx] = nivel;
                 this.hechas[idx >>> 6] |= 1L << (idx & 63);
+            }
+            if (this.campo != null) {
+                this.campo.marcar(qx, qz, nivel);
             }
         }
 
@@ -194,6 +227,9 @@ public final class OrganelliumCoralRinon {
             if (idx >= 0 && idx < this.niveles.length) {
                 this.niveles[idx] = nivel;
                 this.hechas[idx >>> 6] |= 1L << (idx & 63);
+                if (this.campo != null) {
+                    this.campo.marcar(qxDe(idx), qzDe(idx), nivel);
+                }
             }
         }
 
@@ -205,8 +241,12 @@ public final class OrganelliumCoralRinon {
         public int[] plano() {
             int[] out = new int[this.nx * this.nz];
             for (int i = 0; i < out.length; i++) {
-                out[i] = (this.hechas[i >>> 6] & (1L << (i & 63))) != 0L
-                        ? this.niveles[i] : Integer.MIN_VALUE;
+                if ((this.hechas[i >>> 6] & (1L << (i & 63))) != 0L) {
+                    out[i] = this.niveles[i];
+                } else {
+                    out[i] = this.campo == null ? Integer.MIN_VALUE
+                            : this.campo.superficie(qxDe(i), qzDe(i));
+                }
             }
             return out;
         }
@@ -289,27 +329,36 @@ public final class OrganelliumCoralRinon {
     }
 
     public static final class Memoria {
-        // [DELTA] (2026-10-22) B2: CONCURRENTES, no sincronizadas.
-        // POR QUE (medido): la Memoria viaja en los Ajustes = es UNA para todo el worldgen, y el
-        // bucle de columnas le hace 16.384+ accesos por celda; con 4 celdas en vuelo, los
-        // `synchronized` serializaban a los 4 hilos (`tablas` 41-231 ms segun cuantas celdas
-        // coincidian). Un ConcurrentHashMap lee SIN cerrojo.
-        private final java.util.concurrent.ConcurrentHashMap<Long, Integer> superficies =
-                new java.util.concurrent.ConcurrentHashMap<>();
+        // [DELTA] (2026-11-03) EL CAMPO ES EL DUENO: `superficies` deja de ser un mapa suelto sin
+        // tope y pasa a ser `OrganelliumCampoSuperficie` (acotado, con desalojo por generacion).
+        // La API de esta clase NO cambia (clave `BlockPos.asLong`), asi que `SuperficiesDeMemoria`
+        // y los tests siguen igual; lo que cambia es que ahora el TABLERO escribe aqui tambien y
+        // el halo de una celda lo paga la primera, no todas. (^o^)
+        private final OrganelliumCampoSuperficie superficies;
         private final java.util.concurrent.ConcurrentHashMap<Long, int[]> rejilla =
                 new java.util.concurrent.ConcurrentHashMap<>();
 
         public Memoria() {
+            this(OrganelliumFlags.getInt("organellium.coral.tablero.campo.tope",
+                    OrganelliumCampoSuperficie.TOPE_POR_DEFECTO));
+        }
+
+        public Memoria(int topeSuperficies) {
+            this.superficies = new OrganelliumCampoSuperficie(topeSuperficies);
+        }
+
+        /** [DELTA] El campo de superficies del mundo (el dueno unico). (o_-) */
+        public OrganelliumCampoSuperficie campo() {
+            return this.superficies;
         }
 
         /** [DELTA] Lectura/escritura lock-free (la Memoria es compartida entre hilos). */
         public int superficie(long clave) {
-            Integer v = this.superficies.get(clave);
-            return v == null ? Integer.MIN_VALUE : v;
+            return this.superficies.superficieClave(clave);
         }
 
         public void superficie(long clave, int valor) {
-            this.superficies.put(clave, valor);
+            this.superficies.marcarClave(clave, valor);
         }
 
         public int[] rejilla(long clave) {
@@ -321,7 +370,7 @@ public final class OrganelliumCoralRinon {
         }
 
         public int columnas() {
-            return this.superficies.size();
+            return this.superficies.columnas();
         }
 
         public int centros() {
@@ -329,7 +378,7 @@ public final class OrganelliumCoralRinon {
         }
 
         public void limpiar() {
-            this.superficies.clear();
+            this.superficies.limpiar();
             this.rejilla.clear();
         }
     }
@@ -385,6 +434,24 @@ public final class OrganelliumCoralRinon {
             !"false".equalsIgnoreCase(System.getProperty("organellium.coral.rinon.precargar", "true"));
     private static final java.util.concurrent.atomic.AtomicLong N_PRECARGAR_AVISO =
             new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * [DELTA] (2026-11-03) EL CAMPO COMPARTIDO DE SUPERFICIES (`organellium.coral.tablero.campo`,
+     * default ON con kill-switch).
+     *
+     * <p><b>POR QUE</b> (medido el 2026-11-01): la precarga del tablero pedia 14.157 puntos por
+     * celda = 1089 columnas x 13 niveles, EXACTO, porque el tablero nace vacio en cada celda y su
+     * halo (128x128 bloques para una celda de 64) es el INTERIOR de las vecinas. Con el campo, una
+     * columna se calcula UNA vez en la vida del mundo; las demas celdas la heredan.
+     *
+     * <p>NO cambia ningun valor: la superficie es una funcion pura de (x,z) y la escribe el mismo
+     * algoritmo (grueso+refino). Es un cambio de CANTIDAD, no de semantica, asi que la puerta es
+     * `CampoSuperficieTest` (mismos valores que el tablero aislado) y el censo (`reuso`).
+     * Lector canonico: con `!"false".equalsIgnoreCase` un `-D...=0` habria quedado ENCENDIDO
+     * (landmine 72/84). (o_O)
+     */
+    public static volatile boolean CAMPO_SUPERFICIE =
+            OrganelliumFlags.getBoolean("organellium.coral.tablero.campo", true);
 
     /**
      * [DELTA] (2026-10-26) FASE 2: REJILLA CON HOJAS EN GPU (`organellium.coral.rejilla.gpu`,
@@ -1622,6 +1689,10 @@ public final class OrganelliumCoralRinon {
         int total = nx * nz;
         int[] colX = new int[total];
         int[] colZ = new int[total];
+        // [DELTA] (2026-11-03) UNA SOLA PASADA: antes cada uno de los 4 bucles volvia a preguntar
+        // `donde.superficie()` (4 x 1089 consultas al campo, y con el campo son de verdad). Ahora
+        // se decide una vez y los otros tres leen un bit. (o_-)
+        boolean[] falta = new boolean[total];
         int nCols = 0;
         for (int cz = 0; cz < nz; cz++) {
             for (int cx = 0; cx < nx; cx++) {
@@ -1633,6 +1704,7 @@ public final class OrganelliumCoralRinon {
                 int col = cz * nx + cx;
                 colX[col] = qx;
                 colZ[col] = qz;
+                falta[col] = true;
                 nCols++;
             }
         }
@@ -1649,7 +1721,7 @@ public final class OrganelliumCoralRinon {
         for (int cz = 0; cz < nz; cz++) {
             for (int cx = 0; cx < nx; cx++) {
                 int col = cz * nx + cx;
-                if (donde.superficie(qx0 + cx * lado, qz0 + cz * lado) != Integer.MIN_VALUE) {
+                if (!falta[col]) {
                     continue;
                 }
                 for (int j = 0; j < porCol; j++) {
@@ -1681,7 +1753,7 @@ public final class OrganelliumCoralRinon {
         int idxCol = 0;
         for (int cz = 0; cz < nz; cz++) {
             for (int cx = 0; cx < nx; cx++) {
-                if (donde.superficie(qx0 + cx * lado, qz0 + cz * lado) != Integer.MIN_VALUE) {
+                if (!falta[cz * nx + cx]) {
                     continue;   // no aporto puntos a la fase 1
                 }
                 for (int j = 0; j < porCol; j++) {
@@ -1709,7 +1781,7 @@ public final class OrganelliumCoralRinon {
         for (int cz = 0; cz < nz; cz++) {
             for (int cx = 0; cx < nx; cx++) {
                 int col = cz * nx + cx;
-                if (donde.superficie(qx0 + cx * lado, qz0 + cz * lado) != Integer.MIN_VALUE) {
+                if (!falta[col]) {
                     continue;
                 }
                 int j = jHit[idxCol];
@@ -1759,9 +1831,9 @@ public final class OrganelliumCoralRinon {
         long msTotal = (System.nanoTime() - t0) / 1_000_000L;
         if (SONDA_TABLAS.get() <= 8) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
-                    "[W-GPU rinon] superficies grueso+kernel: {} cols, {} puntos gruesos + {} de"
-                            + " refino (fase1={} ms, total={} ms)",
-                    nCols, i, nRef, msFase1, msTotal);
+                    "[W-GPU rinon] superficies grueso+kernel: {} cols ({} heredadas del campo de {}),"
+                            + " {} puntos gruesos + {} de refino (fase1={} ms, total={} ms)",
+                    nCols, total - nCols, total, i, nRef, msFase1, msTotal);
         }
         if (msTotal >= 40 && N_PRECARGAR_AVISO.incrementAndGet() <= 8) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(

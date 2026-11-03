@@ -8,6 +8,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.NoiseRouter;
 import net.minecraft.world.level.levelgen.RandomState;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
@@ -32,6 +33,33 @@ class GruesoParidadTest {
     @BeforeAll
     static void arrancar() {
         team.visceral.organellium.support.TestBootstrap.vanilla();
+    }
+
+    /**
+     * [DELTA] (2026-11-03) LA PUERTA ESTABA VACIA. Medido: imprimia `fino=0 grueso=0` en las CINCO
+     * celdas y remataba con "TODAS las celdas exactas" — porque comparaba {@code MIN_VALUE} con
+     * {@code MIN_VALUE}. Causa: el build del arbol DFCL es ASINCRONO, los 5 barridos corrian antes
+     * de que terminara y `loteDensidad` devolvia null en todos. Ahora se calienta por el camino
+     * real (`densidadDirecta`, la que usa `loteDensidad`) y se EXIGE que haya columnas de verdad.
+     * (x_x)
+     */
+    private static void calentar(NoiseRouter router) {
+        var df = router.initialDensityWithoutJaggedness();
+        int[] x = {0, 0};
+        int[] y = {64, 68};
+        int[] z = {0, 0};
+        for (int i = 0; i < 400; i++) {
+            if (team.visceral.organellium.worldgen.gpu.OrganelliumCoralRuidosGpu
+                    .densidadDirecta(df, x, y, z) != null) {
+                return;
+            }
+            try {
+                Thread.sleep(25);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     @Test
@@ -61,6 +89,7 @@ class GruesoParidadTest {
         int cellH = Math.max(1, params.cellHeight());
         int nivelesY = (params.altura() / cellH) + 1;
         int yTop = params.minY() + params.altura();
+        calentar(estado.router());
         boolean gruesoAntes = OrganelliumCoralRinon.GRUESO;
         try {
             for (int[] cc : CELDAS) {
@@ -77,6 +106,14 @@ class GruesoParidadTest {
                 OrganelliumCoralRinon.GRUESO = true;
                 int grueso = OrganelliumCoralRinon.precargarSuperficies(estado.router(), params,
                         tabGrueso);
+                // [DELTA] (2026-11-03) Si no hay columnas, la comparacion de abajo es MIN_VALUE
+                // contra MIN_VALUE y el test BENDICE el defecto (landmine 85). (x_x)
+                assertEquals(tabFino.columnas(), fino,
+                        "la precarga FINA no cargo ninguna columna en la celda (" + cc[0] + ","
+                                + cc[1] + "): el lote de densidad no corrio");
+                assertEquals(tabGrueso.columnas(), grueso,
+                        "la precarga GRUESA no cargo ninguna columna en la celda (" + cc[0] + ","
+                                + cc[1] + "): el lote de densidad no corrio");
 
                 int nx = (64 + 64) / 4 + 1;
                 int qx0 = QuartPos.toBlock(QuartPos.fromBlock(bx0 - 32));

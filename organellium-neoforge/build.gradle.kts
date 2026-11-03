@@ -107,6 +107,12 @@ tasks.withType<Test>().configureEach {
     // muere en el daemon y las DOS ramas corren con el default => A/B de humo).
     providers.systemProperty("organellium.coral.rinon.kernel").orNull
         ?.let { systemProperty("organellium.coral.rinon.kernel", it) }
+    // [DELTA] (2026-11-03) EL CAMPO COMPARTIDO DE SUPERFICIES: sin estas dos lineas el `-D` muere
+    // en el daemon y las DOS ramas del A/B corren el default (L9, otra vez). (x_x)
+    providers.systemProperty("organellium.coral.tablero.campo").orNull
+        ?.let { systemProperty("organellium.coral.tablero.campo", it) }
+    providers.systemProperty("organellium.coral.tablero.campo.tope").orNull
+        ?.let { systemProperty("organellium.coral.tablero.campo.tope", it) }
     providers.systemProperty("organellium.coral.rinon.kernel.fast").orNull
         ?.let { systemProperty("organellium.coral.rinon.kernel.fast", it) }
     providers.systemProperty("organellium.gpu.compat.force").orNull
@@ -814,6 +820,9 @@ neoForge {
         "organellium.valvula.base",
         "organellium.coral.rinon.kernel",
         "organellium.coral.rinon.kernel.fast",
+        // [DELTA] (2026-11-03) El campo compartido de superficies (zona RUNS). (x_x)
+        "organellium.coral.tablero.campo",
+        "organellium.coral.tablero.campo.tope",
         "organellium.gpu.compat.force",
         "organellium.coral.celda.ms",
         "organellium.coral.sync",
