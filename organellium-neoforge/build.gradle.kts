@@ -113,6 +113,13 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.coral.tablero.campo", it) }
     providers.systemProperty("organellium.coral.tablero.campo.tope").orNull
         ?.let { systemProperty("organellium.coral.tablero.campo.tope", it) }
+    // [DELTA] (2026-11-03) El campo de las 5 hojas y las escrituras sin bloqueo (zona TEST). (x_x)
+    providers.systemProperty("organellium.coral.hojas.campo").orNull
+        ?.let { systemProperty("organellium.coral.hojas.campo", it) }
+    providers.systemProperty("organellium.coral.hojas.campo.tope").orNull
+        ?.let { systemProperty("organellium.coral.hojas.campo.tope", it) }
+    providers.systemProperty("organellium.gpu.escritura.async").orNull
+        ?.let { systemProperty("organellium.gpu.escritura.async", it) }
     providers.systemProperty("organellium.coral.rinon.kernel.fast").orNull
         ?.let { systemProperty("organellium.coral.rinon.kernel.fast", it) }
     providers.systemProperty("organellium.gpu.compat.force").orNull
@@ -823,6 +830,11 @@ neoForge {
         // [DELTA] (2026-11-03) El campo compartido de superficies (zona RUNS). (x_x)
         "organellium.coral.tablero.campo",
         "organellium.coral.tablero.campo.tope",
+        // [DELTA] (2026-11-03) El campo de las 5 hojas y las escrituras sin bloqueo.
+        // Sin estas lineas el -D muere en el daemon y el A/B compara el default dos veces (L9).
+        "organellium.coral.hojas.campo",
+        "organellium.coral.hojas.campo.tope",
+        "organellium.gpu.escritura.async",
         "organellium.gpu.compat.force",
         "organellium.coral.celda.ms",
         "organellium.coral.sync",

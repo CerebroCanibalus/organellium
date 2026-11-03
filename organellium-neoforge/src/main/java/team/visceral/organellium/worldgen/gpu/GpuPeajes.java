@@ -46,6 +46,8 @@ public final class GpuPeajes {
     public static final AtomicLong ESPERAS = new AtomicLong();
     public static final AtomicLong LECTURAS = new AtomicLong();
     public static final AtomicLong ESCRITURAS = new AtomicLong();
+    /** [DELTA] (2026-11-03) De las escrituras, cuantas fueron bloqueantes (barreras). (x_x) */
+    public static final AtomicLong BARRERAS = new AtomicLong();
     public static final AtomicLong BYTES_BAJADA = new AtomicLong();
     public static final AtomicLong BYTES_SUBIDA = new AtomicLong();
     /** Nanos que el HOST se queda dentro de la llamada de encolado (driver lleno o serializando). */
@@ -167,6 +169,24 @@ public final class GpuPeajes {
         BYTES_SUBIDA.addAndGet(bytes);
     }
 
+    /**
+     * [DELTA] (2026-11-03) ESCRITURA BLOQUEANTE: en una cola in-order la llamada no vuelve
+     * hasta que termina TODO lo encolado antes, asi que cada una es una barrera de verdad. Se
+     * cuenta aparte porque el numero que hay que bajar es este, no `escrituras` (una escritura
+     * asincrona se encola y sigue). (x_x)
+     */
+    public static void escrituraBloqueante(long bytes, long desde) {
+        if (!ON) {
+            return;
+        }
+        ESCRITURAS.incrementAndGet();
+        BYTES_SUBIDA.addAndGet(bytes);
+        BARRERAS.incrementAndGet();
+        if (desde != 0L) {
+            NS_ESPERAR.addAndGet(System.nanoTime() - desde);
+        }
+    }
+
     /** Cierra un encolado: lo que tardo la LLAMADA (no el kernel). (o_-) */
     public static void encolar(long desde) {
         if (ON && desde != 0L) {
@@ -188,6 +208,7 @@ public final class GpuPeajes {
                 .append(" esperas/celda=").append(ESPERAS.get() / n)
                 .append(" lecturas/celda=").append(LECTURAS.get() / n)
                 .append(" escrituras/celda=").append(ESCRITURAS.get() / n)
+                .append(" bloqueantes/celda=").append(BARRERAS.get() / n)
                 .append(" MBbajada/celda=").append(BYTES_BAJADA.get() / n / 1_048_576L)
                 .append(" MBsubida/celda=").append(BYTES_SUBIDA.get() / n / 1_048_576L)
                 .append(" msEncolar/celda=").append(NS_ENCOLAR.get() / n / 1_000_000L)

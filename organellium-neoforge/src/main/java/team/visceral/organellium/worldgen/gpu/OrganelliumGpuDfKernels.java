@@ -1197,6 +1197,25 @@ public final class OrganelliumGpuDfKernels {
     public static final boolean LOTE_ASYNC = OrganelliumFlags.getBoolean(
             "organellium.gpu.lote.async", false);
 
+    /**
+     * [DELTA] (2026-11-03) LAS ESCRITURAS DE COORDENADAS NO BLOQUEAN (`organellium.gpu.escritura.async`,
+     * default ON con kill-switch).
+     *
+     * <p><b>POR QUE</b>: `evalLotesDirecto` hace 3 escrituras por arbol y las hacia con
+     * {@code blocking = true}. En una cola <b>in-order</b> una escritura bloqueante no vuelve hasta
+     * que termina TODO lo encolado antes: con 5 arboles son <b>15 barreras</b> + el `clFinish`, para
+     * 5 kernels de ~216 work-items. El comentario decia "UN drenaje para toda la celda" y habia 16.
+     *
+     * <p>La cola in-order ya garantiza que la escritura se ejecuta antes del kernel que lee el
+     * mismo buffer, asi que {@code false} es EXACTAMENTE equivalente. El precio es uno: <b>la
+     * memoria del host tiene que seguir viva hasta el `clFinish`</b> (LWJGL no la retiene; si el
+     * `ByteBuffer` se recolecta con la transferencia en vuelo, el Cleaner libera la memoria y la
+     * copia lee basura). Por eso `evalLotesDirecto` guarda los buffers en `vivos` hasta el drenaje.
+     * (x_x)
+     */
+    public static final boolean ESCRITURA_ASYNC = OrganelliumFlags.getBoolean(
+            "organellium.gpu.escritura.async", true);
+
     public static final class Lote {
         final Arena arena;
         final long big;
@@ -1730,6 +1749,11 @@ public final class OrganelliumGpuDfKernels {
         }
         Arena arena = arenaDeHilo();
         java.util.List<long[]> pedidos = new java.util.ArrayList<>(lotes * 5);
+        // [DELTA] (2026-11-03) LOS BUFFERS DEL HOST DE LAS ESCRITURAS ASINCRONAS. Tienen que seguir
+        // vivos hasta el `clFinish`: si el GC se lleva uno con la transferencia en vuelo, el Cleaner
+        // suelta la memoria nativa y la copia lee basura (no es un crash limpio). (x_x)
+        java.util.List<ByteBuffer> vivos = new java.util.ArrayList<>(lotes * 3);
+        boolean drenado = false;
         java.util.List<double[]> salida =
                 new java.util.ArrayList<>(java.util.Collections.nCopies(lotes, (double[]) null));
         synchronized (candado()) {
@@ -1761,9 +1785,9 @@ public final class OrganelliumGpuDfKernels {
                     if (bufX == 0 || bufY == 0 || bufZ == 0 || bufOut == 0 || bufMemo == 0) {
                         return null;
                     }
-                    escribirInts(dev, bufX, xss.get(i));
-                    escribirInts(dev, bufY, yss.get(i));
-                    escribirInts(dev, bufZ, zss.get(i));
+                    vivos.add(escribirInts(dev, bufX, xss.get(i)));
+                    vivos.add(escribirInts(dev, bufY, yss.get(i)));
+                    vivos.add(escribirInts(dev, bufZ, zss.get(i)));
                     long kern = cp.kernelT();
                     clSetKernelArg1p(kern, 0, bufX);
                     clSetKernelArg1p(kern, 1, bufY);
@@ -1792,6 +1816,7 @@ public final class OrganelliumGpuDfKernels {
                 }
                 // UN drenaje para toda la celda.
                 check(clFinish(cola(dev)), "finish lote");
+                drenado = true;   // [DELTA] (2026-11-03) ya no hay transferencias en vuelo (o_-)
                 int j = 0;
                 for (int i = 0; i < lotes; i++) {
                     OrganelliumDfClCompiler.Compiled t = trees.get(i);
@@ -1823,6 +1848,18 @@ public final class OrganelliumGpuDfKernels {
                 LOGGER.warn("[W-GPU dfcl] lote de celda fallo: {}", t.toString());
                 return null;
             } finally {
+                // [DELTA] (2026-11-03) Si salimos por error con escrituras asincronas en vuelo,
+                // se drena ANTES de soltar nada: los `ByteBuffer` de `vivos` mueren aqui y la
+                // arena puede reusar los `cl_mem`. Sin este finish, el host libera memoria que el
+                // driver todavia esta leyendo. (x_x)
+                if (!drenado && !vivos.isEmpty()) {
+                    try {
+                        clFinish(cola(dev));
+                    } catch (Throwable ignored) {
+                        // si el finish falla, el contexto esta roto: no hay nada que salvar
+                    }
+                }
+                vivos.clear();
                 for (long[] p : pedidos) {
                     arena.devolver((int) p[0], p[1]);
                 }
@@ -1830,12 +1867,25 @@ public final class OrganelliumGpuDfKernels {
         }
     }
 
-    /** [DELTA] (2026-10-26) Sube un `int[]` a un buffer ya reservado (arena). */
-    private static void escribirInts(OrganelliumGpuDevice dev, long buf, int[] datos) {
+    /**
+     * [DELTA] (2026-10-26) Sube un `int[]` a un buffer ya reservado (arena).
+     * [DELTA] (2026-11-03) YA NO BLOQUEA por defecto (ver {@link #ESCRITURA_ASYNC}) y DEVUELVE el
+     * `ByteBuffer` del host: el que llama esta OBLIGADO a retenerlo hasta el `clFinish`, porque
+     * LWJGL no lo hace y el Cleaner liberaria la memoria con la transferencia en vuelo. (x_x)
+     */
+    private static ByteBuffer escribirInts(OrganelliumGpuDevice dev, long buf, int[] datos) {
         ByteBuffer b = BufferUtils.createByteBuffer(datos.length * 4);
         b.asIntBuffer().put(datos);
-        check(clEnqueueWriteBuffer(cola(dev), buf, true, 0, b,
+        long t0 = GpuPeajes.t0();
+        boolean bloqueante = !ESCRITURA_ASYNC;
+        check(clEnqueueWriteBuffer(cola(dev), buf, bloqueante, 0, b,
                 (PointerBuffer) null, (PointerBuffer) null), "write ints");
+        if (bloqueante) {
+            GpuPeajes.escrituraBloqueante(datos.length * 4L, t0);
+        } else {
+            GpuPeajes.escritura(datos.length * 4L);
+        }
+        return b;
     }
 
     /**
