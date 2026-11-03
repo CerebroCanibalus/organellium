@@ -39,6 +39,122 @@ public final class OrganelliumDfClCompiler {
     public static final int LEAF_STRIDE = 16;
 
     /**
+     * [DELTA] (2026-11-03) ESPECIALIZACION DE LA HOJA ({@code organellium.gpu.leaf.bake}, ON).
+     *
+     * <p><b>EL DEFECTO QUE ARREGLA</b>: los puntos de llamada pasan el indice de hoja como
+     * LITERAL ({@code leaf_eval(1, ...)}, {@code leaf_eval(2, ...)}) pero la funcion lee el tipo
+     * del buffer: {@code int type = (int)leafParams[base + 0];} y despues
+     * {@code if (type == 0) ... if (type == 2) ...}. O sea: un load a {@code __global} y DOS ramas
+     * por evaluacion de ruido, con un valor que se conoce al COMPILAR. Medido en el fuente volcado
+     * del arbol del tablero: 5 puntos de llamada, todos con el indice literal.
+     *
+     * <p>Con el indice cocido, cada hoja se emite como {@code leaf_<i>} con su tipo, su offset, su
+     * numero de octavas y sus constantes de perlin como LITERALES. Eso (a) quita los ~10 loads por
+     * evaluacion, (b) pliega las dos ramas, y (c) le da al optimizador el numero de octavas como
+     * constante, que es lo que le permite DESENROLLAR el bucle de {@code perlin_core}. No cambia
+     * ningun valor: mismas funciones, mismos argumentos, mismo orden; solo constantes en vez de
+     * datos (los literales son los MISMOS doubles que {@code finish()} escribe en leafParams).
+     *
+     * <p>Gate: {@code OverworldTreeBitExactTest}, {@code G3b1BitExactTest},
+     * {@code BlendedNoiseBitExactTest}, {@code DfTreeBitExactTest} + {@code DfClCosteFijoTest}.
+     * Kill-switch: {@code -Dorganellium.gpu.leaf.bake=0}. (^o^)
+     */
+    private static final boolean LEAF_BAKE = team.visceral.organellium.glue.config
+            .OrganelliumFlags.getBoolean("organellium.gpu.leaf.bake", true);
+
+    /** [DELTA] La hoja GENERICA (la de antes): lee el tipo del buffer y ramifica. (o_-) */
+    private static final String LEAF_EVAL_GENERICO = """
+            static double leaf_eval(int li, double lx, double ly, double lz,
+                                    __global const uchar *allPerms,
+                                    __global const double *allOxys,
+                                    __global const double *allAmps,
+                                    __global const double *leafParams) {
+                int base = li * 16;
+                int type = (int)leafParams[base + 0];
+                if (type == 0) {
+                    return perlin_core(allPerms + (long)(int)leafParams[base + 1] * 256,
+                                       allOxys + (long)(int)leafParams[base + 1] * 3,
+                                       allAmps + (int)leafParams[base + 1],
+                                       (int)leafParams[base + 2],
+                                       leafParams[base + 3], leafParams[base + 4], lx, ly, lz);
+                }
+                if (type == 2) {
+                    return blended_eval(li, lx, ly, lz, allPerms, allOxys, allAmps, leafParams);
+                }
+                return normal_core(allPerms, allOxys, allAmps,
+                                   (int)leafParams[base + 1], (int)leafParams[base + 2],
+                                   leafParams[base + 3], leafParams[base + 4],
+                                   leafParams[base + 5], lx, ly, lz);
+            }
+            """;
+
+    /**
+     * [DELTA] (2026-11-03) El bloque de {@code __LEAF_EVAL__}: la generica, o una funcion por hoja
+     * con sus constantes cocidas (ver {@link #LEAF_BAKE}). (^o^)
+     */
+    private String leafEvalBlock(double[] lp) {
+        if (!LEAF_BAKE || leafOrder.isEmpty()) {
+            return LEAF_EVAL_GENERICO;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < leafOrder.size(); i++) {
+            int b = i * LEAF_STRIDE;
+            int tipo = (int) lp[b + 0];
+            sb.append("static double leaf_").append(i)
+                    .append("(double lx, double ly, double lz,\n")
+                    .append("        __global const uchar *allPerms,\n")
+                    .append("        __global const double *allOxys,\n")
+                    .append("        __global const double *allAmps,\n")
+                    .append("        __global const double *leafParams) {\n");
+            if (tipo == 2) {
+                // [DELTA] blended_eval lee sus propios parametros del buffer: se le pasa el
+                // indice cocido y el resto sigue igual. (o_-)
+                sb.append("    return blended_eval(").append(i)
+                        .append(", lx, ly, lz, allPerms, allOxys, allAmps, leafParams);\n");
+            } else {
+                int off = (int) lp[b + 1];
+                int nl = (int) lp[b + 2];
+                if (tipo == 0) {
+                    sb.append("    return perlin_core(allPerms + (long)").append(off).append(" * 256,\n")
+                            .append("                       allOxys + (long)").append(off).append(" * 3,\n")
+                            .append("                       allAmps + ").append(off).append(",\n")
+                            .append("                       ").append(nl).append(",\n")
+                            .append("                       ").append(dlit(lp[b + 3])).append(", ")
+                            .append(dlit(lp[b + 4])).append(", lx, ly, lz);\n");
+                } else {
+                    sb.append("    return normal_core(allPerms, allOxys, allAmps,\n")
+                            .append("                       ").append(off).append(", ").append(nl).append(",\n")
+                            .append("                       ").append(dlit(lp[b + 3])).append(", ")
+                            .append(dlit(lp[b + 4])).append(", ")
+                            .append(dlit(lp[b + 5])).append(", lx, ly, lz);\n");
+                }
+            }
+            sb.append("}\n\n");
+        }
+        return sb.toString();
+    }
+
+    /** [DELTA] Un double como literal hex-float exacto (round-trip garantizado). (o_-) */
+    private static String dlit(double v) {
+        return team.visceral.cytoplasm.parity.HexLiteral.c99(v);
+    }
+
+    /**
+     * [DELTA] (2026-11-03) Reescribe {@code leaf_eval(<i>, ...)} a {@code leaf_<i>(...)}.
+     *
+     * <p>Se hace por TEXTO y no en los 6 formatos de emision a proposito: los puntos de llamada
+     * estan repartidos por todo el emisor y tocarlos uno a uno es la forma de olvidar uno (y el
+     * sintoma seria un `undeclared identifier` en el build, o sea el mundo a CPU). El patron solo
+     * casa con un indice LITERAL, que es el contrato que el emisor ya cumple. (x_x)
+     */
+    private String especializarHojas(String src) {
+        if (!LEAF_BAKE || leafOrder.isEmpty()) {
+            return src;
+        }
+        return src.replaceAll("leaf_eval\\((\\d+),", "leaf_$1(");
+    }
+
+    /**
      * [DELTA] (2026-10-22) LOS HELPERS DE "SPLINES COMO DATOS". Se inyectan SOLO si el arbol los
      * usa (`__SPLINE_HELPERS__`): con ellos siempre presentes, el `prepare` del arbol de 474 K
      * chars FALLABA (medido).
@@ -2069,6 +2185,12 @@ public final class OrganelliumDfClCompiler {
             // slots el camino de datos no aplica (splineData devuelve -1) pero el texto del
             // template viajaria literal y el driver daria "expected expression".
             srcOutSlots = srcOutSlots.replace("__SPLINE_HELPERS__", "");
+            // [DELTA] (2026-11-03) Las hojas especializadas (ver LEAF_BAKE) y la reescritura de
+            // los puntos de llamada. Va ANTES de `arreglarFirmas`: es ese paso el que anade los
+            // argumentos de la memo a las firmas Y a las llamadas, y tiene que ver el nombre
+            // definitivo (`leaf_<i>`) en los dos lados. (^o^)
+            srcOutSlots = especializarHojas(
+                    srcOutSlots.replace("__LEAF_EVAL__", leafEvalBlock(leafParams)));
             // [DELTA] (2026-10-21) REGLA DEL GENERAL: el coral es GPU f32. La conversion se
             // aplica AQUI TAMBIEN: antes se le escapaba al programa de slots (que se ensambla
             // aparte) => la medula salia en fp64 mientras el resto del camino era fp32 (mezclar
@@ -2120,6 +2242,9 @@ public final class OrganelliumDfClCompiler {
             String header = KERNEL_TEMPLATE.substring(0, KERNEL_TEMPLATE.indexOf("__FUNCS__"));
             String srcExp = header + funcsTxt + "\n#define SUP_EXPR " + resultExpr + "\n";
             srcExp = srcExp.replace("__SPLINE_HELPERS__", helpersSplines());
+            // [DELTA] (2026-11-03) Hojas especializadas (ver LEAF_BAKE). (^o^)
+            srcExp = especializarHojas(
+                    srcExp.replace("__LEAF_EVAL__", leafEvalBlock(leafParams)));
             if (splineUsado) {
                 srcExp = srcExp.replace("%SPLINE_BASE%", String.valueOf(splineBase));
             }
@@ -2146,6 +2271,9 @@ public final class OrganelliumDfClCompiler {
                     + "    return " + resultExpr + ";\n"
                     + "}\n";
             srcDev = srcDev.replace("__SPLINE_HELPERS__", helpersSplines());
+            // [DELTA] (2026-11-03) Hojas especializadas (ver LEAF_BAKE). (^o^)
+            srcDev = especializarHojas(
+                    srcDev.replace("__LEAF_EVAL__", leafEvalBlock(leafParams)));
             if (splineUsado) {
                 srcDev = srcDev.replace("%SPLINE_BASE%", String.valueOf(splineBase));
             }
@@ -2187,6 +2315,7 @@ public final class OrganelliumDfClCompiler {
                 .replace("__MEMO_K__", String.valueOf(kMemo))
                 .replace("__RESULT__", resultExpr)
                 .replace("__SPLINE_HELPERS__", helpersSplines())
+                .replace("__LEAF_EVAL__", leafEvalBlock(leafParams))
                 .replace("%SPLINE_BASE%", String.valueOf(splineBase))
                 .replace("__COLFILL_BODY__", colFillBody.toString());
         // Reemplazos globales POST-ensamblado (idempotentes: los nuevos tails ya
@@ -2194,6 +2323,8 @@ public final class OrganelliumDfClCompiler {
         // renombrado (leafParamsCol).
         // OJO: hay DOS variantes de llamada - con espacios (fn bodies formateados)
         // y sin espacios (emitCall/raiz). Y las DEFS deben conservar su ')' final.
+        // [DELTA] (2026-11-03) Hojas especializadas (ver LEAF_BAKE), ANTES de arreglarFirmas.
+        srcOut = especializarHojas(srcOut);
         srcOut = arreglarFirmas(srcOut, nSlots > 0);
 
         // WG-A: modo FP32 â€” conversion global double->float. Los literales
@@ -2204,9 +2335,14 @@ public final class OrganelliumDfClCompiler {
         // definitivos y el patron no depende de ellos). (o_-)
         srcOut = conRestrict(srcOut);
 
-        LOGGER.info("[W-GPU dfcl] arbol compilado: hojas={} niveles={} funcs={} leafEvalCalls={} ceros={} colSlots={}",
+        LOGGER.info("[W-GPU dfcl] arbol compilado: hojas={} niveles={} funcs={} leafEvalCalls={}"
+                        + " ceros={} colSlots={} bake={}",
                 leafOrder.size(), levelOffset, funcIdx,
-                countOccurrences(srcOut, "leaf_eval("), countOccurrences(srcOut, "return 0.0"), nSlots);
+                LEAF_BAKE ? countOccurrences(srcOut, "return normal_core(")
+                        + countOccurrences(srcOut, "return perlin_core(")
+                        + countOccurrences(srcOut, "return blended_eval(")
+                        : countOccurrences(srcOut, "leaf_eval("),
+                countOccurrences(srcOut, "return 0.0"), nSlots, LEAF_BAKE);
         // Referencias vivas de inners para diagnostico (los DensityFunction son
         // estables: pertenecen al router compartido).
         java.util.List<DensityFunction> innerDfs = new java.util.ArrayList<>();
@@ -2602,28 +2738,7 @@ static double perlin_core(__global const uchar *permBase,
                 double s1 = d9 / 512.0;
                 return (s0 + dd * (s1 - s0)) / 128.0;
             }
-            static double leaf_eval(int li, double lx, double ly, double lz,
-                                    __global const uchar *allPerms,
-                                    __global const double *allOxys,
-                                    __global const double *allAmps,
-                                    __global const double *leafParams) {
-                int base = li * 16;
-                int type = (int)leafParams[base + 0];
-                if (type == 0) {
-                    return perlin_core(allPerms + (long)(int)leafParams[base + 1] * 256,
-                                       allOxys + (long)(int)leafParams[base + 1] * 3,
-                                       allAmps + (int)leafParams[base + 1],
-                                       (int)leafParams[base + 2],
-                                       leafParams[base + 3], leafParams[base + 4], lx, ly, lz);
-                }
-                if (type == 2) {
-                    return blended_eval(li, lx, ly, lz, allPerms, allOxys, allAmps, leafParams);
-                }
-                return normal_core(allPerms, allOxys, allAmps,
-                                   (int)leafParams[base + 1], (int)leafParams[base + 2],
-                                   leafParams[base + 3], leafParams[base + 4],
-                                   leafParams[base + 5], lx, ly, lz);
-            }
+            __LEAF_EVAL__
 
             static double col_read(__global const double *colScratch, int slot,
                                    int cx, int cz, int gBaseX, int gBaseZ, int cellW) {

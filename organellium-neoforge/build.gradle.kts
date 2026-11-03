@@ -138,6 +138,9 @@ tasks.withType<Test>().configureEach {
     // [DELTA] (2026-11-03) T4: que partes del aligerado del arbol se aplican. (o_-)
     providers.systemProperty("organellium.gpu.aligerar").orNull
         ?.let { systemProperty("organellium.gpu.aligerar", it) }
+    // [DELTA] (2026-11-03) La especializacion de la hoja (leaf_eval -> leaf_<i>). (o_-)
+    providers.systemProperty("organellium.gpu.leaf.bake").orNull
+        ?.let { systemProperty("organellium.gpu.leaf.bake", it) }
     providers.systemProperty("organellium.coral.rinon.kernel.fast").orNull
         ?.let { systemProperty("organellium.coral.rinon.kernel.fast", it) }
     providers.systemProperty("organellium.gpu.compat.force").orNull
@@ -862,6 +865,8 @@ neoForge {
         // [DELTA] (2026-11-03) El layout de la memo y el aligerado del arbol (A/B del kernel).
         "organellium.gpu.memo.layout",
         "organellium.gpu.aligerar",
+        // [DELTA] (2026-11-03) La especializacion de la hoja del DFCL. (o_-)
+        "organellium.gpu.leaf.bake",
         "organellium.gpu.compat.force",
         "organellium.coral.celda.ms",
         "organellium.coral.sync",
