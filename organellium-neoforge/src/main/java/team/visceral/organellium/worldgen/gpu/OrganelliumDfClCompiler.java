@@ -1379,6 +1379,112 @@ public final class OrganelliumDfClCompiler {
     /** [DELTA] Topes del scratch de memoizacion: 32 slots x 4 B (fp32) = 128 B por work-item. */
     private static final int MAX_MEMO = 32;
 
+    /**
+     * [DELTA] (2026-11-03) T5: PUNTOS POR WORK-ITEM, leidos de la MISMA propiedad que la rejilla.
+     *
+     * <p><b>POR QUE HAY DOS LECTORES</b>: `OrganelliumGpuDfKernels.workItems(n)` divide la rejilla
+     * por K y este compilador emite el bucle del kernel con el mismo K. Si cada uno leyera su
+     * propio valor, la rejilla y el kernel dirian cosas distintas (que es exactamente el bug que
+     * habia: el flag dividia la rejilla y el kernel no tenia bucle). Las dos lecturas son del
+     * MISMO {@code -Dorganellium.gpu.puntosPorHilo}, y las dos son {@code static final}: no pueden
+     * discrepar dentro de un proceso. (x_x)
+     */
+    private static final int PUNTOS_POR_HILO =
+            Math.max(1, Integer.getInteger("organellium.gpu.puntosPorHilo", 1));
+
+    /**
+     * [DELTA] (2026-11-03) <b>EL LAYOUT DE LA MEMO: {@code transpuesta} (default), {@code franja}
+     * o {@code privada}.</b>
+     *
+     * <p>El buffer de la memo es {@code n x K} floats y hay TRES maneras de indexarlo:
+     * <ul>
+     *   <li><b>franja</b> ({@code memoBuf[gid * K + k]}, la de siempre): cada work-item tiene su
+     *       franja contigua. Una warpa de 32 hilos que lee el slot {@code k} toca 32 direcciones
+     *       separadas por {@code K} floats = <b>32 transacciones por acceso</b>, pero los 19 slots
+     *       de un hilo caben en UNA linea de 128 B y se reutilizan en L1.</li>
+     *   <li><b>transpuesta</b> ({@code memoBuf[k * n + gid]}): los 32 hilos de la warpa leen floats
+     *       <b>consecutivos</b> del mismo slot = <b>UNA transaccion</b>, a cambio de 19 lineas
+     *       distintas (una por slot) por warpa.</li>
+     *   <li><b>privada</b> ({@code __private float memo[K]}): cada work-item su copia en su scratch.
+     *       Solo gana si el compilador puede promoverla a registros; con {@code -cl-opt-disable} no
+     *       puede y el driver la respalda en memoria por hilo (mismo patron que la franja, mas
+     *       ocupacion hundida). Se deja como brazo del A/B, no como default.</li>
+     * </ul>
+     *
+     * <p>Es el patron de acceso que la GPU espera y el que la version de CPU no necesitaba (alli el
+     * cache no paga por hilo). {@code organellium.gpu.memo.layout} elige el brazo; el default es el
+     * que gana el A/B. Gate: {@code DfClCosteFijoTest} (con QUEMA de reloj, ver el test) +
+     * {@code OverworldTreeBitExactTest} (los valores son los mismos: cambia DONDE se guardan, no
+     * QUE se guarda). (^o^)
+     */
+    private static final String MEMO_LAYOUT = layoutMemo();
+
+    /** [DELTA] Lee el layout de la memo ({@code transpuesta} si no hay flag). (o_-) */
+    private static String layoutMemo() {
+        String v = team.visceral.organellium.glue.config.OrganelliumFlags
+                .get("organellium.gpu.memo.layout");
+        return v == null || v.trim().isEmpty()
+                ? "transpuesta" : v.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * [DELTA] (2026-11-03) T4: que partes del "aligerado" se aplican
+     * ({@code organellium.gpu.aligerar}): {@code todo} (default), {@code wrappers}, {@code cse} o
+     * {@code off}. Existe para poder medir cada una POR SEPARADO y para apagarlas si alguna
+     * cambia un valor: las tres puertas bit-exactas son el juez. (o_-)
+     */
+    private static final String ALIGERAR = modoAligerar();
+
+    /** [DELTA] Lee el modo del aligerado ({@code todo} si no hay flag). (o_-) */
+    private static String modoAligerar() {
+        String v = team.visceral.organellium.glue.config.OrganelliumFlags
+                .get("organellium.gpu.aligerar");
+        return v == null || v.trim().isEmpty()
+                ? "todo" : v.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** [DELTA] Colapsar los wrappers pass-through. (o_-) */
+    private static final boolean ALIGERAR_WRAPPERS =
+            !ALIGERAR.equals("off") && !ALIGERAR.equals("cse");
+
+    /** [DELTA] CSE en las condiciones de los ternarios. (o_-) */
+    private static final boolean ALIGERAR_CSE =
+            !ALIGERAR.equals("off") && !ALIGERAR.equals("wrappers");
+
+    /** [DELTA] El brazo privado del A/B (ver MEMO_LAYOUT). (o_-) */
+    private static final boolean MEMO_PRIVADA = MEMO_LAYOUT.equals("privada");
+
+    /** [DELTA] El brazo transpuesto (el default). (o_-) */
+    private static final boolean MEMO_TRANSPUESTA = MEMO_LAYOUT.equals("transpuesta");
+
+    /** [DELTA] La expresion que LEE el slot {@code slot} (kernel y funciones). (o_-) */
+    private static String accesoMemo(int slot) {
+        if (MEMO_PRIVADA) {
+            return "memo[" + slot + "]";
+        }
+        return MEMO_TRANSPUESTA
+                ? "memo[" + slot + " * mn]"
+                : "memoBuf[mbase + " + slot + "]";
+    }
+
+    /** [DELTA] Los argumentos que la memo anade a cada llamada. (o_-) */
+    private static String argsMemo() {
+        if (MEMO_PRIVADA) {
+            return "memo";
+        }
+        return MEMO_TRANSPUESTA ? "memo, mn" : "memoBuf, mbase";
+    }
+
+    /** [DELTA] Los parametros que la memo anade a cada DEFINICION. (o_-) */
+    private static String defsMemo() {
+        if (MEMO_PRIVADA) {
+            return ", __private double *memo";
+        }
+        return MEMO_TRANSPUESTA
+                ? ", __global double *memo, const int mn"
+                : ", __global double *memoBuf, const int mbase";
+    }
+
     /** [DELTA] Donde la memoizacion tiene sitio (el cuerpo del kernel; NO en modo slots ni dev). */
     private boolean memoizable() {
         return MEMO && slotParams == null && deviceName == null && !soloExpresion
@@ -1420,6 +1526,21 @@ public final class OrganelliumDfClCompiler {
      * <p>EL LLENADO (E3): en POST-ORDEN (los hijos ya estan en {@code memo[]}), con el scratch
      * {@code __private double memo[N]} por work-item. En fp32 la conversion textual lo deja en
      * {@code float}.
+     *
+     * <p>[DELTA] (2026-11-03) <b>EL LAYOUT: TRANSPUESTO ({@code memoBuf[k*n + gid]}).</b> Antes
+     * era una franja por work-item ({@code memoBuf[gid*K + k]}): 19 slots = 76 B por punto y
+     * <b>144 accesos a memoria por punto</b>, cada uno con los 32 hilos de la warpa apuntando a 32
+     * franjas distintas => 32 transacciones por acceso. Transpuesta, los 32 hilos leen floats
+     * CONSECUTIVOS del mismo slot => una transaccion. La informacion es la misma; el trafico, 32
+     * veces menor. Es el patron que la CPU no necesitaba (alli el cache no cobra por hilo).
+     *
+     * <p><b>LO QUE SE PROBO ANTES Y NO FUNCIONA</b> (medido, 16384 puntos, GTX 1060, fp32):
+     * {@code __private float memo[19]} por work-item. <b>25,22 -&gt; 89,41 ms (3,5x PEOR)</b>. Con
+     * {@code -cl-opt-disable} (el optimizador de NVIDIA muere en este kernel, WG-C) el array
+     * privado NO se promueve a registros y el driver lo respalda en scratch por hilo: mismo patron
+     * sin coalescer que la franja, mas una ocupacion hundida por los 76 B por work-item. La
+     * memoria privada solo gana cuando el compilador puede desenrollar y asignar registros, y aqui
+     * no puede. Se deja escrito para no volver a intentarlo. (x_x)
      */
     private String prepararMemo() {
         // [DELTA] (2026-10-26) LA MEMO Y `col_fill` NO PUEDEN COEXISTIR (hoy). Las funciones
@@ -1472,8 +1593,9 @@ public final class OrganelliumDfClCompiler {
             Integer slot = memoSubs.get(n);
             if (slot == null) continue;
             ahorro += (mult.getOrDefault(n, 1.0) - 1) * costoSubarbol(n, costo);
-            fill.append("    memoBuf[mbase + ").append(slot).append("] = ").append(n)
-                    .append("(ix, iy, iz, allPerms, allOxys, allAmps, leafParams, memoBuf, mbase);\n");
+            fill.append("    ").append(accesoMemo(slot)).append(" = ").append(n)
+                    .append("(ix, iy, iz, allPerms, allOxys, allAmps, leafParams, ")
+                    .append(argsMemo()).append(");\n");
         }
         StringBuilder top = new StringBuilder();
         for (Map.Entry<String, Integer> e : memoSubs.entrySet()) {
@@ -1551,7 +1673,7 @@ public final class OrganelliumDfClCompiler {
                 continue;
             }
             out.append(txt, last, p);
-            out.append("memoBuf[mbase + ").append(slot.intValue()).append(']');
+            out.append(accesoMemo(slot.intValue()));
             last = close + 1;
             i = last;
         }
@@ -1691,15 +1813,161 @@ public final class OrganelliumDfClCompiler {
                 + " " + mr.group(2) + " *restrict " + mr.group(3));
     }
 
+    // ---------- T4: aligerar el arbol (2026-11-03) ----------
+
+    /**
+     * [DELTA] Una funcion cuyo cuerpo es SOLO un reenvio IDENTIDAD a otra.
+     *
+     * <p>OJO: tiene que ser identidad ({@code fn30(cx,cy,cz,allPerms,allOxys,allAmps,leafParams)}).
+     * Un wrapper que FIJA una coordenada ({@code return fn30(cx, 0, cz, ...)}) parece lo mismo y no
+     * lo es: al colapsarlo, sus llamadas pasarian su propia y donde el original ponia un literal.
+     * Medido el 2026-11-03: con {@code [^;]*} a secas, los tres bit-exactos se pusieron rojos.
+     * (x_x)
+     */
+    private static final java.util.regex.Pattern WRAPPER = java.util.regex.Pattern.compile(
+            "static (?:float|double) (fn\\d+)\\([^)]*\\) \\{\\s*return (fn\\d+)\\("
+                    + "cx,cy,cz,allPerms,allOxys,allAmps,leafParams\\);\\s*\\}\\s*");
+
+    /** [DELTA] Una llamada sin parentesis anidados (el mismo contrato que `aplicarMemo`). (o_-) */
+    private static final java.util.regex.Pattern LLAMADA = java.util.regex.Pattern.compile(
+            "fn\\d+\\([^()]*\\)");
+
+    /**
+     * [DELTA] (2026-11-03) T4: ADELGAZAR EL ARBOL EMITIDO.
+     *
+     * <p><b>POR QUE</b> (medido): el coste del kernel es proporcional al <b>numero de funciones</b>
+     * — 157 funciones dan 7,5 us/punto y 51 dan 1,28 us/punto — y NO al layout de la memo
+     * (transpuesta ~ franja; privada 5,7x peor) ni al numero de sentencias. Con
+     * {@code -cl-opt-disable} (el optimizador de NVIDIA muere en este kernel) cada funcion deja su
+     * marco en la memoria local del work-item: menos funciones = menos scratch = mas ocupacion.
+     *
+     * <p>Dos transformaciones, las dos PURAS (no cambian ningun valor):
+     * <ol>
+     *   <li><b>colapsar wrappers</b>: {@code fn29(...) { return fn30(...); }} desaparece y sus
+     *       llamadas pasan a {@code fn30}. El emisor crea una funcion por cada nodo del router,
+     *       incluidos los que solo reenvian (14 en el arbol del tablero). Una cadena de wrappers
+     *       es una CADENA, no un arbol: colapsarla no puede reventar la multiplicidad.</li>
+     *   <li><b>CSE en las condiciones</b>: el emisor repite la misma llamada dos veces en un
+     *       ternario ({@code (fn139(..) >= -60.0f && fn139(..) < 321.0f) ? .. : ..}, 21 sitios).
+     *       Se hoistea a una temporal. Solo en la CONDICION (siempre se evalua): hoistear una rama
+     *       del ternario cambiaria cuantas veces se evalua.</li>
+     * </ol>
+     *
+     * <p>El grafo de llamadas ({@code aristas}/{@code costePropio}/{@code noMemo}) se REMAPEa con
+     * los mismos nombres: si la memo eligiera un nodo colapsado, el relleno llamaria a una funcion
+     * que ya no existe ("undeclared identifier") y el build entero se cae.
+     *
+     * <p>Gate: {@code OverworldTreeBitExactTest}, {@code G3b1BitExactTest},
+     * {@code BlendedNoiseBitExactTest} (bit-exactos) + {@code DfClCosteFijoTest} (el numero).
+     * (^o^)
+     *
+     * @return {@code {fuente, expresionRaiz}}.
+     */
+    private String[] aligerar(String funcs, String raiz) {
+        // ---- 1. wrappers pass-through ----
+        Map<String, String> colapsa = new HashMap<>();
+        var m = WRAPPER.matcher(funcs);
+        while (m.find()) {
+            colapsa.put(m.group(1), m.group(2));
+        }
+        int wrappers = 0;
+        if (ALIGERAR_WRAPPERS && !colapsa.isEmpty()) {
+            wrappers = colapsa.size();
+            // Cadenas: fn29 -> fn30 -> fn31 => fn29 -> fn31 (fixpoint).
+            for (String k : new ArrayList<>(colapsa.keySet())) {
+                String v = colapsa.get(k);
+                for (int i = 0; i < 16 && colapsa.containsKey(v); i++) {
+                    v = colapsa.get(v);
+                }
+                colapsa.put(k, v);
+            }
+            funcs = WRAPPER.matcher(funcs).replaceAll("");
+            for (var e : colapsa.entrySet()) {
+                funcs = funcs.replace(e.getKey() + "(", e.getValue() + "(");
+                raiz = raiz.replace(e.getKey() + "(", e.getValue() + "(");
+            }
+            // ---- remapear el grafo para la memo ----
+            Map<String, Map<String, Integer>> nuevo = new HashMap<>();
+            for (var e : aristas.entrySet()) {
+                String padre = colapsa.getOrDefault(e.getKey(), e.getKey());
+                Map<String, Integer> dst = nuevo.computeIfAbsent(padre, k -> new HashMap<>());
+                for (var h : e.getValue().entrySet()) {
+                    String hijo = colapsa.getOrDefault(h.getKey(), h.getKey());
+                    if (!hijo.startsWith("fn")) {
+                        continue;
+                    }
+                    dst.merge(hijo, h.getValue(), Integer::sum);
+                }
+            }
+            aristas.clear();
+            aristas.putAll(nuevo);
+            for (String k : colapsa.keySet()) {
+                costePropio.remove(k);
+                noMemo.remove(k);
+            }
+            if (fnRaiz != null) {
+                fnRaiz = colapsa.getOrDefault(fnRaiz, fnRaiz);
+            }
+        }
+        // ---- 2. CSE de llamadas repetidas en la CONDICION de un ternario ----
+        String[] lineas = funcs.split("\n", -1);
+        int hoisteos = 0;
+        StringBuilder sb = new StringBuilder(funcs.length());
+        for (String linea : lineas) {
+            if (!ALIGERAR_CSE || linea.startsWith("static ") || linea.indexOf('?') < 0) {
+                sb.append(linea).append('\n');
+                continue;
+            }
+            int q = linea.indexOf('?');
+            String cond = linea.substring(0, q);
+            var lm = LLAMADA.matcher(cond);
+            Map<String, Integer> cuenta = new java.util.LinkedHashMap<>();
+            while (lm.find()) {
+                cuenta.merge(lm.group(), 1, Integer::sum);
+            }
+            String nueva = linea;
+            StringBuilder pre = new StringBuilder();
+            for (var e : cuenta.entrySet()) {
+                if (e.getValue() < 2) {
+                    continue;
+                }
+                String t = nextVar();
+                pre.append("    double ").append(t).append(" = ").append(e.getKey())
+                        .append(";\n");
+                nueva = nueva.replace(e.getKey(), t);
+                hoisteos++;
+            }
+            sb.append(pre).append(nueva).append('\n');
+        }
+        if (hoisteos == 0 && wrappers == 0) {
+            return new String[]{funcs, raiz};
+        }
+        LOGGER.info("[dfcl] ALIGERADO: {} wrappers colapsados, {} llamadas hoisteada(s)"
+                + " ({} -> {} chars)", wrappers, hoisteos, functions.length(), sb.length());
+        return new String[]{sb.toString(), raiz};
+    }
+
     private Compiled finish(String resultExpr) {
         // [DELTA] (2026-10-22) splines como datos: la definicion de coord_eval va al FINAL de
         // `functions` (llama a las funciones del arbol, que ya existen) y se emite ANTES de
         // ensamblar el programa.
         if (splineUsado) emitirCoordEval();
+        // [DELTA] (2026-11-03) T4: ADELGAZAR EL ARBOL ANTES DE MEMOIZAR.
+        // POR QUE AQUI Y NO EN EL EMISOR: el coste del kernel es proporcional al NUMERO DE
+        // FUNCIONES (medido: 157 fns = 7,5 us/punto, 51 fns = 1,28 us/punto), no al numero de
+        // sentencias ni al layout de la memo (probado: transpuesta ~ franja, privada 5,7x peor).
+        // Con `-cl-opt-disable` cada funcion tiene su marco en memoria local: menos funciones =
+        // menos scratch por work-item = mas ocupacion. Y el grafo de llamadas tiene que quedar
+        // coherente para que la memo no elija un nodo que ya no existe. (^o^)
+        String funcsTxt = functions.toString();
+        if (memoizable()) {
+            String[] aligerado = aligerar(funcsTxt, resultExpr);
+            funcsTxt = aligerado[0];
+            resultExpr = aligerado[1];
+        }
         // [DELTA] (2026-10-22) E1-E4: memoizacion por punto de los nodos compartidos. Se hace
         // AQUI (con todas las aristas ya registradas) y ANTES de ensamblar.
         String memoFill = "";
-        String funcsTxt = functions.toString();
         if (memoizable()) {
             memoFill = prepararMemo();
             funcsTxt = aplicarMemo(funcsTxt);
@@ -1896,11 +2164,27 @@ public final class OrganelliumDfClCompiler {
         // devolvia null y `EnsambleGpuTest` caia) porque el `%SPLINE_BASE%` de dentro de los
         // helpers se quedaba sin sustituir => OpenCL invalido. Medido: el reorden ahorraba ~5 ms
         // de 20; no compensa el riesgo. (o_O)
+        int kMemo = memoSubs.size();
+        // [DELTA] (2026-11-03) La direccion de la memo, por layout. Con cero slots no se declara
+        // nada: `mn`/`memo` quedarian sin usuario y `mbase` con K=0 seria basura. (o_-)
+        String memoPre;
+        if (kMemo == 0) {
+            memoPre = "";
+        } else if (MEMO_PRIVADA) {
+            memoPre = "__private double memo[__MEMO_K__];";
+        } else if (MEMO_TRANSPUESTA) {
+            memoPre = "__global double *memo = memoBuf + gid;\n"
+                    + "                const int mn = n;";
+        } else {
+            memoPre = "const int mbase = gid * __MEMO_K__;";
+        }
         String srcOut = KERNEL_TEMPLATE
                 .replace("__FUNCS__", funcsTxt)
                 .replace("__BODY__", "")
                 .replace("__MEMO_FILL__", memoFill)
-                .replace("__MEMO_K__", String.valueOf(memoSubs.size()))
+                .replace("__MEMO_PRE__", memoPre)
+                .replace("__PPH__", String.valueOf(PUNTOS_POR_HILO))
+                .replace("__MEMO_K__", String.valueOf(kMemo))
                 .replace("__RESULT__", resultExpr)
                 .replace("__SPLINE_HELPERS__", helpersSplines())
                 .replace("%SPLINE_BASE%", String.valueOf(splineBase))
@@ -1964,11 +2248,13 @@ public final class OrganelliumDfClCompiler {
                     + " const int gBaseX, const int gBaseZ, const int cellW";
             calls += ", colScratch, gBaseX, gBaseZ, cellW";
         }
-        // [DELTA] (2026-10-22) E4: el scratch de la MEMOIZACION viaja como parametro (una funcion
-        // C no ve el array local del kernel).
+        // [DELTA] (2026-11-03) E4: el scratch de la MEMOIZACION viaja como parametro (una funcion
+        // C no ve el array del kernel). El layout decide QUE viaja: el buffer y el `mbase`
+        // (franja), el puntero desplazado al work-item y el paso de fila `mn` (transpuesta), o el
+        // array privado del hilo (privada). Ver MEMO_LAYOUT. (^o^)
         if (!memoSubs.isEmpty()) {
-            defs += ", __global double *memoBuf, const int mbase";
-            calls += ", memoBuf, mbase";
+            defs += defsMemo();
+            calls += ", " + argsMemo();
         }
         if (defs.isEmpty()) {
             return src;
@@ -2381,18 +2667,30 @@ static double perlin_core(__global const uchar *permBase,
                                   __global double *out,
                                   const int n,
                                   __global double *memoBuf) {
-                int gid = get_global_id(0);
-                if (gid >= n) return;
-                int ix = ixs[gid];
-                int iy = iys[gid];
-                int iz = izs[gid];
-                // [DELTA] (2026-10-22) E4: la memoizacion por punto vive en un BUFFER (una
-                // funcion C no ve el array local del kernel y el tamano local lo elige el
-                // driver => __local no vale). Cada punto tiene su franja de __MEMO_K__ valores.
-                const int mbase = gid * __MEMO_K__;
+                // [DELTA] (2026-11-03) T5: EL BUCLE POR WORK-ITEM, DE VERDAD.
+                // POR QUE: `organellium.gpu.puntosPorHilo` YA dividia la rejilla por K
+                // (`workItems(n)`) pero el kernel NO tenia bucle y `definePuntos()` no lo llamaba
+                // nadie: con K>1 solo se calculaban n/K puntos y el resto del readback era basura,
+                // EN SILENCIO (el default 1 lo escondia, landmine 89). El bucle hace que la
+                // rejilla y el kernel digan lo mismo. `PUNTOS_POR_HILO` viene de la MISMA
+                // propiedad del sistema en los dos sitios (`OrganelliumGpuDfKernels` para la
+                // rejilla, este compilador para el literal). (x_x)
+                const int kPorHilo = __PPH__;
+                const int gid0 = (int)get_global_id(0) * kPorHilo;
+                for (int punto = 0; punto < kPorHilo; punto++) {
+                    int gid = gid0 + punto;
+                    if (gid >= n) return;
+                    int ix = ixs[gid];
+                    int iy = iys[gid];
+                    int iz = izs[gid];
+                    // [DELTA] (2026-11-03) E4: la memo por punto vive en `memoBuf` (una funcion C
+                    // no ve el array del kernel y el tamano local lo elige el driver => __local no
+                    // vale). Abajo se la direcciona: transpuesta o por franja (ver MEMO_LAYOUT).
+                    __MEMO_PRE__
 
-                __MEMO_FILL__
-                out[gid] = __RESULT__;
+                    __MEMO_FILL__
+                    out[gid] = __RESULT__;
+                }
             }
             """;
 }

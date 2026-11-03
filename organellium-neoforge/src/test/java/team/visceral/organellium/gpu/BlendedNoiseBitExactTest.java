@@ -82,7 +82,7 @@ class BlendedNoiseBitExactTest {
 
             long t0 = System.nanoTime();
             var compiled = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(bn);
-        team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(compiled);
+        ProgramaCl.esperar(compiled);
             long compileMs = (System.nanoTime() - t0) / 1_000_000;
 
             double[] ref = new double[SAMPLES];
@@ -111,7 +111,7 @@ class BlendedNoiseBitExactTest {
         DensityFunction mixedTree = DensityFunctions.add(bnMix, noiseSide);
 
         var compiledMix = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(mixedTree);
-        team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(compiledMix);
+        ProgramaCl.esperar(compiledMix);
         double[] refMix = new double[SAMPLES];
         for (int i = 0; i < SAMPLES; i++) {
             refMix[i] = mixedTree.compute(team.visceral.organellium.worldgen.gpu

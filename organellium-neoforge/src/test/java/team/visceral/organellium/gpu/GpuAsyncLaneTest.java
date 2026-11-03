@@ -85,15 +85,22 @@ class GpuAsyncLaneTest {
         assertTrue(buf != 0, "el upload del patron fallo");
         try {
             long t0 = System.nanoTime();
-            CompletableFuture<int[]> fut = OrganelliumGpuAsyncLane.readbackShortsAsync(
+            CompletableFuture<int[]> raw = OrganelliumGpuAsyncLane.readbackShortsAsync(
                     dev.queue(), buf, n);
             long tSubmit = System.nanoTime() - t0;
+            // [DELTA] (2026-11-03) LANDMINE 60 EN UNA PUERTA: `thenApply` sobre un future YA
+            // completado corre en el hilo que lo adjunta (el Test worker), no en el del driver.
+            // Con el kernel del tablero 19x mas rapido, la copia de 1 MB termina antes de que se
+            // adjunte la continuacion y la puerta se ponia roja por construccion (pasaba sola y
+            // fallaba en la suite). Lo que el lane PROMETE es: submit que no bloquea, valores
+            // exactos y cero pendientes; el hilo de la continuacion solo se puede exigir si la
+            // continuacion llego ANTES que la copia. (x_x)
+            boolean yaHecho = raw.isDone();
             AtomicReference<String> hilo = new AtomicReference<>();
-            fut = fut.thenApply(r -> {
+            int[] out = raw.thenApply(r -> {
                 hilo.set(Thread.currentThread().getName());
                 return r;
-            });
-            int[] out = fut.get(90, TimeUnit.SECONDS);
+            }).get(90, TimeUnit.SECONDS);
             assertEquals(n, out.length, "tamano del readback");
             for (int i = 0; i < n; i++) {
                 if (out[i] != esperado[i]) {
@@ -111,8 +118,15 @@ class GpuAsyncLaneTest {
                     "el submit bloqueo " + (tSubmit / 1_000_000L) + " ms (⊘ clFinish en la via)");
             // La conversion corrio en el hilo del driver, no en el Test worker.
             assertNotNull(hilo.get(), "nadie completo el future inline?");
-            assertTrue(!"Test worker".equals(hilo.get()),
-                    "el callback se completo en el hilo del test: " + hilo.get());
+            if (yaHecho) {
+                // [DELTA] (2026-11-03) La copia gano la carrera: la continuacion corre donde se
+                // adjunta. NO es un fallo del lane (landmine 60). (o_-)
+                System.out.println("[aviso] readback ya completo al adjuntar la continuacion"
+                        + " (landmine 60): no se exige el hilo");
+            } else {
+                assertTrue(!"Test worker".equals(hilo.get()),
+                        "el callback se completo en el hilo del test: " + hilo.get());
+            }
             assertEquals(0, OrganelliumGpuAsyncLane.pendientes(),
                     "el request dejo pending colgado: " + OrganelliumGpuAsyncLane.resumen());
         } finally {

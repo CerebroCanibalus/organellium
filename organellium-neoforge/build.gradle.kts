@@ -132,6 +132,12 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("organellium.gpu.memo", it) }
     providers.systemProperty("organellium.gpu.restrict").orNull
         ?.let { systemProperty("organellium.gpu.restrict", it) }
+    // [DELTA] (2026-11-03) El layout de la memo del DFCL (transpuesta vs franja vs privada). (o_-)
+    providers.systemProperty("organellium.gpu.memo.layout").orNull
+        ?.let { systemProperty("organellium.gpu.memo.layout", it) }
+    // [DELTA] (2026-11-03) T4: que partes del aligerado del arbol se aplican. (o_-)
+    providers.systemProperty("organellium.gpu.aligerar").orNull
+        ?.let { systemProperty("organellium.gpu.aligerar", it) }
     providers.systemProperty("organellium.coral.rinon.kernel.fast").orNull
         ?.let { systemProperty("organellium.coral.rinon.kernel.fast", it) }
     providers.systemProperty("organellium.gpu.compat.force").orNull
@@ -853,6 +859,9 @@ neoForge {
         "organellium.coral.sumision.tablero",
         // [DELTA] (2026-11-03) `restrict` en los punteros __global del kernel emitido.
         "organellium.gpu.restrict",
+        // [DELTA] (2026-11-03) El layout de la memo y el aligerado del arbol (A/B del kernel).
+        "organellium.gpu.memo.layout",
+        "organellium.gpu.aligerar",
         "organellium.gpu.compat.force",
         "organellium.coral.celda.ms",
         "organellium.coral.sync",

@@ -2289,9 +2289,28 @@ public final class OrganelliumGpuDfKernels {
      *  default 64 KB (lo verificado en verde). La OPTIMIZACION DEL GIGANTE es hipotesis viva
      *  con umbral subido por flag - su gate (ResidenteParidad + ReadbackParity + bit-exactas)
      *  se dirime en corridas aparte, no a mitad de campana. TODO: si el gate del gigante da
-     *  verde con opcion pelada, subir el default y borrar la duda. (μ_μ) */
+     *  verde con opcion pelada, subir el default y borrar la duda. (μ_μ)
+     *
+     * <p>[DELTA] (2026-11-03) <b>UMBRAL 64 KB -&gt; 256 KB. EL GATE DIO VERDE Y EL NUMERO ES
+     * ENORME.</b> El umbral se calibro cuando el arbol del TABLERO no existia como tal; hoy es
+     * {@code initialDensityWithoutJaggedness} en fp32 = <b>193 KB</b> (189 KB con el aligerado),
+     * o sea que se quedaba FUERA por 3x y pagaba {@code -cl-opt-disable}. Medido con
+     * {@code DfClCosteFijoTest} (GTX 1060, fp32, quemando el reloj, 3 reps, 16384 puntos):
+     * <ul>
+     *   <li>opt-disable: <b>23,4 ms</b> de kernel (22,75 / 23,19 / 24,25);</li>
+     *   <li>optimizado: <b>1,2 ms</b> (1,22 / 1,19 / 1,15) = <b>19x</b>. Build 11-15 s, UNA vez,
+     *       y el binario se cachea en disco.</li>
+     * </ul>
+     * Y NO hace falta el aligerado para que el optimizador sobreviva (193 KB compila igual:
+     * 1,24 vs 1,12 ms, dentro del ruido): el que moria con err=-11 es el arbol de 247-283 KB, que
+     * en el juego es <b>fp64</b> ({@code compile(root)} con {@code FP32=false}) y por tanto NO
+     * entra en esta rama nunca. El modo fp64 sigue con {@code -cl-opt-disable} y su contrato 1:1.
+     *
+     * <p>Si algun dia una fuente fp32 de 256 KB muere con err=-11, el fallo es GRACIOSO (el build
+     * no llega, {@code evalTree} devuelve null y el mundo va a CPU) y se baja por flag. (^o^)
+     */
     private static final int OPT_SMALL_UMBRAL = Integer.getInteger(
-            "organellium.gpu.build.opt.umbral", 64 * 1024);
+            "organellium.gpu.build.opt.umbral", 256 * 1024);
 
     /** Opciones REALES para una fuente y la PRECISION DEL ARBOL (unica clave de cache).
      *  [DELTA] (2026-10-26) La guarda correcta es POR ARBOL (`Compiled.fp32`), no el flag

@@ -84,7 +84,7 @@ class OverworldTreeBitExactTest {
     private static team.visceral.cytoplasm.parity.BitExact.Report evalStandalone(
             DensityFunction node, int[] xs, int[] ys, int[] zs) {
         var compiled = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(node);
-        team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(compiled);
+        ProgramaCl.esperar(compiled);
         double[] ref = new double[xs.length];
         for (int i = 0; i < ref.length; i++) {
             ref[i] = node.compute(team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler
