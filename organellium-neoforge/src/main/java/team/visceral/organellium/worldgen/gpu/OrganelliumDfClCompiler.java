@@ -1658,6 +1658,39 @@ public final class OrganelliumDfClCompiler {
         return team.visceral.cytoplasm.parity.HexLiteral.c99(f);
     }
 
+    /**
+     * [DELTA] (2026-11-03) `restrict` EN TODOS LOS PUNTEROS `__global` DEL PROGRAMA.
+     *
+     * <p><b>POR QUE</b>: el kernel escribe la memo por punto ({@code memoBuf[mbase + K] = fnX(...)})
+     * y las funciones LEEN {@code leafParams}, {@code allPerms}, {@code allOxys} y {@code allAmps}
+     * — todos {@code __global}. Sin {@code restrict}, el compilador <b>tiene que suponer que
+     * escriben en la misma memoria</b>, asi que cada escritura de la memo le obliga a RECARGAR los
+     * cuatro punteros (y lo que haya detras) antes de la siguiente lectura: se cae el solapamiento
+     * de memoria y con el la razon por la que esto es una GPU.
+     *
+     * <p>Es seguro: el host los crea como buffers DISTINTOS ({@code evalLotesDirecto} pide uno por
+     * concepto a la arena). {@code colScratch} lo escribe otro kernel, no este.
+     *
+     * <p>Gate: {@code DfClCosteFijoTest} (el mismo arbol con y sin el flag) y
+     * {@code OverworldTreeBitExactTest} (los valores no cambian: {@code restrict} es una promesa
+     * de alias, no de aritmetica). (o_O)
+     */
+    public static final boolean RESTRICT = team.visceral.organellium.glue.config
+            .OrganelliumFlags.getBoolean("organellium.gpu.restrict", true);
+
+    private static final java.util.regex.Pattern PUNTERO_GLOBAL = java.util.regex.Pattern
+            .compile("__global(\\s+const)?\\s+(\\w+)\\s*\\*\\s*(\\w+)");
+
+    /** [DELTA] Anade `restrict` a cada puntero `__global` (idempotente). (o_-) */
+    private static String conRestrict(String src) {
+        if (!RESTRICT || src == null || src.isEmpty()) {
+            return src;
+        }
+        var m = PUNTERO_GLOBAL.matcher(src);
+        return m.replaceAll(mr -> "__global" + (mr.group(1) == null ? "" : mr.group(1))
+                + " " + mr.group(2) + " *restrict " + mr.group(3));
+    }
+
     private Compiled finish(String resultExpr) {
         // [DELTA] (2026-10-22) splines como datos: la definicion de coord_eval va al FINAL de
         // `functions` (llama a las funciones del arbol, que ya existen) y se emite ANTES de
@@ -1883,6 +1916,9 @@ public final class OrganelliumDfClCompiler {
         // hex-float doubles se convierten implicitamente al asignar (redondeo a
         // float = EXACTAMENTE la semantica del modo). Sin paridad por diseÃ±o.
         srcOut = fp32 ? aplicarFp32(srcOut) : srcOut;
+        // [DELTA] (2026-11-03) `restrict` al FINAL (despues de fp32: los tipos ya son los
+        // definitivos y el patron no depende de ellos). (o_-)
+        srcOut = conRestrict(srcOut);
 
         LOGGER.info("[W-GPU dfcl] arbol compilado: hojas={} niveles={} funcs={} leafEvalCalls={} ceros={} colSlots={}",
                 leafOrder.size(), levelOffset, funcIdx,

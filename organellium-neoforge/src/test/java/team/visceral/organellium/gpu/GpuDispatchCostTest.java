@@ -24,7 +24,7 @@ class GpuDispatchCostTest {
     }
 
 
-    private static RandomState overworldState() {
+    static RandomState overworldState() {
         team.visceral.organellium.support.TestBootstrap.vanilla();
         var base = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(
                 net.minecraft.core.registries.BuiltInRegistries.REGISTRY);
@@ -141,5 +141,69 @@ class GpuDispatchCostTest {
         double budgetUsPerChunk = 2_000_000.0 / 40; // 40 chunks/s => 2ms/chunk de presupuesto
         System.out.printf("presupuesto para 40 chunks/s x 2 tablas: %.0f us/dispatch%n",
                 budgetUsPerChunk / 2);
+
+        // [DELTA] (2026-11-03) EL ARBOL DEL TABLERO, que es el que se despacha en el camino
+        // caliente (`precargarTablero` + `esperaFaltantes`). El numero de arriba es `finalDensity`,
+        // que NO es el arbol del worldgen: medir el equivocado manda a optimizar lo que no corre.
+        // Con los dos puntos (1225 y 9800) se separa el coste FIJO del MARGINAL por punto. (o_O)
+        medida("tablero", rs.router().initialDensityWithoutJaggedness(), n, n2);
+    }
+
+    /** [DELTA] (2026-11-03) Coste FIJO + MARGINAL de un arbol: dos tamanos, misma forma. (o_-) */
+    private static void medida(String etiqueta, DensityFunction df, int n, int n2) {
+        var compiled = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.compile(df);
+        team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.prepare(compiled);
+        long plazo = System.nanoTime() + 120_000_000_000L;
+        while (!team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.listo(compiled)
+                && System.nanoTime() < plazo) {
+            try {
+                Thread.sleep(50L);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        if (!team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels.listo(compiled)) {
+            System.out.printf("[%s] el programa no llego en 120 s%n", etiqueta);
+            return;
+        }
+        Random r = new Random(1);
+        int[] xs = new int[n2];
+        int[] ys = new int[n2];
+        int[] zs = new int[n2];
+        for (int i = 0; i < n2; i++) {
+            xs[i] = r.nextInt(4096) - 2048;
+            ys[i] = -64 + r.nextInt(384);
+            zs[i] = r.nextInt(4096) - 2048;
+        }
+        for (int i = 0; i < 5; i++) {
+            team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels
+                    .evalTree(compiled, java.util.Arrays.copyOf(xs, n),
+                            java.util.Arrays.copyOf(ys, n), java.util.Arrays.copyOf(zs, n));
+            team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels
+                    .evalTree(compiled, xs, ys, zs);
+        }
+        long p1 = mediana(compiled, xs, ys, zs, n);
+        long p8 = mediana(compiled, xs, ys, zs, n2);
+        double fijoUs = (p1 - (p8 - p1) / (n2 / (double) n - 1.0)) / 1000.0;
+        double marginalNs = (p8 - p1) / (double) (n2 - n);
+        System.out.printf("[%s] %d pts=%d us  %d pts=%d us  => FIJO=%.0f us + %.0f ns/punto"
+                        + " (chars=%d memo=%d)%n",
+                etiqueta, n, p1 / 1000, n2, p8 / 1000, fijoUs, marginalNs,
+                compiled.kernelSource.length(), compiled.memoSlots);
+    }
+
+    private static long mediana(team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler.Compiled c, int[] xs, int[] ys, int[] zs,
+                                int n) {
+        long[] t = new long[8];
+        for (int i = 0; i < 8; i++) {
+            long t0 = System.nanoTime();
+            team.visceral.organellium.worldgen.gpu.OrganelliumGpuDfKernels
+                    .evalTree(c, java.util.Arrays.copyOf(xs, n), java.util.Arrays.copyOf(ys, n),
+                            java.util.Arrays.copyOf(zs, n));
+            t[i] = System.nanoTime() - t0;
+        }
+        java.util.Arrays.sort(t);
+        return t[3];
     }
 }

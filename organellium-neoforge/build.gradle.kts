@@ -126,6 +126,12 @@ tasks.withType<Test>().configureEach {
     // [DELTA] (2026-11-03) El tablero en la misma sumision que las hojas. (x_x)
     providers.systemProperty("organellium.coral.sumision.tablero").orNull
         ?.let { systemProperty("organellium.coral.sumision.tablero", it) }
+    // [DELTA] (2026-11-03) La memo por punto del DFCL y el `restrict`: sin esto ningun test
+    // puede medir el kernel, y es donde esta el muro. (o_O)
+    providers.systemProperty("organellium.gpu.memo").orNull
+        ?.let { systemProperty("organellium.gpu.memo", it) }
+    providers.systemProperty("organellium.gpu.restrict").orNull
+        ?.let { systemProperty("organellium.gpu.restrict", it) }
     providers.systemProperty("organellium.coral.rinon.kernel.fast").orNull
         ?.let { systemProperty("organellium.coral.rinon.kernel.fast", it) }
     providers.systemProperty("organellium.gpu.compat.force").orNull
@@ -845,6 +851,8 @@ neoForge {
         "organellium.coral.sumision.unica",
         // [DELTA] (2026-11-03) El tablero en la misma sumision que las hojas.
         "organellium.coral.sumision.tablero",
+        // [DELTA] (2026-11-03) `restrict` en los punteros __global del kernel emitido.
+        "organellium.gpu.restrict",
         "organellium.gpu.compat.force",
         "organellium.coral.celda.ms",
         "organellium.coral.sync",

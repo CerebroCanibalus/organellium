@@ -58,5 +58,15 @@ class DumpClSourceTest {
         Path out2 = Path.of(System.getProperty("java.io.tmpdir"), "dfcl-overworld-fp32.cl");
         Files.writeString(out2, big.kernelSource);
         System.out.println("DUMP OVERWORLD -> " + out2 + " (" + big.kernelSource.length() + " chars)");
+
+        // [DELTA] (2026-11-03) EL ARBOL DEL TABLERO, que es el que se despacha en el camino
+        // caliente (`precargarTablero` / `esperaFaltantes`). Es OTRO arbol que `finalDensity` y
+        // no estaba volcado: sin esto, "el arbol" del censo y el del volcado no son el mismo.
+        var tablero = team.visceral.organellium.worldgen.gpu.OrganelliumDfClCompiler
+                .compile(rs.router().initialDensityWithoutJaggedness());
+        Path out3 = Path.of(System.getProperty("java.io.tmpdir"), "dfcl-tablero-fp32.cl");
+        Files.writeString(out3, tablero.kernelSource);
+        System.out.println("DUMP TABLERO -> " + out3 + " (" + tablero.kernelSource.length()
+                + " chars, memoSlots=" + tablero.memoSlots + ")");
     }
 }
