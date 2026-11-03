@@ -125,19 +125,17 @@ __kernel void arboles(__global const int* params,
     int desvioZ = entero(semilla, 2, 3) - 1;
     int extraCopa = entero(semilla, 3, 2);
 
-    for (int dy = desde; dy <= alto; dy++) {
-        // La copa CRECE hacia arriba: antes decrecia y se veia como un disco invertido sobre el tronco.
-        // Tiene que coincidir EXACTAMENTE con ArbolGenerador o difs=0 se rompe. (x_x)
-        int r = r0 - (alto - dy) / 2 + ((dy == alto) ? extraCopa : 0);
-        // [DELTA] (2026-10-30) `continue`, no `break`: las capas de radio negativo son las BAJAS
-        // (la copa crece hacia arriba) => con `break` un arbol de copa pequena perdia la copa entera.
-        // Ver ArbolGenerador.java para el numero medido. (x_x)
-        if (r < 0) {
-            continue;
-        }
+    // [DELTA] (2026-11-01) El vertice va UN bloque por encima del tronco y el radio crece hacia
+    // abajo (0 -> 1 -> 2 -> rMax). Antes la capa mas ancha caia en la punta del tronco y no habia
+    // NADA encima => copas cortadas a cuchillo. Tiene que coincidir con ArbolGenerador o difs=0 se
+    // rompe. (x_x)
+    int cumbre = alto + 1;
+    for (int dy = desde; dy <= cumbre; dy++) {
+        int d = cumbre - dy;                     // 0 en el vertice
+        int r = min(r0 + extraCopa, d);
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
-                if (abs(dx) == r && abs(dz) == r) {
+                if (r > 0 && abs(dx) == r && abs(dz) == r) {
                     continue; // esquinas fuera: copa redondeada, no cubo
                 }
                 poner(salida, metas, i, maxTotal, maxPorArbol,

@@ -115,25 +115,18 @@ public final class ArbolGenerador {
         int desvioX = entero(semilla, 1, 3) - 1;
         int desvioZ = entero(semilla, 2, 3) - 1;
         int extraCopa = entero(semilla, 3, 2);
-        for (int dy = desde; dy <= alto; dy++) {
-            // [DELTA] (2026-10-29) LA COPA SE AFILABA HACIA ARRIBA (mas ancha abajo): se veia como un
-            // disco flotando sobre un tronco pelado. Ahora crece hacia la copa y el casquete superior es
-            // el mas ancho, como vanilla. Mismo cambio en rboles.cl o difs=0 se rompe. (x_x)
-            int r = r0 - (alto - dy) / 2 + (dy == alto ? extraCopa : 0);
-            // [DELTA] (2026-10-30) ERA `break` Y TENIA QUE SER `continue`: la copa crece hacia
-            // arriba, asi que las capas BAJAS son las de radio negativo (las de arriba, las anchas,
-            // estan bien). Con `break`, el primer arbol de copa pequena (pino, radioCopa=1) abortaba
-            // la copa ENTERA en su primera capa => copa vacia. MEDIDO: el volumen de 10.000 arboles
-            // cayo de 530.863 a 482.855 y el test lo cazo. `continue` salta solo esa capa y deja
-            // crecer el resto; NO se clampa el radio a 1, que daria copas mas gordas que vanilla.
-            // Mismo cambio en `arboles.cl` o `difs=0` se rompe. (x_x)
-            if (r < 0) {
-                continue;
-            }
+        int rMax = r0 + extraCopa;
+        // [DELTA] (2026-11-01) EL VERTICE VA UN BLOQUE POR ENCIMA DEL TRONCO (vanilla) y el radio
+        // CRECE hacia abajo: 0 -> 1 -> 2 -> rMax. Antes la capa mas ancha caia en la punta del tronco
+        // y no habia NADA encima => copas cortadas a cuchillo ("arboles sin puntas"). (x_x)
+        int cumbre = alto + 1;
+        for (int dy = desde; dy <= cumbre; dy++) {
+            int d = cumbre - dy;                 // 0 en el vertice
+            int r = Math.min(rMax, d);
             for (int dx = -r; dx <= r; dx++) {
                 for (int dz = -r; dz <= r; dz++) {
                     // esquinas fuera: copa redondeada, no cubo
-                    if (Math.abs(dx) == r && Math.abs(dz) == r) {
+                    if (r > 0 && Math.abs(dx) == r && Math.abs(dz) == r) {
                         continue;
                     }
 
