@@ -476,6 +476,22 @@ public final class OrganelliumCoralRinon {
             OrganelliumFlags.getBoolean("organellium.coral.hojas.campo", true);
 
     /**
+     * [DELTA] (2026-11-03) UNA SOLA SUMISION (`organellium.coral.sumision.unica`, default ON con
+     * kill-switch): el lote GRUESO de la mesa de faltantes viaja en el MISMO `evalLotes` que las 5
+     * hojas del acuifero, o sea una espera en vez de dos.
+     *
+     * <p><b>POR QUE</b>: medido (landmine 87), la espera de `rejilla` no es nuestro computo — 5
+     * kernels de 216 work-items no cuestan 11 ms — sino la cola. La cola cobra por ida y vuelta, y
+     * aqui habia TRES finishes por celda (grueso, refino, hojas). Con esto quedan dos.
+     *
+     * <p>NO cambia ningun valor: la decision usa el MISMO `decidirYRefinar` y las MISMAS coordenadas
+     * (mismo orden `k*porCol + j`), solo que los valores llegan de un lote compartido. Puerta:
+     * `NivelesColumnasTest.laCompaniaDaElMismoNivel`. (^o^)
+     */
+    public static volatile boolean SUMISION_UNICA =
+            OrganelliumFlags.getBoolean("organellium.coral.sumision.unica", true);
+
+    /**
      * [DELTA] (2026-10-26) FASE 2: REJILLA CON HOJAS EN GPU (`organellium.coral.rejilla.gpu`,
      * default ON con kill-switch). Las 5 hojas (erosion/depth/floodedness/spread/lava) se
      * evaluan en 5 lotes GPU y el ensamblaje usa los valores (misma rama, mismo orden que
@@ -830,16 +846,41 @@ public final class OrganelliumCoralRinon {
     }
 
     /** [DELTA] (2026-11-03) Lo que devuelve un barrido: niveles + los puntos que costo (censo). (o_-) */
-    private static final class Barrido {
-        final int[] niveles;
-        final int puntos;
-        final int refino;
+    public static final class Barrido {
+        public final int[] niveles;
+        public final int puntos;
+        public final int refino;
 
         Barrido(int[] niveles, int puntos, int refino) {
             this.niveles = niveles;
             this.puntos = puntos;
             this.refino = refino;
         }
+    }
+
+    /**
+     * [DELTA] (2026-11-03) LOS NIVELES GRUESOS que se muestrean (el ultimo SIEMPRE incluye el fondo
+     * del rango). Sale de aqui y no de cada barrido para que la fase 1 y la decision no puedan
+     * discrepar. (o_-)
+     */
+    public static int[] nivelesGruesos(int niveleY) {
+        final int paso = 4;
+        int porCol = 0;
+        for (int l = 0; l < niveleY; l += paso) {
+            porCol++;
+        }
+        if ((niveleY - 1) % paso != 0) {
+            porCol++;
+        }
+        int[] nivelG = new int[porCol];
+        int kk = 0;
+        for (int l = 0; l < niveleY; l += paso) {
+            nivelG[kk++] = l;
+        }
+        if (nivelG[porCol - 1] != niveleY - 1) {
+            nivelG[porCol - 1] = niveleY - 1;
+        }
+        return nivelG;
     }
 
     /**
@@ -856,28 +897,8 @@ public final class OrganelliumCoralRinon {
     private static Barrido barridoColumnas(NoiseRouter router, Parametros params,
                                            int[] qxs, int[] qzs, int n,
                                            int niveleY, int yTop, int cellH) {
-        final int paso = 4;
-        net.minecraft.world.level.levelgen.DensityFunction arbol =
-                router.initialDensityWithoutJaggedness();
-
-        // Niveles gruesos que se muestrean (el ultimo SIEMPRE incluye el fondo del rango).
-        int porCol = 0;
-        for (int l = 0; l < niveleY; l += paso) {
-            porCol++;
-        }
-        if ((niveleY - 1) % paso != 0) {
-            porCol++;
-        }
-        int[] nivelG = new int[porCol];
-        int kk = 0;
-        for (int l = 0; l < niveleY; l += paso) {
-            nivelG[kk++] = l;
-        }
-        if (nivelG[porCol - 1] != niveleY - 1) {
-            nivelG[porCol - 1] = niveleY - 1;
-        }
-
-        // ---- FASE 1: los niveles gruesos, un lote ----
+        int[] nivelG = nivelesGruesos(niveleY);
+        int porCol = nivelG.length;
         int nG = n * porCol;
         int[] xs = buffers(0, nG);
         int[] ys = buffers(1, nG);
@@ -891,11 +912,34 @@ public final class OrganelliumCoralRinon {
                 i++;
             }
         }
-        double[] v = loteDensidad(arbol, java.util.Arrays.copyOf(xs, i),
-                java.util.Arrays.copyOf(ys, i), java.util.Arrays.copyOf(zs, i));
+        double[] v = loteDensidad(router.initialDensityWithoutJaggedness(),
+                java.util.Arrays.copyOf(xs, i), java.util.Arrays.copyOf(ys, i),
+                java.util.Arrays.copyOf(zs, i));
         if (v == null) {
             return null;
         }
+        Barrido b = decidirYRefinar(router, params, qxs, qzs, n, nivelG, cellH, yTop, v);
+        if (b == null) {
+            return null;
+        }
+        return new Barrido(b.niveles, i, b.refino);
+    }
+
+    /**
+     * [DELTA] (2026-11-03) LA DECISION + EL REFINO a partir de los valores GRUESOS ya calculados.
+     *
+     * <p>Se separa de `barridoColumnas` para que los valores gruesos puedan venir de donde sea: del
+     * lote propio (tablero) o de una <b>sumision compartida</b> con las 5 hojas del acuifero (una
+     * sola espera en vez de dos). (^o^)
+     *
+     * @param v los valores gruesos, por columna y en el orden de {@code nivelG}.
+     * @return niveles + cuantos puntos costo el refino, o {@code null} si el refino fallo.
+     */
+    public static Barrido decidirYRefinar(NoiseRouter router, Parametros params,
+                                   int[] qxs, int[] qzs, int n, int[] nivelG,
+                                   int cellH, int yTop, double[] v) {
+        int porCol = nivelG.length;
+        final int paso = 4;
         int[] jHit = new int[n];
         java.util.Arrays.fill(jHit, -1);
         for (int k = 0; k < n; k++) {
@@ -937,8 +981,9 @@ public final class OrganelliumCoralRinon {
             mejor[k] = yTop - lCur * cellH;
         }
         if (nRef > 0) {
-            double[] vr = loteDensidad(arbol, java.util.Arrays.copyOf(rx, nRef),
-                    java.util.Arrays.copyOf(ry, nRef), java.util.Arrays.copyOf(rz, nRef));
+            double[] vr = loteDensidad(router.initialDensityWithoutJaggedness(),
+                    java.util.Arrays.copyOf(rx, nRef), java.util.Arrays.copyOf(ry, nRef),
+                    java.util.Arrays.copyOf(rz, nRef));
             if (vr == null) {
                 return null;
             }
@@ -954,7 +999,7 @@ public final class OrganelliumCoralRinon {
                 }
             }
         }
-        return new Barrido(mejor, i, nRef);
+        return new Barrido(mejor, 0, nRef);
     }
 
     /**
@@ -1057,20 +1102,77 @@ public final class OrganelliumCoralRinon {
         // [DELTA] (2026-11-03) EL BUCLE DE HOST SE CUENTA APARTE: `esperaFaltantes` envolvia el
         // bloque ENTERO (HashSet<Long> con cajas, 122 `new int[2]`, `Integer[]` y un sort por
         // celda) y llamaba "espera" a trabajo de CPU. Son dos curas distintas (L1). (o_O)
-        G0.marcar("faltantesHost", g0Fal);
-        if (!clavesFuera.isEmpty()) {
-            // [DELTA] (2026-10-26) EN LOTE, no scan por columna: 122 columnas x 350 us eran 43 ms
-            // medidos en `fusion3` (el lote son ~6 k puntos, ~4 ms). Mismos valores: es el mismo
-            // barrido (primer nivel de arriba abajo con densidad > umbral) que hace `superficie`.
-            int nF = clavesFuera.size();
-            int[] fxs = new int[nF];
-            int[] fzs = new int[nF];
+        // [DELTA] (2026-11-03) Y AHORA LAS FALTANTES VIAJAN CON LAS HOJAS: su lote GRUESO se encola
+        // en el MISMO `evalLotes` que las 5 hojas (una sola espera). Las coordenadas se preparan
+        // aqui y el resultado se recoge despues. (^o^)
+        int nF = clavesFuera.size();
+        int[] fxs = null;
+        int[] fzs = null;
+        int[] nivelG = null;
+        int cellH = Math.max(1, params.cellHeight());
+        int nivelesY = (params.altura() / cellH) + 1;
+        int yTop = params.minY() + params.altura();
+        Compania compania = null;
+        if (nF > 0) {
+            fxs = new int[nF];
+            fzs = new int[nF];
             for (int m = 0; m < nF; m++) {
                 fxs[m] = colsFuera.get(m)[0];
                 fzs[m] = colsFuera.get(m)[1];
             }
+            if (GRUESO && SUMISION_UNICA) {
+                nivelG = nivelesGruesos(nivelesY);
+                int porCol = nivelG.length;
+                int nG = nF * porCol;
+                int[] gx = buffers(0, nG);
+                int[] gy = buffers(1, nG);
+                int[] gz = buffers(2, nG);
+                int gi = 0;
+                for (int k = 0; k < nF; k++) {
+                    for (int j = 0; j < porCol; j++) {
+                        gx[gi] = fxs[k];
+                        gy[gi] = yTop - nivelG[j] * cellH;
+                        gz[gi] = fzs[k];
+                        gi++;
+                    }
+                }
+                compania = new Compania(
+                        java.util.List.of(router.initialDensityWithoutJaggedness()),
+                        java.util.List.of(java.util.Arrays.copyOf(gx, gi)),
+                        java.util.List.of(java.util.Arrays.copyOf(gy, gi)),
+                        java.util.List.of(java.util.Arrays.copyOf(gz, gi)));
+            }
+        }
+        G0.marcar("faltantesHost", g0Fal);
+
+        // ---- LA SUMISION UNICA: 5 hojas + el lote grueso de las faltantes, UN finish ----
+        long g0Hoj = G0.t0();
+        long pHoj = GpuPeajes.t0();
+        Hojas hojas = REJILLA_GPU ? loteHojasTodo(minGX, minGY, minGZ, gsX, gsY, gsZ,
+                router, random, mem, compania) : null;
+        GpuPeajes.hito(GpuPeajes.HOJAS, pHoj);   // [DELTA] 28/10 peaje: GPU + readback (x_x)
+        // [DELTA] (2026-11-01, G0) Las HOJAS del DFCL: un lote de kernels + readback. Espera. (o_-)
+        G0.marcarEspera("esperaHojas", g0Hoj);
+        if (hojas == null) {
+            return null;
+        }
+
+        if (nF > 0) {
             long g0Esp = G0.t0();
-            int[] niveles = nivelesDeColumnas(router, params, fxs, fzs, nF);
+            int[] niveles = null;
+            if (compania != null && compania.res != null && compania.res.size() == 1) {
+                // La decision + el REFINO (que es el unico lote que queda suelto: depende del
+                // grueso). Si el refino falla, se cae al camino de dos lotes.
+                Barrido b = decidirYRefinar(router, params, fxs, fzs, nF, nivelG, cellH, yTop,
+                        compania.res.get(0));
+                niveles = b == null ? null : b.niveles;
+            }
+            if (niveles == null) {
+                // [DELTA] (2026-10-26) EN LOTE, no scan por columna: 122 columnas x 350 us eran 43 ms
+                // medidos en `fusion3` (el lote son ~6 k puntos, ~4 ms). Mismos valores: es el mismo
+                // barrido (primer nivel de arriba abajo con densidad > umbral) que hace `superficie`.
+                niveles = nivelesDeColumnas(router, params, fxs, fzs, nF);
+            }
             G0.marcarEspera("esperaFaltantes", g0Esp);
             if (niveles == null) {
                 return null;   // sin GPU para el lote: el camino CPU hace los scans
@@ -1098,16 +1200,6 @@ public final class OrganelliumCoralRinon {
             }
             N_EXTRA.addAndGet(nF);
             G0.marcar("faltantesHost", g0Pack);
-        }
-        long g0Hoj = G0.t0();
-        long pHoj = GpuPeajes.t0();
-        Hojas hojas = REJILLA_GPU ? loteHojasTodo(minGX, minGY, minGZ, gsX, gsY, gsZ,
-                router, random, mem) : null;
-        GpuPeajes.hito(GpuPeajes.HOJAS, pHoj);   // [DELTA] 28/10 peaje: GPU + readback (x_x)
-        // [DELTA] (2026-11-01, G0) Las HOJAS del DFCL: un lote de kernels + readback. Espera. (o_-)
-        G0.marcarEspera("esperaHojas", g0Hoj);
-        if (hojas == null) {
-            return null;
         }
         long pRan = GpuPeajes.t0();
         int[] centros = new int[celdas * 3];
@@ -1152,6 +1244,17 @@ public final class OrganelliumCoralRinon {
     public static Hojas loteHojasTodo(int minGX, int minGY, int minGZ, int gsX, int gsY,
                                        int gsZ, NoiseRouter router,
                                        PositionalRandomFactory random, Memoria mem) {
+        return loteHojasTodo(minGX, minGY, minGZ, gsX, gsY, gsZ, router, random, mem, null);
+    }
+
+    /**
+     * [DELTA] (2026-11-03) LA MISMA REJILLA, CON COMPANIA: los arboles de {@code compania} viajan en
+     * el MISMO `evalLotes` que las 5 hojas (una espera en vez de dos). La compania es el lote grueso
+     * de la mesa de faltantes del acuifero, que hasta hoy pagaba su propia ida y vuelta. (^o^)
+     */
+    public static Hojas loteHojasTodo(int minGX, int minGY, int minGZ, int gsX, int gsY,
+                               int gsZ, NoiseRouter router,
+                               PositionalRandomFactory random, Memoria mem, Compania compania) {
         int celdas = gsX * gsY * gsZ;
         int[] mx = new int[celdas];
         int[] my = new int[celdas];
@@ -1171,7 +1274,7 @@ public final class OrganelliumCoralRinon {
         }
         OrganelliumCampoHojas campo = (CAMPO_HOJAS && mem != null) ? mem.hojas() : null;
         if (campo == null) {
-            return ondaHojas(router, mx, my, mz, celdas);
+            return ondaHojas(router, mx, my, mz, celdas, compania);
         }
         // [DELTA] (2026-11-03) SOLO LO QUE FALTA. La rejilla de una celda de 64x64 abarca 6x6xgsY
         // celdas de rejilla para un span de 4: cada centro lo piden hasta 4 celdas vecinas, y las
@@ -1197,9 +1300,11 @@ public final class OrganelliumCoralRinon {
                 }
             }
         }
+        Hojas sub;
         if (nf > 0) {
-            Hojas sub = ondaHojas(router, java.util.Arrays.copyOf(fx, nf),
-                    java.util.Arrays.copyOf(fy, nf), java.util.Arrays.copyOf(fz, nf), nf);
+            sub = ondaHojas(router, java.util.Arrays.copyOf(fx, nf),
+                    java.util.Arrays.copyOf(fy, nf), java.util.Arrays.copyOf(fz, nf), nf,
+                    compania);
             if (sub == null) {
                 return null;
             }
@@ -1212,6 +1317,10 @@ public final class OrganelliumCoralRinon {
                         sub.erosion[m], sub.depth[m], sub.flood[m], sub.spread[m], sub.lava[m]});
             }
             N_HOJAS_NUEVAS.addAndGet(nf);
+        } else if (compania != null) {
+            // [DELTA] (2026-11-03) Todo heredado, pero la compania sigue necesitando su lote: se
+            // evalua SOLA en la misma llamada (n = 0 hojas) para no perder la sumision. (o_-)
+            ondaHojas(router, new int[0], new int[0], new int[0], 0, compania);
         }
         N_HOJAS_REUSO.addAndGet(celdas - nf);
         if (nf < celdas && N_HOJAS_AVISO.incrementAndGet() <= 6) {
@@ -1249,21 +1358,56 @@ public final class OrganelliumCoralRinon {
             new java.util.concurrent.atomic.AtomicLong();
 
     /**
+     * [DELTA] (2026-11-03) LA COMPANIA DE UNA SUMISION: arboles y coordenadas que viajan en el
+     * MISMO `evalLotes` que las 5 hojas, para pagar UNA espera en vez de dos. `res` lo rellena
+     * quien evalua (null = no se pudo, el llamador hace su propio lote).
+     */
+    public static final class Compania {
+        public final java.util.List<net.minecraft.world.level.levelgen.DensityFunction> dfs;
+        public final java.util.List<int[]> xs;
+        public final java.util.List<int[]> ys;
+        public final java.util.List<int[]> zs;
+        public java.util.List<double[]> res;
+
+        public Compania(java.util.List<net.minecraft.world.level.levelgen.DensityFunction> dfs,
+                 java.util.List<int[]> xs, java.util.List<int[]> ys,
+                 java.util.List<int[]> zs) {
+            this.dfs = dfs;
+            this.xs = xs;
+            this.ys = ys;
+            this.zs = zs;
+        }
+    }
+
+    /**
      * [DELTA] (2026-10-26) B1: la onda de las 5 hojas para N puntos COMPLETOS (centros ya
      * resueltos, un punto por celda de rejilla). Comun a `loteHojasTodo` (device) y a los
      * tests. Null = algun lote fallo (fallback CPU).
      */
     private static Hojas ondaHojas(NoiseRouter router, int[] mx, int[] my, int[] mz, int n) {
-        if (n <= 0) {
+        return ondaHojas(router, mx, my, mz, n, null);
+    }
+
+    /**
+     * [DELTA] (2026-11-03) LA MISMA ONDA, con compania: si se pasa, sus arboles van en el MISMO
+     * `evalLotes` (6 en vez de 5) y sus resultados salen por {@code compania.res}. Es la "una sola
+     * sumision": la espera es de la cola, y la cola cobra por ida y vuelta (landmine 87).
+     */
+    private static Hojas ondaHojas(NoiseRouter router, int[] mx, int[] my, int[] mz, int n,
+                                   Compania compania) {
+        if (compania != null) {
+            compania.res = null;
+        }
+        if (n <= 0 && compania == null) {
             return null;
         }
         long t0 = System.nanoTime();
-        int[] sx = new int[n];
-        int[] sy = new int[n];
-        int[] sz = new int[n];
-        int[] lx = new int[n];
-        int[] ly = new int[n];
-        int[] lz = new int[n];
+        int[] sx = new int[Math.max(0, n)];
+        int[] sy = new int[Math.max(0, n)];
+        int[] sz = new int[Math.max(0, n)];
+        int[] lx = new int[Math.max(0, n)];
+        int[] ly = new int[Math.max(0, n)];
+        int[] lz = new int[Math.max(0, n)];
         for (int m = 0; m < n; m++) {
             int x = mx[m];
             int y = my[m];
@@ -1275,29 +1419,63 @@ public final class OrganelliumCoralRinon {
             ly[m] = Math.floorDiv(y, 40);
             lz[m] = Math.floorDiv(z, 64);
         }
-        double[] e;
-        double[] d;
-        double[] f;
-        double[] s;
-        double[] l;
+        double[] e = null;
+        double[] d = null;
+        double[] f = null;
+        double[] s = null;
+        double[] l = null;
         // [DELTA] (2026-10-26) LAS 5 HOJAS EN UN DRENAJE (piezas 2-4 del modelo de concurrencia).
         // Antes: una onda de 3 + `spread` + `lava` sueltas = 3 drenajes y 3 readbacks, encadenados
         // por `== null` sin dependencia real. `lotes()` encola los 5 kernels y espera UNA vez, con
         // los buffers de la arena. El camino viejo queda como fallback exacto.
-        java.util.List<double[]> lote5 = LOTE_CELDA ? OrganelliumCoralRuidosGpu.lotes(
-                java.util.Arrays.asList(router.erosion(), router.depth(),
-                        router.fluidLevelFloodednessNoise(),
-                        router.fluidLevelSpreadNoise(), router.lavaNoise()),
-                java.util.Arrays.asList(mx, mx, mx, sx, lx),
-                java.util.Arrays.asList(my, my, my, sy, ly),
-                java.util.Arrays.asList(mz, mz, mz, sz, lz)) : null;
-        if (lote5 != null) {
-            e = lote5.get(0);
-            d = lote5.get(1);
-            f = lote5.get(2);
-            s = lote5.get(3);
-            l = lote5.get(4);
-        } else {
+        java.util.List<net.minecraft.world.level.levelgen.DensityFunction> dfs =
+                new java.util.ArrayList<>(6);
+        java.util.List<int[]> xss = new java.util.ArrayList<>(6);
+        java.util.List<int[]> yss = new java.util.ArrayList<>(6);
+        java.util.List<int[]> zss = new java.util.ArrayList<>(6);
+        if (n > 0) {
+            dfs.add(router.erosion());
+            dfs.add(router.depth());
+            dfs.add(router.fluidLevelFloodednessNoise());
+            dfs.add(router.fluidLevelSpreadNoise());
+            dfs.add(router.lavaNoise());
+            xss.add(mx);
+            xss.add(mx);
+            xss.add(mx);
+            xss.add(sx);
+            xss.add(lx);
+            yss.add(my);
+            yss.add(my);
+            yss.add(my);
+            yss.add(sy);
+            yss.add(ly);
+            zss.add(mz);
+            zss.add(mz);
+            zss.add(mz);
+            zss.add(sz);
+            zss.add(lz);
+        }
+        final int nHojas = dfs.size();
+        if (compania != null) {
+            dfs.addAll(compania.dfs);
+            xss.addAll(compania.xs);
+            yss.addAll(compania.ys);
+            zss.addAll(compania.zs);
+        }
+        java.util.List<double[]> lote = LOTE_CELDA ? OrganelliumCoralRuidosGpu.lotes(dfs, xss, yss, zss)
+                : null;
+        if (lote != null && lote.size() == dfs.size()) {
+            if (nHojas == 5) {
+                e = lote.get(0);
+                d = lote.get(1);
+                f = lote.get(2);
+                s = lote.get(3);
+                l = lote.get(4);
+            }
+            if (compania != null) {
+                compania.res = lote.subList(nHojas, lote.size());
+            }
+        } else if (n > 0) {
             java.util.List<double[]> onda3 = OrganelliumCoralRuidosGpu.onda(
                     java.util.Arrays.asList(router.erosion(), router.depth(),
                             router.fluidLevelFloodednessNoise()),
@@ -1315,6 +1493,12 @@ public final class OrganelliumCoralRinon {
             s = f == null ? null
                     : loteDensidad(router.fluidLevelSpreadNoise(), sx, sy, sz);
             l = s == null ? null : loteDensidad(router.lavaNoise(), lx, ly, lz);
+        }
+        if (n <= 0) {
+            // Todo heredado: la compania se evaluo sola (o no se pudo) y no hay hojas que armar.
+            MS_HOJAS.addAndGet(System.nanoTime() - t0);
+            N_HOJAS.incrementAndGet();
+            return new Hojas(0);
         }
         if (e == null || d == null || f == null || s == null || l == null) {
             return null;
