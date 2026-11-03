@@ -483,9 +483,21 @@ public final class OrganelliumCoralCuadro {
         // codigo (L1). (o_O)
         long g0Sup = G0.t0();
         int precargadasTablero;
+        // [DELTA] (2026-11-03) EL TABLERO EN LA MISMA SUMISION: con el flag, la mitad de HOST del
+        // barrido se hace AQUI (sin GPU) y su lote grueso viaja en el `evalLotes` de las hojas; el
+        // cierre (decision + refino + marcar) lo hace `rejillaEnDispositivo` antes de `plano()`.
+        // Una espera menos por celda (landmine 87). (^o^)
+        OrganelliumCoralRinon.TableroPendiente pend = null;
         if (e.sup != null) {
             precargadasTablero = OrganelliumCoralSuperficieGpu.recoger(e.sup);
             G0.marcarEspera("esperaSuperficies", g0Sup);
+        } else if (OrganelliumCoralRinon.PRECARGAR && OrganelliumCoralRinon.SUMISION_TABLERO
+                && OrganelliumCoralRinon.ENSAMBLE_RINON) {
+            pend = OrganelliumCoralRinon.prepararBarrido(
+                    new OrganelliumCoralRinon.Parametros(a.global(), a.minY(),
+                            a.altura(), a.cellHeight()), tablero);
+            precargadasTablero = 0;
+            G0.marcar("precargarTablero", g0Sup);
         } else {
             precargadasTablero = OrganelliumCoralRinon.PRECARGAR
                     ? OrganelliumCoralRinon.precargarSuperficies(a.router(),
@@ -526,9 +538,19 @@ public final class OrganelliumCoralCuadro {
                 ? OrganelliumCoralRinon.rejillaEnDispositivo(dev, a.router(), a.azar(),
                         new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
                                 a.cellHeight()), a.memoria(), tablero,
-                        bx0, by0, bz0, bx, by, bz, topeDeLaCorona(cons.alturas, by0))
+                        bx0, by0, bz0, bx, by, bz, topeDeLaCorona(cons.alturas, by0), pend)
                 : null;
         G0.marcar("rejilla", g0Rej);
+        if (pend != null && (rejillaDev == null || rejillaDev.tablero < 0)) {
+            // [DELTA] (2026-11-03) LA SUMISION COMPARTIDA NO CERRO EL TABLERO (fallo del lote o
+            // camino de CPU): se cierra por el de siempre para no dejar el tablero vacio, que es
+            // lo que leeria `plano()`. Se paga el coste viejo, pero no se rompe nada. (x_x)
+            precargadasTablero = OrganelliumCoralRinon.precargarSuperficies(a.router(),
+                    new OrganelliumCoralRinon.Parametros(a.global(), a.minY(), a.altura(),
+                            a.cellHeight()), tablero);
+        } else if (rejillaDev != null && rejillaDev.tablero >= 0) {
+            precargadasTablero = rejillaDev.tablero;
+        }
         long hTab;
         if (rejillaDev != null) {
             hTab = hito(dev, "tablasRinon", reparto, hSup);

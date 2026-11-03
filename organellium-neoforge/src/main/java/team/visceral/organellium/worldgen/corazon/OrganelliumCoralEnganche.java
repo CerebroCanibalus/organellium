@@ -1742,6 +1742,20 @@ public final class OrganelliumCoralEnganche {
                 + " | " + team.visceral.organellium.worldgen.gpu.OrganelliumGpuRegionProducer
                         .diagnostico()
                 + " | gosplan[waits=" + est.esperas.get() + " esperaMs=" + est.esperaMs.get() + "]"
+                // [DELTA] (2026-11-03) EL VALOR DE LOS FLAGS DE LA SUMISION, EN LA LINEA (L9): sin
+                // esto, un `-D` que muere en el daemon da dos brazos IDENTICOS y el A/B se lee como
+                // "NEUTRAL" en vez de "invalido". Es la trampa que invalido los A/B del productor.
+                // (x_x)
+                + " | sumision[unica=" + (team.visceral.organellium.worldgen.gpu
+                        .OrganelliumCoralRinon.SUMISION_UNICA ? "on" : "off")
+                + " tablero=" + (team.visceral.organellium.worldgen.gpu
+                        .OrganelliumCoralRinon.SUMISION_TABLERO ? "on" : "off")
+                + " hojas=" + (team.visceral.organellium.worldgen.gpu
+                        .OrganelliumCoralRinon.CAMPO_HOJAS ? "on" : "off")
+                // [DELTA] (2026-11-03) El `-D` CRUDO: distingue "el flag no llego" (null) de "el
+                // lector lo leyo mal". Sin esto, `tablero=on` con `-D=false` no dice cual de las
+                // dos cosas paso y se busca en el sitio equivocado. (o_O)
+                + " crudo=" + System.getProperty("organellium.coral.sumision.tablero") + "]"
                 // [DELTA] (2026-10-30, A3) El paseador se publica aqui: es el unico consumidor de
                 // `pedirCeldaParaLod` y sin su linea "no hay [pas]" se confunde con "no corrio". (o_-)
                 + " | " + team.visceral.organellium.worldgen.lod.Paseador.resumen()

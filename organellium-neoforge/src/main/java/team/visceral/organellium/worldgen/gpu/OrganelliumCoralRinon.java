@@ -492,6 +492,29 @@ public final class OrganelliumCoralRinon {
             OrganelliumFlags.getBoolean("organellium.coral.sumision.unica", true);
 
     /**
+     * [DELTA] (2026-11-03) EL TABLERO EN LA MISMA SUMISION (`organellium.coral.sumision.tablero`,
+     * default ON con kill-switch).
+     *
+     * <p><b>POR QUE</b>: despues de la sumision unica, los dos tramos de espera que quedan son
+     * `esperaTableroDensidad` (7,12 ms) y `esperaHojas` (6,33 ms) y son <b>el mismo tipo de
+     * trabajo</b>: un lote de `initialDensityWithoutJaggedness` sobre columnas independientes. El
+     * tablero corre ANTES de la rejilla solo por el orden en que se escribio el codigo, no por una
+     * dependencia: sus columnas se conocen al empezar la celda y las hojas no lo miran.
+     *
+     * <p>Con el flag, `prepararBarrido` (host) se hace antes de la rejilla y su lote GRUESO viaja en
+     * el `evalLotes` de las hojas: una espera en vez de dos. El cierre (decision + refino + marcar)
+     * lo hace `cerrarBarrido` dentro de la rejilla, antes de `plano()`, porque el ensamblado del
+     * rinon lee el tablero.
+     *
+     * <p>NO cambia ningun valor: es el mismo `barridoColumnas` con los mismos `nivelG` y el mismo
+     * orden `k*porCol + j`. La mesa de faltantes solo cambia de PREDICADO (geometrico en vez de
+     * "ya marcada"), y da el MISMO conjunto porque `marcarTodo` marca todas las columnas del
+     * rectangulo. Puerta: `TableroSumisionTest`. (^o^)
+     */
+    public static volatile boolean SUMISION_TABLERO =
+            OrganelliumFlags.getBoolean("organellium.coral.sumision.tablero", true);
+
+    /**
      * [DELTA] (2026-10-26) FASE 2: REJILLA CON HOJAS EN GPU (`organellium.coral.rejilla.gpu`,
      * default ON con kill-switch). Las 5 hojas (erosion/depth/floodedness/spread/lava) se
      * evaluan en 5 lotes GPU y el ensamblaje usa los valores (misma rama, mismo orden que
@@ -1022,9 +1045,15 @@ public final class OrganelliumCoralRinon {
         public final int minGY;
         public final int minGZ;
         public final int n;
+        /**
+         * [DELTA] (2026-11-03) Columnas que marco el TABLERO en esta llamada, o {@code -1} si no
+         * habia tablero pendiente (el llamador tiene que cerrarlo por el camino de siempre). (o_-)
+         */
+        public final int tablero;
 
         RejillaDev(long bufNiveles, long bufTipos, long bufCentros,
-                   int gsX, int gsY, int gsZ, int minGX, int minGY, int minGZ, int n) {
+                   int gsX, int gsY, int gsZ, int minGX, int minGY, int minGZ, int n,
+                   int tablero) {
             this.bufNiveles = bufNiveles;
             this.bufTipos = bufTipos;
             this.bufCentros = bufCentros;
@@ -1035,6 +1064,7 @@ public final class OrganelliumCoralRinon {
             this.minGY = minGY;
             this.minGZ = minGZ;
             this.n = n;
+            this.tablero = tablero;
         }
     }
 
@@ -1045,6 +1075,24 @@ public final class OrganelliumCoralRinon {
                                             int bx0, int by0, int bz0,
                                             int blocksX, int blocksY, int blocksZ,
                                             int topeY) {
+        return rejillaEnDispositivo(dev, router, random, params, mem, donde, bx0, by0, bz0,
+                blocksX, blocksY, blocksZ, topeY, null);
+    }
+
+    /**
+     * [DELTA] (2026-11-03) LA MISMA REJILLA CON EL TABLERO PENDIENTE: si {@code pend} viene, su lote
+     * GRUESO viaja en el MISMO `evalLotes` que las 5 hojas (una espera en vez de dos) y su cierre
+     * (decision + refino + marcar) se hace aqui, ANTES de `plano()`, porque el ensamblado del rinon
+     * lee el tablero. El predicado de la mesa de faltantes cambia de "ya marcada" a GEOMETRICO: da
+     * el mismo conjunto porque `marcarTodo` marca todas las columnas del rectangulo. (^o^)
+     */
+    public static RejillaDev rejillaEnDispositivo(OrganelliumGpuDevice dev, NoiseRouter router,
+                                            PositionalRandomFactory random,
+                                            Parametros params, Memoria mem,
+                                            Superficies donde,
+                                            int bx0, int by0, int bz0,
+                                            int blocksX, int blocksY, int blocksZ,
+                                            int topeY, TableroPendiente pend) {
         if (!(donde instanceof Tablero tab)) {
             return null;
         }
@@ -1088,11 +1136,19 @@ public final class OrganelliumCoralRinon {
                         if (!vistas.add(clave)) {
                             continue;   // ya resuelta
                         }
-                        if (tab.superficie(qx, qz) != Integer.MIN_VALUE) {
-                            continue;   // dentro del tablero: ya esta
+                        // [DELTA] (2026-11-03) CON EL TABLERO PENDIENTE el predicado es
+                        // GEOMETRICO: el tablero todavia no esta relleno, pero `marcarTodo`
+                        // marca TODAS sus columnas, asi que "dentro del rectangulo" y "ya
+                        // marcada" dan el mismo conjunto (la herencia del campo se conserva
+                        // porque `superficie()` tambien la mira). (o_-)
+                        boolean dentro = pend != null
+                                ? (tab.indice(qx, qz) >= 0
+                                        || tab.superficie(qx, qz) != Integer.MIN_VALUE)
+                                : tab.superficie(qx, qz) != Integer.MIN_VALUE;
+                        if (!dentro) {
+                            clavesFuera.add(clave);
+                            colsFuera.add(new int[]{qx, qz});
                         }
-                        clavesFuera.add(clave);
-                        colsFuera.add(new int[]{qx, qz});
                     }
                 }
             }
@@ -1113,34 +1169,57 @@ public final class OrganelliumCoralRinon {
         int nivelesY = (params.altura() / cellH) + 1;
         int yTop = params.minY() + params.altura();
         Compania compania = null;
-        if (nF > 0) {
-            fxs = new int[nF];
-            fzs = new int[nF];
-            for (int m = 0; m < nF; m++) {
-                fxs[m] = colsFuera.get(m)[0];
-                fzs[m] = colsFuera.get(m)[1];
-            }
-            if (GRUESO && SUMISION_UNICA) {
-                nivelG = nivelesGruesos(nivelesY);
-                int porCol = nivelG.length;
-                int nG = nF * porCol;
-                int[] gx = buffers(0, nG);
-                int[] gy = buffers(1, nG);
-                int[] gz = buffers(2, nG);
-                int gi = 0;
-                for (int k = 0; k < nF; k++) {
-                    for (int j = 0; j < porCol; j++) {
-                        gx[gi] = fxs[k];
-                        gy[gi] = yTop - nivelG[j] * cellH;
-                        gz[gi] = fzs[k];
-                        gi++;
-                    }
+        // [DELTA] (2026-11-03) EL TABLERO TAMBIEN VIAJA: si viene pendiente y su lote grueso no
+        // esta evaluado, entra en la MISMA sumision que las hojas y las faltantes. (^o^)
+        boolean conTablero = pend != null && pend.grueso == null;
+        boolean faltantesEnCompania = false;
+        if (nF > 0 || conTablero) {
+            java.util.List<net.minecraft.world.level.levelgen.DensityFunction> cdfs =
+                    new java.util.ArrayList<>(2);
+            java.util.List<int[]> cxs = new java.util.ArrayList<>(2);
+            java.util.List<int[]> cys = new java.util.ArrayList<>(2);
+            java.util.List<int[]> czs = new java.util.ArrayList<>(2);
+            int idxTablero = -1;
+            if (nF > 0) {
+                fxs = new int[nF];
+                fzs = new int[nF];
+                for (int m = 0; m < nF; m++) {
+                    fxs[m] = colsFuera.get(m)[0];
+                    fzs[m] = colsFuera.get(m)[1];
                 }
-                compania = new Compania(
-                        java.util.List.of(router.initialDensityWithoutJaggedness()),
-                        java.util.List.of(java.util.Arrays.copyOf(gx, gi)),
-                        java.util.List.of(java.util.Arrays.copyOf(gy, gi)),
-                        java.util.List.of(java.util.Arrays.copyOf(gz, gi)));
+                if (GRUESO && SUMISION_UNICA) {
+                    nivelG = nivelesGruesos(nivelesY);
+                    int porCol = nivelG.length;
+                    int nG = nF * porCol;
+                    int[] gx = buffers(0, nG);
+                    int[] gy = buffers(1, nG);
+                    int[] gz = buffers(2, nG);
+                    int gi = 0;
+                    for (int k = 0; k < nF; k++) {
+                        for (int j = 0; j < porCol; j++) {
+                            gx[gi] = fxs[k];
+                            gy[gi] = yTop - nivelG[j] * cellH;
+                            gz[gi] = fzs[k];
+                            gi++;
+                        }
+                    }
+                    cdfs.add(router.initialDensityWithoutJaggedness());
+                    cxs.add(java.util.Arrays.copyOf(gx, gi));
+                    cys.add(java.util.Arrays.copyOf(gy, gi));
+                    czs.add(java.util.Arrays.copyOf(gz, gi));
+                    faltantesEnCompania = true;
+                }
+            }
+            if (conTablero) {
+                idxTablero = cdfs.size();
+                cdfs.add(router.initialDensityWithoutJaggedness());
+                cxs.add(pend.gx);
+                cys.add(pend.gy);
+                czs.add(pend.gz);
+            }
+            if (!cdfs.isEmpty()) {
+                compania = new Compania(cdfs, cxs, cys, czs);
+                compania.idxTablero = idxTablero;
             }
         }
         G0.marcar("faltantesHost", g0Fal);
@@ -1156,11 +1235,22 @@ public final class OrganelliumCoralRinon {
         if (hojas == null) {
             return null;
         }
+        // [DELTA] (2026-11-03) EL TABLERO SE CIERRA AQUI: su lote grueso ya volvio en la misma
+        // espera que las hojas, y `plano()` (mas abajo) necesita el tablero relleno. (^o^)
+        if (pend != null && pend.grueso == null && compania != null && compania.res != null
+                && compania.idxTablero >= 0 && compania.idxTablero < compania.res.size()) {
+            pend.grueso = compania.res.get(compania.idxTablero);
+        }
+        if (pend != null) {
+            cerrarBarrido(router, params, tab, tab.origenX(), tab.origenZ(), tab.nx(), tab.nz(),
+                    tab.lado(), pend);
+        }
 
         if (nF > 0) {
             long g0Esp = G0.t0();
             int[] niveles = null;
-            if (compania != null && compania.res != null && compania.res.size() == 1) {
+            if (compania != null && compania.res != null && faltantesEnCompania
+                    && compania.res.size() >= 1) {
                 // La decision + el REFINO (que es el unico lote que queda suelto: depende del
                 // grueso). Si el refino falla, se cae al camino de dos lotes.
                 Barrido b = decidirYRefinar(router, params, fxs, fzs, nF, nivelG, cellH, yTop,
@@ -1234,7 +1324,8 @@ public final class OrganelliumCoralRinon {
             return null;
         }
         return new RejillaDev(bufs[0], bufs[1], bufs[2],
-                gsX, gsY, gsZ, minGX, minGY, minGZ, celdas);
+                gsX, gsY, gsZ, minGX, minGY, minGZ, celdas,
+                pend == null ? -1 : (pend.cerrado ? pend.cargadas : -1));
     }
 
     /**
@@ -1368,6 +1459,12 @@ public final class OrganelliumCoralRinon {
         public final java.util.List<int[]> ys;
         public final java.util.List<int[]> zs;
         public java.util.List<double[]> res;
+        /**
+         * [DELTA] (2026-11-03) El indice del lote del TABLERO dentro de {@code res}, o {@code -1}
+         * si esta sumision no lleva tablero. Sin este indice el llamador tendria que suponer el
+         * orden, y el orden cambia segun haya o no faltantes. (o_-)
+         */
+        public int idxTablero = -1;
 
         public Compania(java.util.List<net.minecraft.world.level.levelgen.DensityFunction> dfs,
                  java.util.List<int[]> xs, java.util.List<int[]> ys,
@@ -2095,20 +2192,77 @@ public final class OrganelliumCoralRinon {
      * ~13 + 3 = 16 puntos por columna en vez de 49 (un 33 %), con los MISMOS valores que el
      * barrido fino (T1' lo exige: exacto en celdas reales).
      */
-    private static int grueso(NoiseRouter router, Parametros params, Superficies donde,
-                              int qx0, int qz0, int nx, int nz, int lado, int niveleY,
-                              int yTop) {
-        long t0 = System.nanoTime();
-        // [DELTA] (2026-11-01, G0) `precargarTablero` era UNA etiqueta de 16,5 ms/celda (81-119 en
-        // frio) y no decia si el tiempo era el HOST rellenando coordenadas, la GPU haciendo el lote
-        // o el host decidiendo cual cruza. Tres curas distintas (L1, landmine 80). (o_O)
-        long g0 = G0.t0();
-        int cellH = Math.max(1, params.cellHeight());
+    /**
+     * [DELTA] (2026-11-03) EL BARRIDO DEL TABLERO, PARTIDO EN DOS MITADES.
+     *
+     * <p><b>POR QUE</b>: el barrido tiene dos lotes de GPU (grueso y refino) y el segundo depende
+     * del primero, pero el PRIMERO no depende de nada de la celda. Partirlo permite encolar el
+     * grueso junto al de las hojas del acuifero (una sola espera) y dejar el refino donde toca.
+     *
+     * <p>Lo que viaja aqui es todo lo de HOST: las columnas que faltan, los indices para volver a
+     * colocarlas y las coordenadas del lote grueso. {@code grueso} lo rellena quien evalua (el
+     * `evalLotes` compartido o el lote propio de `grueso`). (^o^)
+     */
+    public static final class TableroPendiente {
+        public final int[] px;
+        public final int[] pz;
+        /** Indice de cada columna dentro del tablero (para volver a colocarlas). (o_-) */
+        public final int[] colIdx;
+        public final int total;
+        public final int[] nivelG;
+        public final int cellH;
+        public final int yTop;
+        /** Coordenadas del lote GRUESO, en el orden {@code k*porCol + j}. (o_-) */
+        public final int[] gx;
+        public final int[] gy;
+        public final int[] gz;
+        /** Lo rellena quien evalua; null = todavia no hay valores. (o_-) */
+        public double[] grueso;
+        public int puntos;
+        public int refino;
+        public int cargadas;
+        public boolean cerrado;
 
-        // Columnas que faltan (las ya marcadas no se vuelven a evaluar).
+        TableroPendiente(int[] px, int[] pz, int[] colIdx, int total, int[] nivelG, int cellH,
+                         int yTop, int[] gx, int[] gy, int[] gz) {
+            this.px = px;
+            this.pz = pz;
+            this.colIdx = colIdx;
+            this.total = total;
+            this.nivelG = nivelG;
+            this.cellH = cellH;
+            this.yTop = yTop;
+            this.gx = gx;
+            this.gy = gy;
+            this.gz = gz;
+        }
+
+        public int columnas() {
+            return this.px.length;
+        }
+
+        public int puntos() {
+            return this.gx.length;
+        }
+    }
+
+    /** [DELTA] (2026-11-03) La geometria del tablero como parametros del barrido. (o_-) */
+    public static TableroPendiente prepararBarrido(Parametros params, Tablero tablero) {
+        return prepararBarrido(params, tablero, tablero.origenX(), tablero.origenZ(),
+                tablero.nx(), tablero.nz(), tablero.lado(), tablero.nivelesY(), tablero.yTop());
+    }
+
+    /**
+     * [DELTA] (2026-11-03) LA MITAD DE HOST del barrido: que columnas faltan y con que coordenadas
+     * se muestrean sus niveles gruesos. No toca la GPU.
+     *
+     * @return {@code null} si no falta ninguna columna (todo heredado del campo).
+     */
+    public static TableroPendiente prepararBarrido(Parametros params, Superficies donde,
+                                                   int qx0, int qz0, int nx, int nz, int lado,
+                                                   int niveleY, int yTop) {
+        long g0 = G0.t0();
         int total = nx * nz;
-        int[] colX = new int[total];
-        int[] colZ = new int[total];
         // [DELTA] (2026-11-03) UNA SOLA PASADA: antes cada uno de los 4 bucles volvia a preguntar
         // `donde.superficie()` (4 x 1089 consultas al campo, y con el campo son de verdad). Ahora
         // se decide una vez y los otros tres leen un bit. (o_-)
@@ -2116,65 +2270,126 @@ public final class OrganelliumCoralRinon {
         int nCols = 0;
         for (int cz = 0; cz < nz; cz++) {
             for (int cx = 0; cx < nx; cx++) {
-                int qx = qx0 + cx * lado;
-                int qz = qz0 + cz * lado;
-                if (donde.superficie(qx, qz) != Integer.MIN_VALUE) {
+                if (donde.superficie(qx0 + cx * lado, qz0 + cz * lado) != Integer.MIN_VALUE) {
                     continue;
                 }
-                int col = cz * nx + cx;
-                colX[col] = qx;
-                colZ[col] = qz;
-                falta[col] = true;
+                falta[cz * nx + cx] = true;
                 nCols++;
             }
         }
         if (nCols == 0) {
-            return 0;
+            G0.marcar("tableroLlenar", g0);
+            return null;
         }
         int[] px = new int[nCols];
         int[] pz = new int[nCols];
+        int[] colIdx = new int[nCols];
         int m = 0;
         for (int col = 0; col < total; col++) {
-            if (falta[col]) {
-                px[m] = colX[col];
-                pz[m] = colZ[col];
-                m++;
+            if (!falta[col]) {
+                continue;
             }
+            px[m] = qx0 + (col % nx) * lado;
+            pz[m] = qz0 + (col / nx) * lado;
+            colIdx[m] = col;
+            m++;
         }
         G0.marcar("tableroLlenar", g0);
-        long g0Lote = G0.t0();
-        // [DELTA] (2026-11-03) EL BARRIDO ES UNO SOLO (ver `barridoColumnas`): la mesa de faltantes
-        // del acuifero usa exactamente esta misma regla. Antes eran DOS copias con numeros
-        // distintos (13+refino aqui, 49 alli) para la misma pregunta (familia de la landmine 85).
-        // El precio de la unidad: el tramo de espera ya no distingue los dos lotes (llenar y
-        // refinar) y `tableroRefinar` desaparece del censo. (^o^)
-        Barrido b = barridoColumnas(router, params, px, pz, nCols, niveleY, yTop, cellH);
-        G0.marcarEspera("esperaTableroDensidad", g0Lote);
+        int cellH = Math.max(1, params.cellHeight());
+        int[] nivelG = nivelesGruesos(niveleY);
+        int porCol = nivelG.length;
+        int nG = nCols * porCol;
+        int[] gx = new int[nG];
+        int[] gy = new int[nG];
+        int[] gz = new int[nG];
+        int gi = 0;
+        for (int k = 0; k < nCols; k++) {
+            for (int j = 0; j < porCol; j++) {
+                gx[gi] = px[k];
+                gy[gi] = yTop - nivelG[j] * cellH;
+                gz[gi] = pz[k];
+                gi++;
+            }
+        }
+        return new TableroPendiente(px, pz, colIdx, total, nivelG, cellH, yTop, gx, gy, gz);
+    }
+
+    /**
+     * [DELTA] (2026-11-03) LA MITAD DE GPU del barrido: decision + REFINO + marcar. Consume los
+     * valores gruesos que dejo quien evaluo ({@code p.grueso}).
+     *
+     * @return columnas marcadas, o 0 si el refino fallo (el llamador cae a su respaldo).
+     */
+    public static int cerrarBarrido(NoiseRouter router, Parametros params, Superficies donde,
+                                    int qx0, int qz0, int nx, int nz, int lado,
+                                    TableroPendiente p) {
+        if (p == null) {
+            return 0;
+        }
+        if (p.grueso == null) {
+            // [DELTA] (2026-11-03) SIN LOTE COMPARTIDO: se evalua aqui mismo. Es el camino de
+            // siempre (un lote propio) y el respaldo cuando la sumision compartida no corrio.
+            long g0Lote = G0.t0();
+            p.grueso = loteDensidad(router.initialDensityWithoutJaggedness(), p.gx, p.gy, p.gz);
+            G0.marcarEspera("esperaTableroDensidad", g0Lote);
+            if (p.grueso == null) {
+                return 0;
+            }
+        }
+        long g0Esp = G0.t0();
+        int nCols = p.px.length;
+        Barrido b = decidirYRefinar(router, params, p.px, p.pz, nCols, p.nivelG, p.cellH,
+                p.yTop, p.grueso);
+        G0.marcarEspera("esperaTableroRefino", g0Esp);
+        p.grueso = null;
         if (b == null) {
             return 0;
         }
-        long msFase1 = (System.nanoTime() - t0) / 1_000_000L;
-        int[] mejor = mejor(total);
+        p.puntos = b.puntos;
+        p.refino = b.refino;
+        int[] mejor = mejor(p.total);
         java.util.Arrays.fill(mejor, Integer.MAX_VALUE);
-        m = 0;
-        for (int col = 0; col < total; col++) {
-            if (falta[col]) {
-                mejor[col] = b.niveles[m++];
-            }
+        for (int m = 0; m < nCols; m++) {
+            mejor[p.colIdx[m]] = b.niveles[m];
         }
         long g0Mar = G0.t0();
         int cargadas = marcarTodo(donde, qx0, qz0, nx, nz, lado, mejor);
         G0.marcar("tableroMarcar", g0Mar);
+        p.cargadas = cargadas;
+        p.cerrado = true;
+        return cargadas;
+    }
+
+    private static int grueso(NoiseRouter router, Parametros params, Superficies donde,
+                              int qx0, int qz0, int nx, int nz, int lado, int niveleY,
+                              int yTop) {
+        long t0 = System.nanoTime();
+        // [DELTA] (2026-11-01, G0) `precargarTablero` era UNA etiqueta de 16,5 ms/celda (81-119 en
+        // frio) y no decia si el tiempo era el HOST rellenando coordenadas, la GPU haciendo el lote
+        // o el host decidiendo cual cruza. Tres curas distintas (L1, landmine 80). (o_O)
+        TableroPendiente p = prepararBarrido(params, donde, qx0, qz0, nx, nz, lado,
+                niveleY, yTop);
+        if (p == null) {
+            return 0;
+        }
+        long msFase1 = (System.nanoTime() - t0) / 1_000_000L;
+        // [DELTA] (2026-11-03) EL BARRIDO ES UNO SOLO (ver `barridoColumnas`): la mesa de faltantes
+        // del acuifero usa exactamente esta misma regla. Antes eran DOS copias con numeros
+        // distintos (13+refino aqui, 49 alli) para la misma pregunta (familia de la landmine 85).
+        // (^o^)
+        int cargadas = cerrarBarrido(router, params, donde, qx0, qz0, nx, nz, lado, p);
         long msTotal = (System.nanoTime() - t0) / 1_000_000L;
         if (SONDA_TABLAS.get() <= 8) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
                     "[W-GPU rinon] superficies grueso+kernel: {} cols ({} heredadas del campo de {}),"
                             + " {} puntos gruesos + {} de refino (fase1={} ms, total={} ms)",
-                    nCols, total - nCols, total, b.puntos, b.refino, msFase1, msTotal);
+                    p.columnas(), p.total - p.columnas(), p.total, p.puntos, p.refino,
+                    msFase1, msTotal);
         }
         if (msTotal >= 40 && N_PRECARGAR_AVISO.incrementAndGet() <= 8) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
-                    "[W-GPU rinon] precarga LENTA (grueso+kernel): {} cols {}ms", nCols, msTotal);
+                    "[W-GPU rinon] precarga LENTA (grueso+kernel): {} cols {}ms", p.columnas(),
+                    msTotal);
         }
         return cargadas;
     }

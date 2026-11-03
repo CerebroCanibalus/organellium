@@ -123,6 +123,9 @@ tasks.withType<Test>().configureEach {
     // [DELTA] (2026-11-03) La sumision unica (5 hojas + lote grueso de las faltantes). (x_x)
     providers.systemProperty("organellium.coral.sumision.unica").orNull
         ?.let { systemProperty("organellium.coral.sumision.unica", it) }
+    // [DELTA] (2026-11-03) El tablero en la misma sumision que las hojas. (x_x)
+    providers.systemProperty("organellium.coral.sumision.tablero").orNull
+        ?.let { systemProperty("organellium.coral.sumision.tablero", it) }
     providers.systemProperty("organellium.coral.rinon.kernel.fast").orNull
         ?.let { systemProperty("organellium.coral.rinon.kernel.fast", it) }
     providers.systemProperty("organellium.gpu.compat.force").orNull
@@ -840,6 +843,8 @@ neoForge {
         "organellium.gpu.escritura.async",
         // [DELTA] (2026-11-03) La sumision unica (5 hojas + lote grueso de las faltantes).
         "organellium.coral.sumision.unica",
+        // [DELTA] (2026-11-03) El tablero en la misma sumision que las hojas.
+        "organellium.coral.sumision.tablero",
         "organellium.gpu.compat.force",
         "organellium.coral.celda.ms",
         "organellium.coral.sync",
