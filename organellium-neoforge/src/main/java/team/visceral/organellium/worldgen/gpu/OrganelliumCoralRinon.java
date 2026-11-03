@@ -1593,6 +1593,10 @@ public final class OrganelliumCoralRinon {
                               int yTop) {
         final int paso = 4;
         long t0 = System.nanoTime();
+        // [DELTA] (2026-11-01, G0) `precargarTablero` era UNA etiqueta de 16,5 ms/celda (81-119 en
+        // frio) y no decia si el tiempo era el HOST rellenando coordenadas, la GPU haciendo el lote
+        // o el host decidiendo cual cruza. Tres curas distintas (L1, landmine 80). (o_O)
+        long g0 = G0.t0();
         int cellH = Math.max(1, params.cellHeight());
         net.minecraft.world.level.levelgen.DensityFunction arbol =
                 router.initialDensityWithoutJaggedness();
@@ -1659,13 +1663,17 @@ public final class OrganelliumCoralRinon {
         if (i == 0) {
             return 0;
         }
+        G0.marcar("tableroLlenar", g0);
+        long g0Lote = G0.t0();
         double[] v = loteDensidad(arbol, java.util.Arrays.copyOf(xs, i),
                 java.util.Arrays.copyOf(ys, i), java.util.Arrays.copyOf(zs, i));
+        G0.marcarEspera("esperaTableroDensidad", g0Lote);
         if (v == null) {
             return 0;
         }
         long msFase1 = (System.nanoTime() - t0) / 1_000_000L;
 
+        long g0Ref = G0.t0();
         // Primer nivel grueso que cruza, por columna (p = su base en v).
         int[] jHit = new int[nCols];
         java.util.Arrays.fill(jHit, -1);
@@ -1723,9 +1731,12 @@ public final class OrganelliumCoralRinon {
                 mejor[col] = yTop - lCur * cellH;
             }
         }
+        G0.marcar("tableroRefinar", g0Ref);
         if (nRef > 0) {
+            long g0Lote2 = G0.t0();
             double[] vr = loteDensidad(arbol, java.util.Arrays.copyOf(rx, nRef),
                     java.util.Arrays.copyOf(ry, nRef), java.util.Arrays.copyOf(rz, nRef));
+            G0.marcarEspera("esperaTableroDensidad", g0Lote2);
             if (vr == null) {
                 return 0;
             }
@@ -1742,7 +1753,9 @@ public final class OrganelliumCoralRinon {
                 }
             }
         }
+        long g0Mar = G0.t0();
         int cargadas = marcarTodo(donde, qx0, qz0, nx, nz, lado, mejor);
+        G0.marcar("tableroMarcar", g0Mar);
         long msTotal = (System.nanoTime() - t0) / 1_000_000L;
         if (SONDA_TABLAS.get() <= 8) {
             org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
