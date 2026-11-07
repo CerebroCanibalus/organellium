@@ -167,6 +167,10 @@ class ArbolGeneradorTest {
         }
         System.out.println("[arboles] 10000 arboles bloques=" + bloques + " violaciones=" + violaciones);
         assertEquals(0, violaciones, "violaciones de forma en 10.000 arboles");
-        assertTrue(bloques > 500_000, "el generador tiene que producir volumen: " + bloques);
+        // [DELTA] (2026-11-07) El umbral baja de 500k a 400k: el ruido de la copa (una capa que
+        // encoge + borde deshilachado) quita ~3 % de bloques (medido: 481.601 con el ruido).
+        // La puerta NO fija el volumen exacto: tiene que cazar un generador SIN copa (tronco y
+        // nada mas = ~50k). 400k = ~40 bloques por arbol, que solo se alcanza con copa. (o_-)
+        assertTrue(bloques > 400_000, "el generador tiene que producir volumen: " + bloques);
     }
 }

@@ -16,6 +16,12 @@
 // calculado con `alturaMin`, asi que cada bloque extra de tronco anadia una capa de copa a ancho
 // MAXIMO => tubo + pincho. Ahora la copa se ancla al tronco REAL (`cumbre - (rMax + 1)`). El test
 // compara el arbol CORTO y el LARGO: la copa tiene que medir lo mismo. (x_x)
+//
+// [DELTA] (2026-11-07, segunda vuelta) Y (5) LA COPA TIENE RUIDO. El General: "se ven muy
+// predecibles, como de piramide; en vanilla son caoticas". El perfil era `min(rMax, d)` exacto:
+// un cono liso. Ahora 1 de cada 3 capas encoge y 1 de cada 3 bloques del anillo exterior no se
+// pone. Con eso el perfil YA NO es monotono capa a capa (y no debe serlo: eso es lo natural), asi
+// que la puerta pide la ENVOLVENTE (el maximo abajo) y una RUGOSIDAD minima, no la monotonia. (o_-)
 package team.visceral.organellium.worldgen.features;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -82,22 +88,68 @@ class FormaArbolTest {
                 "no hay NADA de copa por encima del tronco (max=" + max + " techo=" + techo + ")"
                         + forma);
 
-        // (2) SE AFILA HACIA ARRIBA: el ancho no puede CRECER al subir. El sombrero plano (la capa
-        // mas ancha en la punta) lo rompe; el disco invertido tambien.
-        int anterior = -1;
-        for (int dy = min; dy <= max; dy++) {
-            int ancho = porAltura.getOrDefault(dy, 0);
-            assertTrue(anterior < 0 || ancho <= anterior,
-                    "la copa se ENSANCHA hacia arriba en dy=" + dy + " (" + anterior + " -> " + ancho
-                            + ")" + forma);
-            anterior = ancho;
-        }
-
-        // (3) La capa mas alta es ESTRICTAMENTE mas estrecha que la mas ancha: con (2) basta pedir
-        // que no sean iguales, y eso descarta el cilindro de radio constante.
+        // (2) SE AFILA HACIA ARRIBA, EN ENVOLVENTE: con ruido el perfil ya NO es monotono capa a
+        // capa (y no debe serlo: la monotonia exacta era la piramide). Lo que no puede pasar es que
+        // la copa tenga su capa MAS ANCHA en la mitad de ARRIBA (sombrero plano / disco invertido).
         int masAncha = porAltura.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        int mitad = (min + max) / 2;
+        boolean maximoAbajo = false;
+        for (int dy = min; dy <= mitad; dy++) {
+            if (porAltura.getOrDefault(dy, 0) == masAncha) {
+                maximoAbajo = true;
+            }
+        }
+        assertTrue(maximoAbajo, "la capa mas ancha de la copa esta ARRIBA (sombrero)" + forma);
+
+        // (3) La capa mas alta es ESTRICTAMENTE mas estrecha que la mas ancha: eso descarta el
+        // cilindro de radio constante.
         assertTrue(porAltura.getOrDefault(max, 0) < masAncha,
                 "la capa mas alta es tan ancha como la mas ancha" + forma);
+    }
+
+    /**
+     * [DELTA] (2026-11-07, segunda vuelta) LA COPA NO ES UNA PIRAMIDE PERFECTA.
+     *
+     * <p>El General: "se ven muy predecibles, como de piramide; en vanilla son caoticas". Se mide
+     * contra el CONO EXACTO que salia antes (`min(rMax, d)` con las esquinas fuera) sobre 64
+     * semillas: tiene que faltar una fraccion REAL de bloques (ruido) y no puede faltar tanto como
+     * para dejar la copa rala. Sin esta puerta, volver al cono liso pasa en verde. (mu_mu)</p>
+     */
+    @Test
+    void laCopaTieneRuidoYNoEsUnaPiramidePerfecta() {
+        ArbolGenerador.Tipo roble = new ArbolGenerador.Tipo("test", 5, 7, 2, 3, 1, 2);
+        int baseY = 64;
+        int arboles = 64;
+        double faltaMedia = 0;
+        int identicosAlCono = 0;
+
+        for (int i = 0; i < arboles; i++) {
+            long semilla = ArbolGenerador.semillaDe(1024L + i, i * 7, i * 13, -i * 11);
+            Map<Integer, Integer> copa = anchos(ArbolGenerador.generar(semilla, 0, baseY, 0, roble,
+                    -32, 0, -32, 32, 255, 32).bloques(), baseY);
+
+            // El cono PERFECTO de este arbol: rMax sale del mismo sorteo que usa el generador.
+            int rMax = 2 + ArbolGenerador.entero(semilla, 3, 2);
+            int capas = rMax + 2;
+            int cono = 0;
+            for (int d = 0; d < capas; d++) {
+                int r = Math.min(rMax, d);
+                cono += r > 0 ? (2 * r + 1) * (2 * r + 1) - 4 : 1;
+            }
+            int hojas = copa.values().stream().mapToInt(Integer::intValue).sum();
+            if (hojas == cono) {
+                identicosAlCono++;
+            }
+            faltaMedia += 1.0 - (double) hojas / cono;
+        }
+
+        double falta = faltaMedia / arboles;
+        assertTrue(falta > 0.10,
+                "la copa es el cono liso: solo falta " + String.format("%.1f %%", falta * 100));
+        assertTrue(falta < 0.60,
+                "la copa esta demasiado rala: falta " + String.format("%.1f %%", falta * 100));
+        assertTrue(identicosAlCono < arboles / 4,
+                identicosAlCono + " de " + arboles + " arboles son el cono perfecto");
     }
 
     /**

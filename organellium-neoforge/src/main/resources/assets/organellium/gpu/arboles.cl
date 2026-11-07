@@ -139,13 +139,27 @@ __kernel void arboles(__global const int* params,
     int desde = (loca != 0)
             ? max(0, copaDesde)
             : max(1, cumbre - (r0 + extraCopa + 1));
+    // [DELTA] (2026-11-07) RUIDO (ver ArbolGenerador): UNA capa elegida por semilla encoge y el
+    // anillo exterior se deshilacha. Indexado por `d` (desde el vertice) para que la copa no
+    // dependa de la altura del tronco. Tiene que coincidir con Java o difs=0 se rompe. (x_x)
+    int capas = r0 + extraCopa + 2;
+    int encogida = (loca != 0) ? -1 : 2 + entero(semilla, 5, max(1, capas - 3));
     for (int dy = desde; dy <= cumbre; dy++) {
         int d = cumbre - dy;                     // 0 en el vertice
         int r = min(r0 + extraCopa, d);
+        if (loca == 0 && d == encogida && r >= 2) {
+            r--;
+        }
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
                 if (r > 0 && abs(dx) == r && abs(dz) == r) {
                     continue; // esquinas fuera: copa redondeada, no cubo
+                }
+                if (loca == 0 && r > 0 && (abs(dx) == r || abs(dz) == r)
+                        && (sortear(semilla,
+                                256 + (d & 63) * 1024 + (dx + 8) * 32 + (dz + 8)) >> 1)
+                                % (ulong) (r == 1 ? 4 : 3) == 0UL) {
+                    continue; // borde deshilachado (el cuadrado interior queda entero)
                 }
                 poner(salida, metas, i, maxTotal, maxPorArbol,
                       baseX + dx + desvioX, baseY + dy, baseZ + dz + desvioZ, idHoja,

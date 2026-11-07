@@ -161,13 +161,43 @@ public final class ArbolGenerador {
         int desde = formaLoca
                 ? Math.max(0, tipo.copaDesde())
                 : Math.max(1, cumbre - (rMax + 1));
+        // [DELTA] (2026-11-07) RUIDO: sin esto la copa es una PIRAMIDE PERFECTA (el General: "se
+        // ven muy predecibles, como de piramide; en vanilla son caoticas"). Dos cosas:
+        //   (1) UNA capa (elegida por semilla, ni la punta ni la de abajo) ENCOGE un bloque: la
+        //       silueta deja de ser un cono liso. UNA y no "1 de cada 3": con 1/3 habia arboles a
+        //       los que les faltaba el 70 % de la copa (medido), y eso no es natural, es un
+        //       esqueleto.
+        //   (2) El anillo exterior se deshilacha (ver abajo).
+        // Las dos se indexan por `d` (la capa contada desde el VERTICE) y no por `dy`, para que la
+        // copa dependa SOLO de (semilla, rMax) y no de la altura del tronco: si dependiera de `dy`,
+        // el mismo arbol con tronco mas largo tendria otra copa y la puerta
+        // `laCopaNoSeEstiraConElTronco` se rompe. (x_x)
+        int capas = rMax + 2;
+        int encogida = formaLoca ? -1 : 2 + entero(semilla, 5, Math.max(1, capas - 3));
         for (int dy = desde; dy <= cumbre; dy++) {
             int d = cumbre - dy;                 // 0 en el vertice
             int r = Math.min(rMax, d);
+            // Solo de `r >= 2` hacia abajo: si encogiera la punta (r=1 -> 0) quedaria un CUELLO de
+            // 1x1 entre la copa y el vertice (se vio en el volcado ASCII). (x_x)
+            if (!formaLoca && d == encogida && r >= 2) {
+                r--;
+            }
             for (int dx = -r; dx <= r; dx++) {
                 for (int dz = -r; dz <= r; dz++) {
                     // esquinas fuera: copa redondeada, no cubo
                     if (r > 0 && Math.abs(dx) == r && Math.abs(dz) == r) {
+                        continue;
+                    }
+                    // (2) EL BORDE SE DESHILACHA: 1 de cada 3 bloques del ANILLO exterior no se
+                    // pone (1 de cada 4 con r=1: ahi el anillo son 4 bloques y con 1/3 se quedaba
+                    // en un par de hojas sueltas). El CUADRADO INTERIOR (|dx|,|dz| <= r-1) queda
+                    // SIEMPRE entero, y cada bloque del anillo tiene vecino hacia dentro => nada
+                    // flota y la copa sigue conexa (`laCopaEsConexaYNadaFlota`). (o_-)
+                    if (!formaLoca && r > 0
+                            && (Math.abs(dx) == r || Math.abs(dz) == r)
+                            && (sortear(semilla,
+                                    256 + (d & 63) * 1024 + (dx + 8) * 32 + (dz + 8)) >>> 1)
+                                    % (r == 1 ? 4 : 3) == 0) {
                         continue;
                     }
 
