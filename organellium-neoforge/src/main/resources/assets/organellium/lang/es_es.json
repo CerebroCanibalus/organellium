@@ -91,5 +91,7 @@
   "organellium.options.niebla.height.name": "Altura de la capa de niebla",
   "organellium.options.niebla.height.tooltip": "Que tan alta es la capa de bruma a tu alrededor, en bloques. Es lo que llena los valles y deja que las crestas asomen de ella. Con 0 no hay capa: la niebla depende solo de la distancia.",
   "organellium.options.niebla.ominous.name": "Niebla ominousa",
-  "organellium.options.niebla.ominous.tooltip": "Cuanto de oscura y fria es el aire de la niebla. Con 0 es el color de niebla de vanilla; con 100 la bruma es casi negra y azulada, y la distancia se vuelve opresiva."
+  "organellium.options.niebla.ominous.tooltip": "Cuanto de oscura y fria es el aire de la niebla. Con 0 es el color de niebla de vanilla; con 100 la bruma es casi negra y azulada, y la distancia se vuelve opresiva.",
+  "organellium.options.worldgen.arboles_locos.name": "Arboles graciosos (forma antigua)",
+  "organellium.options.worldgen.arboles_locos.tooltip": "Solo LENIN. Conserva la forma ANTIGUA de los arboles: la copa se estira con el tronco, asi que salen alargados y con punta. Es un defecto que se mantiene porque a algunos jugadores les hace gracia. Apagado por defecto. Se aplica al reiniciar el juego."
 }

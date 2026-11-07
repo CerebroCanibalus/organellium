@@ -265,8 +265,14 @@ public final class ArbolesConector {
         TrunkPlacer placer = config.trunkPlacer;
         int baseAltura = placer.baseHeight;
         int rango = Math.max(0, placer.heightRandA + placer.heightRandB);
-        int alturaMin = Math.max(3, baseAltura + 1);
-        int alturaMax = Math.max(alturaMin, baseAltura + rango + 1);
+        // [DELTA] (2026-11-07) EL +1 ERA UN BLOQUE DE MAS. Vanilla mide `baseHeight + rand`, y
+        // nuestro `alto` es el numero de bloques de tronco (bucle `dy < alto`), asi que sumar 1
+        // dejaba TODOS los arboles un bloque mas altos que los de vanilla (roble 5..7 en vez de
+        // 4..6). Se conserva SOLO en la forma loca, para que el arbol "gracioso" siga siendo el
+        // mismo que el jugador pidio guardar. (x_x)
+        int ajuste = ArbolGenerador.FORMA_LOCA ? 1 : 0;
+        int alturaMin = Math.max(3, baseAltura + ajuste);
+        int alturaMax = Math.max(alturaMin, baseAltura + rango + ajuste);
         // El radio de la copa sale del FOLIAGE PLACER.
         FoliagePlacer copa = config.foliagePlacer;
         int radio = Math.max(1, Math.min(6, copa.radius.sample(propio)));

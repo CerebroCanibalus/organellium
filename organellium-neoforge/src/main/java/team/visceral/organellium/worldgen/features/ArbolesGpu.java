@@ -274,7 +274,10 @@ public final class ArbolesGpu {
             pv.put(p.maxX());
             pv.put(p.maxY());
             pv.put(p.maxZ());
-            pv.put(0);
+            // [DELTA] (2026-11-07) `p[17]` era "reservado": ahora lleva el MODO DE FORMA (ver
+            // `ArbolGenerador.FORMA_LOCA` y `arboles.cl`). Sin esto el kernel y el oraculo
+            // discreparian y `difs=0` se rompe. (x_x)
+            pv.put(ArbolGenerador.FORMA_LOCA ? 1 : 0);
         }
         hp.limit(n * PASO_PARAMS * 4);
         hp.position(0);

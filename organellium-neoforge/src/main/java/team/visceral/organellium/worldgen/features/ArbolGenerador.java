@@ -47,6 +47,28 @@ public final class ArbolGenerador {
     public record Salida(List<Bloque> bloques, int recortados) {
     }
 
+    /**
+     * [DELTA] (2026-11-07) LA FORMA "LOCA" ({@code organellium.arboles.forma.loca}, APAGADA).
+     *
+     * <p><b>QUE ES</b>: la forma ANTERIOR del arbol, la que estiraba la copa con el tronco. Un
+     * jugador la pidio como opcion porque le hacia gracia, asi que se conserva detras de un
+     * interruptor (menu Worldgen, solo con LENIN; tambien {@code -D...=true}).</p>
+     *
+     * <p><b>EL DEFECTO QUE ARREGLA EL DEFAULT</b>: la copa nacia en {@code copaDesde}, que se
+     * calcula con {@code alturaMin} (el tronco MAS CORTO posible), pero el tronco real puede medir
+     * hasta {@code alturaMax}. Resultado: cada bloque extra de tronco alargaba la copa UNA capa, y
+     * como el radio se satura en {@code rMax}, las capas extra salian a ancho MAXIMO => un tubo de
+     * hojas con un pincho de 1 bloque encima. Medido con los numeros reales de un roble (tronco
+     * 5..7, radio 2): el arbol de 7 llevaba 6 capas de copa, 4 de ellas a ancho 21, contra las 4
+     * capas (21, 21, 5, 1) que da la copa anclada al tronco. Eso es "el arbol enlongado con puntas
+     * raras".</p>
+     *
+     * <p>OJO: los dos caminos (este oraculo y {@code arboles.cl}) tienen que dar lo MISMO, o la
+     * puerta {@code difs=0} se rompe. El kernel recibe el modo en {@code params[17]}. (x_x)</p>
+     */
+    public static final boolean FORMA_LOCA = team.visceral.organellium.glue.config
+            .OrganelliumFlags.getBoolean("organellium.arboles.forma.loca", false);
+
     private ArbolGenerador() {
     }
 
@@ -94,6 +116,19 @@ public final class ArbolGenerador {
      */
     public static Salida generar(long semilla, int baseX, int baseY, int baseZ, Tipo tipo,
                                  int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        return generar(semilla, baseX, baseY, baseZ, tipo,
+                minX, minY, minZ, maxX, maxY, maxZ, FORMA_LOCA);
+    }
+
+    /**
+     * [DELTA] (2026-11-07) La generacion con el modo de forma EXPLICITO. Existe para que las
+     * puertas puedan medir las DOS formas sin tocar un {@code static final} global (landmine 92:
+     * un test que fija estaticos globales envenena el JVM). El camino de produccion es el de
+     * arriba, que lee {@link #FORMA_LOCA}. (^o^)
+     */
+    static Salida generar(long semilla, int baseX, int baseY, int baseZ, Tipo tipo,
+                          int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                          boolean formaLoca) {
         List<Bloque> salida = new ArrayList<>(64);
         int[] recortados = {0};
 
@@ -107,7 +142,6 @@ public final class ArbolGenerador {
         }
 
         // --- COPA: capas que se estrechan. Regla PROPIA (no la de vanilla): radio = R - (dy - desde)/2
-        int desde = Math.max(0, tipo.copaDesde());
         int r0 = Math.max(1, tipo.radioCopa());
         // VARIACION SIN ROMPER LA CONECTIVIDAD: la copa se descentra 1 bloque como mucho. Con
         // |desvio| <= r0 la columna del tronco sigue dentro de la copa, asi que nada queda flotando
@@ -120,6 +154,13 @@ public final class ArbolGenerador {
         // CRECE hacia abajo: 0 -> 1 -> 2 -> rMax. Antes la capa mas ancha caia en la punta del tronco
         // y no habia NADA encima => copas cortadas a cuchillo ("arboles sin puntas"). (x_x)
         int cumbre = alto + 1;
+        // [DELTA] (2026-11-07) LA COPA SE ANCLA AL TRONCO REAL: `cumbre` sale de `alto`, asi que la
+        // copa ocupa SIEMPRE las mismas `rMax + 1` capas y el tronco crece por DEBAJO de ella. La
+        // formula vieja (`copaDesde`, calculado con `alturaMin`) estiraba la copa con cada bloque
+        // extra de tronco y la convertia en un tubo con pincho (ver FORMA_LOCA). (^o^)
+        int desde = formaLoca
+                ? Math.max(0, tipo.copaDesde())
+                : Math.max(1, cumbre - (rMax + 1));
         for (int dy = desde; dy <= cumbre; dy++) {
             int d = cumbre - dy;                 // 0 en el vertice
             int r = Math.min(rMax, d);

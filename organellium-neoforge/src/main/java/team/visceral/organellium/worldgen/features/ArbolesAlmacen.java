@@ -68,6 +68,17 @@ public final class ArbolesAlmacen {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("Organellium/ArbolesAlmacen");
 
+    /**
+     * [DELTA] (2026-11-07) LA FORMA, EN EL LOG. Landmine 88: un flag que no deja una linea con su
+     * valor no esta medido (y aqui el sintoma es VISUAL, asi que sin la linea no hay forma de saber
+     * cual de las dos formas corrio). (x_x)
+     */
+    static {
+        LOGGER.info("[arboles] forma={} (organellium.arboles.forma.loca={})",
+                ArbolGenerador.FORMA_LOCA ? "LOCA (estirada)" : "anclada al tronco",
+                ArbolGenerador.FORMA_LOCA);
+    }
+
     /** [DELTA] (2026-10-31) Contadores de la sonda: lo que NO se cuenta no se puede diagnosticar. (o_-) */
     private static final AtomicLong CELDAS = new AtomicLong();
     private static final AtomicLong PREDICHAS = new AtomicLong();

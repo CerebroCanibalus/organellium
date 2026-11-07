@@ -679,6 +679,11 @@ neoForge {
             providers.systemProperty("organellium.arboles.gpu").orNull?.let {
                 systemProperty("organellium.arboles.gpu", it)
             }
+            // [DELTA] (2026-11-07) La forma "graciosa" de los arboles de LENIN (ver
+            // `ArbolGenerador.FORMA_LOCA`). (o_-)
+            providers.systemProperty("organellium.arboles.forma.loca").orNull?.let {
+                systemProperty("organellium.arboles.forma.loca", it)
+            }
             // [DELTA] (2026-10-28) Pase plano de starts por area (estructuras).
             providers.systemProperty("organellium.estructuras.producto.plano").orNull?.let { systemProperty("organellium.estructuras.producto.plano", it) }
             providers.systemProperty("organellium.estructuras.gpu.refs").orNull?.let { systemProperty("organellium.estructuras.gpu.refs", it) }
@@ -2021,6 +2026,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.cull",
                 "organellium.lod.cobertura.max",
                 "organellium.arboles.almacen",
+                // [DELTA] (2026-11-07) La forma graciosa de los arboles, en las TRES zonas. (o_-)
+                "organellium.arboles.forma.loca",
                 "organellium.paseador",
                 "organellium.paseador.radio",
                 "organellium.paseador.lote",
@@ -2135,6 +2142,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.cull",
                 "organellium.lod.cobertura.max",
                 "organellium.arboles.almacen",
+                // [DELTA] (2026-11-07) La forma graciosa de los arboles, en las TRES zonas. (o_-)
+                "organellium.arboles.forma.loca",
                 // [DELTA] (2026-10-31) El banco de dano del mundo, en las tres zonas. (o_-)
                 "organellium.dano",
                 "organellium.dano.cada",
@@ -2297,6 +2306,8 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
                 "organellium.lod.cull",
                 "organellium.lod.cobertura.max",
                 "organellium.arboles.almacen",
+                // [DELTA] (2026-11-07) La forma graciosa de los arboles, en las TRES zonas. (o_-)
+                "organellium.arboles.forma.loca",
                 // [DELTA] (2026-10-31) El banco de dano del mundo, en las tres zonas. (o_-)
                 "organellium.dano",
                 "organellium.dano.cada",

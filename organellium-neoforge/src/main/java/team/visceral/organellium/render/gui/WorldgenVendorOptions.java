@@ -1,10 +1,12 @@
 // [DELTA] (2026-10-29) - Module: neoforge
 package team.visceral.organellium.render.gui;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.vulkanmod.config.gui.OptionBlock;
 import net.vulkanmod.config.option.CyclingOption;
 import net.vulkanmod.config.option.Option;
+import net.vulkanmod.config.option.RangeOption;
 import net.vulkanmod.config.option.SwitchOption;
 import team.visceral.organellium.Organellium;
 import team.visceral.organellium.glue.config.EngineSettings;
@@ -31,43 +33,121 @@ import team.visceral.organellium.glue.config.EngineSettings;
  * <p><b>Todas se aplican al REINICIAR</b>: los flags del motor se leen en {@code static final}. La
  * pantalla del vendor no tiene concepto de "requires restart", asi que el aviso va en el tooltip de
  * cada opcion (el modelo del cerebro lo resolvia con {@code OptionFlag.REQUIRES_GAME_RESTART}).</p>
+ *
+ * <p><b>[DELTA] (2026-11-07) EL REFRESCO AL CAMBIAR DE MOTOR</b>: las opciones que dependen del
+ * motor se quedaban como estaban al ciclar el selector. Dos causas, las dos arregladas aqui:
+ * (1) el predicado leia {@code settings.engine}, que el {@code CyclingOption} NO toca hasta el
+ * "Apply" (solo mueve {@code newValue}); ahora lee {@code motor.getNewValue()}, como hace el
+ * vendor en {@code Options}; y (2) nadie llamaba a {@code updateActiveState()} al cambiar, asi que
+ * el gris no se repintaba; ahora el selector tiene {@code setOnChange} y refresca a sus
+ * dependientes (mismo patron que el modo de ventana del vendor). (^o^)</p>
  */
 public final class WorldgenVendorOptions {
 
-    /** El estado vivo: se recarga del archivo cada vez que se abre la pantalla. (o_o) */
-    private static EngineSettings settings = EngineSettings.load();
+    /**
+     * El estado vivo: se recarga del archivo cada vez que se abre la pantalla.
+     *
+     * <p>[DELTA] (2026-11-07) SE INICIALIZA PEREZOSO: con {@code = EngineSettings.load()} en el
+     * campo, cargar la CLASE en un test JUnit reventaba ({@code FMLPaths.get()} es null fuera del
+     * juego) y la puerta del refresco no podia ni construirse. (x_x)</p>
+     */
+    private static EngineSettings settings;
 
     private WorldgenVendorOptions() {
     }
 
     /** Lo llama el "Apply" de la entrada unificada del menu. (^-^) */
     public static void persistSettings() {
+        if (settings == null) {
+            settings = EngineSettings.load();
+        }
         settings.persist();
         Organellium.logger().info(
                 "[Worldgen] cambios guardados en organellium-engine.properties (se aplican al reiniciar)");
     }
 
-    /** El bloque de la pagina WORLDGEN, con las cinco perillas del motor. (^-^) */
+    /** El bloque de la pagina WORLDGEN, con todas las perillas del motor. (^-^) */
     public static OptionBlock[] engineBlocks() {
         settings = EngineSettings.load();
+        return build();
+    }
+
+    /**
+     * [DELTA] (2026-11-07) La construccion con el estado INYECTADO. Existe por la puerta del
+     * refresco: {@link #engineBlocks()} lee el archivo del jugador via {@code FMLPaths}, que en un
+     * test JUnit no esta inicializado. El camino de produccion es el de arriba. (o_-)
+     */
+    static OptionBlock[] engineBlocks(EngineSettings estado) {
+        settings = estado;
+        return build();
+    }
+
+    private static OptionBlock[] build() {
+        // [DELTA] (2026-11-07) EL SELECTOR PRIMERO: sus dependientes leen SU valor pendiente
+        // (`newValue`), no el POJO, porque el POJO no cambia hasta el "Apply". (x_x)
+        Option<EngineSettings.Motor> motor = motorOption();
+        java.util.function.Supplier<Boolean> esMarx =
+                () -> motor.getNewValue() == EngineSettings.Motor.MARX;
+        java.util.function.Supplier<Boolean> esLenin =
+                () -> motor.getNewValue() == EngineSettings.Motor.LENIN;
+
+        Option<?> paralelo = parallelMotorOption(esMarx);
+        Option<?> hilosMarx = hilosMarxOption(esMarx);
+        Option<?> hilosLenin = hilosLeninOption(esLenin);
+        Option<?> franja = biomasFranjaOption(esLenin);
+        Option<?> dither = biomasDitherOption(esLenin);
+        Option<?> corona = biomasCoronaOption(esLenin);
+        Option<?> prof = oceanosProfundidadOption(esLenin);
+        Option<?> trans = oceanosTransicionOption(esLenin);
+        Option<?> locos = arbolesLocosOption(esLenin);
+
+        // [DELTA] (2026-11-07) EL REFRESCO: al mover el selector se repinta el gris de TODAS las
+        // dependientes. Va en `onChange` (se dispara al ciclar) y NO en el constructor: ahi los
+        // widgets todavia no existen (`updateActiveState` hace `widget.setActive` y daria NPE).
+        // El estado INICIAL ya lo aplica `OptionPage.updateOptionStates` al construir la lista. (o_-)
+        Option<?>[] dependientes = { paralelo, hilosMarx, hilosLenin, franja, dither, corona, prof,
+                trans, locos };
+        motor.setOnChange(() -> {
+            for (Option<?> o : dependientes) {
+                o.updateActiveState();
+            }
+        });
+
+        Option<?> rust = rustSurfaceOption();
+        Option<?> fastNoise = fastNoiseOption();
+        Option<?> smooth = smoothSendingOption();
 
         return new OptionBlock[] {
                 new OptionBlock(
                         Component.translatable("organellium.options.pages.worldgen").getString(),
                         new Option<?>[] {
-                                motorOption(),
-                                parallelMotorOption(),
-                                rustSurfaceOption(),
-                                fastNoiseOption(),
-                                smoothSendingOption()
+                                motor,
+                                hilosMarx,
+                                hilosLenin,
+                                franja,
+                                dither,
+                                corona,
+                                prof,
+                                trans,
+                                locos,
+                                paralelo,
+                                rust,
+                                fastNoise,
+                                smooth
                         })
         };
+    }
+
+    /** La etiqueta roja de "esto queda clavado al mundo" (misma clave que la pagina del cerebro). */
+    private static net.minecraft.network.chat.MutableComponent avisoMundo() {
+        return Component.translatable("organellium.options.worldgen.bloqueado")
+                .withStyle(ChatFormatting.RED);
     }
 
     /**
      * MARX (CPU) o LENIN (GPU). Se guarda en {@code organellium.gpu} como {@code on}/{@code off}, que
      * es lo que el motor ya parsea; {@code auto} NO se escribe nunca desde aqui (la eleccion
-     * automatica ocurre UNA vez, en el primer arranque). (o_-)
+     * automatica ya no existe: el primer arranque escribe MARX, ver {@code EngineAutoConfig}). (o_-)
      */
     private static Option<EngineSettings.Motor> motorOption() {
         CyclingOption<EngineSettings.Motor> option = new CyclingOption<>(
@@ -79,7 +159,15 @@ public final class WorldgenVendorOptions {
         // Sin translator el boton revienta con NPE al pintar; y los nombres son MARCA, no i18n. (o_o)
         option.setTranslator(v -> Component.literal(
                 v == EngineSettings.Motor.LENIN ? "LENIN (GPU, experimental)" : "MARX (CPU)"));
-        option.setTooltip(Component.translatable("organellium.options.worldgen.engine.tooltip"));
+        // [DELTA] (2026-11-07) TOOLTIP DINAMICO por motor (el de antes era una clave que no existia
+        // en ningun idioma, `organellium.options.worldgen.engine.tooltip` => se veia el nombre
+        // crudo). La funcion recibe el valor PENDIENTE, asi que cambia al ciclar, no al aplicar.
+        option.setTooltip(v -> avisoMundo()
+                .append("\n\n")
+                .append(Component.translatable(
+                        v == EngineSettings.Motor.LENIN
+                                ? "organellium.options.worldgen.engine.lenin.tooltip"
+                                : "organellium.options.worldgen.engine.marx.tooltip")));
         return option;
     }
 
@@ -87,14 +175,126 @@ public final class WorldgenVendorOptions {
      * El motor paralelo de CPU. Solo tiene sentido con MARX: en LENIN el trabajo lo hace el device.
      * Se APAGA (gris) en vez de esconderse, para que se vea que existe y por que no aplica. (o_-)
      */
-    private static Option<Boolean> parallelMotorOption() {
+    private static Option<Boolean> parallelMotorOption(java.util.function.Supplier<Boolean> activo) {
         SwitchOption option = new SwitchOption(
                 Component.translatable("organellium.options.worldgen.motor.name"),
                 v -> settings.motor = v,
                 () -> settings.motor);
 
-        option.setActivationFn(() -> settings.engine == EngineSettings.Motor.MARX);
+        option.setActivationFn(activo);
         option.setTooltip(Component.translatable("organellium.options.worldgen.motor.tooltip"));
+        return option;
+    }
+
+    /** Hilos del motor de CPU (MARX). 0 = automatico. (o_-) */
+    private static Option<Integer> hilosMarxOption(java.util.function.Supplier<Boolean> activo) {
+        RangeOption option = new RangeOption(
+                Component.translatable("organellium.options.worldgen.hilos_marx.name"),
+                0, 32, 1,
+                v -> Component.literal(String.valueOf(v)),
+                v -> settings.hilosMarx = v,
+                () -> settings.hilosMarx);
+
+        option.setActivationFn(activo);
+        option.setTooltip(Component.translatable("organellium.options.worldgen.hilos_marx.tooltip"));
+        return option;
+    }
+
+    /** Hilos propios del driver (LENIN). 0 = automatico. (o_-) */
+    private static Option<Integer> hilosLeninOption(java.util.function.Supplier<Boolean> activo) {
+        RangeOption option = new RangeOption(
+                Component.translatable("organellium.options.worldgen.hilos_lenin.name"),
+                0, 32, 1,
+                v -> Component.literal(String.valueOf(v)),
+                v -> settings.hilosLenin = v,
+                () -> settings.hilosLenin);
+
+        option.setActivationFn(activo);
+        option.setTooltip(Component.translatable("organellium.options.worldgen.hilos_lenin.tooltip"));
+        return option;
+    }
+
+    // --- Mejoras visuales del worldgen: son de LENIN (las aplica el coral). CAMBIAN EL MUNDO. ---
+
+    private static Option<Integer> biomasFranjaOption(java.util.function.Supplier<Boolean> activo) {
+        RangeOption option = new RangeOption(
+                Component.translatable("organellium.options.worldgen.biomas_franja.name"),
+                0, 16, 1,
+                v -> Component.literal(String.valueOf(v)),
+                v -> settings.biomasFranja = v,
+                () -> settings.biomasFranja);
+
+        option.setActivationFn(activo);
+        option.setTooltip(avisoMundo().copy().append("\n\n")
+                .append(Component.translatable("organellium.options.worldgen.biomas_franja.tooltip")));
+        return option;
+    }
+
+    private static Option<Boolean> biomasDitherOption(java.util.function.Supplier<Boolean> activo) {
+        SwitchOption option = new SwitchOption(
+                Component.translatable("organellium.options.worldgen.biomas_dither.name"),
+                v -> settings.biomasDither = v,
+                () -> settings.biomasDither);
+
+        option.setActivationFn(activo);
+        option.setTooltip(avisoMundo().copy().append("\n\n")
+                .append(Component.translatable("organellium.options.worldgen.biomas_dither.tooltip")));
+        return option;
+    }
+
+    private static Option<Boolean> biomasCoronaOption(java.util.function.Supplier<Boolean> activo) {
+        SwitchOption option = new SwitchOption(
+                Component.translatable("organellium.options.worldgen.biomas_corona.name"),
+                v -> settings.biomasCorona = v,
+                () -> settings.biomasCorona);
+
+        option.setActivationFn(activo);
+        option.setTooltip(avisoMundo().copy().append("\n\n")
+                .append(Component.translatable("organellium.options.worldgen.biomas_corona.tooltip")));
+        return option;
+    }
+
+    private static Option<Integer> oceanosProfundidadOption(java.util.function.Supplier<Boolean> activo) {
+        RangeOption option = new RangeOption(
+                Component.translatable("organellium.options.worldgen.oceanos_profundidad.name"),
+                0, 24, 1,
+                v -> Component.literal(String.valueOf(v)),
+                v -> settings.oceanosProfundidad = v,
+                () -> settings.oceanosProfundidad);
+
+        option.setActivationFn(activo);
+        option.setTooltip(avisoMundo().copy().append("\n\n")
+                .append(Component.translatable("organellium.options.worldgen.oceanos_profundidad.tooltip")));
+        return option;
+    }
+
+    private static Option<Integer> oceanosTransicionOption(java.util.function.Supplier<Boolean> activo) {
+        RangeOption option = new RangeOption(
+                Component.translatable("organellium.options.worldgen.oceanos_transicion.name"),
+                8, 128, 8,
+                v -> Component.literal(String.valueOf(v)),
+                v -> settings.oceanosTransicion = v,
+                () -> settings.oceanosTransicion);
+
+        option.setActivationFn(activo);
+        option.setTooltip(avisoMundo().copy().append("\n\n")
+                .append(Component.translatable("organellium.options.worldgen.oceanos_transicion.tooltip")));
+        return option;
+    }
+
+    /**
+     * [DELTA] (2026-11-07) LOS ARBOLES "GRACIOSOS" (LENIN): la forma vieja, la que estiraba la copa
+     * con el tronco. La pidio un jugador porque le hacia gracia. APAGADA por defecto: la forma
+     * buena es la copa anclada al tronco real. Ver {@code ArbolGenerador.FORMA_LOCA}. (mu_mu)
+     */
+    private static Option<Boolean> arbolesLocosOption(java.util.function.Supplier<Boolean> activo) {
+        SwitchOption option = new SwitchOption(
+                Component.translatable("organellium.options.worldgen.arboles_locos.name"),
+                v -> settings.arbolesLocos = v,
+                () -> settings.arbolesLocos);
+
+        option.setActivationFn(activo);
+        option.setTooltip(Component.translatable("organellium.options.worldgen.arboles_locos.tooltip"));
         return option;
     }
 

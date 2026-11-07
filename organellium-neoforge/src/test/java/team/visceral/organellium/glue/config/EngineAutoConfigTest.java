@@ -78,6 +78,17 @@ public class EngineAutoConfigTest {
         assertEquals("true", ok.getProperty("organellium.smoothSending"));
     }
 
+    /**
+     * [DELTA] (2026-11-07) EL PRIMER ARRANQUE ELIGE MARX, con GPU y sin ella. LENIN es opt-in
+     * (decision del General: es demasiado experimental para que lo elija la casa). (o_-)
+     */
+    @Test
+    void elPrimerArranqueEligeMarxAunqueHayaGpu() {
+        assertEquals("off", EngineAutoConfig.detectProfile(8, EngineAutoConfig.detectEngine())
+                .getProperty("organellium.gpu"));
+        assertEquals("off", EngineAutoConfig.detectEngine());
+    }
+
     @Test
     void firstRun_writesFile_thenApplies() throws Exception {
         Path file = tmp.resolve(EngineAutoConfig.FILE_NAME);
@@ -182,8 +193,9 @@ public class EngineAutoConfigTest {
     }
 
     /**
-     * [DELTA] (2026-10-31) EL LOD EXPERIMENTAL: default APAGADO, se persiste y se lee SOLO del
-     * archivo.
+     * [DELTA] (2026-10-31) EL LOD EXPERIMENTAL: default APAGADO (01-11: el General lo aclaro => lo
+     * que se enciende por defecto es `organellium.fog.depthDirect`, NO el LOD), se persiste y se lee
+     * SOLO del archivo.
      *
      * <p>Las tres cosas importan. (a) Default apagado: el subsistema esta en rewrite y no puede
      * encenderse sin que el jugador lo pida. (b) Se persiste: el interruptor del menu tiene que
@@ -199,16 +211,18 @@ public class EngineAutoConfigTest {
         EngineSettings sinArchivo = EngineSettings.loadFrom(tmp.resolve("no-existe.properties"));
         assertFalse(sinArchivo.lod, "el menu NO puede leer el -D (esa eleccion no es del jugador)");
 
-        // (b) El jugador lo enciende en el menu: se escribe y se lee.
+        // (b) El perfil de la primera vez lo deja apagado.
         Path file = tmp.resolve(EngineAutoConfig.FILE_NAME);
         EngineAutoConfig.writeFirstRun(file);
         EngineSettings porDefecto = EngineSettings.loadFrom(file);
         assertFalse(porDefecto.lod, "el perfil de la primera vez lo deja apagado");
 
+        // (c) El interruptor del menu se persiste (y el -D de desarrollo NO lo puede encender:
+        // el menu solo lee el archivo).
         EngineAutoConfig.writeUserValue(file, EngineSettings.KEY_LOD, "true");
         assertTrue(EngineSettings.loadFrom(file).lod, "el interruptor del menu se persiste");
 
-        // (c) Y se puede apagar.
+        // Y se puede apagar.
         EngineAutoConfig.writeUserValue(file, EngineSettings.KEY_LOD, "false");
         assertFalse(EngineSettings.loadFrom(file).lod);
 

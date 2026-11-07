@@ -109,6 +109,9 @@ __kernel void arboles(__global const int* params,
     int maxX = p[14];
     int maxY = p[15];
     int maxZ = p[16];
+    // [DELTA] (2026-11-07) MODO DE FORMA: 0 = copa anclada al tronco real (default), 1 = la forma
+    // vieja que se estiraba con el tronco. Tiene que coincidir con `ArbolGenerador.FORMA_LOCA`. (o_-)
+    int loca = p[17];
 
     int alto = alturaMin + entero(semilla, 0, max(1, alturaMax - alturaMin + 1));
 
@@ -119,7 +122,6 @@ __kernel void arboles(__global const int* params,
     }
 
     // --- COPA ---
-    int desde = max(0, copaDesde);
     int r0 = max(1, radioCopa);
     int desvioX = entero(semilla, 1, 3) - 1;
     int desvioZ = entero(semilla, 2, 3) - 1;
@@ -130,6 +132,13 @@ __kernel void arboles(__global const int* params,
     // NADA encima => copas cortadas a cuchillo. Tiene que coincidir con ArbolGenerador o difs=0 se
     // rompe. (x_x)
     int cumbre = alto + 1;
+    // [DELTA] (2026-11-07) COPA ANCLADA AL TRONCO REAL (default) o la forma VIEJA (`loca`): la
+    // formula vieja nacia en `copaDesde`, calculado con `alturaMin`, asi que cada bloque extra de
+    // tronco alargaba la copa una capa y el radio ya saturado la dejaba a ancho maximo => tubo con
+    // pincho. La nueva ocupa siempre `rMax + 1` capas y el tronco crece por debajo. (^o^)
+    int desde = (loca != 0)
+            ? max(0, copaDesde)
+            : max(1, cumbre - (r0 + extraCopa + 1));
     for (int dy = desde; dy <= cumbre; dy++) {
         int d = cumbre - dy;                     // 0 en el vertice
         int r = min(r0 + extraCopa, d);

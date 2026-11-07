@@ -6,6 +6,8 @@
 package team.visceral.organellium.glue.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -31,10 +33,24 @@ class EngineMotorTest {
         assertEquals(EngineSettings.Motor.MARX, EngineSettings.resolverMotor(null));
     }
 
-    /** Sin archivo, el default de codigo es MARX (el arranque lo reescribe si hay device). */
+    /**
+     * Sin archivo, el default de codigo es MARX. [DELTA] (2026-11-07) y el primer arranque TAMBIEN
+     * escribe MARX: LENIN ya no se auto-elige (ver {@code EngineAutoConfig.detectEngine}).
+     */
     @Test
     void elDefaultDeCodigoEsMarx() {
         EngineSettings s = EngineSettings.loadFrom(key -> null);
         assertEquals(EngineSettings.Motor.MARX, s.engine);
+    }
+
+    /**
+     * [DELTA] (2026-11-07) LOS ARBOLES GRACIOSOS SON OPT-IN: es un defecto cosmetico que se
+     * conserva porque lo pidieron, no la forma buena. Sin archivo => APAGADO. (mu_mu)
+     */
+    @Test
+    void losArbolesLocosSonOptIn() {
+        assertFalse(EngineSettings.loadFrom(key -> null).arbolesLocos);
+        assertTrue(EngineSettings.loadFrom(
+                key -> EngineSettings.KEY_ARBOLES_LOCA.equals(key) ? "true" : null).arbolesLocos);
     }
 }

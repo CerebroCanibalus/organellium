@@ -164,5 +164,7 @@
   "organellium.options.niebla.height.name": "Fog layer height",
   "organellium.options.niebla.height.tooltip": "How tall the layer of mist around you is, in blocks. This is what fills the valleys and lets the ridges come out of it. At 0 there is no layer: the fog only depends on the distance.",
   "organellium.options.niebla.ominous.name": "Ominous fog",
-  "organellium.options.niebla.ominous.tooltip": "How dark and cold the air of the fog is. At 0 it is the vanilla fog colour; at 100 the mist is nearly black and bluish, and the distance turns oppressive."
+  "organellium.options.niebla.ominous.tooltip": "How dark and cold the air of the fog is. At 0 it is the vanilla fog colour; at 100 the mist is nearly black and bluish, and the distance turns oppressive.",
+  "organellium.options.worldgen.arboles_locos.name": "Funny Trees (old shape)",
+  "organellium.options.worldgen.arboles_locos.tooltip": "LENIN only. Keeps the OLD tree shape: the canopy stretches with the trunk, so trees come out tall and pointy. It is a defect, kept because some players find it funny. Off by default. Takes effect after restarting the game."
 }

@@ -95,11 +95,31 @@ public final class EngineSettings {
     public static final String KEY_HILOS_LENIN = "organellium.driver.threads";
 
     /**
+     * [DELTA] (2026-11-07) LOS ARBOLES "GRACIOSOS": la forma VIEJA del generador de LENIN.
+     *
+     * <p>Un jugador pidio conservarla porque le hacia gracia: la copa se estiraba con el tronco y
+     * quedaba un arbol enlongado con un pincho arriba (ver {@code ArbolGenerador.FORMA_LOCA}). Es un
+     * defecto, y por eso va APAGADA por defecto: el arbol normal es el anclado al tronco real.</p>
+     *
+     * <p>Solo tiene efecto con LENIN (es el unico motor que usa el generador propio). Se lee en un
+     * {@code static final} =&gt; se aplica al reiniciar. (mu_mu)</p>
+     */
+    public boolean arbolesLocos;
+
+    public static final String KEY_ARBOLES_LOCA = "organellium.arboles.forma.loca";
+
+    /**
      * [DELTA] (2026-10-31) EL LOD EXPERIMENTAL: el interruptor del terreno lejano por voxels.
      *
-     * <p><b>DEFAULT APAGADO</b> y se queda asi hasta que el rewrite (Voxy, V0-V4) tenga objetivo
-     * visual cerrado. Encendido dibuja el anillo lejano desde el almacen; el subsistema entero
-     * depende de este numero (`LodSwitch`).</p>
+     * <p><b>DEFAULT APAGADO</b> (01-11: el General lo aclaro => lo que se enciende por defecto es
+     * `organellium.fog.depthDirect`, NO el LOD). Encendido dibuja el anillo lejano desde el
+     * almacen; el subsistema entero depende de este numero ({@code LodSwitch}). Para encenderlo:
+     * la clave a `true` en el archivo del jugador, o el interruptor del menu (Worldgen -&gt; LOD
+     * experimental).</p>
+     *
+     * <p><b>EN MULTIJUGADOR NO SE PUEDE</b> (landmine 57): el almacen de voxels no tiene sync de
+     * red verificado =&gt; el LOD del cliente no coincide con los chunks del servidor. El guard
+     * esta en {@code LodSwitch} (no aqui: aqui solo vive el default).</p>
      *
      * <p><b>SE LEE SOLO DEL ARCHIVO, NO DE LA SYSTEM PROPERTY.</b> Es el unico de la pagina que lo
      * hace, y a proposito: el `-Dorganellium.lod.*` es la via de DESARROLLO y de los A/B (tiene que
@@ -157,8 +177,16 @@ public final class EngineSettings {
         s.oceanosTransicion = entero(fileSource, KEY_OCEANOS_TRANSICION, 64);
         s.hilosMarx = entero(fileSource, KEY_HILOS_MARX, 0);
         s.hilosLenin = entero(fileSource, KEY_HILOS_LENIN, 0);
-        // [DELTA] (2026-10-31) EL LOD: SOLO del archivo (ver `KEY_LOD`). `resolve` miraria la
+        // [DELTA] (2026-11-07) Los arboles graciosos (solo LENIN). APAGADO por defecto: es un
+        // defecto cosmetico que se conserva porque lo pidieron, no la forma buena. (mu_mu)
+        s.arbolesLocos = resolve(fileSource, KEY_ARBOLES_LOCA);
+        // [DELTA] (2026-11-01) EL LOD: SOLO del archivo (ver `KEY_LOD`). `resolve` miraria la
         // system property y el menu mostraria (y luego persistiria) una eleccion de DESARROLLO. (x_x)
+        //
+        // [DELTA] (2026-11-01) EL LOD SIGUE **APAGADO POR DEFECTO** (el General lo aclaro: lo
+        // que se enciende por defecto es `organellium.fog.depthDirect`, no el LOD). El archivo
+        // manda SI TIENE la clave; si no la tiene (o esta vacia) => APAGADO. Para encenderlo: la
+        // clave a "true" en `organellium-engine.properties`, o el interruptor del menu.
         String lod = fileSource.read(KEY_LOD);
         s.lod = lod != null && !"false".equalsIgnoreCase(lod.trim()) && !lod.isBlank();
         return s;
@@ -203,6 +231,7 @@ public final class EngineSettings {
             EngineAutoConfig.writeUserValue(KEY_OCEANOS_TRANSICION, Integer.toString(oceanosTransicion));
             EngineAutoConfig.writeUserValue(KEY_HILOS_MARX, Integer.toString(hilosMarx));
             EngineAutoConfig.writeUserValue(KEY_HILOS_LENIN, Integer.toString(hilosLenin));
+            EngineAutoConfig.writeUserValue(KEY_ARBOLES_LOCA, Boolean.toString(arbolesLocos));
             EngineAutoConfig.writeUserValue(KEY_LOD, Boolean.toString(lod));
         } catch (IOException e) {
             throw new RuntimeException("No pude escribir organellium-engine.properties", e);
