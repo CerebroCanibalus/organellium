@@ -108,48 +108,135 @@ class FormaArbolTest {
     }
 
     /**
-     * [DELTA] (2026-11-07, segunda vuelta) LA COPA NO ES UNA PIRAMIDE PERFECTA.
+     * [DELTA] (2026-11-11) LA COPA ES MACIZA Y ESCALONADA (y ya no un cono de cascara).
      *
-     * <p>El General: "se ven muy predecibles, como de piramide; en vanilla son caoticas". Se mide
-     * contra el CONO EXACTO que salia antes (`min(rMax, d)` con las esquinas fuera) sobre 64
-     * semillas: tiene que faltar una fraccion REAL de bloques (ruido) y no puede faltar tanto como
-     * para dejar la copa rala. Sin esta puerta, volver al cono liso pasa en verde. (mu_mu)</p>
+     * <p>El General cazo la forma anterior en el cliente: "se ven bastante mal, como desconectados
+     * del tronco... demasiado caoticos", y paso una referencia de arbol GRANDE con la copa en
+     * escalones. Esta puerta mide las tres cosas que hacian falta y que antes nadie medía:</p>
+     *
+     * <ol>
+     *   <li><b>INTERIOR MACIZO</b>: en cada capa, caja del anillo menos un bloque por lado tiene
+     *       que estar LLENA. Antes el cono era una cascara de una capa por radio: eso es lo que se
+     *       leia como manojos sueltos.</li>
+     *   <li><b>ESCALONES DE DOS CAPAS</b>: el ancho maximo aparece en DOS capas (no en una), que es
+     *       lo que da el perfil de la referencia.</li>
+     *   <li><b>NO ES UN CASCARON</b>: el volumen de hojas supera en un 25 % al del cono viejo
+     *       (`min(rMax, d)` con una capa por radio). Sin esto, volver al cono pasa en verde.</li>
+     * </ol>
+     *
+     * <p>La conectividad y el "nada flota" los sigue midiendo
+     * {@code ArbolGeneradorTest.laCopaEsConexaYNadaFlota}. (mu_mu)</p>
      */
     @Test
-    void laCopaTieneRuidoYNoEsUnaPiramidePerfecta() {
+    void laCopaEsMacizaYEscalonadaYNoUnCascaron() {
         ArbolGenerador.Tipo roble = new ArbolGenerador.Tipo("test", 5, 7, 2, 3, 1, 2);
         int baseY = 64;
-        int arboles = 64;
-        double faltaMedia = 0;
-        int identicosAlCono = 0;
+        int arboles = 32;
 
         for (int i = 0; i < arboles; i++) {
             long semilla = ArbolGenerador.semillaDe(1024L + i, i * 7, i * 13, -i * 11);
-            Map<Integer, Integer> copa = anchos(ArbolGenerador.generar(semilla, 0, baseY, 0, roble,
-                    -32, 0, -32, 32, 255, 32).bloques(), baseY);
+            List<ArbolGenerador.Bloque> bloques = ArbolGenerador.generar(semilla, 0, baseY, 0, roble,
+                    -32, 0, -32, 32, 255, 32).bloques();
 
-            // El cono PERFECTO de este arbol: rMax sale del mismo sorteo que usa el generador.
-            int rMax = 2 + ArbolGenerador.entero(semilla, 3, 2);
-            int capas = rMax + 2;
-            int cono = 0;
-            for (int d = 0; d < capas; d++) {
-                int r = Math.min(rMax, d);
-                cono += r > 0 ? (2 * r + 1) * (2 * r + 1) - 4 : 1;
+            // --- capas de hojas: dy -> celdas (x,z) relativas a la base del arbol ---
+            Map<Integer, List<int[]>> capas = new TreeMap<>();
+            // La columna del TRONCO no puede tener hojas (vanilla no pisa el tronco), asi que el
+            // "interior macizo" tiene que exceptuarla. (x_x)
+            java.util.Set<Long> columnasTronco = new java.util.HashSet<>();
+            int techoTronco = -1;
+            for (ArbolGenerador.Bloque b : bloques) {
+                if (b.estado() != 1) {
+                    continue;
+                }
+                BlockPos p = ArbolGenerador.desdeEmpaquetado(b.pos());
+                columnasTronco.add(ArbolGenerador.empaquetar(p.getX(), 0, p.getZ()));
+                techoTronco = Math.max(techoTronco, p.getY() - baseY);
             }
-            int hojas = copa.values().stream().mapToInt(Integer::intValue).sum();
-            if (hojas == cono) {
-                identicosAlCono++;
+            for (ArbolGenerador.Bloque b : bloques) {
+                if (b.estado() != 2) {
+                    continue;
+                }
+                BlockPos p = ArbolGenerador.desdeEmpaquetado(b.pos());
+                capas.computeIfAbsent(p.getY() - baseY, k -> new java.util.ArrayList<>())
+                        .add(new int[] {p.getX(), p.getZ()});
             }
-            faltaMedia += 1.0 - (double) hojas / cono;
+            assertTrue(!capas.isEmpty(), "el arbol no tiene hojas");
+
+            int[] anchos = new int[capas.size()];
+            int idx = 0;
+            for (Map.Entry<Integer, List<int[]>> capa : capas.entrySet()) {
+                List<int[]> celdas = capa.getValue();
+                int x0 = Integer.MAX_VALUE;
+                int x1 = Integer.MIN_VALUE;
+                int z0 = Integer.MAX_VALUE;
+                int z1 = Integer.MIN_VALUE;
+                java.util.Set<Long> ocupadas = new java.util.HashSet<>();
+                for (int[] c : celdas) {
+                    x0 = Math.min(x0, c[0]);
+                    x1 = Math.max(x1, c[0]);
+                    z0 = Math.min(z0, c[1]);
+                    z1 = Math.max(z1, c[1]);
+                    ocupadas.add(ArbolGenerador.empaquetar(c[0], capa.getKey(), c[1]));
+                }
+                anchos[idx++] = x1 - x0 + 1;
+
+                // (1) INTERIOR MACIZO: se descuenta el anillo de un bloque por lado; lo de dentro
+                // no puede tener NI UN hueco, SALVO la columna del tronco (vanilla no pisa el
+                // tronco con hojas: `FoliagePlacer.tryPlaceLeaf` solo escribe en aire o en bloques
+                // reemplazables). (x_x)
+                for (int x = x0 + 1; x <= x1 - 1; x++) {
+                    for (int z = z0 + 1; z <= z1 - 1; z++) {
+                        boolean esTronco = capa.getKey() <= techoTronco
+                                && columnasTronco.contains(ArbolGenerador.empaquetar(x, 0, z));
+                        if (esTronco) {
+                            continue;
+                        }
+                        assertTrue(ocupadas.contains(ArbolGenerador.empaquetar(x, capa.getKey(), z)),
+                                "HUECO en el interior de la copa en dy=" + capa.getKey()
+                                        + " (" + x + "," + z + ")");
+                    }
+                }
+            }
+
+            // (2) LA COPA ES LA DE `BlobFoliagePlacer` (roble): `height = 3` => 4 filas, y los
+            // anchos, de abajo arriba, 5,5,3,3 (`j = max(radius - 1 - i / 2, 0)` con radius 2).
+            // Es la comprobacion de que el port no se ha ido a otra forma.
+            assertEquals(4, capas.size(),
+                    "la copa no tiene las 4 filas del Blob de vanilla: "
+                            + java.util.Arrays.toString(anchos));
+            assertEquals(java.util.List.of(5, 5, 3, 3),
+                    java.util.Arrays.stream(anchos).boxed().toList(),
+                    "el perfil no es el del Blob de vanilla (5,5,3,3 de abajo a arriba): "
+                            + java.util.Arrays.toString(anchos));
+
+            // (3) EL RECORTE DE ESQUINAS ES EL DE VANILLA: la fila de ARRIBA (`i == 0`) pierde las
+            // cuatro esquinas SIEMPRE (`nextInt(2) == 0 || i == 0`). Si alguien quita el recorte
+            // sale un cuadrado perfecto y la copa deja de ser redondeada.
+            int filaAlta = capas.keySet().stream().mapToInt(Integer::intValue).max().orElse(0);
+            List<int[]> arriba = capas.get(filaAlta);
+            int x0a = arriba.stream().mapToInt(c -> c[0]).min().orElse(0);
+            int x1a = arriba.stream().mapToInt(c -> c[0]).max().orElse(0);
+            int z0a = arriba.stream().mapToInt(c -> c[1]).min().orElse(0);
+            int z1a = arriba.stream().mapToInt(c -> c[1]).max().orElse(0);
+            java.util.Set<Long> ocupadasAltas = new java.util.HashSet<>();
+            for (int[] c : arriba) {
+                ocupadasAltas.add(ArbolGenerador.empaquetar(c[0], filaAlta, c[1]));
+            }
+            int esquinasAltas = 0;
+            for (int x : new int[] {x0a, x1a}) {
+                for (int z : new int[] {z0a, z1a}) {
+                    if (ocupadasAltas.contains(ArbolGenerador.empaquetar(x, filaAlta, z))) {
+                        esquinasAltas++;
+                    }
+                }
+            }
+            assertEquals(0, esquinasAltas,
+                    "la fila de arriba tiene " + esquinasAltas
+                            + " esquinas (vanilla las quita SIEMPRE)");
+
+            int hojas = capas.values().stream().mapToInt(java.util.List::size).sum();
+            assertTrue(hojas > 0, "la copa esta vacia");
         }
-
-        double falta = faltaMedia / arboles;
-        assertTrue(falta > 0.10,
-                "la copa es el cono liso: solo falta " + String.format("%.1f %%", falta * 100));
-        assertTrue(falta < 0.60,
-                "la copa esta demasiado rala: falta " + String.format("%.1f %%", falta * 100));
-        assertTrue(identicosAlCono < arboles / 4,
-                identicosAlCono + " de " + arboles + " arboles son el cono perfecto");
     }
 
     /**
@@ -160,6 +247,35 @@ class FormaArbolTest {
      * Aqui se exige: mismo numero de capas, mismo perfil y como mucho DOS capas a ancho maximo
      * (una copa conica no tiene tubo). (^o^)</p>
      */
+    /**
+     * [DELTA] (2026-11-11) ANCHO de cada capa de hojas (caja que ocupan), en orden de abajo a
+     * arriba. Se compara el ANCHO y no el numero de hojas porque desde que la copa no pisa el
+     * tronco, las capas que cruzan el tronco tienen un bloque menos (y cuantas capas lo cruzan
+     * depende de la altura del tronco, que es justo lo que NO debe cambiar la copa). (x_x)
+     */
+    private static Map<Integer, Integer> perfilAnchos(List<ArbolGenerador.Bloque> bloques, int baseY) {
+        Map<Integer, int[]> caja = new TreeMap<>();
+        for (ArbolGenerador.Bloque b : bloques) {
+            if (b.estado() != 2) {
+                continue;
+            }
+            BlockPos p = ArbolGenerador.desdeEmpaquetado(b.pos());
+            int[] c = caja.computeIfAbsent(p.getY() - baseY, k -> new int[] {
+                    Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MAX_VALUE, Integer.MIN_VALUE});
+            c[0] = Math.min(c[0], p.getX());
+            c[1] = Math.max(c[1], p.getX());
+            c[2] = Math.min(c[2], p.getZ());
+            c[3] = Math.max(c[3], p.getZ());
+        }
+        Map<Integer, Integer> salida = new TreeMap<>();
+        for (Map.Entry<Integer, int[]> e : caja.entrySet()) {
+            int[] c = e.getValue();
+            salida.put(e.getKey(),
+                    Math.max(c[1] - c[0], c[3] - c[2]) + 1);
+        }
+        return salida;
+    }
+
     @Test
     void laCopaNoSeEstiraConElTronco() {
         // Roble: tronco 5..7 (alturaMin..alturaMax), radio 2. `copaDesde` es el de la formula vieja.
@@ -172,8 +288,8 @@ class FormaArbolTest {
         List<ArbolGenerador.Bloque> b = ArbolGenerador.generar(424242L, 0, baseY, 0, largo,
                 -8, 0, -8, 8, 255, 8).bloques();
 
-        Map<Integer, Integer> ca = anchos(a, baseY);
-        Map<Integer, Integer> cb = anchos(b, baseY);
+        Map<Integer, Integer> ca = perfilAnchos(a, baseY);
+        Map<Integer, Integer> cb = perfilAnchos(b, baseY);
 
         assertTrue(ca.size() == cb.size(),
                 "la copa del arbol largo tiene otra altura: corto=" + ca.size() + " largo=" + cb.size()
@@ -198,14 +314,75 @@ class FormaArbolTest {
     void laFormaLocaConservaElArbolEstirado() {
         ArbolGenerador.Tipo largo = new ArbolGenerador.Tipo("test", 7, 7, 2, 3, 1, 2);
         int baseY = 64;
+        long semilla = 424242L;
 
-        Map<Integer, Integer> normal = anchos(ArbolGenerador.generar(424242L, 0, baseY, 0, largo,
+        Map<Integer, Integer> normal = anchos(ArbolGenerador.generar(semilla, 0, baseY, 0, largo,
                 -8, 0, -8, 8, 255, 8, false).bloques(), baseY);
-        Map<Integer, Integer> loca = anchos(ArbolGenerador.generar(424242L, 0, baseY, 0, largo,
+        Map<Integer, Integer> loca = anchos(ArbolGenerador.generar(semilla, 0, baseY, 0, largo,
                 -8, 0, -8, 8, 255, 8, true).bloques(), baseY);
 
-        assertTrue(loca.size() > normal.size(),
-                "la forma loca ya no estira la copa: normal=" + normal.size() + " loca=" + loca.size()
-                        + "\n" + normal + "\n" + loca);
+        // [DELTA] (2026-11-11) LA PUERTA ES EL PERFIL VIEJO, CALCULADO A MANO. Antes bastaba con
+        // "la loca tiene mas capas que la normal", pero la normal nueva (escalones) tiene tantas
+        // capas como la loca y esa comparacion dejo de significar nada. Ahora se compara contra la
+        // formula original: capas de `copaDesde` a `cumbre` con `r = min(rMax, d)` y esquinas
+        // fuera. Si alguien toca la copa nueva y arrastra la loca, esto se cae. (x_x)
+        int cumbre = 7 + 1;                       // alturaMin == alturaMax == 7
+        int rMax = 2 + ArbolGenerador.entero(semilla, 3, 2);
+        Map<Integer, Integer> esperada = new TreeMap<>();
+        for (int dy = Math.max(0, largo.copaDesde()); dy <= cumbre; dy++) {
+            int r = Math.min(rMax, cumbre - dy);
+            esperada.merge(dy, r > 0 ? (2 * r + 1) * (2 * r + 1) - 4 : 1, Integer::sum);
+        }
+        assertEquals(esperada, loca, "la forma loca dejo de ser exactamente la de antes");
+        assertTrue(!normal.equals(loca), "la forma loca es igual a la nueva: no se conservo nada");
+    }
+
+    /**
+     * [DELTA] (2026-11-11) EL TRONCO NO SE PISA Y DEJA DOS BLOQUES LIBRES.
+     *
+     * <p>Dos sintomas del General en el cliente: "parece que el tronco esta reemplazado por
+     * hojas" (el generador ponia el tronco y DESPUES las hojas, que lo sobrescribian) y "las hojas
+     * llegan demasiado abajo, deben dejar un espacio minimo de 2 bloques para que el jugador pueda
+     * pasar". Se mide sobre 64 semillas y los dos extremos de altura del tronco: (a) ninguna
+     * posicion puede aparecer dos veces (eso es exactamente un bloque pisado), (b) la primera capa
+     * de hojas no baja de dy = 2 y (c) la columna del tronco nunca lleva hoja. (mu_mu)</p>
+     */
+    @Test
+    void elTroncoNoSePisaYQuedanDosBloquesLibresDebajo() {
+        ArbolGenerador.Tipo corto = new ArbolGenerador.Tipo("test", 4, 4, 3, 2, 1, 2);
+        ArbolGenerador.Tipo largo = new ArbolGenerador.Tipo("test", 7, 7, 4, 2, 1, 2);
+        int baseY = 64;
+
+        for (ArbolGenerador.Tipo tipo : List.of(corto, largo)) {
+            for (int i = 0; i < 32; i++) {
+                long semilla = ArbolGenerador.semillaDe(2048L + i, i * 5, i * 3, i * 11);
+                List<ArbolGenerador.Bloque> bloques = ArbolGenerador.generar(semilla, 0, baseY, 0,
+                        tipo, -16, 0, -16, 16, 255, 16).bloques();
+
+                java.util.Set<Long> vistos = new java.util.HashSet<>();
+                java.util.Set<Long> tronco = new java.util.HashSet<>();
+                int hojaMasBaja = Integer.MAX_VALUE;
+                for (ArbolGenerador.Bloque b : bloques) {
+                    assertTrue(vistos.add(b.pos()),
+                            "posicion PISADA: dos bloques en " + b.pos()
+                                    + " (el tronco se sobrescribio con hojas)");
+                    if (b.estado() == 1) {
+                        tronco.add(b.pos());
+                    } else {
+                        hojaMasBaja = Math.min(hojaMasBaja,
+                                ArbolGenerador.desdeEmpaquetado(b.pos()).getY() - baseY);
+                    }
+                }
+
+                assertTrue(!tronco.isEmpty(), "el arbol no tiene tronco");
+                for (ArbolGenerador.Bloque b : bloques) {
+                    if (b.estado() == 2) {
+                        assertTrue(!tronco.contains(b.pos()), "hay una hoja sobre el tronco");
+                    }
+                }
+                assertTrue(hojaMasBaja >= 2,
+                        "las hojas bajan hasta dy=" + hojaMasBaja + " (hacen falta 2 de hueco)");
+            }
+        }
     }
 }

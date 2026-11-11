@@ -46,8 +46,8 @@ public final class ArbolesGpu {
 
     private static final String RECURSO = "/assets/organellium/gpu/arboles.cl";
 
-    /** 18 ints por arbol (ver cabecera del .cl). (o_-) */
-    public static final int PASO_PARAMS = 18;
+    /** 21 ints por arbol (ver cabecera del .cl). (o_-) */
+    public static final int PASO_PARAMS = 21;
 
     /** 5 ints por bloque escrito (x, y, z, estado, dueno). (mu_mu) */
     private static final int PASO_BLOQUE = 5;
@@ -278,6 +278,12 @@ public final class ArbolesGpu {
             // `ArbolGenerador.FORMA_LOCA` y `arboles.cl`). Sin esto el kernel y el oraculo
             // discreparian y `difs=0` se rompe. (x_x)
             pv.put(ArbolGenerador.FORMA_LOCA ? 1 : 0);
+            // [DELTA] (2026-11-11) PORT DE LA COPA DE VANILLA: alto de la copa (oliageHeight) y
+            // que planificador se reproduce (BLOB / SPRUCE / PINE). Sin esto el kernel no puede
+            // clonar la forma y difs=0 se rompe. (x_x)
+            pv.put(p.tipo().copaAltura());
+            pv.put(p.tipo().forma());
+            pv.put(p.tipo().copaOffset());
         }
         hp.limit(n * PASO_PARAMS * 4);
         hp.position(0);

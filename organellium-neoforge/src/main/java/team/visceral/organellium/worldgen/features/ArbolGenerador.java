@@ -34,14 +34,33 @@ public final class ArbolGenerador {
      *
      * @param alturaMin  altura minima del tronco (incluye el bloque base)
      * @param alturaMax  altura maxima del tronco
-     * @param radioCopa  radio maximo de la copa
-     * @param copaDesde  a partir de que altura (0 = base) empieza la copa
+     * @param radioCopa  radio maximo de la copa (el `radius` del FoliagePlacer de vanilla)
+     * @param copaDesde  SOLO forma loca: a partir de que altura (0 = base) empieza la copa
      * @param estadoTronco id del tronco
      * @param estadoHoja   id de la hoja
+     * @param copaAltura  alto de la copa (el `foliageHeight` de vanilla)
+     * @param copaOffset  fila de arranque de la copa respecto de la punta del tronco (`offset`)
+     * @param forma       que planificador de copa se reproduce (BLOB / SPRUCE / PINE)
      */
     public record Tipo(String id, int alturaMin, int alturaMax, int radioCopa, int copaDesde,
-                       int estadoTronco, int estadoHoja) {
+                       int estadoTronco, int estadoHoja, int copaAltura, int copaOffset, int forma) {
+
+        /**
+         * [DELTA] (2026-11-11) CONSTRUCTOR DE 7 ARGUMENTOS: el de los tests y el de la forma loca
+         * (que no usa nada de esto). Por defecto, la copa del roble: `BlobFoliagePlacer(radius 2,
+         * offset 0, height 3)`. (o_-)
+         */
+        public Tipo(String id, int alturaMin, int alturaMax, int radioCopa, int copaDesde,
+                    int estadoTronco, int estadoHoja) {
+            this(id, alturaMin, alturaMax, radioCopa, copaDesde, estadoTronco, estadoHoja,
+                    3, 0, FORMA_BLOB);
+        }
     }
+
+    /** [DELTA] (2026-11-11) LOS TRES PLANIFICADORES DE COPA QUE SE REPRODUCEN. (o_-) */
+    public static final int FORMA_BLOB = 0;    // roble, abedul (BlobFoliagePlacer)
+    public static final int FORMA_SPRUCE = 1;  // abeto (SpruceFoliagePlacer)
+    public static final int FORMA_PINE = 2;    // pino (PineFoliagePlacer)
 
     /** Resultado: bloques + lo que se recorto por frontera (deuda visible, no silenciosa). (o_-) */
     public record Salida(List<Bloque> bloques, int recortados) {
@@ -141,73 +160,135 @@ public final class ArbolGenerador {
                     minX, minY, minZ, maxX, maxY, maxZ);
         }
 
-        // --- COPA: capas que se estrechan. Regla PROPIA (no la de vanilla): radio = R - (dy - desde)/2
+        // --- COPA ---
         int r0 = Math.max(1, tipo.radioCopa());
-        // VARIACION SIN ROMPER LA CONECTIVIDAD: la copa se descentra 1 bloque como mucho. Con
-        // |desvio| <= r0 la columna del tronco sigue dentro de la copa, asi que nada queda flotando
-        // y no hace falta poda (que en un kernel no tiene sitio). (o_-)
         int desvioX = entero(semilla, 1, 3) - 1;
         int desvioZ = entero(semilla, 2, 3) - 1;
         int extraCopa = entero(semilla, 3, 2);
-        int rMax = r0 + extraCopa;
-        // [DELTA] (2026-11-01) EL VERTICE VA UN BLOQUE POR ENCIMA DEL TRONCO (vanilla) y el radio
-        // CRECE hacia abajo: 0 -> 1 -> 2 -> rMax. Antes la capa mas ancha caia en la punta del tronco
-        // y no habia NADA encima => copas cortadas a cuchillo ("arboles sin puntas"). (x_x)
         int cumbre = alto + 1;
-        // [DELTA] (2026-11-07) LA COPA SE ANCLA AL TRONCO REAL: `cumbre` sale de `alto`, asi que la
-        // copa ocupa SIEMPRE las mismas `rMax + 1` capas y el tronco crece por DEBAJO de ella. La
-        // formula vieja (`copaDesde`, calculado con `alturaMin`) estiraba la copa con cada bloque
-        // extra de tronco y la convertia en un tubo con pincho (ver FORMA_LOCA). (^o^)
-        int desde = formaLoca
-                ? Math.max(0, tipo.copaDesde())
-                : Math.max(1, cumbre - (rMax + 1));
-        // [DELTA] (2026-11-07) RUIDO: sin esto la copa es una PIRAMIDE PERFECTA (el General: "se
-        // ven muy predecibles, como de piramide; en vanilla son caoticas"). Dos cosas:
-        //   (1) UNA capa (elegida por semilla, ni la punta ni la de abajo) ENCOGE un bloque: la
-        //       silueta deja de ser un cono liso. UNA y no "1 de cada 3": con 1/3 habia arboles a
-        //       los que les faltaba el 70 % de la copa (medido), y eso no es natural, es un
-        //       esqueleto.
-        //   (2) El anillo exterior se deshilacha (ver abajo).
-        // Las dos se indexan por `d` (la capa contada desde el VERTICE) y no por `dy`, para que la
-        // copa dependa SOLO de (semilla, rMax) y no de la altura del tronco: si dependiera de `dy`,
-        // el mismo arbol con tronco mas largo tendria otra copa y la puerta
-        // `laCopaNoSeEstiraConElTronco` se rompe. (x_x)
-        int capas = rMax + 2;
-        int encogida = formaLoca ? -1 : 2 + entero(semilla, 5, Math.max(1, capas - 3));
-        for (int dy = desde; dy <= cumbre; dy++) {
-            int d = cumbre - dy;                 // 0 en el vertice
-            int r = Math.min(rMax, d);
-            // Solo de `r >= 2` hacia abajo: si encogiera la punta (r=1 -> 0) quedaria un CUELLO de
-            // 1x1 entre la copa y el vertice (se vio en el volcado ASCII). (x_x)
-            if (!formaLoca && d == encogida && r >= 2) {
-                r--;
+        // [DELTA] (2026-11-11) FORMA "LOCA": intacta, es la que pidio el jugador (ver FORMA_LOCA).
+        // Se conserva tal cual para que el arbol gracioso siga siendo el de antes. (o_-)
+        if (formaLoca) {
+            int rMax = r0 + extraCopa;
+            int desdeLoca = Math.max(0, tipo.copaDesde());
+            for (int dy = desdeLoca; dy <= cumbre; dy++) {
+                int d = cumbre - dy;
+                int r = Math.min(rMax, d);
+                for (int dx = -r; dx <= r; dx++) {
+                    for (int dz = -r; dz <= r; dz++) {
+                        if (r > 0 && Math.abs(dx) == r && Math.abs(dz) == r) {
+                            continue; // esquinas fuera: copa redondeada, no cubo
+                        }
+                        poner(salida, recortados, baseX + dx + desvioX, baseY + dy,
+                                baseZ + dz + desvioZ, tipo.estadoHoja(),
+                                minX, minY, minZ, maxX, maxY, maxZ);
+                    }
+                }
             }
-            for (int dx = -r; dx <= r; dx++) {
-                for (int dz = -r; dz <= r; dz++) {
-                    // esquinas fuera: copa redondeada, no cubo
-                    if (r > 0 && Math.abs(dx) == r && Math.abs(dz) == r) {
-                        continue;
-                    }
-                    // (2) EL BORDE SE DESHILACHA: 1 de cada 3 bloques del ANILLO exterior no se
-                    // pone (1 de cada 4 con r=1: ahi el anillo son 4 bloques y con 1/3 se quedaba
-                    // en un par de hojas sueltas). El CUADRADO INTERIOR (|dx|,|dz| <= r-1) queda
-                    // SIEMPRE entero, y cada bloque del anillo tiene vecino hacia dentro => nada
-                    // flota y la copa sigue conexa (`laCopaEsConexaYNadaFlota`). (o_-)
-                    if (!formaLoca && r > 0
-                            && (Math.abs(dx) == r || Math.abs(dz) == r)
-                            && (sortear(semilla,
-                                    256 + (d & 63) * 1024 + (dx + 8) * 32 + (dz + 8)) >>> 1)
-                                    % (r == 1 ? 4 : 3) == 0) {
-                        continue;
-                    }
+            return new Salida(salida, recortados[0]);
+        }
 
-                    poner(salida, recortados, baseX + dx + desvioX, baseY + dy, baseZ + dz + desvioZ, tipo.estadoHoja(),
-                            minX, minY, minZ, maxX, maxY, maxZ);
+        // [DELTA] (2026-11-11) LA COPA ES LA DE VANILLA, PORTADA. El General: "deberias revisar
+        // como se hacen los arboles en vanilla para adaptarlo a nuestra version GPU". Se reproduce
+        // el algoritmo de los planificadores de verdad, no una forma inventada:
+        //   - las FILAS salen de `createFoliage` de cada planificador (que radio tiene cada fila y
+        //     cuantas filas hay): `BlobFoliagePlacer`, `SpruceFoliagePlacer` y `PineFoliagePlacer`
+        //     (`build/_extract/net/minecraft/world/level/levelgen/feature/foliageplacers/`);
+        //   - el RECORTE DE ESQUINAS es el de `shouldSkipLocationSigned` de cada uno (Blob:
+        //     |dx|==|dz|==r y (nextInt(2)==0 || fila==0); Spruce/Pine: |dx|==|dz|==r y r > 0);
+        //   - la copa arranca en `alto + offset` (la punta del tronco) y el tronco NO se pisa:
+        //     `tryPlaceLeaf` de vanilla solo escribe en aire o en bloques reemplazables;
+        //   - el tronco es el de `StraightTrunkPlacer`: `alto` bloques verticales con el anclaje de
+        //     la copa en la punta.
+        // Lo UNICO que no es de vanilla es el dado: el `RandomSource` de la decoracion no se puede
+        // replicar dentro del kernel, asi que se usa el hash posicional, que da la MISMA
+        // distribucion (`nextInt(2)` -> un bit del hash). (^o^)
+        int radio = Math.max(0, tipo.radioCopa());
+        int alturaCopa = Math.max(1, tipo.copaAltura());
+        int offset = tipo.copaOffset();
+        // DOS BLOQUES LIBRES BAJO LA COPA (pedido del General): si el tronco es corto, la copa SUBE
+        // entera en vez de bajar hasta el suelo. No cambia la SILUETA, solo su altura. (o_-)
+        int fondo = alto + offset - alturaCopa;
+        int subida = Math.max(0, 2 - fondo);
+        switch (tipo.forma()) {
+            case FORMA_SPRUCE -> {
+                int i = entero(semilla, 4, 2);      // vanilla: `nextInt(2)`
+                int j = 1;
+                int k = 0;
+                for (int l = offset; l >= -alturaCopa; l--) {
+                    fila(salida, recortados, semilla, tipo, baseX, baseY, baseZ, alto,
+                            alto + l + subida, i, l, minX, minY, minZ, maxX, maxY, maxZ);
+                    if (i >= j) {
+                        i = k;
+                        k = 1;
+                        j = Math.min(j + 1, radio);
+                    } else {
+                        i++;
+                    }
+                }
+            }
+            case FORMA_PINE -> {
+                int i = 0;
+                for (int l = offset; l >= offset - alturaCopa; l--) {
+                    fila(salida, recortados, semilla, tipo, baseX, baseY, baseZ, alto,
+                            alto + l + subida, i, l, minX, minY, minZ, maxX, maxY, maxZ);
+                    if (i >= 1 && l == offset - alturaCopa + 1) {
+                        i--;
+                    } else if (i < radio) {
+                        i++;
+                    }
+                }
+            }
+            default -> {
+                // BLOB (roble / abedul): `j = max(radius + radiusOffset - 1 - i / 2, 0)`
+                for (int l = offset; l >= offset - alturaCopa; l--) {
+                    int r = Math.max(radio - 1 - l / 2, 0);
+                    fila(salida, recortados, semilla, tipo, baseX, baseY, baseZ, alto,
+                            alto + l + subida, r, l, minX, minY, minZ, maxX, maxY, maxZ);
                 }
             }
         }
 
         return new Salida(salida, recortados[0]);
+    }
+
+    /**
+     * [DELTA] (2026-11-11) UNA FILA DE LA COPA, tal como la pone vanilla.
+     *
+     * <p>Es el equivalente de `FoliagePlacer.placeLeavesRow` + `tryPlaceLeaf`:
+     * <ul>
+     *   <li>recorre el cuadrado de lado `2r + 1`;</li>
+     *   <li>aplica el recorte de esquinas de `shouldSkipLocation<T>`, que es lo que le da a la copa
+     *       de vanilla su borde redondeado y suave (Blob: 1 de cada 2 en el vertice y ninguna en la
+     *       fila superior; Spruce/Pine: todas);</li>
+     *   <li>y NO escribe sobre el tronco (vanilla: `tryPlaceLeaf` solo en aire o reemplazable).</li>
+     * </ul>
+     * El dado es el hash posicional: `(h &amp; 1) == 0` es el `nextInt(2) == 0` de vanilla. (x_x)</p>
+     */
+    private static void fila(List<Bloque> salida, int[] recortados, long semilla, Tipo tipo,
+                             int baseX, int baseY, int baseZ, int alto,
+                             int y, int r, int fila,
+                             int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        for (int dx = -r; dx <= r; dx++) {
+            for (int dz = -r; dz <= r; dz++) {
+                if (Math.abs(dx) == r && Math.abs(dz) == r) {
+                    if (tipo.forma() == FORMA_BLOB) {
+                        long h = sortear(semilla,
+                                4096 + (fila & 63) * 8192 + (dx + 32) * 128 + (dz + 32));
+                        if ((h & 1L) == 0L || fila == 0) {
+                            continue;
+                        }
+                    } else if (r > 0) {
+                        continue;
+                    }
+                }
+                if (dx == 0 && dz == 0 && y < alto) {
+                    continue;   // el tronco no se pisa
+                }
+                poner(salida, recortados, baseX + dx, baseY + y, baseZ + dz, tipo.estadoHoja(),
+                        minX, minY, minZ, maxX, maxY, maxZ);
+            }
+        }
     }
 
     /**

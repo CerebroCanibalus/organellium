@@ -40,13 +40,18 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration;
+import net.minecraft.world.level.levelgen.feature.foliageplacers.BlobFoliagePlacer;
 import net.minecraft.world.level.levelgen.feature.foliageplacers.FoliagePlacer;
+import net.minecraft.world.level.levelgen.feature.foliageplacers.PineFoliagePlacer;
+import net.minecraft.world.level.levelgen.feature.foliageplacers.SpruceFoliagePlacer;
 import net.minecraft.world.level.levelgen.feature.stateproviders.BlockStateProvider;
+import net.minecraft.world.level.levelgen.feature.trunkplacers.StraightTrunkPlacer;
 import net.minecraft.world.level.levelgen.feature.trunkplacers.TrunkPlacer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -261,6 +266,16 @@ public final class ArbolesConector {
         if (tronco == null || hoja == null) {
             return null;
         }
+        // [DELTA] (2026-11-11) LAS HOJAS TIENEN QUE SER PERSISTENTES. El General reporto "las
+        // hojas se van muriendo": el `foliageProvider` de vanilla devuelve el estado con
+        // `persistent=false` y `distance=7`, y el random tick de `LeavesBlock` pudre cualquier hoja
+        // con distance 7 que no vea un tronco => la copa se deshacia sola a los pocos minutos y
+        // quedaban manojos sueltos ("desconectados del tronco"). Nosotros escribimos los bloques a
+        // mano (`setBlock`, sin el `updateLeaves` de `TreeFeature`), asi que nadie recalcula esa
+        // distancia: la unica forma de que la copa SOBREVIVA es marcar las hojas persistentes.
+        // Efecto lateral declarado: al talar el tronco las hojas no caen solas (igual que las
+        // hojas de las estructuras de vanilla). (x_x)
+        hoja = hojaPersistente(hoja);
         // La altura sale del TRUNK PLACER del config (es dato, no heuristica).
         TrunkPlacer placer = config.trunkPlacer;
         int baseAltura = placer.baseHeight;
@@ -275,11 +290,41 @@ public final class ArbolesConector {
         int alturaMax = Math.max(alturaMin, baseAltura + rango + ajuste);
         // El radio de la copa sale del FOLIAGE PLACER.
         FoliagePlacer copa = config.foliagePlacer;
-        int radio = Math.max(1, Math.min(6, copa.radius.sample(propio)));
+        // [DELTA] (2026-11-11) SOLO SE PORTAN TRES PLANIFICADORES DE COPA Y UNO DE TRONCO. El
+        // General: "deberias revisar como se hacen los arboles en vanilla para adaptarlo a nuestra
+        // version GPU". Se reproduce el algoritmo REAL de `BlobFoliagePlacer` (roble, abedul),
+        // `SpruceFoliagePlacer` (abeto) y `PineFoliagePlacer` (pino), y el tronco de
+        // `StraightTrunkPlacer`. Cualquier otra combinacion (roble grande, acacia, roble oscuro,
+        // jungla, cerezo, manglar...) NO se toca: `decidir` devuelve null y el chunk lo dibuja
+        // vanilla entero, que es correcto y no arriesga la forma. (o_-)
+        if (!(placer instanceof StraightTrunkPlacer)) {
+            return null;
+        }
+        int forma;
+        int copaAltura;
+        // El ORDEN de los sorteos sigue a `TreeFeature.doPlace`: primero `foliageHeight`, luego
+        // `foliageRadius` y por ultimo `offset`. (x_x)
+        if (copa instanceof BlobFoliagePlacer blob) {
+            forma = ArbolGenerador.FORMA_BLOB;
+            copaAltura = Math.max(1, blob.height);
+        } else if (copa instanceof SpruceFoliagePlacer spruce) {
+            forma = ArbolGenerador.FORMA_SPRUCE;
+            // vanilla: `max(4, altura - trunkHeight.sample())`
+            copaAltura = Math.max(4, alturaMin - spruce.trunkHeight.sample(propio));
+        } else if (copa instanceof PineFoliagePlacer pine) {
+            forma = ArbolGenerador.FORMA_PINE;
+            copaAltura = Math.max(1, pine.height.sample(propio));
+        } else {
+            return null;
+        }
+        // EL RADIO ES EL DE VANILLA, sin inventar: el roble da 2 => copa de 5x5 como el de vanilla.
+        int radio = Math.max(0, copa.radius.sample(propio));
+        int copaOffset = copa.offset.sample(propio);
+        // `desde` solo lo usa la forma loca (que no se toca).
         int desde = Math.max(1, alturaMin - Math.max(1, radio));
 
         ArbolGenerador.Tipo tipo = new ArbolGenerador.Tipo(codigo(config, placer, copa),
-                alturaMin, alturaMax, radio, desde, 1, 2);
+                alturaMin, alturaMax, radio, desde, 1, 2, copaAltura, copaOffset, forma);
         // SONDA (2026-10-29): la FORMA depende de estos cinco numeros, y una captura mostro copas a
         // ras de suelo con troncos pelados. `desde = max(1, alturaMin - radio)`: si `radio` sale
         // grande, `desde` se queda en 1 y la copa nace en el suelo. Se publican los 6 primeros. (x_x)
@@ -331,6 +376,31 @@ public final class ArbolesConector {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /**
+     * [DELTA] (2026-11-11) HOJAS QUE NO SE PUDEN. Ver el comentario grande en {@link #decidir}.
+     *
+     * <p>Se marca {@code PERSISTENT=true} (y {@code DISTANCE=0} por si alguien lee la propiedad) en
+     * cualquier bloque que sea un {@link LeavesBlock}. Es un no-op para los estados que no son
+     * hojas. (o_-)</p>
+     */
+    static BlockState hojaPersistente(BlockState hoja) {
+        if (!(hoja.getBlock() instanceof LeavesBlock)) {
+            return hoja;
+        }
+        BlockState salida = hoja;
+        if (salida.hasProperty(LeavesBlock.PERSISTENT)) {
+            salida = salida.setValue(LeavesBlock.PERSISTENT, true);
+        }
+        // OJO: `DISTANCE` es un IntegerProperty de 1..7 (`BlockStateProperties.DISTANCE`), NO de
+        // 0..7: con 0, `BlockState.setValue` lanza `IllegalArgumentException ... not an allowed
+        // value` y el worldgen se cae. Con PERSISTENT=true la distancia da igual, pero se deja en 1
+        // ("pegada al tronco") porque es el valor real del bloque. (x_x)
+        if (salida.hasProperty(LeavesBlock.DISTANCE)) {
+            salida = salida.setValue(LeavesBlock.DISTANCE, 1);
+        }
+        return salida;
     }
 
     private static String codigo(TreeConfiguration config, TrunkPlacer placer, FoliagePlacer copa) {

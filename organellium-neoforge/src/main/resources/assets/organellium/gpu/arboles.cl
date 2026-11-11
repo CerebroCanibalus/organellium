@@ -75,6 +75,36 @@ inline void poner(__global int* salida, __global int* metas,
     dst[4] = yo;
 }
 
+// [DELTA] (2026-11-11) UNA FILA DE LA COPA (espejo de ArbolGenerador.fila): cuadrado `2r+1`,
+// recorte de esquinas de `shouldSkipLocation` y el tronco intacto. (o_-)
+inline void fila(__global int* salida, __global int* metas,
+                 int yo, int maxTotal, int maxPorArbol,
+                 ulong semilla, int forma, int alto,
+                 int baseX, int yAbs, int baseZ, int dyRel, int r, int filaN, int idHoja,
+                 int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+    for (int dx = -r; dx <= r; dx++) {
+        for (int dz = -r; dz <= r; dz++) {
+            if (abs(dx) == r && abs(dz) == r) {
+                if (forma == 0) {
+                    ulong h = sortear(semilla,
+                            4096 + (filaN & 63) * 8192 + (dx + 32) * 128 + (dz + 32));
+                    if ((h & 1UL) == 0UL || filaN == 0) {
+                        continue;
+                    }
+                } else if (r > 0) {
+                    continue;
+                }
+            }
+            if (dx == 0 && dz == 0 && dyRel < alto) {
+                continue; // el tronco no se pisa
+            }
+            poner(salida, metas, yo, maxTotal, maxPorArbol,
+                  baseX + dx, yAbs, baseZ + dz, idHoja,
+                  minX, minY, minZ, maxX, maxY, maxZ);
+        }
+    }
+}
+
 __kernel void arboles(__global const int* params,
                       const int n,
                       __global int* salida,
@@ -91,7 +121,10 @@ __kernel void arboles(__global const int* params,
     // work-item es dueno de SU casilla, asi que escribirlo aqui no necesita atomico ni barrera. (x_x)
     metas[i + 4] = 0;
 
-    __global const int* p = params + (i * 18);
+    // OJO: el paso TIENE que ser ArbolesGpu.PASO_PARAMS (21). Con el paso viejo (18) y 21 ints
+    // por arbol, el kernel leia basura (radioCopa enorme) y se quedaba EN UN BUCLE INFINITO
+    // dentro del device: el sintoma era un test que no terminaba nunca, no un error. (x_x)
+    __global const int* p = params + (i * 21);
 
     ulong semilla = (((ulong) (uint) p[0]) << 32) | ((ulong) (uint) p[1]);
     int baseX = p[2];
@@ -132,39 +165,74 @@ __kernel void arboles(__global const int* params,
     // NADA encima => copas cortadas a cuchillo. Tiene que coincidir con ArbolGenerador o difs=0 se
     // rompe. (x_x)
     int cumbre = alto + 1;
-    // [DELTA] (2026-11-07) COPA ANCLADA AL TRONCO REAL (default) o la forma VIEJA (`loca`): la
-    // formula vieja nacia en `copaDesde`, calculado con `alturaMin`, asi que cada bloque extra de
-    // tronco alargaba la copa una capa y el radio ya saturado la dejaba a ancho maximo => tubo con
-    // pincho. La nueva ocupa siempre `rMax + 1` capas y el tronco crece por debajo. (^o^)
-    int desde = (loca != 0)
-            ? max(0, copaDesde)
-            : max(1, cumbre - (r0 + extraCopa + 1));
-    // [DELTA] (2026-11-07) RUIDO (ver ArbolGenerador): UNA capa elegida por semilla encoge y el
-    // anillo exterior se deshilacha. Indexado por `d` (desde el vertice) para que la copa no
-    // dependa de la altura del tronco. Tiene que coincidir con Java o difs=0 se rompe. (x_x)
-    int capas = r0 + extraCopa + 2;
-    int encogida = (loca != 0) ? -1 : 2 + entero(semilla, 5, max(1, capas - 3));
-    for (int dy = desde; dy <= cumbre; dy++) {
-        int d = cumbre - dy;                     // 0 en el vertice
-        int r = min(r0 + extraCopa, d);
-        if (loca == 0 && d == encogida && r >= 2) {
-            r--;
-        }
-        for (int dx = -r; dx <= r; dx++) {
-            for (int dz = -r; dz <= r; dz++) {
-                if (r > 0 && abs(dx) == r && abs(dz) == r) {
-                    continue; // esquinas fuera: copa redondeada, no cubo
+    // [DELTA] (2026-11-11) LA COPA ES LA DE VANILLA, PORTADA (ver ArbolGenerador). Se reproducen
+    // `BlobFoliagePlacer.createFoliage` (roble/abedul), `SpruceFoliagePlacer.createFoliage` (abeto)
+    // y `PineFoliagePlacer.createFoliage` (pino), con el recorte de esquinas de cada
+    // `shouldSkipLocation` y sin escribir sobre el tronco. Tiene que coincidir con Java o `difs=0`
+    // se rompe. (x_x)
+    int radio = max(0, radioCopa);
+    int alturaCopa = max(1, p[18]);
+    int forma = p[19];
+    int offset = p[20];                          // offset del FoliagePlacer
+    int fondo = alto + offset - alturaCopa;
+    int subida = max(0, 2 - fondo);              // dos bloques libres bajo la copa
+
+    if (loca != 0) {
+        int rMaxL = r0 + extraCopa;
+        int desdeLoca = max(0, copaDesde);
+        for (int dy = desdeLoca; dy <= cumbre; dy++) {
+            int r = min(rMaxL, cumbre - dy);
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (r > 0 && abs(dx) == r && abs(dz) == r) {
+                        continue; // esquinas fuera
+                    }
+                    poner(salida, metas, i, maxTotal, maxPorArbol,
+                          baseX + dx + desvioX, baseY + dy, baseZ + dz + desvioZ, idHoja,
+                          minX, minY, minZ, maxX, maxY, maxZ);
                 }
-                if (loca == 0 && r > 0 && (abs(dx) == r || abs(dz) == r)
-                        && (sortear(semilla,
-                                256 + (d & 63) * 1024 + (dx + 8) * 32 + (dz + 8)) >> 1)
-                                % (ulong) (r == 1 ? 4 : 3) == 0UL) {
-                    continue; // borde deshilachado (el cuadrado interior queda entero)
-                }
-                poner(salida, metas, i, maxTotal, maxPorArbol,
-                      baseX + dx + desvioX, baseY + dy, baseZ + dz + desvioZ, idHoja,
-                      minX, minY, minZ, maxX, maxY, maxZ);
             }
+        }
+        return;
+    }
+
+    if (forma == 1) {                            // SPRUCE
+        int rad = entero(semilla, 4, 2);         // vanilla: nextInt(2)
+        int j = 1;
+        int k = 0;
+        for (int l = offset; l >= -alturaCopa; l--) {
+            int dyRel = alto + l + subida;
+            fila(salida, metas, i, maxTotal, maxPorArbol, semilla, forma, alto,
+                 baseX, baseY + dyRel, baseZ, dyRel, rad, l, idHoja,
+                 minX, minY, minZ, maxX, maxY, maxZ);
+            if (rad >= j) {
+                rad = k;
+                k = 1;
+                j = min(j + 1, radio);
+            } else {
+                rad++;
+            }
+        }
+    } else if (forma == 2) {                     // PINE
+        int rad = 0;
+        for (int l = offset; l >= offset - alturaCopa; l--) {
+            int dyRel = alto + l + subida;
+            fila(salida, metas, i, maxTotal, maxPorArbol, semilla, forma, alto,
+                 baseX, baseY + dyRel, baseZ, dyRel, rad, l, idHoja,
+                 minX, minY, minZ, maxX, maxY, maxZ);
+            if (rad >= 1 && l == offset - alturaCopa + 1) {
+                rad--;
+            } else if (rad < radio) {
+                rad++;
+            }
+        }
+    } else {                                     // BLOB (roble / abedul)
+        for (int l = offset; l >= offset - alturaCopa; l--) {
+            int dyRel = alto + l + subida;
+            int r = max(radio - 1 - l / 2, 0);
+            fila(salida, metas, i, maxTotal, maxPorArbol, semilla, forma, alto,
+                 baseX, baseY + dyRel, baseZ, dyRel, r, l, idHoja,
+                 minX, minY, minZ, maxX, maxY, maxZ);
         }
     }
 }

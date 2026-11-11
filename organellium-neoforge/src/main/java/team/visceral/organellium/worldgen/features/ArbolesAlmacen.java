@@ -75,7 +75,7 @@ public final class ArbolesAlmacen {
      */
     static {
         LOGGER.info("[arboles] forma={} (organellium.arboles.forma.loca={})",
-                ArbolGenerador.FORMA_LOCA ? "LOCA (estirada)" : "anclada al tronco",
+                ArbolGenerador.FORMA_LOCA ? "LOCA (estirada)" : "PORT de vanilla (blob/spruce/pine)",
                 ArbolGenerador.FORMA_LOCA);
     }
 
