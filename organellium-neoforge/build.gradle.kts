@@ -671,6 +671,11 @@ neoForge {
             providers.systemProperty("organellium.menas.sombra").orNull?.let {
                 systemProperty("organellium.menas.sombra", it)
             }
+            // [DELTA] (2026-11-12) BISECT de la sombra (`place` | `doplace`). Sin esta linea el -D
+            // muere en el daemon y el brazo corre el modo por defecto: landmine 9 en estado puro. (x_x)
+            providers.systemProperty("organellium.menas.sombra.modo").orNull?.let {
+                systemProperty("organellium.menas.sombra.modo", it)
+            }
             // [DELTA] (2026-10-28) PRODUCTO DE LECTURAS: memo de getBlockState por region.
             // Medido: 17 M resoluciones de chunk para 10,8 M lecturas (1,57 por lectura). (o_-)
             providers.systemProperty("organellium.features.chunkmemo").orNull?.let {

@@ -54,6 +54,19 @@ public final class MenasSombra {
     /** El interruptor. Con OFF el mixin no se aplica (coste cero, no "casi cero"). (o_-) */
     public static final boolean ON = Boolean.getBoolean("organellium.menas.sombra");
 
+    /**
+     * [DELTA] (2026-11-12) BISECT: `doplace` compara SOLO el walk (recibe los 5 dobles y las cotas
+     * ya calculados por vanilla), asi que un `difs=0` ahi culpa a la CABECERA de `place` (los 3
+     * sorteos y el bucle de `getHeight`) y un `difs>0` culpa al WALK. (o_-)
+     */
+    private static final boolean EN_DOPLACE =
+            "doplace".equalsIgnoreCase(System.getProperty("organellium.menas.sombra.modo", "place"));
+
+    /** [DELTA] Cuantas colocaciones se comparan en el modo pedido. (o_-) */
+    public static boolean enDoPlace() {
+        return EN_DOPLACE;
+    }
+
     /** Colocaciones comparadas. */
     public static final AtomicLong COMPARADAS = new AtomicLong();
     /** Colocaciones con alguna diferencia (el numero de la puerta: tiene que ser 0). */
@@ -273,6 +286,119 @@ public final class MenasSombra {
         escribir(nivel, celdasVanilla, despues, f.caja);
     }
 
+    // ------------------------------------------------------------------ bisect: doPlace
+
+    /** La foto del bisect: los argumentos CRUDOS de `doPlace`, ya calculados por vanilla. (o_-) */
+    private static final ThreadLocal<Deque<FotoGorda>> PILA_GORDA =
+            ThreadLocal.withInitial(ArrayDeque::new);
+
+    private static final class FotoGorda {
+        Caja caja;
+        BlockState[] estados;
+        double[] d;
+        int[] cotas;
+        OreConfiguration cfg;
+        RandomSource clon;
+    }
+
+    /** [DELTA] (2026-11-12) HEAD de `doPlace` (modo `doplace`). (o_-) */
+    public static void entrarDoPlace(WorldGenLevel nivel, RandomSource rng, OreConfiguration cfg,
+                                     double d0, double d1, double d2, double d3, double d4,
+                                     double d5, int xMin, int yMin, int zMin, int xSpan,
+                                     int ySpan) {
+        FotoGorda f = new FotoGorda();
+        // [DELTA] Mismo margen 2 que en `place`: `xHi` no esta topado por la cota superior. (o_-)
+        f.caja = new Caja(xMin - 2, yMin - 2, zMin - 2, xSpan + 5, ySpan + 5, xSpan + 5);
+        f.d = new double[]{d0, d1, d2, d3, d4, d5};
+        f.cotas = new int[]{xMin, yMin, zMin, xSpan, ySpan};
+        f.cfg = cfg;
+        f.clon = clonar(rng);
+        if (f.caja.y0() < nivel.getMinBuildHeight()
+                || f.caja.y0() + f.caja.ny() > nivel.getMaxBuildHeight()) {
+            SALTADAS.incrementAndGet();
+            return;
+        }
+        f.estados = leer(nivel, f.caja);
+        PILA_GORDA.get().push(f);
+    }
+
+    /** [DELTA] (2026-11-12) RETURN de `doPlace` (modo `doplace`): mismo procedimiento. (o_-) */
+    public static void salirDoPlace(WorldGenLevel nivel, boolean plantado) {
+        Deque<FotoGorda> pila = PILA_GORDA.get();
+        FotoGorda f = pila.isEmpty() ? null : pila.peek();
+        if (f == null || f.estados == null) {
+            return;
+        }
+        pila.pop();
+        BlockState[] despues = leer(nivel, f.caja);
+        if (despues == null) {
+            SALTADAS.incrementAndGet();
+            return;
+        }
+        Map<Long, BlockState> vanilla = new HashMap<>(16);
+        List<Integer> celdas = new ArrayList<>(16);
+        for (int i = 0; i < f.estados.length; i++) {
+            if (despues[i] != f.estados[i]) {
+                int[] p = posDe(f.caja, i);
+                vanilla.put(BlockPos.asLong(p[0], p[1], p[2]), despues[i]);
+                celdas.add(i);
+            }
+        }
+        escribir(nivel, celdas, f.estados, f.caja);
+        RandomSource clon = f.clon;
+        if (clon == null) {
+            escribir(nivel, celdas, despues, f.caja);
+            SALTADAS.incrementAndGet();
+            return;
+        }
+        List<MenaGenerador.Escritura> oraculo;
+        try (BulkSectionAccess bsa = new BulkSectionAccess(nivel)) {
+            oraculo = MenaGenerador.doPlace(nivelOraculo(nivel, bsa), clon, f.cfg,
+                    f.d[0], f.d[1], f.d[2], f.d[3], f.d[4], f.d[5],
+                    f.cotas[0], f.cotas[1], f.cotas[2], f.cotas[3], f.cotas[4]);
+        }
+        Map<Long, BlockState> mio = new HashMap<>(16);
+        for (MenaGenerador.Escritura e : oraculo) {
+            mio.put(BlockPos.asLong(e.x(), e.y(), e.z()), e.estado());
+        }
+        COMPARADAS.incrementAndGet();
+        boolean dif = false;
+        String detalle = null;
+        for (Map.Entry<Long, BlockState> e : mio.entrySet()) {
+            if (vanilla.get(e.getKey()) != e.getValue()) {
+                dif = true;
+                detalle = "oraculo " + e.getValue() + " en " + pos(e.getKey());
+                break;
+            }
+        }
+        if (!dif) {
+            for (Long k : vanilla.keySet()) {
+                if (!mio.containsKey(k)) {
+                    dif = true;
+                    detalle = "vanilla " + vanilla.get(k) + " en " + pos(k);
+                    break;
+                }
+            }
+        }
+        if (plantado != !mio.isEmpty()) {
+            SOLO_UNO.incrementAndGet();
+        }
+        if (dif) {
+            DIFS.incrementAndGet();
+            primera = "DOPLACE size=" + f.cfg.size
+                    + " discard=" + f.cfg.discardChanceOnAirExposure
+                    + " targets=" + f.cfg.targetStates.size()
+                    + " cotas=" + f.cotas[0] + "," + f.cotas[1] + "," + f.cotas[2]
+                    + " span=" + f.cotas[3] + "x" + f.cotas[4]
+                    + " vanilla=" + vanilla.size() + " oraculo=" + mio.size()
+                    + " :: " + detalle;
+            if (AVISO.incrementAndGet() <= 5) {
+                org.slf4j.LoggerFactory.getLogger("Organellium/Menas")
+                        .warn("[menas] BISECT DIF {}", primera);
+            }
+        }
+        escribir(nivel, celdas, despues, f.caja);
+    }
     // ------------------------------------------------------------------ utilidades
 
     /**

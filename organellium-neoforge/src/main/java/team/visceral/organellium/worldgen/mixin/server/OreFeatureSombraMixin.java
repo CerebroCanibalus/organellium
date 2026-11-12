@@ -29,6 +29,9 @@ public abstract class OreFeatureSombraMixin {
             at = @At("HEAD"))
     private void organellium$entrar(FeaturePlaceContext<OreConfiguration> ctx,
                                     CallbackInfoReturnable<Boolean> cir) {
+        if (MenasSombra.enDoPlace()) {
+            return;
+        }
         MenasSombra.entrar(ctx.level(), ctx.config(), ctx.random(), ctx.origin());
     }
 
@@ -37,6 +40,40 @@ public abstract class OreFeatureSombraMixin {
             at = @At("RETURN"))
     private void organellium$salir(FeaturePlaceContext<OreConfiguration> ctx,
                                    CallbackInfoReturnable<Boolean> cir) {
+        if (MenasSombra.enDoPlace()) {
+            return;
+        }
         MenasSombra.salir(ctx.level(), cir.getReturnValueZ());
+    }
+
+    // ---- BISECT (modo `doplace`): compara SOLO el walk, con los argumentos ya calculados por
+    // vanilla. Si aqui da difs=0, el fallo esta en la cabecera de `place`; si no, en el walk. (o_-)
+
+    @Inject(method = "doPlace", at = @At("HEAD"))
+    private void organellium$entrarDoPlace(net.minecraft.world.level.WorldGenLevel nivel,
+                                           net.minecraft.util.RandomSource azar,
+                                           OreConfiguration config,
+                                           double d0, double d1, double d2, double d3,
+                                           double d4, double d5,
+                                           int a, int b, int c, int d, int e,
+                                           CallbackInfoReturnable<Boolean> cir) {
+        if (!MenasSombra.enDoPlace()) {
+            return;
+        }
+        MenasSombra.entrarDoPlace(nivel, azar, config, d0, d1, d2, d3, d4, d5, a, b, c, d, e);
+    }
+
+    @Inject(method = "doPlace", at = @At("RETURN"))
+    private void organellium$salirDoPlace(net.minecraft.world.level.WorldGenLevel nivel,
+                                          net.minecraft.util.RandomSource azar,
+                                          OreConfiguration config,
+                                          double d0, double d1, double d2, double d3,
+                                          double d4, double d5,
+                                          int a, int b, int c, int d, int e,
+                                          CallbackInfoReturnable<Boolean> cir) {
+        if (!MenasSombra.enDoPlace()) {
+            return;
+        }
+        MenasSombra.salirDoPlace(nivel, cir.getReturnValueZ());
     }
 }

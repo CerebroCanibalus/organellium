@@ -108,11 +108,15 @@ public final class MenaGenerador {
         return List.of();
     }
 
-    /** [DELTA] El port de `OreFeature.doPlace`. (o_-) */
-    private static List<Escritura> doPlace(Nivel nivel, RandomSource rng, OreConfiguration cfg,
-                                           double x0, double x1, double z0, double z1,
-                                           double y0, double y1,
-                                           int xMin, int yMin, int zMin, int xSpan, int ySpan) {
+    /**
+     * [DELTA] El port de `OreFeature.doPlace`. <b>Public a proposito</b>: el BISECT de la sombra
+     * lo llama con los mismos argumentos que vanilla ya calculo, para separar un fallo de la
+     * cabecera de `place` (3 sorteos + bucle de `getHeight`) de un fallo del walk. (o_-)
+     */
+    public static List<Escritura> doPlace(Nivel nivel, RandomSource rng, OreConfiguration cfg,
+                                          double x0, double x1, double z0, double z1,
+                                          double y0, double y1,
+                                          int xMin, int yMin, int zMin, int xSpan, int ySpan) {
         int j = cfg.size;
         double[] a = new double[j * 4];
         for (int k = 0; k < j; k++) {
