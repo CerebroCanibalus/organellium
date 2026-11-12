@@ -415,7 +415,12 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // hacia una lectura de ThreadLocal por cada `setBlock`, aunque nadie capturase. Es coste
             // puro en la ruta mas caliente del worldgen. Gateada: con la bandera apagada NI SE APLICA.
             Map.entry("team.visceral.organellium.worldgen.mixin.server.WorldGenRegionCapturaMixin",
-            "organellium.features.captura"));
+            "organellium.features.captura"),
+            // [DELTA] (2026-11-12) Fase 1 de las menas en GPU: el ORACULO corre al lado de
+            // vanilla y se comparan las escrituras (difs=0). Diagnostico puro: con la
+            // bandera apagada el mixin NI SE APLICA. (o_-)
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.OreFeatureSombraMixin",
+            "organellium.menas.sombra"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

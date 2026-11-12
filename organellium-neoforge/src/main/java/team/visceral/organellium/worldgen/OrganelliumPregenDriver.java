@@ -945,6 +945,13 @@ public final class OrganelliumPregenDriver {
         // [DELTA] (2026-10-28) Reparto de MENAS: predicado vs geometria+escritura. Decide si el kernel
         // de Polisoma necesita el snapshot de bloques en VRAM o no. (o_-)
         LOGGER.info("[Pregen] {}", team.visceral.organellium.polisoma.PolisomaSonda.reparto());
+        // [DELTA] (2026-11-12) SOMBRA DE LAS MENAS: el veredicto de la Fase 1 (`difs=0` o no).
+        // Sin esta linea, "no hubo diferencias" y "el mixin no se aplico" son indistinguibles
+        // (landmine 30). El `comparadas=` es la prueba de que corrio. (o_-)
+        if (team.visceral.organellium.worldgen.features.MenasSombra.ON) {
+            LOGGER.info("[Pregen] SOMBRAMENAS {}",
+                    team.visceral.organellium.worldgen.features.MenasSombra.resumen());
+        }
         // [DELTA] (2026-10-29) Reparto de SALIDAS de monster room: que condicion mata cada llamada. (x_x)
         LOGGER.info("[Pregen] {}", team.visceral.organellium.worldgen.MonsterRoomSonda.resumen());
         // [DELTA] (2026-10-28) mision #3: acierto del memo de altura (0/0 con la bandera OFF).

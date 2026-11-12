@@ -665,6 +665,12 @@ neoForge {
             providers.systemProperty("organellium.features.iocenso").orNull?.let {
                 systemProperty("organellium.features.iocenso", it)
             }
+            // [DELTA] (2026-11-12) SOMBRA DE LAS MENAS (Fase 1 de ADR-0023): el oraculo corre al lado
+            // de vanilla y se comparan las escrituras. DIAGNOSTICO: solo la zona de `runClient` (el
+            // banco de pregen), que es donde se mide. (o_-)
+            providers.systemProperty("organellium.menas.sombra").orNull?.let {
+                systemProperty("organellium.menas.sombra", it)
+            }
             // [DELTA] (2026-10-28) PRODUCTO DE LECTURAS: memo de getBlockState por region.
             // Medido: 17 M resoluciones de chunk para 10,8 M lecturas (1,57 por lectura). (o_-)
             providers.systemProperty("organellium.features.chunkmemo").orNull?.let {
