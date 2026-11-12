@@ -297,7 +297,9 @@ public final class ArbolesConector {
         // `StraightTrunkPlacer`. Cualquier otra combinacion (roble grande, acacia, roble oscuro,
         // jungla, cerezo, manglar...) NO se toca: `decidir` devuelve null y el chunk lo dibuja
         // vanilla entero, que es correcto y no arriesga la forma. (o_-)
-        if (!(placer instanceof StraightTrunkPlacer)) {
+        // OJO: el corte va DESPUES de los tres sorteos de arriba: si se hiciera antes, el replay del
+        // RNG del predictor se desviaria y TODAS las posiciones siguientes serian humo. (x_x)
+        if (!soportado(placer, copa)) {
             return null;
         }
         int forma;
@@ -338,6 +340,36 @@ public final class ArbolesConector {
                 base.getX() - MARGEN, nivel.getMinBuildHeight(), base.getZ() - MARGEN,
                 base.getX() + MARGEN, nivel.getMaxBuildHeight() - 1, base.getZ() + MARGEN);
         return new Decision(peticion, tronco, hoja);
+    }
+
+    /**
+     * [DELTA] (2026-11-11) QUE ARBOLES SABE DIBUJAR EL CAMINO GPU. Landmine 101: antes el corte
+     * vivia dentro de `decidir`, o sea DESPUES de que el predictor hubiera pedido el lote; esos
+     * chunks se caian al respaldo y encima recalculaban en CPU lo ya apuntado (60,5 -> 43,7 ch/s).
+     * El predictor consulta esto ANTES de predecir y, si el chunk tiene un tipo que no se soporta,
+     * no predice nada: el chunk va directo a vanilla, sin ventana y sin respaldo. (^o^)
+     *
+     * <p>Lo que se soporta es exactamente lo que se porto: `StraightTrunkPlacer` con
+     * `BlobFoliagePlacer` (roble/abedul), `SpruceFoliagePlacer` (abeto) o `PineFoliagePlacer` (pino).
+     * Acacia, roble oscuro, roble grande, jungla, cerezo y manglar quedan fuera a proposito.</p>
+     */
+    public static boolean soportado(TreeConfiguration config) {
+        return config != null && soportado(config.trunkPlacer, config.foliagePlacer);
+    }
+
+    /** La regla, sin `TreeConfiguration`, para que la puerta la pueda medir con placers sueltos. (o_-) */
+    static boolean soportado(TrunkPlacer placer, FoliagePlacer copa) {
+        // SE COMPARA LA CLASE EXACTA, NO `instanceof`. `FancyFoliagePlacer` y `BushFoliagePlacer`
+        // HEREDAN de `BlobFoliagePlacer` pero dibujan otra cosa (roble grande / arbusto): con
+        // `instanceof` se habrian colado y habrian salido con la forma del roble normal. Lo cazo
+        // `ArbolesSoportadosTest`. (x_x)
+        if (placer == null || copa == null || placer.getClass() != StraightTrunkPlacer.class) {
+            return false;
+        }
+        Class<?> c = copa.getClass();
+        return c == BlobFoliagePlacer.class
+                || c == SpruceFoliagePlacer.class
+                || c == PineFoliagePlacer.class;
     }
 
     /** Dos peticiones describen el mismo arbol? Todo lo que entra en el kernel, campo a campo. (o_-) */
