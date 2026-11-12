@@ -2157,7 +2157,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // gametests. (o_-)
             listOf(
                 "organellium.g0",
-                "organellium.g0.cada"
+                "organellium.g0.cada",
+                // [DELTA] (2026-11-11) El kill-switch de los ruidos en VRAM (ON por defecto desde
+                // hoy): sin esta linea un gametest no podria APAGARLO (N22), y con el camino
+                // puesto su fallo se ve como un WARN, no como un flag sin efecto. (o_-)
+                "organellium.reglas.ruidos.vram"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }
@@ -2321,7 +2325,11 @@ systemProperty("organellium.vertigo.minQueue", providers.systemProperty("organel
             // (o_-)
             listOf(
                 "organellium.g0",
-                "organellium.g0.cada"
+                "organellium.g0.cada",
+                // [DELTA] (2026-11-11) El kill-switch de los ruidos en VRAM (ON por defecto desde
+                // hoy): sin esta linea un gametest no podria APAGARLO (N22), y con el camino
+                // puesto su fallo se ve como un WARN, no como un flag sin efecto. (o_-)
+                "organellium.reglas.ruidos.vram"
             ).forEach { key ->
                 providers.systemProperty(key).orNull?.let { systemProperty(key, it) }
             }

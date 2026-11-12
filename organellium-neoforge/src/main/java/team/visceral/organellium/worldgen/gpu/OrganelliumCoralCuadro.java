@@ -1472,19 +1472,38 @@ public final class OrganelliumCoralCuadro {
             !"false".equalsIgnoreCase(System.getProperty("organellium.coral.reglas", "true"));
 
     /**
-     * [DELTA] (2026-11-01) LOS RUIDOS DE COLUMNA NO BAJAN AL HOST (default OFF hasta su A/B).
+     * [DELTA] (2026-11-01) LOS RUIDOS DE COLUMNA NO BAJAN AL HOST. <b>ON por defecto desde el
+     * 11-11</b> (era OFF "hasta su A/B"; el A/B se hizo y paga).
      *
      * <p>Con la bandera, el lote de DFCL que da `gSup`/`gSupSec`/`gNodos` se queda en VRAM y el
-     * kernel de reglas lo copia en el device esperando al EVENTO del lote. Quita `esperaRuidosCol`
-     * (19 ms/celda medidos con G0, 01-11). Requiere `lote.async` (es el que encola) y precision
-     * fp64: en fp32 el kernel de tablas leeria `double` de un buffer de `float`. (o_-)
+     * kernel de reglas lo copia en el device esperando al EVENTO del lote. Ese readback era
+     * **la ULTIMA espera grande de la celda**: de los cinco round-trips que se suponian, cuatro
+     * ya estaban fusionados y este solo medía 18-31 ms/celda (G0, 11-11).
+     *
+     * <p><b>MEDIDO (A/B pareado, 3 reps, misma sesion, r8, 512 chunks)</b>:
+     * {@code esperaRuidosCol} 17,9-31,2 -> <b>0</b>, {@code reglas} 34,7-48,0 -> 18,9-22,3,
+     * {@code cosecharEncolar} 48,2-67,0 -> 35,7-38,7 y la tasa 54,2 -> <b>62,0 ch/s (+14,4 %)</b>.
+     * Es LATENCIA de host parado, no computo: el device nunca se paro (landmine 82).
+     *
+     * <p>Requiere precision fp64: en fp32 el kernel de tablas leeria `double` de un buffer de
+     * `float`, asi que el camino se APAGA solo (y lo dice, una vez, con nombre propio). Tambien se
+     * apaga solo a los 2 fallos (landmine 81: el respaldo de CPU cuesta una celda doble). (^o^)
      */
     private static final boolean RUIDOS_VRAM = OrganelliumFlags.getBoolean(
-            "organellium.reglas.ruidos.vram", false);
+            "organellium.reglas.ruidos.vram", true);
 
     /** [DELTA] (2026-11-01) Fallos del camino de VRAM (a los 2 se apaga: ver landmine 81). (x_x) */
     private static final java.util.concurrent.atomic.AtomicInteger FALLOS_VRAM =
             new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * [DELTA] (2026-11-11) QUE CAMINO CORRIO, DICHO UNA VEZ (L9). Sin esta linea, "ruidos en VRAM"
+     * y "ruidos bajando al host" se distinguen solo por un tramo del `[g0]` que puede no estar
+     * encendido. Y el silencio tiene DOS causas distintas: fp32 (el kernel leeria floats como
+     * doubles) o los fallos. (o_-)
+     */
+    private static final java.util.concurrent.atomic.AtomicBoolean AVISO_VRAM =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     /** [DELTA] (2026-11-01) El camino de VRAM se apago solo para el resto del proceso. (o_-) */
     private static volatile boolean VRAM_APAGADO = false;
@@ -2277,6 +2296,16 @@ public final class OrganelliumCoralCuadro {
         // el kernel de reglas vuelve a subir. Con el lote en VRAM el host solo despacha y la espera
         // la hace la GPU en el `event_wait_list` de las copias (L1: se quita la barrera). (o_O)
         boolean ruidosVram = RUIDOS_VRAM && !VRAM_APAGADO && !OrganelliumDfClCompiler.FP32;
+        // [DELTA] (2026-11-11) EL CAMINO EFECTIVO, DICHO UNA VEZ (L9). Tres causas distintas de
+        // que esto salga `false` (flag apagado, fp32, fallos previos) y ninguna deja rastro hoy:
+        // el tramo `reglasRuidosVram` solo aparece con `-Dorganellium.g0=true`. (o_-)
+        if (AVISO_VRAM.compareAndSet(false, true)) {
+            org.slf4j.LoggerFactory.getLogger("Organellium-GPU").info(
+                    "[W-GPU reglas] ruidos de columna: pedido={} apagadoPorFallos={} fp32={}"
+                            + " => camino={}",
+                    RUIDOS_VRAM, VRAM_APAGADO, OrganelliumDfClCompiler.FP32,
+                    ruidosVram ? "vram (sin readback)" : "readback al host");
+        }
         OrganelliumGpuDfKernels.Lote ruidosEnVuelo =
                 (OrganelliumGpuDfKernels.LOTE_ASYNC || ruidosVram)
                         ? OrganelliumCoralRuidosGpu.columnasVariasEncolar(pedidos, colX, colZ,
