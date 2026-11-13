@@ -420,14 +420,7 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // vanilla y se comparan las escrituras (difs=0). Diagnostico puro: con la
             // bandera apagada el mixin NI SE APLICA. (o_-)
             Map.entry("team.visceral.organellium.worldgen.mixin.server.OreFeatureSombraMixin",
-            "organellium.menas.sombra"),
-            // [DELTA] (2026-11-12) Fase 2 de las menas: el walk en el device. Los DOS
-            // mixins del lote (el que cancela vanilla y el que vacia) comparten bandera:
-            // uno sin el otro dejaria venas apuntadas y nunca aplicadas. (x_x)
-            Map.entry("team.visceral.organellium.worldgen.mixin.server.OreFeatureMenasGpuMixin",
-            "organellium.menas.gpu"),
-            Map.entry("team.visceral.organellium.worldgen.mixin.server.PlacedFeatureLoteMixin",
-            "organellium.menas.gpu"));
+            "organellium.menas.sombra"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

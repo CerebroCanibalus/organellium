@@ -676,17 +676,6 @@ neoForge {
             providers.systemProperty("organellium.menas.sombra.modo").orNull?.let {
                 systemProperty("organellium.menas.sombra.modo", it)
             }
-            // [DELTA] (2026-11-12) FASE 2: el walk de las menas en el device. Con esto apagado
-            // el mixin NI SE APLICA y las menas van por vanilla, asi que el A/B tiene dos brazos
-            // de verdad. (o_-)
-            providers.systemProperty("organellium.menas.gpu").orNull?.let {
-                systemProperty("organellium.menas.gpu", it)
-            }
-            // [DELTA] (2026-11-12) La puerta del enganche: el oraculo calcula la vena ANTES de
-            // aplicarla y se compara con lo aplicado. Diagnostico. (x_x)
-            providers.systemProperty("organellium.menas.gpu.verificar").orNull?.let {
-                systemProperty("organellium.menas.gpu.verificar", it)
-            }
             // [DELTA] (2026-10-28) PRODUCTO DE LECTURAS: memo de getBlockState por region.
             // Medido: 17 M resoluciones de chunk para 10,8 M lecturas (1,57 por lectura). (o_-)
             providers.systemProperty("organellium.features.chunkmemo").orNull?.let {

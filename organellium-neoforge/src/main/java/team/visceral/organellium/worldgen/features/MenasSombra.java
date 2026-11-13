@@ -264,9 +264,6 @@ public final class MenasSombra {
         // [DELTA] (2026-11-12) CON EL KERNEL ENCENDIDO ESTA SOMBRA NO MIDE NADA: `MenasLote`
         // CANCELA vanilla, asi que comparar "lo que escribio vanilla" contra el oraculo daria
         // diferencias que no existen (vanilla no corre). Se apaga en vez de mentir. (x_x)
-        if (MenasLote.ON) {
-            return;
-        }
         Foto f = new Foto();
         f.caja = Caja.de(cfg, origen);
         f.origen = origen.immutable();
@@ -401,9 +398,6 @@ public final class MenasSombra {
                                      double d5, int xMin, int yMin, int zMin, int xSpan,
                                      int ySpan) {
         // [DELTA] Mismo motivo que en `entrar`: con el kernel encendido, `doPlace` no corre. (x_x)
-        if (MenasLote.ON) {
-            return;
-        }
         FotoGorda f = new FotoGorda();
         // [DELTA] Mismo margen 2 que en `place`: `xHi` no esta topado por la cota superior. (o_-)
         f.caja = new Caja(xMin - 2, yMin - 2, zMin - 2, xSpan + 5, ySpan + 5, xSpan + 5);
@@ -631,8 +625,8 @@ public final class MenasSombra {
 
     /** [DELTA] (2026-11-12) El veredicto, para el log del pregen. (o_-) */
     public static String resumen() {
-        if (!ON || MenasLote.ON) {
-            return MenasLote.ON ? "sombra=off(menas.gpu encendido)" : "sombra=off";
+        if (!ON) {
+            return "sombra=off";
         }
         // [DELTA] (2026-11-12) UNA PUERTA QUE NO COMPARA NADA NO ES UNA PUERTA: si se compararon
         // colocaciones pero CERO decisiones, el `difs=0` es humo y se dice en voz alta. Es la
