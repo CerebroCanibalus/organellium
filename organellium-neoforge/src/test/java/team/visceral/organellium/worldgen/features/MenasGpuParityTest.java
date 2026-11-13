@@ -142,6 +142,23 @@ class MenasGpuParityTest {
                 "[MenasGpuParityTest] lote de %d: %.3f ms por despacho (%.1f us/vena)",
                 chico, ns5 / 1.0e6, ns5 / 1000.0 / chico));
 
+        // [DELTA] (2026-11-13) LA CURVA DE ESCALADO: el mismo trabajo con 4x y 16x mas work-items.
+        // Si el coste por vena se desploma, el problema es que el despacho no llena la GPU y no que
+        // el device este ocupado. Es lo que decide si merece la pena partir la vena en sub-esferas.
+        for (int mult : new int[]{4, 16}) {
+            List<MenasGpu.Peticion> grande = new ArrayList<>(peticiones.size() * mult);
+            for (int m = 0; m < mult; m++) {
+                grande.addAll(peticiones);
+            }
+            MenasGpu.producirDirecto(grande, MIN_Y, MAX_Y);
+            long tg = System.nanoTime();
+            MenasGpu.producirDirecto(grande, MIN_Y, MAX_Y);
+            long nsg = System.nanoTime() - tg;
+            System.out.println(String.format(java.util.Locale.ROOT,
+                    "[MenasGpuParityTest] lote de %d: %.2f ms (%.1f us/vena)",
+                    grande.size(), nsg / 1.0e6, nsg / 1000.0 / grande.size()));
+        }
+
         int declinadas = 0;
         int celdasComparadas = 0;
         int difs = 0;

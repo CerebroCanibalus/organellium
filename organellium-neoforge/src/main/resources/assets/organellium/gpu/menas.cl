@@ -23,10 +23,10 @@
 // multiplicacion por 2^-53, que es exacta (potencia de dos), asi que es bit-a-bit reproducible.
 //
 // LIMITES: `size <= 64` y `xSpan*ySpan*xSpan <= MENA_BITS`. Una vena que no quepa NO se trunca: se
-// marca en `cuentas` con -1 y la CPU la recalcula con el oraculo. Un resultado a medias es peor que
+// marca en `salida[baseCuentas + v]` con -1 y la CPU la recalcula. Un resultado a medias es peor
 // uno lento. Lo mismo si desborda el carril del buffer de salida.
 //
-// SALIDA: 4 ints por celda: (x, y, z, vena). El orden DENTRO de la vena es el del recorrido, y el
+// SALIDA: 4 ints por celda (x, y, z, vena) y, DETRAS, un int por vena con su cuenta El orden DENTRO de la vena es el del recorrido, y el
 // orden ENTRE venas es el del indice, que es el que la CPU necesita para aplicar en el orden de
 // decoracion. (^o^)
 //
@@ -86,9 +86,9 @@ inline int mena_floor(double x) {
 __kernel void menas(__global int* paramsI,
                     __global double* paramsD,
                     __global long* paramsL,
-                    __global int* cuentas,
                     __global int* salida,
                     int n,
+                    int baseCuentas,
                     int mundoMinY,
                     int mundoMaxY,
                     __global float* sintab,
@@ -102,7 +102,7 @@ __kernel void menas(__global int* paramsI,
     if (v == 0) {
         metas[3] = 77;
     }
-    cuentas[v] = 0;
+    salida[baseCuentas + v] = 0;
 
     int b = v * 8;
     int xMin = paramsI[b + 0];
@@ -125,7 +125,7 @@ __kernel void menas(__global int* paramsI,
     // [DELTA] La vena que no cabe se declina SIN trabajar: el -1 es el contrato con la CPU. (o_-)
     if (size <= 0 || size > MENA_SIZE_MAX || xSpan <= 0 || ySpan <= 0
             || ((long) xSpan) * ((long) ySpan) * ((long) xSpan) > (long) MENA_BITS) {
-        cuentas[v] = -1;
+        salida[baseCuentas + v] = -1;
         atomic_inc(&metas[1]);
         return;
     }
@@ -232,7 +232,7 @@ __kernel void menas(__global int* paramsI,
                     // si un `size` raro lo sacara, esto lo declina en vez de escribir fuera del
                     // BitSet (memoria privada: seria corrupcion silenciosa). (x_x)
                     if (idx < 0 || idx >= MENA_BITS) {
-                        cuentas[v] = -1;
+                        salida[baseCuentas + v] = -1;
                         atomic_inc(&metas[1]);
                         return;
                     }
@@ -245,7 +245,7 @@ __kernel void menas(__global int* paramsI,
                     if (puesto >= cap) {
                         // [DELTA] Desborde del carril: la vena entera se declina y la CPU la
                         // recalcula. Nunca se trunca en silencio. (mu_mu)
-                        cuentas[v] = -1;
+                        salida[baseCuentas + v] = -1;
                         atomic_inc(&metas[1]);
                         return;
                     }
@@ -260,6 +260,6 @@ __kernel void menas(__global int* paramsI,
         }
     }
 
-    cuentas[v] = puesto;
+    salida[baseCuentas + v] = puesto;
     atomic_add(&metas[0], puesto);
 }

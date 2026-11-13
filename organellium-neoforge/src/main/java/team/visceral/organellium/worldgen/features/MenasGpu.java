@@ -86,6 +86,8 @@ public final class MenasGpu {
      * pase se declina (`cuentas[v] = -1`) y la CPU la recalcula. Medido en el censo: 79 celdas de
      * media por vena y ~650 en las grandes de `size=64`. (x_x)
      */
+    /** [DELTA] Leer las metas cuesta un round-trip: solo cuando se esta midiendo. (o_-) */
+    private static final boolean LEER_METAS = Boolean.getBoolean("organellium.menas.metas");
     public static final int CAP_POR_VENA =
             Math.max(256, Integer.getInteger("organellium.menas.capPorVena", 1024));
 
@@ -336,7 +338,8 @@ public final class MenasGpu {
             totalInts += cap[i] * PASO_CELDA;
         }
 
-        Taller t = taller(dev, prog, n, totalInts);
+        // [DELTA] + n: las cuentas viajan DETRAS de las celdas en el mismo buffer. (o_-)
+        Taller t = taller(dev, prog, n, totalInts + n);
         if (t == null) {
             return null;
         }
@@ -411,9 +414,9 @@ public final class MenasGpu {
             clSetKernelArg1p(t.kernel, 0, t.bufI);
             clSetKernelArg1p(t.kernel, 1, t.bufD);
             clSetKernelArg1p(t.kernel, 2, t.bufL);
-            clSetKernelArg1p(t.kernel, 3, t.bufCuentas);
-            clSetKernelArg1p(t.kernel, 4, t.bufSalida);
-            clSetKernelArg1i(t.kernel, 5, n);
+            clSetKernelArg1p(t.kernel, 3, t.bufSalida);
+            clSetKernelArg1i(t.kernel, 4, n);
+            clSetKernelArg1i(t.kernel, 5, totalInts);
             clSetKernelArg1i(t.kernel, 6, mundoMinY);
             clSetKernelArg1i(t.kernel, 7, mundoMaxY);
             clSetKernelArg1p(t.kernel, 8, t.bufSin);
@@ -427,21 +430,14 @@ public final class MenasGpu {
                 return null;
             }
 
-            // [DELTA] La PRIMERA lectura bloqueante ya espera al kernel (cola in-order): no hace
-            // falta `clFinish`. Landmine 25: blocking=true es mucho mas barato que false + finish.
-            ByteBuffer hc = t.hostCuentas;
-            hc.clear();
-            hc.limit(n * 4);
-            if (clEnqueueReadBuffer(cola, t.bufCuentas, true, 0L, hc,
-                    (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
-                fallar("read cuentas", -1);
-                return null;
-            }
-            IntBuffer vc = hc.asIntBuffer();
-
+            // [DELTA] (2026-11-13) UNA SOLA LECTURA. Antes eran TRES bloqueantes (`cuentas`,
+            // `salida`, `metas`) y en WDDM cada una fuerza un flush + espera de ~100 us: eso era
+            // el coste FIJO de 0,28 ms por despacho con el device ocioso, que multiplicado por
+            // 15 despachos/chunk se come todo el ahorro. Las cuentas viajan DETRAS de las celdas
+            // en el mismo buffer, asi que se traen en la misma llamada. (x_x)
             ByteBuffer hs = t.hostSalida;
             hs.clear();
-            hs.limit(totalInts * 4);
+            hs.limit((totalInts + n) * 4);
             if (clEnqueueReadBuffer(cola, t.bufSalida, true, 0L, hs,
                     (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
                 fallar("read salida", -1);
@@ -449,23 +445,23 @@ public final class MenasGpu {
             }
             IntBuffer vs = hs.asIntBuffer();
 
-            ByteBuffer hmt = t.hostMetas;
-            hmt.clear();
-            hmt.limit(32);
-            if (clEnqueueReadBuffer(cola, t.bufMetas, true, 0L, hmt,
-                    (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
-                fallar("read metas", -1);
-                return null;
+            // [DELTA] Las metas son DIAGNOSTICO: se leen solo si alguien las pidio. En el camino
+            // caliente no valen un round-trip. (o_-)
+            if (LEER_METAS) {
+                ByteBuffer hmt = t.hostMetas;
+                hmt.clear();
+                hmt.limit(32);
+                if (clEnqueueReadBuffer(cola, t.bufMetas, true, 0L, hmt,
+                        (PointerBuffer) null, (PointerBuffer) null) == CL_SUCCESS) {
+                    IntBuffer vm = hmt.asIntBuffer();
+                    ultimoDeclinadas = vm.get(1);
+                    ultimoCanario = vm.get(3);
+                }
             }
-            IntBuffer vm = hmt.asIntBuffer();
-            ultimoCeldas = vm.get(0);
-            ultimoDeclinadas = vm.get(1);
-            ultimoCanario = vm.get(3);
-
             List<int[]> out = new ArrayList<>(n);
             int total = 0;
             for (int v = 0; v < n; v++) {
-                int c = vc.get(v);
+                int c = vs.get(totalInts + v);
                 if (c < 0) {
                     declinadas.incrementAndGet();
                     out.add(null);
@@ -482,6 +478,7 @@ public final class MenasGpu {
                 total += c;
             }
             celdas.addAndGet(total);
+            ultimoCeldas = total;
             despachos.incrementAndGet();
             leerBytes.addAndGet(totalInts * 4L);
             return out;
