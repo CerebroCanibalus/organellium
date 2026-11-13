@@ -340,7 +340,7 @@ public final class MenasGpu {
         if (t == null) {
             return null;
         }
-        long cola = dev.colaHilo();
+        long cola = dev.colaMenas();
 
         ByteBuffer hi = t.hostI;
         hi.clear();
@@ -578,8 +578,8 @@ public final class MenasGpu {
                 fallar("createBuffer sin", t.err.get(0));
                 return null;
             }
-            long cola = dev.colaHilo();
-            if (clEnqueueWriteBuffer(cola, t.bufSin, true, 0L, hs,
+            long colaSin = dev.colaMenas();
+            if (clEnqueueWriteBuffer(colaSin, t.bufSin, true, 0L, hs,
                     (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
                 fallar("write sin", -1);
                 clReleaseMemObject(t.bufSin);

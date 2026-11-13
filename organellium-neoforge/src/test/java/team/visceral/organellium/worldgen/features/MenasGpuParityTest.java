@@ -113,6 +113,35 @@ class MenasGpuParityTest {
         assertNotNull(gpu, "el kernel no devolvio nada: " + MenasGpu.motivoFallo());
         assertEquals(peticiones.size(), gpu.size(), "el kernel perdio venas por el camino");
 
+        // [DELTA] (2026-11-12) COSTE DEL DESPACHO, medido aqui y no con una corrida del banco: el
+        // primer despacho paga la compilacion del programa, asi que se calienta y se mide el
+        // segundo. Es la cifra que dice si el enganche puede pagar 15 despachos por chunk.
+        long caliente = System.nanoTime();
+        MenasGpu.producirDirecto(peticiones, MIN_Y, MAX_Y);
+        long ns = System.nanoTime() - caliente;
+        System.out.println(String.format(java.util.Locale.ROOT,
+                "[MenasGpuParityTest] coste: %.1f us/vena (%.2f ms el lote de %d, %d celdas)",
+                ns / 1000.0 / peticiones.size(), ns / 1.0e6, peticiones.size(),
+                MenasGpu.ultimoCeldas()));
+
+        // [DELTA] (2026-11-12) Y el MISMO trabajo con el tamano de lote que usa el juego (~5 venas):
+        // separa COSTE FIJO por despacho de coste por vena. Es el numero que decide si el enganche
+        // necesita lotes grandes o si el problema es el kernel. (x_x)
+        int chico = 5;
+        List<MenasGpu.Peticion> trozo = peticiones.subList(0, chico);
+        int reps = 20;
+        for (int i = 0; i < 3; i++) {
+            MenasGpu.producirDirecto(trozo, MIN_Y, MAX_Y);
+        }
+        long t5 = System.nanoTime();
+        for (int i = 0; i < reps; i++) {
+            MenasGpu.producirDirecto(trozo, MIN_Y, MAX_Y);
+        }
+        long ns5 = (System.nanoTime() - t5) / reps;
+        System.out.println(String.format(java.util.Locale.ROOT,
+                "[MenasGpuParityTest] lote de %d: %.3f ms por despacho (%.1f us/vena)",
+                chico, ns5 / 1.0e6, ns5 / 1000.0 / chico));
+
         int declinadas = 0;
         int celdasComparadas = 0;
         int difs = 0;

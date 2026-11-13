@@ -98,6 +98,17 @@ public final class OrganelliumGpuDevice {
     private final java.util.concurrent.ConcurrentHashMap<Thread, Long> colasBajada =
             new java.util.concurrent.ConcurrentHashMap<>();
     private volatile boolean bajadaAvisada;
+
+    /**
+     * [DELTA] (2026-11-12) COLA PROPIA DE LAS MENAS. Es G34 otra vez, con otro nombre: la cola del
+     * hilo la comparten los arboles, los carvers y la superficie, y una lectura BLOQUEANTE espera a
+     * TODO lo que haya delante. Medido en el primer A/B del enganche: 10 despachos por chunk a
+     * ~2,5 ms de espera cada uno = +21 ms/chunk, o sea un 93 % MAS LENTO que vanilla. Con cola
+     * dedicada la espera es solo la de nuestro kernel. (x_x)
+     */
+    private final java.util.concurrent.ConcurrentHashMap<Thread, Long> colasMenas =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile boolean menasAvisada;
     private volatile boolean colaHiloAvisada = false;
 
     /**
@@ -452,6 +463,39 @@ public final class OrganelliumGpuDevice {
         return q;
     }
 
+    /**
+     * [DELTA] (2026-11-12) La cola de las menas: dedicada, por hilo, y SEPARADA de la del hilo para
+     * que nuestra lectura bloqueante no espere el trabajo de otro subsistema. Si la creacion falla
+     * se cae a la del hilo: peor, pero correcto. (o_-)
+     */
+    public long colaMenas() {
+        if (queue == 0) {
+            return colaHilo();
+        }
+        Thread yo = Thread.currentThread();
+        Long ya = colasMenas.get(yo);
+        if (ya != null) {
+            return ya;
+        }
+        podarColasDeHilosMuertos();
+        IntBuffer qErr = BufferUtils.createIntBuffer(1);
+        long q = clCreateCommandQueue(context, device, 0L, qErr);
+        if (q == 0 || qErr.get(0) != CL_SUCCESS) {
+            if (!menasAvisada) {
+                menasAvisada = true;
+                LOGGER.warn("[W-GPU] cola de menas fallo (err={}): se usa la del hilo",
+                        qErr.get(0));
+            }
+            return colaHilo();
+        }
+        Long antes = colasMenas.putIfAbsent(yo, q);
+        if (antes != null) {
+            clReleaseCommandQueue(q);      // otro hilo gano la carrera: no se filtra el handle
+            return antes;
+        }
+        return q;
+    }
+
     /** [DELTA] (2026-10-26) Suelta las colas de hilos terminados (rondas de un mundo descargado). */
     private void podarColasDeHilosMuertos() {
         for (var e : colasHilo.entrySet()) {
@@ -463,6 +507,15 @@ public final class OrganelliumGpuDevice {
         }
         for (var e : colasBajada.entrySet()) {
             if (!e.getKey().isAlive() && colasBajada.remove(e.getKey(), e.getValue())) {
+                if (e.getValue() != 0) {
+                    clReleaseCommandQueue(e.getValue());
+                }
+            }
+        }
+        // [DELTA] (2026-11-12) Y las de menas: una cola por hilo sin poda es una fuga nativa por
+        // cada hilo de worldgen que muere (landmine 41, el mismo patron). (x_x)
+        for (var e : colasMenas.entrySet()) {
+            if (!e.getKey().isAlive() && colasMenas.remove(e.getKey(), e.getValue())) {
                 if (e.getValue() != 0) {
                     clReleaseCommandQueue(e.getValue());
                 }
