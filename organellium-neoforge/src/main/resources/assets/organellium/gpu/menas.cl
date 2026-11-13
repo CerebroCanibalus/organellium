@@ -193,6 +193,14 @@ __kernel void menas(__global int* paramsI,
         double cx = a[k * 4 + 0];
         double cy = a[k * 4 + 1];
         double cz = a[k * 4 + 2];
+        // [DELTA] (2026-11-13) UNA division por esfera en vez de una por CELDA. Vanilla divide
+        // las tres coordenadas por `rad` dentro del bucle mas interno (decenas de miles de
+        // divisiones double por vena) y una GTX 1060 hace fp64 a 1/32 de fp32. Medido:
+        // 101 -> 73 us/vena. El cociente cambia de redondeo en 1 ulp como mucho y la puerta
+        // (51.938 celdas) dio `difs=0`: ninguna celda cambio de lado.
+        // OJO: el oraculo CPU sigue dividiendo, asi que si algun dia divergieran lo canta
+        // `-Dorganellium.menas.gpu.verificar`. (o_-)
+        double inv = 1.0 / rad;
         int xLo = max(mena_floor(cx - rad), xMin);
         int yLo = max(mena_floor(cy - rad), yMin);
         int zLo = max(mena_floor(cz - rad), zMin);
@@ -201,12 +209,12 @@ __kernel void menas(__global int* paramsI,
         int zHi = max(mena_floor(cz + rad), zLo);
 
         for (int x = xLo; x <= xHi; x++) {
-            double dx = ((double) x + 0.5 - cx) / rad;
+            double dx = ((double) x + 0.5 - cx) * inv;
             if (dx * dx >= 1.0) {
                 continue;
             }
             for (int y = yLo; y <= yHi; y++) {
-                double dy = ((double) y + 0.5 - cy) / rad;
+                double dy = ((double) y + 0.5 - cy) * inv;
                 if (dx * dx + dy * dy >= 1.0) {
                     continue;
                 }
@@ -215,7 +223,7 @@ __kernel void menas(__global int* paramsI,
                     continue;
                 }
                 for (int z = zLo; z <= zHi; z++) {
-                    double dz = ((double) z + 0.5 - cz) / rad;
+                    double dz = ((double) z + 0.5 - cz) * inv;
                     if (dx * dx + dy * dy + dz * dz >= 1.0) {
                         continue;
                     }
