@@ -72,8 +72,8 @@ public final class MenasGpu {
 
     private static final String RECURSO = "/assets/organellium/gpu/menas.cl";
 
-    /** ints por vena en `paramsI` (ver cabecera del .cl). (o_-) */
-    public static final int PASO_I = 6;
+    /** ints por vena en `paramsI`: xMin,yMin,zMin,xSpan,ySpan,size,base,cap. (o_-) */
+    public static final int PASO_I = 8;
     /** doubles por vena en `paramsD`: d0..d5. (o_-) */
     public static final int PASO_D = 6;
     /** longs por vena en `paramsL`: seedLo, seedHi. (o_-) */
@@ -89,7 +89,18 @@ public final class MenasGpu {
     public static final int CAP_POR_VENA =
             Math.max(256, Integer.getInteger("organellium.menas.capPorVena", 1024));
 
-    /** Venas por sub-lote: acota el buffer de salida a CAP_POR_VENA * esto. (o_-) */
+    /**
+     * [DELTA] (2026-11-12) Celdas que se le reservan a UNA vena segun su talla. Antes eran 1024
+     * fijas para todas: con un lote de 16 venas eso son 131 KB de lectura por despacho para usar
+     * ~20. La formula sale de lo medido (size 4 -> 2, 9 -> 8, 33 -> 120, 64 -> 702) con aire:
+     * si una vena lo pasa, se declina y la CPU la recalcula, asi que quedarse corto solo cuesta
+     * velocidad, nunca correccion. (o_-)
+     */
+    public static int capPara(int size) {
+        return Math.max(16, Math.min(CAP_POR_VENA, 8 + size * size / 3));
+    }
+
+    /** Techo de venas por sub-lote (el buffer de salida lo acota la suma de capacidades). (o_-) */
     private static final int MAX_LOTE =
             Math.max(64, Integer.getInteger("organellium.menas.lote", 512));
 
@@ -111,6 +122,12 @@ public final class MenasGpu {
     private static final AtomicLong declinadas = new AtomicLong();
     private static final AtomicLong celdas = new AtomicLong();
     private static final AtomicLong esperaNs = new AtomicLong();
+    /** [DELTA] Bytes que se traen del device: el numero que dice si la lectura pesa. (o_-) */
+    private static final AtomicLong leerBytes = new AtomicLong();
+
+    public static long leerBytes() {
+        return leerBytes.get();
+    }
 
     /** [DELTA] Diagnostico del ultimo despacho: lo que conto el DEVICE, no lo que conto el host. (x_x) */
     private static volatile int ultimoCeldas = -1;
@@ -176,17 +193,24 @@ public final class MenasGpu {
      * pero `Math.sin`/`Math.cos` de la cabecera no tienen garantia de bits en GPU. Asi el unico
      * calculo trigonometrico vive en la CPU y la igualdad con el oraculo es por construccion. (^o^)</p>
      */
-    public static Peticion peticionDe(OreConfiguration cfg, long seedLo, long seedHi,
-                                      BlockPos origen) {
-        // [DELTA] Una vena con `discardChanceOnAirExposure > 0` NO puede ir al kernel: con esa
-        // chance cada celda que pasa el test consume un `nextFloat`, asi que la secuencia del PRNG
-        // depende de los DATOS y el device no puede reproducirla sin el mundo. Se declina aqui y el
-        // llamador la hace con el oraculo. Es la unica config de vanilla que lo usa, y son venas
-        // pequenas: no se pierde nada. (o_-)
-        if (cfg == null || cfg.discardChanceOnAirExposure > 0.0F) {
-            return null;
-        }
-        RandomSource rng = new WorldgenRandom(new XoroshiroRandomSource(seedLo, seedHi));
+    /**
+     * [DELTA] (2026-11-12) La CABECERA de `OreFeature.place`, pero consumiendo el `RandomSource`
+     * REAL. Dos cosas a la vez:
+     *
+     * <p><b>Los sorteos</b>: 1 `nextFloat` + 2 `nextInt(3)`, que es exactamente lo que gasta
+     * vanilla (lineas 28/36/37 del extract) antes de decidir nada.</p>
+     *
+     * <p><b>POR QUE TIENE QUE SER EL REAL Y NO UN CLON</b>: el `RandomSource` de una colocacion es
+     * COMPARTIDO con los modificadores de placement, y `InSquarePlacement` sortea
+     * `nextInt(16)` x2 POR CADA posicion, de forma perezosa dentro del mismo `stream.forEach`. Si
+     * cancelamos `place` sin gastar lo que vanilla gastaria, la colocacion siguiente de la MISMA
+     * feature sortea otra posicion y el yacimiento entero cambia de sitio. Fue el primer fallo del
+     * enganche y no se ve en ningun contador: se ve en que el mundo sale distinto. (x_x)</p>
+     *
+     * <p>El `Peticion` que sale lleva el estado POSTERIOR a la cabecera, que es lo que el kernel
+     * necesita para tirar el resto del walk el solo.</p>
+     */
+    public static Peticion cabecera(OreConfiguration cfg, RandomSource rng, BlockPos origen) {
         int size = cfg.size;
         float f = rng.nextFloat() * (float) Math.PI;
         float f1 = (float) size / 8.0F;
@@ -202,8 +226,33 @@ public final class MenasGpu {
         int i1 = origen.getZ() - Mth.ceil(f1) - i;
         int j1 = 2 * (Mth.ceil(f1) + i);
         int k1 = 2 * (2 + i);
-        long[] ahora = MenasSombra.semillaActual(rng);
-        return new Peticion(ahora[0], ahora[1], size, d0, d1, d2, d3, d4, d5, k, l, i1, j1, k1);
+        long[] post = MenasSombra.semillaActual(rng);
+        return new Peticion(post[0], post[1], size, d0, d1, d2, d3, d4, d5, k, l, i1, j1, k1);
+    }
+
+    /**
+     * [DELTA] (2026-11-12) El walk de vanilla consume `size` `nextDouble()` (uno por sub-bloque,
+     * ANTES de la poda). Cancelar `place` sin gastarlos descuadra el stream igual que la cabecera,
+     * asi que se gastan aqui: son dibujos de PRNG, no geometria. (o_-)
+     */
+    public static void walk(RandomSource rng, int size) {
+        for (int q = 0; q < size; q++) {
+            rng.nextDouble();
+        }
+    }
+
+    /**
+     * [DELTA] (2026-11-12) La vena a partir de una semilla CRUDA (sin `RandomSource` del mundo): la
+     * usa la puerta del kernel, que trabaja con semillas sueltas. En el juego se usa `cabecera`,
+     * que ademas gasta el stream de verdad. (o_-)
+     */
+    public static Peticion peticionDe(OreConfiguration cfg, long seedLo, long seedHi,
+                                      BlockPos origen) {
+        if (cfg == null || cfg.discardChanceOnAirExposure > 0.0F) {
+            return null;
+        }
+        RandomSource rng = new WorldgenRandom(new XoroshiroRandomSource(seedLo, seedHi));
+        return cabecera(cfg, rng, origen);
     }
 
     /**
@@ -274,13 +323,25 @@ public final class MenasGpu {
                                              List<Peticion> peticiones, int mundoMinY,
                                              int mundoMaxY) {
         int n = peticiones.size();
-        Taller t = taller(dev, prog, n);
+
+        // [DELTA] (2026-11-12) El PREFIJO: cada vena reserva `capPara(size)` celdas y su `base` es
+        // la suma de las anteriores, en INTS y ya por 4 (x, y, z, vena). Asi la lectura de vuelta
+        // es exactamente lo que se usa, no n * 1024. (^o^)
+        int[] base = new int[n];
+        int[] cap = new int[n];
+        int totalInts = 0;
+        for (int i = 0; i < n; i++) {
+            cap[i] = capPara(peticiones.get(i).size());
+            base[i] = totalInts;
+            totalInts += cap[i] * PASO_CELDA;
+        }
+
+        Taller t = taller(dev, prog, n, totalInts);
         if (t == null) {
             return null;
         }
         long cola = dev.colaHilo();
 
-        // 1) params: se escriben en el buffer de host de siempre y viajan con un write NO bloqueante.
         ByteBuffer hi = t.hostI;
         hi.clear();
         IntBuffer vi = hi.asIntBuffer();
@@ -290,13 +351,16 @@ public final class MenasGpu {
         ByteBuffer hl = t.hostL;
         hl.clear();
         LongBuffer vl = hl.asLongBuffer();
-        for (Peticion p : peticiones) {
+        for (int i = 0; i < n; i++) {
+            Peticion p = peticiones.get(i);
             vi.put(p.xMin());
             vi.put(p.yMin());
             vi.put(p.zMin());
             vi.put(p.xSpan());
             vi.put(p.ySpan());
             vi.put(p.size());
+            vi.put(base[i]);
+            vi.put(cap[i]);
             vd.put(p.d0());
             vd.put(p.d1());
             vd.put(p.d2());
@@ -313,13 +377,10 @@ public final class MenasGpu {
         hl.limit(n * PASO_L * 8);
         hl.position(0);
 
-        // 2) contadores a cero: el contenido de un buffer es INDEFINIDO entre despachos. (x_x)
         ByteBuffer hm = t.hostMetas;
         hm.clear();
         hm.limit(32);
         IntBuffer mv = hm.asIntBuffer();
-        // [DELTA] Se ponen a cero las OCHO plazas: con solo las cuatro primeras, `metas[4..7]`
-        // arrastraban el valor del despacho anterior y el diagnostico mentia. (x_x)
         for (int q = 0; q < 8; q++) {
             mv.put(q, 0);
         }
@@ -353,11 +414,10 @@ public final class MenasGpu {
             clSetKernelArg1p(t.kernel, 3, t.bufCuentas);
             clSetKernelArg1p(t.kernel, 4, t.bufSalida);
             clSetKernelArg1i(t.kernel, 5, n);
-            clSetKernelArg1i(t.kernel, 6, CAP_POR_VENA);
-            clSetKernelArg1i(t.kernel, 7, mundoMinY);
-            clSetKernelArg1i(t.kernel, 8, mundoMaxY);
-            clSetKernelArg1p(t.kernel, 9, t.bufSin);
-            clSetKernelArg1p(t.kernel, 10, t.bufMetas);
+            clSetKernelArg1i(t.kernel, 6, mundoMinY);
+            clSetKernelArg1i(t.kernel, 7, mundoMaxY);
+            clSetKernelArg1p(t.kernel, 8, t.bufSin);
+            clSetKernelArg1p(t.kernel, 9, t.bufMetas);
 
             t.gws.put(0, n);
             int e = clEnqueueNDRangeKernel(cola, t.kernel, 1, (PointerBuffer) null, t.gws,
@@ -367,9 +427,8 @@ public final class MenasGpu {
                 return null;
             }
 
-            // 3) LECTURA BLOQUEANTE de `cuentas`: la cola es in-order, asi que esta espera ES el
-            // finish del kernel (sin un `clFinish` extra). Landmine 25: con `blocking=true` es mucho
-            // mas barato que el `blocking=false` + finish. (o_-)
+            // [DELTA] La PRIMERA lectura bloqueante ya espera al kernel (cola in-order): no hace
+            // falta `clFinish`. Landmine 25: blocking=true es mucho mas barato que false + finish.
             ByteBuffer hc = t.hostCuentas;
             hc.clear();
             hc.limit(n * 4);
@@ -382,7 +441,7 @@ public final class MenasGpu {
 
             ByteBuffer hs = t.hostSalida;
             hs.clear();
-            hs.limit(n * CAP_POR_VENA * PASO_CELDA * 4);
+            hs.limit(totalInts * 4);
             if (clEnqueueReadBuffer(cola, t.bufSalida, true, 0L, hs,
                     (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
                 fallar("read salida", -1);
@@ -390,9 +449,6 @@ public final class MenasGpu {
             }
             IntBuffer vs = hs.asIntBuffer();
 
-            // [DELTA] Se leen tambien las METAS: `metas[0]` es la suma de celdas que contaron los
-            // work-items y `metas[3]` el canario de ejecucion. Sin esto, un kernel que no corre y
-            // uno que corre sin emitir se leen igual. (x_x)
             ByteBuffer hmt = t.hostMetas;
             hmt.clear();
             hmt.limit(32);
@@ -405,11 +461,6 @@ public final class MenasGpu {
             ultimoCeldas = vm.get(0);
             ultimoDeclinadas = vm.get(1);
             ultimoCanario = vm.get(3);
-            int[] mm = new int[8];
-            for (int q = 0; q < 8; q++) {
-                mm[q] = vm.get(q);
-            }
-            ultimasMetas = mm;
 
             List<int[]> out = new ArrayList<>(n);
             int total = 0;
@@ -421,17 +472,18 @@ public final class MenasGpu {
                     continue;
                 }
                 int[] celdasVena = new int[c * 3];
-                int base = v * CAP_POR_VENA * PASO_CELDA;
+                int off = base[v];
                 for (int j = 0; j < c; j++) {
-                    celdasVena[j * 3] = vs.get(base + j * PASO_CELDA);
-                    celdasVena[j * 3 + 1] = vs.get(base + j * PASO_CELDA + 1);
-                    celdasVena[j * 3 + 2] = vs.get(base + j * PASO_CELDA + 2);
+                    celdasVena[j * 3] = vs.get(off + j * PASO_CELDA);
+                    celdasVena[j * 3 + 1] = vs.get(off + j * PASO_CELDA + 1);
+                    celdasVena[j * 3 + 2] = vs.get(off + j * PASO_CELDA + 2);
                 }
                 out.add(celdasVena);
                 total += c;
             }
             celdas.addAndGet(total);
             despachos.incrementAndGet();
+            leerBytes.addAndGet(totalInts * 4L);
             return out;
         } finally {
             esperaNs.addAndGet(System.nanoTime() - t0);
@@ -440,7 +492,7 @@ public final class MenasGpu {
 
     // ------------------------------------------------------------------ recursos
 
-    private static Taller taller(OrganelliumGpuDevice dev, long prog, int n) {
+    private static Taller taller(OrganelliumGpuDevice dev, long prog, int n, int necesitoInts) {
         Taller t = TALLER.get();
         if (t.paraDevice != dev.device()) {
             liberar(t);
@@ -481,7 +533,6 @@ public final class MenasGpu {
             t.hostCuentas = BufferUtils.createByteBuffer(nueva * 4);
         }
 
-        int necesitoInts = n * CAP_POR_VENA * PASO_CELDA;
         if (necesitoInts > t.capSalidaInts) {
             int nueva = Math.max(necesitoInts, t.capSalidaInts * 2);
             if (t.bufSalida != 0) {

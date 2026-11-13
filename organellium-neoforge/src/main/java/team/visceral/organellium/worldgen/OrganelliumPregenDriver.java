@@ -952,6 +952,14 @@ public final class OrganelliumPregenDriver {
             LOGGER.info("[Pregen] SOMBRAMENAS {}",
                     team.visceral.organellium.worldgen.features.MenasSombra.resumen());
         }
+
+        // [DELTA] (2026-11-12) La Fase 2: cuantos despachos hizo el kernel de menas, cuantas
+        // celdas emitio, cuantas se declinaron y cuanto se espero. Sin esta linea, "el kernel
+        // esta encendido" y "el kernel no hizo nada" se leen igual (landmine 30). (o_-)
+        if (team.visceral.organellium.worldgen.features.MenasLote.ON) {
+            LOGGER.info("[Pregen] MENASGPU {}",
+                    team.visceral.organellium.worldgen.features.MenasLote.resumen());
+        }
         // [DELTA] (2026-10-29) Reparto de SALIDAS de monster room: que condicion mata cada llamada. (x_x)
         LOGGER.info("[Pregen] {}", team.visceral.organellium.worldgen.MonsterRoomSonda.resumen());
         // [DELTA] (2026-10-28) mision #3: acierto del memo de altura (0/0 con la bandera OFF).
