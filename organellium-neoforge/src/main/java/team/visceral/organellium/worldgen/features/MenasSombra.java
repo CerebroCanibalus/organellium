@@ -261,9 +261,6 @@ public final class MenasSombra {
     /** [DELTA] (2026-11-12) HEAD de `OreFeature.place`: guarda la foto de la caja. (o_-) */
     public static void entrar(WorldGenLevel nivel, OreConfiguration cfg, RandomSource rng,
                               BlockPos origen) {
-        // [DELTA] (2026-11-12) CON EL KERNEL ENCENDIDO ESTA SOMBRA NO MIDE NADA: `MenasLote`
-        // CANCELA vanilla, asi que comparar "lo que escribio vanilla" contra el oraculo daria
-        // diferencias que no existen (vanilla no corre). Se apaga en vez de mentir. (x_x)
         Foto f = new Foto();
         f.caja = Caja.de(cfg, origen);
         f.origen = origen.immutable();
@@ -397,7 +394,6 @@ public final class MenasSombra {
                                      double d0, double d1, double d2, double d3, double d4,
                                      double d5, int xMin, int yMin, int zMin, int xSpan,
                                      int ySpan) {
-        // [DELTA] Mismo motivo que en `entrar`: con el kernel encendido, `doPlace` no corre. (x_x)
         FotoGorda f = new FotoGorda();
         // [DELTA] Mismo margen 2 que en `place`: `xHi` no esta topado por la cota superior. (o_-)
         f.caja = new Caja(xMin - 2, yMin - 2, zMin - 2, xSpan + 5, ySpan + 5, xSpan + 5);
