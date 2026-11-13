@@ -31,7 +31,7 @@
 // decoracion. (^o^)
 //
 // PARAMS (ints, PASO_I por vena):
-//   [0] xMin [1] yMin [2] zMin [3] xSpan [4] ySpan [5] size
+//   [0] xMin [1] yMin [2] zMin [3] xSpan [4] ySpan [5] size [6] base [7] cap
 // PARAMS (doubles, 6 por vena): d0 d1 d2 d3 d4 d5   (los centros que calculo la cabecera)
 // PARAMS (longs, 2 por vena):   seedLo seedHi       (estado del PRNG YA pasada la cabecera)
 // METAS: [0] celdas emitidas (suma)  [1] venas declinadas  [2] reservado  [3] reservado
@@ -89,7 +89,6 @@ __kernel void menas(__global int* paramsI,
                     __global int* cuentas,
                     __global int* salida,
                     int n,
-                    int capPorVena,
                     int mundoMinY,
                     int mundoMaxY,
                     __global float* sintab,
@@ -105,13 +104,15 @@ __kernel void menas(__global int* paramsI,
     }
     cuentas[v] = 0;
 
-    int b = v * 6;
+    int b = v * 8;
     int xMin = paramsI[b + 0];
     int yMin = paramsI[b + 1];
     int zMin = paramsI[b + 2];
     int xSpan = paramsI[b + 3];
     int ySpan = paramsI[b + 4];
     int size = paramsI[b + 5];
+    int base = paramsI[b + 6];
+    int cap = paramsI[b + 7];
 
     int d = v * 6;
     double x0 = paramsD[d + 0];
@@ -178,12 +179,11 @@ __kernel void menas(__global int* paramsI,
         bits[i] = 0u;
     }
 
-    int cap = capPorVena;
     int puesto = 0;
-    // [DELTA] El carril se mide en INTS y cada celda ocupa 4 (x, y, z, vena). Sin el x4, la vena v
-    // escribia en el hueco de la vena v/4: los recuentos cuadraban y las POSICIONES no, que es el
-    // fallo mas dificil de leer de todos. (x_x)
-    int carril = v * cap * 4;
+    // [DELTA] El carril viene de la CPU ya en INTS y ya multiplicado por 4 (x, y, z, vena). Antes
+    // era `v * cap * 4` con un `cap` igual para todas: con lotes de 16 venas eso leia 131 KB por
+    // despacho para usar 20. Ahora cada vena tiene su tamano y la lectura es exacta. (^o^)
+    int carril = base;
 
     for (int k = 0; k < size; k++) {
         double rad = a[k * 4 + 3];
