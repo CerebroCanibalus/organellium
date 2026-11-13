@@ -64,6 +64,21 @@ public final class MenaGenerador {
     public record Escritura(int x, int y, int z, BlockState estado) {
     }
 
+    // ------------------------------------------------------------------ grabadores (diagnostico)
+
+    /**
+     * [DELTA] (2026-11-12) GRABADOR DE DECISIONES: con esto puesto, el oraculo apunta, por cada
+     * celda que somete al predicado y EN ORDEN, `(x, y, z, veredicto)`.
+     *
+     * <p><b>POR QUE EL VEREDICTO Y NO LAS ESCRITURAS</b>: comparar los estados que CAMBIAN en el
+     * mundo es una puerta ROTA para las venas grandes. Diorita/granito/andesita/toba llevan
+     * `size=64` y varias venas de la misma feature se pisan: vanilla escribe `diorite` sobre
+     * `diorite`, que en el mundo es un no-op invisible, y el diff lo leia como "vanilla NADA".
+     * Ese fue el residuo de 404 (0,82 %) que costo tres corridas. La decision, en cambio, es
+     * exacta y es lo que gobierna el PRNG cuando `discard > 0`. (x_x)</p>
+     */
+    public static final ThreadLocal<List<int[]>> GRABAR = new ThreadLocal<>();
+
     private MenaGenerador() {
     }
 
@@ -229,6 +244,21 @@ public final class MenaGenerador {
                                        RandomSource rng, OreConfiguration cfg,
                                        OreConfiguration.TargetBlockState objetivo,
                                        int x, int y, int z) {
+        boolean veredicto = decidir(actual, puestos, nivel, rng, cfg, objetivo, x, y, z);
+        // [DELTA] Grabacion SIMETRICA con vanilla (`OreFeatureRepartoMixin` engancha la MISMA
+        // llamada): las dos secuencias son comparables indice a indice. (o_-)
+        List<int[]> grabador = GRABAR.get();
+        if (grabador != null) {
+            grabador.add(new int[]{x, y, z, veredicto ? 1 : 0});
+        }
+        return veredicto;
+    }
+
+    /** [DELTA] El cuerpo de `canPlaceOre`, separado para poder grabar el veredicto en un solo sitio. (o_-) */
+    private static boolean decidir(BlockState actual, Map<Long, BlockState> puestos, Nivel nivel,
+                                   RandomSource rng, OreConfiguration cfg,
+                                   OreConfiguration.TargetBlockState objetivo,
+                                   int x, int y, int z) {
         if (!objetivo.target.test(actual, rng)) {
             return false;
         }

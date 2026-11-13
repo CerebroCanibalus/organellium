@@ -88,15 +88,26 @@ public abstract class OreFeatureRepartoMixin {
                                                  OreConfiguration.TargetBlockState target,
                                                  BlockPos.MutableBlockPos pos,
                                                  Operation<Boolean> original) {
-        if (!PolisomaSonda.on()) {
-            return original.call(estado, lector, azar, config, target, pos);
-        }
-        long a = System.nanoTime();
+        // [DELTA] (2026-11-12) La SOMBRA DE LAS MENAS usa este mismo gancho: apunta la celda y el
+        // VEREDICTO, que es la puerta de la Fase 1 (comparar estados del mundo no vale: una
+        // escritura que no cambia nada es invisible). Va ANTES del gate de Polisoma: son dos
+        // diagnosticos distintos. (o_-)
+        int vx = pos.getX();
+        int vy = pos.getY();
+        int vz = pos.getZ();
+        boolean sonda = PolisomaSonda.on();
+        long a = sonda ? System.nanoTime() : 0L;
+        boolean veredicto;
         try {
-            return original.call(estado, lector, azar, config, target, pos);
+            veredicto = original.call(estado, lector, azar, config, target, pos);
         } finally {
-            PolisomaSonda.NS_PREDICADO.addAndGet(System.nanoTime() - a);
-            PolisomaSonda.CANDIDATOS.incrementAndGet();
+            if (sonda) {
+                PolisomaSonda.NS_PREDICADO.addAndGet(System.nanoTime() - a);
+                PolisomaSonda.CANDIDATOS.incrementAndGet();
+            }
         }
+        team.visceral.organellium.worldgen.features.MenasSombra.decisionVanilla(
+                vx, vy, vz, veredicto);
+        return veredicto;
     }
 }

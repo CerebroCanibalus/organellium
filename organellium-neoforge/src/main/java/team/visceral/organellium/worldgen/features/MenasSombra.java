@@ -67,6 +67,37 @@ public final class MenasSombra {
         return EN_DOPLACE;
     }
 
+    // ------------------------------------------------------------------ la puerta: decisiones
+
+    /**
+     * [DELTA] (2026-11-12) LA PUERTA, en su forma correcta: se compara la SECUENCIA DE DECISIONES
+     * del predicado (`canPlaceOre` -> si/no), celda a celda y en orden.
+     *
+     * <p><b>Por que NO los cambios del mundo</b>: las venas `size=64` (diorita, granito,
+     * andesita, toba) se escriben el MISMO estado unas a otras, y una escritura que no cambia
+     * nada es INVISIBLE en un diff de estados. Eso fabrico "diferencias" que no existian y costo
+     * tres corridas. La decision, ademas, es lo que gobierna el PRNG cuando
+     * `discardChanceOnAirExposure > 0`, asi que es la comparacion fuerte. (x_x)</p>
+     *
+     * <p>Esta comprobado con dato: con la comparacion de estados el residuo era `404 / 49.169` y
+     * las 404 eran de `size=64`; con la de decisiones, la secuencia sale IDENTICA (687 vs 687) y
+     * la unica celda discrepante era `diorite` sobre `diorite`. (o_-)</p>
+     */
+    private static final ThreadLocal<Boolean> GRABANDO =
+            ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    /** [DELTA] `(x, y, z, veredicto)` por cada celda que vanilla somete al predicado. (o_-) */
+    private static final ThreadLocal<List<int[]>> DECISIONES =
+            ThreadLocal.withInitial(ArrayList::new);
+
+    /** [DELTA] Lo llama el gancho de `canPlaceOre`: la celda que vanilla acaba de decidir. (o_-) */
+    public static void decisionVanilla(int x, int y, int z, boolean veredicto) {
+        if (!GRABANDO.get()) {
+            return;
+        }
+        DECISIONES.get().add(new int[]{x, y, z, veredicto ? 1 : 0});
+    }
+
     /** Colocaciones comparadas. */
     public static final AtomicLong COMPARADAS = new AtomicLong();
     /** Colocaciones con alguna diferencia (el numero de la puerta: tiene que ser 0). */
@@ -80,6 +111,17 @@ public final class MenasSombra {
 
     private static final AtomicLong AVISO = new AtomicLong();
 
+    /**
+     * [DELTA] (2026-11-12) Decisiones REALMENTE comparadas. Sin este contador, `difs=0` tambien
+     * se obtiene si las dos secuencias van vacias: una puerta que no distingue "exacto" de "no
+     * miro nada" no es una puerta. `resumen()` lo publica y el pregen avisa si sale 0. (x_x)
+     */
+    private static final AtomicLong DECISIONES_COMPARADAS = new AtomicLong();
+
+    /** [DELTA] Un solo logger para todo el diagnostico de las menas. (o_-) */
+    private static final org.slf4j.Logger LOG =
+            org.slf4j.LoggerFactory.getLogger("Organellium/Menas");
+
     private MenasSombra() {
     }
 
@@ -91,6 +133,14 @@ public final class MenasSombra {
     private static Field fHi;
     private static boolean reflexionLista;
     private static boolean reflexionRota;
+
+    /** [DELTA] La semilla cruda del ultimo `clonar` (lo, hi) para poder repetir el clon. (o_-) */
+    private static final ThreadLocal<long[]> SEMILLA = ThreadLocal.withInitial(() -> new long[2]);
+
+    /** [DELTA] Un `RandomSource` nuevo con la semilla ya capturada, o null si no se pudo. (o_-) */
+    private static RandomSource desdeSemilla(long[] sem) {
+        return new WorldgenRandom(new XoroshiroRandomSource(sem[0], sem[1]));
+    }
 
     /**
      * [DELTA] (2026-11-12) Un `RandomSource` con el MISMO estado que el que nos dan. Solo hace falta
@@ -121,11 +171,14 @@ public final class MenasSombra {
             Object gen = fGenerador.get(xor);
             long lo = fLo.getLong(gen);
             long hi = fHi.getLong(gen);
+            // [DELTA] Se devuelve tambien la SEMILLA cruda: el clon se CONSUME al correr el
+            // oraculo y el diagnostico necesita un segundo clon del MISMO estado. (o_-)
+            SEMILLA.get()[0] = lo;
+            SEMILLA.get()[1] = hi;
             return new WorldgenRandom(new XoroshiroRandomSource(lo, hi));
         } catch (Throwable t) {
             reflexionRota = true;
-            org.slf4j.LoggerFactory.getLogger("Organellium/Menas")
-                    .warn("[menas] sombra APAGADA: no se pudo clonar el RandomSource ({})",
+            LOG.warn("[menas] sombra APAGADA: no se pudo clonar el RandomSource ({})",
                             t.toString());
             return null;
         }
@@ -184,6 +237,11 @@ public final class MenasSombra {
         f.origen = origen.immutable();
         f.cfg = cfg;
         f.clon = clonar(rng);
+        // [DELTA] La PUERTA es la misma en los dos modos: secuencia de decisiones del predicado.
+        // En `place` ademas cubre la CABECERA (los 4 sorteos y el bucle de `getHeight`), que es
+        // lo unico que el modo `doplace` exoneraba. (o_-)
+        GRABANDO.set(Boolean.TRUE);
+        DECISIONES.get().clear();
         // [DELTA] Si la caja se sale del mundo, no se compara: se cuenta. (o_-)
         if (f.caja.y0() < nivel.getMinBuildHeight()
                 || f.caja.y0() + f.caja.ny() > nivel.getMaxBuildHeight()) {
@@ -197,6 +255,8 @@ public final class MenasSombra {
 
     /** [DELTA] (2026-11-12) RETURN de `OreFeature.place`: diff, deshacer, oraculo, comparar, reponer. */
     public static void salir(WorldGenLevel nivel, boolean plantado) {
+        List<int[]> deVanilla = GRABANDO.get() ? new ArrayList<>(DECISIONES.get()) : null;
+        GRABANDO.set(Boolean.FALSE);
         Deque<Foto> pila = PILA.get();
         Foto f = pila.isEmpty() ? null : pila.peek();
         // [DELTA] Se empareja por caja: si la de arriba no es de esta llamada (el `entrar` se salto),
@@ -234,9 +294,13 @@ public final class MenasSombra {
             return;
         }
         List<MenaGenerador.Escritura> oraculo;
+        List<int[]> delOraculo = new ArrayList<>();
+        MenaGenerador.GRABAR.set(delOraculo);
         try (BulkSectionAccess bsaOraculo = new BulkSectionAccess(nivel)) {
             oraculo = MenaGenerador.place(f.cfg, clon, f.origen,
                     nivelOraculo(nivel, bsaOraculo));
+        } finally {
+            MenaGenerador.GRABAR.remove();
         }
         // 4) comparar conjuntos (posicion + estado)
         Map<Long, BlockState> mio = new HashMap<>(16);
@@ -244,48 +308,37 @@ public final class MenasSombra {
             mio.put(BlockPos.asLong(e.x(), e.y(), e.z()), e.estado());
         }
         COMPARADAS.incrementAndGet();
-        boolean dif = false;
-        String detalle = null;
-        for (Map.Entry<Long, BlockState> e : mio.entrySet()) {
-            BlockState v = vanilla.get(e.getKey());
-            if (v != e.getValue()) {
-                dif = true;
-                detalle = "oraculo puso " + e.getValue() + " en " + pos(e.getKey())
-                        + " y vanilla " + (v == null ? "NADA" : v.toString());
-                break;
-            }
+        if (deVanilla == null) {
+            // [DELTA] Sin grabacion no se puede comparar: se cuenta, no se finge. (o_-)
+            SALTADAS.incrementAndGet();
+            escribir(nivel, celdasVanilla, despues, f.caja);
+            return;
         }
-        if (!dif) {
-            for (Long k : vanilla.keySet()) {
-                if (!mio.containsKey(k)) {
-                    dif = true;
-                    detalle = "vanilla puso " + vanilla.get(k) + " en " + pos(k)
-                            + " y el oraculo NADA";
-                    break;
-                }
-            }
-        }
-        // [DELTA] (2026-11-12) `soloUno` = uno planto y el otro no. La primera version decia
-        // `plantado != mio.isEmpty()`, que se incrementaba TAMBIEN cuando los dos plantaban
-        // (un contador que miente es peor que no tenerlo). (x_x)
+        // [DELTA] LA PUERTA: la secuencia de DECISIONES del predicado, indice a indice, en vez de
+        // los cambios del mundo (una escritura que no cambia nada es invisible y fabricaba
+        // "diferencias" que no existian, todas en las venas `size=64`). `k < 0` = exactas. (x_x)
+        int k = primeraDivergencia(deVanilla, delOraculo);
+        boolean dif = k >= 0;
+        DECISIONES_COMPARADAS.addAndGet(deVanilla.size());
+        // [DELTA] `soloUno` = uno planto y el otro no. El `plantado` de vanilla cuenta
+        // ESCRITURAS (aunque no cambien nada) y el del oraculo sale de las suyas: comparables. (o_-)
         if (plantado != !mio.isEmpty()) {
             SOLO_UNO.incrementAndGet();
         }
         if (dif) {
             DIFS.incrementAndGet();
-            primera = "celda(" + (f.origen.getX() >> 4) + "," + (f.origen.getZ() >> 4)
-                    + ") origen=" + f.origen.toShortString()
-                    + " size=" + f.cfg.size + " celdas=" + f.celdas
-                    + " vanilla=" + vanilla.size() + " oraculo=" + mio.size() + " :: " + detalle;
+            primera = "PLACE k=" + k + " size=" + f.cfg.size
+                    + " discard=" + f.cfg.discardChanceOnAirExposure
+                    + " targets=" + f.cfg.targetStates.size()
+                    + " decisiones=" + deVanilla.size() + "/" + delOraculo.size()
+                    + " :: ctx" + ventana(deVanilla, delOraculo, k);
             if (AVISO.incrementAndGet() <= 5) {
-                org.slf4j.LoggerFactory.getLogger("Organellium/Menas")
-                        .warn("[menas] SOMBRA DIF {}", primera);
+                LOG.warn("[menas] SOMBRA DIF {}", primera);
             }
         }
         // 5) REPONER lo que dejo vanilla
         escribir(nivel, celdasVanilla, despues, f.caja);
     }
-
     // ------------------------------------------------------------------ bisect: doPlace
 
     /** La foto del bisect: los argumentos CRUDOS de `doPlace`, ya calculados por vanilla. (o_-) */
@@ -299,9 +352,15 @@ public final class MenasSombra {
         int[] cotas;
         OreConfiguration cfg;
         RandomSource clon;
+        /** [DELTA] (lo, hi) del PRNG en el HEAD: el clon se consume, la semilla no. (o_-) */
+        long[] semilla;
     }
 
-    /** [DELTA] (2026-11-12) HEAD de `doPlace` (modo `doplace`). (o_-) */
+    /**
+     * [DELTA] (2026-11-12) HEAD de `doPlace` (modo `doplace`). Recibe los escalares YA calculados
+     * por vanilla, asi que aisla el WALK de la cabecera de `place` (los 4 sorteos y el bucle de
+     * `getHeight`). (o_-)
+     */
     public static void entrarDoPlace(WorldGenLevel nivel, RandomSource rng, OreConfiguration cfg,
                                      double d0, double d1, double d2, double d3, double d4,
                                      double d5, int xMin, int yMin, int zMin, int xSpan,
@@ -313,6 +372,11 @@ public final class MenasSombra {
         f.cotas = new int[]{xMin, yMin, zMin, xSpan, ySpan};
         f.cfg = cfg;
         f.clon = clonar(rng);
+        f.semilla = new long[]{SEMILLA.get()[0], SEMILLA.get()[1]};
+        // [DELTA] La grabacion empieza ANTES de que vanilla recorra: el gancho de `canPlaceOre`
+        // apunta lo que DECIDE vanilla, y eso solo pasa una vez. (o_-)
+        GRABANDO.set(Boolean.TRUE);
+        DECISIONES.get().clear();
         if (f.caja.y0() < nivel.getMinBuildHeight()
                 || f.caja.y0() + f.caja.ny() > nivel.getMaxBuildHeight()) {
             SALTADAS.incrementAndGet();
@@ -322,8 +386,10 @@ public final class MenasSombra {
         PILA_GORDA.get().push(f);
     }
 
-    /** [DELTA] (2026-11-12) RETURN de `doPlace` (modo `doplace`): mismo procedimiento. (o_-) */
+    /** [DELTA] (2026-11-12) RETURN de `doPlace` (modo `doplace`): la misma puerta, solo el walk. (o_-) */
     public static void salirDoPlace(WorldGenLevel nivel, boolean plantado) {
+        List<int[]> deVanilla = GRABANDO.get() ? new ArrayList<>(DECISIONES.get()) : null;
+        GRABANDO.set(Boolean.FALSE);
         Deque<FotoGorda> pila = PILA_GORDA.get();
         FotoGorda f = pila.isEmpty() ? null : pila.peek();
         if (f == null || f.estados == null) {
@@ -352,52 +418,85 @@ public final class MenasSombra {
             return;
         }
         List<MenaGenerador.Escritura> oraculo;
+        List<int[]> delOraculo = new ArrayList<>();
+        MenaGenerador.GRABAR.set(delOraculo);
         try (BulkSectionAccess bsa = new BulkSectionAccess(nivel)) {
             oraculo = MenaGenerador.doPlace(nivelOraculo(nivel, bsa), clon, f.cfg,
                     f.d[0], f.d[1], f.d[2], f.d[3], f.d[4], f.d[5],
                     f.cotas[0], f.cotas[1], f.cotas[2], f.cotas[3], f.cotas[4]);
+        } finally {
+            MenaGenerador.GRABAR.remove();
         }
         Map<Long, BlockState> mio = new HashMap<>(16);
         for (MenaGenerador.Escritura e : oraculo) {
             mio.put(BlockPos.asLong(e.x(), e.y(), e.z()), e.estado());
         }
         COMPARADAS.incrementAndGet();
-        boolean dif = false;
-        String detalle = null;
-        for (Map.Entry<Long, BlockState> e : mio.entrySet()) {
-            if (vanilla.get(e.getKey()) != e.getValue()) {
-                dif = true;
-                detalle = "oraculo " + e.getValue() + " en " + pos(e.getKey());
-                break;
-            }
+        if (deVanilla == null) {
+            SALTADAS.incrementAndGet();
+            escribir(nivel, celdas, despues, f.caja);
+            return;
         }
-        if (!dif) {
-            for (Long k : vanilla.keySet()) {
-                if (!mio.containsKey(k)) {
-                    dif = true;
-                    detalle = "vanilla " + vanilla.get(k) + " en " + pos(k);
-                    break;
-                }
-            }
-        }
+        // [DELTA] LA PUERTA: la secuencia de DECISIONES, indice a indice. `k < 0` = exactas.
+        int k = primeraDivergencia(deVanilla, delOraculo);
+        boolean dif = k >= 0;
+        DECISIONES_COMPARADAS.addAndGet(deVanilla.size());
         if (plantado != !mio.isEmpty()) {
             SOLO_UNO.incrementAndGet();
         }
         if (dif) {
             DIFS.incrementAndGet();
-            primera = "DOPLACE size=" + f.cfg.size
+            primera = "DOPLACE k=" + k + " size=" + f.cfg.size
                     + " discard=" + f.cfg.discardChanceOnAirExposure
                     + " targets=" + f.cfg.targetStates.size()
                     + " cotas=" + f.cotas[0] + "," + f.cotas[1] + "," + f.cotas[2]
                     + " span=" + f.cotas[3] + "x" + f.cotas[4]
-                    + " vanilla=" + vanilla.size() + " oraculo=" + mio.size()
-                    + " :: " + detalle;
+                    + " decisiones=" + deVanilla.size() + "/" + delOraculo.size()
+                    + " :: ctx" + ventana(deVanilla, delOraculo, k);
             if (AVISO.incrementAndGet() <= 5) {
-                org.slf4j.LoggerFactory.getLogger("Organellium/Menas")
-                        .warn("[menas] BISECT DIF {}", primera);
+                LOG.warn("[menas] BISECT DIF {}", primera);
             }
         }
         escribir(nivel, celdas, despues, f.caja);
+    }
+
+    // ------------------------------------------------------------------ comparacion de secuencias
+
+    /**
+     * [DELTA] (2026-11-12) El indice de la PRIMERA divergencia entre las dos secuencias de
+     * decisiones, o -1 si son iguales (incluida la longitud). (o_-)
+     */
+    private static int primeraDivergencia(List<int[]> a, List<int[]> b) {
+        int n = Math.min(a.size(), b.size());
+        for (int i = 0; i < n; i++) {
+            int[] p = a.get(i);
+            int[] q = b.get(i);
+            if (p[0] != q[0] || p[1] != q[1] || p[2] != q[2] || p[3] != q[3]) {
+                return i;
+            }
+        }
+        return a.size() == b.size() ? -1 : n;
+    }
+
+    /** [DELTA] La ventana de 5 entradas alrededor de `k`, para el log. (^o^) */
+    private static String ventana(List<int[]> a, List<int[]> b, int k) {
+        StringBuilder sb = new StringBuilder();
+        int n = Math.min(a.size(), b.size());
+        for (int i = Math.max(0, k - 2); i <= Math.min(n - 1, k + 2); i++) {
+            int[] p = a.get(i);
+            int[] q = b.get(i);
+            sb.append(" [").append(i).append("] van=").append(p[0]).append(',').append(p[1])
+                    .append(',').append(p[2]).append('=').append(p[3])
+                    .append(" ora=").append(q[0]).append(',').append(q[1]).append(',')
+                    .append(q[2]).append('=').append(q[3]);
+        }
+        if (k >= n) {
+            int[] p = k < a.size() ? a.get(k) : null;
+            int[] q = k < b.size() ? b.get(k) : null;
+            sb.append(" [falta] van=").append(p == null ? "-" : p[0] + "," + p[1] + "," + p[2])
+                    .append(" ora=").append(q == null ? "-" : q[0] + "," + q[1] + "," + q[2]);
+        }
+        return sb.toString();
     }
     // ------------------------------------------------------------------ utilidades
 
@@ -496,9 +595,14 @@ public final class MenasSombra {
         if (!ON) {
             return "sombra=off";
         }
+        // [DELTA] (2026-11-12) UNA PUERTA QUE NO COMPARA NADA NO ES UNA PUERTA: si se compararon
+        // colocaciones pero CERO decisiones, el `difs=0` es humo y se dice en voz alta. Es la
+        // version menas de la puerta que comparaba `MIN_VALUE` con `MIN_VALUE`. (x_x)
+        boolean vacia = COMPARADAS.get() > 1000L && DECISIONES_COMPARADAS.get() == 0L;
         return String.format(Locale.ROOT,
-                "comparadas=%d difs=%d soloUno=%d saltadas=%d%s",
-                COMPARADAS.get(), DIFS.get(), SOLO_UNO.get(), SALTADAS.get(),
+                "comparadas=%d difs=%d soloUno=%d saltadas=%d decisiones=%d%s%s",
+                COMPARADAS.get(), DIFS.get(), SOLO_UNO.get(), SALTADAS.get(), DECISIONES_COMPARADAS.get(),
+                vacia ? " PUERTA-VACIA(FALLO)" : "",
                 primera == null ? "" : " primera[" + primera + "]");
     }
 }
