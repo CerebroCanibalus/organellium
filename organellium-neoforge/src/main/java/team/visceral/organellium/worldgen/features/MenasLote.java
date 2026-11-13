@@ -100,9 +100,12 @@ public final class MenasLote {
         if (!ON || cfg == null || cfg.targetStates.isEmpty()) {
             return false;
         }
-        // [DELTA] Los dos casos que el kernel no puede reproducir: el PRNG dependiente de datos del
-        // air-check, y el tamano que no cabe en el array de radios. (o_-)
+        // [DELTA] (2026-11-13) Los dos casos que el kernel no puede reproducir: el PRNG dependiente
+        // de datos del air-check, y el tamano que no cabe en el array de radios. Y si la vena NO se
+        // toma, HAY QUE VACIAR ANTES: vanilla va a escribir AQUI MISMO, y si el lote pendiente se
+        // aplicara despues, sus escrituras quedarian por detras de las de vanilla en esta vena. (x_x)
         if (cfg.discardChanceOnAirExposure > 0.0F || cfg.size > SIZE_MAX) {
+            volcar(nivel);
             return false;
         }
         // [DELTA] La semilla ANTES de tocar nada: es la que necesita el respaldo CPU. (o_-)

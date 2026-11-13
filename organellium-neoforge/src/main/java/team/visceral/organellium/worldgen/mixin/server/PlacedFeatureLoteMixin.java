@@ -21,6 +21,7 @@ package team.visceral.organellium.worldgen.mixin.server;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
+import net.minecraft.world.level.levelgen.feature.OreFeature;
 import net.minecraft.world.level.levelgen.placement.PlacementContext;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -37,7 +38,15 @@ public abstract class PlacedFeatureLoteMixin {
             at = @At("HEAD"))
     private void organellium$menasAntes(PlacementContext ctx, RandomSource rng, BlockPos pos,
                                        CallbackInfoReturnable<Boolean> cir) {
-        MenasLote.volcar(ctx.getLevel());
+        // [DELTA] (2026-11-13) SOLO SE ACUMULA ENTRE MENAS CONSECUTIVAS. Antes se vaciaba en CADA
+        // feature, o sea 15 despachos por chunk con 5 venas cada uno: el coste fijo por despacho se
+        // comia todo el ahorro. Ahora la mena de despues se suma a la de antes, y el lote se vacia
+        // en cuanto aparece una feature que NO es mena -que es el unico punto donde puede escribir
+        // algo entre medias-. El ORDEN sigue siendo el de vanilla: dentro del lote se aplica en el
+        // orden en que se acumulo, y antes de que escriba nadie mas. (^o^)
+        if (!esMena()) {
+            MenasLote.volcar(ctx.getLevel());
+        }
     }
 
     @Inject(
@@ -46,6 +55,17 @@ public abstract class PlacedFeatureLoteMixin {
             at = @At("RETURN"))
     private void organellium$menasDespues(PlacementContext ctx, RandomSource rng, BlockPos pos,
                                           CallbackInfoReturnable<Boolean> cir) {
-        MenasLote.volcar(ctx.getLevel());
+        if (esMena()) {
+            MenasLote.volcar(ctx.getLevel());
+        }
+    }
+
+    /** [DELTA] `PlacedFeature` es un RECORD: `feature()` es publico, no hace falta `@Shadow`. (o_-) */
+    private boolean esMena() {
+        try {
+            return ((PlacedFeature) (Object) this).feature().value().feature() instanceof OreFeature;
+        } catch (Throwable t) {
+            return false;   // sin resolver: se trata como no-mena y se vacia (nunca deja venas sueltas)
+        }
     }
 }

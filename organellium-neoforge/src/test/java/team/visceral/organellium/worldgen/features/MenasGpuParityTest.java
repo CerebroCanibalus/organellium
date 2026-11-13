@@ -171,29 +171,32 @@ class MenasGpuParityTest {
                 continue;
             }
             List<int[]> deCpu = oraculo(configs.get(i), semillas.get(i), origenes.get(i));
-            int nGpu = deGpu.length / 3;
-            if (nGpu != deCpu.size()) {
+            // [DELTA] (2026-11-13) SE COMPARA LA UNION, NO LA SECUENCIA. El kernel ya no deduplica
+            // (la PODA se fue: solo quitaba esferas contenidas, que no aportan celdas), asi que una
+            // celda en la interseccion de dos esferas sale DOS veces. Eso es inofensivo -el
+            // predicado de la CPU la rechaza la segunda vez- pero cambia el orden y el recuento. Lo
+            // que tiene que coincidir EXACTAMENTE es el CONJUNTO de celdas. (o_o)
+            java.util.Set<Long> deGpuSet = new java.util.HashSet<>(deGpu.length / 3 * 2);
+            for (int j = 0; j + 2 < deGpu.length; j += 3) {
+                deGpuSet.add(BlockPos.asLong(deGpu[j], deGpu[j + 1], deGpu[j + 2]));
+            }
+            java.util.Set<Long> deCpuSet = new java.util.HashSet<>(deCpu.size() * 2);
+            for (int[] c : deCpu) {
+                deCpuSet.add(BlockPos.asLong(c[0], c[1], c[2]));
+            }
+            if (!deGpuSet.equals(deCpuSet)) {
                 if (difs == 0) {
-                    primera = "vena " + i + " (size=" + peticiones.get(i).size() + "): CPU="
-                            + deCpu.size() + " GPU=" + nGpu;
+                    java.util.Set<Long> soloGpu = new java.util.HashSet<>(deGpuSet);
+                    soloGpu.removeAll(deCpuSet);
+                    java.util.Set<Long> soloCpu = new java.util.HashSet<>(deCpuSet);
+                    soloCpu.removeAll(deGpuSet);
+                    primera = "vena " + i + " (size=" + peticiones.get(i).size() + "): soloGPU="
+                            + soloGpu.size() + " soloCPU=" + soloCpu.size();
                 }
                 difs++;
                 continue;
             }
-            for (int j = 0; j < nGpu; j++) {
-                int[] c = deCpu.get(j);
-                if (c[0] != deGpu[j * 3] || c[1] != deGpu[j * 3 + 1] || c[2] != deGpu[j * 3 + 2]) {
-                    if (difs == 0) {
-                        primera = "vena " + i + " (size=" + peticiones.get(i).size() + ") celda " + j
-                                + ": CPU=(" + c[0] + "," + c[1] + "," + c[2] + ") GPU=("
-                                + deGpu[j * 3] + "," + deGpu[j * 3 + 1] + ","
-                                + deGpu[j * 3 + 2] + ")";
-                    }
-                    difs++;
-                    break;
-                }
-            }
-            celdasComparadas += nGpu;
+            celdasComparadas += deCpuSet.size();
         }
 
         // [DELTA] Se imprime el recuento ANTES de las puertas: si fallan, se sabe con que numeros.

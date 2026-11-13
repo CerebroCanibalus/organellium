@@ -81,6 +81,9 @@ public final class MenasGpu {
     /** ints por celda en la salida: x, y, z, vena. (o_-) */
     public static final int PASO_CELDA = 4;
 
+    /** [DELTA] Bytes por vena del bloque de parametros: 8 ints + 6 doubles + 2 longs. (o_-) */
+    public static final int PASO_P = PASO_I * 4 + PASO_D * 8 + PASO_L * 8;
+
     /**
      * Celdas por vena en el buffer de salida. Es un TECHO DE MEMORIA, no de calidad: la vena que lo
      * pase se declina (`cuentas[v] = -1`) y la CPU la recalcula. Medido en el censo: 79 celdas de
@@ -98,6 +101,10 @@ public final class MenasGpu {
      * si una vena lo pasa, se declina y la CPU la recalcula, asi que quedarse corto solo cuesta
      * velocidad, nunca correccion. (o_-)
      */
+    /**
+     * [DELTA] (2026-11-13) LANES POR VENA: uno por esfera. Es la deserializacion. (^o^)
+     */
+    public static final int LANES = 64;
     public static int capPara(int size) {
         return Math.max(16, Math.min(CAP_POR_VENA, 8 + size * size / 3));
     }
@@ -300,22 +307,17 @@ public final class MenasGpu {
     private static final class Taller {
         long paraDevice = -1;
         long kernel;
-        long bufI;
-        long bufD;
-        long bufL;
-        long bufCuentas;
+        long bufP;
         long bufSalida;
         long bufMetas;
         long bufSin;
         int capN;
         int capSalidaInts;
-        ByteBuffer hostI;
-        ByteBuffer hostD;
-        ByteBuffer hostL;
-        ByteBuffer hostCuentas;
+        ByteBuffer hostP;
         ByteBuffer hostSalida;
         ByteBuffer hostMetas;
         PointerBuffer gws;
+        PointerBuffer lws;
         final IntBuffer err = BufferUtils.createIntBuffer(1);
     }
 
@@ -339,21 +341,25 @@ public final class MenasGpu {
         }
 
         // [DELTA] + n: las cuentas viajan DETRAS de las celdas en el mismo buffer. (o_-)
-        Taller t = taller(dev, prog, n, totalInts + n);
+        // [DELTA] + 2n: cuenta y bandera por vena, detras de las celdas. (o_-)
+        Taller t = taller(dev, prog, n, totalInts + n * 2);
         if (t == null) {
             return null;
         }
         long cola = dev.colaMenas();
 
-        ByteBuffer hi = t.hostI;
-        hi.clear();
-        IntBuffer vi = hi.asIntBuffer();
-        ByteBuffer hd = t.hostD;
-        hd.clear();
-        DoubleBuffer vd = hd.asDoubleBuffer();
-        ByteBuffer hl = t.hostL;
-        hl.clear();
-        LongBuffer vl = hl.asLongBuffer();
+        // [DELTA] Un bloque: n*8 ints | n*6 doubles | n*2 longs. Los offsets los necesita el kernel
+        // para verse a si mismo como tres arrays alineados. (o_-)
+        int offD = n * PASO_I * 4;
+        int offL = offD + n * PASO_D * 8;
+        int bytesP = offL + n * PASO_L * 8;
+        ByteBuffer hp = t.hostP;
+        hp.clear();
+        IntBuffer vi = hp.asIntBuffer();
+        DoubleBuffer vd = hp.asDoubleBuffer();
+        vd.position(n * PASO_I / 2);
+        LongBuffer vl = hp.asLongBuffer();
+        vl.position(offL / 8);
         for (int i = 0; i < n; i++) {
             Peticion p = peticiones.get(i);
             vi.put(p.xMin());
@@ -373,12 +379,8 @@ public final class MenasGpu {
             vl.put(p.seedLo());
             vl.put(p.seedHi());
         }
-        hi.limit(n * PASO_I * 4);
-        hi.position(0);
-        hd.limit(n * PASO_D * 8);
-        hd.position(0);
-        hl.limit(n * PASO_L * 8);
-        hl.position(0);
+        hp.limit(bytesP);
+        hp.position(0);
 
         ByteBuffer hm = t.hostMetas;
         hm.clear();
@@ -390,19 +392,9 @@ public final class MenasGpu {
 
         long t0 = System.nanoTime();
         try {
-            if (clEnqueueWriteBuffer(cola, t.bufI, false, 0L, hi,
+            if (clEnqueueWriteBuffer(cola, t.bufP, false, 0L, hp,
                     (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
-                fallar("write paramsI", -1);
-                return null;
-            }
-            if (clEnqueueWriteBuffer(cola, t.bufD, false, 0L, hd,
-                    (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
-                fallar("write paramsD", -1);
-                return null;
-            }
-            if (clEnqueueWriteBuffer(cola, t.bufL, false, 0L, hl,
-                    (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
-                fallar("write paramsL", -1);
+                fallar("write params", -1);
                 return null;
             }
             if (clEnqueueWriteBuffer(cola, t.bufMetas, false, 0L, hm,
@@ -411,9 +403,9 @@ public final class MenasGpu {
                 return null;
             }
 
-            clSetKernelArg1p(t.kernel, 0, t.bufI);
-            clSetKernelArg1p(t.kernel, 1, t.bufD);
-            clSetKernelArg1p(t.kernel, 2, t.bufL);
+            clSetKernelArg1p(t.kernel, 0, t.bufP);
+            clSetKernelArg1i(t.kernel, 1, offD);
+            clSetKernelArg1i(t.kernel, 2, offL);
             clSetKernelArg1p(t.kernel, 3, t.bufSalida);
             clSetKernelArg1i(t.kernel, 4, n);
             clSetKernelArg1i(t.kernel, 5, totalInts);
@@ -422,9 +414,13 @@ public final class MenasGpu {
             clSetKernelArg1p(t.kernel, 8, t.bufSin);
             clSetKernelArg1p(t.kernel, 9, t.bufMetas);
 
-            t.gws.put(0, n);
+            // [DELTA] UN WORK-GROUP POR VENA y 64 lanes por grupo (uno por esfera): `n * LANES`
+            // work-items. Con el local fijo el driver no puede elegir un tamano que meta la vena
+            // entera en un solo lane, que es lo que pasaba antes. (^o^)
+            t.gws.put(0, (long) n * LANES);
+            t.lws.put(0, LANES);
             int e = clEnqueueNDRangeKernel(cola, t.kernel, 1, (PointerBuffer) null, t.gws,
-                    (PointerBuffer) null, (PointerBuffer) null, (PointerBuffer) null);
+                    t.lws, (PointerBuffer) null, (PointerBuffer) null);
             if (e != CL_SUCCESS) {
                 fallar("NDRange", e);
                 return null;
@@ -437,7 +433,7 @@ public final class MenasGpu {
             // en el mismo buffer, asi que se traen en la misma llamada. (x_x)
             ByteBuffer hs = t.hostSalida;
             hs.clear();
-            hs.limit((totalInts + n) * 4);
+            hs.limit((totalInts + n * 2) * 4);
             if (clEnqueueReadBuffer(cola, t.bufSalida, true, 0L, hs,
                     (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
                 fallar("read salida", -1);
@@ -461,8 +457,9 @@ public final class MenasGpu {
             List<int[]> out = new ArrayList<>(n);
             int total = 0;
             for (int v = 0; v < n; v++) {
-                int c = vs.get(totalInts + v);
-                if (c < 0) {
+                int c = vs.get(totalInts + v * 2);
+                boolean desborde = vs.get(totalInts + v * 2 + 1) != 0;
+                if (c < 0 || desborde) {
                     declinadas.incrementAndGet();
                     out.add(null);
                     continue;
@@ -506,6 +503,7 @@ public final class MenasGpu {
         }
         if (t.gws == null) {
             t.gws = memCallocPointer(1);
+            t.lws = memCallocPointer(1);
         }
         long ctx = dev.context();
 
@@ -514,20 +512,16 @@ public final class MenasGpu {
             int nueva = Math.max(necesitoN, t.capN * 2);
             liberarEscalares(t);
             t.err.clear();
-            t.bufI = clCreateBuffer(ctx, (long) CL_MEM_READ_ONLY, (long) nueva * PASO_I * 4L, t.err);
-            t.bufD = clCreateBuffer(ctx, (long) CL_MEM_READ_ONLY, (long) nueva * PASO_D * 8L, t.err);
-            t.bufL = clCreateBuffer(ctx, (long) CL_MEM_READ_ONLY, (long) nueva * PASO_L * 8L, t.err);
-            t.bufCuentas = clCreateBuffer(ctx, (long) CL_MEM_WRITE_ONLY, (long) nueva * 4L, t.err);
-            if (t.bufI == 0 || t.bufD == 0 || t.bufL == 0 || t.bufCuentas == 0) {
+            // [DELTA] UN buffer con los tres tramos (ints | doubles | longs): una escritura por
+            // despacho en vez de tres. (o_-)
+            t.bufP = clCreateBuffer(ctx, (long) CL_MEM_READ_ONLY, (long) nueva * PASO_P, t.err);
+            if (t.bufP == 0) {
                 fallar("createBuffer params", t.err.get(0));
                 liberarEscalares(t);
                 return null;
             }
             t.capN = nueva;
-            t.hostI = BufferUtils.createByteBuffer(nueva * PASO_I * 4);
-            t.hostD = BufferUtils.createByteBuffer(nueva * PASO_D * 8);
-            t.hostL = BufferUtils.createByteBuffer(nueva * PASO_L * 8);
-            t.hostCuentas = BufferUtils.createByteBuffer(nueva * 4);
+            t.hostP = BufferUtils.createByteBuffer(nueva * PASO_P);
         }
 
         if (necesitoInts > t.capSalidaInts) {
@@ -588,21 +582,9 @@ public final class MenasGpu {
     }
 
     private static void liberarEscalares(Taller t) {
-        if (t.bufI != 0) {
-            clReleaseMemObject(t.bufI);
-            t.bufI = 0;
-        }
-        if (t.bufD != 0) {
-            clReleaseMemObject(t.bufD);
-            t.bufD = 0;
-        }
-        if (t.bufL != 0) {
-            clReleaseMemObject(t.bufL);
-            t.bufL = 0;
-        }
-        if (t.bufCuentas != 0) {
-            clReleaseMemObject(t.bufCuentas);
-            t.bufCuentas = 0;
+        if (t.bufP != 0) {
+            clReleaseMemObject(t.bufP);
+            t.bufP = 0;
         }
         t.capN = 0;
     }
