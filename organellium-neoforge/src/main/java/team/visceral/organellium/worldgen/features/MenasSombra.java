@@ -137,6 +137,44 @@ public final class MenasSombra {
     /** [DELTA] La semilla cruda del ultimo `clonar` (lo, hi) para poder repetir el clon. (o_-) */
     private static final ThreadLocal<long[]> SEMILLA = ThreadLocal.withInitial(() -> new long[2]);
 
+    /**
+     * [DELTA] (2026-11-12) El estado CRUDO del Xoroshiro que hay dentro de un `WorldgenRandom`.
+     * Lo usa `MenasGpu.peticionDe` para quedarse la semilla DESPUES de la cabecera de `place`
+     * (es el mismo camino de reflexion que `clonar`, que ya esta probado). (o_-)
+     */
+    public static long[] semillaActual(RandomSource original) {
+        if (reflexionRota || !(original instanceof WorldgenRandom wr)) {
+            return new long[]{0L, 0L};
+        }
+        try {
+            if (!reflexionLista) {
+                inicializarReflexion();
+            }
+            Object delegado = fDelegado.get(wr);
+            if (!(delegado instanceof XoroshiroRandomSource xor)) {
+                return new long[]{0L, 0L};
+            }
+            Object gen = fGenerador.get(xor);
+            return new long[]{fLo.getLong(gen), fHi.getLong(gen)};
+        } catch (Throwable th) {
+            reflexionRota = true;
+            return new long[]{0L, 0L};
+        }
+    }
+
+    /** [DELTA] La reflexion, en un sitio (la usan `clonar` y `semillaActual`). (o_-) */
+    private static void inicializarReflexion() throws Exception {
+        fDelegado = WorldgenRandom.class.getDeclaredField("randomSource");
+        fDelegado.setAccessible(true);
+        fGenerador = XoroshiroRandomSource.class.getDeclaredField("randomNumberGenerator");
+        fGenerador.setAccessible(true);
+        fLo = Xoroshiro128PlusPlus.class.getDeclaredField("seedLo");
+        fLo.setAccessible(true);
+        fHi = Xoroshiro128PlusPlus.class.getDeclaredField("seedHi");
+        fHi.setAccessible(true);
+        reflexionLista = true;
+    }
+
     /** [DELTA] Un `RandomSource` nuevo con la semilla ya capturada, o null si no se pudo. (o_-) */
     private static RandomSource desdeSemilla(long[] sem) {
         return new WorldgenRandom(new XoroshiroRandomSource(sem[0], sem[1]));
@@ -153,16 +191,7 @@ public final class MenasSombra {
         }
         try {
             if (!reflexionLista) {
-                fDelegado = WorldgenRandom.class.getDeclaredField("randomSource");
-                fDelegado.setAccessible(true);
-                fGenerador = XoroshiroRandomSource.class
-                        .getDeclaredField("randomNumberGenerator");
-                fGenerador.setAccessible(true);
-                fLo = Xoroshiro128PlusPlus.class.getDeclaredField("seedLo");
-                fLo.setAccessible(true);
-                fHi = Xoroshiro128PlusPlus.class.getDeclaredField("seedHi");
-                fHi.setAccessible(true);
-                reflexionLista = true;
+                inicializarReflexion();
             }
             Object delegado = fDelegado.get(wr);
             if (!(delegado instanceof XoroshiroRandomSource xor)) {

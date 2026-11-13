@@ -1,0 +1,193 @@
+// [DELTA] (2026-11-12) - Module: neoforge
+//
+// FASE 2: LA PUERTA DEL KERNEL DE LAS MENAS. `difs=0` contra `MenaGenerador`.
+//
+// QUE SE EXIGE, exactamente: que el kernel y el oraculo sometan a la MISMA secuencia de celdas, en
+// el MISMO orden, para la misma semilla. No "que se parezca": la secuencia entera.
+//
+// POR QUE LA SECUENCIA Y NO EL CONJUNTO (que es lo que hace `ArbolesGpuParityTest`): aqui el orden
+// SI importa. Dos venas de la misma feature pueden pisar la misma celda, y la segunda decide sobre
+// lo que dejo la primera; si se compara como conjunto, esa clase de fallo pasa invisible.
+//
+// LAS CUATRO TALLAS SON LAS QUE EXISTEN: 4 y 9 son las venas pequenas, 33 y 64 las grandes
+// (diorita/granito/andesita/toba), que son justo las que se pisaban a si mismas y las que costo
+// cerrar la Fase 1. Cada talla con 64 semillas distintas: 256 venas.
+//
+// SI NO HAY DEVICE, EL TEST SE SALTA (no se finge un verde): en una maquina sin OpenCL esta puerta
+// no se puede pasar, y decirlo es parte del contrato. (x_x)
+package team.visceral.organellium.worldgen.features;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
+import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
+import net.minecraft.world.level.levelgen.feature.configurations.OreConfiguration;
+import net.minecraft.world.level.levelgen.structure.templatesystem.BlockMatchTest;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import team.visceral.organellium.support.TestBootstrap;
+import team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice;
+
+class MenasGpuParityTest {
+
+    private static final int MIN_Y = -64;
+    private static final int MAX_Y = 320;
+
+    /**
+     * [DELTA] El mundo del test: TODO PIEDRA. Es el caso que mas celdas produce (el predicado acepta
+     * todas), asi que es el que mas superficie de comparacion da. (o_-)
+     */
+    private static final MenaGenerador.Nivel NIVEL = new MenaGenerador.Nivel() {
+        @Override
+        public BlockState bloque(int x, int y, int z) {
+            return Blocks.STONE.defaultBlockState();
+        }
+
+        @Override
+        public int alturaOceano(int x, int z) {
+            return MAX_Y;
+        }
+
+        @Override
+        public boolean fueraDeAltura(int y) {
+            return y < MIN_Y || y >= MAX_Y;
+        }
+
+        @Override
+        public boolean puedoEscribir(int x, int y, int z) {
+            return true;
+        }
+    };
+
+    @BeforeAll
+    static void arranque() {
+        TestBootstrap.vanilla();
+    }
+
+    @Test
+    void elKernelDaExactamenteLoMismoQueElOraculoCpu() {
+        OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
+        Assumptions.assumeTrue(dev != null && dev.isAvailable(),
+                "sin device OpenCL: puerta no aplicable");
+
+        // [DELTA] El constructor de `TargetBlockState` es de PAQUETE (vanilla lo crea por codec).
+        // Se abre por reflexion: es un test, y la alternativa seria montar un RegistryOps entero
+        // para construir un par (RuleTest, BlockState). (o_-)
+        OreConfiguration.TargetBlockState objetivo = objetivo(new BlockMatchTest(Blocks.STONE),
+                Blocks.GRANITE.defaultBlockState());
+
+        int[] tallas = {4, 9, 33, 64};
+        int porTalla = 64;
+
+        List<MenasGpu.Peticion> peticiones = new ArrayList<>();
+        List<long[]> semillas = new ArrayList<>();
+        List<BlockPos> origenes = new ArrayList<>();
+        List<OreConfiguration> configs = new ArrayList<>();
+
+        for (int talla : tallas) {
+            OreConfiguration cfg = new OreConfiguration(List.of(objetivo), talla, 0.0F);
+            for (int j = 0; j < porTalla; j++) {
+                // [DELTA] Semillas CRUDAS (no posicionales) barriendo el espacio: el kernel no
+                // depende del mundo, asi que lo que hay que cubrir son los sorteos, no los biomas. (o_-)
+                long lo = 0x123456789ABCDEF0L + j * 0x9E3779B97F4A7C15L + talla;
+                long hi = 0xDEADBEEFCAFEBABEL ^ ((long) j << 17) ^ talla;
+                BlockPos origen = new BlockPos((j % 7) * 16 - 48, 40 + (j % 5) * 8, (j / 7) * 16 - 32);
+                peticiones.add(MenasGpu.peticionDe(cfg, lo, hi, origen));
+                semillas.add(new long[]{lo, hi});
+                origenes.add(origen);
+                configs.add(cfg);
+            }
+        }
+
+        List<int[]> gpu = MenasGpu.producirDirecto(peticiones, MIN_Y, MAX_Y);
+        assertNotNull(gpu, "el kernel no devolvio nada: " + MenasGpu.motivoFallo());
+        assertEquals(peticiones.size(), gpu.size(), "el kernel perdio venas por el camino");
+
+        int declinadas = 0;
+        int celdasComparadas = 0;
+        int difs = 0;
+        String primera = null;
+
+        for (int i = 0; i < peticiones.size(); i++) {
+            int[] deGpu = gpu.get(i);
+            if (deGpu == null) {
+                declinadas++;
+                continue;
+            }
+            List<int[]> deCpu = oraculo(configs.get(i), semillas.get(i), origenes.get(i));
+            int nGpu = deGpu.length / 3;
+            if (nGpu != deCpu.size()) {
+                if (difs == 0) {
+                    primera = "vena " + i + " (size=" + peticiones.get(i).size() + "): CPU="
+                            + deCpu.size() + " GPU=" + nGpu;
+                }
+                difs++;
+                continue;
+            }
+            for (int j = 0; j < nGpu; j++) {
+                int[] c = deCpu.get(j);
+                if (c[0] != deGpu[j * 3] || c[1] != deGpu[j * 3 + 1] || c[2] != deGpu[j * 3 + 2]) {
+                    if (difs == 0) {
+                        primera = "vena " + i + " (size=" + peticiones.get(i).size() + ") celda " + j
+                                + ": CPU=(" + c[0] + "," + c[1] + "," + c[2] + ") GPU=("
+                                + deGpu[j * 3] + "," + deGpu[j * 3 + 1] + ","
+                                + deGpu[j * 3 + 2] + ")";
+                    }
+                    difs++;
+                    break;
+                }
+            }
+            celdasComparadas += nGpu;
+        }
+
+        // [DELTA] Se imprime el recuento ANTES de las puertas: si fallan, se sabe con que numeros.
+        // Y el orden importa: primero las DIFERENCIAS (un fallo real) y despues el falso positivo de
+        // comparar poco (una puerta vacia tambien da difs=0). (o_-)
+        System.out.println("[MenasGpuParityTest] venas=" + peticiones.size()
+                + " celdasComparadas=" + celdasComparadas
+                + " declinadas=" + declinadas
+                + " difs=" + difs
+                + (primera == null ? "" : " primera[" + primera + "]"));
+        assertEquals(0, difs, "diferencias CPU/GPU: " + primera);
+        assertEquals(0, declinadas, "el kernel declino " + declinadas + " venas (mirar el motivo)");
+        assertTrue(celdasComparadas > 5000,
+                "la puerta comparo solo " + celdasComparadas + " celdas: no prueba nada");
+    }
+
+    /** [DELTA] (2026-11-12) Un `TargetBlockState` sin codec (el constructor es de paquete). (o_-) */
+    private static OreConfiguration.TargetBlockState objetivo(
+            net.minecraft.world.level.levelgen.structure.templatesystem.RuleTest regla,
+            BlockState estado) {
+        try {
+            var c = OreConfiguration.TargetBlockState.class.getDeclaredConstructor(
+                    net.minecraft.world.level.levelgen.structure.templatesystem.RuleTest.class,
+                    BlockState.class);
+            c.setAccessible(true);
+            return c.newInstance(regla, estado);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("TargetBlockState no construible", e);
+        }
+    }
+    /** [DELTA] Las celdas del oraculo para una vena: la misma secuencia que graba la sombra. (o_-) */
+    private static List<int[]> oraculo(OreConfiguration cfg, long[] semilla, BlockPos origen) {
+        RandomSource rng = new WorldgenRandom(new XoroshiroRandomSource(semilla[0], semilla[1]));
+        List<int[]> celdas = new ArrayList<>();
+        MenaGenerador.GRABAR.set(celdas);
+        try {
+            MenaGenerador.place(cfg, rng, origen, NIVEL);
+        } finally {
+            MenaGenerador.GRABAR.remove();
+        }
+        return celdas;
+    }
+}
