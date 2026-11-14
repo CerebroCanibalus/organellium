@@ -61,7 +61,19 @@ public final class OrganelliumFieldCache {
     // [DELTA] (2026-11-14) LA VERSION SUBE A 4: el atlas del campo paso a 1 muestra por bloque (lattice
     // 16, 4096 muestras por seccion en vez de 512). Un tile cacheado de la version 3 tiene OTRO layout
     // y leido con el nuevo sale luz corrida y a cuartos: los archivos viejos se descartan solos.
-    private static final int VERSION = 4;
+    //
+    // [DELTA] (2026-11-14, tarde) LA VERSION SUBE A 5: LA VERSION ES LA DE LA **LEY**, NO LA DEL
+    // FORMATO.
+    //
+    // MEDIDO: se arreglo el indice del tile del horneado (`ly*8+lx` -> `ly*LATTICE+lx`) y se anadio la
+    // penumbra, y NO se subio esta constante. Los tiles cacheados de las sesiones anteriores estaban
+    // horneados con la formula rota: el hash de contenido coincidia (el mundo no cambio), el tile se
+    // cargaba como VALIDO y la luz de esa seccion salia permutada por altura y con columnas a cero =>
+    // **manchas cubicas de luz que no se actualizaban** (reportado por el General con captura).
+    // Regla: si cambia CUALQUIER cosa que afecte al VALOR horneado (el layout, el indice, el falloff,
+    // la ley de oclusion, el radio de la penumbra, la tabla de transmitancia), esta constante SUBE.
+    // El hash de contenido solo protege del mundo, no de nuestra aritmetica. (x_x)
+    private static final int VERSION = 5;
     private static final int HEADER_BYTES = 20;
     private static final int ENTRY_BYTES = 20;        // secY(4) + hash(8) + offset(4) + len(4)
 

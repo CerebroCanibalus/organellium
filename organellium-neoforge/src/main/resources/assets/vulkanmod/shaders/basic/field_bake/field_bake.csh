@@ -121,11 +121,8 @@ layout (push_constant) uniform BakePush {
     uint orgY;
     uint orgZ;
     uint pad;
-    // [DELTA] (2026-11-14) EL RADIO DE LA PENUMBRA, en 1/16 de bloque (0 = sin penumbra: la
-    // transmitancia de antes, bit a bit). Lo decide `OrganelliumField.SOFT_RADIO16` (kill-switch
-    // `-Dorganellium.light.softShadows=false`). ESPEJO del espejo de CPU: `VoxelOcclusion.sombra`.
-    uint softRadio;
 } pc;
+
 
 // [DELTA] P2 (2026-10-20): LA OCLUSION, EL ANILLO Y EL LAYOUT DEL ATLAS, en un include COMPARTIDO.
 //
@@ -292,7 +289,7 @@ void main() {
                         // `OrganelliumField.referenceChecksum`: el producto es entero (0..255) y se
                         // aplica DESPUES del falloff. Un cubo lleno devuelve 0 (la luz muere); una
                         // losa devuelve 128 (la mitad); una capa de nieve, casi todo. (o_O)
-                        uint tr = orgSombra255(ep, blk, org, pc.pad != 0u, int(pc.softRadio));
+                        uint tr = orgTransmitencia255(ep, blk, org, pc.pad != 0u);
                         if (tr == 0u) {
                             continue;
                         }

@@ -111,31 +111,6 @@ public final class OrganelliumField {
             Boolean.getBoolean("organellium.light.field.strictOcclusion");
 
     /**
-     * [DELTA] (2026-11-14) LAS SOMBRAS SUAVES DEL CAMPO (penumbra analitica). ON por defecto.
-     *
-     * <p><b>QUE CAMBIA</b>: el primer oclusor de cada marcha no corta en seco; atenua una FRACCION del
-     * disco del emisor (`orgCobertura255`), y esa fraccion depende de lo lejos que este el oclusor del
-     * receptor. El terminador deja de ser un escalon de 1 bloque (la rejilla del campo) y pasa a ser
-     * una rampa que el trilineal del vertex reparte. Contacto nítido, sombra larga difusa: es el
-     * "contact hardening" de las sombras suaves, y cuesta CERO (la distancia al primer oclusor es un
-     * contador que la marcha ya lleva). (⌒‿⌒)</p>
-     *
-     * <p><b>KILL-SWITCH</b>: {@code -Dorganellium.light.softShadows=false} deja `SOFT_RADIO16 = 0`, y
-     * con 0 la cobertura vale 255 => la aritmetica es EXACTAMENTE la de antes (bit a bit), que es el
-     * brazo de A/B. Es la regla L5: una palanca nueva nace con su flag. (o_-)</p>
-     */
-    public static final boolean SOFT_SHADOWS =
-            !"false".equalsIgnoreCase(System.getProperty("organellium.light.softShadows", "true"));
-
-    /**
-     * El radio del EMISOR para la penumbra, en 1/16 de bloque. 32 = 2 bloques (el "tamano visual" de
-     * una antorcha: mas grande = sombra mas difusa en general). Solo cuenta con {@link #SOFT_SHADOWS}.
-     */
-    public static final int SOFT_RADIO16 = SOFT_SHADOWS
-            ? Math.max(0, Integer.getInteger("organellium.light.softShadows.radio16", 32))
-            : 0;
-
-    /**
      * Kill-switch con el patron `?` del proyecto: default TRUE, `-D...=false` lo apaga.
      *
      * <p>[DELTA] LUMINA (2026-10-21): el motor de iluminacion LUMINA entero lo apaga. Si esta OFF,
@@ -407,8 +382,8 @@ public final class OrganelliumField {
      * seccion equivocada. Con la caja explicita, el compute DESCARTA (return) la seccion que ya no
      * esta en la caja.
      */
-    // [DELTA] (2026-11-14) 9 ints: el ultimo es el RADIO DE LA PENUMBRA (`SOFT_RADIO16`).
-    private static final int PUSH_SIZE = 9 * Integer.BYTES;
+
+    private static final int PUSH_SIZE = 8 * Integer.BYTES;
     private static final ByteBuffer PUSH = ByteBuffer.allocateDirect(PUSH_SIZE).order(ByteOrder.nativeOrder());
 
     private static VulkanImage image;
@@ -2273,8 +2248,6 @@ public final class OrganelliumField {
                 PUSH.putInt(orgY);
                 PUSH.putInt(orgZ);
                 PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
-                // [DELTA] (2026-11-14) el radio de la penumbra (0 = la transmitancia de antes).
-                PUSH.putInt(SOFT_RADIO16);
                 PUSH.flip();
                 bakePipeline.pushConstants(cb, PUSH);
 
@@ -2647,9 +2620,7 @@ public final class OrganelliumField {
             SPLAT_PUSH.putFloat(OrganelliumFarField.BOUNCE_SCALE);
             // [DELTA] P7 (2026-10-20): el flag de oclusion ESTRICTA (pad1). Ver `STRICT_OCCLUSION`.
             SPLAT_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
-            // [DELTA] (2026-11-14) EL RADIO DE LA PENUMBRA (era un pad2 en 0 y sin uso): 0 = la
-            // transmitancia de antes, bit a bit (el brazo OFF del A/B de las sombras suaves).
-            SPLAT_PUSH.putInt(SOFT_RADIO16);
+            SPLAT_PUSH.putInt(0);
             SPLAT_PUSH.flip();
             // [DELTA] P2-fix (2026-10-20): EL PIPELINE TIENE QUE BINDearSE (si no, el dispatch corre
             // con el pipeline que quedara bindeado antes, con el descriptor set de otro => crash).
@@ -2739,8 +2710,7 @@ public final class OrganelliumField {
      * `transmitencia(...) == 0`.</p>
      */
     private static int transmitencia(int ax, int ay, int az, int bx, int by, int bz) {
-        return VoxelOcclusion.sombra(GRID, ax, ay, az, bx, by, bz, STRICT_OCCLUSION,
-                SOFT_RADIO16);
+        return VoxelOcclusion.transmitencia(GRID, ax, ay, az, bx, by, bz, STRICT_OCCLUSION);
     }
 
     /** La grilla real como predicado de opacidad (el mismo que usa el include compartido). */

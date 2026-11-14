@@ -65,8 +65,7 @@ layout (push_constant) uniform SplatPush {
     // [DELTA] P7.4: el peso del REBOTE (float, no uint: el rebote es una fraccion).
     float pad0;
     uint pad1;
-    // [DELTA] (2026-11-14) EL RADIO DE LA PENUMBRA, en 1/16 de bloque (0 = la transmitancia de antes).
-    uint softRadio;
+    uint pad2;
 } pc;
 
 // [DELTA] P2: la oclusion, el anillo y el layout del atlas, en un include COMPARTIDO con el
@@ -182,7 +181,7 @@ void main() {
             // [DELTA] (2026-11-14) Y la MISMA atenuacion: el producto entero 0..255 de los medios
             // bloques que cruza (una antorcha en la mano alumbra a traves de una losa, atenuada,
             // igual que la colocada). (o_-)
-            uint tr = orgSombra255(ep, blk, org, pc.pad1 != 0u, int(pc.softRadio));
+            uint tr = orgTransmitencia255(ep, blk, org, pc.pad1 != 0u);
             if (tr == 0u) {
                 continue;
             }
