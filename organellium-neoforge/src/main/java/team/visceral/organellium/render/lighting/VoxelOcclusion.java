@@ -114,6 +114,41 @@ public final class VoxelOcclusion {
      */
     public static int transmitencia(Opacidad opacidad, int ax, int ay, int az, int bx, int by, int bz,
             boolean strict) {
+        return sombra(opacidad, ax, ay, az, bx, by, bz, strict, 0);
+    }
+
+    /**
+     * [DELTA] (2026-11-14) LA COBERTURA DEL OCLUSOR (la penumbra), EN 0..255.
+     *
+     * <p>ESPEJO EXACTO de `orgCobertura255` del include compartido: `cov = 0,5 * dR / (R * dS)`
+     * calculado en enteros, con `radio16` = el radio del emisor en 1/16 de bloque. Con `radio16 = 0`
+     * devuelve 255 y la sombra vuelve a ser la de antes. (o_O)</p>
+     *
+     * @param dS distancia (en celdas) del oclusor al RECEPTOR
+     * @param dR distancia (en celdas) del receptor a la LUZ
+     */
+    static int cobertura255(int dS, int dR, int radio16) {
+        if (radio16 <= 0 || dS <= 0 || dR <= 0) {
+            return 255;
+        }
+        int num = 8 * dR * 255;
+        int den = radio16 * dS;
+        int cov = num / den;
+        return Math.min(cov, 255);
+    }
+
+    /**
+     * [DELTA] (2026-11-14) LA TRANSMITANCIA CON PENUMBRA (la que usa el campo: horneado y splat).
+     *
+     * <p>Misma marcha que {@link #transmitencia}, pero el PRIMER oclusor atenua una fraccion del disco
+     * del emisor. ESPEJO EXACTO de `orgSombra255` / `orgMarcha255` del include compartido: si los dos
+     * lados se separan, el horneado de la GPU y su referencia de CPU dejan de coincidir y la sonda da
+     * DESAJUSTES que no son de transporte. (x_x)</p>
+     *
+     * @param radio16 el radio del emisor en 1/16 de bloque (0 = sin penumbra, la de siempre)
+     */
+    public static int sombra(Opacidad opacidad, int ax, int ay, int az, int bx, int by, int bz,
+            boolean strict, int radio16) {
         int dx = bx - ax;
         int dy = by - ay;
         int dz = bz - az;
@@ -134,6 +169,8 @@ public final class VoxelOcclusion {
         int accy = 0;
         int accz = 0;
         int t = 255;
+        // [DELTA] (2026-11-14) LA PENUMBRA VA EN EL PRIMER OCLUSOR (ver `cobertura255`).
+        boolean primera = true;
         for (int i = 1; i < steps; i++) {
             // [DELTA] 2026-10-19: la celda DE LA QUE SE SALE (para las celdas rozadas).
             int ox = px;
@@ -159,7 +196,19 @@ public final class VoxelOcclusion {
             }
             int codigo = opacidad.opacidad(px, py, pz);
             if (codigo != VoxelOccupancy.NADA) {
-                t = t * VoxelOccupancy.TRANSMITANCIA[codigo] / 255;
+                int tr = VoxelOccupancy.TRANSMITANCIA[codigo];
+                if (primera) {
+                    // `i` cuenta los pasos DESDE LA LUZ => `steps - i` es la distancia del oclusor al
+                    // RECEPTOR (1 = contacto, steps-1 = pegado a la luz).
+                    // LA CUENTA: la cobertura escala la OPACIDAD EFECTIVA, no el producto:
+                    //   tr' = 255 - cov * (255 - tr) / 255
+                    // Con cov = 255 => tr' = tr EXACTO (el comportamiento viejo). Aplicarlo al
+                    // producto no sirve: `0 * cov = 0` y un cubo lleno nunca se ablandaria.
+                    int cov = cobertura255(steps - i, steps, radio16);
+                    tr = 255 - cov * (255 - tr) / 255;
+                    primera = false;
+                }
+                t = t * tr / 255;
                 if (t == 0) {
                     return 0;           // cubo lleno: la luz muere aqui
                 }

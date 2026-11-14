@@ -102,9 +102,15 @@ public final class DynLightSplatSources {
             STAGING_I.put(base + 2, wz);
             STAGING_I.put(base + 3, level | (factor << 8));
             STAGING_I.put(base + 4, r | (g << 8) | (b << 16));
-            STAGING_I.put(base + 5, 0);
-            STAGING_I.put(base + 6, 0);
-            STAGING_I.put(base + 7, 0);
+            // [DELTA] (2026-11-14) EL RESTO SUB-BLOQUE DE LA POSICION (1/16 de bloque, -8..+7).
+            //
+            // POR QUE: el shader medía la distancia de centro de bloque a centro de bloque, así que la
+            // fuente y SU SOMBRA quedaban corridas hasta medio bloque respecto de donde se ve. Con el
+            // resto, el splat mide desde el punto REAL: `pos16 = bloque*16 + 8 + resto`. Con resto 0
+            // (la fuente en el centro del bloque) la cuenta es idéntica a la de antes. (o_-)
+            STAGING_I.put(base + 5, resto16(pos[o] + camX, wx));
+            STAGING_I.put(base + 6, resto16(pos[o + 1] + camY, wy));
+            STAGING_I.put(base + 7, resto16(pos[o + 2] + camZ, wz));
         }
         STAGING.position(0).limit(BYTES);
         buffer().reset();
@@ -113,5 +119,14 @@ public final class DynLightSplatSources {
 
     private static int clamp255(int v) {
         return v < 0 ? 0 : (v > 255 ? 255 : v);
+    }
+
+    /**
+     * El resto de la posicion dentro del bloque, en 1/16 de bloque y en -8..+7 (0 = el CENTRO del
+     * bloque, que es lo que asumia el shader antes de este cambio). ESPEJO: `field_splat.csh`
+     * (`pos16 = ep*16 + 8 + resto`). (o_-)
+     */
+    private static int resto16(double v, int bloque) {
+        return (int) Math.round(v * 16.0) - (bloque * 16 + 8);
     }
 }

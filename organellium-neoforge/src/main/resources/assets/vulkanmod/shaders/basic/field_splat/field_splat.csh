@@ -65,7 +65,8 @@ layout (push_constant) uniform SplatPush {
     // [DELTA] P7.4: el peso del REBOTE (float, no uint: el rebote es una fraccion).
     float pad0;
     uint pad1;
-    uint pad2;
+    // [DELTA] (2026-11-14) EL RADIO DE LA PENUMBRA, en 1/16 de bloque (0 = la transmitancia de antes).
+    uint softRadio;
 } pc;
 
 // [DELTA] P2: la oclusion, el anillo y el layout del atlas, en un include COMPARTIDO con el
@@ -153,12 +154,25 @@ void main() {
             // [DELTA] P1-fix (2026-10-20): CHEBYSHEV, igual que el horneado. Con Manhattan la luz
             // dinamica (la antorcha en la mano) era un DIAMANTE y la del mundo tambien => si uno
             // de los dos cambia, la luz de la mano se ve distinta de la de la antorcha colocada.
-            int dist = max(abs(blk.x - ep.x), max(abs(blk.y - ep.y), abs(blk.z - ep.z)));
-            if (dist >= level) {
+            // [DELTA] (2026-11-14) LA POSICION REAL DE LA FUENTE, EN 1/16 DE BLOQUE.
+            //
+            // ANTES: `Math.floor` en la CPU (el bloque truncado) y una distancia de centro de bloque a
+            // centro de bloque => la luz y SU SOMBRA quedaban corridas hasta un bloque respecto de
+            // donde se ve la fuente ("la sombra no sale del objeto"). Ahora la CPU manda el bloque
+            // (`ep`) y el resto en 1/16 (`dyn[base+5..7]`) y la distancia se mide desde el centro de
+            // la muestra al punto REAL. Con resto 0 la cuenta es IDENTICA a la de antes (los dos
+            // extremos llevan el mismo +8), asi que las luces de bloque no cambian ni un byte. (o_-)
+            ivec3 pos16 = ep * 16 + ivec3(8)
+                    + ivec3(int(dyn[base + 5]), int(dyn[base + 6]), int(dyn[base + 7]));
+            ivec3 centro16 = blk * 16 + ivec3(8);
+            int dist16 = max(abs(centro16.x - pos16.x),
+                             max(abs(centro16.y - pos16.y), abs(centro16.z - pos16.z)));
+            int reach16 = level * 16;
+            if (dist16 >= reach16) {
                 continue;
             }
-            uint w = uint(level - dist);
-            uint i255 = w * 255u / uint(level);
+            // El brillo cae lineal, en 1/16: `(reach16 - dist16) * 255 / reach16` (la misma curva).
+            uint i255 = uint(reach16 - dist16) * 255u / uint(reach16);
             i255 = i255 * uint(factor) / 255u;
             if (i255 == 0u) {
                 continue;
@@ -168,7 +182,7 @@ void main() {
             // [DELTA] (2026-11-14) Y la MISMA atenuacion: el producto entero 0..255 de los medios
             // bloques que cruza (una antorcha en la mano alumbra a traves de una losa, atenuada,
             // igual que la colocada). (o_-)
-            uint tr = orgTransmitencia255(ep, blk, org, pc.pad1 != 0u);
+            uint tr = orgSombra255(ep, blk, org, pc.pad1 != 0u, int(pc.softRadio));
             if (tr == 0u) {
                 continue;
             }

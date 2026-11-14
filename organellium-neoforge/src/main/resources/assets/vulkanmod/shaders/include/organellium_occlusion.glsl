@@ -56,7 +56,39 @@ bool solidRel(ivec3 blk, ivec3 org) {
 }
 
 /**
- * EL MARCH DE OCLUSION DE A A B, TODO EN ENTEROS (y en coordenadas DE MUNDO).
+ * LA COBERTURA DEL OCLUSOR, EN 0..255 (la PENUMBRA, sin marchar mas ni subir la resolucion).
+ *
+ * <p><b>QUE PROBLEMA RESUELVE</b>: la sombra se calculaba con la transmitancia binaria del bloque
+ * (0 o 255) evaluada en una rejilla de 1 muestra por bloque =&gt; el terminador es un ESCALON de un
+ * bloque ("entrecortado", reportado con captura). Subir la rejilla no es opcion: 2 muestras/bloque
+ * cuesta 8x (1,05 M muestras/frame hoy). Lo que si se puede hacer GRATIS es que el valor sea
+ * FRACCIONARIO: el oclusor no tapa "de golpe", tapa una parte del disco de la luz, y el trilineal que
+ * ya existe reparte ese valor por el bloque. (o_O)</p>
+ *
+ * <p><b>LA CUENTA</b>: un oclusor de 1 bloque de ancho visto desde el receptor tiene un tamano
+ * angular de `0,5/dS`; la luz (un disco de radio R) tiene `R/dR`; la fraccion tapada es la razon
+ * `cov = 0,5 * dR / (R * dS)`. Consecuencias (las que se buscan): un oclusor PEGADO al receptor
+ * (`dS` chico) tapa entero =&gt; contacto nitido; un oclusor PEGADO a la luz (`dS ~ dR`) tapa la mitad
+ * =&gt; penumbra ancha. Es el "contact hardening" de las sombras suaves de verdad, y sale de la MISMA
+ * marcha: solo hay que anotar la distancia al primer oclusor. (⌒‿⌒)</p>
+ *
+ * <p><b>ARITMETICA ENTERA</b> (obligatorio: el espejo de CPU compara EXACTO). `radio16` = el radio del
+ * emisor en 1/16 de bloque (0 = sin penumbra =&gt; 255, el comportamiento viejo bit a bit, que es el
+ * brazo OFF del A/B). ESPEJO: `VoxelOcclusion.cobertura255`. (x_x)</p>
+ */
+uint orgCobertura255(int dS, int dR, int radio16) {
+    if (radio16 <= 0 || dS <= 0 || dR <= 0) {
+        return 255u;                  // sin penumbra: el oclusor tapa todo (el comportamiento viejo)
+    }
+    // cov = 0,5 * dR / (R * dS) con R = radio16 / 16  =>  cov = 8 * dR / (radio16 * dS)
+    uint num = uint(8 * dR) * 255u;
+    uint den = uint(radio16 * dS);
+    uint cov = num / den;
+    return (cov > 255u) ? 255u : cov;
+}
+
+/**
+ * LA MARCHA DE OCLUSION DE A A B, TODO EN ENTEROS (y en coordenadas DE MUNDO).
  *
  * <p>[DELTA] (2026-11-14) DEVUELVE LA TRANSMITANCIA (0..255), NO UN BOOLEANO. La luz que cruza una
  * losa sale a la mitad; la que cruza una capa de nieve, casi entera; la que cruza un cubo lleno, a
@@ -80,7 +112,7 @@ bool solidRel(ivec3 blk, ivec3 org) {
  * <p>ESPEJO OBLIGATORIO: `VoxelOcclusion.transmitencia` (Java) hace EXACTAMENTE esto, en el MISMO
  * orden y con la MISMA aritmetica entera.</p>
  */
-uint orgTransmitencia255(ivec3 a, ivec3 b, ivec3 org, bool strict) {
+uint orgMarcha255(ivec3 a, ivec3 b, ivec3 org, bool strict, int radio16) {
     int dx = b.x - a.x;
     int dy = b.y - a.y;
     int dz = b.z - a.z;
@@ -92,6 +124,8 @@ uint orgTransmitencia255(ivec3 a, ivec3 b, ivec3 org, bool strict) {
         return 255u;                  // demasiado cerca para que algo se interponga
     }
     uint t = 255u;
+    // [DELTA] (2026-11-14) LA PENUMBRA VA EN EL PRIMER OCLUSOR (ver `orgCobertura255`).
+    bool primera = true;
     int px = a.x;
     int py = a.y;
     int pz = a.z;
@@ -126,7 +160,22 @@ uint orgTransmitencia255(ivec3 a, ivec3 b, ivec3 org, bool strict) {
         }
         int c = opacidadRel(ivec3(px, py, pz), org);
         if (c != 0) {
-            t = t * ORG_TRANS[c] / 255u;
+            uint tr = ORG_TRANS[c];
+            if (primera) {
+                // [DELTA] (2026-11-14) LA PENUMBRA DEL PRIMER OCLUSOR. `i` cuenta los pasos DESDE LA
+                // LUZ => `steps - i` es la distancia del oclusor al RECEPTOR (1 = pegado a la
+                // superficie que recibe, steps-1 = pegado a la luz).
+                //
+                // LA CUENTA: la cobertura escala la OPACIDAD EFECTIVA de la celda, no el producto.
+                //   tr' = 255 - cov * (255 - tr) / 255
+                // Con `cov = 255` => `tr' = tr` EXACTO (el comportamiento viejo, bit a bit); con un
+                // cubo lleno (tr = 0) y cov = 148 => 107 (media sombra). Aplicarlo al producto no
+                // serviria: `0 * cov = 0` y un cubo nunca se ablandaria (lo cazo el test).
+                uint cov = orgCobertura255(steps - i, steps, radio16);
+                tr = 255u - cov * (255u - tr) / 255u;
+                primera = false;
+            }
+            t = t * tr / 255u;
             if (t == 0u) {
                 return 0u;            // cubo lleno: la luz muere aqui y no hace falta seguir
             }
@@ -172,6 +221,30 @@ uint orgTransmitencia255(ivec3 a, ivec3 b, ivec3 org, bool strict) {
         }
     }
     return t;
+}
+
+/**
+ * [DELTA] (2026-11-14) LA TRANSMITANCIA DE SIEMPRE (sin penumbra): `radio16 = 0`.
+ *
+ * <p>Se queda como el nombre que ya usaban el rebote y la sombra de entidades, donde la pregunta es
+ * "pasa o no" y ablandar el borde no aporta nada (el rebote es de celdas de 8 bloques y la sombra de
+ * entidades tiene su propio atlas). El campo (horneado y splat) usa {@link #orgSombra255}. (o_-)</p>
+ */
+uint orgTransmitencia255(ivec3 a, ivec3 b, ivec3 org, bool strict) {
+    return orgMarcha255(a, b, org, strict, 0);
+}
+
+/**
+ * [DELTA] (2026-11-14) LA SOMBRA CON PENUMBRA, PARA EL CAMPO (el horneado y la luz dinamica).
+ *
+ * <p>Misma marcha, mismo coste (la distancia al primer oclusor es un contador que ya se lleva), pero
+ * el primer oclusor atenua una FRACCION del disco de la luz (`orgCobertura255`) en vez de cortar en
+ * seco =&gt; el terminador deja de ser un escalon de 1 bloque y el trilineal del vertex lo reparte.
+ * El radio es el del EMISOR, no el de la luz: una antorcha son ~2 bloques de "fuente" visual (32 en
+ * 1/16), que es lo que decide cuanto ablanda. ESPEJO: `VoxelOcclusion.sombra`. (⌒‿⌒)</p>
+ */
+uint orgSombra255(ivec3 a, ivec3 b, ivec3 org, bool strict, int radio16) {
+    return orgMarcha255(a, b, org, strict, radio16);
 }
 
 /**

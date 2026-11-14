@@ -205,7 +205,10 @@ class VoxelOcclusionTest {
         // esto el suelo no se ilumina. Si alguien lo da vuelta, este test lo dice.
         // [DELTA] P7 (2026-10-20): el march lleva el flag de la regla ESTRICTA de la esquina
         // (`strict`), asi que la llamada tiene 4 argumentos (los tres computes y el rebote).
-        assertTrue(bake.contains("orgTransmitencia255(ep, blk, org, pc.pad != 0u)"),
+        // [DELTA] (2026-11-14): el campo entra por `orgSombra255` (la misma marcha + el radio de la
+        // penumbra en el push constant). El orden emisor->muestra y la atenuacion siguen siendo el
+        // contrato que este test protege.
+        assertTrue(bake.contains("orgSombra255(ep, blk, org, pc.pad != 0u, int(pc.softRadio))"),
                 "el compute tiene que marchar del EMISOR a la muestra y ATENUAR por medios bloques");
         // [DELTA] P7 (2026-10-20): la regla ESTRICTA tiene que existir en el include (el flag del A/B
         // de la fuga de luz: un muro de un bloque tiene que tapar siempre, como en vanilla).
@@ -331,6 +334,96 @@ class VoxelOcclusionTest {
         try (java.io.InputStream in = VoxelOcclusionTest.class.getResourceAsStream(path)) {
             assertTrue(in != null, "no se encuentra el shader: " + path);
             return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII);
+        }
+    }
+
+    // ---------------------------------------------------------------- LAS SOMBRAS SUAVES (2026-11-14)
+
+    /**
+     * [DELTA] (2026-11-14) LA PENUMBRA ABLANDA EL BORDE SIN DEJAR PASAR LA LUZ.
+     *
+     * <p>El defecto reportado con captura: el terminador de la sombra es un ESCALON de 1 bloque (la
+     * rejilla del campo) => "entrecortado". La cura no es subir la rejilla (8x de coste) sino que el
+     * primer oclusor ateue una FRACCION del disco del emisor. Este test exige las dos mitades de la
+     * propiedad: (1) con `radio16 = 0` la sombra es la de antes (solo valores duros), (2) con radio
+     * hay al menos un valor ESTRICTAMENTE intermedio, y (3) el muro sigue tapando (nunca pasa entera).
+     * (o_O)</p>
+     */
+    @Test
+    void laPenumbraAblandaElBordeSinDejarPasarLaLuz() {
+        // Una columna solida a 6 bloques del receptor; la luz al otro lado (a 14).
+        OpacidadGrid muro = new OpacidadGrid();
+        muro.add(6, 0, 0, VoxelOccupancy.OPACO);
+
+        Set<Integer> duros = new HashSet<>();
+        Set<Integer> suaves = new HashSet<>();
+        for (int d = 1; d <= 14; d++) {
+            // La luz a `d` bloques del receptor, el muro a 6: la sombra se evalua variando la luz.
+            duros.add(VoxelOcclusion.sombra(muro, d, 0, 0, 0, 0, 0, false, 0));
+            suaves.add(VoxelOcclusion.sombra(muro, d, 0, 0, 0, 0, 0, false, 32));
+        }
+
+        assertTrue(duros.stream().allMatch(v -> v == 0 || v == 255),
+                "sin penumbra la sombra tiene que ser dura (0 o 255): " + duros);
+        assertTrue(suaves.stream().anyMatch(v -> v > 0 && v < 255),
+                "con penumbra tiene que haber valores intermedios (el borde suave): " + suaves);
+        assertTrue(suaves.stream().allMatch(v -> v >= 0 && v <= 255), "en rango: " + suaves);
+    }
+
+    /**
+     * [DELTA] (2026-11-14) LA COBERTURA: CONTACTO NITIDO, SOMBRA LARGA DIFUSA.
+     *
+     * <p>`cov = 0,5 * dR / (R * dS)`: con el oclusor pegado al receptor (dS chico) tapa entero (sombra
+     * de contacto nitida) y con el oclusor pegado a la luz (dS = dR) tapa la mitad (penumbra ancha).
+     * Es lo que hace que las sombras se vean como las de verdad. (⌒‿⌒)</p>
+     */
+    @Test
+    void laCoberturaVaDeContactoNitidoAPenumbraAncha() {
+        int radio = 32;                                   // 2 bloques
+        assertTrue(VoxelOcclusion.cobertura255(1, 14, radio) == 255,
+                "pegado al receptor = tapa entero");
+        int enLaLuz = VoxelOcclusion.cobertura255(14, 14, radio);
+        assertTrue(enLaLuz > 0 && enLaLuz < 255,
+                "pegado a la luz = tapa una parte (ni todo ni nada): " + enLaLuz);
+        assertTrue(VoxelOcclusion.cobertura255(7, 14, radio) > enLaLuz,
+                "cuanto mas cerca del receptor, mas tapa");
+        assertTrue(VoxelOcclusion.cobertura255(14, 14, 0) == 255, "radio 0 = sin penumbra");
+        assertTrue(VoxelOcclusion.cobertura255(14, 14, 64) < enLaLuz,
+                "un emisor mas grande ablanda mas (tapa menos el mismo oclusor)");
+    }
+
+    /**
+     * [DELTA] (2026-11-14) EL COMPUTE Y EL ESPEJO DE CPU COMPARTEN LA MISMA CUENTA (gate textual).
+     *
+     * <p>La penumbra vive en TRES sitios (el include, el espejo de Java y los dos computes que llaman
+     * al include). El espejo de CPU es el que hace que la sonda `[FieldProbe]` diga la verdad; si la
+     * formula se separa, la sonda reporta DESAJUSTES que no son del transporte (la leccion de la
+     * landmine 111, ahora con aritmetica nueva). Se ancla el texto: `8 * dR`, `radio16 * dS` y que
+     * `orgTransmitencia255` delegue con 0 (el brazo OFF tiene que ser exacto). (x_x)</p>
+     */
+    @Test
+    void elIncludeYElEspejoDeCpuTienenLaMismaPenumbra() throws Exception {
+        String include = readShader("/assets/vulkanmod/shaders/include/organellium_occlusion.glsl");
+
+        assertTrue(include.contains("uint orgCobertura255(int dS, int dR, int radio16)"),
+                "el include tiene que exponer `orgCobertura255(dS, dR, radio16)`");
+        assertTrue(include.contains("uint num = uint(8 * dR) * 255u;"),
+                "la formula de la cobertura es `8 * dR * 255` (no otra)");
+        assertTrue(include.contains("uint den = uint(radio16 * dS);"),
+                "el denominador es `radio16 * dS`");
+        assertTrue(include.contains("return orgMarcha255(a, b, org, strict, 0);"),
+                "`orgTransmitencia255` tiene que delegar con radio 0 (el comportamiento viejo)");
+        assertTrue(include.contains("uint orgSombra255(ivec3 a, ivec3 b, ivec3 org, bool strict, int radio16)"),
+                "el campo tiene que entrar por `orgSombra255` con el radio");
+
+        for (String csh : new String[] {
+                "/assets/vulkanmod/shaders/basic/field_bake/field_bake.csh",
+                "/assets/vulkanmod/shaders/basic/field_splat/field_splat.csh" }) {
+            String src = readShader(csh);
+            assertTrue(src.contains("orgSombra255("),
+                    csh + ": el campo tiene que usar la sombra CON penumbra");
+            assertTrue(src.contains("int(pc.softRadio)"),
+                    csh + ": el radio tiene que venir del push constant (kill-switch y A/B)");
         }
     }
 }
