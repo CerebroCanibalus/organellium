@@ -62,6 +62,64 @@ public final class MenasSombra {
     private static final boolean EN_DOPLACE =
             "doplace".equalsIgnoreCase(System.getProperty("organellium.menas.sombra.modo", "place"));
 
+    /**
+     * [DELTA] (2026-11-13) MODO `gpu`: NO compara nada. Solo mide CUANTO CUESTA el camino de la GPU
+     * dentro del worldgen de verdad, con el coral ocupando el device. Es el numero que faltaba: el
+     * A/B del 12-11 dijo que el camino GPU costaba mas de lo que ahorraba, pero sin decir cuanto era
+     * despacho y cuanto era device. Aqui se mide el despacho in situ y NO se toca el mundo: la
+     * cabeza del PRNG se lee ANTES de que vanilla lo consuma (el mismo `entrar`), la peticion se
+     * construye y se entrega al despachador, y el resultado se TIRA. (o_o)
+     */
+    private static final boolean MODO_GPU =
+            "gpu".equalsIgnoreCase(System.getProperty("organellium.menas.sombra.modo", "place"));
+
+    /** Lo que cuesta el camino GPU in situ. Solo en modo `gpu`. (o_-) */
+    private static final AtomicLong GPU_ENCARGOS = new AtomicLong();
+    private static final AtomicLong GPU_VENAS = new AtomicLong();
+    private static final AtomicLong GPU_CELDAS = new AtomicLong();
+    private static final AtomicLong GPU_NS = new AtomicLong();
+    private static final AtomicLong GPU_SIN_SOPORTE = new AtomicLong();
+    private static final ThreadLocal<List<MenasGpu.Peticion>> GPU_LOTE =
+            ThreadLocal.withInitial(ArrayList::new);
+
+    /**
+     * [DELTA] (2026-11-13) Modo `gpu`: una peticion por colocacion, entregada al despachador. Se
+     * entrega de UNA en UNA a proposito: el que fusiona es el despachador, y asi se mide el
+     * despachador de verdad, no un lote fabricado por el instrumento. (o_-)
+     */
+    private static void medirGpu(WorldGenLevel nivel, OreConfiguration cfg, RandomSource rng,
+                                BlockPos origen) {
+        long[] sem = semillaActual(rng);
+        if (sem == null) {
+            SALTADAS.incrementAndGet();
+            return;
+        }
+        MenasGpu.Peticion p = MenasGpu.peticionDe(cfg, sem[0], sem[1], origen);
+        // [DELTA] (2026-11-13) `peticionDe` devuelve null para las menas con
+        // `discardChanceOnAirExposure`: el kernel no puede resolver el descarte por aire, asi que
+        // esas van a la CPU. Se cuentan y NO entran al lote. (x_x)
+        if (p == null) {
+            GPU_SIN_SOPORTE.incrementAndGet();
+            return;
+        }
+        List<MenasGpu.Peticion> lote = GPU_LOTE.get();
+        lote.add(p);
+        long t = System.nanoTime();
+        List<int[]> res = MenasGpu.producir(lote, nivel.getMinBuildHeight(),
+                nivel.getMaxBuildHeight());
+        GPU_NS.addAndGet(System.nanoTime() - t);
+        GPU_ENCARGOS.incrementAndGet();
+        GPU_VENAS.addAndGet(lote.size());
+        if (res != null) {
+            for (int[] c : res) {
+                if (c != null) {
+                    GPU_CELDAS.addAndGet(c.length / MenasGpu.PASO_CELDA);
+                }
+            }
+        }
+        lote.clear();
+    }
+
     /** [DELTA] Cuantas colocaciones se comparan en el modo pedido. (o_-) */
     public static boolean enDoPlace() {
         return EN_DOPLACE;
@@ -261,6 +319,12 @@ public final class MenasSombra {
     /** [DELTA] (2026-11-12) HEAD de `OreFeature.place`: guarda la foto de la caja. (o_-) */
     public static void entrar(WorldGenLevel nivel, OreConfiguration cfg, RandomSource rng,
                               BlockPos origen) {
+        // [DELTA] (2026-11-13) El modo `gpu` no compara: mide y se va. Se corta ANTES de la foto
+        // (leer la caja son 2 lecturas por colocacion) para no contaminar el numero. (o_-)
+        if (MODO_GPU) {
+            medirGpu(nivel, cfg, rng, origen);
+            return;
+        }
         Foto f = new Foto();
         f.caja = Caja.de(cfg, origen);
         f.origen = origen.immutable();
@@ -621,6 +685,17 @@ public final class MenasSombra {
 
     /** [DELTA] (2026-11-12) El veredicto, para el log del pregen. (o_-) */
     public static String resumen() {
+        if (MODO_GPU) {
+            long enc = GPU_ENCARGOS.get();
+            long ven = GPU_VENAS.get();
+            long ns = GPU_NS.get();
+            return String.format(java.util.Locale.ROOT,
+                    "sombra=gpu encargos=%d venas=%d celdas=%d esperaMs=%.1f"
+                            + " msPorEncargo=%.3f msPorVena=%.3f sinSoporte=%d",
+                    enc, ven, GPU_CELDAS.get(), ns / 1.0e6,
+                    enc == 0L ? 0.0 : ns / 1.0e6 / enc, ven == 0L ? 0.0 : ns / 1.0e6 / ven,
+                    GPU_SIN_SOPORTE.get());
+        }
         if (!ON) {
             return "sombra=off";
         }

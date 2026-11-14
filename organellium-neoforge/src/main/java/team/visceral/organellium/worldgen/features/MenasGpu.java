@@ -50,8 +50,12 @@ import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicLong;
 
 import net.minecraft.core.BlockPos;
@@ -64,6 +68,7 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.PointerBuffer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import team.visceral.organellium.glue.config.OrganelliumFlags;
 import team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice;
 
 public final class MenasGpu {
@@ -274,6 +279,35 @@ public final class MenasGpu {
         if (peticiones == null || peticiones.isEmpty()) {
             return List.of();
         }
+        // [DELTA] (2026-11-13) UNA peticion NULA NO PUEDE ENVENENAR EL LOTE. El contrato ya dice
+        // que `null` en la SALIDA significa "esta vena la hace la CPU" (`peticionDe` devuelve null
+        // para las menas con `discardChanceOnAirExposure`, que el kernel no puede resolver), asi
+        // que se respeta en la ENTRADA. Sin esto, un solo null dentro de la tanda del despachador
+        // tumbaba el worldgen de los OCHO hilos con un NPE al calcular el prefijo: paso medido, y
+        // el sintoma fue un crash del servidor entero por UNA vena de aire. (x_x)
+        List<Peticion> utiles = peticiones;
+        boolean hayNulos = false;
+        for (int i = 0; i < peticiones.size(); i++) {
+            if (peticiones.get(i) == null) {
+                hayNulos = true;
+                break;
+            }
+        }
+        if (hayNulos) {
+            utiles = new ArrayList<>(peticiones.size());
+            for (Peticion p : peticiones) {
+                if (p != null) {
+                    utiles.add(p);
+                }
+            }
+            if (utiles.isEmpty()) {
+                List<int[]> soloNulos = new ArrayList<>(peticiones.size());
+                for (int i = 0; i < peticiones.size(); i++) {
+                    soloNulos.add(null);
+                }
+                return soloNulos;
+            }
+        }
         OrganelliumGpuDevice dev = OrganelliumGpuDevice.get();
         if (dev == null || !dev.isAvailable()) {
             return null;
@@ -282,21 +316,245 @@ public final class MenasGpu {
         if (prog == 0) {
             return null;
         }
-        if (peticiones.size() <= MAX_LOTE) {
-            return producirTramo(dev, prog, peticiones, mundoMinY, mundoMaxY);
-        }
-        List<int[]> todo = new ArrayList<>(peticiones.size());
-        for (int i = 0; i < peticiones.size(); i += MAX_LOTE) {
-            List<Peticion> trozo = peticiones.subList(i,
-                    Math.min(peticiones.size(), i + MAX_LOTE));
-            List<int[]> parte = producirTramo(dev, prog, trozo, mundoMinY, mundoMaxY);
-            if (parte == null) {
-                return null;
+        List<int[]> crudo;
+        if (utiles.size() <= MAX_LOTE) {
+            crudo = producirTramo(dev, prog, utiles, mundoMinY, mundoMaxY);
+        } else {
+            crudo = new ArrayList<>(utiles.size());
+            for (int i = 0; i < utiles.size(); i += MAX_LOTE) {
+                List<Peticion> trozo = utiles.subList(i, Math.min(utiles.size(), i + MAX_LOTE));
+                List<int[]> parte = producirTramo(dev, prog, trozo, mundoMinY, mundoMaxY);
+                if (parte == null) {
+                    return null;
+                }
+                crudo.addAll(parte);
             }
-            todo.addAll(parte);
+        }
+        if (crudo == null || !hayNulos) {
+            return crudo;
+        }
+        // se devuelven los mismos huecos, en el mismo orden: `null` por vena nula
+        List<int[]> todo = new ArrayList<>(peticiones.size());
+        int j = 0;
+        for (int i = 0; i < peticiones.size(); i++) {
+            todo.add(peticiones.get(i) == null ? null : crudo.get(j++));
         }
         return todo;
     }
+
+    // ------------------------------------------------------------------ despachador unico
+
+    /**
+     * [DELTA] (2026-11-13) EL DESPACHADOR UNICO: UNA sumision para TODOS los hilos de worldgen.
+     *
+     * <p><b>QUE ARREGLA, MEDIDO</b>: el coste de un despacho NO es el device, es CRUZAR EL CERROJO
+     * DEL DRIVER. Con el device ocioso, un lote de 5 venas cuesta 0,15 ms; con OCHO hilos llamando a
+     * la vez pasa a 0,88-1,14 ms (8x), y el throughput AGREGADO se queda clavado en ~7 despachos/ms
+     * -el de UN hilo-, o sea que no sube al anadir hilos: es serializacion, no cola del device-.
+     * (MenasGpuParityTest: `8 hilos a la vez`.)
+     *
+     * <p><b>Y LO QUE CUESTA UNA SUMISION CON LA CARGA DE TODOS DENTRO</b>: 40 venas en UNA llamada
+     * cuestan 0,121 ms y 80 cuestan 0,117 (plano: el precio es FIJO, no por vena). Los mismos 40
+     * repartidos en 8 sumisiones cuestan 7,0 ms. Por eso fusionar no es una optimizacion marginal:
+     * es la diferencia entre pagar 8 veces el cerrojo y pagarlo una. (^o^)
+     *
+     * <p><b>COMO</b>: un hilo dueno de la cola. Los workers meten su encargo, se duermen en un
+     * `CountDownLatch` y el dueno saca TODO lo pendiente de golpe, lo concatena y hace UNA llamada a
+     * {@link #producirDirecto}. El resultado se reparte por encargo. No hace falta ventana de
+     * espera: los que llegan durante una sumision (0,12-0,3 ms) se atienden en la siguiente ronda.
+     *
+     * <p><b>DETERMINISMO</b>: cada vena se resuelve sola (el kernel no comparte estado entre venas
+     * salvo el BitSet `__local` de SU grupo de trabajo), asi que el tamano del lote no cambia una
+     * sola celda. La puerta dice `difs=0` con 256 venas, y este camino solo cambia CUANTAS van juntas.
+     *
+     * <p><b>RIESGO DECLARADO</b>: si el dueno muere, se cae al camino directo (que es el de hoy) y se
+     * apaga solo. Kill switch: `-Dorganellium.menas.despacho=false`. (o_-)
+     */
+    public static final boolean DESPACHO =
+            OrganelliumFlags.getBoolean("organellium.menas.despacho", true);
+
+    /** Un encargo de un worker: sus venas y donde se deja el resultado. (o_-) */
+    private static final class Encargo {
+        final List<Peticion> venas;
+        final int minY;
+        final int maxY;
+        final CountDownLatch listo = new CountDownLatch(1);
+        volatile List<int[]> resultado;
+        volatile Throwable error;
+
+        Encargo(List<Peticion> venas, int minY, int maxY) {
+            this.venas = venas;
+            this.minY = minY;
+            this.maxY = maxY;
+        }
+    }
+
+    private static final ArrayDeque<Encargo> PENDIENTES = new ArrayDeque<>();
+    /** El cerrojo de la COLA (no del driver): solo se tiene para sacar la tanda. (o_-) */
+    private static final Object CERROJO = new Object();
+    private static volatile boolean despachadorCaido;
+
+    private static final AtomicLong sumisiones = new AtomicLong();
+    private static final AtomicLong encargos = new AtomicLong();
+    private static final AtomicLong fusionadas = new AtomicLong();
+
+    /** Arranca el hilo dueno la PRIMERA vez que alguien lo necesita (no al cargar la clase). (o_-) */
+    private static final class Arranque {
+        static {
+            Thread t = new Thread(MenasGpu::bucleDespachador, "organellium-menas-despacho");
+            t.setDaemon(true);
+            t.setPriority(Thread.NORM_PRIORITY + 1);
+            t.start();
+        }
+
+        static void tocar() {
+            // el efecto es la inicializacion de la clase; nada que devolver
+        }
+    }
+
+    /**
+     * [DELTA] (2026-11-13) La entrada BATCHEADA: el worker entrega sus venas y espera. Devuelve lo
+     * mismo que {@link #producirDirecto} (mismo tamano, `null` por vena declinada, `null` la lista
+     * entera si no hay device), asi que es intercambiable sin tocar al llamador. (o_-)
+     */
+    public static List<int[]> producir(List<Peticion> peticiones, int mundoMinY, int mundoMaxY) {
+        if (!DESPACHO || peticiones == null || peticiones.isEmpty() || despachadorCaido) {
+            return producirDirecto(peticiones, mundoMinY, mundoMaxY);
+        }
+        // el dueno NUNCA se encola a si mismo (seria un abrazo mortal)
+        if (Thread.currentThread().getName().startsWith("organellium-menas-despacho")) {
+            return producirDirecto(peticiones, mundoMinY, mundoMaxY);
+        }
+        Arranque.tocar();
+        encargos.incrementAndGet();
+        Encargo e = new Encargo(peticiones, mundoMinY, mundoMaxY);
+        synchronized (CERROJO) {
+            PENDIENTES.addLast(e);
+            CERROJO.notify();
+        }
+        boolean interrumpido = false;
+        while (true) {
+            try {
+                e.listo.await();
+                break;
+            } catch (InterruptedException ie) {
+                // se sigue esperando: el resultado ya esta en camino y abandonar lo perderia
+                interrumpido = true;
+            }
+        }
+        if (interrumpido) {
+            Thread.currentThread().interrupt();
+        }
+        if (e.error != null) {
+            if (e.error instanceof RuntimeException r) {
+                throw r;
+            }
+            if (e.error instanceof Error err) {
+                throw err;
+            }
+            throw new IllegalStateException(e.error);
+        }
+        return e.resultado;
+    }
+
+    /** [DELTA] El hilo dueno: saca la tanda entera y la atiende de una vez. (o_o) */
+    private static void bucleDespachador() {
+        while (true) {
+            List<Encargo> tanda;
+            synchronized (CERROJO) {
+                while (PENDIENTES.isEmpty()) {
+                    try {
+                        CERROJO.wait();
+                    } catch (InterruptedException ie) {
+                        despachadorCaido = true;
+                        return;
+                    }
+                }
+                tanda = new ArrayList<>(PENDIENTES);
+                PENDIENTES.clear();
+            }
+            try {
+                atender(tanda);
+            } catch (Throwable t) {
+                // el dueno NO puede morir con encargos sin entregar: serian esperas eternas
+                LOGGER.warn("[menas] despacho: fallo atendiendo {} encargos ({})", tanda.size(),
+                        t.toString());
+                entregar(tanda, null, t);
+            }
+        }
+    }
+
+    /**
+     * [DELTA] (2026-11-13) Fusiona los encargos de la tanda en UNA sumision. Se agrupa por
+     * `(minY, maxY)` porque `producirDirecto` recorta por mundo: en un mundo dado son iguales, pero
+     * no se asume. (o_-)
+     */
+    private static void atender(List<Encargo> tanda) {
+        Map<Long, List<Encargo>> grupos = new LinkedHashMap<>();
+        for (Encargo e : tanda) {
+            long clave = ((long) e.minY << 32) ^ (e.maxY & 0xFFFFFFFFL);
+            grupos.computeIfAbsent(clave, k -> new ArrayList<>()).add(e);
+        }
+        for (List<Encargo> grupo : grupos.values()) {
+            int total = 0;
+            for (Encargo e : grupo) {
+                total += e.venas.size();
+            }
+            List<Peticion> todas = new ArrayList<>(total);
+            for (Encargo e : grupo) {
+                todas.addAll(e.venas);
+            }
+            List<int[]> res = null;
+            Throwable error = null;
+            try {
+                res = producirDirecto(todas, grupo.get(0).minY, grupo.get(0).maxY);
+            } catch (Throwable t) {
+                error = t;
+            }
+            sumisiones.incrementAndGet();
+            if (error != null || res == null) {
+                entregar(grupo, null, error);
+                continue;
+            }
+            // repartir en el MISMO orden en que se concatenaron
+            int off = 0;
+            for (Encargo e : grupo) {
+                List<int[]> mio = new ArrayList<>(e.venas.size());
+                for (int i = 0; i < e.venas.size(); i++) {
+                    mio.add(res.get(off++));
+                }
+                e.resultado = mio;
+                e.listo.countDown();
+                fusionadas.addAndGet(e.venas.size());
+            }
+        }
+    }
+
+    /** [DELTA] Suelta a todos los workers de una tanda con el mismo desenlace. (x_x) */
+    private static void entregar(List<Encargo> tanda, List<int[]> nada, Throwable error) {
+        for (Encargo e : tanda) {
+            e.resultado = nada;
+            e.error = error;
+            e.listo.countDown();
+        }
+    }
+
+    /**
+     * [DELTA] (2026-11-13) El instrumento: `fusion` es cuantas venas van por sumision. Si no sube de
+     * 5-12, el despachador no esta fusionando nada y el cerrojo se paga igual. (o_-)
+     */
+    public static String resumenDespacho() {
+        if (!DESPACHO) {
+            return "despacho=off";
+        }
+        long sum = sumisiones.get();
+        long ven = fusionadas.get();
+        return String.format(java.util.Locale.ROOT,
+                "despacho=on sumisiones=%d venas=%d fusion=%.1f encargos=%d caido=%s",
+                sum, ven, sum == 0L ? 0.0 : (double) ven / sum, encargos.get(),
+                despachadorCaido);
+    }
+
 
     // ------------------------------------------------------------------ taller por hilo
 

@@ -681,6 +681,23 @@ neoForge {
             providers.systemProperty("organellium.menas.plan.sonda").orNull?.let {
                 systemProperty("organellium.menas.plan.sonda", it)
             }
+
+            // [DELTA] (2026-11-13) EL DESPACHADOR UNICO de las menas: un hilo posee la cola y
+            // fusiona los encargos de todos los workers en UNA sumision al driver. Sin esto, 8
+            // hilos pagando el cerrojo de proceso del ICD se serializan (medido: 3,2x). (o_-)
+            providers.systemProperty("organellium.menas.despacho").orNull?.let {
+                systemProperty("organellium.menas.despacho", it)
+            }
+            // [DELTA] (2026-11-13) El camino GPU completo de las menas: reparto en `place` HEAD y
+            // vaciado por feature. INSTRUMENTO del veredicto. (o_-)
+            providers.systemProperty("organellium.menas.gpu").orNull?.let {
+                systemProperty("organellium.menas.gpu", it)
+            }
+            // [DELTA] (2026-11-13) EXPERIMENTO: una entrega por chunk en vez de una por feature.
+            // Es la prueba de que el coste esta en el numero de esperas. (o_o)
+            providers.systemProperty("organellium.menas.porChunk").orNull?.let {
+                systemProperty("organellium.menas.porChunk", it)
+            }
             // [DELTA] (2026-10-28) PRODUCTO DE LECTURAS: memo de getBlockState por region.
             // Medido: 17 M resoluciones de chunk para 10,8 M lecturas (1,57 por lectura). (o_-)
             providers.systemProperty("organellium.features.chunkmemo").orNull?.let {

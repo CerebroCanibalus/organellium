@@ -421,6 +421,19 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // bandera apagada el mixin NI SE APLICA. (o_-)
             Map.entry("team.visceral.organellium.worldgen.mixin.server.OreFeatureSombraMixin",
             "organellium.menas.sombra"),
+            // [DELTA] (2026-11-13) INSTRUMENTO para el veredicto: el camino GPU completo
+            // (reparto + vaciado por feature) con el DESPACHADOR. Se queda solo si el A/B
+            // paga; si no, se vuelve a quitar. (o_-)
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.OreFeatureMenasGpuMixin",
+            "organellium.menas.gpu"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.PlacedFeatureLoteMixin",
+            "organellium.menas.gpu"),
+            // [DELTA] (2026-11-13) El EXPERIMENTO del coste: el lote de menas se cierra
+            // DENTRO de la decoracion (6,2 vaciados/chunk en vez de 15,1). Reordena el mundo
+            // donde mena y otra feature se pisan: el limite del ADR, resuelto alli con clave
+            // de orden. Va aparte y apagado. (o_o)
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.MenasPorChunkMixin",
+            "organellium.menas.porChunk"),
             // [DELTA] (2026-11-13) La sonda del PLAN POR PASO: comprueba si el indice de
             // `setFeatureSeed` indexa la lista del bioma. Diagnostico: si sale KO, el plan
             // por paso no es viable y no se escribe. (o_o)

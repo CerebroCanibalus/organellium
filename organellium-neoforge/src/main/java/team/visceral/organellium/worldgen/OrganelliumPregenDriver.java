@@ -953,6 +953,12 @@ public final class OrganelliumPregenDriver {
             LOGGER.info("[Pregen] MENASPLAN {}",
                     team.visceral.organellium.worldgen.features.MenasPlanSonda.resumen());
         }
+        // [DELTA] (2026-11-13) El DESGLOSE del camino GPU de las menas: despacho contra aplicacion.
+        // Es el numero que el A/B no da y que decide donde esta el coste. (o_-)
+        if (team.visceral.organellium.worldgen.features.MenasLote.ON) {
+            LOGGER.info("[Pregen] MENASGPU {}",
+                    team.visceral.organellium.worldgen.features.MenasLote.resumen());
+        }
         if (team.visceral.organellium.worldgen.features.MenasSombra.ON) {
             LOGGER.info("[Pregen] SOMBRAMENAS {}",
                     team.visceral.organellium.worldgen.features.MenasSombra.resumen());

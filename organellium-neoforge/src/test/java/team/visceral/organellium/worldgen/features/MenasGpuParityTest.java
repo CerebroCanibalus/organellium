@@ -18,6 +18,7 @@
 package team.visceral.organellium.worldgen.features;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -159,6 +160,48 @@ class MenasGpuParityTest {
                     grande.size(), nsg / 1.0e6, nsg / 1000.0 / grande.size()));
         }
 
+        // [DELTA] (2026-11-13) EL TEST DE LA CONTENCION. En el juego el despacho de 5 venas cuesta
+        // 0,48 ms y aqui 0,15: mismo codigo, mismo kernel. La diferencia solo puede ser que OCHO
+        // hilos de worldgen llamen al driver a la vez (cada `clEnqueue*` toma un cerrojo de proceso
+        // en el ICD). Se reproduce aqui y se compara con el de 1 hilo. (x_x)
+        int hilos = 8;
+        int porHilo = 20;
+        // A/B PAREADO Y ALTERNADO: el reloj de esta maquina miente entre corridas (landmine 90),
+        // asi que los dos brazos van INTERCALADOS en la misma sesion y se compara el MINIMO de 5
+        // rondas de cada uno. Un bloque A y luego un bloque B mide la deriva, no el cambio. (o_-)
+        double mejorDirecto = Double.MAX_VALUE;
+        double mejorDespacho = Double.MAX_VALUE;
+        for (int ronda = 0; ronda < 5; ronda++) {
+            mejorDirecto = Math.min(mejorDirecto, faseContendida(hilos, porHilo, trozo, ns5, false));
+            mejorDespacho = Math.min(mejorDespacho, faseContendida(hilos, porHilo, trozo, ns5, true));
+        }
+        System.out.println(String.format(java.util.Locale.ROOT,
+                "[MenasGpuParityTest] DESPACHO (min de 5 rondas pareadas): directo %.3f ms ->"
+                        + " despachador %.3f ms = %.2fx",
+                mejorDirecto, mejorDespacho, mejorDespacho == 0.0 ? 0.0 : mejorDirecto / mejorDespacho));
+        System.out.println("[MenasGpuParityTest] " + MenasGpu.resumenDespacho());
+        // [DELTA] (2026-11-13) EL TECHO DEL DESPACHADOR UNICO. Si los 8 hilos de arriba se
+        // serializan en el driver, la cura es que UN hilo haga la sumision con la carga de todos
+        // dentro. Esto mide el techo: cuanto cuesta UNA sumision de 40 venas (lo que hoy cuestan
+        // 8 sumisiones de 5 = 9,1 ms de pared). Si 40 venas en una sola sumision bajan mucho de
+        // eso, el despachador paga; si no, no hay nada que hacer. (o_o)
+        for (int veinte : new int[]{40, 80, 160, 320}) {
+            List<MenasGpu.Peticion> lote = new ArrayList<>(veinte);
+            while (lote.size() < veinte) {
+                lote.addAll(peticiones.subList(0, Math.min(veinte - lote.size(), peticiones.size())));
+            }
+            MenasGpu.producirDirecto(lote, MIN_Y, MAX_Y);
+            long mejor = Long.MAX_VALUE;
+            for (int r = 0; r < 5; r++) {
+                long t = System.nanoTime();
+                MenasGpu.producirDirecto(lote, MIN_Y, MAX_Y);
+                mejor = Math.min(mejor, System.nanoTime() - t);
+            }
+            System.out.println(String.format(java.util.Locale.ROOT,
+                    "[MenasGpuParityTest] UNA sumision de %d venas: %.3f ms (%.1f us/vena)",
+                    veinte, mejor / 1.0e6, mejor / 1000.0 / veinte));
+        }
+
         int declinadas = 0;
         int celdasComparadas = 0;
         int difs = 0;
@@ -211,6 +254,26 @@ class MenasGpuParityTest {
         assertEquals(0, declinadas, "el kernel declino " + declinadas + " venas (mirar el motivo)");
         assertTrue(celdasComparadas > 5000,
                 "la puerta comparo solo " + celdasComparadas + " celdas: no prueba nada");
+
+        // [DELTA] (2026-11-13) UNA VENA NULA NO PUEDE ENVENENAR EL LOTE. `peticionDe` devuelve null
+        // para las menas con `discardChanceOnAirExposure` (el kernel no puede resolver el descarte
+        // por aire, esas van a la CPU), y en el juego ese null viajaba dentro de la tanda del
+        // despachador: un NPE en el prefijo tumbaba el worldgen de los OCHO hilos. Ahora el hueco
+        // se respeta en la salida y las demas venas salen intactas. (x_x)
+        List<MenasGpu.Peticion> conNulo = new ArrayList<>(trozo);
+        conNulo.add(1, null);
+        List<int[]> conHueco = MenasGpu.producirDirecto(conNulo, MIN_Y, MAX_Y);
+        assertNotNull(conHueco, "un hueco nulo tumbo el lote entero");
+        assertEquals(conNulo.size(), conHueco.size(), "el hueco nulo desalineo la salida");
+        assertNull(conHueco.get(1), "el hueco nulo no salio como hueco");
+        List<int[]> limpio = MenasGpu.producirDirecto(trozo, MIN_Y, MAX_Y);
+        for (int i = 0; i < trozo.size(); i++) {
+            int enHueco = i < 1 ? i : i + 1;
+            int[] a = conHueco.get(enHueco);
+            int[] b = limpio.get(i);
+            assertEquals(a == null ? 0 : a.length, b == null ? 0 : b.length,
+                    "la vena " + i + " cambio de tamano solo por meter un hueco nulo");
+        }
     }
 
     /** [DELTA] (2026-11-12) Un `TargetBlockState` sin codec (el constructor es de paquete). (o_-) */
@@ -238,5 +301,55 @@ class MenasGpuParityTest {
             MenaGenerador.GRABAR.remove();
         }
         return celdas;
+    }
+
+    /**
+     * [DELTA] (2026-11-13) El escenario del juego: `hilos` workers pidiendo a la vez, cada uno
+     * `porHilo` lotes de `trozo`. Devuelve el TIEMPO DE PARED por despacho (no la media por hilo,
+     * que esconde si el rendimiento agregado sube o no). (o_o)
+     */
+    private static double faseContendida(int hilos, int porHilo, List<MenasGpu.Peticion> trozo,
+                                        long nsUnHilo, boolean conDespachador) {
+        Thread[] ts = new Thread[hilos];
+        for (int h = 0; h < hilos; h++) {
+            ts[h] = new Thread(() -> {
+                for (int i = 0; i < 5; i++) {
+                    pedir(trozo, conDespachador);
+                }
+                for (int i = 0; i < porHilo; i++) {
+                    pedir(trozo, conDespachador);
+                }
+            }, "menas-test-" + h);
+        }
+        long t = System.nanoTime();
+        for (Thread th : ts) {
+            th.start();
+        }
+        for (Thread th : ts) {
+            try {
+                th.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        long ns = System.nanoTime() - t;
+        // calentamiento de 5 + porHilo por hilo
+        double total = (double) hilos * porHilo;
+        double msPorDespacho = ns / 1.0e6 / total;
+        System.out.println(String.format(java.util.Locale.ROOT,
+                "[MenasGpuParityTest] %d hilos, lote de %d, %s: %.3f ms por despacho"
+                        + " (agregado %.1f despachos/ms; 1 hilo: %.3f ms)",
+                hilos, trozo.size(), conDespachador ? "despachador" : "directo", msPorDespacho,
+                total / (ns / 1.0e6), nsUnHilo / 1.0e6));
+        return msPorDespacho;
+    }
+
+    /** [DELTA] La misma peticion por los dos caminos. (o_-) */
+    private static void pedir(List<MenasGpu.Peticion> trozo, boolean conDespachador) {
+        if (conDespachador) {
+            MenasGpu.producir(trozo, MIN_Y, MAX_Y);
+        } else {
+            MenasGpu.producirDirecto(trozo, MIN_Y, MAX_Y);
+        }
     }
 }
