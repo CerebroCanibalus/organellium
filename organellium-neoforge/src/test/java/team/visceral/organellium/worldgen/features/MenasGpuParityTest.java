@@ -36,6 +36,7 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.BlockMatchTes
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.PointerBuffer;
 import team.visceral.organellium.support.TestBootstrap;
 import team.visceral.organellium.worldgen.gpu.OrganelliumGpuDevice;
 
@@ -202,6 +203,110 @@ class MenasGpuParityTest {
                     veinte, mejor / 1.0e6, mejor / 1000.0 / veinte));
         }
 
+        // [DELTA] (2026-11-13) LA MEDIDA QUE FALTABA: BYTES Y TRAMOS, POR VENA Y POR DESPACHO.
+        // El juego paga 1,19 ms por despacho de 62,6 venas y trae 199 KB (3,18 KB/vena); el test,
+        // con 80 venas pequenas, 0,117 ms y 7 KB. Para comparar peras con peras hay que medir el
+        // MISMO reparto de tallas que el juego, y para saber QUE se paga hay que partir el tramo:
+        // `escritura` (params + encolado), `lectura` (kernel + copia) y `transfer` (la misma lectura
+        // con el device ya ocioso = SOLO la copia). (o_-)
+        for (int[] rango : new int[][]{{0, 64}, {64, 128}, {128, 192}, {192, 256}}) {
+            medirLote("talla-" + peticiones.get(rango[0]).size(),
+                    peticiones.subList(rango[0], rango[1]), 7, false);
+        }
+        // el lote REALISTA del juego: 62,6 venas y 3,18 KB/vena. Media de las pequenas (9) y las
+        // grandes (33), que es la mezcla que reproduce ese numero. (o_-)
+        List<MenasGpu.Peticion> juego62 = new ArrayList<>(62);
+        for (int i = 0; i < 31; i++) {
+            juego62.add(peticiones.get(64 + i));
+            juego62.add(peticiones.get(128 + i));
+        }
+        medirLote("juego-62", juego62, 7, false);
+        medirLote("juego-62+SONDA", juego62, 7, true);
+        medirLote("todas-256", peticiones, 5, false);
+
+        // [DELTA] (2026-11-13) El mismo reparto con 64 venas EXACTAS: es la fila del antes/despues
+        // (mitad de la talla 9 y mitad de la 33, que es lo que reproduce los 3,18 KB/vena del
+        // juego). (o_-)
+        List<MenasGpu.Peticion> juego64 = new ArrayList<>(64);
+        for (int i = 0; i < 32; i++) {
+            juego64.add(peticiones.get(64 + i));
+            juego64.add(peticiones.get(128 + i));
+        }
+
+        // [DELTA] (2026-11-13) EL A/B PAREADO DEL TECHO, INTERCALADO Y EN LA MISMA SESION: el reloj
+        // de esta maquina se deriva solo (landmine 90) y ademas hay otros procesos usando el device,
+        // asi que un bloque A y luego un bloque B mide la deriva. Se alternan los dos brazos 9
+        // rondas y se compara el MINIMO de cada uno, tanto del despacho entero como de la COPIA
+        // (`transfer`, la segunda lectura con el device ocioso), que es lo que el techo ataca. (o_-)
+        double[] formula = null;
+        double[] censo = null;
+        for (int ronda = 0; ronda < 9; ronda++) {
+            formula = menor(formula, brazo(juego64, false, 5));
+            censo = menor(censo, brazo(juego64, true, 5));
+        }
+        System.out.println(String.format(java.util.Locale.ROOT,
+                "[MenasGpuParityTest] TECHO (64 venas, pareado): formula %d KB / %.3f ms"
+                        + " (copia %.3f) -> censo %d KB / %.3f ms (copia %.3f) = %+.1f %% tiempo,"
+                        + " %+.1f %% copia, %+.1f %% bytes",
+                (long) formula[1], formula[0], formula[2], (long) censo[1], censo[0], censo[2],
+                100.0 * (censo[0] - formula[0]) / formula[0],
+                100.0 * (censo[2] - formula[2]) / formula[2],
+                100.0 * (censo[1] - formula[1]) / formula[1]));
+
+        // [DELTA] (2026-11-13) EL CENSO DEL SOBRELEIDO: cuantas celdas emite de verdad una vena de
+        // cada talla. `capPara` reserva `8 + size*size/3` (1024 para la de 64) y la lectura trae la
+        // CAPACIDAD ENTERA, asi que el sobreleido es exactamente esta tabla. Con 4096 semillas por
+        // talla el maximo observado es la cota superior honesta (la vena es puro PRNG: no depende
+        // del mundo ni del origen), y de ahi sale el techo de cada talla. (o_-)
+        censoDeTallas(new int[]{3, 4, 7, 8, 9, 10, 17, 33, 64}, 4096);
+
+        // [DELTA] (2026-11-13) El acumulado de la sesion: si `reAsignaciones` crece con el test
+        // entero (que cambia `n` a proposito entre 5 y 256), el taller no tiene tamano estable. (o_-)
+        long desp = MenasGpu.despachos();
+        long ven = MenasGpu.venasDespachadas();
+        long kb = MenasGpu.leerBytes() / 1024L;
+        System.out.println(String.format(java.util.Locale.ROOT,
+                "[MenasGpuParityTest] ACUMULADO despachos=%d venas=%d KB=%d KB/despacho=%.1f"
+                        + " KB/vena=%.2f reAsignaciones=%d",
+                desp, ven, kb, desp == 0 ? 0.0 : (double) kb / desp,
+                ven == 0 ? 0.0 : (double) kb / ven, MenasGpu.reAsignaciones()));
+
+        // [DELTA] (2026-11-13) CONTIENDA DEL DEVICE. Si con el device SATURADO por otro trabajo
+        // (que es lo que pasa en el pregen con el motor de chunks encendido) el mismo despacho
+        // pasa de 0,15 a 1,2 ms, entonces el 10x del juego no es ni la lectura ni los buffers:
+        // es la COLA del device, y nada de este fichero lo arregla. (x_x)
+        Carga carga = Carga.crear(dev);
+        if (carga != null) {
+            try {
+                double libre = minMs(juego62, 7);
+                boolean[] parar = {false};
+                Thread cerdo = new Thread(() -> {
+                    while (!parar[0]) {
+                        carga.lanzar();
+                    }
+                }, "menas-test-carga");
+                cerdo.setDaemon(true);
+                cerdo.start();
+                double ocupado;
+                try {
+                    ocupado = minMs(juego62, 7);
+                } finally {
+                    parar[0] = true;
+                    try {
+                        cerdo.join(5000L);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                System.out.println(String.format(java.util.Locale.ROOT,
+                        "[MenasGpuParityTest] CONTIENDA (lote juego-62): device ocioso %.3f ms"
+                                + " -> device saturado %.3f ms = %.2fx (carga de %.2f ms por lanzamiento)",
+                        libre, ocupado, libre == 0.0 ? 0.0 : ocupado / libre, carga.msPorLanzamiento()));
+            } finally {
+                carga.close();
+            }
+        }
+
         int declinadas = 0;
         int celdasComparadas = 0;
         int difs = 0;
@@ -350,6 +455,298 @@ class MenasGpuParityTest {
             MenasGpu.producir(trozo, MIN_Y, MAX_Y);
         } else {
             MenasGpu.producirDirecto(trozo, MIN_Y, MAX_Y);
+        }
+    }
+
+    // ------------------------------------------------------------------ la medida del despacho
+
+    /**
+     * [DELTA] (2026-11-13) UN DESPACHO, CONTADO ENTERO: tiempo minimo de 7 (el reloj de esta maquina
+     * miente entre corridas, landmine 90), mas los BYTES y los TRAMOS de una pasada sola, que es la
+     * unica forma de atribuir el coste. `utiles/total` es el sobreleido: lo que se trae entre las
+     * celdas que de verdad usa cada vena. (o_-)
+     */
+    private static void medirLote(String etiqueta, List<MenasGpu.Peticion> lote, int reps,
+                                  boolean conSonda) {
+        double mejor = minMs(lote, reps);
+
+        boolean previa = MenasGpu.SONDA_TRANSFER;
+        MenasGpu.SONDA_TRANSFER = conSonda;
+        long b0 = MenasGpu.leerBytes();
+        long c0 = MenasGpu.celdas();
+        long v0 = MenasGpu.venasDespachadas();
+        long d0 = MenasGpu.despachos();
+        long e0 = MenasGpu.escrituraNs();
+        long l0 = MenasGpu.lecturaNs();
+        long s0 = MenasGpu.transferNs();
+        long r0 = MenasGpu.reAsignaciones();
+        long h0 = MenasGpu.hostNs();
+        long t = System.nanoTime();
+        MenasGpu.producirDirecto(lote, MIN_Y, MAX_Y);
+        long uno = System.nanoTime() - t;
+        long reas = MenasGpu.reAsignaciones() - r0;
+        long bytes = MenasGpu.leerBytes() - b0;
+        long cel = MenasGpu.celdas() - c0;
+        long ven = MenasGpu.venasDespachadas() - v0;
+        long desp = MenasGpu.despachos() - d0;
+        double esc = (MenasGpu.escrituraNs() - e0) / 1.0e6;
+        double lec = (MenasGpu.lecturaNs() - l0) / 1.0e6;
+        double tra = (MenasGpu.transferNs() - s0) / 1.0e6;
+        double hos = (MenasGpu.hostNs() - h0) / 1.0e6;
+        MenasGpu.SONDA_TRANSFER = previa;
+
+        double kb = bytes / 1024.0;
+        double kbVena = ven == 0 ? 0.0 : kb / ven;
+        double celVena = ven == 0 ? 0.0 : (double) cel / ven;
+        double utiles = bytes == 0 ? 0.0 : 100.0 * (cel * 16.0) / bytes;
+        System.out.println(String.format(java.util.Locale.ROOT,
+                "[MenasGpuParityTest] MEDIDA %s: n=%d despachos=%d min=%.3f ms (sola=%.3f)"
+                        + " escritura=%.3f lectura=%.3f transfer=%.3f host=%.3f ms | KB/despacho=%.1f"
+                        + " KB/vena=%.2f celdas/vena=%.1f utiles/total=%.0f%% reas=%d",
+                etiqueta, lote.size(), desp, mejor, uno / 1.0e6, esc, lec, tra, hos, kb, kbVena,
+                celVena, utiles, reas));
+    }
+
+    /** [DELTA] (2026-11-13) El minimo de `reps` despachos, con 3 de calentamiento. (o_-) */
+    private static double minMs(List<MenasGpu.Peticion> lote, int reps) {
+        for (int i = 0; i < 3; i++) {
+            MenasGpu.producirDirecto(lote, MIN_Y, MAX_Y);
+        }
+        long mejor = Long.MAX_VALUE;
+        for (int r = 0; r < reps; r++) {
+            long t = System.nanoTime();
+            MenasGpu.producirDirecto(lote, MIN_Y, MAX_Y);
+            mejor = Math.min(mejor, System.nanoTime() - t);
+        }
+        return mejor / 1.0e6;
+    }
+
+    /**
+     * [DELTA] (2026-11-13) UN BRAZO DEL A/B: {minimo del despacho entero (ms), KB del lote, minimo
+     * de la COPIA (ms)}. La copia se mide con `SONDA_TRANSFER`: es una segunda lectura con el device
+     * ya ocioso, o sea solo los bytes. El despacho entero incluye la espera del kernel, que no la
+     * toca este cambio; la copia SI, y es la que dice si el techo sirve. (o_-)
+     */
+    private static double[] brazo(List<MenasGpu.Peticion> lote, boolean capCenso, int reps) {
+        MenasGpu.CAP_CENSO = capCenso;
+        MenasGpu.SONDA_TRANSFER = true;
+        for (int i = 0; i < 3; i++) {
+            MenasGpu.producirDirecto(lote, MIN_Y, MAX_Y);
+        }
+        double mejor = Double.MAX_VALUE;
+        double mejorCopia = Double.MAX_VALUE;
+        long b0 = MenasGpu.leerBytes();
+        for (int r = 0; r < reps; r++) {
+            long t0 = MenasGpu.transferNs();
+            long t = System.nanoTime();
+            MenasGpu.producirDirecto(lote, MIN_Y, MAX_Y);
+            mejor = Math.min(mejor, (System.nanoTime() - t) / 1.0e6);
+            mejorCopia = Math.min(mejorCopia, (MenasGpu.transferNs() - t0) / 1.0e6);
+        }
+        double kb = (double) (MenasGpu.leerBytes() - b0) / 1024.0 / reps;
+        MenasGpu.SONDA_TRANSFER = false;
+        return new double[]{mejor, kb, mejorCopia};
+    }
+
+    /** [DELTA] (2026-11-13) El menor de dos brazos (los KB son iguales: no se minimizan). (o_-) */
+    private static double[] menor(double[] a, double[] b) {
+        if (a == null) {
+            return b;
+        }
+        return new double[]{Math.min(a[0], b[0]), b[1], Math.min(a[2], b[2])};
+    }
+
+    /**
+     * [DELTA] (2026-11-13) EL CENSO POR TALLA: media, p99.9 y MAXIMO de celdas emitidas, medido en
+     * el DEVICE (que es quien decide si desborda el carril). La puerta es que NINGUNA de las
+     * `porTalla` venas se decline con el `capPara` de hoy: si el techo se queda corto, el censo lo
+     * dice aqui, en vez de en un pregen de 289 chunks. (x_x)
+     */
+    private static void censoDeTallas(int[] tallas, int porTalla) {
+        MenasGpu.CAP_CENSO = true;
+        OreConfiguration.TargetBlockState objetivo = objetivo(new BlockMatchTest(Blocks.STONE),
+                Blocks.GRANITE.defaultBlockState());
+        for (int talla : tallas) {
+            OreConfiguration cfg = new OreConfiguration(List.of(objetivo), talla, 0.0F);
+            List<MenasGpu.Peticion> lote = new ArrayList<>(512);
+            int[] hist = new int[4096];
+            long suma = 0L;
+            int n = 0;
+            int max = 0;
+            int declinadas = 0;
+            for (int j = 0; j < porTalla; j++) {
+                long lo = 0x123456789ABCDEF0L + j * 0x9E3779B97F4A7C15L + talla;
+                long hi = 0xDEADBEEFCAFEBABEL ^ ((long) j << 17) ^ talla;
+                lote.add(MenasGpu.peticionDe(cfg, lo, hi, new BlockPos(0, 40, 0)));
+                if (lote.size() < 512 && j < porTalla - 1) {
+                    continue;
+                }
+                List<int[]> r = MenasGpu.producirDirecto(lote, MIN_Y, MAX_Y);
+                assertNotNull(r, "el censo no pudo despachar (talla " + talla + ")");
+                for (int[] c : r) {
+                    if (c == null) {
+                        declinadas++;
+                        continue;
+                    }
+                    int k = c.length / 3;
+                    suma += k;
+                    n++;
+                    if (k < hist.length) {
+                        hist[k]++;
+                    }
+                    max = Math.max(max, k);
+                }
+                lote.clear();
+            }
+            // p99.9 de lo observado
+            int objetivo99 = (int) Math.max(1L, (long) (n * 0.999));
+            int acumulado = 0;
+            int p999 = 0;
+            for (int k = 0; k < hist.length; k++) {
+                acumulado += hist[k];
+                if (acumulado >= objetivo99) {
+                    p999 = k;
+                    break;
+                }
+            }
+            double media = n == 0 ? 0.0 : (double) suma / n;
+            double kbVena = max * 16.0 / 1024.0;
+            System.out.println(String.format(java.util.Locale.ROOT,
+                    "[MenasGpuParityTest] CENSO talla=%d n=%d media=%.1f p99.9=%d max=%d"
+                            + " capActual=%d (%.2f KB/vena) declinadas=%d",
+                    talla, n, media, p999, max, MenasGpu.capPara(talla), kbVena, declinadas));
+            assertEquals(0, declinadas, "el techo de la talla " + talla + " se queda corto");
+        }
+    }
+
+    /**
+     * [DELTA] (2026-11-13) CARGA DE FONDO, SOLO PARA EL TEST: un kernel de bucle acotado que ocupa
+     * el device. Es lo que distingue "nuestro despacho cuesta 1,2 ms" de "nuestro despacho ESPERA
+     * 1,2 ms a que el device acabe lo del motor de chunks". El bucle esta acotado a proposito:
+     * un kernel sin fin cuelga el driver y el test con el. (x_x)
+     */
+    private static final class Carga implements AutoCloseable {
+        private static final String FUENTE = """
+                __kernel void spin(__global int* out, int vueltas) {
+                    int g = (int) get_global_id(0);
+                    int x = g * 1664525 + 1013904223;
+                    for (int i = 0; i < vueltas; i++) {
+                        x = (x * 1664525 + 1013904223) ^ (x >> 7);
+                    }
+                    out[g] = x;
+                }
+                """;
+
+        private final long cola;
+        private final long programa;
+        private final long kernel;
+        private final long buffer;
+        private final PointerBuffer gws;
+        private final PointerBuffer lws;
+        private final int[] error = new int[1];
+        private double msLanzamiento;
+
+        private Carga(long cola, long programa, long kernel, long buffer, PointerBuffer gws,
+                      PointerBuffer lws) {
+            this.cola = cola;
+            this.programa = programa;
+            this.kernel = kernel;
+            this.buffer = buffer;
+            this.gws = gws;
+            this.lws = lws;
+        }
+
+        static Carga crear(OrganelliumGpuDevice dev) {
+            if (dev == null || !dev.isAvailable()) {
+                return null;
+            }
+            try {
+                long prog = org.lwjgl.opencl.CL10.clCreateProgramWithSource(dev.context(),
+                        new CharSequence[]{FUENTE}, org.lwjgl.BufferUtils.createIntBuffer(1));
+                if (prog == 0) {
+                    return null;
+                }
+                PointerBuffer uno = org.lwjgl.system.MemoryUtil.memCallocPointer(1);
+                int e;
+                try {
+                    uno.put(0, dev.device());
+                    e = org.lwjgl.opencl.CL10.clBuildProgram(prog, uno, "", null, 0);
+                } finally {
+                    org.lwjgl.system.MemoryUtil.memFree(uno);
+                }
+                if (e != org.lwjgl.opencl.CL10.CL_SUCCESS) {
+                    org.lwjgl.opencl.CL10.clReleaseProgram(prog);
+                    return null;
+                }
+                var errBuf = org.lwjgl.BufferUtils.createIntBuffer(1);
+                long kern = org.lwjgl.opencl.CL10.clCreateKernel(prog, "spin", errBuf);
+                if (kern == 0) {
+                    org.lwjgl.opencl.CL10.clReleaseProgram(prog);
+                    return null;
+                }
+                long cola = org.lwjgl.opencl.CL10.clCreateCommandQueue(dev.context(), dev.device(),
+                        0L, errBuf);
+                long buffer = org.lwjgl.opencl.CL10.clCreateBuffer(dev.context(),
+                        org.lwjgl.opencl.CL10.CL_MEM_WRITE_ONLY, 65536L * 4L, errBuf);
+                if (cola == 0 || buffer == 0) {
+                    org.lwjgl.opencl.CL10.clReleaseKernel(kern);
+                    org.lwjgl.opencl.CL10.clReleaseProgram(prog);
+                    return null;
+                }
+                PointerBuffer gws = org.lwjgl.system.MemoryUtil.memCallocPointer(1);
+                PointerBuffer lws = org.lwjgl.system.MemoryUtil.memCallocPointer(1);
+                gws.put(0, 65536L);
+                lws.put(0, 64L);
+                Carga c = new Carga(cola, prog, kern, buffer, gws, lws);
+                org.lwjgl.opencl.CL10.clSetKernelArg1p(kern, 0, buffer);
+                c.fijarVueltas(20000);
+                c.lanzar();
+                c.lanzar();
+                long t = System.nanoTime();
+                c.lanzar();
+                long ns = System.nanoTime() - t;
+                double factor = ns <= 0 ? 1.0 : 2.0e6 / ns;
+                int nuevo = (int) Math.max(2000.0, Math.min(20000000.0, 20000.0 * factor));
+                c.fijarVueltas(nuevo);
+                c.lanzar();
+                long t2 = System.nanoTime();
+                c.lanzar();
+                c.msLanzamiento = (System.nanoTime() - t2) / 1.0e6;
+                return c;
+            } catch (Throwable th) {
+                return null;
+            }
+        }
+
+        private void fijarVueltas(int vueltas) {
+            org.lwjgl.opencl.CL10.clSetKernelArg1i(kernel, 1, vueltas);
+        }
+
+        void lanzar() {
+            int e = org.lwjgl.opencl.CL10.clEnqueueNDRangeKernel(cola, kernel, 1, null, gws, lws,
+                    null, null);
+            if (e != org.lwjgl.opencl.CL10.CL_SUCCESS) {
+                error[0] = e;
+                return;
+            }
+            org.lwjgl.opencl.CL10.clFinish(cola);
+        }
+
+        double msPorLanzamiento() {
+            return msLanzamiento;
+        }
+
+        @Override
+        public void close() {
+            try {
+                org.lwjgl.opencl.CL10.clFinish(cola);
+                org.lwjgl.opencl.CL10.clReleaseMemObject(buffer);
+                org.lwjgl.opencl.CL10.clReleaseKernel(kernel);
+                org.lwjgl.opencl.CL10.clReleaseProgram(programa);
+                org.lwjgl.opencl.CL10.clReleaseCommandQueue(cola);
+            } catch (Throwable th) {
+                // la carga es un diagnostico: no puede tumbar la puerta
+            }
         }
     }
 }

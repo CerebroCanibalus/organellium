@@ -959,6 +959,13 @@ public final class OrganelliumPregenDriver {
             LOGGER.info("[Pregen] MENASGPU {}",
                     team.visceral.organellium.worldgen.features.MenasLote.resumen());
         }
+        // [DELTA] (2026-11-13) LAS LANES REALES del offloader. `DISSECTION` solo ve los hilos que
+        // pasan por `ChunkStep.apply`, asi que no dice cuantas lanes hay. `poolSummary()` publica
+        // `activos= cola= hilos=` y hasta hoy solo lo imprimia el watchdog de stall. Medido en una
+        // corrida: `offloads=3133 workerTime=261s` en una pared de 19 s es imposible con 2 hilos,
+        // asi que hay que ver el numero antes de tocar `threading.pool`. (o_o)
+        LOGGER.info("[Pregen] LANES {}",
+                team.visceral.organellium.worldgen.WorldgenPhaseOffloader.getInstance().poolSummary());
         if (team.visceral.organellium.worldgen.features.MenasSombra.ON) {
             LOGGER.info("[Pregen] SOMBRAMENAS {}",
                     team.visceral.organellium.worldgen.features.MenasSombra.resumen());

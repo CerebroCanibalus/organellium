@@ -102,16 +102,50 @@ public final class MenasGpu {
     /**
      * [DELTA] (2026-11-12) Celdas que se le reservan a UNA vena segun su talla. Antes eran 1024
      * fijas para todas: con un lote de 16 venas eso son 131 KB de lectura por despacho para usar
-     * ~20. La formula sale de lo medido (size 4 -> 2, 9 -> 8, 33 -> 120, 64 -> 702) con aire:
-     * si una vena lo pasa, se declina y la CPU la recalcula, asi que quedarse corto solo cuesta
-     * velocidad, nunca correccion. (o_-)
+     * ~20. **SUPERADO EL 2026-11-13** por el techo medido (ver `TECHO_CENSO`): la formula
+     * `8 + size*size/3` reservaba 2-3 veces lo que la vena usa, y como la lectura trae la capacidad
+     * entera, ese aire se pagaba en bytes. (o_-)
      */
     /**
      * [DELTA] (2026-11-13) LANES POR VENA: uno por esfera. Es la deserializacion. (^o^)
      */
     public static final int LANES = 64;
+
+    /**
+     * [DELTA] (2026-11-13) EL TECHO POR TALLA, MEDIDO (el sobreleido era la mitad de la lectura).
+     *
+     * <p>`capPara` reservaba `8 + size*size/3` (371 celdas para la de 33, 1024 para la de 64) y la
+     * lectura de vuelta trae la CAPACIDAD ENTERA de cada vena, no lo que uso: medido en el juego,
+     * 3,18 KB por vena para 1,7 KB de celdas. El censo de `MenasGpuParityTest` (4096 semillas por
+     * talla, contadas en el DEVICE, que es quien decide el desborde) da el maximo real: 3->4,
+     * 4->5, 7->10, 8->10, 9->13, 10->16, 17->33, 33->142, 64->788. Aqui va ese maximo con un 35 %
+     * de aire mas 4. La cola es CERRADA (p99.9 == max en las nueve tallas), asi que el aire es
+     * margen, no adorno; y una talla NO censada (un mod) sigue con la formula vieja, que solo
+     * puede reservar de mas. Si una vena pasara el techo se declina y la CPU la recalcula: el techo
+     * se queda corto en VELOCIDAD, nunca en correccion. (^o^)</p>
+     */
+    private static final int[] TECHO_CENSO = new int[65];
+
+    /** [DELTA] (2026-11-13) Interruptor del techo censado: el test lo apaga para el A/B pareado. (o_-) */
+    public static volatile boolean CAP_CENSO = true;
+
+    static {
+        int[][] medido = {{3, 4}, {4, 5}, {7, 10}, {8, 10}, {9, 13}, {10, 16}, {17, 33},
+                          {33, 142}, {64, 788}};
+        for (int[] par : medido) {
+            TECHO_CENSO[par[0]] = par[1] * 135 / 100 + 4;
+        }
+    }
+
     public static int capPara(int size) {
-        return Math.max(16, Math.min(CAP_POR_VENA, 8 + size * size / 3));
+        int techo = 0;
+        if (CAP_CENSO && size > 0 && size < TECHO_CENSO.length) {
+            techo = TECHO_CENSO[size];
+        }
+        if (techo == 0) {
+            techo = 8 + size * size / 3;
+        }
+        return Math.max(16, Math.min(CAP_POR_VENA, techo));
     }
 
     /** Techo de venas por sub-lote (el buffer de salida lo acota la suma de capacidades). (o_-) */
@@ -139,8 +173,63 @@ public final class MenasGpu {
     /** [DELTA] Bytes que se traen del device: el numero que dice si la lectura pesa. (o_-) */
     private static final AtomicLong leerBytes = new AtomicLong();
 
+    /**
+     * [DELTA] (2026-11-13) EL DESGLOSE DEL DESPACHO, en tres tramos de RELOJ DE HOST. Sin esto un
+     * `esperaMs` de 1,19 ms solo dice que se espero, no a que:
+     *
+     * <p>- `escrituraNs`: params + metas + los `clSetKernelArg` + el encolado del NDRange.
+     * - `lecturaNs`: la lectura BLOQUEANTE, que mezcla "el kernel termina" con "los bytes llegan".
+     * - `transferNs`: una SEGUNDA lectura identica con el device ya OCIOSO (solo la enciende el
+     * test). Es lo que separa la espera del kernel de la copia por PCIe. (o_-)</p>
+     */
+    private static final AtomicLong escrituraNs = new AtomicLong();
+    private static final AtomicLong lecturaNs = new AtomicLong();
+    private static final AtomicLong transferNs = new AtomicLong();
+    /** [DELTA] (2026-11-13) El trabajo de HOST despues de la lectura (deshacer el intercalado). (o_-) */
+    private static final AtomicLong hostNs = new AtomicLong();
+
+    /** [DELTA] Venas despachadas: el denominador de KB/vena y celdas/vena. (o_-) */
+    private static final AtomicLong venasLote = new AtomicLong();
+    /** [DELTA] Reasignaciones de buffers del taller (ver `reAsignaciones()`). (o_-) */
+    private static final AtomicLong reAsignaciones = new AtomicLong();
+
+    /** [DELTA] (2026-11-13) Sonda de la transferencia. La enciende el TEST, no un `-D`. (x_x) */
+    public static volatile boolean SONDA_TRANSFER = false;
+
     public static long leerBytes() {
         return leerBytes.get();
+    }
+
+    /** [DELTA] (2026-11-13) Tramos del despacho en ns (ver el comentario de los contadores). (o_-) */
+    public static long escrituraNs() {
+        return escrituraNs.get();
+    }
+
+    public static long lecturaNs() {
+        return lecturaNs.get();
+    }
+
+    public static long transferNs() {
+        return transferNs.get();
+    }
+
+    /** [DELTA] (2026-11-13) Lo que cuesta, en el HOST, deshacer el intercalado de las celdas. (o_-) */
+    public static long hostNs() {
+        return hostNs.get();
+    }
+
+    public static long venasDespachadas() {
+        return venasLote.get();
+    }
+
+    /**
+     * [DELTA] (2026-11-13) Cuantas veces el taller ha tenido que REASIGNAR un buffer de device. Si
+     * esto sube en el camino caliente, el lote no tiene tamano estable y cada despacho paga una
+     * creacion nativa. El taller crece por duplicacion, asi que deberia quedarse quieto tras el
+     * arranque: este contador es la prueba, no la suposicion. (o_-)
+     */
+    public static long reAsignaciones() {
+        return reAsignaciones.get();
     }
 
     /** [DELTA] Diagnostico del ultimo despacho: lo que conto el DEVICE, no lo que conto el host. (x_x) */
@@ -683,6 +772,8 @@ public final class MenasGpu {
                 fallar("NDRange", e);
                 return null;
             }
+            long tEncolado = System.nanoTime();
+            escrituraNs.addAndGet(tEncolado - t0);
 
             // [DELTA] (2026-11-13) UNA SOLA LECTURA. Antes eran TRES bloqueantes (`cuentas`,
             // `salida`, `metas`) y en WDDM cada una fuerza un flush + espera de ~100 us: eso era
@@ -696,6 +787,25 @@ public final class MenasGpu {
                     (PointerBuffer) null, (PointerBuffer) null) != CL_SUCCESS) {
                 fallar("read salida", -1);
                 return null;
+            }
+            long tLeido = System.nanoTime();
+            lecturaNs.addAndGet(tLeido - tEncolado);
+
+            // [DELTA] (2026-11-13) SONDA DE LA TRANSFERENCIA: con el device ya OCIOSO, la misma
+            // lectura mide SOLO la copia (el kernel ya termino). Si esto es una fraccion grande de
+            // `lectura`, el problema son los BYTES; si es pequena, es la espera del kernel y no
+            // hay nada que rascar aqui. La encienden los tests. (x_x)
+            if (SONDA_TRANSFER) {
+                long ancho = (long) (totalInts + n * 2) * 4L;
+                hs.clear();
+                hs.limit((int) ancho);
+                long s0 = System.nanoTime();
+                if (clEnqueueReadBuffer(cola, t.bufSalida, true, 0L, hs,
+                        (PointerBuffer) null, (PointerBuffer) null) == CL_SUCCESS) {
+                    transferNs.addAndGet(System.nanoTime() - s0);
+                }
+                hs.clear();
+                hs.limit((int) ancho);
             }
             IntBuffer vs = hs.asIntBuffer();
 
@@ -735,7 +845,9 @@ public final class MenasGpu {
             celdas.addAndGet(total);
             ultimoCeldas = total;
             despachos.incrementAndGet();
+            venasLote.addAndGet(n);
             leerBytes.addAndGet(totalInts * 4L);
+            hostNs.addAndGet(System.nanoTime() - tLeido);
             return out;
         } finally {
             esperaNs.addAndGet(System.nanoTime() - t0);
@@ -770,6 +882,7 @@ public final class MenasGpu {
             int nueva = Math.max(necesitoN, t.capN * 2);
             liberarEscalares(t);
             t.err.clear();
+            reAsignaciones.incrementAndGet();
             // [DELTA] UN buffer con los tres tramos (ints | doubles | longs): una escritura por
             // despacho en vez de tres. (o_-)
             t.bufP = clCreateBuffer(ctx, (long) CL_MEM_READ_ONLY, (long) nueva * PASO_P, t.err);
@@ -789,6 +902,7 @@ public final class MenasGpu {
                 t.bufSalida = 0;
             }
             t.err.clear();
+            reAsignaciones.incrementAndGet();
             t.bufSalida = clCreateBuffer(ctx, (long) CL_MEM_WRITE_ONLY, (long) nueva * 4L, t.err);
             if (t.bufSalida == 0 || t.err.get(0) != CL_SUCCESS) {
                 fallar("createBuffer salida", t.err.get(0));
