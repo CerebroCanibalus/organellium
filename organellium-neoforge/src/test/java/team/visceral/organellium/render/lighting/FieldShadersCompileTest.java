@@ -21,6 +21,8 @@ class FieldShadersCompileTest {
     // el mismo volumen que la del mundo). Se compila aqui por lo mismo que el horneado: un error de
     // GLSL en un .csh solo aparece al lanzar el cliente.
     private static final String SPLAT = "/assets/vulkanmod/shaders/basic/field_splat/field_splat";
+    /** [DELTA] (2026-11-14) el difuminado del composito (la sombra suave que no se filtra). */
+    private static final String BLUR = "/assets/vulkanmod/shaders/basic/field_blur/field_blur";
     // [DELTA] P3 (2026-10-20): EL FAR TIER (el compute del grafo de celdas con la propagacion).
     private static final String FAR = "/assets/vulkanmod/shaders/basic/field_far/field_far";
     // [DELTA] P7.4 (2026-10-20): EL REBOTE (el compute que junta la luz de las celdas vecinas: la que
@@ -48,6 +50,13 @@ class FieldShadersCompileTest {
     void fieldSplatComputesToSpirv() {
         assumeWindows();
         compile(SPLAT + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
+    }
+
+    /** [DELTA] (2026-11-14) el blur del composito compila (es la via de la sombra suave). (o_-) */
+    @Test
+    void fieldBlurComputesToSpirv() {
+        assumeWindows();
+        compile(BLUR + ".csh", SPIRVUtils.ShaderKind.COMPUTE_SHADER);
     }
 
     @Test

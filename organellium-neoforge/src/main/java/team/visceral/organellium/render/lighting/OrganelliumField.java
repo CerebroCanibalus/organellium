@@ -111,6 +111,21 @@ public final class OrganelliumField {
             Boolean.getBoolean("organellium.light.field.strictOcclusion");
 
     /**
+     * [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO (la sombra suave que se puede permitir). ON.
+     *
+     * <p><b>POR QUE ASI Y NO CON UNA PENUMBRA ANALITICA</b> (landmine 113): hacer SEMITRANSPARENTE al
+     * oclusor filtra la luz por los muros, y desplazar rayos 1 bloque no llega a desviarse. Un filtro
+     * de caja, en cambio, no puede subir la intensidad del interior de la sombra (conserva el 0) y
+     * reparte solo el borde: 1 muestra de radio = 1 bloque de penumbra, y de paso ablanda el borde del
+     * CHARCO de luz, que era el otro "entrecortado" del reporte. (o_O)</p>
+     *
+     * <p><b>KILL-SWITCH</b>: {@code -Dorganellium.light.field.blur=false} lo apaga (el brazo de A/B).
+     * (o_-)</p>
+     */
+    public static final boolean BLUR_ENABLED =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.blur", "true"));
+
+    /**
      * Kill-switch con el patron `?` del proyecto: default TRUE, `-D...=false` lo apaga.
      *
      * <p>[DELTA] LUMINA (2026-10-21): el motor de iluminacion LUMINA entero lo apaga. Si esta OFF,
@@ -399,8 +414,27 @@ public final class OrganelliumField {
      * la luz dinamica NO se acumula de un frame a otro.
      */
     private static VulkanImage composite;
+
+    /**
+     * [DELTA] (2026-11-14) EL DESTINO TEMPORAL DEL DIFUMINADO (la pasada separable lo necesita).
+     *
+     * <p>Mismo formato y tamano que {@link #composite}. La pasada horizontal escribe aqui y la
+     * vertical vuelve al composito, asi que el vertex sigue leyendo la MISMA imagen de siempre (no hay
+     * que rebindear ningun sampler ni tocar el include de lectura). 4 MB. (o_-)</p>
+     */
+    private static VulkanImage blurImage;
+
+    /** Cuantos texeles del atlas son CAMPO (debajo van las filas de la escalera). */
+    private static final int BLUR_FILAS = 256;
+    private static final int BLUR_PUSH_SIZE = 2 * Integer.BYTES;
+    private static final ByteBuffer BLUR_PUSH =
+            ByteBuffer.allocateDirect(BLUR_PUSH_SIZE).order(ByteOrder.nativeOrder());
     private static ComputePipeline bakePipeline;
     private static ComputePipeline splatPipeline;
+    /** [DELTA] (2026-11-14) el compute del difuminado (dos pasadas separables por frame). */
+    private static ComputePipeline blurPipeline;
+    /** Si el splat reescribio B ENTERO este frame (entonces B es pristina y se puede difuminar). */
+    private static boolean blurFresh;
 
     // ---- [DELTA] P8 (2026-10-21): LA SOMBRA DE LAS ENTIDADES ----
     //
@@ -796,6 +830,8 @@ public final class OrganelliumField {
             }
             shadowEntities(cb);
             splat(cb, dynSources);
+            // [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO: la sombra suave (y el borde del charco).
+            blur(cb);
             // [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD. Va DESPUES del splat porque escribe en
             // el COMPOSITO (que es lo que lee el vertex) y ANTES de `publishToShaders` (que lo deja en
             // SHADER_READ_ONLY). Los emisores lejanos se descubren a 4 chunks/frame (`LadderEmitters`).
@@ -1811,6 +1847,14 @@ public final class OrganelliumField {
                 .setLinearFiltering(false)
                 .setClamp(false)
                 .createVulkanImage();
+        // [DELTA] (2026-11-14) EL TEMPORAL DEL DIFUMINADO: mismo formato y tamano que B (la pasada
+        // horizontal escribe aqui; la vertical vuelve a B). No se bindea a ningun sampler.
+        blurImage = VulkanImage.builder(ATLAS_W, ATLAS_H_TOTAL)
+                .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
+                .setLinearFiltering(false)
+                .setClamp(false)
+                .createVulkanImage();
         // [DELTA] P8 (2026-10-21): EL ATLAS DE SOMBRA DE LAS ENTIDADES.
         // [DELTA] P8-bis (2026-10-21): A RESOLUCION DE BLOQUE (1 byte por bloque, NO por muestra de
         // 2x2x2): la silueta del mob se ve con el detalle real (era "lo que mas duele"). 1 MB.
@@ -1957,6 +2001,11 @@ public final class OrganelliumField {
                         // [DELTA] P7.4 (2026-10-20): EL REBOTE (binding 6 del shader).
                         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                 SPLAT_PUSH_SIZE);
+        // [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO: 2 imagenes (src y dst), 2 uints de push.
+        // NO lleva SSBO: solo lee y escribe el atlas.
+        blurPipeline = new ComputePipeline("basic/field_blur/field_blur",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                BLUR_PUSH_SIZE);
         // [DELTA] P8-bis (2026-10-21): el binding 7 (la sombra) YA NO esta en el splat: la sombra la
         // aplica el VERTEX del terreno (a resolucion de bloque). OJO: los computes declaran su lista
         // de descriptores A MANO (el `ComputePipeline` los recibe por parametro) => los tres sitios
@@ -2645,6 +2694,79 @@ public final class OrganelliumField {
             // `gl_WorkGroupID` + la origen de la caja.
             splatPipeline.dispatch(cb, BOX_X, BOX_Y, BOX_Z);
             splats++;
+            // [DELTA] (2026-11-14) B acaba de reescribirse ENTERA => es pristina: el difuminado de este
+            // frame puede leerla sin acumular suavizado (ver lur).
+            blurFresh = true;
+        }
+    }
+
+    /**
+     * EL DIFUMINADO DEL COMPOSITO: dos pasadas separables (horizontal y vertical) sobre las 256 tiles.
+     *
+     * <p><b>POR QUE EN EL SITIO</b>: el splat reescribe B ENTERA cada frame (B = A + la dinamica +
+     * el far + el rebote), asi que despues de el B es <b>pristina</b> y se puede difuminar sin que el
+     * suavizado se ACUMULE de un frame a otro (que es el fallo clasico: difuminar la salida difuminada
+     * de ayer acaba en papilla). Si el splat no corrio, no se difumina: B no cambio y su valor ya es
+     * el que toca. (o_O)</p>
+     *
+     * <p><b>EL ALFA NO SE TOCA</b> (es la COBERTURA del near tier, una marca 0/255): el shader copia
+     * el del centro. Y la ESCALERA por profundidad (las filas de abajo del atlas) tampoco se toca: es
+     * otra rejilla. (o_-)</p>
+     */
+    private static void blur(VkCommandBuffer cb) {
+        if (!BLUR_ENABLED || !blurFresh || composite == null || blurImage == null
+                || blurPipeline == null) {
+            return;
+        }
+        blurFresh = false;                 // se consume: si el splat no corre, no se vuelve a difuminar
+        try (MemoryStack stack = stackPush()) {
+            // B la acaba de ESCRIBIR el splat => barrera escritura -> lectura (mismo layout: barrera
+            // pura de memoria, ver la nota del splat).
+            VulkanImage.transitionLayout(stack, cb, composite, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            // El temporal: a GENERAL (la primera vez desde UNDEFINED).
+            VulkanImage.transitionLayout(stack, cb, blurImage, 0,
+                    blurImage.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+
+            blurPipeline.bind(cb);
+
+            // ---- pasada 1: B -> T (horizontal, dentro de cada fila de 16)
+            BLUR_PUSH.clear();
+            BLUR_PUSH.putInt(0);
+            BLUR_PUSH.putInt(BLUR_FILAS);
+            BLUR_PUSH.flip();
+            blurPipeline.pushConstants(cb, BLUR_PUSH);
+            blurPipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(composite.getImageView()),
+                    new ComputePipeline.StorageImageResource(blurImage.getImageView()));
+            blurPipeline.dispatch(cb, ATLAS_W / 64, BLUR_FILAS, 1);
+
+            // ---- barrera entre las dos pasadas: T escrita -> T leida, y B leida -> B escrita
+            VulkanImage.transitionLayout(stack, cb, blurImage, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            VulkanImage.transitionLayout(stack, cb, composite, 0,
+                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+
+            // ---- pasada 2: T -> B (vertical, dentro de cada tile)
+            BLUR_PUSH.clear();
+            BLUR_PUSH.putInt(1);
+            BLUR_PUSH.putInt(BLUR_FILAS);
+            BLUR_PUSH.flip();
+            blurPipeline.pushConstants(cb, BLUR_PUSH);
+            blurPipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(blurImage.getImageView()),
+                    new ComputePipeline.StorageImageResource(composite.getImageView()));
+            blurPipeline.dispatch(cb, ATLAS_W / 64, BLUR_FILAS, 1);
+            // B se queda en GENERAL: lo publica `publishToShaders` al final del frame.
         }
     }
 
