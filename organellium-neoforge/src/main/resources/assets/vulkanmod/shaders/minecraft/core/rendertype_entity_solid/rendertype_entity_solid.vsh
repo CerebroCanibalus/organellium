@@ -62,7 +62,9 @@ void main() {
     vec3 orgRoom = max(vec3(0.0), vec3(1.0) - orgSky);
     vec4 orgFld = orgFieldMaskCerca(Position.xyz);
     vec3 orgOwn = orgScaleToBudget(orgFld.rgb, orgRoom);
-    lightMapColor = vec4(orgSky + mix(orgBlock, orgOwn, orgFld.a), 1.0);
+    // [DELTA] (2026-11-14) EL ALFA = el FADE DEL CAMPO (0 fuera de la caja). Lo usa el fragment
+    // para el GATE del sombreado por cara: en la GUI no hay mundo => fade 0 => sin sombreado.
+    lightMapColor = vec4(orgSky + mix(orgBlock, orgOwn, orgFld.a), orgFld.a);
     overlayColor = texelFetch(Sampler1, UV1, 0);
     texCoord0 = UV0;
     v_FragViewPos = Position;

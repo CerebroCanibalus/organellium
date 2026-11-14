@@ -82,10 +82,13 @@ void main() {
 
     uvec4 va = imageLoad(srcField, a);
     uvec4 vb = imageLoad(srcField, b);
-    // Media de los 3 (division entera: el campo es de bytes y la sonda compara EXACTO).
-    uint r = (centro.r + va.r + vb.r) / 3u;
-    uint g = (centro.g + va.g + vb.g) / 3u;
-    uint bch = (centro.b + va.b + vb.b) / 3u;
+    // [DELTA] (2026-11-14) PESOS 4/1/1, NO UNA MEDIA PLANA. MEDIDO: con (1/3,1/3,1/3) el pico de una luz
+    // COMPACTA (la antorcha en la mano, alcance de 4-6 bloques) perdia un tercio => "la luz se ve mucho
+    // menos potente" (reportado). Con 4/1/1 el centro se queda con dos tercios y el borde se sigue
+    // ablandando (que es lo unico que se busca). Division entera: el campo es de bytes.
+    uint r = (centro.r * 4u + va.r + vb.r) / 6u;
+    uint g = (centro.g * 4u + va.g + vb.g) / 6u;
+    uint bch = (centro.b * 4u + va.b + vb.b) / 6u;
     // El ALFA (la cobertura) NO se filtra: se copia el del centro.
     imageStore(dstField, p, uvec4(r, g, bch, centro.a));
 }

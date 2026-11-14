@@ -33,7 +33,9 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     vec3 block = max(vec3(0.0), full - sky);
     vec3 room = max(vec3(0.0), vec3(1.0) - sky);
     vec4 fld = orgFieldMaskCerca(camRelPos);
-    return vec4(sky + mix(block, orgScaleToBudget(fld.rgb, room), fld.a), 1.0);
+    // [DELTA] (2026-11-14) el ALFA es el FADE del campo (0 fuera de la caja): lo usa el fragment
+    // para el GATE del sombreado por cara (en la GUI no hay mundo).
+    return vec4(sky + mix(block, orgScaleToBudget(fld.rgb, room), fld.a), fld.a);
 }
 
 layout(location = 0) out vec4 vertexColor;

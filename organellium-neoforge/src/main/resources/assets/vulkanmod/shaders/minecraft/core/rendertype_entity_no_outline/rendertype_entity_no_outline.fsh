@@ -86,6 +86,9 @@ void main() {
 
         // [DELTA] (2026-11-14) EL SOMBREADO POR CARA DEL MODELO (antes salia plano: el atributo `Normal`
     // no llega a este backend). El normal de la cara sale por PIXEL con derivadas: ver `orgFaceShade`.
-    color.rgb *= orgFaceShade(v_FragViewPos);
+    // [DELTA] (2026-11-14) CON GATE: `vertexColor.a` es el FADE del campo (esta familia no tiene el varying del lightmap). En la GUI
+    // no hay mundo => fade 0 => factor 1 (los objetos de la GUI no se oscurecen; antes salian un 18 %
+    // mas oscuros). En el mundo con el campo encendido, fade 1 => sombreado por cara.
+    color.rgb *= mix(vec3(1.0), orgFaceShade(v_FragViewPos), vertexColor.a);
 fragColor = linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor);
 }
