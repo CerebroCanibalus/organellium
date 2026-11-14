@@ -23,6 +23,22 @@ class FieldShadersCompileTest {
     private static final String SPLAT = "/assets/vulkanmod/shaders/basic/field_splat/field_splat";
     /** [DELTA] (2026-11-14) el difuminado del composito (la sombra suave que no se filtra). */
     private static final String BLUR = "/assets/vulkanmod/shaders/basic/field_blur/field_blur";
+
+    /** [DELTA] (2026-11-14) las ENTIDADES: leen el campo (Sampler6) y se sombrean por cara. */
+    private static final String[] ENTIDADES = {
+        "/assets/vulkanmod/shaders/minecraft/core/rendertype_armor_cutout_no_cull/rendertype_armor_cutout_no_cull",
+        "/assets/vulkanmod/shaders/minecraft/core/rendertype_entity_cutout/rendertype_entity_cutout",
+        "/assets/vulkanmod/shaders/minecraft/core/rendertype_entity_cutout_no_cull/rendertype_entity_cutout_no_cull",
+        "/assets/vulkanmod/shaders/minecraft/core/rendertype_entity_cutout_no_cull_z_offset/rendertype_entity_cutout_no_cull_z_offset",
+        "/assets/vulkanmod/shaders/minecraft/core/rendertype_entity_decal/rendertype_entity_decal",
+        "/assets/vulkanmod/shaders/minecraft/core/rendertype_entity_no_outline/rendertype_entity_no_outline",
+        "/assets/vulkanmod/shaders/minecraft/core/rendertype_entity_smooth_cutout/rendertype_entity_smooth_cutout",
+        "/assets/vulkanmod/shaders/minecraft/core/rendertype_entity_solid/rendertype_entity_solid",
+        "/assets/vulkanmod/shaders/minecraft/core/rendertype_entity_translucent/rendertype_entity_translucent",
+        "/assets/vulkanmod/shaders/minecraft/core/rendertype_entity_translucent_cull/rendertype_entity_translucent_cull",
+        "/assets/vulkanmod/shaders/minecraft/core/rendertype_entity_translucent_emissive/rendertype_entity_translucent_emissive",
+        "/assets/vulkanmod/shaders/minecraft/core/rendertype_item_entity_translucent_cull/rendertype_item_entity_translucent_cull",
+    };
     // [DELTA] P3 (2026-10-20): EL FAR TIER (el compute del grafo de celdas con la propagacion).
     private static final String FAR = "/assets/vulkanmod/shaders/basic/field_far/field_far";
     // [DELTA] P7.4 (2026-10-20): EL REBOTE (el compute que junta la luz de las celdas vecinas: la que
@@ -120,6 +136,16 @@ class FieldShadersCompileTest {
      * Compila como lo hace `ComputePipeline`/`PipelineFactory` en runtime: una falla de GLSL ahi
      * lanza RuntimeException con el mensaje de shaderc -> el test falla con ese texto.
      */
+    /** [DELTA] (2026-11-14) los shaders de ENTIDAD compilan con el campo y el sombreado por cara. */
+    @Test
+    void entityShadersCompileToSpirv() {
+        assumeWindows();
+        for (String ent : ENTIDADES) {
+            compile(ent + ".vsh", SPIRVUtils.ShaderKind.VERTEX_SHADER);
+            compile(ent + ".fsh", SPIRVUtils.ShaderKind.FRAGMENT_SHADER);
+        }
+    }
+
     private static void compile(String path, SPIRVUtils.ShaderKind kind) {
         SPIRVUtils.SPIRV spirv = SPIRVUtils.compileShaderAbsoluteFile(path, kind);
         assertNotNull(spirv, "sin SPIR-V: " + path);

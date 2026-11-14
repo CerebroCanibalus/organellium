@@ -14,10 +14,18 @@ layout(binding = 0) uniform UniformBufferObject {
     mat4 MVP;
     vec3 Light0_Direction;
     vec3 Light1_Direction;
+   // [DELTA] (2026-11-14) EL CAMPO DE LUZ: el origen de la caja (relativo a la camara) y la seccion
+   // de mundo de la caja. Los dos ENTRAN POR NOMBRE desde `Uniforms.vec4f_uniformMap` (mismo camino
+   // que el terreno). std140: al final del bloque, 16-alineados.
+   vec4 u_OrgField;
+   vec4 u_OrgFieldSec;
 };
 
 layout(binding = 3) uniform sampler2D Sampler1;
 layout(binding = 4) uniform sampler2D Sampler2;
+layout(binding = 6) uniform usampler2D Sampler6;
+// [DELTA] (2026-11-14) el CAMPO (el COMPOSITO, el mismo Sampler6 que lee el terreno).
+#include "organellium_field.glsl"
 
 layout(location = 0) out vec4 vertexColor;
 layout(location = 1) out vec4 lightMapColor;
@@ -34,7 +42,27 @@ void main() {
 
     vertexDistance = fog_distance(Position.xyz, 0);
     vertexColor = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, Color);
-    lightMapColor = texelFetch(Sampler2, UV2 / 16, 0);
+    // [DELTA] (2026-11-14) LA LUZ DE LAS ENTIDADES, POR EL MISMO CAMINO QUE EL TERRENO.
+    //
+    // ANTES: `texelFetch(Sampler2, UV2/16)` (el lightmap 2D de vanilla) => las entidades recibian
+    // CUANTA luz hay pero NO su color, y el suelo que pisaban (que va por el campo) se veia distinto.
+    // MEDIDO con captura: dos ovejas blancas entre un bloque de redstone y un sea lantern salian
+    // grises, con el suelo ya teÃ±ido.
+    //
+    // AHORA: el mismo termino que `terrain.vsh`: el CIELO del lightmap + el termino de BLOQUE del
+    // lightmap (que es el fallback fuera de la caja) y, DENTRO de la caja, NUESTRO CAMPO (color,
+    // alcance, oclusion y la luz dinamica que el splat ya metio ahi). `fld.a` es el fade del borde.
+    //
+    // `lightMapColor` sigue siendo el varying que el fragment multiplica => el resto del shader no
+    // cambia (y el kill-switch es el de siempre: con el campo apagado, `u_OrgField.w <= 0` =>
+    // `orgFieldMaskCerca` devuelve 0 y queda el lightmap de vanilla, bit a bit).
+    vec3 orgSky = texelFetch(Sampler2, ivec2(0, UV2.y / 16), 0).rgb;
+    vec3 orgFull = texelFetch(Sampler2, UV2 / 16, 0).rgb;
+    vec3 orgBlock = max(vec3(0.0), orgFull - orgSky);
+    vec3 orgRoom = max(vec3(0.0), vec3(1.0) - orgSky);
+    vec4 orgFld = orgFieldMaskCerca(Position.xyz);
+    vec3 orgOwn = orgScaleToBudget(orgFld.rgb, orgRoom);
+    lightMapColor = vec4(orgSky + mix(orgBlock, orgOwn, orgFld.a), 1.0);
     overlayColor = texelFetch(Sampler1, UV1, 0);
     texCoord0 = UV0;
     v_FragViewPos = Position;

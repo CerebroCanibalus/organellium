@@ -21,6 +21,11 @@ public final class EntitySmoothCutoutPipeline implements PipelineDefinition {
         Matrix4f MVP;
         Vector3f Light0_Direction;
         Vector3f Light1_Direction;
+        // [DELTA] (2026-11-14) EL CAMPO DE LUZ (el mismo termino que el terreno): origen de la caja
+        // relativo a la camara + la seccion de mundo de la caja. Los dos ENTRAN POR NOMBRE desde
+        // `Uniforms.vec4f_uniformMap` (igual que en `TerrainPipelineBase`).
+        Vector4f u_OrgField;
+        Vector4f u_OrgFieldSec;
     }
 
     @Ubo(stage = Stage.FRAGMENT, binding = 1)
@@ -45,9 +50,18 @@ public final class EntitySmoothCutoutPipeline implements PipelineDefinition {
         float[] u_DynLightArray;
         @Uniform(count = 32)
         float[] u_DynLightParamsArray;
+        // [DELTA] (2026-11-14) EL CAMPO en el FRAGMENT: el .fsh lo declara para el GATE del modelo
+        // viejo (`u_OrgField.w <= 0` = sin campo => el HSV de siempre). Entra POR NOMBRE desde
+        // `Uniforms.vec4f_uniformMap`; si FALTA aqui, el bloque del shader es 16 B mayor que el
+        // descriptor y el rango queda indefinido.
+        Vector4f u_OrgField;
     }
 
     @Sampler(binding = 2) int Sampler0;
     @Sampler(binding = 3) int Sampler1;
     @Sampler(binding = 4) int Sampler2;
+    // [DELTA] (2026-11-14) el CAMPO (el COMPOSITO) al binding 6. El NOMBRE `Sampler6` es lo que
+    // resuelve el slot de textura (6), igual que en el terreno; el binding es el hueco del
+    // descriptor set de ESTE pipeline (2..6).
+    @Sampler(binding = 6) int Sampler6;
 }

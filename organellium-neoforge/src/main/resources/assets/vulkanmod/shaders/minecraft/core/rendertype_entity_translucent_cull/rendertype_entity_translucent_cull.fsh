@@ -21,7 +21,11 @@ layout(binding = 1) uniform UBO{
     // en el espejo Java (AlignedStruct: align 4 floats = 16 B, size 32 floats = 128 B). Las ranuras
     // no usadas van en CERO => w = 0 => INERTES (el shader las saltea por `break`) => vanilla exacto.
     vec4 u_DynLightArray[8];        // xyz = posicion de la fuente (mundo relativo a camara), w = intensidad
-    vec4 u_DynLightParamsArray[8];  // x = radio en bloques, yzw = color rgb de la luz
+    vec4 u_DynLightParamsArray[8];
+
+    // [DELTA] (2026-11-14) EL CAMPO: solo para el GATE de abajo (w <= 0 = sin campo => el modelo
+    // HSV viejo vuelve a mandar). Entra POR NOMBRE desde `Uniforms.vec4f_uniformMap`.
+    vec4 u_OrgField;  // x = radio en bloques, yzw = color rgb de la luz
 };
 
 layout(location = 0) in vec4 vertexColor;
@@ -47,7 +51,10 @@ void main() {
     // kSum = aporte total (topado a 1 => no se sobre-ilumina); color = promedio ponderado
     // por aporte. El modelo se aplica UNA vez, NO por fuente (si no, el hue shift se
     // compondria y el brillo se multiplicaria).
-    if (u_DynLight.w > 0.0) {
+    // [DELTA] (2026-11-14) FALLBACK: con el CAMPO encendido, la luz dinamica ya viene DENTRO del
+    // campo (el splat la mete, con su color y su oclusion) => este modelo no debe sustituirla.
+    // Solo corre con el motor apagado, que es exactamente el kill-switch de antes.
+    if (u_DynLight.w > 0.0 && u_OrgField.w <= 0.0) {
         float kSum = 0.0;
         float bestK = 0.0;
         vec3 bestColor = vec3(0.0);
@@ -80,5 +87,8 @@ void main() {
         }
     }
 
-    fragColor = linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor);
+        // [DELTA] (2026-11-14) EL SOMBREADO POR CARA DEL MODELO (antes salia plano: el atributo `Normal`
+    // no llega a este backend). El normal de la cara sale por PIXEL con derivadas: ver `orgFaceShade`.
+    color.rgb *= orgFaceShade(v_FragViewPos);
+fragColor = linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor);
 }

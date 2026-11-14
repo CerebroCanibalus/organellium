@@ -14,10 +14,29 @@ layout(binding = 0) uniform UniformBufferObject {
    mat4 MVP;
    vec3 Light0_Direction;
    vec3 Light1_Direction;
+   // [DELTA] (2026-11-14) EL CAMPO DE LUZ: origen de la caja (relativo a la camara) y su seccion
+   // de mundo. Entran POR NOMBRE desde `Uniforms.vec4f_uniformMap`, como en el terreno.
+   vec4 u_OrgField;
+   vec4 u_OrgFieldSec;
 };
 
 layout(binding = 3) uniform sampler2D Sampler1;
 layout(binding = 4) uniform sampler2D Sampler2;
+// [DELTA] (2026-11-14) el CAMPO (el COMPOSITO, el mismo Sampler6 que lee el terreno).
+layout(binding = 6) uniform usampler2D Sampler6;
+#include "organellium_field.glsl"
+// [DELTA] (2026-11-14) LA LUZ DE LA ENTIDAD: el MISMO termino que `terrain.vsh`.
+// CIELO del lightmap + el de BLOQUE de vanilla (el fallback fuera de la caja) y, dentro de la caja,
+// NUESTRO CAMPO (`Sampler6` = el composito: color, alcance, oclusion y la luz dinamica ya splateada).
+// `fld.a` es el fade del borde. Con el campo apagado devuelve el lightmap de vanilla, bit a bit.
+vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
+    vec3 sky = texelFetch(Sampler2, ivec2(0, lightUV.y / 16), 0).rgb;
+    vec3 full = texelFetch(Sampler2, lightUV / 16, 0).rgb;
+    vec3 block = max(vec3(0.0), full - sky);
+    vec3 room = max(vec3(0.0), vec3(1.0) - sky);
+    vec4 fld = orgFieldMaskCerca(camRelPos);
+    return vec4(sky + mix(block, orgScaleToBudget(fld.rgb, room), fld.a), 1.0);
+}
 
 layout(location = 0) out vec4 vertexColor;
 layout(location = 1) out vec4 overlayColor;
@@ -32,7 +51,7 @@ void main() {
     gl_Position = MVP * vec4(Position, 1.0);
 
     vertexDistance = fog_distance(Position.xyz, 0);
-    vertexColor = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, Color) * texelFetch(Sampler2, UV2 / 16, 0);
+    vertexColor = minecraft_mix_light(Light0_Direction, Light1_Direction, Normal, Color) * orgLuzEntidad(Position.xyz, UV2);
     overlayColor = texelFetch(Sampler1, UV1, 0);
     texCoord0 = UV0;
     v_FragViewPos = Position;
