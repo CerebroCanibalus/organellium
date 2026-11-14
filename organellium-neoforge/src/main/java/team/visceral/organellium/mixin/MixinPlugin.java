@@ -420,7 +420,14 @@ public class MixinPlugin implements IMixinConfigPlugin {
             // vanilla y se comparan las escrituras (difs=0). Diagnostico puro: con la
             // bandera apagada el mixin NI SE APLICA. (o_-)
             Map.entry("team.visceral.organellium.worldgen.mixin.server.OreFeatureSombraMixin",
-            "organellium.menas.sombra"));
+            "organellium.menas.sombra"),
+            // [DELTA] (2026-11-13) La sonda del PLAN POR PASO: comprueba si el indice de
+            // `setFeatureSeed` indexa la lista del bioma. Diagnostico: si sale KO, el plan
+            // por paso no es viable y no se escribe. (o_o)
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.WorldgenRandomSemillaMixin",
+            "organellium.menas.plan.sonda"),
+            Map.entry("team.visceral.organellium.worldgen.mixin.server.PlacedFeaturePlanSondaMixin",
+            "organellium.menas.plan.sonda"));
 
     /**
      * [DELTA] Gate por flag de runtime. Loguea SIEMPRE (aplicado o no): sin esta senal, un

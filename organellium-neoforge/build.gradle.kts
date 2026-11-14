@@ -676,6 +676,11 @@ neoForge {
             providers.systemProperty("organellium.menas.sombra.modo").orNull?.let {
                 systemProperty("organellium.menas.sombra.modo", it)
             }
+            // [DELTA] (2026-11-13) Sonda del PLAN POR PASO: comprueba que el indice de
+            // `setFeatureSeed` indexa la lista del bioma. Diagnostico. (o_o)
+            providers.systemProperty("organellium.menas.plan.sonda").orNull?.let {
+                systemProperty("organellium.menas.plan.sonda", it)
+            }
             // [DELTA] (2026-10-28) PRODUCTO DE LECTURAS: memo de getBlockState por region.
             // Medido: 17 M resoluciones de chunk para 10,8 M lecturas (1,57 por lectura). (o_-)
             providers.systemProperty("organellium.features.chunkmemo").orNull?.let {

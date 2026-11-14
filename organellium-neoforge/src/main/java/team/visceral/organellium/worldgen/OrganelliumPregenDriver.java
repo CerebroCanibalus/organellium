@@ -948,6 +948,11 @@ public final class OrganelliumPregenDriver {
         // [DELTA] (2026-11-12) SOMBRA DE LAS MENAS: el veredicto de la Fase 1 (`difs=0` o no).
         // Sin esta linea, "no hubo diferencias" y "el mixin no se aplico" son indistinguibles
         // (landmine 30). El `comparadas=` es la prueba de que corrio. (o_-)
+        // [DELTA] (2026-11-13) La sonda del plan por paso. (o_-)
+        if (team.visceral.organellium.worldgen.features.MenasPlanSonda.ON) {
+            LOGGER.info("[Pregen] MENASPLAN {}",
+                    team.visceral.organellium.worldgen.features.MenasPlanSonda.resumen());
+        }
         if (team.visceral.organellium.worldgen.features.MenasSombra.ON) {
             LOGGER.info("[Pregen] SOMBRAMENAS {}",
                     team.visceral.organellium.worldgen.features.MenasSombra.resumen());
