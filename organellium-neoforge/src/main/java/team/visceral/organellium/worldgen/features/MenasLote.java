@@ -152,8 +152,13 @@ public final class MenasLote {
         // de datos del air-check, y el tamano que no cabe en el array de radios. Y si la vena NO se
         // toma, HAY QUE VACIAR ANTES: vanilla va a escribir AQUI MISMO, y si el lote pendiente se
         // aplicara despues, sus escrituras quedarian por detras de las de vanilla en esta vena. (x_x)
+        // [DELTA] (2026-11-13) EXCEPTO en el modo por chunk, donde el reordenamiento ya esta aceptado:
+        // estas son ~21 % de las colocaciones (`sinSoporte=5038` de 24.144 medido) y cada una VACIABA
+        // el lote, o sea que la "entrega unica" eran 6,2 por chunk y no una. Aqui estaba la palanca. (o_o)
         if (cfg.discardChanceOnAirExposure > 0.0F || cfg.size > SIZE_MAX) {
-            volcar(nivel);
+            if (!POR_CHUNK) {
+                volcar(nivel);
+            }
             return false;
         }
         // [DELTA] La semilla ANTES de tocar nada: es la que necesita el respaldo CPU. (o_-)
