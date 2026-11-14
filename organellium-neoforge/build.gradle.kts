@@ -732,6 +732,13 @@ neoForge {
 
             // [DELTA] (2026-10-28) Arboles: camino del hilo de copia, techo por arbol y perillas del pool.
             providers.systemProperty("organellium.arboles.copia").orNull?.let { systemProperty("organellium.arboles.copia", it) }
+            // [DELTA] (2026-11-13) AT-1: un arbol no soportado ABORTABA el lote del chunk
+            // entero (lote.roto), asi que en biomas mixtos los robles del mismo chunk caian a
+            // vanilla y los ya apuntados se recalculaban en CPU. Con esto se salta SOLO ese
+            // arbol y el resto sigue por GPU. Default OFF = comportamiento de hoy. (o_-)
+            providers.systemProperty("organellium.arboles.saltarNoSoportados").orNull?.let {
+                systemProperty("organellium.arboles.saltarNoSoportados", it)
+            }
             providers.systemProperty("organellium.arboles.maxPorArbol").orNull?.let { systemProperty("organellium.arboles.maxPorArbol", it) }
             providers.systemProperty("organellium.copia.hilos").orNull?.let { systemProperty("organellium.copia.hilos", it) }
             providers.systemProperty("organellium.copia.cola").orNull?.let { systemProperty("organellium.copia.cola", it) }

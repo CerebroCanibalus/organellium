@@ -31,6 +31,7 @@
 // Kill switch: -Dorganellium.arboles.gpu=true (default OFF). (^o^)
 package team.visceral.organellium.worldgen.features;
 
+import team.visceral.organellium.glue.config.OrganelliumFlags;
 import team.visceral.organellium.worldgen.Sondas;
 
 import java.util.ArrayList;
@@ -69,6 +70,26 @@ public final class ArbolesConector {
      */
     public static final boolean COPIA = Boolean.getBoolean("organellium.arboles.copia");
 
+    /**
+     * [DELTA] (2026-11-13) SALTAR LOS NO SOPORTADOS SIN MATAR EL CHUNK.
+     *
+     * <p>Hoy, cuando un arbol de un tipo no portado (acacia, roble oscuro, jungla, cerezo, manglar,
+     * roble grande, o cualquier tronco que no sea `StraightTrunkPlacer`) aparece en un chunk, `decidir`
+     * devuelve null y `apuntar` pone `roto = true`: a partir de ahi TODOS los arboles del chunk (aunque
+     * sean robles normales) caen a vanilla y los ya apuntados se recalculan en CPU. Es el landmine 101
+     * por el lado del abandono, no por el lado de la prediccion.</p>
+     *
+     * <p>Con esta bandera ON, un arbol no soportado se salta (vanilla lo dibuja) SIN romper el lote:
+     * los arboles soportados del mismo chunk siguen por la GPU. La prediccion ya habia consumido el
+     * RNG para ese arbol (devuelve null), asi que el indice de `pendientes` sigue alineado con
+     * `predichas`.</p>
+     *
+     * <p>Default OFF = comportamiento de hoy (roto). Se lee con el lector canonico
+     * (`OrganelliumFlags`) para no caer en el landmine 72 (`"1"`/`"0"` del banco). (o_-)</p>
+     */
+    public static final boolean SALTAR_NO_SOPORTADOS =
+            OrganelliumFlags.getBoolean("organellium.arboles.saltarNoSoportados", false);
+
     /** Margen del arbol respecto a su base: una copa de radio R no deberia salir muy lejos. (o_-) */
     private static final int MARGEN = 8;
 
@@ -104,6 +125,7 @@ public final class ArbolesConector {
     private static final java.util.concurrent.atomic.AtomicLong arboles = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong lotes = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong descartes = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong noSoportados = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong predicciones = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong prediccionNula = new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong acertados = new java.util.concurrent.atomic.AtomicLong();
@@ -169,6 +191,15 @@ public final class ArbolesConector {
         Lote lote = ACTUAL.get();
         if (lote == null || lote.roto) {
             return false;
+        }
+        // [DELTA] (2026-11-13) SALTAR SIN ROMPER: los tipos no portados los dibuja vanilla. Con la
+        // bandera, no se aborta el lote del chunk (ver SALTAR_NO_SOPORTADOS). Sin la bandera, el
+        // comportamiento de hoy: decidir devuelve null y se rompe el lote. (o_-)
+        if (!soportado(ctx.config())) {
+            if (SALTAR_NO_SOPORTADOS) {
+                noSoportados.incrementAndGet();
+                return false;
+            }
         }
         Decision d = decidir(ctx.config(), ctx.random(), ctx.origin(), ctx.level());
         if (d == null) {
@@ -446,6 +477,7 @@ public final class ArbolesConector {
      */
     public static String resumen() {
         return "arboles=" + arboles.get() + " lotes=" + lotes.get() + " descartes=" + descartes.get()
+                + " noSoportados=" + noSoportados.get()
                 + " predichos=" + predicciones.get() + " sinPrediccion=" + prediccionNula.get()
                 + " acertados=" + acertados.get() + " fallidos=" + fallidos.get()
                 + " faltantes=" + faltantes.get() + " sobrantes=" + sobrantes.get()

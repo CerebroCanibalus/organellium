@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * [DELTA] EL ENGANCHE: el coral dentro del pipeline del chunk.
@@ -217,7 +218,15 @@ public final class OrganelliumCoralEnganche {
     private static final boolean PRODUCTOR =
             Boolean.parseBoolean(System.getProperty("organellium.coral.productor", "true"));
 
-    private static final Map<ServerLevel, Estado> ESTADOS = new WeakHashMap<>();
+    // [DELTA] (2026-11-13) ESTADOS deja de ser un WeakHashMap vigilado por un monitor GLOBAL de
+    // clase: con 6 conductores, cada `servir`/`silenciarSuperficie`/`avisar` adquiria el lock de
+    // OrganelliumCoralEnganche.class y serializaba TODOS los mundos (contencion medida: NOISE
+    // +340 % al pasar de 2 a 6 conductores). Ahora es un ConcurrentHashMap con un lock POR MUNDO:
+    // la construccion (larga, una vez por mundo) solo bloquea hilos del MISMO mundo, y el caso
+    // caliente (`ESTADOS.get`) es lock-free. (o_-)
+    private static final Map<ServerLevel, Estado> ESTADOS = new ConcurrentHashMap<>();
+    /** Lock por mundo: solo se usa mientras se construye el Estado (lazy, una vez). */
+    private static final Map<ServerLevel, Object> LOCKS_POR_MUNDO = new ConcurrentHashMap<>();
 
     private OrganelliumCoralEnganche() {
     }
@@ -687,12 +696,13 @@ public final class OrganelliumCoralEnganche {
             // este tramo se los lleva casi todos, el cuello no es ningun kernel: es que hay UN
             // productor para N consumidores (L1/L14). (μ_μ)
             long g0Espera = G0.t0();
+            // [DELTA] (2026-11-13) Thread.sleep(1) -> LockSupport.parkNanos: evita el coste de
+            // bloqueo del hilo del SO en cada iteracion del polling (con 6 conductores, miles de
+            // iteraciones por celda). La semantica (espera acotada por `limite`) no cambia. (o_-)
             while (cuadro == null && !est.motorCpu && System.nanoTime() < limite) {
                 espero = true;
-                try {
-                    Thread.sleep(1L);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
+                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
+                if (Thread.interrupted()) {
                     break;
                 }
                 cuadro = est.cuadros.get(celda.clave());
@@ -853,7 +863,8 @@ public final class OrganelliumCoralEnganche {
     }
 
     /** [DELTA] El estado del mundo (o {@code null} si el motor no es coral o no hay GPU). */
-    private static synchronized Estado estado(ServerLevel level) {
+    // [DELTA] (2026-11-13) SIN monitor global: lock por mundo, caso caliente lock-free. (o_-)
+    private static Estado estado(ServerLevel level) {
         if (level == null) {
             return null;
         }
@@ -861,6 +872,12 @@ public final class OrganelliumCoralEnganche {
         if (ya != null) {
             return ya;
         }
+        Object lock = LOCKS_POR_MUNDO.computeIfAbsent(level, k -> new Object());
+        synchronized (lock) {
+            ya = ESTADOS.get(level);
+            if (ya != null) {
+                return ya;
+            }
         ChunkGenerator generador = level.getChunkSource().getGenerator();
         if (!(generador instanceof NoiseBasedChunkGenerator noise)) {
             return null;
@@ -1144,6 +1161,7 @@ public final class OrganelliumCoralEnganche {
                 level.dimension().location(), descriptor.motor(), seed, paleta.tamano(),
                 Corazon.rondas());
         return nuevo;
+        } // [DELTA] (2026-11-13) cierre del lock por mundo. (o_-)
     }
 
     /** [DELTA] Las plantillas por GEOMETRIA (una compilacion por mundo, no por celda). */

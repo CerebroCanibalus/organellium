@@ -139,58 +139,74 @@ public final class CorazonListos {
     }
 
     /** [DELTA] La celda que toca ahora (o {@code null} si no hay). La saca del set. */
-    public synchronized CorazonCeldas.Celda tomar() {
-        if (this.listos.isEmpty()) {
-            return null;
-        }
-        CorazonCeldas.Celda elegida = null;
-        if (this.plazo != null) {
-            // [DELTA] (2026-10-23) EDF + INERCIA. La inercia es el filtro: si el plazo de TODAS esta
-            // mas alla del lead, no se toma ninguna y el latido duerme (no se gasta CPU en lo que aun
-            // no hace falta). El orden es por plazo y, a igualdad, la politica de siempre.
-            long ahora = System.nanoTime();
-            java.util.List<CorazonCeldas.Celda> candidatas = new ArrayList<>();
-            for (CorazonCeldas.Celda c : this.listos) {
-                long p = this.plazo.applyAsLong(c);
-                if (p == Long.MAX_VALUE || p - ahora <= this.leadNs) {
-                    candidatas.add(c);
+    // [DELTA] (2026-11-13) El sort/muestreo se hace FUERA del monitor: con 4 rondas plurales
+    // compartiendo el mismo listos, ordenar dentro del lock serializaba los latidos. Snapshot bajo
+    // lock (O(n) rapido), orden fuera, y remove con reintento si otra ronda gano la carrera. (o_-)
+    public CorazonCeldas.Celda tomar() {
+        while (true) {
+            java.util.List<CorazonCeldas.Celda> snapshot;
+            int ix, iz;
+            synchronized (this) {
+                if (this.listos.isEmpty()) {
+                    return null;
                 }
+                snapshot = new ArrayList<>(this.listos);
+                ix = this.interesX;
+                iz = this.interesZ;
             }
-            if (candidatas.isEmpty()) {
-                HAMBRUNAS.incrementAndGet();
-                // [DELTA] (2026-10-23) Medido, no supuesto: el plazo mas cercano de la cola.
-                long minD = Long.MAX_VALUE;
-                for (CorazonCeldas.Celda c : this.listos) {
+            CorazonCeldas.Celda elegida = null;
+            if (this.plazo != null) {
+                long ahora = System.nanoTime();
+                java.util.List<CorazonCeldas.Celda> candidatas = new ArrayList<>();
+                for (CorazonCeldas.Celda c : snapshot) {
                     long p = this.plazo.applyAsLong(c);
-                    if (p != Long.MAX_VALUE) {
-                        minD = Math.min(minD, p - ahora);
+                    if (p == Long.MAX_VALUE || p - ahora <= this.leadNs) {
+                        candidatas.add(c);
                     }
                 }
-                plazoMin = minD;
+                if (candidatas.isEmpty()) {
+                    HAMBRUNAS.incrementAndGet();
+                    long minD = Long.MAX_VALUE;
+                    for (CorazonCeldas.Celda c : snapshot) {
+                        long p = this.plazo.applyAsLong(c);
+                        if (p != Long.MAX_VALUE) {
+                            minD = Math.min(minD, p - ahora);
+                        }
+                    }
+                    plazoMin = minD;
+                    return null;
+                }
+                candidatas.sort(Comparator
+                        .comparingLong(this.plazo)
+                        .thenComparingInt(c -> this.dependenciasListas == null
+                                || this.dependenciasListas.test(c) ? 0 : 1)
+                        .thenComparingInt(c -> CorazonCeldas.distancia(c, ix, iz))
+                        .thenComparing(CorazonCeldas.Celda::chunkX)
+                        .thenComparing(CorazonCeldas.Celda::chunkZ));
+                elegida = candidatas.get(0);
+            } else if (this.rutaCritica && this.dependenciasListas != null) {
+                java.util.List<CorazonCeldas.Celda> ordenadas = new ArrayList<>(snapshot);
+                ordenadas.sort(Comparator
+                        .comparingInt((CorazonCeldas.Celda c) ->
+                                this.dependenciasListas.test(c) ? 0 : 1)
+                        .thenComparingInt(c -> CorazonCeldas.distancia(c, ix, iz))
+                        .thenComparing(CorazonCeldas.Celda::chunkX)
+                        .thenComparing(CorazonCeldas.Celda::chunkZ));
+                elegida = ordenadas.get(0);
+            } else {
+                // FIFO: el primer elemento insertado (LinkedHashSet preserva orden; el snapshot es copia).
+                elegida = snapshot.isEmpty() ? null : snapshot.get(0);
+            }
+            if (elegida == null) {
                 return null;
             }
-            candidatas.sort(Comparator
-                    .comparingLong(this.plazo)
-                    .thenComparingInt(c -> this.dependenciasListas == null
-                            || this.dependenciasListas.test(c) ? 0 : 1)
-                    .thenComparingInt(c -> CorazonCeldas.distancia(c, this.interesX, this.interesZ))
-                    .thenComparing(CorazonCeldas.Celda::chunkX)
-                    .thenComparing(CorazonCeldas.Celda::chunkZ));
-            elegida = candidatas.get(0);
-        } else if (this.rutaCritica && this.dependenciasListas != null) {
-            List<CorazonCeldas.Celda> ordenadas = new ArrayList<>(this.listos);
-            ordenadas.sort(Comparator
-                    .comparingInt((CorazonCeldas.Celda c) ->
-                            this.dependenciasListas.test(c) ? 0 : 1)
-                    .thenComparingInt(c -> CorazonCeldas.distancia(c, this.interesX, this.interesZ))
-                    .thenComparing(CorazonCeldas.Celda::chunkX)
-                    .thenComparing(CorazonCeldas.Celda::chunkZ));
-            elegida = ordenadas.get(0);
-        } else {
-            elegida = this.listos.iterator().next();
+            synchronized (this) {
+                if (this.listos.remove(elegida)) {
+                    return elegida;
+                }
+                // carrera: otra ronda ya la tomo; reintentar con el set actualizado.
+            }
         }
-        this.listos.remove(elegida);
-        return elegida;
     }
 
     /** [DELTA] Reencola una celda que no se pudo atender (sin perder el orden del resto). */
