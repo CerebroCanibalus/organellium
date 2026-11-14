@@ -316,9 +316,21 @@ void main() {
             b = (maxW * (sumB / sumW)) / 255u;
         }
 
+        // [DELTA] (2026-11-14) EL TEXEL DEL TILE: `ly * LATTICE + lx`, como el splat y la subida.
+        //
+        // EL BUG (medido el 2026-11-14 por el reporte del General: "la luz de bloque se ve rara, con
+        // sombras random, como partida y como si no saliera del bloque; la dinamica se ve excelente"):
+        // aqui habia `ly * 8 + lx`, un 8 de la epoca de la rejilla de 8 muestras. La rejilla paso a 16
+        // (1 muestra por bloque) y este shader se quedo atras: escribia en la columna `8*ly + lx` de un
+        // tile de 256 columnas. Como el vertex, el splat y la subida LEEN/ESCRIBEN en `16*ly + lx`:
+        //   - para ly <= 8 el muestreo leia OTRA muestra (una permutacion de la rejilla por ALTURA),
+        //   - para ly >= 9 leia columnas (136..255) que el horneado NUNCA escribio => negro,
+        // y el resultado se ve como bandas de 16 bloques con luz corrida y manchas negras.
+        // La dinamica se salvaba porque `field_splat.csh` SI usa `LATTICE`.
+        // Gate: `FieldTileIndexTest` exige la MISMA formula en los cuatro sitios (textual).
         int tileX = int(slot) % TILES_PER_ROW;
         int tileY = int(slot) / TILES_PER_ROW;
-        ivec2 texel = ivec2(tileX * TILE_W + ly * 8 + lx, tileY * TILE_H + lz);
+        ivec2 texel = ivec2(tileX * TILE_W + ly * LATTICE + lx, tileY * TILE_H + lz);
 
         // A = 0: la visibilidad de cielo todavia no se hornea (C2).
         //
