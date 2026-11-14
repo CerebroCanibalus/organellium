@@ -78,8 +78,15 @@ public final class LuminaConfig {
      * [DELTA] 2026-10-21: la resolucion por defecto. El General la subio a <b>2</b> (media) tras
      * ver en juego que con 1 la GPU va sobrada ("apenas usa la GPU, es muy ligero") y la silueta
      * se veia gorda. 2 = medio bloque por muestra del atlas de sombras.
+     *
+     * <p>[DELTA] (2026-11-14) <b>4 (ALTA), ERA 2.</b> Pedido del General: "aumenta la resolucion de
+     * todas las calidades de LUMINA para ver si nuestras optimizaciones aguantan mayor calidad por
+     * defecto". MEDIDO el 2026-10-21 con `scripts/fps_measure.ps1` (30 mobs, la misma escena):
+     * lattice 4 = <b>7,185 ms de GPU</b> contra 6,802 con la sombra APAGADA y 7,936 con lattice 2
+     * =&gt; dentro de la dispersion del instrumento (~1,1 ms) y MENOS que el 2 en esa corrida. El
+     * precio real es VRAM: el atlas de sombras pasa de 9 MB a <b>64-67 MB</b>. (o_O)</p>
      */
-    public static final int DEFAULT_RESOLUTION = 2;
+    public static final int DEFAULT_RESOLUTION = 4;
 
     // --- las claves viejas (compatibilidad: siguen mandando si el -D es explicito) ---
     static final String LEGACY_RESOLUTION = "organellium.light.shadow.lattice";
@@ -368,8 +375,8 @@ public final class LuminaConfig {
         sb.append("# ").append(KEY_RESOLUTION).append(" = 1 | 2 | 4  ->  sub-bloques por bloque del\n");
         sb.append("#     atlas de sombras: 1 = 1 byte por bloque, 2 = por medio bloque, 4 = por\n");
         sb.append("#     cuarto de bloque. Mas nitido = mas VRAM (1 MB / 9 MB / 64 MB) y mas coste\n");
-        sb.append("#     de proyeccion. Afecta a las sombras de entidades. Default: 2 (media).\n");
-        sb.append(KEY_RESOLUTION).append("=2\n");
+        sb.append("#     de proyeccion. Afecta a las sombras de entidades. Default: 4 (alta).\n");
+        sb.append(KEY_RESOLUTION).append("=").append(DEFAULT_RESOLUTION).append("\n");
         sb.append("\n");
         sb.append("# ").append(KEY_ENTITY_SHADOWS).append(" = ON ->  los mobs proyectan su silueta\n");
         sb.append("#     sobre la luz que los ilumina (default OFF: es lo nuevo).\n");

@@ -58,7 +58,10 @@ public final class OrganelliumFieldCache {
     // horneada") => al cargarlos, el far tier creeria que el near tier no cubre NADA => la luz
     // atravesaria los muros en los mundos con cache viejo. Con la version 3 esos archivos se
     // ignoran y se re-hornEAN (el cache es una optimizacion, no una fuente de verdad).
-    private static final int VERSION = 3;
+    // [DELTA] (2026-11-14) LA VERSION SUBE A 4: el atlas del campo paso a 1 muestra por bloque (lattice
+    // 16, 4096 muestras por seccion en vez de 512). Un tile cacheado de la version 3 tiene OTRO layout
+    // y leido con el nuevo sale luz corrida y a cuartos: los archivos viejos se descartan solos.
+    private static final int VERSION = 4;
     private static final int HEADER_BYTES = 20;
     private static final int ENTRY_BYTES = 20;        // secY(4) + hash(8) + offset(4) + len(4)
 

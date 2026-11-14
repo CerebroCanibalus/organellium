@@ -82,7 +82,7 @@ layout(binding = 9) uniform sampler2D Sampler9;
 // vertex). El include va DESPUES del UBO porque usa `u_OrgField` y `Sampler6`.
 #include "organellium_field.glsl"
 
-const int ORG_SLOT_WORDS = 128;
+const int ORG_SLOT_WORDS = 256;   // [DELTA] (2026-11-14) 2 bits por voxel
 
 // Una palabra de 32 bits de la grilla. Un texel = un uint32 (4 bytes) => se rearma desde uvec4.
 uint orgWord(int slot, int word) {
@@ -108,8 +108,9 @@ bool orgSolid(vec3 blockWorld) {
     int idx = (l.y << 8) | (l.z << 4) | l.x;
     ivec3 worldSec = ivec3(u_OrgFieldSec.xyz) + s;
     int slot = orgRingSlot(worldSec);
-    uint w = orgWord(slot, idx >> 5);
-    return (w & (1u << (idx & 31))) != 0u;
+    // [DELTA] (2026-11-14) 2 BITS POR VOXEL: word = idx >> 4, shift = (idx & 15) * 2.
+    uint w = orgWord(slot, idx >> 4);
+    return ((w >> uint((idx & 15) * 2)) & 3u) >= 3u;
 }
 
 // [DELTA] 2026-10-19: LA SOMBRA DE LA LUZ DINAMICA. Va en un include COMPARTIDO porque los DOS

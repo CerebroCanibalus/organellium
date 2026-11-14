@@ -116,11 +116,12 @@ void main() {
 
     int count = int(pc.count);
     for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
-        int lx = int(s & 7u);
-        int lz = int((s >> 3) & 7u);
-        int ly = int((s >> 6) & 7u);
-        ivec3 blk = sec * 16 + ivec3(lx * 2, ly * 2, lz * 2);
-        ivec2 texel = ivec2(tileX * TILE_W + ly * 8 + lx, tileY * TILE_H + lz);
+        // [DELTA] (2026-11-14) el decode sigue la MISMA constante que el horneado (`organellium_atlas.glsl`).
+        int lx = int(s & uint(LATTICE_MASK));
+        int lz = int((s >> uint(LATTICE_LOG)) & uint(LATTICE_MASK));
+        int ly = int((s >> uint(2 * LATTICE_LOG)) & uint(LATTICE_MASK));
+        ivec3 blk = sec * 16 + ivec3(lx, ly, lz) * SAMPLE_STEP;
+        ivec2 texel = ivec2(tileX * TILE_W + ly * LATTICE + lx, tileY * TILE_H + lz);
 
         // [DELTA] P4-fix (2026-10-20): LA MASCARA DE TILES VALIDOS. El atlas es un anillo por seccion
         // de mundo: cuando la caja se mueve, el tile de un slot lo hereda la seccion que entra (con la
@@ -164,7 +165,15 @@ void main() {
             }
             // La MISMA oclusion que el horneado (el include compartido): la fuente no ilumina a
             // traves de la pared, y la luz llega desde la superficie (no desde dentro del bloque).
-            if (occluded(ep, blk, org, pc.pad1 != 0u)) {
+            // [DELTA] (2026-11-14) Y la MISMA atenuacion: el producto entero 0..255 de los medios
+            // bloques que cruza (una antorcha en la mano alumbra a traves de una losa, atenuada,
+            // igual que la colocada). (o_-)
+            uint tr = orgTransmitencia255(ep, blk, org, pc.pad1 != 0u);
+            if (tr == 0u) {
+                continue;
+            }
+            i255 = i255 * tr / 255u;
+            if (i255 == 0u) {
                 continue;
             }
             if (i255 > best) {

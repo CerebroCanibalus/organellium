@@ -43,7 +43,8 @@ public final class OrganelliumFieldProbe {
     public static final boolean PROBE = Boolean.getBoolean("organellium.light.field.probe");
 
     private static final int VALUES_PER_GROUP = 3;
-    private static final int RESULT_BYTES_MAX = 4096 * VALUES_PER_GROUP * Integer.BYTES;
+    /** [DELTA] (2026-11-14) se DERIVA del atlas: con lattice 16 son 16.384 grupos (196 KB), no 4.096. */
+    private static final int RESULT_BYTES_MAX = OrganelliumField.probeGroups() * VALUES_PER_GROUP * Integer.BYTES;
 
     private static ComputePipeline pipeline;
     private static boolean pipelineFailed;

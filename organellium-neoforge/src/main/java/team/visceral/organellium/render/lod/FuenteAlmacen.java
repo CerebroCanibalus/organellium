@@ -37,6 +37,14 @@ import java.util.Set;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.ChunkPos;
+
+// [DELTA] (2026-11-14) LAS ESTRUCTURAS CALIENTES DEL PLAN, SIN BOXEO. `cargados` se consulta por
+// nodo visitado (64 `hasChunk` a nivel 2) y `COBERTURA` por nodo planificado: con HashMap cada
+// casilla es un `Long` y un objeto mas por pasada. Con fastutil (que ya esta en el classpath por
+// vanilla) no hay un solo objeto.
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 
 import team.visceral.organellium.worldgen.almacen.Almacen;
 import team.visceral.organellium.worldgen.almacen.Deposito;
@@ -73,7 +81,24 @@ public final class FuenteAlmacen {
      */
     private static final int NIVEL_MAX =
             Math.max(0, Math.min(NivelesLod.MAX,
-                    Integer.getInteger("organellium.lod.almacen.nivel", 1)));
+                    Integer.getInteger("organellium.lod.almacen.nivel", 2)));
+
+    /**
+     * [DELTA] (2026-11-14) EL ALCANCE DEL LOD, EN BLOQUES. 0 = derivado del presupuesto (como antes).
+     *
+     * <p><b>POR QUE EXISTE.</b> Hasta hoy el radio del anillo lo decidia la ARENA
+     * ({@link #radioQuePagaLaArena}): el mundo visible terminaba donde terminaba el presupuesto, y
+     * con el un BORDE CUADRADO que no tiene nada que ver con la vista ni con la profundidad. Eso es
+     * "un anillo alrededor del jugador". Con este numero, el alcance es una decision de PRODUCTO (o
+     * la vista, o donde cierra la niebla) y la arena decide <b>cuanto detalle</b> se compra dentro de
+     * el, no <b>hasta donde se ve</b>. (o_O)</p>
+     *
+     * <p>OJO: el alcance NO puede crecer sin datos. El nivel mas grueso paga el borde, asi que el
+     * anillo nuevo necesita los mips de ese nivel (`-Dorganellium.almacen.nivel.max`, default 2). Si
+     * no estan, el arbol sube al padre y lo que falta se ve como `huerfanas` (nunca como hueco). (x_x)</p>
+     */
+    private static final int ALCANCE =
+            Math.max(0, Integer.getInteger("organellium.lod.alcance", 0));
 
     /**
      * [DELTA] (2026-10-31, D1) TOPE DE CELDAS PEDIDAS A NIVEL 0.
@@ -229,7 +254,16 @@ public final class FuenteAlmacen {
     private static double ojoZ;
 
     /** La cobertura de cada columna (los pixeles que cubre), para el reparto de la arena. (o_-) */
-    private static final Map<Long, Double> COBERTURA = new HashMap<>();
+    private static final Long2DoubleOpenHashMap COBERTURA = new Long2DoubleOpenHashMap();
+
+    /**
+     * [DELTA] (2026-11-14) LAS COLUMNAS QUE ESTA PASADA DIBUJO. Antes el "que se fue del anillo" se
+     * calculaba con un bucle O(n^2) (`for (Pieza p : piezas)` dentro del bucle de la cache): con
+     * ~200 columnas son 40.000 comparaciones por pasada para averiguar algo que se sabe al dibujar.
+     * Ahora se apunta la clave al dibujarla y lo que no esta en el conjunto se suelta. (o_-)
+     */
+    private static final it.unimi.dsi.fastutil.longs.LongOpenHashSet VIVAS =
+            new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
 
     /**
      * [DELTA] (2026-10-31) LA COBERTURA MEDIDA EN LA GPU, por clave de nodo (el lado mayor de su
@@ -739,6 +773,8 @@ public final class FuenteAlmacen {
         // El pedido de nivel 0 es UNO para toda la pasada (el deposito conserva las celdas que el
         // LOD dibuja a 1 bloque por voxel). (o_-)
         Set<Long> pedidas = new HashSet<>();
+        // [DELTA] (2026-11-14) las columnas de ESTA pasada (ver `VIVAS`). (o_-)
+        VIVAS.clear();
 
         // [DELTA] (2026-10-31, D1) EL PLAN: que columna se dibuja a que nivel, ya resuelto el
         // respaldo Y el presupuesto. Antes esto era un bucle por bandas que dibujaba y decidia a la
@@ -770,21 +806,15 @@ public final class FuenteAlmacen {
 
         // [DELTA] LO QUE SE FUE DEL ANILLO SE SUELTA: un handle que no se dibuja y no se libera es
         // memoria de la arena que nadie puede volver a usar. (x_x)
+        // [DELTA] (2026-11-14) Se mira el conjunto de las dibujadas (`VIVAS`), no un bucle O(n^2)
+        // sobre las piezas: el resultado es el mismo y el coste pasa de n^2 a n. (o_-)
         int fuera = 0;
         Iterator<Map.Entry<Long, Entrada>> it = CACHE.entrySet().iterator();
 
         while (it.hasNext()) {
             Map.Entry<Long, Entrada> e = it.next();
-            boolean vivo = false;
 
-            for (Pieza p : piezas) {
-                if (p.handle() == e.getValue().handle()) {
-                    vivo = true;
-                    break;
-                }
-            }
-
-            if (!vivo) {
+            if (!VIVAS.contains(e.getKey())) {
                 net.vulkanmod.api.CalderaBridge.freeMesh(e.getValue().handle());
                 it.remove();
                 fuera++;
@@ -807,7 +837,7 @@ public final class FuenteAlmacen {
     }
 
     /**
-     * [DELTA] (2026-10-31) EL RADIO DEL ANILLO QUE LA ARENA PUEDE PAGAR.
+     * [DELTA] (2026-11-14) EL RADIO DEL ANILLO QUE LA ARENA PUEDE PAGAR (el camino sin alcance fijo).
      *
      * <p>El anillo del LOD son las columnas del nivel mas grueso. Lo que lo paga es el
      * presupuesto del nivel GRUESO (`tope[nivelMax]`), no el total: el anillo entero se dibuja al
@@ -820,7 +850,9 @@ public final class FuenteAlmacen {
      * agujeros de la captura) y lo que si cabia eran mesetas sueltas: de ahi el aspecto de
      * "buggeado". (x_x)</p>
      *
-     * <p>[DELTA] (2026-10-31) La aritmetica vive en {@link NivelesLod#radioQuePaga}. (o_-)</p>
+     * <p>[DELTA] (2026-11-14) ESTE ES EL CAMINO VIEJO, y es el que define "un anillo alrededor del
+     * jugador": el alcance sale de la arena. Se conserva como respaldo y para el A/B; el camino
+     * nuevo es `-Dorganellium.lod.alcance=N` ({@link #radioDelAlcance}). (o_-)</p>
      */
     private static int radioQuePagaLaArena(long topeGrueso) {
         return NivelesLod.radioQuePaga(topeGrueso, NIVEL_MAX);
@@ -859,10 +891,20 @@ public final class FuenteAlmacen {
      * basta, y el error se ve en la captura. (o_-)</p>
      */
     private static double medirFrontera(Minecraft mc, double camX, double camZ, int vistaBloques) {
-        int lado = ladoBloques(0);
-        int nc = ladoChunks(0);
         int centroSx = LodSeccion.seccionDe(Mth.floor(camX), 0);
         int centroSz = LodSeccion.seccionDe(Mth.floor(camZ), 0);
+
+        // [DELTA] (2026-11-14) MEMO: medir la frontera cuesta un anillo de celdas x `hasChunk` por
+        // celda (441 celdas a vista 12, 4 chunks cada una) y el resultado solo cambia cuando el
+        // jugador CRUZA DE SECCION (32 bloques) o cuando cambia la vista. Sin memo, cada pasada
+        // pagaba ~1.800 `hasChunk` para obtener el mismo numero. (o_-)
+        if (centroSx == fronteraSx && centroSz == fronteraSz && vistaBloques == fronteraVista
+                && fronteraValor > 0.0) {
+            return fronteraValor;
+        }
+
+        int lado = ladoBloques(0);
+        int nc = ladoChunks(0);
 
         // Un anillo un poco mas grande que la vista: si el area esta entera cubierta, la frontera
         // es la propia vista (no hay hueco) y el LOD no tiene nada que tomar. (o_-)
@@ -887,8 +929,19 @@ public final class FuenteAlmacen {
             }
         }
 
-        return mejor == Double.MAX_VALUE ? vistaBloques : mejor;
+        fronteraSx = centroSx;
+        fronteraSz = centroSz;
+        fronteraVista = vistaBloques;
+        fronteraValor = mejor == Double.MAX_VALUE ? vistaBloques : mejor;
+
+        return fronteraValor;
     }
+
+    /** [DELTA] (2026-11-14) Memo de `medirFrontera` (ver alli). (o_-) */
+    private static int fronteraSx = Integer.MIN_VALUE;
+    private static int fronteraSz = Integer.MIN_VALUE;
+    private static int fronteraVista = -1;
+    private static double fronteraValor;
 
     /**
      * [DELTA] (2026-10-31) EL ARBOL DEL LOD: UN NODO SE DIBUJA ENTERO O SE SUBDIVIDE EN SUS 4 HIJOS.
@@ -941,7 +994,12 @@ public final class FuenteAlmacen {
         // 2. Con `tope[2]` escrito a mano y el default (`nivel=1`) el reparto devuelve DOS casillas
         // y esto reventaba con ArrayIndexOutOfBounds en la primera pasada. (x_x)
         long[] tope = repartirPresupuesto();
-        int radioNivel = radioQuePagaLaArena(tope[NIVEL_MAX]);
+        // [DELTA] (2026-11-14) EL RADIO: CON `alcance` ES UNA DECISION DE PRODUCTO; SIN EL, EL CAMINO DE
+        // SIEMPRE (el radio que paga el presupuesto). El default NO cambia de comportamiento: asi el
+        // A/B contra "lo de antes" es el mismo binario con dos valores de la perilla. (o_O)
+        int radioNivel = ALCANCE > 0
+                ? NivelesLod.radioAnillo(PRESUPUESTO, NIVEL_MAX, radioDelAlcance())
+                : radioQuePagaLaArena(tope[NIVEL_MAX]);
         radioPlan = radioNivel;
 
         int centroSx = LodSeccion.seccionDe(Mth.floor(camX), 0);
@@ -1070,16 +1128,58 @@ public final class FuenteAlmacen {
          */
         private final java.util.Map<Long, Integer> cargados = new java.util.HashMap<>();
 
+        /**
+         * [DELTA] (2026-11-14) `hasChunk` MEMOIZADO POR CHUNK.
+         *
+         * <p>El arbol pregunta por el MISMO chunk desde muchos nodos (un chunk cae en decenas de
+         * nodos candidatos) y una celda de nivel 2 son 64 chunks. Contando por nodo con `hasChunk`
+         * directo, una pasada se iba a decenas de miles de consultas al `ChunkMap`; con este memo es
+         * una por chunk de la zona. Es el mismo dato, preguntado una vez. (o_-)</p>
+         */
+        private final Long2ByteOpenHashMap cargadoChunk = new Long2ByteOpenHashMap();
+
         private int cargados(int nivel, int sx, int sz) {
             long k = LodSeccion.clave(nivel, sx, 0, sz);
             Integer v = cargados.get(k);
 
             if (v == null) {
-                v = chunksCargados(mc, sx, sz, ladoChunks(nivel));
+                v = contarCargados(sx, sz, ladoChunks(nivel));
                 cargados.put(k, v);
             }
 
             return v;
+        }
+
+        /** [DELTA] (2026-11-14) Cuenta los chunks cargados de la celda, por el memo. (o_-) */
+        private int contarCargados(int sx, int sz, int nc) {
+            int cx0 = sx * nc;
+            int cz0 = sz * nc;
+            int n = 0;
+
+            for (int i = 0; i < nc; i++) {
+                for (int j = 0; j < nc; j++) {
+                    if (chunkCargado(cx0 + i, cz0 + j)) {
+                        n++;
+                    }
+                }
+            }
+
+            return n;
+        }
+
+        /** [DELTA] (2026-11-14) ¿Este chunk esta cargado? (memoizado; -1 = no preguntado) (o_-) */
+        private boolean chunkCargado(int cx, int cz) {
+            long k = ChunkPos.asLong(cx, cz);
+            byte v = cargadoChunk.get(k);
+
+            if (v != 0) {
+                return v > 0;
+            }
+
+            boolean hay = mc.level != null && mc.level.getChunkSource().hasChunk(cx, cz);
+            cargadoChunk.put(k, (byte) (hay ? 1 : -1));
+
+            return hay;
         }
 
         /**
@@ -1139,6 +1239,20 @@ public final class FuenteAlmacen {
         public double coberturaPx(int nivel, int sx, int sz) {
             return coberturaMedidaDe(LodSeccion.clave(nivel, sx, 0, sz));
         }
+
+        /**
+         * [DELTA] (2026-11-14) LO QUE OCUPA EN PANTALLA: es lo que ordena el reparto de la arena.
+         *
+         * <p>Solo usa la medida de la GPU (area de la caja proyectada). Un nodo sin medida (nunca
+         * dibujado, o fuera del frustum) devuelve 0 y el arbol cae al orden por distancia, asi que
+         * sin GPU el comportamiento es el de antes y `LodArbolTest` no necesita nada nuevo. (o_-)</p>
+         */
+        @Override
+        public double prioridad(int nivel, int sx, int sz) {
+            double medido = coberturaMedidaDe(LodSeccion.clave(nivel, sx, 0, sz));
+
+            return medido > 0.0 ? medido * medido : 0.0;
+        }
     }
 
     /**
@@ -1153,7 +1267,21 @@ public final class FuenteAlmacen {
      * mas grueso, para que este fichero no tenga que saber cuantos niveles hay. (o_-)</p>
      */
     private static long[] repartirPresupuesto() {
-        return NivelesLod.repartir(PRESUPUESTO, NIVEL_MAX);
+        return NivelesLod.repartir(PRESUPUESTO, NIVEL_MAX, radioDelAlcance());
+    }
+
+    /**
+     * [DELTA] (2026-11-14) EL RADIO QUE PIDE EL ALCANCE DE PRODUCTO, en celdas del nivel mas grueso.
+     * 0 = no hay alcance fijo (lo decide el presupuesto, como antes). (o_-)
+     */
+    private static int radioDelAlcance() {
+        if (ALCANCE <= 0) {
+            return 0;
+        }
+
+        int lado = Math.max(1, ladoBloques(NIVEL_MAX));
+
+        return Math.max(1, (ALCANCE + lado - 1) / lado);
     }
 
     /**
@@ -1337,6 +1465,7 @@ public final class FuenteAlmacen {
                 acumulado += vieja.vertices();
                 reusadas++;
                 dadas++;
+                VIVAS.add(claveColumna);
                 contar(nivel, vieja.baseX(), vieja.baseZ(), camX, camZ);
                 return;
             }
@@ -1403,6 +1532,7 @@ public final class FuenteAlmacen {
             piezas.add(new Pieza(handle, baseX, baseZ, columna.size(), malla.nVertices(), claveColumna));
             acumulado += malla.nVertices();
             dadas++;
+            VIVAS.add(claveColumna);
 
             // [DELTA] (2026-10-31, D1) LA EXTENSION REAL, con el CENTRO de ESTA columna: una de
             // nivel 0 mide 32 bloques (+16 al centro) y una de nivel 2 mide 128 (+64). Es lo que ata

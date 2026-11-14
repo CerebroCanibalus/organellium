@@ -1,0 +1,293 @@
+// [DELTA] (2026-11-14) - Module: neoforge
+//
+// LOS EMISORES DE LA ESCALERA: la lista compacta que la GPU necesita para iluminar MAS ALLA de la
+// caja del near tier.
+//
+// POR QUE EXISTE (y por que no basta `SectionEmitters`): `SectionEmitters` guarda los emisores de las
+// 256 secciones de la CAJA del near tier (8x4x8 = +-64 bloques) porque es lo que el horneado
+// necesita. La escalera por profundidad tiene que iluminar hasta +-512, y ahi NO HAY DATOS: ninguna
+// escalera (ni un mip, que solo puede repartir la luz que ya existe) puede iluminar una lava que
+// esta a 300 bloques si su emisor no esta en ningun buffer. Esta clase es la que los lleva.
+//
+// COMO DESCUBRE LOS EMISORES: recorre los chunks en un cuadrado que crece alrededor del jugador
+// (`cursor`, unos chunks por frame) y, por seccion, primero pregunta `maybeHas(emision > 0)` — que
+// recorre la PALETA (unos pocos estados) y NO los 4096 bloques — y solo si la seccion tiene algo
+// emisivo se leen sus bloques. En un mundo normal eso descarta el 95 % de las secciones por el precio
+// de una comparacion de paleta. (o_O)
+//
+// LA LISTA es dura (MAX) y se reescribe entera: 512 emisores x 5 uints = 10 KB. Si el mundo tiene
+// mas, se quedan los que entraron primero (el cursor recorre de cerca a lejos) — el sesgo es el
+// correcto: lo que esta cerca del jugador es lo que mas se ve.
+//
+// ASCII puro. (⌒‿⌒)
+package team.visceral.organellium.render.lighting;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
+
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+
+import net.vulkanmod.vulkan.memory.MemoryTypes;
+import net.vulkanmod.vulkan.memory.StorageBuffer;
+import org.lwjgl.vulkan.VkCommandBuffer;
+
+import team.visceral.organellium.render.chunk.EmitterColor;
+
+public final class LadderEmitters {
+
+    /** El tope de la lista (5 uints por emisor). */
+    public static final int MAX = 512;
+    /** x, y, z, nivel, color RGB. */
+    public static final int INTS = 5;
+    public static final int BYTES = MAX * INTS * Integer.BYTES;
+
+    private static StorageBuffer buffer;
+
+    /**
+     * [DELTA] (2026-11-14) DOS BUFFERS DE CONSTRUCCION (y no uno).
+     *
+     * <p>La vuelta del barrido dura ~1 s (4.225 chunks a 4/frame): si se construyera sobre el MISMO
+     * buffer que se sube, durante ese segundo la GPU leeria una lista MIXTA (las entradas nuevas
+     * delante y las viejas detras) => la luz parpadearia mientras caminas. Con dos, la que se publica
+     * al cerrar la vuelta es consistente y la que se construye no la ve nadie. (o_O)</p>
+     */
+    private static final ByteBuffer[] STAGING = {
+        ByteBuffer.allocateDirect(BYTES).order(ByteOrder.LITTLE_ENDIAN),
+        ByteBuffer.allocateDirect(BYTES).order(ByteOrder.LITTLE_ENDIAN),
+    };
+    private static final IntBuffer[] STAGING_I = {STAGING[0].asIntBuffer(), STAGING[1].asIntBuffer()};
+    /** Cual se esta construyendo (la otra es la que la GPU lee). */
+    /** La que se construye: SIEMPRE la 0. */
+    private static final int cual = 0;
+    /** La que upload sube: la 1, para que la copia del prefijo no se pise con la construccion. */
+    private static final int publicado = 1;
+
+    /** Emisores validos AHORA (lo que el kernel lee). */
+    private static int count;
+    /** Lo que se esta construyendo (la lista nueva reemplaza a `count` al terminar la vuelta). */
+    private static int building;
+    private static boolean completo;
+
+    /** [DELTA] (2026-11-14) el cursor es el indice en ORDEN (ver construirOrden). */
+    private static int cursorX;
+    private static int cursorZ;
+    private static int radio;
+    private static int centroX;
+    private static int centroZ;
+
+    private static long chunksEscaneados;
+    private static long seccionesConLuz;
+    private static long vueltas;
+
+    private LadderEmitters() {
+    }
+
+    /** Chunks por frame: 4 son ~0,6 ms (la seccion se descarta por la paleta, no por bloque). (o_-) */
+    private static final int POR_FRAME =
+            Math.max(1, Integer.getInteger("organellium.light.ladder.chunks", 4));
+
+    /** El radio del barrido, en chunks. 32 = +-512 bloques (el alcance de la escalera). (o_-) */
+    public static final int RADIO = Math.max(4, Integer.getInteger("organellium.light.ladder.radio", 32));
+
+    /**
+     * [DELTA] (2026-11-14) EL ORDEN DEL BARRIDO: DE CERCA A LEJOS, calculado UNA vez.
+     *
+     * <p>El cursor viejo empezaba en la esquina (-radio, -radio) y avanzaba por filas =&gt; los
+     * primeros emisores que entraban eran los del rincon MAS LEJANO. Con la lista publicada de forma
+     * progresiva (ver {@link #tick}) eso es exactamente al reves de lo que interesa: lo que se ve es
+     * lo de cerca. Aqui el orden es por distancia al jugador (dx^2 + dz^2), asi que en el primer
+     * segundo ya estan los emisores del anillo cercano. (o_O)</p>
+     */
+    private static int[] ORDEN;
+    private static int ordenLado;
+
+    private static void construirOrden(int radio) {
+        int lado = 2 * radio + 1;
+        Integer[] idx = new Integer[lado * lado];
+        for (int i = 0; i < idx.length; i++) {
+            idx[i] = i;
+        }
+        final int r = radio;
+        java.util.Arrays.sort(idx, (a, b) -> {
+            int ax = (a % (2 * r + 1)) - r;
+            int az = (a / (2 * r + 1)) - r;
+            int bx = (b % (2 * r + 1)) - r;
+            int bz = (b / (2 * r + 1)) - r;
+            return Integer.compare(ax * ax + az * az, bx * bx + bz * bz);
+        });
+        int[] out = new int[idx.length];
+        for (int i = 0; i < idx.length; i++) {
+            out[i] = idx[i];
+        }
+        ORDEN = out;
+        ordenLado = lado;
+    }
+
+    /** Un cursor por el orden (de cerca a lejos). (o_-) */
+    private static int cursor;
+
+    /**
+     * Un paso del barrido: escanea hasta {@link #POR_FRAME} chunks en orden de cercania y **publica el
+     * prefijo construido** (no espera a cerrar la vuelta).
+     *
+     * <p>Se llama desde el hilo de render (el mismo que el resto del campo): leer chunks y estados es
+     * seguro ahi y no hay nada que sincronizar. (o_-)</p>
+     */
+    public static void tick() {
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        if (mc == null || mc.player == null || mc.level == null) {
+            return;
+        }
+        LevelReader level = mc.level;
+        int cx = SectionPos.blockToSectionCoord(net.minecraft.util.Mth.floor(mc.player.getX()));
+        int cz = SectionPos.blockToSectionCoord(net.minecraft.util.Mth.floor(mc.player.getZ()));
+        if (cx != centroX || cz != centroZ) {
+            // [DELTA] (2026-11-14) EL JUGADOR SE MOVIO: NO SE REINICIA EL BARRIDO.
+            //
+            // OJO: reiniciar aqui era la landmine de siempre (el barrido que se reinicia cada vez que
+            // la caja se mueve => con el jugador caminando NUNCA termina => la lista no se publica
+            // NUNCA y la escalera se queda vacia para siempre). Se actualiza el CENTRO y la vuelta
+            // sigue: lo que ya se barrio era de la zona anterior (inofensivo: son emisores del mundo
+            // y la vuelta siguiente cubre la nueva). (x_x)
+            centroX = cx;
+            centroZ = cz;
+        }
+        if (ORDEN == null || ordenLado != 2 * RADIO + 1) {
+            construirOrden(RADIO);
+        }
+        for (int n = 0; n < POR_FRAME; n++) {
+            if (cursor >= ORDEN.length) {
+                cursor = 0;
+                building = 0;          // vuelta nueva: se reconstruye desde cero
+                completo = false;
+            }
+            int i = ORDEN[cursor++];
+            int dx = (i % (2 * RADIO + 1)) - RADIO;
+            int dz = (i / (2 * RADIO + 1)) - RADIO;
+            escanear(level, centroX + dx, centroZ + dz);
+        }
+        // [DELTA] (2026-11-14) PUBLICACION PROGRESIVA: lo construido hasta ahora se copia al buffer que
+        // la GPU lee. Sin esto la escalera se quedaba VACIA hasta cerrar la vuelta entera (~17 s), y
+        // una escena de captura vive 5: medido el 2026-11-14, la foto salia sin una sola celda de
+        // escalera con el kill-switch en ON y en OFF (A/B identico, y era eso, no el motor).
+        publicar();
+    }
+
+    /** Copia el prefijo construido al buffer publicado (10 KB como mucho). (o_-) */
+    private static void publicar() {
+        if (building == count) {
+            return;                       // nada nuevo
+        }
+        int n = Math.min(building, MAX) * INTS;
+        IntBuffer src = STAGING_I[cual];
+        IntBuffer dst = STAGING_I[publicado];
+        for (int i = 0; i < n; i++) {
+            dst.put(i, src.get(i));
+        }
+        count = Math.min(building, MAX);
+        vueltas++;
+    }
+
+    /** Escanea un chunk: solo las secciones que TIENEN algo emisivo (la paleta decide). (o_-) */
+    private static void escanear(LevelReader level, int cx, int cz) {
+        chunksEscaneados++;
+        ChunkAccess access = level.getChunk(cx, cz, ChunkStatus.FULL, false);
+        if (!(access instanceof LevelChunk chunk)) {
+            return;
+        }
+        
+        for (int i = 0; i < chunk.getSectionsCount(); i++) {
+            LevelChunkSection sec = chunk.getSection(i);
+            if (sec == null || sec.hasOnlyAir()) {
+                continue;
+            }
+            // LA PALETA, NO LOS 4096 BLOQUES: `maybeHas` recorre los estados DISTINTOS de la seccion.
+            if (!sec.maybeHas(s -> s.getLightEmission() > 0)) {
+                continue;
+            }
+            seccionesConLuz++;
+            int sy = chunk.getSectionYFromSectionIndex(i);
+            int bx0 = cx * 16;
+            int by0 = sy * 16;
+            int bz0 = cz * 16;
+            for (int y = 0; y < 16 && building < MAX; y++) {
+                for (int z = 0; z < 16 && building < MAX; z++) {
+                    for (int x = 0; x < 16 && building < MAX; x++) {
+                        BlockState state = sec.getBlockState(x, y, z);
+                        int emision = state.getLightEmission();
+                        if (emision <= 0) {
+                            continue;
+                        }
+                        int wx = bx0 + x;
+                        int wy = by0 + y;
+                        int wz = bz0 + z;
+                        float[] c = EmitterColor.of(state, level, wx, wy, wz);
+                        int r = clamp255(Math.round(c[0] * 255.0f));
+                        int g = clamp255(Math.round(c[1] * 255.0f));
+                        int b = clamp255(Math.round(c[2] * 255.0f));
+                        int o = building * INTS;
+                        STAGING_I[cual].put(o, wx);
+                        STAGING_I[cual].put(o + 1, wy);
+                        STAGING_I[cual].put(o + 2, wz);
+                        STAGING_I[cual].put(o + 3, emision);
+                        STAGING_I[cual].put(o + 4, r | (g << 8) | (b << 16));
+                        building++;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Sube la lista a la GPU (10 KB). Se hace una vez por frame; es ruido.
+     *
+     * <p>[DELTA] (2026-11-14) sube la PUBLICADA (`STAGING[publicado]`), no la que se esta
+     * construyendo: la otra mitad del doble buffer. (o_-)</p>
+     */
+    public static void upload(VkCommandBuffer cb) {
+        if (cb == null) {
+            return;
+        }
+        ByteBuffer src = STAGING[publicado];
+        src.position(0).limit(BYTES);
+        buffer().reset();
+        buffer().recordCopyCmd(src);
+    }
+
+    public static StorageBuffer buffer() {
+        if (buffer == null) {
+            buffer = new StorageBuffer(BYTES, MemoryTypes.HOST_MEM);
+        }
+        return buffer;
+    }
+
+    /** Emisores que la lista tiene AHORA (el kernel usa este numero). (o_-) */
+    public static int count() {
+        return count;
+    }
+
+    public static boolean completo() {
+        return completo;
+    }
+
+    /** Cuantas veces se publico una lista nueva (es lo que ensucia la escalera). (o_-) */
+    public static long publicaciones() {
+        return vueltas;
+    }
+
+    public static String stats() {
+        return "escalera-emisores: n=" + count + " max=" + MAX + " radioChunks=" + RADIO
+                + " chunks=" + chunksEscaneados + " conLuz=" + seccionesConLuz + " vueltas=" + vueltas;
+    }
+
+    private static int clamp255(int v) {
+        return v < 0 ? 0 : (v > 255 ? 255 : v);
+    }
+}

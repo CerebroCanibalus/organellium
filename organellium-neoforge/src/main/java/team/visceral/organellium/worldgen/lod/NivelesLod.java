@@ -152,6 +152,24 @@ public final class NivelesLod {
      * @return el tope de cada nivel, de 0 a {@code nivelMax} (la longitud es {@code nivelMax + 1})
      */
     public static long[] repartir(long presupuesto, int nivelMax) {
+        return repartir(presupuesto, nivelMax, 0);
+    }
+
+    /**
+     * [DELTA] (2026-11-14) EL REPARTO CON EL RADIO DEL ANILLO FIJADO (el alcance de producto).
+     *
+     * <p><b>POR QUE HACE FALTA.</b> El reparto de antes sacaba el radio del anillo DEL PRESUPUESTO
+     * (`radioQuePaga`), o sea que el alcance del LOD era una consecuencia de la arena: si el
+     * presupuesto bajaba, el mundo se encogia y aparecia un borde cuadrado. Con `radioFijo` el
+     * alcance es una decision (la vista, la niebla) y lo que decide la arena es <b>el detalle</b>
+     * dentro de el. (o_O)</p>
+     *
+     * <p><b>EL TOPE DE SEGURIDAD.</b> El anillo fijo NO puede comerse la arena entera (si la
+     * exigencia es mayor que el 90 % del presupuesto, el radio BAJA a lo que cabe): un alcance que
+     * no se puede pagar tiene que degradar a menos distancia, nunca a un borde sin geometria. El
+     * numero que de verdad se usa lo publica la sonda (`radio=`). (x_x)</p>
+     */
+    public static long[] repartir(long presupuesto, int nivelMax, int radioFijo) {
         int max = clamp(nivelMax);
         long[] tope = new long[max + 1];
 
@@ -163,7 +181,7 @@ public final class NivelesLod {
 
         // [DELTA] (2026-10-31) LA PARTE DEL NIVEL GRUESO: el anillo, ni un vertice mas. (o_O)
         long parteGruesa = presupuesto * PORCENTAJE_GRUESO / 100L;
-        int radio = radioQuePaga(parteGruesa, max);
+        int radio = radioAnillo(presupuesto, max, radioFijo);
         long costeAnillo = (2L * radio + 1L) * (2L * radio + 1L) * costeTipico(max);
 
         tope[max] = Math.min(presupuesto, costeAnillo);
@@ -186,6 +204,28 @@ public final class NivelesLod {
         tope[0] += resto;
 
         return tope;
+    }
+
+    /**
+     * [DELTA] (2026-11-14) EL RADIO DEL ANILLO, CON O SIN ALCANCE FIJO. Puro y determinista: lo
+     * llaman el reparto y el que planifica el arbol, y TIENEN que obtener el mismo numero (si no, el
+     * arbol pide un anillo que el reparto no pago, y el borde se queda sin geometria). (o_-)
+     */
+    public static int radioAnillo(long presupuesto, int nivelMax, int radioFijo) {
+        int max = clamp(nivelMax);
+
+        if (max == 0) {
+            return 0;
+        }
+
+        if (radioFijo <= 0) {
+            return radioQuePaga(presupuesto * PORCENTAJE_GRUESO / 100L, max);
+        }
+
+        long topeSeguro = presupuesto * 9L / 10L;
+        long coste = (2L * radioFijo + 1L) * (2L * radioFijo + 1L) * costeTipico(max);
+
+        return coste <= topeSeguro ? radioFijo : radioQuePaga(topeSeguro, max);
     }
 
     /**

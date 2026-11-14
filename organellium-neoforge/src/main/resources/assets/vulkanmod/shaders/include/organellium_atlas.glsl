@@ -17,15 +17,36 @@
 // y no incluye este archivo. Si tocas una de las dos copias, toca la otra.
 
 const uint SLOTS = 256u;
-const uint SAMPLES_PER_SECTION = 512u;
-const int LATTICE = 8;
-const int TILE_W = 64;
-const int TILE_H = 8;
+/**
+ * [DELTA] (2026-11-14) LA RESOLUCION DEL CAMPO, EN UN SOLO SITIO: <b>1 muestra por bloque</b>.
+ *
+ * <p>Antes eran 8 muestras por eje de seccion = 1 cada 2 bloques (512 por seccion). El General
+ * pidio subir TODAS las calidades de LUMINA para ver si las optimizaciones aguantan; esta es la del
+ * campo de irradiancia, la que decide el detalle del color de la luz.</p>
+ *
+ * <p><b>LO QUE CUESTA</b>: 4x muestras por seccion = 4x el horneado por seccion sucia y el atlas de
+ * 1024x128 a <b>4096x256</b> (512 KB -> 4 MB por imagen; hay dos, A y B). <b>LO QUE SE GANA</b>: el
+ * campo deja de interpolarse entre muestras separadas 2 bloques: cada bloque tiene la suya, como el
+ * smooth lighting de vanilla pero con color. (o_O)</p>
+ *
+ * <p>OJO: `SAMPLE_STEP` es lo que hay que tocar si se vuelve a cambiar, y va ACOMPANADO de
+ * `OrganelliumField.LATTICE` (Java) y del decode de la sonda. Si los dos lados no dicen lo mismo, la
+ * sonda `[FieldProbe]` da DESAJUSTES (es justo su trabajo). (x_x)</p>
+ */
+const uint SAMPLES_PER_SECTION = 4096u;
+const int LATTICE = 16;
+const int LATTICE_MASK = LATTICE - 1;
+const int LATTICE_LOG = 4;
+/** Bloques por muestra: 16 / LATTICE. */
+const int SAMPLE_STEP = 16 / LATTICE;
+const int TILE_W = LATTICE * LATTICE;
+const int TILE_H = LATTICE;
 const int TILES_PER_ROW = 16;
 const int BOX_X = 8;
 const int BOX_Y = 4;
 const int BOX_Z = 8;
-const int ORG_SLOT_WORDS = 128;
+/** [DELTA] (2026-11-14) 2 bits por voxel: 4096 voxeles x 2 / 32 = 256 palabras por seccion. (o_-) */
+const int ORG_SLOT_WORDS = 256;
 
 /**
  * EL ANILLO: el slot del atlas de una seccion de MUNDO. Es la MISMA formula en Java

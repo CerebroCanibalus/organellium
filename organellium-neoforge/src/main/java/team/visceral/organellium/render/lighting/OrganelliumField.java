@@ -75,7 +75,7 @@ import static org.lwjgl.vulkan.VK10.vkCmdClearColorImage;
 /**
  * El campo de irradiancia: la textura que va a reemplazar al lightmap.
  *
- * <p>Layout del atlas (1024 x 128, {@code R8G8B8A8_UINT}): 256 tiles de 64x8. Un tile = los 8 cortes
+ * <p>Layout del atlas (4096 x 256, {@code R8G8B8A8_UINT}): 256 tiles de 256x16. Un tile = los 16 cortes
  * de 8x8 de una seccion, puestos en fila. La seccion de un slot sale de la MISMA formula que
  * {@link VoxelOccupancyBuffer} y que {@code orgSolid} del {@code terrain.fsh}: si divergen, la luz cae
  * en la seccion equivocada.
@@ -208,21 +208,56 @@ public final class OrganelliumField {
     public static final int BOX_Z = VoxelOccupancyBuffer.BOX_Z;
     public static final int SLOTS = VoxelOccupancyBuffer.SLOTS;
 
-    /** 8 x 8 x 8 por seccion: media resolucion (1 muestra cada 2 bloques). */
-    public static final int LATTICE = 8;
+    /**
+     * [DELTA] (2026-11-14) LA RESOLUCION DEL CAMPO: <b>1 muestra por bloque</b> (16 por eje de
+     * seccion). Antes eran 8 (1 cada 2 bloques).
+     *
+     * <p>ESPEJO OBLIGATORIO de `organellium_atlas.glsl` (`LATTICE`/`SAMPLE_STEP`) y de
+     * `organellium_field.glsl` (`FIELD_LATTICE`): el horneado, el splat, la subida del cache, la
+     * lectura del vertex y esta referencia de CPU tienen que decir lo mismo o la sonda
+     * `[FieldProbe]` da DESAJUSTES. El coste: 4x muestras por seccion y el atlas de 512 KB a 4 MB
+     * (hay dos, A y B). (o_O)</p>
+     */
+    public static final int LATTICE = 16;
+    public static final int LATTICE_MASK = LATTICE - 1;
+    public static final int LATTICE_LOG = 4;
+    /** Bloques por muestra: 16 / LATTICE (1 hoy). */
+    public static final int SAMPLE_STEP = 16 / LATTICE;
     public static final int SAMPLES_PER_SECTION = LATTICE * LATTICE * LATTICE;
     public static final int TOTAL_SAMPLES = SLOTS * SAMPLES_PER_SECTION;
 
-    /** El atlas: 16 tiles por fila, cada tile de 64x8. */
+    /** El atlas: 16 tiles por fila, cada tile de 256x16 (lattice 16). */
     public static final int TILES_PER_ROW = 16;
-    public static final int TILE_W = 64;
-    public static final int TILE_H = 8;
+    public static final int TILE_W = LATTICE * LATTICE;
+    public static final int TILE_H = LATTICE;
     public static final int ATLAS_W = TILES_PER_ROW * TILE_W;
     public static final int ATLAS_H = TILES_PER_ROW * TILE_H;
     public static final int TEXELS = ATLAS_W * ATLAS_H;
 
-    /** 131.072 muestras x 4 B = 512 KB. Es calderilla al lado de la geometria. */
+    /** 1.048.576 muestras x 4 B = 4 MB por imagen (A y B). */
     public static final int BYTES = TEXELS * Integer.BYTES;
+
+    // ---- [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD (el campo fuera de la caja) ----
+    //
+    // QUE ES: 3 niveles de celdas grandes (16, 32 y 64 bloques) que cubren +-512, en las 6 filas de
+    // abajo del MISMO atlas (mismo `Sampler6`, mismo formato, cero descriptores nuevos). El nivel lo
+    // elige la PROFUNDIDAD DE VISTA en el shader (`orgLadder`, `organellium_field.glsl`).
+    //
+    // POR QUE 32x8x32 POR NIVEL: la rejilla tiene que cubrir la PANTALLA en el borde de su banda de
+    // profundidad (a 128 bloques con FOV 70 la pantalla mide +-180; 32 celdas de 16 = 512 de ancho =>
+    // +-256, sobra). Si cubriera menos, las ESQUINAS de esa banda se quedarian sin luz: el defecto
+    // que se esta arreglando.
+    public static final int LADDER_LEVELS = 3;
+    public static final int LADDER_GRID = 32;
+    public static final int LADDER_GRID_Y = 8;
+    public static final int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
+    /** El primer texel de la escalera = justo debajo de los 256 tiles del campo. */
+    public static final int LADDER_BASE = ATLAS_H * ATLAS_W;
+    public static final int LADDER_TEXELS = LADDER_CELLS * LADDER_LEVELS;
+    /** Filas que se anaden al atlas para la escalera (6 con lattice 16). */
+    public static final int LADDER_ROWS = (LADDER_TEXELS + ATLAS_W - 1) / ATLAS_W;
+    /** La altura REAL de las imagenes (campo + escalera). */
+    public static final int ATLAS_H_TOTAL = ATLAS_H + LADDER_ROWS;
 
     /** Slot del selector de texturas = binding del `@Sampler` en TerrainPipelineBase. */
     public static final int SLOT = 6;
@@ -391,11 +426,29 @@ public final class OrganelliumField {
     // puede escribir en ella ni leerla directamente.
     private static ComputePipeline uploadPipeline;
     private static ComputePipeline readbackPipeline;
-    /** El buffer de la subida: los 512 valores de UNA seccion (2 KB). */
+
+    /**
+     * [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD (ver {@link #LADDER_LEVELS}).
+     *
+     * <p>Se rehace por NIVELES (uno por frame) cuando cambia la lista de emisores o la caja: asi el
+     * coste por frame esta acotado (~3 ms) y el mundo no da tirones al colocar una antorcha. Cuando
+     * los tres niveles se han reescrito, `ladderDirty` vuelve a false y no corre nada. (o_-)</p>
+     */
+    private static ComputePipeline ladderPipeline;
+    private static int ladderNivel;
+    private static boolean ladderDirty = true;
+    private static long ladderRuns;
+    private static long lastLadderPub = -1;
+    private static long lastLadderLogNs;
+    private static final int LADDER_PUSH_SIZE = 7 * Integer.BYTES;
+    private static final java.nio.ByteBuffer LADDER_PUSH =
+            java.nio.ByteBuffer.allocateDirect(LADDER_PUSH_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    /** El buffer de la subida: los valores de UNA seccion (16 KB con lattice 16). */
     private static StorageBuffer uploadBuffer;
     private static final ByteBuffer UPLOAD_STAGING =
-            ByteBuffer.allocateDirect(512 * Integer.BYTES).order(ByteOrder.nativeOrder());
-    /** El buffer del readback: el atlas entero (131.072 uints = 512 KB), legible por la CPU. */
+            ByteBuffer.allocateDirect(OrganelliumField.SAMPLES_PER_SECTION * Integer.BYTES)
+                    .order(ByteOrder.nativeOrder());
+    /** El buffer del readback: el atlas entero (1.048.576 uints = 4 MB), legible por la CPU. */
     private static StorageBuffer readbackBuffer;
     private static ByteBuffer readbackStaging;
     /** Las secciones que se suben desde el cache (no se hornean). */
@@ -742,6 +795,26 @@ public final class OrganelliumField {
             }
             shadowEntities(cb);
             splat(cb, dynSources);
+            // [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD. Va DESPUES del splat porque escribe en
+            // el COMPOSITO (que es lo que lee el vertex) y ANTES de `publishToShaders` (que lo deja en
+            // SHADER_READ_ONLY). Los emisores lejanos se descubren a 4 chunks/frame (`LadderEmitters`).
+            LadderEmitters.tick();
+            if (LadderEmitters.publicaciones() != lastLadderPub || originMoved || firstTime) {
+                lastLadderPub = LadderEmitters.publicaciones();
+                ladderDirty = true;
+            }
+            LadderEmitters.upload(cb);
+            ladder(cb);
+            // [DELTA] (2026-11-14) SONDA DE LA ESCALERA, cada 3 s y SOLO si esta encendida: `n` = los
+            // emisores que la escalera conoce (>0 = hay materia prima), `pasadas` = dispatches hechos,
+            // `sucia` = le queda algun nivel por rehacer. Sin esta linea, "no se ve la luz lejos" no
+            // distingue "la lista esta vacia" de "el muestreo no llega".
+            long ahora = System.nanoTime();
+            if (LADDER_ENABLED && ahora - lastLadderLogNs > 3_000_000_000L) {
+                lastLadderLogNs = ahora;
+                Initializer.LOGGER.info("[escalera] n={} pasadas={} sucia={} {}", LadderEmitters.count(),
+                        ladderRuns, ladderDirty, LadderEmitters.stats());
+            }
             // [DELTA] P4 (2026-10-20): GUARDAR EL CACHE. Solo con la cola de horneado VACIA (el juego
             // quieto): el readback del atlas es un STALL (la CPU espera a la GPU) y hacerlo mientras
             // se camina costaria FPS. La escritura al disco va en un hilo aparte.
@@ -1424,8 +1497,10 @@ public final class OrganelliumField {
                 uploadPipeline.bindResources(cb,
                         new ComputePipeline.StorageImageResource(image.getImageView()),
                         new ComputePipeline.BufferResource(uploadBuffer.getId(), 0, VK_WHOLE_SIZE));
-                // 512 muestras = 8 grupos de 64 hilos.
-                uploadPipeline.dispatch(cb, 8, 1, 1);
+                // [DELTA] (2026-11-14) UN HILO POR MUESTRA (el shader no tiene bucle): con lattice 16 son
+                // 4096 / 64 = 64 grupos. Con el 8 de antes solo se subirian 512 de las 4096 muestras
+                // y las otras 3584 del tile se quedarian con la luz anterior (un tile a cuartos).
+                uploadPipeline.dispatch(cb, SAMPLES_PER_SECTION / 64, 1, 1);
                 cacheUploads++;
             }
             cachedCount = 0;
@@ -1548,10 +1623,11 @@ public final class OrganelliumField {
         int tileY = slot / TILES_PER_ROW;
         int[] out = new int[SAMPLES_PER_SECTION];
         for (int s = 0; s < SAMPLES_PER_SECTION; s++) {
-            int lx = s & 7;
-            int lz = (s >> 3) & 7;
-            int ly = (s >> 6) & 7;
-            int texelX = tileX * TILE_W + ly * 8 + lx;
+            // [DELTA] (2026-11-14) el decode y el texel siguen las constantes del lattice.
+            int lx = s & LATTICE_MASK;
+            int lz = (s >> LATTICE_LOG) & LATTICE_MASK;
+            int ly = (s >> (2 * LATTICE_LOG)) & LATTICE_MASK;
+            int texelX = tileX * TILE_W + ly * LATTICE + lx;
             int texelY = tileY * TILE_H + lz;
             out[s] = ints.get(texelY * ATLAS_W + texelX);
         }
@@ -1718,7 +1794,7 @@ public final class OrganelliumField {
         // SAMPLED (lo lee el fragment) | STORAGE (lo escribe el compute). La `usage` va en la
         // IMAGEN, no en el view: por eso alcanza con `getImageView()` para el storage image, sin
         // `setLevelViews` (eso es para imagenes con mips, y esta no tiene).
-        image = VulkanImage.builder(ATLAS_W, ATLAS_H)
+        image = VulkanImage.builder(ATLAS_W, ATLAS_H_TOTAL)
                 .setFormat(VK_FORMAT_R8G8B8A8_UINT)
                 .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
                 // Textura ENTERA: el filtrado lineal es invalido, y ademas el atlas lo haria sangrar
@@ -1728,7 +1804,7 @@ public final class OrganelliumField {
                 .createVulkanImage();
         // [DELTA] P2 (2026-10-20): EL COMPOSITO (B). Mismo formato y mismo tamano que A; la escribe
         // el horneado (copiando A) y el splat (A + la luz dinamica). LA QUE LEE EL VERTEX.
-        composite = VulkanImage.builder(ATLAS_W, ATLAS_H)
+        composite = VulkanImage.builder(ATLAS_W, ATLAS_H_TOTAL)
                 .setFormat(VK_FORMAT_R8G8B8A8_UINT)
                 .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
                 .setLinearFiltering(false)
@@ -2387,6 +2463,106 @@ public final class OrganelliumField {
         }
     }
 
+    /**
+     * [DELTA] (2026-11-14) LA ESCALERA: un NIVEL por frame (ver {@link #LADDER_LEVELS}).
+     *
+     * <p>Escribe en el COMPOSITO (el mismo atlas, las filas de abajo) asi que tiene que correr con la
+     * imagen en {@code GENERAL} y ANTES de {@link #publishToShaders}. Un nivel por frame: 3 frames por
+     * vuelta, ~1 ms cada uno, y cuando la vuelta termina no corre nada. (o_-)</p>
+     */
+    /**
+     * [DELTA] (2026-11-14) KILL-SWITCH DE LA ESCALERA POR PROFUNDIDAD. Default ON.
+     *
+     * <p>Con {@code -Dorganellium.light.ladder=false} el campo vuelve a terminar en la caja (lo de
+     * antes): es el brazo de A/B de las capturas, y la via de escape si algo sale mal lejos. Se lee
+     * UNA vez (como el resto de las constantes del motor). (o_-)</p>
+     */
+    public static final boolean LADDER_ENABLED =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.ladder", "true"));
+
+    private static void ladder(VkCommandBuffer cb) {
+        if (!LADDER_ENABLED || !ladderDirty || image == null || composite == null) {
+            return;
+        }
+        int emisores = LadderEmitters.count();
+        if (!ensureLadderPipeline()) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            VulkanImage.transitionLayout(stack, cb, composite, 0, composite.getCurrentLayout(),
+                    VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            // [DELTA] (2026-11-14) EL ORIGEN DE LA REJILLA ES POR NIVEL (ver `orgLadderSample`).
+            // La rejilla mide 32 x 8 x 32 celdas del lado de ESTE nivel: para centrarla en la caja
+            // (que mide ORG_BOX*16) el origen esta `16*lado - 64` bloques por debajo en X/Z y
+            // `4*lado - 32` en Y. Con un numero fijo la Y caia fuera de la rejilla y la escalera
+            // escribia CERO en todas las celdas (medido el 2026-11-14: `n=512, pasadas=21` y ni un
+            // pixel de luz a 90 bloques).
+            int lado = 16 << ladderNivel;
+            int ox = VoxelOccupancyBuffer.originSx() * 16 - (16 * lado - 64);
+            int oy = VoxelOccupancyBuffer.originSy() * 16 + 32 - 4 * lado;
+            int oz = VoxelOccupancyBuffer.originSz() * 16 - (16 * lado - 64);
+            LADDER_PUSH.clear();
+            LADDER_PUSH.putInt(ladderNivel);
+            LADDER_PUSH.putInt(LADDER_BASE + ladderNivel * LADDER_CELLS);
+            LADDER_PUSH.putInt(emisores);
+            LADDER_PUSH.putInt(ox);
+            LADDER_PUSH.putInt(oy);
+            LADDER_PUSH.putInt(oz);
+            LADDER_PUSH.putInt(ATLAS_W);
+            LADDER_PUSH.flip();
+            // La lista de emisores la sube `LadderEmitters.upload` por TRANSFERENCIA: sin barrera la
+            // GPU lee ceros (la landmine de siempre).
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            inBarrier.get(0).sType$Default();
+            inBarrier.get(0).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(0).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(0).buffer(LadderEmitters.buffer().getId());
+            inBarrier.get(0).offset(0L);
+            inBarrier.get(0).size(VK_WHOLE_SIZE);
+            inBarrier.get(0).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
+            inBarrier.get(0).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
+            ladderPipeline.bind(cb);
+            ladderPipeline.pushConstants(cb, LADDER_PUSH);
+            ladderPipeline.bindResources(cb,
+                    new ComputePipeline.StorageImageResource(composite.getImageView()),
+                    new ComputePipeline.BufferResource(LadderEmitters.buffer().getId(), 0, VK_WHOLE_SIZE));
+            ladderPipeline.dispatch(cb, LADDER_CELLS / 64, 1, 1);
+            ladderRuns++;
+            ladderNivel++;
+            if (ladderNivel >= LADDER_LEVELS) {
+                ladderNivel = 0;
+                ladderDirty = false;
+            }
+        } catch (Throwable t) {
+            pipelineFailed = true;
+            Initializer.LOGGER.error("[OrganelliumField] fallo la escalera por profundidad", t);
+        }
+    }
+
+    private static boolean ensureLadderPipeline() {
+        if (ladderPipeline != null) {
+            return true;
+        }
+        if (pipelineFailed) {
+            return false;
+        }
+        try {
+            ladderPipeline = new ComputePipeline("basic/field_ladder/field_ladder",
+                    new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                    LADDER_PUSH_SIZE);
+            return true;
+        } catch (Throwable t) {
+            pipelineFailed = true;
+            Initializer.LOGGER.error("[OrganelliumField] no se pudo crear el pipeline de la escalera", t);
+            return false;
+        }
+    }
+
     private static void splat(VkCommandBuffer cb, int sourceCount) {
         if (composite == null) {
             return;
@@ -2514,33 +2690,33 @@ public final class OrganelliumField {
     }
 
     /**
-     * EL MARCH DE OCLUSION, en enteros. ESPEJO EXACTO de {@code occluded} del {@code field_bake.csh}.
+     * [DELTA] (2026-11-14) EL MARCH DE OCLUSION, EN ENTEROS, DEVOLVIENDO LA TRANSMITANCIA (0..255).
+     * ESPEJO EXACTO de {@code orgTransmitencia255} del include {@code organellium_occlusion.glsl}.
      *
      * <p>EL ALGORITMO VIVE EN {@link VoxelOcclusion} (que es lo que el test ejercita con una rejilla
-     * de mentira); aqui solo se le pasa la grilla real. El ESPEJO EN GLSL es
-     * {@code field_bake.csh}: los tres tienen que decir EXACTAMENTE lo mismo.
+     * de mentira); aqui solo se le pasa la grilla real. El ESPEJO EN GLSL es el include: los dos
+     * tienen que decir EXACTAMENTE lo mismo. Si divergen, la sonda `[FieldProbe]` da DESAJUSTES que
+     * no son de transporte.</p>
      *
      * <p>Con floats la sonda compararia con TOLERANCIA, y una tolerancia esconde el bug que hay que
-     * encontrar (leccion #3 de L1). Con enteros es exacto.
+     * encontrar (leccion #3 de L1). Con enteros es exacto.</p>
      *
      * <p>Los extremos NO se muestrean: arranca a 1 bloque del origen y termina a 1 del destino, asi un
-     * bloque solido no se sombrea a si mismo.
+     * bloque solido no se sombrea a si mismo (mismo criterio que el DDA del terreno).</p>
      *
      * <p>[DELTA] F0 (2026-10-19): las coordenadas son BLOQUES DE MUNDO (no relativos a la caja): el
-     * `solidRel` que consulta es el espejo del compute y ahora trabaja en mundo.
+     * `opacidadRel` que consulta es el espejo del compute y trabaja en mundo.</p>
      *
-     * <p>[DELTA] 2026-10-19: LA ESQUINA. El walk por ejes es "sparse": cuando DOS ejes cruzan en el
-     * mismo paso, la recta pasa por la arista y las dos celdas que SOLO roza no se visitan => la luz
-     * se colaba entre dos paredes que se encuentran en una esquina ("sigue iluminando a traves" del
-     * General). Se comprueban esas celdas ROZADAS y, si DOS de ellas estan solidas, la luz no pasa
-     * (la regla de vanilla para la diagonal: hacen falta DOS vecinos opacos para taparla).
+     * <p>[DELTA] 2026-11-14: antes devolvia un booleano; ahora ATENUA por celda cruzada (una losa
+     * deja pasar la mitad, una capa de nieve casi todo). La pregunta binaria, cuando se necesita, es
+     * `transmitencia(...) == 0`.</p>
      */
-    private static boolean occluded(int ax, int ay, int az, int bx, int by, int bz) {
-        return VoxelOcclusion.occluded(GRID, ax, ay, az, bx, by, bz, STRICT_OCCLUSION);
+    private static int transmitencia(int ax, int ay, int az, int bx, int by, int bz) {
+        return VoxelOcclusion.transmitencia(GRID, ax, ay, az, bx, by, bz, STRICT_OCCLUSION);
     }
 
-    /** La grilla real como predicado de solidez (el mismo que usa el espejo de CPU). */
-    private static final VoxelOcclusion.Solid GRID = VoxelOccupancyBuffer::solidRel;
+    /** La grilla real como predicado de opacidad (el mismo que usa el include compartido). */
+    private static final VoxelOcclusion.Opacidad GRID = VoxelOccupancyBuffer::opacidadRel;
 
     /**
      * LA REFERENCIA DE CPU del horneado: la MISMA formula que {@code field_bake.csh}, en enteros.
@@ -2575,13 +2751,14 @@ public final class OrganelliumField {
                     int sy = oy + by;
                     int sz = oz + bz;
                     for (int s = 0; s < SAMPLES_PER_SECTION; s++) {
-                        int lx = s & 7;
-                        int lz = (s >> 3) & 7;
-                        int ly = (s >> 6) & 7;
+                        // [DELTA] (2026-11-14) el decode sigue las constantes (lattice 16 = 1 por bloque).
+                        int lx = s & LATTICE_MASK;
+                        int lz = (s >> LATTICE_LOG) & LATTICE_MASK;
+                        int ly = (s >> (2 * LATTICE_LOG)) & LATTICE_MASK;
                         // TODO EN MUNDO (el compute tambien): la muestra es un bloque del mundo.
-                        int blkX = sx * 16 + lx * 2;
-                        int blkY = sy * 16 + ly * 2;
-                        int blkZ = sz * 16 + lz * 2;
+                        int blkX = sx * 16 + lx * SAMPLE_STEP;
+                        int blkY = sy * 16 + ly * SAMPLE_STEP;
+                        int blkZ = sz * 16 + lz * SAMPLE_STEP;
 
                         // ESPEJO EXACTO de field_bake.csh: los (2nb+1)^3 vecinos, el mismo falloff
                         // entero, la intensidad = MAXIMO y el color = promedio pesado por aporte.
@@ -2659,7 +2836,17 @@ public final class OrganelliumField {
                                         // primera celda es la del propio bloque => el bloque se tapa a
                                         // si mismo => el suelo nunca se ilumina. Desde el emisor la
                                         // celda es de aire => la superficie recibe la luz.
-                                        if (occluded(ex, ey, ez, blkX, blkY, blkZ)) {
+                                        // [DELTA] (2026-11-14) LA TRANSMITANCIA ENTRA EN LA CUENTA. ESPEJO EXACTO de
+                                        // `field_bake.csh`: `i255 = i255 * t / 255` en ENTEROS (la
+                                        // sonda compara checksums exactos, no tolerancias). Con un
+                                        // medio bloque cruzado la luz llega atenuada; con un cubo
+                                        // lleno, a cero. (o_O)
+                                        int tr = transmitencia(ex, ey, ez, blkX, blkY, blkZ);
+                                        if (tr == 0) {
+                                            continue;
+                                        }
+                                        i255 = i255 * tr / 255L;
+                                        if (i255 == 0L) {
                                             continue;
                                         }
                                         sumW += i255;
@@ -2720,6 +2907,12 @@ public final class OrganelliumField {
     }
 
     public static String stats() {        return "campo: atlas=" + ATLAS_W + "x" + ATLAS_H + " muestras=" + TOTAL_SAMPLES
+                // [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD: sus numeros y los del
+                // descubrimiento de emisores. Si `emisores=0` la escalera esta vacia (y el terreno
+                // lejano sale sin color): es el primer numero a mirar cuando "no se ve el color lejos".
+                + " escalera=" + LADDER_LEVELS + "x" + LADDER_CELLS + " atlas=" + ATLAS_W + "x" + ATLAS_H_TOTAL
+                + " pasadas=" + ladderRuns + " sucia=" + ladderDirty
+                + " [" + LadderEmitters.stats() + "]"
                 + " bytes=" + BYTES + " alcance=" + range() + " halo=" + halo()
                 + " horneados=" + bakes + " seccionesHorneadas=" + bakesTotal
                 + " pendientes=" + queueCount + " framesSinSucios=" + bakesSkippedFrames

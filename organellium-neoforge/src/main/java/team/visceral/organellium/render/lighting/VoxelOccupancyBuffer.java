@@ -37,7 +37,7 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 /**
  * La {@link VoxelOccupancy} empaquetada en un {@link StorageBuffer} para que el shader la lea.
  *
- * <p>Layout (std430): {@code uint words[256][128]} — 128 uint32 por seccion, en el MISMO orden de bits
+ * <p>Layout (std430): {@code uint words[256][256]} — 256 uint32 por seccion (16 voxeles de 2 bits cada uno, 2 bits por voxel = opacidad 0..3), en el MISMO orden de bits
  * que el {@code long[]} de CPU (vista little-endian). El indice de slot lo calcula el shader con la
  * formula del encabezado.
  */
@@ -49,7 +49,7 @@ public final class VoxelOccupancyBuffer {
     /** 256 secciones: 128x64x128 bloques. */
     public static final int SLOTS = BOX_X * BOX_Y * BOX_Z;
     public static final int INTS_PER_SLOT = VoxelOccupancy.WORDS32_PER_SECTION;
-    /** 131.072 B. */
+    /** [DELTA] (2026-11-14) 256 KB (antes 128 KB): 2 bits por voxel, no 1. (o_-) */
     public static final int BYTES = SLOTS * INTS_PER_SLOT * Integer.BYTES;
 
     private static StorageBuffer buffer;
@@ -112,6 +112,8 @@ public final class VoxelOccupancyBuffer {
 
     private static long uploads;
     private static long missingSections;
+    /** [DELTA] (2026-11-14) Hay cambios en el staging que la GPU todavia no tiene. (o_-) */
+    private static boolean subidaPendiente = true;
 
     private VoxelOccupancyBuffer() {
     }
@@ -185,9 +187,18 @@ public final class VoxelOccupancyBuffer {
             done++;
         }
         if (cb != null) {
-            buffer().reset();
-            buffer().recordCopyCmd(staging());
-            uploads++;
+            // [DELTA] (2026-11-14) LA SUBIDA ES BAJO DEMANDA. Antes se copiaban 128 KB CADA FRAME
+            // aunque no hubiera cambiado nada (~8 MB/s de memcpy para escribir lo mismo). Ahora solo
+            // se copia cuando un slot cambio de verdad (`refreshSection` lo marca). OJO con el
+            // motivo por el que estaba: `recordCopyCmd` APPENDEA (`usedBytes += size`), asi que sin
+            // `reset()` el buffer crece sin techo; al saltarse las dos llamadas juntas, no hay nada
+            // que resetear ni que apendea. (o_-)
+            if (subidaPendiente) {
+                buffer().reset();
+                buffer().recordCopyCmd(staging());
+                subidaPendiente = false;
+                uploads++;
+            }
         }
     }
 
@@ -338,6 +349,8 @@ public final class VoxelOccupancyBuffer {
         slotStamp[ringSlot(wx, wy, wz)] = SectionEmitters.sectionStamp(wx, wy, wz);
         if (changed) {
             solidityChanges++;
+            // [DELTA] (2026-11-14) lo que cambio hay que subirlo (ver `tick`). (o_-)
+            subidaPendiente = true;
             OrganelliumField.markDirtyAroundWorld(wx, wy, wz);
         }
     }
@@ -417,8 +430,22 @@ public final class VoxelOccupancyBuffer {
      * bloque entre los dos lados, la sonda reporta un DESAJUSTE que no es un bug de transporte.
      */
     public static boolean solidRel(int bx, int by, int bz) {
+        return opacidadRel(bx, by, bz) >= VoxelOccupancy.OPACO;
+    }
+
+    /**
+     * [DELTA] (2026-11-14) LA OPACIDAD DE UN BLOQUE DE MUNDO, LEIDA DEL STAGING (0..3).
+     *
+     * <p>Es el ESPEJO de {@code opacidadRel} del include {@code organellium_occlusion.glsl}: mismo
+     * orden de bits ({@code idx = (y << 8) | (z << 4) | x}), mismo empaquetado de 2 bits
+     * ({@code word = idx >> 4}, {@code shift = (idx & 15) * 2}), misma formula de slot (el ANILLO) y
+     * misma politica para lo que cae FUERA de la caja (sin dato = no ocluye). Si divergen, la sonda
+     * `[FieldProbe]` da DESAJUSTES y el transporte parece roto cuando lo que esta mal es el espejo.
+     * (o_O)</p>
+     */
+    public static int opacidadRel(int bx, int by, int bz) {
         if (originSx == Integer.MIN_VALUE) {
-            return false;                   // la caja todavia no existe: sin dato = no ocluye
+            return VoxelOccupancy.NADA;     // la caja todavia no existe: sin dato = no ocluye
         }
         int wx = bx >> 4;                   // >> sobre int es aritmetico (floor) en Java
         int wy = by >> 4;
@@ -427,12 +454,12 @@ public final class VoxelOccupancyBuffer {
         int ry = wy - originSy;
         int rz = wz - originSz;
         if (rx < 0 || rx >= BOX_X || ry < 0 || ry >= BOX_Y || rz < 0 || rz >= BOX_Z) {
-            return false;                   // fuera de la caja: sin dato = no ocluye
+            return VoxelOccupancy.NADA;     // fuera de la caja: sin dato = no ocluye
         }
         int slot = ringSlot(wx, wy, wz);
         int idx = (((by & 15) << 8) | ((bz & 15) << 4) | (bx & 15));
-        int w = STAGING.get(slot * INTS_PER_SLOT + (idx >> 5));
-        return (w & (1 << (idx & 31))) != 0;
+        int w = STAGING.get(slot * INTS_PER_SLOT + (idx >> 4));
+        return (w >>> ((idx & 15) * 2)) & 3;
     }
 
     /** El ByteBuffer listo para {@code recordCopyCmd} (posicion 0, limite = BYTES). */

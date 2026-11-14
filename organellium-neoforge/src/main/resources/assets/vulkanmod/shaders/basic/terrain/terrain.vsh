@@ -115,11 +115,11 @@ void main() {
         // proyectada sin el ruido de la luz. Lo enciende `-Dorganellium.light.shadow.debug=true`.
         lightCol = vec3(orgEntityShadow(preWavePos));
     } else if (u_OrgField.w > 1.5) {
-        vec4 fldDbg = orgFieldMask(preWavePos);
+        vec4 fldDbg = orgFieldMask(preWavePos, gl_Position.w);
         lightCol = fldDbg.rgb * 3.0 + vec3(0.0, 0.0, 0.2);
     } else if (u_FieldSky > 0.5) {
         vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
-        vec4 fld = orgFieldMask(preWavePos);
+        vec4 fld = orgFieldMask(preWavePos, gl_Position.w);
         // El termino de BLOQUE de vanilla (el fallback fuera de la caja): `full - sky` es exactamente la
         // parte de bloque (la tabla es max(bloque, cielo) + ambiente => la diferencia es la de bloque).
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;

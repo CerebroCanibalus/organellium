@@ -213,7 +213,15 @@ void main() {
                     }
                     // La VISIBILIDAD: el MISMO march que el near tier => la luz no atraviesa las
                     // paredes y la vision es una sola verdad en todo el sistema.
-                    if (occluded(ep, center, orgSec, pc.pad0 != 0u)) {
+                    // [DELTA] (2026-11-14) Y la MISMA atenuacion por medios bloques: el far tier es
+                    // de celda de 8 bloques, asi que no puede resolver una losa, pero si respetar
+                    // que la luz que cruza una no llega entera. (o_-)
+                    uint tr = orgTransmitencia255(ep, center, orgSec, pc.pad0 != 0u);
+                    if (tr == 0u) {
+                        continue;
+                    }
+                    w *= float(tr) / 255.0;
+                    if (w <= 0.0) {
                         continue;
                     }
                     sum += vec3(float(u1 & 255u), float((u1 >> 8) & 255u),

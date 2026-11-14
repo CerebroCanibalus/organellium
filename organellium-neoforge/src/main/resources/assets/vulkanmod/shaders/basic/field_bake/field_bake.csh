@@ -190,15 +190,16 @@ void main() {
         return;
     }
 
-    // Las 512 muestras de ESTA seccion, repartidas entre los 64 hilos del grupo.
+    // Las muestras de ESTA seccion, repartidas entre los 64 hilos del grupo.
     for (uint s = gl_LocalInvocationID.x; s < SAMPLES_PER_SECTION; s += 64u) {
-        int lx = int(s & 7u);
-        int lz = int((s >> 3) & 7u);
-        int ly = int((s >> 6) & 7u);
+        int lx = int(s & uint(LATTICE_MASK));
+        int lz = int((s >> uint(LATTICE_LOG)) & uint(LATTICE_MASK));
+        int ly = int((s >> uint(2 * LATTICE_LOG)) & uint(LATTICE_MASK));
 
-        // La muestra cubre 2x2x2 bloques: se usa la esquina (el bloque de menor coordenada). El espacio
-        // es de MUNDO: la seccion que se hornea mas el indice de la muestra dentro de ella.
-        ivec3 blk = sec * 16 + ivec3(lx * 2, ly * 2, lz * 2);
+        // [DELTA] (2026-11-14) LA MUESTRA CUBRE `SAMPLE_STEP` BLOQUES (1 hoy): se usa la esquina (el
+        // bloque de menor coordenada). El espacio es de MUNDO: la seccion que se hornea mas el indice
+        // de la muestra dentro de ella.
+        ivec3 blk = sec * 16 + ivec3(lx, ly, lz) * SAMPLE_STEP;
 
         uint sumW = 0u;
         uint sumR = 0u;
@@ -283,7 +284,16 @@ void main() {
                         // llega a su superficie, y un muro de verdad (una celda solida en medio del
                         // camino) sigue tapando => no se cuela luz por las paredes.
                         // ESPEJO: `VoxelOcclusion.occluded` (Java) con los MISMOS extremos.
-                        if (occluded(ep, blk, org, pc.pad != 0u)) {
+                        // [DELTA] (2026-11-14) LA TRANSMITANCIA, NO EL BOOLEANO. ESPEJO de
+                        // `OrganelliumField.referenceChecksum`: el producto es entero (0..255) y se
+                        // aplica DESPUES del falloff. Un cubo lleno devuelve 0 (la luz muere); una
+                        // losa devuelve 128 (la mitad); una capa de nieve, casi todo. (o_O)
+                        uint tr = orgTransmitencia255(ep, blk, org, pc.pad != 0u);
+                        if (tr == 0u) {
+                            continue;
+                        }
+                        i255 = i255 * tr / 255u;
+                        if (i255 == 0u) {
                             continue;
                         }
                         sumW += i255;

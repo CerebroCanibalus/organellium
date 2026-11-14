@@ -39,16 +39,46 @@ const int ORG_BOX_X = 8;
 const int ORG_BOX_Y = 4;
 const int ORG_BOX_Z = 8;
 
-// Media resolucion: 8 muestras por eje de seccion => 1 muestra cada 2 bloques. No es un compromiso: es
-// la resolucion EFECTIVA del smooth lighting de vanilla, que promedia 4 voxeles por vertice.
-const int FIELD_LATTICE = 8;
+// [DELTA] (2026-11-14) LA RESOLUCION DEL CAMPO: 16 muestras por eje de seccion = **1 muestra por
+// bloque**. Antes eran 8 (1 cada 2 bloques). El paso entre muestras es `SAMPLE_STEP` bloques y el
+// muestreo de abajo ya no interpola en X/Z cuando vale 1 (cada bloque tiene su muestra).
+const int FIELD_LATTICE = 16;
+const int FIELD_LATTICE_MASK = FIELD_LATTICE - 1;
+const int FIELD_LATTICE_LOG = 4;
+const int FIELD_SAMPLE_STEP = 16 / FIELD_LATTICE;
 
-// Atlas 2D (1024 x 128 texeles). El vendor no tiene texturas 3D y no hacen falta: la grilla de L1 ya es
-// un atlas 2D y el shader ya sabe calcular el tile desde la posicion. Un tile = los 8 cortes de 8x8 de
-// la seccion, puestos en fila (por eso TILE_W = 64 y TILE_H = 8).
-const int TILE_W = 64;
-const int TILE_H = 8;
+// Atlas 2D (4096 x 256 texeles con lattice 16). El vendor no tiene texturas 3D y no hacen falta: la
+// grilla de L1 ya es un atlas 2D y el shader ya sabe calcular el tile desde la posicion. Un tile =
+// los `FIELD_LATTICE` cortes de `FIELD_LATTICE` x `FIELD_LATTICE` de la seccion, puestos en fila (por
+// eso TILE_W = LATTICE^2 y TILE_H = LATTICE).
+const int TILE_W = FIELD_LATTICE * FIELD_LATTICE;
+const int TILE_H = FIELD_LATTICE;
 const int TILES_PER_ROW = 16;
+
+/**
+ * [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD (ver `orgLadder`).
+ *
+ * <p>El atlas del campo mide `FIELD_ATLAS_W x 256` (16x16 tiles) y debajo tiene `LADDER_ROWS` filas
+ * mas: la ESCALERA. Son 3 niveles de 8192 celdas = 24.576 texeles = 6 filas de 4096. Mismo
+ * `Sampler6`, mismo formato y CERO descriptores nuevos: es el mismo atlas, mas alto.</p>
+ */
+const int FIELD_ATLAS_W = TILES_PER_ROW * TILE_W;
+const int LADDER_ROWS = 6;
+const int LADDER_BASE = 256 * (TILES_PER_ROW * TILE_W);
+const int LADDER_GRID = 32;
+const int LADDER_GRID_Y = 8;
+const int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
+
+/**
+ * [DELTA] (2026-11-14) EL INDICE DE UNA CELDA DE LA ESCALERA: `x + 32*y + 256*z`.
+ *
+ * <p>TIENE que ser el MISMO que usa `field_ladder.csh` (que escribe en `id` con el decode
+ * `x = id % 32, y = (id/32) % 8, z = id/256`). Con dos permutaciones distintas el muestreo lee otra
+ * celda y la escalera parece vacia aunque el kernel escriba bien. (x_x)</p>
+ */
+int LADDER_CELL_INDEX(ivec3 c) {
+    return c.x + LADDER_GRID * c.y + LADDER_GRID * LADDER_GRID_Y * c.z;
+}
 
 /**
  * El ANILLO: el slot del atlas de una seccion de MUNDO. Es la MISMA formula en Java
@@ -73,9 +103,93 @@ vec3 fieldSample(ivec3 worldSec, ivec3 ls) {
     int slot = orgRingSlot(worldSec);
     int tileX = slot % TILES_PER_ROW;
     int tileY = slot / TILES_PER_ROW;
-    ivec2 texel = ivec2(tileX * TILE_W + ls.y * 8 + ls.x, tileY * TILE_H + ls.z);
+    ivec2 texel = ivec2(tileX * TILE_W + ls.y * FIELD_LATTICE + ls.x, tileY * TILE_H + ls.z);
     uvec4 t = texelFetch(Sampler6, texel, 0);
     return vec3(t.rgb) / 255.0;
+}
+
+/**
+ * [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD: el campo fuera de la caja, a 16/32/64 bloques.
+ *
+ * <p><b>EL PROBLEMA QUE ARREGLA</b>: fuera de la caja el campo devolvia 0 y el terreno caia al
+ * <i>lightmap</i> de vanilla, que es GRIS y muere a los 15 bloques del emisor => el color se apagaba
+ * en un anillo a ~56 bloques y no habia NADA mas alla. Es el <b>anillo</b> que el General ve.</p>
+ *
+ * <p><b>EL NIVEL LO ELIGE LA PROFUNDIDAD DE VISTA</b> (`gl_Position.w`, lo mismo que guarda el depth
+ * buffer), NO la distancia radial: dos muestras a la misma profundidad de pantalla caen en el MISMO
+ * nivel aunque una este en el centro y otra en una esquina. Con la radial las esquinas se degradaban
+ * antes (el defecto reportado).</p>
+ *
+ * <p><b>LA LEY</b>: la celda tiene que medir un numero de pixeles parecido en todo el rango =>
+ * `celda ~= profundidad / 8` => nivel 0 (16 bloques) de 64 a 128, nivel 1 (32) de 128 a 256, nivel 2
+ * (64) de ahi en adelante, y <b>mezcla entre niveles vecinos</b> con la parte fraccionaria de
+ * `log2(prof/64)`: sin mezcla, cada frontera es otro anillo.</p>
+ *
+ * <p><b>LOS DATOS</b>: la escalera vive en las 6 filas de abajo del atlas del campo (el MISMO
+ * `Sampler6`), y la llena `field_ladder.csh` a partir de `LadderEmitters` (los emisores hasta +-512,
+ * que `SectionEmitters` no tiene porque solo cubre la caja). Fuera de esa rejilla no hay dato y se
+ * devuelve 0 (el <i>lightmap</i> de vanilla cubre el cielo).</p>
+ */
+vec3 orgLadderSample(vec3 local, int nivel) {
+    int lado = 16 << nivel;
+    // [DELTA] (2026-11-14) EL OFFSET ES POR NIVEL (el bug que dejo la escalera a CERO).
+    //
+    // La rejilla mide 32xGRID_Y celdas DE ESTE NIVEL, asi que su centro en bloques depende del lado:
+    // 16*lado de ancho y 4*lado de alto. Centrarla con un numero fijo (256/224) solo vale para celdas
+    // de 64: con celdas de 16 la Y del jugador caia en la celda 16 de una rejilla de 8 =&gt; fuera
+    // =&gt; 0 en TODAS las muestras (medido: `n=512, pasadas=21` y ni un pixel de luz lejos).
+    vec3 off = vec3(float(16 * lado - 64), float(4 * lado - 32), float(16 * lado - 64));
+    vec3 q = (local + off) / float(lado);
+    ivec3 c0 = ivec3(floor(q));
+    vec3 f = q - vec3(c0);
+    vec3 suma = vec3(0.0);
+    for (int dz = 0; dz <= 1; dz++) {
+        for (int dy = 0; dy <= 1; dy++) {
+            for (int dx = 0; dx <= 1; dx++) {
+                ivec3 c = c0 + ivec3(dx, dy, dz);
+                if (c.x < 0 || c.x >= 32 || c.y < 0 || c.y >= 8 || c.z < 0 || c.z >= 32) {
+                    continue;                       // fuera de la rejilla: sin dato (0)
+                }
+                float w = (dx == 0 ? 1.0 - f.x : f.x)
+                        * (dy == 0 ? 1.0 - f.y : f.y)
+                        * (dz == 0 ? 1.0 - f.z : f.z);
+                if (w <= 0.0) {
+                    continue;
+                }
+                // [DELTA] (2026-11-14) EL INDICE ES `x + 32*y + 256*z`, EL MISMO QUE EL KERNEL.
+                //
+                // EL BUG (medido el 2026-11-14): aqui se calculaba `((y*32)+z)*32+x` y el kernel
+                // escribe en `id` con el decode `x = id%32, y = (id/32)%8, z = id/256` =&gt;
+                // `x + 32*y + 256*z`. Las DOS formulas no son la misma permutacion: el muestreo leia
+                // OTRA celda (con la Y y la Z cruzadas y otro paso) =&gt; la escalera parecia vacia
+                // aunque el kernel escribiera bien (`n=512, pasadas=21` y ni un pixel de luz).
+                // Lo fija `LadderLayoutTest.elIndiceDeLaCeldaEsElMismoQueElDelKernel`.
+                int slot = LADDER_CELL_INDEX(c);
+                int idx = LADDER_BASE + nivel * LADDER_CELLS + slot;
+                uvec4 t = texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0);
+                suma += w * (vec3(t.rgb) / 255.0);
+            }
+        }
+    }
+    return suma;
+}
+
+/** [DELTA] (2026-11-14) La escalera en un punto, con la mezcla entre niveles por PROFUNDIDAD. (o_-) */
+vec4 orgLadder(vec3 local, float prof) {
+    float d = max(prof, 1.0);
+    // u = nivel (continuo). prof 64 => -1 (debajo del nivel 0), 128 => 0, 256 => 1, 512 => 2.
+    float u = log2(max(d, 128.0) / 128.0);
+    if (u <= 0.0) {
+        return vec4(orgLadderSample(local, 0), 1.0);
+    }
+    int n0 = int(min(floor(u), 2.0));
+    float fr = (n0 >= 2) ? 0.0 : (u - float(n0));
+    vec3 a = orgLadderSample(local, n0);
+    if (fr <= 0.001) {
+        return vec4(a, 1.0);
+    }
+    vec3 b = orgLadderSample(local, n0 + 1);
+    return vec4(mix(a, b, fr), 1.0);
 }
 
 /**
@@ -88,7 +202,7 @@ vec3 fieldSample(ivec3 worldSec, ivec3 ls) {
  * 15 bloques de la antorcha). Si se cambian de golpe, se ve un ANILLO. Con el fade, la zona se
  * equlibra entre las dos autoridades y el anillo no existe.
  */
-vec4 orgFieldMask(vec3 blockWorld) {
+vec4 orgFieldMask(vec3 blockWorld, float prof) {
     if (u_OrgField.w <= 0.0) {
         return vec4(0.0);
     }
@@ -113,11 +227,12 @@ vec4 orgFieldMask(vec3 blockWorld) {
     // borde queda SIEMPRE del mismo lado.
     vec3 rel = blockWorld - u_OrgField.xyz;       // posicion del vertice relativa a la caja
     vec3 ext = vec3(float(ORG_BOX_X * 16), float(ORG_BOX_Y * 16), float(ORG_BOX_Z * 16));
-    if (rel.x < 0.0 || rel.y < 0.0 || rel.z < 0.0) {
-        return vec4(0.0);
-    }
-    if (rel.x >= ext.x || rel.y >= ext.y || rel.z >= ext.z) {
-        return vec4(0.0);              // fuera de la caja: sin dato => sin aporte (mejor que inventar luz)
+    // [DELTA] (2026-11-14) FUERA DE LA CAJA: LA ESCALERA, NO CERO. Antes esto devolvia 0 y el terreno
+    // caia al gris de vanilla; ahora la luz sigue hasta +-512 bloques con celdas que crecen con la
+    // PROFUNDIDAD DE VISTA. Fuera de la rejilla de la escalera tambien devuelve 0 (sin dato).
+    if (rel.x < 0.0 || rel.y < 0.0 || rel.z < 0.0
+            || rel.x >= ext.x || rel.y >= ext.y || rel.z >= ext.z) {
+        return orgLadder(rel, prof);
     }
     // Fade del borde: 8 bloques. Es lo que hace que la transicion campo -> vanilla sea continua.
     float edge = min(min(min(rel.x, ext.x - rel.x), min(rel.y, ext.y - rel.y)),
@@ -125,11 +240,11 @@ vec4 orgFieldMask(vec3 blockWorld) {
     float fade = clamp(edge / 8.0, 0.0, 1.0);
 
     ivec3 l = ivec3(floor(rel + (1.0 / 4096.0)));  // el bloque DENTRO de la caja
-    ivec3 s0 = l >> 1;                             // indice de la muestra (2 bloques cada una)
-    // La fraccion dentro de la CELDA de 2 muestras: la muestra vive en el bloque PAR de la celda =>
-    // la fraccion es (l & 1) / 2. OJO: la fraccion SUB-bloque del vertice NO se usa (la malla es de
-    // 2 bloques: el campo se interpola entre muestras, no dentro del bloque).
-    vec3 fr = vec3(l - (s0 << 1)) * 0.5;
+    // [DELTA] (2026-11-14) EL PASO ENTRE MUESTRAS ES `FIELD_SAMPLE_STEP` BLOQUES (1 con lattice 16,
+    // 2 con lattice 8). El indice de la muestra y la fraccion dentro de la celda salen de el, y con
+    // paso 1 la fraccion es 0 (cada bloque TIENE su muestra: no se interpola, se lee).
+    ivec3 s0 = l / FIELD_SAMPLE_STEP;              // indice de la muestra
+    vec3 fr = vec3(l - s0 * FIELD_SAMPLE_STEP) / float(FIELD_SAMPLE_STEP);
     // La seccion de MUNDO de la caja (exacta: la CPU la pasa en secciones, no en bloques).
     ivec3 originSec = ivec3(u_OrgFieldSec.xyz);
     vec3 light = vec3(0.0);
@@ -142,13 +257,31 @@ vec4 orgFieldMask(vec3 blockWorld) {
                 // La muestra vecina puede caer en OTRA seccion (y con el anillo, en otro tile del
                 // atlas) => su seccion de mundo se recalcula aqui, no se hereda.
                 ivec3 smp = s0 + ivec3(dx, dy, dz);
-                ivec3 boxSec = smp >> 3;             // la seccion dentro de la caja (0..BOX-1)
-                ivec3 ls = smp & 7;
+                ivec3 boxSec = smp >> FIELD_LATTICE_LOG;   // la seccion dentro de la caja (0..BOX-1)
+                ivec3 ls = smp & FIELD_LATTICE_MASK;
                 light += w * fieldSample(originSec + boxSec, ls);
             }
         }
     }
-    return vec4(light, fade);
+    // [DELTA] (2026-11-14) EL BORDE NO CAE AL GRIS: en los ultimos 8 bloques se mezcla con la
+    // ESCALERA (que a esa profundidad vale casi lo mismo) => el color no se corta en un anillo.
+    if (fade < 1.0) {
+        light = mix(orgLadder(rel, prof).rgb, light, fade);
+    }
+    return vec4(light, 1.0);
+}
+
+/**
+ * [DELTA] (2026-11-14) EL CAMINO SIN PROFUNDIDAD (la niebla y el modo debug).
+ *
+ * <p>El vertex del terreno pasa `gl_Position.w`, que ES la profundidad de vista. La niebla y el
+ * debug no la tienen por vertice, asi que usan la distancia RADIAL: es una aproximacion, y en la
+ * niebla no se nota (su color es de baja frecuencia y la niebla tapa justo donde la diferencia
+ * importaria). <b>OJO</b>: la luz del terreno SIEMPRE va por el camino con profundidad; si algun dia
+ * se cambia esto por el camino radial en el terreno, vuelven los anillos en las esquinas.</p>
+ */
+vec4 orgFieldMask(vec3 blockWorld) {
+    return orgFieldMask(blockWorld, length(blockWorld));
 }
 
 /**

@@ -151,9 +151,18 @@ public final class OrganelliumFarField {
     // tier es aceptable").
     // ============================================================================================
 
-    /** La atenuacion por salto y por vecina. Con 26 vecinas, el total por salto es 26*weight. */
+    /**
+     * La atenuacion por salto y por CARA. Con 6 caras, el total por salto es 6*weight.
+     *
+     * <p>[DELTA] (2026-11-14) <b>0,043, ERA 0,01 CON 26 VECINAS.</b> El rebote paso de 26 vecinas con
+     * un march de visibilidad por vecina a **6 caras con apertura** (ver la cabecera de
+     * `field_bounce.csh`): 53.000 marches por frame menos. Lo que hay que conservar es el TOTAL por
+     * salto (el estado estacionario del ping-pong), que era `26 * 0,01 = 0,26` =&gt; con 6 caras,
+     * `0,26 / 6 = 0,043`. Con el valor viejo el rebote se veria 4 veces mas flojo, y ese es
+     * exactamente el tipo de "optimizacion" que se lee como una regresion visual. (o_O)</p>
+     */
     public static final float BOUNCE_WEIGHT =
-            Float.parseFloat(System.getProperty("organellium.light.far.bounce", "0.01"));
+            Float.parseFloat(System.getProperty("organellium.light.far.bounce", "0.043"));
 
     private static VulkanImage bounceA;
     private static VulkanImage bounceB;

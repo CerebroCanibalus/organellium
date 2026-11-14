@@ -22,6 +22,7 @@ package team.visceral.organellium.render.lighting;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelReader;
@@ -29,6 +30,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
 // [DELTA] L1: ChunkStatus vive en `.chunk.status.` desde 1.20.5 (antes en `.chunk.`). Medido: el build
 // fallo con "cannot find symbol" en las DOS referencias cuando apuntaba al paquete viejo. (^_^;)
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -45,10 +48,46 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  */
 public final class VoxelOccupancy {
 
-    /** 16^3 bits / 64 bits por long. */
-    public static final int LONGS_PER_SECTION = 64;
-    /** 64 longs x 8 bytes. */
+    /**
+     * [DELTA] (2026-11-14) DOS BITS POR VOXEL, NO UN BIT.
+     *
+     * <p><b>QUE CAMBIA Y POR QUE.</b> Antes un voxel era solido o no lo era (`canOcclude`). Con eso,
+     * una CAPA DE NIEVE (1/8 de bloque) tapaba la luz como un bloque entero y una LOSA (1/2) tambien
+     * => el General lo reporto: <i>"LUMINA los toma como bloques completos"</i>. Ahora cada voxel
+     * guarda una OPACIDAD de 4 niveles (0..3) y el march la multiplica por celda cruzada: una capa
+     * de nieve atenua, no bloquea. (o_O)</p>
+     *
+     * <p><b>EL PRECIO.</b> 4096 voxeles x 2 bits = 8192 bits = 128 longs = 1 KB por seccion (el
+     * doble de los 512 B de antes). La cache baja de 8192 a 2048 secciones => 2 MB, que es MENOS que
+     * los 4 MB de la version de un bit. El buffer de GPU pasa de 128 KB a 256 KB. (o_-)</p>
+     */
+    public static final int LONGS_PER_SECTION = 128;
+    /** 128 longs x 8 bytes = 1024 B por seccion. */
     public static final int BYTES_PER_SECTION = LONGS_PER_SECTION * 8;
+
+    /**
+     * [DELTA] (2026-11-14) LOS CUATRO NIVELES DE OPACIDAD.
+     *
+     * <p>El codigo sale de la GEOMETRIA del bloque (el volumen de su forma), no de
+     * `state.canOcclude()`, que solo dice "tapa o no tapa". Ver {@link #codigoPorVolumen}. (o_-)</p>
+     */
+    public static final int NADA = 0;
+    public static final int FINO = 1;
+    public static final int MEDIO = 2;
+    public static final int OPACO = 3;
+
+    /**
+     * [DELTA] (2026-11-14) LA TRANSMITANCIA POR CELDA, EN 0..255 (punto fijo).
+     *
+     * <p>Entera a proposito: el horneado se compara contra el espejo de CPU con un checksum EXACTO
+     * (sonda `[FieldProbe]`), y con floats la comparacion seria una tolerancia, que es justo lo que
+     * esconde el bug. El espejo GLSL usa los MISMOS cuatro numeros
+     * (`organellium_occlusion.glsl`, `ORG_TRANS`). (o_O)</p>
+     *
+     * <p>Los valores: 255 = no atenua; 232 = un bloque fino (capa de nieve, ~9 %); 128 = medio
+     * bloque (losa, escalera: la mitad del volumen); 0 = cubo lleno (tapa). (o_-)</p>
+     */
+    public static final int[] TRANSMITANCIA = {255, 232, 128, 0};
 
     private static final int SIDE = 16;
     private static final int SIDE_MASK = SIDE - 1;
@@ -59,12 +98,14 @@ public final class VoxelOccupancy {
     private static final Long2ObjectMap<long[]> SECTIONS = new Long2ObjectOpenHashMap<>();
 
     /**
-     * Tope de secciones cacheadas. 8192 secciones x 512 B = 4 MB: el radio de luz maximo (512 bloques
-     * de lado) NO entra entero, pero el presupuesto de luz no lo necesita (la luz puntual es local).
-     * La eviccion es por DISTANCIA a la camara, ⊘por orden de insercion: lo lejano es lo que sobra.
+     * Tope de secciones cacheadas. Con 1 KB por seccion (2 bits por voxel), 2048 secciones son
+     * <b>2 MB</b>: MENOS que los 4 MB de la version de un bit (8192 x 512 B). El radio de luz maximo
+     * (512 bloques de lado) NO entra entero, pero el presupuesto de luz no lo necesita (la luz
+     * puntual es local). La eviccion es por DISTANCIA a la camara, ⊘por orden de insercion: lo
+     * lejano es lo que sobra. (o_-)
      */
     private static final int BUDGET =
-            Integer.getInteger("organellium.light.occupancy.budget", 8192);
+            Integer.getInteger("organellium.light.occupancy.budget", 2048);
 
     /** Kill-switch (patron del proyecto: prefijo `?` = default TRUE, `-D...=false` lo apaga). */
     public static final boolean ENABLED =
@@ -86,24 +127,35 @@ public final class VoxelOccupancy {
     }
 
     /**
-     * @return {@code true} si el bloque en esa posicion de MUNDO ocluye luz.
+     * @return {@code true} si el bloque en esa posicion de MUNDO tapa la luz del todo (codigo
+     *         {@link #OPACO}).
      */
     public static boolean isSolid(LevelReader level, int x, int y, int z) {
+        return opacidad(level, x, y, z) >= OPACO;
+    }
+
+    /**
+     * [DELTA] (2026-11-14) LA OPACIDAD DE UN BLOQUE DEL MUNDO, en 0..3.
+     *
+     * <p>Es la consulta nueva del motor: `isSolid` es solo `>= OPACO`. El march de oclusion la usa
+     * para ATENUAR (una losa deja pasar la mitad) en vez de para cortar en seco. (o_-)</p>
+     */
+    public static int opacidad(LevelReader level, int x, int y, int z) {
         if (!ENABLED) {
-            return false;
+            return NADA;
         }
         queries++;
         long[] section = section(level, SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(y),
                 SectionPos.blockToSectionCoord(z));
         if (section == null || section == EMPTY) {
-            return false;
+            return NADA;
         }
         int idx = ((y & SIDE_MASK) << 8) | ((z & SIDE_MASK) << 4) | (x & SIDE_MASK);
-        return (section[idx >>> 6] & (1L << (idx & 63))) != 0L;
+        return (int) ((section[idx >>> 5] >>> ((idx & 31) * 2)) & 3L);
     }
 
-    /** uint32 por seccion: 4096 bits / 32. El shader lee `uint`, ⊘`uint64`. */
-    public static final int WORDS32_PER_SECTION = 128;
+    /** uint32 por seccion: 8192 bits / 32. El shader lee `uint`, ⊘`uint64`. */
+    public static final int WORDS32_PER_SECTION = 256;
 
     /**
      * Copia una seccion como WORDS DE 32 BITS (lo que lee el shader).
@@ -112,6 +164,10 @@ public final class VoxelOccupancy {
      * longs obligaria a la extension de aritmetica de 64 bits a cambio de nada. El par
      * {@code (int) w} / {@code (int)(w >>> 32)} es la vista little-endian del long, que es lo que un
      * arreglo de {@code uint} ve del otro lado.
+     *
+     * <p>[DELTA] (2026-11-14): son 256 palabras (2 bits por voxel, 16 voxeles por palabra), no 128.
+     * El empaquetado del shader es {@code word = idx >> 4} y {@code shift = (idx & 15) * 2}, que cae
+     * exactamente en la mitad baja/alta de cada long. (o_-)</p>
      *
      * @return {@code false} si la seccion ⊘esta disponible (chunk ⊘cargado)
      */
@@ -146,14 +202,22 @@ public final class VoxelOccupancy {
         SECTIONS.put(key, built);
         builds++;
         if (built != EMPTY) {
-            for (long w : built) {
-                solidBits += Long.bitCount(w);
+            // [DELTA] (2026-11-14): con 2 bits por voxel ya no vale `Long.bitCount` (contaria codigos
+            // de 2 bits como si fueran bits sueltos). Se cuentan los VOXELES que tapan algo. (o_-)
+            for (int i = 0; i < built.length; i++) {
+                long w = built[i];
+                while (w != 0L) {
+                    if ((w & 3L) != 0L) {
+                        solidBits++;
+                    }
+                    w >>>= 2;
+                }
             }
         }
         return built;
     }
 
-    /** Construye el bitmask leyendo el chunk del nivel. Devuelve {@link #EMPTY} si la seccion es aire. */
+    /** Construye la seccion leyendo el chunk del nivel. Devuelve {@link #EMPTY} si no hay nada que tape. */
     private static long[] build(LevelReader level, int sx, int sy, int sz) {
         // [DELTA] LUMINA (2026-10-21): LAS SOMBRAS DE BLOQUES OFF = la grilla de solidez va VACIA
         // => `solidRel` (el include compartido) no encuentra nada solido => NINGUN compute ocluye
@@ -163,8 +227,7 @@ public final class VoxelOccupancy {
         // POR QUE ESTE PUNTO Y NO OTRO: la grilla de solidez es la UNICA fuente de oclusion de todo
         // el motor (los 5 computes leen el MISMO include, `organellium_occlusion.glsl`) => vaciarla
         // aqui apaga las sombras de bloques de una vez, sin tocar ningun shader y sin desincronizar
-        // el espejo de CPU (`VoxelOcclusion.occluded`, que usa ESTA MISMA cache) => la sonda de
-        // paridad sigue viendo lo mismo que la GPU.
+        // el espejo de CPU (`VoxelOcclusion`, que usa ESTA MISMA cache).
         if (!team.visceral.organellium.glue.config.LuminaConfig.blockShadowsEnabled()) {
             return EMPTY;
         }
@@ -186,11 +249,10 @@ public final class VoxelOccupancy {
             for (int z = 0; z < SIDE; z++) {
                 for (int x = 0; x < SIDE; x++) {
                     BlockState state = sec.getBlockState(x, y, z);
-                    // `canOcclude` es el mismo predicado que usa la propagacion de luz de vanilla para
-                    // "esto tapa": una losa, una escalera o una hoja NO ocultan la cara completa.
-                    if (state.canOcclude()) {
+                    int codigo = codigoDe(state, level, (sx << 4) + x, (sy << 4) + y, (sz << 4) + z);
+                    if (codigo != NADA) {
                         int idx = (y << 8) | (z << 4) | x;
-                        out[idx >>> 6] |= 1L << (idx & 63);
+                        out[idx >>> 5] |= (long) codigo << ((idx & 31) * 2);
                         any = true;
                     }
                 }
@@ -198,6 +260,98 @@ public final class VoxelOccupancy {
         }
         return any ? out : EMPTY;
     }
+
+    /**
+     * [DELTA] (2026-11-14) LA OPACIDAD DE UN ESTADO, DE 0 A 3, SACADA DE SU GEOMETRIA.
+     *
+     * <p><b>EL BUG QUE ARREGLA</b> (el reporte del General: "LUMINA toma los medios bloques como
+     * bloques completos"): la version de un bit preguntaba `state.canOcclude()`, y una CAPA DE NIEVE
+     * responde <b>true</b> (su `canOcclude` es el de por defecto; lo que no es full-block es su
+     * FORMA). Resultado: 2/16 de bloque tapaban la luz como un cubo de 16/16. Medido en el codigo de
+     * vanilla: `SnowLayerBlock` no llama `noOcclusion()` y su forma es la caja de las capas
+     * (`SHAPE_BY_LAYER`), asi que la unica forma correcta de clasificarlo es el VOLUMEN. (o_O)</p>
+     *
+     * <p><b>LA CLASIFICACION</b> (los mismos cortes para todo el juego, ver {@link #codigoPorVolumen}):
+     * vidrio/hojas/agua de planta = 0 (no ocluyen, igual que antes: `canOcclude` en false); cubo
+     * lleno = {@link #OPACO}; losa (0,5) y escalera (0,75) = {@link #MEDIO}; capa de nieve, alfombra,
+     * valla = {@link #FINO}. La CACHE es por estado: la forma de oclusion de vanilla es funcion del
+     * ESTADO (una valla lleva sus conexiones dentro; una losa, su tipo), asi que un estado se
+     * clasifica UNA vez. Si algun bloque exotico dependiera del MUNDO, el error seria una atenuacion
+     * de mas o de menos en ESE bloque, nunca un hueco. (⌒‿⌒)</p>
+     */
+    public static int codigoDe(BlockState state, LevelReader level, int x, int y, int z) {
+        if (state.isAir()) {
+            return NADA;
+        }
+        // El mismo primer filtro de antes: vidrio, hojas, plantas y agua de mar no son oclusores.
+        if (!state.canOcclude()) {
+            return NADA;
+        }
+        // Cubo lleno: la respuesta de vanilla (`isSolidRender` = canOcclude + forma llena), cacheada
+        // en el propio BlockState. Es el caso del 95 % del terreno y no llega a tocar la forma.
+        POS.set(x, y, z);
+        if (state.isSolidRender(level, POS)) {
+            return OPACO;
+        }
+        Integer cacheado = CODIGOS.get(state);
+        if (cacheado != null) {
+            return cacheado;
+        }
+        int codigo = codigoPorVolumen(volumenDeForma(state.getOcclusionShape(level, POS)));
+        CODIGOS.put(state, codigo);
+        return codigo;
+    }
+
+    /**
+     * [DELTA] (2026-11-14) EL VOLUMEN DE UNA FORMA, en fraccion del bloque (0..1).
+     *
+     * <p>Se suman las CAJAS (`toAabbs`), no la envolvente: la envolvente de una valla es casi un
+     * cubo (el poste mas los travesanos llegan a las seis caras) y clasificarla por la envolvente la
+     * volveria opaca, que es exactamente el error que se quiere evitar. (o_-)</p>
+     */
+    public static double volumenDeForma(VoxelShape forma) {
+        if (forma == null || forma.isEmpty()) {
+            return 0.0;
+        }
+        double total = 0.0;
+        for (AABB caja : forma.toAabbs()) {
+            double dx = Math.min(16.0, caja.maxX) - Math.max(0.0, caja.minX);
+            double dy = Math.min(16.0, caja.maxY) - Math.max(0.0, caja.minY);
+            double dz = Math.min(16.0, caja.maxZ) - Math.max(0.0, caja.minZ);
+            if (dx > 0.0 && dy > 0.0 && dz > 0.0) {
+                total += dx * dy * dz;
+            }
+        }
+        return total / 4096.0;
+    }
+
+    /**
+     * [DELTA] (2026-11-14) EL VOLUMEN A LOS CUATRO CODIGOS. Puro, para poder probarlo sin registro
+     * de bloques (`VoxelOccupancyMediosTest`): en JUnit `BLOCK_STATE_REGISTRY` esta vacio (landmine
+     * 46), asi que la parte que se prueba es esta y {@link #volumenDeForma}, no `Blocks.SNOW`. (o_-)
+     *
+     * <p>Los cortes: por debajo de 0,02 es ruido (una seta, un cable) y no atenua; hasta 0,375 es
+     * FINO (capa de nieve de 1 a 3, alfombra, valla); hasta 0,80 es MEDIO (losa, escalera, nieve de
+     * 4 a 6); por encima es OPACO (bloque entero o nieve de 7, que ya es una tapa). (⌒‿⌒)</p>
+     */
+    public static int codigoPorVolumen(double volumen) {
+        if (volumen <= 0.02) {
+            return NADA;
+        }
+        if (volumen < 0.375) {
+            return FINO;
+        }
+        if (volumen < 0.80) {
+            return MEDIO;
+        }
+        return OPACO;
+    }
+
+    /** Posicion de trabajo para pedir formas (una sola, no una por bloque: 4096 por seccion). (o_-) */
+    private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
+
+    /** Cache estado -> codigo. La forma de oclusion de vanilla no depende de la posicion. (o_-) */
+    private static final java.util.Map<BlockState, Integer> CODIGOS = new java.util.HashMap<>();
 
     /** Descarta la seccion mas lejana a la camara. */
     private static void evictFarthest() {
@@ -288,6 +442,7 @@ public final class VoxelOccupancy {
     /** Vacia la cache (cambio de mundo / desconexion). */
     public static void clear() {
         SECTIONS.clear();
+        CODIGOS.clear();
         solidBits = 0;
         queries = 0;
         builds = 0;

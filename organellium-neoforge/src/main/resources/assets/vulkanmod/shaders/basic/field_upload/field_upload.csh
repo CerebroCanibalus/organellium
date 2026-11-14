@@ -59,10 +59,11 @@ void main() {
     }
     int tileX = int(slot) % TILES_PER_ROW;
     int tileY = int(slot) / TILES_PER_ROW;
-    int lx = s & 7;
-    int lz = (s >> 3) & 7;
-    int ly = (s >> 6) & 7;
-    ivec2 texel = ivec2(tileX * TILE_W + ly * 8 + lx, tileY * TILE_H + lz);
+    // [DELTA] (2026-11-14) el decode y el texel siguen las constantes del alta resolucion.
+    int lx = s & LATTICE_MASK;
+    int lz = (s >> LATTICE_LOG) & LATTICE_MASK;
+    int ly = (s >> (2 * LATTICE_LOG)) & LATTICE_MASK;
+    ivec2 texel = ivec2(tileX * TILE_W + ly * LATTICE + lx, tileY * TILE_H + lz);
     uint v = data[s];
     imageStore(fieldA, texel, uvec4(v & 255u, (v >> 8) & 255u, (v >> 16) & 255u, (v >> 24) & 255u));
 }

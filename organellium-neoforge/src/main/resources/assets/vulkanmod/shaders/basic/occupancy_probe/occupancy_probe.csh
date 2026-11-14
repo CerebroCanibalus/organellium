@@ -16,7 +16,10 @@ layout (local_size_x = 64) in;
 // el layout del pipeline es una API que no se puede verificar sin otra corrida. A cambio, Java
 // ASSERTA que su SLOTS vale 256 (si alguien cambia la caja, el build lo dice -- ver VoxelOccupancyProbe).
 const uint SLOTS = 256u;
-const uint WORDS_PER_SLOT = 128u;
+// [DELTA] (2026-11-14) 256 palabras por slot (2 bits por voxel), no 128. El probe sigue siendo
+// generico (suma, popcount y palabras no cero), asi que el checksum de la CPU solo tiene que
+// recorrer el MISMO numero de palabras: `VoxelOccupancyBuffer.checksum`.
+const uint WORDS_PER_SLOT = 256u;
 
 layout (std430, binding = 0) readonly buffer OccupancyData {
     uint words[];
