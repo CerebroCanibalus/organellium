@@ -202,7 +202,40 @@ vec4 orgLadder(vec3 local, float prof) {
  * 15 bloques de la antorcha). Si se cambian de golpe, se ve un ANILLO. Con el fade, la zona se
  * equlibra entre las dos autoridades y el anillo no existe.
  */
+/** Declaracion adelantada: GLSL no tiene prototipos implicito (usa antes de definir = error). (o_-) */
+vec4 orgFieldMaskCore(vec3 blockWorld, float prof, bool escalera);
+
+/**
+ * [DELTA] (2026-11-14) EL CAMINO CON PROFUNDIDAD: LA CAJA + LA ESCALERA. Es el del TERRENO.
+ *
+ * <p>`prof` es la profundidad de VISTA (`gl_Position.w`), la misma que guarda el depth buffer: una
+ * pared que cubre la pantalla tiene el mismo nivel en toda su superficie (con la distancia radial las
+ * esquinas se degradaban antes).</p>
+ */
 vec4 orgFieldMask(vec3 blockWorld, float prof) {
+    return orgFieldMaskCore(blockWorld, prof, true);
+}
+
+/**
+ * [DELTA] (2026-11-14) EL CAMINO SIN PROFUNDIDAD: **SOLO LA CAJA** (la niebla y el modo debug).
+ *
+ * <p><b>POR QUE LA NIEBLA NO USA LA ESCALERA</b> (medido el 2026-11-14): la niebla es un efecto de
+ * PANTALLA y sus rayos cruzan medio mundo; con la escalera metida ahi, una lava a 110 bloques te
+ * teñia el CIELO entero de naranja a medianoche (el A/B dio **84 % de los pixeles** cambiados y el
+ * cielo pasando de gris oscuro a naranja). La niebla se queda con el near tier (el aire que rodea al
+ * jugador) y la escalera habla SOLO en la geometria, que es donde la profundidad existe.</p>
+ */
+vec4 orgFieldMaskCerca(vec3 blockWorld) {
+    return orgFieldMaskCore(blockWorld, 1.0, false);
+}
+
+/** El camino viejo de una sola llamada (lo usan la niebla y el debug): solo la caja. (o_-) */
+vec4 orgFieldMask(vec3 blockWorld) {
+    return orgFieldMaskCerca(blockWorld);
+}
+
+/** El cuerpo compartido. `escalera = false` = solo la caja (fuera de ella, 0 como siempre). (o_-) */
+vec4 orgFieldMaskCore(vec3 blockWorld, float prof, bool escalera) {
     if (u_OrgField.w <= 0.0) {
         return vec4(0.0);
     }
@@ -232,7 +265,11 @@ vec4 orgFieldMask(vec3 blockWorld, float prof) {
     // PROFUNDIDAD DE VISTA. Fuera de la rejilla de la escalera tambien devuelve 0 (sin dato).
     if (rel.x < 0.0 || rel.y < 0.0 || rel.z < 0.0
             || rel.x >= ext.x || rel.y >= ext.y || rel.z >= ext.z) {
-        return orgLadder(rel, prof);
+        // [DELTA] (2026-11-14) fuera de la caja: la escalera SOLO en el camino que tiene profundidad.
+        // La niebla y el debug devuelven 0 (el comportamiento de siempre: ahi manda el lightmap).
+        // El alfa 1 = "aqui manda nuestro campo" (fuera de la caja no hay termino de vanilla que
+        // mezclar: el bloque de vanilla muere a 15 bloques del emisor y esto es la luz lejana).
+        return escalera ? vec4(orgLadder(rel, prof).rgb, 1.0) : vec4(0.0);
     }
     // Fade del borde: 8 bloques. Es lo que hace que la transicion campo -> vanilla sea continua.
     float edge = min(min(min(rel.x, ext.x - rel.x), min(rel.y, ext.y - rel.y)),
@@ -265,23 +302,14 @@ vec4 orgFieldMask(vec3 blockWorld, float prof) {
     }
     // [DELTA] (2026-11-14) EL BORDE NO CAE AL GRIS: en los ultimos 8 bloques se mezcla con la
     // ESCALERA (que a esa profundidad vale casi lo mismo) => el color no se corta en un anillo.
-    if (fade < 1.0) {
+    // Solo en el camino de la GEOMETRIA (la niebla no la usa, ver `orgFieldMaskCerca`).
+    if (escalera && fade < 1.0) {
         light = mix(orgLadder(rel, prof).rgb, light, fade);
     }
-    return vec4(light, 1.0);
-}
-
-/**
- * [DELTA] (2026-11-14) EL CAMINO SIN PROFUNDIDAD (la niebla y el modo debug).
- *
- * <p>El vertex del terreno pasa `gl_Position.w`, que ES la profundidad de vista. La niebla y el
- * debug no la tienen por vertice, asi que usan la distancia RADIAL: es una aproximacion, y en la
- * niebla no se nota (su color es de baja frecuencia y la niebla tapa justo donde la diferencia
- * importaria). <b>OJO</b>: la luz del terreno SIEMPRE va por el camino con profundidad; si algun dia
- * se cambia esto por el camino radial en el terreno, vuelven los anillos en las esquinas.</p>
- */
-vec4 orgFieldMask(vec3 blockWorld) {
-    return orgFieldMask(blockWorld, length(blockWorld));
+    // [DELTA] (2026-11-14) EL ALFA VUELVE A SER `fade` (era `1.0` por error y rompia la
+    // composicion DENTRO de la caja: el terreno dejaba de mezclar con el termino de bloque de
+    // vanilla en TODO el interior => cambiaba el 100 % del suelo cercano en el A/B).
+    return vec4(light, fade);
 }
 
 /**
