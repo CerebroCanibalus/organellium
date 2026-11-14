@@ -56,6 +56,12 @@ public final class EngineAutoConfig {
                 LOGGER.info("[AutoConfig] primera jugada: perfil de hardware escrito en {} (cores={}, heapMax={}MB)",
                         path.getFileName(), cores(), Runtime.getRuntime().maxMemory() >> 20);
             }
+            else {
+                // [DELTA] (2026-11-13) INSTALACION EXISTENTE: anadir las claves del stack
+                // validado que falten, sin tocar ni una que el jugador ya tenga. Sin esto, la
+                // mejora solo la veria una instalacion nueva, y el 99 % no lo es. (o_-)
+                ensureStackKeys(path);
+            }
             applyIfAbsent(path);
             warnIfHeapLow();
         } catch (Throwable t) {
@@ -165,7 +171,62 @@ public final class EngineAutoConfig {
         p.setProperty("organellium.fastnoise", "true");
         p.setProperty("organellium.smoothSending", "true");
         p.setProperty("ferrumius.enabled", "true");
+        // [DELTA] (2026-11-13) EL STACK VALIDADO. Medido en r8, 289 chunks, maquina limpia:
+        // 63,35 ch/s, la mejor tasa del proyecto, con NOISE un 82,5 % mas barato.
+        // Ver docs/plans/stacks.md y docs/perf/ab-ledger.md (entrada 13-11 noche bis). (^o^)
+        p.putAll(stackProfile(cores));
         return p;
+    }
+
+    /**
+     * [DELTA] (2026-11-13) Las claves del STACK VALIDADO, en un solo sitio. (^o^)
+     *
+     * <p><b>MEDIDO</b> (13-11, pregen r8, 289 chunks, maquina limpia, 2 reps):
+     * {@code pastor.bomba} + {@code coral.reglas} + {@code coral.barba} dan <b>63,35 ch/s</b>
+     * -la mejor tasa del proyecto, el registro anterior era 62,0- y {@code NOISE} cae de
+     * 1,021 a 0,179 ms (-82,5 %). Con otro programa usando la GPU, el mismo brazo daba
+     * 31-44 ch/s: el ruido costaba ~50 %.</p>
+     *
+     * <p><b>La bomba va gateada por nucleos</b>: son {@code APC-1} hilos mas de worldgen, y
+     * por debajo de {@value #MOTOR_MIN_CORES} no hay donde ponerlos. (mu_mu)</p>
+     */
+    static Properties stackProfile(int cores) {
+        Properties p = new Properties();
+        p.setProperty("organellium.coral.enabled", "true");
+        p.setProperty("organellium.coral.reglas", "true");
+        p.setProperty("organellium.coral.barba", "true");
+        p.setProperty("organellium.pastor.bomba", Boolean.toString(cores >= MOTOR_MIN_CORES));
+        return p;
+    }
+
+    /**
+     * [DELTA] (2026-11-13) ANIADE las claves del stack que FALTEN. Nunca sobrescribe un valor
+     * existente: el contrato de "el jugador manda" sigue intacto, lo unico que cambia es que
+     * el archivo ya no se queda congelado en el perfil de la version con la que nacio. (o_-)
+     */
+    static void ensureStackKeys(Path path) throws IOException {
+        Properties stack = stackProfile(cores());
+        java.util.List<String> lines = Files.readAllLines(path);
+        boolean changed = false;
+        for (String key : stack.stringPropertyNames()) {
+            String prefix = key + "=";
+            boolean present = false;
+            for (String line : lines) {
+                if (line.trim().startsWith(prefix)) {
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) {
+                lines.add(key + "=" + stack.getProperty(key));
+                changed = true;
+                LOGGER.info("[AutoConfig] stack: clave nueva {}={} (no existia en el archivo)",
+                        key, stack.getProperty(key));
+            }
+        }
+        if (changed) {
+            Files.writeString(path, String.join("\n", lines) + "\n");
+        }
     }
 
     /**
@@ -176,7 +237,8 @@ public final class EngineAutoConfig {
         Properties profile = detectProfile(cores(), detectEngine());
         StringBuilder sb = new StringBuilder();
         sb.append("# Organellium - configuracion de motor (auto-generada en la PRIMERA JUGADA).\n");
-        sb.append("# Este archivo se escribe UNA SOLA vez; Organellium jamas lo vuelve a escribir.\n");
+        sb.append("# Organellium NUNCA cambia un valor que pongas aqui. Solo puede ANIADIR\n");
+        sb.append("# claves nuevas del stack cuando una version trae una mejora medida.\n");
         sb.append("# Edite libremente: lo que ponga aqui manda (los flags -D explicitos tienen\n");
         sb.append("# prioridad sobre este archivo). Borrarlo = pedir re-auto-tune en el proximo\n");
         sb.append("# arranque. Claves: cualquier system property organellium.* / ferrumius.*.\n");
