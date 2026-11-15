@@ -54,6 +54,13 @@ layout (binding = 10) uniform sampler2D Sampler10;
 // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (1 byte por BLOQUE). Despues del UBO
 // porque usa `u_OrgField`/`u_OrgFieldSec`, y despues de `Sampler10`.
 #include "organellium_shadow.glsl"
+// [DELTA] (2026-11-15) LUMINA DISPERSA: el contrato de la tabla de bricks (paso C1).
+// AQUI TODAVIA NO SE USA: el paso que lo usa lee la tabla por un sampler nuevo (binding 11) y va con
+// su flag apagado y su medida de `terreno`. Se incluye YA por una razon concreta: asi el gate
+// `terrainShadersCompileToSpirv` compila el espejo y un error de GLSL en el aparece en JUnit, no el dia
+// que se encienda (landmine 102: un camino escrito y apagado no existe). La puerta `BrickContractTest`
+// comprueba ademas que este `#include` sigue aqui.
+#include "organellium_brick.glsl"
 
 
 layout (location = 0) out float vertexDistance;
