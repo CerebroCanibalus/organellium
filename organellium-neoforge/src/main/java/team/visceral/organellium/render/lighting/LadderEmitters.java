@@ -100,9 +100,24 @@ public final class LadderEmitters {
     /** La lista publicada vino del DISCO y manda hasta que la primera vuelta la reemplace. */
     private static boolean sembradoDelDisco;
     private static long ultimoGuardadoMs;
-    /** El volcado (10 KB) y las alturas (16 KB): buffers reusados, no se reservan por escritura. */
+    /** El volcado de emisores (10 KB). Depende solo de constantes de ESTA clase => seguro arriba. */
     private static final int[] CACHE_EMISORES = new int[MAX * INTS];
-    private static final int[] CACHE_ALTURAS = new int[LadderHeights.TEXELES];
+    /**
+     * [DELTA] (2026-11-15) LAS ALTURAS NO SE RESERVAN EN LA CABECERA. MEDIDO (regresion propia,
+     * cazada por la telemetria en la primera corrida): `LadderEmitters` se inicializa ANTES que
+     * `LadderHeights` (que lee `RADIO` de aqui), asi que un `new int[LadderHeights.TEXELES]` como
+     * campo estatico disparaba la inicializacion de `LadderHeights` con `RADIO` TODAVIA a 0 =>
+     * `LADO = 2*0+1 = 1` => el mapa de alturas quedaba de **un texel** y la oclusion de la luz lejana
+     * se apagaba EN SILENCIO (log: `lado=1 texeles=1/1`). Reservarlo al primer uso rompe el ciclo.
+     */
+    private static int[] cacheAlturas;
+
+    private static int[] alturasCache() {
+        if (cacheAlturas == null) {
+            cacheAlturas = new int[LadderHeights.TEXELES];
+        }
+        return cacheAlturas;
+    }
 
     private LadderEmitters() {
     }
@@ -341,12 +356,12 @@ public final class LadderEmitters {
     private static void cargarDelDisco() {
         sembradoDelDisco = false;
         Path dir = OrganelliumFieldCache.dir();
-        int n = LadderCache.cargar(dir, CACHE_EMISORES, CACHE_ALTURAS);
+        int n = LadderCache.cargar(dir, CACHE_EMISORES, alturasCache());
         if (n < 0) {
             // Sin fichero (primera vez en este mundo) o de otra version: se barre como siempre.
             return;
         }
-        LadderHeights.importar(CACHE_ALTURAS);
+        LadderHeights.importar(alturasCache());
         IntBuffer dst = STAGING_I[publicado];
         for (int i = 0; i < n * INTS; i++) {
             dst.put(i, CACHE_EMISORES[i]);
@@ -373,8 +388,8 @@ public final class LadderEmitters {
         if (dir == null) {
             return;
         }
-        LadderHeights.exportar(CACHE_ALTURAS);
-        if (LadderCache.guardar(dir, count, STAGING_I[publicado], CACHE_ALTURAS)) {
+        LadderHeights.exportar(alturasCache());
+        if (LadderCache.guardar(dir, count, STAGING_I[publicado], alturasCache())) {
             ultimoGuardadoMs = ahora;
             guardados++;
         }

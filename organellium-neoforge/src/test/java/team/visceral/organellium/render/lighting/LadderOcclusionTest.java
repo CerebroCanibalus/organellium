@@ -37,9 +37,29 @@ class LadderOcclusionTest {
         }
     }
 
+    /**
+     * [DELTA] (2026-11-15) LA REGRESION DE LA INICIALIZACION CIRCULAR (cazada por la telemetria).
+     *
+     * <p>`LadderHeights` calcula `LADO = 2*LadderEmitters.RADIO + 1`. La primera version de la
+     * persistencia reservaba en `LadderEmitters` un `new int[LadderHeights.TEXELES]` como campo
+     * estatico: eso disparaba la inicializacion de `LadderHeights` ANTES de que `RADIO` estuviera
+     * asignado => `LADO = 1` => el mapa de alturas de UN texel y la oclusion de la luz lejana
+     * apagada, sin un solo error. El log lo delato: `escalera-alturas: lado=1 texeles=1/1`.</p>
+     *
+     * <p>El invariante que se fija aqui: `LADO` sigue al radio, se inicialice quien se inicialice
+     * primero. (x_x)</p>
+     */
     @Test
-    void unaMontanaTapaLaLuzLejana() {
-        // Una cresta de 120 bloques en la columna z = 6 (bloques 96..111), entre los dos puntos.
+    void elMapaDeAlturasSigueAlRadioYNoSeQuedaEnUnTexel() {
+        assertEquals(2 * LadderEmitters.RADIO + 1, LadderHeights.LADO,
+                "LADO tiene que ser 2*RADIO+1: si no, se inicializo con RADIO a 0");
+        assertEquals(LadderHeights.LADO * LadderHeights.LADO, LadderHeights.TEXELES);
+        assertTrue(LadderHeights.TEXELES >= 25,
+                "un mapa de 1 texel es la oclusion apagada en silencio (paso el 2026-11-15)");
+    }
+
+    @Test
+    void unaMontanaTapaLaLuzLejana() {        // Una cresta de 120 bloques en la columna z = 6 (bloques 96..111), entre los dos puntos.
         for (int cx = -10; cx <= 10; cx++) {
             LadderHeights.fijarAltura(cx, 6, 120);
         }
