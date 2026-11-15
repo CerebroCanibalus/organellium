@@ -56,6 +56,14 @@ public final class VulkanDynLightFeed {
         if (!VULKAN || event.getStage() != RenderLevelStageEvent.Stage.AFTER_SKY) {
             return;
         }
+        // [DELTA] (2026-11-14) EL MEDIDOR DE FRAME, AQUI PORQUE ESTE PUNTO CORRE UNA VEZ POR FRAME (el
+        // propio javadoc de la clase lo dice) y `OrganelliumField.tick` ya cuelga de aqui: el
+        // intervalo entre dos pasadas es el intervalo real del frame, con la espera de GPU y el GC
+        // dentro. Se engancha aqui y NO en `DefaultMainPass` porque ese fichero es del track
+        // RENDER-VULKAN (landmine 47: no se commitea trabajo ajeno).
+        if (team.visceral.organellium.render.sonda.Perfil.ON) {
+            team.visceral.organellium.render.sonda.Perfil.frame();
+        }
 
         float[] dyn = DynLightSource.update(event.getModelViewMatrix());
         DynLightUniforms.update();

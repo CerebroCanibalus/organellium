@@ -196,6 +196,9 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
                        ChunkRenderListIterable renderLists,
                        TerrainRenderPass renderPass,
                        CameraTransform camera) {
+        // [DELTA] (2026-11-14) EL MEDIDOR: cuanto tarda el submit del TERRENO (la pieza mas grande
+        // que se puede atribuir sin tocar el motor de vanilla).
+        long tPerfil = team.visceral.organellium.render.sonda.Perfil.t();
         RenderPipelineProfiler profiler = RenderPipelineProfiler.getInstance();
         profiler.beginFrame();
 
@@ -230,6 +233,7 @@ public class DefaultChunkRenderer extends ShaderChunkRenderer {
         }
 
         super.end(renderPass);
+        team.visceral.organellium.render.sonda.Perfil.suma(team.visceral.organellium.render.sonda.Perfil.TERRENO, tPerfil);
     }
 
     private void renderLegacy(ChunkShaderInterface shader,

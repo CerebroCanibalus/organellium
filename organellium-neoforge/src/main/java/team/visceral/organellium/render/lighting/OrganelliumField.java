@@ -747,6 +747,9 @@ public final class OrganelliumField {
         if (!ENABLED || cb == null) {
             return;
         }
+        // [DELTA] (2026-11-14) EL MEDIDOR: todo lo que cuesta el campo en este frame (ver `Perfil`).
+        // Se cierra en el `finally`, asi que tambien cuenta si algo lanza.
+        long tPerfil = team.visceral.organellium.render.sonda.Perfil.t();
         try {
             if (!ensureImage() || !ensurePipeline()) {
                 return;
@@ -805,7 +808,10 @@ public final class OrganelliumField {
             // hornear), y despues el horneado de las que no estan en el cache.
             int cachedBefore = cachedCount;
             uploadCached(cb);
+            long tHorneado = team.visceral.organellium.render.sonda.Perfil.t();
             bake(cb, range);
+            team.visceral.organellium.render.sonda.Perfil.suma(
+                    team.visceral.organellium.render.sonda.Perfil.HORNEADO, tHorneado);
             // [DELTA] P3 (2026-10-20): EL FAR TIER (el grafo de celdas con propagacion).
             //
             // EL ORDEN importa: (1) el near tier esta al dia (el horneado); (2) el far tier recalcula
@@ -869,9 +875,15 @@ public final class OrganelliumField {
                 splatsSaltados++;
             } else {
                 lastSplatFirma = (dynSources == 0) ? lastSplatFirma : DynLightSplatSources.firma();
+                long tSplat = team.visceral.organellium.render.sonda.Perfil.t();
                 splat(cb, dynSources);
+                team.visceral.organellium.render.sonda.Perfil.suma(
+                        team.visceral.organellium.render.sonda.Perfil.SPLAT, tSplat);
                 // [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO: la sombra suave (y el borde del charco).
+                long tBlur = team.visceral.organellium.render.sonda.Perfil.t();
                 blur(cb);
+                team.visceral.organellium.render.sonda.Perfil.suma(
+                        team.visceral.organellium.render.sonda.Perfil.BLUR, tBlur);
             }
             // [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD. Va DESPUES del splat porque escribe en
             // el COMPOSITO (que es lo que lee el vertex) y ANTES de `publishToShaders` (que lo deja en
@@ -885,7 +897,10 @@ public final class OrganelliumField {
             // [DELTA] (2026-11-14) EL MAPA DE ALTURAS de la escalera: la oclusion de la luz lejana (16 KB,
             // se sube solo cuando el barrido escribe algo nuevo).
             LadderHeights.upload(cb);
+            long tEscalera = team.visceral.organellium.render.sonda.Perfil.t();
             ladder(cb);
+            team.visceral.organellium.render.sonda.Perfil.suma(
+                    team.visceral.organellium.render.sonda.Perfil.ESCALERA, tEscalera);
             // [DELTA] (2026-11-14) SONDA DE LA ESCALERA, cada 3 s y SOLO si esta encendida: `n` = los
             // emisores que la escalera conoce (>0 = hay materia prima), `pasadas` = dispatches hechos,
             // `sucia` = le queda algun nivel por rehacer. Sin esta linea, "no se ve la luz lejos" no
@@ -956,6 +971,8 @@ public final class OrganelliumField {
             // verian numeros distintos y la latencia mediria 1 frame de mas. Con el contador al
             // final, "latencia=0" significa exactamente "el cambio se ve en el MISMO frame".
             frame++;
+            team.visceral.organellium.render.sonda.Perfil.suma(
+                    team.visceral.organellium.render.sonda.Perfil.CAMPO, tPerfil);
         }
     }
 

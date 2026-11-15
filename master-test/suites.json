@@ -58,6 +58,15 @@
       "timeoutSec": 300,
       "gate": "memDeltaPositive"
     },
+    "perfil": {
+      "description": "Perfil de frame: que pieza se lleva el tiempo (sonda [perfil], una linea cada 3 s) + tabla ordenada en el reporte",
+      "command": "gradlew.bat --offline :organellium-neoforge:runClient -Dorganellium.perfil=true -Dorganellium.benchmark.expected=true",
+      "preScript": "Prepare-ClientWorld",
+      "postScript": "Verify-Perfil",
+      "ignoreExitCode": true,
+      "timeoutSec": 900,
+      "gate": "perfilConEvidencia"
+    },
     "render": {
       "description": "Prueba de render (Vulkan/GL, LOD, cauce)",
       "command": "gradlew.bat --offline -Dorganellium.benchmark.expected=false :organellium-neoforge:runClient",
@@ -164,6 +173,10 @@
     "noOOM": {
       "type": "logAbsence",
       "pattern": "OutOfMemoryError"
+    },
+    "perfilConEvidencia": {
+      "type": "custom",
+      "check": "Verify-Perfil"
     },
     "noRenderErrors": {
       "type": "logAbsence",
