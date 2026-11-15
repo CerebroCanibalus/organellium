@@ -142,6 +142,35 @@ public final class BenchmarkAutoPilot {
     private int shotState;
     private int shotTick;
     private int shotIndex;
+
+    // ---- [DELTA] (2026-11-14) modo `perfil`: SESION LARGA E ILUMINADA para el medidor `[perfil]` ----
+    //
+    // POR QUE UN MODO NUEVO Y NO `screenshot` CON MUCHAS FOTOS: cada captura fuerza una
+    // sincronizacion con la GPU (`vkQueueWaitIdle`), y el medidor mide justo el intervalo del frame =>
+    // una foto por segundo metería un pico artificial en `max` y arrastraria el `p99`. El barrido no
+    // captura: solo mueve la camara y deja correr la sonda.
+    //
+    // POR QUE SE MUEVE Y NO SOLO GIRA: el composito DUERME cuando nada cambia (`SLEEP_ENABLED` mira
+    // `originMoved`), asi que una camara que solo rota deja el campo dormido y la sesion mediria
+    // 0,02 ms de luz: el experimento perfecto para no concluir nada. Trasladar la camara mueve la caja
+    // => hornea, sube emisores y despierta el splat. (o_O)
+    /** Segundos de barrido MEDIDO (request `sec=`). */
+    private volatile int perfilSec = 120;
+    /** Ticks que lleva el barrido. */
+    private int perfilTick;
+    /** Estado de la maquina del modo `perfil` (0 armar, 1 esperar, 2 escena, 3 asentar, 4 barrido). */
+    private int perfilState;
+    /** Centro de la orbita: la camara del `cam` (donde se construyo la escena). */
+    private double perfilCx;
+    private double perfilCy;
+    private double perfilCz;
+    /** Radio de la orbita en bloques: 16 cabe en el area pregenerada del banco (+-30). */
+    private static final double PERFIL_RADIO = 16.0;
+    /**
+     * Grados por tick: 0,5 => una vuelta cada 720 ticks (36 s) => ~2,8 bloques/s en el borde. Paso de
+     * jugador andando; ni teletransportes (que fuerzan sync) ni camara quieta (que duerme el campo).
+     */
+    private static final double PERFIL_GIRO = 0.5;
     // [DELTA] 2026-10-19: 1 = primera persona (default), 3 = tercera persona atras. La tercera es
     // OBLIGATORIA para que el sombreado de MODELO (L1) sea visible en la foto: en primera persona el
     // jugador no se ve.
@@ -561,6 +590,43 @@ public final class BenchmarkAutoPilot {
                 consumeRequestFile(req);
                 return true;
             }
+            // [DELTA] (2026-11-14) modo `perfil` - sesion LARGA e ILUMINADA para el medidor `[perfil]`.
+            //
+            // POR QUE EXISTE: la primera corrida del medidor duro 48,8 s y midio la CARGA DEL MUNDO
+            // (24-83 fps, `resto` = 80-92 %). Eso no dice como va el juego: lo dice una escena con
+            // luces, la camara moviendose y minutos de sesion. La escena la construye el request
+            // (`cmds=`) y el barrido lo hace este modo.
+            if ("perfil".equalsIgnoreCase(mode)) {
+                this.pendingMode = "perfil";
+                this.pendingSeed = seed;
+                this.pendingRegen = regen;
+                if (cam != null && !cam.isBlank()) {
+                    this.pendingCam = cam;
+                }
+                if (gamemode != null && !gamemode.isBlank()) {
+                    this.pendingGamemode = gamemode;
+                }
+                if (cmds != null) {
+                    this.pendingCmds = cmds;
+                }
+                if (daytime != null) {
+                    this.pendingDaytime = ((daytime % 24000L) + 24000L) % 24000L;
+                }
+                this.pendingWait = wait != null ? Math.max(20, Math.min(1200, wait)) : 120;
+                this.pendingSettle = settle != null ? Math.max(0, Math.min(1200, settle)) : 80;
+                this.perfilSec = sec != null ? Math.max(10, Math.min(600, sec)) : 120;
+                // Vista de JUEGO, no de foto: 8 chunks es lo que se juega en esta maquina y lo que el
+                // mundo del banco ya tiene pregenerado.
+                this.pendingView = view != null ? Math.max(2, Math.min(32, view)) : 8;
+                this.timeoutSec = (this.pendingWait + this.pendingCmds.length + this.pendingSettle
+                        + (long) this.perfilSec * 20L) / 20L + 180L;
+                LOGGER.info("Benchmark perfil request loaded: sec={} wait={} cmds={} settle={} view={} "
+                                + "seed={} timeout={}s (sin capturas: una foto fuerza sync de GPU)",
+                        this.perfilSec, this.pendingWait, this.pendingCmds.length, this.pendingSettle,
+                        this.pendingView, seed, this.timeoutSec);
+                consumeRequestFile(req);
+                return true;
+            }
             if ("pregen".equalsIgnoreCase(mode) && radius != null) {
                 this.pendingMode = "pregen";
                 this.pendingRadius = radius;
@@ -576,7 +642,8 @@ public final class BenchmarkAutoPilot {
                 return true;
             }
             LOGGER.warn("Benchmark request file {} unsupported (mode={}); supported: mode=pregen, "
-                    + "mode=lightstress, mode=live, mode=screenshot (flight/teleport removed 2026-09-19)",
+                    + "mode=lightstress, mode=live, mode=screenshot, mode=perfil "
+                    + "(flight/teleport removed 2026-09-19)",
                     req, mode);
         } catch (IOException e) {
             LOGGER.error("Could not read benchmark request file {}", req, e);
@@ -898,6 +965,176 @@ public final class BenchmarkAutoPilot {
         }
     }
 
+    /**
+     * [DELTA] (2026-11-14) modo {@code perfil}: la sesion que SI concluye.
+     *
+     * <p><b>QUE HACE</b>: arma la camara (hora, modo de juego, vista), construye la ESCENA con los
+     * comandos del request (luces de colores, lava, antorchas, pared blanca y mobs), deja asentar, y
+     * despues barre la camara en una orbita de {@link #PERFIL_RADIO} bloques durante
+     * {@code sec} segundos midiendo con la sonda {@code [perfil]}. Al terminar, sale.</p>
+     *
+     * <p><b>POR QUE ORBITA Y NO ROTA</b>: el composito duerme cuando nada cambia ({@code originMoved}),
+     * asi que una camara que solo gira deja el campo dormido y la sesion mediria 0,02 ms de luz. Mover
+     * la camara mueve la caja: hornea, sube emisores y despierta splat y blur.</p>
+     *
+     * <p><b>POR QUE NO CAPTURA</b>: cada captura fuerza una sincronizacion con la GPU y el medidor mide
+     * justo el intervalo del frame => una foto seria un pico artificial en {@code max}.</p>
+     *
+     * <p><b>POR QUE REINICIA LA SONDA</b> ({@link team.visceral.organellium.render.sonda.Perfil#reiniciar()}):
+     * sin eso la sesion mide tambien la carga del mundo (479 ms medidos con {@code campo=151}) y el p50
+     * de 3 minutos queda contaminado por los primeros 20 segundos.</p>
+     */
+    private void runPerfilMode(Minecraft mc) {
+        if (exiting) {
+            return;
+        }
+        if ((System.nanoTime() - startNanos) / 1_000_000_000L > timeoutSec) {
+            exiting = true;
+            LOGGER.warn("Benchmark perfil TIMEOUT after {}s - exiting anyway.", timeoutSec);
+            exitClient();
+            return;
+        }
+        switch (perfilState) {
+            case 0 -> {
+                if (mc.options.renderDistance().get() != effectiveView()) {
+                    mc.options.renderDistance().set(effectiveView());
+                }
+                // Una sesion larga sin foco se PAUSA al perder el foco y entonces no mide nada: en este
+                // modo la ventana puede quedarse atras mientras el que mira hace otra cosa. (o_-)
+                mc.options.pauseOnLostFocus = false;
+                if (mc.player == null || mc.player.connection == null || mc.level == null) {
+                    return;
+                }
+                mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+                // Sin nubes: son losas blancas a y=192 que se comen la escena (y tres diagnosticos
+                // equivocados, ver el modo `screenshot`).
+                mc.options.cloudStatus().set(net.minecraft.client.CloudStatus.OFF);
+                mc.player.connection.sendCommand("time set " + pendingDaytime);
+                if (pendingGamemode != null && !pendingGamemode.isBlank()) {
+                    mc.player.connection.sendCommand("gamemode " + pendingGamemode);
+                }
+                String cam = pendingCam;
+                if (cam == null || cam.isBlank()) {
+                    // Superficie real + 8: se ve el suelo y las luces que el request construye debajo.
+                    int bx = mc.player.getBlockX();
+                    int bz = mc.player.getBlockZ();
+                    int sy = mc.level.getHeight(
+                            net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, bx, bz);
+                    cam = String.format(java.util.Locale.ROOT, "%d %d %d 0 -10", bx, sy + 8, bz);
+                } else if (cam.indexOf('~') >= 0) {
+                    // [DELTA] (2026-11-14) EL `~` DEL REQUEST SE ANCLA AL SPAWN DEL MUNDO.
+                    //
+                    // POR QUE: el mundo del banco se REUTILIZA entre brazos del A/B, y la sesion
+                    // anterior deja al jugador al final de la orbita (16 bloques fuera). Con un `tp`
+                    // relativo a secas, el segundo brazo construia la arena 16 bloques mas alla, sobre
+                    // otro terreno: dos escenas distintas comparadas como si fueran la misma. Medido en
+                    // el primer par de corridas (landmine: un A/B con escenas distintas no es un A/B).
+                    var sp = mc.level.getSharedSpawnPos();
+                    mc.player.connection.sendCommand("tp @s " + sp.getX() + " " + sp.getY() + " " + sp.getZ() + " 0 0");
+                }
+                mc.player.connection.sendCommand("tp @s " + cam);
+                // Fuente en la MANO: sin ella `dynSources` es 0 y el splat solo corre cuando cambia la
+                // firma => la pieza medida seria la mitad del trabajo real.
+                String hand = System.getProperty("organellium.shot.hand", "");
+                if (!hand.isBlank()) {
+                    mc.player.connection.sendCommand(
+                            "item replace entity @s weapon.mainhand with " + hand);
+                }
+                LOGGER.info("[perfil] armado: hora={} cam={} wait={} cmds={} settle={} sec={} view={}",
+                        pendingDaytime, cam, pendingWait, pendingCmds.length, pendingSettle,
+                        perfilSec, effectiveView());
+                shotTick = 0;
+                perfilState = 1;
+            }
+            case 1 -> {
+                if (++shotTick >= pendingWait) {
+                    shotTick = 0;
+                    perfilState = 2;
+                }
+            }
+            // La ESCENA: un comando por tick (`wait N` = N ticks sin mandar nada). Mismo motivo que en
+            // el modo captura: un `fill` y un `setblock` en el mismo tick dejan el orden al azar.
+            case 2 -> {
+                if (waitTicks > 0) {
+                    waitTicks--;
+                } else if (shotTick < pendingCmds.length) {
+                    String cmd = pendingCmds[shotTick].trim();
+                    if (cmd.regionMatches(true, 0, "wait ", 0, 5)) {
+                        try {
+                            waitTicks = Math.max(0, Integer.parseInt(cmd.substring(5).trim()));
+                        } catch (NumberFormatException ignored) {
+                            waitTicks = 0;
+                        }
+                    } else if (!cmd.isEmpty() && mc.player != null && mc.player.connection != null) {
+                        mc.player.connection.sendCommand(cmd);
+                    }
+                    shotTick++;
+                } else {
+                    LOGGER.info("[perfil] escena aplicada: {} comandos", pendingCmds.length);
+                    shotTick = 0;
+                    perfilState = 3;
+                }
+            }
+            // ASENTAMIENTO: la recoleccion de emisores es AMORTIZADA (4 slots/frame de 256) y el rebote
+            // del far tier tarda `BOUNCE_SETTLE` frames en asentarse. Medir antes es medir el arranque.
+            case 3 -> {
+                if (++shotTick >= pendingSettle) {
+                    shotTick = 0;
+                    perfilCx = mc.player != null ? mc.player.getX() : 0.0;
+                    perfilCy = mc.player != null ? mc.player.getY() : 100.0;
+                    perfilCz = mc.player != null ? mc.player.getZ() : 0.0;
+                    perfilTick = 0;
+                    // [DELTA] (2026-11-14) LA VENTANA EMPIEZA AQUI: la sonda se reinicia cuando el
+                    // mundo ya esta cargado y la escena asentada, asi que la linea `[perfil]` habla del
+                    // barrido y de nada mas.
+                    team.visceral.organellium.render.sonda.Perfil.reiniciar();
+                    LOGGER.info("[perfil] ==== BARRIDO INICIO ==== centro=({},{},{}) radio={} sec={} "
+                                    + "(sonda reiniciada: la linea ya NO incluye la carga del mundo)",
+                            String.format(java.util.Locale.ROOT, "%.1f", perfilCx),
+                            String.format(java.util.Locale.ROOT, "%.1f", perfilCy),
+                            String.format(java.util.Locale.ROOT, "%.1f", perfilCz),
+                            PERFIL_RADIO, perfilSec);
+                    perfilState = 4;
+                }
+            }
+            case 4 -> {
+                if (mc.player == null) {
+                    return;
+                }
+                int total = perfilSec * 20;
+                double ang = Math.toRadians(perfilTick * PERFIL_GIRO);
+                double x = perfilCx + PERFIL_RADIO * Math.cos(ang);
+                double z = perfilCz + PERFIL_RADIO * Math.sin(ang);
+                // Sube y baja despacio (+-2 bloques): la caja del campo se mueve tambien en Y, que es
+                // donde vive la mayor parte del horneado.
+                double y = perfilCy + 2.0 * Math.sin(ang * 0.5);
+                mc.player.setPos(x, y, z);
+                mc.player.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+                // Mirando al CENTRO de la escena (las luces): el frustum cambia frame a frame, que es
+                // lo que hace que el terreno, el culling y el muestreo del campo trabaje de verdad.
+                float yaw = (float) Math.toDegrees(Math.atan2(-(perfilCx - x), perfilCz - z));
+                float pitch = (float) (-10.0 + 8.0 * Math.sin(ang * 0.7));
+                mc.player.setYRot(yaw);
+                mc.player.setXRot(pitch);
+                // Los "old" al mismo valor: si no, el render interpola desde el tick anterior y la
+                // camara barre en diagonal entre dos puntos de la orbita.
+                mc.player.yRotO = yaw;
+                mc.player.xRotO = pitch;
+                if (++perfilTick >= total) {
+                    LOGGER.info("[perfil] ==== BARRIDO FIN ==== ticks={} publicaciones={}",
+                            perfilTick, team.visceral.organellium.render.sonda.Perfil.publicaciones());
+                    perfilTick = 0;
+                    perfilState = 5;
+                }
+            }
+            default -> {
+                exiting = true;
+                LOGGER.info("Benchmark perfil complete - exiting for harness.");
+                exitClient();
+            }
+        }
+    }
+
     @SubscribeEvent
     public void onClientTick(ClientTickEvent.Post event) {
         if (pendingMode == null) {
@@ -927,6 +1164,12 @@ public final class BenchmarkAutoPilot {
                         // modo, y con el campo en 0 disparaba "TIMEOUT" en el primer tick (medido).
                         startNanos = System.nanoTime();
                         LOGGER.info("Benchmark screenshot armed: no pregen, camara fija por comando.");
+                    } else if ("perfil".equals(pendingMode)) {
+                        // [DELTA] (2026-11-14) igual que `screenshot` (sin pregen: la escena la
+                        // construye el request), pero SIN capturas.
+                        startNanos = System.nanoTime();
+                        LOGGER.info("Benchmark perfil armed: escena por comandos + barrido de {}s, sin capturas.",
+                                perfilSec);
                     } else {
                         armPregen(mc);
                     }
@@ -957,6 +1200,12 @@ public final class BenchmarkAutoPilot {
         // [DELTA] 2026-10-19: modo `screenshot` - captura comparable (hora + camara fijas).
         if ("screenshot".equals(pendingMode)) {
             runScreenshotMode(mc);
+            return;
+        }
+
+        // [DELTA] (2026-11-14) modo `perfil` - sesion larga e iluminada para el medidor.
+        if ("perfil".equals(pendingMode)) {
+            runPerfilMode(mc);
             return;
         }
 

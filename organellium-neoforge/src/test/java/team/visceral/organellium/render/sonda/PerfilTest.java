@@ -53,6 +53,16 @@ class PerfilTest {
     }
 
     @Test
+    void elHistogramaNoTopaAntesDeUnSegundo() {
+        // [DELTA] (2026-11-14) landmine 122. Con 256 bins (64 ms) el p95 y el p99 salian 64,13 ms LOS
+        // DOS en cuanto mas del 5 % de los frames pasaba de 64 ms (carga del mundo), y el log decia
+        // "64 ms" con un p99 real de 200. Un histograma topado no falla: MIENTE, devolviendo el tope
+        // como si fuera el percentil. Tres corridas seguidas con ese par identico y nadie lo vio.
+        assertTrue(Perfil.BINS * Perfil.MS_POR_BIN >= 1000f,
+                "el histograma topa por debajo de 1 s: p95/p99 mentirian en cuanto la cola pase del tope");
+    }
+
+    @Test
     void laSondaEstaEnganchadaDondeDiceElDocumento() throws Exception {
         // [DELTA] (2026-11-14) El enganche vive en `VulkanDynLightFeed` (AFTER_SKY, una vez por frame) y
         // NO en `DefaultMainPass`: ese fichero es del track RENDER-VULKAN y no se commitea (landmine 47).
@@ -71,6 +81,18 @@ class PerfilTest {
         String terreno = leer("team/visceral/organellium/render/chunk/DefaultChunkRenderer.java");
         assertTrue(terreno.contains("Perfil.TERRENO"),
                 "el submit del terreno no esta medido: el 'resto' se comeria su tiempo");
+        // [DELTA] (2026-11-14) El terreno del backend VULKAN (el que se usa de verdad: con
+        // `render.backend=vulkan` el del GL no corre). Medido en la primera corrida: sin este enganche
+        // la pieza mas grande del frame salia 0,00 y se escondia en el `resto`.
+        String terrenoVulkan = leer("net/vulkanmod/render/chunk/WorldRenderer.java");
+        assertTrue(terrenoVulkan.contains("Perfil.TERRENO"),
+                "el terreno de VULKAN no esta medido (WorldRenderer.renderSectionLayer)");
+
+        // La sesion larga reinicia la sonda al empezar el barrido: sin eso la tabla incluye la carga
+        // del mundo (479 ms medidos) y el p50 de 3 minutos no habla de la escena.
+        String autopilot = leer("team/visceral/organellium/glue/BenchmarkAutoPilot.java");
+        assertTrue(autopilot.contains("Perfil.reiniciar()"),
+                "el modo `perfil` no reinicia la ventana: la sesion mediria la carga del mundo");
     }
 
     private static String leer(String relativo) throws Exception {

@@ -461,12 +461,15 @@ function Invoke-MasterTest {
 
 # [DELTA] (2026-11-14) LA PUERTA DEL MEDIDOR DE FRAME (`[perfil]`).
 #
-# QUE HACE: lee las lineas `[perfil]` del stdout del cliente y publica una TABLA ordenada de lo que
-# mas traga, en el reporte de la corrida (`perfil.md`) y por consola. No exige un umbral de fps (eso
-# depende de la maquina): exige EVIDENCIA (que la sonda haya publicado) y que la tabla salga.
+# QUE HACE: lee las lineas `[perfil]` del stdout del cliente y publica la tabla ORDENADA POR PESO en
+# `perfil.md` y por consola. La aritmetica NO vive aqui: vive en `scripts/lib/perfil_resumen.ps1`, la
+# MISMA que usa la sesion larga (`scripts/perfil_sesion.ps1`). Dos copias del parser se separan a la
+# primera de cambio y entonces los dos numeros dejan de ser comparables, que es lo unico que se le
+# pide a un medidor.
 #
-# POR QUE TABLA Y NO SOLO EL LOG: el log da una linea por 3 s; seis muestras seguidas no se leen. La
-# tabla suma la ventana entera y ordena por peso, que es la pregunta real ("que se lleva el tiempo").
+# QUE EXIGE: EVIDENCIA (que la sonda haya publicado), no un umbral de fps (eso depende de la maquina).
+# Si la corrida es la sesion larga, se cuentan solo las muestras DESPUES de la marca `BARRIDO INICIO`:
+# sin eso, las ventanas de la carga del mundo (24-83 fps, `resto` = 80-92 %) mandan en la media.
 function Verify-Perfil {
     $rep = Get-ChildItem $MasterTestReports -Directory -ErrorAction SilentlyContinue |
         Sort-Object Name -Descending | Select-Object -First 1
@@ -474,71 +477,16 @@ function Verify-Perfil {
     $out = Join-Path $rep.FullName "stdout.log"
     if (-not (Test-Path $out)) { Write-Host "[perfil] no hay stdout.log" -ForegroundColor Red; return $false }
 
-    $lineas = Select-String -Path $out -Pattern "\[perfil\] [\d.]+s frames=" -AllMatches
-    if (($lineas | Measure-Object).Count -lt 3) {
-        Write-Host ("[perfil] FALLO: solo {0} muestras (se exigen 3). La sonda no llego a publicar: revisar el flag -Dorganellium.perfil=true" -f ($lineas | Measure-Object).Count) -ForegroundColor Red
+    . (Join-Path $MasterTestRoot "scripts\lib\perfil_resumen.ps1")
+    $lineas = Get-Content $out -Encoding UTF8
+    $res = Get-PerfilResumen -Lineas $lineas
+    if ($res.Ventanas -lt 3) {
+        Write-Host ("[perfil] FALLO: solo {0} muestras (se exigen 3). La sonda no llego a publicar: revisar -Dorganellium.perfil=true" -f $res.Ventanas) -ForegroundColor Red
         return $false
     }
-
-    # La ULTIMA muestra es la ventana mas reciente; las piezas de esa linea son la foto de ahora.
-    $ultima = $lineas[-1].Line
-    $partes = $ultima -split "\|"
-    # [DELTA] (2026-11-14) SOLO el bloque de PIEZAS (el 4.o trozo). Antes se recorrian TODOS los
-    # trozos y `max=153.19` entraba como si fuera una pieza => la tabla ponia "max" arriba con un
-    # 1.144 % del p50 y el `resto` salia 0. MEDIDO en la primera corrida.
-    $bloque = if ($partes.Count -ge 4) { $partes[3] } else { $ultima }
-    $piezas = @{}
-    $suma = 0
-    foreach ($m in [regex]::Matches($bloque, "([a-z]+)=([\d.]+)")) {
-        $nombre = $m.Groups[1].Value
-        if ($nombre -in @("frames", "fps", "ms", "tirones", "resto", "max")) { continue }
-        if ($nombre -like "p*") { continue }
-        $valor = [double]::Parse($m.Groups[2].Value, [Globalization.CultureInfo]::InvariantCulture)
-        $piezas[$nombre] = $valor
-        $suma += $valor
-    }
-    if ($piezas.Count -eq 0) {
-        Write-Host "[perfil] FALLO: no se pudo leer ninguna pieza de la linea" -ForegroundColor Red
-        return $false
-    }
-
-    # El intervalo real: p50, p95, max y tirones de la ultima muestra.
-    $p50 = 0.0; $p95 = 0.0; $p99 = 0.0; $max = 0.0; $tir = 0; $fps = 0.0
-    if ($ultima -match "p50=([\d.]+)") { $p50 = [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture) }
-    if ($ultima -match "p95=([\d.]+)") { $p95 = [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture) }
-    if ($ultima -match "p99=([\d.]+)") { $p99 = [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture) }
-    if ($ultima -match "max=([\d.]+)") { $max = [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture) }
-    if ($ultima -match "tirones=(\d+)") { $tir = [int]$Matches[1] }
-    if ($ultima -match "fps=(\d+)") { $fps = [double]$Matches[1] }
-
-    $md = "# Perfil de frame`n`n"
-    $md += "- Muestras: $(($lineas | Measure-Object).Count) (una cada 3 s)`n"
-    $md += "- fps: $fps`n"
-    $md += "- p50: $p50 ms | p95: $p95 ms | p99: $p99 ms | max: $max ms`n"
-    $md += "- tirones (>25 ms): $tir`n`n"
-    $md += "## Lo que se lleva el tiempo (ms medios por frame)`n`n"
-    $md += "| pieza | ms/frame | % del p50 |`n|---|---|---|`n"
-
-    Write-Host ""
-    Write-Host "  PERFIL DE FRAME  (fps=$fps  p50=$p50 ms  p95=$p95 ms  p99=$p99 ms  max=$max ms  tirones=$tir)" -ForegroundColor Cyan
-    Write-Host "  ---------------------------------------------------------------" -ForegroundColor DarkGray
-    Write-Host ("  {0,-12} {1,10} {2,10}" -f "pieza", "ms/frame", "% p50") -ForegroundColor DarkGray
-    $orden = $piezas.GetEnumerator() | Sort-Object Value -Descending
-    foreach ($e in $orden) {
-        $pct = if ($p50 -gt 0) { 100.0 * $e.Value / $p50 } else { 0.0 }
-        Write-Host ("  {0,-12} {1,10:N2} {2,9:N1}%" -f $e.Key, $e.Value, $pct)
-        $md += ("| {0} | {1:N2} | {2:N1}% |`n" -f $e.Key, $e.Value, $pct)
-    }
-    $resto = if ($p50 -gt 0) { [Math]::Max(0.0, $p50 - $suma) } else { 0.0 }
-    $pctResto = if ($p50 -gt 0) { 100.0 * $resto / $p50 } else { 0.0 }
-    Write-Host ("  {0,-12} {1,10:N2} {2,9:N1}%" -f "resto", $resto, $pctResto) -ForegroundColor DarkYellow
-    Write-Host "  (resto = p50 - piezas: lo que no es de las piezas medidas: GPU esperando, GC, vanilla)" -ForegroundColor DarkGray
-    Write-Host ""
-    $md += ("| resto | {0:N2} | {1:N1}% |`n`n" -f $resto, $pctResto)
-    $md += "> resto = p50 - piezas medidas: aqui cae la espera de GPU, el GC y el trabajo de vanilla.`n"
-    $md += "> Las piezas son tiempo de CPU DENTRO del frame: un dispatch que solo encola cuenta ~0.`n"
-
-    $md | Set-Content -Path (Join-Path $rep.FullName "perfil.md") -Encoding UTF8
-    Write-Host ("  tabla => {0}" -f (Join-Path $rep.FullName "perfil.md")) -ForegroundColor Cyan
+    $md = Format-PerfilResumen -Resumen $res -Titulo "PERFIL DE FRAME"
+    $destino = Join-Path $rep.FullName "perfil.md"
+    $md | Set-Content -Path $destino -Encoding UTF8
+    Write-Host ("  tabla => {0}" -f $destino) -ForegroundColor Cyan
     return $true
 }

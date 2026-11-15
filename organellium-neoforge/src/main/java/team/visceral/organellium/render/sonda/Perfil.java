@@ -16,7 +16,7 @@
 //     que leerlo asi. Lo que no es de nadie sale como `resto` = p50 - suma de las piezas. Ese `resto`
 //     es la verdad que evita echarle la culpa a la pieza equivocada.
 //
-// COSTE (por que no se nota): UNA lectura de `nanoTime` por frame (~25 ns) + un puñado de sumas de
+// COSTE (por que no se nota): UNA lectura de `nanoTime` por frame (~25 ns) + un punado de sumas de
 // long, y por pieza dos lecturas mas. Cero asignaciones dentro del frame (todo son arrays primitivos
 // preasignados); solo se construye la linea de log cada 3 s. Con el flag APAGADO, `ON` es
 // `static final` => el JIT pliega la rama y el codigo compilado no tiene nada.
@@ -52,9 +52,18 @@ public final class Perfil {
     public static final int N = 6;
     private static final String[] NOMBRE = {"campo", "splat", "blur", "escalera", "horneado", "terreno"};
 
-    /** Histograma: 0,25 ms por bin hasta 64 ms (lo que pase de ahi se cuenta aparte). */
-    private static final int BINS = 256;
-    private static final float MS_POR_BIN = 0.25f;
+    /**
+     * Histograma: 0,25 ms por bin hasta 1024 ms (lo que pase de ahi se cuenta aparte).
+     *
+     * <p>[DELTA] (2026-11-14) ESTABA TOPADO EN 64 ms Y MENTIA. Con 256 bins, en cuanto mas del 5 % de
+     * los frames pasaba de 64 ms (la carga del mundo, sin ir mas lejos) el `p95` y el `p99` salian
+     * <b>64,13 ms los dos</b>, que es el tope devuelto como si fuera el percentil. Medido: tres
+     * corridas seguidas con `p95=64.13 p99=64.13` y un `max` de 138-372 ms — o sea, el p99 real
+     * estaba por encima de 100 ms y el instrumento decia 64. 4096 bins = 16 KB estaticos, pagados una
+     * vez. (x_x)</p>
+     */
+    static final int BINS = 4096;
+    static final float MS_POR_BIN = 0.25f;
 
     /** Un frame de mas de esto es un TIRON (25 ms = por debajo de 40 fps). Perilla de lectura. */
     private static final int TIRON_MS = Integer.getInteger("organellium.perfil.tironMs", 25);
@@ -160,6 +169,32 @@ public final class Perfil {
 
     /** Las piezas ordenadas de MAS a MENOS (lo que traga primero). Indices en un array reusado. */
     private static final int[] ORDEN = new int[N];
+
+    /**
+     * [DELTA] (2026-11-14) REINICIA LA VENTANA. Lo llama el modo `perfil` del banco al empezar el
+     * barrido, y hace falta: sin esto la sesion mide tambien la CARGA DEL MUNDO (el peor frame medido
+     * fue de 479 ms con `campo=151`) y el p50/p99 de una prueba de 3 minutos quedaria contaminado por
+     * los primeros 20 segundos. Con el reinicio, la linea dice exactamente lo que paso DURANTE la
+     * escena. (o_-)
+     */
+    public static void reiniciar() {
+        if (!ON) {
+            return;
+        }
+        inicioAnterior = 0L;
+        ventana = 0L;
+        frames = 0;
+        rebasados = 0;
+        tirones = 0;
+        publicaciones = 0;
+        peorMs = 0f;
+        peorNueva = false;
+        java.util.Arrays.fill(ACUM, 0L);
+        java.util.Arrays.fill(SUMA, 0L);
+        java.util.Arrays.fill(PICO, 0L);
+        java.util.Arrays.fill(PEOR, 0L);
+        java.util.Arrays.fill(HIST, 0);
+    }
 
     private static void publicar(long ahora) {
         if (frames <= 0) {

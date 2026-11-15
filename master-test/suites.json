@@ -59,12 +59,11 @@
       "gate": "memDeltaPositive"
     },
     "perfil": {
-      "description": "Perfil de frame: que pieza se lleva el tiempo (sonda [perfil], una linea cada 3 s) + tabla ordenada en el reporte",
-      "command": "gradlew.bat --offline :organellium-neoforge:runClient -Dorganellium.perfil=true -Dorganellium.benchmark.expected=true",
-      "preScript": "Prepare-ClientWorld",
+      "description": "Perfil de frame LARGO E ILUMINADO: arena con luces de colores, lava y mobs + camara en orbita 150 s; tabla ordenada por peso (sonda [perfil]). El A/B campo ON/OFF: scripts\\perfil_sesion.ps1 -Ab",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\perfil_sesion.ps1 -Sec 150 -Nombre campo-on",
       "postScript": "Verify-Perfil",
       "ignoreExitCode": true,
-      "timeoutSec": 900,
+      "timeoutSec": 1200,
       "gate": "perfilConEvidencia"
     },
     "render": {
