@@ -65,6 +65,17 @@ public final class SectionEmitters {
     private static final int[] BUCKET_P0 = new int[BUCKETS];
     private static final int[] BUCKET_P1 = new int[BUCKETS];
 
+    /**
+     * [DELTA] (2026-11-15) EL MODELO DE VOLUMEN: una seccion con mas de {@link #DENSOS} bloques
+     * emisores es un MEDIO (lago de lava, bosque de glow berries), no un punado de antorchas. Se
+     * colapsa a los OCHO octantes de 8^3 y el horneado pasa de 32 fuentes a 8 por seccion: **4x menos**
+     * trabajo en el caso que mas costaba, y el aspecto no cambia porque el medio es uniforme.
+     */
+    public static final int DENSOS = Math.max(32, Integer.getInteger("organellium.light.field.densos", 96));
+    private static final int MACRO_CELDAS = 8;
+    private static final int[] MACRO_P0 = new int[MACRO_CELDAS];
+    private static final int[] MACRO_P1 = new int[MACRO_CELDAS];
+
     /** 1 (count) + 2 (u0,u1) x MAX. El shader hardcodea este 17: los dos lados o ninguno. */
     public static final int UINTS_PER_SECTION = 1 + 2 * MAX_PER_SECTION;
 
@@ -204,6 +215,9 @@ public final class SectionEmitters {
             // emision. Despues se eligen los MAX_PER_SECTION mejores: el volumen queda repartido en vez
             // de amontonado en un rincon, y un bloque de luz nuevo gana su celda.
             java.util.Arrays.fill(BUCKET_P0, 0);
+            // [DELTA] (2026-11-15) cuantos bloques emisores HAY (no cuantos caben): es lo que decide si
+            // la seccion es un MEDIO (ver `DENSOS` y el modelo de volumen mas abajo).
+            int emitTotal = 0;
             for (int y = 0; y < 16; y++) {
                 for (int z = 0; z < 16; z++) {
                     for (int x = 0; x < 16; x++) {
@@ -251,6 +265,7 @@ public final class SectionEmitters {
                         int b = clamp255(Math.round(c[2] * 255.0f));
                         int p0 = x | (y << 4) | (z << 8) | (emission << 12);
                         int p1 = r | (g << 8) | (b << 16);
+                        emitTotal++;
                         // [DELTA] C3 (2026-10-19): DETECCION DE CAMBIO. Es lo que hace que el horneado
                         // sea "por cambio" y no "por frame". Se compara ANTES de escribir: el staging ES
                         // el estado anterior, asi que la comparacion es gratis (dos lecturas de int).
@@ -268,13 +283,51 @@ public final class SectionEmitters {
                     }
                 }
             }
-            // Los MAX_PER_SECTION mejores de las 64 celdas (seleccion trivial: 32 x 64 comparaciones).
-            for (int n = 0; n < MAX_PER_SECTION; n++) {
+            // [DELTA] (2026-11-15) EL MODELO DE VOLUMEN: UNA SECCION DENSA NO SON 32 ANTORCHAS.
+            //
+            // Un lago de lava o un bosque de glow berries tienen CIENTOS de emisores en una seccion. Con
+            // 32 por seccion el horneado cuesta 27 secciones x 32 = 864 emisores x 4.096 muestras = 3,5
+            // millones de pares por seccion horneada, y el reparto ademas sale amontonado.
+            //
+            // LA LEY: si la seccion es DENSA (mas de `DENSOS` bloques emisores) su luz es la de un
+            // VOLUMEN, no la de puntos sueltos. Se colapsa a OCHO celdas de 8^3 (una por octante, la de
+            // mas emision de cada una): el lago entero queda representado, el coste por horneado baja
+            // 4x y el aspecto no cambia porque un lago es uniforme por definicion.
+            //
+            // LO QUE NO ES: no es una integral del volumen (no reparte la energia de N bloques entre la
+            // celda). Es "la fuente mas fuerte del octante representa al octante", que para un medio
+            // continuo es exactamente lo que se ve.
+            int max = MAX_PER_SECTION;
+            int[] src0 = BUCKET_P0;
+            int[] src1 = BUCKET_P1;
+            int celdas = BUCKETS;
+            if (emitTotal > DENSOS) {
+                java.util.Arrays.fill(MACRO_P0, 0);
+                for (int b = 0; b < BUCKETS; b++) {
+                    if (BUCKET_P0[b] == 0) {
+                        continue;
+                    }
+                    // de la celda de 4^3 (x>>2 | y>>2<<2 | z>>2<<4) a la de 8^3 (un octante)
+                    int m = ((b & 3) >> 1)
+                            | ((((b >> 2) & 3) >> 1) << 1)
+                            | ((((b >> 4) & 3) >> 1) << 2);
+                    if (MACRO_P0[m] == 0 || (MACRO_P0[m] >>> 12) < (BUCKET_P0[b] >>> 12)) {
+                        MACRO_P0[m] = BUCKET_P0[b];
+                        MACRO_P1[m] = BUCKET_P1[b];
+                    }
+                }
+                src0 = MACRO_P0;
+                src1 = MACRO_P1;
+                celdas = MACRO_CELDAS;
+                max = MACRO_CELDAS;
+            }
+            // Los mejores de las celdas (seleccion trivial: como mucho 32 x 64 comparaciones).
+            for (int n = 0; n < max; n++) {
                 int mejor = -1;
                 int mejorE = -1;
-                for (int b = 0; b < BUCKETS; b++) {
-                    int e = BUCKET_P0[b] >>> 12;
-                    if (BUCKET_P0[b] != 0 && e > mejorE) {
+                for (int b = 0; b < celdas; b++) {
+                    int e = src0[b] >>> 12;
+                    if (src0[b] != 0 && e > mejorE) {
                         mejorE = e;
                         mejor = b;
                     }
@@ -282,9 +335,9 @@ public final class SectionEmitters {
                 if (mejor < 0) {
                     break;
                 }
-                int p0 = BUCKET_P0[mejor];
-                int p1 = BUCKET_P1[mejor];
-                BUCKET_P0[mejor] = 0;
+                int p0 = src0[mejor];
+                int p1 = src1[mejor];
+                src0[mejor] = 0;
                 if (STAGING_I.get(base + 1 + count * 2) != p0
                         || STAGING_I.get(base + 2 + count * 2) != p1) {
                     changed = true;
