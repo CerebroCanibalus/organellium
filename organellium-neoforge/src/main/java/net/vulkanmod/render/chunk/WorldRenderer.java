@@ -351,6 +351,10 @@ public class WorldRenderer {
     }
 
     public void renderSectionLayer(RenderType renderType, double camX, double camY, double camZ, Matrix4f modelView, Matrix4f projection) {
+        // [DELTA] (2026-11-14) EL MEDIDOR: el submit del TERRENO en el backend VULKAN. Es el camino que
+        // se usa de verdad (el `DefaultChunkRenderer` es el del GL) y por eso sin esto la pieza mas
+        // grande caia en `resto`. Un solo `nanoTime` por capa de RenderType; suma en el mismo bucket.
+        final long tPerfil = team.visceral.organellium.render.sonda.Perfil.t();
         TerrainRenderType terrainRenderType = TerrainRenderType.get(renderType);
         TerrainRenderState.prepareWorldTerrainState();
         renderType.setupRenderState();
@@ -478,6 +482,8 @@ public class WorldRenderer {
         renderType.clearRenderState();
 
         VRenderSystem.applyMVP(RenderSystem.getModelViewMatrix(), RenderSystem.getProjectionMatrix());
+        team.visceral.organellium.render.sonda.Perfil.suma(
+                team.visceral.organellium.render.sonda.Perfil.TERRENO, tPerfil);
     }
 
     public void renderMaterialTerrain(double camX, double camY, double camZ) {

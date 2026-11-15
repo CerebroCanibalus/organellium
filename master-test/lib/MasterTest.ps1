@@ -483,17 +483,19 @@ function Verify-Perfil {
     # La ULTIMA muestra es la ventana mas reciente; las piezas de esa linea son la foto de ahora.
     $ultima = $lineas[-1].Line
     $partes = $ultima -split "\|"
+    # [DELTA] (2026-11-14) SOLO el bloque de PIEZAS (el 4.o trozo). Antes se recorrian TODOS los
+    # trozos y `max=153.19` entraba como si fuera una pieza => la tabla ponia "max" arriba con un
+    # 1.144 % del p50 y el `resto` salia 0. MEDIDO en la primera corrida.
+    $bloque = if ($partes.Count -ge 4) { $partes[3] } else { $ultima }
     $piezas = @{}
     $suma = 0
-    foreach ($trozo in $partes) {
-        foreach ($m in [regex]::Matches($trozo, "([a-z]+)=([\d.]+)")) {
-            $nombre = $m.Groups[1].Value
-            if ($nombre -in @("frames", "fps", "ms", "tirones", "resto")) { continue }
-            if ($nombre -like "p*") { continue }
-            $valor = [double]::Parse($m.Groups[2].Value, [Globalization.CultureInfo]::InvariantCulture)
-            $piezas[$nombre] = $valor
-            $suma += $valor
-        }
+    foreach ($m in [regex]::Matches($bloque, "([a-z]+)=([\d.]+)")) {
+        $nombre = $m.Groups[1].Value
+        if ($nombre -in @("frames", "fps", "ms", "tirones", "resto", "max")) { continue }
+        if ($nombre -like "p*") { continue }
+        $valor = [double]::Parse($m.Groups[2].Value, [Globalization.CultureInfo]::InvariantCulture)
+        $piezas[$nombre] = $valor
+        $suma += $valor
     }
     if ($piezas.Count -eq 0) {
         Write-Host "[perfil] FALLO: no se pudo leer ninguna pieza de la linea" -ForegroundColor Red
