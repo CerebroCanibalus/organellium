@@ -85,7 +85,19 @@ public final class DynLightSplatSources {
                 continue;
             }
             level = Math.min(15, level);
-            int factor = Math.round(inten * 255.0f);
+            // [DELTA] (2026-11-14) LA GANANCIA SE DESHACE UNA VEZ, NO DOS.
+            //
+            // EL BUG (reportado: "la luz dinamica se ve mucho menos potente"): el `factor` era
+            // `inten * 255`, y `inten` YA lleva la ganancia dentro (`(emision/15) * GAIN`). O sea,
+            // la ganancia se aplicaba DOS veces: una en el nivel (que se deshacia dividiendo) y
+            // otra aqui (que no) => una antorcha en la mano valia 0,45 de una colocado. MEDIDO en
+            // el log: `intensidad=0.42` => factor 107 (42 %) cuando el nivel ya era 14, el de una
+            // antorcha COLOCADA (que en el campo horneado vale 255 en su bloque).
+            //
+            // AHORA: `inten / GAIN` = la emision real sobre 15 => 238 para una antorcha (93 %). Lo
+            // que quede por debajo de 255 es la parte que NO es emision pura (un mob ardiendo se
+            // pide con un factor deliberado, ver `DynLightSource`). (o_-)
+            int factor = Math.round(inten / DynLightSource.GAIN * 255.0f);
             if (factor <= 0) {
                 continue;
             }

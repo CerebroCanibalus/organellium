@@ -24,7 +24,7 @@ layout(binding = 1) uniform UBO{
 
     // [DELTA] (2026-11-14) EL CAMPO: solo para el GATE de abajo (w <= 0 = sin campo => el modelo
     // HSV viejo vuelve a mandar). Entra POR NOMBRE desde `Uniforms.vec4f_uniformMap`.
-    vec4 u_OrgField;  // x = radio en bloques, yzw = color rgb de la luz
+    vec4 u_OrgField;  // [DELTA] solo el GATE: w <= 0 = sin campo => manda el modelo HSV viejo
 };
 
 layout(location = 0) in vec4 vertexColor;
@@ -89,7 +89,5 @@ void main() {
         }
     }
 
-    // [DELTA] (2026-11-14) EL SOMBREADO POR CARA DEL MODELO (ver `orgFaceShade`).
-    color.rgb *= orgFaceShade(v_FragViewPos);
     fragColor = color * linear_fog_fade(vertexDistance, FogStart, FogEnd);
 }

@@ -23,6 +23,12 @@ layout(binding = 3) uniform sampler2D Sampler2;
 // [DELTA] (2026-11-14) el CAMPO (el COMPOSITO, el mismo Sampler6 que lee el terreno).
 layout(binding = 6) uniform usampler2D Sampler6;
 #include "organellium_field.glsl"
+// [DELTA] (2026-11-14) EL FADE DEL CAMPO, EN SU PROPIO VARYING.
+// POR QUE NO EN EL ALFA de `lightMapColor`/`vertexColor`: ese alfa ES el del modelo
+// (vanilla lo deja en 1) => usarlo de portador ponia alfa 0 en la GUI y en las
+// entidades fuera de la caja => el alpha test las BORRABA (los items 2D del
+// inventario desaparecian). (x_x)
+layout(location = 4) out float v_OrgFade;
 // [DELTA] (2026-11-14) LA LUZ DE LA ENTIDAD: el MISMO termino que `terrain.vsh`.
 // CIELO del lightmap + el de BLOQUE de vanilla (el fallback fuera de la caja) y, dentro de la caja,
 // NUESTRO CAMPO (`Sampler6` = el composito: color, alcance, oclusion y la luz dinamica ya splateada).
@@ -33,9 +39,10 @@ vec4 orgLuzEntidad(vec3 camRelPos, ivec2 lightUV) {
     vec3 block = max(vec3(0.0), full - sky);
     vec3 room = max(vec3(0.0), vec3(1.0) - sky);
     vec4 fld = orgFieldMaskCerca(camRelPos);
-    // [DELTA] (2026-11-14) el ALFA es el FADE del campo (0 fuera de la caja): lo usa el fragment
-    // para el GATE del sombreado por cara (en la GUI no hay mundo).
-    return vec4(sky + mix(block, orgScaleToBudget(fld.rgb, room), fld.a), fld.a);
+    // [DELTA] (2026-11-14) EL FADE va a su propio varying (el alfa vuelve a 1.0, que es
+    // el del modelo): lo usa el fragment para el GATE del sombreado por cara.
+    v_OrgFade = fld.a;
+    return vec4(sky + mix(block, orgScaleToBudget(fld.rgb, room), fld.a), 1.0);
 }
 
 layout(location = 0) out vec4 vertexColor;

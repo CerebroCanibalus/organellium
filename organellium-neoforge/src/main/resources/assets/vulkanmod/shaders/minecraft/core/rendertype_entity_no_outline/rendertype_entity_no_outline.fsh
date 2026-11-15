@@ -32,6 +32,8 @@ layout(location = 0) in vec4 vertexColor;
 layout(location = 1) in vec2 texCoord0;
 layout(location = 2) in float vertexDistance;
 layout(location = 3) in vec3 v_FragViewPos;
+// [DELTA] (2026-11-14) el FADE del campo (0 = GUI / fuera de la caja => sin sombreado).
+layout(location = 4) in float v_OrgFade;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -89,6 +91,6 @@ void main() {
     // [DELTA] (2026-11-14) CON GATE: `vertexColor.a` es el FADE del campo (esta familia no tiene el varying del lightmap). En la GUI
     // no hay mundo => fade 0 => factor 1 (los objetos de la GUI no se oscurecen; antes salian un 18 %
     // mas oscuros). En el mundo con el campo encendido, fade 1 => sombreado por cara.
-    color.rgb *= mix(vec3(1.0), orgFaceShade(v_FragViewPos), vertexColor.a);
+    color.rgb *= mix(vec3(1.0), orgFaceShade(v_FragViewPos), v_OrgFade);
 fragColor = linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor);
 }

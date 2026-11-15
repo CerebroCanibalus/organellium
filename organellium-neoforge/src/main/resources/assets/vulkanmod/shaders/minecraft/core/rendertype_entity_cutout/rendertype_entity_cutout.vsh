@@ -26,6 +26,12 @@ layout(binding = 4) uniform sampler2D Sampler2;
 layout(binding = 6) uniform usampler2D Sampler6;
 // [DELTA] (2026-11-14) el CAMPO (el COMPOSITO, el mismo Sampler6 que lee el terreno).
 #include "organellium_field.glsl"
+// [DELTA] (2026-11-14) EL FADE DEL CAMPO, EN SU PROPIO VARYING.
+// POR QUE NO EN EL ALFA de `lightMapColor`/`vertexColor`: ese alfa ES el del modelo
+// (vanilla lo deja en 1) => usarlo de portador ponia alfa 0 en la GUI y en las
+// entidades fuera de la caja => el alpha test las BORRABA (los items 2D del
+// inventario desaparecian). (x_x)
+layout(location = 6) out float v_OrgFade;
 
 layout(location = 0) out vec4 vertexColor;
 layout(location = 1) out vec4 lightMapColor;
@@ -62,9 +68,10 @@ void main() {
     vec3 orgRoom = max(vec3(0.0), vec3(1.0) - orgSky);
     vec4 orgFld = orgFieldMaskCerca(Position.xyz);
     vec3 orgOwn = orgScaleToBudget(orgFld.rgb, orgRoom);
-    // [DELTA] (2026-11-14) EL ALFA = el FADE DEL CAMPO (0 fuera de la caja). Lo usa el fragment
-    // para el GATE del sombreado por cara: en la GUI no hay mundo => fade 0 => sin sombreado.
-    lightMapColor = vec4(orgSky + mix(orgBlock, orgOwn, orgFld.a), orgFld.a);
+    // [DELTA] (2026-11-14) EL FADE va a su propio varying: el alfa de este vec4 vuelve a
+    // 1.0 (es el del modelo). Lo usa el fragment para el GATE del sombreado por cara.
+    v_OrgFade = orgFld.a;
+    lightMapColor = vec4(orgSky + mix(orgBlock, orgOwn, orgFld.a), 1.0);
     overlayColor = texelFetch(Sampler1, UV1, 0);
     texCoord0 = UV0;
     v_FragViewPos = Position;
