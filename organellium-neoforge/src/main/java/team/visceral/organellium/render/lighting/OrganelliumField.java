@@ -841,6 +841,9 @@ public final class OrganelliumField {
                 ladderDirty = true;
             }
             LadderEmitters.upload(cb);
+            // [DELTA] (2026-11-14) EL MAPA DE ALTURAS de la escalera: la oclusion de la luz lejana (16 KB,
+            // se sube solo cuando el barrido escribe algo nuevo).
+            LadderHeights.upload(cb);
             ladder(cb);
             // [DELTA] (2026-11-14) SONDA DE LA ESCALERA, cada 3 s y SOLO si esta encendida: `n` = los
             // emisores que la escalera conoce (>0 = hay materia prima), `pasadas` = dispatches hechos,
@@ -849,8 +852,8 @@ public final class OrganelliumField {
             long ahora = System.nanoTime();
             if (LADDER_ENABLED && ahora - lastLadderLogNs > 3_000_000_000L) {
                 lastLadderLogNs = ahora;
-                Initializer.LOGGER.info("[escalera] n={} pasadas={} sucia={} {}", LadderEmitters.count(),
-                        ladderRuns, ladderDirty, LadderEmitters.stats());
+                Initializer.LOGGER.info("[escalera] n={} pasadas={} sucia={} {} {}", LadderEmitters.count(),
+                        ladderRuns, ladderDirty, LadderEmitters.stats(), LadderHeights.stats());
             }
             // [DELTA] P4 (2026-10-20): GUARDAR EL CACHE. Solo con la cola de horneado VACIA (el juego
             // quieto): el readback del atlas es un STALL (la CPU espera a la GPU) y hacerlo mientras
@@ -2565,7 +2568,8 @@ public final class OrganelliumField {
             LADDER_PUSH.flip();
             // La lista de emisores la sube `LadderEmitters.upload` por TRANSFERENCIA: sin barrera la
             // GPU lee ceros (la landmine de siempre).
-            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(1, stack);
+            // [DELTA] (2026-11-14) DOS buffers ahora: los emisores y el mapa de alturas (la oclusion).
+            VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(2, stack);
             inBarrier.get(0).sType$Default();
             inBarrier.get(0).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
             inBarrier.get(0).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
@@ -2574,13 +2578,22 @@ public final class OrganelliumField {
             inBarrier.get(0).size(VK_WHOLE_SIZE);
             inBarrier.get(0).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
             inBarrier.get(0).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+            inBarrier.get(1).sType$Default();
+            inBarrier.get(1).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(1).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+            inBarrier.get(1).buffer(LadderHeights.buffer().getId());
+            inBarrier.get(1).offset(0L);
+            inBarrier.get(1).size(VK_WHOLE_SIZE);
+            inBarrier.get(1).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
+            inBarrier.get(1).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
             ladderPipeline.bind(cb);
             ladderPipeline.pushConstants(cb, LADDER_PUSH);
             ladderPipeline.bindResources(cb,
                     new ComputePipeline.StorageImageResource(composite.getImageView()),
-                    new ComputePipeline.BufferResource(LadderEmitters.buffer().getId(), 0, VK_WHOLE_SIZE));
+                    new ComputePipeline.BufferResource(LadderEmitters.buffer().getId(), 0, VK_WHOLE_SIZE),
+                    new ComputePipeline.BufferResource(LadderHeights.buffer().getId(), 0, VK_WHOLE_SIZE));
             ladderPipeline.dispatch(cb, LADDER_CELLS / 64, 1, 1);
             ladderRuns++;
             ladderNivel++;
@@ -2603,7 +2616,12 @@ public final class OrganelliumField {
         }
         try {
             ladderPipeline = new ComputePipeline("basic/field_ladder/field_ladder",
-                    new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
+                    // [DELTA] (2026-11-14) TRES descriptores: la imagen del atlas (0), la lista de
+                    // emisores (1) y el mapa de alturas (2). Si la lista no dice lo mismo que los
+                    // `layout(binding = N)` del kernel, el dispatch LANZA en cada frame (medido: "fallo
+                    // la escalera por profundidad" 85 veces en 20 s y `pasadas=0`).
+                    new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER},
                     LADDER_PUSH_SIZE);
             return true;
         } catch (Throwable t) {

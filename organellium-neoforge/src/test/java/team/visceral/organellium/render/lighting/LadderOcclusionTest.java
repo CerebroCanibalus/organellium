@@ -1,0 +1,157 @@
+// [DELTA] (2026-11-14) - Module: neoforge
+//
+// LA PUERTA DE LA OCLUSION DE LA LUZ LEJANA (pieza (a) de la escalera, por la via barata).
+//
+// QUE PRUEBA: la ley de la marcha del kernel `field_ladder.csh` (`orgBloquea`), con un mundo
+// SINTETICO (alturas por chunk, sin chunks de verdad). Y de paso que el GLSL y Java dicen los mismos
+// numeros: las DOS veces que se rompio este sistema hoy fue por una constante que no coincidia
+// (landmines 111 y 112).
+//
+// Lo que NO puede probar (declarado): que la GPU ocluya igual — para eso hace falta un mundo con
+// montañas a 200 bloques, y el banco de capturas solo tiene +-30 bloques pregenerados.
+//
+// ASCII puro. (o_-)
+package team.visceral.organellium.render.lighting;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class LadderOcclusionTest {
+
+    private static final Path KERNEL = Path.of("src/main/resources/assets/vulkanmod/shaders/basic/field_ladder/field_ladder.csh");
+
+    @BeforeEach
+    void terrenoPlano() {
+        // Un mundo de altura 64 en toda la ventana: el punto de partida de cada prueba.
+        for (int cz = -40; cz <= 40; cz++) {
+            for (int cx = -40; cx <= 40; cx++) {
+                LadderHeights.fijarAltura(cx, cz, 64);
+            }
+        }
+    }
+
+    @Test
+    void unaMontanaTapaLaLuzLejana() {
+        // Una cresta de 120 bloques en la columna z = 6 (bloques 96..111), entre los dos puntos.
+        for (int cx = -10; cx <= 10; cx++) {
+            LadderHeights.fijarAltura(cx, 6, 120);
+        }
+        // Emisor a la altura 70 y celda a la altura 70, a 400 bloques: el rayo pasa por debajo.
+        assertTrue(LadderHeights.bloquea(0, 70, 0, 0, 70, 400),
+                "la cresta tiene que tapar el rayo que pasa a la altura 70");
+    }
+
+    @Test
+    void unValleDejaePasarLaLuz() {
+        // Todo a 64 y los dos extremos a 70: el rayo va POR ENCIMA de la superficie.
+        assertFalse(LadderHeights.bloquea(0, 70, 0, 0, 70, 400),
+                "sobre terreno plano el rayo pasa");
+    }
+
+    @Test
+    void elRayoPorEncimaDeLaCrestaPasa() {
+        for (int cx = -10; cx <= 10; cx++) {
+            LadderHeights.fijarAltura(cx, 6, 120);
+        }
+        // Los dos extremos a 130 (por encima de la cresta de 120): no hay montaña en medio.
+        assertFalse(LadderHeights.bloquea(0, 130, 0, 0, 130, 400),
+                "por encima de la cresta no hay nada que tape");
+    }
+
+    @Test
+    void bajoTierraNoSeTestea() {
+        for (int cx = -10; cx <= 10; cx++) {
+            LadderHeights.fijarAltura(cx, 6, 120);
+        }
+        // Un emisor a la altura 40 (bajo una superficie de 64): no se testea, la cueva sigue como antes.
+        assertFalse(LadderHeights.bloquea(0, 40, 0, 0, 70, 400),
+                "con un extremo bajo tierra la oclusion no habla (no ve cuevas)");
+        assertFalse(LadderHeights.bloquea(0, 70, 0, 0, 40, 400),
+                "lo mismo con la celda bajo tierra");
+    }
+
+    @Test
+    void sinDatoNoBloquea() {
+        // Un texel sin barrer (0 = sin dato) no puede bloquear: el barrido tarda 17 s en dar la vuelta.
+        LadderHeights.limpiar();
+        assertFalse(LadderHeights.bloquea(0, 70, 0, 0, 70, 400),
+                "sin datos, la oclusion se calla (nunca peor que antes)");
+    }
+
+    @Test
+    void elIndiceDelTexelEsElMismoEnJavaYEnElKernel() {
+        // El anillo es `floorMod(chunk, LADO)`: el kernel lo escribe a mano (`orgFloorMod`).
+        for (int v = -200; v <= 200; v++) {
+            int r = LadderHeights.floorMod(v, LadderHeights.LADO);
+            assertTrue(r >= 0 && r < LadderHeights.LADO, "floorMod siempre en rango: " + v);
+            // La identidad que usa el kernel: `v - m*floorDiv(v,m) == floorMod(v,m)`.
+            assertEquals(r, v - LadderHeights.LADO * LadderHeights.floorDiv(v, LadderHeights.LADO),
+                    "floorDiv/floorMod no cuadran en " + v);
+        }
+    }
+
+    @Test
+    void elKernelDiceLosMismosNumerosQueJava() throws Exception {
+        String glsl = Files.readString(KERNEL);
+        assertTrue(glsl.contains("const int H_LADO = " + LadderHeights.LADO + ";"),
+                "H_LADO del kernel != LadderHeights.LADO (" + LadderHeights.LADO + ")");
+        assertTrue(glsl.contains("const int H_BIAS = " + LadderHeights.BIAS + ";"),
+                "H_BIAS del kernel != LadderHeights.BIAS (" + LadderHeights.BIAS + ")");
+        assertTrue(glsl.contains("const int H_PASO = " + LadderHeights.PASO_MARCHA + ";"),
+                "H_PASO del kernel != LadderHeights.PASO_MARCHA (" + LadderHeights.PASO_MARCHA + ")");
+        assertTrue(glsl.contains("H_SIN_DATO = " + LadderHeights.SIN_DATO + ";"),
+                "H_SIN_DATO del kernel != LadderHeights.SIN_DATO (" + LadderHeights.SIN_DATO + ")");
+        // Y que la marcha esta DE VERDAD en el bucle (una puerta que pasa sin probar nada es peor).
+        assertTrue(glsl.contains("if (orgBloquea(ep, centro)) {"),
+                "el kernel no llama a la marcha: la oclusion no esta puesta");
+    }
+
+    /**
+     * [DELTA] (2026-11-14) EL NUMERO DE DESCRIPTORES DEL PIPELINE TIENE QUE SER EL DEL KERNEL.
+     *
+     * <p>MEDIDO (costo una corrida): al anadir el mapa de alturas el kernel paso a tener TRES
+     * `layout(binding = N)` y `ensureLadderPipeline` seguia declarando DOS tipos => cada dispatch
+     * lanzaba una excepcion ("fallo la escalera por profundidad", 85 veces en 20 s) y `pasadas=0`: la
+     * escalera NO se ejecutaba y la luz lejana desaparecia SIN que ningun test dijera nada. Esta puerta
+     * es textual a proposito: lee los dos ficheros y compara. (x_x)</p>
+     */
+    @Test
+    void elNumeroDeDescriptoresDelKernelCoincideConElPipeline() throws Exception {
+        String glsl = Files.readString(KERNEL);
+        // SOLO las lineas de declaracion, y sin comentarios (el kernel menciona "binding 7" en uno).
+        int enKernel = 0;
+        for (String linea : glsl.split("\\R")) {
+            String limpia = linea;
+            int c = limpia.indexOf("//");
+            if (c >= 0) {
+                limpia = limpia.substring(0, c);
+            }
+            if (limpia.contains("layout") && limpia.contains("binding")) {
+                enKernel++;
+            }
+        }
+        Path campo = Path.of("src/main/java/team/visceral/organellium/render/lighting/OrganelliumField.java");
+        String java = Files.readString(campo);
+        int i = java.indexOf("new ComputePipeline(\"basic/field_ladder/field_ladder\"");
+        assertTrue(i > 0, "no encuentro la creacion del pipeline de la escalera");
+        String trozo = java.substring(i, Math.min(java.length(), i + 700));
+        int enJava = 0;
+        int pos = 0;
+        while ((pos = trozo.indexOf("VK_DESCRIPTOR_TYPE_", pos)) >= 0) {
+            enJava++;
+            pos += 5;
+        }
+        assertEquals(enKernel, enJava,
+                "el kernel declara " + enKernel + " bindings y el pipeline " + enJava
+                        + " descriptores: cada dispatch lanzaria una excepcion y la escalera no correria");
+        assertTrue(trozo.indexOf("VK_DESCRIPTOR_TYPE_STORAGE_IMAGE") < trozo.indexOf("VK_DESCRIPTOR_TYPE_STORAGE_BUFFER"),
+                "el binding 0 es la IMAGEN del atlas: el primer descriptor tiene que ser STORAGE_IMAGE");
+    }
+}

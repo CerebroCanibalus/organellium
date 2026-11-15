@@ -291,6 +291,20 @@ vec4 orgFieldMaskCore(vec3 blockWorld, float prof, bool escalera) {
                 float w = (dx == 0 ? 1.0 - fr.x : fr.x)
                         * (dy == 0 ? 1.0 - fr.y : fr.y)
                         * (dz == 0 ? 1.0 - fr.z : fr.z);
+                // [DELTA] (2026-11-14) EL PESO CERO NO SE LEE (8x menos texeles en el camino CALIENTE).
+                //
+                // POR QUE: desde que el campo es de 1 muestra por bloque (`FIELD_SAMPLE_STEP == 1`)
+                // la fraccion `fr` es SIEMPRE exactamente 0 => de los 8 vecinos, 7 tienen peso 0.0 y
+                // se leian IGUAL: 8 `texelFetch` por vertice para multiplicar 7 de ellos por cero.
+                // Esto corre en el VERTICE de todo el terreno y de todas las entidades.
+                //
+                // ES BIT A BIT EL MISMO RESULTADO: `0.0 * x` vale 0.0 y sumar 0.0 no cambia la suma
+                // (los valores son >= 0, no hay -0.0 ni NaN), asi que omitir los terminos nulos deja
+                // el mismo float. Con paso 2 (lattice 8) sigue valiendo: los 8 pesos son > 0 y se
+                // leen los 8. (o_O)
+                if (w <= 0.0) {
+                    continue;
+                }
                 // La muestra vecina puede caer en OTRA seccion (y con el anillo, en otro tile del
                 // atlas) => su seccion de mundo se recalcula aqui, no se hereda.
                 ivec3 smp = s0 + ivec3(dx, dy, dz);

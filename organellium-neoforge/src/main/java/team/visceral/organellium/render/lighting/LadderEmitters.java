@@ -148,6 +148,9 @@ public final class LadderEmitters {
         LevelReader level = mc.level;
         int cx = SectionPos.blockToSectionCoord(net.minecraft.util.Mth.floor(mc.player.getX()));
         int cz = SectionPos.blockToSectionCoord(net.minecraft.util.Mth.floor(mc.player.getZ()));
+        // [DELTA] (2026-11-14) LAS ALTURAS DE LA ESCALERA (la oclusion de la luz lejana). Se llenan con
+        // el MISMO barrido (mas abajo, en `escanear`), asi que aqui solo se vigila el salto grande.
+        LadderHeights.tick(cx, cz);
         if (cx != centroX || cz != centroZ) {
             // [DELTA] (2026-11-14) EL JUGADOR SE MOVIO: NO SE REINICIA EL BARRIDO.
             //
@@ -198,6 +201,9 @@ public final class LadderEmitters {
     /** Escanea un chunk: solo las secciones que TIENEN algo emisivo (la paleta decide). (o_-) */
     private static void escanear(LevelReader level, int cx, int cz) {
         chunksEscaneados++;
+        // [DELTA] (2026-11-14) cada chunk visitado deja su ALTURA en el mapa (1 texel por chunk): es el
+        // dato que le da oclusion a la luz lejana, y se paga aqui porque el chunk ya esta cargado.
+        LadderHeights.scanChunk(level, cx, cz);
         ChunkAccess access = level.getChunk(cx, cz, ChunkStatus.FULL, false);
         if (!(access instanceof LevelChunk chunk)) {
             return;
