@@ -84,6 +84,23 @@ public final class BrickPool {
     private static int[] dueno = new int[0];        // la clave que ocupa cada slot (SLOT_LIBRE = libre)
     private static boolean[] usado = new boolean[0];
 
+    /**
+     * [DELTA] (2026-11-15) LAS ENTRADAS SUCIAS: lo UNICO que hay que subir a la GPU por cambio de brick.
+     *
+     * <p>Subir la tabla entera (2 MB) en cada alta serian ~20 MB/s de PCIe y una copia gorda por evento: eso
+     * SI seria un problema. Subir solo los indices tocados son 4 bytes por entrada (~10 cambios/s en una
+     * sesion normal) => ruido, y el volumen (los bricks, 2 KB cada uno) NUNCA viaja: lo escribe el horneado
+     * con `imageStore` desde un compute, como hoy.</p>
+     *
+     * <p>Si se desborda (256 entradas en un frame, p. ej. al entrar en un mundo con miles de secciones en
+     * cache) se marca `todoSucio` y el que sube hace el volcado completo UNA vez: es el mismo caso que ya
+     * existe hoy con la subida del cache, y va con presupuesto.</p>
+     */
+    private static final int SUCIOS_MAX = 256;
+    private static final int[] SUCIOS = new int[SUCIOS_MAX];
+    private static int sucios;
+    private static boolean todoSucio;
+
     private static int capacidad;
     private static int reloj;
     private static long desalojos;
@@ -103,6 +120,8 @@ public final class BrickPool {
         java.util.Arrays.fill(dueno, SLOT_LIBRE);
         usado = new boolean[capacidad];
         reloj = 0;
+        sucios = 0;
+        todoSucio = false;
         desalojos = 0;
         colisiones = 0;
         aciertos = 0;
@@ -168,6 +187,7 @@ public final class BrickPool {
             return NO_HAY;
         }
         TABLA[i] = (etiqueta << BITS_SLOT) | slot;
+        marcarSucia(i);
         dueno[slot] = clave;
         inserciones++;
         return slot;
@@ -211,6 +231,7 @@ public final class BrickPool {
         int i = mezclar(clave) & MASCARA_TABLA;
         if ((TABLA[i] >>> BITS_SLOT) == etiquetaDe(clave)) {
             TABLA[i] = ENTRADA_VACIA;
+            marcarSucia(i);
         }
     }
 
@@ -233,6 +254,37 @@ public final class BrickPool {
         h *= 0x2C1B3C6D;
         h ^= h >>> 12;
         return h;
+    }
+
+    /** Anota una entrada para la subida por cambio. (o_-) */
+    private static void marcarSucia(int i) {
+        if (sucios < SUCIOS_MAX) {
+            SUCIOS[sucios++] = i;
+        } else {
+            todoSucio = true;          // se sube todo UNA vez (mismo caso que el cache al entrar)
+        }
+    }
+
+    /**
+     * [DELTA] (2026-11-15) LO QUE HAY QUE SUBIR: los indices de las entradas tocadas desde la ultima
+     * vez. Devuelve cuantas son y las copia a `destino`. Si {@link #todoSucio()} esta a true, el que
+     * sube tiene que hacer el volcado completo (son 2 MB, y solo pasa en el arranque o al entrar a un
+     * mundo con el cache lleno).
+     */
+    public static synchronized int sucios(int[] destino) {
+        int n = Math.min(sucios, destino.length);
+        System.arraycopy(SUCIOS, 0, destino, 0, n);
+        return n;
+    }
+
+    public static synchronized boolean todoSucio() {
+        return todoSucio;
+    }
+
+    /** El que sube llama a esto DESPUES de copiar (si no, sube lo mismo para siempre). (o_-) */
+    public static synchronized void limpiarSucios() {
+        sucios = 0;
+        todoSucio = false;
     }
 
     /** [DELTA] (2026-11-15) EL CONTRATO CON LA GPU: vuelca la tabla tal cual a la textura. (o_-) */

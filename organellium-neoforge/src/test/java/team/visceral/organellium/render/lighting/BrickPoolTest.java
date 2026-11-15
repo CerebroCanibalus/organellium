@@ -161,6 +161,45 @@ class BrickPoolTest {
         assertTrue(usado.size() > 3900, "la mezcla tiene que repartir (reparte " + usado.size() + "/4096)");
     }
 
+    /**
+     * [DELTA] (2026-11-15) LA SUBIDA ES POR CAMBIO, NO POR VOLCADO.
+     *
+     * <p>Es la respuesta a "¿la subida CPU es segura?": lo que viaja por PCIe son los indices tocados
+     * (4 bytes cada uno), no los 2 MB de la tabla ni los bricks (que los escribe el horneado en la GPU).
+     * Si esto se rompiera -una entrada que cambia y no se anota- la GPU seguiria leyendo el brick viejo:
+     * luz que no se actualiza, sin error.</p>
+     */
+    @Test
+    void soloSeAnotanLasEntradasQueCambian() {
+        BrickPool.reiniciar(8);
+        int[] idx = new int[16];
+
+        assertEquals(0, BrickPool.sucios(idx), "sin altas no hay nada que subir");
+
+        int a = BrickPool.claveDe(1, 2, 3);
+        int b = BrickPool.claveDe(-4, 5, -6);
+        BrickPool.asignar(a);
+        BrickPool.asignar(b);
+        int n = BrickPool.sucios(idx);
+        assertEquals(2, n, "dos altas = dos entradas (no la tabla entera)");
+        assertEquals(BrickPool.mezclar(a) & (BrickPool.ENTRADAS - 1), idx[0], "la primera, la de `a`");
+        assertEquals(BrickPool.mezclar(b) & (BrickPool.ENTRADAS - 1), idx[1]);
+
+        BrickPool.limpiarSucios();
+        assertEquals(0, BrickPool.sucios(idx), "tras limpiar no queda nada pendiente");
+
+        // Un desalojo tambien escribe: la entrada del desalojado se borra.
+        BrickPool.reiniciar(1);
+        int c = BrickPool.claveDe(7, 7, 7);
+        int d = BrickPool.claveDe(-7, -7, -7);
+        BrickPool.asignar(c);
+        BrickPool.limpiarSucios();
+        BrickPool.tocar(0);
+        BrickPool.asignar(d);
+        assertTrue(BrickPool.sucios(idx) >= 1, "el desalojo deja su entrada sucia");
+        assertEquals(1, BrickPool.desalojos());
+        assertEquals(BrickPool.NO_HAY, BrickPool.obtener(c), "y la vieja ya no se encuentra");
+    }
     /** Busca dos claves distintas que caigan en la MISMA entrada de la tabla. (o_-) */
     private static int[] dosClavesQueColisionan() {
         java.util.Map<Integer, Integer> vistas = new java.util.HashMap<>();
