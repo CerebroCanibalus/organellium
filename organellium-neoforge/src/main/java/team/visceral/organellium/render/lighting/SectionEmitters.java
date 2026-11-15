@@ -56,6 +56,15 @@ public final class SectionEmitters {
      */
     public static final int MAX_PER_SECTION = 32;
 
+    /**
+     * [DELTA] (2026-11-15) LAS CELDAS DE 4^3 DE UNA SECCION (64): el barrido guarda UN emisor por celda
+     * (el de mas emision) y de ahi salen los {@link #MAX_PER_SECTION} mejores. Ver el porque en el
+     * bucle de `collect`.
+     */
+    private static final int BUCKETS = 64;
+    private static final int[] BUCKET_P0 = new int[BUCKETS];
+    private static final int[] BUCKET_P1 = new int[BUCKETS];
+
     /** 1 (count) + 2 (u0,u1) x MAX. El shader hardcodea este 17: los dos lados o ninguno. */
     public static final int UINTS_PER_SECTION = 1 + 2 * MAX_PER_SECTION;
 
@@ -181,9 +190,23 @@ public final class SectionEmitters {
             int bx0 = sx * 16;
             int by0 = sy * 16;
             int bz0 = sz * 16;
-            for (int y = 0; y < 16 && count < MAX_PER_SECTION; y++) {
-                for (int z = 0; z < 16 && count < MAX_PER_SECTION; z++) {
-                    for (int x = 0; x < 16 && count < MAX_PER_SECTION; x++) {
+            // [DELTA] (2026-11-15) EL TOPE YA NO ES "LOS PRIMEROS 32 EN ORDEN DE BARRIDO".
+            //
+            // EL BUG (reportado por el General: "en lagos de lava a partir de cierta altura no se
+            // iluminan correctamente, y un bloque de luz que pongas tampoco"): los tres bucles cortaban
+            // en `count < MAX_PER_SECTION` recorriendo y,z,x => una seccion LLENA de lava (un lago)
+            // gastaba el tope en los primeros bloques de la esquina INFERIOR y el resto de la seccion
+            // no existia como emisor (escalones duros en la piedra de al lado) y, peor, un glowstone
+            // colocado en esa seccion NO entraba en la lista porque ya estaba llena.
+            //
+            // LA FORMA: se recorre la seccion ENTERA (es el coste normal del barrido: 16.384 lecturas
+            // por frame) y se guarda UN emisor por CELDA DE 4^3 (64 celdas), quedandose con el de mas
+            // emision. Despues se eligen los MAX_PER_SECTION mejores: el volumen queda repartido en vez
+            // de amontonado en un rincon, y un bloque de luz nuevo gana su celda.
+            java.util.Arrays.fill(BUCKET_P0, 0);
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
                         BlockState state = section.getBlockState(x, y, z);
                         int emission = state.getLightEmission();
                         // [DELTA] LUMINA (2026-10-21): LAS REGLAS DE LORE.
@@ -235,15 +258,40 @@ public final class SectionEmitters {
                         // bloques de la seccion (no agrega ni una lectura) y cubre TODAS las causas de
                         // cambio (colocacion, ruptura, explosion, piston, crecimiento), no solo las que
                         // pasan por una funcion concreta.
-                        if (STAGING_I.get(base + 1 + count * 2) != p0
-                                || STAGING_I.get(base + 2 + count * 2) != p1) {
-                            changed = true;
+                        // [DELTA] (2026-11-15) A LA CELDA DE 4^3, no directo a la lista.
+                        int bucket = (x >> 2) | ((y >> 2) << 2) | ((z >> 2) << 4);
+                        if (BUCKET_P0[bucket] != 0 && (BUCKET_P0[bucket] >>> 12) >= emission) {
+                            continue;       // su celda ya tiene un emisor igual o mas fuerte
                         }
-                        STAGING_I.put(base + 1 + count * 2, p0);
-                        STAGING_I.put(base + 2 + count * 2, p1);
-                        count++;
+                        BUCKET_P0[bucket] = p0;
+                        BUCKET_P1[bucket] = p1;
                     }
                 }
+            }
+            // Los MAX_PER_SECTION mejores de las 64 celdas (seleccion trivial: 32 x 64 comparaciones).
+            for (int n = 0; n < MAX_PER_SECTION; n++) {
+                int mejor = -1;
+                int mejorE = -1;
+                for (int b = 0; b < BUCKETS; b++) {
+                    int e = BUCKET_P0[b] >>> 12;
+                    if (BUCKET_P0[b] != 0 && e > mejorE) {
+                        mejorE = e;
+                        mejor = b;
+                    }
+                }
+                if (mejor < 0) {
+                    break;
+                }
+                int p0 = BUCKET_P0[mejor];
+                int p1 = BUCKET_P1[mejor];
+                BUCKET_P0[mejor] = 0;
+                if (STAGING_I.get(base + 1 + count * 2) != p0
+                        || STAGING_I.get(base + 2 + count * 2) != p1) {
+                    changed = true;
+                }
+                STAGING_I.put(base + 1 + count * 2, p0);
+                STAGING_I.put(base + 2 + count * 2, p1);
+                count++;
             }
         } else {
             missingSections++;
