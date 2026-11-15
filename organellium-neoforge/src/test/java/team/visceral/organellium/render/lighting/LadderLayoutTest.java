@@ -52,16 +52,20 @@ class LadderLayoutTest {
     /**
      * [DELTA] (2026-11-14) LA PROPIEDAD DE DISENO: EL DETALLE EN PANTALLA ES CONSTANTE.
      *
-     * <p>Con el nivel L cubriendo las profundidades `[128*2^L, 256*2^L)`, una celda de `16*2^L`
-     * bloques mide entre 48 y 96 px en TODO ese rango. Si un cambio de constantes rompe eso, la
-     * degradacion vuelve a ser visible por bandas (o se tira detalle). (o_-)</p>
+     * <p>Con el nivel L cubriendo las profundidades `[64*2^L, 128*2^L)`, una celda de `8*2^L`
+     * bloques mide entre 96 y 48 px en TODO ese rango. Si un cambio de constantes rompe eso, la
+     * degradacion vuelve a ser visible por bandas (o se tira detalle).</p>
+     *
+     * <p>[DELTA] (2026-11-14, tarde) ESTA ES LA PUERTA DEL "SE DEGRADA DEMASIADO PRONTO": con tres
+     * niveles (16/32/64) la banda 64-128 usaba celdas de 16 => 193 px, el DOBLE de la ley, y el
+     * escalon caia justo donde el ojo mira. Ahora son cuatro niveles y cada banda mide 96..48 px.</p>
      */
     @Test
     void elDetalleEnPantallaEsConstanteEnCadaBanda() {
         for (int nivel = 0; nivel < OrganelliumField.LADDER_LEVELS; nivel++) {
-            int lado = 16 << nivel;
-            double cerca = 128.0 * (1 << nivel);
-            double lejos = 256.0 * (1 << nivel);
+            int lado = 8 << nivel;
+            double cerca = 64.0 * (1 << nivel);
+            double lejos = 128.0 * (1 << nivel);
 
             double pxLejos = FOCAL * lado / lejos;    // el borde ALTO de la banda (el peor caso)
             double pxCerca = FOCAL * lado / cerca;
@@ -84,14 +88,31 @@ class LadderLayoutTest {
         double tan35 = Math.tan(Math.toRadians(35.0));
 
         for (int nivel = 0; nivel < OrganelliumField.LADDER_LEVELS; nivel++) {
-            int lado = 16 << nivel;
+            int lado = 8 << nivel;
             double mitadRejilla = 0.5 * OrganelliumField.LADDER_GRID * lado;
-            double mitadPantalla = tan35 * 256.0 * (1 << nivel);
+            double mitadPantalla = tan35 * 128.0 * (1 << nivel);
 
             assertTrue(mitadRejilla >= mitadPantalla,
                     "nivel " + nivel + ": la rejilla cubre " + mitadRejilla + " y la pantalla pide "
                             + mitadPantalla);
         }
+    }
+
+    /**
+     * [DELTA] (2026-11-14, tarde) EL ATLAS TIENE QUE TENER TANTAS FILAS COMO DICE EL SHADER.
+     *
+     * <p>Si Java dimensiona la imagen con una cuenta y el include cree otra, la escalera escribe o
+     * lee fuera de su region: o pisa los tiles del campo (luz corrida en todo el juego) o el nivel
+     * nuevo sale negro. Es ancla de texto contra la deriva, como el gate del indice.</p>
+     */
+    @Test
+    void lasFilasDeLaEscaleraCoincidenConElShader() throws Exception {
+        String include = leer("/assets/vulkanmod/shaders/include/organellium_field.glsl");
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("const int LADDER_ROWS = (\\d+);").matcher(include);
+        assertTrue(m.find(), "el include tiene que declarar LADDER_ROWS");
+        assertEquals(OrganelliumField.LADDER_ROWS, Integer.parseInt(m.group(1)),
+                "LADDER_ROWS de Java y del shader tienen que ser el mismo numero");
     }
 
     /**

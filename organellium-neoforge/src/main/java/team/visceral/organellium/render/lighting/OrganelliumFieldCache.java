@@ -140,9 +140,20 @@ public final class OrganelliumFieldCache {
 
     // ------------------------------------------------------------------ EL DISCO
 
+    /**
+     * [DELTA] (2026-11-15) OLVIDA LA CARPETA MEMORIZADA. Bug pre-existente: `dirChecked` se ponia a
+     * true UNA vez y la ruta incluye la DIMENSION, asi que al cambiar de mundo/dimension el cache
+     * seguia apuntando a la carpeta anterior => los tiles de un mundo se leian en el otro (luz de la
+     * dimension equivocada, con los mismos numeros de seccion). Lo llama el enganche de mundo de
+     * `LadderEmitters`.
+     */
+    public static synchronized void olvidarDirectorio() {
+        dirChecked = false;
+        dir = null;
+    }
+
     /** La carpeta del cache: DENTRO de la carpeta del mundo (lo decidio el General). */
-    public static synchronized Path dir() {
-        if (dirChecked) {
+    public static synchronized Path dir() {        if (dirChecked) {
             return dir;
         }
         try {

@@ -25,6 +25,7 @@ package team.visceral.organellium.render.lighting;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
+import java.nio.file.Path;
 
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.LevelReader;
@@ -85,6 +86,23 @@ public final class LadderEmitters {
     private static long chunksEscaneados;
     private static long seccionesConLuz;
     private static long vueltas;
+    /** Cuantas veces se cargo / guardo el fichero de la luz lejana (`stats`). */
+    private static long cargados;
+    private static long guardados;
+
+    // ---- [DELTA] (2026-11-15) LA PERSISTENCIA (ver `LadderCache`) ----
+    //
+    // POR QUE: la primera vuelta del barrido tarda ~17 s y vive en RAM, asi que CADA sesion empieza
+    // con la escalera vacia (el horizonte sin luz propia hasta que la vuelta termina). Con el fichero,
+    // la sesion arranca con lo que se descubrio la ultima vez y el barrido lo corrige al pasar.
+    private static Object nivelVisto;
+    private static String dimVista;
+    /** La lista publicada vino del DISCO y manda hasta que la primera vuelta la reemplace. */
+    private static boolean sembradoDelDisco;
+    private static long ultimoGuardadoMs;
+    /** El volcado (10 KB) y las alturas (16 KB): buffers reusados, no se reservan por escritura. */
+    private static final int[] CACHE_EMISORES = new int[MAX * INTS];
+    private static final int[] CACHE_ALTURAS = new int[LadderHeights.TEXELES];
 
     private LadderEmitters() {
     }
@@ -146,6 +164,18 @@ public final class LadderEmitters {
             return;
         }
         LevelReader level = mc.level;
+        // [DELTA] (2026-11-15) LA PERSISTENCIA: al entrar a un mundo (o cambiar de dimension) se
+        // intenta cargar el fichero de la luz lejana. Va ANTES del barrido para que el primer frame
+        // que pide luz ya tenga lista y mapa de alturas.
+        String dim = mc.level.dimension().location().toString();
+        if (mc.level != nivelVisto || !dim.equals(dimVista)) {
+            nivelVisto = mc.level;
+            dimVista = dim;
+            // La carpeta del cache memoriza la dimension: al cambiar de mundo hay que olvidarla (si
+            // no, se leen los tiles de la dimension anterior; ver `olvidarDirectorio`).
+            OrganelliumFieldCache.olvidarDirectorio();
+            cargarDelDisco();
+        }
         int cx = SectionPos.blockToSectionCoord(net.minecraft.util.Mth.floor(mc.player.getX()));
         int cz = SectionPos.blockToSectionCoord(net.minecraft.util.Mth.floor(mc.player.getZ()));
         // [DELTA] (2026-11-14) LAS ALTURAS DE LA ESCALERA (la oclusion de la luz lejana). Se llenan con
@@ -170,6 +200,11 @@ public final class LadderEmitters {
                 cursor = 0;
                 building = 0;          // vuelta nueva: se reconstruye desde cero
                 completo = false;
+                // [DELTA] (2026-11-15) LA VUELTA TERMINO: se guarda lo descubierto (la sesion
+                // siguiente arranca con el horizonte iluminado) y la lista sembrada deja de mandar.
+                // El freno de tiempo vive en `guardarAlDisco`.
+                sembradoDelDisco = false;
+                guardarAlDisco();
             }
             int i = ORDEN[cursor++];
             int dx = (i % (2 * RADIO + 1)) - RADIO;
@@ -185,6 +220,12 @@ public final class LadderEmitters {
 
     /** Copia el prefijo construido al buffer publicado (10 KB como mucho). (o_-) */
     private static void publicar() {
+        // [DELTA] (2026-11-15) LA LISTA DEL DISCO MANDA HASTA QUE LA VUELTA LA REEMPLACE. Sin esta
+        // guarda, el primer chunk escaneado publicaba su prefijo (2-3 emisores) y BORRABA los 512 que
+        // se acababan de cargar: la persistencia duraba 4 frames y volvia el horizonte a oscuras.
+        if (sembradoDelDisco) {
+            return;
+        }
         if (building == count) {
             return;                       // nada nuevo
         }
@@ -290,7 +331,53 @@ public final class LadderEmitters {
 
     public static String stats() {
         return "escalera-emisores: n=" + count + " max=" + MAX + " radioChunks=" + RADIO
-                + " chunks=" + chunksEscaneados + " conLuz=" + seccionesConLuz + " vueltas=" + vueltas;
+                + " chunks=" + chunksEscaneados + " conLuz=" + seccionesConLuz + " vueltas=" + vueltas
+                + " disco[cargados=" + cargados + " guardados=" + guardados + "]";
+    }
+
+    // ---- [DELTA] (2026-11-15) LA PERSISTENCIA (ver `LadderCache`) ----
+
+    /** Lee el fichero del mundo/dimension actual y siembra la lista y el mapa de alturas. */
+    private static void cargarDelDisco() {
+        sembradoDelDisco = false;
+        Path dir = OrganelliumFieldCache.dir();
+        int n = LadderCache.cargar(dir, CACHE_EMISORES, CACHE_ALTURAS);
+        if (n < 0) {
+            // Sin fichero (primera vez en este mundo) o de otra version: se barre como siempre.
+            return;
+        }
+        LadderHeights.importar(CACHE_ALTURAS);
+        IntBuffer dst = STAGING_I[publicado];
+        for (int i = 0; i < n * INTS; i++) {
+            dst.put(i, CACHE_EMISORES[i]);
+        }
+        count = n;
+        building = 0;                 // la vuelta siguiente construye desde cero
+        sembradoDelDisco = true;
+        cargados++;
+        net.vulkanmod.Initializer.LOGGER.info(
+                "[escalera] persistencia: {} emisores y {} alturas cargados del disco (el barrido "
+                        + "los corrige al pasar)", n, LadderHeights.TEXELES);
+    }
+
+    /**
+     * Guarda lo publicado. <b>Freno de 20 s</b>: una vuelta son ~17 s y el fichero 27 KB => sin freno
+     * serian 95 escrituras por minuto de juego (y la mitad iguales a la anterior).
+     */
+    private static void guardarAlDisco() {
+        long ahora = System.currentTimeMillis();
+        if (ahora - ultimoGuardadoMs < 20_000L) {
+            return;
+        }
+        Path dir = OrganelliumFieldCache.dir();
+        if (dir == null) {
+            return;
+        }
+        LadderHeights.exportar(CACHE_ALTURAS);
+        if (LadderCache.guardar(dir, count, STAGING_I[publicado], CACHE_ALTURAS)) {
+            ultimoGuardadoMs = ahora;
+            guardados++;
+        }
     }
 
     private static int clamp255(int v) {

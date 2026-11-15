@@ -115,6 +115,36 @@ public final class LadderHeights {
     }
 
     /**
+     * [DELTA] (2026-11-15) EL VOLCADO PARA EL DISCO (la persistencia, ver {@link LadderCache}).
+     * Copia el espejo de CPU: el mapa se llena a 4 chunks/frame y la primera vuelta tarda ~17 s, asi
+     * que sin esto cada sesion empieza sin oclusion en el horizonte.
+     */
+    public static void exportar(int[] out) {
+        System.arraycopy(H, 0, out, 0, Math.min(H.length, out.length));
+    }
+
+    /**
+     * [DELTA] (2026-11-15) LA CARGA DESDE EL DISCO: el mapa arranca con lo de la ultima sesion y el
+     * barrido lo corrige al pasar. Se marca sucio => se sube a la GPU en el primer frame (sin esto la
+     * GPU seguiria con ceros y la oclusion no existiria hasta la vuelta entera).
+     */
+    public static void importar(int[] in) {
+        int n = Math.min(H.length, in.length);
+        int escritos = 0;
+        for (int i = 0; i < n; i++) {
+            if (in[i] != 0 && H[i] != in[i]) {
+                H[i] = in[i];
+                escritos++;
+            }
+            STAGING_I.put(i, H[i]);
+        }
+        if (escritos > 0) {
+            sucio = true;
+            texelesEscritos += escritos;
+        }
+    }
+
+    /**
      * Llena el texel de un chunk con la altura del bloque SOLIDO mas alto de sus 256 columnas.
      *
      * <p>EL MAXIMO, NO LA MEDIA: para OCLUIR conviene pasarse (una cresta de 3 bloques dentro del

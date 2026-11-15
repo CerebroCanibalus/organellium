@@ -279,15 +279,20 @@ public final class OrganelliumField {
 
     // ---- [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD (el campo fuera de la caja) ----
     //
-    // QUE ES: 3 niveles de celdas grandes (16, 32 y 64 bloques) que cubren +-512, en las 6 filas de
-    // abajo del MISMO atlas (mismo `Sampler6`, mismo formato, cero descriptores nuevos). El nivel lo
-    // elige la PROFUNDIDAD DE VISTA en el shader (`orgLadder`, `organellium_field.glsl`).
+    // QUE ES: 4 niveles de celdas grandes (8, 16, 32 y 64 bloques) que cubren +-512, en las 8 filas
+    // de abajo del MISMO atlas (mismo `Sampler6`, mismo formato, cero descriptores nuevos). El nivel
+    // lo elige la PROFUNDIDAD DE VISTA en el shader (`orgLadder`, `organellium_field.glsl`).
+    //
+    // [DELTA] (2026-11-14, tarde) EL NIVEL DE 8 BLOQUES. La ley de diseno es `celda ~= profundidad/8`
+    // (cuatro niveles), pero solo habia TRES (16/32/64). El sintoma lo reporto el General como "la luz
+    // se degrada demasiado pronto": en la banda 64-128 la celda medía el DOBLE de lo que pide la ley
+    // (193 px en vez de 96) => el escalon caia justo donde el ojo mira. Con el nivel 0 de 8 bloques,
+    // cada banda mide 96..48 px, que es la propiedad que hace natural la degradacion.
+    // Coste: 2 filas de atlas (32 KB) y un dispatch mas por vuelta.
     //
     // POR QUE 32x8x32 POR NIVEL: la rejilla tiene que cubrir la PANTALLA en el borde de su banda de
-    // profundidad (a 128 bloques con FOV 70 la pantalla mide +-180; 32 celdas de 16 = 512 de ancho =>
-    // +-256, sobra). Si cubriera menos, las ESQUINAS de esa banda se quedarian sin luz: el defecto
-    // que se esta arreglando.
-    public static final int LADDER_LEVELS = 3;
+    // profundidad (con celdas de `lado` cubre +-16*lado bloques, y la banda acaba en 128<<nivel).
+    public static final int LADDER_LEVELS = 4;
     public static final int LADDER_GRID = 32;
     public static final int LADDER_GRID_Y = 8;
     public static final int LADDER_CELLS = LADDER_GRID * LADDER_GRID_Y * LADDER_GRID;
@@ -2612,7 +2617,10 @@ public final class OrganelliumField {
             // `4*lado - 32` en Y. Con un numero fijo la Y caia fuera de la rejilla y la escalera
             // escribia CERO en todas las celdas (medido el 2026-11-14: `n=512, pasadas=21` y ni un
             // pixel de luz a 90 bloques).
-            int lado = 16 << ladderNivel;
+            //
+            // [DELTA] (2026-11-14, tarde) EL NIVEL 0 PASA DE 16 A 8 BLOQUES (ver `LADDER_LEVELS`): la
+            // formula del origen no cambia, solo el lado que se le pasa.
+            int lado = 8 << ladderNivel;
             int ox = VoxelOccupancyBuffer.originSx() * 16 - (16 * lado - 64);
             int oy = VoxelOccupancyBuffer.originSy() * 16 + 32 - 4 * lado;
             int oz = VoxelOccupancyBuffer.originSz() * 16 - (16 * lado - 64);

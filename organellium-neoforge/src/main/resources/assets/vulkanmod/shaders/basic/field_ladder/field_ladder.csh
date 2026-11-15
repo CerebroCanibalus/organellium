@@ -108,7 +108,7 @@ bool orgBloquea(ivec3 a, ivec3 b) {
 }
 
 layout(push_constant) uniform LadderPush {
-    uint nivel;      // 0 => celda de 16 bloques, 1 => 32, 2 => 64
+    uint nivel;      // 0 => celda de 8 bloques, 1 => 16, 2 => 32, 3 => 64
     uint base;       // el texel (en la imagen) donde empieza este nivel
     uint count;      // emisores validos en la lista
     uint originX;    // el origen de la rejilla, en BLOQUES de mundo (alineado a la celda mayor)
@@ -144,7 +144,9 @@ void main() {
         return;
     }
     int lvl = int(pc.nivel);
-    int lado = 16 << lvl;                 // bloques por celda: 16, 32, 64
+    // [DELTA] (2026-11-14, tarde) 8, 16, 32, 64: el nivel 0 baja a 8 bloques para que la banda de
+    // 64-128 mida 96..48 px (la ley `celda ~= profundidad/8`). Ver `OrganelliumField.LADDER_LEVELS`.
+    int lado = 8 << lvl;                  // bloques por celda: 8, 16, 32, 64
 
     ivec3 c = ivec3(id % GRID, (id / GRID) % GRID_Y, id / (GRID * GRID_Y));
     ivec3 minBlk = ivec3(int(pc.originX), int(pc.originY), int(pc.originZ)) + c * lado;

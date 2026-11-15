@@ -63,7 +63,8 @@ const int TILES_PER_ROW = 16;
  * `Sampler6`, mismo formato y CERO descriptores nuevos: es el mismo atlas, mas alto.</p>
  */
 const int FIELD_ATLAS_W = TILES_PER_ROW * TILE_W;
-const int LADDER_ROWS = 6;
+// [DELTA] (2026-11-14, tarde) 8 filas: 4 niveles x 8192 celdas (antes 6 filas para 3 niveles).
+const int LADDER_ROWS = 8;
 const int LADDER_BASE = 256 * (TILES_PER_ROW * TILE_W);
 const int LADDER_GRID = 32;
 const int LADDER_GRID_Y = 8;
@@ -121,9 +122,9 @@ vec3 fieldSample(ivec3 worldSec, ivec3 ls) {
  * antes (el defecto reportado).</p>
  *
  * <p><b>LA LEY</b>: la celda tiene que medir un numero de pixeles parecido en todo el rango =>
- * `celda ~= profundidad / 8` => nivel 0 (16 bloques) de 64 a 128, nivel 1 (32) de 128 a 256, nivel 2
- * (64) de ahi en adelante, y <b>mezcla entre niveles vecinos</b> con la parte fraccionaria de
- * `log2(prof/64)`: sin mezcla, cada frontera es otro anillo.</p>
+ * `celda ~= profundidad / 8` => nivel 0 (8 bloques) de 64 a 128, nivel 1 (16) de 128 a 256, nivel 2
+ * (32) de 256 a 512, nivel 3 (64) de ahi en adelante, y <b>mezcla entre niveles vecinos</b> con la
+ * parte fraccionaria de `log2(prof/64)`: sin mezcla, cada frontera es otro anillo.</p>
  *
  * <p><b>LOS DATOS</b>: la escalera vive en las 6 filas de abajo del atlas del campo (el MISMO
  * `Sampler6`), y la llena `field_ladder.csh` a partir de `LadderEmitters` (los emisores hasta +-512,
@@ -131,7 +132,9 @@ vec3 fieldSample(ivec3 worldSec, ivec3 ls) {
  * devuelve 0 (el <i>lightmap</i> de vanilla cubre el cielo).</p>
  */
 vec3 orgLadderSample(vec3 local, int nivel) {
-    int lado = 16 << nivel;
+    // [DELTA] (2026-11-14, tarde) 8 << nivel (8, 16, 32, 64). Antes 16 << nivel (16, 32, 64): le
+    // faltaba el nivel fino y la banda de 64-128 bloques se degradaba al doble de rapido.
+    int lado = 8 << nivel;
     // [DELTA] (2026-11-14) EL OFFSET ES POR NIVEL (el bug que dejo la escalera a CERO).
     //
     // La rejilla mide 32xGRID_Y celdas DE ESTE NIVEL, asi que su centro en bloques depende del lado:
@@ -177,13 +180,14 @@ vec3 orgLadderSample(vec3 local, int nivel) {
 /** [DELTA] (2026-11-14) La escalera en un punto, con la mezcla entre niveles por PROFUNDIDAD. (o_-) */
 vec4 orgLadder(vec3 local, float prof) {
     float d = max(prof, 1.0);
-    // u = nivel (continuo). prof 64 => -1 (debajo del nivel 0), 128 => 0, 256 => 1, 512 => 2.
-    float u = log2(max(d, 128.0) / 128.0);
+    // u = nivel (continuo). [DELTA] (2026-11-14, tarde) la base baja a 64 bloques porque el nivel 0
+    // pasa a tener celdas de 8: prof 64 => 0 (nivel 0), 128 => 1, 256 => 2, 512 => 3.
+    float u = log2(max(d, 64.0) / 64.0);
     if (u <= 0.0) {
         return vec4(orgLadderSample(local, 0), 1.0);
     }
-    int n0 = int(min(floor(u), 2.0));
-    float fr = (n0 >= 2) ? 0.0 : (u - float(n0));
+    int n0 = int(min(floor(u), 3.0));
+    float fr = (n0 >= 3) ? 0.0 : (u - float(n0));
     vec3 a = orgLadderSample(local, n0);
     if (fr <= 0.001) {
         return vec4(a, 1.0);
