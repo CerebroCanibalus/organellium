@@ -198,17 +198,47 @@ public final class BrickPool {
     }
 
     /**
-     * [DELTA] (2026-11-15) LA MEZCLA. Tiene que ser la MISMA en el shader: si Java y GLSL mezclan
-     * distinto, cada uno busca en otro sitio y el brick "no aparece" aunque este escrito (el mismo tipo
-     * de fallo que el indice del tile, landmine 111). Se usa el finalizador de splitmix64, que en GLSL
-     * se escribe con las mismas operaciones de 64 bits (`uint64_t` via `uint2` si hiciera falta).
+     * [DELTA] (2026-11-15) LA MEZCLA. <b>Tiene que ser expresable IDENTICA en GLSL</b>, y eso manda mas
+     * que su calidad estadistica: por eso es 32 BITS sobre los tres ejes y no splitmix64 (que necesita
+     * `int64_t` en el shader, extension aparte, en el VERTICE de todo el terreno).
+     *
+     * <p>Es FNV-1a sobre (x, y, z) mas una avalancha final. Todas las operaciones son `int`/`uint` de
+     * 32 bits (multiplicacion, xor, desplazamiento), que GLSL hace exactamente igual: si un dia Java y
+     * el shader mezclan distinto, cada uno busca en otro sitio y el brick "no aparece" aunque este
+     * escrito (mismo tipo de fallo que el indice del tile, landmine 111).</p>
      */
+    static int mezclar(int sx, int sy, int sz) {
+        int h = 0x811C9DC5;                    // FNV-1a offset basis
+        h = (h ^ sx) * 0x01000193;             // FNV prime, un paso por eje
+        h = (h ^ sy) * 0x01000193;
+        h = (h ^ sz) * 0x01000193;
+        h ^= h >>> 15;                         // avalancha final (que el bit alto influya en el bajo)
+        h *= 0x2C1B3C6D;
+        h ^= h >>> 12;
+        return h;
+    }
+
+    /** La mezcla de una clave: se decodifican los tres ejes y se mezclan igual que el shader. (o_-) */
     static int mezclar(long k) {
-        long z = k + 0x9E3779B97F4A7C15L;
-        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
-        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
-        z = z ^ (z >>> 31);
-        return (int) z;
+        return mezclar(ejeX(k), ejeY(k), ejeZ(k));
+    }
+
+    /** Los tres ejes de una clave (ESPEJO del decode del shader). (o_-) */
+    public static int ejeX(long k) {
+        return signo21((int) ((k >>> (2 * BITS_EJE)) & MASCARA_EJE));
+    }
+
+    public static int ejeY(long k) {
+        return signo21((int) ((k >>> BITS_EJE) & MASCARA_EJE));
+    }
+
+    public static int ejeZ(long k) {
+        return signo21((int) (k & MASCARA_EJE));
+    }
+
+    /** Extiende el signo de los 21 bits (los bits de arriba de la clave son la x). (o_-) */
+    private static int signo21(int v) {
+        return (v << (32 - BITS_EJE)) >> (32 - BITS_EJE);
     }
 
     // ---- telemetria (la que dira si el pool tiene el tamano correcto) ----

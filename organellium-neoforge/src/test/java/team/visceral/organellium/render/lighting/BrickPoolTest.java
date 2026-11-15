@@ -114,7 +114,7 @@ class BrickPoolTest {
         // pool degeneraria en una lista (O(n) por vertice). Se comprueba que usa un rango amplio.
         java.util.Set<Integer> usado = new java.util.HashSet<>();
         for (int i = 0; i < 4096; i++) {
-            usado.add(BrickPool.mezclar(k(i, i * 3, -i)));
+            usado.add(BrickPool.mezclar(i, i * 3, -i));
         }
         assertTrue(usado.size() > 3900, "la mezcla tiene que repartir (reparte " + usado.size() + "/4096)");
     }
