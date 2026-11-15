@@ -1658,6 +1658,11 @@ public final class OrganelliumField {
                 // y las otras 3584 del tile se quedarian con la luz anterior (un tile a cuartos).
                 uploadPipeline.dispatch(cb, SAMPLES_PER_SECTION / 64, 1, 1);
                 cacheUploads++;
+                // [DELTA] (2026-11-15) LUMINA DISPERSA: una seccion servida del CACHE tambien tiene su
+                // luz (se sube sin hornear) => tambien tiene sus 8 bricks. Sin esto, en un mundo ya
+                // jugado -donde casi todo viene del cache- la tabla se quedaria casi vacia y el vertice
+                // no encontraria nada. `wx/wy/wz` son SECCIONES (misma convencion que el horneado).
+                BrickPool.altaSeccion(wx, wy, wz);
             }
             cachedCount = 0;
         } catch (Throwable t) {
@@ -2429,6 +2434,22 @@ public final class OrganelliumField {
                         new ComputePipeline.BufferResource(occupancyBuffer.getId(), 0, VK_WHOLE_SIZE));
                 bakePipeline.dispatch(cb, 1, 1, 1);
                 bakesTotal++;
+                // [DELTA] (2026-11-15) LUMINA DISPERSA: dar de alta los 8 bricks de esta seccion.
+                //
+                // POR QUE AQUI Y NO EN `pushDirty`: `markDirtyOnBoxMove` encola escribiendo QUEUE/BAKED
+                // DIRECTO (tiene que apagar la mascara del tile), asi que no pasa por `pushDirty` - y
+                // con el alta ahi solo se registraron 4 secciones en 57 s (medido: `ocupados=32/4096`
+                // congelado). Este es el UNICO sitio donde una seccion se hornea de verdad, y es el que
+                // garantiza que hay alguien que va a escribir esos bricks. `asignar` es idempotente: los
+                // re-horneados no ensucian la tabla, asi que en regimen el coste es cero.
+                // OJO: si la seccion salio de la caja entre el marcado y el horneado, el compute la
+                // DESCARTA (no escribe nada) => se le da de alta el brick igual y el clipmap lo cubre.
+                //
+                // OJO CON LA CONVENCION (fallo medido 2026-11-15): `wx/wy/wz` aqui YA SON SECCIONES
+                // (`pushDirty` y `markDirtyAroundWorld` reciben secciones, no bloques). Con un `>> 4`
+                // las 146 secciones horneadas se colapsaron en 4 claves y el log se quedo en
+                // `ocupados=32/4096` toda la sesion. La senal fue el numero CONGELADO, no un error.
+                BrickPool.altaSeccion(wx, wy, wz);
                 // [DELTA] P3-fix (2026-10-20): EL TILE DE ESTA SECCION YA ES VALIDO. El far tier solo
                 // usa los tiles horneados (los demas son basura o la luz de otra seccion).
                 // OJO: si la seccion salio de la caja entre el marcado y el horneado, el compute la

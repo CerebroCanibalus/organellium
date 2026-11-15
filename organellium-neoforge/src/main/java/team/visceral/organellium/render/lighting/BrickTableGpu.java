@@ -93,6 +93,7 @@ public final class BrickTableGpu {
     private static long entradasSubidas;
     private static long volcados;
     private static long bytesSubidos;
+    private static long lastLogNs;
 
     private BrickTableGpu() {
     }
@@ -121,15 +122,33 @@ public final class BrickTableGpu {
             if (imagen == null) {
                 crear();
             }
-            int n = BrickPool.sucios(IDX);
-            if (n > 0) {
-                subirSucios(n);
-                BrickPool.limpiarSucios();
-            } else if (BrickPool.todoSucio()) {
+            // EL ORDEN IMPORTA (fallo cazado revisando, no en la corrida): `todoSucio` se comprueba
+            // PRIMERO. Si se mira primero la lista, `n > 0` gana (la lista tiene sus 256) y el volcado
+            // completo se descarta con `limpiarSucios()`: las entradas de mas alla de la 256 no llegarian
+            // NUNCA a la GPU y esos bricks quedarian con la entrada vacia para siempre ("el pool tiene
+            // bricks y el vertice no los encuentra", sin un solo error). Y el caso es el NORMAL al
+            // entrar: un cambio de caja marca 256 secciones = 2048 bricks en un frame.
+            if (BrickPool.todoSucio()) {
                 volcarTodo();
                 BrickPool.limpiarSucios();
+            } else {
+                int n = BrickPool.sucios(IDX);
+                if (n > 0) {
+                    subirSucios(n);
+                    BrickPool.limpiarSucios();
+                }
             }
             VTextureSelector.bindOwnedTexture(SLOT, imagen);
+            // [DELTA] (2026-11-15) LA SERIE TEMPORAL. Sin esto, `subidas` solo se ve en la primera
+            // subida y cada 600 => en una corrida de 60 s el total es invisible y "32 entradas" no se
+            // distingue de "32 y luego 4000". `ocupados` es el numero que dice si el pool tiene el
+            // tamano correcto: 256 secciones x 8 bricks = 2048 de 4096.
+            long ahora = System.nanoTime();
+            if (ahora - lastLogNs > 3_000_000_000L) {
+                lastLogNs = ahora;
+                Initializer.LOGGER.info("[bricks] {} ocupados={}/{} fueraDeVentana={}", stats(),
+                        BrickPool.ocupados(), BrickPool.capacidad(), BrickPool.fueraDeVentana());
+            }
         } catch (Throwable t) {
             roto = true;
             Initializer.LOGGER.error("[bricks] la tabla de paginas se apaga: {}", t.toString(), t);
@@ -220,9 +239,10 @@ public final class BrickTableGpu {
         entradasSubidas += n;
         bytesSubidos += bytes;
         if (subidas == 1 || subidas % 600 == 0) {
-            Initializer.LOGGER.info("[bricks] subidas={} entradas={} ({} B) volcados={} ocupados={}/{}",
+            Initializer.LOGGER.info("[bricks] subidas={} entradas={} ({} B) volcados={} ocupados={}/{} "
+                            + "fueraDeVentana={}",
                     subidas, entradasSubidas, bytesSubidos, volcados, BrickPool.ocupados(),
-                    BrickPool.capacidad());
+                    BrickPool.capacidad(), BrickPool.fueraDeVentana());
         }
     }
 

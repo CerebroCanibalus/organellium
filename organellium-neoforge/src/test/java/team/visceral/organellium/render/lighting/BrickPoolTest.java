@@ -221,6 +221,43 @@ class BrickPoolTest {
         assertTrue(BrickPool.asignar(BrickPool.claveDe(1, 1, 1)) >= 0, "y ahora si asigna");
     }
 
+    /**
+     * [DELTA] (2026-11-15) UNA SECCION SON 8 BRICKS (16 bloques = 2x2x2 de 8), y la segunda vez no da
+     * de alta nada.
+     *
+     * <p>La idempotencia no es cosmetica: `altaSeccion` se llama desde `pushDirty`, que corre en cada
+     * evento de bloque y en cada halo (hasta 27 secciones). Si volviera a dar de alta lo que ya esta,
+     * cada llamada encolaria 8 entradas sucias, la lista (256) se desbordaria en un frame y el que sube
+     * haria un volcado completo de 2 MB **por frame**: justo el coste que el §4-ter descarta.</p>
+     */
+    @Test
+    void altaSeccionDaOchoBricksYLaSegundaVezNada() {
+        BrickPool.reiniciar(64);
+        int[] idx = new int[64];
+
+        assertEquals(8, BrickPool.altaSeccion(3, 2, -5), "16 bloques = 2x2x2 bricks");
+        assertEquals(8, BrickPool.ocupados());
+        assertEquals(8, BrickPool.sucios(idx), "y las 8 entradas van a la lista de sucias");
+
+        BrickPool.limpiarSucios();
+        assertEquals(0, BrickPool.altaSeccion(3, 2, -5), "la misma seccion no da de alta nada nuevo");
+        assertEquals(0, BrickPool.sucios(idx), "y NO ensucia: el regimen no puede desbordar la lista");
+        assertEquals(8, BrickPool.ocupados(), "ni se duplica");
+    }
+
+    /** [DELTA] (2026-11-15) Fuera de la ventana no hay brick, y se CUENTA (si no, seria un fallo mudo). */
+    @Test
+    void fueraDeLaVentanaNoHayBrickYSeCuenta() {
+        BrickPool.reiniciar(64);
+        assertEquals(0, BrickPool.altaSeccion(200, 0, 0), "la seccion 200 esta a 3200 bloques");
+        assertTrue(BrickPool.fueraDeVentana() > 0, "las claves de fuera se cuentan");
+        assertEquals(0, BrickPool.ocupados());
+
+        int antes = (int) BrickPool.fueraDeVentana();
+        assertEquals(8, BrickPool.altaSeccion(2, 2, 2), "esta si esta dentro (+-2048 bloques)");
+        assertEquals(antes, (int) BrickPool.fueraDeVentana(), "y no suma descartes");
+    }
+
     /** Busca dos claves distintas que caigan en la MISMA entrada de la tabla. (o_-) */
     private static int[] dosClavesQueColisionan() {
         java.util.Map<Integer, Integer> vistas = new java.util.HashMap<>();

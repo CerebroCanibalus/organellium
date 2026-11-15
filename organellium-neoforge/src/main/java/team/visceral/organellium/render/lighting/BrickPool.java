@@ -108,6 +108,7 @@ public final class BrickPool {
     private static long aciertos;
     private static long fallos;
     private static long inserciones;
+    private static long fuera;
 
     private BrickPool() {
     }
@@ -127,6 +128,51 @@ public final class BrickPool {
         }
     }
 
+    /**
+     * [DELTA] (2026-11-15) DA DE ALTA LOS 8 BRICKS DE UNA SECCION.
+     *
+     * <p><b>POR QUE 8</b>: una seccion son 16 bloques y un brick son 8 => 2x2x2 = 8 octantes. El
+     * horneado no cambia de tamano de trabajo: el mismo volumen, partido en ocho.</p>
+     *
+     * <p><b>POR QUE AQUI Y NO EN EL KERNEL TODAVIA</b>: el horneado escribe `fieldA`/`fieldB` (el atlas
+     * que lee el vertice) y el splat y el blur escriben el mismo atlas. Pasar el destino a bricks exige
+     * cambiar los CUATRO a la vez o la luz se va. Mientras eso no se haga, esto da de alta las entradas
+     * para que la SUBIDA se ejercite de verdad (hasta hoy la lista de sucias estaba siempre vacia y la
+     * copia dispersa no habia corrido nunca) y para medir cuantos bricks pide el near tier: 256
+     * secciones x 8 = 2048, la mitad del pool.</p>
+     *
+     * <p><b>LAS CLAVES SON DE MUNDO</b>: `claveDe` acepta +-256 bricks (+-2048 bloques) y fuera de ahi
+     * devuelve {@link #CLAVE_FUERA}, que se cuenta en {@link #fueraDeVentana()}. Recentrar la ventana
+     * en la camara es el paso siguiente (y es exactamente el problema del anillo: una ventana que se
+     * mueve invalida claves).</p>
+     *
+     * @return cuantos bricks NUEVOS se dieron de alta (0 si la seccion ya los tenia)
+     */
+    public static synchronized int altaSeccion(int sx, int sy, int sz) {
+        asegurar();
+        int nuevos = 0;
+        for (int i = 0; i < 2; i++) {
+            for (int j = 0; j < 2; j++) {
+                for (int k = 0; k < 2; k++) {
+                    int clave = claveDe(sx * 2 + i, sy * 2 + j, sz * 2 + k);
+                    if (clave < 0) {
+                        fuera++;
+                        continue;
+                    }
+                    if (asignar(clave) >= 0) {
+                        nuevos++;
+                    }
+                }
+            }
+        }
+        return nuevos;
+    }
+
+    /** Cuantos bricks se han pedido FUERA de la ventana (no hay brick: manda el clipmap). (o_-) */
+    public static synchronized long fueraDeVentana() {
+        return fuera;
+    }
+
     /** Redimensiona el pool (arranque, no juego: pierde TODO). (o_-) */
     public static synchronized void reiniciar(int bricks) {
         // 0 es un valor VALIDO: "el pool no existe" (y es el estado en el que nace la clase). Se
@@ -144,6 +190,7 @@ public final class BrickPool {
         aciertos = 0;
         fallos = 0;
         inserciones = 0;
+        fuera = 0;
     }
 
     /** La clave de un brick (8 bloques) en coordenadas RELATIVAS a la ventana. ESPEJO del shader. */
