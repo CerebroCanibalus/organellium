@@ -78,16 +78,35 @@ void main() {
 
     ivec2 a = p;
     ivec2 b = p;
+    // [DELTA] (2026-11-15) CONTACT HARDENING POR ENERGIA: EL RADIO DEPENDE DE LO QUE HAY AQUI.
+    //
+    // QUE HACE: con radio fijo (1 muestra = 1 bloque) la sombra se ablandaba IGUAL al lado de la
+    // antorcha que a 12 bloques de ella, y eso es lo que hace que todo se vea "de plastico". Ahora el
+    // radio va de 1 (muestra BRILLANTE: pegada a la luz, el borde queda nitido) a 3 (muestra casi
+    // apagada: penumbra ancha). El efecto que busca el jugador es ese: el borde de la sombra se
+    // ENDURECE al contacto con la fuente y se abre con la distancia.
+    //
+    // QUE NO ES (declarado): no es PCSS. El PCSS de verdad escala la penumbra con la distancia al
+    // OCLUSOR, y ese dato no existe aqui: la marcha vive dentro de `orgTransmitencia255`, un include
+    // COMPARTIDO con el espejo de CPU (`VoxelOcclusion`), asi que exponerla obliga a tocar los dos
+    // lados a la vez o `[FieldProbe]` empieza a reportar desajustes que no son de transporte. Este es
+    // el camino barato y monotono: energia baja => penumbra ancha. (o_-)
+    //
+    // NOTA DE ORDEN: `centro` ya esta leido arriba y es el MISMO texel que se va a componer, asi que
+    // el radio no cuesta ni una lectura.
+    uint energia = max(centro.r, max(centro.g, centro.b));
+    int radio = (energia >= 200u) ? 1 : ((energia >= 96u) ? 2 : 3);
+
     if (pc.axis == 0u) {
-        // HORIZONTAL: los vecinos son lx +- 1 DENTRO DE LA MISMA FILA (ly fijo).
-        int l0 = (lx > 0) ? (lx - 1) : 0;
-        int l1 = (lx < LATTICE - 1) ? (lx + 1) : (LATTICE - 1);
+        // HORIZONTAL: los vecinos son lx +- radio DENTRO DE LA MISMA FILA (ly fijo).
+        int l0 = max(lx - radio, 0);
+        int l1 = min(lx + radio, LATTICE - 1);
         a.x = tileX * TILE_W + ly * LATTICE + l0;
         b.x = tileX * TILE_W + ly * LATTICE + l1;
     } else {
-        // VERTICAL: los vecinos son lz +- 1 DENTRO DEL MISMO TILE.
-        int l0 = (remY > 0) ? (remY - 1) : 0;
-        int l1 = (remY < TILE_H - 1) ? (remY + 1) : (TILE_H - 1);
+        // VERTICAL: los vecinos son lz +- radio DENTRO DEL MISMO TILE.
+        int l0 = max(remY - radio, 0);
+        int l1 = min(remY + radio, TILE_H - 1);
         a.y = tileY * TILE_H + l0;
         b.y = tileY * TILE_H + l1;
     }
