@@ -200,6 +200,27 @@ class BrickPoolTest {
         assertEquals(1, BrickPool.desalojos());
         assertEquals(BrickPool.NO_HAY, BrickPool.obtener(c), "y la vieja ya no se encuentra");
     }
+    /**
+     * [DELTA] (2026-11-15) UN POOL QUE NO HA NACIDO NO ASIGNA, Y ESO ES UN FALLO MUDO.
+     *
+     * <p>Destapado por la primera corrida con la tabla encendida: el log decia {@code pool=0 bricks}
+     * porque nadie habia llamado a {@code reiniciar}. Con capacidad 0, {@code asignar} devuelve
+     * {@code NO_HAY} y no avisa: la tabla existiria, el vertice preguntaria, y no habria ni un brick -
+     * sin un solo error. {@code asegurar()} cierra esa puerta.</p>
+     */
+    @Test
+    void unPoolSinNacerNoAsignaYasegurarLoArregla() {
+        // Estado recien cargado de la clase (o tras un fallo previo): capacidad 0 => nada se asigna.
+        BrickPool.reiniciar(0);
+        assertEquals(0, BrickPool.capacidad(), "con 0 no hay capacidad");
+        assertEquals(BrickPool.NO_HAY, BrickPool.asignar(BrickPool.claveDe(1, 1, 1)),
+                "un pool sin capacidad no asigna (y NO lanza: por eso hace falta asegurar)");
+
+        BrickPool.asegurar();
+        assertEquals(BrickPool.MAX_SLOTS, BrickPool.capacidad(), "asegurar da la capacidad completa");
+        assertTrue(BrickPool.asignar(BrickPool.claveDe(1, 1, 1)) >= 0, "y ahora si asigna");
+    }
+
     /** Busca dos claves distintas que caigan en la MISMA entrada de la tabla. (o_-) */
     private static int[] dosClavesQueColisionan() {
         java.util.Map<Integer, Integer> vistas = new java.util.HashMap<>();

@@ -112,9 +112,26 @@ public final class BrickPool {
     private BrickPool() {
     }
 
+    /**
+     * [DELTA] (2026-11-15) EL POOL NACIDO: se asegura de que hay capacidad.
+     *
+     * <p><b>POR QUE EXISTE</b> (lo destapo la primera corrida con la tabla encendida, 2026-11-15): sin
+     * nadie que llame a {@link #reiniciar}, `capacidad` es 0 y {@link #asignar} devuelve {@link #NO_HAY}
+     * EN SILENCIO. El sintoma habria sido "la tabla existe, el vertice pregunta, y no hay ni un brick"
+     * sin un solo error en el log. Un pool que se usa sin nacer es un bug de llamada, no de estado, y
+     * este metodo lo hace imposible.</p>
+     */
+    public static synchronized void asegurar() {
+        if (capacidad <= 0) {
+            reiniciar(MAX_SLOTS);
+        }
+    }
+
     /** Redimensiona el pool (arranque, no juego: pierde TODO). (o_-) */
     public static synchronized void reiniciar(int bricks) {
-        capacidad = Math.max(1, Math.min(bricks, MAX_SLOTS));
+        // 0 es un valor VALIDO: "el pool no existe" (y es el estado en el que nace la clase). Se
+        // conserva a proposito para que la puerta pueda comprobar que sin nacer no se asigna nada.
+        capacidad = Math.max(0, Math.min(bricks, MAX_SLOTS));
         java.util.Arrays.fill(TABLA, ENTRADA_VACIA);
         dueno = new int[capacidad];
         java.util.Arrays.fill(dueno, SLOT_LIBRE);
