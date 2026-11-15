@@ -30,6 +30,9 @@ class LadderOcclusionTest {
     @BeforeEach
     void terrenoPlano() {
         // Un mundo de altura 64 en toda la ventana: el punto de partida de cada prueba.
+        // [DELTA] (2026-11-15) y la REJILLA DE SECCIONES a cero (AIRE = no bloquea): es estado
+        // estatico compartido y una prueba que deje una SOLIDA cambiaria el resultado de la siguiente.
+        LadderHeights.limpiarSecciones();
         for (int cz = -40; cz <= 40; cz++) {
             for (int cx = -40; cx <= 40; cx++) {
                 LadderHeights.fijarAltura(cx, cz, 64);
@@ -86,15 +89,33 @@ class LadderOcclusionTest {
     }
 
     @Test
-    void bajoTierraNoSeTestea() {
+    void bajoTierraSePruebaConLaRejillaDeSecciones() {
+        // [DELTA] (2026-11-15) ESTE TEST CAMBIA DE SIGNIFICADO A PROPOSITO. Antes se llamaba
+        // `bajoTierraNoSeTestea` y fijaba el agujero declarado: con un extremo bajo tierra se
+        // abandonaba la prueba y la luz atravesaba el interior de una montana. Ahora se cruza la
+        // REJILLA DE SECCIONES (2 bits) y solo bloquea la SOLIDA.
         for (int cx = -10; cx <= 10; cx++) {
             LadderHeights.fijarAltura(cx, 6, 120);
         }
-        // Un emisor a la altura 40 (bajo una superficie de 64): no se testea, la cueva sigue como antes.
+        // Sin clasificar (todo AIRE por defecto) => no bloquea: el peor caso es el de antes.
         assertFalse(LadderHeights.bloquea(0, 40, 0, 0, 70, 400),
-                "con un extremo bajo tierra la oclusion no habla (no ve cuevas)");
-        assertFalse(LadderHeights.bloquea(0, 70, 0, 0, 40, 400),
-                "lo mismo con la celda bajo tierra");
+                "sin seccion SOLIDA en medio, la cueva sigue dejando pasar (nunca peor que antes)");
+
+        // Una seccion SOLIDA en el camino (el "interior de la montana"): ahora SI tapa.
+        LadderHeights.clasificar(0, 2, 4, LadderHeights.SOLIDA);
+        assertTrue(LadderHeights.bloquea(0, 40, 0, 0, 40, 400),
+                "una seccion de roca maciza entre los dos extremos tiene que tapar la luz");
+
+        // ...y la MIXTA no decide: la superficie de un mundo normal es mixta casi siempre.
+        LadderHeights.clasificar(0, 2, 4, LadderHeights.MIXTA);
+        assertFalse(LadderHeights.bloquea(0, 40, 0, 0, 40, 400),
+                "la seccion MIXTA no bloquea: no se sabe, y no saber nunca puede apagar una cueva");
+
+        // La seccion SOLIDA fuera del segmento no pinta nada.
+        LadderHeights.clasificar(0, 2, 4, LadderHeights.AIRE);
+        LadderHeights.clasificar(0, 2, 9, LadderHeights.SOLIDA);
+        assertFalse(LadderHeights.bloquea(0, 40, 0, 0, 40, 100),
+                "una seccion solida FUERA del segmento no bloquea");
     }
 
     @Test
@@ -128,6 +149,17 @@ class LadderOcclusionTest {
                 "H_PASO del kernel != LadderHeights.PASO_MARCHA (" + LadderHeights.PASO_MARCHA + ")");
         assertTrue(glsl.contains("H_SIN_DATO = " + LadderHeights.SIN_DATO + ";"),
                 "H_SIN_DATO del kernel != LadderHeights.SIN_DATO (" + LadderHeights.SIN_DATO + ")");
+        // [DELTA] (2026-11-15) LA REJILLA DE SECCIONES: sus cuatro numeros tienen que ser los mismos.
+        // Si `S_BASE` no cuadra, el kernel leeria las ALTURAS como si fueran secciones (basura) y la
+        // luz lejana se apagaria o se taparia sola: exactamente el fallo del indice del tile, otra vez.
+        assertTrue(glsl.contains("const int S_LADO = " + LadderHeights.SEC_LADO + ";"),
+                "S_LADO del kernel != LadderHeights.SEC_LADO (" + LadderHeights.SEC_LADO + ")");
+        assertTrue(glsl.contains("const int S_ALTO = " + LadderHeights.SEC_ALTO + ";"),
+                "S_ALTO del kernel != LadderHeights.SEC_ALTO (" + LadderHeights.SEC_ALTO + ")");
+        assertTrue(glsl.contains("const int S_BASE = " + LadderHeights.SEC_BASE + ";"),
+                "S_BASE del kernel != LadderHeights.SEC_BASE (" + LadderHeights.SEC_BASE + ")");
+        assertTrue(glsl.contains("const int S_PASO = " + LadderHeights.SEC_PASO + ";"),
+                "S_PASO del kernel != LadderHeights.SEC_PASO (" + LadderHeights.SEC_PASO + ")");
         // Y que la marcha esta DE VERDAD en el bucle (una puerta que pasa sin probar nada es peor).
         assertTrue(glsl.contains("if (orgBloquea(ep, centro)) {"),
                 "el kernel no llama a la marcha: la oclusion no esta puesta");

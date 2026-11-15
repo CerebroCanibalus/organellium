@@ -44,6 +44,19 @@ const int H_BIAS = 1024;     // altura + BIAS (0 = sin dato; ESPEJO: `LadderHeig
 const int H_PASO = 8;        // bloques por paso de la marcha (`LadderHeights.PASO_MARCHA`)
 const int H_SIN_DATO = -32000;
 
+// [DELTA] (2026-11-15) LA REJILLA DE SECCIONES: el dato que faltaba para las cuevas.
+//
+// Va DENTRO DEL MISMO BUFFER (despues de las alturas: `SEC_BASE`), asi que no hay un tercer binding ni
+// se repite la landmine 119 (el pipeline tiene que declarar EXACTAMENTE los descriptores del kernel).
+// 2 bits por seccion de 16^3: 0 AIRE, 1 SOLIDA (no tiene un solo bloque que no ocluya), 2 MIXTA (no
+// se decide). ESPEJO EXACTO de `LadderHeights` (las constantes y el ANILLO son los mismos).
+const int S_LADO = 64;       // secciones por eje XZ (=+-512 bloques)
+const int S_ALTO = 16;       // secciones en Y (=+-128 bloques)
+const int S_BASE = 4225;     // el primer int de la rejilla (H_LADO*H_LADO; ESPEJO: `SEC_BASE`)
+const int S_PASO = 16;       // bloques por paso de la marcha bajo tierra
+const int S_AIRE = 0;
+const int S_SOLIDA = 1;
+
 /** Division hacia -infinito (GLSL no garantiza el signo de `>>`). ESPEJO de `LadderHeights.floorDiv`. */
 int orgFloorDiv(int a, int b) {
     return (a >= 0) ? (a / b) : -(((-a) + b - 1) / b);
@@ -66,6 +79,35 @@ int orgDivTrunc(int a, int b) {
     int q = abs(a) / b;
     return (a < 0) ? -q : q;
 }
+
+/** El estado de una seccion de mundo (ANILLO; ESPEJO de `LadderHeights.secSlot`). (o_-) */
+int orgSecEstado(ivec3 sec) {
+    int sx = orgFloorMod(sec.x, S_LADO);
+    int sy = orgFloorMod(sec.y, S_ALTO);
+    int sz = orgFloorMod(sec.z, S_LADO);
+    int idx = sx + S_LADO * (sy + S_ALTO * sz);
+    uint w = heights[S_BASE + (idx >> 4)];
+    return int((w >> uint((idx & 15) * 2)) & 3u);
+}
+
+/**
+ * [DELTA] (2026-11-15) LA MARCHA BAJO TIERRA (espejo de `LadderHeights.bloqueaPorSecciones`).
+ *
+ * <p>Solo la seccion SOLIDA bloquea. La MIXTA no decide (el peor caso es el comportamiento de antes,
+ * que es no tapar), y los extremos no se testean: el emisor puede estar dentro de una seccion mixta.</p>
+ */
+bool orgBloqueaPorSecciones(ivec3 a, ivec3 b) {
+    ivec3 d = b - a;
+    int n = (max(abs(d.x), max(abs(d.y), abs(d.z))) + S_PASO - 1) / S_PASO;
+    for (int i = 1; i < n; i++) {
+        ivec3 p = a + ivec3(orgDivTrunc(d.x * i, n), orgDivTrunc(d.y * i, n), orgDivTrunc(d.z * i, n));
+        if (orgSecEstado(ivec3(orgFloorDiv(p.x, 16), orgFloorDiv(p.y, 16), orgFloorDiv(p.z, 16))) == S_SOLIDA) {
+            return true;
+        }
+    }
+    return false;
+}
+
 
 /** La altura de la superficie en un bloque de mundo (H_SIN_DATO si ese chunk no se ha barrido). */
 int orgHeightAt(int wx, int wz) {
@@ -90,7 +132,10 @@ bool orgBloquea(ivec3 a, ivec3 b) {
         return false;
     }
     if (a.y <= ha || b.y <= hb) {
-        return false;                       // algun extremo bajo tierra: no se testea (cuevas)
+        // [DELTA] (2026-11-15) BAJO TIERRA: ya no se abandona la prueba. Se cruza la rejilla de
+        // SECCIONES (2 bits): si alguna es SOLIDA (roca maciza), el rayo esta tapado. Antes esto era
+        // `return false` y la luz atravesaba el interior de una montana.
+        return orgBloqueaPorSecciones(a, b);
     }
     ivec3 d = b - a;
     int n = (max(abs(d.x), max(abs(d.y), abs(d.z))) + H_PASO - 1) / H_PASO;

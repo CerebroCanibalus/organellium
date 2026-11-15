@@ -45,7 +45,10 @@ public final class LadderCache {
      * numero de texeles del mapa de alturas), el tope de la lista, o el numero de enteros por emisor.
      * Un fichero de otra version se descarta y el barrido lo rehace: nunca se lee con otro layout.</p>
      */
-    public static final int VERSION = 1;
+    // [DELTA] (2026-11-15) SUBE A 2: el volcado ahora lleva tambien la REJILLA DE SECCIONES (el dato
+    // de las cuevas) detras de las alturas, asi que un fichero de la version 1 tiene otro tamano y
+    // otro layout. Se descarta solo (el checksum de tamano y esta version lo rechazan).
+    public static final int VERSION = 2;
 
     /** El nombre del fichero dentro de la carpeta del cache. */
     public static final String FICHERO = "ladder.bin";

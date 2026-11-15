@@ -114,7 +114,9 @@ public final class LadderEmitters {
 
     private static int[] alturasCache() {
         if (cacheAlturas == null) {
-            cacheAlturas = new int[LadderHeights.TEXELES];
+            // [DELTA] (2026-11-15) TEXELES + SEC_INTS: el volcado lleva las alturas Y la rejilla de
+            // secciones (las cuevas), que viajan juntas para no tener dos ficheros ni dos versiones.
+            cacheAlturas = new int[LadderHeights.TEXELES + LadderHeights.SEC_INTS];
         }
         return cacheAlturas;
     }
@@ -224,7 +226,7 @@ public final class LadderEmitters {
             int i = ORDEN[cursor++];
             int dx = (i % (2 * RADIO + 1)) - RADIO;
             int dz = (i / (2 * RADIO + 1)) - RADIO;
-            escanear(level, centroX + dx, centroZ + dz);
+            escanear(level, centroX + dx, centroZ + dz, mc.player.getBlockY());
         }
         // [DELTA] (2026-11-14) PUBLICACION PROGRESIVA: lo construido hasta ahora se copia al buffer que
         // la GPU lee. Sin esto la escalera se quedaba VACIA hasta cerrar la vuelta entera (~17 s), y
@@ -254,8 +256,23 @@ public final class LadderEmitters {
         vueltas++;
     }
 
+    /**
+     * [DELTA] (2026-11-15) LA PALETA DE LA SECCION EN UNA CONSULTA: el dato que le faltaba a las
+     * cuevas. `hasOnlyAir` y `maybeHas(!canOcclude)` recorren los estados DISTINTOS de la seccion (no
+     * los 4096 bloques), que es lo que hace que 96 consultas por frame basten.
+     */
+    private static int clasificarSeccion(LevelChunkSection sec) {
+        if (sec == null || sec.hasOnlyAir()) {
+            return LadderHeights.AIRE;
+        }
+        if (!sec.maybeHas(s -> !s.canOcclude())) {
+            return LadderHeights.SOLIDA;
+        }
+        return LadderHeights.MIXTA;
+    }
+
     /** Escanea un chunk: solo las secciones que TIENEN algo emisivo (la paleta decide). (o_-) */
-    private static void escanear(LevelReader level, int cx, int cz) {
+    private static void escanear(LevelReader level, int cx, int cz, int py) {
         chunksEscaneados++;
         // [DELTA] (2026-11-14) cada chunk visitado deja su ALTURA en el mapa (1 texel por chunk): es el
         // dato que le da oclusion a la luz lejana, y se paga aqui porque el chunk ya esta cargado.
@@ -267,6 +284,13 @@ public final class LadderEmitters {
         
         for (int i = 0; i < chunk.getSectionsCount(); i++) {
             LevelChunkSection sec = chunk.getSection(i);
+            // [DELTA] (2026-11-15) LA CLASIFICACION DE LA SECCION (2 bits) va ANTES de los filtros: el
+            // AIRE tambien es dato (una seccion vacia DEJA PASAR la luz) y el filtro de emision se
+            // lleva casi todas. Ventana vertical: +-128 bloques del jugador (la del anillo).
+            int sySec = chunk.getSectionYFromSectionIndex(i);
+            if (Math.abs(sySec * 16 + 8 - py) <= 128) {
+                LadderHeights.clasificar(cx, sySec, cz, clasificarSeccion(sec));
+            }
             if (sec == null || sec.hasOnlyAir()) {
                 continue;
             }

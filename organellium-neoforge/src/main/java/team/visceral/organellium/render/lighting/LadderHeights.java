@@ -76,7 +76,77 @@ public final class LadderHeights {
     /** La altura por texel (0 = sin dato). Es el espejo de CPU del buffer, para no releer la GPU. */
     private static final int[] H = new int[TEXELES];
 
-    private static final ByteBuffer STAGING = ByteBuffer.allocateDirect(BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    // ---- [DELTA] (2026-11-15) LA REJILLA DE SECCIONES: EL DATO QUE FALTABA PARA LAS CUEVAS ----
+    //
+    // QUE ARREGLA: un mapa de ALTURAS no ve un tunel, asi que si un extremo del rayo esta bajo tierra
+    // se abandonaba la prueba (`bajoTierraNoSeTestea`) y la luz atravesaba el INTERIOR de una montana.
+    //
+    // COMO, SIN PAGAR 2 MB Y SIN LEER BLOQUES: la PALETA de una seccion de 16^3 contesta en O(1) si
+    // esta vacia (`hasOnlyAir`) o si no tiene un solo bloque que no ocluya (`maybeHas(!canOcclude)` =>
+    // roca maciza). Y el barrido de emisores YA consulta la paleta (`maybeHas(emision > 0)`), asi que
+    // el dato sale casi gratis: 24 secciones por chunk x 4 chunks/frame = 96 consultas/frame.
+    //
+    // TRES ESTADOS (2 bits): AIRE (la luz pasa), SOLIDA (un rayo que la cruce esta tapado: correcto por
+    // construccion) y MIXTA (no se decide => se devuelve el comportamiento de antes, que es no tapar).
+    // La MIXTA es la mayoria de la superficie, asi que esto quita el caso GRUESO (la luz cruzando el
+    // interior de una montana) y deja el fino (un tunel de 3 bloques) para la caja de 2 MB.
+    //
+    // LA VENTANA: 64 secciones por eje XZ (=+-512 bloques, lo mismo que la escalera) y 16 en Y
+    // (=+-128). 65.536 secciones x 2 bits = 16 KB, ANEXADOS al final del buffer de alturas: cero
+    // descriptores nuevos (landmine 119) y un solo upload.
+    public static final int SEC_LADO = 64;
+    public static final int SEC_ALTO = 16;
+    public static final int SEC_CELDAS = SEC_LADO * SEC_ALTO * SEC_LADO;
+    /** 16 secciones por int (2 bits cada una). */
+    public static final int SEC_INTS = SEC_CELDAS / 16;
+    /** El primer int de la rejilla dentro del buffer (despues de las alturas). ESPEJO del kernel. */
+    public static final int SEC_BASE = TEXELES;
+
+    public static final int AIRE = 0;
+    public static final int SOLIDA = 1;
+    public static final int MIXTA = 2;
+
+    private static final int[] SEC = new int[SEC_INTS];
+    /** Bits por seccion en la marcha (16 bloques). ESPEJO del kernel. */
+    public static final int SEC_PASO = 16;
+
+    /** El indice de la rejilla de secciones, con ANILLO (igual que el atlas del campo). (o_-) */
+    public static int secSlot(int secX, int secY, int secZ) {
+        return floorMod(secX, SEC_LADO)
+                + SEC_LADO * (floorMod(secY, SEC_ALTO) + SEC_ALTO * floorMod(secZ, SEC_LADO));
+    }
+
+    /** Clasifica una seccion de mundo. Escribe en el espejo de CPU y en el staging. (o_-) */
+    public static void clasificar(int secX, int secY, int secZ, int estado) {
+        int idx = secSlot(secX, secY, secZ);
+        int w = idx >> 4;
+        int sh = (idx & 15) * 2;
+        int nuevo = (SEC[w] & ~(3 << sh)) | ((estado & 3) << sh);
+        if (SEC[w] != nuevo) {
+            SEC[w] = nuevo;
+            STAGING_I.put(SEC_BASE + w, nuevo);
+            sucio = true;
+        }
+    }
+
+    /** El estado de una seccion de mundo (AIRE/SOLIDA/MIXTA). (o_-) */
+    public static int estado(int secX, int secY, int secZ) {
+        int idx = secSlot(secX, secY, secZ);
+        return (SEC[idx >> 4] >> ((idx & 15) * 2)) & 3;
+    }
+
+    /** El estado de un bloque (lo que usa la marcha). (o_-) */
+    public static int estadoDeBloque(int x, int y, int z) {
+        return estado(x >> 4, y >> 4, z >> 4);
+    }
+
+    /**
+     * [DELTA] (2026-11-15) EL TAMANO DEL BUFFER: alturas + rejilla de secciones. Se declara AQUI (y no
+     * arriba) a proposito: si referenciara `SEC_INTS` antes de su declaracion, eso es una REFERENCIA
+     * ADELANTADA y javac la rechaza salvo que el campo sea una constante plegable. No se juega con eso.
+     */
+    public static final int BYTES_TOTAL = (TEXELES + SEC_INTS) * Integer.BYTES;
+    private static final ByteBuffer STAGING = ByteBuffer.allocateDirect(BYTES_TOTAL).order(ByteOrder.LITTLE_ENDIAN);
     private static final IntBuffer STAGING_I = STAGING.asIntBuffer();
 
     private static StorageBuffer buffer;
@@ -120,7 +190,15 @@ public final class LadderHeights {
      * que sin esto cada sesion empieza sin oclusion en el horizonte.
      */
     public static void exportar(int[] out) {
-        System.arraycopy(H, 0, out, 0, Math.min(H.length, out.length));
+        int n = Math.min(H.length, out.length);
+        System.arraycopy(H, 0, out, 0, n);
+        // [DELTA] (2026-11-15) la REJILLA DE SECCIONES viaja en el mismo volcado (van tras las
+        // alturas): sin ella, al entrar al mundo se pierde el dato de las cuevas y vuelve a haber 17 s
+        // de luz cruzando montanas.
+        int m = Math.min(SEC.length, out.length - TEXELES);
+        if (m > 0) {
+            System.arraycopy(SEC, 0, out, TEXELES, m);
+        }
     }
 
     /**
@@ -137,6 +215,15 @@ public final class LadderHeights {
                 escritos++;
             }
             STAGING_I.put(i, H[i]);
+        }
+        // [DELTA] (2026-11-15) la REJILLA DE SECCIONES, igual: se copia al espejo y al staging.
+        int m = Math.min(SEC.length, in.length - TEXELES);
+        for (int i = 0; i < m; i++) {
+            if (SEC[i] != in[TEXELES + i]) {
+                SEC[i] = in[TEXELES + i];
+                STAGING_I.put(SEC_BASE + i, SEC[i]);
+                escritos++;
+            }
         }
         if (escritos > 0) {
             sucio = true;
@@ -213,7 +300,13 @@ public final class LadderHeights {
             return false;
         }
         if (ay <= ha || by <= hb) {
-            return false;
+            // [DELTA] (2026-11-15) BAJO TIERRA: AHORA SI SE PRUEBA, CON LA REJILLA DE SECCIONES.
+            //
+            // Antes esto era `return false`: un extremo bajo tierra abandonaba la prueba y la luz
+            // atravesaba el INTERIOR de una montana (el agujero que se declaro en 2026-11-14 y que la
+            // rejilla gruesa venia a cerrar). Solo bloquea la seccion SOLIDA (roca maciza sin un solo
+            // bloque que no ocluya): la MIXTA no decide, asi que el peor caso sigue siendo el de antes.
+            return bloqueaPorSecciones(ax, ay, az, bx, by, bz);
         }
         int dx = bx - ax;
         int dy = by - ay;
@@ -229,6 +322,30 @@ public final class LadderHeights {
             int pz = az + dz * i / n;
             int h = orgHeightAt(px, pz);
             if (h != SIN_DATO && py <= h) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * [DELTA] (2026-11-15) LA MARCHA BAJO TIERRA: cruza la rejilla de SECCIONES de 16 bloques.
+     *
+     * <p>Espejo exacto de `orgBloqueaPorSecciones` del kernel (`field_ladder.csh`): mismo paso, mismas
+     * secciones excluidas (los extremos NO se testean: el emisor puede estar dentro de una seccion
+     * mixta y la celda tambien) y mismo veredicto (solo SOLIDA bloquea). (o_-)</p>
+     */
+    static boolean bloqueaPorSecciones(int ax, int ay, int az, int bx, int by, int bz) {
+        int dx = bx - ax;
+        int dy = by - ay;
+        int dz = bz - az;
+        int largo = Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz)));
+        int n = (largo + SEC_PASO - 1) / SEC_PASO;
+        for (int i = 1; i < n; i++) {
+            int px = ax + dx * i / n;
+            int py = ay + dy * i / n;
+            int pz = az + dz * i / n;
+            if (estadoDeBloque(px, py, pz) == SOLIDA) {
                 return true;
             }
         }
@@ -259,14 +376,26 @@ public final class LadderHeights {
         ultimoCZ = chunkZ;
     }
 
-    /** Vacia la malla (0 = sin dato = no bloquea). (o_-) */
+    /** Vacia la malla (0 = sin dato = no bloquea) Y la rejilla de secciones. (o_-) */
     public static void limpiar() {
         java.util.Arrays.fill(H, 0);
         for (int i = 0; i < TEXELES; i++) {
             STAGING_I.put(i, 0);
         }
+        // [DELTA] (2026-11-15) la rejilla tambien: un salto de teletransporte invalida las DOS cosas
+        // (las secciones son de mundo, igual que los texeles del anillo).
+        limpiarSecciones();
         sucio = true;
         limpiezas++;
+    }
+
+    /** [DELTA] (2026-11-15) Vacia SOLO la rejilla de secciones (los tests y el barrido lo usan). (o_-) */
+    public static void limpiarSecciones() {
+        java.util.Arrays.fill(SEC, 0);
+        for (int i = 0; i < SEC_INTS; i++) {
+            STAGING_I.put(SEC_BASE + i, 0);
+        }
+        sucio = true;
     }
 
     /** Sube la malla a la GPU, SOLO si cambio (es estatica casi siempre). (o_-) */
@@ -276,14 +405,14 @@ public final class LadderHeights {
         }
         sucio = false;
         ByteBuffer src = STAGING;
-        src.position(0).limit(BYTES);
+        src.position(0).limit(BYTES_TOTAL);
         buffer().reset();
         buffer().recordCopyCmd(src);
     }
 
     public static StorageBuffer buffer() {
         if (buffer == null) {
-            buffer = new StorageBuffer(BYTES, MemoryTypes.HOST_MEM);
+            buffer = new StorageBuffer(BYTES_TOTAL, MemoryTypes.HOST_MEM);
         }
         return buffer;
     }

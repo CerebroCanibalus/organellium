@@ -139,6 +139,27 @@ public final class OrganelliumFarField {
     private static int bounceRestantes;
 
     /**
+     * [DELTA] (2026-11-15) EL FRENO DEL REARME: 250 ms entre rearranques del rebote.
+     *
+     * <p><b>EL BUG QUE ARREGLA</b> (medido en la sesion real del General, cueva con 746-1023 emisores):
+     * `reboteRestante=23` en las <b>69 lineas</b> de telemetria de la sesion, y `splats=13192` contra
+     * `dormidos=6064`. El rebote se rearmaba con CADA cambio de bloque u ocupacion (`worldVersion++` =>
+     * `updateSource`, ~10 cambios/s con el jugador andando), y cada rearme son 24 frames => el rebote
+     * corria practicamente SIEMPRE, `estable()` nunca era true, el composito no dormia nunca y la
+     * mascara del splat no servia de nada (256/256). O sea: con el jugador quieto dormia, y en cuanto
+     * se movia entre luces el motor volvia al trabajo constante de antes de la optimizacion.</p>
+     *
+     * <p><b>LA REGLA</b>: el GATHER si se recalcula siempre (la luz cambio de verdad); lo que se frena
+     * es el REARME del rebote. El rebote no converge mas despacio por esto: converge una vez y se queda
+     * quieto hasta el proximo cambio "de verdad"? no: hasta que pasen 250 ms y haya otro cambio. El
+     * precio es que un cambio de geometria puede tardar hasta 250 ms en propagarse por el rebote; el
+     * beneficio es que entre cambios el motor duerme, que es lo que se paga en fps.</p>
+     */
+    private static final long REARME_MIN_MS = 250L;
+    private static long ultimoRearmeMs;
+
+
+    /**
      * El rebote se asento: nada de la luz lejana va a cambiar este frame. Es la senal que deja dormir
      * al composito (ver `OrganelliumField.tick`). (o_-)
      */
@@ -380,7 +401,14 @@ public final class OrganelliumFarField {
             return;
         }
         // [DELTA] (2026-11-14) EL GATHER CAMBIO => se rearma el rebote (vuelve a propagar unos frames).
-        bounceRestantes = BOUNCE_SETTLE;
+        // [DELTA] (2026-11-15) CON FRENO: sin el, el rebote se rearmaba con cada cambio de bloque y no
+        // se asentaba NUNCA (medido: `reboteRestante=23` en 69 lineas seguidas y el composito sin
+        // dormir). Ver `REARME_MIN_MS`.
+        long ahora = System.currentTimeMillis();
+        if (ahora - ultimoRearmeMs >= REARME_MIN_MS) {
+            bounceRestantes = BOUNCE_SETTLE;
+            ultimoRearmeMs = ahora;
+        }
         try (MemoryStack stack = stackPush()) {
             VulkanImage.transitionLayout(stack, cb, gather, 0,
                     gather.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,
