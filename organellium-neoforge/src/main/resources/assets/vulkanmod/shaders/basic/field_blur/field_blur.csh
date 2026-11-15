@@ -40,6 +40,9 @@ layout (binding = 1, rgba8ui) uniform writeonly uimage2D dstField;
 layout (push_constant) uniform BlurPush {
     uint axis;            // 0 = horizontal (lx dentro de la fila), 1 = vertical (lz dentro del tile)
     uint primerasFilas;   // cuantas filas del atlas son CAMPO (las de abajo son la ESCALERA: no se tocan)
+    // [DELTA] (2026-11-15) LA MISMA MASCARA QUE EL SPLAT (256 bits = un tile por bit). Sin ella, el
+    // blur difuminaria tiles que el splat NO recompuso y el suavizado se ACUMULARIA frame a frame.
+    uint mask[8];
 } pc;
 
 #include "organellium_atlas.glsl"
@@ -63,6 +66,15 @@ void main() {
     int remY = p.y - tileY * TILE_H;
     int lx = remX % LATTICE;
     int ly = remX / LATTICE;
+
+    // [DELTA] (2026-11-15) SOLO SE DIFUMINAN LOS TILES QUE EL SPLAT RECOMPUSO.
+    // El blur es B -> T -> B: si tocara un tile que no se recompuso, lo difuminaria SOBRE SU PROPIO
+    // resultado y el suavizado se acumularia frame a frame (la luz se desparrama sola). El tile sale de
+    // la MISMA cuenta que usa el splat para el bit: slot = tileY * TILES_PER_ROW + tileX.
+    int slot = tileY * TILES_PER_ROW + tileX;
+    if ((pc.mask[slot >> 5] & (1u << (slot & 31u))) == 0u) {
+        return;
+    }
 
     ivec2 a = p;
     ivec2 b = p;

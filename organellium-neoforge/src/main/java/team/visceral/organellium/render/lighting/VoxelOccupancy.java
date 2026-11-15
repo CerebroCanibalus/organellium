@@ -283,7 +283,21 @@ public final class VoxelOccupancy {
         if (state.isAir()) {
             return NADA;
         }
-        // El mismo primer filtro de antes: vidrio, hojas, plantas y agua de mar no son oclusores.
+        // [DELTA] (2026-11-15) EL AGUA ATENUA: ES FINA, NO INVISIBLE.
+        //
+        // MEDIDO en el codigo (2026-11-15): `WaterBlock` se registra con `noCollission()`, que pone
+        // `canOcclude = false` (BlockBehaviour.Properties.noCollission), asi que caia en el `return NADA`
+        // de abajo y **no atenuaba NADA**: una antorcha bajo el agua alumbraba el volumen entero a plena
+        // intensidad (y el charco no se veia "mojado"). Vanilla la atenua 1 nivel de 15 por bloque
+        // (~6,7 %); se clasifica como FINA (9 % por bloque, 232/255), que es el escalon que ya existe y
+        // no necesita un quinto codigo (el voxel es de 2 BITS: 0..3, no cabe otro).
+        //
+        // OJO: esto es una EXCEPCION DECLARADA a la regla del VOLUMEN (el agua no tiene cajas de forma
+        // => volumen 0). Se hace a proposito: el agua no se ve por su forma sino por su medio.
+        if (state.is(net.minecraft.world.level.block.Blocks.WATER)) {
+            return FINO;
+        }
+        // El mismo primer filtro de antes: vidrio, hojas y plantas no son oclusores.
         if (!state.canOcclude()) {
             return NADA;
         }

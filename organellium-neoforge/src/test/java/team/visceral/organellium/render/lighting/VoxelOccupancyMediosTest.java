@@ -130,4 +130,31 @@ class VoxelOccupancyMediosTest {
         assertTrue(include.contains(esperado),
                 "el include tiene que declarar ORG_TRANS = " + esperado);
     }
+
+    /**
+     * [DELTA] (2026-11-15) EL AGUA ATENUA Y NO TAPA (la excepcion declarada a la regla del VOLUMEN).
+     *
+     * <p><b>POR QUE ES UN TEST DE TEXTO Y NO DE COMPORTAMIENTO</b>: en JUnit `BLOCK_STATE_REGISTRY`
+     * esta vacio (landmine 46), asi que no se puede pedir `Blocks.WATER.defaultBlockState()` sin
+     * montar el registro entero. Lo que SI se puede fijar es lo que se rompe facil: que la rama del
+     * agua este ANTES del `return NADA` de `!canOcclude()` (el agua tiene `canOcclude = false`, asi
+     * que puesta despues no hace nada) y que el codigo elegido sea {@link VoxelOccupancy#FINO} (si
+     * fuera OPACO, una laguna taparia la luz como una pared). (o_-)</p>
+     */
+    @Test
+    void elAguaAtenuaYNoTapa() throws Exception {
+        // El .java no esta en los recursos: se lee del arbol, como hacen los otros gates de texto.
+        String fuente = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/java/team/visceral/organellium/render/lighting/VoxelOccupancy.java"));
+        int agua = fuente.indexOf("Blocks.WATER");
+        int filtro = fuente.indexOf("if (!state.canOcclude())");
+        assertTrue(agua > 0, "tiene que existir la rama del agua en `codigoDe`");
+        assertTrue(agua < filtro,
+                "la rama del agua va ANTES de `!canOcclude()`: el agua tiene canOcclude=false y detras "
+                        + "no haria NADA (era el bug: no atenuaba)");
+        assertTrue(fuente.substring(agua, Math.min(fuente.length(), agua + 120)).contains("FINO"),
+                "el agua es FINA (9 % por bloque), no OPACA: una laguna no puede tapar como una pared");
+        assertEquals(232, VoxelOccupancy.TRANSMITANCIA[VoxelOccupancy.FINO],
+                "la transmitancia de FINO es la que hace que el agua atenue sin cortar");
+    }
 }

@@ -147,7 +147,32 @@ public final class OrganelliumField {
 
     /** Frames en que el composito se quedo dormido (telemetria: es el ahorro). */
     private static long splatsSaltados;
-    /** La firma de las fuentes dinamicas del ultimo splat. */
+
+    // ---- [DELTA] (2026-11-15) LA MASCARA DEL SPLAT: QUE SECCIONES HAY QUE RECOMPONER ----
+    //
+    // POR QUE: el splat compone `fieldB` = horneado(A) + far tier + rebote para las 256 secciones de la
+    // caja, y lo hacia ENTERA en cuanto algo cambiaba. En regimen cambian 1-2 secciones por frame => se
+    // reescribian 131.072 muestras (x2 imagenes) para dejar 254 tiles iguales que ya estaban.
+    //
+    // COMO: 256 bits, uno por TILE (el `slot` del anillo coincide con el indice del bit). La llena el
+    // horneado (una seccion horneada = su tile hay que recomponerlo). Si algo mas cambio -el far tier,
+    // el rebote sin asentar, las fuentes dinamicas, las secciones que llegan del cache o el movimiento
+    // de caja- se manda TODO a 1: una seccion de menos es luz vieja en pantalla, y eso no se negocia.
+    private static final int[] SPLAT_MASK = new int[8];
+    /** Bits puestos en la ultima composicion (telemetria: 256 = se recompuso todo). */
+    private static int splatBits;
+
+    /** Marca el tile de una seccion para recomponerlo. (o_-) */
+    private static void marcarMascara(int slot) {
+        if (slot >= 0 && slot < 256) {
+            SPLAT_MASK[slot >>> 5] |= 1 << (slot & 31);
+        }
+    }
+
+    /** Todas las secciones: cuando cambia algo de la caja entera. (o_-) */
+    private static void mascaraCompleta() {
+        java.util.Arrays.fill(SPLAT_MASK, -1);
+    }    /** La firma de las fuentes dinamicas del ultimo splat. */
     private static int lastSplatFirma;
 
     /**
@@ -456,7 +481,14 @@ public final class OrganelliumField {
 
     /** Cuantos texeles del atlas son CAMPO (debajo van las filas de la escalera). */
     private static final int BLUR_FILAS = 256;
-    private static final int BLUR_PUSH_SIZE = 2 * Integer.BYTES;
+    // [DELTA] (2026-11-15) EL PUSH CRECE PARA LLEVAR LA MASCARA DEL SPLAT (8 uints mas).
+    //
+    // POR QUE EL BLUR TAMBIEN LA NECESITA: el blur es B -> T -> B, o sea MODIFICA el composito. Si el
+    // splat solo recompuso 2 tiles y el blur difumina los 256, esos 254 se difuminan SOBRE SI MISMOS
+    // cada frame => la luz se desparramaria sola (dos pasadas de 4/1/1 por frame, sin nada que la
+    // devuelva a su sitio; el splat solo reescribe los que recompone). Con la mascara, cada tile se
+    // difumina EXACTAMENTE la vez que se recompone.
+    private static final int BLUR_PUSH_SIZE = 10 * Integer.BYTES;
     private static final ByteBuffer BLUR_PUSH =
             ByteBuffer.allocateDirect(BLUR_PUSH_SIZE).order(ByteOrder.nativeOrder());
     private static ComputePipeline bakePipeline;
@@ -549,7 +581,7 @@ public final class OrganelliumField {
      * [DELTA] P3 (2026-10-20): despues del `count` va `kFar` (el peso de la luz TRANSPORTADA, un
      * float) => el push pasa a {orgX, orgY, orgZ, count, kFar, pad, pad, pad}.
      */
-    private static final int SPLAT_PUSH_SIZE = 8 * Integer.BYTES;
+    private static final int SPLAT_PUSH_SIZE = 16 * Integer.BYTES;
     private static final ByteBuffer SPLAT_PUSH =
             ByteBuffer.allocateDirect(SPLAT_PUSH_SIZE).order(ByteOrder.nativeOrder());
 
@@ -813,6 +845,9 @@ public final class OrganelliumField {
             // hornear), y despues el horneado de las que no estan en el cache.
             int cachedBefore = cachedCount;
             uploadCached(cb);
+            // [DELTA] (2026-11-15) LA MASCARA DEL SPLAT: se limpia AQUI (antes de hornear) y la llenan
+            // el horneado y la subida del cache; `splat` la usa para saltarse lo que no cambio.
+            java.util.Arrays.fill(SPLAT_MASK, 0);
             long tHorneado = team.visceral.organellium.render.sonda.Perfil.t();
             bake(cb, range);
             team.visceral.organellium.render.sonda.Perfil.suma(
@@ -879,6 +914,16 @@ public final class OrganelliumField {
             if (dormir) {
                 splatsSaltados++;
             } else {
+                // [DELTA] (2026-11-15) LA MASCARA: si algo mas que el horneado cambio este frame, se
+                // recomponen las 256. El far tier y el rebote son de la CAJA ENTERA (una celda de 8
+                // bloques suma a muchas secciones), las fuentes dinamicas tambien barren una zona, y las
+                // secciones del cache cambian `fieldA` sin pasar por la cola. Una seccion de menos es
+                // luz vieja en pantalla: ante la duda, todo a 1.
+                if (dynSources > 0 || dynSources != lastSplatSources || originMoved || firstTime
+                        || worldChanged || cachedCount > cachedBefore
+                        || !OrganelliumFarField.estable()) {
+                    mascaraCompleta();
+                }
                 lastSplatFirma = (dynSources == 0) ? lastSplatFirma : DynLightSplatSources.firma();
                 long tSplat = team.visceral.organellium.render.sonda.Perfil.t();
                 splat(cb, dynSources);
@@ -956,12 +1001,12 @@ public final class OrganelliumField {
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
-                                + "splats={} dormidos={} reboteRestante={} jugadorEnLaCaja=({},{},{})",
+                                + "splats={} dormidos={} splatSecciones={}/256 reboteRestante={} jugadorEnLaCaja=({},{},{})",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
-                        splats, splatsSaltados, OrganelliumFarField.restantes(),
+                        splats, splatsSaltados, splatBits, OrganelliumFarField.restantes(),
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
                         pzs - VoxelOccupancyBuffer.originSz());
@@ -2351,6 +2396,9 @@ public final class OrganelliumField {
                     DIRTY[VoxelOccupancyBuffer.ringSlot(wx, wy, wz)] = false;
                 }
 
+                // [DELTA] (2026-11-15) esta seccion se hornea => su tile hay que recomponerlo.
+                marcarMascara(VoxelOccupancyBuffer.ringSlot(wx, wy, wz));
+
                 // [DELTA] C3: UN dispatch = UNA seccion (512 muestras / 64 hilos = 8 iteraciones).
                 // [DELTA] F0: el push constant lleva la SECCION DE MUNDO que se hornea y la ORIGEN DE
                 // LA CAJA en secciones de mundo (8 ints = 32 bytes). El compute usa el ANILLO para el
@@ -2755,6 +2803,15 @@ public final class OrganelliumField {
             // [DELTA] P7 (2026-10-20): el flag de oclusion ESTRICTA (pad1). Ver `STRICT_OCCLUSION`.
             SPLAT_PUSH.putInt(STRICT_OCCLUSION ? 1 : 0);
             SPLAT_PUSH.putInt(0);
+            // [DELTA] (2026-11-15) LA MASCARA: las secciones cuyo tile hay que recomponer (256 bits).
+            // Sin esto el splat reescribia 131.072 muestras x2 imagenes para dejar 254 tiles iguales.
+            for (int m : SPLAT_MASK) {
+                SPLAT_PUSH.putInt(m);
+            }
+            splatBits = 0;
+            for (int m : SPLAT_MASK) {
+                splatBits += Integer.bitCount(m);
+            }
             SPLAT_PUSH.flip();
             // [DELTA] P2-fix (2026-10-20): EL PIPELINE TIENE QUE BINDearSE (si no, el dispatch corre
             // con el pipeline que quedara bindeado antes, con el descriptor set de otro => crash).
@@ -2824,6 +2881,9 @@ public final class OrganelliumField {
             BLUR_PUSH.clear();
             BLUR_PUSH.putInt(0);
             BLUR_PUSH.putInt(BLUR_FILAS);
+            for (int m : SPLAT_MASK) {
+                BLUR_PUSH.putInt(m);
+            }
             BLUR_PUSH.flip();
             blurPipeline.pushConstants(cb, BLUR_PUSH);
             blurPipeline.bindResources(cb,
@@ -2845,6 +2905,9 @@ public final class OrganelliumField {
             BLUR_PUSH.clear();
             BLUR_PUSH.putInt(1);
             BLUR_PUSH.putInt(BLUR_FILAS);
+            for (int m : SPLAT_MASK) {
+                BLUR_PUSH.putInt(m);
+            }
             BLUR_PUSH.flip();
             blurPipeline.pushConstants(cb, BLUR_PUSH);
             blurPipeline.bindResources(cb,
