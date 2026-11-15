@@ -126,6 +126,31 @@ public final class OrganelliumField {
             !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.blur", "true"));
 
     /**
+     * [DELTA] (2026-11-14) EL COMPOSITO DUERME CUANDO NADA CAMBIA (el corte mas grande del sistema).
+     *
+     * <p><b>QUE APAGA</b>: el SPLAT y el BLUR, que son dos dispatches sobre la caja ENTERA (256
+     * secciones x 4096 muestras = 1,05 M muestras cada uno, mas el blur que son dos pasadas). Con el
+     * far tier encendido (lo normal) el early-out del splat NUNCA disparaba: el campo pagaba ese
+     * trabajo TODOS los frames para escribir lo mismo. MEDIDO: a 310 fps son ~325 M muestras/s de
+     * splat y ~650 M del blur frente a los ~0,1 M/s del horneado (28 secciones/s), o sea que el 99,9 %
+     * del trabajo de luz era esto.</p>
+     *
+     * <p><b>CUANDO DUERME</b>: solo si NO se movio la caja, NO se horneo nada (ni se subio nada del
+     * cache), NO cambiaron las fuentes dinamicas (misma lista: cuenta + firma) y el rebote del far
+     * tier esta ASENTADO (`OrganelliumFarField.estable()`). Cualquier duda => se hace el splat: el
+     * sesgo es no quedarse con un composito viejo.</p>
+     *
+     * <p>KILL-SWITCH: {@code -Dorganellium.light.field.sleep=false} (el brazo de A/B). (o_O)</p>
+     */
+    public static final boolean SLEEP_ENABLED =
+            !"false".equalsIgnoreCase(System.getProperty("organellium.light.field.sleep", "true"));
+
+    /** Frames en que el composito se quedo dormido (telemetria: es el ahorro). */
+    private static long splatsSaltados;
+    /** La firma de las fuentes dinamicas del ultimo splat. */
+    private static int lastSplatFirma;
+
+    /**
      * Kill-switch con el patron `?` del proyecto: default TRUE, `-D...=false` lo apaga.
      *
      * <p>[DELTA] LUMINA (2026-10-21): el motor de iluminacion LUMINA entero lo apaga. Si esta OFF,
@@ -829,9 +854,25 @@ public final class OrganelliumField {
                 EntityShadowSources.upload(cb, camX, camY, camZ);
             }
             shadowEntities(cb);
-            splat(cb, dynSources);
-            // [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO: la sombra suave (y el borde del charco).
-            blur(cb);
+            // [DELTA] (2026-11-14) EL COMPOSITO DUERME CUANDO NADA CAMBIA (ver `SLEEP_ENABLED`).
+            //
+            // POR QUE AQUI: `nearChanged` ya dice si el near tier cambio este frame (incluye los bakes
+            // y las secciones que llegan del cache) y el far tier ya corrio (asi que `estable()` sabe
+            // si el rebote termino). Lo unico que hay que mirar aparte son las fuentes dinamicas.
+            boolean dormir = SLEEP_ENABLED
+                    && !originMoved
+                    && !nearChanged
+                    && dynSources == lastSplatSources
+                    && (dynSources == 0 || DynLightSplatSources.firma() == lastSplatFirma)
+                    && OrganelliumFarField.estable();
+            if (dormir) {
+                splatsSaltados++;
+            } else {
+                lastSplatFirma = (dynSources == 0) ? lastSplatFirma : DynLightSplatSources.firma();
+                splat(cb, dynSources);
+                // [DELTA] (2026-11-14) EL DIFUMINADO DEL COMPOSITO: la sombra suave (y el borde del charco).
+                blur(cb);
+            }
             // [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD. Va DESPUES del splat porque escribe en
             // el COMPOSITO (que es lo que lee el vertex) y ANTES de `publishToShaders` (que lo deja en
             // SHADER_READ_ONLY). Los emisores lejanos se descubren a 4 chunks/frame (`LadderEmitters`).
@@ -895,11 +936,12 @@ public final class OrganelliumField {
                 Initializer.LOGGER.info("[OrganelliumField] emisores={} seccionesConEmisores={} "
                                 + "seccionesViejas={} tilesValidos={} hornados={} pendientes={} "
                                 + "apagados={} huerfanos={} grillaRefrescos={} grillaCambios={} "
-                                + "jugadorEnLaCaja=({},{},{})",
+                                + "splats={} dormidos={} reboteRestante={} jugadorEnLaCaja=({},{},{})",
                         SectionEmitters.totalInBox(), SectionEmitters.sectionsWithEmittersInBox(),
                         staleSections(), tilesValidos(), bakes, queueCount,
                         invalidosEnCaja(), huerfanos(),
                         VoxelOccupancyBuffer.refreshCalls(), VoxelOccupancyBuffer.solidityChanges(),
+                        splats, splatsSaltados, OrganelliumFarField.restantes(),
                         pxs - VoxelOccupancyBuffer.originSx(),
                         pys - VoxelOccupancyBuffer.originSy(),
                         pzs - VoxelOccupancyBuffer.originSz());

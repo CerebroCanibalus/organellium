@@ -117,6 +117,40 @@ public final class OrganelliumFarField {
     public static final int ATLAS_W = 64;
     public static final int ATLAS_H = 32;
 
+    /**
+     * [DELTA] (2026-11-14) CUANTOS FRAMES SE DEJA CORRIENDO EL REBOTE DESPUES DE UN CAMBIO.
+     *
+     * <p><b>POR QUE UN TOPE Y NO "SIEMPRE"</b>: el rebote es un ping-pong de Jacobi que acumula un
+     * salto por frame ("la luz recorre una celda mas"). Pasados unos frames el delta es menor que el
+     * byte y seguir iterando es pagar GPU para escribir el MISMO valor... y ademas impedia que el
+     * composito durmiera: `splat` + `blur` corren sobre la caja ENTERA (1,05 M muestras cada uno) por
+     * frame, y con el far tier encendido el early-out del splat nunca disparaba. MEDIDO en el log:
+     * con el jugador quieto el campo re-horneaba ~28 secciones/s (el 0,02 % del trabajo) y el 99,9 %
+     * restante era el splat + el blur repitiendo lo mismo a 310 fps.</p>
+     *
+     * <p>24 frames = 8 bloques por frame x 24 = 192 bloques de propagacion, muy por encima del
+     * alcance util de la cola (el near tier ya cubre 15). El A/B es
+     * {@code -Dorganellium.light.far.bounceSettle=N} (0 = sin rebote, que es el brazo de siempre).</p>
+     */
+    public static final int BOUNCE_SETTLE =
+            Integer.getInteger("organellium.light.far.bounceSettle", 24);
+
+    /** Frames de rebote que quedan por correr (0 = asentado). (o_-) */
+    private static int bounceRestantes;
+
+    /**
+     * El rebote se asento: nada de la luz lejana va a cambiar este frame. Es la senal que deja dormir
+     * al composito (ver `OrganelliumField.tick`). (o_-)
+     */
+    public static boolean estable() {
+        return bounceRestantes <= 0;
+    }
+
+    /** Cuantos frames de rebote quedan (telemetria). (o_-) */
+    public static int restantes() {
+        return bounceRestantes;
+    }
+
     private static final int PUSH_SIZE = 8 * Integer.BYTES;
     private static final ByteBuffer PUSH = ByteBuffer.allocateDirect(PUSH_SIZE).order(ByteOrder.nativeOrder());
 
@@ -219,6 +253,11 @@ public final class OrganelliumFarField {
         if (!ENABLED || cb == null || !ensureImages() || !ensureBounceImages() || !ensureBouncePipeline()) {
             return;
         }
+        // [DELTA] (2026-11-14) ASENTADO: no se itera mas (el delta ya es menor que un byte) y el
+        // composito puede dormir. Se rearma cuando el gather se recalcula (ver `updateSource`).
+        if (bounceRestantes <= 0) {
+            return;
+        }
         try (MemoryStack stack = stackPush()) {
             VulkanImage prev = bounceToA ? bounceB : bounceA;
             VulkanImage cur = bounceToA ? bounceA : bounceB;
@@ -265,6 +304,7 @@ public final class OrganelliumFarField {
             bouncePipeline.dispatch(cb, 32, 1, 1);
             bounceToA = !bounceToA;
             bounceRuns++;
+            bounceRestantes--;
         } catch (Throwable t) {
             failed = true;
             Initializer.LOGGER.error("[OrganelliumFarField] fallo el rebote", t);
@@ -339,6 +379,8 @@ public final class OrganelliumFarField {
         if (!changed) {
             return;
         }
+        // [DELTA] (2026-11-14) EL GATHER CAMBIO => se rearma el rebote (vuelve a propagar unos frames).
+        bounceRestantes = BOUNCE_SETTLE;
         try (MemoryStack stack = stackPush()) {
             VulkanImage.transitionLayout(stack, cb, gather, 0,
                     gather.getCurrentLayout(), VK_IMAGE_LAYOUT_GENERAL,

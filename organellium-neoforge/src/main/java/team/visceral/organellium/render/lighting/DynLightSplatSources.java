@@ -51,7 +51,19 @@ public final class DynLightSplatSources {
             ByteBuffer.allocateDirect(BYTES).order(ByteOrder.LITTLE_ENDIAN);
     private static final IntBuffer STAGING_I = STAGING.asIntBuffer();
 
+    /**
+     * [DELTA] (2026-11-14) LA FIRMA DE LO ULTIMO SUBIDO: si no cambia, la luz dinamica no cambio y el
+     * composito puede dormir (ver `OrganelliumField.tick`). Se calcula en {@link #upload} sobre los
+     * `n` uints que de verdad se suben (8 por fuente), asi que cuesta 64 multiplicaciones por frame.
+     */
+    private static int firma;
+
     private DynLightSplatSources() {
+    }
+
+    /** La firma de la lista subida en el ultimo {@link #upload}. (o_-) */
+    public static int firma() {
+        return firma;
     }
 
     public static StorageBuffer buffer() {
@@ -127,6 +139,13 @@ public final class DynLightSplatSources {
         STAGING.position(0).limit(BYTES);
         buffer().reset();
         buffer().recordCopyCmd(STAGING);
+        // [DELTA] (2026-11-14) la firma, para que el composito sepa si ESTO cambio.
+        int h = 17;
+        int uints = Math.min(n, MAX) * UINTS_PER_SOURCE;
+        for (int i = 0; i < uints; i++) {
+            h = h * 31 + STAGING_I.get(i);
+        }
+        firma = h;
     }
 
     private static int clamp255(int v) {
