@@ -96,7 +96,7 @@ public final class BrickPool {
      * cache) se marca `todoSucio` y el que sube hace el volcado completo UNA vez: es el mismo caso que ya
      * existe hoy con la subida del cache, y va con presupuesto.</p>
      */
-    private static final int SUCIOS_MAX = 256;
+    public static final int SUCIOS_MAX = 256;
     private static final int[] SUCIOS = new int[SUCIOS_MAX];
     private static int sucios;
     private static boolean todoSucio;

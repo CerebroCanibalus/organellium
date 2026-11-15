@@ -358,6 +358,28 @@ class BrickContractTest {
         assertEquals(1, conEseBinding, "exactamente un sampler en el binding 11");
     }
 
+    /**
+     * [DELTA] (2026-11-15) EL TEXEL EMPAQUETADO hace ida y vuelta, y NO admite una x o una y que se
+     * salgan de sus 16 bits.
+     *
+     * <p>Es el formato que viaja en la lista de regiones de la copia dispersa
+     * (`ImageUtil.copyBufferToImageCmdMulti` lo parte con `& 0xFFFF` y `>>> 16`). Si la textura
+     * creciera mas alla de 65535 texeles de ancho o de alto, el empaquetado perderia bits y la entrada
+     * se escribiria en otro texel: luz cambiada de sitio, sin error. (o_-)</p>
+     */
+    @Test
+    void elTexelEmpaquetadoHaceIdaYVueltaYNoPierdeBits() {
+        assertTrue(BrickTable.ANCHO <= 0xFFFF && BrickTable.ALTO <= 0xFFFF,
+                "el ancho y el alto tienen que caber en 16 bits cada uno");
+        for (int e = 0; e < BrickTable.TEXELES; e += 271) {
+            int t = BrickTable.texelEmpaquetado(e);
+            assertEquals(BrickTable.texelX(e), BrickTable.xEmpaquetada(t), "x de la entrada " + e);
+            assertEquals(BrickTable.texelY(e), BrickTable.yEmpaquetada(t), "y de la entrada " + e);
+            // y las dos juntas dan la entrada otra vez
+            assertEquals(e, BrickTable.entrada(BrickTable.xEmpaquetada(t), BrickTable.yEmpaquetada(t)));
+        }
+    }
+
     // ---- utilidades de lectura ----
 
     private static String leer(String path) throws Exception {

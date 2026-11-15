@@ -61,6 +61,29 @@ public final class BrickTable {
     }
 
     /**
+     * [DELTA] (2026-11-15) EL TEXEL EMPAQUETADO EN UN int (`x | y << 16`), que es lo que viaja en la
+     * lista de regiones de la copia dispersa.
+     *
+     * <p>OJO: `ImageUtil.copyBufferToImageCmdMulti` lo DESEMPAQUETA con `t & 0xFFFF` y `t >>> 16`
+     * (los mismos dos 16 bits). Si uno de los dos cambiara, la entrada se escribiria en el texel de
+     * OTRA seccion: luz cambiada de sitio, sin error. Por eso la formula vive AQUI, con su puerta, y no
+     * suelta en el bucle de la subida.</p>
+     */
+    public static int texelEmpaquetado(int entrada) {
+        return texelX(entrada) | (texelY(entrada) << 16);
+    }
+
+    /** La x de un texel empaquetado (espejo del `& 0xFFFF` de `ImageUtil`). (o_-) */
+    public static int xEmpaquetada(int texel) {
+        return texel & 0xFFFF;
+    }
+
+    /** La y de un texel empaquetado (espejo del `>>> 16` de `ImageUtil`). (o_-) */
+    public static int yEmpaquetada(int texel) {
+        return (texel >>> 16) & 0xFFFF;
+    }
+
+    /**
      * [DELTA] (2026-11-15) EMPAQUETA las entradas sucias para la subida.
      *
      * <p>Escribe, en ese orden, la palabra de cada indice con **byte-order LITTLE-ENDIAN explicito**. El

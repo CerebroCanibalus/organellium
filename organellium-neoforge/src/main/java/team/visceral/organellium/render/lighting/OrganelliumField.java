@@ -977,6 +977,13 @@ public final class OrganelliumField {
             if (shadowAtlas != null) {
                 VTextureSelector.bindOwnedTexture(SLOT_SHADOW, shadowAtlas);
             }
+            // [DELTA] (2026-11-15) LUMINA DISPERSA: LA TABLA DE PAGINAS DE LOS BRICKS (slot 11).
+            // Va aqui por lo mismo que el campo y la sombra: el rebind del vendor corre ANTES de cada
+            // dibujo del terreno, asi que el slot hay que reponerlo cada frame.
+            // APAGADO por defecto (`organellium.light.brick.enabled=false`): mientras no haya corrida
+            // con el encendido, esto no hace nada. La clase se traga sus propios fallos y se apaga
+            // sola, para que un error del camino opt-in no tumbe el frame del terreno (landmine 119).
+            BrickTableGpu.tick();
             // [DELTA] P6 (2026-10-20): LA TELEMETRIA PERIODICA.
             //
             // POR QUE UN LOG Y NO SOLO UN COMANDO: el General prueba en JUEGO NORMAL y no quiere
