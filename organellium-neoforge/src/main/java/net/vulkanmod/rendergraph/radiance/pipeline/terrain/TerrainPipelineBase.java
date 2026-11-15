@@ -160,4 +160,23 @@ abstract class TerrainPipelineBase {
     // OJO: el SLOT lo resuelve el NOMBRE del campo (`SamplerTextureSlot`), no el binding => el
     // nombre tiene que ser `Sampler10` (y el shader declara `layout (binding = 10) ... Sampler10`).
     @Sampler(binding = 10) int Sampler10;
+    // [DELTA] (2026-11-15) LUMINA DISPERSA: LA TABLA DE PAGINAS DE LOS BRICKS (paso C1-b).
+    //
+    // QUE ES: una textura `1024 x 512 R32_UINT` (2 MB) donde cada texel es UNA entrada de la tabla
+    // (`20 bits de etiqueta | 12 de slot`). El vertice del terreno pregunta por la clave de su brick y
+    // resuelve en UNA lectura (`orgBrickLeer` en `include/organellium_brick.glsl`).
+    //
+    // POR QUE TEXTURA Y NO STORAGE BUFFER: el camino grafico del vendor solo declara
+    // `COMBINED_IMAGE_SAMPLER` (ver la nota del slot 5, 2026-10-19). No es una preferencia.
+    //
+    // POR QUE EL 11: 0/2/3 (terreno), 5 (ocupacion), 6 (campo), 7/8/9 (cascadas del sol), 10 (sombra)
+    // => el 11 es el ULTIMO libre del selector (`SamplerTextureSlot` llega a 11). El SLOT lo resuelve el
+    // NOMBRE del campo, no el binding => el nombre tiene que ser `Sampler11`.
+    //
+    // ESTADO: DECLARADO Y SIN ENLAZAR todavia. Sin nadie que haga `bindOwnedTexture(11, ...)` el
+    // selector sirve su blanco y el shader no lo consulta, asi que no cambia ni un pixel: el descriptor
+    // se crea y su sitio queda reservado. Enlazarlo (crear la imagen + subir la tabla) es el paso que
+    // necesita corrida (landmine 119). La puerta `BrickContractTest` vigila que Java, el selector y el
+    // shader digan lo mismo desde ya.
+    @Sampler(binding = 11) int Sampler11;
 }

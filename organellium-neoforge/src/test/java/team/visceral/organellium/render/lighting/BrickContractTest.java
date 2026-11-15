@@ -316,6 +316,48 @@ class BrickContractTest {
         assertFalse(src.contains("uint64_t"), "nada de uint64_t");
     }
 
+    /**
+     * [DELTA] (2026-11-15) EL DESCRIPTOR NUEVO: campo, binding y selector dicen LO MISMO.
+     *
+     * <p>Los tres sitios que tienen que coincidir y que fallan en silencio si se separan:</p>
+     * <ul>
+     *   <li>el campo en `TerrainPipelineBase` con `@Sampler(binding = 11)`;</li>
+     *   <li>el NOMBRE del campo (`Sampler11`), porque el slot lo resuelve `SamplerTextureSlot` por
+     *       NOMBRE, no por el binding: un campo llamado `SamplerBrick` tiraria
+     *       `IllegalStateException("Unknown sampler name")` al crear el pipeline;</li>
+     *   <li>que el 11 sea un slot REAL del selector y no se solape con otro sampler del terreno.</li>
+     * </ul>
+     *
+     * <p>Los descriptores se construyen por REFLEXION de la clase Java (`PipelineFactory
+     * .collectSamplers`), no del SPIR-V, asi que esto se puede comprobar sin GPU y sin shader.</p>
+     */
+    @Test
+    void elDescriptorDeLaTablaLlevaElMismoNumeroEnLosTresSitios() throws Exception {
+        Class<?> pipeline = Class.forName(
+                "net.vulkanmod.rendergraph.radiance.pipeline.terrain.TerrainPipelineBase");
+        java.lang.reflect.Field campo = pipeline.getDeclaredField("Sampler11");
+        net.vulkanmod.vulkan.shader.pipeline.Sampler annotation =
+                campo.getAnnotation(net.vulkanmod.vulkan.shader.pipeline.Sampler.class);
+        assertTrue(annotation != null, "`Sampler11` tiene que llevar @Sampler(...)");
+        assertEquals(11, annotation.binding(), "el binding declarado");
+
+        // Y el selector tiene que resolver ese NOMBRE al mismo indice.
+        assertEquals(11, net.vulkanmod.vulkan.shader.SamplerTextureSlot.getTextureIdx("Sampler11"),
+                "SamplerTextureSlot tiene que mapear `Sampler11` -> 11 (lo resuelve por NOMBRE)");
+        // El 11 no puede estar ocupado por otro sampler del terreno.
+        int conEseBinding = 0;
+        for (java.lang.reflect.Field f : pipeline.getDeclaredFields()) {
+            net.vulkanmod.vulkan.shader.pipeline.Sampler s =
+                    f.getAnnotation(net.vulkanmod.vulkan.shader.pipeline.Sampler.class);
+            if (s != null && s.binding() == 11) {
+                conEseBinding++;
+                assertEquals("Sampler11", f.getName(),
+                        "el binding 11 pertenece a UN sampler, y es Sampler11");
+            }
+        }
+        assertEquals(1, conEseBinding, "exactamente un sampler en el binding 11");
+    }
+
     // ---- utilidades de lectura ----
 
     private static String leer(String path) throws Exception {
