@@ -3,17 +3,14 @@
 // LA PUERTA DEL ASIGNADOR DE LUMINA DISPERSA (`BrickPool`, paso C1).
 //
 // POR QUE EXISTE: es aritmetica de estado puro y ahi es donde se esconden los bugs que luego cuestan
-// corridas: una clave perdida es un brick que no se encuentra (la luz desaparece), una clave duplicada
-// son dos bricks escribiendose (parpadeo), y una lapida puesta como "libre" corta la cadena de sondeo
-// y hace invisibles las claves de detras. Todo eso se caza aqui, en milisegundos, en vez de discutiendo
-// con una captura.
+// corridas. Una clave perdida es un brick que no se encuentra (la luz desaparece), una clave duplicada
+// son dos bricks escribiendose (parpadeo) y una colision mal resuelta deja un slot huerfano (VRAM que
+// no vuelve).
 //
-// QUE FIJA:
-//  1. Alta y busqueda: cada clave tiene SU slot y se encuentra siempre.
-//  2. Una clave NO se da de alta dos veces (dos slots escribiendose = parpadeo).
-//  3. Al llenarse, el reloj desaloja: el desalojado deja de encontrarse y su slot se reusa.
-//  4. La lapida no rompe las busquedas (las claves detras siguen visibles).
-//  5. El empaquetado de claves no colisiona en el rango real (+-1024 secciones) y respeta el signo.
+// LA PUERTA QUE MAS IMPORTA es la del CONTRATO CON LA GPU: la tabla se empaqueta en UNA palabra por
+// entrada (20 de etiqueta + 12 de slot) y el vertice la lee con un `texelFetch`. Aqui se simula ese
+// vertice sobre el volcado de `volcarA`: si el empaquetado y la busqueda no dicen lo mismo, la GPU
+// buscaria bricks donde no estan y seria la clase de fallo que no da error (landmine 111).
 //
 // ASCII puro. (o_-)
 package team.visceral.organellium.render.lighting;
@@ -22,100 +19,164 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BrickPoolTest {
 
-    private static long k(int x, int y, int z) {
-        return BrickPool.claveDe(x, y, z);
-    }
-
     @Test
     void cadaClaveTieneSuSlotYSeEncuentra() {
         BrickPool.reiniciar(64);
-        int a = BrickPool.asignar(k(0, 0, 0));
-        int b = BrickPool.asignar(k(1, 0, 0));
-        int c = BrickPool.asignar(k(0, 7, -3));
+        int a = BrickPool.asignar(BrickPool.claveDe(0, 0, 0));
+        int b = BrickPool.asignar(BrickPool.claveDe(1, 0, 0));
+        int c = BrickPool.asignar(BrickPool.claveDe(0, 7, -3));
         assertTrue(a >= 0 && b >= 0 && c >= 0, "las tres tienen que tener slot");
-        assertEquals(a, BrickPool.obtener(k(0, 0, 0)));
-        assertEquals(b, BrickPool.obtener(k(1, 0, 0)));
-        assertEquals(c, BrickPool.obtener(k(0, 7, -3)));
-        assertEquals(BrickPool.NO_HAY, BrickPool.obtener(k(9, 9, 9)), "una que no se dio de alta no existe");
+        assertEquals(a, BrickPool.obtener(BrickPool.claveDe(0, 0, 0)));
+        assertEquals(b, BrickPool.obtener(BrickPool.claveDe(1, 0, 0)));
+        assertEquals(c, BrickPool.obtener(BrickPool.claveDe(0, 7, -3)));
+        assertEquals(BrickPool.NO_HAY, BrickPool.obtener(BrickPool.claveDe(9, 9, 9)),
+                "una que no se dio de alta no existe");
     }
 
     @Test
     void laMismaClaveNoSeDaDeAltaDosVeces() {
         BrickPool.reiniciar(8);
-        int a = BrickPool.asignar(k(3, 2, 1));
-        int otraVez = BrickPool.asignar(k(3, 2, 1));
-        assertEquals(BrickPool.NO_HAY, otraVez, "dos slots para la misma clave = dos bricks escribiendose");
-        assertEquals(a, BrickPool.obtener(k(3, 2, 1)));
+        int a = BrickPool.asignar(BrickPool.claveDe(3, 2, 1));
+        assertEquals(BrickPool.NO_HAY, BrickPool.asignar(BrickPool.claveDe(3, 2, 1)),
+                "dos slots para la misma clave = dos bricks escribiendose");
+        assertEquals(a, BrickPool.obtener(BrickPool.claveDe(3, 2, 1)));
         assertEquals(1, BrickPool.ocupados());
     }
 
     @Test
     void alLlenarseElRelojDesalojaYElSlotSeReusa() {
         BrickPool.reiniciar(4);
+        int[] claves = new int[4];
         for (int i = 0; i < 4; i++) {
-            assertTrue(BrickPool.asignar(k(i, 0, 0)) >= 0, "caben 4");
+            claves[i] = BrickPool.claveDe(i * 17, 0, 0);
+            assertTrue(BrickPool.asignar(claves[i]) >= 0, "caben 4");
         }
         assertEquals(4, BrickPool.ocupados());
-        // Todas marcadas como usadas: el reloj tiene que dar una segunda vuelta y quitar la primera.
         for (int s = 0; s < 4; s++) {
             BrickPool.tocar(s);
         }
-        int nuevo = BrickPool.asignar(k(9, 0, 0));
-        assertTrue(nuevo >= 0, "con el pool lleno, el reloj tiene que hacer sitio");
+        int nueva = BrickPool.claveDe(-50, 0, 0);
+        assertTrue(BrickPool.asignar(nueva) >= 0, "con el pool lleno, el reloj tiene que hacer sitio");
         assertEquals(1, BrickPool.desalojos(), "un desalojo");
-        assertEquals(nuevo, BrickPool.obtener(k(9, 0, 0)), "el nuevo se encuentra");
+        assertTrue(BrickPool.obtener(nueva) >= 0, "el nuevo se encuentra");
         assertEquals(4, BrickPool.ocupados(), "sigue habiendo 4, no 5");
-        // La desalojada ya no esta: su clave salio de la tabla.
-        assertEquals(BrickPool.NO_HAY, BrickPool.obtener(k(0, 0, 0)));
+        int siguen = 0;
+        for (int k : claves) {
+            if (BrickPool.obtener(k) != BrickPool.NO_HAY) {
+                siguen++;
+            }
+        }
+        assertEquals(3, siguen, "el desalojado deja de estar y los otros tres siguen");
     }
 
     @Test
-    void laLapidaNoRompeLasBusquedas() {
-        BrickPool.reiniciar(2);
-        long a = k(0, 0, 0);
-        long b = k(1, 0, 0);          // si cae en la MISMA cadena de sondeo que `a`, es el caso que importa
-        BrickPool.asignar(a);
-        BrickPool.asignar(b);
-        BrickPool.tocar(0);
-        BrickPool.tocar(1);
-        // Se llena y se desaloja: el que se va deja lapida.
-        BrickPool.asignar(k(2, 0, 0));
-        // La que sigue tiene que ser visible aunque haya una lapida delante en su cadena.
-        assertTrue(BrickPool.obtener(b) != BrickPool.NO_HAY || BrickPool.obtener(a) != BrickPool.NO_HAY,
-                "al menos una de las dos originales tiene que seguir visible: una lapida mal puesta "
-                        + "cortaria la cadena y las dos desaparecerian");
+    void unaColisionSeLlevaLaEntradaAnteriorYLiberaSuSlot() {
+        int[] par = dosClavesQueColisionan();
+        assertNotNull(par, "tiene que existir un par que colisione (2^19 entradas, 200.000 claves)");
+        BrickPool.reiniciar(8);
+        int slotA = BrickPool.asignar(par[0]);
+        assertTrue(slotA >= 0);
+        int slotB = BrickPool.asignar(par[1]);
+        assertTrue(slotB >= 0);
+        assertEquals(1, BrickPool.colisiones(), "fue una colision");
+        assertEquals(BrickPool.NO_HAY, BrickPool.obtener(par[0]), "la primera perdio su entrada");
+        assertEquals(slotB, BrickPool.obtener(par[1]));
+        assertEquals(1, BrickPool.ocupados(), "y su slot volvio: solo queda uno ocupado");
+        // El slot liberado se REUSA (lo hace el propio que llega), asi que lo que se fija es que NO se
+        // fuga: dos bricks vivos, ninguno huerfano.
+        int otra = BrickPool.claveDe(11, 11, 11);
+        int slotC = BrickPool.asignar(otra);
+        assertTrue(slotC >= 0, "hay sitio");
+        assertEquals(2, BrickPool.ocupados(), "dos bricks vivos, ninguno huerfano");
+        assertEquals(slotC, BrickPool.obtener(otra));
+    }
+
+    /**
+     * [DELTA] (2026-11-15) EL CONTRATO CON LA GPU, SIMULADO.
+     *
+     * <p>Se vuelca la tabla con `volcarA` y se resuelve la clave como lo hara el vertice: un indice por
+     * mezcla, una palabra, y la etiqueta comparada. Si esto no coincide con {@link BrickPool#obtener},
+     * el shader buscarа en otro sitio y el brick no aparecera aunque este escrito.</p>
+     */
+    @Test
+    void elVerticeEncuentraLoMismoQueLaCpuSobreElVolcado() {
+        BrickPool.reiniciar(16);
+        int[] claves = new int[6];
+        int[] fichas = new int[6];
+        for (int i = 0; i < claves.length; i++) {
+            claves[i] = BrickPool.claveDe(i * 29 - 70, i * 3 - 5, 40 - i * 11);
+            fichas[i] = BrickPool.asignar(claves[i]);
+            assertTrue(fichas[i] >= 0);
+        }
+        int[] volcado = new int[BrickPool.ENTRADAS];
+        BrickPool.volcarA(volcado);
+        int mascara = BrickPool.ENTRADAS - 1;
+        for (int i = 0; i < claves.length; i++) {
+            int entrada = volcado[BrickPool.mezclar(claves[i]) & mascara];
+            int etiqueta = BrickPool.etiquetaDeEntrada(entrada);
+            assertEquals(BrickPool.etiquetaDe(claves[i]), etiqueta,
+                    "la etiqueta del volcado tiene que ser la de la clave");
+            assertEquals(fichas[i], BrickPool.slotDeEntrada(entrada),
+                    "y el slot del volcado, el que devolvio el alta (simula el texelFetch del vertice)");
+        }
+        // Y una clave que no esta: su entrada vale ENTRADA_VACIA y la etiqueta NO coincide.
+        int fuera = BrickPool.claveDe(-99, 99, -99);
+        int entrada = volcado[BrickPool.mezclar(fuera) & mascara];
+        assertNotEquals(BrickPool.etiquetaDe(fuera), BrickPool.etiquetaDeEntrada(entrada),
+                "una clave ausente no puede colar su etiqueta");
     }
 
     @Test
-    void elEmpaquetadoNoColisionaYRespetaElSigno() {
-        java.util.Set<Long> vistos = new java.util.HashSet<>();
+    void elEmpaquetadoViveEnLaVentanaYRespetaElSigno() {
+        java.util.Set<Integer> vistos = new java.util.HashSet<>();
         for (int x = -20; x <= 20; x += 7) {
             for (int y = -20; y <= 20; y += 7) {
                 for (int z = -20; z <= 20; z += 7) {
-                    long c = k(x, y, z);
+                    int c = BrickPool.claveDe(x, y, z);
+                    assertTrue(c >= 0, "dentro de la ventana");
                     assertTrue(vistos.add(c), "clave repetida para (" + x + "," + y + "," + z + ")");
                 }
             }
         }
-        assertNotEquals(k(0, 0, 10), k(0, 10, 0), "X, Y y Z no se pueden pisar entre si");
-        assertNotEquals(k(-1, 0, 0), k(1, 0, 0), "el signo tiene que viajar");
-        // Y en el rango REAL del pool (+-1024 secciones) tampoco puede haber colisiones de mascara.
-        assertEquals(k(-1024, -1024, -1024), BrickPool.claveDe(-1024, -1024, -1024));
-        assertNotEquals(k(1024, 0, 0), k(-1024, 0, 0));
+        assertNotEquals(BrickPool.claveDe(0, 0, 10), BrickPool.claveDe(0, 10, 0),
+                "X, Y y Z no se pueden pisar entre si");
+        assertNotEquals(BrickPool.claveDe(-1, 0, 0), BrickPool.claveDe(1, 0, 0), "el signo viaja");
+        assertEquals(BrickPool.CLAVE_FUERA, BrickPool.claveDe(256, 0, 0), "fuera de la ventana no hay brick");
+        assertEquals(BrickPool.CLAVE_FUERA, BrickPool.claveDe(0, -257, 0), "ni por abajo");
     }
 
     @Test
     void laMezclaRepartePorTodaLaTabla() {
-        // Si la mezcla devolviera siempre lo mismo, todas las claves caerian en la misma cadena y el
-        // pool degeneraria en una lista (O(n) por vertice). Se comprueba que usa un rango amplio.
+        // Si la mezcla devolviera siempre lo mismo, todas las claves caerian en la misma entrada y la
+        // tabla directa seria un ladrillo: un solo brick vivo a la vez.
         java.util.Set<Integer> usado = new java.util.HashSet<>();
         for (int i = 0; i < 4096; i++) {
-            usado.add(BrickPool.mezclar(i, i * 3, -i));
+            usado.add(BrickPool.mezclar(BrickPool.claveDe(i % 256, (i / 16) % 256, -(i % 97))));
         }
         assertTrue(usado.size() > 3900, "la mezcla tiene que repartir (reparte " + usado.size() + "/4096)");
+    }
+
+    /** Busca dos claves distintas que caigan en la MISMA entrada de la tabla. (o_-) */
+    private static int[] dosClavesQueColisionan() {
+        java.util.Map<Integer, Integer> vistas = new java.util.HashMap<>();
+        for (int i = 0; i < 200_000; i++) {
+            int clave = BrickPool.claveDe((i % 512) - 256, ((i / 512) % 512) - 256,
+                    ((i / 262_144) % 512) - 256);
+            if (clave < 0) {
+                continue;
+            }
+            int entrada = BrickPool.mezclar(clave) & (BrickPool.ENTRADAS - 1);
+            Integer previa = vistas.put(entrada, clave);
+            if (previa != null && previa != clave
+                    && BrickPool.etiquetaDe(previa) != BrickPool.etiquetaDe(clave)) {
+                return new int[]{previa, clave};
+            }
+        }
+        return null;
     }
 }

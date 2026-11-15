@@ -4,66 +4,90 @@
 //
 // POR QUE EXISTE (docs/plans/luz-dispersa.md): el anillo obliga a pagar atlas por el volumen ENTERO y
 // el 95 % de ese volumen es aire. Con bricks dispersos se paga solo por el espacio ILUMINADO. Este
-// fichero es la parte que decide DONDE vive cada brick; el shader solo pregunta "dame el slot de esta
-// clave" y lee 512 texeles.
+// fichero decide DONDE vive cada brick; el shader solo pregunta "dame el slot de esta clave".
 //
-// QUE ES UN BRICK: 8^3 muestras a 1 por bloque = 512 texeles = 2 KB. Es EXACTAMENTE el tile de una
-// seccion partido en 8, asi que el horneado no cambia (lo dice el plan y es lo que abarata C1).
+// QUE ES UN BRICK: 8^3 muestras a 1 por bloque = 512 texeles = 2 KB (el tile de una seccion partido en
+// 8), asi que el horneado NO cambia.
 //
-// LAS TRES DECISIONES QUE NO SON OBVIAS:
+// ============================ LAS CINCO DECISIONES ============================
 //
-//  1. **HASH ABIERTO CON LAPIDAS, NO ENCADENADO.** El shader tiene que resolver la clave con un numero
-//     FIJO de sondas (2-4), asi que la tabla no puede tener listas. Se sondea linealmente y al borrar
-//     se deja una LAPIDA (-2): si se pusiera "vacio" (-1) se cortaria la cadena de sondeo y las claves
-//     que estan detras se volverian invisibles (el bug clasico, y silencioso: la luz desaparece).
+// 1. **TABLA DIRECTA, NO HASH ABIERTO.** El primer intento fue hash abierto con lapidas (correcto y con
+//    puerta). Se cambio al descubrir la restriccion del motor (`TerrainPipelineBase`, 2026-10-21): el
+//    camino grafico del vendor NO declara storage buffers, solo `COMBINED_IMAGE_SAMPLER` => la tabla
+//    tiene que ser una TEXTURA. Y si cada sonda es un `texelFetch` en el VERTICE DE TODO EL TERRENO
+//    (1 M de vertices/frame), se resuelve en UNA lectura: `i = hash(clave) & MASCARA` y se compara la
+//    etiqueta. Eso es una cache directa, como las de CPU.
 //
-//  2. **RELOJ (CLOCK), NO LRU POR LISTA.** Una lista doblemente enlazada por slot es correcta y es lo
-//     que uno escribe primero, pero necesita 8 B por slot de punteros y actualizarlos en cada toque
-//     (cada vertice toca su brick). El reloj usa UN BIT por slot y barre en O(1) amortizado: es lo que
-//     se puede pagar en la GPU, y aqui se replica para que el dia que se mueva al device no cambie la
-//     semantica.
+// 2. **UNA SOLA PALABRA DE 32 BITS POR ENTRADA** (20 de etiqueta + 12 de slot). La clave entera son 27
+//    bits y con el slot no cabe en 32; partirlo en dos texeles serian DOS `texelFetch` en el camino
+//    mas caliente del juego. Se guarda una ETIQUETA (hash de la clave): colar una clave ajena con la
+//    misma etiqueta es ~2^-20 por entrada ocupada, y el sintoma es benigno (esa seccion se queda sin
+//    brick un frame y la cubre el clipmap).
 //
-//  3. **CLAVE DE 63 BITS EN UN long** (3 x 21 bits con signo): +-1.048.574 secciones por eje = +-16,7 M
-//     de bloques. Sobra por dos ordenes de magnitud. Si algun dia no sobra, sube a 128 bits y ya.
+// 3. **CLAVE DE 27 BITS EN UN int** (3 x 9 bits = +-256 bricks = +-2048 bloques). Cabe en un `uint` de
+//    GLSL SIN int64 y el decode es el mismo en los dos lados. Fuera de esa ventana manda el clipmap.
 //
-// LO QUE ESTE FICHERO NO HACE (todavia): subirse a un buffer de la GPU, ni escribir el brick. Eso es
-// C1-b (storage buffer + shader). Aqui esta el estado y su aritmetica, con puerta.
+// 4. **MEZCLA DE 32 BITS** (FNV-1a sobre x,y,z + avalancha): multiplicacion, xor y desplazamiento, que
+//    GLSL hace exactamente igual. Nada de splitmix64: exigiria `int64_t` en el vertice.
+//
+// 5. **RELOJ PARA EL SLOT LIBRE.** La tabla dice clave -> entrada; la entrada necesita un SLOT del
+//    atlas, y eso si es un asignador con desalojo. El reloj (un bit por slot, barrido O(1) amortizado)
+//    es lo unico que se puede pagar aqui.
+//
+// LO QUE NO HACE: crear la textura. Eso es `BrickTable` (GPU); este fichero es su espejo de CPU, y
+// `volcarA` es el contrato exacto entre los dos.
 //
 // ASCII puro. (o_-)
 package team.visceral.organellium.render.lighting;
 
 /**
- * [DELTA] (2026-11-15) Asignador de bricks con tabla de paginas por hash abierto y desalojo por reloj.
+ * [DELTA] (2026-11-15) Asignador de bricks con tabla directa empaquetada y desalojo por reloj.
  *
- * <p>Sin dependencias de Minecraft ni de LWJGL a proposito: la puerta corre en JUnit y el dia que el
- * estado viva en un SSBO, este fichero es su ESPEJO de CPU (el mismo patron que `VoxelOccupancyBuffer`
- * y `LadderHeights`, que ya se portaron asi sin romperse).</p>
+ * <p>Sin dependencias de Minecraft ni de LWJGL a proposito: es la aritmetica de estado, y el dia que
+ * viva en una textura este fichero es su ESPEJO de CPU (el mismo patron con el que se portaron
+ * `VoxelOccupancyBuffer` y `LadderHeights` sin romperse).</p>
  */
 public final class BrickPool {
 
-    /** Bits de la tabla de paginas: 2^19 = 524.288 claves. 6 MB en Java (long + int por entrada). */
+    /** 2^19 entradas: una palabra por entrada = 2 MB de tabla (y 2 MB de textura RGBA8_UINT). */
     public static final int BITS_TABLA = 19;
-    private static final int MASCARA_TABLA = (1 << BITS_TABLA) - 1;
+    public static final int ENTRADAS = 1 << BITS_TABLA;
+    private static final int MASCARA_TABLA = ENTRADAS - 1;
 
-    /** 21 bits por eje => +-1.048.574 secciones (a 8 bloques cada una: +-8,3 M de bloques). */
-    private static final int BITS_EJE = 21;
-    private static final long MASCARA_EJE = (1L << BITS_EJE) - 1;
+    /** 9 bits por eje: +-256 bricks (a 8 bloques cada uno: +-2048 bloques). */
+    public static final int BITS_EJE = 9;
+    public static final int LIMITE_EJE = 1 << (BITS_EJE - 1);      // 256
+    private static final int MASCARA_EJE = (1 << BITS_EJE) - 1;
 
-    /** El centinela de "libre" y el de "lapida". NUNCA pueden ser un slot valido (>= 0). */
-    private static final int LIBRE = -1;
-    private static final int LAPIDA = -2;
+    /** La entrada: 20 bits de etiqueta + 12 de slot. */
+    public static final int BITS_ETIQUETA = 20;
+    public static final int MASCARA_ETIQUETA = (1 << BITS_ETIQUETA) - 1;
+    public static final int BITS_SLOT = 12;
+    public static final int MAX_SLOTS = 1 << BITS_SLOT;            // 4096 bricks = 8 MB de bricks
+    public static final int MASCARA_SLOT = MAX_SLOTS - 1;
 
-    /** El hueco de clave vacia (no se usa real: las claves son de secciones de mundo). */
-    private static final long CLAVE_VACIA = Long.MIN_VALUE;
+    /** Entrada vacia. Es imposible que la produzca un alta (la etiqueta llena + el slot lleno). */
+    public static final int ENTRADA_VACIA = (MASCARA_ETIQUETA << BITS_SLOT) | MASCARA_SLOT;
 
-    private static long[] clave = new long[0];      // la clave de cada entrada de la tabla
-    private static int[] valor = new int[0];        // slot, LIBRE o LAPIDA
-    private static long[] dueno = new long[0];      // que clave ocupa cada slot (CLAVE_VACIA = libre)
-    private static boolean[] usado = new boolean[0]; // el bit del reloj
+    /** La clave de "fuera de la ventana": no hay brick, manda el clipmap. */
+    public static final int CLAVE_FUERA = -1;
+
+    /** El slot de "no esta". */
+    public static final int NO_HAY = -1;
+
+    /** El hueco de "slot libre" en `dueno`. */
+    private static final int SLOT_LIBRE = -1;
+
+    /** LA TABLA EMPAQUETADA: una palabra por entrada. Es EXACTAMENTE lo que se vuelca a la GPU. */
+    private static final int[] TABLA = new int[ENTRADAS];
+
+    private static int[] dueno = new int[0];        // la clave que ocupa cada slot (SLOT_LIBRE = libre)
+    private static boolean[] usado = new boolean[0];
 
     private static int capacidad;
     private static int reloj;
     private static long desalojos;
+    private static long colisiones;
     private static long aciertos;
     private static long fallos;
     private static long inserciones;
@@ -71,107 +95,105 @@ public final class BrickPool {
     private BrickPool() {
     }
 
-    /**
-     * [DELTA] (2026-11-15) REDIMENSIONA el pool. `bricks` es cuantos bricks caben (2 KB cada uno en la
-     * GPU: 16.384 = 33 MB). Al cambiar de tamano se pierde TODO: el llamador tiene que saber que un
-     * redimensionado invalida el atlas (el arranque, no el juego).
-     */
+    /** Redimensiona el pool (arranque, no juego: pierde TODO). (o_-) */
     public static synchronized void reiniciar(int bricks) {
-        capacidad = Math.max(1, bricks);
-        clave = new long[1 << BITS_TABLA];
-        valor = new int[1 << BITS_TABLA];
-        java.util.Arrays.fill(valor, LIBRE);
-        dueno = new long[capacidad];
-        java.util.Arrays.fill(dueno, CLAVE_VACIA);
+        capacidad = Math.max(1, Math.min(bricks, MAX_SLOTS));
+        java.util.Arrays.fill(TABLA, ENTRADA_VACIA);
+        dueno = new int[capacidad];
+        java.util.Arrays.fill(dueno, SLOT_LIBRE);
         usado = new boolean[capacidad];
         reloj = 0;
         desalojos = 0;
+        colisiones = 0;
         aciertos = 0;
         fallos = 0;
         inserciones = 0;
     }
 
-    /** La clave de una seccion de mundo (8 bloques). ESPEJO del empaquetado del shader. (o_-) */
-    public static long claveDe(int sx, int sy, int sz) {
-        return ((long) (sx & (int) MASCARA_EJE) << (2 * BITS_EJE))
-                | ((long) (sy & (int) MASCARA_EJE) << BITS_EJE)
-                | ((long) (sz & (int) MASCARA_EJE) & MASCARA_EJE);
+    /** La clave de un brick (8 bloques) en coordenadas RELATIVAS a la ventana. ESPEJO del shader. */
+    public static int claveDe(int bx, int by, int bz) {
+        if (bx < -LIMITE_EJE || bx >= LIMITE_EJE
+                || by < -LIMITE_EJE || by >= LIMITE_EJE
+                || bz < -LIMITE_EJE || bz >= LIMITE_EJE) {
+            return CLAVE_FUERA;
+        }
+        return (((bx + LIMITE_EJE) & MASCARA_EJE) << (2 * BITS_EJE))
+                | (((by + LIMITE_EJE) & MASCARA_EJE) << BITS_EJE)
+                | ((bz + LIMITE_EJE) & MASCARA_EJE);
     }
 
-    /** El slot del brick, o {@link #NO_HAY}. (o_-) */
-    public static final int NO_HAY = -1;
+    /** La etiqueta de una clave (lo que se guarda). ESPEJO del shader. (o_-) */
+    public static int etiquetaDe(int clave) {
+        return (mezclar(clave) >>> 12) & MASCARA_ETIQUETA;
+    }
 
-    /**
-     * El slot de una clave (-1 si no esta). Cuenta acierto/fallo: es la metrica que dira si el pool
-     * tiene el tamano correcto (un 70 % de fallos es que el pool es pequeno, no que el hash sea malo).
-     */
-    public static synchronized int obtener(long k) {
-        if (valor.length == 0) {
+    /** El slot del brick, o {@link #NO_HAY}. UNA lectura de tabla: es lo que cabe en el vertice. */
+    public static synchronized int obtener(int clave) {
+        if (clave < 0 || capacidad <= 0) {
             return NO_HAY;
         }
-        int i = mezclar(k) & MASCARA_TABLA;
-        while (valor[i] != LIBRE) {
-            if (valor[i] != LAPIDA && clave[i] == k) {
-                aciertos++;
-                return valor[i];
-            }
-            i = (i + 1) & MASCARA_TABLA;
+        int e = TABLA[mezclar(clave) & MASCARA_TABLA];
+        if ((e >>> BITS_SLOT) == etiquetaDe(clave)) {
+            aciertos++;
+            return e & MASCARA_SLOT;
         }
         fallos++;
         return NO_HAY;
     }
 
     /**
-     * [DELTA] (2026-11-15) DA DE ALTA una clave y devuelve su slot, desalojando si hace falta.
-     *
-     * <p>Devuelve {@link #NO_HAY} si la clave ya estaba (el llamador debe usar {@link #obtener}): no se
-     * asignan dos slots a la misma clave, que seria el bug de "dos bricks escribiendose".</p>
+     * Da de alta una clave y devuelve su slot. Si la entrada ya tiene OTRA etiqueta, esa otra se va
+     * (colision) y su slot vuelve al reloj. Si la clave ya estaba devuelve {@link #NO_HAY}: darle dos
+     * slots a la misma clave son dos bricks escribiendose. (o_-)
      */
-    public static synchronized int asignar(long k) {
-        if (valor.length == 0 || obtener(k) != NO_HAY) {
+    public static synchronized int asignar(int clave) {
+        if (clave < 0 || capacidad <= 0) {
             return NO_HAY;
         }
-        fallos--;                       // el `obtener` de arriba conto un fallo que no es tal
+        int i = mezclar(clave) & MASCARA_TABLA;
+        int etiqueta = etiquetaDe(clave);
+        int e = TABLA[i];
+        if ((e >>> BITS_SLOT) == etiqueta) {
+            return NO_HAY;                    // ya estaba (misma etiqueta en su entrada)
+        }
+        if (e != ENTRADA_VACIA) {
+            colisiones++;                     // la entrada era de otra etiqueta: se pierde (benigno)
+            int viejo = e & MASCARA_SLOT;
+            if (viejo >= 0 && viejo < capacidad) {
+                dueno[viejo] = SLOT_LIBRE;    // y su slot vuelve a estar libre
+            }
+        }
         int slot = tomarSlotLibre();
         if (slot < 0) {
-            return NO_HAY;              // el pool es de tamano 0: no hay donde
+            return NO_HAY;
         }
-        int i = mezclar(k) & MASCARA_TABLA;
-        while (valor[i] != LIBRE && valor[i] != LAPIDA) {
-            i = (i + 1) & MASCARA_TABLA;
-        }
-        clave[i] = k;
-        valor[i] = slot;
-        dueno[slot] = k;
+        TABLA[i] = (etiqueta << BITS_SLOT) | slot;
+        dueno[slot] = clave;
         inserciones++;
         return slot;
     }
 
-    /** Marca el slot como usado este "giro" del reloj (lo llama cada lectura). (o_-) */
+    /** Marca el slot como usado en este giro del reloj (lo hace cada lectura). (o_-) */
     public static synchronized void tocar(int slot) {
         if (slot >= 0 && slot < capacidad) {
             usado[slot] = true;
         }
     }
 
-    /**
-     * EL RELOJ: busca un slot libre; si no hay, le quita el turno al primero no usado (y borra su
-     * clave de la tabla, dejando lapida). (o_-)
-     */
+    /** EL RELOJ: un slot libre; si no hay, se le quita el turno al primero no usado. (o_-) */
     private static int tomarSlotLibre() {
         for (int n = 0; n < capacidad; n++) {
-            if (dueno[n] == CLAVE_VACIA) {
+            if (dueno[n] == SLOT_LIBRE) {
                 return n;
             }
         }
-        // lleno: barrido de reloj
         for (int vueltas = 0; vueltas <= 2; vueltas++) {
             for (int n = 0; n < capacidad; n++) {
                 int s = reloj;
                 reloj = (reloj + 1) % capacidad;
                 if (!usado[s]) {
                     borrarDeTabla(dueno[s]);
-                    dueno[s] = CLAVE_VACIA;
+                    dueno[s] = SLOT_LIBRE;
                     desalojos++;
                     return s;
                 }
@@ -181,67 +203,59 @@ public final class BrickPool {
         return NO_HAY;
     }
 
-    /** Borra una clave de la tabla dejando LAPIDA (no LIBRE: cortaria la cadena de sondeo). (o_-) */
-    private static void borrarDeTabla(long k) {
-        int i = mezclar(k) & MASCARA_TABLA;
-        while (valor[i] != LIBRE) {
-            if (valor[i] != LAPIDA && clave[i] == k) {
-                int slot = valor[i];
-                valor[i] = LAPIDA;
-                if (slot >= 0 && slot < capacidad) {
-                    usado[slot] = false;
-                }
-                return;
-            }
-            i = (i + 1) & MASCARA_TABLA;
+    /** Borra la entrada de una clave (su slot se va a reusar). (o_-) */
+    private static void borrarDeTabla(int clave) {
+        if (clave < 0) {
+            return;
+        }
+        int i = mezclar(clave) & MASCARA_TABLA;
+        if ((TABLA[i] >>> BITS_SLOT) == etiquetaDe(clave)) {
+            TABLA[i] = ENTRADA_VACIA;
         }
     }
 
     /**
-     * [DELTA] (2026-11-15) LA MEZCLA. <b>Tiene que ser expresable IDENTICA en GLSL</b>, y eso manda mas
-     * que su calidad estadistica: por eso es 32 BITS sobre los tres ejes y no splitmix64 (que necesita
-     * `int64_t` en el shader, extension aparte, en el VERTICE de todo el terreno).
+     * LA MEZCLA: FNV-1a sobre los tres ejes + avalancha final, TODO en 32 bits.
      *
-     * <p>Es FNV-1a sobre (x, y, z) mas una avalancha final. Todas las operaciones son `int`/`uint` de
-     * 32 bits (multiplicacion, xor, desplazamiento), que GLSL hace exactamente igual: si un dia Java y
-     * el shader mezclan distinto, cada uno busca en otro sitio y el brick "no aparece" aunque este
-     * escrito (mismo tipo de fallo que el indice del tile, landmine 111).</p>
+     * <p>Tiene que ser expresable IDENTICA en GLSL (multiplicacion, xor y desplazamiento de `uint`) o
+     * Java y el shader buscan en sitios distintos y el brick "no aparece" aunque este escrito (el mismo
+     * tipo de fallo que el indice del tile, landmine 111). (o_-)</p>
      */
-    static int mezclar(int sx, int sy, int sz) {
+    public static int mezclar(int clave) {
+        int x = (clave >>> (2 * BITS_EJE)) & MASCARA_EJE;
+        int y = (clave >>> BITS_EJE) & MASCARA_EJE;
+        int z = clave & MASCARA_EJE;
         int h = 0x811C9DC5;                    // FNV-1a offset basis
-        h = (h ^ sx) * 0x01000193;             // FNV prime, un paso por eje
-        h = (h ^ sy) * 0x01000193;
-        h = (h ^ sz) * 0x01000193;
-        h ^= h >>> 15;                         // avalancha final (que el bit alto influya en el bajo)
+        h = (h ^ x) * 0x01000193;
+        h = (h ^ y) * 0x01000193;
+        h = (h ^ z) * 0x01000193;
+        h ^= h >>> 15;
         h *= 0x2C1B3C6D;
         h ^= h >>> 12;
         return h;
     }
 
-    /** La mezcla de una clave: se decodifican los tres ejes y se mezclan igual que el shader. (o_-) */
-    static int mezclar(long k) {
-        return mezclar(ejeX(k), ejeY(k), ejeZ(k));
+    /** [DELTA] (2026-11-15) EL CONTRATO CON LA GPU: vuelca la tabla tal cual a la textura. (o_-) */
+    public static synchronized void volcarA(int[] destino) {
+        System.arraycopy(TABLA, 0, destino, 0, Math.min(TABLA.length, destino.length));
     }
 
-    /** Los tres ejes de una clave (ESPEJO del decode del shader). (o_-) */
-    public static int ejeX(long k) {
-        return signo21((int) ((k >>> (2 * BITS_EJE)) & MASCARA_EJE));
+    /** La entrada cruda de la tabla (para la puerta). (o_-) */
+    public static synchronized int entrada(int i) {
+        return TABLA[i];
     }
 
-    public static int ejeY(long k) {
-        return signo21((int) ((k >>> BITS_EJE) & MASCARA_EJE));
+    /** El slot de una entrada cruda (para la puerta). (o_-) */
+    public static int slotDeEntrada(int e) {
+        return e & MASCARA_SLOT;
     }
 
-    public static int ejeZ(long k) {
-        return signo21((int) (k & MASCARA_EJE));
+    /** La etiqueta de una entrada cruda (para la puerta). (o_-) */
+    public static int etiquetaDeEntrada(int e) {
+        return e >>> BITS_SLOT;
     }
 
-    /** Extiende el signo de los 21 bits (los bits de arriba de la clave son la x). (o_-) */
-    private static int signo21(int v) {
-        return (v << (32 - BITS_EJE)) >> (32 - BITS_EJE);
-    }
-
-    // ---- telemetria (la que dira si el pool tiene el tamano correcto) ----
+    // ---- telemetria: la que dira si el pool tiene el tamano correcto y si la tabla directa vale ----
 
     public static synchronized int capacidad() {
         return capacidad;
@@ -249,6 +263,10 @@ public final class BrickPool {
 
     public static synchronized long desalojos() {
         return desalojos;
+    }
+
+    public static synchronized long colisiones() {
+        return colisiones;
     }
 
     public static synchronized long aciertos() {
@@ -263,11 +281,10 @@ public final class BrickPool {
         return inserciones;
     }
 
-    /** Cuantos slots estan ocupados ahora mismo. (o_-) */
     public static synchronized int ocupados() {
         int n = 0;
         for (int i = 0; i < capacidad; i++) {
-            if (dueno[i] != CLAVE_VACIA) {
+            if (dueno[i] != SLOT_LIBRE) {
                 n++;
             }
         }
