@@ -537,7 +537,21 @@ public final class OrganelliumField {
     private static long ladderRuns;
     private static long lastLadderPub = -1;
     private static long lastLadderLogNs;
-    private static final int LADDER_PUSH_SIZE = 7 * Integer.BYTES;
+    /**
+     * [DELTA] (2026-11-16) EL ALCANCE DE LA ESCALERA, en bloques, y el numero de uints del push.
+     *
+     * <p>El alcance es el CORTE de distancia del compute (ver `field_ladder.csh`): mas alla, un emisor
+     * no aporta a la celda. Sin ese corte, sumar los emisores daria un velo naranja global. 192 deja
+     * que un lago de lava brille a cientos de bloques sin repartir luz por todo el cielo.</p>
+     *
+     * <p>`LADDER_PUSH_UINTS` es el ESPEJO del bloque `layout(push_constant) LadderPush { ... }` del
+     * shader: si Java y el shader no dicen el mismo numero, el push se lee corrido (landmine clasica).
+     * Lo fija `LadderLayoutTest`.</p>
+     */
+    public static final int LADDER_REACH =
+            Math.max(32, Math.min(512, Integer.getInteger("organellium.light.ladder.reach", 192)));
+    public static final int LADDER_PUSH_UINTS = 8;
+    private static final int LADDER_PUSH_SIZE = LADDER_PUSH_UINTS * Integer.BYTES;
     private static final java.nio.ByteBuffer LADDER_PUSH =
             java.nio.ByteBuffer.allocateDirect(LADDER_PUSH_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
     /** El buffer de la subida: los valores de UNA seccion (16 KB con lattice 16). */
@@ -2765,6 +2779,7 @@ public final class OrganelliumField {
             LADDER_PUSH.putInt(oy);
             LADDER_PUSH.putInt(oz);
             LADDER_PUSH.putInt(ATLAS_W);
+            LADDER_PUSH.putInt(LADDER_REACH);   // [DELTA] (2026-11-16) el corte de distancia
             LADDER_PUSH.flip();
             // La lista de emisores la sube `LadderEmitters.upload` por TRANSFERENCIA: sin barrera la
             // GPU lee ceros (la landmine de siempre).

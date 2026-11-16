@@ -15,9 +15,14 @@
 // emisivo se leen sus bloques. En un mundo normal eso descarta el 95 % de las secciones por el precio
 // de una comparacion de paleta. (o_O)
 //
-// LA LISTA es dura (MAX) y se reescribe entera: 512 emisores x 5 uints = 10 KB. Si el mundo tiene
-// mas, se quedan los que entraron primero (el cursor recorre de cerca a lejos) — el sesgo es el
-// correcto: lo que esta cerca del jugador es lo que mas se ve.
+// LA LISTA es dura (MAX) y se reescribe entera: `MAX` emisores x 5 uints. Si el mundo tiene mas, se
+// quedan los que entraron primero (el cursor recorre de cerca a lejos) — el sesgo es el correcto: lo
+// que esta cerca del jugador es lo que mas se ve.
+//
+// [DELTA] (2026-11-16) MAX SUBE DE 512 A 2048: con la escalera SUMANDO energia y un corte de distancia
+// de 192 bloques, una lista de 512 se LLENABA en una zona densa (lava/antorchas) antes de cubrir el
+// area, y las celdas lejanas no encontraban sus emisores locales => seguian oscuras. 2048 = 40 KB
+// (antes 10 KB) y el bucle del shader corta por distancia, asi que el coste extra es bajo.
 //
 // ASCII puro. (⌒‿⌒)
 package team.visceral.organellium.render.lighting;
@@ -43,8 +48,8 @@ import team.visceral.organellium.render.chunk.EmitterColor;
 
 public final class LadderEmitters {
 
-    /** El tope de la lista (5 uints por emisor). */
-    public static final int MAX = 512;
+    /** El tope de la lista (5 uints por emisor). [DELTA] (2026-11-16): 512 -> 2048 (ver cabecera). */
+    public static final int MAX = 2048;
     /** x, y, z, nivel, color RGB. */
     public static final int INTS = 5;
     public static final int BYTES = MAX * INTS * Integer.BYTES;

@@ -160,6 +160,9 @@ layout(push_constant) uniform LadderPush {
     uint originY;
     uint originZ;
     uint atlasW;     // el ancho del atlas (para el texel)
+    // [DELTA] (2026-11-16) EL ALCANCE DE LA ESCALERA, en bloques: mas alla, un emisor NO aporta a la
+    // celda. Es el CORTE que evita el velo global al sumar (ver el bucle de `main`).
+    uint reach;
 } pc;
 
 const int GRID = 32;        // celdas por eje XZ
@@ -167,6 +170,10 @@ const int GRID_Y = 8;       // celdas en Y
 const int CELLS = GRID * GRID_Y * GRID;   // 8192
 
 // La ley del emisor (la MISMA que el near tier y el far tier): `dist` es CHEBYSHEV, como vanilla.
+// [DELTA] (2026-11-16) LA COLA ES 1/d (antes (n/d)^2): la cola cuadratica dejaba una antorcha en
+// ~1/255 a 50-75 bloques y 0 despues, y por eso "las luces se apagaban a ~200". Con 1/d la cola
+// decae la mitad de rapido y, junto con la SUMA del bucle, un lago de lava brilla a cientos de
+// bloques. Sigue siendo 0 exacto en el borde del alcance del emisor (dist >= level pasa a la cola).
 // [DELTA] (2026-11-14) se declara aqui (y no se incluye `organellium_occlusion.glsl`) para que este
 // compute NO dependa de la grilla de ocupacion del near tier: esa rejilla ES la caja del campo (256
 // secciones) y no llega a 200 bloques. La oclusion de la luz LEJANA la da el mapa de alturas de
@@ -180,7 +187,7 @@ float orgEmitterWeightLadder(int level, int dist) {
     }
     float d = float(max(dist, 1));
     float n = float(level - 1);
-    return (1.0 / float(level)) * ((n / d) * (n / d));
+    return (1.0 / float(level)) * (n / d);
 }
 
 void main() {
@@ -204,38 +211,52 @@ void main() {
     float frac = clamp(diam / float(lado), 0.0, 1.0);
     frac = frac * frac * frac;
 
-    uint best = 0u;         // la intensidad (0..255) del emisor que MAS aporta
-    uint bestR = 0u;
-    uint bestG = 0u;
-    uint bestB = 0u;
-
+    // [DELTA] (2026-11-16) SUMAR ENERGIA (antes: el MAXIMO de un solo emisor).
+    //
+    // POR QUE: con MAXIMO, un lago de lava lejano solo aportaba el bloque mas cercano y su cola se
+    // perdia en 1/255 => la luz "se apagaba" a ~200 bloques. Sumando, los CIENTOS de bloques del lago
+    // aportan JUNTOS y el lago BRILLA a cientos de bloques (que es "lejisimos"). Una antorcha sola
+    // (un bloque) no se infla: sigue local, que es lo fisico.
+    //
+    // CONTRA EL VELO GLOBAL: sumar TODOS los emisores del mundo en cada celda daria una neblina
+    // naranja uniforme (el bug que ya costo una corrida con el rebote). Por eso (a) se CORTA por
+    // distancia (`pc.reach`): solo aportan los emisores LOCALES a la celda, y (b) se CLAMPA el total
+    // a 1. La luz queda pegada a su fuente, no repartida por el cielo.
+    vec3 acc = vec3(0.0);
+    float reachF = float(pc.reach);
     for (uint e = 0u; e < pc.count; e++) {
         uint b = e * 5u;
         ivec3 ep = ivec3(int(emitters[b]), int(emitters[b + 1u]), int(emitters[b + 2u]));
         int level = int(emitters[b + 3u] & 255u);
-        uint color = emitters[b + 4u];
+        if (level <= 0) {
+            continue;
+        }
         int dist = max(abs(ep.x - centro.x), max(abs(ep.y - centro.y), abs(ep.z - centro.z)));
+        if (float(dist) > reachF) {
+            continue;                       // fuera del alcance de la escalera: no aporta
+        }
         float w = orgEmitterWeightLadder(level, dist) * frac;
-        uint i255 = uint(clamp(w, 0.0, 1.0) * 255.0 + 0.5);
-        if (i255 <= best) {
+        if (w <= 0.0) {
             continue;
         }
-        // [DELTA] (2026-11-14) LA OCLUSION, DESPUES DEL DESCARTE POR INTENSIDAD.
+        // [DELTA] (2026-11-16) LA OCLUSION SOLO PARA LOS APORTES FUERTES.
         //
-        // EL ORDEN IMPORTA (y es gratis): la marcha solo corre para el emisor que va a GANAR. Como
-        // `best` arranca en 0 y sube, en la practica se marcha 1-3 veces por celda, no 512.
-        if (orgBloquea(ep, centro)) {
+        // Marchar los 512-2048 emisores por celda seria caro, y un aporte por debajo de ~1/255 no
+        // puede cambiar un byte: se suma sin marcha (su fuga a traves de una montana es menor que el
+        // redondeo). Los aportes que SI cambian el pixel (los cercanos) se marchan como antes.
+        if (w >= 0.008 && orgBloquea(ep, centro)) {
             continue;
         }
-        best = i255;
-        bestR = color & 255u;
-        bestG = (color >> 8) & 255u;
-        bestB = (color >> 16) & 255u;
+        uint color = emitters[b + 4u];
+        acc.r += w * (float(color & 255u) / 255.0);
+        acc.g += w * (float((color >> 8) & 255u) / 255.0);
+        acc.b += w * (float((color >> 16) & 255u) / 255.0);
     }
 
-    uint outR = best * bestR / 255u;
-    uint outG = best * bestG / 255u;
-    uint outB = best * bestB / 255u;
+    vec3 lit = clamp(acc, 0.0, 1.0);
+    uint outR = uint(lit.r * 255.0 + 0.5);
+    uint outG = uint(lit.g * 255.0 + 0.5);
+    uint outB = uint(lit.b * 255.0 + 0.5);
 
     int idx = int(pc.base) + id;
     ivec2 uv = ivec2(idx % int(pc.atlasW), idx / int(pc.atlasW));

@@ -152,6 +152,32 @@ class LadderLayoutTest {
                 "el kernel tiene que decodificar x = id%32, y = (id/32)%8, z = id/256");
     }
 
+    /**
+     * [DELTA] (2026-11-16) EL PUSH CONSTANT DE LA ESCALERA: JAVA Y EL SHADER DICEN EL MISMO NUMERO.
+     *
+     * <p>El kernel `field_ladder.csh` declara `layout(push_constant) LadderPush { uint ...; }`. Si
+     * Java escribe 8 uints y el shader declara 7 (o al reves), el push se lee CORRIDO: el shader lee
+     * `reach` del sitio de otro campo. Ancla contra la deriva, como el gate del indice.</p>
+     */
+    @Test
+    void elPushConstantDeLaEscaleraCoincideConJava() throws Exception {
+        String kernel = leer("/assets/vulkanmod/shaders/basic/field_ladder/field_ladder.csh");
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("uniform LadderPush \\{(.*?)\\} pc;", java.util.regex.Pattern.DOTALL)
+                .matcher(kernel);
+        assertTrue(m.find(), "el kernel tiene que declarar el bloque LadderPush");
+        String cuerpo = m.group(1);
+        int uints = 0;
+        java.util.regex.Matcher u = java.util.regex.Pattern.compile("\\buint\\s+\\w+;").matcher(cuerpo);
+        while (u.find()) {
+            uints++;
+        }
+        assertEquals(OrganelliumField.LADDER_PUSH_UINTS, uints,
+                "el bloque LadderPush del shader tiene que tener LADDER_PUSH_UINTS uints (=8)");
+        assertTrue(cuerpo.contains("uint reach;"),
+                "el push de la escalera tiene que llevar el campo `reach` (el corte de distancia)");
+    }
+
     /** Lee un recurso del classpath como ASCII. (o_-) */
     private static String leer(String path) throws Exception {
         try (java.io.InputStream in = LadderLayoutTest.class.getResourceAsStream(path)) {
