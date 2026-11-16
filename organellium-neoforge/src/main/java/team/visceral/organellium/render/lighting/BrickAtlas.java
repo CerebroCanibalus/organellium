@@ -46,12 +46,37 @@ public final class BrickAtlas {
     /** Filas de tiles: 64. */
     public static final int FILAS = BrickPool.MAX_SLOTS / BRICKS_POR_FILA;
     public static final int ANCHO = BRICKS_POR_FILA * TILE_W;      // 4096
-    public static final int ALTO = FILAS * TILE_H;                 // 512
-    /** 8 MB: 4096 x 512 x 4 bytes. */
+
+    /**
+     * [DELTA] (2026-11-15) LA FRANJA DE ETIQUETAS, debajo de los bricks (misma imagen, mismo sampler).
+     *
+     * <p><b>POR QUE ESTA AQUI Y NO EN UNA TABLA APARTE</b>: el dibujo del terreno solo tiene 12 slots de
+     * textura y los 12 estan ocupados (ver la cabecera de {@link BrickPool}). Con la etiqueta DENTRO del
+     * atlas, el vertice necesita UN sampler: calcula el slot con el hash, lee el tag, compara y si no casa,
+     * cae al compósito (`Sampler6`). Una imagen menos, un descriptor menos y ningun estado que se pueda
+     * desincronizar.</p>
+     *
+     * <p>Cada tag son 20 bits en los canales R,G,B (8+8+4) del texel `(slot % 64, TAG_FILA0 + slot / 64)`.
+     * Ocupa 64 filas: 4096 texeles, 16 KB.</p>
+     */
+    public static final int TAG_FILA0 = FILAS * TILE_H;             // 512
+    public static final int TAG_FILAS = FILAS;                      // 64
+    public static final int ALTO = TAG_FILA0 + TAG_FILAS;           // 576
+    /** 9 MB: 4096 x 576 x 4 bytes. */
     public static final int BYTES_POR_TEXEL = 4;
     public static final int BYTES = ANCHO * ALTO * BYTES_POR_TEXEL;
 
     private BrickAtlas() {
+    }
+
+    /** El texel del TAG de un slot. ESPEJO de `orgBrickTagTexel`. (o_-) */
+    public static int tagX(int slot) {
+        return slot % BRICKS_POR_FILA;
+    }
+
+    /** La fila del TAG de un slot: debajo de la zona de bricks. (o_-) */
+    public static int tagY(int slot) {
+        return TAG_FILA0 + slot / BRICKS_POR_FILA;
     }
 
     /**

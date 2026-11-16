@@ -58,11 +58,11 @@ class BrickAtlasTest {
     void elAtlasCabeExacto() {
         assertEquals(BrickPool.MAX_SLOTS, BrickAtlas.BRICKS_POR_FILA * BrickAtlas.FILAS,
                 "4096 bricks: 64 por fila x 64 filas");
-        assertEquals(BrickAtlas.ANCHO * BrickAtlas.ALTO, BrickPool.MAX_SLOTS * BrickAtlas.MUESTRAS,
-                "un texel por muestra, exacto");
+        assertEquals(BrickAtlas.ANCHO * BrickAtlas.TAG_FILA0, BrickPool.MAX_SLOTS * BrickAtlas.MUESTRAS,
+                "un texel por muestra en la zona de bricks (la franja de tags va debajo)");
         assertEquals(4096, BrickAtlas.ANCHO);
-        assertEquals(512, BrickAtlas.ALTO);
-        assertEquals(8 * 1024 * 1024, BrickAtlas.BYTES, "8 MB");
+        assertEquals(576, BrickAtlas.ALTO, "512 de bricks + 64 de la franja de tags");
+        assertEquals(4096 * 576 * 4, BrickAtlas.BYTES, "9 MB");
     }
 
     /**
@@ -129,6 +129,7 @@ class BrickAtlasTest {
         // El push constant son 10 uints: tileX, tileY + 8 slots. Es CONTRATO con Java (landmine 98).
         assertTrue(k.contains("uint slots[8];"), "los 8 slots tienen que ir en el push constant");
         assertEquals(1, contar(k, "uint tileX;"), "tileX se declara UNA vez");
+        assertTrue(k.contains("uint tags[8];"), "las 8 etiquetas van en el push constant (una por brick)");
         assertEquals(1, contar(k, "uint tileY;"), "tileY se declara UNA vez");
     }
 

@@ -983,7 +983,7 @@ public final class OrganelliumField {
             // APAGADO por defecto (`organellium.light.brick.enabled=false`): mientras no haya corrida
             // con el encendido, esto no hace nada. La clase se traga sus propios fallos y se apaga
             // sola, para que un error del camino opt-in no tumbe el frame del terreno (landmine 119).
-            BrickTableGpu.tick();
+            BrickAtlasGpu.tick();
             // [DELTA] P6 (2026-10-20): LA TELEMETRIA PERIODICA.
             //
             // POR QUE UN LOG Y NO SOLO UN COMANDO: el General prueba en JUEGO NORMAL y no quiere
@@ -2467,7 +2467,7 @@ public final class OrganelliumField {
                 // [DELTA] (2026-11-15) C2: y repartir el tile que ACABA de escribir el horneado en los 8
                 // bricks de la seccion (lee `image` = fieldA, escribe el atlas de bricks). Misma `cb`,
                 // sin barrera, igual que el splat lee fieldA: es el patron de este camino.
-                BrickTableGpu.empaquetar(cb, image, atlasTileX(wx, wy, wz), atlasTileY(wx, wy, wz),
+                BrickAtlasGpu.empaquetar(cb, image, atlasTileX(wx, wy, wz), atlasTileY(wx, wy, wz),
                         wx, wy, wz);
                 // [DELTA] P3-fix (2026-10-20): EL TILE DE ESTA SECCION YA ES VALIDO. El far tier solo
                 // usa los tiles horneados (los demas son basura o la luz de otra seccion).

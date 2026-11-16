@@ -54,12 +54,20 @@ layout (binding = 10) uniform sampler2D Sampler10;
 // [DELTA] P8-bis (2026-10-21): la sombra de las entidades (1 byte por BLOQUE). Despues del UBO
 // porque usa `u_OrgField`/`u_OrgFieldSec`, y despues de `Sampler10`.
 #include "organellium_shadow.glsl"
-// [DELTA] (2026-11-15) LUMINA DISPERSA: el contrato de la tabla de bricks (paso C1).
-// AQUI TODAVIA NO SE USA: el paso que lo usa lee la tabla por un sampler nuevo (binding 11) y va con
-// su flag apagado y su medida de `terreno`. Se incluye YA por una razon concreta: asi el gate
-// `terrainShadersCompileToSpirv` compila el espejo y un error de GLSL en el aparece en JUnit, no el dia
-// que se encienda (landmine 102: un camino escrito y apagado no existe). La puerta `BrickContractTest`
-// comprueba ademas que este `#include` sigue aqui.
+// [DELTA] (2026-11-15) LUMINA DISPERSA: EL ATLAS DE BRICKS EN EL SLOT 11.
+//
+// POR QUE EL 11: el dibujo del terreno tiene 12 slots y los 12 estan ocupados (0/2/5/6/7/8/9/10/11 los
+// declara el pipeline, y 1, 3 y 4 los bindea el vendor justo antes). Aqui vivia la TABLA de paginas, que
+// se elimino: con el slot calculado por hash el atlas es autodescriptivo y basta con UN sampler.
+//
+// EL ORDEN DE LOS INCLUDE IMPORTA: `organellium_brick.glsl` usa `orgBrickTagTexel`/`orgBrickTagDe` del
+// atlas, y GLSL exige declaracion antes de uso (lo cazo `terrainShadersCompileToSpirv` el 2026-11-15, con
+// siete errores en cascada y el primero inutil).
+//
+// EL ATLAS GUARDA LA LUZ, NO EL INDICE: cada brick tiene su etiqueta al lado (franja de tags) y el vertice
+// comprueba que el slot es de SU clave antes de leerlo. Si no casa, cae al compósito del `Sampler6`.
+layout (binding = 11) uniform usampler2D Sampler11;
+#include "organellium_brick_atlas.glsl"
 #include "organellium_brick.glsl"
 
 

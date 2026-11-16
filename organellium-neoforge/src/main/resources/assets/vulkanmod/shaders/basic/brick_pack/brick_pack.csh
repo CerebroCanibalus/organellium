@@ -44,6 +44,7 @@ layout (push_constant) uniform PackPush {
     uint tileX;
     uint tileY;
     uint slots[8];      // 0xFFFFFFFF = sin brick (se descarta)
+    uint tags[8];       // la etiqueta de CADA brick (20 bits): cada uno tiene su clave, no es una por seccion
 } pc;
 
 #include "organellium_brick_atlas.glsl"
@@ -80,4 +81,13 @@ void main() {
                                      int(pc.tileY * LATTICE + fila)));
 
     imageStore(bricks, orgBrickAtlasTexel(slot, l), v);
+
+    // [DELTA] (2026-11-15) LA ETIQUETA: los 8 primeros hilos de la seccion escriben el tag de su brick.
+    // Sin esto el vertice no puede saber de quien es cada slot, y un atlas sin tag no distingue "brick al
+    // dia" de "brick de otra seccion que el hash dejo aqui" => luz ajena. El tag tiene que escribirse
+    // DESPUES del brick (o en el mismo dispatch, que es lo que pasa): si se escribiera antes, el vertice
+    // podria ver "brick bueno" con las muestras viejas.
+    if (s < 8u) {
+        imageStore(bricks, orgBrickTagTexel(pc.slots[s]), orgBrickTagVec(pc.tags[s]));
+    }
 }
