@@ -39,9 +39,10 @@ const uint BRICK_TAG_INVALIDO = 1048575u;
 
 /** Esta el brick DENTRO de la ventana? (espejo de `claveDe` devolviendo CLAVE_FUERA). (o_-) */
 bool orgBrickDentro(ivec3 b) {
-    return b.x >= -int(BRICK_LIMITE_EJE) && b.x < int(BRICK_LIMITE_EJE)
-        && b.y >= -int(BRICK_LIMITE_EJE) && b.y < int(BRICK_LIMITE_EJE)
-        && b.z >= -int(BRICK_LIMITE_EJE) && b.z < int(BRICK_LIMITE_EJE);
+    // [DELTA] (2026-11-16) SIEMPRE DENTRO: la clave da la vuelta cada 512 bricks y ya no se rechaza nada
+    // (con ventana, un mundo a mas de 2048 bloques del origen dejaba la feature INERTE: medido, paquetes=0
+    // en una partida entera). Se conserva la funcion para que el llamador siga leyendose igual.
+    return true;
 }
 
 /** La clave de un brick (8 bloques) relativa a la ventana (+-256 bricks = +-2048 bloques). (o_-) */

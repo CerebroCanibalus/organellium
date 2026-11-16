@@ -123,13 +123,20 @@ public final class BrickPool {
         fuera = 0;
     }
 
-    /** La clave de un brick (8 bloques) en coordenadas RELATIVAS a la ventana. ESPEJO del shader. */
+    /**
+     * [DELTA] (2026-11-16) LA CLAVE DE UN BRICK, SIN VENTANA.
+     *
+     * <p><b>POR QUE YA NO RECHAZA NADA</b>: hasta hoy devolvia {@link #CLAVE_FUERA} fuera de +-256 bricks
+     * (+-2048 bloques). En el mundo del General -a mas de 2048 bloques del origen- eso dejaba TODAS las
+     * claves fuera: la feature arranco INERTE (medido: {@code paquetes=0 ocupados=0/4096} en una partida
+     * entera). Un brick no puede depender de donde este el mundo respecto al origen.</p>
+     *
+     * <p>Ahora la clave da la VUELTA cada 512 bricks (4096 bloques) con las mascaras de 9 bits, que es lo
+     * que ya hacia el empaquetado; lo unico que cambia es que no se tira la clave. Dos bricks a 4096
+     * bloques exactos comparten clave -y por tanto slot y etiqueta-: es ALIASING, y es benigno porque la
+     * caja mide 128 bloques y los dos no pueden estar dentro a la vez.</p>
+     */
     public static int claveDe(int bx, int by, int bz) {
-        if (bx < -LIMITE_EJE || bx >= LIMITE_EJE
-                || by < -LIMITE_EJE || by >= LIMITE_EJE
-                || bz < -LIMITE_EJE || bz >= LIMITE_EJE) {
-            return CLAVE_FUERA;
-        }
         return (((bx + LIMITE_EJE) & MASCARA_EJE) << (2 * BITS_EJE))
                 | (((by + LIMITE_EJE) & MASCARA_EJE) << BITS_EJE)
                 | ((bz + LIMITE_EJE) & MASCARA_EJE);

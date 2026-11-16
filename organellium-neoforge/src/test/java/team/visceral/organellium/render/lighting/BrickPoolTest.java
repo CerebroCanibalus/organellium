@@ -129,24 +129,26 @@ class BrickPoolTest {
         assertEquals(8, BrickPool.ocupados());
         assertEquals(0, BrickPool.altaSeccion(3, 2, -5), "la misma seccion no da de alta nada nuevo");
         assertEquals(8, BrickPool.ocupados());
+        // Y en un mundo lejos del origen tambien (el bug de la partida del 16-11: aqui salia 0).
+        assertEquals(8, BrickPool.altaSeccion(400, 60, -500), "una seccion a 6400 bloques tambien tiene bricks");
     }
 
-    @Test
-    void fueraDeLaVentanaNoHayBrickYSeCuenta() {
-        BrickPool.reiniciar(64);
-        assertEquals(0, BrickPool.altaSeccion(200, 0, 0), "la seccion 200 esta a 3200 bloques");
-        assertTrue(BrickPool.fueraDeVentana() > 0, "las claves de fuera se cuentan");
-        assertEquals(0, BrickPool.ocupados());
-    }
 
+    /**
+     * [DELTA] (2026-11-16) **LA CLAVE DA LA VUELTA**: ya no hay ventana que rechace.
+     *
+     * <p>Con ventana (+-2048 bloques) la feature arranco INERTE en la partida del General: todas las
+     * claves salian fuera. Ahora la clave se reparte por sus 9 bits por eje y dos bricks a 4096 bloques
+     * exactos la comparten (aliasing benigno: la caja mide 128 bloques y no pueden estar dentro a la vez).</p>
+     */
     @Test
-    void elEmpaquetadoViveEnLaVentanaYRespetaElSigno() {
+    void laClaveDaLaVueltaYNoRechazaNada() {
         java.util.Set<Integer> vistos = new java.util.HashSet<>();
         for (int x = -20; x <= 20; x += 7) {
             for (int y = -20; y <= 20; y += 7) {
                 for (int z = -20; z <= 20; z += 7) {
                     int c = BrickPool.claveDe(x, y, z);
-                    assertTrue(c >= 0, "dentro de la ventana");
+                    assertTrue(c >= 0, "siempre hay clave");
                     assertTrue(vistos.add(c), "clave repetida para (" + x + "," + y + "," + z + ")");
                 }
             }
@@ -154,8 +156,14 @@ class BrickPoolTest {
         assertNotEquals(BrickPool.claveDe(0, 0, 10), BrickPool.claveDe(0, 10, 0),
                 "X, Y y Z no se pueden pisar entre si");
         assertNotEquals(BrickPool.claveDe(-1, 0, 0), BrickPool.claveDe(1, 0, 0), "el signo viaja");
-        assertEquals(BrickPool.CLAVE_FUERA, BrickPool.claveDe(256, 0, 0), "fuera de la ventana no hay brick");
-        assertEquals(BrickPool.CLAVE_FUERA, BrickPool.claveDe(0, -257, 0), "ni por abajo");
+
+        // Lejos del origen TAMBIEN hay clave (esto era el bug: antes devolvia CLAVE_FUERA).
+        assertTrue(BrickPool.claveDe(5000, 70, -9000) >= 0, "un mundo lejos del origen tambien tiene bricks");
+        assertTrue(BrickPool.claveDe(200, 0, 0) >= 0);
+
+        // Y el aliasing esta DECLARADO: 512 bricks = 4096 bloques => la misma clave.
+        assertEquals(BrickPool.claveDe(0, 0, 0), BrickPool.claveDe(512, 0, 0),
+                "512 bricks son 4096 bloques: la clave da la vuelta (aliasing benigno)");
     }
 
     /** Busca dos claves distintas que caigan en el MISMO slot. (o_-) */
