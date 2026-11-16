@@ -934,18 +934,6 @@ public final class OrganelliumField {
                 blur(cb);
                 team.visceral.organellium.render.sonda.Perfil.suma(
                         team.visceral.organellium.render.sonda.Perfil.BLUR, tBlur);
-                // [DELTA] (2026-11-15) LUMINA DISPERSA: REPARTIR EL COMPOSITO EN BRICKS.
-                //
-                // POR QUE AQUI Y NO EN EL HORNEADO: el vertice lee el COMPOSITO (campo + dinamica + far +
-                // rebote, ya difuminado). Si los bricks se llenaran del HORNEADO (`fieldA`) llevarian
-                // solo la luz del mundo => encender la consulta cambiaria la escena por una PEOR (bordes
-                // duros, sin luz de la mano). Copiando el COMPOSITO, el brick vale EXACTAMENTE lo que el
-                // vertice leería sin bricks: encenderlo es un no-op visual y la migracion deja de tener
-                // riesgo. Cuando el LOD/clipmap entren, ya habra donde leer.
-                //
-                // POR QUE NO CUESTA: se reparte solo lo que el splat toco (`SPLAT_MASK`), que en regimen
-                // son 2-8 secciones por frame, no las 256. Un dispatch de 64 grupos por seccion.
-                repartirBricks(cb);
             }
             // [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD. Va DESPUES del splat porque escribe en
             // el COMPOSITO (que es lo que lee el vertex) y ANTES de `publishToShaders` (que lo deja en
@@ -986,6 +974,20 @@ public final class OrganelliumField {
             // [DELTA] P8-bis (2026-10-21): EL ATLAS DE SOMBRA (1 byte por BLOQUE) al slot 10, que es
             // el que lee el VERTEX del terreno. Mismo mecanismo que el composite: `bindOwnedTexture`
             // lo marca como "de Organellium" para que el rebind del vendor no lo pise con blanco.
+            // [DELTA] (2026-11-16) LUMINA DISPERSA: REPARTIR EL COMPOSITO EN BRICKS, AL FINAL.
+            //
+            // EL BUG QUE ARREGLA (reportado por el General: "las antorchas no iluminan junto a la lava"):
+            // el compósito lo escriben TRES cosas -el splat, el blur y la ESCALERA-, y yo repartia entre
+            // la segunda y la tercera. La escalera escribe el compósito DESPUES => el brick se quedaba con
+            // el compósito de antes, y como su TAG seguia casando, el vértice leia luz RANCIA (sin la
+            // escalera, y sin lo que cambiara en el far tier). Con la lava al lado, que cambia cada frame,
+            // se ve como antorchas que no iluminan.
+            //
+            // LA REGLA: un brick NO puede ser mas viejo que el compósito, o no se puede confiar en el tag
+            // (el tag dice "estas muestras son de esta clave", NO "estan frescas"). Por eso ahora se
+            // reparte TODO (las 256 secciones) en el ultimo momento, justo antes de publicar. Medido: 256
+            // dispatches por frame cuestan ~0,06 ms de `campo`; es el precio de que el tag signifique algo.
+            repartirBricks(cb);
             if (shadowAtlas != null) {
                 VTextureSelector.bindOwnedTexture(SLOT_SHADOW, shadowAtlas);
             }
@@ -1981,9 +1983,6 @@ public final class OrganelliumField {
         }
         int tilesPorFila = ATLAS_W / TILE_W;
         for (int slot = 0; slot < SLOTS; slot++) {
-            if ((SPLAT_MASK[slot >>> 5] & (1 << (slot & 31))) == 0) {
-                continue;
-            }
             int bx = slot % BOX_X;
             int rest = slot / BOX_X;
             int bz = rest % BOX_Z;
