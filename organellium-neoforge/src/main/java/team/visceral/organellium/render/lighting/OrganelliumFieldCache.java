@@ -34,7 +34,7 @@ import net.vulkanmod.Initializer;
  *
  * <p><b>EL FORMATO</b>: un archivo por chunk (<code>&lt;cx&gt;.&lt;cz&gt;.bin</code>):
  * <pre>
- *   cabecera : magic "ORGL" (4) + version (4) + cx (4) + cz (4) + reservado (4)   = 20 B
+ *   cabecera : magic "ORGL" (4) + version (4) + cx (4) + cz (4) + huella de la ley (4)   = 20 B
  *   entradas : 16 x {secY (4) + hash (8) + offset (4) + len (4)}                   = 320 B
  *   datos    : cada seccion, 512 ints (2 KB) con Deflater =&gt; ~600-900 B
  * </pre>
@@ -73,12 +73,92 @@ public final class OrganelliumFieldCache {
     // Regla: si cambia CUALQUIER cosa que afecte al VALOR horneado (el layout, el indice, el falloff,
     // la ley de oclusion, el radio de la penumbra, la tabla de transmitancia), esta constante SUBE.
     // El hash de contenido solo protege del mundo, no de nuestra aritmetica. (x_x)
-    private static final int VERSION = 5;
+    //
+    // [DELTA] (2026-11-16) LA VERSION SUBE A 6, Y ESTA VEZ CON UNA HUELLA AUTOMATICA (ver `huellaLey`).
+    //
+    // La regla de arriba se volvio a incumplir: desde la version 5, CINCO commits cambiaron la ley del
+    // horneado sin subir la constante -- `20ba7801d` (el agua atenua + el splat), `9f8e87721` (la
+    // penumbra deja de ser uniforme y EL BLUR NO SE ACUMULA), `b70b40f73` y `d4de4e4a0` (el tope por
+    // seccion y el modelo de volumen) y `7244cc88d` (lava contra antorchas). Un tile cacheado con
+    // cualquiera de esas leyes viejas se sirve SIN HORNEAR (el hash de contenido coincide: el mundo no
+    // cambio) => luz que no se actualiza hasta que esa seccion se rehornea.
+    // Para que no dependa de la memoria de nadie, la cabecera lleva ahora la HUELLA del TEXTO de los
+    // kernels del horneado: si alguien toca la ley, los ficheros viejos se descartan SOLOS.
+    private static final int VERSION = 6;
     private static final int HEADER_BYTES = 20;
     private static final int ENTRY_BYTES = 20;        // secY(4) + hash(8) + offset(4) + len(4)
 
     private static final long HASH_SEED = 0x9E3779B97F4A7C15L;
     private static final long HASH_PRIME = 0x100000001B3L;
+
+    // ---- [DELTA] (2026-11-16) LA HUELLA DE LA LEY (automatica) ----
+
+    /**
+     * Los kernels cuyo TEXTO decide el valor horneado. Si cambia uno, el cache viejo no vale. El
+     * alcance (el falloff) va en `organellium_atlas.glsl` y la transmitancia en
+     * `organellium_occlusion.glsl`; el resto es como se combina todo en cada pase. (o_-)
+     */
+    private static final String[] LEY = {
+        "/assets/vulkanmod/shaders/basic/field_bake/field_bake.csh",
+        "/assets/vulkanmod/shaders/basic/field_blur/field_blur.csh",
+        "/assets/vulkanmod/shaders/basic/field_bounce/field_bounce.csh",
+        "/assets/vulkanmod/shaders/include/organellium_atlas.glsl",
+        "/assets/vulkanmod/shaders/include/organellium_occlusion.glsl",
+    };
+
+    private static int huella = -1;
+    private static int leidos;
+
+    /** Las rutas de la ley (para el gate: si una se mueve, la huella dejaria de proteger). (o_-) */
+    static String[] rutasLey() {
+        return LEY.clone();
+    }
+
+    /** Cuantos kernels se pudieron LEER de verdad (0 = la huella degradaria a un hash de rutas). */
+    static int kernelsLeidos() {
+        huellaLey();
+        return leidos;
+    }
+
+    /**
+     * La HUELLA DE LA LEY: el hash (FNV-1a) del texto de {@link #LEY}, mezclado con {@link #VERSION}.
+     *
+     * <p>Va en el int reservado de la cabecera. Es la respuesta a una regla que ya se incumplio dos
+     * veces: "la version es la de la ley, no la del mundo". Con la huella, tocar el horneado invalida
+     * los ficheros sin que nadie tenga que acordarse. Si un recurso no se puede leer, se mezcla su
+     * ruta (la huella sigue siendo estable, pero ese kernel deja de proteger: lo canta
+     * {@link #kernelsLeidos()}). (o_-)</p>
+     */
+    static int huellaLey() {
+        if (huella != -1) {
+            return huella;
+        }
+        int h = (0x811C9DC5 ^ VERSION);
+        int leidosAhora = 0;
+        for (String ruta : LEY) {
+            int hr = 0x811C9DC5;
+            byte[] texto = null;
+            try (java.io.InputStream in = OrganelliumFieldCache.class.getResourceAsStream(ruta)) {
+                if (in != null) {
+                    texto = in.readAllBytes();
+                }
+            } catch (java.io.IOException e) {
+                texto = null;
+            }
+            if (texto == null) {
+                hr = (hr ^ ruta.hashCode()) * 0x01000193;
+            } else {
+                leidosAhora++;
+                for (byte b : texto) {
+                    hr = (hr ^ (b & 0xFF)) * 0x01000193;
+                }
+            }
+            h = (h ^ hr) * 0x01000193;
+        }
+        leidos = leidosAhora;
+        huella = h;
+        return h;
+    }
 
     private static Path dir;
     private static boolean dirChecked;
@@ -272,8 +352,8 @@ public final class OrganelliumFieldCache {
             byte[] head = new byte[HEADER_BYTES];
             raf.readFully(head);
             ByteBuffer hb = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
-            if (hb.getInt(0) != MAGIC || hb.getInt(4) != VERSION) {
-                return null;                   // version vieja o archivo raro: se ignora
+            if (hb.getInt(0) != MAGIC || hb.getInt(4) != VERSION || hb.getInt(16) != huellaLey()) {
+                return null;                   // version vieja, otra ley o archivo raro: se ignora
             }
             for (int i = 0; i < 16; i++) {
                 byte[] eb = new byte[ENTRY_BYTES];
@@ -356,7 +436,8 @@ public final class OrganelliumFieldCache {
         out.putInt(4, VERSION);
         out.putInt(8, cx);
         out.putInt(12, cz);
-        out.putInt(16, 0);
+        // [DELTA] (2026-11-16) el int reservado lleva la HUELLA DE LA LEY (ver `huellaLey`).
+        out.putInt(16, huellaLey());
         int pos = HEADER_BYTES;
         int dataOff = HEADER_BYTES + 16 * ENTRY_BYTES;
         for (int i = 0; i < 16; i++) {
@@ -437,7 +518,10 @@ public final class OrganelliumFieldCache {
 
     /** La telemetria (el "info" del comando del General). */
     public static String stats() {
+        // [DELTA] (2026-11-16) la HUELLA va en el log: si `leidos` baja de 5, la huella dejo de
+        // proteger (un kernel se movio) y hay que verlo aqui, no dentro de una sesion rara. (o_-)
         return "cache: " + (ENABLED ? "ON" : "OFF") + " guardadas=" + saved + " cargadas=" + loaded
-                + " rechazadas=" + rejected + " chunksEnMemoria=" + MEMO.size();
+                + " rechazadas=" + rejected + " chunksEnMemoria=" + MEMO.size()
+                + " ley=" + Integer.toHexString(huellaLey()) + "/" + kernelsLeidos();
     }
 }
