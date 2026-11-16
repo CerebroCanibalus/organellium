@@ -934,6 +934,18 @@ public final class OrganelliumField {
                 blur(cb);
                 team.visceral.organellium.render.sonda.Perfil.suma(
                         team.visceral.organellium.render.sonda.Perfil.BLUR, tBlur);
+                // [DELTA] (2026-11-15) LUMINA DISPERSA: REPARTIR EL COMPOSITO EN BRICKS.
+                //
+                // POR QUE AQUI Y NO EN EL HORNEADO: el vertice lee el COMPOSITO (campo + dinamica + far +
+                // rebote, ya difuminado). Si los bricks se llenaran del HORNEADO (`fieldA`) llevarian
+                // solo la luz del mundo => encender la consulta cambiaria la escena por una PEOR (bordes
+                // duros, sin luz de la mano). Copiando el COMPOSITO, el brick vale EXACTAMENTE lo que el
+                // vertice leería sin bricks: encenderlo es un no-op visual y la migracion deja de tener
+                // riesgo. Cuando el LOD/clipmap entren, ya habra donde leer.
+                //
+                // POR QUE NO CUESTA: se reparte solo lo que el splat toco (`SPLAT_MASK`), que en regimen
+                // son 2-8 secciones por frame, no las 256. Un dispatch de 64 grupos por seccion.
+                repartirBricks(cb);
             }
             // [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD. Va DESPUES del splat porque escribe en
             // el COMPOSITO (que es lo que lee el vertex) y ANTES de `publishToShaders` (que lo deja en
@@ -1949,6 +1961,38 @@ public final class OrganelliumField {
         return VoxelOccupancyBuffer.ringSlot(sx, sy, sz) / (ATLAS_W / TILE_W);
     }
 
+    /**
+     * [DELTA] (2026-11-15) REPARTE EN BRICKS LAS SECCIONES QUE EL SPLAT ACABA DE RECOMPONER.
+     *
+     * <p>Lee `composite` (lo que lee el vertice) y escribe los 8 bricks de cada seccion marcada en
+     * `SPLAT_MASK`. El decode del slot del anillo a seccion de mundo es el MISMO que usa
+     * `markDirtyAllSections` (`bx = slot % BOX_X`, luego `bz`, luego `by`): si se cruzara, se repartiria
+     * una seccion en los bricks de otra.</p>
+     */
+    private static void repartirBricks(VkCommandBuffer cb) {
+        if (composite == null) {
+            return;
+        }
+        int ox = VoxelOccupancyBuffer.originSx();
+        int oy = VoxelOccupancyBuffer.originSy();
+        int oz = VoxelOccupancyBuffer.originSz();
+        if (ox == Integer.MIN_VALUE) {
+            return;                                   // la caja todavia no existe
+        }
+        int tilesPorFila = ATLAS_W / TILE_W;
+        for (int slot = 0; slot < SLOTS; slot++) {
+            if ((SPLAT_MASK[slot >>> 5] & (1 << (slot & 31))) == 0) {
+                continue;
+            }
+            int bx = slot % BOX_X;
+            int rest = slot / BOX_X;
+            int bz = rest % BOX_Z;
+            int by = rest / BOX_Z;
+            BrickAtlasGpu.empaquetar(cb, composite, slot % tilesPorFila, slot / tilesPorFila,
+                    ox + bx, oy + by, oz + bz);
+        }
+    }
+
     /** Secciones pendientes de hornear (telemetria: sin esto, "no hay luz" y "no se horneo" se ven
      * IDENTICO desde afuera). */
     public static int pending() {
@@ -2464,11 +2508,6 @@ public final class OrganelliumField {
                 // las 146 secciones horneadas se colapsaron en 4 claves y el log se quedo en
                 // `ocupados=32/4096` toda la sesion. La senal fue el numero CONGELADO, no un error.
                 BrickPool.altaSeccion(wx, wy, wz);
-                // [DELTA] (2026-11-15) C2: y repartir el tile que ACABA de escribir el horneado en los 8
-                // bricks de la seccion (lee `image` = fieldA, escribe el atlas de bricks). Misma `cb`,
-                // sin barrera, igual que el splat lee fieldA: es el patron de este camino.
-                BrickAtlasGpu.empaquetar(cb, image, atlasTileX(wx, wy, wz), atlasTileY(wx, wy, wz),
-                        wx, wy, wz);
                 // [DELTA] P3-fix (2026-10-20): EL TILE DE ESTA SECCION YA ES VALIDO. El far tier solo
                 // usa los tiles horneados (los demas son basura o la luz de otra seccion).
                 // OJO: si la seccion salio de la caja entre el marcado y el horneado, el compute la
