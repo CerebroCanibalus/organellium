@@ -527,17 +527,21 @@ public final class OrganelliumField {
     /**
      * [DELTA] (2026-11-14) LA ESCALERA POR PROFUNDIDAD (ver {@link #LADDER_LEVELS}).
      *
-     * <p>Se rehace por NIVELES (uno por frame) cuando cambia la lista de emisores o la caja: asi el
-     * coste por frame esta acotado (~3 ms) y el mundo no da tirones al colocar una antorcha. Cuando
-     * los tres niveles se han reescrito, `ladderDirty` vuelve a false y no corre nada. (o_-)</p>
+     * <p>[DELTA] (2026-11-16) LOS CUATRO NIVELES SE REHACEN EN EL MISMO FRAME, ENCADENADOS. Antes iba
+     * uno por frame: mientras duraba la vuelta el atlas tenia niveles de EDADES distintas y el muestreo
+     * los mezclaba por profundidad => un parche que se encendia y se limpiaba (el sintoma medido). Ahora
+     * se escribe todo de una vez y el que mira ve una escalera CONSISTENTE. El trabajo total es el
+     * mismo (4 dispatches, ahora juntos); lo que cambia es que no hay estados intermedios visibles.
+     * (o_-)</p>
      */
     private static ComputePipeline ladderPipeline;
-    private static int ladderNivel;
     private static boolean ladderDirty = true;
     private static long ladderRuns;
     private static long lastLadderPub = -1;
     private static long lastLadderLogNs;
-    private static final int LADDER_PUSH_SIZE = 7 * Integer.BYTES;
+    /** 6 uints: nivel, base, originX/Y/Z, atlasW. El `count` de la lista plana se retiro con los
+     *  buckets por columna (el gather ya no recorre una lista). */
+    private static final int LADDER_PUSH_SIZE = 6 * Integer.BYTES;
     private static final java.nio.ByteBuffer LADDER_PUSH =
             java.nio.ByteBuffer.allocateDirect(LADDER_PUSH_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN);
     /** El buffer de la subida: los valores de UNA seccion (16 KB con lattice 16). */
@@ -2734,7 +2738,6 @@ public final class OrganelliumField {
         if (!LADDER_ENABLED || !ladderDirty || image == null || composite == null) {
             return;
         }
-        int emisores = LadderEmitters.count();
         if (!ensureLadderPipeline()) {
             return;
         }
@@ -2743,32 +2746,10 @@ public final class OrganelliumField {
                     VK_IMAGE_LAYOUT_GENERAL,
                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                     VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
-            // [DELTA] (2026-11-14) EL ORIGEN DE LA REJILLA ES POR NIVEL (ver `orgLadderSample`).
-            // La rejilla mide 32 x 8 x 32 celdas del lado de ESTE nivel: para centrarla en la caja
-            // (que mide ORG_BOX*16) el origen esta `16*lado - 64` bloques por debajo en X/Z y
-            // `4*lado - 32` en Y. Con un numero fijo la Y caia fuera de la rejilla y la escalera
-            // escribia CERO en todas las celdas (medido el 2026-11-14: `n=512, pasadas=21` y ni un
-            // pixel de luz a 90 bloques).
-            //
-            // [DELTA] (2026-11-14, tarde) EL NIVEL 0 PASA DE 16 A 8 BLOQUES (ver `LADDER_LEVELS`): la
-            // formula del origen no cambia, solo el lado que se le pasa.
-            int lado = 8 << ladderNivel;
-            int ox = VoxelOccupancyBuffer.originSx() * 16 - (16 * lado - 64);
-            int oy = VoxelOccupancyBuffer.originSy() * 16 + 32 - 4 * lado;
-            int oz = VoxelOccupancyBuffer.originSz() * 16 - (16 * lado - 64);
-            LADDER_PUSH.clear();
-            LADDER_PUSH.putInt(ladderNivel);
-            LADDER_PUSH.putInt(LADDER_BASE + ladderNivel * LADDER_CELLS);
-            LADDER_PUSH.putInt(emisores);
-            LADDER_PUSH.putInt(ox);
-            LADDER_PUSH.putInt(oy);
-            LADDER_PUSH.putInt(oz);
-            LADDER_PUSH.putInt(ATLAS_W);
-            LADDER_PUSH.flip();
-            // La lista de emisores la sube `LadderEmitters.upload` por TRANSFERENCIA: sin barrera la
-            // GPU lee ceros (la landmine de siempre).
-            // [DELTA] (2026-11-14) DOS buffers ahora: los emisores y el mapa de alturas (la oclusion).
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT);
+            // Los emisores los sube `LadderEmitters.upload` por TRANSFERENCIA: sin barrera la GPU lee
+            // ceros (la landmine de siempre). Van los DOS buffers: los buckets y el mapa de alturas.
             VkBufferMemoryBarrier.Buffer inBarrier = VkBufferMemoryBarrier.calloc(2, stack);
             inBarrier.get(0).sType$Default();
             inBarrier.get(0).srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
@@ -2788,19 +2769,47 @@ public final class OrganelliumField {
             inBarrier.get(1).dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, inBarrier, null);
-            ladderPipeline.bind(cb);
-            ladderPipeline.pushConstants(cb, LADDER_PUSH);
-            ladderPipeline.bindResources(cb,
-                    new ComputePipeline.StorageImageResource(composite.getImageView()),
-                    new ComputePipeline.BufferResource(LadderEmitters.buffer().getId(), 0, VK_WHOLE_SIZE),
-                    new ComputePipeline.BufferResource(LadderHeights.buffer().getId(), 0, VK_WHOLE_SIZE));
-            ladderPipeline.dispatch(cb, LADDER_CELLS / 64, 1, 1);
-            ladderRuns++;
-            ladderNivel++;
-            if (ladderNivel >= LADDER_LEVELS) {
-                ladderNivel = 0;
-                ladderDirty = false;
+            // [DELTA] (2026-11-16) FASE 4: los CUATRO niveles en el mismo frame y ENCADENADOS (el
+            // nivel N>0 lee las celdas del N-1). La barrera compute->compute de abajo es lo que hace
+            // que esas lecturas vean las escrituras: `transitionLayout` con el MISMO layout emite una
+            // barrera de memoria pura (mismo patron que el splat, ver `splat`).
+            for (int nivel = 0; nivel < LADDER_LEVELS; nivel++) {
+                // [DELTA] (2026-11-14) EL ORIGEN DE LA REJILLA ES POR NIVEL (ver `orgLadderSample`).
+                // La rejilla mide 32 x 8 x 32 celdas DEL LADO DE ESTE NIVEL: para centrarla en la caja
+                // (que mide ORG_BOX*16) el origen esta `16*lado - 64` bloques por debajo en X/Z y
+                // `4*lado - 32` en Y. Con un numero fijo la Y caia fuera de la rejilla y la escalera
+                // escribia CERO en todas las celdas.
+                int lado = 8 << nivel;
+                int ox = VoxelOccupancyBuffer.originSx() * 16 - (16 * lado - 64);
+                int oy = VoxelOccupancyBuffer.originSy() * 16 + 32 - 4 * lado;
+                int oz = VoxelOccupancyBuffer.originSz() * 16 - (16 * lado - 64);
+                LADDER_PUSH.clear();
+                LADDER_PUSH.putInt(nivel);
+                LADDER_PUSH.putInt(LADDER_BASE + nivel * LADDER_CELLS);
+                LADDER_PUSH.putInt(ox);
+                LADDER_PUSH.putInt(oy);
+                LADDER_PUSH.putInt(oz);
+                LADDER_PUSH.putInt(ATLAS_W);
+                LADDER_PUSH.flip();
+                if (nivel > 0) {
+                    // Lo escrito por el nivel anterior TIENE que verse antes de leerlo.
+                    VulkanImage.transitionLayout(stack, cb, composite, 0,
+                            VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+                }
+                ladderPipeline.bind(cb);
+                ladderPipeline.pushConstants(cb, LADDER_PUSH);
+                ladderPipeline.bindResources(cb,
+                        new ComputePipeline.StorageImageResource(composite.getImageView()),
+                        new ComputePipeline.BufferResource(LadderEmitters.buffer().getId(), 0,
+                                VK_WHOLE_SIZE),
+                        new ComputePipeline.BufferResource(LadderHeights.buffer().getId(), 0,
+                                VK_WHOLE_SIZE));
+                ladderPipeline.dispatch(cb, LADDER_CELLS / 64, 1, 1);
+                ladderRuns++;
             }
+            ladderDirty = false;
         } catch (Throwable t) {
             pipelineFailed = true;
             Initializer.LOGGER.error("[OrganelliumField] fallo la escalera por profundidad", t);

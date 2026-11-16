@@ -25,7 +25,12 @@ layout(local_size_x = 64) in;
 
 // El COMPOSITO del campo (el mismo `Sampler6` que lee el terreno): la escalera vive en las filas de
 // abajo del atlas (`pc.base`), asi que NO hace falta sampler ni uniform nuevos.
-layout(binding = 0, rgba8ui) uniform writeonly uimage2D ladderImage;
+//
+// [DELTA] (2026-11-16) YA NO ES `writeonly`: la Fase 4 ENCADENA los niveles (el nivel L>0 es el
+// promedio de sus hijas del nivel L-1), asi que este dispatch LEE las celdas que escribio el anterior.
+// Con `writeonly` el compilador rechaza el `imageLoad` y el `imageStore` de la misma imagen. La
+// visibilidad entre niveles la da la barrera compute->compute que pone `OrganelliumField.ladder`. (o_-)
+layout(binding = 0, rgba8ui) uniform uimage2D ladderImage;
 // [DELTA] (2026-11-16) BUCKETS POR COLUMNA DE CHUNK (docs/plans/luz-cascadas.md; espejo de
 // `CascadeGather` / `LadderEmitters`). La lista PLANA global con tope saturaba (`n=2048 max=2048` => lo
 // lejano fuera). Ahora cada COLUMNA de chunk (16x16 XZ, todo Y) guarda sus K emisores mas fuertes, y una
@@ -235,7 +240,6 @@ bool orgBloquea(ivec3 a, ivec3 b) {
 layout(push_constant) uniform LadderPush {
     uint nivel;      // 0 => celda de 8 bloques, 1 => 16, 2 => 32, 3 => 64
     uint base;       // el texel (en la imagen) donde empieza este nivel
-    uint count;      // emisores validos en la lista
     uint originX;    // el origen de la rejilla, en BLOQUES de mundo (alineado a la celda mayor)
     uint originY;
     uint originZ;
@@ -283,6 +287,43 @@ void main() {
     float diam = float(2 * 15);
     float frac = clamp(diam / float(lado), 0.0, 1.0);
     frac = frac * frac * frac;
+
+    // [DELTA] (2026-11-16) FASE 4: LOS NIVELES VAN ENCADENADOS (docs/plans/luz-cascadas.md, 3.4).
+    //
+    // QUE ARREGLA (los dos sintomas del General, 2026-11-16). (1) EL PARCHE QUE PARPADEA: antes cada
+    // nivel se calculaba por su cuenta y `orgLadder` mezcla dos vecinos por profundidad; dos
+    // aproximaciones INDEPENDIENTES del mismo campo no coinciden, asi que al moverse la mezcla saltaba.
+    // (2) LA LUZ EN BLOQUE UNIFORME: con `frac` = 1 (celdas de 8 y 16) una antorcha pintaba el cubo
+    // ENTERO a plena intensidad; un mipmap lo promedia y lo convierte en degradado.
+    //
+    // COMO: la celda gruesa es el PROMEDIO de sus 8 celdas hijas del nivel anterior (es un mipmap:
+    // conserva energia y patron). La geometria cuadra EXACTA porque los origenes son
+    // `-16*lado + 64` / `32 - 4*lado` y `lado` se DOBLA por nivel => la hija 0 es
+    // `2*(c - (16,4,16)) + (16,4,16)` y la celda gruesa cubre exactamente 2x2x2 hijas.
+    // Lo prueba `LadderChainTest` con los origenes de verdad (Java), no con un texto.
+    //
+    // FUERA de la cobertura del nivel fino no hay hijas (cada nivel cubre +-16*lado bloques, y el
+    // grueso cubre el DOBLE que el fino): ahi la celda se resuelve con el gather de siempre, y por eso
+    // la luz sigue llegando a +-1024 bloques. La region encadenada (+-14*lado) cubre de sobra la banda
+    // donde los dos niveles se MEZCLAN (+-8*lado), que es donde el escalon se veia.
+    if (lvl > 0) {
+        ivec3 h0 = 2 * (c - ivec3(16, 4, 16)) + ivec3(16, 4, 16);
+        if (h0.x >= 0 && h0.x + 1 < GRID && h0.y >= 0 && h0.y + 1 < GRID_Y
+                && h0.z >= 0 && h0.z + 1 < GRID) {
+            int prevBase = int(pc.base) - CELLS;    // los niveles son contiguos en el atlas
+            uvec3 acc = uvec3(0u);
+            for (int j = 0; j < 8; j++) {
+                ivec3 h = h0 + ivec3(j & 1, (j >> 1) & 1, (j >> 2) & 1);
+                int idxH = prevBase + (h.x + GRID * h.y + GRID * GRID_Y * h.z);
+                acc += imageLoad(ladderImage, ivec2(idxH % int(pc.atlasW), idxH / int(pc.atlasW))).rgb;
+            }
+            uvec3 media = (acc + uvec3(4u)) / 8u;   // redondeo, no truncamiento
+            int idxG = int(pc.base) + id;
+            imageStore(ladderImage, ivec2(idxG % int(pc.atlasW), idxG / int(pc.atlasW)),
+                    uvec4(media, 255u));
+            return;
+        }
+    }
 
     // [DELTA] (2026-11-16) GATHER LOCAL: junta los emisores de las COLUMNAS que cubre la celda (espejo
     // de `CascadeGather.celda`). Sin lista global => sin saturacion; la columna de un lago lejano tiene
