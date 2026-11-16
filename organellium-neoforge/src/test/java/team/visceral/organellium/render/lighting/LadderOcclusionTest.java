@@ -161,9 +161,7 @@ class LadderOcclusionTest {
         assertTrue(glsl.contains("const int S_PASO = " + LadderHeights.SEC_PASO + ";"),
                 "S_PASO del kernel != LadderHeights.SEC_PASO (" + LadderHeights.SEC_PASO + ")");
         // Y que la marcha esta DE VERDAD en el bucle (una puerta que pasa sin probar nada es peor).
-        // [DELTA] (2026-11-16) la marcha ahora se condiciona a los aportes fuertes (los debiles suman
-        // sin marchar, su fuga es < 1/255): se comprueba que `orgBloquea(ep, centro)` sigue en el bucle.
-        assertTrue(glsl.contains("&& orgBloquea(ep, centro)) {"),
+        assertTrue(glsl.contains("if (orgBloquea(ep, centro)) {"),
                 "el kernel no llama a la marcha: la oclusion no esta puesta");
     }
 

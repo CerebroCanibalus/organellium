@@ -170,10 +170,16 @@ const int GRID_Y = 8;       // celdas en Y
 const int CELLS = GRID * GRID_Y * GRID;   // 8192
 
 // La ley del emisor (la MISMA que el near tier y el far tier): `dist` es CHEBYSHEV, como vanilla.
-// [DELTA] (2026-11-16) LA COLA ES 1/d (antes (n/d)^2): la cola cuadratica dejaba una antorcha en
-// ~1/255 a 50-75 bloques y 0 despues, y por eso "las luces se apagaban a ~200". Con 1/d la cola
-// decae la mitad de rapido y, junto con la SUMA del bucle, un lago de lava brilla a cientos de
-// bloques. Sigue siendo 0 exacto en el borde del alcance del emisor (dist >= level pasa a la cola).
+// [DELTA] (2026-11-16) LA COLA VUELVE A SER (n/d)^2, NO 1/d.
+//
+// POR QUE (medido en la corrida del 16-11): con la cola 1/d (mas larga) el terreno LEJANO se veia
+// "totalmente iluminado": 1/d hace que un emisor aporte a cientos de bloques y el maximo sobre toda la
+// lista de emisores acaba siendo brillante en cualquier celda. La cola cuadratica es LOCAL por
+// construccion: fuera del alcance del emisor (su nivel, 14-15) aporta ~0 a 50 bloques => una celda en
+// un bosque oscuro sigue oscura Y una celda junto a una fuente sigue brillante (aunque el jugador este
+// lejisimos, porque la celda se evalua donde esta la fuente). Lo que impedia ver las zonas iluminadas
+// lejanas NO era esta ley, era la LISTA de emisores topada a 512 de cerca a lejos: los emisores de la
+// zona lejana no entraban. Eso lo arregla `LadderEmitters.MAX = 2048`.
 // [DELTA] (2026-11-14) se declara aqui (y no se incluye `organellium_occlusion.glsl`) para que este
 // compute NO dependa de la grilla de ocupacion del near tier: esa rejilla ES la caja del campo (256
 // secciones) y no llega a 200 bloques. La oclusion de la luz LEJANA la da el mapa de alturas de
@@ -187,7 +193,7 @@ float orgEmitterWeightLadder(int level, int dist) {
     }
     float d = float(max(dist, 1));
     float n = float(level - 1);
-    return (1.0 / float(level)) * (n / d);
+    return (1.0 / float(level)) * ((n / d) * (n / d));
 }
 
 void main() {
@@ -211,52 +217,55 @@ void main() {
     float frac = clamp(diam / float(lado), 0.0, 1.0);
     frac = frac * frac * frac;
 
-    // [DELTA] (2026-11-16) SUMAR ENERGIA (antes: el MAXIMO de un solo emisor).
+    // [DELTA] (2026-11-16) OPERADOR = MAXIMO, NO SUMA.
     //
-    // POR QUE: con MAXIMO, un lago de lava lejano solo aportaba el bloque mas cercano y su cola se
-    // perdia en 1/255 => la luz "se apagaba" a ~200 bloques. Sumando, los CIENTOS de bloques del lago
-    // aportan JUNTOS y el lago BRILLA a cientos de bloques (que es "lejisimos"). Una antorcha sola
-    // (un bloque) no se infla: sigue local, que es lo fisico.
+    // POR QUE NO SUMAR (medido en la corrida del 16-11, captura del General "a la lejania se ve
+    // totalmente iluminado todo"): sumar los aportes dentro del alcance SATURA a 1 en todo el terreno
+    // lejano, porque en un mundo con fuentes repartidas cada celda recibe cientos de aportes pequenos
+    // y juntos dan blanco. El MAXIMO, en cambio, es ACOTADO: una celda lejana solo puede valer lo que
+    // le llega de SU fuente mas cercana (que decae con la distancia), nunca el agregado del mundo => el
+    // bosque lejano sigue oscuro y la fuente sigue siendo un punto caliente. Es lo unico que preserva
+    // la LOCALIDAD de la luz.
     //
-    // CONTRA EL VELO GLOBAL: sumar TODOS los emisores del mundo en cada celda daria una neblina
-    // naranja uniforme (el bug que ya costo una corrida con el rebote). Por eso (a) se CORTA por
-    // distancia (`pc.reach`): solo aportan los emisores LOCALES a la celda, y (b) se CLAMPA el total
-    // a 1. La luz queda pegada a su fuente, no repartida por el cielo.
-    vec3 acc = vec3(0.0);
+    // LO QUE ESTO NO HACE (y por que "lejisimos" necesita otra cosa): con MAX, un lago de lava lejano
+    // aporta el bloque mas cercano, no su energia total, asi que su halo no se estira a cientos de
+    // bloques. Eso requiere PROPAGAR la luz por el espacio (el clipmap/bricks), no re-sumar emisores a
+    // distancia: sumar a distancia es exactamente el velo. Queda como el siguiente frente.
+    uint best = 0u;         // la intensidad (0..255) del emisor que MAS aporta
+    uint bestR = 0u;
+    uint bestG = 0u;
+    uint bestB = 0u;
     float reachF = float(pc.reach);
     for (uint e = 0u; e < pc.count; e++) {
         uint b = e * 5u;
         ivec3 ep = ivec3(int(emitters[b]), int(emitters[b + 1u]), int(emitters[b + 2u]));
         int level = int(emitters[b + 3u] & 255u);
-        if (level <= 0) {
-            continue;
-        }
+        uint color = emitters[b + 4u];
         int dist = max(abs(ep.x - centro.x), max(abs(ep.y - centro.y), abs(ep.z - centro.z)));
         if (float(dist) > reachF) {
             continue;                       // fuera del alcance de la escalera: no aporta
         }
         float w = orgEmitterWeightLadder(level, dist) * frac;
-        if (w <= 0.0) {
+        uint i255 = uint(clamp(w, 0.0, 1.0) * 255.0 + 0.5);
+        if (i255 <= best) {
             continue;
         }
-        // [DELTA] (2026-11-16) LA OCLUSION SOLO PARA LOS APORTES FUERTES.
+        // [DELTA] (2026-11-14) LA OCLUSION, DESPUES DEL DESCARTE POR INTENSIDAD.
         //
-        // Marchar los 512-2048 emisores por celda seria caro, y un aporte por debajo de ~1/255 no
-        // puede cambiar un byte: se suma sin marcha (su fuga a traves de una montana es menor que el
-        // redondeo). Los aportes que SI cambian el pixel (los cercanos) se marchan como antes.
-        if (w >= 0.008 && orgBloquea(ep, centro)) {
+        // EL ORDEN IMPORTA (y es gratis): la marcha solo corre para el emisor que va a GANAR. Como
+        // `best` arranca en 0 y sube, en la practica se marcha 1-3 veces por celda, no miles.
+        if (orgBloquea(ep, centro)) {
             continue;
         }
-        uint color = emitters[b + 4u];
-        acc.r += w * (float(color & 255u) / 255.0);
-        acc.g += w * (float((color >> 8) & 255u) / 255.0);
-        acc.b += w * (float((color >> 16) & 255u) / 255.0);
+        best = i255;
+        bestR = color & 255u;
+        bestG = (color >> 8) & 255u;
+        bestB = (color >> 16) & 255u;
     }
 
-    vec3 lit = clamp(acc, 0.0, 1.0);
-    uint outR = uint(lit.r * 255.0 + 0.5);
-    uint outG = uint(lit.g * 255.0 + 0.5);
-    uint outB = uint(lit.b * 255.0 + 0.5);
+    uint outR = best * bestR / 255u;
+    uint outG = best * bestG / 255u;
+    uint outB = best * bestB / 255u;
 
     int idx = int(pc.base) + id;
     ivec2 uv = ivec2(idx % int(pc.atlasW), idx / int(pc.atlasW));
