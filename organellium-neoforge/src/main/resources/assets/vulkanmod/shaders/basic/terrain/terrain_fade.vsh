@@ -81,7 +81,7 @@ void main() {
     vSkyPart = vec3(0.0);
     if (u_FieldSky > 0.5) {
         vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
-        vec4 fld = orgFieldMask(preWavePos, gl_Position.w);
+        vec4 fld = orgFieldMaskTerreno(preWavePos);
         vec3 full = sample_lightmap2(Sampler2, Position.a).rgb;
         vec3 blockTerm = max(vec3(0.0), full - skyTerm);
         vec3 room = max(vec3(0.0), vec3(1.0) - skyTerm);

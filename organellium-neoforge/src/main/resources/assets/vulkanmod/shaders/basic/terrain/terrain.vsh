@@ -119,7 +119,7 @@ void main() {
     vSkyPart = vec3(0.0);
     // [DELTA] 2026-10-19 (noche): MODO DEBUG DEL CAMPO, EN EL VERTEX (el camino que CUENTA).
     // POR QUE: el debug estaba en el FRAGMENT y ahi volvia a leer el campo por su cuenta
-    // (`orgFieldMask(worldPos)`) => instrumentaba un CAMINO DISTINTO al que aplica la luz (este
+    // (`orgFieldMaskTerreno(worldPos)`) => instrumentaba un CAMINO DISTINTO al que aplica la luz (este
     // vertex, con `pos.xyz`). Con eso se podia ver "el campo llega" y "el terreno sale negro" a
     // la vez, sin poder decir cual de los dos mentia (costo: horas).
     // AHORA: el vertex pinta el MISMO valor que aplica (el `fld` de la rama normal) y el fragment
@@ -130,11 +130,11 @@ void main() {
         // proyectada sin el ruido de la luz. Lo enciende `-Dorganellium.light.shadow.debug=true`.
         lightCol = vec3(orgEntityShadow(preWavePos));
     } else if (u_OrgField.w > 1.5) {
-        vec4 fldDbg = orgFieldMask(preWavePos, gl_Position.w);
+        vec4 fldDbg = orgFieldMaskTerreno(preWavePos);
         lightCol = fldDbg.rgb * 3.0 + vec3(0.0, 0.0, 0.2);
     } else if (u_FieldSky > 0.5) {
         vec3 skyTerm = sample_lightmap_sky(Sampler2, Position.a).rgb;
-        vec4 fld = orgFieldMask(preWavePos, gl_Position.w);
+        vec4 fld = orgFieldMaskTerreno(preWavePos);
         // [DELTA] (2026-11-15) LUMINA DISPERSA: SI EL BRICK DE ESTE BLOQUE ESTA AL DIA, SU LUZ MANDA.
         //
         // POR QUE ASI Y NO UN FLAG EN EL UBO: `Uniforms.java` es un fichero COMPARTIDO con otro track y
@@ -144,7 +144,7 @@ void main() {
         // exactamente como hoy.
         //
         // LO QUE CAMBIA CUANDO SI CASA: solo el RGB. El `fade`/cobertura (el `.a`) se queda el del campo,
-        // porque el brick solo existe DENTRO de la caja y el borde lo sigue resolviendo `orgFieldMask`.
+        // porque el brick solo existe DENTRO de la caja y el borde lo sigue resolviendo `orgFieldMaskTerreno`.
         // Si se tomara tambien el alfa, el borde de la caja perderia el degradado y volveria el corte.
         //
         // LA CLAVE ES DE MUNDO, igual que en la CPU (`BrickPool.claveDe` recibe bricks de mundo): un brick

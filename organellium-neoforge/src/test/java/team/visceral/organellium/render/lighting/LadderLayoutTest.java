@@ -173,6 +173,68 @@ class LadderLayoutTest {
                 "el kernel tiene que declarar el buffer EmitterBuckets");
     }
 
+    /**
+     * [DELTA] (2026-11-16) LA REJILLA DE CADA NIVEL CUBRE SU BANDA (la puerta del anclaje al MUNDO).
+     *
+     * <p>Desde la Fase 4.1 el nivel se elige por la distancia de la muestra A LA CAJA: el nivel L
+     * manda en la cascara `[64*2^L, 128*2^L)` bloques fuera de la caja. Para que eso no devuelva CERO
+     * en la mitad de su banda, su rejilla (32x8x32 celdas de `8*2^L`) tiene que llegar al menos hasta
+     * donde empieza a mandar: `16*(8*2^L)` desde el CENTRO de la caja, o sea `16*(8*2^L) - 64` bloques
+     * FUERA de la caja en X/Z.</p>
+     *
+     * <p>Si alguien cambia el numero de celdas (32) o el lado (8), esta puerta lo caza: el sintoma
+     * seria luz que se apaga en anillos, que se diagnostica fatal. (o_-)</p>
+     */
+    @Test
+    void laRejillaDeCadaNivelCubreSuBanda() {
+        int mitadCajaXZ = VoxelOccupancyBuffer.BOX_X * 16 / 2;      // 64 bloques
+        int mitadCajaY = VoxelOccupancyBuffer.BOX_Y * 16 / 2;       // 32 bloques
+        for (int nivel = 0; nivel < OrganelliumField.LADDER_LEVELS; nivel++) {
+            int lado = 8 << nivel;
+            int alcanceXZ = (OrganelliumField.LADDER_GRID / 2) * lado - mitadCajaXZ;
+            int alcanceY = (OrganelliumField.LADDER_GRID_Y / 2) * lado - mitadCajaY;
+            int banda = 64 << nivel;                                 // donde el nivel empieza a mandar
+            assertTrue(alcanceXZ >= banda,
+                    "el nivel " + nivel + " llega a " + alcanceXZ + " bloques fuera de la caja en X/Z "
+                            + "y su banda empieza en " + banda + ": devolveria cero en su propia banda");
+            // La Y de la rejilla es mas corta a proposito (8 celdas): lo que se exige es que CUBRA la
+            // caja en vertical, no que llegue lejos. El hueco vertical fino queda declarado en
+            // `orgLadder` (fuera de esto: otro frente).
+            assertTrue(alcanceY >= 0,
+                    "el nivel " + nivel + " tiene que cubrir la caja en Y (alcance " + alcanceY + ")");
+        }
+    }
+
+    /**
+     * [DELTA] (2026-11-16) LA LUZ NO PUEDE DEPENDER DE HACIA DONDE MIRES.
+     *
+     * <p>El nivel de la escalera lo decidia `prof` (la profundidad de VISTA, `gl_Position.w`): el
+     * mismo punto del mundo cambiaba de nivel al girar, el nivel grueso promediaba el foco y lo
+     * borraba. Reportado: "una charca de lava ilumina y la otra no, y depende de hacia donde mire".</p>
+     *
+     * <p>Esta puerta impide que vuelva: la escalera se decide por `orgLadderDistancia` (una funcion
+     * del MUNDO) y ninguna llamada del terreno pasa `gl_Position.w`. (o_-)</p>
+     */
+    @Test
+    void laLuzNoDependeDeHaciaDondeMires() throws Exception {
+        String include = leer("/assets/vulkanmod/shaders/include/organellium_field.glsl");
+        assertTrue(include.contains("float orgLadderDistancia(vec3 rel)"),
+                "falta `orgLadderDistancia`: el nivel tiene que anclarse al mundo");
+        assertTrue(include.contains("vec4 orgLadder(vec3 local)"),
+                "`orgLadder` ya no lleva profundidad de vista");
+        assertTrue(include.contains("float d = max(orgLadderDistancia(local), 1.0);"),
+                "la distancia que decide el nivel tiene que ser la de la CAJA (mundo), no la camara");
+        for (String vsh : new String[]{"/assets/vulkanmod/shaders/basic/terrain/terrain.vsh",
+                "/assets/vulkanmod/shaders/basic/terrain/terrain_fade.vsh"}) {
+            String src = leer(vsh);
+            assertFalse(src.contains("orgFieldMask(preWavePos, gl_Position.w)")
+                            || src.contains("orgFieldMaskTerreno(preWavePos, gl_Position.w)"),
+                    vsh + " vuelve a pasar la profundidad de vista: la luz mudaria al girar");
+            assertTrue(src.contains("orgFieldMaskTerreno(preWavePos)"),
+                    vsh + " tiene que usar el camino del terreno (caja + escalera)");
+        }
+    }
+
     /** Lee un recurso del classpath como ASCII. (o_-) */
     private static String leer(String path) throws Exception {
         try (java.io.InputStream in = LadderLayoutTest.class.getResourceAsStream(path)) {

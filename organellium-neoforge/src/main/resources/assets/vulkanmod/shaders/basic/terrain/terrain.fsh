@@ -218,7 +218,7 @@ void main() {
     if (u_OrgField.w > 1.5) {
         // [DELTA] 2026-10-19 (noche): el valor del campo YA VINO DEL VERTEX (que es el camino que
         // aplica la luz) => se pinta tal cual. Antes el fragment VOLVIA a leer el campo por su cuenta
-        // (`orgFieldMask(worldPos)`) => instrumentaba otro camino y el dato mentia.
+        // (`orgFieldMaskTerreno(worldPos)`) => instrumentaba otro camino y el dato mentia.
         // El tinte AZUL constante (puesto en el vertex) es el marcador de "este shader SI dibuja":
         // si se ve azul oscuro => el terreno dibuja y el campo devuelve 0.
         if (texture(Sampler0, texCoord0).a < AlphaCutout) {

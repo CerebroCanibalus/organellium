@@ -146,6 +146,7 @@ vec3 orgLadderSample(vec3 local, int nivel) {
     ivec3 c0 = ivec3(floor(q));
     vec3 f = q - vec3(c0);
     vec3 suma = vec3(0.0);
+    float pesoTotal = 0.0;
     for (int dz = 0; dz <= 1; dz++) {
         for (int dy = 0; dy <= 1; dy++) {
             for (int dx = 0; dx <= 1; dx++) {
@@ -171,17 +172,50 @@ vec3 orgLadderSample(vec3 local, int nivel) {
                 int idx = LADDER_BASE + nivel * LADDER_CELLS + slot;
                 uvec4 t = texelFetch(Sampler6, ivec2(idx % FIELD_ATLAS_W, idx / FIELD_ATLAS_W), 0);
                 suma += w * (vec3(t.rgb) / 255.0);
+                pesoTotal += w;
             }
         }
     }
-    return suma;
+    // [DELTA] (2026-11-16) NORMALIZADO POR EL PESO QUE SI HAY.
+    //
+    // ANTES se devolvia la suma SIN dividir: en el borde de la rejilla de un nivel (cuando alguna
+    // esquina ya cae fuera) el valor se APAGABA hacia 0 en vez de valer lo de dentro. Como cada nivel
+    // tiene su rejilla y la mezcla entre niveles se hace justo en esos bordes, el resultado era un
+    // anillo OSCURO donde se cruzan. Dividiendo, el borde vale exactamente la celda de dentro y el
+    // corte cae donde el nivel ya pesa 0. (o_-)
+    return (pesoTotal > 0.0) ? (suma / pesoTotal) : vec3(0.0);
 }
 
-/** [DELTA] (2026-11-14) La escalera en un punto, con la mezcla entre niveles por PROFUNDIDAD. (o_-) */
-vec4 orgLadder(vec3 local, float prof) {
-    float d = max(prof, 1.0);
-    // u = nivel (continuo). [DELTA] (2026-11-14, tarde) la base baja a 64 bloques porque el nivel 0
-    // pasa a tener celdas de 8: prof 64 => 0 (nivel 0), 128 => 1, 256 => 2, 512 => 3.
+/** [DELTA] (2026-11-14) La escalera en un punto, con la mezcla entre niveles por DISTANCIA AL MUNDO. */
+/**
+ * [DELTA] (2026-11-16) LA DISTANCIA QUE DECIDE EL NIVEL: la de la MUESTRA a la CAJA.
+ *
+ * <p>0 sobre la superficie de la caja y crece hacia fuera. Es una funcion PURA DEL MUNDO (no mira la
+ * camara), que es lo que hace falta para que la luz no cambie al girar. Ver `orgLadder`.</p>
+ */
+float orgLadderDistancia(vec3 rel) {
+    vec3 ext = vec3(float(ORG_BOX_X * 16), float(ORG_BOX_Y * 16), float(ORG_BOX_Z * 16));
+    vec3 fuera = max(max(-rel, rel - ext), vec3(0.0));
+    return length(fuera);
+}
+
+vec4 orgLadder(vec3 local) {
+    // [DELTA] (2026-11-16) EL NIVEL SE ANCLA AL MUNDO, NO A LA CAMARA (Fase 4.1).
+    //
+    // ANTES: `d = prof`, la profundidad de VISTA. El mismo punto del mundo cambiaba de nivel al GIRAR
+    // (su `w` cambia aunque no se mueva) => el nivel grueso PROMEDIA el foco y lo borra, el fino lo
+    // ve. Reportado con captura: "una charca de lava ilumina y la otra no, y depende de hacia donde
+    // mire" (2026-11-16). Un nivel de detalle de la LUZ tiene que anclarse al mundo: la luz no muda
+    // al mirar a otro lado.
+    //
+    // AHORA: `d` es la distancia a la CAJA y las bandas caen donde acaba cada rejilla (el nivel n
+    // tiene celdas de `8<<n` y llega a `16*(8<<n)` del centro de la caja; su banda de distancia a la
+    // caja es `64<<n`). Lo fija `LadderLayoutTest.laRejillaDeCadaNivelCubreSuBanda`.
+    //
+    // Se pierde el "detalle constante en pantalla" que motivo `prof`. Se paga a gusto: con los
+    // niveles ENCADENADOS (Fase 4) una frontera de banda ya no salta.
+    float d = max(orgLadderDistancia(local), 1.0);
+    // u = nivel (continuo). La base son 64 bloques FUERA DE LA CAJA: d 64 => 0 (nivel 0), 128 => 1.
     float u = log2(max(d, 64.0) / 64.0);
     if (u <= 0.0) {
         return vec4(orgLadderSample(local, 0), 1.0);
@@ -207,17 +241,21 @@ vec4 orgLadder(vec3 local, float prof) {
  * equlibra entre las dos autoridades y el anillo no existe.
  */
 /** Declaracion adelantada: GLSL no tiene prototipos implicito (usa antes de definir = error). (o_-) */
-vec4 orgFieldMaskCore(vec3 blockWorld, float prof, bool escalera);
+vec4 orgFieldMaskCore(vec3 blockWorld, bool escalera);
 
 /**
- * [DELTA] (2026-11-14) EL CAMINO CON PROFUNDIDAD: LA CAJA + LA ESCALERA. Es el del TERRENO.
+ * [DELTA] (2026-11-14) EL CAMINO DE LA GEOMETRIA: LA CAJA + LA ESCALERA. Es el del TERRENO.
  *
- * <p>`prof` es la profundidad de VISTA (`gl_Position.w`), la misma que guarda el depth buffer: una
- * pared que cubre la pantalla tiene el mismo nivel en toda su superficie (con la distancia radial las
- * esquinas se degradaban antes).</p>
+ * <p>[DELTA] (2026-11-16) SIN PROFUNDIDAD DE VISTA: el nivel de la escalera se ancla al MUNDO
+ * (`orgLadder`), asi que la luz de un punto no cambia al girar la camara. El parametro `prof` se
+ * retiro de toda la cadena (era lo unico que lo usaba).</p>
+ *
+ * <p><b>NO SE LLAMA `orgFieldMask`</b> a proposito: ese nombre es el camino de la NIEBLA y del debug
+ * (solo la caja, sin escalera). Si el terreno usara ese, la niebla se tinta con la luz lejana y el
+ * cielo cambia (medido: 84 % de los pixeles). Dos nombres = dos contratos. (o_-)</p>
  */
-vec4 orgFieldMask(vec3 blockWorld, float prof) {
-    return orgFieldMaskCore(blockWorld, prof, true);
+vec4 orgFieldMaskTerreno(vec3 blockWorld) {
+    return orgFieldMaskCore(blockWorld, true);
 }
 
 /**
@@ -230,7 +268,7 @@ vec4 orgFieldMask(vec3 blockWorld, float prof) {
  * jugador) y la escalera habla SOLO en la geometria, que es donde la profundidad existe.</p>
  */
 vec4 orgFieldMaskCerca(vec3 blockWorld) {
-    return orgFieldMaskCore(blockWorld, 1.0, false);
+    return orgFieldMaskCore(blockWorld, false);
 }
 
 /** El camino viejo de una sola llamada (lo usan la niebla y el debug): solo la caja. (o_-) */
@@ -239,7 +277,7 @@ vec4 orgFieldMask(vec3 blockWorld) {
 }
 
 /** El cuerpo compartido. `escalera = false` = solo la caja (fuera de ella, 0 como siempre). (o_-) */
-vec4 orgFieldMaskCore(vec3 blockWorld, float prof, bool escalera) {
+vec4 orgFieldMaskCore(vec3 blockWorld, bool escalera) {
     if (u_OrgField.w <= 0.0) {
         return vec4(0.0);
     }
@@ -273,7 +311,7 @@ vec4 orgFieldMaskCore(vec3 blockWorld, float prof, bool escalera) {
         // La niebla y el debug devuelven 0 (el comportamiento de siempre: ahi manda el lightmap).
         // El alfa 1 = "aqui manda nuestro campo" (fuera de la caja no hay termino de vanilla que
         // mezclar: el bloque de vanilla muere a 15 bloques del emisor y esto es la luz lejana).
-        return escalera ? vec4(orgLadder(rel, prof).rgb, 1.0) : vec4(0.0);
+        return escalera ? vec4(orgLadder(rel).rgb, 1.0) : vec4(0.0);
     }
     // Fade del borde: 8 bloques. Es lo que hace que la transicion campo -> vanilla sea continua.
     float edge = min(min(min(rel.x, ext.x - rel.x), min(rel.y, ext.y - rel.y)),
@@ -322,7 +360,7 @@ vec4 orgFieldMaskCore(vec3 blockWorld, float prof, bool escalera) {
     // ESCALERA (que a esa profundidad vale casi lo mismo) => el color no se corta en un anillo.
     // Solo en el camino de la GEOMETRIA (la niebla no la usa, ver `orgFieldMaskCerca`).
     if (escalera && fade < 1.0) {
-        light = mix(orgLadder(rel, prof).rgb, light, fade);
+        light = mix(orgLadder(rel).rgb, light, fade);
     }
     // [DELTA] (2026-11-14) EL ALFA VUELVE A SER `fade` (era `1.0` por error y rompia la
     // composicion DENTRO de la caja: el terreno dejaba de mezclar con el termino de bloque de
