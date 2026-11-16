@@ -1935,6 +1935,20 @@ public final class OrganelliumField {
         return false;
     }
 
+    /**
+     * [DELTA] (2026-11-15) LA POSICION DEL TILE de una seccion en el ATLAS DE SECCIONES, para el repaso a
+     * bricks. El kernel NO la deduce: el anillo depende de la caja y ya vive aqui (`ringSlot`), y dos
+     * copias de `orgRingSlot` es exactamente la landmine 107.
+     */
+    public static int atlasTileX(int sx, int sy, int sz) {
+        return VoxelOccupancyBuffer.ringSlot(sx, sy, sz) % (ATLAS_W / TILE_W);
+    }
+
+    /** La fila del tile de la seccion en el atlas de secciones. (o_-) */
+    public static int atlasTileY(int sx, int sy, int sz) {
+        return VoxelOccupancyBuffer.ringSlot(sx, sy, sz) / (ATLAS_W / TILE_W);
+    }
+
     /** Secciones pendientes de hornear (telemetria: sin esto, "no hay luz" y "no se horneo" se ven
      * IDENTICO desde afuera). */
     public static int pending() {
@@ -2450,6 +2464,11 @@ public final class OrganelliumField {
                 // las 146 secciones horneadas se colapsaron en 4 claves y el log se quedo en
                 // `ocupados=32/4096` toda la sesion. La senal fue el numero CONGELADO, no un error.
                 BrickPool.altaSeccion(wx, wy, wz);
+                // [DELTA] (2026-11-15) C2: y repartir el tile que ACABA de escribir el horneado en los 8
+                // bricks de la seccion (lee `image` = fieldA, escribe el atlas de bricks). Misma `cb`,
+                // sin barrera, igual que el splat lee fieldA: es el patron de este camino.
+                BrickTableGpu.empaquetar(cb, image, atlasTileX(wx, wy, wz), atlasTileY(wx, wy, wz),
+                        wx, wy, wz);
                 // [DELTA] P3-fix (2026-10-20): EL TILE DE ESTA SECCION YA ES VALIDO. El far tier solo
                 // usa los tiles horneados (los demas son basura o la luz de otra seccion).
                 // OJO: si la seccion salio de la caja entre el marcado y el horneado, el compute la

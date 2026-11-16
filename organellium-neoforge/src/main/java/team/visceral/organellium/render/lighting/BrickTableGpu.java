@@ -47,6 +47,7 @@ import net.vulkanmod.Initializer;
 import net.vulkanmod.vulkan.device.DeviceManager;
 import net.vulkanmod.vulkan.memory.MemoryManager;
 import net.vulkanmod.vulkan.queue.CommandPool;
+import net.vulkanmod.vulkan.shader.ComputePipeline;
 import net.vulkanmod.vulkan.texture.ImageUtil;
 import net.vulkanmod.vulkan.texture.VTextureSelector;
 import net.vulkanmod.vulkan.texture.VulkanImage;
@@ -56,7 +57,11 @@ import team.visceral.organellium.glue.config.OrganelliumFlags;
 
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+import static org.lwjgl.vulkan.VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 import static org.lwjgl.vulkan.VK10.VK_FORMAT_R32_UINT;
+import static org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_UINT;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_SAMPLED_BIT;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_STORAGE_BIT;
 import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 import static org.lwjgl.vulkan.VK10.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 import static org.lwjgl.vulkan.VK10.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
@@ -94,6 +99,15 @@ public final class BrickTableGpu {
     private static long volcados;
     private static long bytesSubidos;
     private static long lastLogNs;
+
+    // ---- C2: el atlas de bricks y el repaso que lo llena (ver BrickAtlas / brick_pack.csh) ----
+    private static VulkanImage brickAtlas;
+    private static ComputePipeline packPipeline;
+    /** 10 uints: tileX, tileY + los 8 slots. CONTRATO con `brick_pack.csh` (landmine 98). */
+    private static final int PACK_PUSH_SIZE = 10 * Integer.BYTES;
+    private static final ByteBuffer PACK_PUSH =
+            ByteBuffer.allocateDirect(PACK_PUSH_SIZE).order(ByteOrder.nativeOrder());
+    private static long paquetes;
 
     private BrickTableGpu() {
     }
@@ -210,6 +224,25 @@ public final class BrickTableGpu {
                         + "{} MB de volumen; buffer propio mapeado (2 MB)",
                 BrickTable.ANCHO, BrickTable.ALTO, BrickTable.BYTES / (1024 * 1024), SLOT,
                 BrickPool.capacidad(), BrickPool.capacidad() * 2048 / (1024 * 1024));
+
+        // [DELTA] (2026-11-15) C2: EL ATLAS DE BRICKS (8 MB) y el compute que lo llena desde el tile
+        // horneado. `SAMPLED` para que el vertice pueda leerlo el dia que se encienda la consulta,
+        // `STORAGE` porque lo escribe un compute.
+        brickAtlas = VulkanImage.builder(BrickAtlas.ANCHO, BrickAtlas.ALTO)
+                .setFormat(VK_FORMAT_R8G8B8A8_UINT)
+                .setUsage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)
+                .setLinearFiltering(false)
+                .setClamp(true)
+                .createVulkanImage();
+        // Dos storage images: el tile horneado (lee) y el atlas de bricks (escribe). El push constant son
+        // 10 uints; si no mide exacto, el pipeline NO se crea (landmine 98) y el `catch` de `tick` lo
+        // cuenta.
+        packPipeline = new ComputePipeline("basic/brick_pack/brick_pack",
+                new int[]{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                PACK_PUSH_SIZE);
+        Initializer.LOGGER.info("[bricks] atlas de bricks {}x{} ({} MB, {} bricks de {}^3)",
+                BrickAtlas.ANCHO, BrickAtlas.ALTO, BrickAtlas.BYTES / (1024 * 1024),
+                BrickPool.MAX_SLOTS, BrickAtlas.LADO);
     }
 
     /**
@@ -278,9 +311,58 @@ public final class BrickTableGpu {
         return imagen;
     }
 
+    /**
+     * [DELTA] (2026-11-15) C2: REPARTE EL TILE HORNEADO DE UNA SECCION EN SUS 8 BRICKS.
+     *
+     * <p>Se llama desde `OrganelliumField.bake()` justo despues del dispatch del horneado, con la misma
+     * `cb`: el kernel lee `campoA` (que el horneado acaba de escribir) y escribe en el atlas de bricks.
+     * Sin barrera entre los dos, igual que el splat lee `fieldA` sin barrera: es el patron que ya usa este
+     * camino (los `dispatch` no insertan barreras, `ComputePipeline.dispatch` es un `vkCmdDispatch` y
+     * nada mas).</p>
+     *
+     * <p>Los 8 slots salen de {@link BrickPool}: si la seccion no tiene ningun brick (fuera de ventana)
+     * no se despacha nada. Los que falten van como `0xFFFFFFFF` y el kernel los descarta.</p>
+     */
+    public static void empaquetar(org.lwjgl.vulkan.VkCommandBuffer cb, VulkanImage campoA,
+                                  int tileX, int tileY, int sx, int sy, int sz) {
+        if (packPipeline == null || brickAtlas == null || roto) {
+            return;
+        }
+        int hay = 0;
+        for (int b = 0; b < 8; b++) {
+            int bx = sx * 2 + (b & 1);
+            int by = sy * 2 + ((b >> 1) & 1);
+            int bz = sz * 2 + ((b >> 2) & 1);
+            int clave = BrickPool.claveDe(bx, by, bz);
+            int slot = clave < 0 ? BrickPool.NO_HAY : BrickPool.obtener(clave);
+            TEXELES[b] = slot;                 // reuso del array: aqui guarda slots, no texeles
+            if (slot >= 0) {
+                hay++;
+            }
+        }
+        if (hay == 0) {
+            return;
+        }
+        PACK_PUSH.clear();
+        PACK_PUSH.putInt(tileX);
+        PACK_PUSH.putInt(tileY);
+        for (int b = 0; b < 8; b++) {
+            PACK_PUSH.putInt(TEXELES[b] < 0 ? -1 : TEXELES[b]);
+        }
+        PACK_PUSH.flip();
+        packPipeline.bind(cb);
+        packPipeline.pushConstants(cb, PACK_PUSH);
+        packPipeline.bindResources(cb,
+                new ComputePipeline.StorageImageResource(campoA.getImageView()),
+                new ComputePipeline.StorageImageResource(brickAtlas.getImageView()));
+        // 8 bricks x 512 muestras = 4096 / 64 hilos = 64 grupos.
+        packPipeline.dispatch(cb, 64, 1, 1);
+        paquetes++;
+    }
+
     /** Telemetria de la subida. (o_-) */
     public static String stats() {
         return "subidas=" + subidas + " entradas=" + entradasSubidas + " bytes=" + bytesSubidos
-                + " volcados=" + volcados + (roto ? " ROTO" : "");
+                + " volcados=" + volcados + " paquetes=" + paquetes + (roto ? " ROTO" : "");
     }
 }
